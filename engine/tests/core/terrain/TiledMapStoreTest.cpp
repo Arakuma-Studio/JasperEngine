@@ -399,6 +399,9 @@ TEST(TiledMapStore, SeamErrorsLookAtTheWholeBorder) {
         const std::shared_ptr<WorldTile> tile = world.access.writable(TileCoord(0, 0));
         tile->setSample(x + 1, z + 1, static_cast<uint16_t>(~tile->sample(x + 1, z + 1)));
         EXPECT_EQ(world.store.seamErrors(TileCoord(0, 0), false), ++errors) << x << ", " << z;
+        int found = 0;
+        EXPECT_EQ(world.store.seamTiles({TileCoord(0, 0)}, found).size(), 1u);
+        EXPECT_EQ(found, errors) << x << ", " << z;
     }
 }
 

@@ -24,6 +24,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -78,6 +79,50 @@ TEST(TerrainWorldStreaming, TheSeamCheckReadsNoTile) {
         }
     }
     runtime->dropAreaWait(wait);
+}
+
+// The other side of it: a check asked for (repair_seams, Repair Seams) reads the tiles that are not in memory
+TEST(TerrainWorldStreaming, ASeamBetweenTilesNotInMemoryIsFound) {
+    WorldScene world;
+    // another height in the file of a tile, at a sample its neighbours have too
+    const auto spoil = [&](TileCoord tile, int i, int j) {
+        const std::filesystem::path file = world.files.path() / ("World.terrainworld/tiles/" + std::to_string(tile.x) + "_" + std::to_string(tile.z) + ".jtile");
+        std::vector<uint8_t> bytes(static_cast<size_t>(std::filesystem::file_size(file)));
+        std::ifstream(file, std::ios::binary).read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        WorldTile data;
+        ASSERT_EQ(decodeTile(bytes, zstdCodec(), data), TileError::None);
+        data.setSample(i, j, static_cast<uint16_t>(data.sample(i, j) + 77));
+        ASSERT_TRUE(encodeTile(data, zstdCodec(), TileEncodeOptions{}, bytes));
+        writeFile(file, bytes);
+    };
+    ASSERT_NO_FATAL_FAILURE(spoil(TileCoord(1, 0), 1, 21));
+    // the corner four tiles share: (-2, -2) differs there from its diagonal neighbour only
+    ASSERT_NO_FATAL_FAILURE(spoil(TileCoord(-1, -1), 1, 1));
+
+    TerrainWorldRuntime* runtime = world.runtime();
+    ASSERT_TRUE(runtime);
+    ASSERT_TRUE(world.pumpUntil([&] { return runtime->isReady(); }));
+    const std::vector<TileCoord> all = runtime->occupancy().presentTiles();
+    const auto noneInMemory = [&] {
+        return std::none_of(all.begin(), all.end(), [&](const TileCoord& tile) { return runtime->resident(tile) != nullptr; });
+    };
+    ASSERT_TRUE(noneInMemory());
+    int errors = 0;
+    EXPECT_EQ(runtime->store().seamTiles(all, errors), (std::vector<TileCoord>{TileCoord(-2, -2), TileCoord(-1, -2), TileCoord(-2, -1), TileCoord(-1, -1),
+                                                                                TileCoord(0, 0), TileCoord(1, 0)}));
+    EXPECT_EQ(errors, 6) << "a sample counts for each tile that has it";
+    EXPECT_EQ(runtime->store().seamTiles({TileCoord(-2, -2)}, errors).size(), 1u) << "across the corner";
+    EXPECT_TRUE(noneInMemory()) << "a check of the world holds none of the tiles it reads";
+    EXPECT_EQ(runtime->store().seamErrors(TileCoord(0, 0), false), 1);
+    EXPECT_EQ(runtime->store().seamErrors(TileCoord(1, 0), false), 1);
+
+    // an edit that is not saved is what counts, not the file under it
+    const std::shared_ptr<WorldTile> edited = runtime->writable(TileCoord(1, 0));
+    ASSERT_TRUE(edited);
+    edited->setSample(1, 21, fixtureSample(64, 20));
+    EXPECT_TRUE(runtime->store().seamTiles({TileCoord(0, 0), TileCoord(1, 0)}, errors).empty());
+    edited->setSample(1, 30, static_cast<uint16_t>(edited->sample(1, 30) + 77));
+    EXPECT_EQ(runtime->store().seamTiles({TileCoord(0, 0), TileCoord(1, 0)}, errors).size(), 2u);
 }
 
 TEST(TerrainWorldStreaming, QueryEqualsTheTileKernel) {

@@ -15,6 +15,30 @@ namespace {
         return TileCoord(static_cast<int>(tile.x) + dx, static_cast<int>(tile.z) + dz);
     }
 
+    std::shared_ptr<const WorldTile> withHeights(std::shared_ptr<const WorldTile> tile) {
+        return tile && !tile->height.empty() ? tile : nullptr;
+    }
+
+    // The samples a tile shares with its neighbours, read as the tile's own
+    struct TileBorder {
+        explicit TileBorder(const WorldTile& tile): last(tile.height.width - 2) {
+            for (std::vector<uint16_t>& side : sides) side.reserve(static_cast<size_t>(last));
+            for (int k = 1; k <= last; k++) {
+                sides[0].push_back(tile.sample(k, 1));
+                sides[1].push_back(tile.sample(k, last));
+                sides[2].push_back(tile.sample(1, k));
+                sides[3].push_back(tile.sample(last, k));
+            }
+        }
+        uint16_t sample(int i, int j) const {
+            if (j == 1 || j == last) return sides[j == 1 ? 0 : 1][static_cast<size_t>(i - 1)];
+            return sides[i == 1 ? 2 : 3][static_cast<size_t>(j - 1)];
+        }
+
+        int last;
+        std::vector<uint16_t> sides[4];     // the rows at z = 1 and last, the columns at x = 1 and last
+    };
+
     std::shared_ptr<WorldTile> cloneTile(const std::shared_ptr<const WorldTile>& tile) {
         return tile ? std::make_shared<WorldTile>(*tile) : nullptr;
     }
@@ -420,15 +444,49 @@ void TiledMapStore::syncGutters(TileCoord coord) {
 }
 
 int TiledMapStore::seamErrors(TileCoord coord, bool repair) {
-    // held once: a lookup a sample costs more than the comparison
-    std::shared_ptr<const WorldTile> around[3][3];
+    TileRing<WorldTile> around;
     for (int dz = -1; dz <= 1; dz++) {
-        for (int dx = -1; dx <= 1; dx++) {
-            const TileCoord at = offsetCoord(coord, dx, dz);
-            around[dz + 1][dx + 1] = repair ? access->tile(at) : access->resident(at);
-        }
+        for (int dx = -1; dx <= 1; dx++) around[dz + 1][dx + 1] = withHeights(access->tile(offsetCoord(coord, dx, dz)));
     }
-    const std::shared_ptr<const WorldTile> tile = around[1][1];
+    return compareSeams(coord, around, repair);
+}
+
+int TiledMapStore::seamErrorsInMemory(TileCoord coord) {
+    TileRing<WorldTile> around;
+    for (int dz = -1; dz <= 1; dz++) {
+        for (int dx = -1; dx <= 1; dx++) around[dz + 1][dx + 1] = withHeights(access->resident(offsetCoord(coord, dx, dz)));
+    }
+    return compareSeams(coord, around, false);
+}
+
+std::vector<TileCoord> TiledMapStore::seamTiles(const std::vector<TileCoord>& tiles, int& errors) {
+    errors = 0;
+    std::map<uint32_t, std::shared_ptr<const TileBorder>> borders;
+    std::vector<TileCoord> found;
+    for (const TileCoord& coord : tiles) {
+        TileRing<TileBorder> around;
+        for (int dz = -1; dz <= 1; dz++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                const TileCoord at = offsetCoord(coord, dx, dz);
+                if (!access->present(at)) continue;
+                const auto [entry, added] = borders.try_emplace(at.key());
+                if (added) {
+                    if (const std::shared_ptr<const WorldTile> read = withHeights(access->heights(at))) entry->second = std::make_shared<TileBorder>(*read);
+                }
+                around[dz + 1][dx + 1] = entry->second;
+            }
+        }
+        const int count = compareSeams(coord, around, false);
+        if (count == 0) continue;
+        errors += count;
+        found.push_back(coord);
+    }
+    return found;
+}
+
+template<class Tile>
+int TiledMapStore::compareSeams(TileCoord coord, const TileRing<Tile>& around, bool repair) {
+    const std::shared_ptr<const Tile>& tile = around[1][1];
     if (!tile) return 0;
     const int n = worldLattice.tileQuads;
     int errors = 0;
@@ -445,8 +503,8 @@ int TiledMapStore::seamErrors(TileCoord coord, bool repair) {
                 for (int dx = (i == 0 ? -1 : 0); dx <= (i == n ? 1 : 0); dx++) {
                     if (dx == 0 && dz == 0) continue;
                     const TileCoord other = offsetCoord(coord, dx, dz);
-                    const std::shared_ptr<const WorldTile>& theirs = around[dz + 1][dx + 1];
-                    if (!theirs || theirs->height.empty()) continue;
+                    const std::shared_ptr<const Tile>& theirs = around[dz + 1][dx + 1];
+                    if (!theirs) continue;
                     holders.push_back(other);
                     const uint16_t value = theirs->sample(sx - other.x * n + 1, sz - other.z * n + 1);
                     if (value != mine) mismatch = true;
