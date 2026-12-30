@@ -2907,9 +2907,9 @@ bool editor::Exporter::collectWebArtifacts() {
         if (!copyOrFail(src, config.destinationDir / (page ? std::string("index.html") : appName + ext))) return false;
     }
     // an earlier export's page (before index.html), which would load this build's player as if current
-    std::string foldName = appName;
-    std::transform(foldName.begin(), foldName.end(), foldName.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (foldName != "index" && !removeStale(config.destinationDir / (appName + ".html"))) return false;
+    std::string lowerName = appName;
+    std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lowerName != "index" && !removeStale(config.destinationDir / (appName + ".html"))) return false;
 
     if (!copyLicenses()) {
         return false;

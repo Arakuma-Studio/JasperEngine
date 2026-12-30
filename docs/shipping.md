@@ -412,7 +412,9 @@ in the editor on Windows and macOS, whose disks ignore the case, and is missing 
 Linux or the web, or with its content in a pack. The editor warns once per path, with the file's real name,
 when something loads one. An export lists those its scenes and prefabs, scripts, data files, dialogues and UI
 documents name (`W-ASSET-NAME-SPELLING`, up to 20) and goes on. A path a script puts together while the
-game runs is seen only when the editor loads it.
+game runs is seen only when the editor loads it. The same warning names an accented letter stored in another
+form (`ó` as one character, or as `o` and its accent, which files from a Mac may have): only macOS takes one
+for the other.
 
 **What ships and names a file left out** is a build warning, `W-LEFT-OUT-REFERENCE`, in the export's
 result and the Console: "`Main.scene > Screen > videoplayer.clip` names `assets/video/intro.webm`, which
