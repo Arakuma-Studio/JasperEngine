@@ -1,0 +1,253 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+// What a project of an older format tells its developer (editor/ProjectNotices.h): format 2 cut quality
+// on weak, hot and low-memory devices by default. The notice outlives a save, with what the project had;
+// its button writes that back as the project's own in one undo step, for everyone; Dismiss is this user's.
+
+#include <gtest/gtest.h>
+
+#include "Project.h"
+#include "ProjectNotices.h"
+#include "StreamMigrations.h"
+#include "command/CommandHistory.h"
+#include "device/DeviceSettings.h"
+#include "project/ProjectSettings.h"
+#include "support/EditorTestSupport.h"
+#include "support/TestTempDir.h"
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace ProjectNoticesTest_cpp {
+
+using namespace jasperengine;
+using namespace jasperengine::editor;
+namespace fs = std::filesystem;
+
+namespace {
+
+    class ProjectNoticesTest : public ::testing::Test {
+    protected:
+        jasperengine::test::TestTempDir dir{"project-notices"};
+
+        void writeProject(const std::string& text) {
+            std::ofstream(dir.path() / "project.yaml", std::ios::binary) << text;
+        }
+
+        static std::string format2() {
+            std::ifstream file(jasperengine::editor::test::fixture("migrations/project-v2-device-tiers.yaml"), std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        }
+
+        std::string readProject() const {
+            std::ifstream file(dir.path() / "project.yaml", std::ios::binary);
+            return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        }
+
+        static std::vector<std::string> shown(Project& project) {
+            std::vector<std::string> ids;
+            for (const ProjectNotice* notice : project.getNotices().unanswered(project)) ids.push_back(notice->id);
+            return ids;
+        }
+        using Ids = std::vector<std::string>;
+    };
+
+    const char* const DEVICE_QUALITY = "device-quality-off";
+
+}
+
+TEST_F(ProjectNoticesTest, TheButtonBringsBackWhatTheProjectHadAfterASaveToo) {
+    writeProject(format2());
+    {
+        Project project;
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        EXPECT_EQ(shown(project), Ids{DEVICE_QUALITY});
+        ASSERT_TRUE(project.saveProjectFile());
+    }
+    // the new format no longer says which cells were cleared: the notice does
+    const YAML::Node saved = YAML::Load(readProject());
+    ASSERT_EQ(saved["notices"].size(), 1u) << readProject();
+    EXPECT_TRUE(saved["notices"][0]["before"]["tiers"]["mobile"]["low"]["ssao"].IsNull());
+    EXPECT_FALSE(saved["notices"][0]["before"]["tiers"]["mobile"]["low"]["render_scale"].IsDefined()) << "only what a save loses";
+    EXPECT_FALSE(saved["device"]["tiers"]["mobile"]["low"]["ssao"].IsDefined());
+
+    Project project;
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
+    ASSERT_EQ(shown(project), Ids{DEVICE_QUALITY}) << "a save answers nothing";
+    const DeviceSettings loaded = project.settings().getDeviceSettings();
+    ASSERT_TRUE(project.getNotices().restore(project, DEVICE_QUALITY));
+    EXPECT_TRUE(shown(project).empty());
+    const DeviceSettings now = project.settings().getDeviceSettings();
+    const DeviceTierOverrides& low = now.tier(DevicePlatformGroup::Mobile, DeviceTier::Low);
+    EXPECT_EQ(low.get(DeviceOverride::RenderScale), std::optional<float>(0.6f)) << "its own value";
+    EXPECT_FALSE(low.get(DeviceOverride::SSAO).has_value()) << "the cell it had cleared";
+    EXPECT_EQ(low.get(DeviceOverride::LodBias), std::optional<float>(0.5f)) << "an old default";
+    EXPECT_EQ(now.tier(DevicePlatformGroup::Desktop, DeviceTier::Medium).get(DeviceOverride::RenderScale), std::optional<float>(0.85f));
+    EXPECT_FALSE(now.thermalResponse[(size_t)DevicePlatformGroup::Mobile]) << "the response it had turned off";
+    EXPECT_EQ(now.lowMemoryMips, 1);
+    EXPECT_FALSE(YAML::Load(readProject())["notices"].IsDefined()) << "answered for everyone";
+
+    project.getProjectCommandHistory()->undo();
+    EXPECT_EQ(project.settings().getDeviceSettings(), loaded) << "one undo step";
+    project.getProjectCommandHistory()->redo();
+    EXPECT_EQ(project.settings().getDeviceSettings(), now);
+
+    Project again;
+    again.setSkipProjectLock(true);
+    ASSERT_TRUE(again.loadProject(dir.path(), false));
+    EXPECT_TRUE(shown(again).empty());
+    EXPECT_EQ(again.settings().getDeviceSettings(), now);
+}
+
+TEST_F(ProjectNoticesTest, DismissIsThisUsersAnswer) {
+    writeProject("formatVersion: 1\nname: Older\n");
+    {
+        Project project;
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        ASSERT_EQ(shown(project), Ids{DEVICE_QUALITY});
+        const DeviceSettings loaded = project.settings().getDeviceSettings();
+        EXPECT_FALSE(project.getNotices().dismiss(project, "another"));
+        ASSERT_TRUE(project.getNotices().dismiss(project, DEVICE_QUALITY));
+        EXPECT_TRUE(shown(project).empty());
+        EXPECT_EQ(project.settings().getDeviceSettings(), loaded);
+        ASSERT_TRUE(project.saveProjectFile());
+    }
+    {
+        Project again;
+        ASSERT_TRUE(again.loadProject(dir.path(), false));
+        EXPECT_TRUE(shown(again).empty());
+    }
+    // a teammate's checkout: project.yaml without this user's folder
+    fs::remove(ProjectNotices::file(dir.path()));
+    Project teammate;
+    ASSERT_TRUE(teammate.loadProject(dir.path(), false));
+    EXPECT_EQ(shown(teammate), Ids{DEVICE_QUALITY});
+}
+
+TEST_F(ProjectNoticesTest, NoneWhenNothingChangedForTheProject) {
+    writeProject("formatVersion: 3\nname: Current\n");
+    {
+        Project project;
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        EXPECT_TRUE(shown(project).empty());
+    }
+    // the cuts chosen by hand while the notice was open: there is nothing left to bring back
+    writeProject("formatVersion: 2\nname: Chosen\n");
+    Project project;
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
+    ASSERT_EQ(shown(project), Ids{DEVICE_QUALITY});
+    DeviceSettings chosen = project.settings().getDeviceSettings();
+    chosen.applyRecommended();
+    project.settings().setDeviceSettings(chosen);
+    EXPECT_TRUE(shown(project).empty());
+    ASSERT_TRUE(project.saveProjectFile());
+    EXPECT_FALSE(YAML::Load(readProject())["notices"].IsDefined());
+}
+
+// An optional field that came without a new format: a project without it is told, also one of the current
+// format (saved between two builds of it); opening writes nothing, and an answer holds
+TEST_F(ProjectNoticesTest, AMissingFieldRaisesItWhateverTheFormat) {
+    ProjectNotice notice;
+    notice.id = "test-missing-width";
+    notice.text = "The window width has a default now.";
+    notice.button = "Set A Width";
+    notice.setting = "graphics.canvas_width";
+    notice.raisedBy = [](const YAML::Node& root) { return !root["canvasWidth"].IsDefined(); };
+    notice.restore = [](Project& project, const mcp::Json&) { project.settings().setCanvasSize(800, 600); };
+    ProjectNotices::define(notice);
+    struct Forget {
+        ~Forget() { ProjectNotices::define({"test-missing-width"}); }
+    } forget;
+    const std::string current = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Current\n";
+    const auto open = [this](Project& project) {
+        project.setSkipProjectLock(true);
+        return project.loadProject(dir.path(), false);
+    };
+
+    writeProject(current + "canvasWidth: 640\ncanvasHeight: 360\n");
+    Project chosen;
+    ASSERT_TRUE(open(chosen));
+    EXPECT_TRUE(shown(chosen).empty()) << "it has the field";
+
+    writeProject(current);
+    {
+        Project project;
+        ASSERT_TRUE(open(project));
+        EXPECT_EQ(shown(project), Ids{"test-missing-width"});
+        EXPECT_EQ(readProject(), current) << "opening writes nothing";
+        ASSERT_TRUE(project.getNotices().dismiss(project, "test-missing-width"));
+        EXPECT_EQ(readProject(), current) << "neither does Dismiss";
+    }
+    {
+        Project again;
+        ASSERT_TRUE(open(again));
+        EXPECT_TRUE(shown(again).empty()) << "dismissed, though the field is still missing";
+        // the save writes the field, and the notice stays for whoever has not answered
+        ASSERT_TRUE(again.saveProjectFile());
+    }
+    ASSERT_TRUE(YAML::Load(readProject())["canvasWidth"].IsDefined());
+    fs::remove(ProjectNotices::file(dir.path()));
+    Project teammate;
+    ASSERT_TRUE(open(teammate));
+    ASSERT_EQ(shown(teammate), Ids{"test-missing-width"});
+    ASSERT_TRUE(teammate.getNotices().restore(teammate, "test-missing-width"));
+    Project answered;
+    ASSERT_TRUE(open(answered));
+    EXPECT_TRUE(shown(answered).empty()) << "answered for everyone";
+}
+
+// Another feature's notice: its own format, what it stores and its button; one this editor does not know
+// (a newer editor's) is kept as it was
+TEST_F(ProjectNoticesTest, AnotherFeaturesNotice) {
+    ProjectNotice notice;
+    notice.id = "test-canvas-width";
+    notice.format = 2;
+    notice.text = "The canvas is wider now.";
+    notice.button = "Use The Old Width";
+    notice.setting = "graphics.canvas_width";
+    notice.before = [](const YAML::Node& root) { return mcp::Json{{"width", root["canvasWidth"].as<unsigned int>()}}; };
+    notice.pending = [](const Project& project, const mcp::Json& before) {
+        return before.contains("width") && project.settings().getCanvasWidth() != before["width"].get<unsigned int>();
+    };
+    notice.restore = [](Project& project, const mcp::Json& before) {
+        project.settings().setCanvasSize(before["width"].get<unsigned int>(), project.settings().getCanvasHeight());
+    };
+    ProjectNotices::define(notice);
+    // no later test's project gets it
+    struct Forget {
+        ~Forget() { ProjectNotices::define({"test-canvas-width"}); }
+    } forget;
+
+    writeProject("formatVersion: 3\nname: Two\ncanvasWidth: 1280\ncanvasHeight: 720\nnotices:\n"
+                 "  - {id: from-a-newer-editor, before: {some: 1}}\n  - {id: test-canvas-width, before: {width: 640}}\n");
+    Project project;
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
+    EXPECT_EQ(shown(project), Ids{"test-canvas-width"});
+    ASSERT_TRUE(project.getNotices().restore(project, "test-canvas-width"));
+    EXPECT_EQ(project.settings().getCanvasWidth(), 640u);
+    const YAML::Node saved = YAML::Load(readProject());
+    EXPECT_EQ(saved["canvasWidth"].as<unsigned int>(), 640u);
+    ASSERT_EQ(saved["notices"].size(), 1u);
+    EXPECT_EQ(saved["notices"][0]["id"].as<std::string>(), "from-a-newer-editor");
+    EXPECT_EQ(saved["notices"][0]["before"]["some"].as<int>(), 1);
+
+    // the format it belongs to is not older: only device-quality-off is raised for a format 2 project
+    writeProject("formatVersion: 2\nname: Older\ncanvasWidth: 1280\n");
+    Project older;
+    older.setSkipProjectLock(true);
+    ASSERT_TRUE(older.loadProject(dir.path(), false));
+    EXPECT_EQ(shown(older), Ids{DEVICE_QUALITY});
+
+    // a project older than that format without the value it stores (`before` throws) opens as any other
+    writeProject("formatVersion: 1\nname: Oldest\n");
+    Project oldest;
+    oldest.setSkipProjectLock(true);
+    ASSERT_TRUE(oldest.loadProject(dir.path(), false));
+    EXPECT_EQ(shown(oldest), Ids{DEVICE_QUALITY});
+}
+
+}

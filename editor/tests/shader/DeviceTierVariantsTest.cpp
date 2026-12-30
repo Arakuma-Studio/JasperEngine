@@ -66,16 +66,6 @@ namespace {
         return properties;
     }
 
-    // settings whose tiers override nothing (the defaults' Low and Medium cells cleared)
-    DeviceSettings noOverrides(){
-        DeviceSettings settings;
-        for (auto& group : settings.tiers)
-            for (DeviceTierOverrides& tier : group)
-                tier = DeviceTierOverrides();
-        settings.thermalResponse = {false, false, false};
-        return settings;
-    }
-
 }
 
 TEST_F(DeviceTierVariants, ReachableTiersShipTheirVariants){
@@ -84,14 +74,16 @@ TEST_F(DeviceTierVariants, ReachableTiersShipTheirVariants){
     sphere.createSphere(1.0f, 24, 12);
     scene.setSSAOEnabled(true);
 
-    // no tier can change anything: the scene's own variants, no upscale
-    QualityResolver::setSettings(noOverrides());
+    // the defaults, no tier can change anything: the scene's own variants, no upscale
+    QualityResolver::setSettings(DeviceSettings());
     const std::set<ShaderKey> plain = collectTierKeys(scene);
     EXPECT_FALSE(hasUpscale(plain));
 
-    // the default tiers: Low's half render scale and Medium's 0.85 need the upscale, and Low's
+    // the Recommended tiers: Low's half render scale and Medium's 0.85 need the upscale, and Low's
     // SSAO off adds the meshes' variants without it
-    QualityResolver::setSettings(DeviceSettings());
+    DeviceSettings recommended;
+    recommended.applyRecommended();
+    QualityResolver::setSettings(recommended);
     const std::set<ShaderKey> tiered = collectTierKeys(scene);
     EXPECT_TRUE(hasUpscale(tiered)) << "the Low tier's render scale draws through BLIT 'Scl'";
     EXPECT_GT(tiered.size(), plain.size());
@@ -100,7 +92,7 @@ TEST_F(DeviceTierVariants, ReachableTiersShipTheirVariants){
 }
 
 TEST_F(DeviceTierVariants, CortaoKeepsClassicFallbackAndOnlyTheRequestedOptions){
-    QualityResolver::setSettings(noOverrides());
+    QualityResolver::setSettings(DeviceSettings());
     Scene scene;
     scene.setSSAOMethod(SSAOMethod::CORTAO);
     scene.setSSAOQuality(SSAOQuality::MEDIUM);
@@ -136,7 +128,7 @@ TEST_F(DeviceTierVariants, CortaoKeepsClassicFallbackAndOnlyTheRequestedOptions)
 }
 
 TEST_F(DeviceTierVariants, CortaoCapsApplyToPlayWithoutStrippingHigherExportTiers){
-    DeviceSettings settings = noOverrides();
+    DeviceSettings settings;
     settings.tier(DevicePlatformGroup::Desktop, DeviceTier::Medium).set(DeviceOverride::SSAOQuality, 0.0f);
     settings.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).set(DeviceOverride::SSAO, 0.0f);
     QualityResolver::setSettings(settings);
@@ -162,7 +154,7 @@ TEST_F(DeviceTierVariants, CortaoCapsApplyToPlayWithoutStrippingHigherExportTier
 }
 
 TEST_F(DeviceTierVariants, ScriptedCortaoShipsPrefabReceiversAndBothDepthFormsWithoutCavity){
-    QualityResolver::setSettings(noOverrides());
+    QualityResolver::setSettings(DeviceSettings());
     Scene scene;
     scene.setLightState(LightState::ON);
     Scene prefab;
@@ -198,7 +190,7 @@ TEST_F(DeviceTierVariants, ScriptedCortaoShipsPrefabReceiversAndBothDepthFormsWi
 }
 
 TEST_F(DeviceTierVariants, AlwaysOnCavityKeepsOrdinaryDepthOnlyWhenCortaoCanRun){
-    QualityResolver::setSettings(noOverrides());
+    QualityResolver::setSettings(DeviceSettings());
     Scene scene;
     Primitive cube(&scene);
     cube.createBox(1.0f, 1.0f, 1.0f);
@@ -243,7 +235,7 @@ TEST_F(DeviceTierVariants, ThermalStepsOfTheFamiliesThatRespond){
     sphere.createSphere(1.0f, 24, 12);
 
     // no tier lowers the scale, but a Serious thermal step on mobile scales by 0.8
-    DeviceSettings settings = noOverrides();
+    DeviceSettings settings;
     QualityResolver::setSettings(settings);
     EXPECT_FALSE(hasUpscale(collectTierKeys(scene)));
     settings.thermalResponse[(size_t)DevicePlatformGroup::Mobile] = true;
@@ -256,7 +248,7 @@ TEST_F(DeviceTierVariants, ThermalStepsOfTheFamiliesThatRespond){
 // colour of its exposure on the meshes, and the uber pass with its bloom; a scene without the
 // volume ships neither
 TEST_F(DeviceTierVariants, PostProcessingVolumeEffectsShip){
-    QualityResolver::setSettings(noOverrides());
+    QualityResolver::setSettings(DeviceSettings());
     constexpr const char* kCave = "PostProcessingProfiles/collector_cave.postprofile";
     PostProcessingSettings values;
     values.exposure = -2.0f;

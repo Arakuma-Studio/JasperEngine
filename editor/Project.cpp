@@ -7847,6 +7847,7 @@ void editor::Project::Impl::deleteScenes() {
 void editor::Project::Impl::resetConfigs() {
     projectFileSha1.clear();
     recentProjectPath.clear();
+    notices = ProjectNotices();
     if (projectFileList) projectFileList->setProject({}, {}, {});
     scriptTexts = ScriptTexts();
     prefabRefsCache.clear();
@@ -9485,6 +9486,7 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         projectReportScope.reset();
         impl->projectLoadReport = std::move(projectReport);
         logLoadReport(impl->projectLoadReport);
+        impl->notices.load(*this, projectDocument.migration.versionRead, projectNode);
         setUnresolvedSceneStates(workspace.statesForUnresolvedScenes(this));
 
         // unlike the other settings it applies while editing too, textures are shared with Play

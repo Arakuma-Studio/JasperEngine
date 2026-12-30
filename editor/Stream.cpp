@@ -3,6 +3,7 @@
 
 #include "preset/Preset.h"
 #include "Stream.h"
+#include "ProjectNotices.h"
 #include "audio/AudioCookSettings.h"
 #include "util/BuildGlob.h"
 #include "export/AndroidNativeBuild.h"
@@ -3010,6 +3011,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (!device.empty())
             root["device"] = mcp::McpValues::jsonToYaml(device);
     }
+    // what an upgrade changed for this project, until somebody answers (ProjectNotices.h)
+    if (const YAML::Node notices = project->getNotices().encode(*project); notices.IsSequence())
+        root["notices"] = notices;
     {
         const HtmlUiRenderSettings& htmlUiRender = project->settings().getHtmlUiRenderSettings();
         root["htmlUiGlyphAtlasMiB"] = htmlUiRender.glyphAtlasMiB;

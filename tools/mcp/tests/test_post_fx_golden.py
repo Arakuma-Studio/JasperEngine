@@ -255,7 +255,9 @@ async def test_glitch(ed: Editor):
 
 
 async def test_cavity(ed: Editor):
-    ed.require_tools("get_post_processing_status", "set_device_simulation")
+    ed.require_tools("get_post_processing_status", "set_device_simulation", "set_project_settings")
+    await ed.call("set_project_settings", values={"quality.device_tiers.desktop.low": {"cavity_samples": 4},
+                                                  "quality.device_tiers.mobile.low": {"cavity_samples": 4}})
     sid = await start(ed)
     try:
         await show(ed, sid)
@@ -275,7 +277,7 @@ async def test_cavity(ed: Editor):
         check(ed, changed > 0.01, f"Cavity changes the image: {changed:.4f} of the pixels by more than 8")
         compare_golden(ed, "cavity", image)
 
-        # the device tier caps the World samples (Low: 4), never turns Cavity off
+        # the device tier caps the World samples (this Low: 4), never turns Cavity off
         await ed.call("set_device_simulation", tier="low")
         for _ in range(120):
             await ed.call("wait", frames=1)
