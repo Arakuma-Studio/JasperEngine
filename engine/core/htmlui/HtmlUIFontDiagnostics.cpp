@@ -13,6 +13,7 @@
 #include "htmlui/compat/VirtualFiles.h"
 #include "util/FontFace.h"
 #include "util/FontRegistry.h"
+#include "util/STBText.h"
 #include "util/TextShaper.h"
 
 #include <RmlUi/Core/Context.h>
@@ -153,7 +154,7 @@ void HtmlUIFontDiagnostics::update(){
                                 continue;
                         }
                         if (missing)
-                            Log::warn("[HTML UI] %s", toText(diagnostic).c_str());
+                            STBText::logMissingGlyphs("font-family '" + diagnostic.subject + "'", "[HTML UI] " + toText(diagnostic));
                         else
                             Log::verbose("[HTML UI] %s", toText(diagnostic).c_str());
                     }
