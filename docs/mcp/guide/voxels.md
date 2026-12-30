@@ -132,8 +132,8 @@ larger dig at the mouth.
 In Play one edit covers at most 2,000,000 samples on every target. Split a very large one over a few frames.
 
 `over_budget_targets` on `create` and `budgets` in `sample_voxels {mode: "stats"}` compare a volume against
-them. A dimension over Project Settings > Voxels' limit, or a volume heavier than the target's CPU memory, fails
-its export.
+them. A dimension over the limit fails the export. A volume whose file in the build is heavier than the target's CPU
+memory gives the warning `W-VOXEL-MEMORY`: the game will not show it.
 
 ## Errors
 

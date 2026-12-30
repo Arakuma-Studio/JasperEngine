@@ -12,6 +12,7 @@
 #include "texture/TextureEncoders.h"
 #include "voxel/VoxelFile.h"
 
+#include <cstdio>
 #include <memory>
 #include <string_view>
 
@@ -28,6 +29,13 @@ namespace {
         return zstdCompress(std::span<const uint8_t>(bytes, size), out, kZstdLevel, nullptr);
     }
 
+    // one decimal, so a volume just over a limit does not read as equal to it
+    std::string mebibytes(uint64_t bytes) {
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.1f MiB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+        return text;
+    }
+
 }
 
 bool editor::cook::isVoxelVolumeFile(const fs::path& path) {
@@ -37,7 +45,7 @@ bool editor::cook::isVoxelVolumeFile(const fs::path& path) {
 }
 
 bool editor::cook::cookVoxelVolume(std::span<const uint8_t> source, const std::string& name, const VoxelCookOptions& options,
-                           std::vector<uint8_t>& out, std::string& error) {
+                           std::vector<uint8_t>& out, std::string& error, std::string* warning) {
     // no budget here: what binds a file's size is the target's, at its own load
     const voxel::VolumeFileResult info = voxel::readVolumeFileInfo(source);
     if (!info.ok) {
@@ -88,22 +96,22 @@ bool editor::cook::cookVoxelVolume(std::span<const uint8_t> source, const std::s
     save.compress = &compressBlock;
     save.keepGenerator = options.keepGenerator;
     out = voxel::saveVolumeFile(*asset.store, save);
-    if (options.hasTarget) {
-        // what the game does not load it refuses by this check, with the target's memory
+    if (options.hasTarget && warning) {
+        // the game's own check, on the bytes it gets: over the memory it has for voxels it loads nothing
         const VoxelLimits limits = lowerVoxelLimits(voxelTargetLimits(options.target), options.settings);
-        const voxel::VolumeFileResult loads = voxel::readVolumeFileInfo(out, limits.cpuBudget);
-        if (!loads.ok) {
-            error = "Voxel Volume \"" + name + "\" is " + std::to_string(out.size() / (1024 * 1024)) + " MiB, over the " +
-                    std::to_string(limits.cpuBudget / (1024 * 1024)) + " MiB that " + buildPlatformName(options.target) +
-                    " gives voxels, so the game would not load it. Make it smaller, or discard modified blocks.";
-            return false;
+        if (voxel::readVolumeFileInfo(out, limits.cpuBudget).error == voxel::FileError::TooLarge) {
+            const bool lowered = limits.cpuBudget < voxelTargetLimits(options.target).cpuBudget;
+            *warning = "Voxel Volume \"" + name + "\" is " + mebibytes(out.size()) + " in the build, over the " + mebibytes(limits.cpuBudget) + " that " +
+                       buildPlatformName(options.target) + " has for voxels" + (lowered ? " (Project Settings > Voxels > CPU Memory Budget)" : "") +
+                       ": the game will not show it. Make the volume smaller, or use a larger Voxel Size" +
+                       (lowered ? ", or raise that budget." : ".");
         }
     }
     return true;
 }
 
 bool editor::cook::cookVoxelVolumeFile(const fs::path& source, const fs::path& destination, const std::string& name,
-                               const VoxelCookOptions& options, std::string& error) {
+                               const VoxelCookOptions& options, std::string& error, std::string* warning) {
     std::string text;
     if (!DocumentFiles::readBytes(source, text)) {
         error = "Voxel Volume \"" + name + "\" could not be read.";
@@ -111,7 +119,7 @@ bool editor::cook::cookVoxelVolumeFile(const fs::path& source, const fs::path& d
     }
     const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(text.data()), text.size());
     std::vector<uint8_t> cooked;
-    if (!cookVoxelVolume(bytes, name, options, cooked, error)) return false;
+    if (!cookVoxelVolume(bytes, name, options, cooked, error, warning)) return false;
     io::AtomicWriteOptions write;
     write.skipIfUnchanged = true;       // a re-export keeps the build cache's file time
     write.durability = io::Durability::Cache;
