@@ -143,7 +143,7 @@ def archive_mcp_files(tests_dir: Path) -> list[str]:
 
 def gate_verdict(needs: dict, reports: dict[str, dict], jobs: list[str], mcp_job: str, mcp_files: list[str]) -> tuple[bool | None, str]:
     """One nightly's verdict on the archive path: True clean, False not (why), None when it built no archive (every
-    archive job skipped: no release that night). needs: {job: {result} or result}; reports: report.load_reports."""
+    archive job skipped, and no release that stopped on the way). needs: {job: {result} or result}; reports: report.load_reports."""
     def result(job: str) -> str:
         value = needs.get(job)
         value = value.get("result") if isinstance(value, dict) else value
@@ -151,6 +151,8 @@ def gate_verdict(needs: dict, reports: dict[str, dict], jobs: list[str], mcp_job
 
     results = {job: result(job) for job in jobs}
     if results and all(r == "skipped" for r in results.values()):
+        if result("release") in ("failure", "cancelled"):   # (they are skipped then too: no editor to run)
+            return False, f"the release {result('release')} before the archives could be linked"
         return None, "no archive was built (no release this night): the count stands"
     bad = [f"{job} {r}" for job, r in results.items() if r != "success"]
     if bad:

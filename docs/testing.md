@@ -1937,7 +1937,10 @@ it; the next run's `changes` reads it.
   checks (`JASPER_MCP_HEAP_CHECK=1`: the `glibc.malloc.check=3` and `perturb` tunables, `libc_malloc_debug.so`
   preloaded; `tools/mcp/harness.py` `heap_check_env`), so heap damage aborts where it happens; no other run has them. A failure opens or updates the issue
   labelled `nightly`, and the first green run of `main` closes it. When `main` moved, it publishes the prerelease `nightly-YYYYMMDD` (the newest 5
-  are kept); the slow lanes do not hold it back.
+  are kept); the slow lanes do not hold it back. When `decide` ends without an answer no other lane starts. A lane
+  that runs a release editor is skipped when the release did not build it, and the report's "How the jobs ended"
+  lists every failed or cancelled job, the first to end first, with GitHub's own error
+  (`tools/ci/report.py job-errors`): the first is usually the cause of the others.
 - **Who starts the scheduled workflows**: GitHub's `schedule` is best effort (a 03:17 nightly fired 10 h late,
   the next not at all), so a cron job on the CI host (`trigger-scheduled.sh`, outside the repository) dispatches
   `nightly.yml` (03:17 UTC), `mcp-timings-refit.yml` (05:43 UTC) and `images.yml` (Mondays 04:41 UTC) on `main` at
@@ -2151,7 +2154,7 @@ PR or in the queue, about 100 in the nightly).
   title golden ledger compares the merge commit with its base) and the nightly's and the release's
   build jobs (every commit and tag for `git describe`, `filter: blob:none`: the history without the
   old file contents).
-  A whole-tree checkout of `ci.yml` gives up on a download under 1 MB/s for 30 s and fetches again
+  A whole-tree checkout of `ci.yml` and `nightly.yml` gives up on a download under 1 MB/s for 30 s and fetches again
   (`checkout-guard`): GitHub now and then sends one over 9 to 26 min instead of 10 s. After three slow tries
   a second checkout step (`checkout-last`) fetches without the limit; if it fails, the job does.
 
