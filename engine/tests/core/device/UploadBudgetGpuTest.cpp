@@ -36,6 +36,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -433,6 +434,110 @@ TEST(UploadBudgetGpu, QueuedTexturesStopAtTheFramesUploadTime){
         sg_destroy_view(view);
     for (sg_image image : images)
         sg_destroy_image(image);
+}
+
+// Something streams for seconds with the whole budget of each frame, in bytes or in time: a mesh and an Image
+// spawned meanwhile load all the same, the main thread's own upload a frame
+TEST(UploadBudgetGpu, AFullBacklogLeavesTheMainThreadAnUploadAFrame){
+    JASPER_REQUIRE_GPU();
+    test::TestTempDir dir;
+    const std::vector<uint8_t> pixels(16 * 16 * 4, 0x80);
+    for (const bool slow : {false, true}){
+        SCOPED_TRACE(slow ? "the queue takes the frame's time" : "the queue takes the frame's bytes");
+        const std::string run = slow ? "slow" : "bytes";
+        Scene scene;
+        Camera camera(&scene);
+        camera.setPosition(0.0f, 0.0f, 6.0f);
+        camera.setTarget(0.0f, 0.0f, 0.0f);
+        camera.activate();
+        std::vector<std::unique_ptr<Primitive>> spheres;
+        std::vector<std::unique_ptr<Image>> images;
+        // (the first of each has the shaders made)
+        const auto spawn = [&](){
+            const std::string name = run + std::to_string(spheres.size());
+            spheres.push_back(std::make_unique<Primitive>(&scene));
+            spheres.back()->createSphere(0.5f + 0.1f * (float)spheres.size(), 8, 8);
+            spheres.back()->setTexture("backlog-" + name, TextureData(16, 16, (unsigned int)pixels.size(), ColorFormat::RGBA, 4, const_cast<uint8_t*>(pixels.data())));
+            const std::string path = (std::filesystem::path(dir.path()) / (name + ".tga")).string();
+            writeTga(path, 16, (uint8_t)(slow ? 60 + spheres.size() : 40 + spheres.size()));
+            images.push_back(std::make_unique<Image>(&scene));
+            images.back()->setSize(64, 64);
+            images.back()->setTexture(path);
+        };
+        const auto loaded = [&](){
+            return scene.getComponent<MeshComponent>(spheres.back()->getEntity()).loaded && scene.getComponent<UIComponent>(images.back()->getEntity()).loaded;
+        };
+        spawn();
+        Engine::setScene(&scene);
+        Scene* current = &scene;
+        ASSERT_TRUE(test::GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+
+        UploadBudgetScope budget(slow ? 1ull << 30 : 1);
+        std::optional<SlowUploads> slowUploads;
+        if (slow)
+            slowUploads.emplace();
+        std::vector<sg_image> backlog;
+        for (int i = 0; i < 64; i++){
+            sg_image_desc desc = {};
+            desc.width = 16;
+            desc.height = 16;
+            desc.pixel_format = SG_PIXELFORMAT_RGBA8;
+            desc.data.mip_levels[0] = {pixels.data(), pixels.size()};
+            backlog.push_back(SokolCmdQueue::add_command_make_image(desc));
+        }
+        SystemRender::commitQueue();
+        spawn();
+        int frames = 0;
+        while (!loaded() && frames < 200){
+            test::GpuEnvironment::drawFrames(1);
+            frames++;
+        }
+        EXPECT_TRUE(loaded());
+        EXPECT_GT(SystemRender::getDeferredUploadCount(), 0u) << "loaded only once the backlog was done, after " << frames << " frames";
+        while (SystemRender::getDeferredUploadCount() > 0)
+            SystemRender::executeQueue();
+        for (sg_image image : backlog)
+            sg_destroy_image(image);
+        Engine::removeScene(&scene);
+    }
+}
+
+// A spawned copy of a loaded model uploads nothing (its buffers are found by their source, MeshBufferPool):
+// it shows in its first frame, also when the frame's budget is spent
+TEST(UploadBudgetGpu, ACopyOfALoadedModelLoadsPastTheBudget){
+    JASPER_REQUIRE_GPU();
+    Scene scene;
+    Camera camera(&scene);
+    camera.setPosition(0.0f, 0.0f, 6.0f);
+    camera.setTarget(0.0f, 0.0f, 0.0f);
+    camera.activate();
+    const std::shared_ptr<const void> source = std::make_shared<int>(0);
+    std::vector<std::unique_ptr<Primitive>> spheres;
+    const auto spawn = [&](float radius, bool ofTheModel) -> MeshComponent& {
+        spheres.push_back(std::make_unique<Primitive>(&scene));
+        spheres.back()->createSphere(radius, 8, 8);
+        MeshComponent& mesh = scene.getComponent<MeshComponent>(spheres.back()->getEntity());
+        if (ofTheModel){
+            mesh.buffer.setShareSource(source, 1);
+            mesh.indices.setShareSource(source, 2);
+        }
+        return mesh;
+    };
+    spawn(0.5f, true);
+    Engine::setScene(&scene);
+    Scene* current = &scene;
+    ASSERT_TRUE(test::GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+
+    UploadBudgetScope budget(1);
+    spawn(0.6f, false);
+    spawn(0.7f, false);
+    spawn(0.5f, true);
+    test::GpuEnvironment::drawFrames(1);
+    const auto loaded = [&](size_t i){ return scene.getComponent<MeshComponent>(spheres[i]->getEntity()).loaded; };
+    EXPECT_FALSE(loaded(2)) << "the budget is spent";
+    EXPECT_TRUE(loaded(3)) << "the copy";
+    EXPECT_TRUE(test::GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+    Engine::removeScene(&scene);
 }
 
 // What the scene shows and loads again (a setting that changes every variant) comes back in the frame it was

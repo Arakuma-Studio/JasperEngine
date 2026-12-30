@@ -44,7 +44,9 @@ std::atomic<size_t> SokolCmdQueue::m_deferred = 0;
 std::atomic<uint64_t> SokolCmdQueue::m_last_frame_bytes = 0;
 std::atomic<uint64_t> SokolCmdQueue::m_frame_upload_bytes = 0;
 double SokolCmdQueue::m_frame_upload_ms = 0.0;
+double SokolCmdQueue::m_frame_queue_ms = 0.0;
 double SokolCmdQueue::m_frame_upload_limit_ms = SokolCmdQueue::FRAME_UPLOAD_MS;
+bool SokolCmdQueue::m_frame_upload_main = false;
 bool SokolCmdQueue::m_frame_upload_full = false;
 uint64_t SokolCmdQueue::m_frame_upload_commit = 0;
 
@@ -215,6 +217,7 @@ void SokolCmdQueue::run_backlog(uint64_t budget)
 	m_run.clear();
 	select_commands(m_backlog, budget, m_run);
 	uint64_t bytes = 0;
+	const double msBefore = m_frame_upload_ms;
 	for (size_t i = 0; i < m_run.size(); i++)
 	{
 		const uint64_t size = upload_bytes(m_run[i]);
@@ -239,6 +242,7 @@ void SokolCmdQueue::run_backlog(uint64_t budget)
 			run_command(m_run[i]);
 		}
 	}
+	m_frame_queue_ms += m_frame_upload_ms - msBefore;
 	// what they uploaded is the GPU's now
 	m_run.clear();
 	m_last_frame_bytes.store(bytes, std::memory_order_relaxed);
@@ -396,12 +400,14 @@ uint64_t SokolCmdQueue::get_last_frame_upload_bytes()
 bool SokolCmdQueue::take_frame_upload(uint64_t bytes)
 {
 	follow_commits();
-	// as select_commands: the frame's first upload runs whatever its size
+	// the main thread's first runs whatever its size and the queue's bytes: a long backlog would
+	// keep a load waiting until it ends
 	const uint64_t spent = m_frame_upload_bytes.load(std::memory_order_relaxed);
-	if (spent > 0 && (spent + bytes > m_upload_budget.load(std::memory_order_relaxed) || frame_upload_time_spent()))
+	if (m_frame_upload_main && (spent + bytes > m_upload_budget.load(std::memory_order_relaxed) || frame_upload_time_spent()))
 		m_frame_upload_full = true;
 	if (m_frame_upload_full)
 		return false;
+	m_frame_upload_main = m_frame_upload_main || bytes > 0;
 	m_frame_upload_bytes.store(spent + bytes, std::memory_order_relaxed);
 	return true;
 }
@@ -410,6 +416,8 @@ void SokolCmdQueue::begin_frame_uploads()
 {
 	m_frame_upload_bytes.store(0, std::memory_order_relaxed);
 	m_frame_upload_ms = 0.0;
+	m_frame_queue_ms = 0.0;
+	m_frame_upload_main = false;
 	m_frame_upload_full = false;
 	m_frame_upload_commit = SystemRender::getFrameCount();
 }
@@ -423,13 +431,14 @@ void SokolCmdQueue::follow_commits()
 bool SokolCmdQueue::has_frame_upload_room()
 {
 	follow_commits();
-	return !m_frame_upload_full && (m_frame_upload_bytes.load(std::memory_order_relaxed) == 0 || !frame_upload_time_spent());
+	return !m_frame_upload_full && (!m_frame_upload_main || !frame_upload_time_spent());
 }
 
 bool SokolCmdQueue::has_frame_upload_time()
 {
 	follow_commits();
-	return !frame_upload_time_spent();
+	// (a frame the queue filled leaves the main thread one)
+	return m_frame_upload_ms <= m_frame_queue_ms || !frame_upload_time_spent();
 }
 
 void SokolCmdQueue::add_frame_upload_ms(double ms)

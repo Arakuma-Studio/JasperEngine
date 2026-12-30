@@ -231,8 +231,8 @@ namespace jasperengine {
 		static uint64_t get_last_frame_upload_bytes();
 		// a texture or a mesh's buffer the main thread makes now of `bytes` (a load that tries again
 		// next frame: Texture::BudgetedUploads, MeshBufferPool::createRender): true and counted while
-		// this frame's uploads, the queue's included, leave room in the budget (the frame's first
-		// upload whatever its size); once one waits, the later ones of the frame wait too
+		// this frame's uploads, the queue's included, leave room in the budget. The main thread's first
+		// of a frame runs whatever its size and the queue's; once one waits, the frame's later ones do too
 		static bool take_frame_upload(uint64_t bytes);
 		// false once a load of this frame was refused or the frame's uploads took
 		// FRAME_UPLOAD_MS: a load asks before it reads and decodes what it would upload
@@ -305,6 +305,9 @@ namespace jasperengine {
 		static std::atomic<uint64_t> m_frame_upload_bytes;
 		// the main thread's: what they took, and whether a load was refused (the later ones wait too)
 		static double m_frame_upload_ms;
+		// the queue's part of it, and whether the main thread made an upload of its own
+		static double m_frame_queue_ms;
+		static bool m_frame_upload_main;
 		static double m_frame_upload_limit_ms;
 		static bool m_frame_upload_full;
 		// the commit count they are of: a view drawn without the queue (the HTML UI's tests) starts anew too

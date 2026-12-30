@@ -8432,8 +8432,9 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
 
         if (!bufferRender->isCreated()) {
             const bool mayWait = Texture::BudgetedUploads::active() && !Engine::isAsyncThread();
-            // (asked first: the pool hashes the bytes)
-            if (mayWait && !SystemRender::hasFrameUploadRoom()) {
+            // asked first where the pool would hash the bytes. A copy of a loaded model needs no upload:
+            // the pool finds its buffers by their source
+            if (mayWait && !buf.second->hasShareSource() && !SystemRender::hasFrameUploadRoom()) {
                 buffersDeferred = true;
                 continue;
             }

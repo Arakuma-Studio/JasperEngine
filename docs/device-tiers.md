@@ -194,11 +194,13 @@ bytes, the queue's uploads counted first: the textures and buffers of the meshes
 the UI elements, points and sky, and the images of HTML UI documents. Past them an object's load
 waits for the next frame, as for a texture still loading, and the files of the textures that wait
 are not read or decoded either, so a scene's first frame does not make everything at once (an Image
-whose Rect Transform has no size still decodes at once: its layout takes the texture's). The frame's
-first upload goes whatever its size.
+whose Rect Transform has no size still decodes at once: its layout takes the texture's). The main
+thread's first upload of a frame goes whatever its size and whatever the queue uploaded: an object
+spawned while something else streams for seconds still loads, one upload a frame. What another object
+already has on the GPU (a second copy of a model) needs no upload and does not wait.
 
 A frame's uploads also stop once they took 50 ms, for a device whose driver or decodes are too slow
-for the bytes: one always runs. There is no time limit with a fixed frame delta
+for the bytes: one of the queue's and one of the main thread's always run. There is no time limit with a fixed frame delta
 (`Engine.fixedDeltatime`), whose frames do not depend on the clock.
 
 An object on screen that loads again (a setting that changes its shaders) does so whole in one

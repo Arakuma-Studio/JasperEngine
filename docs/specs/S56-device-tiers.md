@@ -234,7 +234,8 @@ Out of scope:
   bullet), and cooked textures already stream small-first (S14's progressive tail).
 - **R8's budget covers the main thread's scene loads too** (#1365), not the queue only: the first load
   of a mesh, UI element, points or sky object, and the images of HTML UI documents, take their bytes
-  from the frame's budget and try again next frame past it (`SystemRender::takeFrameUploadBudget`). A
+  from the frame's budget and try again next frame past it (`SystemRender::takeFrameUploadBudget`). The
+  main thread's first upload of a frame always goes, so a long backlog of the queue never keeps a load waiting. A
   frame's uploads also stop after `SokolCmdQueue::FRAME_UPLOAD_MS`, decodes included, except with a
   fixed frame delta. Test: `UploadBudgetGpu`. What an explicit call creates stays in that call:
   routing it through the queue would change every synchronous creation's contract.
