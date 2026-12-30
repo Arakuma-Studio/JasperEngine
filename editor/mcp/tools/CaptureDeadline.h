@@ -18,12 +18,16 @@ namespace jasperengine::editor::mcp {
     // kMaxMs in all ends it too, before a client's 120 s wait for the reply (docs/mcp/cli.md). The
     // waits are checked once an editor frame: an editor drawing no frames answers once it draws again.
     // A stopped view is shot after kReadyFrames good frames in a row (viewReady). The default time
-    // never ends on a good frame: the frames left are drawn, or the next bad one gives up.
+    // never ends on a good frame: the frames left are drawn, or the next bad one gives up. Nor does it
+    // end while the rest of the content settles (contentReady), which ends by itself (#1629).
     struct CaptureDeadline {
         static constexpr long long kMaxMs = 110000;
         // room for the good frames in a row a settled view needs once its work stopped
         static constexpr int kStalledFrames = 10;
         static constexpr int kReadyFrames = 3;
+        // how long a shot waits for the rest of its content once nothing it always waits for loads
+        // (objects, HTML UI documents drawn once, stateful effects replaying: some never report it)
+        static constexpr long long kSettleMs = 6000;
 
         long long limitMs = 30000;
         bool explicitLimit = true;
@@ -37,6 +41,12 @@ namespace jasperengine::editor::mcp {
         int mostReadyFrames = 0;
         int lastUnreadyFrame = 0;
         std::string lastUnmet;
+        // the rest of the content (contentReady): the time waited for it so far, the last of the
+        // view's frames that waited and when, and whether the shot goes on without it
+        long long settledMs = 0;
+        int settleFrame = -1;
+        long long settleFrameMs = 0;
+        bool stillSettling = false;
 
         void start(long long nowMs, uint64_t stamp) {
             startMs = nowMs;
@@ -45,11 +55,28 @@ namespace jasperengine::editor::mcp {
             lastProgressMs = nowMs;
         }
 
+        // whether the content of the frame viewReady judges next can be shot: nothing it always waits
+        // for loads, and the rest is loaded or was waited for kSettleMs. The time of a load is not
+        // the rest's: an object that waits behind a slow texture still gets its own
+        bool contentReady(bool loading, bool contentLoaded, long long nowMs) {
+            stillSettling = false;
+            if (loading || contentLoaded) return !loading;
+            if (settling()) settledMs += nowMs - settleFrameMs;
+            if (settledMs >= kSettleMs) return stillSettling = true;
+            settleFrame = frames + 1;
+            settleFrameMs = nowMs;
+            return false;
+        }
+
+        // the last frame judged waited for the rest of its content
+        bool settling() const { return settleFrame == frames; }
+
         // a view's own frames start: what stalled before them (the wait for the shaders of any view)
         // does not count against it
         void startView() {
             stalledFrames = 0;
             frames = readyFrames = mostReadyFrames = lastUnreadyFrame = 0;
+            settleFrame = -1;
             lastUnmet.clear();
         }
 
@@ -79,7 +106,7 @@ namespace jasperengine::editor::mcp {
                 return waited >= limitMs;
             if (waited >= kMaxMs)
                 return true;
-            return waited >= limitMs && stalledFrames >= kStalledFrames && readyFrames == 0;
+            return waited >= limitMs && stalledFrames >= kStalledFrames && readyFrames == 0 && !settling();
         }
 
         // the longest a wait may be armed for (each one re-checks expired() every frame)
