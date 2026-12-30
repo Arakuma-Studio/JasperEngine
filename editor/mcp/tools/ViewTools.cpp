@@ -2757,6 +2757,10 @@ void configureGameViewTool(const CallPtr& call) {
         EventTrace::setDrawLines(settings.eventLines);
         changed.push_back("event_lines");
     }
+    if (args.contains("play_as_release")) {
+        settings.playAsRelease = args.value("play_as_release", false);
+        changed.push_back("play_as_release");
+    }
     // the Game view's Culling toggle: Simulation Culling and Culling Group spheres, every playing scene
     if (args.contains("culling_debug")) {
         settings.cullingDebug = args.value("culling_debug", false);
@@ -2918,6 +2922,7 @@ void replyGameViewSettings(const CallPtr& call, const std::vector<std::string>& 
         {"pixel_scale", settings.pixelScale},
         {"maximize_on_play", settings.maximizeOnPlay},
         {"maximized", gw->isMaximizedNow()},
+        {"play_as_release", settings.playAsRelease},
         {"show_stats", settings.showStats},
         {"simulate_touch", project->settings().isSimulateTouch()},
         {"input_scheme", project->settings().getInputSchemeOverride()},
@@ -3143,6 +3148,7 @@ void registerViewTools(McpRegistry& registry) {
             {"scale", number("", 1, 5)},
             {"pixel_scale", integer("Pixel Perfect scale; 0 auto.", 0, 8)},
             {"maximize_on_play", boolean("")},
+            {"play_as_release", boolean("The next Play is no development build.")},
             {"show_stats", boolean("")},
             {"simulate_touch", boolean("")},
             {"input_scheme", stringEnum("", {"auto", "keyboard_mouse", "gamepad", "touch"})},

@@ -595,7 +595,7 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 | `dynamicBatching` | rw | Dynamic Batching (Project Settings > Graphics, on by default): consecutive Sprites, small meshes and UI elements that share a material draw as one draw call, the same image. Starts from the project's setting and goes back to it when Play stops (`jasper://docs/profiling`, Dynamic Batching) |
 | `isFocused` | ro | Unity's `Application.isFocused` (true at start) |
 | `isVisible` | ro | false while the window can't be seen: the game updates without drawing (true at start, always on Android and iOS) |
-| `isDevelopmentBuild` | ro | Unity's `Debug.isDebugBuild`: true in the editor's Play and in exports built with the Debug build type |
+| `isDevelopmentBuild` | ro | Unity's `Debug.isDebugBuild`: true in the editor's Play (the Game view's Play as Release: false) and in exports built with the Debug build type |
 | `systemTime` | ro | |
 | `canvasWidth`, `canvasHeight` | ro | current canvas, never 0: in `init()` the first frame's layout where the screen is known before the view (desktop windows, web, iOS); on Android the project size, and `onCanvasChanged` fires before the first `onUpdate` when the window differs |
 | `preferredCanvasWidth`, `preferredCanvasHeight` | ro | project canvas size |

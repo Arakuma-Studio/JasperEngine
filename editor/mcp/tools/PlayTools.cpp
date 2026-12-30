@@ -1851,6 +1851,10 @@ ToolResult playStartResult(McpContext& ctx, const McpJob& job, bool screenshotLa
     }
     if (job.status() == JobStatus::Succeeded) {
         text = job.message() + " Started in " + std::to_string(data.value("startup_seconds", 0.0)).substr(0, 5) + " s." + savesText;
+        if (Engine::isPlayAsRelease()) {
+            data["as_release"] = true;
+            text += " It plays as a release build (the Game view's Play as Release): no development-build tools.";
+        }
         if (data.contains("audio_capture_error")) text += " Audio capture failed: " + data["audio_capture_error"].get<std::string>() + ".";
         if (AudioCapture::isActive()) {
             data["audio_capture"] = {{"session", AudioCapture::sessionId()}, {"next", "play stop gives the numbers; audio_session report (group audio) reads them"}};
@@ -2585,7 +2589,9 @@ std::string consoleResultText(const Json& command) {
         if (command.contains("usage")) text += " Usage: " + command.value("usage", "");
         if (status == "unknown") text += " eval_lua {command: \"help\"} lists the commands.";
         if (status == "disabled")
-            text += " Turn them on: set_project_settings {values: {\"debug.console_commands\": \"development\"}}.";
+            text += Engine::isPlayAsRelease()
+                ? " This Play is a release build: configure_game_view {play_as_release: false}, then play again."
+                : " Turn them on: set_project_settings {values: {\"debug.console_commands\": \"development\"}}.";
         if (command.contains("log") && command["log"].is_array())
             for (const Json& entry : command["log"]) text += "\n" + entry.value("level", "") + ": " + entry.value("message", "");
     }

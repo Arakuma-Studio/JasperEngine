@@ -1487,6 +1487,14 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
         saveSettings();
     });
 
+    addToggle(settings.playAsRelease || named ? "Release##GameAsRelease" : ICON_FA_BOX_ARCHIVE "##GameAsRelease", "Play as Release", settings.playAsRelease,
+              "Play as Release: the next Play is no development build, as the game players get. Engine.isDevelopmentBuild is false; the debug "
+              "overlay, console commands and Debug Draw are off unless Project Settings > Debug turns them on for all builds. Breakpoints still pause.",
+              settings.playAsRelease ? 90 : 28, true, [this] {
+        settings.playAsRelease = !settings.playAsRelease;
+        saveSettings();
+    });
+
     addToggle(named ? "Maximize On Play##GameMaximize" : ICON_FA_MAXIMIZE "##GameMaximize", "Maximize On Play", settings.maximizeOnPlay,
               "Maximize On Play: fill the editor with the Game view while playing", maximizedShown ? 98 : 75, true, [this] {
         settings.maximizeOnPlay = !settings.maximizeOnPlay;

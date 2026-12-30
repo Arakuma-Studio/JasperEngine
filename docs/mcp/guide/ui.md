@@ -328,7 +328,8 @@ arguments change it. They are editor preferences, not undoable, and not saved wi
   jasper://docs/atmosphere); `physics_debug` (collider and joint wireframes in Play) and
   `physics_debug_contacts` (jasper://docs/physics); `network: "offline"` makes HTTP requests
   and sockets outside localhost fail with `offline` in Play (jasper://docs/networking),
-  `maximize_on_play`, `show_stats`.
+  `maximize_on_play`, `show_stats`. `play_as_release` makes every later Play one of the game players get: no
+  development build (`jasper://docs/debugging` 1).
 
 ## Which canvas a UI number is for
 
