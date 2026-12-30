@@ -38,6 +38,7 @@ namespace {
             case BackupKind::Untitled: return "untitled";
             case BackupKind::Prefab: return "prefabs";
             case BackupKind::Voxel: return "voxels";
+            case BackupKind::Code: return "code";
         }
         return "scenes";
     }
@@ -142,7 +143,11 @@ fs::path SceneBackups::root(const fs::path& projectPath) {
 fs::path SceneBackups::backupPath(const fs::path& projectPath, BackupKind kind, const fs::path& source, uint32_t sceneId) {
     if (kind == BackupKind::Untitled)
         return root(projectPath) / kindDirectory(kind) / (std::to_string(sceneId) + ".scene");
-    return root(projectPath) / kindDirectory(kind) / source.lexically_normal();
+    fs::path backup = root(projectPath) / kindDirectory(kind) / source.lexically_normal();
+    // (a .json the Code Editor has open is not another backup's sidecar)
+    if (kind == BackupKind::Code)
+        backup += ".backup";
+    return backup;
 }
 
 fs::path SceneBackups::sidecarPath(const fs::path& backup) {
@@ -262,7 +267,7 @@ SceneBackupInfo SceneBackups::scan(const fs::path& projectPath, const fs::path& 
 
 std::vector<SceneBackupInfo> SceneBackups::list(const fs::path& projectPath) {
     std::vector<SceneBackupInfo> backups;
-    for (const BackupKind kind : {BackupKind::Scene, BackupKind::Untitled, BackupKind::Prefab}) {
+    for (const BackupKind kind : {BackupKind::Scene, BackupKind::Untitled, BackupKind::Prefab, BackupKind::Code}) {
         forEachBackup(projectPath, kind, [&](SceneBackupInfo& info) {
             if (info.kind == BackupKind::Untitled) {
                 info.status = !writtenHere(info) && writerRuns(info) ? BackupStatus::None : BackupStatus::Usable;
@@ -290,7 +295,7 @@ std::vector<SceneBackupInfo> SceneBackups::orphanedUntitled(const fs::path& proj
 size_t SceneBackups::removeWrittenByThisRun(const fs::path& projectPath) {
     // (a volume's copies are its scene's, and no listing shows them)
     std::vector<fs::path> written;
-    for (const BackupKind kind : {BackupKind::Scene, BackupKind::Untitled, BackupKind::Prefab, BackupKind::Voxel}) {
+    for (const BackupKind kind : {BackupKind::Scene, BackupKind::Untitled, BackupKind::Prefab, BackupKind::Voxel, BackupKind::Code}) {
         forEachBackup(projectPath, kind, [&](SceneBackupInfo& info) {
             if (writtenHere(info)) written.push_back(info.backup);
         });
