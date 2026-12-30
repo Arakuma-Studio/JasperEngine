@@ -88,6 +88,14 @@ namespace jasperengine::editor{
 
         float getZoom() const;
         void setZoom(float zoom);
+
+        // Puts the view's corner at x, y, looking straight at the scene plane. The 2D view never
+        // turns: a corner moved without what it looks at tilts it, and each pan or zoom then slides
+        // it along the tilt, off the sprites and past the clip planes
+        void setViewCorner(float x, float y);
+        // The camera a workspace entry was read into, with its zoom (0: none stored), made this
+        // view's again: entries saved while the view could tilt hold a turned camera
+        void restoreView(float storedZoom);
     };
 
 }

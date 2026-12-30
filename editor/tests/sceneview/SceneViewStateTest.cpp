@@ -3,15 +3,26 @@
 
 // S26 R36 (AC20): the Scene view's workspace.yaml keys. An older entry loads with today's
 // behaviour (the fly speed offset migrated), unknown keys survive a save, and GameObjects that
-// are gone are not written back.
+// are gone are not written back. A 2D view saved turned (Pixel Zoom moved its camera without what it
+// looks at, #1763) opens straight, and a bookmark of such a view recalls straight.
 
 #include "Workspace.h"
+#include "sceneview/SceneViewController.h"
 #include "sceneview/SceneViewState.h"
 #include "support/EditorTestSupport.h"
+#include "support/TestTempDir.h"
 
 #include "Scene.h"
+#include "component/CameraComponent.h"
+#include "object/Camera.h"
+#include "render/SceneRender2D.h"
 
 #include <gtest/gtest.h>
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <string>
 
 namespace SceneViewStateTest_cpp {
 
@@ -179,6 +190,70 @@ TEST(Workspace, SceneFileBytesUnchanged) {
         checked++;
     }
     EXPECT_GT(checked, 0);
+}
+
+namespace {
+
+    // the view looks straight at the scene plane, its corner at x, y and the plane inside its clips
+    void expectStraight(const SceneProject& scene, float x, float y, const char* when) {
+        const Camera* camera = scene.sceneRender->getCamera();
+        const Vector3 position = camera->getPosition();
+        const Vector3 target = camera->getTarget();
+        EXPECT_FLOAT_EQ(position.x, x) << when;
+        EXPECT_FLOAT_EQ(position.y, y) << when;
+        EXPECT_FLOAT_EQ(target.x, position.x) << when << ": the view is turned";
+        EXPECT_FLOAT_EQ(target.y, position.y) << when << ": the view is turned";
+        EXPECT_GT(position.z, target.z) << when;
+        EXPECT_LT(std::abs(position.z), camera->getFarClip()) << when << ": the scene plane is past the clip planes";
+        EXPECT_FLOAT_EQ(camera->getUp().y, 1.0f) << when;
+    }
+
+}
+
+TEST(Workspace, ATurned2DViewOpensStraight) {
+    jasperengine::test::TestTempDir dir("turned-2d-view");
+    std::filesystem::create_directories(Workspace::getUserDirectory(dir.path()));
+    std::ofstream(dir.path() / "project.yaml") << "name: Turned\nscenes:\n  - filepath: Main.scene\n";
+    std::ofstream(dir.path() / "Main.scene") << "id: 77\nname: Main\nsceneType: scene_2d\nscene:\n  backgroundColor: [0, 0, 0, 1]\nentities: []\n";
+    // what a few wheel notches with Pixel Zoom saved: x, y off the target's, z slid along the tilt
+    std::ofstream(Workspace::getWorkspaceFile(dir.path())) <<
+        "scenes:\n"
+        "  Main.scene:\n"
+        "    cameraSettings:\n"
+        "      easing: false\n"
+        "    editorCamera:\n"
+        "      type: ortho\n"
+        "      position: [-3168, -1760, -12661]\n"
+        "      target: [-3169.2, -1764.8, -12662]\n"
+        "      up: [0, 1, 0]\n"
+        "      nearClip: -10000\n"
+        "      farClip: 10000\n"
+        "      zoom: 8\n";
+
+    Project project;
+    editor::test::useProjectPaths(&project);
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
+    ASSERT_FALSE(project.getScenes().empty());
+    SceneProject& scene = project.getScenes().front();
+    ASSERT_TRUE(scene.sceneRender);
+    ASSERT_EQ(scene.sceneType, SceneType::SCENE_2D);
+    EXPECT_FLOAT_EQ(static_cast<SceneRender2D*>(scene.sceneRender)->getZoom(), 8.0f) << "the workspace entry was read";
+    expectStraight(scene, -3168.0f, -1760.0f, "opened");
+
+    SceneViewController view(&project);
+    CameraBookmark& bookmark = scene.viewState.bookmarks[1];
+    bookmark.defined = true;
+    bookmark.pose.position = Vector3(40.0f, 24.0f, -12661.0f);
+    bookmark.pose.target = Vector3(43.0f, 20.0f, -12662.0f);
+    bookmark.pose.orthographic = true;
+    bookmark.pose.orthoSize = 0.5f;
+    std::string error;
+    ASSERT_TRUE(view.recallBookmark(scene, 1, error)) << error;
+    expectStraight(scene, 40.0f, 24.0f, "recalled");
+    EXPECT_FLOAT_EQ(static_cast<SceneRender2D*>(scene.sceneRender)->getZoom(), 0.5f);
+
+    editor::test::closeProject(project);
 }
 
 }  // namespace SceneViewStateTest_cpp
