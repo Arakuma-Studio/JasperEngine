@@ -170,6 +170,14 @@ namespace jasperengine{
         static void beginFrame();   // Engine::runFrame
         // cached on the first call after setup (defaults before it)
         static const RenderFeatures& getFeatures();
+        // Leaves out of getFeatures what a browser or an old phone may not have (withoutOptionalFeatures):
+        // the editor's device simulation (Device::setSimulation). What asks getFeatures falls back as on
+        // such a device; the driver, its speed and its shader precision stay this one's
+        static void simulateBasicFeatures(bool on);
+        static bool isSimulatingBasicFeatures();
+        // this device's own, whatever is simulated: for the editor's tools
+        static const RenderFeatures& getDeviceFeatures();
+        static RenderFeatures withoutOptionalFeatures(const RenderFeatures& features);
         // whether the swapchain's depth buffer has a stencil plane: every platform asks for one,
         // and says so when it did not get it (a WebGL canvas, an EGL config without one); the
         // Outline then draws its camera offscreen (S94 F-PB2). Tests set it to try that path

@@ -246,7 +246,7 @@ async def test_device_simulation_in_play(ed: Editor):
 
     out = await ed.call("set_device_simulation", tier="low", platform="mobile")
     ed.check_eq(out["playing"], False)
-    ed.check_eq(out["simulation"], {"tier": "low", "platform": "android", "thermal_state": "device", "frame_rate": 0}, "mobile: Android without a simulated phone")
+    ed.check_eq(out["simulation"], {"tier": "low", "platform": "android", "thermal_state": "device", "frame_rate": 0, "graphics": "device"}, "mobile: Android without a simulated phone")
     info = await ed.call("get_device_info")
     ed.check_eq(info["tier_applied"], False, "a simulation applies in Play only")
 
@@ -326,6 +326,10 @@ async def test_device_simulation_in_play(ed: Editor):
     ed.check_eq(info["simulation"]["tier"], "medium", "the toolbar keeps its choice for the next Play")
     await ed.call("set_device_simulation", tier="auto", platform="auto", thermal_state="device")
     await ed.check_error("set_device_simulation", tier="extreme")
+    out = await ed.call("set_device_simulation", graphics="basic")
+    ed.check_eq(out["simulation"]["graphics"], "basic")
+    await ed.check_error("set_device_simulation", graphics="webgl1")
+    await ed.call("set_device_simulation", graphics="device")
 
     # the project's Fixed Resolution in the running game, a script's for the rest of the run, and a scene's own; the Game
     # view is maximized, so the Scene view does not draw and cannot set anything for it

@@ -374,6 +374,7 @@ void Device::setSimulation(const DeviceSimulation& simulation){
     if (simulation == previous)
         return;
     deviceRunState().simulation = simulation;
+    SystemRender::simulateBasicFeatures(simulation.basicGraphics);
     applyTier();
     // the frame pacing follows both, also between two platforms of one tier table
     if (simulation.platform != previous.platform || simulation.frameRate != previous.frameRate)
@@ -410,6 +411,7 @@ void Device::resetSession(){
     DeviceRunState& s = deviceRunState();
     s.setTier.reset();
     s.simulation = DeviceSimulation();
+    SystemRender::simulateBasicFeatures(false);
     s.thermal = (ThermalState)devicePlatformThermal.load(std::memory_order_relaxed);
     s.response = ThermalState::Nominal;
     s.lowMemoryCount = 0;

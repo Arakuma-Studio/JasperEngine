@@ -190,6 +190,8 @@ struct GameViewSettings {
     int deviceThermal = -1;
     // Play's frames per second at most (0 Auto: the simulated platform's)
     int deviceFrameRate = 0;
+    // Play without the GPU features a browser or an old phone may not have
+    bool deviceBasicGraphics = false;
     // device simulation (window/DeviceProfiles.h): a profile id ("" = none), how it is turned
     // (ScreenOrientation) and the simulated language (BCP 47, "" = the system's)
     std::string device;
@@ -216,7 +218,7 @@ struct GameViewSettings {
             && playAsRelease == other.playAsRelease
             && atmosphereQuality == other.atmosphereQuality
             && deviceTier == other.deviceTier && devicePlatform == other.devicePlatform && deviceThermal == other.deviceThermal
-            && deviceFrameRate == other.deviceFrameRate
+            && deviceFrameRate == other.deviceFrameRate && deviceBasicGraphics == other.deviceBasicGraphics
             && device == other.device && orientation == other.orientation && language == other.language
             && resolution == other.resolution && resolutionWidth == other.resolutionWidth
             && resolutionHeight == other.resolutionHeight && resolutionDpi == other.resolutionDpi

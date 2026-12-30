@@ -686,7 +686,9 @@ TEST_F(PlatformServicesTest, ASimulatedPlatformLimitsTheFrameRate) {
         simulation.frameRate = c.frameRate;
         const uint32_t revision = QualityResolver::getRevision();
         Device::setSimulation(simulation);
-        if (c.platform || c.frameRate > 0) EXPECT_NE(QualityResolver::getRevision(), revision) << c.name << ": the next frame applies it";
+        if (c.platform || c.frameRate > 0) {
+            EXPECT_NE(QualityResolver::getRevision(), revision) << c.name << ": the next frame applies it";
+        }
         Engine::setVSyncCount(c.vsync);
         EXPECT_DOUBLE_EQ(Engine::getFramePacing().limiterFps, c.limiter) << c.name;
         EXPECT_EQ(Engine::getFramePacing().swapInterval, alone.swapInterval) << c.name;

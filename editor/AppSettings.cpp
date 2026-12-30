@@ -548,6 +548,7 @@ bool AppSettings::applySettings(const YAML::Node& node) {
                     else if (family == 2) gameViewSettings.devicePlatform = (int)jasperengine::Platform::Web;
                 }
                 if (gameNode["simulated_frame_rate"]) gameViewSettings.deviceFrameRate = std::clamp(gameNode["simulated_frame_rate"].as<int>(), 0, 1000);
+                if (gameNode["simulated_graphics"]) gameViewSettings.deviceBasicGraphics = gameNode["simulated_graphics"].as<std::string>() == "basic";
                 if (gameNode["device"]) gameViewSettings.device = gameNode["device"].as<std::string>();
                 if (gameNode["orientation"]) gameViewSettings.orientation = gameNode["orientation"].as<int>();
                 if (gameNode["language"]) gameViewSettings.language = gameNode["language"].as<std::string>();
@@ -912,6 +913,7 @@ bool AppSettings::saveSettings() {
         if (gameViewSettings.deviceTier >= 0) gameNode["device_tier"] = gameViewSettings.deviceTier;
         if (gameViewSettings.devicePlatform >= 0) gameNode["simulated_platform"] = DeviceNames::platform((jasperengine::Platform)gameViewSettings.devicePlatform);
         if (gameViewSettings.deviceFrameRate > 0) gameNode["simulated_frame_rate"] = gameViewSettings.deviceFrameRate;
+        if (gameViewSettings.deviceBasicGraphics) gameNode["simulated_graphics"] = "basic";
         if (!gameViewSettings.device.empty()) gameNode["device"] = gameViewSettings.device;
         if (gameViewSettings.orientation != GameViewSettings{}.orientation) gameNode["orientation"] = gameViewSettings.orientation;
         if (!gameViewSettings.language.empty()) gameNode["language"] = gameViewSettings.language;

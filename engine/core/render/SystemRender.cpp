@@ -353,8 +353,49 @@ void SystemRender::setFrameCountForTesting(uint64_t count){
     committedFrames = count;
 }
 
+namespace {
+    // the largest 2D texture of a phone GPU of the OpenGL ES 3.0 years
+    constexpr int BASIC_MAX_TEXTURE_SIZE = 4096;
+
+    std::atomic<bool> basicFeatures{false};
+    RenderFeatures basicFeatureSet;     // written before basicFeatures is set
+}
+
 const RenderFeatures& SystemRender::getFeatures(){
+    if (basicFeatures.load(std::memory_order_acquire))
+        return basicFeatureSet;
     return SokolSystem::getFeatures();
+}
+
+const RenderFeatures& SystemRender::getDeviceFeatures(){
+    return SokolSystem::getFeatures();
+}
+
+RenderFeatures SystemRender::withoutOptionalFeatures(const RenderFeatures& features){
+    // what OpenGL ES 3.0 and WebGL 2 leave to an extension (EXT_color_buffer_float,
+    // OES_texture_float_linear); 16-bit float textures are filtered on all of them
+    RenderFeatures basic = features;
+    basic.renderRGBA16F = basic.blendRGBA16F = false;
+    basic.renderRGBA32F = basic.blendRGBA32F = basic.filterRGBA32F = false;
+    basic.renderR32F = basic.blendR32F = basic.filterR32F = false;
+    basic.renderRG16F = basic.blendRG16F = false;
+    basic.renderR16F = basic.blendR16F = false;
+    basic.msaaRGBA16F = basic.msaaR16F = false;
+    if (basic.maxTextureSize2D <= 0 || basic.maxTextureSize2D > BASIC_MAX_TEXTURE_SIZE)
+        basic.maxTextureSize2D = BASIC_MAX_TEXTURE_SIZE;
+    return basic;
+}
+
+void SystemRender::simulateBasicFeatures(bool on){
+    if (on == basicFeatures.load(std::memory_order_relaxed))
+        return;
+    if (on)
+        basicFeatureSet = withoutOptionalFeatures(SokolSystem::getFeatures());
+    basicFeatures.store(on, std::memory_order_release);
+}
+
+bool SystemRender::isSimulatingBasicFeatures(){
+    return basicFeatures.load(std::memory_order_relaxed);
 }
 
 namespace {

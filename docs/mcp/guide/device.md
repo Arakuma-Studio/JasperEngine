@@ -34,7 +34,9 @@ The full reference is `docs/device-tiers.md`. This page is what an agent needs t
   simulated phone's, else none), `platform` (`windows`, `macos`,
   `linux`, `android`, `ios`, `web`; `auto` is the simulated phone's, else this computer's; `desktop` is this
   computer, `mobile` the simulated phone's, else `android`), `thermal_state` (`device` is the machine's), `frame_rate`
-  (Play's fps at most; 0 is the simulated platform's: 60 on a phone, or the game's target). Scripts read the
+  (Play's fps at most; 0 is the simulated platform's: 60 on a phone, or the game's target), `graphics` (`basic`:
+  without the GPU features a browser or an old phone may lack, so fog, clouds, titles, fluids and effects take
+  their fallbacks; it doesn't imitate a driver). Scripts read the
   simulated platform as `Engine.platform`. It is
   an editor preference (not undoable), applied in Play. While playing it replies with
   `get_device_info`'s fields two frames later.

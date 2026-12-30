@@ -188,16 +188,22 @@ TEST(AppSettings, SimulatedPlatformReadsTheOldFamilies) {
     }
     GameViewSettings settings = AppSettings::getGameViewSettings();
     settings.devicePlatform = (int)jasperengine::Platform::iOS;
+    settings.deviceFrameRate = 30;
+    settings.deviceBasicGraphics = true;
     AppSettings::setGameViewSettings(settings);
     ASSERT_TRUE(AppSettings::saveSettings());
     EXPECT_EQ(YAML::LoadFile(file.string())["editor"]["game_view"]["simulated_platform"].as<std::string>(), "ios");
     ASSERT_TRUE(AppSettings::initializeWithFile(file));
     EXPECT_EQ(AppSettings::getGameViewSettings().devicePlatform, (int)jasperengine::Platform::iOS);
+    EXPECT_EQ(AppSettings::getGameViewSettings().deviceFrameRate, 30);
+    EXPECT_TRUE(AppSettings::getGameViewSettings().deviceBasicGraphics);
     settings.devicePlatform = -1;
+    settings.deviceBasicGraphics = false;
     AppSettings::setGameViewSettings(settings);
     ASSERT_TRUE(AppSettings::saveSettings());
     ASSERT_TRUE(AppSettings::initializeWithFile(file));
     EXPECT_EQ(AppSettings::getGameViewSettings().devicePlatform, -1);
+    EXPECT_FALSE(AppSettings::getGameViewSettings().deviceBasicGraphics);
 }
 
 TEST(AppSettings, AutosaveIntervalClamped) {

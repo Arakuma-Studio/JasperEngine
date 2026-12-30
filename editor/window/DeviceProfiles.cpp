@@ -128,6 +128,7 @@ static DeviceSimulation resolveGameViewSimulation(const GameViewSettings& settin
     if (settings.deviceThermal >= 0)
         simulation.thermal = (ThermalState)std::clamp(settings.deviceThermal, 0, THERMAL_STATE_COUNT - 1);
     simulation.frameRate = std::max(0, settings.deviceFrameRate);
+    simulation.basicGraphics = settings.deviceBasicGraphics;
     return simulation;
 }
 

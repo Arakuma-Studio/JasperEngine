@@ -986,6 +986,11 @@ void editor::GameWindow::drawDevicePlatformItems() {
         simulationItem((std::string(DeviceNames::platformLabel(platform)) + "##platform").c_str(), settings.devicePlatform, (int)platform);
 }
 
+static constexpr const char* BASIC_GRAPHICS_TOOLTIP =
+    "Play without the graphics features that a browser or an old phone may not have: drawing into float textures, smooth 32-bit float "
+    "textures, MSAA on float targets, and textures over 4096 pixels. Fog, clouds, titles, fluids, effects and Order Independent "
+    "transparency then draw as they do there.\nIt doesn't imitate a driver: speed, precision and driver faults are this computer's.";
+
 void editor::GameWindow::drawDeviceTierItems() {
     ImGui::TextDisabled("Device Tier");
     drawDeviceTierChoices();
@@ -1002,6 +1007,16 @@ void editor::GameWindow::drawDeviceTierItems() {
     simulationItem("Auto (the Platform's)##rate", settings.deviceFrameRate, 0);
     for (int rate : {15, 20, 30, 60, 90, 120})
         simulationItem(("At most " + std::to_string(rate) + " fps##rate").c_str(), settings.deviceFrameRate, rate);
+    ImGui::Separator();
+    ImGui::TextDisabled("Graphics Features");
+    int basic = settings.deviceBasicGraphics ? 1 : 0;
+    for (int choice : {0, 1}) {
+        if (ImGui::Selectable(choice ? "Web / Old Phone##graphics" : "This Computer's##graphics", basic == choice)) {
+            settings.deviceBasicGraphics = choice == 1;
+            saveSettings();
+        }
+        if (choice) ImGui::SetItemTooltip("%s", BASIC_GRAPHICS_TOOLTIP);
+    }
     ImGui::Separator();
     // Unity's Device Simulator: an event, not a state
     if (ImGui::MenuItem("Send Low Memory Warning", nullptr, false, project->isAnyScenePlaying()))
@@ -1431,6 +1446,7 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
     if (settings.devicePlatform >= 0) tierLabel += std::string(" | ") + DeviceNames::platformLabel(*tierSimulation.platform);
     if (tierSimulation.thermal) tierLabel += std::string(" | ") + DeviceNames::thermalLabel(*tierSimulation.thermal);
     if (tierSimulation.frameRate > 0) tierLabel += " | " + std::to_string(tierSimulation.frameRate) + " fps";
+    if (tierSimulation.basicGraphics) tierLabel += " | Old Graphics";
     const DeviceDetection& detection = Device::getDetection();
     const std::string tierNote = getDeviceTierNote();
     addCombo("##GameDeviceTierCombo", "Device Tier", "Tier: ", tierLabel, Theme::dpi(named ? 260.0f : 130.0f), tierSimulation.tier || tierSimulation.thermal ? 59 : 31, true,

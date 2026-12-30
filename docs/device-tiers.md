@@ -229,6 +229,13 @@ ends the simulation; the toolbar keeps its choice for the next Play.
 **Frame Rate** in the same menu limits Play to a rate; Auto is the platform's: a phone runs at 60, or at the
 game's Target Frame Rate. It limits only: Play is never faster than this computer and its display.
 
+**Graphics Features** in the same menu: Web / Old Phone plays without what OpenGL ES 3.0 and WebGL 2 leave
+to an extension: drawing and blending into float textures, linear filtering of 32-bit float ones, MSAA on float
+targets, and 2D textures over 4096 pixels. What asks for them (`SystemRender::getFeatures`: fog and clouds,
+titles, fluids, HTML UI effects, Order Independent transparency, vertex animations) falls back as it does on
+such a device. Shaders, speed, precision and driver faults stay this computer's. No Build Profile or platform
+turns it on: most browsers and phones have these features.
+
 Scripts see the simulated platform too: `Engine.platform` in Lua is the simulated one (C++ scripts read
 `Device::getQualityPlatform()`; `Engine::getPlatform()` is always the machine's), and with a phone chosen in
 the **Device** menu the operating system, the memory and the model are the phone's and Simulate Touch turns on.

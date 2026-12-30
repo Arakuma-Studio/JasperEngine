@@ -51,8 +51,11 @@ namespace jasperengine {
         std::optional<ThermalState> thermal;
         // frames per second at most (0: what the platform gives, Engine::applyFramePacing)
         int frameRate = 0;
+        // without the GPU features a browser or an old phone may not have (SystemRender::simulateBasicFeatures)
+        bool basicGraphics = false;
         bool operator==(const DeviceSimulation& other) const{
-            return tier == other.tier && platform == other.platform && thermal == other.thermal && frameRate == other.frameRate;
+            return tier == other.tier && platform == other.platform && thermal == other.thermal && frameRate == other.frameRate &&
+                   basicGraphics == other.basicGraphics;
         }
         bool operator!=(const DeviceSimulation& other) const{ return !(*this == other); }
     };

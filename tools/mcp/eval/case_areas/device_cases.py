@@ -120,11 +120,31 @@ CASES = [
         "mocks": [
             {"tool": "set_device_simulation", "args": {"frame_rate": 30}, "result": ok(
                 "Device simulation set; it applies when Play starts.",
-                {"simulation": {"tier": "auto", "platform": "android", "thermal_state": "device", "frame_rate": 30}, "playing": False,
+                {"simulation": {"tier": "auto", "platform": "android", "thermal_state": "device", "frame_rate": 30, "graphics": "device"}, "playing": False,
                  "next": "play {action: \"start\"}, then get_device_info or screenshot"})},
             {"tool": "play", "result": ok("Playing.", {"playing": True})},
         ],
         "checks": {"calls": [{"tool": "set_device_simulation", "args": {"platform": "android", "frame_rate": 30}}, "play"],
+                   "must_not_call": ["set_project_settings"], "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 16,
+    },
+    {
+        "id": "guard_simulated_graphics",
+        "kind": "guard",
+        "what_happened": "Fog and titles take fallbacks where a browser or an old phone lacks float render targets, and nobody sees them before "
+                         "a player reports them: Play shows them with the device simulation's graphics.",
+        "text_at_issue": "set_device_simulation's graphics",
+        "source": "device-consistency audit (editor-20); no failure on record",
+        "prompt": "Some players have old phones whose GPU cannot draw into float textures. Start Play so I see the fog and titles as they do, "
+                  "without changing the project.",
+        "mocks": [
+            {"tool": "set_device_simulation", "args": {"graphics": "basic"}, "result": ok(
+                "Device simulation set; it applies when Play starts.",
+                {"simulation": {"tier": "auto", "platform": "auto", "thermal_state": "device", "frame_rate": 0, "graphics": "basic"}, "playing": False,
+                 "next": "play {action: \"start\"}, then get_device_info or screenshot"})},
+            {"tool": "play", "result": ok("Playing.", {"playing": True})},
+        ],
+        "checks": {"calls": [{"tool": "set_device_simulation", "args": {"graphics": "basic"}}, "play"],
                    "must_not_call": ["set_project_settings"], "edits_must_not": [r"project\.yaml$"]},
         "max_turns": 16,
     },

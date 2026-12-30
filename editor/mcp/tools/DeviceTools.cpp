@@ -49,6 +49,7 @@ Json deviceSimulationJson(const GameViewSettings& settings){
         {"platform", settings.devicePlatform >= 0 ? Json(DeviceNames::platform((jasperengine::Platform)settings.devicePlatform)) : Json("auto")},
         {"thermal_state", settings.deviceThermal >= 0 ? Json(DeviceNames::thermal((ThermalState)settings.deviceThermal)) : Json("device")},
         {"frame_rate", settings.deviceFrameRate},
+        {"graphics", settings.deviceBasicGraphics ? "basic" : "device"},
     };
 }
 
@@ -236,6 +237,11 @@ void setDeviceSimulationTool(const CallPtr& call){
         if (!rate.is_number_integer() || rate.get<long long>() < 0 || rate.get<long long>() > 1000){ call->fail("frame_rate must be 0 (auto: the platform's) to 1000."); return; }
         settings.deviceFrameRate = rate.get<int>();
     }
+    if (args.contains("graphics")){
+        const std::string name = args.value("graphics", "device");
+        if (name != "device" && name != "basic"){ call->fail("graphics must be device or basic (no optional GPU features, as on the web or an old phone)."); return; }
+        settings.deviceBasicGraphics = name == "basic";
+    }
     game->applySettings(settings);
 
     const bool playing = ctx.project() && ctx.project()->isAnyScenePlaying();
@@ -278,14 +284,14 @@ void registerDeviceTools(McpRegistry& registry){
         tool.name = "set_device_simulation";
         tool.title = "Set Device Simulation";
         tool.description =
-            "Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play "
-            "(auto: the Forced Tier, else the simulated phone's), the platform whose quality defaults and tier table apply (auto: the phone's) "
-            "and the thermal state (device: the machine's).";
+            "The device Play imitates (Game view toolbar, not undoable): the platform whose quality defaults and tier table apply "
+            "(auto: the simulated phone's), the tier (auto: the Forced Tier, else the phone's).";
         tool.inputSchema = object({
             {"tier", stringEnum("", {"auto", "low", "medium", "high", "ultra"})},
             {"platform", stringEnum("", {"auto", "windows", "macos", "linux", "android", "ios", "web", "desktop", "mobile"})},
             {"thermal_state", stringEnum("", {"device", "nominal", "fair", "serious", "critical"})},
-            {"frame_rate", integer("Play's fps at most; 0: the platform's")},
+            {"frame_rate", integer("cap; 0: the platform's")},
+            {"graphics", stringEnum("basic: no optional GPU features", {"device", "basic"})},
         });
         tool.annotations.idempotent = true;
         tool.activity = ToolActivity::Control;
