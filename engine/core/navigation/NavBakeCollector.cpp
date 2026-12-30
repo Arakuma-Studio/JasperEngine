@@ -430,6 +430,8 @@ namespace {
 
         // T4 R25: the Follow region this collection took, for the surface's context once it succeeds
         Entity followedWorld = NULL_ENTITY;
+        // NavWorldContext::heights of this collection's tiles
+        std::map<uint64_t, NavWorldHeights> worldHeights;
         std::set<uint32_t> followRegion;
         float followX = 0.0f, followZ = 0.0f;
         bool followCollected = false;
@@ -1013,7 +1015,21 @@ namespace {
                 if (terraincore::navHoleCells(holes, navLattice.samples, navLattice.holeCells) == 0)
                     navLattice.holeCells.clear();
             }
-            navLattice.computeBounds();
+            const uint64_t key = ((uint64_t)entity << 32) | tiles[t].key();
+            const uint32_t revision = runtime->tileRevision(tiles[t]);
+            NavWorldHeights range;
+            const auto known = worldContext.heights.find(key);
+            if (known != worldContext.heights.end() && known->second.revision == revision && known->second.step == step &&
+                known->second.data.lock() == data[t]) {
+                range = known->second;
+            } else {
+                range.data = data[t];
+                range.revision = revision;
+                range.step = step;
+                navLattice.heightRange(range.low, range.high);
+            }
+            navLattice.computeBounds(range.low, range.high);
+            worldHeights[key] = std::move(range);
             grow(Vector3(navLattice.bmin[0], navLattice.bmin[1], navLattice.bmin[2]));
             grow(Vector3(navLattice.bmax[0], navLattice.bmax[1], navLattice.bmax[2]));
             input->terrains.push_back(std::move(navLattice));
@@ -1508,6 +1524,7 @@ namespace {
             code = NavBakeError::TooLarge;
             return nullptr;
         }
+        input->deferHashes = options.deferHashes;
         input->finalize();
         return input;
     }
@@ -1724,6 +1741,7 @@ std::shared_ptr<NavBakeInput> NavBakeCollector::collect(Scene* scene, Entity sur
         if (input) {
             // T4 R25: the input holds the tiles now, and a Follow region is the surface's from here
             context.held.clear();
+            context.heights = std::move(collector.worldHeights);
             if (collector.followCollected) {
                 context.world = collector.followedWorld;
                 context.region = std::move(collector.followRegion);

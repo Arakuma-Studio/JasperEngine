@@ -47,6 +47,16 @@ namespace jasperengine::nav {
         uint32_t revision = 0;
     };
 
+    // The height range of a tile's lattice, read once: the data and the revision it was read from, and
+    // the lattice's sample step
+    struct NavWorldHeights {
+        std::weak_ptr<const terraincore::WorldTile> data;
+        uint32_t revision = 0;
+        int step = 0;
+        float low = 0.0f;
+        float high = 0.0f;
+    };
+
     // What a Follow surface bakes round its focus. Its settings and the World's tile size alone
     // decide it, never where the focus is, so it stays the same all through a walk; and the tile size
     // set in the Inspector does, not a web player's smaller one, so it is the same on every platform.
@@ -71,6 +81,8 @@ namespace jasperengine::nav {
         // tiles in memory, held while the others load (world entity << 32 | tile key); dropped
         // once a collection takes them all
         std::map<uint64_t, NavWorldHeld> held;
+        // the tiles of the last collection, by the same keys: a step scans only the tiles that came in
+        std::map<uint64_t, NavWorldHeights> heights;
 
         // Follow: the World followed, the tiles of its last bake and the focus it was made round
         Entity world = NULL_ENTITY;
