@@ -185,10 +185,57 @@ static int os_getenv (lua_State *L) {
 }
 
 
+/* JasperEngine (PATCHES.md 6): real time on every system, not clock() { */
+#if defined(_WIN32)
+
+#include <windows.h>
+
+static INIT_ONCE clockonce = INIT_ONCE_STATIC_INIT;
+static LARGE_INTEGER clockstart;
+
+static BOOL CALLBACK startclock (PINIT_ONCE once, PVOID param, PVOID *ctx) {
+  (void)once; (void)param; (void)ctx;
+  return QueryPerformanceCounter(&clockstart);
+}
+
+#define l_startclock()	InitOnceExecuteOnce(&clockonce, startclock, NULL, NULL)
+
+static lua_Number l_realclock (void) {
+  LARGE_INTEGER now, frequency;
+  QueryPerformanceFrequency(&frequency);
+  QueryPerformanceCounter(&now);
+  return (lua_Number)(now.QuadPart - clockstart.QuadPart) /
+         (lua_Number)frequency.QuadPart;
+}
+
+#else
+
+#include <pthread.h>
+
+static pthread_once_t clockonce = PTHREAD_ONCE_INIT;
+static struct timespec clockstart;
+
+static void startclock (void) {
+  clock_gettime(CLOCK_MONOTONIC, &clockstart);
+}
+
+#define l_startclock()	pthread_once(&clockonce, startclock)
+
+static lua_Number l_realclock (void) {
+  struct timespec now;
+  clock_gettime(CLOCK_MONOTONIC, &now);
+  return (lua_Number)(now.tv_sec - clockstart.tv_sec) +
+         (lua_Number)(now.tv_nsec - clockstart.tv_nsec) / (lua_Number)1e9;
+}
+
+#endif
+
+
 static int os_clock (lua_State *L) {
-  lua_pushnumber(L, ((lua_Number)clock())/(lua_Number)CLOCKS_PER_SEC);
+  lua_pushnumber(L, l_realclock());
   return 1;
 }
+/* } */
 
 
 /*
@@ -424,6 +471,7 @@ static const luaL_Reg syslib[] = {
 
 
 LUAMOD_API int luaopen_os (lua_State *L) {
+  l_startclock();  /* JasperEngine (PATCHES.md 6) */
   luaL_newlib(L, syslib);
   return 1;
 }
