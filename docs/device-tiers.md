@@ -200,8 +200,13 @@ spawned while something else streams for seconds still loads, one upload a frame
 already has on the GPU (a second copy of a model) needs no upload and does not wait.
 
 A frame's uploads also stop once they took 50 ms, for a device whose driver or decodes are too slow
-for the bytes: one of the queue's and one of the main thread's always run. There is no time limit with a fixed frame delta
-(`Engine.fixedDeltatime`), whose frames do not depend on the clock.
+for the bytes. There is no time limit with a fixed frame delta (`Engine.fixedDeltatime`), whose
+frames do not depend on the clock.
+
+A frame can exceed the budget, in bytes and in time, by one upload: the main thread's first of a
+frame always goes, also after the queue used the frame's budget, and an upload or a decode that
+started is not cut short. A single 4096 x 4096 texture (64 MB uncompressed, more with its mips) is
+such a frame whatever the budget: compress it, or stream it.
 
 An object on screen that loads again (a setting that changes its shaders) does so whole in one
 frame, whatever the budget, so it does not disappear.
