@@ -731,6 +731,7 @@ editor::ProjectChecks::CppPrepare editor::ProjectChecks::prepareCppBuild(Project
 }
 
 void editor::ProjectChecks::startCppBuild(Project* project, Generator& generator, const CppBuildPlan& plan) {
+    project->scripts().ensureEngineLibraryHeaders();
     generator.build(project->getProjectPath(), project->getProjectInternalPath() / "build", plan.kit.cCompiler,
                     plan.kit.cxxCompiler, plan.kit.generator, plan.jobs);
 }
