@@ -28,9 +28,11 @@ namespace {
     HANDLE editorProcess = nullptr;
     DWORD editorId = 0;
 
-    int fail(const wchar_t* what, const std::wstring& path) {
+    int fail(const char* what, const std::wstring& path) {
         const DWORD error = GetLastError();
-        std::fwprintf(stderr, L"jasperengine-editor-cmd: %ls %ls (error %lu)\n", what, path.c_str(), error);
+        std::string text(path.size() * 3 + 1, '\0');
+        WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, text.data(), static_cast<int>(text.size()), nullptr, nullptr);
+        std::fprintf(stderr, "jasperengine-editor-cmd: %s %s (error %lu)\n", what, text.c_str(), error);
         return 1;
     }
 
@@ -126,10 +128,12 @@ int main() {
 
     HANDLE job = jobThatEndsWithThisProgram();
     PROCESS_INFORMATION created{};
-    if (!start(editor, startup, job, created)) return fail(L"can't start", editor);
+    if (!start(editor, startup, job, created)) return fail("can't start", editor);
     CloseHandle(created.hThread);
     editorId = created.dwProcessId;
     editorProcess = created.hProcess;
+    // the editor's window comes to the front as this program's own would
+    AllowSetForegroundWindow(editorId);
     // until here Ctrl+C ended this program, and the editor with it
     SetConsoleCtrlHandler(onConsoleControl, TRUE);
     // a client that closes its end, or waits for the other one to close, must meet the editor's handles only

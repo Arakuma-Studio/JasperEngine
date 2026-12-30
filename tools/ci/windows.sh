@@ -31,7 +31,8 @@
 #                                                  as Build with Method Compile makes it (tools/ci/compile-smoke.sh)
 #   tools/ci/windows.sh package <version>          dist/JasperEngine-<version>-windows-x64.zip of instdir/bin
 #   tools/ci/windows.sh check-package [zip]        that zip, or without one a zip of instdir/bin made as package
-#                                                  makes it, unpacked: tools/ci/check-call-cli.py on its
+#                                                  makes it, unpacked: tools/ci/check-call-cli.py and
+#                                                  check-console-launcher.py on its
 #                                                  jasperengine-editor-cmd.exe, and jasperengine-editor.exe starts
 #                                                  and closes (tools/ci/check-editor-start.py; a runner has no
 #                                                  OpenGL driver, so there the start ends at the OpenGL context)
@@ -201,6 +202,7 @@ step_check_package() {
     fi
     "$PY" -I -m zipfile -e "$(ci_native "$zip")" "$(ci_native "$where/editor")"
     "$PY" tools/ci/check-call-cli.py "$(ci_native "$where/editor/jasperengine-editor-cmd.exe")" || status=1
+    "$PY" -I tools/ci/check-console-launcher.py "$(ci_native "$where/editor/jasperengine-editor-cmd.exe")" || status=1
     "$PY" -I tools/ci/check-editor-start.py --allow-no-opengl "$(ci_native "$where/editor/jasperengine-editor.exe")" || status=1
     rm -rf "$where"
     return "$status"
