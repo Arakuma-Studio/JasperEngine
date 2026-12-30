@@ -47,7 +47,7 @@ Automatic, fog and clouds, foliage, terrain layers, Mobile PBR Tier, HTML UI MSA
 | `quality.device_tiers.<desktop|mobile|web>.<low|medium|high|ultra>` | object of cells, merged in; `null` inherits |
 | `quality.lod_bias`, `quality.shadow_lod_bias` | 0.05..8, default 1 |
 | `quality.thermal_response.<family>` | bool; default off |
-| `project_notices.<id>` | answers a notice of an upgrade (`notices` in `editor_status`, `open_project`) once the user chose: `restore` brings back what the project had, `dismiss` keeps the change |
+| `project_notices.<id>` | answers a notice of an upgrade (`notices` in `editor_status`, `open_project`) once the user chose: `restore` presses its button, `dismiss` leaves the project as it is |
 | `quality.low_memory_mips` | 0..2, default 0: mips streamed textures give up at most after low-memory warnings |
 | `graphics.upload_budget_mb.<family>` | 1..1024 MB; 32 desktop, 8 mobile, 6 web |
 
