@@ -97,6 +97,10 @@ namespace jasperengine{
                    bool kinematic = false);
         int moveScripted(Entity entity, const Vector3& motion, Vector3* remaining, bool kinematic);
         void readGroundState(Runtime& runtime, CharacterControllerComponent& controller);
+        // standing on a kinematic body that takes it along (movingPlatforms)
+        bool carriedByKinematic(const Runtime& runtime, const CharacterControllerComponent& controller) const;
+        // the contacts and the ground where it is, as a character that does not move
+        void refreshAtRest(Runtime& runtime, CharacterControllerComponent& controller);
         // after the step: out of the way of the kinematic bodies that moved into it (pushedByKinematics)
         void pushOutOfKinematics(Runtime& runtime, CharacterControllerComponent& controller, float dt);
         void writeTransform(Runtime& runtime, const Vector3& worldPosition, float yawDelta);

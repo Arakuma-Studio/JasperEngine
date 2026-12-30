@@ -216,7 +216,9 @@ TEST_F(TextFeatureGoldenTest, FallbackGlyphGetsEffect){
 TEST_F(TextFeatureGoldenTest, MissingGlyphIsReported){
     // #73: characters no face of the chain has draw the .notdef box; HTMLUI-FONT-0002 names them (a warning, once), and
     // the Ó a fallback face draws stays HTMLUI-FONT-0001
-    expectedWarnings = 1;   // the HTMLUI-FONT-0002 line in the log, once
+    // the texts after it bring one more character each: four lines in the log for the font-family, then one that says
+    // there are more, and every one in the document's diagnostics
+    expectedWarnings = 4;
     SceneFixture fixture;
     UIDocument document = fixture.addDocument("s93/missing_glyph.html");
     ASSERT_TRUE(fixture.waitUntilLoaded());
@@ -237,4 +239,18 @@ TEST_F(TextFeatureGoldenTest, MissingGlyphIsReported){
     }
     EXPECT_EQ(missing, 1u);
     EXPECT_TRUE(fallback);
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_WARN, "HTMLUI-FONT-0002"), 1u);
+
+    const size_t texts = 8;
+    for (size_t i = 0; i < texts; i++){
+        // U+65E5 and on
+        document.getElementById("title").setTextContent(std::string("\xE6\x97") + (char)(0xA5 + i));
+        GpuEnvironment::drawFrames(2);
+    }
+    missing = 0;
+    for (const htmlui::compat::Diagnostic& diagnostic : document.getDiagnostics())
+        missing += diagnostic.code.id() == "HTMLUI-FONT-0002" ? 1 : 0;
+    EXPECT_EQ(missing, 1u + texts);
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_WARN, "HTMLUI-FONT-0002"), 4u);
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_WARN, "More characters are not in font-family"), 1u);
 }
