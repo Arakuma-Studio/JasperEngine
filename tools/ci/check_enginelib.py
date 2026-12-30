@@ -6,6 +6,10 @@ and /GL code, every file's sha256):
 
     python3 tools/ci/check_enginelib.py <archive dir or zip>... [--android-abis "arm64-v8a armeabi-v7a x86_64"]
                                         [--no-coverage] [--json out.json]
+    python3 tools/ci/check_enginelib.py --records <dir> [--android-abis "..."]
+
+--records checks R2 alone, from the records (tools/players/write_hashes.py --record) each players-* job made of the
+archives it had checked: the release's hashes job runs it without the archives.
 
 Fails (exit 1) when:
 - a broken R6 list goes unseen by the packager's own check, which reads the same list: an archive's perGameUnits
@@ -200,6 +204,26 @@ def expected_ids(player_ids: list[str], android_abis: list[str]) -> list[str]:
     return ids
 
 
+def missing_archives(player_ids: list[str], have: set[str], android_abis: list[str], problems: Problems) -> None:
+    for want in expected_ids(player_ids, android_abis):
+        if want not in have:
+            problems.add(f"jasperengine-enginelib-{want}", "missing: a release player of this id has no engine library archive (R2)")
+
+
+def check_records(directory: Path, android_abis: list[str]) -> tuple[Problems, int]:
+    """R2 from the archives' records: the problems, and how many archives they name."""
+    sys.path.insert(0, str(REPO / "tools" / "players"))
+    import write_hashes
+    records, unread = write_hashes.gather([directory])
+    problems = Problems(unread)
+    ids = {kind: [r["id"] for r in records if r["kind"] == kind] for kind in write_hashes.KINDS}
+    for kind, found in ids.items():
+        if not found:
+            problems.add(str(directory), f"no {kind} archive recorded")
+    missing_archives(ids["player"], set(ids["enginelib"]), android_abis, problems)
+    return problems, len(records)
+
+
 def check(paths: list[Path], android_abis: list[str], coverage: bool) -> tuple[Problems, dict]:
     problems = Problems()
     out: dict = {"archives": [], "assets": []}
@@ -218,20 +242,26 @@ def check(paths: list[Path], android_abis: list[str], coverage: bool) -> tuple[P
         check_archive(f, problems, out)
     if coverage:
         players = [m.group("id") for m in map(PLAYER.match, (f.name for f in files)) if m and not m.group("symbols")]
-        have = {e.get("id") for e in out["archives"]}
-        for want in expected_ids(players, android_abis):
-            if want not in have:
-                problems.add(f"jasperengine-enginelib-{want}", "missing: a release player of this id has no engine library archive (R2)")
+        missing_archives(players, {e.get("id") for e in out["archives"]}, android_abis, problems)
     return problems, out
 
 
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("paths", nargs="+", type=Path, help="archive directories or zips")
+    ap.add_argument("paths", nargs="*", type=Path, help="archive directories or zips")
+    ap.add_argument("--records", type=Path, help="a folder of write_hashes.py --record files, in place of archives (R2 alone)")
     ap.add_argument("--android-abis", default=DEFAULT_ANDROID_ABIS, help="the ABIs an Android player's archives cover")
     ap.add_argument("--no-coverage", action="store_true", help="do not require an archive per release player (R2)")
     ap.add_argument("--json", type=Path, help="write the sizes and verdicts here")
     args = ap.parse_args(argv)
+    if bool(args.paths) == bool(args.records):
+        ap.error("name the archives, or --records")
+    if args.records:
+        problems, count = check_records(args.records, args.android_abis.split())
+        for p in problems:
+            print(f"FAIL: {p}")
+        print(f"check_enginelib: {count} archive(s) recorded, {len(problems)} problem(s)")
+        return 1 if problems else 0
     problems, out = check(args.paths, args.android_abis.split(), not args.no_coverage)
     for a in out["archives"]:
         libs = a.get("libraries", {})

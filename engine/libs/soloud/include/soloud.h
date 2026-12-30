@@ -638,6 +638,9 @@ namespace SoLoud
 	int miniaudio_playback_stopped();
 	// starts it again, not from a miniaudio callback; 1 when it runs
 	int miniaudio_playback_start();
+	// closes it and opens another in its place, stopped, that the same Soloud mixes for at the same rate
+	// and channels; 1 when it is open. An open capture device is reported lost (it died with the first)
+	int miniaudio_playback_reopen();
 };
 
 #endif

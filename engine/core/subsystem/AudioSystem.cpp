@@ -1828,6 +1828,7 @@ namespace {
 #endif
             return SoLoud::miniaudio_playback_start() != 0;
         },
+        []() { return SoLoud::miniaudio_playback_reopen() != 0; },
     };
 
 }
@@ -1835,6 +1836,10 @@ namespace {
 void AudioSystem::onOutputInterruption(bool began){
     if (began) outputRecovery.hold();
     else outputRecovery.request();
+}
+
+void AudioSystem::onOutputLost(){
+    outputRecovery.lose();
 }
 
 void AudioSystem::onAppResumed(){
