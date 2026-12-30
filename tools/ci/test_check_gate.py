@@ -633,14 +633,20 @@ class WorkflowEnvTest(unittest.TestCase):
     def test_a_checkout_of_the_whole_tree_gives_up_on_a_stalled_download(self):
         # 13 of about 2,400 jobs of 2026-12-25 and 26 sat 9 to 26 min in it. A partial fetch (filter, sparse) is small
         # enough for its server to be silent longer than it sends, so it keeps git's default.
-        limits = re.search(r"env: &checkout-guard\n +GIT_HTTP_LOW_SPEED_LIMIT: (\d+)\n +GIT_HTTP_LOW_SPEED_TIME: (\d+)\n", self.text)
+        # The nightly's too: without it a hung download took decide's 10 minutes and the night (run 52287345682).
+        for path in (CI_YML, CI_YML.with_name("nightly.yml")):
+            with self.subTest(path.name):
+                self.check_checkouts(path.read_text(encoding="utf-8"))
+
+    def check_checkouts(self, text: str) -> None:
+        limits = re.search(r"env: &checkout-guard\n +GIT_HTTP_LOW_SPEED_LIMIT: (\d+)\n +GIT_HTTP_LOW_SPEED_TIME: (\d+)\n", text)
         self.assertTrue(limits, "no checkout-guard")
         self.assertTrue(all(int(v) > 0 for v in limits.groups()), "git needs both to be set")
         # Three slow tries in a row made 2 of its 4,899 checkouts red (2026-12-26 to 28): the last try has no limit.
-        last = re.search(r"^      - &checkout-last\n((?:        .*\n)*)", self.text, re.M)
+        last = re.search(r"^      - &checkout-last\n((?:        .*\n)*)", text, re.M)
         self.assertTrue(last, "no checkout-last")
         whole = 0
-        for job, block in self.jobs.items():
+        for job, block in workflow_jobs(text).items():
             steps = re.findall(r"^      - (.*)\n((?:        .*\n)*)", block, re.M)
             for (head, step), after in zip(steps, steps[1:] + [("", "")]):
                 if not head.startswith("uses: actions/checkout@") or re.search("filter:|sparse-checkout:|steps.checkout.outcome", step):
