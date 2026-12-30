@@ -58,6 +58,8 @@ namespace jasperengine::editor {
         float delay = 0.0f;
         float timeout = 5.0f;
         bool asyncLoading = false;
+        // project.yaml says which: a project from before new ones had it on does not (ProjectNotices)
+        bool asyncLoadingChosen = false;
     };
 
     // Project Settings > Player > Threading (project.yaml `threading:`): game.json's, which a game

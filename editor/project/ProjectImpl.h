@@ -302,7 +302,6 @@ namespace jasperengine::editor{
 
         uint32_t startSceneId;
         LoadingSettings loadingSettings;
-        bool mainThreadLoadsTold = false;   // beginPlayLoading said once that they pause the game
         ThreadingProjectSettings threadingSettings;
         uint32_t particleWorldBudget = 0;
         uint32_t maxDecals = ProjectSettings::defaultMaxDecals;

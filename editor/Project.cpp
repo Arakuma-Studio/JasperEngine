@@ -7835,11 +7835,6 @@ void editor::Project::Impl::beginPlayLoading() {
     if (!Engine::isAsyncLoading()) return;
     Engine::setAsyncLoadingOutsideGame(true);
     Engine::setAsyncLoading(loadingSettings.asyncLoading);
-    if (!loadingSettings.asyncLoading && !mainThreadLoadsTold) {
-        mainThreadLoadsTold = true;
-        Out::info("Async Loading is off in this project: Play and the exported game pause while a scene, model, texture or sound "
-                  "loads. Project Settings > Player > Async Loading loads them in the background");
-    }
 }
 
 void editor::Project::Impl::endPlayLoading() {
@@ -8088,7 +8083,6 @@ void editor::Project::Impl::resetConfigs() {
     selectedSceneForProperties = NULL_PROJECT_SCENE;
     startSceneId = NULL_PROJECT_SCENE;
     loadingSettings = {};
-    mainThreadLoadsTold = false;
     debugSettings = {};
     facade().settings().setTerrainEditorSettings({});
     physicsPlacementSettings = {};
@@ -8975,7 +8969,7 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
                 }
             }
             // ... and loads assets in the background, in Play and exported (off without the key)
-            loadingSettings.asyncLoading = true;
+            loadingSettings.asyncLoading = loadingSettings.asyncLoadingChosen = true;
             facade().openAssetDatabase();
             if (watchFiles) HotReloadService::get().startWatching(facade());
             startProjectFileList();

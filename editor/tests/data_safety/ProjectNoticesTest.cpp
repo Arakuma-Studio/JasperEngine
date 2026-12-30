@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include "Generator.h"
 #include "Project.h"
 #include "ProjectNotices.h"
 #include "StreamMigrations.h"
@@ -30,6 +31,9 @@ namespace fs = std::filesystem;
 
 namespace {
 
+    // what keeps the notice of projects without the key out of the other tests
+    const std::string ASYNC_LOADING = "loading: {asyncLoading: true}\n";
+
     class ProjectNoticesTest : public ::testing::Test {
     protected:
         jasperengine::test::TestTempDir dir{"project-notices"};
@@ -40,7 +44,7 @@ namespace {
 
         static std::string format2() {
             std::ifstream file(jasperengine::editor::test::fixture("migrations/project-v2-device-tiers.yaml"), std::ios::binary);
-            return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()) + ASYNC_LOADING;
         }
 
         std::string readProject() const {
@@ -115,7 +119,7 @@ TEST_F(ProjectNoticesTest, TheButtonBringsBackWhatTheProjectHadAfterASaveToo) {
 }
 
 TEST_F(ProjectNoticesTest, DismissIsThisUsersAnswer) {
-    writeProject("formatVersion: 1\nname: Older\n");
+    writeProject("formatVersion: 1\nname: Older\n" + ASYNC_LOADING);
     {
         Project project;
         ASSERT_TRUE(project.loadProject(dir.path(), false));
@@ -140,14 +144,14 @@ TEST_F(ProjectNoticesTest, DismissIsThisUsersAnswer) {
 }
 
 TEST_F(ProjectNoticesTest, NoneWhenNothingChangedForTheProject) {
-    writeProject("formatVersion: 3\nname: Current\n");
+    writeProject("formatVersion: 3\nname: Current\n" + ASYNC_LOADING);
     {
         Project project;
         ASSERT_TRUE(project.loadProject(dir.path(), false));
         EXPECT_TRUE(shown(project).empty());
     }
     // the cuts chosen by hand while the notice was open: there is nothing left to bring back
-    writeProject("formatVersion: 2\nname: Chosen\n");
+    writeProject("formatVersion: 2\nname: Chosen\n" + ASYNC_LOADING);
     Project project;
     ASSERT_TRUE(project.loadProject(dir.path(), false));
     ASSERT_EQ(shown(project), Ids{DEVICE_QUALITY});
@@ -178,7 +182,7 @@ TEST_F(ProjectNoticesTest, AMissingFieldRaisesItWhateverTheFormat) {
     struct Forget {
         ~Forget() { ProjectNotices::define({"test-missing-width"}); }
     } forget;
-    const std::string current = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Current\n";
+    const std::string current = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Current\n" + ASYNC_LOADING;
     const auto open = [this](Project& project) {
         project.setSkipProjectLock(true);
         return project.loadProject(dir.path(), false);
@@ -245,7 +249,7 @@ TEST_F(ProjectNoticesTest, RaisedAfterTheLoad) {
         return project.loadProject(dir.path(), false);
     };
     writeProject("formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) +
-                 "\nname: Later\ncanvasWidth: 640\ncanvasHeight: 360\n");
+                 "\nname: Later\ncanvasWidth: 640\ncanvasHeight: 360\n" + ASYNC_LOADING);
     const std::string written = readProject();
     {
         Project project;
@@ -281,6 +285,46 @@ TEST_F(ProjectNoticesTest, RaisedAfterTheLoad) {
     EXPECT_TRUE(shown(dismissed).empty());
 }
 
+// A project from before new ones had Async Loading on: Play now pauses for its loads as its exports do. Turning
+// it on is one undo step, and a project whose developer turned it off is not told
+TEST_F(ProjectNoticesTest, AProjectWithoutAsyncLoadingIsTold) {
+    const char* const ASYNC_OFF = "async-loading-off";
+    const std::string current = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Older\n";
+    const auto isOn = [](const Project& project) { return project.settings().getLoadingSettings().asyncLoading; };
+    writeProject(current);
+    {
+        Project project;
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        EXPECT_EQ(shown(project), Ids{ASYNC_OFF});
+        EXPECT_FALSE(isOn(project)) << "nothing changes by itself";
+        ASSERT_TRUE(project.saveProjectFile());
+        EXPECT_FALSE(YAML::Load(readProject())["loading"].IsDefined());
+    }
+    {
+        Project project;
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        ASSERT_EQ(shown(project), Ids{ASYNC_OFF}) << "a save answers nothing";
+        ASSERT_TRUE(project.getNotices().restore(project, ASYNC_OFF));
+        EXPECT_TRUE(isOn(project));
+        project.getProjectCommandHistory()->undo();
+        EXPECT_FALSE(isOn(project)) << "one undo step";
+        project.getProjectCommandHistory()->redo();
+        ASSERT_TRUE(project.saveProjectFile());
+    }
+    {
+        Project project;
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        EXPECT_TRUE(isOn(project));
+        EXPECT_TRUE(shown(project).empty()) << "answered for everyone";
+        project.settings().getLoadingSettings().asyncLoading = false;
+        ASSERT_TRUE(project.saveProjectFile());
+    }
+    Project chosen;
+    ASSERT_TRUE(chosen.loadProject(dir.path(), false));
+    EXPECT_FALSE(isOn(chosen));
+    EXPECT_TRUE(shown(chosen).empty()) << "its developer turned it off";
+}
+
 // Another feature's notice: its own format, what it stores and its button; one this editor does not know
 // (a newer editor's) is kept as it was
 TEST_F(ProjectNoticesTest, AnotherFeaturesNotice) {
@@ -304,7 +348,7 @@ TEST_F(ProjectNoticesTest, AnotherFeaturesNotice) {
     } forget;
 
     writeProject("formatVersion: 3\nname: Two\ncanvasWidth: 1280\ncanvasHeight: 720\nnotices:\n"
-                 "  - {id: from-a-newer-editor, before: {some: 1}}\n  - {id: test-canvas-width, before: {width: 640}}\n");
+                 "  - {id: from-a-newer-editor, before: {some: 1}}\n  - {id: test-canvas-width, before: {width: 640}}\n" + ASYNC_LOADING);
     Project project;
     ASSERT_TRUE(project.loadProject(dir.path(), false));
     EXPECT_EQ(shown(project), Ids{"test-canvas-width"});
@@ -317,14 +361,14 @@ TEST_F(ProjectNoticesTest, AnotherFeaturesNotice) {
     EXPECT_EQ(saved["notices"][0]["before"]["some"].as<int>(), 1);
 
     // the format it belongs to is not older: only device-quality-off is raised for a format 2 project
-    writeProject("formatVersion: 2\nname: Older\ncanvasWidth: 1280\n");
+    writeProject("formatVersion: 2\nname: Older\ncanvasWidth: 1280\n" + ASYNC_LOADING);
     Project older;
     older.setSkipProjectLock(true);
     ASSERT_TRUE(older.loadProject(dir.path(), false));
     EXPECT_EQ(shown(older), Ids{DEVICE_QUALITY});
 
     // a project older than that format without the value it stores (`before` throws) opens as any other
-    writeProject("formatVersion: 1\nname: Oldest\n");
+    writeProject("formatVersion: 1\nname: Oldest\n" + ASYNC_LOADING);
     Project oldest;
     oldest.setSkipProjectLock(true);
     ASSERT_TRUE(oldest.loadProject(dir.path(), false));
