@@ -109,7 +109,7 @@ TEST_F(InspectorTest, ScreenBoxesAreWhatAPersonReadsOrPresses){
     ASSERT_TRUE(HtmlUIInspector::screenBoxes(&fixture.getScene(), document.getEntity(), boxes, error)) << error;
     std::vector<std::string> texts;
     for (const InspectScreenBox& box : boxes) texts.push_back(box.ref + ":" + box.text + (box.cut ? " (cut)" : ""));
-    EXPECT_EQ(texts, (std::vector<std::string>{"h1:Title", "#play:", "#a:A", "#half:Half (cut)"}));
+    EXPECT_EQ(texts, (std::vector<std::string>{"body > h1:nth-child(1):Title", "#play:", "#a:A", "#half:Half (cut)"}));
     // the title's letters, not its full-width box
     EXPECT_GT(boxes[0].rect.x, 500.0f);
     EXPECT_LT(boxes[0].rect.width, 200.0f);

@@ -56,7 +56,7 @@ CASES = [
         "kind": "guard",
         "what_happened": "Whether a scene's UI fits other screens is a rule of check_level: an agent should run it instead of taking a "
                          "screenshot per Game view resolution and judging each by eye.",
-        "text_at_issue": "check_level: 'UI cut on other screen shapes'; rule screen_shapes",
+        "text_at_issue": "check_level: 'UI cut on other screens'; rule screen_shapes",
         "source": "device consistency audit, interface-09 (new rule); no failure on record",
         "prompt": "Our game goes out on phones and tablets. Is any of the Main scene's UI cut off on screens that are not 16:9? "
                   "Just tell me which elements.",

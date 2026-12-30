@@ -114,8 +114,9 @@ something missing.
   4:3 tablet, and names once per scene what is cut there, or (Android and iOS) under a phone's camera
   cutout: the warning `W-UI-SCREEN-SHAPES` in an Android, iOS or Web build whose UI is off the screen, a
   note in the others. Window > General > Scene Check lists each element with its fix;
-  Project Settings > Graphics > Scaling Mode **Expand** keeps the whole canvas on every screen. It never
-  fails a build.
+  Project Settings > Graphics > Scaling Mode **Expand** keeps the whole canvas on every screen; an anchor
+  is what puts a button at a wider screen's edge. The check stops no build by itself; a build
+  script that stops on the listed warnings stops on `W-UI-SCREEN-SHAPES`.
 - **Warnings** of every build are listed when it completes ("Build completed with 2 warning(s)"),
   by the command line, and in MCP's `warnings[]`.
 

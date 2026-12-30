@@ -2422,7 +2422,8 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
         if (settingsui::beginRow("graphics.scaling_mode")) {
             drawComboSetting("Scaling Mode", "##ScalingMode", scalingModeNames, scalingModeCount, m_scalingModeIndex, findScalingIndex(ProjectSettings::defaultScalingMode),
                              "The part of the canvas a screen of another shape shows. Fit Width and Fit Height keep one side: a wider screen cuts a Fit "
-                             "Width canvas. Expand keeps all of it and adds room on the longer side; Letterbox keeps all of it with bars.");
+                             "Width canvas. Expand keeps all of it and adds room on the longer side: anchor a button to the "
+                             "screen's edge to keep it there. Letterbox keeps all of it with bars.");
             ImGui::Spacing();
             drawScalingPreview(scalingModeValues[m_scalingModeIndex], m_canvasWidth, m_canvasHeight);
         }
