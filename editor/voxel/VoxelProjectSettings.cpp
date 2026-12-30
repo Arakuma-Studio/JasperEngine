@@ -53,9 +53,7 @@ VoxelLimits editor::voxelTargetLimits(BuildPlatform target) {
         case BuildPlatform::Windows: return voxelPlatformLimits(jasperengine::Platform::Windows);
         case BuildPlatform::Linux: return voxelPlatformLimits(jasperengine::Platform::Linux);
         case BuildPlatform::MacOS: return voxelPlatformLimits(jasperengine::Platform::MacOS);
-        // an iPhone runs volumes with the desktop's limits (voxelPlatformLimits); what a project may
-        // ship to it stays what a phone takes
-        case BuildPlatform::IOS:
+        case BuildPlatform::IOS: return voxelPlatformLimits(jasperengine::Platform::iOS);
         case BuildPlatform::Android: return voxelPlatformLimits(jasperengine::Platform::Android);
         case BuildPlatform::Web: return voxelPlatformLimits(jasperengine::Platform::Web);
     }

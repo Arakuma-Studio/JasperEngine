@@ -186,20 +186,20 @@ TEST_F(PlatformServicesTest, ASimulatedPlatformTakesItsProjectSettings) {
     project.applyPresentationSettings();
     EXPECT_EQ(Engine::getTextureQuality(), 1);
     EXPECT_EQ(Engine::getTextureMemoryBudget(), 300);
-    EXPECT_EQ(voxelActiveLimits().maxDimension, 512);
+    EXPECT_EQ(voxelActiveLimits().autoTier, VoxelTier::Low);
+    EXPECT_EQ(voxelActiveLimits().cpuBudget >> 20, 48);
 
     DeviceSimulation web;
     web.platform = jasperengine::Platform::Web;
     project.applyDeviceSimulation(web);
     EXPECT_EQ(Engine::getTextureQuality(), 2);
     EXPECT_EQ(Engine::getTextureMemoryBudget(), 200);
-    EXPECT_EQ(voxelActiveLimits().maxDimension, 256);
     EXPECT_EQ(voxelActiveLimits().cpuBudget >> 20, 32) << "the project lowers a limit, it never raises one";
 
     project.applyDeviceSimulation({});
     EXPECT_EQ(Engine::getTextureQuality(), 0);
     EXPECT_EQ(Engine::getTextureMemoryBudget(), 0);
-    EXPECT_EQ(voxelActiveLimits().maxDimension, 1024);
+    EXPECT_EQ(voxelActiveLimits().autoTier, VoxelTier::High);
 
     project.settings().setVoxelSettings({});
     Engine::setTextureDefaults({}, {}, {});

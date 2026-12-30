@@ -78,12 +78,10 @@ namespace {
 VoxelLimits jasperengine::voxelPlatformLimits(Platform platform){
     VoxelLimits limits;
     if (platform == Platform::Web){
-        limits.maxDimension = 256;
         limits.cpuBudget = 32 * 1024 * 1024;
         limits.meshBudget = 24 * 1024 * 1024;
         limits.autoTier = VoxelTier::Low;
     }else if (platform == Platform::Android){
-        limits.maxDimension = 512;
         limits.cpuBudget = 64 * 1024 * 1024;
         limits.meshBudget = 32 * 1024 * 1024;
         limits.autoTier = VoxelTier::Low;

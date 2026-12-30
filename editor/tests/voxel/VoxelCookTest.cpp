@@ -86,7 +86,8 @@ namespace voxel_cook_test {
 
 using namespace voxel_cook_test;
 
-// AC6: over the target's limit, the export stops naming the volume and the target
+// AC6: over the project's limit, or too heavy for the target's memory, the export stops naming the
+// volume and the target
 TEST(VoxelExport, OversizeFailsNamingTarget) {
     const std::vector<uint8_t> file = editorFile(desc(512, 16, 16), emptyGenerator());
     VoxelCookOptions options;
@@ -94,33 +95,50 @@ TEST(VoxelExport, OversizeFailsNamingTarget) {
     std::vector<uint8_t> cooked;
     std::string error;
 
-    options.target = BuildPlatform::Web;
-    EXPECT_FALSE(cookVoxelVolume(file, "caves/big.voxelvolume", options, cooked, error));
-    EXPECT_NE(error.find("caves/big.voxelvolume"), std::string::npos) << error;
-    EXPECT_NE(error.find("web"), std::string::npos) << error;
-    EXPECT_NE(error.find("512"), std::string::npos) << error;
-    EXPECT_NE(error.find("256"), std::string::npos) << error;
-
-    // R7's table: it fits the others
-    for (BuildPlatform fits : {BuildPlatform::Android, BuildPlatform::IOS, BuildPlatform::Windows, BuildPlatform::Linux, BuildPlatform::MacOS}) {
+    // the largest side a volume may have goes to every target
+    const std::vector<uint8_t> huge = editorFile(desc(1024, 16, 16), emptyGenerator());
+    for (BuildPlatform fits : {BuildPlatform::Web, BuildPlatform::Android, BuildPlatform::IOS, BuildPlatform::Windows, BuildPlatform::Linux, BuildPlatform::MacOS}) {
         options.target = fits;
         error.clear();
-        EXPECT_TRUE(cookVoxelVolume(file, "caves/big.voxelvolume", options, cooked, error)) << buildPlatformName(fits) << ": " << error;
+        EXPECT_TRUE(cookVoxelVolume(huge, "caves/huge.voxelvolume", options, cooked, error)) << buildPlatformName(fits) << ": " << error;
     }
-    const std::vector<uint8_t> huge = editorFile(desc(1024, 16, 16), emptyGenerator());
-    options.target = BuildPlatform::Android;
+
+    // what a game would refuse to load for its memory does not ship: 2 MiB of noise, 1 MiB given
+    voxel::Store noisy(desc(128, 32, 128));
+    noisy.setBase(voxel::makeEmptyBase());
+    uint32_t random = 1;
+    std::vector<int16_t> sdf(voxel::BLOCK_SAMPLES);
+    std::vector<uint16_t> material(voxel::BLOCK_SAMPLES);
+    for (int block = 0; block < 8 * 2 * 8; block++) {
+        for (int i = 0; i < voxel::BLOCK_SAMPLES; i++) {
+            random = random * 1664525u + 1013904223u;
+            sdf[i] = static_cast<int16_t>(random >> 16);
+            material[i] = static_cast<uint16_t>(random >> 8);
+        }
+        voxel::BlockContent content;
+        content.data = voxel::BlockData::create(sdf.data(), material.data());
+        noisy.writeBlock(voxel::BlockKey{0, block % 8, block / 64, block / 8 % 8}, content);
+    }
+    voxel::SaveOptions save;
+    save.slotCount = 1;
+    save.generatorJson = emptyGenerator();
+    const std::vector<uint8_t> heavy = voxel::saveVolumeFile(noisy, save);
+    options.target = BuildPlatform::Web;
+    options.settings.cpuBudgetMB = 1;
     error.clear();
-    EXPECT_FALSE(cookVoxelVolume(huge, "caves/huge.voxelvolume", options, cooked, error));
-    EXPECT_NE(error.find("android"), std::string::npos) << error;
-    options.target = BuildPlatform::Linux;
+    EXPECT_FALSE(cookVoxelVolume(heavy, "caves/heavy.voxelvolume", options, cooked, error));
+    EXPECT_NE(error.find("caves/heavy.voxelvolume"), std::string::npos) << error;
+    EXPECT_NE(error.find("web"), std::string::npos) << error;
+    options.settings.cpuBudgetMB = 0;
     error.clear();
-    EXPECT_TRUE(cookVoxelVolume(huge, "caves/huge.voxelvolume", options, cooked, error)) << error;
+    EXPECT_TRUE(cookVoxelVolume(heavy, "caves/heavy.voxelvolume", options, cooked, error)) << error;
 
     // Project Settings > Voxels lowers it
+    options.target = BuildPlatform::Linux;
     options.settings.maxDimension = 256;
     error.clear();
     EXPECT_FALSE(cookVoxelVolume(file, "caves/big.voxelvolume", options, cooked, error));
-    EXPECT_NE(error.find("linux"), std::string::npos) << error;
+    for (const char* part : {"caves/big.voxelvolume", "linux", "512", "256"}) EXPECT_NE(error.find(part), std::string::npos) << error;
     // and voxel.ignoreDimensionLimits lets it through
     options.settings.ignoreDimensionLimits = true;
     options.target = BuildPlatform::Web;
@@ -139,7 +157,7 @@ TEST(VoxelExport, SettingsOnlyLowerLimits) {
     settings.cpuBudgetMB = 512;
     settings.meshBudgetMB = 8;
     const VoxelLimits limits = lowerVoxelLimits(voxelTargetLimits(BuildPlatform::Web), settings);
-    EXPECT_EQ(limits.maxDimension, 256);
+    EXPECT_EQ(limits.maxDimension, 1024);
     EXPECT_EQ(limits.cpuBudget, 32 * 1024 * 1024);
     EXPECT_EQ(limits.meshBudget, 8 * 1024 * 1024);
 

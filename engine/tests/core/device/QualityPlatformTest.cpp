@@ -129,7 +129,7 @@ TEST_F(QualityPlatform, ASimulatedPlatformResolvesToItsOwnValues){
         {"particles", [](){ return (int)particles::defaultWorldBudget(); }, {262144, 65536, 131072, 65536, 262144, 262144}},
         {"carved tiles", [](){ return nav::NavigationSettings::defaults().effectiveCarveTilesPerTick(); }, {4, 2, 2, 2, 4, 4}},
         {"wake map", [](){ return WaterInteractionSystem::getWakeMapSize((int)WaterWakeResolution::AUTO); }, {256, 128, 128, 128, 256, 256}},
-        {"voxel dimension", [](){ return voxelPlatformLimits().maxDimension; }, {1024, 1024, 256, 512, 1024, 1024}},
+        {"voxel dimension", [](){ return voxelPlatformLimits().maxDimension; }, {1024, 1024, 1024, 1024, 1024, 1024}},
         {"voxel memory (MiB)", [](){ return (int)(voxelPlatformLimits().cpuBudget >> 20); }, {256, 256, 32, 64, 256, 256}},
         {"voxel tier", [](){ return (int)voxelPlatformLimits().autoTier; }, {1, 1, 3, 3, 1, 1}},
         {"texture budget (MB)", [](){

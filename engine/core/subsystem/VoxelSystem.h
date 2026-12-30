@@ -59,6 +59,7 @@ namespace jasperengine{
 
     // R7: per target, Project Settings > Voxels can lower them
     struct VoxelLimits{
+        // the same on every platform: what the volume weighs is what a platform may not hold
         int maxDimension = 1024;
         int64_t cpuBudget = 256 * 1024 * 1024;
         int64_t meshBudget = 128 * 1024 * 1024;

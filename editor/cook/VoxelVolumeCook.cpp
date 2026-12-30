@@ -88,6 +88,17 @@ bool editor::cook::cookVoxelVolume(std::span<const uint8_t> source, const std::s
     save.compress = &compressBlock;
     save.keepGenerator = options.keepGenerator;
     out = voxel::saveVolumeFile(*asset.store, save);
+    if (options.hasTarget) {
+        // what the game does not load it refuses by this check, with the target's memory
+        const VoxelLimits limits = lowerVoxelLimits(voxelTargetLimits(options.target), options.settings);
+        const voxel::VolumeFileResult loads = voxel::readVolumeFileInfo(out, limits.cpuBudget);
+        if (!loads.ok) {
+            error = "Voxel Volume \"" + name + "\" is " + std::to_string(out.size() / (1024 * 1024)) + " MiB, over the " +
+                    std::to_string(limits.cpuBudget / (1024 * 1024)) + " MiB that " + buildPlatformName(options.target) +
+                    " gives voxels, so the game would not load it. Make it smaller, or discard modified blocks.";
+            return false;
+        }
+    }
     return true;
 }
 
