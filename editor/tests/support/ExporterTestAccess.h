@@ -196,6 +196,18 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // what an export of every scene warns about names in the wrong letter case; false when the cook fails
+        static bool nameSpellingWarnings(Exporter& exporter, Project* project, std::vector<BuildWarning>& warnings) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.resetResult();
+            std::string error;
+            if (!cook::SceneCooker::cookProject(project, exporter.cookedFiles, exporter.cookedPrefabs, error)) return false;
+            exporter.warnAssetNameSpelling();
+            warnings = exporter.getResult().warnings;
+            return true;
+        }
+
         // a source export's AppIcon set (appIconSetDir, the template's copy) with the project's icons
         static bool writeAppleAppIcon(Exporter& exporter, Project* project, const std::filesystem::path& appIconSetDir, std::string& error) {
             exporter.project = project;

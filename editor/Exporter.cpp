@@ -111,6 +111,7 @@
 #include "cook/BuildReportHistory.h"
 #include "players/PlayerRuntimes.h"
 #include "export/AndroidNativeBuild.h"
+#include "export/AssetNameSpelling.h"
 #include "export/EngineLibrary.h"
 #include "cook/Reachability.h"
 #include "export/SizeBudget.h"
@@ -1586,6 +1587,7 @@ void editor::Exporter::runExport() {
     resolveShaderKeys();
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!planAssetStripping()) return;
+    warnAssetNameSpelling();
     if (isCancelled()) { setError("Build cancelled"); return; }
     // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
     // shared key holds the modules (D7)
@@ -2905,9 +2907,9 @@ bool editor::Exporter::collectWebArtifacts() {
         if (!copyOrFail(src, config.destinationDir / (page ? std::string("index.html") : appName + ext))) return false;
     }
     // an earlier export's page (before index.html), which would load this build's player as if current
-    std::string lowerName = appName;
-    std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (lowerName != "index" && !removeStale(config.destinationDir / (appName + ".html"))) return false;
+    std::string foldName = appName;
+    std::transform(foldName.begin(), foldName.end(), foldName.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (foldName != "index" && !removeStale(config.destinationDir / (appName + ".html"))) return false;
 
     if (!copyLicenses()) {
         return false;
@@ -5669,6 +5671,53 @@ void editor::Exporter::warnLeftOutReferences(const fs::path& shippedAssets) {
     }
     references.addDocuments(shippedAssets);
     for (const std::string& message : references.warnings()) warn("W-LEFT-OUT-REFERENCE", message);
+}
+
+void editor::Exporter::warnAssetNameSpelling() {
+    std::vector<std::pair<std::string, std::vector<std::string>>> cooked;
+    for (const cook::CookedFileBytes& file : cookedFiles) {
+        const bool scene = file.relativePath.rfind("scenes/", 0) == 0;
+        if (!scene && file.relativePath.rfind("prefabs/", 0) != 0) continue;
+        ::jasperengine::cook::CookedFile parsed;
+        std::string error;
+        if (parsed.parse(file.bytes, scene ? ::jasperengine::cook::SCENE_MAGIC : ::jasperengine::cook::PREFAB_MAGIC, error))
+            cooked.emplace_back(file.relativePath, std::move(parsed.strings));
+    }
+    std::vector<assetnames::Named> found;
+    std::promise<void> looked;
+    auto lookedFuture = looked.get_future();
+    editor::getEditorHost().enqueueMainThreadTask([&]() {
+        try {
+            for (auto& [source, strings] : cooked) {
+                for (const SceneProject& scene : project->getScenes())
+                    if (source == "scenes/" + std::to_string(scene.id) + ".jscn") source = "Scene \"" + scene.name + "\"";
+                for (const cook::CookedPrefabInfo& prefab : cookedPrefabs)
+                    if (source == prefab.file) source = "Prefab \"" + prefab.name + "\"";
+            }
+            found = assetnames::findIn(*project, cooked, [this](const std::string& path) {
+                return strippingPlan.leftOutReason(path).empty() && !contentFilter.excludes(path);
+            });
+            looked.set_value();
+        } catch (...) {
+            looked.set_exception(std::current_exception());
+        }
+    });
+    try {
+        lookedFuture.get();
+    } catch (const std::exception& e) {
+        Out::warning("The letter case of the asset names was not checked: %s", e.what());
+        return;
+    }
+    constexpr size_t shown = 20;
+    std::vector<std::string> messages;
+    for (size_t i = 0; i < found.size() && i < shown; i++)
+        messages.push_back(found[i].source + ": " + assetnames::message(found[i].path, found[i].real));
+    if (found.size() > shown) messages.push_back(std::to_string(found.size() - shown) + " more names have the wrong upper or lower case");
+    for (const std::string& message : messages) {
+        // a bundle's own cook and the build's may both hold the source
+        const bool said = std::any_of(result.warnings.begin(), result.warnings.end(), [&](const BuildWarning& warning) { return warning.message == message; });
+        if (!said) warn("W-ASSET-NAME-SPELLING", message);
+    }
 }
 
 bool editor::Exporter::leftOutOfBuild(const std::string& projectRelative, const fs::path& absolute) {

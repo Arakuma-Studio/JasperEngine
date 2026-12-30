@@ -114,6 +114,7 @@
 #include "util/VersionControlFiles.h"
 #include "util/FbxImporter.h"
 #include "model/ModelAudit.h"
+#include "export/AssetNameSpelling.h"
 #include "export/AssetStripping.h"
 #include "window/CodeEditor.h"
 #include "window/ImageViewerWindow.h"
@@ -3180,6 +3181,7 @@ void editor::Project::openAssetDatabase() {
     }
     impl->assetDatabase.setReadOnly(impl->readOnlyAssets);
     impl->assetDatabase.open(impl->projectPath, relativeAssets);
+    assetnames::watch(impl->projectPath);
     impl->openAssetChanges = impl->assetDatabase.takeOpenChanges();
     impl->openAssetChangesDone = 0;
     impl->relinkAnimatorFiles(impl->assetDatabase.takeOpenMoves());
@@ -8056,6 +8058,7 @@ void editor::Project::Impl::resetConfigs() {
     modelSettings = {};
     inspectedAssets.clear();
     customResolutions.clear();
+    assetnames::unwatch(projectPath);
     projectPath.clear();
     if (!settingsSnapshot) {
         SoundEventLibrary::clear();
@@ -14490,6 +14493,7 @@ void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
     // Check Build Content in Play (scene-check-presets-build-content R12, R13): the exporter's plan,
     // cached, when the project strips anything
     PlayContentCheck::get().begin(*this, sceneProject->name);
+    assetnames::recheck();
 
     // the startup writes generated sources in the write scope of the thread that started Play
     const std::vector<fs::path> writeRoot = safewrite::Scope::currentRoots();
