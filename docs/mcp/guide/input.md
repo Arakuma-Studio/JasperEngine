@@ -126,6 +126,10 @@ in Unity. Losing the window focus (or an app pause)
 releases every held key, button and gamepad button (their `getKeyUp` fires), cancels the fingers
 and makes a lock `POINTER_PENDING`.
 
+`MouseMode.CONFINED` keeps the pointer visible and inside the window on Windows, Linux and macOS
+(edge scrolling). A browser cannot: there it moves freely and the Console warns once. For the web use
+`CAPTURED` and draw a cursor from `Input.getMouseDelta()`.
+
 ## Back, menus and the gamepad cursor
 
 Escape, gamepad B and Android's Back button are **Back** first: the top Is Menu UI Document gets

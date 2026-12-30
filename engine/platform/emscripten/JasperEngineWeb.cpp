@@ -1063,6 +1063,12 @@ void JasperEngineWeb::setMouseMode(jasperengine::MouseMode mode){
 
     // The browser can't confine the pointer without pointer lock, so CONFINED
     // behaves as NORMAL (visible cursor).
+    static bool warned = false;
+    if (mode == jasperengine::MouseMode::CONFINED && !warned){
+        warned = true;
+        jasperengine::Log::warn("MouseMode.CONFINED: a browser cannot keep a visible pointer inside the game, so it moves freely. "
+                                "Use MouseMode.CAPTURED and draw a cursor of the game's own.");
+    }
     if (mode == jasperengine::MouseMode::HIDDEN){
         EM_ASM({Module.canvas.style.cursor = UTF8ToString($0);}, "none");
     }else{

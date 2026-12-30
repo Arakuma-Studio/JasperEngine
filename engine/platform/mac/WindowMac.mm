@@ -315,7 +315,7 @@ void WindowMac::setMouseMode(MouseMode mode) {
     switch (mode) {
         case MouseMode::NORMAL:
         case MouseMode::CONFINED:
-            // macOS has no cursor confinement, so CONFINED behaves as NORMAL
+            // CONFINED: MacInputRouter puts a pointer that left the view back (confinePointerToWindow)
             setCursorCaptured(false, false);
             setCursorHidden(false);
             break;
@@ -398,6 +398,8 @@ void WindowMac::confinePointerToWindow() {
     const NSPoint clamped = NSMakePoint(
         std::clamp(point.x, NSMinX(screenRect), NSMaxX(screenRect) - 1.0),
         std::clamp(point.y, NSMinY(screenRect), NSMaxY(screenRect) - 1.0));
-    if (!NSEqualPoints(point, clamped))
-        CGWarpMouseCursorPosition(cocoaPointToQuartz(clamped));
+    if (NSEqualPoints(point, clamped)) return;
+    CGWarpMouseCursorPosition(cocoaPointToQuartz(clamped));
+    // the system holds the mouse back for a quarter of a second after a warp; associating it again ends that
+    CGAssociateMouseAndMouseCursorPosition(true);
 }

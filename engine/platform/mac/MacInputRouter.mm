@@ -3,6 +3,7 @@
 
 #include "MacInputRouter.h"
 #include "KeyCodesMac.h"
+#include "WindowMac.h"
 
 #include "Engine.h"
 #include "Input.h"
@@ -165,6 +166,9 @@ namespace {
     Input::setPenPressure(macPenPressure(event));
     const CGPoint point = [self trackedMousePointOf:event];
     Engine::systemMouseMove(point.x, point.y, macKeyModifiers([event modifierFlags]));
+    // macOS confines no pointer: one that left the view is put back at its edge, while the game has the focus
+    if (Engine::getMouseMode() == MouseMode::CONFINED && [NSApp isActive] && [[_view window] isKeyWindow])
+        WindowMac::confinePointerToWindow();
 }
 
 - (void)tabletEvent:(NSEvent*)event {
