@@ -156,7 +156,12 @@ struct NavigationSystem::Runtime {
         bool collectPending = false;
         bool pendingUpdate = false;
         NavBakeMode pendingMode = NavBakeMode::DIRTY;
+        // the box of the update, and what other updateTiles asked for while it waited: those tiles are
+        // rebuilt even where a Follow step keeps its own
         AABB pendingBounds;
+        AABB pendingMore;
+        // the boxes updateTiles was given while a bake ran
+        AABB queuedBounds;
         // what it keeps of its Terrain Worlds (held tiles, its Follow region)
         nav::NavWorldContext world;
         // Follow Terrain World Focus set by a script (single-threaded web follows only then)
@@ -661,7 +666,7 @@ NavSurfaceStatus NavigationSystem::getSurfaceStatus(Entity surface) {
     } else if (state.pendingResult) {
         status.state = NavBakeState::BAKING;
         status.progress = 1.0f;
-    } else if (state.collectPending) {
+    } else if (state.collectPending || !state.queuedBounds.isNull()) {
         status.state = NavBakeState::BAKING;
     }
     if (state.crowd) {
@@ -788,6 +793,8 @@ bool NavigationSystem::bake(Entity surface, NavBakeMode mode, std::string& error
         error = "a bake of this surface is running";
         return refuseBake(nullptr, nav::NavBakeError::Busy, error, code);
     }
+    // it takes in every change so far
+    state.queuedBounds = AABB();
     if (mode == NavBakeMode::CLEAR) {
         state.collectPending = false;
         state.world = nav::NavWorldContext();
@@ -867,9 +874,25 @@ bool NavigationSystem::updateTiles(Entity surface, const AABB& worldBounds, std:
     state.entity = surface;
     getNavMesh(surface);
     if (state.bake || state.pendingResult) {
-        error = "a bake of this surface is running";
-        return refuseBake(nullptr, nav::NavBakeError::Busy, error, code);
+        // it collected before this change: once more when it has landed
+        state.queuedBounds.merge(worldBounds);
+        return true;
     }
+    if (!state.collectPending) {
+        state.pendingBounds = worldBounds;
+        state.pendingMore = state.queuedBounds;
+        state.queuedBounds = AABB();
+    } else if (state.pendingUpdate) {
+        state.pendingMore.merge(worldBounds);
+    } else {
+        // a bake waits for its tiles: it collects the whole surface after this change
+        return true;
+    }
+    return startUpdate(surface, error, code);
+}
+
+bool NavigationSystem::startUpdate(Entity surface, std::string& error, nav::NavBakeError* code) {
+    Runtime::Surface& state = rt().surfaces[surface];
     // without the tile records (a game's mesh) the asset is read again with them
     if (state.mesh && !state.mesh->getData()) {
         const bool keep = keepBakeData;
@@ -902,7 +925,6 @@ bool NavigationSystem::updateTiles(Entity surface, const AABB& worldBounds, std:
         // T4 R25: started, waiting for its tiles
         state.collectPending = true;
         state.pendingUpdate = true;
-        state.pendingBounds = worldBounds;
         error.clear();
         return true;
     }
@@ -911,43 +933,54 @@ bool NavigationSystem::updateTiles(Entity surface, const AABB& worldBounds, std:
     // the first bake round the focus is still to come
     state.world.followed = followed;
 
-    // the tiles whose bounds (with their border) meet the box, in nav space
+    // the tiles whose bounds (with their border) meet a box, in nav space
+    struct NavBox {
+        Vector3 lo = Vector3(std::numeric_limits<float>::max());
+        Vector3 hi = Vector3(-std::numeric_limits<float>::max());
+    };
     const nav::NavFrame frame = nav::NavBakeCollector::frameOf(scene, surface);
-    Vector3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
-    for (int c = 0; c < 8; c++) {
-        const Vector3 corner((c & 1) ? worldBounds.getMaximum().x : worldBounds.getMinimum().x,
-                             (c & 2) ? worldBounds.getMaximum().y : worldBounds.getMinimum().y,
-                             (c & 4) ? worldBounds.getMaximum().z : worldBounds.getMinimum().z);
-        const Vector3 nav = frame.toNav(corner);
-        lo.makeFloor(nav);
-        hi.makeCeil(nav);
-    }
+    const auto navBox = [&](const AABB& bounds) {
+        NavBox box;
+        if (bounds.isNull())
+            return box;
+        if (bounds.isInfinite()) {
+            std::swap(box.lo, box.hi);
+            return box;
+        }
+        for (int c = 0; c < 8; c++) {
+            const Vector3 nav = frame.toNav(Vector3((c & 1) ? bounds.getMaximum().x : bounds.getMinimum().x,
+                                                    (c & 2) ? bounds.getMaximum().y : bounds.getMinimum().y,
+                                                    (c & 4) ? bounds.getMaximum().z : bounds.getMinimum().z));
+            box.lo.makeFloor(nav);
+            box.hi.makeCeil(nav);
+        }
+        return box;
+    };
+    const NavBox asked = navBox(state.pendingBounds), more = navBox(state.pendingMore);
     const float border = input->config.borderWorldSize();
+    const auto meets = [&](const NavBox& box, int x, int y) {
+        float tmin[3], tmax[3];
+        input->tileBounds(x, y, tmin, tmax);
+        return tmax[0] + border >= box.lo.x && tmin[0] - border <= box.hi.x && tmax[2] + border >= box.lo.z && tmin[2] - border <= box.hi.z;
+    };
     std::vector<uint32_t> tiles;
     std::vector<nav::NavTileCoord> removed;
     for (int index = 0; index < input->tileCount(); index++) {
         const nav::NavTileCoord coord = input->tileCoord((uint32_t)index);
-        float tmin[3], tmax[3];
-        input->tileBounds(coord.x, coord.y, tmin, tmax);
-        if (tmax[0] + border < lo.x || tmin[0] - border > hi.x || tmax[2] + border < lo.z || tmin[2] - border > hi.z)
-            continue;
-        if (input->keep.contains(coord.x, coord.y))
+        if (!meets(more, coord.x, coord.y) && (!meets(asked, coord.x, coord.y) || input->keep.contains(coord.x, coord.y)))
             continue;
         if (input->tileHashes[(size_t)index] != 0)
             tiles.push_back((uint32_t)index);
         else
             removed.push_back(coord);
     }
-    // baked tiles the box meets outside the grid of what is there now lost all their input (a
+    // baked tiles the boxes meet outside the grid of what is there now lost all their input (a
     // Terrain World's tile that left a Follow region, T4 R25)
     for (const nav::NavTileBlob& blob : state.mesh->getData()->tiles) {
         if (blob.x >= input->minTileX && blob.x <= input->maxTileX && blob.y >= input->minTileY && blob.y <= input->maxTileY)
             continue;
-        float tmin[3], tmax[3];
-        input->tileBounds(blob.x, blob.y, tmin, tmax);
-        if (tmax[0] + border < lo.x || tmin[0] - border > hi.x || tmax[2] + border < lo.z || tmin[2] - border > hi.z)
-            continue;
-        removed.push_back(nav::NavTileCoord{blob.x, blob.y});
+        if (meets(asked, blob.x, blob.y) || meets(more, blob.x, blob.y))
+            removed.push_back(nav::NavTileCoord{blob.x, blob.y});
     }
     nav::NavBakeOptions options;
     options.lane = bakeInBackground ? jobs::Lane::Background : jobs::Lane::Normal;
@@ -1009,9 +1042,14 @@ bool NavigationSystem::cancelBake(Entity surface) {
     if (!runtime)
         return false;
     auto found = runtime->surfaces.find(surface);
-    if (found == runtime->surfaces.end() || (!found->second.bake && !found->second.collectPending))
+    if (found == runtime->surfaces.end())
         return false;
-    if (found->second.collectPending) {
+    // the updates that wait for it go with it
+    const bool queued = !found->second.queuedBounds.isNull();
+    found->second.queuedBounds = AABB();
+    if (!found->second.bake) {
+        if (!found->second.collectPending && (!queued || found->second.pendingResult))
+            return queued;
         found->second.collectPending = false;
         found->second.world.held.clear();
         found->second.world.hasTarget = false;
@@ -1029,14 +1067,15 @@ bool NavigationSystem::isBaking(Entity surface) const {
         return false;
     auto found = runtime->surfaces.find(surface);
     // a bake that landed in play is baking until its carved tiles are built (spec S74 R15)
-    return found != runtime->surfaces.end() && (found->second.bake || found->second.pendingResult || found->second.collectPending);
+    return found != runtime->surfaces.end() && (found->second.bake || found->second.pendingResult || found->second.collectPending ||
+                                              !found->second.queuedBounds.isNull());
 }
 
 bool NavigationSystem::isAnyBaking() const {
     if (!runtime)
         return false;
     for (const auto& entry : runtime->surfaces) {
-        if (entry.second.bake || entry.second.pendingResult || entry.second.collectPending)
+        if (entry.second.bake || entry.second.pendingResult || entry.second.collectPending || !entry.second.queuedBounds.isNull())
             return true;
     }
     return false;
@@ -1068,11 +1107,13 @@ void NavigationSystem::processBakes(double budgetMs) {
     Runtime& r = *runtime;
     for (auto& entry : r.surfaces) {
         Runtime::Surface& state = entry.second;
-        if (state.collectPending && !state.bake) {
+        const bool queued = !state.queuedBounds.isNull() && !state.pendingResult;
+        if ((state.collectPending || queued) && !state.bake) {
             // T4 R25: collect again; it waits on while tiles are still loading
             std::string error;
-            const bool started = state.pendingUpdate ? updateTiles(entry.first, state.pendingBounds, error)
-                                                     : bake(entry.first, state.pendingMode, error);
+            const bool started = !state.collectPending ? updateTiles(entry.first, AABB(), error)
+                                 : state.pendingUpdate ? startUpdate(entry.first, error, nullptr)
+                                                       : bake(entry.first, state.pendingMode, error);
             if (!started) {
                 state.world.hasTarget = false;
                 state.lastResult = std::make_unique<NavBakeResult>();
@@ -1281,6 +1322,9 @@ void NavigationSystem::followTerrainWorlds() {
         const Entity surface = array->getEntity(i);
         Runtime::Surface& state = rt().surfaces[surface];
         state.entity = surface;
+        // an updateTiles that waits for the next bake does not hold a step back: they go together
+        if (state.bake || state.pendingResult || state.collectPending)
+            continue;
 #if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
         // a single-threaded web build bakes on the main thread (S19 R23): only a script's choice follows
         if (!state.followScripted)

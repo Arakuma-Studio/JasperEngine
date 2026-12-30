@@ -4269,7 +4269,7 @@ void editor::Project::applyPresentationSettings(){
     // what an earlier Play changed (focus, pause, frame rate) does not carry over
     Engine::resetApplicationState();
     // the simulated device from the first script and asset on, not from the first frame: memory
-    // budgets and the largest Terrain World tile are read while the scene loads
+    // budgets are read while the scene loads
     Device::setSimulation(editor::getEditorHost().getDeviceSimulation());
     impl->applyPlatformSettings();
     editor::Platform::resetPlayRecords();
