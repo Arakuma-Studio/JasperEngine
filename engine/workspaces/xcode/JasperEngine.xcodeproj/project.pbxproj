@@ -1111,6 +1111,7 @@
 		7182C93729687DB70013B9D8 /* lopcodes.h in Headers */ = {isa = PBXBuildFile; fileRef = 7182C8C729687DB50013B9D8 /* lopcodes.h */; };
 		7182C93829687DB70013B9D8 /* lopcodes.h in Headers */ = {isa = PBXBuildFile; fileRef = 7182C8C729687DB50013B9D8 /* lopcodes.h */; };
 		7182C93929687DB70013B9D8 /* lstring.h in Headers */ = {isa = PBXBuildFile; fileRef = 7182C8C829687DB50013B9D8 /* lstring.h */; };
+		4A534E47BCCABB74C4584C31 /* AndroidSettingText.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47C80D6AA2056A0505 /* AndroidSettingText.h */; };
 		7182C93A29687DB70013B9D8 /* lstring.h in Headers */ = {isa = PBXBuildFile; fileRef = 7182C8C829687DB50013B9D8 /* lstring.h */; };
 		7182C93B29687DB70013B9D8 /* lua.c in Sources */ = {isa = PBXBuildFile; fileRef = 7182C8C929687DB50013B9D8 /* lua.c */; };
 		7182C93C29687DB70013B9D8 /* lua.c in Sources */ = {isa = PBXBuildFile; fileRef = 7182C8C929687DB50013B9D8 /* lua.c */; };
@@ -7693,6 +7694,7 @@
 		434F4D503F0117111AE20581 /* NavTypes.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ../navigation/NavTypes.h; sourceTree = "<group>"; };
 		434F4D50A02A4DCD5915D953 /* NavMeshBuilder.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ../navigation/NavMeshBuilder.h; sourceTree = "<group>"; };
 		434F4D5040FAD2211D648552 /* NavMesh.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ../navigation/NavMesh.h; sourceTree = "<group>"; };
+		4A534E47C80D6AA2056A0505 /* AndroidSettingText.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = AndroidSettingText.h; sourceTree = "<group>"; };
 		434F4D500863C1B8D792963F /* NavHash.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ../navigation/NavHash.h; sourceTree = "<group>"; };
 		434F4D506D748738C63AB26E /* NavGridMap.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ../navigation/NavGridMap.h; sourceTree = "<group>"; };
 		434F4D504E9D3F50492E818B /* NavFrame.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ../navigation/NavFrame.h; sourceTree = "<group>"; };
@@ -13231,6 +13233,7 @@
 				4A534E477327188402907BEC /* JPak.h */,
 				4A534E47A46D102198AF060B /* StrippedAssets.cpp */,
 				4A534E47315BA78BA4D638EE /* StrippedAssets.h */,
+				4A534E47C80D6AA2056A0505 /* AndroidSettingText.h */,
 				4A534E47F5FD5DD2D6D5C8E8 /* UserDataOverride.h */,
 				4A534E532EBABEA85C75B02F /* ContentFiles.cpp */,
 				4A534E535F7619CC35A53A4A /* ContentReads.cpp */,
@@ -18151,6 +18154,7 @@
 				434F4D50A939004EC3DEF01C /* MarkdownSyntax.h in Headers */,
 				434F4D50E2FD7904D2B9DCD3 /* MarkdownParser.h in Headers */,
 				434F4D5084C467C3F0A24D77 /* MarkdownHtml.h in Headers */,
+				4A534E47BCCABB74C4584C31 /* AndroidSettingText.h in Headers */,
 				434F4D50F57857693ECF98F3 /* MarkdownDocument.h in Headers */,
 				434F4D502BEFDF408C26E85A /* ItemsViewElement.h in Headers */,
 				434F4D50D79DE2A930491EC1 /* HeightIndex.h in Headers */,
