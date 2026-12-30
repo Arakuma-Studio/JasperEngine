@@ -1235,12 +1235,7 @@ bool editor::Exporter::finalizeWindows() {
     // the icon and version resources: patched on a Windows host; elsewhere the engine's icon
     // stays in the file (the window and taskbar take icon.png at runtime)
     std::string error;
-    platform::WindowsVersionInfo info;
-    const WindowsProjectSettings& windows = settings->settings().getWindowsProjectSettings();
-    info.productName = windows.productName.empty() ? project->getName() : windows.productName;
-    info.companyName = windows.companyName;
-    info.fileVersion = windows.fileVersion;
-    info.productVersion = windows.productVersion;
+    const platform::WindowsVersionInfo info = windowsVersionInfo();
     fs::path icon = settings->settings().getWindowIcon();
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
     if (platform::canPatchExecutableResources()) {
@@ -1256,6 +1251,15 @@ bool editor::Exporter::finalizeWindows() {
     result.executable = stagingDir / app;
     result.artifacts = {stagingDir / app};
     return true;
+}
+
+platform::WindowsVersionInfo editor::Exporter::windowsVersionInfo() const {
+    const WindowsProjectSettings& windows = settings->settings().getWindowsProjectSettings();
+    return {windows.productName.empty() ? project->getName() : windows.productName, windows.companyName, windows.fileVersion, windows.productVersion};
+}
+
+std::string editor::Exporter::appleVersion(const std::string& versionName) {
+    return versionName.empty() ? "1.0" : versionName;
 }
 
 std::string editor::Exporter::windowsSigningBlocker() const {
@@ -1312,7 +1316,7 @@ bool editor::Exporter::finalizeMacOS() {
     macBundle.bundleName = mac.applicationName.empty() ? project->getName() : mac.applicationName;
     macBundle.executable = app;
     macBundle.bundleIdentifier = mac.bundleIdentifier.empty() ? "com.jasperengine." + app : mac.bundleIdentifier;
-    macBundle.version = mac.versionName.empty() ? "1.0" : mac.versionName;
+    macBundle.version = appleVersion(mac.versionName);
     macBundle.build = mac.buildNumber.empty() ? "1" : mac.buildNumber;
     macBundle.highDpi = mac.highDpi;
     fs::path icon = mac.icon.empty() ? settings->settings().getWindowIcon() : mac.icon;
@@ -1580,22 +1584,29 @@ bool editor::Exporter::finalizeAndroid() {
     return true;
 }
 
-bool editor::Exporter::finalizeIOS() {
-    setProgressRaw("Writing the Xcode project...", 0.9f);
+platform::IosProjectSettings editor::Exporter::iosProjectSettings() {
     platform::IosProjectSettings xcode;
     const IOSProjectSettings& ios = settings->settings().getIOSProjectSettings();
     xcode.appName = getAppName();
     xcode.displayName = ios.applicationName.empty() ? project->getName() : ios.applicationName;
     xcode.bundleIdentifier = applicationId();
-    xcode.version = ios.versionName.empty() ? "1.0" : ios.versionName;
+    xcode.version = appleVersion(ios.versionName);
     xcode.build = ios.buildNumber.empty() ? "1" : ios.buildNumber;
     xcode.teamId = ios.teamId;
     xcode.exportMethod = ios.exportMethod;
     xcode.hideStatusBar = ios.hideStatusBar;
+    xcode.hideHomeIndicator = ios.hideHomeIndicator;
+    xcode.highRefreshRate = ios.supportsHighRefreshRate;
     xcode.presentation = settings->settings().getPresentationSettings();
     fs::path icon = ios.icon.empty() ? settings->settings().getWindowIcon() : ios.icon;
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
     xcode.iconPng = icon;
+    return xcode;
+}
+
+bool editor::Exporter::finalizeIOS() {
+    setProgressRaw("Writing the Xcode project...", 0.9f);
+    platform::IosProjectSettings xcode = iosProjectSettings();
     xcode.runtimeDir = player->dir / "ios";
     xcode.projectDir = stagingDir / getAppName();
     xcode.simulator = config.iosSimulator;

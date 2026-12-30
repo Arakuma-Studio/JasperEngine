@@ -101,6 +101,22 @@ TEST(IosTemplate, OrientationsFromPresentation) {
     EXPECT_EQ(plist.find("{{"), std::string::npos) << plist;
 }
 
+// Red before: a prebuilt iOS game never hid the home indicator and stayed at 60 Hz, whatever the settings said
+TEST(IosTemplate, HomeIndicatorAndHighRefreshRateFollowTheSettings) {
+    const std::string text = TestTempDir::read(templateDir / "Info.plist");
+    for (const bool on : {true, false}) {
+        platform::IosProjectSettings settings;
+        settings.hideHomeIndicator = settings.highRefreshRate = on;
+        const std::string plist = platform::fillIosInfoPlist(text, settings);
+        const std::string value = on ? "<true/>" : "<false/>";
+        EXPECT_EQ(boolOf(plist, "JasperHideHomeIndicator"), value) << plist;
+        EXPECT_EQ(boolOf(plist, "CADisableMinimumFrameDurationOnPhone"), value) << plist;
+    }
+    // the player's view controller answers with that key
+    const std::string controller = TestTempDir::read(repo / "engine" / "platform" / "apple" / "ios" / "ViewController.m");
+    EXPECT_NE(controller.find("objectForInfoDictionaryKey:@\"JasperHideHomeIndicator\""), std::string::npos);
+}
+
 // red before the default app icon: a prebuilt game without an icon had none, and a transparent icon
 // kept whatever colour its alpha 0 pixels had in its App Store icon. Now the template's default,
 // and the project's flattened onto that default's background, in the slot the template names.
