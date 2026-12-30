@@ -537,6 +537,57 @@ TEST(CrashReportTime, UtcIsFormattedByHand) {
     }
 }
 
+// The line an Android crash logs first (its abort message, Play Console's headline). That the fatal
+// path writes it, once and with a fault's address, is engine/tests/crash/test_crash.py
+TEST(CrashHeadline, SaysTheCrashInOneLine) {
+    const auto format = [](const crash::detail::HeadlineFacts& facts, size_t capacity = crash::detail::kHeadlineBytes) {
+        std::string text(capacity, '\0');
+        text.resize(crash::detail::formatHeadline(text.data(), capacity, facts));
+        return text;
+    };
+    crash::detail::HeadlineFacts facts;
+    facts.reason = "SIGSEGV (invalid memory access)";
+    facts.hasAddress = true;
+    facts.address = 0x10;
+    facts.thread = "Render";
+    facts.uptimeMs = 12345;
+    facts.frame = 345;
+    facts.gpu = "Example GPU 1, OpenGL ES 3.2 driver 1.0";
+    facts.shadersPending = 3;
+    facts.shadersReady = 57;
+    EXPECT_EQ(format(facts), "SIGSEGV (invalid memory access) at 0x10, thread Render, up 12.3 s, frame 345, "
+                             "shaders 3 pending 57 ready, Example GPU 1, OpenGL ES 3.2 driver 1.0");
+
+    // a start that never got a renderer; an unnamed thread; abort() has no address
+    crash::detail::HeadlineFacts early;
+    early.reason = "SIGABRT (abort)";
+    EXPECT_EQ(format(early), "SIGABRT (abort), thread unknown, up 0.0 s, frame 0, renderer not started");
+
+    // an exception's text: one line, and the facts after it stay
+    const std::string what = "unhandled exception: one\ntwo" + std::string(2000, 'x');
+    facts.reason = what.c_str();
+    facts.hasAddress = false;
+    const std::string longLine = format(facts);
+    EXPECT_EQ(longLine.find("unhandled exception: one twoxxx"), 0u);
+    EXPECT_EQ(longLine.find('\n'), std::string::npos);
+    EXPECT_NE(longLine.find("xxx, thread Render, up 12.3 s, frame 345, shaders 3 pending"), std::string::npos) << longLine;
+
+    // never past its buffer
+    EXPECT_EQ(format(facts, 16), "unhandled excep");
+}
+
+TEST(CrashHeadline, KeepsTheGpuNameWhenTheDriverIsLong) {
+    crash::detail::CrashState& s = crash::detail::state();
+    crash::setGpu("Example GPU 2", "OpenGL ES 3.2 driver 2.0." + std::string(300, 'f'));
+    const std::string text = s.gpu.value;
+    EXPECT_EQ(text.find("Example GPU 2, OpenGL ES 3.2 driver 2.0.fff"), 0u) << text;
+    EXPECT_EQ(text.size(), sizeof(s.gpu.value) - 1);
+    crash::setGpu(std::string(300, 'n'), "driver");
+    EXPECT_EQ(std::string(s.gpu.value), std::string(56, 'n') + ", driver");
+    crash::setGpu("", "");
+    EXPECT_STREQ(s.gpu.value, "");
+}
+
 TEST(CrashReportTime, TheNormalContextLinesCarryTheFrame) {
     diag::watchdog::setFrameInfo(4321, 16.0f);
     const std::string lines = crash::reportTimeLines(true);

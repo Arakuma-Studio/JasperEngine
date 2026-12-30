@@ -76,8 +76,9 @@ namespace jasperengine {
         // script: it keeps running while the script is disabled or its GameObject inactive, and is
         // cancelled when the script is deleted. Returns its id for cancelInvoke.
         TaskId invoke(std::function<void()> fn, float delay, TimeMode mode = TimeMode::Scaled);
-        // Unity's InvokeRepeating: first after `delay`, then every `interval` (> 0) seconds, at most
-        // once a frame (a late call is rescheduled from now)
+        // Unity's InvokeRepeating: first after `delay`, then every `interval` (> 0) seconds. A frame
+        // longer than the interval calls it for each one that ended (RepeatPace), so its rate is the
+        // same at any frame rate; an interval under 1/60 s is once a frame at 60 frames a second
         TaskId invokeRepeating(std::function<void()> fn, float delay, float interval, TimeMode mode = TimeMode::Scaled);
         // Cancels one of this script's timers; false when it is not one or already done
         bool cancelInvoke(TaskId id);

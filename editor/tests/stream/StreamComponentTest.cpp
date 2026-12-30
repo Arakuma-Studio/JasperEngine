@@ -231,6 +231,25 @@ TEST(StreamComponent, CameraUpdateModeRoundTrip){
     }
     EXPECT_NO_ENGINE_ERRORS();
 }
+// a camera's Field of View Axis: written only away from Vertical, which a camera saved before it has
+TEST(StreamComponent, CameraFieldOfViewAxisRoundTrip){
+    CameraComponent component{};
+    component.type = CameraType::CAMERA_PERSPECTIVE;
+    EXPECT_FALSE(reflect::encodeValue(ComponentType::CameraComponent, &component)["fovAxis"]) << "the default is not written";
+    for (const auto& [axis, token] : {std::pair{FieldOfViewAxis::HORIZONTAL, "horizontal"}, std::pair{FieldOfViewAxis::BOTH, "both"}}){
+        component.fovAxis = axis;
+        const YAML::Node node = reflect::encodeValue(ComponentType::CameraComponent, &component);
+        EXPECT_EQ(node["fovAxis"].as<std::string>(), token);
+        CameraComponent decoded = reflect::decodeValue<CameraComponent>(ComponentType::CameraComponent, node);
+        EXPECT_EQ(decoded.fovAxis, axis);
+        releaseOwned(decoded);
+    }
+    releaseOwned(component);
+    CameraComponent old = reflect::decodeValue<CameraComponent>(ComponentType::CameraComponent, YAML::Load("type: perspective\nyfov: 0.75\n"));
+    EXPECT_EQ(old.fovAxis, FieldOfViewAxis::VERTICAL);
+    releaseOwned(old);
+    EXPECT_NO_ENGINE_ERRORS();
+}
 STABLE(AudioSourceComponent, AudioSourceComponent, component.filename = "sounds/hit.wav")
 STABLE(ScriptComponent, ScriptComponent, )
 STABLE(SkyboxComponent, SkyboxComponent, )

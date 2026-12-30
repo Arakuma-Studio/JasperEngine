@@ -104,12 +104,18 @@ namespace jasperengine::editor {
         // Quaternion(x, y, z, RotationOrder.*) call, which LuaBridge takes as Quaternion(w, x, y, z)
         // (the order is a number), not Euler angles in that order: Quaternion.euler is (#383)
         static std::vector<Finding> luaScriptWarnings(const std::string& code, const std::string& path);
+        // The calls that do nothing on a platform the project targets (warnings, PlatformSupport's Effect
+        // entries): none for a script that reads Engine.platform or asks System.supports.
+        // targetPlatforms: ProjectSettings::targetPlatformBit of each
+        static std::vector<Finding> luaPlatformWarnings(const std::string& code, const std::string& path, uint8_t targetPlatforms);
+        // project.yaml's export.targetPlatforms, all six without a usable list
+        static uint8_t targetPlatformsFromProjectFile(const std::filesystem::path& projectRoot);
         // A Lua script: its syntax, then, when it parses and L is set, its properties read as
         // the editor reads them (ProjectUtils::runLuaScriptProperties: this RUNS the script's top
         // level in L, an isolated state like newIsolatedLuaState's). A script whose top level
         // fails ("runtime error at load: ...") or whose property defaults can't be read is an
-        // error. path names the chunk and the findings.
-        static LuaScriptCheck checkLuaScript(const std::string& code, const std::string& path, lua_State* L);
+        // error. path names the chunk and the findings. targetPlatforms: luaPlatformWarnings too (0: not)
+        static LuaScriptCheck checkLuaScript(const std::string& code, const std::string& path, lua_State* L, uint8_t targetPlatforms = 0);
         // The test root (docs/game-tests.md) when `file` is one of the *.test.lua files run_tests
         // runs (gametests::findRoot, TestScan::listFiles), else empty
         static std::filesystem::path gameTestRootOf(const std::filesystem::path& projectRoot, const std::filesystem::path& file);

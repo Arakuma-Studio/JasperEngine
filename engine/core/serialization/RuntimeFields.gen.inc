@@ -1700,6 +1700,7 @@ const FieldEntry kBody_CameraComponent_fields[] = {
     JE_RF(CameraComponent, bottomClip, 0x9567fc25u, Float),
     JE_RF(CameraComponent, topClip, 0x945ecd7du, Float),
     JE_RF(CameraComponent, yfov, 0x57ede50au, Float),
+    JE_RF(CameraComponent, fovAxis, 0x05a3156eu, Enum),
     JE_RF(CameraComponent, aspect, 0x7270ea10u, Float),
     JE_RF(CameraComponent, nearClip, 0xe2233524u, Float),
     JE_RF(CameraComponent, farClip, 0xc878971fu, Float),

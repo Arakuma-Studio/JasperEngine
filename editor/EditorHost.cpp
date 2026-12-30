@@ -5,6 +5,7 @@
 
 #include "Out.h"
 #include "Project.h"
+#include "device/Device.h"
 #include "util/Scheduler.h"
 
 using namespace jasperengine::editor;
@@ -81,6 +82,10 @@ void EditorHost::playStarting(uint32_t) {
 }
 
 void EditorHost::applyPlayViewSize() {
+}
+
+jasperengine::DeviceSimulation EditorHost::getDeviceSimulation() const {
+    return {};
 }
 
 std::string EditorHost::backgroundWorkConflict(const std::string&) const {

@@ -86,6 +86,14 @@ namespace jasperengine::diag::crash::detail {
         // the engine's drawn frame number for crash.txt's "frame:" (watchdog::setFrameInfo stores
         // it, one relaxed store a frame; read without a lock by the fatal path)
         std::atomic<uint64_t> frame{0};
+        // What the headline says of the renderer (setGpu, setShaderCounts): formatted while the game
+        // runs, only copied by the fatal path. gpu's key is unused
+        Tag gpu;
+        std::atomic<uint32_t> shadersPending{0};
+        std::atomic<uint64_t> shadersReady{0};
+        // Internal subprocess-test seam, as beforeReportForTesting: gets the headline where there is
+        // no Android log
+        void (*headlineForTesting)(const char* line) = nullptr;
     };
 
     JASPERENGINE_INTERNAL CrashState& state();
@@ -223,6 +231,59 @@ namespace jasperengine::diag::crash::detail {
         char text[20] = {'0', 'x'};
         for (size_t i = 0; i < n; i++) text[2 + i] = digits[n - 1 - i];
         return appendText(out, capacity, length, text, 2 + n);
+    }
+
+    // A crash in one line, for where a crash shows no more: Android keeps the first FATAL log line of a
+    // process as its abort message, the headline of a tombstone and of Play Console. What tells crashes
+    // apart comes first, since a reader may cut the end. Never a scene's name, a tag or a path: the
+    // game's author and its players choose those, and this line leaves the device with Android's own report.
+    constexpr size_t kHeadlineBytes = 480;
+
+    struct HeadlineFacts {
+        const char* reason = "";            // "SIGSEGV (invalid memory access)", "unhandled exception: ..."
+        bool hasAddress = false;            // a fault has one; abort() and raise() have none
+        uint64_t address = 0;
+        const char* thread = "";
+        uint64_t uptimeMs = 0;
+        uint64_t frame = 0;                 // 0: none drawn yet
+        const char* gpu = "";               // empty: the renderer has not started
+        uint32_t shadersPending = 0;
+        uint64_t shadersReady = 0;
+    };
+
+    // "SIGSEGV (invalid memory access) at 0x10, thread Render, up 12.3 s, frame 345, shaders 3 pending 57
+    // ready, Example GPU 1, OpenGL ES 3.2 driver 1.0". One line; no allocation: the fatal path calls it
+    inline size_t formatHeadline(char* out, size_t capacity, const HeadlineFacts& facts) {
+        size_t n = 0;
+        // an exception's text can be of any length: the facts after it stay
+        const size_t reasonBytes = textLength(facts.reason);
+        n = appendText(out, capacity, n, facts.reason, reasonBytes < 200 ? reasonBytes : 200);
+        if (facts.hasAddress) {
+            n = appendText(out, capacity, n, " at ");
+            n = appendHex(out, capacity, n, facts.address);
+        }
+        n = appendText(out, capacity, n, ", thread ");
+        n = appendText(out, capacity, n, facts.thread[0] ? facts.thread : "unknown");
+        n = appendText(out, capacity, n, ", up ");
+        n = appendDecimal(out, capacity, n, facts.uptimeMs / 1000);
+        n = appendText(out, capacity, n, ".");
+        n = appendDecimal(out, capacity, n, facts.uptimeMs / 100 % 10);
+        n = appendText(out, capacity, n, " s, frame ");
+        n = appendDecimal(out, capacity, n, facts.frame);
+        if (facts.gpu[0]) {
+            n = appendText(out, capacity, n, ", shaders ");
+            n = appendDecimal(out, capacity, n, facts.shadersPending);
+            n = appendText(out, capacity, n, " pending ");
+            n = appendDecimal(out, capacity, n, facts.shadersReady);
+            n = appendText(out, capacity, n, " ready, ");
+            n = appendText(out, capacity, n, facts.gpu);
+        } else {
+            n = appendText(out, capacity, n, ", renderer not started");
+        }
+        for (size_t i = 0; i < n; i++) {
+            if (static_cast<unsigned char>(out[i]) < 0x20) out[i] = ' ';
+        }
+        return n;
     }
 
 }

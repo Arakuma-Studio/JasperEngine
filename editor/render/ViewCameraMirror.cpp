@@ -3,6 +3,7 @@
 
 #include "ViewCameraMirror.h"
 
+#include "camera/FieldOfView.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
 
@@ -31,7 +32,7 @@ bool editor::ViewCameraMirror::copy(Scene* from, Entity fromCamera, Scene* to, E
     mirror->rightClip = source->rightClip;
     mirror->bottomClip = source->bottomClip;
     mirror->topClip = source->topClip;
-    mirror->yfov = source->yfov;
+    mirror->yfov = viewVerticalFov(*source);
     mirror->aspect = source->aspect;
     mirror->nearClip = source->nearClip;
     mirror->farClip = source->farClip;

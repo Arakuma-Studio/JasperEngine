@@ -164,14 +164,67 @@ TEST(TerrainWorldData, PlatformBudgets) {
     const WorldPlatformBudget mobile = worldPlatformBudget(WorldPlatform::Mobile);
     const WorldPlatformBudget web = worldPlatformBudget(WorldPlatform::WebSingleThread);
     EXPECT_EQ(desktop.poolSize, 64);
-    EXPECT_EQ(desktop.maxTileQuads, 1024);
     EXPECT_EQ(mobile.poolSize, 20);
-    EXPECT_EQ(mobile.maxTileQuads, 512);
     EXPECT_EQ(web.poolSize, 16);
-    EXPECT_EQ(web.maxTileQuads, 256);
     EXPECT_EQ(web.inFlight, 1);
     EXPECT_EQ(web.overviewMaxSide, 2049);
     EXPECT_EQ(mobile.collisionRadius, 96.0f);
+    // iOS runs with the desktop's, as its games always have
+    EXPECT_EQ(worldPlatformBudget(WorldPlatform::IOS).poolSize, desktop.poolSize);
+    EXPECT_EQ(worldPlatformBudget(WorldPlatform::IOS).gpuCapBytes, desktop.gpuCapBytes);
+}
+
+// R34: the tiles round a camera fit the memory caps whatever they weigh. Red before: 512 painted with
+// nine layers was over the web's 16 MiB, and its tiles took each other's place forever
+TEST(TerrainWorldData, CapsHoldTheTilesRoundACamera) {
+    const uint64_t mib = 1ull << 20;
+    WorldMaps painted;
+    painted.blendMaps = 3;
+    painted.hasHoles = true;
+    for (const WorldPlatform platform : {WorldPlatform::Mobile, WorldPlatform::Web, WorldPlatform::WebSingleThread, WorldPlatform::Desktop}) {
+        const WorldPlatformBudget usual = worldPlatformBudget(platform);
+        for (const int quads : {256, 512, 1024}) {
+            WorldLattice lattice;
+            lattice.tileQuads = quads;
+            WorldPlatformBudget budget = usual;
+            fitWorldBudget(budget, lattice, painted);
+            const uint64_t page = worldTilePageBytes(lattice, painted);
+            EXPECT_GE(budget.gpuCapBytes, page * 16) << quads;
+            EXPECT_GE(budget.cpuCapBytes, std::min(page * 18, 96 * mib)) << quads;
+            EXPECT_GE(budget.gpuCapBytes, usual.gpuCapBytes);
+            EXPECT_LE(budget.gpuCapBytes, 128 * mib);
+            EXPECT_LE(budget.cpuCapBytes, 96 * mib);
+        }
+    }
+    // a world whose tiles fit keeps the platform's
+    WorldLattice small;
+    small.tileQuads = 256;
+    WorldPlatformBudget web = worldPlatformBudget(WorldPlatform::Web);
+    fitWorldBudget(web, small, painted);
+    EXPECT_EQ(web.gpuCapBytes, 16 * mib);
+    EXPECT_EQ(web.cpuCapBytes, 16 * mib);
+    // grass maps are in memory only
+    WorldLattice large;
+    WorldMaps grassy = painted;
+    grassy.densityMaps = 4;
+    WorldPlatformBudget plain = worldPlatformBudget(WorldPlatform::Web), grass = plain;
+    fitWorldBudget(plain, large, painted);
+    fitWorldBudget(grass, large, grassy);
+    EXPECT_EQ(grass.gpuCapBytes, plain.gpuCapBytes);
+    EXPECT_EQ(grass.cpuCapBytes, plain.cpuCapBytes + 18ull * 4 * 512 * 512);
+}
+
+// what the streamer counts for a tile it has
+TEST(TerrainWorldData, PageBytesAreTheTilesOwn) {
+    const WorldLattice lattice = smallLattice(64, 1.0f);
+    auto tile = fixtureTile(lattice, TileCoord(0, 0));
+    tile->blend.resize(2);
+    for (TileMap& map : tile->blend) map.allocate(lattice.blendSide(), 4, 8, 0);
+    tile->holes.allocate(lattice.holeSide(), 1, 8, 255);
+    WorldMaps maps;
+    maps.blendMaps = 2;
+    maps.hasHoles = true;
+    EXPECT_EQ(worldTilePageBytes(lattice, maps), tile->height.bytes.size() + tile->blend[0].bytes.size() * 2 + tile->holes.bytes.size());
 }
 
 }  // namespace TerrainWorldDataTest_cpp
