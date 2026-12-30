@@ -2862,8 +2862,8 @@ void runBuildResolutions(const CallPtr& call, std::vector<std::string> sizes) {
 // run_build bundles (content-bundles R44): copies the .jbundle files into the run's data://bundles/,
 // in place of the ones an earlier run left there, so the run sees exactly these. Where that is, as
 // the player resolves data:// (io/UserDataHome.h): a prebuilt player's is its working directory,
-// which run_build makes the build's folder, or the per-user folder when a compiled build of the game
-// saved there last; a compiled game's is its per-user folder, named after the identifier of the
+// which run_build makes the build's folder, or the per-user folder once a compiled build of the game
+// copied the saves there; a compiled game's is its per-user folder, named after the identifier of the
 // settings it was built with (its Build Profile's).
 bool runDataFolder(Project* project, const fs::path& exe, fs::path& dataDir, std::string& error) {
     std::string method, profileName;
@@ -2912,6 +2912,7 @@ bool runDataFolder(Project* project, const fs::path& exe, fs::path& dataDir, std
     const std::string folder = jasperengine::userdata::perUserFolder(identifier);
     if (prebuilt) {
         jasperengine::userdata::Places places;
+        places.id = identifier;
         places.perUser = FileUtils::pathFromUtf8(folder);
         places.start = places.game = exe.parent_path();
         dataDir = jasperengine::userdata::inspect(places);

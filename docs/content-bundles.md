@@ -780,7 +780,7 @@ table):
 
 | Build | `data://bundles/` |
 |---|---|
-| Desktop, prebuilt player | `bundles/` in the working directory the player is started in (Explorer, `run_build` and Build And Run start it in the build's folder), or in the per-user folder once a compiled build of the game saved there ([saved-data.md](saved-data.md)) |
+| Desktop, prebuilt player | `bundles/` in the working directory the player is started in (Explorer, `run_build` and Build And Run start it in the build's folder), or in the per-user folder once a compiled build of the game copied the saves there ([saved-data.md](saved-data.md)) |
 | Desktop, Compile build | `bundles/` in the per-user folder named after the Application Identifier (`%APPDATA%\<id>`, `~/.local/share/<id>`, `~/Library/Application Support/<id>`) |
 | Android | the app's internal files, `files/bundles/` |
 | iOS | `Documents/bundles/` |

@@ -15,6 +15,7 @@
 #include "cook/GameConfig.h"
 #include "player/PlayerConfig.h"
 #include "project/ProjectSettings.h"
+#include "settings/SettingsRegistry.h"
 
 #include <functional>
 #include <memory>
@@ -34,13 +35,25 @@ namespace {
     class SaveFolderId : public FileOpsProjectTest {
     protected:
         // A build that ends at its first check, the folder it may not write to: what it stores is stored before
-        void build(ExportMode mode = ExportMode::Desktop, BuildPlatform platform = hostBuildPlatform()) {
+        // Returns the warnings about the folder
+        std::vector<std::string> build(ExportMode mode = ExportMode::Desktop, BuildPlatform platform = hostBuildPlatform()) {
             Exporter exporter;
             ExportConfig config;
             config.mode = mode;
             config.platform = platform;
             config.targetDir = config.destinationDir = project->getProjectPath() / "assets";
             EXPECT_FALSE(exporter.exportProject(project.get(), config));
+            std::vector<std::string> warnings;
+            for (const BuildWarning& warning : exporter.getResult().warnings)
+                if (warning.code == "W-SAVE-FOLDER-NAME") warnings.push_back(warning.message);
+            return warnings;
+        }
+        // As set_project_settings and the window do
+        bool set(const std::string& folder) {
+            SettingsContext context;
+            context.projectPtr = project.get();
+            std::string error;
+            return SettingsRegistry::get().find("player.saved_data.save_folder")->set(context, mcp::Json(folder), true, error);
         }
         void reload() {
             closeProject(*project);
@@ -125,6 +138,61 @@ TEST_F(SaveFolderId, OnlyADesktopBuildStoresIt) {
     EXPECT_EQ(text("project.yaml"), before);
     build(ExportMode::Player, BuildPlatform::Windows);
     EXPECT_NE(text("project.yaml"), before);
+}
+
+// A test build before the identifier was set stored the project's name: the players' folder does not move, and
+// each build says that another game of that name shares it, until somebody chooses
+TEST_F(SaveFolderId, AFolderNamedAfterTheProjectIsAskedAbout) {
+    const std::string before = "name: Same Name\n";
+    dir.write("project.yaml", before);
+    reload();
+    EXPECT_TRUE(build().empty());
+    EXPECT_EQ(text("project.yaml"), before + "saveGame:\n  folderId: \"Same_20Name\"\n  folderIdFromName: true\n");
+    reload();
+    EXPECT_TRUE(build().empty()) << "no identifier: nothing to choose";
+    project->settings().getApplicationSettings().identifier = "com.studio.game";
+    ASSERT_TRUE(project->saveProjectFile());
+    reload();
+    for (const ExportMode mode : {ExportMode::Desktop, ExportMode::SourceCode}) {
+        const std::vector<std::string> warnings = build(mode);
+        ASSERT_EQ(warnings.size(), 1u);
+        EXPECT_NE(warnings[0].find("\"Same_20Name\""), std::string::npos) << warnings[0];
+        EXPECT_NE(warnings[0].find("\"com.studio.game\""), std::string::npos) << warnings[0];
+    }
+    EXPECT_TRUE(build(ExportMode::Web).empty()) << "it has no such folder";
+    EXPECT_EQ(compiled(), "Same_20Name");
+
+    // the same one, on purpose
+    EXPECT_FALSE(set("../other"));
+    ASSERT_TRUE(set("Same_20Name"));
+    EXPECT_TRUE(build().empty());
+    reload();
+    EXPECT_TRUE(build().empty());
+    EXPECT_EQ(compiled(), "Same_20Name");
+    // another, and back
+    project->settings().setSaveFolderId("Same_20Name", true);
+    ASSERT_TRUE(set("com.studio.game"));
+    EXPECT_TRUE(build().empty());
+    EXPECT_EQ(compiled(), "com.studio.game");
+    EXPECT_EQ(prebuilt(), "com.studio.game");
+    ASSERT_TRUE(history().undo());
+    EXPECT_EQ(compiled(), "Same_20Name");
+    EXPECT_EQ(build().size(), 1u);
+}
+
+// A copy may become another game: it starts without a folder, the original keeps its own
+TEST_F(SaveFolderId, SaveProjectAsLeavesTheFolderBehind) {
+    build();
+    const std::string original = text("project.yaml"), folder = project->settings().getSaveFolderId();
+    EXPECT_NE(folder, "");
+    jasperengine::test::TempDir other;
+    ASSERT_TRUE(project->saveProjectToPath(other.path() / "Copy"));
+    EXPECT_EQ(text("project.yaml"), original);
+    EXPECT_EQ(project->settings().getSaveFolderId(), "");
+    EXPECT_EQ(other.read("Copy/project.yaml").find("folderId"), std::string::npos);
+    project->settings().getApplicationSettings().identifier = "com.studio.second";
+    build();
+    EXPECT_EQ(compiled(), "com.studio.second");
 }
 
 // A demo with an identifier of its own never shares the full game's saves

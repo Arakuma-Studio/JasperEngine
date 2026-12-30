@@ -25,6 +25,7 @@
 #include "util/PlatformRules.h"
 #include "command/CommandHistory.h"
 #include "command/type/ShaderCreationSettingsCmd.h"
+#include "command/type/SaveFolderCmd.h"
 #include "command/type/SaveGameSettingsCmd.h"
 #include "command/type/ShaderGlobalsCmd.h"
 #include "command/type/InputActionsCmd.h"
@@ -1156,6 +1157,25 @@ void addSaveGameSettings(const std::function<void(Setting)>& add) {
         };
         add(s);
     }
+    Setting s;
+    s.key = "player.saved_data.save_folder";
+    s.type = "string";
+    s.description = "Name of a desktop game's folder in each player's user data. \"\": the first desktop build stores the identifier, else the "
+                    "project's name. A change after a release leaves the players' saves in the old folder. Undoable (undo scope project).";
+    s.get = [](SettingsContext& ctx) { return Json(ctx.project()->settings().getSaveFolderId()); };
+    s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+        std::string folder;
+        if (!readString(value, folder, error)) return false;
+        if (!folder.empty() && !isSaveFolderId(folder)) {
+            error = "\"" + folder + "\" is no folder name: use letters, digits, . - and _";
+            return false;
+        }
+        const ProjectSettings& settings = ctx.project()->settings();
+        if (apply && (folder != settings.getSaveFolderId() || settings.isSaveFolderFromName()))
+            ctx.project()->getProjectCommandHistory()->addCommand(new SaveFolderCmd(ctx.project(), folder));
+        return true;
+    };
+    add(s);
 }
 
 const DebugSettingsNames::SettingKey* debugSettingKey(const std::string& key) {
@@ -5329,6 +5349,7 @@ const Placement placements[] = {
     {"player.allow_insecure_http", "Player", "Other Settings", "Allow Insecure HTTP", "http cleartext network"},
     {"player.microphone_usage_description", "Player", "Other Settings", "Microphone Usage Description", "microphone record audio voice permission privacy"},
     {"player.saved_data.backups_kept", "Player", "Saved Data", "Backups Kept", "save game slots backups generations recovery"},
+    {"player.saved_data.save_folder", "Player", "Saved Data", "Save Folder", "user data appdata location identifier saves"},
     {"player.saved_data.max_slot_size_mib", "Player", "Saved Data", "Max Slot Size (MiB)", "save game slots size cap too large"},
     {"player.window_icon", "Player", "Icon", "Default Icon", "icon window taskbar"},
     {"player.window_mode", "Player", "Resolution and Presentation", "Fullscreen Mode", "window mode windowed maximized"},

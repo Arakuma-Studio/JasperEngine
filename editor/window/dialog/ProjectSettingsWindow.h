@@ -105,6 +105,9 @@ namespace jasperengine::editor {
         ThreadingProjectSettings m_threading;
         ShaderCreationProjectSettings m_shaderCreation;
         SaveGameSettings m_saveGame;
+        char m_saveFolderBuffer[256];
+        std::string m_saveFolderShown;      // the project's when the window read it: a build may store one meanwhile
+        bool m_keepSaveFolder = false;      // Keep This Folder
         HtmlUiRenderSettings m_htmlUiRender;
         DrawSubmissionSettings m_drawSubmission;
         // Graphics > Screen Transitions (S48 R41)

@@ -3,16 +3,14 @@
 
 #pragma once
 
-// Which folder a desktop game's data:// is (docs/saved-data.md, "Platforms and folders"), and how it finds
-// what a build of the other method saved. A prebuilt player keeps data:// in the folder it is started
-// in, a compiled game in a per-user folder named after its id: a game that changes its build method
-// looks in the other place, and the saves are never changed or deleted where they were.
+// Which folder a desktop game's data:// is (docs/saved-data.md, "Platforms and folders"), and how a game whose
+// build method changed finds its saves. Nothing is ever replaced or deleted, and no date is asked:
 //
-// Both places can hold progress. A compiled game with slots of its own keeps them; the other folder's
-// take their place only on proof, never by a time: the record (RECORD_FILE, in the per-user folder) says a
-// prebuilt build of this engine chose the game's folder, it was saved in since, and here nobody saved. A
-// prebuilt player only chooses which folder it reads: there the times in the slots may decide, when they
-// hold together (Side::timesSound), and otherwise it stays where it was and the log names both.
+// - A compiled game uses the per-user folder named after its id. When that has no slot file at all, the
+//   slots and settings of the folder the game is started in, or else of the game's own, are copied, once.
+// - A prebuilt player uses the folder it is started in. It uses the per-user one only while the record there
+//   (RECORD_FILE) proves that it holds the copy of this very folder, and no slot here changed since. Asked at
+//   each start.
 
 #include "Export.h"
 
@@ -37,7 +35,7 @@ namespace jasperengine::userdata {
     };
 
     // What data:// is, before anything reads it: copies the saves a compiled game's prebuilt builds left
-    // and records the choice (under a lock another starting copy of the game waits for). Logs nothing:
+    // and records it (under a lock another starting copy of the game waits for). Logs nothing:
     // report() does
     JASPERENGINE_API std::filesystem::path open(const Places& places);
     // Logs what open() and requested() had to say: the platform calls it once the log has its file
@@ -68,7 +66,5 @@ namespace jasperengine::userdata {
     constexpr const char* RECORD_FILE = ".jasperengine-saves.json";
     // every compiled build makes it, those of older engines too: UserSettings.xml was looked for once
     constexpr const char* SETTINGS_MARKER = ".jasperengine-migrated";
-    // saves that later ones took the place of: "replaced-saves-1", "-2", ... laid out as the data folder
-    constexpr const char* REPLACED_PREFIX = "replaced-saves-";
 
 }

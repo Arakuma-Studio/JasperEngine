@@ -664,7 +664,7 @@ without the change because the code it calls does not exist, plus the specific r
 - **D-i Undo of the window's steps.** Delete, Restore Backup, Corrupt and Clear All Saves go on the
   project history from MCP too (`user_settings` `delete`, `clear`, `corrupt`, `restore`); `set` is
   not an undo step (the spec lists it with none).
-- **D-j Settings rows.** The MCP keys are `player.saved_data.backups_kept` and
+- **D-j Settings rows.** The MCP keys are `player.saved_data.backups_kept`, `player.saved_data.save_folder` and
   `player.saved_data.max_slot_size_mib` (set_project_settings), under Player > Saved Data.
 - **D-k The web quota gate is its own baseline.** `GATE=savegame` reloads the page and reads the
   slot back; `GATE=savegame-quota` (baseline key `project` points it at the savegame build) sets the

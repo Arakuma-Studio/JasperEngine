@@ -4679,8 +4679,13 @@ const std::string& editor::ProjectSettings::getSaveFolderId() const{
     return impl->saveFolderId;
 }
 
-void editor::ProjectSettings::setSaveFolderId(const std::string& id){
+bool editor::ProjectSettings::isSaveFolderFromName() const{
+    return impl->saveFolderFromName;
+}
+
+void editor::ProjectSettings::setSaveFolderId(const std::string& id, bool fromName){
     impl->saveFolderId = id;
+    impl->saveFolderFromName = fromName && !id.empty();
 }
 
 const editor::ShaderCreationProjectSettings& editor::ProjectShaders::getShaderCreationSettings() const{
@@ -9010,20 +9015,21 @@ void editor::Project::keepProjectFile() {
 
 namespace {
 
-    // project.yaml's text with saveGame.folderId, every other byte as it was; empty when the file has a
-    // form (a flow map) one line cannot be added to
-    std::string withSaveFolderId(const std::string& text, const std::string& id) {
-        const std::string value = "folderId: \"" + id + "\"\n";
+    // project.yaml's text with saveGame.folderId (and folderIdFromName), every other byte as it was; empty when
+    // the file has a form (a flow map) lines cannot be added to
+    std::string withSaveFolderId(const std::string& text, const std::string& id, bool fromName) {
+        const std::vector<std::string> lines = {"folderId: \"" + id + "\"\n", "folderIdFromName: true\n"};
+        const auto value = [&](const std::string& indent) { return indent + lines[0] + (fromName ? indent + lines[1] : std::string()); };
         const std::string key = "saveGame:";
         std::string out = text;
         if (!out.empty() && out.back() != '\n') out += '\n';
         size_t at = out.compare(0, key.size(), key) == 0 ? 0 : out.find("\n" + key);
         if (at == std::string::npos) {
-            out += key + "\n  " + value;
+            out += key + "\n" + value("  ");
         } else {
             at = out.find('\n', at == 0 ? 0 : at + 1) + 1;
             const size_t indent = out.find_first_not_of(' ', at);
-            out.insert(at, (indent == std::string::npos || indent == at ? std::string("  ") : out.substr(at, indent - at)) + value);
+            out.insert(at, value(indent == std::string::npos || indent == at ? std::string("  ") : out.substr(at, indent - at)));
         }
         try {
             const YAML::Node before = YAML::Load(text);
@@ -9031,7 +9037,7 @@ namespace {
             const size_t added = before["saveGame"] ? 0 : 1;
             const size_t settings = before["saveGame"] && before["saveGame"].IsMap() ? before["saveGame"].size() : 0;
             if (after.IsMap() && after.size() == before.size() + added && after["saveGame"].IsMap() &&
-                after["saveGame"].size() == settings + 1 && after["saveGame"]["folderId"].as<std::string>("") == id) return out;
+                after["saveGame"].size() == settings + (fromName ? 2 : 1) && after["saveGame"]["folderId"].as<std::string>("") == id) return out;
         } catch (const YAML::Exception&) {
         }
         return std::string();
@@ -9039,8 +9045,8 @@ namespace {
 
 }
 
-bool editor::Project::storeSaveFolderId(const std::string& id) {
-    settings().setSaveFolderId(id);
+bool editor::Project::storeSaveFolderId(const std::string& id, bool fromName) {
+    settings().setSaveFolderId(id, fromName);
     if (impl->projectPath.empty() || impl->settingsSnapshot) return false;
     const fs::path file = impl->projectPath / "project.yaml";
     const std::string kept = "The save folder \"" + id + "\" is not in project.yaml yet, so a later change of the identifier or the name "
@@ -9051,7 +9057,7 @@ bool editor::Project::storeSaveFolderId(const std::string& id) {
         return false;
     }
     text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
-    text = withSaveFolderId(text, id);
+    text = withSaveFolderId(text, id, fromName);
     if (text.empty()) {
         Out::warning("%s", (kept + "Its saveGame is not a block of lines.").c_str());
         return false;
@@ -9390,6 +9396,12 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
         }
 
         impl->projectPath = path;
+        // the copy may become another game, whose players' saves have no place in this one's folder
+        if (const std::string folder = settings().getSaveFolderId(); !folder.empty()) {
+            settings().setSaveFolderId("");
+            Out::info("The copy has no Save Folder yet: its first desktop build names one. If it is still the same game, set Project Settings > "
+                      "Player > Saved Data > Save Folder to \"%s\", where its players' saves are.", folder.c_str());
+        }
         // the copy's project.yaml, which this session has not read
         impl->projectFileSha1.clear();
         refreshTrustedRoots();

@@ -372,10 +372,14 @@ namespace {
         return out;
     }
 
+    // Not the default one, which every project shares
+    bool hasOwnIdentifier(const editor::Project& settings) {
+        return settings.settings().getApplicationIdentifier() != editor::ApplicationSettings{}.identifier;
+    }
+
     // The save folder the names of the project give, before a desktop build stored one
     std::string saveFolderOfNames(const editor::Project& settings, const std::string& projectName) {
-        const std::string identifier = settings.settings().getApplicationIdentifier();
-        return toStorageId(identifier != editor::ApplicationSettings{}.identifier ? identifier : projectName);
+        return toStorageId(hasOwnIdentifier(settings) ? settings.settings().getApplicationIdentifier() : projectName);
     }
 
     std::string escapeXmlAttribute(const std::string& value) {
@@ -1225,21 +1229,24 @@ bool editor::Exporter::exportProject(Project* proj, const ExportConfig& cfg) {
     return progress.finished && !progress.failed;
 }
 
+bool editor::Exporter::savesInDesktopFolder() const {
+    return config.mode == ExportMode::Desktop || config.mode == ExportMode::SourceCode ||
+           (config.mode == ExportMode::Player && isDesktopPlatform(config.platform));
+}
+
 void editor::Exporter::keepSaveFolder() {
-    const bool desktop = config.mode == ExportMode::Desktop || config.mode == ExportMode::SourceCode ||
-                         (config.mode == ExportMode::Player && isDesktopPlatform(config.platform));
     // a project never saved has no name of its own yet
-    if (!project || !desktop || project->isTempProject()) return;
+    if (!project || !savesInDesktopFolder() || project->isTempProject()) return;
     const std::string id = saveFolderOfNames(*project, project->getName());
     if (const std::string& stored = project->settings().getSaveFolderId(); !stored.empty()) {
-        if (stored != id)
-            Out::info("Players' saves stay in the folder \"%s\" (saveGame.folderId in project.yaml), though the project's names say \"%s\" now. "
-                      "If this project began as a copy of another game, delete that line before you release it.", stored.c_str(), id.c_str());
+        if (stored != id && saveFolderNotice(*project).empty())
+            Out::info("Players' saves stay in the folder \"%s\" (Project Settings > Player > Saved Data > Save Folder), though the project's names "
+                      "say \"%s\" now. If this project began as a copy of another game's folder, clear it before you release it.", stored.c_str(), id.c_str());
         return;
     }
-    if (isSaveFolderId(id) && project->storeSaveFolderId(id))
+    if (isSaveFolderId(id) && project->storeSaveFolderId(id, !hasOwnIdentifier(*project)))
         Out::info("Players' saves stay in the folder \"%s\" from this build on, whatever the identifier or the name becomes: "
-                  "project.yaml keeps it (saveGame.folderId). Commit the file.", id.c_str());
+                  "project.yaml keeps it (Project Settings > Player > Saved Data > Save Folder). Commit the file.", id.c_str());
 }
 
 bool editor::Exporter::prepareBuildProfile() {
@@ -1252,6 +1259,12 @@ bool editor::Exporter::prepareBuildProfile() {
     if (!prepareBuildProfileSettings()) return false;
     if (!prepareNativePlugins()) return false;
     prepareAndroidMinSdk();
+    // a build that uses the folder (a profile with an identifier of its own has another)
+    if (const std::string notice = saveFolderNotice(*settings); savesInDesktopFolder() && !notice.empty()) {
+        // a player build starts its result again and then reports what preparing found (runPlayerBuild)
+        if (config.mode == ExportMode::Player) profileWarnings.push_back({"W-SAVE-FOLDER-NAME", notice});
+        else warn("W-SAVE-FOLDER-NAME", notice);
+    }
     return true;
 }
 
@@ -1323,6 +1336,16 @@ bool editor::Exporter::prepareNativePlugins() {
 std::string editor::Exporter::desktopDataIdentifier(const Project& settings, const std::string& projectName) {
     const std::string& stored = settings.settings().getSaveFolderId();
     return stored.empty() ? saveFolderOfNames(settings, projectName) : stored;
+}
+
+std::string editor::Exporter::saveFolderNotice(const Project& settings) {
+    const std::string& stored = settings.settings().getSaveFolderId();
+    if (!settings.settings().isSaveFolderFromName() || !hasOwnIdentifier(settings)) return std::string();
+    const std::string own = toStorageId(settings.settings().getApplicationIdentifier());
+    if (own == stored) return std::string();
+    return "Players' saves stay in the folder \"" + stored + "\", named after the project before it had an Application Identifier: another game with "
+           "that name would share it. If players have this game, keep it (their saves are there); else use \"" + own +
+           "\". Set either in Project Settings > Player > Saved Data > Save Folder (player.saved_data.save_folder)";
 }
 
 bool editor::Exporter::prepareBuildProfileSettings() {

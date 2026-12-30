@@ -48,7 +48,7 @@ namespace {
         while (std::getline(in, line)) {
             if (!line.empty() && line[0] != ' ' && line[0] != '#') saveGame = line.rfind("saveGame:", 0) == 0;
             const size_t text = line.find_first_not_of(' ');
-            if (saveGame && text != std::string::npos && line.compare(text, 9, "folderId:") == 0) continue;
+            if (saveGame && text != std::string::npos && (line.compare(text, 9, "folderId:") == 0 || line.compare(text, 17, "folderIdFromName:") == 0)) continue;
             out += line + (in.eof() ? "" : "\n");
         }
         return out;
