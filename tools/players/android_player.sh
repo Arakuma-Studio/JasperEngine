@@ -112,3 +112,7 @@ for library in unstripped:
 print(f"collected {len(flats)} resources, {sum(1 for _ in out.glob('classes*.dex'))} dex, "
       f"{sum(1 for _ in out.glob('lib/*/*.so'))} libraries into {out}")
 PY
+# no instruction an ARMv7 CPU lacks (PLAYER_ANDROID_ABIS may leave the ABI out)
+if [[ -d "$OUT/symbols/lib/armeabi-v7a" ]]; then
+    python3 -I "$ROOT/tools/ci/check_armv7_isa.py" "$OUT/symbols"
+fi

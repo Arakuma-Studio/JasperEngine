@@ -3691,7 +3691,7 @@ std::vector<Setting> mcpSettingsTable() {
                 int VoxelProjectSettings::*field;
             };
             const VoxelLimitRow voxelLimitRows[] = {
-                {"voxel.max_dimension", "Voxel Volumes: voxels per axis at most, below the target's 1024, 512 or 256 (0: the target's).", 1024, &VoxelProjectSettings::maxDimension},
+                {"voxel.max_dimension", "Voxel Volumes: voxels per axis at most (0: 1024).", 1024, &VoxelProjectSettings::maxDimension},
                 {"voxel.cpu_budget_mb", "Voxel Volumes: CPU memory of all volumes in MiB, below the target's 256, 64 or 32 (0: the target's).", 256, &VoxelProjectSettings::cpuBudgetMB},
                 {"voxel.mesh_budget_mb", "Voxel Volumes: mesh memory of all volumes in MiB, below the target's 128, 32 or 24 (0: the target's).", 128, &VoxelProjectSettings::meshBudgetMB},
             };

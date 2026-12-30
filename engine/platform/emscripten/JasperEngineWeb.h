@@ -45,6 +45,8 @@ private:
     static int sampleCount;
 
     static bool quitRequested;
+    // the animation frames the main loop began (crash_pre.js reads it in the heap)
+    static uint32_t loopFrames;
 
     // pause sources (Engine::systemPause while any is on): the page hidden, a CrazyGames ad,
     // the WebGL context lost

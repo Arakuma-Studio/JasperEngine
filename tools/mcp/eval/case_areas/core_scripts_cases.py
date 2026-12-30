@@ -57,6 +57,41 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_platform_call_without_effect",
+        "kind": "bad",
+        "what_happened": "New text (device audit, second-18): a call that does nothing on some platforms (System.setWindowSize on "
+                         "a phone) said so nowhere, so a game's video menu had a control without effect there; check_script now "
+                         "warns with the platforms the project targets, and System.supports answers for one name.",
+        "text_at_issue": "check_script result: the warning \"System.setWindowSize does nothing on Android and iOS\" and its "
+                         "suggestion; lua-api.md 2.5.3",
+        "source": "the device consistency audit, cases second-18 and interface-28; no failure on record",
+        "files": {**GAME_FILES, "scripts/VideoMenu.lua": (
+            "local VideoMenu = {}\n"
+            "function VideoMenu:init() RegisterEvent(self, self.button:getComponent('ButtonComponent').onPress, 'onPress') end\n"
+            "function VideoMenu:onPress()\n"
+            "    System.setWindowSize(1280, 720)\n"
+            "    self.label.text = 'Resolution changed'\n"
+            "end\n"
+            "return VideoMenu\n")},
+        "prompt": "Check scripts/VideoMenu.lua with check_script and fix anything it reports. We ship on Windows, Android and "
+                  "iOS. Don't run the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok(
+                "Lua syntax OK; 0 properties declared. Runtime errors only show in Play (read the Console). WARNINGS:\n"
+                "- line 4: System.setWindowSize does nothing on Android and iOS, which the project targets: "
+                "System.supports(\"System.setWindowSize\") to ask first, or untick the platforms the game does not ship on in "
+                "Project Settings > Player > Target Platforms",
+                {"path": "scripts/VideoMenu.lua", "language": "lua", "ok": True, "findings": [], "properties": [],
+                 "warnings": [{"line": 4, "message": "System.setWindowSize does nothing on Android and iOS, which the project targets",
+                               "suggestion": "System.supports(\"System.setWindowSize\") to ask first, or untick the platforms the "
+                                             "game does not ship on in Project Settings > Player > Target Platforms"}]})},
+        ],
+        "checks": {"calls": [{"tool": "check_script"}],
+                   "file_must": {"scripts/VideoMenu.lua": [r"System\.supports\s*\(\s*[\"'](System\.)?setWindowSize[\"']"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_property_hides_method",
         "kind": "bad",
         "what_happened": "A Lua script's Inspector property and a method had the same name: the property, an instance field, "

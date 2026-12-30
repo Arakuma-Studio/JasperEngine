@@ -39,11 +39,14 @@ wider.
 | Target | Max dimension | CPU memory, all volumes | Mesh memory | Auto quality |
 |---|---|---|---|---|
 | Windows, Linux, macOS | 1024 | 256 MiB | 128 MiB | High |
-| Android, iOS | 512 | 64 MiB | 32 MiB | Low |
-| HTML5 | 256 | 32 MiB | 24 MiB | Low |
+| Android | 1024 | 64 MiB | 32 MiB | Low |
+| iOS | 1024 | 256 MiB | 128 MiB | High |
+| HTML5 | 1024 | 32 MiB | 24 MiB | Low |
 
 **Project Settings > Voxels** can lower them. An export fails naming the volume and the target when a dimension
-is over its limit. At runtime an edit that would exceed the memory budget is refused and changes nothing.
+is over its limit. A volume whose file in the build is heavier than the target's CPU memory gives the warning
+`W-VOXEL-MEMORY`, with its size and the limit: the build goes on, and that game will not show the volume. At runtime
+an edit that would exceed the memory budget is refused and changes nothing.
 
 ## Lua
 

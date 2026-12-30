@@ -53,7 +53,7 @@ terraincore::WorldPlatform editor::terrainWorldPlatformOf(BuildPlatform platform
     switch (platform) {
         case BuildPlatform::Android: return terraincore::WorldPlatform::Mobile;
         case BuildPlatform::Web: return terraincore::WorldPlatform::Web;
-        case BuildPlatform::IOS:
+        case BuildPlatform::IOS: return terraincore::WorldPlatform::IOS;
         case BuildPlatform::Windows:
         case BuildPlatform::Linux:
         case BuildPlatform::MacOS: break;

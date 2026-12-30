@@ -2025,9 +2025,15 @@ OVERRIDES[('System', 'showVirtualKeyboard')] = {
     'overloads': [([('text?', 'string'), ('options?', 'VirtualKeyboardOptions')], '')],
 }
 OVERRIDES[('System', 'updateVirtualKeyboardText')] = {
-    'doc': ['Replaces the text the soft keyboard holds (Android, iOS), caret in code points (default: the end):',
+    'doc': ['Replaces the text the soft keyboard holds (Android), caret in code points (default: the end):',
             'after the script changed what was typed.'],
     'overloads': [([('text', 'string'), ('caret?', 'integer')], '')],
+}
+OVERRIDES[('System', 'supports')] = {
+    'doc': ['Whether the platform the game runs on has a function or property that only some have, by its Lua',
+            'name ("Engine.setMousePosition"; a System function also without its class). True for what every',
+            'platform has; false and a warning for a name that does not exist.'],
+    'overloads': [([('name', 'string')], 'boolean')],
 }
 OVERRIDES[('Screen', 'setExtraInsets')] = {
     'doc': ['Space the game keeps free per edge on top of the device insets (a banner ad): every safe-area',

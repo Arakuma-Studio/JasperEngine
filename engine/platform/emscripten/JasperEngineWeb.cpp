@@ -54,6 +54,7 @@ unsigned int JasperEngineWeb::canvasButtonsDown = 0;
 int JasperEngineWeb::sampleCount = 0;
 
 bool JasperEngineWeb::quitRequested = false;
+uint32_t JasperEngineWeb::loopFrames = 0;
 
 bool JasperEngineWeb::pageHidden = false;
 bool JasperEngineWeb::adPlaying = false;
@@ -683,6 +684,30 @@ int JasperEngineWeb::init(int argc, char **argv){
         });
     });
 
+    // The browser may refuse a lock (Chrome does for a second after Esc) or fullscreen, by a promise
+    // Emscripten drops. A refused lock is asked again at the next click (mouse_callback). Emscripten
+    // has sized the canvas for a fullscreen before it asks: its fullscreenchange listener undoes it
+    EM_ASM({
+        var element = document.querySelector(UTF8ToString($0));
+        if (!element) return;
+        function handled(name, refused) {
+            var request = element[name];
+            if (!request) return;
+            element[name] = function() {
+                var asked = request.apply(this, arguments);
+                if (asked && asked.catch) asked.catch(function(e) {
+                    console.debug(name + ': ' + (e && e.message));
+                    refused();
+                });
+                return asked;
+            };
+        }
+        handled('requestPointerLock', function() {});
+        handled('requestFullscreen', function() {
+            if (!document.fullscreenElement) document.dispatchEvent(new Event('fullscreenchange'));
+        });
+    }, canvas.c_str());
+
     syncWaitTime = 0;
     enabledIDB = false;
     loadedIDB = false;
@@ -733,6 +758,8 @@ int JasperEngineWeb::init(int argc, char **argv){
     JasperEngineWeb::screenWidth = sWidth;
     JasperEngineWeb::screenHeight = sHeight;
 
+    // the page's crash hooks tell a dead game from an error it survived by these frames
+    EM_ASM({ if (Module.jasperengineCrash) Module.jasperengineCrash.configure({ frames: $0 }); }, &loopFrames);
     emscripten_request_animation_frame_loop(renderLoop, 0);
 
     return 0;
@@ -1102,6 +1129,7 @@ void JasperEngineWeb::pollGamepads(){
 }
 
 EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
+    ++loopFrames;
     if (quitRequested) {
         // input events would reach destroyed scenes and a closed Lua state
         unregisterCallbacks();
@@ -1119,6 +1147,8 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
         const int exitCode = jasperengine::player::RunControl::finish();
         std::printf("JasperEngine exit code %d\n", exitCode);
         std::fflush(stdout);
+        // the loop ends here by intent
+        EM_ASM({ if (Module.jasperengineCrash) Module.jasperengineCrash.configure({ ended: true }); });
         return EM_FALSE;
     }
 

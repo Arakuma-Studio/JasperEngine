@@ -46,12 +46,13 @@ namespace jasperengine::editor::cook {
     bool isVoxelVolumeFile(const std::filesystem::path& path);
 
     // `name` is what an error calls the volume. False, with the reason, when it is over the target's
-    // limit, does not read, or has a generator nothing here can evaluate. Runs on the export's thread:
-    // the VoxelAssets base resolver is called there.
+    // limit, does not read, or has a generator nothing here can evaluate. `warning` takes what the target's
+    // game will refuse to load for its memory: it ships all the same. Runs on the export's thread: the
+    // VoxelAssets base resolver is called there.
     bool cookVoxelVolume(std::span<const uint8_t> source, const std::string& name, const VoxelCookOptions& options,
-                         std::vector<uint8_t>& out, std::string& error);
+                         std::vector<uint8_t>& out, std::string& error, std::string* warning = nullptr);
     bool cookVoxelVolumeFile(const std::filesystem::path& source, const std::filesystem::path& destination, const std::string& name,
-                             const VoxelCookOptions& options, std::string& error);
+                             const VoxelCookOptions& options, std::string& error, std::string* warning = nullptr);
 
     // The volumes (assets-relative) some component ships with runtimeGeneration on
     std::set<std::string> voxelVolumesGeneratedAtRuntime(const ModuleScan& scan);

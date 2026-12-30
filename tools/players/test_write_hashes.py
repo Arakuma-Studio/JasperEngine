@@ -13,6 +13,7 @@ import importlib.util
 import io
 import json
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -117,6 +118,53 @@ class WriteHashesTest(unittest.TestCase):
         code, out = run(str(self.dir), "--out", str(self.header))
         self.assertEqual(code, 1, out)
         self.assertIn("enginelib-info.json", out)
+
+    def test_the_records_of_the_player_jobs_give_the_same_table(self):
+        # each player job records its own archives; the hashes job reads the records alone (50 GB of archives took
+        # it past its 15 minutes: run 52439718866)
+        jobs = {"linux-glcore": ["linux-x64-glcore-release", "linux-x64-glcore-release-ui"], "web": ["web-wasm32-gles3-release"]}
+        for job, ids in jobs.items():
+            players, libraries = self.dir / "all" / job / "players", self.dir / "all" / job / "enginelibs"
+            players.mkdir(parents=True)
+            libraries.mkdir()
+            for runtime_id in ids:
+                archive(players, runtime_id, "v1.2.3")
+                with zipfile.ZipFile(libraries / f"jasperengine-enginelib-{runtime_id}-v1.2.3.zip", "w") as zipped:
+                    zipped.writestr("enginelib-info.json", json.dumps({"id": runtime_id, "engineVersion": "v1.2.3"}))
+            code, out = run(str(players), str(libraries), "--version", "v1.2.3", "--record", str(self.dir / "records" / f"{job}.json"))
+            self.assertEqual(code, 0, out)
+        self.assertFalse(self.header.exists())
+        tables = []
+        for source in ("all", "records"):
+            code, out = run(str(self.dir / source), "--out", str(self.header), "--version", "v1.2.3")
+            self.assertEqual(code, 0, out)
+            tables.append(self.header.read_text())
+        self.assertEqual(tables[0], tables[1])
+        self.assertEqual(len(self.entries()), 6)
+        # the same checks as of archives: another version, an id twice
+        code, out = run(str(self.dir / "records"), "--out", str(self.header), "--version", "v1.2.4")
+        self.assertEqual(code, 1, out)
+        self.assertIn("not the release's v1.2.4", out)
+        shutil.copy(self.dir / "records" / "web.json", self.dir / "records" / "web-again.json")
+        code, out = run(str(self.dir / "records"), "--out", str(self.header), "--version", "v1.2.3")
+        self.assertEqual(code, 1, out)
+        self.assertIn("web-wasm32-gles3-release again", out)
+
+    def test_a_record_that_does_not_hold_archives_stops_the_table(self):
+        record = self.dir / "linux.json"
+        good = {"file": "jasperengine-player-a-v1.zip", "kind": "player", "id": "a", "version": "v1", "sha256": "0" * 64, "bytes": 1}
+        for text in ("", "[]", '{"format": 1, "archives": []}', json.dumps({"format": 2, "archives": [good]}),
+                     json.dumps({"format": 1, "archives": [{**good, "bytes": "1"}]})):
+            record.write_text(text)
+            code, out = run(str(self.dir), "--out", str(self.header))
+            self.assertEqual(code, 1, (text, out))
+            self.assertIn("linux.json: not a record", out)
+        self.assertFalse(self.header.exists())
+        # and a player job with no archive writes none
+        (self.dir / "empty").mkdir()
+        code, out = run(str(self.dir / "empty"), "--record", str(self.dir / "new.json"))
+        self.assertEqual(code, 1, out)
+        self.assertFalse((self.dir / "new.json").exists())
 
     def test_no_archives_is_the_development_table(self):
         code, out = run(str(self.dir / "none"), "--out", str(self.header))

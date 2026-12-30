@@ -13,13 +13,16 @@
 #include "EngineTestAccess.h"
 #include "Input.h"
 #include "input/InputScheme.h"
+#include "device/Device.h"
 #include "subsystem/GamepadCursor.h"
+#include "subsystem/VoxelSystem.h"
 #include "Screen.h"
 #include "System.h"
 #include "log/Logger.h"
 #include "util/FrameLimiter.h"
 #include "util/PlatformRules.h"
 
+#include "EditorHost.h"
 #include "Platform.h"
 #include "Project.h"
 #include "Stream.h"
@@ -27,8 +30,11 @@
 #include "Workspace.h"
 #include "window/DeviceProfiles.h"
 #include "support/EditorTestSupport.h"
+#include "support/QueuedEditorHost.h"
 #include "support/SystemTestAccess.h"
 #include "project/ProjectSettings.h"
+#include "texture/TextureImportSettings.h"
+#include "voxel/VoxelProjectSettings.h"
 
 #include <filesystem>
 #include <fstream>
@@ -159,6 +165,50 @@ namespace {
     constexpr ScreenOrientation LR = ScreenOrientation::LandscapeRight;
     constexpr ScreenOrientation AUTO = ScreenOrientation::AutoRotation;
 
+}
+
+// the project's own settings per platform follow the platform the Game view simulates, and Play's
+// start applies them before a scene loads (Texture, Voxels)
+TEST_F(PlatformServicesTest, ASimulatedPlatformTakesItsProjectSettings) {
+    // the App's part: what the Game view simulates
+    struct Host : EditorHost {
+        DeviceSimulation simulation;
+        DeviceSimulation getDeviceSimulation() const override { return simulation; }
+    } host;
+    host.simulation.platform = jasperengine::Platform::Android;
+    const editor::test::HostScope hosted(host);
+
+    Project project;
+    TextureProjectSettings textures;
+    textures.textureQuality = {0, 1, 2};
+    textures.memoryBudgetMB = {0, 300, 200};
+    project.settings().setTextureSettings(textures);
+    VoxelProjectSettings voxels;
+    voxels.cpuBudgetMB = 48;
+    project.settings().setVoxelSettings(voxels);
+    EXPECT_EQ(Engine::getTextureMemoryBudget(), 0) << "edit mode keeps every mip";
+    EXPECT_EQ(voxelActiveLimits().cpuBudget >> 20, 48);
+
+    project.applyPresentationSettings();
+    EXPECT_EQ(Engine::getTextureQuality(), 1);
+    EXPECT_EQ(Engine::getTextureMemoryBudget(), 300);
+    EXPECT_EQ(voxelActiveLimits().autoTier, VoxelTier::Low);
+    EXPECT_EQ(voxelActiveLimits().cpuBudget >> 20, 48);
+
+    DeviceSimulation web;
+    web.platform = jasperengine::Platform::Web;
+    project.applyDeviceSimulation(web);
+    EXPECT_EQ(Engine::getTextureQuality(), 2);
+    EXPECT_EQ(Engine::getTextureMemoryBudget(), 200);
+    EXPECT_EQ(voxelActiveLimits().cpuBudget >> 20, 32) << "the project lowers a limit, it never raises one";
+
+    project.applyDeviceSimulation({});
+    EXPECT_EQ(Engine::getTextureQuality(), 0);
+    EXPECT_EQ(Engine::getTextureMemoryBudget(), 0);
+    EXPECT_EQ(voxelActiveLimits().autoTier, VoxelTier::High);
+
+    project.settings().setVoxelSettings({});
+    Engine::setTextureDefaults({}, {}, {});
 }
 
 // ---- 1. SystemLanguage ------------------------------------------------------------------------
