@@ -43,7 +43,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"InputActions", 0x8db61bfcu},
         {"Log", 0xeeef4a57u},
         {"LogCategory", 0xe96f7290u},
-        {"System", 0x83950f95u},
+        // (System.supports reviewed: looks a name up and returns a boolean, nothing drawn)
+        {"System", 0xf474a503u},
         {"FileData", 0x80c088d6u},
         {"File", 0xb59cd2d9u},
         {"Data", 0x812fbef9u},
