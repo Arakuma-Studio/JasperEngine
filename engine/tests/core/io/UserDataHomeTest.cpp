@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// Where a desktop game's data:// is, and what happens to its saves when the build method changes
+// Where a compiled desktop game's data:// is, and how it finds the saves of the game's prebuilt builds
 // (io/UserDataHome.h, docs/saved-data.md): real files in a temporary folder.
 
 #include "Log.h"
@@ -33,7 +33,6 @@ namespace io_UserDataHomeTest_cpp {
 using namespace jasperengine;
 using jasperengine::test::LogCapture;
 using jasperengine::test::TestTempDir;
-using userdata::Method;
 namespace fs = std::filesystem;
 
 namespace {
@@ -83,9 +82,8 @@ namespace {
 
         const fs::path& startFolder() const { return start.empty() ? game : start; }
 
-        userdata::Places places(Method method) const {
+        userdata::Places places() const {
             userdata::Places out;
-            out.method = method;
             out.id = ID;
             out.perUser = user;
             out.start = startFolder();
@@ -93,28 +91,27 @@ namespace {
             return out;
         }
 
-        // Every file on the computer but the engine's own notes
+        // Every file on the computer but the engine's own notes and half-made copies
         std::map<std::string, std::string> disk() const {
             std::map<std::string, std::string> out;
             for (const auto& entry : fs::recursive_directory_iterator(dir.path()))
-                if (entry.is_regular_file() && entry.path().filename().string().rfind(".jasperengine-", 0) != 0)
+                if (entry.is_regular_file() && entry.path().generic_string().find("/.jasperengine-") == std::string::npos)
                     out[entry.path().string()] = TestTempDir::read(entry.path());
             return out;
         }
 
         // Starts the build; no start changes or deletes a file that is there
         fs::path folderFor(char build){
-            if (build == 'p' || build == 'c'){
+            if (build == 'c'){
                 const auto before = disk();
-                const fs::path folder = userdata::open(places(build == 'p' ? Method::Prebuilt : Method::Compiled));
+                const fs::path folder = userdata::open(places());
                 userdata::report();
                 const auto after = disk();
                 EXPECT_TRUE(std::includes(after.begin(), after.end(), before.begin(), before.end()));
-                EXPECT_TRUE(build == 'c' || after.size() == before.size()) << "a prebuilt player copies nothing";
                 return folder;
             }
             userdata::forget();
-            if (build == 'P') return startFolder();
+            if (build != 'C') return startFolder();
             // before this engine: the settings alone, once
             fs::create_directories(user);
             if (!fs::exists(user / userdata::SETTINGS_MARKER)){
@@ -194,8 +191,8 @@ namespace {
 
 }
 
-// Whatever ran before, a build shows at least what the engine before this one would: of the same files,
-// and on a computer where only that engine's builds ran. Each session writes everything, or a part that differs
+// Whatever ran before, a prebuilt build has exactly the progress it would have had with the engine before this
+// one, and a compiled one at least that. Each session writes everything, or a part that differs
 TEST(UserDataHome, NoOrderOfBuildsShowsLessThanBefore){
     for (const std::string& order : buildOrders("pcPC", 3)){
         for (const std::vector<unsigned>& writes : {std::vector<unsigned>{ALL, ALL, ALL}, {ALL, SLOT, FILE_}, {FILE_, SLOT | SETTINGS, FILE_IN_SAVES}}){
@@ -206,23 +203,21 @@ TEST(UserDataHome, NoOrderOfBuildsShowsLessThanBefore){
                 const Progress seen = world.play(order[i], writes[i]);
                 const Progress then = before.play(prebuilt ? 'P' : 'C', writes[i]);
                 EXPECT_TRUE(seen.atLeast(sameFiles)) << order.substr(0, i + 1) << ": " << seen << ", the files say " << sameFiles;
-                EXPECT_TRUE(seen.atLeast(then)) << order.substr(0, i + 1) << ": " << seen << ", the older engine " << then;
+                EXPECT_TRUE(seen.atLeast(then) && (!prebuilt || then.atLeast(seen)))
+                    << order.substr(0, i + 1) << ": " << seen << ", the older engine " << then;
             }
         }
     }
 }
 
-// The change this is for: a prebuilt release, then this engine's builds in any order
-TEST(UserDataHome, TheSavesFollowTheBuildMethod){
-    for (const std::string& rest : buildOrders("pc", 3)){
-        for (const char* first : {"p", "P"}){
-            const std::string order = first + rest;
-            HomeWorld world;
-            for (size_t i = 0; i < order.size(); i++){
-                const uint32_t last = world.last;
-                const Progress seen = world.play(order[i], ALL);
-                EXPECT_TRUE(seen.atLeast({last, last, last, last})) << order.substr(0, i + 1) << ": " << seen;
-            }
+// The change this is for: prebuilt releases, then the first compiled ones
+TEST(UserDataHome, ACompiledBuildGoesOnWhereThePrebuiltOnesWere){
+    for (const std::string& first : buildOrders("pP", 2)){
+        HomeWorld world;
+        for (const char build : first + "ccCc"){
+            const uint32_t last = world.last;
+            const Progress seen = world.play(build, ALL);
+            EXPECT_TRUE(seen.atLeast({last, last, last, last})) << first << ", then " << build << ": " << seen;
         }
     }
 }
@@ -259,81 +254,6 @@ TEST(UserDataHome, SavesThatCannotBeReadAreLeftAlone){
     world.play('P');
     TestTempDir::write(world.user / userdata::RECORD_FILE, "{\"state\": \"cop");
     EXPECT_EQ(world.progressIn(world.folderFor('c')).slot, 0u);
-    EXPECT_EQ(world.folderFor('p'), world.game);
-}
-
-// The prebuilt player goes to the per-user folder on proof alone, asked again at each start
-TEST(UserDataHome, APrebuiltPlayerLeavesItsFolderOnProofOnly){
-    bool noted = false;
-    const auto moved = [&noted](const char* what, const std::function<void(HomeWorld&)>& change) {
-        HomeWorld world;
-        world.putSlot(world.game, 3, 3, "", "slot-2");
-        world.play('P', ALL);
-        world.play('c', ALL);
-        EXPECT_EQ(world.folderFor('p'), world.user);
-        change(world);
-        const LogCapture log;
-        const fs::path folder = world.folderFor('p');
-        EXPECT_EQ(folder == world.game, log.contains("which is not used") || !fs::exists(world.user / "saves/hero-1.g2.jsave")) << what;
-        noted = log.contains("changed since, and are not used");
-        return folder == world.user;
-    };
-    EXPECT_TRUE(moved("nothing", [](HomeWorld&) {}));
-    EXPECT_FALSE(moved("saves synced or restored into the game's folder", [](HomeWorld& w) { w.putSlot(w.game, 50, 50); }));
-    EXPECT_FALSE(moved("a slot deleted there", [](HomeWorld& w) { fs::remove(w.game / "saves/hero-1.g1.jsave"); }));
-    EXPECT_FALSE(noted);
-    // settings and files say nothing about the slots
-    EXPECT_TRUE(moved("other settings there", [](HomeWorld& w) { TestTempDir::write(w.game / "UserSettings.xml", "50"); }));
-    EXPECT_TRUE(noted);
-    EXPECT_TRUE(moved("another file of the game's there", [](HomeWorld& w) { TestTempDir::write(w.game / "save.json", "50"); }));
-    EXPECT_TRUE(noted);
-    EXPECT_TRUE(moved("every slot deleted there", [](HomeWorld& w) { fs::remove_all(w.game / "saves"); }));
-    EXPECT_FALSE(moved("no saves left in the per-user folder", [](HomeWorld& w) { fs::remove_all(w.user / "saves"); }));
-    EXPECT_TRUE(moved("another game's slot there", [](HomeWorld& w) { w.putSlot(w.game, 50, 50, "Another_20Game", "other"); }));
-
-    // a short try of a compiled build, beside long progress: nothing was copied from here
-    HomeWorld world;
-    world.putSlot(world.game, 500, 100);
-    world.last = 100;
-    world.play('C');
-    EXPECT_EQ(world.play('p').slot, 100u);
-    EXPECT_EQ(world.play('c').slot, 101u);
-    EXPECT_EQ(world.play('p').slot, 102u);
-    // an older release run once more: it writes its settings, or a file it did not have, at nearly every run
-    for (const unsigned wrote : {SETTINGS, FILE_, SETTINGS | FILE_ | FILE_IN_SAVES, SLOT, ALL}){
-        HomeWorld older;
-        older.play('P', SLOT | SETTINGS);
-        older.play('c', SLOT | SETTINGS);
-        older.play('p', ALL);
-        older.play('P', wrote);
-        const LogCapture log;
-        const Progress seen = older.play('p');
-        EXPECT_EQ(seen.slot, wrote & SLOT ? 4u : 3u) << wrote;
-        // (a file it did not have when the slots were copied is not known)
-        EXPECT_TRUE(wrote == FILE_ || log.contains(wrote & SLOT ? "which is not used" : "changed since, and are not used")) << wrote;
-        EXPECT_TRUE(fs::exists(older.user / "saves/hero-1.g3.jsave")) << "still there: " << wrote;
-        EXPECT_EQ(older.play('p').slot, 5u) << wrote;
-    }
-    // changed back: the same files prove the same
-    HomeWorld back;
-    back.play('P');
-    back.play('c');
-    back.putSlot(back.game, 50, 50);
-    EXPECT_EQ(back.folderFor('p'), back.game);
-    fs::remove(back.game / "saves/hero-1.g50.jsave");
-    EXPECT_EQ(back.folderFor('p'), back.user);
-}
-
-// The settings and files a compiled build had before the slots were copied are not the prebuilt one's
-TEST(UserDataHome, SettingsAndFilesThatWereNotCopiedAreNoProof){
-    for (const unsigned had : {SETTINGS, FILE_, FILE_IN_SAVES}){
-        HomeWorld world;
-        world.play('C', had);
-        world.play('P', ALL);
-        EXPECT_EQ(world.play('c', SLOT).slot, 2u) << "the slots are copied";
-        const Progress seen = world.play('p');
-        EXPECT_TRUE(seen.atLeast({2, 2, 2, 2})) << had << ": " << seen;
-    }
 }
 
 // Of the slots of a start folder that is not the game's own (a home folder, which other games save in too)
@@ -349,8 +269,6 @@ TEST(UserDataHome, OnlyThisGamesSlotsAreCopied){
     EXPECT_TRUE(log.contains("nothing says are this game's"));
     EXPECT_FALSE(fs::exists(world.user / "saves/other-1.g9.jsave"));
     EXPECT_FALSE(fs::exists(world.user / "saves/other-2.g9.jsave"));
-    // no file there says whose it is, so what else the game keeps there cannot be followed: it stays
-    EXPECT_EQ(world.folderFor('p'), world.start);
 
     HomeWorld old;
     old.start = old.dir / "elsewhere";
@@ -374,18 +292,6 @@ TEST(UserDataHome, TheGameFolderIsLookedInToo){
     world.start = world.dir / "elsewhere";
     fs::create_directories(world.start);
     EXPECT_EQ(world.play('c').slot, 1u);
-}
-
-// The per-user folder is named after the game: another program's can have that name. A prebuilt player
-// leaves nothing in it, nor makes one
-TEST(UserDataHome, APrebuiltGameStaysInItsStartFolder){
-    HomeWorld world;
-    world.play('p');
-    EXPECT_EQ(world.play('p').slot, 1u);
-    EXPECT_FALSE(fs::exists(world.dir / "home"));
-    world.putSlot(world.user, 40, 40);
-    EXPECT_EQ(world.play('p').slot, 2u);
-    EXPECT_EQ(std::distance(fs::directory_iterator(world.user), fs::directory_iterator()), 1);
 }
 
 TEST(UserDataHome, SavesThePlayerDeletedStayDeleted){
@@ -428,39 +334,95 @@ TEST(UserDataHome, ALinkedSavesFolderStays){
     EXPECT_TRUE(fs::is_symlink(world.user / "saves"));
     EXPECT_EQ(TestTempDir::read(drive / "slot1.json"), "7");
     EXPECT_TRUE(fs::exists(drive / "hero-1.g1.jsave"));
+
+    // the drive is not there: saves nobody can see, not none
+    HomeWorld away;
+    away.play('P');
+    fs::create_directories(away.user);
+    fs::create_directory_symlink(away.dir / "unplugged", away.user / "saves");
+    EXPECT_EQ(away.folderFor('c'), away.user);
+    away.putSlot(away.dir / "back", 80, 80);
+    fs::rename(away.dir / "back/saves", away.dir / "unplugged");
+    EXPECT_EQ(away.progressIn(away.folderFor('c')).slot, 80u);
+    EXPECT_FALSE(fs::exists(away.dir / "unplugged/hero-1.g1.jsave"));
 }
 
-// The disk fills up, or the game is killed, at each step of the copy: the game runs with its saves all the
-// same, the next build shows them, and nothing is half there
+// Each step of the copy fails in turn, the disk fills up from there on, or the game is killed there: the game
+// runs with its saves all the same, and so do the next builds
 TEST(UserDataHome, ACopyThatStopsAnywhereGoesOn){
-    for (const char next : {'c', 'p'}){
+    struct Killed {};
+    for (const char* how : {"one step", "disk full", "killed"}){
         int steps = 0;
         for (int stop = 1; stop == 1 || steps >= stop - 1; stop++){
+            const std::string what = std::string(how) + ", step " + std::to_string(stop);
             HomeWorld world;
             world.putSlot(world.game, 9, 9, "", "slot-2");
             world.play('P', SLOT | SETTINGS);
             steps = 0;
-            io::setAtomicFileFaultInjector([&](std::string_view, const fs::path&) {
-                return ++steps >= stop ? std::make_error_code(std::errc::no_space_on_device) : std::error_code();
+            io::setAtomicFileFaultInjector([&](std::string_view step, const fs::path&) {
+                steps++;
+                if (how == std::string("killed") && steps == stop) throw Killed();
+                // (a full disk still renames)
+                const bool fails = how == std::string("disk full") ? steps >= stop && step != "rename" : steps == stop;
+                return fails ? std::make_error_code(std::errc::no_space_on_device) : std::error_code();
             });
             const LogCapture log;
-            const fs::path folder = world.folderFor('c');
-            io::setAtomicFileFaultInjector(nullptr);
-            EXPECT_EQ(world.progressIn(folder, false).slot, 1u) << stop << ": never a start without the progress there is";
-            if (folder == world.game){
-                EXPECT_EQ(log.count(D_LOG_ERROR, "trying again at the next start"), 1u) << stop;
-                // it went on in the old folder
-                world.putSlot(world.game, 2, ++world.last, ID);
-                TestTempDir::write(world.game / "UserSettings.xml", std::to_string(world.last));
+            fs::path folder;
+            try {
+                folder = world.folderFor('c');
+            } catch (const Killed&) {
             }
-            const uint32_t last = world.last;
-            const Progress seen = world.play(next, SLOT | SETTINGS);
-            EXPECT_TRUE(seen.atLeast({last, last, 0, 0})) << next << stop << ": " << seen;
-            // (when only the note that all is copied failed, the settings copied then are not replaced)
-            EXPECT_TRUE(world.play('c').atLeast({last + 1, folder == world.game ? last + 1 : 1, 0, 0})) << next << stop;
-            EXPECT_TRUE(fs::exists(world.user / "saves/slot-2.g9.jsave")) << next << stop;
+            io::setAtomicFileFaultInjector(nullptr);
+            userdata::report();
+            if (!folder.empty()){
+                EXPECT_TRUE(world.progressIn(folder, false).atLeast({1, folder == world.game ? 1u : 0u, 0, 0})) << what;
+                EXPECT_TRUE(folder == world.user || log.count(D_LOG_ERROR, "trying again at the next start") == 1) << what;
+                // it went on there
+                world.putSlot(folder, 2, ++world.last, ID);
+                TestTempDir::write(folder / "UserSettings.xml", std::to_string(world.last));
+            }
+            for (int i = 0; i < 2; i++){
+                const uint32_t last = world.last;
+                const Progress seen = world.play('c', SLOT | SETTINGS);
+                EXPECT_TRUE(seen.atLeast({last, last, 0, 0})) << what << ": " << seen;
+            }
+            EXPECT_TRUE(fs::exists(world.user / "saves/slot-2.g9.jsave")) << what;
         }
         EXPECT_GT(steps, 10);
+    }
+}
+
+// A slot that the player deleted and began again gets none of its older files back, whose generations are
+// higher, when a copy that stopped goes on
+TEST(UserDataHome, AStoppedCopyBringsBackNoSlotBegunAgain){
+    struct Killed {};
+    for (const bool killed : {false, true}){
+        HomeWorld world;
+        for (const uint64_t generation : {4, 5}) world.putSlot(world.game, generation, static_cast<uint32_t>(generation));
+        world.putSlot(world.game, 9, 9, "", "slot-2");
+        int slots = 0;
+        io::setAtomicFileFaultInjector([&](std::string_view step, const fs::path& path) {
+            const bool slot = path.filename().string().find("hero-1") != std::string::npos || path.filename().string().find("slot-2") != std::string::npos;
+            // the third slot file cannot be written, or the game is killed as it puts the second in place
+            if (!slot || step != (killed ? "rename" : "open") || ++slots != (killed ? 5 : 3)) return std::error_code();
+            if (killed) throw Killed();
+            return std::make_error_code(std::errc::no_space_on_device);
+        });
+        fs::path folder;
+        try {
+            folder = world.folderFor('c');
+        } catch (const Killed&) {
+            // an older compiled build plays on the part that is there
+            folder = world.folderFor('C');
+        }
+        io::setAtomicFileFaultInjector(nullptr);
+        userdata::report();
+        EXPECT_EQ(folder, killed ? world.user : world.game);
+        for (const uint64_t generation : {4, 5}) fs::remove(folder / "saves" / savegame::slotFileName("hero-1", generation));
+        world.putSlot(folder, 1, 6, ID);
+        EXPECT_EQ(world.progressIn(world.folderFor('c')).slot, 6u) << killed;
+        EXPECT_FALSE(fs::exists(world.user / "saves/hero-1.g5.jsave")) << killed;
+        EXPECT_TRUE(fs::exists(world.user / "saves/slot-2.g9.jsave")) << killed;
     }
 }
 
@@ -485,42 +447,15 @@ TEST(UserDataHome, TheOldSettingsAreCopiedOnce){
     EXPECT_EQ(blocked.folderFor('c'), blocked.game);
 }
 
-// run_build asks where data:// will be: the same answer, and nothing is written
-TEST(UserDataHome, InspectAnswersAsOpenAndWritesNothing){
-    for (const std::string& order : buildOrders("PCpc", 2)){
-        HomeWorld world;
-        for (char build : order) world.play(build);
-        for (const Method method : {Method::Prebuilt, Method::Compiled}){
-            const bool record = fs::exists(world.user / userdata::RECORD_FILE);
-            const fs::path answer = userdata::inspect(world.places(method));
-            EXPECT_EQ(fs::exists(world.user / userdata::RECORD_FILE), record);
-            EXPECT_EQ(answer, world.folderFor(method == Method::Prebuilt ? 'p' : 'c')) << order;
-        }
-    }
-}
-
-namespace {
-
-    std::string testUserFolder;
-    std::string testFolderOf(const std::string& id){ return testUserFolder + "/" + id; }
-
-}
-
-// The platform layers' call: a compiled game's id is built in, a prebuilt player's is game.json's
+// The platform layers' call in a compiled game
 TEST(UserDataHome, OpensTheFolderOfTheGamesId){
     HomeWorld world;
-    testUserFolder = (world.dir / "users").generic_string();
+    const std::string folder = (world.dir / "users/Arcade").generic_string();
     const std::string idBefore = platformConfig().userDataId;
-    platformConfig().userDataId.clear();
-    EXPECT_EQ(userdata::openForGame("", testFolderOf), ".") << "no id: the working directory, as ever";
-    EXPECT_EQ(userdata::openForGame("Arcade", testFolderOf), testUserFolder + "/Arcade");
-    EXPECT_EQ(platformConfig().userDataId, "Arcade") << "the saves of a compiled game name it";
-    platformConfig().userDataId = "Arcade";
-    EXPECT_EQ(userdata::openForGame("", testFolderOf), ".") << "a prebuilt player: nothing was copied from its folder";
-    for (const char* none : {".", ".."}){
-        platformConfig().userDataId = none;
-        EXPECT_EQ(userdata::openForGame("", testFolderOf), ".") << none;
-    }
+    EXPECT_EQ(userdata::openForGame("Arcade", folder), folder);
+    EXPECT_EQ(platformConfig().userDataId, "Arcade") << "its saves name it";
+    EXPECT_EQ(userdata::openForGame("Arcade", ""), ".") << "a user without a home folder";
+    for (const char* none : {"", ".", ".."}) EXPECT_EQ(userdata::openForGame(none, folder), ".") << none;
     platformConfig().userDataId = idBefore;
 }
 
@@ -534,10 +469,9 @@ namespace {
             userdata::forget();
             test::TestSystem::get().setUserDataPath("");
         }
-        void start(Method method){
+        void start(char build = 'c'){
             savegame::SaveGameStore::instance().reset();
-            test::TestSystem::get().setUserDataPath(userdata::open(world.places(method)).generic_string());
-            userdata::report();
+            test::TestSystem::get().setUserDataPath(world.folderFor(build).generic_string());
         }
         std::string text(const std::string& path){
             std::string out, error;
@@ -557,7 +491,7 @@ TEST_F(UserDataHomeFiles, TheGamesOwnFilesFollowWhenAskedFor){
     TestTempDir::write(world.game / "log.txt", "one\n");
     TestTempDir::write(world.game / "gone.json", "x");
     TestTempDir::write(world.game / "game.json", "the build's own");
-    start(Method::Compiled);
+    start();
     EXPECT_EQ(text("data://save.json"), "old");
     EXPECT_TRUE(FileUtils::exists("data://profiles/a.json"));
     std::vector<std::string> names;
@@ -571,7 +505,7 @@ TEST_F(UserDataHomeFiles, TheGamesOwnFilesFollowWhenAskedFor){
     ASSERT_TRUE(FileUtils::remove("data://gone.json", error)) << error;
     EXPECT_FALSE(FileUtils::exists("data://gone.json"));
     ASSERT_TRUE(FileUtils::remove("data://save.json", error)) << error;
-    start(Method::Compiled);
+    start();
     EXPECT_FALSE(FileUtils::exists("data://gone.json"));
     EXPECT_FALSE(FileUtils::exists("data://save.json"));
     EXPECT_EQ(TestTempDir::read(world.game / "save.json"), "old");
@@ -581,7 +515,7 @@ TEST_F(UserDataHomeFiles, TheGamesOwnFilesFollowWhenAskedFor){
 // A path System.getUserDataPath() begins is followed too, before anything else asked for the file
 TEST_F(UserDataHomeFiles, AnAbsolutePathInTheDataFolderFollows){
     TestTempDir::write(world.game / "clip.bin", std::string(3u << 20, 'v'));
-    start(Method::Compiled);
+    start();
     EXPECT_EQ(text((world.user / "clip.bin").generic_string()).size(), 3u << 20);
     EXPECT_EQ(text("data://none.json"), "not found: data://none.json");
 }
@@ -593,7 +527,7 @@ TEST_F(UserDataHomeFiles, AListedFolderBringsItsFolders){
     TestTempDir::write(world.game / "saves/old/slot0.json", "zero");
     TestTempDir::write(world.game / "saves/hero-1.g1.jsave", "cut short");
     TestTempDir::write(world.game / "notes.txt", "n");
-    start(Method::Compiled);
+    start();
     std::vector<std::string> names;
     ASSERT_TRUE(FileUtils::list("data://saves", names, error)) << error;
     EXPECT_NE(std::find(names.begin(), names.end(), "slot1.json"), names.end());
@@ -612,7 +546,7 @@ TEST_F(UserDataHomeFiles, ALogListenerMayAskForFiles){
     const LogListenerId listener = Log::addListener([&](const LogEntry& entry) {
         if (std::string(entry.message).find("Saves: copied") != std::string::npos) heard.push_back(text("data://names.json"));
     }, LogDelivery::AnyThread);
-    start(Method::Compiled);
+    start();
     EXPECT_EQ(text("data://save.json"), "old");
     Log::removeListener(listener);
     EXPECT_EQ(heard, std::vector<std::string>{"names"}) << "(a line logged inside a listener is not heard again)";
@@ -621,7 +555,7 @@ TEST_F(UserDataHomeFiles, ALogListenerMayAskForFiles){
 // A copy that failed is not done: this run uses the old file throughout, and the next one copies it
 TEST_F(UserDataHomeFiles, AFileThatCouldNotBeCopiedIsUsedWhereItIs){
     TestTempDir::write(world.game / "save.json", "old");
-    start(Method::Compiled);
+    start();
     io::setAtomicFileFaultInjector([](std::string_view at, const fs::path&) {
         return at == "write" ? std::make_error_code(std::errc::no_space_on_device) : std::error_code();
     });
@@ -629,7 +563,7 @@ TEST_F(UserDataHomeFiles, AFileThatCouldNotBeCopiedIsUsedWhereItIs){
     io::setAtomicFileFaultInjector(nullptr);
     EXPECT_EQ(text("data://save.json"), "old");
     EXPECT_FALSE(fs::exists(world.user / "save.json"));
-    start(Method::Compiled);
+    start();
     EXPECT_EQ(text("data://save.json"), "old");
     EXPECT_TRUE(fs::exists(world.user / "save.json"));
 }
@@ -644,12 +578,12 @@ TEST_F(UserDataHomeFiles, SaveGameFindsANamedSlot){
     std::string payload;
     savegame::SaveError saveError;
     ASSERT_TRUE(savegame::fromJson(nlohmann::json{{"gold", 40}}, payload, saveError));
-    start(Method::Prebuilt);
+    start('p');
     ASSERT_TRUE(store.write("campaign-1", "main", payload, {}, nullptr).ok());
     ASSERT_TRUE(store.flush().ok());
     platformConfig().userDataId = idBefore;
     ASSERT_TRUE(fs::exists(world.start / "saves/campaign-1.g1.jsave"));
-    start(Method::Compiled);
+    start();
     std::string loaded;
     savegame::ReadInfo info;
     EXPECT_TRUE(store.read("campaign-1", "main", loaded, info).ok());

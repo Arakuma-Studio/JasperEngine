@@ -8,6 +8,7 @@
 #include "JasperEngineLinux.h"
 #include "LinuxInputRouter.h"
 #include "WindowLinux.h"
+#include "io/FileUtils.h"
 #include "io/UserDataHome.h"
 
 #if defined(SOKOL_VULKAN)
@@ -128,18 +129,17 @@ std::string SystemLinux::getAssetPath() {
 #endif
 }
 
-// Where data:// is (io/UserDataHome.h): a Compile build of the editor (the Exporter defines
-// JASPERENGINE_APP_IDENTIFIER) saves per user, as the install folder may not be writable
-// ($XDG_DATA_HOME/<identifier>, by default ~/.local/share/<identifier>); a prebuilt player in the
-// folder it is started in, unless a compiled build of the game saved per user last.
-// Other builds (a project run from outside the editor, engine tests) keep the working directory.
+// An export (the Exporter defines JASPERENGINE_APP_IDENTIFIER) saves per user, as the install folder
+// may not be writable: $XDG_DATA_HOME/<identifier>, by default ~/.local/share/<identifier>, with the
+// saves of the game's prebuilt builds (io/UserDataHome.h). Other builds (a prebuilt player, a project
+// run from outside the editor, engine tests) keep the working directory.
 std::string SystemLinux::getUserDataPath() {
 #ifdef JASPERENGINE_APP_IDENTIFIER
-    static const std::string path = userdata::openForGame(JASPERENGINE_APP_IDENTIFIER);
-#else
-    static const std::string path = userdata::openForGame("");
-#endif
+    static const std::string path = userdata::openForGame(JASPERENGINE_APP_IDENTIFIER, FileUtils::xdgDataFolder(JASPERENGINE_APP_IDENTIFIER));
     return path;
+#else
+    return ".";
+#endif
 }
 
 std::string SystemLinux::getLuaPath() {

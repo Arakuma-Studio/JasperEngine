@@ -1240,12 +1240,12 @@ void editor::Exporter::keepSaveFolder() {
     const std::string id = saveFolderOfNames(*project, project->getName());
     if (const std::string& stored = project->settings().getSaveFolderId(); !stored.empty()) {
         if (stored != id && saveFolderNotice(*project).empty())
-            Out::info("Players' saves stay in the folder \"%s\" (Project Settings > Player > Saved Data > Save Folder), though the project's names "
+            Out::info("Compiled builds keep the players' saves in the folder \"%s\" (Project Settings > Player > Saved Data > Save Folder), though the project's names "
                       "say \"%s\" now. If this project began as a copy of another game's folder, clear it before you release it.", stored.c_str(), id.c_str());
         return;
     }
     if (isSaveFolderId(id) && project->storeSaveFolderId(id, !hasOwnIdentifier(*project)))
-        Out::info("Players' saves stay in the folder \"%s\" from this build on, whatever the identifier or the name becomes: "
+        Out::info("Compiled builds keep the players' saves in the folder \"%s\" from now on, whatever the identifier or the name becomes: "
                   "project.yaml keeps it (Project Settings > Player > Saved Data > Save Folder). Commit the file.", id.c_str());
 }
 
@@ -1343,7 +1343,7 @@ std::string editor::Exporter::saveFolderNotice(const Project& settings) {
     if (!settings.settings().isSaveFolderFromName() || !hasOwnIdentifier(settings)) return std::string();
     const std::string own = toStorageId(settings.settings().getApplicationIdentifier());
     if (own == stored) return std::string();
-    return "Players' saves stay in the folder \"" + stored + "\", named after the project before it had an Application Identifier: another game with "
+    return "Compiled builds keep the players' saves in the folder \"" + stored + "\", named after the project before it had an Application Identifier: another game with "
            "that name would share it. If players have this game, keep it (their saves are there); else use \"" + own +
            "\". Set either in Project Settings > Player > Saved Data > Save Folder (player.saved_data.save_folder)";
 }

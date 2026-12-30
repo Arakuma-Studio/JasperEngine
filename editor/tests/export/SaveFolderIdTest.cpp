@@ -210,6 +210,12 @@ TEST_F(SaveFolderId, ABuildProfilesOwnIdentifierKeepsAFolderOfItsOwn) {
     settings = resolveBuildSettings(*project, &profile, warnings, error);
     ASSERT_TRUE(settings) << error;
     EXPECT_EQ(Exporter::desktopDataIdentifier(*settings, project->getName()), "com.studio.demo");
+    // or the one the profile names itself
+    profile.overrides["player.saved_data.save_folder"] = "DemoSaves";
+    settings = resolveBuildSettings(*project, &profile, warnings, error);
+    ASSERT_TRUE(settings) << error;
+    EXPECT_EQ(Exporter::desktopDataIdentifier(*settings, project->getName()), "DemoSaves");
+    EXPECT_EQ(project->settings().getSaveFolderId(), "com.studio.game");
 }
 
 TEST_F(SaveFolderId, ABrokenIdIsNotUsed) {

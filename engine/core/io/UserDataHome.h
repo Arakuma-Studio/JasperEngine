@@ -3,14 +3,11 @@
 
 #pragma once
 
-// Which folder a desktop game's data:// is (docs/saved-data.md, "Platforms and folders"), and how a game whose
-// build method changed finds its saves. Nothing is ever replaced or deleted, and no date is asked:
-//
-// - A compiled game uses the per-user folder named after its id. When that has no slot file at all, the
-//   slots and settings of the folder the game is started in, or else of the game's own, are copied, once.
-// - A prebuilt player uses the folder it is started in. It uses the per-user one only while the record there
-//   (RECORD_FILE) proves that it holds the copy of this very folder, and no slot here changed since. Asked at
-//   each start.
+// Where a compiled desktop game keeps its data:// (docs/saved-data.md, "Platforms and folders"): the per-user
+// folder named after its id. The game's prebuilt builds save in the folder they are started in, always, and
+// ask nothing here. When the per-user folder has no slot file at all, the slots and settings left there, or
+// else in the game's own folder, are copied, once. Nothing is ever replaced or deleted, no date is asked, and
+// the old folder is only read.
 
 #include "Export.h"
 
@@ -19,13 +16,9 @@
 
 namespace jasperengine::userdata {
 
-    enum class Method { Prebuilt, Compiled };
-
     struct Places {
-        Method method = Method::Prebuilt;
         // The game's id (PlatformConfig::userDataId), which its slots name
         std::string id;
-        // The per-user folder; empty: the game has no id (engine tests, a project run from outside the editor)
         std::filesystem::path perUser;
         // The folder the game is started in, and what data:// is called there
         std::filesystem::path start = ".";
@@ -34,21 +27,16 @@ namespace jasperengine::userdata {
         std::filesystem::path game;
     };
 
-    // What data:// is, before anything reads it: copies the saves a compiled game's prebuilt builds left
-    // and records it (under a lock another starting copy of the game waits for). Logs nothing:
-    // report() does
+    // What data:// is, before anything reads it: the per-user folder, with the saves of the game's prebuilt
+    // builds copied there (under a lock another starting copy of the game waits for), or the folder they are in
+    // when that failed. Logs nothing: report() does
     JASPERENGINE_API std::filesystem::path open(const Places& places);
     // Logs what open() and requested() had to say: the platform calls it once the log has its file
     // (System::installLogSinks), a file that is asked for does too
     JASPERENGINE_API void report();
-    // open()'s answer without a copy, a record or a log line (the editor's run_build)
-    JASPERENGINE_API std::filesystem::path inspect(const Places& places);
-    // The per-user data folder of a desktop game with that id (UTF-8): %APPDATA%\<id>,
-    // ~/Library/Application Support/<id>, FileUtils::xdgDataFolder(<id>); "" elsewhere or without a home
-    JASPERENGINE_API std::string perUserFolder(const std::string& id);
-    // The platform layers' call: `compiledId` is a compiled game's, empty in a prebuilt player, whose
-    // game.json names it (PlatformConfig::userDataId). Returns the UTF-8 path, "." for the start folder
-    JASPERENGINE_API std::string openForGame(const std::string& compiledId, std::string (*folderOf)(const std::string& id) = perUserFolder);
+    // The platform layers' call in a compiled game: its id and the per-user folder of that name (UTF-8, "" when
+    // the user has none). Returns the UTF-8 path of data://, "." for the start folder
+    JASPERENGINE_API std::string openForGame(const std::string& id, const std::string& folder);
 
     // A file the game wrote itself (data://save.json) that only the other place has is copied when the
     // game first asks for it; `relative` is the path below data://. Returns the path to use: the one in

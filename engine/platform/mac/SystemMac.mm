@@ -183,27 +183,22 @@ std::string SystemMac::getAssetPath() {
 #endif
 }
 
-namespace {
-    // The per-user data folder: ~/Library/Application Support/<identifier>
-    std::string macUserFolder(const std::string& id) {
-        NSArray* paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
-        NSString* name = [NSString stringWithUTF8String:id.c_str()];
-        if ([paths count] == 0 || !name) return std::string();
-        return [[[paths objectAtIndex:0] stringByAppendingPathComponent:name] UTF8String];
-    }
-}
-
-// Where data:// is (io/UserDataHome.h): a Compile build of the editor (the Exporter defines
-// JASPERENGINE_APP_IDENTIFIER) saves per user, as the install folder may not be writable; a prebuilt
-// player in the folder it is started in, unless a compiled build of the game saved per user last.
-// Other builds (a project run from outside the editor, engine tests) keep the working directory.
+// An export (the Exporter defines JASPERENGINE_APP_IDENTIFIER) saves per user, as an app may
+// not write inside its bundle: ~/Library/Application Support/<identifier>, with the saves of the
+// game's prebuilt builds (io/UserDataHome.h). Other builds (a prebuilt player, a project run from
+// outside the editor, engine tests) keep the working directory.
 std::string SystemMac::getUserDataPath() {
 #ifdef JASPERENGINE_APP_IDENTIFIER
-    static const std::string path = userdata::openForGame(JASPERENGINE_APP_IDENTIFIER, macUserFolder);
-#else
-    static const std::string path = userdata::openForGame("", macUserFolder);
-#endif
+    static const std::string path = []() {
+        NSArray* paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
+        if ([paths count] == 0) return std::string(".");
+        NSString* dir = [[paths objectAtIndex:0] stringByAppendingPathComponent:[NSString stringWithUTF8String:JASPERENGINE_APP_IDENTIFIER]];
+        return userdata::openForGame(JASPERENGINE_APP_IDENTIFIER, [dir UTF8String]);
+    }();
     return path;
+#else
+    return ".";
+#endif
 }
 
 void SystemMac::excludeFromBackup(const std::string& folder) {
