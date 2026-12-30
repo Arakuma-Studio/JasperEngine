@@ -26,6 +26,7 @@
 namespace jasperengine{
     struct AnimationPlayerClip;
     struct AssetRef;
+    struct DeviceSimulation;
     struct FileChange;
     struct Guid;
     struct SceneResources;
@@ -330,6 +331,9 @@ namespace jasperengine::editor{
         // Play start: Engine.targetFrameRate / vSyncCount, Screen and the application info from
         // settings(), before any script runs (the generated main of an export does the same)
         void applyPresentationSettings();
+        // The device Play simulates (the Game view's): the engine's quality defaults follow its
+        // platform by themselves, the project's own per-platform settings are applied again here
+        void applyDeviceSimulation(const DeviceSimulation& simulation);
 
         uint32_t getStartSceneId() const;
         void setStartSceneId(uint32_t sceneId);

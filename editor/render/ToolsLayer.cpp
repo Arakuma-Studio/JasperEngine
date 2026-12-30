@@ -3,6 +3,7 @@
 
 #include "ToolsLayer.h"
 #include "component/Transform.h"
+#include "camera/FieldOfView.h"
 #include "component/CameraComponent.h"
 
 using namespace jasperengine;
@@ -57,7 +58,7 @@ void editor::ToolsLayer::updateCamera(CameraComponent& extCamera, Transform& ext
     cameracomp.topClip = extCamera.topClip;
     cameracomp.nearClip = extCamera.nearClip;
     cameracomp.farClip = extCamera.farClip;
-    cameracomp.yfov = extCamera.yfov;
+    cameracomp.yfov = viewVerticalFov(extCamera);
     cameracomp.aspect = extCamera.aspect;
     cameracomp.useTarget = extCamera.useTarget;
     cameracomp.autoResize = extCamera.autoResize;

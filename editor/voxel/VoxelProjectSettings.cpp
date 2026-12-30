@@ -3,6 +3,7 @@
 
 #include "VoxelProjectSettings.h"
 
+#include "Engine.h"
 #include "subsystem/VoxelSystem.h"
 
 #include <algorithm>
@@ -48,31 +49,15 @@ VoxelProjectSettings editor::decodeVoxelProjectSettings(const YAML::Node& node) 
 }
 
 VoxelLimits editor::voxelTargetLimits(BuildPlatform target) {
-    VoxelLimits limits;
     switch (target) {
-        case BuildPlatform::Windows:
-        case BuildPlatform::Linux:
-        case BuildPlatform::MacOS:
-            limits.maxDimension = 1024;
-            limits.cpuBudget = 256 * kMiB;
-            limits.meshBudget = 128 * kMiB;
-            limits.autoTier = VoxelTier::High;
-            break;
-        case BuildPlatform::Android:
-        case BuildPlatform::IOS:
-            limits.maxDimension = 512;
-            limits.cpuBudget = 64 * kMiB;
-            limits.meshBudget = 32 * kMiB;
-            limits.autoTier = VoxelTier::Low;
-            break;
-        case BuildPlatform::Web:
-            limits.maxDimension = 256;
-            limits.cpuBudget = 32 * kMiB;
-            limits.meshBudget = 24 * kMiB;
-            limits.autoTier = VoxelTier::Low;
-            break;
+        case BuildPlatform::Windows: return voxelPlatformLimits(jasperengine::Platform::Windows);
+        case BuildPlatform::Linux: return voxelPlatformLimits(jasperengine::Platform::Linux);
+        case BuildPlatform::MacOS: return voxelPlatformLimits(jasperengine::Platform::MacOS);
+        case BuildPlatform::IOS: return voxelPlatformLimits(jasperengine::Platform::iOS);
+        case BuildPlatform::Android: return voxelPlatformLimits(jasperengine::Platform::Android);
+        case BuildPlatform::Web: return voxelPlatformLimits(jasperengine::Platform::Web);
     }
-    return limits;
+    return VoxelLimits();
 }
 
 VoxelLimits editor::lowerVoxelLimits(const VoxelLimits& base, const VoxelProjectSettings& settings) {

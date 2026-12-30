@@ -5,7 +5,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
+#include <set>
 #include <string>
+#include <utility>
 #include "Log.h"
 #include "FontFace.h"
 #include "FontRegistry.h"
@@ -13,6 +16,37 @@
 #include "StringUtils.h"
 
 using namespace jasperengine;
+
+namespace {
+
+    // (fonts, character) already said; a Text's font is loaded on workers too, so under a lock
+    std::mutex missingGlyphMutex;
+    std::set<std::pair<std::string, uint32_t>> missingGlyphsSaid;
+
+}
+
+void STBText::warnMissingGlyphs(const std::string& fonts, const std::vector<uint32_t>& codepoints, const char* drawsAs){
+    std::vector<uint32_t> fresh;
+    {
+        std::lock_guard<std::mutex> lock(missingGlyphMutex);
+        for (uint32_t c : codepoints){
+            if (missingGlyphsSaid.insert({fonts, c}).second)
+                fresh.push_back(c);
+        }
+    }
+    if (fresh.empty())
+        return;
+    const bool one = fresh.size() == 1;
+    // a text in a language the font lacks altogether: the first characters say which
+    Log::warn("Text: %s %s not in %s: %s as %s. Add a font that has %s to the Text's fonts, or to Project Settings > Localization > Language Fonts",
+              TextShaper::describeCodepoints(fresh, 8).c_str(), one ? "is" : "are", fonts.c_str(), one ? "it draws" : "they draw", drawsAs,
+              one ? "it" : "them");
+}
+
+void STBText::resetWarnings(){
+    std::lock_guard<std::mutex> lock(missingGlyphMutex);
+    missingGlyphsSaid.clear();
+}
 
 STBText::STBText() {
     fontLoaded = false;
@@ -422,6 +456,12 @@ TextureData* STBText::load(const std::string& fontpath, const std::vector<std::s
         return NULL;
     }
 
+    fontNames = fontpath.empty() ? std::string("the engine font") : "\"" + fontpath + "\"";
+    for (const std::string& fallbackPath : fallbackPaths)
+        fontNames += ", \"" + fallbackPath + "\"";
+    if (!fontpath.empty() || !fallbackPaths.empty())
+        fontNames += " or the engine font";
+
     for (const std::string& fallbackPath : fallbackPaths){
         //a missing fallback is not fatal, the rest of the chain still covers the text
         addFace(fallbackPath, fontSize);
@@ -555,6 +595,19 @@ void STBText::createText(const std::string& text, Buffer* buffer, std::vector<ui
 
     std::vector<ShapedGlyph> shaped;
     int lineCount = (int)shapeLines(codepoints, layoutWidth, fixedWidth, multiline, shaped);
+
+    //the .notdef boxes of characters no face has (the rule of the HTML UI font engine)
+    std::vector<uint32_t> missing;
+    for (const ShapedGlyph& glyph : shaped){
+        if (glyph.glyphIndex != 0 || glyph.cluster >= codepoints.size())
+            continue;
+        const uint32_t codepoint = codepoints[glyph.cluster];
+        if (codepoint >= 0x20 && !TextShaper::isDefaultIgnorable(codepoint) &&
+            std::none_of(facePointers.begin(), facePointers.end(), [codepoint](const FontFace* face){ return face->hasCodepoint(codepoint); }))
+            missing.push_back(codepoint);
+    }
+    if (!missing.empty())
+        warnMissingGlyphs(fontNames, missing, "an empty box");
 
     //rasterize every glyph first, a grow in the middle of the layout would repack
     //the ones already written in the buffer

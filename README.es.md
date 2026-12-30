@@ -169,7 +169,7 @@ cmake --build build --config Release --target jasperengine-editor jasperengine-e
 build\Release\jasperengine-editor.exe
 ```
 
-`jasperengine-editor-cmd` es la versión de consola del editor, para automatizar desde la línea de comandos; no forma parte de la compilación por defecto. Los scripts de C++ que se ejecutan en Play dentro del editor deben compilarse con un toolchain compatible con MSVC y de la misma arquitectura.
+`jasperengine-editor-cmd` es el editor para la línea de comandos y la automatización: un pequeño programa de consola que inicia `jasperengine-editor.exe`, espera a que termine y devuelve su código de salida. Los dos deben estar en la misma carpeta. Los scripts de C++ que se ejecutan en Play dentro del editor deben compilarse con un toolchain compatible con MSVC y de la misma arquitectura.
 
 **Editor con Vulkan** (Windows o Linux): instala el Vulkan SDK y añade `-DGRAPHIC_BACKEND=vulkan` al comando de configuración, en un directorio de compilación aparte. OpenGL es el backend por defecto del editor en Windows y Linux; macOS usa Metal.
 

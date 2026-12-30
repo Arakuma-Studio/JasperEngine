@@ -1,0 +1,27 @@
+{
+  "description": "The crash-diagnostics build (WEB_PROJECT=crash-diagnostics tools/build.sh web), opened with ?jasperengine_debug_crash=fpe: the main loop ends in a WebAssembly trap (an integer division by zero; no abort), an uncaught error the page hooks (engine/platform/emscripten/crash_pre.js) report as a crash, with the overlay.",
+  "project": "crash-diagnostics",
+  "isolated": true,
+  "query": [
+    "jasperengine_debug_crash=fpe"
+  ],
+  "init_script": "window.jasperengine = { onCrash: function (report) { window.jasperengineCrashTest = { stack: report.stack.length > 0, logTail: report.logTail.indexOf('[gate] crash diagnostics: cpp init') >= 0, message: report.message, buildHash: report.buildHash, journal: typeof report.journal == 'string' && report.journal.indexOf('gate.ready') >= 0 }; } };",
+  "eval": "JSON.stringify({test: window.jasperengineCrashTest || null, overlay: !!document.getElementById('jasperengine-crash')})",
+  "eval_expect": [
+    "\"stack\":true",
+    "divide by zero",
+    "\"overlay\":true",
+    "\"journal\":true"
+  ],
+  "console": [
+    {
+      "text": "JASPERENGINE CRASH:",
+      "level": "error"
+    }
+  ],
+  "allow": [
+    "JASPERENGINE CRASH:",
+    "debug crash: fpe",
+    "RuntimeError"
+  ]
+}

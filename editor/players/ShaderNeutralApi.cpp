@@ -43,7 +43,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"InputActions", 0x8db61bfcu},
         {"Log", 0xeeef4a57u},
         {"LogCategory", 0xe96f7290u},
-        {"System", 0x83950f95u},
+        // (System.supports reviewed: looks a name up and returns a boolean, nothing drawn)
+        {"System", 0xf474a503u},
         {"FileData", 0x80c088d6u},
         {"File", 0xb59cd2d9u},
         {"Data", 0x812fbef9u},
@@ -222,7 +223,7 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "ignoreEventsHandledByUI", "updateTime", "interpolationAlpha", "mouseCursor", "mouseMode",
             "platform", "graphicBackend", "openGL", "framerate", "deltatime", "systemTime", "timeScale",
             "fixedDeltatime", "gameTime", "frameCount", "asyncLoading", "onViewLoaded", "onCanvasChanged",
-            "onViewDestroyed", "onDraw", "onUpdate", "onFixedUpdate", "onPostUpdate", "onPause", "onResume",
+            "onViewDestroyed", "onDraw", "onUpdate", "onFixedUpdate", "onPostUpdate", "onPause", "onResume", "runInBackground",
             "onShutdown", "onSceneLoaded", "onTouchStart", "onTouchEnd", "onTouchMove", "onTouchCancel",
             "onMouseDown", "onMouseUp", "onMouseScroll", "onMouseMove", "onMouseEnter", "onMouseLeave",
             "onKeyDown", "onKeyUp", "onCharInput", "onGamepadConnect", "onGamepadDisconnect",
@@ -287,7 +288,7 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "getViewProjectionMatrix", "rotateView", "rotatePosition", "elevateView", "elevatePosition",
             "walkForward", "zoom", "slide", "slideForward", "slideUp", "screenToRay", "worldToScreenPoint", "screenToWorldPoint",
             "getDistanceFromTarget", "updateCamera", "autoResize", "nearClip", "farClip", "leftClip",
-            "rightClip", "bottomClip", "topClip", "aspect", "yfov", "type", "target", "up", "cullingMask"}},
+            "rightClip", "bottomClip", "topClip", "aspect", "yfov", "fovAxis", "viewFov", "type", "target", "up", "cullingMask"}},
     };
     return classes;
 }

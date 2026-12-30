@@ -209,7 +209,8 @@ OpenEngine (MIT, `Copyright (c) 2026 Gamecrafters Guild Limited and contributors
   matches the dSYM.
 - **R24** Web: `engine/platform/emscripten/crash_pre.js` linked with `--pre-js` (in the link flags
   at `engine/CMakeLists.txt:229`, so custom shells keep it). It hooks `Module.onAbort`,
-  `window` `error` and `unhandledrejection`, wraps `Module.print/printErr` into a 200-line ring,
+  `window` `error` and `unhandledrejection` (fatal only when the game is dead: `docs/crash-diagnostics.md`,
+  "The web"), wraps `Module.print/printErr` into a 200-line ring,
   and on the first fatal event logs `JASPERENGINE CRASH: <message>` + stack + ring to
   `console.error`, calls `window.jasperengine.onCrash(report)` if defined (report = `{message,
   stack, logTail, buildHash, userAgent, time}`), and shows a DOM overlay "The game stopped

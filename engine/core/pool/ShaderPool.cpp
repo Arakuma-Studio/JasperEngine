@@ -6,6 +6,7 @@
 #include "render/ShaderCreationProgress.h"
 
 #include "Log.h"
+#include "diag/CrashHandler.h"
 #include "Engine.h"
 #include "io/ContentFiles.h"
 #include "io/FileData.h"
@@ -1820,7 +1821,9 @@ namespace {
 void ShaderPool::updateCreationProgress(double nowSeconds){
     const GpuCreationStats stats = SystemRender::getGpuCreationStats();
     ShaderCreationProgress& progress = shaderCreationProgress();
-    const std::string line = progress.update(nowSeconds, RuntimeShaderCompiler::getPendingCount() + stats.pendingShaders,
+    const size_t pendingShaders = RuntimeShaderCompiler::getPendingCount() + stats.pendingShaders;
+    diag::crash::setShaderCounts(pendingShaders, stats.createdShaders);
+    const std::string line = progress.update(nowSeconds, pendingShaders,
                                              stats.pendingPipelines, stats.createdShaders, stats.cachedShaders);
     if (!line.empty())
         Log::print("%s", line.c_str());
