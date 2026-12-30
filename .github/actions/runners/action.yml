@@ -7,7 +7,7 @@ description: >
   fromJSON(<this job>.outputs.runs_on)['<key>'] with its GitHub-hosted label as the fallback.
 inputs:
   workflow:
-    description: nightly or build-release (a WORKFLOW_JOBS key)
+    description: nightly, build-release or cache-seeds (a WORKFLOW_JOBS key)
     required: true
   namespace:
     description: vars.NAMESPACE_RUNNERS

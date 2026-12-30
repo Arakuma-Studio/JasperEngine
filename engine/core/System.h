@@ -372,6 +372,9 @@ namespace jasperengine {
         int getProcessorCount();
         // true only in the editor's Play mode
         virtual bool isEditor();
+        // whether a desktop game with Run In Background off pauses now, by the window's state as
+        // the engine has it: out of focus or out of sight. The editor: only a simulated loss
+        virtual bool isInBackground(bool focused, bool visible);
         virtual NetworkReachability getInternetReachability();
         // false where the device cannot vibrate; iOS ignores the length
         virtual bool vibrate(int milliseconds);
