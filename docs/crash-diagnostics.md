@@ -269,12 +269,18 @@ whole path once.
 ## The web
 
 `engine/platform/emscripten/crash_pre.js` is linked with `--pre-js`, so custom page shells keep
-it. The first fatal event (an abort, an uncaught error, an unhandled rejection) logs
-`JASPERENGINE CRASH: <message>`, the stack and the last 200 console lines with `console.error`,
-calls `window.jasperengine.onCrash(report)` when the page defines it (`report = {message, stack,
-logTail, buildHash, product, userAgent, time, journal}`, `journal` being `journal.txt`'s text read
-from the Gameplay Journal's ring in the wasm heap, also logged after the log tail), and shows "The
-game stopped working. [Reload]" unless Show Crash Overlay is off.
+it. The first fatal event logs `JASPERENGINE CRASH: <message>`, the stack and the last 200 console
+lines with `console.error`, calls `window.jasperengine.onCrash(report)` when the page defines it
+(`report = {message, stack, logTail, buildHash, product, userAgent, time, journal}`, `journal` being
+`journal.txt`'s text read from the Gameplay Journal's ring in the wasm heap, also logged after the
+log tail), and shows "The game stopped working. [Reload]" unless Show Crash Overlay is off.
+
+An event is fatal when the game is dead: an abort, a trap of the engine's wasm (a C++ crash), the end
+of an engine thread by an uncaught error, an uncaught error after which the main loop no longer runs,
+or an uncaught error of the engine while it loads. Any other uncaught error or unhandled rejection of
+the page (an ad or analytics script, a pointer lock or fullscreen the browser refused) is logged with
+`console.warn` ("an uncaught error on the page; the game goes on"), once per message, and does not
+call `onCrash`. A page that wants every error listens to `error` and `unhandledrejection` itself.
 
 ## Symbolication
 
