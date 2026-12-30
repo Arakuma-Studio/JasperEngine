@@ -379,6 +379,26 @@ TEST_F(SaveFolderId, AFileThatCannotSayItLeavesTheGeneralReminder) {
     EXPECT_EQ(text("project.yaml"), chosen);
 }
 
+// The other two rows of Player > Saved Data: a value back at its default is not written, and the one the file had
+// does not come back in its place
+TEST_F(SaveFolderId, SavedDataBackAtItsDefaultStaysThere) {
+    const SaveGameSettings defaults;
+    struct Case { std::string lines; SaveGameSettings stored; };
+    for (const Case& c : {Case{"  backups: 5\n", {.backups = 5}}, Case{"  maxSlotMiB: 16\n", {.maxSlotMiB = 16}},
+                          Case{"  backups: 5\n  maxSlotMiB: 16\n", {.backups = 5, .maxSlotMiB = 16}}}) {
+        dir.write("project.yaml", "name: Game\nsaveGame:\n" + c.lines);
+        reload();
+        ASSERT_TRUE(project->settings().getSaveGameSettings() == c.stored) << c.lines;
+        ASSERT_TRUE(project->saveProjectFile());
+        reload();
+        EXPECT_TRUE(project->settings().getSaveGameSettings() == c.stored) << "a save keeps\n" << c.lines;
+        project->settings().setSaveGameSettings(defaults);
+        ASSERT_TRUE(project->saveProjectFile());
+        reload();
+        EXPECT_TRUE(project->settings().getSaveGameSettings() == defaults) << "back in the file:\n" << text("project.yaml");
+    }
+}
+
 TEST_F(SaveFolderId, ABrokenIdIsNotUsed) {
     for (const char* broken : {"../other", "..", "a b", ""}) {
         dir.write("project.yaml", "name: Game\nsaveFolder: \"" + std::string(broken) + "\"\n");
