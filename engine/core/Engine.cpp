@@ -1292,7 +1292,7 @@ AtmosphereQuality Engine::getAtmosphereQualityDefault(Platform platform){
 }
 
 AtmosphereQuality Engine::getAtmosphereQualityDefault(){
-    return getAtmosphereQualityDefault(getPlatform());
+    return getAtmosphereQualityDefault(Device::getQualityPlatform());
 }
 
 void Engine::setAtmosphereQuality(AtmosphereQuality quality){
@@ -1337,7 +1337,7 @@ void Engine::setFoliageQuality(FoliageQuality quality){
 }
 
 FoliageQuality Engine::getFoliageQuality(){
-    return foliageQualityOverridden ? foliageQualityOverride : getFoliageQualityDefault(getPlatform());
+    return foliageQualityOverridden ? foliageQualityOverride : getFoliageQualityDefault(Device::getQualityPlatform());
 }
 
 void Engine::resetFoliageQuality(){
@@ -1375,7 +1375,7 @@ float Engine::getFoliageDistanceScaleDefault(Platform platform){
 }
 
 float Engine::getFoliageDistanceScaleDefault(){
-    return getFoliageDistanceScaleDefault(getPlatform());
+    return getFoliageDistanceScaleDefault(Device::getQualityPlatform());
 }
 
 void Engine::setFoliageDistanceScale(float scale){
@@ -2606,6 +2606,10 @@ void Engine::systemViewLoaded(){
     // gles3 player runs on an OpenGL ES context)
     Log::print("Graphics: %s; %s; %s", SystemRender::getBackendName(), SystemRender::getApiVersion().c_str(),
               SystemRender::getDeviceName().c_str());
+    {
+        const std::string driver = SystemRender::getDriverVersion();
+        diag::crash::setGpu(SystemRender::getDeviceName(), driver.empty() ? SystemRender::getApiVersion() : driver);
+    }
     // the GPU's tier (spec S56 R2), logged with its reason; a player applies it from here
     Device::detect();
     {

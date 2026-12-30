@@ -35,6 +35,7 @@ async def place(ed: Editor, name: str, model: str) -> bool:
 async def test_a_new_project_places_many_clips_without_entities(ed: Editor):
     ed.check_eq(await setting(ed), "auto", "a new project's Animation Entities")
     ed.check("animationEntities: auto" in (ed.project / "project.yaml").read_text(), "project.yaml holds it")
+    ed.check("\nappleUsesPlayerIdentifier: true" in (ed.project / "project.yaml").read_text(), "mcp --create: Player's identifier on iOS and macOS too")
     models = ed.project / "assets" / "models"
     models.mkdir(parents=True, exist_ok=True)
     shutil.copy(HERO, models / "hero.gltf")
@@ -66,3 +67,4 @@ async def test_a_project_from_a_template_is_new_too(ed: Editor):
     await ed.call("create_project", path=str(target), name="From Template", template="empty", unsaved="discard")
     ed.check_eq(await setting(ed), "auto", "a template's project is a new project")
     ed.check("animationEntities: auto" in (target / "project.yaml").read_text(), "its project.yaml holds it")
+    ed.check("\nappleUsesPlayerIdentifier: true" in (target / "project.yaml").read_text(), "and that its iOS and macOS games take Player's identifier")

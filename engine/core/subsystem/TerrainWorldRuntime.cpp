@@ -213,6 +213,8 @@ terraincore::TileCodec jasperengine::terrainWorldDecodeCodec() {
     return codec;
 }
 
+// The editor's export and dialogs answer the same for a build's platform (terrainWorldPlatformOf,
+// editor/cook/TerrainWorldCooker.cpp): change both together
 terraincore::WorldPlatformBudget jasperengine::terrainWorldPlatformBudget() {
 #if defined(__EMSCRIPTEN__)
 #if defined(__EMSCRIPTEN_PTHREADS__)
@@ -586,7 +588,7 @@ void TerrainWorldRuntime::pump(double now) {
             case terraincore::TileStreamEvent::Kind::CpuReady: {
                 revisions[event.tile.key()]++;
                 // R51: borders against resident neighbours, one warning a tile
-                const int errors = checkSeams(event.tile, false);
+                const int errors = mapStore ? mapStore->seamErrorsInMemory(event.tile) : 0;
                 if (errors > 0) {
                     statsCache.seamErrors += errors;
                     if (seamWarned.insert(event.tile.key()).second) {
@@ -749,11 +751,11 @@ std::shared_ptr<const terraincore::WorldTile> TerrainWorldRuntime::resident(terr
     return streamer ? streamer->data(tile) : nullptr;
 }
 
-std::shared_ptr<terraincore::WorldTile> TerrainWorldRuntime::decodeFile(terraincore::TileCoord tile, std::string& error) const {
+std::shared_ptr<terraincore::WorldTile> TerrainWorldRuntime::decodeFile(terraincore::TileCoord tile, std::string& error, std::span<const uint32_t> only) const {
     std::vector<uint8_t> bytes;
     if (!AssetIOService::readFile(worldSource->tilePath(tile), 0, 0, bytes, error)) return nullptr;
     auto data = std::make_shared<terraincore::WorldTile>();
-    const terraincore::TileError result = decodeTile(bytes, terrainWorldDecodeCodec(), *data);
+    const terraincore::TileError result = decodeTile(bytes, terrainWorldDecodeCodec(), *data, only);
     if (result != terraincore::TileError::None) {
         error = std::string("the tile is ") + terraincore::tileErrorName(result);
         return nullptr;
@@ -993,13 +995,6 @@ void TerrainWorldRuntime::fileChanged(terraincore::TileCoord tile, bool exists) 
     else overviewPatchPending = true;
 }
 
-int TerrainWorldRuntime::checkSeams(terraincore::TileCoord tile, bool repair) {
-    if (!mapStore) return 0;
-    // only neighbours in memory: a cold neighbour is checked when it arrives
-    if (!resident(tile)) return 0;
-    return mapStore->seamErrors(tile, repair);
-}
-
 TerrainWorldStats TerrainWorldRuntime::stats() const {
     TerrainWorldStats out = statsCache;
     out.tiles = worldOccupancy.tileCount();
@@ -1040,6 +1035,14 @@ std::shared_ptr<const terraincore::WorldTile> TerrainWorldRuntime::tile(terrainc
     if (std::shared_ptr<const terraincore::WorldTile> data = resident(coord)) return data;
     // the store edits what is there: a cold tile is read now (an edit is never made over a guess)
     return const_cast<TerrainWorldRuntime*>(this)->loadNow(coord);
+}
+
+std::shared_ptr<const terraincore::WorldTile> TerrainWorldRuntime::heights(terraincore::TileCoord coord) const {
+    if (std::shared_ptr<const terraincore::WorldTile> data = resident(coord)) return data;
+    if (!present(coord)) return nullptr;
+    const uint32_t only[] = {terraincore::TILE_SECTION_HEIGHT};
+    std::string error;
+    return decodeFile(coord, error, only);
 }
 
 std::shared_ptr<terraincore::WorldTile> TerrainWorldRuntime::writable(terraincore::TileCoord coord) {

@@ -10,6 +10,7 @@
 #if defined(__linux__) && defined(JASPER_TEST_HAS_GPU)
 
 #include "GamepadLinux.h"
+#include "GamepadCodesLinux.h"
 
 #include "Engine.h"
 #include "Input.h"
@@ -131,6 +132,29 @@ TEST_F(GamepadLinuxTest, ReopenRefusesAnotherPad){
     gamepads.poll(1.1);
     EXPECT_TRUE(Input::isGamepadConnected(0));
     gamepads.shutdown();
+}
+
+// A pad without a database entry: X is the left button and Y the top one, whichever way its driver
+// names them
+TEST(GamepadCodesLinux, XAndYFollowTheDriversOrder){
+    struct Case { const char* name; const char* guid; int north; int west; };
+    const Case cases[] = {
+        {"Microsoft, xpad", "030000005e0400008e02000014010000", D_GAMEPAD_BUTTON_X, D_GAMEPAD_BUTTON_Y},
+        {"another vendor", "03000000341200007856000010010000", D_GAMEPAD_BUTTON_X, D_GAMEPAD_BUTTON_Y},
+        {"no id", "", D_GAMEPAD_BUTTON_X, D_GAMEPAD_BUTTON_Y},
+        {"Sony", "030000004c050000cc09000011010000", D_GAMEPAD_BUTTON_Y, D_GAMEPAD_BUTTON_X},
+        {"Nintendo", "030000007e0500000920000011010000", D_GAMEPAD_BUTTON_Y, D_GAMEPAD_BUTTON_X},
+    };
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        const unsigned int vendor = linuxGamepadVendor(c.guid);
+        EXPECT_EQ(linuxGamepadButton(BTN_NORTH, vendor), c.north);
+        EXPECT_EQ(linuxGamepadButton(BTN_WEST, vendor), c.west);
+        EXPECT_EQ(linuxGamepadButton(BTN_SOUTH, vendor), D_GAMEPAD_BUTTON_A);
+        EXPECT_EQ(linuxGamepadButton(BTN_EAST, vendor), D_GAMEPAD_BUTTON_B);
+    }
+    EXPECT_EQ(linuxGamepadVendor("030000004c050000cc09000011010000"), 0x054cu);
+    EXPECT_EQ(linuxGamepadButton(BTN_C, 0), -1);
 }
 
 }  // namespace GamepadLinuxTest_cpp

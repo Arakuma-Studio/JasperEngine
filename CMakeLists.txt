@@ -1371,6 +1371,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/Responsive.cpp
     ${EDITOR_DIR}/util/CommandRunner.cpp
     ${EDITOR_DIR}/util/TextEncoding.cpp
+    ${EDITOR_DIR}/util/ConsoleLauncher.cpp
     ${EDITOR_DIR}/util/SystemFonts.cpp
     ${EDITOR_DIR}/util/ShellEnv.cpp
     ${EDITOR_DIR}/material/MaterialChange.cpp
@@ -2243,8 +2244,8 @@ function(configure_jasperengine_editor_target target_name)
     endif()
 endfunction()
 
-# The editor's sources but main.cpp, compiled once for every executable made of them: the editor,
-# its Windows command-line twin and the editor test targets (docs/specs/S33-build-speed.md R1).
+# The editor's sources but main.cpp, compiled once for every executable made of them: the editor
+# and the editor test targets (docs/specs/S33-build-speed.md R1).
 # The executables add main.cpp (the test targets their own main) and link these objects, in the
 # order the sources are listed here.
 set(JASPERENGINE_EDITOR_OBJECT_SOURCES ${JASPERENGINE_EDITOR_SOURCES})
@@ -2452,14 +2453,9 @@ if(JASPERENGINE_TESTS)
     include(${EDITOR_DIR}/tests/EditorTests.cmake)
 endif()
 
-# Windows GUI-subsystem executables do not behave like normal CLI programs
-# when launched from cmd.exe/PowerShell. Provide a console-subsystem twin for
-# automation while keeping Unix-like platforms on a single editor binary.
-#
-# EXCLUDE_FROM_ALL keeps it out of the default ("all") build, so local and IDE
-# builds only produce jasperengine-editor. Release builds compile it explicitly by
-# name (`cmake --build --target jasperengine-editor-cmd`); the install rule below
-# still installs it because they build it before installing.
+# A shell does not wait for a Windows GUI program, nor give it its console. jasperengine-editor-cmd is
+# the editor for a command line: a small console program that starts the jasperengine-editor.exe beside
+# it, waits and returns its exit code. It has none of the engine or the editor in it.
 if(WIN32)
     # Its own icon because both executables install to the same folder
     jasperengine_add_windows_resource(
@@ -2473,16 +2469,19 @@ if(WIN32)
     add_executable(
         jasperengine-editor-cmd
 
-        EXCLUDE_FROM_ALL
-
-        ${EDITOR_DIR}/main.cpp
+        ${EDITOR_DIR}/launcher/ConsoleLauncherWin.cpp
         ${JASPERENGINE_EDITOR_CMD_ICON_OBJECTS}
     )
 
-    configure_jasperengine_editor_target(jasperengine-editor-cmd)
-    target_link_libraries(jasperengine-editor-cmd PRIVATE jasperengine-editor-objects)
+    target_include_directories(jasperengine-editor-cmd PRIVATE ${EDITOR_DIR})
+    # the job list of a new process: Windows 10, which the editor needs anyway
+    target_compile_definitions(jasperengine-editor-cmd PRIVATE _WIN32_WINNT=0x0A00 WINVER=0x0A00)
+    set_target_properties(jasperengine-editor-cmd PROPERTIES
+        CXX_STANDARD ${JASPERENGINE_CXX_STANDARD}
+        CXX_STANDARD_REQUIRED ON)
+    jasperengine_target_warnings(jasperengine-editor-cmd)
     jasperengine_add_windows_manifest(jasperengine-editor-cmd)
-    add_dependencies(jasperengine-editor-cmd copy_jasperengine_editor_engine)
+    add_dependencies(jasperengine-editor-cmd jasperengine-editor)
     list(APPEND JASPERENGINE_EDITOR_INSTALL_TARGETS jasperengine-editor-cmd)
 endif()
 

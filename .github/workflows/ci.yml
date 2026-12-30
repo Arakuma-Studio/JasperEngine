@@ -1227,6 +1227,11 @@ jobs:
         env:
           ABIS: ${{ github.event_name == 'pull_request' && 'ANDROID_ABIS=arm64-v8a ' || '' }}
         run: tools/ci/logged.sh android-build "${ABIS}tools/build.sh android"
+      # the Java the exports ship, on the plain JVM (engine/platform/android/java-bridge/test)
+      - name: Java unit tests
+        run: >-
+          tools/ci/logged.sh android-java-tests "tools/build.sh exec android engine/workspaces/androidstudio/gradlew
+          -p engine/workspaces/androidstudio --no-daemon :jasperbridge:testDebugUnitTest"
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.event_name == 'push' && env.JASPER_CCACHE_VOLUME != '1'
@@ -1359,9 +1364,10 @@ jobs:
           lane: windows-editor-tests
           status: ${{ steps.editor-tests.outcome }}
           results: build/test-results-editor-tests
-      - name: Call CLI without an editor
+      # the zip users download, made from this build and unpacked: its command line and its GUI program
+      - name: The package starts
         if: matrix.part == 'editor' && env.MAIN_STAGE != 'true'
-        run: tools/ci/windows.sh check-cli
+        run: tools/ci/windows.sh check-package
       # Compile build of a fixture with the editor install already on disk (merged from the former
       # windows-compile job: avoids a second Windows VM, artifact transfer, and waiting on engine legs)
       - name: Compile build of post-processing

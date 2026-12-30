@@ -14,6 +14,7 @@
 #include "titleart/render/TitleArtRenderer.h"
 #include "titleart/runtime/TitleArtExportKeys.h"
 #include "TempDir.h"
+#include "support/ExporterTestAccess.h"
 #include "Project.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
@@ -49,6 +50,7 @@
 #include "component/VideoPlayerComponent.h"
 #include "component/VoxelVolumeComponent.h"
 #include "component/TerrainWorldComponent.h"
+#include "navigation/NavigationProjectSettings.h"
 #include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
@@ -585,6 +587,56 @@ TEST(ModuleUsage, AlwaysIncludedModulesAreKept) {
     EXPECT_EQ(modules(usage), "htmlui video physics2d");
     EXPECT_EQ(usage.firstEvidence("physics2d"), "Project Settings > Player: always included by the project's settings");
     EXPECT_EQ(usage.firstEvidence("video"), "Project Settings > Player: always included by the project's settings");
+}
+
+// Play and a prebuilt player simulate what the scenes use whatever the switches say, a Compile or source build does
+// not: it names every scene and prefab that loses something, and says nothing when nothing is lost
+TEST(ModuleUsage, ABuildNamesWhatASwitchedOffModuleTakesFromIt) {
+    OneEntity falling, spawned, sprite, level;
+    falling.scene.addComponent<RigidbodyComponent>(falling.entity, {});
+    spawned.scene.addComponent<CharacterControllerComponent>(spawned.entity, {});
+    sprite.scene.addComponent<Rigidbody2DComponent>(sprite.entity, {});
+    level.scene.addComponent<NavMeshSurfaceComponent>(level.entity, {});
+    ModuleScan scan = empty();
+    scan.cppScripts.push_back("scripts/Player.cpp");
+    scan.contents.push_back({"scene Main", &falling.scene, {falling.entity}});
+    scan.contents.push_back({"prefab assets/Enemy.prefab", &spawned.scene, {spawned.entity}});
+    scan.contents.push_back({"scene Menu", &sprite.scene, {sprite.entity}});
+    scan.contents.push_back({"scene Level", &level.scene, {level.entity}});
+
+    Project project;
+    auto warnings = [&](ExportMode mode, const std::vector<std::string>& archiveModules = {}) {
+        Exporter exporter;
+        std::vector<std::string> texts;
+        for (const BuildWarning& warning : ExporterTestAccess::switchedOffWarnings(exporter, &project, scan, mode, archiveModules)) {
+            EXPECT_EQ(warning.code, "W-MODULE-SWITCHED-OFF");
+            texts.push_back(warning.message);
+        }
+        return texts;
+    };
+    EXPECT_TRUE(warnings(ExportMode::Desktop).empty()) << "every switch is on";
+
+    project.settings().setPhysics3DEnabled(false);
+    project.settings().setPhysics2DEnabled(false);
+    NavigationProjectSettings navigation = project.settings().getNavigationSettings();
+    navigation.includeInBuilds = false;
+    project.settings().setNavigationSettings(navigation);
+    for (const ExportMode mode : {ExportMode::Desktop, ExportMode::Web, ExportMode::SourceCode}) {
+        const std::vector<std::string> texts = warnings(mode);
+        ASSERT_EQ(texts.size(), 3u);
+        EXPECT_NE(texts[0].find("3D Physics is off"), std::string::npos) << texts[0];
+        EXPECT_NE(texts[0].find("scene Main (Rigidbody on Thing), prefab assets/Enemy.prefab (Character Controller on Thing)."), std::string::npos) << texts[0];
+        EXPECT_NE(texts[1].find("2D Physics is off"), std::string::npos) << texts[1];
+        EXPECT_NE(texts[1].find("of scene Menu (Rigidbody 2D on Thing)."), std::string::npos) << texts[1];
+        EXPECT_NE(texts[2].find("Include in Builds is off"), std::string::npos) << texts[2];
+        EXPECT_NE(texts[2].find("of scene Level (NavMesh Surface on Thing)."), std::string::npos) << texts[2];
+    }
+    // a prebuilt engine library that holds the modules loses nothing
+    EXPECT_TRUE(warnings(ExportMode::Desktop, player::allModules()).empty());
+
+    // the switches off with nothing that needs them, C++ scripts apart (theirs can be guarded)
+    scan.contents.clear();
+    EXPECT_TRUE(warnings(ExportMode::Desktop).empty());
 }
 
 // the list as a build reads it: an id that names no module, and one its project switch turns off, are
@@ -1252,11 +1304,13 @@ TEST(ModuleUsageSoundLayer, TimelineAudioNeedsIt) {
     EXPECT_TRUE(ModuleUsageDetector::analyze(snapshotScan).needs("soundlayer"));
 }
 
-TEST(ModuleUsageSoundLayer, EveryPrebuiltVariantHasIt) {
+TEST(ModuleUsageSoundLayer, EveryPrebuiltVariantHasItAndNavigation) {
     const std::vector<PlayerVariant>& variants = PlayerRuntimes::variants();
     ASSERT_FALSE(variants.empty());
     for (const PlayerVariant& variant : variants) {
         EXPECT_NE(std::find(variant.modules.begin(), variant.modules.end(), "soundlayer"), variant.modules.end()) << variant.name;
+        // (Include in Builds' texts say so)
+        EXPECT_NE(std::find(variant.modules.begin(), variant.modules.end(), "navigation"), variant.modules.end()) << variant.name;
     }
 }
 

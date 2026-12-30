@@ -15,6 +15,7 @@
 #endif
 #include "component/Transform.h"
 #include "model/ModelCpuData.h"
+#include "device/Device.h"
 #include "device/QualityResolver.h"
 #include "component/UIDocumentComponent.h"
 #include "component/ButtonComponent.h"
@@ -4229,7 +4230,7 @@ MeshShaderEnvironment RenderSystem::getMeshShaderEnvironment() const{
     environment.postColor = postColorVariants;
     environment.litQualityHigh = QualityResolver::litQuality(scene->getLitQuality()) == LitQuality::HIGH;
     environment.pbrTier = MaterialPbr::getRuntimeTier();
-    environment.terrainTier = terraincore::TerrainQualitySettings::getPlatformTier(static_cast<int>(Engine::getPlatform()));
+    environment.terrainTier = terraincore::TerrainQualitySettings::getPlatformTier(static_cast<int>(Device::getQualityPlatform()));
     environment.terrainShippedMask = terraincore::TerrainQualitySettings::getShippedMask();
     environment.terrainDebugView = static_cast<int>(terraincore::TerrainQualitySettings::getDebugView());
     {
