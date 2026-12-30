@@ -1,8 +1,8 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// T1 DC9, R43, R45 (AC35): an edited terrain map goes up through a stream image, and what is drawn
-// after an edit is what a fresh load of the edited map draws. glcore and Vulkan.
+// T1 DC9, R43, R45 (AC35, AC36): an edited terrain map takes the squares that changed, and what is
+// drawn after an edit is what a fresh load of the edited map draws. glcore and Vulkan.
 
 #include "Engine.h"
 #include "Scene.h"
@@ -13,6 +13,7 @@
 #include "object/Terrain.h"
 #include "object/TerrainEdit.h"
 #include "pool/TexturePool.h"
+#include "render/SystemRender.h"
 #include "render/TextureRender.h"
 #include "subsystem/RenderSystem.h"
 #include "terrain/TerrainOps.h"
@@ -28,9 +29,14 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -41,7 +47,8 @@ using namespace jasperengine::test;
 
 namespace {
 
-    constexpr int EDIT_GPU_MAP = 65;
+    // its centre is the corner of four of the squares an upload takes (TerrainDirtyBlocks)
+    constexpr int EDIT_GPU_MAP = 129;
 
     // a 16 x 16 PNG of one colour (the terrain's layers and blend map: it draws only with them)
     std::string editGpuPng(TempDir& dir, const std::string& name, uint8_t r, uint8_t g, uint8_t b){
@@ -106,7 +113,8 @@ namespace {
             const size_t bytes = heights.size() * 2;
             void* raw = std::malloc(bytes);
             std::memcpy(raw, heights.data(), bytes);
-            TextureData data(EDIT_GPU_MAP, EDIT_GPU_MAP, (unsigned int)bytes, ColorFormat::RED16, 1, raw);
+            const int side = (int)std::lround(std::sqrt((double)heights.size()));
+            TextureData data(side, side, (unsigned int)bytes, ColorFormat::RED16, 1, raw);
             data.setDataOwned(false);
             component.heightMap.setData(id, data);
             component.heightMap.getData().setDataOwned(true);
@@ -123,71 +131,260 @@ namespace {
             GpuEnvironment::drawFrames(4);
             return loaded;
         }
+
+        TerrainComponent& component(){
+            return terrain->getComponent<TerrainComponent>();
+        }
+
+        // a circle in terrain metres; raises by delta
+        bool raise(float x, float z, float radius, float delta){
+            TerrainComponentStore store(&scene, terrain->getEntity(), component());
+            terraincore::Op op;
+            op.type = terraincore::OpType::Raise;
+            op.delta = delta;
+            op.shape.type = terraincore::ShapeType::Circle;
+            op.shape.center = Vector2(x, z);
+            op.shape.radius = radius;
+            return terraincore::applyOps(store, std::vector<terraincore::Op>{op}).ok;
+        }
+
+        // the height map as the GPU has it is the CPU's
+        void expectUploaded(const std::string& when){
+            TextureData& data = component().heightMap.getData();
+            TextureRender* render = component().heightMap.getRender();
+            ASSERT_NE(render, nullptr) << when;
+            std::vector<uint8_t> expected, back;
+            std::vector<TextureRegion> whole;
+            const std::vector<terraincore::TexelRect> all = {{0, 0, data.getWidth(), data.getHeight()}};
+            packTerrainMapRects(data.getData(), data.getWidth(), ColorFormat::RED16, render->getUploadFormat(), all, expected, whole);
+            ASSERT_TRUE(readTextureRaw(*render, data.getWidth(), data.getHeight(), render->getUploadFormat(), back)) << when;
+            ASSERT_LE(back.size(), expected.size()) << when;
+            EXPECT_EQ(std::memcmp(back.data(), expected.data(), back.size()), 0) << when << ": the GPU's map is the CPU's";
+        }
+
+        uint64_t streamBytesOfAStillFrame(){
+            uint64_t bytes = 0;
+            for (int frame = 0; frame < 4; frame++){
+                GpuEnvironment::drawFrames(1);
+                bytes = std::max(bytes, SystemRender::getStreamBytesLastFrame());
+            }
+            return bytes;
+        }
     };
 
 }
 
-// R43, DC9: the stream image of a 16-bit map reads back what was uploaded (R16, or floats where
-// 16-bit texels do not filter)
-TEST(TerrainEditGpu, StreamMapReadsBack){
+// R43, DC9: rectangles written into a 16-bit map read back (R16, or floats where 16-bit texels do not
+// filter), and the texels around them keep what they had
+TEST(TerrainEditGpu, RectanglesOfAMapReadBack){
     JASPER_REQUIRE_GPU();
+    constexpr int width = 130, height = 70;
+    std::vector<uint16_t> heights((size_t)width * height);
+    for (size_t i = 0; i < heights.size(); i++) heights[i] = (uint16_t)(i * 7);
+    TextureLevel level{width, height, (const uint8_t*)heights.data(), heights.size() * 2};
     TextureRender render;
-    ASSERT_TRUE(render.createDynamicMapTexture("t1-stream-map", 8, 8, ColorFormat::RED16));
-    ASSERT_TRUE(render.isDynamicMap());
-    std::vector<uint16_t> heights(64);
-    for (size_t i = 0; i < heights.size(); i++) heights[i] = (uint16_t)(i * 1000);
-    std::vector<uint8_t> upload;
-    if (render.getUploadFormat() == ColorFormat::RED16){
-        upload.resize(heights.size() * 2);
-        std::memcpy(upload.data(), heights.data(), upload.size());
-    }else{
-        const TerrainUploadFormat format = render.getUploadFormat() == ColorFormat::R32F ? TerrainUploadFormat::Float32 : TerrainUploadFormat::Half;
-        upload.resize(heights.size() * (format == TerrainUploadFormat::Float32 ? 4 : 2));
-        convertTerrainHeightRect(heights.data(), 8, terraincore::TexelRect{0, 0, 8, 8}, format, upload.data());
-    }
-    ASSERT_TRUE(render.updateTexture(upload.data(), upload.size()));
+    ASSERT_TRUE(render.createTextureLevels("t1-region-map", TextureType::TEXTURE_2D, GpuTextureFormat::R16, width, height, 1, std::span(&level, 1),
+                                           TextureFilter::LINEAR, TextureFilter::LINEAR, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE, true));
+    ASSERT_TRUE(render.takesRegions());
+
+    const std::vector<terraincore::TexelRect> rects = {{0, 0, 64, 64}, {128, 64, 2, 6}, {65, 3, 5, 1}};
+    for (const terraincore::TexelRect& rect : rects)
+        for (int y = rect.y; y < rect.bottom(); y++)
+            for (int x = rect.x; x < rect.right(); x++) heights[(size_t)y * width + x] = (uint16_t)(60000 - x * 11 - y);
+    std::vector<uint8_t> packed;
+    std::vector<TextureRegion> regions;
+    packTerrainMapRects(heights.data(), width, ColorFormat::RED16, render.getUploadFormat(), rects, packed, regions);
+    ASSERT_TRUE(render.updateRegions(regions, packed.data(), packed.size()));
+    EXPECT_FALSE(render.updateRegions(regions, packed.data(), packed.size())) << "a second update in one frame waits for the next";
     GpuEnvironment::drawFrames(1);
-    std::vector<uint8_t> back;
-    ASSERT_TRUE(readTextureRaw(render, 8, 8, render.getUploadFormat(), back));
-    EXPECT_EQ(back, upload);
-    EXPECT_FALSE(render.updateTexture(upload.data(), upload.size()) && render.updateTexture(upload.data(), upload.size()))
-        << "a second update in one frame waits for the next";
+    regions[0].x = width - 63;
+    EXPECT_FALSE(render.updateRegions(regions, packed.data(), packed.size())) << "a rectangle past the edge";
+    GpuEnvironment::drawFrames(1);
+
+    std::vector<uint8_t> expected, back;
+    std::vector<TextureRegion> whole;
+    packTerrainMapRects(heights.data(), width, ColorFormat::RED16, render.getUploadFormat(), std::vector<terraincore::TexelRect>{{0, 0, width, height}}, expected, whole);
+    ASSERT_TRUE(readTextureRaw(render, width, height, render.getUploadFormat(), back));
+    expected.resize(back.size());
+    EXPECT_EQ(back, expected);
     render.destroyTexture();
     EXPECT_NO_ENGINE_ERRORS();
 }
 
-// AC35 (R43, DC9): drawn after an edit equals the same map loaded fresh
+// AC35 (R43, DC9): drawn after an edit equals the same map loaded fresh; the first edit makes the
+// texture again, the second, across the corner of four squares, writes into it. With the terrain-wide
+// normal map (T3 R14) too, which each edit bakes again
 TEST(TerrainEditGpu, UploadMatchesFreshLoad){
     JASPER_REQUIRE_GPU();
     TempDir dir;
-    const std::vector<uint16_t> flat((size_t)EDIT_GPU_MAP * EDIT_GPU_MAP, 16000);
-    std::vector<uint16_t> edited;
-    std::vector<uint8_t> afterEdit, before;
-    {
-        EditGpuStage stage(dir, "t1-gpu-edited", flat);
-        ASSERT_TRUE(stage.settle());
-        before = editGpuTarget();
-        TerrainComponent& component = stage.terrain->getComponent<TerrainComponent>();
-        TerrainComponentStore store(&stage.scene, stage.terrain->getEntity(), component);
-        terraincore::Op raise;
-        raise.type = terraincore::OpType::Raise;
-        raise.delta = 1.5f;
-        raise.shape.type = terraincore::ShapeType::Circle;
-        raise.shape.radius = 2.5f;
-        ASSERT_TRUE(terraincore::applyOps(store, std::vector<terraincore::Op>{raise}).ok);
-        ASSERT_TRUE(stage.settle());
-        TextureRender* render = component.heightMap.getRender();
-        ASSERT_NE(render, nullptr);
-        EXPECT_TRUE(render->isDynamicMap()) << "the edit went up through a stream image";
-        afterEdit = editGpuTarget();
-        const uint16_t* pixels = (const uint16_t*)component.heightMap.getData().getData();
-        edited.assign(pixels, pixels + flat.size());
+    for (const bool macroNormal : {false, true}){
+        SCOPED_TRACE(macroNormal ? "Macro Normal" : "vertex normals");
+        const std::string id = std::string("t1-gpu-") + (macroNormal ? "macro-" : "");
+        const std::vector<uint16_t> flat((size_t)EDIT_GPU_MAP * EDIT_GPU_MAP, 16000);
+        std::vector<uint16_t> edited;
+        std::vector<uint8_t> afterEdit, before;
+        const auto settled = [macroNormal](EditGpuStage& stage){
+            Scene* scene = &stage.scene;
+            const Entity entity = stage.terrain->getEntity();
+            return stage.settle() && (!macroNormal || GpuEnvironment::runFrames([scene, entity](){
+                return scene->getSystem<RenderSystem>()->isTerrainMacroNormalReady(entity);
+            }, 20000)) && stage.settle();
+        };
+        {
+            EditGpuStage stage(dir, id + "edited", flat);
+            stage.component().macroNormal = macroNormal;
+            ASSERT_TRUE(settled(stage));
+            ASSERT_TRUE(stage.raise(-2.0f, 1.0f, 0.5f, 0.5f));
+            ASSERT_TRUE(settled(stage));
+            before = editGpuTarget();
+            ASSERT_TRUE(stage.raise(0.0f, 0.0f, 1.5f, 1.5f));
+            ASSERT_TRUE(settled(stage));
+            stage.expectUploaded("after the second edit");
+            afterEdit = editGpuTarget();
+            const uint16_t* pixels = (const uint16_t*)stage.component().heightMap.getData().getData();
+            edited.assign(pixels, pixels + flat.size());
+        }
+        ASSERT_GT(editGpuDifference(afterEdit, before), 1.0) << "the edit shows";
+        EditGpuStage fresh(dir, id + "fresh", edited);
+        fresh.component().macroNormal = macroNormal;
+        ASSERT_TRUE(settled(fresh));
+        EXPECT_LT(editGpuDifference(editGpuTarget(), afterEdit), 0.1) << "what the edit drew is what a fresh load of the map draws";
     }
-    ASSERT_GT(editGpuDifference(afterEdit, before), 1.0) << "the edit shows";
-    EditGpuStage fresh(dir, "t1-gpu-fresh", edited);
-    ASSERT_TRUE(fresh.settle());
-    EXPECT_LT(editGpuDifference(editGpuTarget(), afterEdit), 1.0) << "what the edit drew is what a fresh load of the map draws";
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A dig costs what it touches, not the map: a game's 4097 x 4097 map edited while it is drawn uploads a
+// few squares, into the texture it was drawn with
+TEST(TerrainEditGpu, ADigUploadsOnlyWhatItTouched){
+    JASPER_REQUIRE_GPU();
+    TempDir dir;
+    constexpr int side = 4097;
+    EditGpuStage stage(dir, "terrain-dig-large", std::vector<uint16_t>((size_t)side * side, 16000));
+    ASSERT_TRUE(detachTerrainMapsForRuntime(stage.component(), stage.terrain->getEntity()));
+    ASSERT_TRUE(stage.settle());
+    const uint64_t still = stage.streamBytesOfAStillFrame();
+    TextureRender* render = stage.component().heightMap.getRender();
+    ASSERT_NE(render, nullptr);
+    const uint32_t revision = render->getRevision();
+    for (float x : {-3.0f, 3.0f}) ASSERT_TRUE(stage.raise(x, x, 0.02f, -0.5f)) << "ten texels";
+    uint64_t largest = 0;
+    for (int frame = 0; frame < 12; frame++){
+        GpuEnvironment::drawFrames(1);
+        largest = std::max(largest, SystemRender::getStreamBytesLastFrame());
+    }
+    EXPECT_GT(largest, still) << "the digs went up as a write into the map";
+    // two digs, each in at most four squares of 64 x 64 texels, 4 bytes a texel at the most
+    EXPECT_LE(largest, still + 2 * 4 * 64 * 64 * 4) << "bytes in one frame; the frames before the dig took " << still;
+    EXPECT_EQ(stage.component().heightMap.getRender()->getRevision(), revision) << "the map was not made again";
+    stage.expectUploaded("after the digs");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// AC36 (R64): an edit larger than a frame's budget arrives over several, none over the budget, with
+// another edit in every frame; until it is whole the nodes are culled by the old heights and the new ones
+TEST(TerrainEditGpu, AnEditOverTheBudgetArrivesWhole){
+    JASPER_REQUIRE_GPU();
+    TempDir dir;
+    constexpr int side = 1025;
+    constexpr uint64_t budget = 16 * 64 * 64 * 2;   // 16 of its 289 squares
+    EditGpuStage stage(dir, "terrain-dig-paced", std::vector<uint16_t>((size_t)side * side, 16000));
+    ASSERT_TRUE(detachTerrainMapsForRuntime(stage.component(), stage.terrain->getEntity()));
+    ASSERT_TRUE(stage.settle());
+    const uint64_t still = stage.streamBytesOfAStillFrame();
+    stage.component().editState->uploadBudget = budget;
+    const auto lowest = [&stage](){
+        float height = 1e9f;
+        for (size_t i = 0; i < stage.component().numNodes; i++) height = std::min(height, stage.component().nodes[i].minHeight);
+        return height;
+    };
+    const float flat = lowest();
+
+    ASSERT_TRUE(stage.raise(0.0f, 0.0f, 20.0f, 1.0f)) << "the whole map";
+    const auto waits = [&stage](){
+        for (const TerrainEditState::Upload& upload : stage.component().editState->uploads)
+            if (!upload.dirty.empty()) return true;
+        return false;
+    };
+    int frames = 0;
+    for (; frames < 40 && waits(); frames++){
+        if (frames < 10){
+            ASSERT_TRUE(stage.raise(-3.9f, -3.9f, 0.02f, 0.01f)) << "the first square, again";
+        }
+        GpuEnvironment::drawFrames(1);
+        EXPECT_LE(SystemRender::getStreamBytesLastFrame(), still + budget) << "frame " << frames;
+        if (waits()){
+            EXPECT_FLOAT_EQ(lowest(), flat) << "frame " << frames << ": the squares not there yet are drawn at the old height";
+        }
+    }
+    EXPECT_GE(frames, 19) << "289 squares, 16 a frame";
+    EXPECT_FALSE(waits());
+    EXPECT_GT(lowest(), flat + 0.5f) << "whole: the ranges are the new heights' alone";
+    stage.expectUploaded("after the last frame");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A lost view (a phone's app sent away, a lost WebGL context or D3D11 device) takes the texture: it is made
+// again from the edited pixels, and the edits after it reach the new one
+TEST(TerrainEditGpu, AnEditedMapIsWholeAfterAViewLoss){
+    JASPER_REQUIRE_GPU();
+    TempDir dir;
+    EditGpuStage stage(dir, "terrain-dig-view", std::vector<uint16_t>((size_t)EDIT_GPU_MAP * EDIT_GPU_MAP, 16000));
+    ASSERT_TRUE(detachTerrainMapsForRuntime(stage.component(), stage.terrain->getEntity()));
+    ASSERT_TRUE(stage.settle());
+    ASSERT_TRUE(stage.raise(0.0f, 0.0f, 1.5f, 1.0f));
+    ASSERT_TRUE(stage.settle());
+    // one edit the GPU never saw before the view went
+    ASSERT_TRUE(stage.raise(2.0f, 1.0f, 0.5f, 0.5f));
+    Engine::systemViewDestroyed();
+    Engine::systemViewLoaded();
+    Engine::systemViewChanged();
+    ASSERT_TRUE(stage.settle());
+    stage.expectUploaded("after the view loss");
+    ASSERT_TRUE(stage.raise(-1.0f, -1.0f, 0.5f, 0.5f));
+    ASSERT_TRUE(stage.settle());
+    stage.expectUploaded("after an edit of the new view's texture");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The cost of a dig against that of the whole map (docs/perf/terrain.md). Opt-in: it only prints
+TEST(TerrainEditGpu, DISABLED_EditTimes){
+    JASPER_REQUIRE_GPU();
+    const auto millisecondsOf = [](const auto& work){
+        std::vector<double> times;
+        for (int i = 0; i < 9; i++){
+            GpuEnvironment::drawFrames(1);
+            const auto start = std::chrono::steady_clock::now();
+            work();
+            times.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        }
+        std::sort(times.begin(), times.end());
+        return times[times.size() / 2];
+    };
+    for (const int side : {2049, 4097, 8193}){
+        std::vector<uint16_t> heights((size_t)side * side, 16000);
+        TextureLevel level{side, side, (const uint8_t*)heights.data(), heights.size() * 2};
+        TextureRender render;
+        const auto make = [&](){
+            render.destroyTexture();
+            ASSERT_TRUE(render.createTextureLevels("t1-timed-map", TextureType::TEXTURE_2D, GpuTextureFormat::R16, side, side, 1, std::span(&level, 1),
+                                                   TextureFilter::LINEAR, TextureFilter::LINEAR, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE, true));
+        };
+        std::printf("[timing] %d: whole map %.3f ms, %.1f MB\n", side, millisecondsOf(make), heights.size() * 2 / 1e6);
+        for (const int radius : {8, 32, 128}){
+            size_t bytes = 0;
+            const double time = millisecondsOf([&](){
+                TerrainDirtyBlocks dirty;
+                dirty.mark({side / 2 - radius, side / 2 - radius, radius * 2 + 1, radius * 2 + 1}, side, side);
+                std::vector<uint8_t> packed;
+                std::vector<TextureRegion> regions;
+                packTerrainMapRects(heights.data(), side, ColorFormat::RED16, render.getUploadFormat(), dirty.take(2, 8 << 20), packed, regions);
+                ASSERT_TRUE(render.updateRegions(regions, packed.data(), packed.size()));
+                bytes = packed.size();
+            });
+            std::printf("[timing] %d: radius %d %.3f ms, %.1f KB\n", side, radius, time, bytes / 1e3);
+        }
+        render.destroyTexture();
+    }
 }
 
 }  // namespace TerrainEditGpuTest_cpp

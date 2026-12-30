@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // A game's terrain writes (T1 R68, R75, R78, DC9): the op tables Lua and edit_terrain share, the
-// maps a runtime write detaches, and the paced image upload.
+// maps a runtime write detaches, and what an upload takes of them.
 
 #include "TerrainTestSupport.h"
 
@@ -11,13 +11,13 @@
 #include "component/Transform.h"
 #include "object/TerrainEdit.h"
 #include "pool/TextureDataPool.h"
-#include "subsystem/MeshSystem.h"
 #include "object/TerrainOpsJson.h"
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -165,74 +165,83 @@ TEST(TerrainRuntimeEdit, WriteDetachesFromTheSharedMap) {
     EXPECT_NE(readHeights(store), untouched);
 }
 
-// AC36 (DC9): a map bigger than the frame's budget uploads every ceil(bytes / budget) frames, and
-// the last edit always uploads
-TEST(TerrainRuntimeEdit, UploadsArePacedAndTheLastGoes) {
-    EXPECT_EQ(terrainUploadInterval(512, 0), 1u);
-    EXPECT_EQ(terrainUploadInterval(512, 512), 1u);
-    EXPECT_EQ(terrainUploadInterval(513, 512), 2u);
-    EXPECT_EQ(terrainUploadInterval(1025u * 1025u * 2u, 1024u * 1024u), 3u) << "AC36's 1025 squared at 1 MB";
+// AC36 (R64, DC9): an edit goes up as the 64 x 64 squares it touches, joined, within the frame's
+// budget, and no square waits for ever while others are edited again
+TEST(TerrainRuntimeEdit, ChangedSquaresAreTakenWithinTheBudget) {
+    constexpr int side = 4097;
+    constexpr size_t square = 64 * 64 * 2;
+    TerrainDirtyBlocks dirty;
+    EXPECT_TRUE(dirty.take(2, 1 << 20).empty());
 
-    Scene scene;
-    const Entity entity = runtimeTerrain(scene, "t1-runtime-paced");
-    TerrainComponent& terrain = scene.getComponent<TerrainComponent>(entity);
-    TerrainComponentStore store(&scene, entity, terrain);
-    ASSERT_TRUE(apply(store, runtimeCircle(OpType::Raise, 2.0f)).ok);
-    ASSERT_TRUE(terrain.editState);
-    terrain.editState->uploadBudget = 200;   // the 512-byte map goes every third frame
-    MeshSystem& system = *scene.getSystem<MeshSystem>();
+    dirty.mark(terraincore::TexelRect{60, 60, 8, 8}, side, side);
+    EXPECT_EQ(dirty.take(2, 1 << 20), (std::vector<terraincore::TexelRect>{{0, 0, 128, 128}})) << "an edit across the corner of four squares takes all four";
+    EXPECT_TRUE(dirty.empty());
 
-    std::vector<uint64_t> uploadedAt;
-    for (int frame = 0; frame < 7; frame++) {
-        if (frame > 0) {
-            ASSERT_TRUE(apply(store, runtimeCircle(frame % 2 ? OpType::Lower : OpType::Raise, 2.0f)).ok);
-        }
-        system.flushTerrainEdit(terrain, 100.0 + frame);
-        ASSERT_EQ(terrain.editState->uploads.size(), 1u);
-        if (terrain.editState->uploads[0].lastFrame == terrain.editState->frame) uploadedAt.push_back(terrain.editState->frame);
+    dirty.mark(terraincore::TexelRect{4090, 4090, 50, 50}, side, side);
+    std::vector<terraincore::TexelRect> rects = dirty.take(2, 1);
+    ASSERT_EQ(rects.size(), 1u) << "a budget under one square still takes one";
+    EXPECT_FALSE(dirty.empty());
+    rects = dirty.take(2, 1 << 20);
+    int64_t texels = 0;
+    for (const terraincore::TexelRect& rect : rects) {
+        EXPECT_TRUE((terraincore::TexelRect{0, 0, side, side}.contains(rect)));
+        texels += rect.area();
     }
-    EXPECT_EQ(uploadedAt, (std::vector<uint64_t>{1, 4, 7}));
+    EXPECT_EQ(texels, 64 + 64 + 1) << "the last column and row are one texel wide";
+    EXPECT_TRUE(dirty.empty());
 
-    // the edit of frame 8 waits for frame 10, and then goes with no further edit
-    ASSERT_TRUE(apply(store, runtimeCircle(OpType::Raise, 2.0f)).ok);
-    system.flushTerrainEdit(terrain, 108.0);
-    system.flushTerrainEdit(terrain, 109.0);
-    EXPECT_TRUE(terrain.editState->uploads[0].waiting);
-    system.flushTerrainEdit(terrain, 110.0);
-    EXPECT_FALSE(terrain.editState->uploads[0].waiting);
-    EXPECT_EQ(terrain.editState->uploads[0].lastFrame, 10u);
+    // the whole map edited, and one square of it again every frame: 4225 squares, 256 a frame
+    dirty.mark(terraincore::TexelRect{0, 0, side, side}, side, side);
+    std::vector<uint8_t> seen(65 * 65, 0);
+    for (int frame = 0; frame < 17; frame++) {
+        int64_t bytes = 0;
+        for (const terraincore::TexelRect& rect : dirty.take(2, 256 * square)) {
+            bytes += rect.area() * 2;
+            for (int y = rect.y / 64; y * 64 < rect.bottom(); y++) {
+                for (int x = rect.x / 64; x * 64 < rect.right(); x++) seen[static_cast<size_t>(y) * 65 + x] = 1;
+            }
+        }
+        EXPECT_LE(bytes, static_cast<int64_t>(256 * square));
+        dirty.mark(terraincore::TexelRect{0, 0, 1, 1}, side, side);
+    }
+    EXPECT_EQ(std::count(seen.begin(), seen.end(), 1), 65 * 65) << "every square went, whatever was edited meanwhile";
+
+    // another map in its place: nothing of it went up yet
+    dirty.clear();
+    dirty.mark(terraincore::TexelRect{0, 0, 1, 1}, 100, 70);
+    EXPECT_EQ(dirty.take(2, 1 << 20), (std::vector<terraincore::TexelRect>{{0, 0, 100, 70}}));
 }
 
-// AC65 (R46): what a device cannot upload in one go is refused for runtime edits, with the reason
-TEST(TerrainRuntimeEdit, TooLargeForRuntimeIsRefused) {
-    EXPECT_EQ(terrainRuntimeEditRefusalFor(2049, 2049, true, false, 4, 16 << 20), "") << "2049 is the mobile and web limit";
-    EXPECT_NE(terrainRuntimeEditRefusalFor(4097, 4097, true, false, 4, 16 << 20).find("over 2049"), std::string::npos);
-    EXPECT_EQ(terrainRuntimeEditRefusalFor(4097, 4097, false, false, 2, 1 << 20), "") << "desktop GL has no staging budget";
-    EXPECT_EQ(terrainRuntimeEditRefusalFor(1025, 1025, false, true, 2, 48 << 20), "");
-    EXPECT_NE(terrainRuntimeEditRefusalFor(1025, 1025, false, true, 2, 1 << 20).find("stream staging"), std::string::npos)
-        << "a small streamStagingBytes refuses on Vulkan";
-}
-
-// R45: a GLES3 or WebGL2 upload converts only the rectangle that changed into the float copy
-TEST(TerrainRuntimeEdit, HeightRowsConvertToFloats) {
+// R45: an upload holds the changed rectangles only, as floats where 16-bit heights do not filter
+TEST(TerrainRuntimeEdit, ChangedRectanglesArePacked) {
     std::vector<uint16_t> heights(16, 0);
     heights[5] = 65535;
     heights[6] = 32768;
-    std::vector<uint8_t> shadow(16 * 4, 0xAB);
-    convertTerrainHeightRect(heights.data(), 4, terraincore::TexelRect{1, 1, 2, 1}, TerrainUploadFormat::Float32, shadow.data());
-    float value = 0.0f;
-    std::memcpy(&value, shadow.data() + 5 * 4, 4);
-    EXPECT_FLOAT_EQ(value, 1.0f);
-    std::memcpy(&value, shadow.data() + 6 * 4, 4);
-    EXPECT_NEAR(value, 0.5f, 1e-4f);
-    EXPECT_EQ(shadow[0], 0xAB) << "texels outside the rectangle keep what they had";
-    EXPECT_EQ(shadow[7 * 4], 0xAB);
+    heights[15] = 1000;
+    const std::vector<terraincore::TexelRect> rects = {{1, 1, 2, 1}, {3, 3, 1, 1}};
+    std::vector<uint8_t> packed;
+    std::vector<TextureRegion> regions;
 
-    std::vector<uint8_t> halves(16 * 2, 0);
-    convertTerrainHeightRect(heights.data(), 4, terraincore::TexelRect{0, 0, 4, 4}, TerrainUploadFormat::Half, halves.data());
-    uint16_t half = 0;
-    std::memcpy(&half, halves.data() + 5 * 2, 2);
-    EXPECT_EQ(half, 0x3C00) << "1.0 as an IEEE half";
+    packTerrainMapRects(heights.data(), 4, ColorFormat::RED16, ColorFormat::RED16, rects, packed, regions);
+    ASSERT_EQ(regions.size(), 2u);
+    EXPECT_EQ(regions[1].x, 3);
+    EXPECT_EQ(regions[1].offset, 16u) << "each rectangle at the next multiple of 16";
+    uint16_t texel = 0;
+    std::memcpy(&texel, packed.data() + 2, 2);
+    EXPECT_EQ(texel, 32768);
+    std::memcpy(&texel, packed.data() + regions[1].offset, 2);
+    EXPECT_EQ(texel, 1000);
+
+    packTerrainMapRects(heights.data(), 4, ColorFormat::RED16, ColorFormat::R32F, rects, packed, regions);
+    float value = 0.0f;
+    std::memcpy(&value, packed.data(), 4);
+    EXPECT_FLOAT_EQ(value, 1.0f);
+    std::memcpy(&value, packed.data() + 4, 4);
+    EXPECT_NEAR(value, 0.5f, 1e-4f);
+
+    packTerrainMapRects(heights.data(), 4, ColorFormat::RED16, ColorFormat::R16F, rects, packed, regions);
+    std::memcpy(&texel, packed.data(), 2);
+    EXPECT_EQ(texel, 0x3C00) << "1.0 as an IEEE half";
 }
 
 }  // namespace TerrainRuntimeEditTest_cpp

@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "SokolCmdQueue.h"
 #include "SokolSystem.h"
+#include "sokol_image_region.h"
 #include "render/RenderContext.h"
 #include "render/SystemRender.h"
 #include "Engine.h"
@@ -551,7 +552,7 @@ bool SokolTexture::isFormatSupported(GpuTextureFormat format){
 bool SokolTexture::createTextureLevels(
             const std::string& label, TextureType type, GpuTextureFormat format,
             int width, int height, int numFaces, std::span<const TextureLevel> levels,
-            TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV){
+            TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV, bool regionUpdates){
     stampContext();
     if (levels.empty() || (int)levels.size() > SG_MAX_MIPMAPS || width <= 0 || height <= 0){
         Log::error("Texture '%s': %zu levels of %i x %i cannot be uploaded", label.c_str(), levels.size(), width, height);
@@ -588,6 +589,15 @@ bool SokolTexture::createTextureLevels(
     void* converted = nullptr;
     if (format == GpuTextureFormat::R16 && !sg_query_pixelformat(SG_PIXELFORMAT_R16).filter){
         converted = unorm16ToFloat(&imageDesc, &bytes);
+    }
+
+    this->regionUpdates = regionUpdates && type == TextureType::TEXTURE_2D && levels.size() == 1 &&
+        (format == GpuTextureFormat::R16 || format == GpuTextureFormat::R8 || format == GpuTextureFormat::RGBA8);
+    if (this->regionUpdates){
+        imageDesc.usage.region_update = true;
+        uploadFormat = format == GpuTextureFormat::RGBA8 ? ColorFormat::RGBA : format == GpuTextureFormat::R8 ? ColorFormat::RED :
+            imageDesc.pixel_format == SG_PIXELFORMAT_R32F ? ColorFormat::R32F :
+            imageDesc.pixel_format == SG_PIXELFORMAT_R16F ? ColorFormat::R16F : ColorFormat::RED16;
     }
 
     sg_sampler_desc samplerDesc = {};
@@ -755,7 +765,7 @@ bool SokolTexture::createDynamicColorTexture(const std::string& label, int width
     return image.id != SG_INVALID_ID && sampler.id != SG_INVALID_ID && view.id != SG_INVALID_ID;
 }
 
-bool SokolTexture::createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat,
+bool SokolTexture::createDynamicMapTexture(const std::string& label, int width, int height,
                                            TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV){
     destroyTexture();
     stampContext();
@@ -763,41 +773,12 @@ bool SokolTexture::createDynamicMapTexture(const std::string& label, int width, 
         Log::error("Dynamic map '%s': invalid size %i x %i", label.c_str(), width, height);
         return false;
     }
-    sg_pixel_format pixelFormat;
-    size_t bytesPerTexel;
-    if (colorFormat == ColorFormat::RGBA){
-        pixelFormat = SG_PIXELFORMAT_RGBA8;
-        bytesPerTexel = 4;
-        uploadFormat = ColorFormat::RGBA;
-    }else if (colorFormat == ColorFormat::RED){
-        pixelFormat = SG_PIXELFORMAT_R8;
-        bytesPerTexel = 1;
-        uploadFormat = ColorFormat::RED;
-    }else if (colorFormat == ColorFormat::RED16){
-        // the rule of createTexture's unorm16ToFloat (GLES3, WebGL2: R16 does not filter)
-        if (sg_query_pixelformat(SG_PIXELFORMAT_R16).filter){
-            pixelFormat = SG_PIXELFORMAT_R16;
-            bytesPerTexel = 2;
-            uploadFormat = ColorFormat::RED16;
-        }else if (sg_query_pixelformat(SG_PIXELFORMAT_R32F).filter){
-            pixelFormat = SG_PIXELFORMAT_R32F;
-            bytesPerTexel = 4;
-            uploadFormat = ColorFormat::R32F;
-        }else{
-            pixelFormat = SG_PIXELFORMAT_R16F;
-            bytesPerTexel = 2;
-            uploadFormat = ColorFormat::R16F;
-        }
-    }else{
-        Log::error("Dynamic map '%s': colour format %s is not a terrain map's (RED16, RED, RGBA)", label.c_str(), TextureData::getColorFormatName(colorFormat));
-        return false;
-    }
 
     sg_image_desc imageDesc = {};
     imageDesc.usage.stream_update = true;
     imageDesc.width = width;
     imageDesc.height = height;
-    imageDesc.pixel_format = pixelFormat;
+    imageDesc.pixel_format = SG_PIXELFORMAT_RGBA8;
     imageDesc.label = label.c_str();
 
     // (no mipmap filter: the image has level 0 only)
@@ -816,9 +797,45 @@ bool SokolTexture::createDynamicMapTexture(const std::string& label, int width, 
     }
     trackImage(image, imageDesc, false, false);
     createTextureView(label.c_str());
-    streamBytes = (size_t)width * (size_t)height * bytesPerTexel;
+    streamBytes = (size_t)width * (size_t)height * 4;
     dynamicMap = true;
     return image.id != SG_INVALID_ID && sampler.id != SG_INVALID_ID && view.id != SG_INVALID_ID;
+}
+
+namespace {
+    // a loading thread's updateRegions, until the render thread's queue runs it
+    struct QueuedRegions {
+        sg_image image;
+        std::vector<sgj_image_region> regions;
+        std::vector<uint8_t> data;
+    };
+
+    void runQueuedRegions(void* queued){
+        std::unique_ptr<QueuedRegions> work(static_cast<QueuedRegions*>(queued));
+        SokolSystem::updateImageRegions(work->image, work->regions.data(), (int)work->regions.size(), {work->data.data(), work->data.size()});
+    }
+}
+
+bool SokolTexture::updateRegions(std::span<const TextureRegion> regions, const void* data, size_t size){
+    RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
+    if (!regionUpdates || image.id == SG_INVALID_ID || !isCurrent() || regions.empty() || !data || size == 0)
+        return false;
+    const uint64_t frame = SystemRender::getFrameCount();
+    if (frame == lastMapUpdateFrame)
+        return false;
+    std::vector<sgj_image_region> rects;
+    rects.reserve(regions.size());
+    for (const TextureRegion& region : regions)
+        rects.push_back({region.x, region.y, region.width, region.height, region.offset});
+    if (Engine::isAsyncThread()){
+        const uint8_t* bytes = static_cast<const uint8_t*>(data);
+        SokolCmdQueue::add_command_custom(runQueuedRegions, new QueuedRegions{image, std::move(rects), std::vector<uint8_t>(bytes, bytes + size)});
+    }else if (!SokolSystem::updateImageRegions(image, rects.data(), (int)rects.size(), {data, size})){
+        return false;
+    }
+    lastMapUpdateFrame = frame;
+    lastUpdateFrame = frame;
+    return true;
 }
 
 bool SokolTexture::updateTexture(const void* data, size_t size){
@@ -826,7 +843,7 @@ bool SokolTexture::updateTexture(const void* data, size_t size){
     if (image.id == SG_INVALID_ID || !isCurrent() || !data || size == 0)
         return false;
     if (dynamicMap){
-        // a terrain map already updated this frame: the caller tries again next frame
+        // already updated this frame: the caller tries again next frame
         const uint64_t frame = SystemRender::getFrameCount();
         if (frame == lastMapUpdateFrame)
             return false;
@@ -1097,6 +1114,7 @@ void SokolTexture::destroyTexture(){
         view.id = SG_INVALID_ID;
         streamBytes = 0;
         dynamicMap = false;
+        regionUpdates = false;
         aliasImage = false;
         return;
     }
@@ -1137,6 +1155,7 @@ void SokolTexture::destroyTexture(){
     // an image made again in its place (a stale pool entry rebuilt from new pixels) is immutable
     // until a creator says otherwise: updateTexture must not take it for a stream image
     dynamicMap = false;
+    regionUpdates = false;
     aliasImage = false;
 }
 
