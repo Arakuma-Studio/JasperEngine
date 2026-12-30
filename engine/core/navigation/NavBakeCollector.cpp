@@ -433,6 +433,11 @@ namespace {
         std::set<uint32_t> followRegion;
         float followX = 0.0f, followZ = 0.0f;
         bool followCollected = false;
+        // the tiles it bakes when only those round the focus fit (NavFollowPlan::nearOnly)
+        NavTileWindow followWindow;
+        bool followNearOnly = false;
+        // a World is collected whole, neither followed nor in a Volume
+        bool wholeWorld = false;
 
     private:
         Scene* scene;
@@ -826,6 +831,12 @@ namespace {
         // T4 R25: a whole World is too much for one navmesh past MAX_UNBOUNDED_WORLD_TILES, refused
         // before anything is collected or loaded (S19 R6's wording); a Volume or Follow bounds it
         std::shared_ptr<TerrainWorldSystem> worlds = scene->findSystem<TerrainWorldSystem>();
+        // a Radius no navmesh holds, refused before its tiles are loaded
+        NavFollowPlan plan;
+        if (NavBakeCollector::followPlanOf(scene, surface, plan) && !plan.error.empty()) {
+            error = plan.error;
+            return false;
+        }
         if (surface.collectObjects == NavCollectObjects::VOLUME || !worlds)
             return true;
         std::vector<Entity> entities;
@@ -868,9 +879,31 @@ namespace {
         const float maxHeight = runtime->maxHeight();
         const Matrix4 toNav = navFromWorld * world;
 
+        // the present tiles whose box, from their min/max, meets a nav-space box
+        auto tilesIn = [&](const Vector3& min, const Vector3& max) {
+            std::vector<terraincore::TileCoord> found;
+            for (const terraincore::TileCoord& tile : runtime->occupancy().presentTiles()) {
+                const terraincore::TileMinMax heights = runtime->occupancy().minMax(0, tile.x, tile.z);
+                Vector3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
+                for (int c = 0; c < 8; c++) {
+                    const Vector3 local((float)tile.x * size + ((c & 1) ? size : 0.0f),
+                                        (float)((c & 2) ? heights.max : heights.min) / 65535.0f * maxHeight,
+                                        (float)tile.z * size + ((c & 4) ? size : 0.0f));
+                    const Vector3 nav = toNav * local;
+                    lo.makeFloor(nav);
+                    hi.makeCeil(nav);
+                }
+                if (hi.x < min.x || lo.x > max.x || hi.y < min.y || lo.y > max.y || hi.z < min.z || lo.z > max.z)
+                    continue;
+                found.push_back(tile);
+            }
+            return found;
+        };
+
         // the tiles: the Follow region, else those meeting the Volume, else every present tile
         std::vector<terraincore::TileCoord> tiles;
         if (entity == followedWorld) {
+            const NavFollowPlan plan = NavBakeCollector::followPlanOf(scene, surface, size);
             std::set<uint32_t> region;
             float x = 0.0f, z = 0.0f;
             if (worldContext.hasTarget && worldContext.world == entity) {
@@ -879,10 +912,34 @@ namespace {
                 z = worldContext.targetZ;
             } else if (terrainWorldFocus(*runtime, x, z)) {
                 const bool same = worldContext.world == entity && worldContext.followed;
-                region = followTiles(*runtime, x, z, surface.followRadius, same ? worldContext.region : std::set<uint32_t>());
+                if (!plan.nearOnly) region = followTiles(*runtime, x, z, surface.followRadius, same ? worldContext.region : std::set<uint32_t>());
             } else {
                 stats.warnings.push_back("Terrain World '" + name + "' has no focus to follow (set its Focus or Use Camera Focus); it bakes nothing");
                 return;
+            }
+            if (plan.nearOnly) {
+                // the navmesh tiles of the square round the focus, and the World tiles they read (their
+                // border included, so a tile is the same whichever step bakes it)
+                const float tile = input->config.tileWorldSize(), border = input->config.borderWorldSize();
+                const Vector3 centre = toNav * Vector3(x, 0.0f, z);
+                followNearOnly = true;
+                followWindow.minX = (int)std::floor((centre.x - plan.reach) / tile);
+                followWindow.maxX = (int)std::floor((centre.x + plan.reach) / tile);
+                followWindow.minY = (int)std::floor((centre.z - plan.reach) / tile);
+                followWindow.maxY = (int)std::floor((centre.z + plan.reach) / tile);
+                const float any = 1e7f;
+                region.clear();
+                for (const terraincore::TileCoord& found :
+                     tilesIn(Vector3((float)followWindow.minX * tile - border, -any, (float)followWindow.minY * tile - border),
+                             Vector3((float)(followWindow.maxX + 1) * tile + border, any, (float)(followWindow.maxY + 1) * tile + border)))
+                    region.insert(found.key());
+                if (worldContext.stepping && worldContext.landed && worldContext.world == entity) {
+                    const NavTileWindow& before = worldContext.window;
+                    input->keep.minX = std::max(before.minX, followWindow.minX);
+                    input->keep.minY = std::max(before.minY, followWindow.minY);
+                    input->keep.maxX = std::min(before.maxX, followWindow.maxX);
+                    input->keep.maxY = std::min(before.maxY, followWindow.maxY);
+                }
             }
             for (uint32_t key : region)
                 tiles.push_back(terraincore::TileCoord::fromKey(key));
@@ -890,29 +947,12 @@ namespace {
             followX = x;
             followZ = z;
             followCollected = true;
-            // the navmesh's pool covers the whole region wherever it goes, with a navmesh tile to spare a side
-            const int side = (int)std::ceil(2.0f * (surface.followRadius + size) / input->config.tileWorldSize()) + 2;
-            input->reserveTiles = std::max(input->reserveTiles, side * side);
+            input->reserveTiles = std::max(input->reserveTiles, (int)std::min<int64_t>(plan.reserveTiles, std::numeric_limits<int>::max()));
+        } else if (surface.collectObjects == NavCollectObjects::VOLUME) {
+            tiles = tilesIn(volumeMin, volumeMax);
         } else {
-            for (const terraincore::TileCoord& tile : runtime->occupancy().presentTiles()) {
-                if (surface.collectObjects == NavCollectObjects::VOLUME) {
-                    // the tile's box from its min/max in nav space against the volume
-                    const terraincore::TileMinMax heights = runtime->occupancy().minMax(0, tile.x, tile.z);
-                    Vector3 lo(std::numeric_limits<float>::max()), hi(-std::numeric_limits<float>::max());
-                    for (int c = 0; c < 8; c++) {
-                        const Vector3 local((float)tile.x * size + ((c & 1) ? size : 0.0f),
-                                            (float)((c & 2) ? heights.max : heights.min) / 65535.0f * maxHeight,
-                                            (float)tile.z * size + ((c & 4) ? size : 0.0f));
-                        const Vector3 nav = toNav * local;
-                        lo.makeFloor(nav);
-                        hi.makeCeil(nav);
-                    }
-                    if (hi.x < volumeMin.x || lo.x > volumeMax.x || hi.y < volumeMin.y || lo.y > volumeMax.y || hi.z < volumeMin.z ||
-                        lo.z > volumeMax.z)
-                        continue;
-                }
-                tiles.push_back(tile);
-            }
+            tiles = runtime->occupancy().presentTiles();
+            wholeWorld = true;
         }
 
         // each tile's data by shared reference: what is in memory now or held from an earlier try;
@@ -1422,6 +1462,20 @@ namespace {
             }
         }
         // links after the bounds are known (their tiles), clipped to the grid by finalize
+        if (followNearOnly) {
+            // the whole surface is the square round the focus; a quarter tile in from its edges, which
+            // the grid rounds to
+            const float tile = input->config.tileWorldSize();
+            boundsMin.x = std::max(boundsMin.x, ((float)followWindow.minX + 0.25f) * tile);
+            boundsMin.z = std::max(boundsMin.z, ((float)followWindow.minY + 0.25f) * tile);
+            boundsMax.x = std::min(boundsMax.x, ((float)followWindow.maxX + 0.75f) * tile);
+            boundsMax.z = std::min(boundsMax.z, ((float)followWindow.maxY + 0.75f) * tile);
+            if (!(boundsMax.x > boundsMin.x) || !(boundsMax.z > boundsMin.z)) {
+                error = "nothing to bake within the Radius of the Terrain World's focus";
+                code = NavBakeError::NothingCollected;
+                return nullptr;
+            }
+        }
         input->bmin[0] = boundsMin.x;
         input->bmin[1] = boundsMin.y;
         input->bmin[2] = boundsMin.z;
@@ -1450,7 +1504,7 @@ namespace {
         input->computeTileGrid();
         const std::string tooLarge = checkPolyRefBits(std::max(input->tileCount64(), (int64_t)input->reserveTiles), input->config.maxPolysPerTile);
         if (!tooLarge.empty()) {
-            error = tooLarge;
+            error = tooLarge + (wholeWorld ? ", or turn on Follow Terrain World Focus" : "");
             code = NavBakeError::TooLarge;
             return nullptr;
         }
@@ -1485,6 +1539,15 @@ Entity nav::followedTerrainWorld(Scene* scene) {
     return NULL_ENTITY;
 }
 
+namespace {
+
+    // the tile size the surface asks for, before configOf's limit on the web
+    int authoredTileCells(const NavMeshSurfaceComponent& surface) {
+        return std::clamp(surface.overrideTileSize ? surface.tileSize : 64, 16, 1024);
+    }
+
+}
+
 NavFrame NavBakeCollector::frameOf(Scene* scene, Entity surface) {
     NavFrame frame;
     if (const Transform* transform = scene->findComponent<Transform>(surface)) {
@@ -1509,9 +1572,29 @@ float NavBakeCollector::unitScaleOf(Scene* scene, const NavMeshSurfaceComponent&
     return scale > 0.0f ? scale : 64.0f;
 }
 
+NavFollowPlan NavBakeCollector::followPlanOf(Scene* scene, const NavMeshSurfaceComponent& surface, float worldTileSize) {
+    const NavBuildConfig config = configOf(scene, surface);
+    return planFollow(surface.followRadius, worldTileSize, config.cellSize, authoredTileCells(surface), config.tileSize);
+}
+
+bool NavBakeCollector::followPlanOf(Scene* scene, const NavMeshSurfaceComponent& surface, NavFollowPlan& plan) {
+#if JASPERENGINE_TERRAIN_WORLD
+    const Entity world = surface.followTerrainWorldFocus && surface.plane == NavPlane::XZ ? followedTerrainWorld(scene) : NULL_ENTITY;
+    if (world != NULL_ENTITY) {
+        plan = followPlanOf(scene, surface, scene->getSystem<TerrainWorldSystem>()->ensureRuntime(world)->lattice().tileSize());
+        return true;
+    }
+#else
+    (void)scene;
+    (void)surface;
+    (void)plan;
+#endif
+    return false;
+}
+
 NavBuildConfig NavBakeCollector::configOf(Scene* scene, const NavMeshSurfaceComponent& surface) {
     const AgentTypeSettings agent = getSettings().agentTypeOrDefault(surface.agentType);
-    int tileSize = surface.overrideTileSize ? surface.tileSize : 64;
+    int tileSize = authoredTileCells(surface);
 #ifdef __EMSCRIPTEN__
     // a web player bakes in tiles of at most 32 cells: every Recast pass of a tile then fits the
     // main-thread slice of a single-threaded build (spec R23), and threaded web builds bake the
@@ -1649,6 +1732,10 @@ std::shared_ptr<NavBakeInput> NavBakeCollector::collect(Scene* scene, Entity sur
                 context.followed = true;
                 context.tried = false;
                 context.hasTarget = false;
+                context.stepping = false;
+                context.nearOnly = collector.followNearOnly;
+                context.window = collector.followWindow;
+                context.landed = false;
             }
         }
     } else {

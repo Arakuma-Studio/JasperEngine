@@ -4252,9 +4252,26 @@ editor::PlayerSettings editor::ProjectSettings::getPlayerSettings() const{
     return settings;
 }
 
+void editor::Project::Impl::applyPlatformSettings(){
+    const TextureProjectSettings& t = textureSettings;
+    auto row = [&t](size_t g){ return Engine::TexturePlatformDefaults{t.textureQuality[g], t.memoryBudgetMB[g], t.lowMemoryFallback[g]}; };
+    Engine::setTextureDefaults(row(0), row(1), row(2));
+    applyVoxelProjectSettings(voxelSettings);
+}
+
+void editor::Project::applyDeviceSimulation(const DeviceSimulation& simulation){
+    const jasperengine::Platform before = Device::getQualityPlatform();
+    Device::setSimulation(simulation);
+    if (Device::getQualityPlatform() != before) impl->applyPlatformSettings();
+}
+
 void editor::Project::applyPresentationSettings(){
     // what an earlier Play changed (focus, pause, frame rate) does not carry over
     Engine::resetApplicationState();
+    // the simulated device from the first script and asset on, not from the first frame: memory
+    // budgets are read while the scene loads
+    Device::setSimulation(editor::getEditorHost().getDeviceSimulation());
+    impl->applyPlatformSettings();
     editor::Platform::resetPlayRecords();
     Engine::setVSyncCount(impl->vsyncEnabled ? 1 : 0);
     Engine::setDynamicBatchingDefault(impl->dynamicBatching);
@@ -14910,6 +14927,9 @@ void editor::Project::stop(uint32_t sceneId) {
             // simulated focus, pause and rotation end with the Play, as the frame rate a script set
             Engine::resetApplicationState();
             editor::Platform::endPlaySimulation();
+            // edit mode keeps every mip and this computer's voxel limits
+            Engine::setTextureDefaults({}, {}, {});
+            applyVoxelProjectSettings(impl->voxelSettings);
 
             // the game's bundles: the Play trace compared with the bundles' contents (content bundles R41)
             bundleplay::end(*this);

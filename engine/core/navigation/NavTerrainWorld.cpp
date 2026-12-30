@@ -6,6 +6,7 @@
 #include "Log.h"
 #include "Scene.h"
 #include "component/NavMeshSurfaceComponent.h"
+#include "navigation/NavBakeCollector.h"
 #include "subsystem/NavigationSystem.h"
 
 #if JASPERENGINE_TERRAIN_WORLD
@@ -16,11 +17,81 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <vector>
 
 using namespace jasperengine;
 using namespace jasperengine::nav;
+
+namespace {
+
+    // checkPolyRefBits without its text
+    bool navFollowPoolFits(int64_t tiles, int tileCells) {
+        return saltBitsFor(tiles, NavBuildConfig::maxPolysOf(tileCells)) >= 10;
+    }
+
+    // the navmesh tiles, tileSize long, that a square of 2 * reach a side may touch
+    int64_t navFollowTiles(float reach, float tileSize) {
+        const int64_t side = (int64_t)std::ceil(2.0f * reach / tileSize) + 1;
+        return side * side;
+    }
+
+    // a step is a quarter of the Radius, and a navmesh tile at least
+    float navFollowStep(float radius, float tileSize) {
+        return std::max(radius * 0.25f, tileSize);
+    }
+
+    bool navFollowFits(float radius, float cellSize, int tileCells) {
+        const float tileSize = cellSize * (float)tileCells;
+        return navFollowPoolFits(navFollowTiles(radius + navFollowStep(radius, tileSize), tileSize), tileCells);
+    }
+
+}
+
+NavFollowPlan nav::planFollow(float radius, float worldTileSize, float cellSize, int tileCells, int bakedTileCells) {
+    NavFollowPlan plan;
+    // whole World tiles: the pool covers the region wherever it goes, with a navmesh tile to spare a side
+    const auto whole = [&](float tileSize) {
+        const int64_t side = (int64_t)std::ceil(2.0f * (radius + worldTileSize) / tileSize) + 2;
+        return side * side;
+    };
+    const float tileSize = cellSize * (float)tileCells;
+    const float bakedTileSize = cellSize * (float)bakedTileCells;
+    if (navFollowPoolFits(whole(tileSize), tileCells)) {
+        plan.reserveTiles = whole(bakedTileSize);
+        return plan;
+    }
+    plan.nearOnly = true;
+    plan.step = navFollowStep(radius, tileSize);
+    plan.reach = radius + plan.step;
+    plan.reserveTiles = navFollowTiles(plan.reach, bakedTileSize);
+    if (navFollowFits(radius, cellSize, tileCells))
+        return plan;
+
+    // the largest whole-metre Radius at this voxel size, and the smallest voxel at this Radius
+    char text[320];
+    std::snprintf(text, sizeof(text), "Surface too large: a Radius of %.0f m has too many voxels of %.3f m for one navmesh; set ", radius, cellSize);
+    plan.error = text;
+    int fits = (int)std::ceil(std::min(radius, 1e6f)) - 1;
+    while (fits > 0 && !navFollowFits((float)fits, cellSize, tileCells))
+        fits--;
+    int centimetres = (int)std::floor(cellSize * 100.0f) + 1;
+    while (centimetres < 1000 && !navFollowFits(radius, (float)centimetres * 0.01f, tileCells))
+        centimetres++;
+    if (fits > 0) {
+        std::snprintf(text, sizeof(text), "Radius to %d m or less", fits);
+        plan.error += text;
+    }
+    if (centimetres < 1000) {
+        std::snprintf(text, sizeof(text), "%sVoxel Size to %.2f m or more", fits > 0 ? ", or " : "", (float)centimetres * 0.01f);
+        plan.error += text;
+    }
+    // tiles so large that a navmesh holds only a few of them
+    if (fits <= 0 && centimetres >= 1000)
+        plan.error += "Tile Size to 64";
+    return plan;
+}
 
 #if JASPERENGINE_TERRAIN_WORLD
 
@@ -84,7 +155,7 @@ std::set<uint32_t> nav::followTiles(const TerrainWorldRuntime& runtime, float x,
 
 void nav::followTerrainWorldFocus(NavigationSystem& system, Scene* scene, Entity surface, NavWorldContext& context) {
     const NavMeshSurfaceComponent* component = scene->findComponent<NavMeshSurfaceComponent>(surface);
-    if (!component || !component->enabled || !component->followTerrainWorldFocus || component->plane != NavPlane::XZ || system.isBaking(surface))
+    if (!component || !component->enabled || !component->followTerrainWorldFocus || component->plane != NavPlane::XZ)
         return;
     const Entity world = followedTerrainWorld(scene);
     TerrainWorldRuntime* runtime = navFollowedRuntime(scene, world);
@@ -93,11 +164,13 @@ void nav::followTerrainWorldFocus(NavigationSystem& system, Scene* scene, Entity
         return;
     const float size = runtime->lattice().tileSize();
     const float dx = x - context.focusX, dz = z - context.focusZ;
-    const bool moved = dx * dx + dz * dz >= (size * 0.25f) * (size * 0.25f);
+    const NavFollowPlan plan = NavBakeCollector::followPlanOf(scene, *component, size);
+    const float step = plan.nearOnly ? plan.step : size * 0.25f;
+    const bool moved = dx * dx + dz * dz >= step * step;
     std::string error;
 
     // the first bake round the focus: only the tiles whose inputs differ from the navmesh it has
-    if (!context.followed || context.world != world) {
+    if (!context.followed || context.world != world || context.nearOnly != plan.nearOnly) {
         if (context.tried && context.world == world && !moved)
             return;
         context.world = world;
@@ -111,6 +184,22 @@ void nav::followTerrainWorldFocus(NavigationSystem& system, Scene* scene, Entity
     }
     if (!moved)
         return;
+    if (plan.nearOnly) {
+        // the collection finds the square's tiles and what it keeps of the last one; the box holds
+        // everything, so that every other baked tile goes
+        context.targetX = x;
+        context.targetZ = z;
+        context.hasTarget = true;
+        context.stepping = true;
+        context.lastBounds = AABB(-1e6f, -1e6f, -1e6f, 1e6f, 1e6f, 1e6f);
+        context.steps++;
+        if (!system.updateTiles(surface, context.lastBounds, error)) {
+            context.focusX = x;
+            context.focusZ = z;
+            Log::warn("NavMeshSurface '%s' cannot follow its Terrain World: %s", scene->getEntityName(surface).c_str(), error.c_str());
+        }
+        return;
+    }
     const std::set<uint32_t> target = followTiles(*runtime, x, z, component->followRadius, context.region);
     if (target == context.region) {
         context.focusX = x;

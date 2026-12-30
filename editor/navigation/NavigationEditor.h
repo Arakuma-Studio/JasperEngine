@@ -40,6 +40,10 @@ namespace jasperengine::editor {
         bool hasFrom = false, hasTo = false;
     };
 
+    // What the Inspector and bake_navigation say of a bake of more navmesh tiles than the mobile and web
+    // budget (S75 R29); empty within it. follows: the surface follows a Terrain World, so its Radius counts
+    std::string navTileBudgetWarning(int64_t tiles, bool follows);
+
     class NavigationEditor {
     public:
         using BakeCallback = std::function<void(const NavBakeResult& result)>;

@@ -79,6 +79,13 @@ TerrainWorldRender::TerrainWorldRender(TerrainWorldRuntime& runtime): impl(std::
 
 TerrainWorldRender::~TerrainWorldRender() = default;
 
+bool TerrainWorldRender::draws(terraincore::TileCoord tile) const {
+    for (const auto& [view, state] : impl->views)
+        for (const Impl::Item& item : state.items)
+            if (!item.overview && item.tile == tile) return true;
+    return false;
+}
+
 bool jasperengine::terrainWorldHasHoles(const TerrainComponent& terrain) {
     return terrain.world && terrain.world->manifest().maps.hasHoles;
 }
@@ -246,7 +253,7 @@ void RenderSystem::selectTerrainWorld(TerrainComponent& terrain, const Transform
         params.planes[p][2] = plane.normal.z;
         params.planes[p][3] = plane.d + plane.normal.dotProduct(origin);
     }
-    params.maxNearTiles = terrainWorldPlatformBudget().nearTiles;
+    params.maxNearTiles = runtime->platformBudget().nearTiles;
     params.maxNodesPerGrid = static_cast<int>(TERRAIN_WORLD_MAX_NODES);
     params.page = [&](terraincore::TileCoord tile) -> const terraincore::WorldTile* {
         const auto page = state.pages.find(tile.key());
