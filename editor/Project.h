@@ -481,6 +481,7 @@ namespace jasperengine::editor{
         // R30: Play and Export build from the live scene, without the components only its file
         // holds; one warning names how many (false when there are none)
         bool warnPreservedNotInBuild(const SceneProject& sceneProject) const;
+        std::string preservedNotInBuild(const SceneProject& sceneProject) const;
         // A clean end of the session (a new project, quit; loadProject does the same for the project
         // it leaves): this process's backups are deleted (R16) unless keepBackups (a stop by signal
         // with unsaved changes: the next open offers them), the lock released

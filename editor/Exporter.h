@@ -863,6 +863,7 @@ namespace jasperengine::editor {
         bool writeResolvedTileRules(const fs::path& source, const fs::path& destination);
         // S04: a reference of the build's scenes (and the prefabs and materials they use) that
         // resolves to no asset fails the export, listing each one, unless allowMissingAssets
+        bool leaveOutUnreadableScenes(std::string& error);
         bool checkMissingAssets();
         // S04: assetmap.bin at the exported assets root, the runtime's GUID <-> path map
         bool writeAssetMap();
@@ -1008,7 +1009,8 @@ namespace jasperengine::editor {
         // a .woff / .woff2 written as the sfnt it encodes (titlefonts::decodeWebFont), at the same
         // path: players have no web font decoder. False when it is not a web font, or (warned with
         // the decoder's reason) cannot be decoded or written; the caller then copies it as it is
-        static bool shipWebFontDecoded(const std::filesystem::path& source, const std::filesystem::path& destination);
+        static bool shipWebFontDecoded(const std::filesystem::path& source, const std::filesystem::path& destination,
+                                       std::string* problem = nullptr);
         // dialogue-graphs.md R16: a .dialogue written to `destination` as its compiled program
         // (dialogue::Program::cook), which the game reads at `assetPath` without parsing JSON; false
         // with `error` when it does not compile (the caller ships it as it is: the game logs the same)
@@ -1090,10 +1092,11 @@ namespace jasperengine::editor {
         // Access "require", a Development Build (the remote console), Http in the code that ships or a video
         // URL; VIBRATE and ACCESS_NETWORK_STATE for the scripts' System.vibrate and getInternetReachability.
         // `codeDirs` (below `codeRoot`) hold the Lua, HTML UI documents and C++ scripts the build ships. With
-        // `report`, each addition is logged and native plugins without INTERNET are warned about
+        // `report`, each addition is logged; `undeclaredInternet` takes the warning about native plugins without INTERNET
         static std::vector<std::string> androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
                                                                     bool development, const fs::path& codeRoot,
-                                                                    const std::vector<fs::path>& codeDirs, bool report = true);
+                                                                    const std::vector<fs::path>& codeDirs, bool report = true,
+                                                                    std::string* undeclaredInternet = nullptr);
         // Project Settings > Player > Allow Insecure HTTP (plain http://) as every route of a build declares it to the
         // platform: Android's network security config (localhost always; other hosts only when allowed) and Apple's
         // App Transport Security in an Info.plist (local networking, or arbitrary loads when allowed)

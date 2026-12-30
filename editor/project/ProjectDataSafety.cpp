@@ -455,16 +455,21 @@ void editor::Project::Impl::deleteSceneBackup(const SceneProject& sceneProject, 
     }
 }
 
-bool editor::Project::warnPreservedNotInBuild(const SceneProject& sceneProject) const {
+std::string editor::Project::preservedNotInBuild(const SceneProject& sceneProject) const {
     const PreservedStore* store = findPreservedStore(sceneProject.scene);
     const size_t count = store ? store->preservedComponentCount() : 0;
     if (count == 0) {
-        return false;
+        return std::string();
     }
     const std::string name = sceneProject.filepath.empty() ? sceneProject.name : sceneProject.filepath.filename().string();
-    Out::warning("%s: %zu component%s this editor does not know %s kept in the file but not in the build.",
-                 name.c_str(), count, count == 1 ? "" : "s", count == 1 ? "is" : "are");
-    return true;
+    return name + ": " + std::to_string(count) + (count == 1 ? " component this editor does not know is" : " components this editor does not know are") +
+           " kept in the file but not in the build.";
+}
+
+bool editor::Project::warnPreservedNotInBuild(const SceneProject& sceneProject) const {
+    const std::string line = preservedNotInBuild(sceneProject);
+    if (!line.empty()) Out::warning("%s", line.c_str());
+    return !line.empty();
 }
 
 // ---- crash recovery (R16-R19) ----

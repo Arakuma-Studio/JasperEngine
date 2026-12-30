@@ -111,7 +111,11 @@ something missing.
   file at the line; **Copy Errors** copies them) and repeats them at the end of the log. The Console
   counts compiler errors and warnings with its Error and Warning counters.
 - **Warnings** of every build are listed when it completes ("Build completed with 2 warning(s)"),
-  by the command line, and in MCP's `warnings[]`.
+  by the command line, and in MCP's `warnings[]`, each with a code: what the build leaves out
+  (`W-MODULE-SWITCHED-OFF`, `W-DATA-ASSET`, `W-LINKED-FOLDER`), ships as it is (`W-ASSET-UNCOOKED`,
+  `W-FONT-UNDECODED`) or could not check (`W-NOT-CHECKED`) is there, not only in the Console.
+- **A scene that cannot be read** (a damaged or deleted file) fails the build, naming it. With Allow
+  Missing Assets the build goes on without that scene and warns `W-SCENE-UNREADABLE`.
 
 **D3D11 shaders** ship as bytecode when the build runs on Windows (the game skips compiling them);
 a Windows build made on Linux or macOS ships their HLSL source, which the game compiles when first

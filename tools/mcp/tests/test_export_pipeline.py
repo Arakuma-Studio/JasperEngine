@@ -11,6 +11,8 @@ checks what landed:
 - Stop puts the variants of the objects scripts made during Play, in scenes a load replaced too, in the
   warm-up list, never in a scene file;
 - a never-saved scene is cooked (game.json loads it), with W-SCENE-UNSAVED;
+- what a build leaves out is in its warnings, each with a code, and a scene of the build that cannot be read
+  fails it, unless allow_missing_assets leaves the scene out;
 - the web page step (export-settings/apply.cmake) writes index.html and always links a favicon;
 - a source export in a folder named with spaces, @ and glob characters configures with every source.
 
@@ -301,6 +303,40 @@ async def test_never_saved_scene_ships(ed: Editor):
     game = json.loads((out / "project" / "content" / "game.json").read_text())
     ed.check_in("Draft", [scene["name"] for scene in game["scenes"]], "game.json loads the never-saved scene")
     await ed.call("close_scene", scene=draft_id, unsaved="discard")
+
+
+async def test_what_a_build_leaves_out_is_in_its_warnings(ed: Editor):
+    """Red control: only the Console names them (the build reports no warnings), and the scene fails the build with
+    "scene Broken is not loaded for the cook", with allow_missing_assets too"""
+    scene_id = (await ed.call("create_scene", name="Broken", type="2D", path="scenes/Broken", in_build=True))["scene"]["id"]
+    await ed.call("save_project")
+    font = ed.project / "ui" / "damaged.woff2"
+    font.parent.mkdir(exist_ok=True)
+    font.write_bytes(b"wOF2" + bytes(60))
+    out = ed.scratch.root / "export-left-out"
+    job = await source_export(ed, out)
+    ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+    warned = {w["code"]: w["message"] for w in job["result"]["warnings"]}
+    ed.check_in("damaged.woff2", warned.get("W-FONT-UNDECODED", ""), f"the font no player reads: {warned}")
+    font.unlink()
+
+    await ed.call("close_scene", scene=scene_id)
+    broken = scene_file(ed, "Broken")
+    saved = broken.read_text()
+    broken.write_text("id: [not yaml\n")
+    message = await ed.call("build_project", mode="source", output_dir=str(out), platform="linux", backends=["opengl"], overwrite=True,
+                            timeout_seconds=900, expect_error=True)
+    ed.check_in("scenes/Broken.scene", message, "the failure names the file")
+    ed.check_in("Allow Missing Assets", message, "and the way on")
+    job = await source_export(ed, out, allow_missing_assets=True)
+    ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+    warned = {w["code"]: w["message"] for w in job["result"]["warnings"]}
+    ed.check_in("scenes/Broken.scene", warned.get("W-SCENE-UNREADABLE", ""), f"{warned}")
+    game = json.loads((out / "project" / "content" / "game.json").read_text())
+    names = [scene["name"] for scene in game["scenes"]]
+    ed.check("Main" in names and "Broken" not in names, f"the game lists what ships: {names}")
+    broken.write_text(saved)
+    await ed.call("edit_build_scenes", action="remove", scene="scenes/Broken.scene")
 
 
 def tiny_png() -> bytes:

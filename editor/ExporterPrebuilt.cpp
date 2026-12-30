@@ -820,7 +820,7 @@ bool editor::Exporter::cookScenes() {
             setError(error);
             return false;
         }
-        if (!warning.empty()) Out::warning("%s", warning.c_str());
+        if (!warning.empty()) warn("W-TESTS", warning);
     }
     return true;
 }
@@ -1565,8 +1565,10 @@ bool editor::Exporter::finalizeAndroid() {
     // what a Gradle project of the game declares (#1133): the code the build ships is in the export
     // folder (cookContent copied it there)
     const fs::path exportRoot = getExportProjectRoot();
+    std::string undeclaredInternet;
     package.permissions = androidManifestPermissions(*project, android, package.debug, exportRoot,
-                                                     {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"});
+                                                     {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"}, true, &undeclaredInternet);
+    if (!undeclaredInternet.empty()) warn("W-ANDROID-INTERNET", undeclaredInternet);
     package.keystore = android.keystorePath.empty() || android.keystorePath.is_absolute() ? android.keystorePath
                                                                                          : project->getProjectPath() / android.keystorePath;
     package.keystoreAlias = android.keystoreAlias;
