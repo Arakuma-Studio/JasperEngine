@@ -632,14 +632,14 @@ EM_JS(void, jasper_audio_unlock_install, (), {
     });
 });
 
-// A page writes its own text (or translation) in Module.jasperengineNoWebGLText
+// A page writes its own text (or translation) in window.jasperengine = {noWebGLText: "..."}
 EM_JS(void, jasper_web_no_webgl, (), {
     if (typeof document == 'undefined' || !document.body) return;
     var box = document.createElement('div');
     box.id = 'jasperengine-no-webgl';
     box.style.cssText = 'position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;' +
         'padding:24px;box-sizing:border-box;text-align:center;background:#1a1a1a;color:#ccc;font:16px sans-serif';
-    box.textContent = Module['jasperengineNoWebGLText'] || 'This game needs WebGL 2, which this browser does not offer now. ' +
+    box.textContent = (window.jasperengine || {}).noWebGLText || 'This game needs WebGL 2, which this browser does not offer now. ' +
         'Update the browser, turn on hardware acceleration in its settings, close other tabs with games, or try another browser.';
     document.body.appendChild(box);
 });
