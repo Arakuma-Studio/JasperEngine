@@ -21,7 +21,8 @@ How JasperEngine turns texture files into what each platform's GPU samples (spec
    files, svg, ktx2, files only read from their source) loads raw.
 6. **A device's size limit** (4096 on many phones and browsers): a larger cooked texture is drawn at
    its first mip that fits and pixels a script made are shrunk to it, with one line in the log. One
-   without mip maps is not drawn; the Inspector warns about a mobile or web cook past 4096.
+   without mip maps is not drawn. The Inspector warns about a mobile or web cook past 4096, and a
+   build for phones or browsers names those textures, import pages included, in `W-TEXTURE-SIZE`.
 
 ## Source formats
 

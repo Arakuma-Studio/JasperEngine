@@ -1607,6 +1607,7 @@ void editor::Exporter::runExport() {
     if (!cookModels()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyAssets()) return;
+    warnTexturesOverDeviceLimit();
     if (!writeVisualEffects()) return;
     if (!writeTitleArtRuntime()) return;
     if (!writeAudioImports()) return;
@@ -4127,6 +4128,16 @@ bool editor::Exporter::copyImportedAssets(const fs::path& assetsDst) {
             files[ImportedAssets::reference(record->assetPath, f.key)] = f.exportPath;
         }
     }
+    // the pages that ship as images: the cooked ones are in cookTextures()'s report
+    std::set<std::string> measured;
+    for (const auto& [reference, file] : files.items()) {
+        const std::string path = file.get<std::string>();
+        int width = 0, height = 0, channels = 0;
+        if (!path.ends_with(".png") || !measured.insert(path).second) continue;
+        if (stbi_info((assetsDst / editor::FileUtils::pathFromUtf8(path)).string().c_str(), &width, &height, &channels) &&
+            std::max(width, height) > kCommonTextureLimit)
+            texturesOverDeviceLimit.push_back(reference + " (" + std::to_string(width) + " x " + std::to_string(height) + ")");
+    }
     const nlohmann::json index = {{"format", ImportedAssets::kIndexFormat}, {"version", ImportedAssets::kIndexVersion}, {"files", files}};
     const fs::path target = assetsDst / ImportedAssets::kImportedDir / "index.json";
     io::AtomicWriteOptions options;
@@ -4270,6 +4281,7 @@ bool editor::Exporter::cookTextures() {
     if (!gatherImportedAssets()) return false;
     setProgress("Cooking textures...", 0.33f);
     cookedTextureSources.clear();
+    texturesOverDeviceLimit.clear();
 
     // Windows/Linux/macOS -> desktop, iOS and Android -> mobile (+ android_etc2), Web -> web;
     // a source export builds for every platform, so it carries every family (R9)
@@ -4357,6 +4369,16 @@ bool editor::Exporter::cookTextures() {
         if (!line.empty()) Out::info("%s", line.c_str());
     }
     Out::info("Textures: %d cooked, %d from the cache", result.cooked, result.cacheHits);
+    for (const TextureReportRow& row : result.rows) {
+        for (const auto& [family, state] : row.families) {
+            const TextureCookRecord& record = state.record;
+            if (family == TextureFamily::Desktop || state.status != TextureCookStatus::Cooked || std::max(record.width, record.height) <= kCommonTextureLimit)
+                continue;
+            texturesOverDeviceLimit.push_back(row.path + " (" + std::to_string(record.width) + " x " + std::to_string(record.height) +
+                                              (record.levels > 1 ? ")" : ", no mip maps)"));
+            break;
+        }
+    }
     // S99 R14: per family, the textures R6 left uncompressed (the build report's fallbacks)
     for (const TextureFamily family : families) {
         int count = 0;
@@ -4379,6 +4401,18 @@ bool editor::Exporter::cookTextures() {
     // T3 R16: the layer sources the array slices replace
     cookedTextureSources.insert(droppedTerrainSources.begin(), droppedTerrainSources.end());
     return true;
+}
+
+void editor::Exporter::warnTexturesOverDeviceLimit() {
+    const std::vector<std::string> platforms = exportPlatformNames();
+    const bool limited = std::any_of(platforms.begin(), platforms.end(), [](const std::string& p) { return p == "android" || p == "ios" || p == "web"; });
+    if (!limited || texturesOverDeviceLimit.empty()) return;
+    constexpr size_t shown = 20;
+    std::string names;
+    for (size_t i = 0; i < texturesOverDeviceLimit.size() && i < shown; i++) names += (i ? ", " : "") + texturesOverDeviceLimit[i];
+    if (texturesOverDeviceLimit.size() > shown) names += " and " + std::to_string(texturesOverDeviceLimit.size() - shown) + " more";
+    warn("W-TEXTURE-SIZE", "Many phones and browsers take textures of " + std::to_string(kCommonTextureLimit) + " at most. There these are drawn "
+                           "smaller, or not at all if they are cooked without mip maps: " + names + ". Lower their Max Size for those platforms.");
 }
 
 bool editor::Exporter::writeLocalization() {
