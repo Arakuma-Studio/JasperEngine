@@ -277,6 +277,13 @@ filtering) and the particles (S20's simulation). The
 images and their diffs are in `build/upgrade-from-main/check/screenshots/`; gameplay, the
 transcripts, does not differ at all.
 
+### The web canvas is solid
+
+A web page used to show through a game where a scene's background colour, or a material's output, had an alpha
+below 1. The canvas is now solid, as in Play and on every other platform. A page that shows through on purpose
+needs **Project Settings > Player > Web > Transparent Canvas**; a web build warns `W-WEB-CANVAS-SOLID` when a
+shipped scene's background alpha is below 1 and it is off.
+
 ## C++ scripts
 
 A C++ script written against origin/main's API (a `ScriptBase` with `DPROPERTY` fields, a

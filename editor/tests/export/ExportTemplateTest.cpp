@@ -118,6 +118,17 @@ TEST(ExportTemplate, WebSettingsReachThePage) {
     EXPECT_NE(TestTempDir::read(dir / "game/project.yaml").find("transparentCanvas: true"), std::string::npos);
 }
 
+// A web build says that the page no longer shows through a scene made see-through, until the setting is on
+TEST(ExportTemplate, ASolidWebCanvasIsSaidForSeeThroughScenes) {
+    WebProjectSettings web;
+    EXPECT_EQ(editor::Exporter::webSolidCanvasNotice(web, {}), "") << "opaque scenes look as they did";
+    const std::string notice = editor::Exporter::webSolidCanvasNotice(web, {"Menu", "Level 1", "Level 2", "Level 3"});
+    EXPECT_NE(notice.find("'Menu', 'Level 1', 'Level 2', +1 more"), std::string::npos) << notice;
+    EXPECT_NE(notice.find("Transparent Canvas (web.transparent_canvas)"), std::string::npos) << notice;
+    web.transparentCanvas = true;
+    EXPECT_EQ(editor::Exporter::webSolidCanvasNotice(web, {"Menu"}), "");
+}
+
 // An Android Compile build ships its shaders as the prebuilt player's .sdat files, at the assets'
 // shaders/ (shader://), and its library embeds none (a library's read-only data is stored
 // uncompressed in the package, once per ABI). The tree holds one export's shaders whichever came

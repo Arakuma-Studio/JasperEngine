@@ -3197,6 +3197,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 if (bundleScenes.empty()) bundleScenes.insert(0);
                 shippedScenes = std::move(bundleScenes);
             }
+            if (imported) warnSolidWebCanvas();
             // R12: nothing a shipped scene uses is excluded (a game would miss it at runtime)
             if (imported && !contentFilter.empty()) {
                 project->getAssetIndex().waitUntilReady();
@@ -5590,6 +5591,18 @@ void editor::Exporter::warnSwitchedOffModules() {
     }
 }
 
+void editor::Exporter::warnSolidWebCanvas() {
+    // (a source export for GLES3 / WebGL2 only is the web's)
+    const bool web = config.mode == ExportMode::Web || (config.mode == ExportMode::Player && config.platform == BuildPlatform::Web) ||
+                     (config.mode == ExportMode::SourceCode && config.selectedBackends == std::set<ShaderBackend>{ShaderBackend::GLES3});
+    if (!web) return;
+    std::vector<std::string> seeThrough;
+    for (const SceneProject& scene : project->getScenes())
+        if (scene.scene && scene.inBuild && shipsScene(scene.id) && scene.scene->getBackgroundColor().w < 1.0f) seeThrough.push_back(scene.name);
+    const std::string notice = webSolidCanvasNotice(settings->settings().getWebProjectSettings(), seeThrough);
+    if (!notice.empty()) warn("W-WEB-CANVAS-SOLID", notice);
+}
+
 bool editor::Exporter::isShippedShaderSource(const fs::path& path, bool runtimeShaders) {
     std::string ext = path.extension().string();
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -6583,6 +6596,16 @@ std::string editor::Exporter::webSettingsScript(const WebProjectSettings& web) {
     std::string values;
     if (web.transparentCanvas) values += "transparentCanvas: true";
     return values.empty() ? std::string() : "<script>window.jasperengineWeb = {" + values + "};</script>\n";
+}
+
+std::string editor::Exporter::webSolidCanvasNotice(const WebProjectSettings& web, const std::vector<std::string>& seeThroughScenes) {
+    if (web.transparentCanvas || seeThroughScenes.empty()) return "";
+    std::string where;
+    for (size_t i = 0; i < seeThroughScenes.size() && i < 3; i++) where += (i ? ", " : "") + ("'" + seeThroughScenes[i] + "'");
+    if (seeThroughScenes.size() > 3) where += ", +" + std::to_string(seeThroughScenes.size() - 3) + " more";
+    return "The game's canvas is now solid on the web, as in Play: the page no longer shows through the background colour of " + where +
+           ", whose alpha is below 1. If the page should show through, turn on Project Settings > Player > Web > Transparent Canvas "
+           "(web.transparent_canvas); if not, set that alpha to 1.";
 }
 
 std::vector<std::string> editor::Exporter::webNativePluginFiles(const fs::path& webPluginsDir) {
