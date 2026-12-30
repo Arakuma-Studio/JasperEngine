@@ -104,10 +104,10 @@ TEST(ExportTemplate, WebPagesShowTheGamesIconWhileLoading) {
 // Web > Transparent Canvas is kept with the project and reaches the engine through the page's head
 TEST(ExportTemplate, WebSettingsReachThePage) {
     WebProjectSettings web;
-    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "") << "all defaults: nothing for the page to carry";
-    web.oneStepPerWheelNotch = false;
-    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {wheelNotch: 4};</script>\n");
-    web = {};
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {wheelNotch: 4};</script>\n")
+        << "a project older than the wheel's setting keeps its strength";
+    web.oneStepPerWheelNotch = true;
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "") << "a new project: nothing for the page to carry";
     web.transparentCanvas = true;
     EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {transparentCanvas: true};</script>\n");
 
@@ -120,18 +120,20 @@ TEST(ExportTemplate, WebSettingsReachThePage) {
     ASSERT_TRUE(project.saveProjectFile());
     EXPECT_NE(TestTempDir::read(dir / "game/project.yaml").find("transparentCanvas: true"), std::string::npos);
 
-    // a project older than the setting stays without it when saved; a new one has it chosen
+    // a project older than a setting stays without it when saved; a new one has it chosen
     TestTempDir::write(dir / "older/project.yaml", "name: Older\nassetsDir: assets\nluaDir: scripts\n");
     Project older;
     older.setSkipProjectLock(true);
     ASSERT_TRUE(older.loadProject(dir / "older", false));
     ASSERT_TRUE(older.saveProjectFile());
     EXPECT_EQ(TestTempDir::read(dir / "older/project.yaml").find("transparentCanvas"), std::string::npos);
+    EXPECT_EQ(TestTempDir::read(dir / "older/project.yaml").find("oneStepPerWheelNotch"), std::string::npos);
     Project created;
     created.setSkipProjectLock(true);
     ASSERT_TRUE(created.createProjectAt(dir / "created", "Created"));
     ASSERT_TRUE(created.saveProjectFile());
     EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("transparentCanvas: false"), std::string::npos);
+    EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("oneStepPerWheelNotch: true"), std::string::npos);
 }
 
 // A web build says that the page no longer shows through a scene made see-through, until the setting is on

@@ -6596,7 +6596,7 @@ std::string editor::Exporter::webSettingsScript(const WebProjectSettings& web) {
     std::string values;
     auto add = [&values](const std::string& value) { values += (values.empty() ? "" : ", ") + value; };
     if (web.transparentCanvas.value_or(false)) add("transparentCanvas: true");
-    if (!web.oneStepPerWheelNotch) add("wheelNotch: 4");
+    if (!web.oneStepPerWheelNotch.value_or(false)) add("wheelNotch: 4");
     return values.empty() ? std::string() : "<script>window.jasperengineWeb = {" + values + "};</script>\n";
 }
 

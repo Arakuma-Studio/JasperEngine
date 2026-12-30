@@ -1775,7 +1775,9 @@ std::vector<Setting> mcpSettingsTable() {
         add(boolSetting("web.transparent_canvas", "The page shows through a background colour whose alpha is below 1 (web only).",
                         [](Project& p) { return p.settings().getWebProjectSettings().transparentCanvas.value_or(false); },
                         [](Project& p, bool v) { p.settings().getWebProjectSettings().transparentCanvas = v; }));
-        add(boolField("web.one_step_per_wheel_notch", "One notch of the mouse wheel is 1 in web builds, as on desktop; false (older projects): 4.", [](Project& p) -> bool& { return p.settings().getWebProjectSettings().oneStepPerWheelNotch; }));
+        add(boolSetting("web.one_step_per_wheel_notch", "One notch of the mouse wheel is 1 in web builds, as on desktop; false (older projects): 4.",
+                        [](Project& p) { return p.settings().getWebProjectSettings().oneStepPerWheelNotch.value_or(false); },
+                        [](Project& p, bool v) { p.settings().getWebProjectSettings().oneStepPerWheelNotch = v; }));
         add(stringSetting("linux.application_name", "Linux .desktop name override.", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().applicationName; }));
         add(stringSetting("linux.comment", "Linux .desktop comment.", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().comment; }));
         add(stringSetting("linux.categories", "Linux .desktop categories (e.g. Game;).", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().categories; }));

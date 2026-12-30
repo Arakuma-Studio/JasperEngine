@@ -1261,7 +1261,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_webHideEmscriptenUI = web.hideEmscriptenUI;
     m_webViewportFitCover = web.viewportFitCover;
     m_webTransparentCanvas = web.transparentCanvas.value_or(false);
-    m_webOneStepPerWheelNotch = web.oneStepPerWheelNotch;
+    m_webOneStepPerWheelNotch = web.oneStepPerWheelNotch.value_or(false);
 
     const LinuxProjectSettings& linuxSettings = project->settings().getLinuxProjectSettings();
     snprintf(m_linuxApplicationNameBuffer, sizeof(m_linuxApplicationNameBuffer), "%s", linuxSettings.applicationName.c_str());
@@ -7615,7 +7615,7 @@ bool ProjectSettingsWindow::applySettings() {
     web.scriptUrls = nonEmpty(m_webScriptUrls);
     web.viewportFitCover = m_webViewportFitCover;
     if (m_webTransparentCanvas != web.transparentCanvas.value_or(false)) web.transparentCanvas = m_webTransparentCanvas;
-    web.oneStepPerWheelNotch = m_webOneStepPerWheelNotch;
+    if (m_webOneStepPerWheelNotch != web.oneStepPerWheelNotch.value_or(false)) web.oneStepPerWheelNotch = m_webOneStepPerWheelNotch;
 
     LinuxProjectSettings& linuxSettings = m_project->settings().getLinuxProjectSettings();
     applyOverride(linuxSettings.applicationName, m_linuxApplicationNameBuffer, inheritedName);

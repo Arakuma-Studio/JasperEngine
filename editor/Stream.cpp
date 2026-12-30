@@ -3459,7 +3459,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         encodeStringList(webNode, "scriptUrls", web.scriptUrls);
         if (web.viewportFitCover != defaultWeb.viewportFitCover) webNode["viewportFitCover"] = web.viewportFitCover;
         if (web.transparentCanvas) webNode["transparentCanvas"] = *web.transparentCanvas;
-        if (web.oneStepPerWheelNotch != defaultWeb.oneStepPerWheelNotch) webNode["oneStepPerWheelNotch"] = web.oneStepPerWheelNotch;
+        if (web.oneStepPerWheelNotch) webNode["oneStepPerWheelNotch"] = *web.oneStepPerWheelNotch;
         if (webNode.size() != 0) root["web"] = webNode;
     }
 

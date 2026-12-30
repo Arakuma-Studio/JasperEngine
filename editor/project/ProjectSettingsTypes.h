@@ -324,8 +324,9 @@ namespace jasperengine::editor{
         // game is as solid as on every other platform. Empty (off): a project made before the setting,
         // which was see-through and whose developer has not chosen yet
         std::optional<bool> transparentCanvas;
-        // one notch of the mouse wheel is 1, as on desktop; off (projects older than the setting): 4
-        bool oneStepPerWheelNotch = true;
+        // one notch of the mouse wheel is 1, as on desktop; off: 4. Empty (off): a project made before
+        // the setting, whose web game was tuned to 4
+        std::optional<bool> oneStepPerWheelNotch;
     };
 
     struct LinuxProjectSettings {
