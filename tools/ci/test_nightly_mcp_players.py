@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -289,6 +290,28 @@ class ShardExitTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertEqual(self.editor_env(), [])
 
+    def test_a_nightly_shard_that_compiled_the_engine_records_no_seconds(self):
+        shutil.copy2(HERE / "mcp_timings.py", self.repo / "tools/ci/mcp_timings.py")
+        (self.repo / "tools/mcp").mkdir()
+        shutil.copy2(ROOT / "tools/mcp/shard.py", self.repo / "tools/mcp/shard.py")
+        (self.repo / "tools/build.sh").write_text("#!/bin/bash\necho '{}' > build/test-results/mcp-test-seconds.json\n")
+        fetched = '{"archives": {"a": "a.zip"}, "engine_libs": {"a": "a"}, "why": ""}'
+        results = self.repo / "build/test-results"
+        for release, status, lane, kept in ((True, fetched, "1", True), (True, '{"archives": {}, "why": "gone"}', "1", False),
+                                            (False, "", "1", False), (False, "", "0", True)):
+            shutil.rmtree(results, ignore_errors=True)
+            (self.repo / "tools/ci/nightly-mcp-players.sh").write_text(
+                f"#!/bin/bash\nmkdir -p \"${{@: -1}}\"\necho '{status}' > \"${{@: -1}}/status.json\"\n")
+            # (the gate runs after the fetcher ended: the stub build waits for its file)
+            wait = "until [[ -f build/mcp-release-players/status.json ]]; do sleep 0.05; done\n" if release else ""
+            (self.repo / "tools/build.sh").write_text(
+                f"#!/bin/bash\n{wait}echo '{{}}' > build/test-results/mcp-test-seconds.json\n")
+            shutil.rmtree(self.repo / "build/mcp-release-players", ignore_errors=True)
+            p = self.shard(release=release, MCP_WEB_BUILD=lane)
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+            self.assertEqual(sorted(f.name for f in results.glob("*seconds*")),
+                             ["mcp-test-seconds.json" if kept else "mcp-test-seconds-cold.json"], (release, status, lane, p.stdout))
+
     def test_a_passed_shard_passes_and_stops_a_fetcher_still_waiting(self):
         os.mkfifo(self.repo / "shard-open")
         os.mkfifo(self.repo / "fetch-ready")
@@ -329,6 +352,39 @@ class NightlyWiringTest(unittest.TestCase):
         self.assertIn("GH_TOKEN: ${{ github.token }}", mcp)
         shard = (ROOT / "tools/ci/mcp_shard.sh").read_text()
         self.assertIn('tools/ci/nightly-mcp-players.sh "${players_from[@]}" "$JASPER_MCP_RELEASE_PLAYERS" &', shard)
+
+    def test_nothing_runs_without_decides_answer(self):
+        # run 52287345682: decide was cancelled in its checkout, every condition on its empty outputs held, and ten
+        # shards compiled the engine for up to three hours each
+        failed = re.compile(r"needs\.decide\.result != 'failure' && needs\.decide\.result != 'cancelled'")
+        for name in ("runners", "plan"):
+            self.assertRegex(job(self.nightly, name).split("    steps:")[0], failed, name)
+        # what needs decide and starts by itself (not the report, nor the gate's count, which run whatever happened)
+        # needs one of those to have succeeded, or decide itself
+        for name in re.findall(r"^  ([a-z0-9-]+):$", self.nightly[self.nightly.index("\njobs:"):], re.M):
+            head = job(self.nightly, name).split("    steps:")[0]
+            if name in ("decide", "runners", "plan") or "!cancelled()" not in head or "decide" not in head.split("needs:")[1].split("\n")[0]:
+                continue
+            self.assertRegex(head, r"needs\.(runners|plan)\.result == 'success'", name)
+
+    def test_an_archive_job_does_not_start_without_the_editor_it_runs(self):
+        # run 52439718866: the release stopped before its editors, and eleven jobs failed in their download of one
+        release = (ROOT / ".github/workflows/build-release.yml").read_text()
+        found = {}
+        for name in re.findall(r"^  ([a-z0-9-]+):$", self.nightly[self.nightly.index("\njobs:"):], re.M):
+            block = job(self.nightly, name)
+            artifact = re.search(r"name: (editor-linux-install|release-assets-(?:windows|macos))\n", block)
+            if not artifact:
+                continue
+            editor = {"editor-linux-install": "linux"}.get(artifact.group(1), artifact.group(1).rsplit("-", 1)[-1])
+            self.assertIn(f"&& (needs.release.result == 'success' || needs.release.outputs.editor_{editor} == 'success') }}}}",
+                          block, name)
+            self.assertIn(f"value: ${{{{ jobs.editor-{editor}.outputs.uploaded }}}}", release, name)
+            builds = job(release, f"editor-{editor}")
+            self.assertIn("uploaded: ${{ steps.upload.outcome }}", builds, name)
+            self.assertRegex(builds, rf"- id: upload\n        uses: actions/upload-artifact@.*\n        with:\n          name: {artifact.group(1)}\n")
+            found[name] = editor
+        self.assertEqual(len(found), 11, found)
 
     def test_what_it_waits_for_is_what_the_release_builds(self):
         release = (ROOT / ".github/workflows/build-release.yml").read_text()

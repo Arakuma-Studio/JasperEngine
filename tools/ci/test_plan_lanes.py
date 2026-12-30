@@ -1939,6 +1939,21 @@ class Shards(unittest.TestCase):
         # one file longer than all the rest: it alone sets the length, no more shards for it
         self.assertEqual(self.shard_count(tests[:3], {tests[0]: 7200.0}, 256), 1)
 
+    def test_the_nightly_never_fills_its_shards_up_to_one_long_test(self):
+        # run 52439718866: a 137 min test set the length, so its 7 shards were each planned as long, and one with a
+        # 34 min web build besides ran into the job's 180
+        tests = [f"test_f{i}.py::test_x" for i in range(100)]
+        times = {**{t: 1000.0 for t in tests}, tests[0]: 8200.0}
+        n = self.shard_count(tests, times, 256)
+        self.assertEqual(n, 14)     # 99,000 s beside it, an hour on each of a shard's 2 workers
+        shards = [self.shard.parse_shard(f"{k}:{pl.SHARD_WORKERS}") for k in range(1, n + 1)]
+        self.shard.assign(self.shard.make_chunks(tests, times, pl.CHUNK_SECONDS, self.tests), shards)
+        self.assertLess(sorted(max(s.finish) for s in shards)[-2], 1.25 * pl.NIGHTLY_SHARD_SECONDS)
+        self.assertEqual(self.shard_count(tests, times, 8), 8)
+        # a pull request's count is its own (shard_spec)
+        self.assertLess(pl.shard_count(self.shard, tests, times, self.tests, 24, shard_spec=pl.mcp_shard_spec,
+                                       setup_for=lambda _k: 1e6), 14)
+
     def test_hybrid_pool_uses_namespace_8x16_then_hosted_overflow(self):
         tests = [f"test_f{i}.py::test_x" for i in range(60)]
         times = {t: 300.0 for t in tests}

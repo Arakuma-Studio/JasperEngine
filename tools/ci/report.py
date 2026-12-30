@@ -6,7 +6,8 @@
     python3 tools/ci/report.py render --reports <dir> --lanes lanes.json --run-url <url> --sha <sha>
                                       [--advisory "unit mcp"] [--needs needs.json] [--started-at <iso>]
                                       [--prefix "Removed from the merge queue:"] --out comment.md
-                                      [--github-output <file>]
+                                      [--github-output <file>] [--job-errors jobs.json]
+    python3 tools/ci/report.py job-errors --run <id> --out jobs.json [--repo <owner/name>]
     python3 tools/ci/report.py post (--pr <N> | --pr-from-ref <ref> | --head-sha <sha> --head-label <owner:branch>)
                                     --body comment.md [--repo <owner/name>]
     python3 tools/ci/report.py issue --label ci-red|nightly|advisory-red (--title <t> | --close) --body comment.md
@@ -20,6 +21,11 @@ by that command, which then is its failures' repro. Environment: JASPER_CI_REPRO
 command, one per line), JASPER_CI_STATUS (success|failure|cancelled), JASPER_CI_STARTED (epoch
 seconds the job started), GITHUB_SHA, GITHUB_WORKSPACE, GITHUB_STEP_SUMMARY (Markdown appended).
 It writes <results>/ci-report/<lane>.json and exits 0 whatever it found.
+
+job-errors asks GitHub how each job of the run that failed or was cancelled ended: the step, and the errors GitHub
+shows for it. render lists them above the lanes, the first to end first: a job that left no report, or whose report
+only says to read its log, is explained there, and the first is often why the later ones failed. Exits 0 without them
+too (GH_TOKEN with actions: read and checks: read).
 
 render, post and issue treat every report and lanes.json as untrusted: files over MAX_JSON_BYTES or
 of the wrong shape are dropped, all their text is escaped or fenced, and @-mentions are broken.
@@ -1011,10 +1017,17 @@ def disk_line(path: Path) -> str:
 
 def cancelled_failure(logs: list[Path], repro: str, seconds: int) -> dict:
     """A cancelled job's one failure: how long it ran and the tests it was inside, which a job
-    timeout points at (a hang, or a suite past its budget); never a crash."""
+    timeout points at (a hang, or a suite past its budget); never a crash. An MCP shard prints a file's
+    results as the file ends (tools/mcp/run_tests.py): how many tests had ended,
+    the last file that did and the failed ones."""
     unfinished, excerpt, stem, any_run = [], [], "", False
+    mcp_ended, mcp_file, mcp_failed = 0, "", []
     for path in logs:
         lines = read_lines(path)
+        ended = [m.group(2) for m in map(MCP_RESULT_RE.match, lines) if m]
+        if ended:
+            mcp_ended, mcp_file = mcp_ended + len(ended), ended[-1].split("::")[0]
+            mcp_failed += sorted(mcp_test_owners(lines)[1])
         for run in gtest_runs(lines):
             any_run = True
             if run["outcome"] == "unfinished":
@@ -1024,6 +1037,9 @@ def cancelled_failure(logs: list[Path], repro: str, seconds: int) -> dict:
     when = f"cancelled after {minutes(seconds)}" if seconds else "cancelled"
     where = f"while running: {', '.join(unfinished[:5])}" if unfinished else \
         "between tests" if any_run else "before any test ran"
+    if mcp_ended and not unfinished:
+        where = f"after {mcp_ended} MCP tests, the last file to end {mcp_file}" + \
+            (f"; failed: {', '.join(mcp_failed[:5])}" if mcp_failed else "")
     narrowed = narrow_gtest(repro, stem, ":".join(unfinished[:5])) if unfinished and repro else repro
     return make_failure("infra", f"{when} (a job timeout, or the run was cancelled) {where}", "",
                         relative_text("\n".join(excerpt)), narrowed)
@@ -1567,8 +1583,53 @@ def needs_result(value) -> str | None:
     return value.get("result") if isinstance(value, dict) else value if isinstance(value, str) else None
 
 
+# what GitHub says of every failed or cancelled job, whatever it did
+JOB_ERROR_NOISE_RE = re.compile(r"^(?:Process completed with exit code \d+|The operation was canceled)\.?$")
+JOB_ERRORS_SHOWN = 40
+
+
+def job_errors(repo: str, run_id: str) -> list[dict]:
+    """The run's failed and cancelled jobs, the first to end first: each one's step and GitHub's errors of it."""
+    listed = gh("api", f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100", "--paginate", "--jq",
+                '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled")')
+    found = []
+    decoder, at = json.JSONDecoder(), 0
+    while (at := next((i for i in range(at, len(listed)) if not listed[i].isspace()), len(listed))) < len(listed):
+        job, at = decoder.raw_decode(listed, at)
+        found.append(job)
+    out = []
+    for job in sorted(found, key=lambda j: j.get("completed_at") or ""):
+        try:
+            notes = json.loads(gh("api", f"repos/{repo}/check-runs/{job['id']}/annotations"))
+        except (SystemExit, ValueError):   # (the job is still worth its line)
+            notes = []
+        errors = [(n.get("message") or "").strip().split("\n")[0] for n in notes if n.get("annotation_level") == "failure"]
+        step = next((s["name"] for s in job.get("steps") or [] if s.get("conclusion") in ("failure", "cancelled")), "")
+        out.append({"name": job["name"], "result": job["conclusion"], "url": job.get("html_url") or "", "step": step,
+                    "errors": list(dict.fromkeys(e for e in errors if e and not JOB_ERROR_NOISE_RE.match(e)))})
+    return out
+
+
+def job_error_lines(data) -> list[str]:
+    """The comment's lines of job_errors' list (untrusted: a job's messages hold what it ran)."""
+    rows = [j for j in data if isinstance(j, dict)] if isinstance(data, list) else []
+    lines = []
+    for j in rows[:JOB_ERRORS_SHOWN]:
+        name, url = md(text_field(j.get("name"), 200)), text_field(j.get("url"), 300)
+        if re.match(r"^https://[\w.-]+/[\w.-]+/[\w.-]+/actions/runs/\d+/job/\d+$", url):
+            name = f"[{name}]({url})"
+        result = j.get("result") if j.get("result") in STATUSES else "failure"
+        step = re.sub(r"@[0-9a-f]{40}$", "", text_field(j.get("step"), 200))
+        errors = j.get("errors") if isinstance(j.get("errors"), list) else []
+        lines.append(f"- {name}: {result}" + (f" in {code(step)}" if step else "")
+                     + "".join(f"; {md(text_field(e, 300))}" for e in errors[:3]))
+    if len(rows) > JOB_ERRORS_SHOWN:
+        lines.append(f"- and {len(rows) - JOB_ERRORS_SHOWN} more")
+    return ["**How the jobs ended**, the first to end first:", "", *lines, ""] if lines else []
+
+
 def render(reports: dict[str, dict], lanes: dict, run_url: str, sha: str, advisory: list[str],
-           needs: dict | None = None, started_at: str = "", prefix: str = "") -> str:
+           needs: dict | None = None, started_at: str = "", prefix: str = "", ended: list | None = None) -> str:
     """The PR comment (design §11.2): failures first, one line and <details> when green."""
     run_id = (re.search(r"/runs/(\d+)", run_url) or [None, ""])[1]
     run_url = run_url if re.match(r"^https://[\w.-]+/[\w.-]+/[\w.-]+/actions/runs/\d+(?:/attempts/\d+)?$", run_url) else ""
@@ -1652,11 +1713,11 @@ def render(reports: dict[str, dict], lanes: dict, run_url: str, sha: str, adviso
         budget = COMMENT_LIMIT - sum(len(line) + 1 for line in head + banner + tail_lines) - 200
         return "\n".join(head + banner + fit(parts, budget, run_url) + tail_lines).rstrip() + "\n"
 
-    banner: list[str] = []
+    banner: list[str] = job_error_lines(ended)
     parts = [lane_section(name, "advisory (rollout): ") for name in advisory_red]
     if advisory_red:
-        banner = ["> **advisory (rollout): failing** — " + " · ".join(lane_label(n, shards, unit_jobs) for n in advisory_red)
-                  + " (shown, not counted: `ADVISORY_LANES`)", ""]
+        banner += ["> **advisory (rollout): failing** — " + " · ".join(lane_label(n, shards, unit_jobs) for n in advisory_red)
+                   + " (shown, not counted: `ADVISORY_LANES`)", ""]
     if lanes.get("windows_ahead"):
         banner += ["`windows (editor, ahead)` only helps `windows (editor)` compile sooner. Red or cancelled, it blocks nothing "
                    "and needs no fix: the editor job builds everything itself.", ""]
@@ -1868,6 +1929,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--prefix", default="", help='text before the verdict ("Removed from the merge queue:")')
     r.add_argument("--out", type=Path, required=True)
     r.add_argument("--github-output", type=Path, help="append failing=<jobs failed, cancelled or without a report> and tested=<tests that ran>")
+    r.add_argument("--job-errors", type=Path, help="job-errors' file: how the failed jobs ended, above the lanes")
+    j = sub.add_parser("job-errors", help="how the run's failed and cancelled jobs ended, as GitHub shows it")
+    j.add_argument("--run", required=True, help="the run's id")
+    j.add_argument("--out", type=Path, required=True)
+    j.add_argument("--repo")
     p = sub.add_parser("post", help="upsert the PR comment")
     target = p.add_mutually_exclusive_group(required=True)
     target.add_argument("--pr", type=int)
@@ -1903,6 +1969,16 @@ def main(argv: list[str] | None = None) -> int:
         args.out.write_text("\n".join(lines) + "\n", encoding="utf-8")
         print("report.py: build IDs\n" + "\n".join(lines))
         return 0
+    if args.command == "job-errors":
+        try:
+            found = job_errors(repo_arg(args.repo), args.run)
+        except (SystemExit, ValueError, KeyError, TypeError) as error:   # (the report goes without them)
+            print(f"::warning::report.py: how the jobs ended is not known: {error}", file=sys.stderr)
+            found = []
+        args.out.parent.mkdir(parents=True, exist_ok=True)
+        args.out.write_text(json.dumps(found, indent=1) + "\n", encoding="utf-8")
+        print(f"report.py: {len(found)} jobs failed or were cancelled -> {args.out}")
+        return 0
     if args.command == "render":
         advisory = args.advisory
         if args.advisory_from:
@@ -1911,7 +1987,7 @@ def main(argv: list[str] | None = None) -> int:
             advisory = m.group(1) if m else ""
         needs = load_json(args.needs) if args.needs else None
         body = render(load_reports(args.reports), load_lanes(args.lanes), args.run_url, args.sha, advisory.split(),
-                      needs, args.started_at, args.prefix)
+                      needs, args.started_at, args.prefix, load_json(args.job_errors) if args.job_errors else None)
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(body, encoding="utf-8")
         if args.github_output:

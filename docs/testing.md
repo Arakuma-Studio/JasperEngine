@@ -322,7 +322,8 @@ The cache cannot hide a bug:
   flavour) or one that did not come is built as above. The runtime's engine library archive comes with it
   (uploaded with the full release runtime), unpacked into `<dir>/engine-libs`, the editors'
   `JASPER_ENGINE_LIBS_DIR`; with archives the shard also points `JASPER_LINUX_TOOLCHAIN_DIR` at the image's
-  pinned Linux toolchain, which a prebuilt Linux link needs (S102 R8).
+  pinned Linux toolchain, which a prebuilt Linux link needs (S102 R8). A shard that got neither compiled the
+  engine for its games: its seconds stay out of the next night's plan (`mcp_timings.py nightly-shard`).
 - The compiled games (`method="compile"`) build through ccache too: their editors get
   `harness.compile_env(name)`, a user cache (where the kit's compile tree goes) at the fixed path
   `build/mcp-compile-home/<file>/`, emptied as the file's first editor starts (not as the file loads:
@@ -1428,7 +1429,9 @@ so the times have to be right:
   file's tests without a time of their own share what its seconds leave (a test split since the
   refit keeps the file's total), at least the file's default when some are timed. Then the nightly's
   per-test seconds (the `mcp-timings` cache) for the files it lacks, then its default a test (the
-  suite's mean). The nightly plans by its own seconds alone: its shards build the games a PR's skip.
+  suite's mean). The nightly plans by its own seconds alone: its shards build the games a PR's skip. A
+  shard that compiled the engine records none (above), and `mcp_timings.py nightly-merge` keeps the
+  earlier nights' seconds of the tests it ran.
   An unreadable file is left out, and the report's fallbacks say so.
 - **The refit**: `mcp-timings-refit.yml`, daily and on demand, runs `tools/ci/mcp_timings.py fetch`
   (the `mcp.json` of the newest 20 ci.yml runs of this repository's own branches, and which shards ran on
@@ -1445,7 +1448,9 @@ so the times have to be right:
   queue) beats by more than the added shards cost: 35 s each on Namespace, all it adds from queued to
   finished, and 15 s on free
   `ubuntu-latest` (`hybrid_shard_cost`); the nightly counts 4 min. Once the longest chunk sets the length,
-  more shards save nothing.
+  more shards save nothing, but the nightly still plans enough that the other chunks average an hour a shard
+  (`NIGHTLY_SHARD_SECONDS`): one chunk of 137 min once filled seven shards to 137 min each, and one of them
+  passed its 180 min.
 - **A long test** is a piece no plan splits: the Title Art library's gate (52 to 103 min as one test)
   runs as `test_gate_<k>_of_8`.
 
@@ -1937,7 +1942,10 @@ it; the next run's `changes` reads it.
   checks (`JASPER_MCP_HEAP_CHECK=1`: the `glibc.malloc.check=3` and `perturb` tunables, `libc_malloc_debug.so`
   preloaded; `tools/mcp/harness.py` `heap_check_env`), so heap damage aborts where it happens; no other run has them. A failure opens or updates the issue
   labelled `nightly`, and the first green run of `main` closes it. When `main` moved, it publishes the prerelease `nightly-YYYYMMDD` (the newest 5
-  are kept); the slow lanes do not hold it back.
+  are kept); the slow lanes do not hold it back. When `decide` ends without an answer no other lane starts. A lane
+  that runs a release editor is skipped when the release did not build it, and the report's "How the jobs ended"
+  lists every failed or cancelled job, the first to end first, with GitHub's own error
+  (`tools/ci/report.py job-errors`): the first is usually the cause of the others.
 - **Who starts the scheduled workflows**: GitHub's `schedule` is best effort (a 03:17 nightly fired 10 h late,
   the next not at all), so a cron job on the CI host (`trigger-scheduled.sh`, outside the repository) dispatches
   `nightly.yml` (03:17 UTC), `mcp-timings-refit.yml` (05:43 UTC) and `images.yml` (Mondays 04:41 UTC) on `main` at
@@ -2154,7 +2162,7 @@ PR or in the queue, about 100 in the nightly).
   title golden ledger compares the merge commit with its base) and the nightly's and the release's
   build jobs (every commit and tag for `git describe`, `filter: blob:none`: the history without the
   old file contents).
-  A whole-tree checkout of `ci.yml` gives up on a download under 1 MB/s for 30 s and fetches again
+  A whole-tree checkout of `ci.yml` and `nightly.yml` gives up on a download under 1 MB/s for 30 s and fetches again
   (`checkout-guard`): GitHub now and then sends one over 9 to 26 min instead of 10 s. After three slow tries
   a second checkout step (`checkout-last`) fetches without the limit; if it fails, the job does.
 

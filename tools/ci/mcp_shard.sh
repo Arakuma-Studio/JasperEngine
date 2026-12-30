@@ -6,7 +6,8 @@
 # none, MCP_WORKERS overrides), without the uncommitted default fixture
 # (the CI suite needs none: run_tests.py's ci_files guard), with the MCP suite's slow opt-ins on (the
 # real player builds), then gates the results with tools/ci/mcp_gate.py. Writes
-# build/test-results/mcp.json and build/test-results/mcp-test-seconds.json.
+# build/test-results/mcp.json and build/test-results/mcp-test-seconds.json (mcp-test-seconds-cold.json, which the next
+# plan does not read, for a nightly shard that compiled the engine itself: tools/ci/mcp_timings.py nightly-shard).
 #
 # tools/build.sh mcp-tests cannot run a plan without the fixture: MCP_SUITE=ci passes --suite ci,
 # which run_tests.py refuses with --plan, and MCP_SUITE=all requires the fixture. So this runs the
@@ -96,6 +97,11 @@ WORKERS="${MCP_WORKERS:-$(python3 -I -c 'import json, sys; print(max(1, int(json
 JASPER_SLOW_BUILD="${JASPER_SLOW_BUILD:-$SLOW_BUILD}" JASPER_SLOW_TESTS=1 tools/build.sh exec linux env -u JASPER_FIXTURE JASPER_MCP_CRASH_DIR="$CRASH_DIR" JASPER_MCP_LOG_DIR="$LOG_DIR" \
     JASPER_MCP_GRAPHICS_RECORD=build/test-results/mcp-build-ids.txt dbus-run-session -- tools/mcp/run-tests.sh --plan "$PLAN" -j "$WORKERS" --json build/test-results/mcp.json || status=$?
 echo "mcp_shard: run_tests.py exited $status"
+# (a record: never the shard's failure)
+if [[ "$LANE" == nightly ]]; then
+    python3 -I tools/ci/mcp_timings.py nightly-shard --seconds build/test-results/mcp-test-seconds.json \
+        ${JASPER_MCP_RELEASE_PLAYERS:+--players "$JASPER_MCP_RELEASE_PLAYERS"} || echo "mcp_shard: the seconds were not checked" >&2
+fi
 python3 tools/ci/mcp_gate.py --json build/test-results/mcp.json --allowed tools/ci/mcp-allowed-skips.txt \
     --plan "$PLAN" --lane "$LANE" || exit 1
 # (a failed test or a crash makes the gate fail above; any other exit of the runner is a failure too)
