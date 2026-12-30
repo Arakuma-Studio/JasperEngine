@@ -121,6 +121,7 @@ namespace jasperengine {
         static std::vector<AppliedDeviceOverride> getAppliedOverrides();
 
     private:
+        friend class DeviceQualityScope;
         static std::atomic<uint32_t> revision;
         static void changed();
         static void rebuild();

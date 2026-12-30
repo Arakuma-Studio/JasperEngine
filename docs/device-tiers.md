@@ -135,12 +135,36 @@ Next to the table:
 The Game view toolbar's **Device** menu: Auto, Low, Medium, High or Ultra, a platform (Windows,
 macOS, Linux, Android, iOS or Web; Auto is the simulated phone's, else this computer's) and a thermal
 state (This Machine, Nominal, Fair, Serious, Critical). In Play the chosen tier's overrides apply, from
-the table of the platform's family. With no tier too, Play takes the quality the project gives that
+the table of the platform's family. Auto is what an exported game does there: the project's Forced Tier of
+that family, else the tier the simulated phone detects from its GPU, else none. With no tier too, Play takes the quality the project gives that
 platform: shadow tier, Light Mode's Automatic, Atmosphere Quality, Foliage Quality and Distance,
 Terrain Quality, Mobile PBR Tier, HTML UI MSAA's Auto and Realtime 3D Quality (`Device::getQualityPlatform`;
 a game always reads its own platform). It is the platform's quality, not its GPU or speed. The Stats
 overlay shows the tier in effect, the platform and the thermal state. Play's end
 ends the simulation; the toolbar keeps its choice for the next Play.
+
+Beside the menu, a label says what that changes: `Full quality` with nothing simulated, or for example
+`As Android: 14 differences`. It opens **Window > General > Device Preview**.
+
+## Device Preview: the differences between platforms
+
+The window lists what the game does differently on the device the Game view simulates than on this
+computer: what a player notices, both values, whether Play shows it, and a button that opens the project
+setting behind it (a lock where no setting changes it). Its Platform and Tier menus are the Game view's.
+
+- **Can Be Missing** comes first: content that is refused, or not all there (a Voxel Volume over its
+  memory, particles over the budget, foliage).
+- **Changes the Game**: what the player stands on, hits or walks through.
+- **Look**, **Memory** and **Speed** follow.
+- **Show All** lists what is the same too.
+
+A setting left at its default means a value per platform (shadows, foliage, fog, budgets): the row shows
+the one of the platform. The values come from the functions the engine itself asks, so the list and the
+game agree. It cannot show the device's speed, driver differences, or features its GPU lacks: test those
+on the device.
+
+A new per-platform default in the engine needs a row in `editor/device/DeviceDifferences.cpp`; a unit test
+fails for a project setting with a value per platform and no row.
 
 ## Thermal response
 

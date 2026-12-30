@@ -32,6 +32,9 @@ namespace jasperengine::editor {
 
     class GameWindow {
     private:
+        void drawDeviceTierItems();
+        // a choice of the simulated device
+        void simulationItem(const char* name, int& field, int value);
         // the frame rate the game last ran at (statsFrameRate)
         float playedFrameRate = 0.0f;
         std::string inputBlockedReason;
@@ -138,7 +141,6 @@ namespace jasperengine::editor {
         // the Device menu's Custom..., Tilt... and language popups
         void drawDevicePopups();
         // Tier: Auto | Low | Medium | High | Ultra, its platform family and thermal state (S56)
-        void drawDeviceTierItems();
         std::string aspectName(int index) const;
         void drawAspectItems();
         void drawScaleSlider(const char* label, bool pixelPerfect);
@@ -238,9 +240,11 @@ namespace jasperengine::editor {
         // the Game view fills the editor now (maximized in the last show())
         bool isMaximizedNow() const { return maximizedShown; }
         // what Play simulates of the device (Device::setSimulation, applied each frame of Play):
-        // the toolbar's Device Tier, platform (Auto: the simulated phone's, else none) and
-        // thermal state
+        // the toolbar's Device Tier, platform and thermal state (gameViewSimulation)
         DeviceSimulation getDeviceSimulation() const;
+        // the rows of the Tier menu's two choices, for the Device Preview window's menus too
+        void drawDeviceTierChoices();
+        void drawDevicePlatformItems();
         // the toolbar's Input Scheme menu: "auto", "keyboard_mouse", "gamepad" or "touch" kept in
         // the workspace and forced at Play start (at once during Play); false for another name
         static bool chooseInputScheme(Project* project, const std::string& scheme);
