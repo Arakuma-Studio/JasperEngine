@@ -59,7 +59,7 @@ namespace jasperengine::nav {
 
     // What a Follow surface bakes round its focus. Its settings and the World's tile size alone
     // decide it, never where the focus is, so it stays the same all through a walk.
-    struct NavFollowPlan {
+    struct JASPERENGINE_API NavFollowPlan {
         // only the navmesh tiles round the focus: whole World tiles do not fit one navmesh
         bool nearOnly = false;
         // nearOnly: half the side of the square baked round the focus, and how far the focus moves
@@ -69,8 +69,16 @@ namespace jasperengine::nav {
         float step = 0.0f;
         // the tile pool the navmesh needs wherever it goes (NavBakeInput::reserveTiles)
         int64_t reserveTiles = 0;
-        // neither fits: what is too large, and the values that would do
-        std::string error;
+        // neither fits: a bake is refused
+        bool fits = true;
+        // what is too large, and the values that would do; empty where it fits. It searches for them, so
+        // only a bake and the Inspector ask, never the fixed tick
+        std::string error() const;
+
+        // what it was planned from
+        float radius = 0.0f;
+        float cellSize = 0.0f;
+        int tileCells = 0;
     };
     JASPERENGINE_API NavFollowPlan planFollow(float radius, float worldTileSize, float cellSize, int tileCells);
 

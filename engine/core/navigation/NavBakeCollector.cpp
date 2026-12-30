@@ -835,8 +835,8 @@ namespace {
         std::shared_ptr<TerrainWorldSystem> worlds = scene->findSystem<TerrainWorldSystem>();
         // a Radius no navmesh holds, refused before its tiles are loaded
         NavFollowPlan plan;
-        if (NavBakeCollector::followPlanOf(scene, surface, plan) && !plan.error.empty()) {
-            error = plan.error;
+        if (NavBakeCollector::followPlanOf(scene, surface, plan) && !plan.fits) {
+            error = plan.error();
             return false;
         }
         if (surface.collectObjects == NavCollectObjects::VOLUME || !worlds)

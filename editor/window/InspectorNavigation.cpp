@@ -272,13 +272,13 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
         const nav::NavBuildConfig config = nav::NavBakeCollector::configOf(scene, surface);
         nav::NavFollowPlan follow;
         if (nav::NavBakeCollector::followPlanOf(scene, surface, follow)) {
-            if (follow.error.empty() && follow.nearOnly) {
+            if (follow.fits && follow.nearOnly) {
                 const std::string text = "Bakes only the navmesh tiles within Radius: one navmesh does not hold whole World tiles at this Voxel Size.";
                 editor::inspectornotes::dim("%s", text.c_str());
                 infoRow("followNearOnly", text);
-            } else if (!follow.error.empty() && surface.collectObjects == NavCollectObjects::VOLUME) {
+            } else if (!follow.fits && surface.collectObjects == NavCollectObjects::VOLUME) {
                 // (the input report below says it for the other modes)
-                const std::string text = "A bake would fail: " + follow.error;
+                const std::string text = "A bake would fail: " + follow.error();
                 editor::inspectornotes::warning(text);
                 infoRow("estimateError", text);
             }

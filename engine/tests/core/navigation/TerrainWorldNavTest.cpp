@@ -512,7 +512,7 @@ TEST(TerrainWorldNavPlan, SettingsDecide) {
                 for (const int cells : {32, 48, 64, 128, 256}) {
                     SCOPED_TRACE(testing::Message() << radius << " m, World tiles " << worldTile << " m, voxels " << cell << " m, tiles " << cells);
                     const nav::NavFollowPlan plan = nav::planFollow(radius, worldTile, cell, cells);
-                    if (!plan.error.empty()) continue;
+                    if (!plan.fits) continue;
                     EXPECT_TRUE(pool(plan, cells));
                     if (plan.nearOnly) {
                         EXPECT_GE(plan.reach, radius + plan.step) << "all of the Radius is baked when a step starts";
@@ -528,16 +528,16 @@ TEST(TerrainWorldNavPlan, SettingsDecide) {
     // an untouched surface on an untouched World
     const nav::NavFollowPlan defaults = nav::planFollow(128.0f, 512.0f, 0.5f / 3.0f, 64);
     EXPECT_TRUE(defaults.nearOnly);
-    EXPECT_EQ(defaults.error, "");
+    EXPECT_EQ(defaults.error(), "");
 
     // neither fits: the values it names are the first that do
     const nav::NavFollowPlan large = nav::planFollow(400.0f, 512.0f, 0.5f / 3.0f, 64);
-    EXPECT_EQ(large.error, "Surface too large: a Radius of 400 m has too many voxels of 0.167 m for one navmesh; set Radius to 187 m or less, or "
+    EXPECT_EQ(large.error(), "Surface too large: a Radius of 400 m has too many voxels of 0.167 m for one navmesh; set Radius to 187 m or less, or "
                            "Voxel Size to 0.36 m or more");
-    EXPECT_EQ(nav::planFollow(187.0f, 512.0f, 0.5f / 3.0f, 64).error, "");
-    EXPECT_NE(nav::planFollow(188.0f, 512.0f, 0.5f / 3.0f, 64).error, "");
-    EXPECT_EQ(nav::planFollow(400.0f, 512.0f, 0.36f, 64).error, "");
-    EXPECT_NE(nav::planFollow(400.0f, 512.0f, 0.35f, 64).error, "");
+    EXPECT_TRUE(nav::planFollow(187.0f, 512.0f, 0.5f / 3.0f, 64).fits);
+    EXPECT_FALSE(nav::planFollow(188.0f, 512.0f, 0.5f / 3.0f, 64).fits);
+    EXPECT_TRUE(nav::planFollow(400.0f, 512.0f, 0.36f, 64).fits);
+    EXPECT_FALSE(nav::planFollow(400.0f, 512.0f, 0.35f, 64).fits);
 }
 
 // A surface whose whole World tiles fit one navmesh bakes what it did before Radius could cut them:
