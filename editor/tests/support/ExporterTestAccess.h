@@ -177,6 +177,24 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // the asset copy of an export of `mode` for `platform` whose build holds only `scenes`, cooked first as an
+        // export cooks them; the warnings it gave and its error
+        static bool copyAssetsFor(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, ExportMode mode, BuildPlatform platform,
+                                  const std::set<uint32_t>& scenes, std::vector<BuildWarning>& warnings, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = mode;
+            exporter.config.platform = platform;
+            exporter.config.assetsDir = project->getAssetsPath();
+            exporter.config.targetDir = targetDir;
+            exporter.resetResult();
+            if (!cook::SceneCooker::cookProject(project, exporter.cookedFiles, exporter.cookedPrefabs, error, &scenes)) return false;
+            const bool ok = exporter.copyAssets();
+            warnings = exporter.getResult().warnings;
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // a source export's AppIcon set (appIconSetDir, the template's copy) with the project's icons
         static bool writeAppleAppIcon(Exporter& exporter, Project* project, const std::filesystem::path& appIconSetDir, std::string& error) {
             exporter.project = project;

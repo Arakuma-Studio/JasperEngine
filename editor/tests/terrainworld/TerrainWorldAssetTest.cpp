@@ -8,24 +8,40 @@
 
 #include "asset/AssetType.h"
 #include "asset/AssetTypes.h"
+#include "Exporter.h"
+#include "Project.h"
+#include "Scene.h"
+#include "component/TerrainWorldComponent.h"
+#include "component/Transform.h"
 #include "cook/TerrainWorldCooker.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "terrain/world/TerrainTileFormat.h"
 #include "terrain/world/TerrainWorldData.h"
 #include "terrainworld/TerrainWorldFiles.h"
+#include "terrainworld/TerrainWorldPanel.h"
 #include "util/AssetDatabase.h"
 
+#include "support/EditorTestSupport.h"
+#include "support/ExporterTestAccess.h"
+#include "support/TestTempDir.h"
+
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <random>
 #include <sstream>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace TerrainWorldAssetTest_cpp {
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
 using namespace jasperengine::terraincore;
+using jasperengine::test::TestTempDir;
 namespace fs = std::filesystem;
 
 namespace {
@@ -211,17 +227,94 @@ TEST(TerrainWorldCook, DeterministicPackAndSeamRepair) {
     EXPECT_EQ(second.seamRepairs, 1);
 }
 
-TEST(TerrainWorldCook, WebLimits) {
-    TerrainWorldAssetScratchDir dir;
-    WorldManifest manifest = smallManifest(512);
+// A game refuses to start a world whose tiles are past its platform's limit (TerrainWorldRuntime::start),
+// so an export for it stops when a shipped scene uses one. Red before: a prebuilt build checked nothing
+// (only the compiled web export did), and shipped a game without ground. The limits are the runtime's
+// own (worldPlatformBudget), so the sizes here follow them
+TEST(TerrainWorldExport, ATargetThatCannotRunAUsedWorldFailsTheExport) {
+    editor::test::ensureEngine();
+    TestTempDir dir("terrain-world-targets");
+    TestTempDir::write(dir / "game/project.yaml", "name: Worlds\nassetsDir: assets\nluaDir: scripts\n");
+    const int webLimit = terrainWorldMaxTileQuads(BuildPlatform::Web);
+    const int desktopLimit = terrainWorldMaxTileQuads(BuildPlatform::Linux);
+    ASSERT_LT(webLimit, desktopLimit);
     std::string error;
-    const fs::path folder = dir.path / "Big.terrainworld";
-    ASSERT_TRUE(createWorldFolder(folder, manifest, {TileCoord(0, 0)}, error)) << error;
-    TerrainWorldCookReport report;
-    EXPECT_FALSE(TerrainWorldCooker::cook(folder, dir.path / "web" / "Big.terrainworld", true, report, error));
-    EXPECT_NE(error.find("256"), std::string::npos) << error;
-    // desktop takes it
-    EXPECT_TRUE(TerrainWorldCooker::cook(folder, dir.path / "desktop" / "Big.terrainworld", false, report, error)) << error;
+    for (const auto& [name, quads] : {std::pair<const char*, int>{"Fits", webLimit}, {"Large", webLimit * 2}, {"Largest", desktopLimit}, {"Unused", webLimit * 2}}) {
+        WorldManifest manifest = smallManifest(quads);
+        ASSERT_TRUE(createWorldFolder(dir / "game/assets" / (std::string(name) + ".terrainworld"), manifest, {TileCoord(0, 0)}, error)) << error;
+    }
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "game", false));
+    std::map<std::string, uint32_t> scenes;
+    for (const std::string name : {"Fits", "Large", "Largest"}) {
+        const uint32_t id = project.createSceneNow(name, SceneType::SCENE_3D, {}, false, UnsavedChoice::Discard);
+        SceneProject* sceneProject = project.getScene(id);
+        Scene* scene = sceneProject->scene;
+        const Entity world = scene->createEntity();
+        sceneProject->entities.push_back(world);
+        scene->addComponent<Transform>(world, Transform{});
+        TerrainWorldComponent component;
+        component.enabled = false;      // the reference is what ships; no runtime is made here
+        component.worldData = AssetRef(name + ".terrainworld");
+        scene->addComponent<TerrainWorldComponent>(world, component);
+        scenes[name] = id;
+    }
+    // the export of the build whose only scene is `scene`
+    auto exported = [&](const std::string& scene, ExportMode mode, BuildPlatform platform, std::vector<BuildWarning>& warnings) {
+        Exporter exporter;
+        std::string failure;
+        const bool ok = ExporterTestAccess::copyAssetsFor(exporter, &project, dir / "export", mode, platform, {scenes.at(scene)}, warnings, failure);
+        EXPECT_EQ(ok, failure.empty()) << failure;
+        return failure;
+    };
+    const std::map<std::string, int> sizes = {{"Fits", webLimit}, {"Large", webLimit * 2}, {"Largest", desktopLimit}};
+    for (const auto& [mode, platform] : {std::pair{ExportMode::Player, BuildPlatform::Web}, {ExportMode::Web, BuildPlatform::Web}, {ExportMode::Player, BuildPlatform::Android},
+                                         {ExportMode::Player, BuildPlatform::IOS}, {ExportMode::Player, BuildPlatform::Windows}}) {
+        const int limit = terrainWorldMaxTileQuads(platform);
+        for (const auto& [scene, quads] : sizes) {
+            const std::string where = scene + " (" + std::to_string(quads) + ") on " + buildPlatformName(platform);
+            std::vector<BuildWarning> warnings;
+            const std::string failure = exported(scene, mode, platform, warnings);
+            if (quads <= limit) {
+                EXPECT_EQ(failure, "") << where;
+                continue;
+            }
+            for (const std::string& part : {scene + ".terrainworld has tiles of " + std::to_string(quads) + " quads", std::to_string(limit) + " on " + buildPlatformName(platform),
+                                            "make it again with " + std::to_string(limit) + " or less"})
+                EXPECT_NE(failure.find(part), std::string::npos) << where << ", " << part << ": " << failure;
+        }
+    }
+    auto named = [](const std::vector<BuildWarning>& warnings, const std::string& world, const std::string& text) {
+        return std::count_if(warnings.begin(), warnings.end(), [&](const BuildWarning& warning) {
+            return warning.code == "W-TERRAIN-WORLD-TILE-SIZE" && warning.message.find(world + ".terrainworld has") != std::string::npos &&
+                   warning.message.find(text) != std::string::npos;
+        });
+    };
+    const std::string webText = std::to_string(webLimit) + " on web";
+    // a world no shipped scene uses ships as before, named in a warning: that game works
+    std::vector<BuildWarning> warnings;
+    EXPECT_EQ(exported("Fits", ExportMode::Player, BuildPlatform::Web, warnings), "");
+    EXPECT_EQ(named(warnings, "Unused", webText), 1);
+    EXPECT_EQ(named(warnings, "Fits", ""), 0);
+    // a source project opens on every platform: said, not refused
+    warnings.clear();
+    EXPECT_EQ(exported("Large", ExportMode::SourceCode, hostBuildPlatform(), warnings), "");
+    EXPECT_EQ(named(warnings, "Large", webText), 1);
+    editor::test::closeProject(project);
+}
+
+TEST(TerrainWorldExport, TheDialogsNameEachTargetsLimit) {
+    const int webLimit = terrainWorldMaxTileQuads(BuildPlatform::Web), desktopLimit = terrainWorldMaxTileQuads(BuildPlatform::Linux);
+    const uint8_t web = ProjectSettings::targetPlatformBit(BuildPlatform::Web), linuxOnly = ProjectSettings::targetPlatformBit(BuildPlatform::Linux);
+    const TerrainWorldTileSizeNote note = terrainWorldTileSizeNote(desktopLimit, ProjectSettings::allTargetPlatforms);
+    EXPECT_EQ(note.limits.rfind("Largest tiles: " + std::to_string(desktopLimit) + " on Windows, Linux, macOS, iOS", 0), 0u) << note.limits;
+    EXPECT_NE(note.limits.find(std::to_string(webLimit) + " on Web"), std::string::npos) << note.limits;
+    EXPECT_NE(note.limits.find("Android"), std::string::npos) << note.limits;
+    EXPECT_NE(note.problem.find("Web refuse a world with tiles of " + std::to_string(desktopLimit) + " quads."), std::string::npos) << note.problem;
+    EXPECT_EQ(terrainWorldTileSizeNote(webLimit * 2, web).problem, "Builds for Web refuse a world with tiles of " + std::to_string(webLimit * 2) + " quads.");
+    EXPECT_EQ(terrainWorldTileSizeNote(desktopLimit, linuxOnly).problem, "") << "no target of the project";
+    EXPECT_EQ(terrainWorldTileSizeNote(webLimit, ProjectSettings::allTargetPlatforms).problem, "");
 }
 
 }  // namespace TerrainWorldAssetTest_cpp
