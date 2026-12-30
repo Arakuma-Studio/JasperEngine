@@ -276,14 +276,17 @@ class CoveredClick(unittest.TestCase):
 
     NOTICE = {"items": [{"window_rect": {"x": 1050, "y": 820, "width": 540, "height": 40}}]}
 
-    def press(self, point: tuple[int, int], answers: list[dict]) -> tuple[list[str], int]:
+    def press(self, point: tuple[int, int], answers: list[dict], method: str = "press", **args) -> tuple[list[str], int]:
         """What the press sent, and how many of the lookups' answers it took."""
         ui = object.__new__(ui_input.Ui)
         ui.origin, ui.last_release, ui.buttons_down = (10, 20), 0.0, set()
         sent, left = [], list(answers)
+        picker = args.get("settle") is False
         ui.xdo = lambda *args: sent.append(" ".join(args)) or ""
 
         async def call(tool, **args):
+            if picker and "mouseup 1" in sent:
+                raise harness.TestFailure(f"{tool} after the release: a file picker holds the editor")
             if tool == "editor_status":
                 return {"windows": {"focused": "Inspector"}}
             if args.get("window") == ui_input.HANG_NOTICE:
@@ -296,7 +299,7 @@ class CoveredClick(unittest.TestCase):
         ui.ed = unittest.mock.Mock(call=call, fail=fail)
         try:
             with redirect_stdout(io.StringIO()):
-                asyncio.run(ui.press(point))
+                asyncio.run(getattr(ui, method)(point, **args))
         finally:
             self.sent = sent
         return sent, len(answers) - len(left)
@@ -304,6 +307,11 @@ class CoveredClick(unittest.TestCase):
     def test_a_press_under_the_notification_waits_until_it_is_gone(self):
         sent, asked = self.press((1264, 870), [self.NOTICE, self.NOTICE, self.NOTICE, {"items": []}])
         self.assertEqual((sent, asked), (["mousemove 1264 870", "mousedown 1"], 3))
+
+    def test_a_click_that_opens_a_file_picker_waits_too(self):
+        """and asks the editor nothing after its release: the picker refuses that"""
+        sent, asked = self.press((1264, 870), [self.NOTICE, self.NOTICE, {"items": []}], "click", settle=False)
+        self.assertEqual((sent, asked), (["mousemove 1264 870", "mousedown 1", "mouseup 1"], 2))
 
     def test_a_press_beside_it_does_not_wait(self):
         for point in ((1059, 850), (1264, 839), (1600, 850), (1264, 880)):   # (the window's origin is 10, 20)

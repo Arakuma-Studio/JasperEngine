@@ -87,6 +87,9 @@ namespace jasperengine{
         voxel::ChangeSetScheduler scheduler;
         voxel::Clipbox clipbox;
         VoxelTier tier = VoxelTier::High;
+        // reportRefusedEdit's lines, one each
+        bool sizeRefusalReported = false;
+        bool memoryRefusalReported = false;
         int lodRadius = 4;
         int levels = 1;
         float maxDraw = 0.0f;

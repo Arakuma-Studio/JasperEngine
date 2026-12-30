@@ -113,6 +113,12 @@
     [Renderer localesChanged];
 }
 
+// Project Settings > iOS > Hide Home Indicator, which both kinds of build write in the Info.plist
+- (BOOL)prefersHomeIndicatorAutoHidden
+{
+    return [[NSBundle.mainBundle objectForInfoDictionaryKey:@"JasperHideHomeIndicator"] boolValue];
+}
+
 // Screen.orientation: a fixed orientation alone, or the autorotateTo* set (Unity's
 // LandscapeLeft is UIKit's LandscapeRight). The app delegate allows every orientation, so the
 // Info.plist list only picks the launch orientation.

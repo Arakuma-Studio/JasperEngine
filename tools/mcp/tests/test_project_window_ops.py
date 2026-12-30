@@ -216,6 +216,7 @@ async def test_press_with_the_pointer_move_drags_only_that_file(ed: Editor):
     last = st["entries"][-1]["rect"]
     await ui.move(ui.at((last[0] + 4, last[1] + last[3] + 40)))
     x, y = ui.centre(entry(st, target))
+    await ui.uncovered((x, y))
     ui.xdo("mousemove", str(x), str(y), "mousedown", "1")
     ui.buttons_down.add("1")
     await ui.frames(2)

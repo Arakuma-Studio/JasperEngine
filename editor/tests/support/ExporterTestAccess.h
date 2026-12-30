@@ -7,6 +7,8 @@
 // exporter's internals
 
 #include "Exporter.h"
+#include "platform/IosProject.h"
+#include "platform/WindowsResources.h"
 #include "project/ProjectSettingsTypes.h"
 #include "project/ProjectSettings.h"
 
@@ -79,6 +81,23 @@ namespace jasperengine::editor {
             const bool ok = exporter.finalizeMacOS();
             error = exporter.getProgress().errorMessage;
             return ok;
+        }
+
+        // what a prebuilt iOS build stages its Xcode project with, and the warnings it gave
+        static platform::IosProjectSettings iosProjectSettings(Exporter& exporter, Project* project, std::vector<BuildWarning>& warnings) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.platform = BuildPlatform::IOS;
+            exporter.resetResult();
+            platform::IosProjectSettings values = exporter.iosProjectSettings();
+            warnings = exporter.getResult().warnings;
+            return values;
+        }
+        // the version resource of a prebuilt Windows build's executable
+        static platform::WindowsVersionInfo windowsVersionInfo(Exporter& exporter, Project* project) {
+            exporter.project = project;
+            exporter.settings = project;
+            return exporter.windowsVersionInfo();
         }
 
         // the modules `project`'s settings allow (the most a game of it can need)
@@ -193,6 +212,18 @@ namespace jasperengine::editor {
             warnings = exporter.getResult().warnings;
             error = exporter.getProgress().errorMessage;
             return ok;
+        }
+
+        // what an export of every scene warns about names in the wrong letter case; false when the cook fails
+        static bool nameSpellingWarnings(Exporter& exporter, Project* project, std::vector<BuildWarning>& warnings) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.resetResult();
+            std::string error;
+            if (!cook::SceneCooker::cookProject(project, exporter.cookedFiles, exporter.cookedPrefabs, error)) return false;
+            exporter.warnAssetNameSpelling();
+            warnings = exporter.getResult().warnings;
+            return true;
         }
 
         // a source export's AppIcon set (appIconSetDir, the template's copy) with the project's icons

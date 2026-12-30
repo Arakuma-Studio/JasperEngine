@@ -4,7 +4,8 @@ A project as a user creates it (its assets under assets/, Asset Stripping: Refer
 texture a sprite uses, one nothing uses, one a Lua string literal names, an FBX no scene uses, a
 folder in Always Include and one in Exclude From Build, and a custom shader. Each test exports the
 C++ source project (no compiler run) or plays, and checks what landed:
-- Referenced Only ships what the build references, Lua literals and Always Include; the Build Report
+- Referenced Only ships what the build references, Lua literals, Always Include and the project's Default
+  Font (which game.json names); the Build Report
   lists the rest with its reason, and build_project gives stripped_count / stripped_bytes;
 - Ship All Assets ships everything but the excluded folder;
 - Play start imports only the FBX files the build would ship (Ship All: every one);
@@ -53,6 +54,7 @@ PREBUILT_PLAYERS = ["glcore-development"]
 EDITOR = {"create": True, "name": "Stripping Game", "env": {"JASPER_TEST_FLAT_NEW_PROJECT": "0"}}
 
 FBX_FIXTURE = harness.REPO / "editor" / "tests" / "fixtures" / "rigged_cube.fbx"
+FONT_FIXTURE = harness.REPO / "editor" / "resources" / "titleart" / "fonts" / "bangers" / "Bangers-Regular.ttf"
 S: dict = {}
 
 LOADER = """local Loader = {}
@@ -180,8 +182,22 @@ async def test_referenced_only_ships_what_the_build_references(ed: Editor):
     """AC9: the sprite's texture, the Lua literal's and Always Include ship; the unused texture, the
     unused FBX and the excluded folder are listed with their reason"""
     await drop_editor_import(ed, ed.project / ".jasperengine" / "imported" / "models" / "unused.fbx.glb")
-    job = await source_export(ed, "export-referenced")
+    # the Default Font (#984), which only project.yaml names: the game knows it and its file ships
+    fonts = ed.project / "assets" / "fonts"
+    fonts.mkdir(parents=True, exist_ok=True)
+    (fonts / "Title.ttf").write_bytes(FONT_FIXTURE.read_bytes())
+    await ed.call("sync_files")
+    await ed.call("set_project_settings", values={"ui.default_font": "fonts/Title.ttf"})
+    try:
+        job = await source_export(ed, "export-referenced")
+    finally:
+        await ed.call("set_project_settings", values={"ui.default_font": ""})
+        (fonts / "Title.ttf").unlink()
+        await ed.call("sync_files")
     out = job["out"]
+    game = json.loads((out / "project" / "content" / "game.json").read_text())
+    ed.check_eq(game.get("ui"), {"defaultFont": "fonts/Title.ttf"}, "game.json names the Default Font")
+    ed.check((out / "project" / "assets" / "fonts" / "Title.ttf").is_file(), "the Default Font's file ships")
     textures = cooked_textures(out)
     for shipped in ("textures/used.png", "textures/lua.png", "always/extra.png"):
         ed.check_in(shipped, textures, "it ships (cooked)")

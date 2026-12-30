@@ -9,6 +9,10 @@ dllimport (JPH_SHARED_LIBRARY, which the generated CMakeLists.txt passes).
 The generated project compiles with the editor engine's ABI macros whatever JASPERENGINE_LIB_DIR
 says: a standalone configure of it with -DJASPERENGINE_LIB_DIR=<the editor's folder> has
 JASPERENGINE_EDITOR on every compile.
+
+The scripts compile against the project's copy of the engine headers, which holds only the vendored
+libraries they have an include directory for. A script that names another one, added while the
+project is open, gets it at the next build (#1447).
 """
 
 from __future__ import annotations
@@ -92,6 +96,18 @@ PhysicsLibs::PhysicsLibs(Scene* scene, Entity entity) : ScriptBase(scene, entity
 """
 
 
+# a library scripts have no include directory for, by its path from the copy's root
+OTHER_LIBRARY = """#include "PhysicsLibs.h"
+#include "libs/stb/stb_rect_pack.h"
+
+static_assert(sizeof(stbrp_rect) > 0);
+"""
+
+
+def copied_libraries(ed: Editor) -> list[str]:
+    return sorted(p.name for p in (ed.project / ".jasperengine/engine-api/libs").iterdir())
+
+
 def toolchain():
     if not (shutil.which("cmake") and (shutil.which("c++") or shutil.which("g++") or shutil.which("clang++"))):
         skip("no C++ toolchain (cmake + compiler) on PATH for the editor")
@@ -110,6 +126,13 @@ async def test_scripts_call_box2d_and_jolt(ed: Editor):
     built = await ed.call("compile_scripts", timeout_seconds=1800, timeout=1900)
     print("[physics-libs] compile_scripts:", json.dumps(built)[:1500])
     ed.check(built.get("success"), f"the script links against the engine library: {json.dumps(built)[:4000]}")
+    ed.check_eq(copied_libraries(ed), ["box2d", "joltphysics", "json", "sokol"], "the libraries in the project's engine-api")
+
+    source = next(p for p in ed.project.rglob("PhysicsLibs.cpp") if ".jasperengine" not in p.parts)
+    source.with_name("OtherLibrary.cpp").write_text(OTHER_LIBRARY)
+    built = await ed.call("compile_scripts", timeout_seconds=1800, timeout=1900)
+    ed.check(built.get("success"), f"a script includes libs/stb: {json.dumps(built)[:4000]}")
+    ed.check("stb" in copied_libraries(ed), f"every library is copied once one is named: {copied_libraries(ed)}")
 
     await ed.console_since(None, limit=1)
     r = await ed.call_raw("play", {"action": "start", "scene": scene, "timeout_seconds": 1100}, timeout=1200)

@@ -114,6 +114,7 @@
 #include "util/VersionControlFiles.h"
 #include "util/FbxImporter.h"
 #include "model/ModelAudit.h"
+#include "export/AssetNameSpelling.h"
 #include "export/AssetStripping.h"
 #include "window/CodeEditor.h"
 #include "window/ImageViewerWindow.h"
@@ -3180,6 +3181,7 @@ void editor::Project::openAssetDatabase() {
     }
     impl->assetDatabase.setReadOnly(impl->readOnlyAssets);
     impl->assetDatabase.open(impl->projectPath, relativeAssets);
+    assetnames::watch(impl->projectPath);
     impl->openAssetChanges = impl->assetDatabase.takeOpenChanges();
     impl->openAssetChangesDone = 0;
     impl->relinkAnimatorFiles(impl->assetDatabase.takeOpenMoves());
@@ -8056,6 +8058,7 @@ void editor::Project::Impl::resetConfigs() {
     modelSettings = {};
     inspectedAssets.clear();
     customResolutions.clear();
+    assetnames::unwatch(projectPath);
     projectPath.clear();
     if (!settingsSnapshot) {
         SoundEventLibrary::clear();
@@ -8214,6 +8217,43 @@ void editor::Project::Impl::stopVertexAnimatorPreviews() {
     }
 }
 
+bool editor::Project::Impl::namesOtherEngineLibrary() const {
+    const fs::path project = facade().getProjectPath();
+    std::vector<fs::path> roots = {project};
+    for (const fs::path& dir : facade().scripts().getBuildScriptDirs()) {
+        const fs::path root = (dir.is_absolute() ? dir : project / dir).lexically_normal();
+        const fs::path inside = root.lexically_relative(project.lexically_normal());
+        if (inside.empty() || *inside.begin() == "..") roots.push_back(root);
+    }
+    return engineapi::projectNamesOtherLibrary(roots, project / "CMakeLists.txt", FileUtils::getEngineDir(),
+                                               engineapi::includedLibraries(Generator::engineApiIncludeDirs()));
+}
+
+void editor::Project::Impl::syncEngineApi(const std::function<void()>& progress) {
+    const fs::path internal = facade().getProjectInternalPath();
+    const fs::path engineApiDest = internal / "engine-api";
+    const std::set<std::string> libraries = engineapi::includedLibraries(Generator::engineApiIncludeDirs());
+    // a vendored SDK bundle: only the Apple exports use it, and they read the engine folder
+    const engineapi::SyncStats stats = engineapi::sync(
+        FileUtils::getEngineDir(), engineApiDest, internal / "engine-api.sync", isEngineApiSkippedDir,
+        [&](const fs::path& relPath) { return engineapi::isApiFile(relPath, engineApiHasEveryLibrary ? nullptr : &libraries); }, progress);
+    Out::info("Synced engine API in project: %s (%d files updated, %d read, %d unchanged since the last sync, %d removed)",
+              engineApiDest.string().c_str(), stats.updated, stats.read, stats.skipped, stats.removed);
+}
+
+void editor::ProjectScripts::ensureEngineLibraryHeaders() {
+    std::lock_guard<std::mutex> lock(impl->engineApiMutex);
+    if (impl->engineApiHasEveryLibrary || !getEditorHost().shouldSyncEngineApi() || !impl->namesOtherEngineLibrary()) return;
+    safewrite::EditorInternal ownInternal(facade().getProjectInternalPath());
+    impl->engineApiHasEveryLibrary = true;
+    try {
+        impl->syncEngineApi({});
+    } catch (const std::exception& e) {
+        impl->engineApiHasEveryLibrary = false;
+        Out::error("Failed to copy engine API: %s", e.what());
+    }
+}
+
 void editor::Project::Impl::copyEngineApiToProject() {
     // the engine API snapshot and tooling live in the editor's internal folder (an MCP call's
     // deny-by-default guard refuses it otherwise: util/SafeWrite.h, EditorInternal)
@@ -8234,8 +8274,6 @@ void editor::Project::Impl::copyEngineApiToProject() {
             return;
         }
 
-        std::filesystem::path engineApiDest = facade().getProjectInternalPath() / "engine-api";
-
         // Create internal path if it doesn't exist
         if (!std::filesystem::exists(facade().getProjectInternalPath())) {
             std::error_code internalError;
@@ -8254,23 +8292,8 @@ void editor::Project::Impl::copyEngineApiToProject() {
             editor::getEditorHost().reportLoadingProgress();
         }
 
-        // The native application backends are compiled by the project's own build (see
-        // Generator::getPlatformCMakeConfig), so their implementations travel with the snapshot;
-        // everything else is header-only API.
-        auto wanted = [](const std::filesystem::path& relPath) {
-            const std::string ext = relPath.extension().string();
-            const bool isPlatformSource = !relPath.empty() && relPath.begin()->string() == "platform" &&
-                                          (ext == ".cpp" || ext == ".mm" || ext == ".m");
-            return ext == ".h" || ext == ".hpp" || ext == ".inl" || ext == ".glsl" || ext == ".frag" || ext == ".vert" || isPlatformSource;
-        };
-        // a vendored SDK bundle: only the Apple exports use it, and they read the engine folder
-        const engineapi::SyncStats stats = engineapi::sync(engineApiSource, engineApiDest, facade().getProjectInternalPath() / "engine-api.sync",
-                                                           isEngineApiSkippedDir, wanted,
-                                                           []() { editor::getEditorHost().reportLoadingProgress(); });
-        const int updatedFiles = stats.updated;
-
-        Out::info("Synced engine API in project: %s (%d files updated, %d read, %d unchanged since the last sync)",
-                  engineApiDest.string().c_str(), updatedFiles, stats.read, stats.skipped);
+        engineApiHasEveryLibrary = namesOtherEngineLibrary();
+        syncEngineApi([]() { editor::getEditorHost().reportLoadingProgress(); });
 
     } catch (const std::exception& e) {
         Out::error("Failed to copy engine API: %s", e.what());
@@ -12278,6 +12301,7 @@ bool editor::ProjectScripts::startCppReload(const std::vector<fs::path>& changed
     impl->cppReload.changed = changed;
     const fs::path buildPath = facade().getProjectInternalPath() / "build";
     FileUtils::writeIfChanged(facade().getProjectInternalPath() / "PluginGeneration.cmake", Generator::pluginGenerationCMake(impl->conector.generationCount()));
+    ensureEngineLibraryHeaders();
     impl->generator.build(facade().getProjectPath(), buildPath, impl->playBuildKit.cCompiler, impl->playBuildKit.cxxCompiler, impl->playBuildKit.generator, impl->playBuildJobs);
     Out::info("C++ reload: building the scripts (the running code stays until the build is done)");
     return true;
@@ -13802,6 +13826,7 @@ void editor::Project::Impl::runPlayStartup(const std::shared_ptr<PlaySession>& s
             // a C++ reload during this Play builds the same way
             playBuildKit = playKit;
             playBuildJobs = buildSettings.buildJobs;
+            facade().scripts().ensureEngineLibraryHeaders();
             generator.build(facade().getProjectPath(), buildPath, playKit.cCompiler, playKit.cxxCompiler, playKit.generator, buildSettings.buildJobs);
             generator.waitForBuildToComplete();
 
@@ -14468,6 +14493,7 @@ void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
     // Check Build Content in Play (scene-check-presets-build-content R12, R13): the exporter's plan,
     // cached, when the project strips anything
     PlayContentCheck::get().begin(*this, sceneProject->name);
+    assetnames::recheck();
 
     // the startup writes generated sources in the write scope of the thread that started Play
     const std::vector<fs::path> writeRoot = safewrite::Scope::currentRoots();
