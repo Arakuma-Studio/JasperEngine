@@ -322,6 +322,10 @@ bool System::isEditor(){
     return false;
 }
 
+bool System::isInBackground(bool focused, bool visible){
+    return !focused || !visible;
+}
+
 NetworkReachability System::getInternetReachability(){
     return NetworkReachability::NotReachable;
 }

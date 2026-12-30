@@ -146,6 +146,7 @@ namespace jasperengine::editor {
         float addTools(responsive::OverflowBar& bar, bool named, UIDocumentSystem* playedDocuments, uint32_t playedSceneId, float room);
         // Transition ▾ (S48 R40): plays a screen transition over the view, edit mode or Play
         void drawTransitionItems();
+        void drawAppStateItems();
         void drawContent(uint32_t sceneId);
         void createMainCamera(const SceneProject& sceneProject);
         void drawStats(ViewOverlays& overlays, const SceneProject* sceneProject);

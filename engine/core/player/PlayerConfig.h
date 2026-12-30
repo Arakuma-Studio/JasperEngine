@@ -80,6 +80,8 @@ namespace jasperengine::player {
         bool dynamicBatching = true;
         // Player > Pause On Focus Loss
         bool pauseOnFocusLoss = false;
+        // Player > Run In Background (desktops)
+        bool runInBackground = true;
         std::string icon;                  // content-relative PNG ("icon.png"), the window icon
         std::string storageId;
 

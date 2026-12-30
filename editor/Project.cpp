@@ -4231,6 +4231,7 @@ editor::PlayerSettings editor::ProjectSettings::getPlayerSettings() const{
     settings.keepScreenOn = impl->presentationSettings.keepScreenOn;
     settings.targetFrameRate = impl->presentationSettings.targetFrameRate;
     settings.pauseOnFocusLoss = impl->presentationSettings.pauseOnFocusLoss;
+    settings.runInBackground = impl->presentationSettings.runInBackground;
     settings.dynamicBatching = impl->dynamicBatching;
     settings.defaultLanguage = impl->localizationSettings.effectiveDefault();
     settings.localization = !l10n::findOwners(facade().getProjectPath()).empty();
@@ -4252,6 +4253,7 @@ editor::PlayerSettings editor::ProjectSettings::getPlayerSettings() const{
 
 void editor::Project::applyPresentationSettings(){
     // what an earlier Play changed (focus, pause, frame rate) does not carry over
+    Engine::setRunInBackgroundDefault(impl->presentationSettings.runInBackground);
     Engine::resetApplicationState();
     editor::Platform::resetPlayRecords();
     Engine::setVSyncCount(impl->vsyncEnabled ? 1 : 0);

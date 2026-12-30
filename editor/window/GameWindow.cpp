@@ -799,6 +799,30 @@ namespace {
 
 }
 
+// what the system does to a running game: the same states as send_input {type: "app"}
+void editor::GameWindow::drawAppStateItems() {
+    const bool inBackground = Engine::isPausedByApp();
+    if (ImGui::MenuItem("Lose Focus", nullptr, !Engine::isFocused() && !inBackground, !inBackground)) Platform::simulateFocus(!Engine::isFocused());
+    ImGui::SetItemTooltip("Another window or a system dialog has the focus: onFocus(false). With Project Settings > Player > Run In "
+                          "Background off, a desktop game pauses until it is back");
+    if (ImGui::MenuItem("Send to Background", nullptr, inBackground, !Platform::isViewLostSimulated())) {
+        if (inBackground) {
+            Engine::systemResume();
+            Platform::simulateFocus(true);
+        } else {
+            Engine::systemPause();
+        }
+    }
+    ImGui::SetItemTooltip("The player switches to another app or tab, as on phones and the web: onFocus(false), onPause, and the game "
+                          "stands still. Choose it again to come back: onResume, onFocus(true)");
+    if (ImGui::MenuItem("Hide Window", nullptr, Platform::isGameHiddenSimulated())) Platform::setGameHiddenSimulated(!Platform::isGameHiddenSimulated());
+    ImGui::SetItemTooltip("A minimized desktop window: onVisibilityChanged(false), the game updates without drawing (with Run In Background "
+                          "off it pauses)");
+    ImGui::Separator();
+    if (ImGui::MenuItem("Low Memory Warning")) Engine::systemLowMemory();
+    ImGui::SetItemTooltip("Engine.onLowMemory, then Device.onLowMemory after the engine cleared its caches");
+}
+
 void editor::GameWindow::drawTransitionItems() {
     using namespace jasperengine::pixelart;
     const TransitionDefaults& defaults = ScreenTransition::getDefaults();
@@ -1307,6 +1331,16 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
              "Tiers), the platform family whose table it reads and the thermal state the game sees. Auto applies no "
              "tier in the editor; this machine detects " + (detection.detected ? detection.reason : std::string("nothing yet")) + ".",
              [this] { drawDeviceTierItems(); });
+
+    // the game's window without the focus, in the background or hidden
+    {
+        const bool playing = project->isPlaySessionActive();
+        const bool away = playing && (!Engine::isFocused() || Engine::isPaused() || Platform::isGameHiddenSimulated());
+        addMenu(ICON_FA_WINDOW_RESTORE "##GameAppState", "##GameAppStateMenu", "App State", away,
+                playing ? "App State: take the focus from the running game, send it to the background or hide its window"
+                        : "App State: take the focus from the running game, send it to the background or hide its window (in Play)",
+                away ? 62 : 29, playing, [this] { drawAppStateItems(); });
+    }
 
     // S48 R40: a screen transition played over the view
     addMenu(ICON_FA_CIRCLE_HALF_STROKE "##GameTransition", "##GameTransitionMenu", "Transition", jasperengine::pixelart::ScreenTransition::isActive(),
