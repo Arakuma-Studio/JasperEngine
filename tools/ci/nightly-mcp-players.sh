@@ -18,14 +18,15 @@
 # {"version", "from", "archives": {<id>: "archives/<file>"}, "engine_libs": {<id>: "engine-libs/<id>"}, "why"},
 # an id it could not fetch left out and "why" saying so. A run's artifact is waited for until it is there, its
 # Players (Linux <backend>) job ended without it, or MCP_PLAYERS_WAIT_MINUTES passed (default 60: the full one
-# comes about 20 min into the job, and a shard that falls back to its own build still ends inside its 180; polled
-# every MCP_PLAYERS_POLL seconds, default 30). gh on the host (GITHUB_REPOSITORY, GH_TOKEN). Exit 0 with
-# status.json written (an archive missing is the tests' fallback, a build, not a failure), 2 on bad arguments.
+# comes about 20 min into the job; a shard that builds its own instead compiles the engine beside its tests, which
+# took 2 to 3 hours in run 52287345682), polled every MCP_PLAYERS_POLL seconds (default 30). gh on the host
+# (GITHUB_REPOSITORY, GH_TOKEN). Exit 0 with status.json written (an archive missing is the tests' fallback, a build,
+# not a failure), 2 on bad arguments.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$ROOT"
 
-usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
+usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
 say() { echo "nightly-mcp-players: $*" >&2; }
 
 [[ $# -ge 3 ]] || usage
