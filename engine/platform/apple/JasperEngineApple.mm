@@ -854,6 +854,14 @@ float JasperEngineApple::getScreenDpi(){
 #endif
 }
 
+double JasperEngineApple::getAudioOutputLatency(){
+#if TARGET_OS_IPHONE
+    return [AVAudioSession sharedInstance].outputLatency;
+#else
+    return 0.0;
+#endif
+}
+
 float JasperEngineApple::getRefreshRate(){
 #if TARGET_OS_IPHONE
     const NSInteger fps = [UIScreen mainScreen].maximumFramesPerSecond;

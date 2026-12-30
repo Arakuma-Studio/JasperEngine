@@ -1332,4 +1332,19 @@ TEST(SoloudOutput, StartingItAgainKeepsNoThreadKeyAndNoFile) {
 }
 #endif
 
+// AAudio's timestamp (AudioSystem::getSystemLatency on Android): how long until the next written
+// frame is heard
+TEST(SoloudPatches, ATimestampGivesTheOutputDelay) {
+    const long long second = 1000000000LL;
+    // frame 48000 was heard 10 ms ago, 57600 are written: 200 ms ahead, less the 10
+    EXPECT_NEAR(SoLoud::miniaudio_timestamp_latency(57600, 48000, 7 * second, 7 * second + 10000000, 48000), 0.19, 1e-9);
+    // a presentation time still to come adds
+    EXPECT_NEAR(SoLoud::miniaudio_timestamp_latency(48480, 48000, 7 * second + 5000000, 7 * second, 48000), 0.015, 1e-9);
+    // senseless ones: more heard than written, a position of another clock, no rate, a delay past 5 s
+    EXPECT_EQ(SoLoud::miniaudio_timestamp_latency(100, 48000, 0, 0, 48000), 0.0);
+    EXPECT_EQ(SoLoud::miniaudio_timestamp_latency(48480, 48000, 0, 7 * second, 48000), 0.0);
+    EXPECT_EQ(SoLoud::miniaudio_timestamp_latency(48480, 48000, 0, 0, 0), 0.0);
+    EXPECT_EQ(SoLoud::miniaudio_timestamp_latency(480000, 0, 0, 0, 48000), 0.0);
+}
+
 }  // namespace SoloudPatchesTest_cpp

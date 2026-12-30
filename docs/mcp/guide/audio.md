@@ -250,7 +250,9 @@ lowpass:setParameter("cutoff", 525, 0.9)
   it now (the output latency taken off).
 - **A rhythm game's clock**: `AudioSystem.getDspTime()` (seconds mixed so far) and `AudioSystem.getOutputLatency()`;
   `src:playScheduled(AudioSystem.getDspTime() + 0.1)` on every stem starts them on the same sample, and
-  `src:getPlaybackTime()` is the song position to judge hits against.
+  `src:getPlaybackTime()` is the song position to judge hits against. On a Bluetooth headset the player hears it later:
+  start from `AudioSystem.outputOffset = AudioSystem.getSystemLatency()`, let the player correct it in a calibration
+  screen (tap to a click; the mean error is added to the offset) and save it. The system reports it only on some platforms.
 - `AudioSource.playClipAtPoint(scene, path, position [, volume [, group]])` plays a clip at a world
   position (3D against the scene's camera, logarithmic rolloff) without a GameObject; it belongs to
   `scene` and stops with it.

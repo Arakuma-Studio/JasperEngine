@@ -638,6 +638,14 @@ namespace SoLoud
 	int miniaudio_playback_stopped();
 	// starts it again, not from a miniaudio callback; 1 when it runs
 	int miniaudio_playback_start();
+	// seconds from a frame given to the device to the speaker as the system measures them (AAudio's
+	// stream timestamps: a Bluetooth headset's delay is in them), the device's own buffer included;
+	// 0 where the backend does not know
+	double miniaudio_playback_measured_latency();
+	// that figure from a stream's timestamp: frame aFramePosition is heard at aPresentedNs, and the
+	// next frame written is number aFramesWritten; both times on one clock. 0 for a senseless one
+	double miniaudio_timestamp_latency(long long aFramesWritten, long long aFramePosition, long long aPresentedNs,
+	                                   long long aNowNs, unsigned int aSamplerate);
 };
 
 #endif

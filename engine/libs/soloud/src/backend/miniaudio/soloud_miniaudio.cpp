@@ -31,6 +31,18 @@ distribution.
 #include <TargetConditionals.h>
 #endif
 
+// JasperEngine patch: the output delay of a stream timestamp (soloud.h)
+double SoLoud::miniaudio_timestamp_latency(long long aFramesWritten, long long aFramePosition, long long aPresentedNs,
+                                           long long aNowNs, unsigned int aSamplerate)
+{
+    if (aSamplerate == 0 || aFramePosition < 0 || aFramesWritten < aFramePosition)
+        return 0.0;
+    const double ahead = (double)(aFramesWritten - aFramePosition) / (double)aSamplerate;
+    const double latency = ahead - (double)(aNowNs - aPresentedNs) * 1e-9;
+    // a stream that just started or changed its device can report a position of another clock
+    return latency > 0.0 && latency < 5.0 ? latency : 0.0;
+}
+
 #if !defined(WITH_MINIAUDIO)
 
 namespace SoLoud
@@ -48,6 +60,7 @@ namespace SoLoud
     // JasperEngine patch: the playback device (soloud.h)
     int miniaudio_playback_stopped() { return 0; }
     int miniaudio_playback_start() { return 0; }
+    double miniaudio_playback_measured_latency() { return 0.0; }
 }
 
 #else
@@ -60,14 +73,55 @@ namespace SoLoud
 #define MA_NO_MP3
 #include "miniaudio.h"
 #include <math.h>
+#include <time.h>
 #include <atomic>
 
 namespace SoLoud
 {
     ma_device gDevice;
 
+    // JasperEngine patch: what AAudio measures of the output's delay, in seconds. Read in the data
+    // callback, where the stream is open (a change of device closes it on another thread), a few times
+    // a second. miniaudio does not load these two functions: they are in the library it opened.
+    static std::atomic<double> gMeasuredLatency{0.0};
+#if defined(__ANDROID__) && defined(MA_SUPPORT_AAUDIO)
+    static void soloud_miniaudio_measure_latency(ma_device *pDevice, ma_uint32 frameCount)
+    {
+        static ma_uint32 framesUntilNext = 0;
+        if (framesUntilNext > frameCount)
+        {
+            framesUntilNext -= frameCount;
+            return;
+        }
+        framesUntilNext = pDevice->playback.internalSampleRate / 4;
+        if (pDevice->pContext == NULL || pDevice->pContext->backend != ma_backend_aaudio || pDevice->aaudio.pStreamPlayback == NULL)
+            return;
+        typedef int32_t (*GetTimestamp)(void *stream, clockid_t clock, int64_t *framePosition, int64_t *timeNanoseconds);
+        typedef int64_t (*GetFramesWritten)(void *stream);
+        static const GetTimestamp getTimestamp = (GetTimestamp)ma_dlsym(ma_context_get_log(pDevice->pContext), pDevice->pContext->aaudio.hAAudio, "AAudioStream_getTimestamp");
+        static const GetFramesWritten getFramesWritten = (GetFramesWritten)ma_dlsym(ma_context_get_log(pDevice->pContext), pDevice->pContext->aaudio.hAAudio, "AAudioStream_getFramesWritten");
+        int64_t position = 0, presented = 0;
+        struct timespec now;
+        if (getTimestamp == NULL || getFramesWritten == NULL ||
+            getTimestamp(pDevice->aaudio.pStreamPlayback, CLOCK_MONOTONIC, &position, &presented) != 0 || clock_gettime(CLOCK_MONOTONIC, &now) != 0)
+            return;
+        const double latency = miniaudio_timestamp_latency(getFramesWritten(pDevice->aaudio.pStreamPlayback), position, presented,
+                                                           (long long)now.tv_sec * 1000000000LL + now.tv_nsec, pDevice->playback.internalSampleRate);
+        if (latency > 0.0)
+            gMeasuredLatency = latency;
+    }
+#endif
+
+    double miniaudio_playback_measured_latency()
+    {
+        return gMeasuredLatency;
+    }
+
     void soloud_miniaudio_audiomixer(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
     {
+#if defined(__ANDROID__) && defined(MA_SUPPORT_AAUDIO)
+        soloud_miniaudio_measure_latency(pDevice, frameCount); // JasperEngine patch
+#endif
         SoLoud::Soloud *soloud = (SoLoud::Soloud *)pDevice->pUserData;
             soloud->mix((float *)pOutput, frameCount);
     }
@@ -109,6 +163,7 @@ namespace SoLoud
     static void soloud_miniaudio_deinit(SoLoud::Soloud *aSoloud)
     {
         ma_device_uninit(&gDevice);
+        gMeasuredLatency = 0.0;            // JasperEngine patch
         soloud_miniaudio_uninit_context(); // JasperEngine patch
     }
 

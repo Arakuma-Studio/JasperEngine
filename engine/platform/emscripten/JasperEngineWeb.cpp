@@ -1936,6 +1936,19 @@ float JasperEngineWeb::getScreenDpi(){
     return (float)EM_ASM_DOUBLE({ return (window.devicePixelRatio || 1) * 96; });
 }
 
+// AudioContext.outputLatency of the engine's running device (miniaudio's); 0 in a browser without it
+double JasperEngineWeb::getAudioOutputLatency(){
+    return EM_ASM_DOUBLE({
+        var ma = window.miniaudio;
+        if (!ma || !ma.devices || !ma.device_state) return 0;
+        for (var i = 0; i < ma.devices.length; ++i) {
+            var device = ma.devices[i];
+            if (device && device.webaudio && device.state === ma.device_state.started) return device.webaudio.outputLatency || 0;
+        }
+        return 0;
+    });
+}
+
 float JasperEngineWeb::getRefreshRate(){
     return measuredRefreshRate > 0.0f ? measuredRefreshRate : 60.0f;
 }

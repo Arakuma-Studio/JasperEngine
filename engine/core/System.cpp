@@ -342,6 +342,10 @@ float System::getRefreshRate(){
     return 60.0f;
 }
 
+double System::getAudioOutputLatency(){
+    return 0.0;
+}
+
 void System::setKeepScreenOn(bool keepOn){
 
 }

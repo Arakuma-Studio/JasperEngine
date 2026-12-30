@@ -385,6 +385,9 @@ namespace jasperengine {
         // Display: dots per inch of the screen (0 unknown) and its refresh rate in Hz
         virtual float getScreenDpi();
         virtual float getRefreshRate();
+        // seconds the system says pass between its taking the engine's audio and the speaker
+        // (AudioSystem::getSystemLatency); 0 where it does not say
+        virtual double getAudioOutputLatency();
         // Screen.sleepTimeout's platform part: the screen never dims while keepOn
         virtual void setKeepScreenOn(bool keepOn);
         // Screen.orientation / autorotateTo*: a fixed orientation, or AutoRotation within
