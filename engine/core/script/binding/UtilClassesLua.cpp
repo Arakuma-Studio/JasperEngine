@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -71,7 +72,7 @@ namespace je_lua_timer {
     struct TimerOptions {
         TimeDomain clock = TimeDomain::Game;
         uint32_t count = 0;
-        bool catchUp = false;
+        std::optional<bool> catchUp;
         uint64_t owner = 0;
         // Timer.every: the first call's delay (upstream's opts.delay); negative: the interval
         double delay = -1.0;
@@ -132,7 +133,7 @@ namespace je_lua_timer {
         }
         lua_pop(L, 1);
         lua_getfield(L, index, "catchUp");
-        options.catchUp = lua_toboolean(L, -1) != 0;
+        if (!lua_isnil(L, -1)) options.catchUp = lua_toboolean(L, -1) != 0;
         lua_pop(L, 1);
         lua_getfield(L, index, "delay");
         if (!lua_isnil(L, -1)) {

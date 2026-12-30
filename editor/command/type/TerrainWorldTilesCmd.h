@@ -85,4 +85,13 @@ namespace jasperengine::editor{
     bool editTerrainWorldTiles(Project* project, uint32_t sceneId, Entity world, const std::vector<terraincore::TileCoord>& tiles, bool remove,
                                std::string& error, std::vector<terraincore::TileCoord>* changed = nullptr);
 
+    // R51: those of `tiles` (none given: the whole world's) with border samples that differ from a neighbour's,
+    // in memory or not. errors counts the samples, one shared by two such tiles twice.
+    std::vector<terraincore::TileCoord> terrainWorldSeamTiles(TerrainWorldRuntime& runtime, const std::vector<terraincore::TileCoord>& tiles, int& errors);
+
+    // R51: Repair Seams as one undo step "Repair Seams (Name)" over terrainWorldSeamTiles, which come back in
+    // repaired; samples counts what differed. With none there is no step. False, with why, when it could not.
+    bool repairTerrainWorldSeams(Project* project, uint32_t sceneId, Entity world, const std::vector<terraincore::TileCoord>& tiles,
+                                 std::vector<terraincore::TileCoord>& repaired, int& samples, std::string& error);
+
 }

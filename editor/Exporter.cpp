@@ -5261,11 +5261,12 @@ bool editor::Exporter::copyAssets() {
             voxelOptions.hasTarget = config.mode != ExportMode::SourceCode;
             voxelOptions.target = config.mode == ExportMode::Player ? config.platform
                                 : config.mode == ExportMode::Web ? BuildPlatform::Web : hostBuildPlatform();
-            std::string voxelError;
-            if (!cook::cookVoxelVolumeFile(entry.path(), destPath, relPath.generic_string(), voxelOptions, voxelError)) {
+            std::string voxelError, voxelWarning;
+            if (!cook::cookVoxelVolumeFile(entry.path(), destPath, relPath.generic_string(), voxelOptions, voxelError, &voxelWarning)) {
                 setError(voxelError);
                 return stop();
             }
+            if (!voxelWarning.empty()) warn("W-VOXEL-MEMORY", voxelWarning);
             return TreeStep::Skip;
         }
 

@@ -1270,6 +1270,35 @@ static void addlenmod (char *form, const char *lenmod) {
 }
 
 
+/*
+** JasperEngine (PATCHES.md 9): infinities and NaN for the float formats, the
+** same on every system: "inf", "-inf" and "nan" ("INF", "NAN" for 'A', 'E'
+** and 'G'), never a sign before a NaN, with the width and the flags '-', '+'
+** and ' ' of the format; a precision and '0' do not apply to them. Returns 0
+** for a finite number.
+*/
+static int formatnonfinite (char *buff, int maxitem, const char *form,
+                                        lua_Number n) {
+  char number[8];
+  char sform[MAX_FORMAT];
+  const char *spec = form + 1;  /* skip '%' */
+  size_t flags = strspn(spec, L_FMTFLAGSF);
+  int width = atoi(spec + flags);  /* (up to the '.' or the letter) */
+  int upper = isupper(uchar(form[strlen(form) - 1]));
+  const char *sign = "";
+  if (n - n == 0) return 0;  /* finite */
+  if (n == n) {  /* an infinity? */
+    if (n < 0) sign = "-";
+    else if (memchr(spec, '+', flags)) sign = "+";
+    else if (memchr(spec, ' ', flags)) sign = " ";
+  }
+  l_sprintf(number, sizeof(number), "%s", sign);
+  strcat(number, (n == n) ? (upper ? "INF" : "inf") : (upper ? "NAN" : "nan"));
+  l_sprintf(sform, sizeof(sform), "%%%ds", memchr(spec, '-', flags) ? -width : width);
+  return l_sprintf(buff, maxitem, sform, number);
+}
+
+
 static int str_format (lua_State *L) {
   int top = lua_gettop(L);
   int arg = 1;
@@ -1315,6 +1344,8 @@ static int str_format (lua_State *L) {
         }
         case 'a': case 'A':
           checkformat(L, form, L_FMTFLAGSF, 1);
+          nb = formatnonfinite(buff, maxitem, form, luaL_checknumber(L, arg));
+          if (nb > 0) break;
           addlenmod(form, LUA_NUMBER_FRMLEN);
           nb = lua_number2strx(L, buff, maxitem, form,
                                   luaL_checknumber(L, arg));
@@ -1326,6 +1357,8 @@ static int str_format (lua_State *L) {
         case 'e': case 'E': case 'g': case 'G': {
           lua_Number n = luaL_checknumber(L, arg);
           checkformat(L, form, L_FMTFLAGSF, 1);
+          nb = formatnonfinite(buff, maxitem, form, n);
+          if (nb > 0) break;
           addlenmod(form, LUA_NUMBER_FRMLEN);
           nb = l_sprintf(buff, maxitem, form, (LUAI_UACNUMBER)n);
           break;

@@ -21,7 +21,9 @@
 #include "Catalog.h"
 #include "Out.h"
 #include "EditorVersion.h"
+#include "ShippingTypes.h"
 #include "Project.h"
+#include "project/ProjectSettings.h"
 #include "htmlui/HtmlUIDependencies.h"
 #include "htmlui/compat/CompatApi.h"
 #include "htmlui/compat/SupportTables.h"
@@ -45,6 +47,7 @@
 #include "test/TestScan.h"
 #include "texsynth/SynthesisRecipe.h"
 #include "util/NormalMapTilt.h"
+#include "util/PlatformRules.h"
 #include "component/SpriteComponent.h"
 #include "component/TilemapComponent.h"
 #include "subsystem/MeshSystem.h"
@@ -294,33 +297,43 @@ editor::ProjectChecks::LuaSyntax editor::ProjectChecks::checkLuaSyntax(const std
     return result;
 }
 
+namespace {
+
+    // Lua code without its comments and strings, offsets kept (blanked), so a call's arguments
+    // split at their top-level commas and a name in a string is no use of it
+    std::string blankedLua(const std::string& code) {
+        std::string text = code;
+        for (size_t i = 0; i < text.size();) {
+            if (text.compare(i, 2, "--") == 0) {
+                size_t end = text.find('\n', i);
+                if (text.compare(i + 2, 2, "[[") == 0) end = text.find("]]", i);
+                end = end == std::string::npos ? text.size() : end;
+                for (size_t j = i; j < end; j++) if (text[j] != '\n') text[j] = ' ';
+                i = end;
+            } else if (text[i] == '"' || text[i] == '\'') {
+                const char quote = text[i];
+                size_t j = i + 1;
+                while (j < text.size() && text[j] != quote && text[j] != '\n') j += text[j] == '\\' ? 2 : 1;
+                for (size_t k = i + 1; k < j && k < text.size(); k++) text[k] = ' ';
+                i = j + 1;
+            } else {
+                i++;
+            }
+        }
+        return text;
+    }
+
+    bool isLuaNameChar(char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; }
+
+}
+
 std::vector<editor::ProjectChecks::Finding> editor::ProjectChecks::luaScriptWarnings(const std::string& code, const std::string& path) {
     std::vector<Finding> warnings;
-    // the code without comments and strings, offsets kept (blanked), so a call's arguments split
-    // at their top-level commas
-    std::string text = code;
-    for (size_t i = 0; i < text.size();) {
-        if (text.compare(i, 2, "--") == 0) {
-            size_t end = text.find('\n', i);
-            if (text.compare(i + 2, 2, "[[") == 0) end = text.find("]]", i);
-            end = end == std::string::npos ? text.size() : end;
-            for (size_t j = i; j < end; j++) if (text[j] != '\n') text[j] = ' ';
-            i = end;
-        } else if (text[i] == '"' || text[i] == '\'') {
-            const char quote = text[i];
-            size_t j = i + 1;
-            while (j < text.size() && text[j] != quote && text[j] != '\n') j += text[j] == '\\' ? 2 : 1;
-            for (size_t k = i + 1; k < j && k < text.size(); k++) text[k] = ' ';
-            i = j + 1;
-        } else {
-            i++;
-        }
-    }
-    auto isNameChar = [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; };
+    const std::string text = blankedLua(code);
     const std::string callee = "Quaternion";
     for (size_t at = text.find(callee); at != std::string::npos; at = text.find(callee, at + callee.size())) {
         // the constructor itself: not Quaternion.euler(...), not a longer name, not a member call
-        if (at > 0 && (isNameChar(text[at - 1]) || text[at - 1] == '.' || text[at - 1] == ':')) continue;
+        if (at > 0 && (isLuaNameChar(text[at - 1]) || text[at - 1] == '.' || text[at - 1] == ':')) continue;
         size_t open = at + callee.size();
         while (open < text.size() && std::isspace(static_cast<unsigned char>(text[open]))) open++;
         if (open >= text.size() || text[open] != '(') continue;
@@ -349,7 +362,66 @@ std::vector<editor::ProjectChecks::Finding> editor::ProjectChecks::luaScriptWarn
     return warnings;
 }
 
-editor::ProjectChecks::LuaScriptCheck editor::ProjectChecks::checkLuaScript(const std::string& code, const std::string& path, lua_State* L) {
+std::vector<editor::ProjectChecks::Finding> editor::ProjectChecks::luaPlatformWarnings(const std::string& code, const std::string& path,
+                                                                                       uint8_t targetPlatforms) {
+    std::vector<Finding> warnings;
+    // (this namespace's Platform is the editor's System)
+    using EnginePlatform = jasperengine::Platform;
+    static const std::pair<BuildPlatform, EnginePlatform> PLATFORMS[] = {
+        {BuildPlatform::Windows, EnginePlatform::Windows}, {BuildPlatform::Linux, EnginePlatform::Linux},
+        {BuildPlatform::MacOS, EnginePlatform::MacOS}, {BuildPlatform::Android, EnginePlatform::Android},
+        {BuildPlatform::IOS, EnginePlatform::iOS}, {BuildPlatform::Web, EnginePlatform::Web}};
+    const std::string text = blankedLua(code);
+    // a script that asks which platform it runs on has its own answer for the others
+    if (text.find("Engine.platform") != std::string::npos || text.find("System.supports") != std::string::npos) return warnings;
+    for (const PlatformSupport::Entry& entry : PlatformSupport::entries()) {
+        if (entry.kind != PlatformSupport::Kind::Effect) continue;
+        std::vector<std::string> without;
+        for (const auto& [target, platform] : PLATFORMS) {
+            if ((targetPlatforms & ProjectSettings::targetPlatformBit(target)) && !(entry.platforms & PlatformSupport::bit(platform))) {
+                without.push_back(PlatformSupport::platformName(platform));
+            }
+        }
+        if (without.empty()) continue;
+        const std::string name(entry.name);
+        for (size_t at = text.find(name); at != std::string::npos; at = text.find(name, at + name.size())) {
+            // the engine's own: not a longer name, not a field of something else
+            if (at > 0 && (isLuaNameChar(text[at - 1]) || text[at - 1] == '.' || text[at - 1] == ':')) continue;
+            size_t next = at + name.size();
+            if (next < text.size() && isLuaNameChar(text[next])) continue;
+            while (next < text.size() && std::isspace(static_cast<unsigned char>(text[next]))) next++;
+            const bool call = next < text.size() && text[next] == '(';
+            const bool assigned = next < text.size() && text[next] == '=' && text.compare(next, 2, "==") != 0;
+            if (!call && !assigned) continue;
+            std::string where;
+            for (size_t i = 0; i < without.size(); i++) where += (i == 0 ? "" : i + 1 == without.size() ? " and " : ", ") + without[i];
+            const int line = 1 + (int)std::count(text.begin(), text.begin() + (std::ptrdiff_t)at, '\n');
+            warnings.push_back({"lua", path, line, 0, "warning", name + " does nothing on " + where + ", which the project targets", "",
+                                "System.supports(\"" + name + "\") to ask first, or untick the platforms the game does not ship on in "
+                                "Project Settings > Player > Target Platforms"});
+        }
+    }
+    std::stable_sort(warnings.begin(), warnings.end(), [](const Finding& a, const Finding& b) { return a.line < b.line; });
+    return warnings;
+}
+
+uint8_t editor::ProjectChecks::targetPlatformsFromProjectFile(const fs::path& projectRoot) {
+    uint8_t targets = 0;
+    try {
+        const YAML::Node node = YAML::LoadFile((projectRoot / "project.yaml").string());
+        if (node["export"] && node["export"].IsMap() && node["export"]["targetPlatforms"] && node["export"]["targetPlatforms"].IsSequence()) {
+            for (const YAML::Node& entry : node["export"]["targetPlatforms"]) {
+                BuildPlatform platform;
+                if (entry.IsScalar() && parseBuildPlatform(entry.as<std::string>(), platform)) targets |= ProjectSettings::targetPlatformBit(platform);
+            }
+        }
+    } catch (const std::exception&) {
+    }
+    return targets ? targets : ProjectSettings::allTargetPlatforms;
+}
+
+editor::ProjectChecks::LuaScriptCheck editor::ProjectChecks::checkLuaScript(const std::string& code, const std::string& path, lua_State* L,
+                                                                            uint8_t targetPlatforms) {
     LuaScriptCheck check;
     const LuaSyntax syntax = checkLuaSyntax(code, path);
     if (!syntax.ok) {
@@ -358,6 +430,10 @@ editor::ProjectChecks::LuaScriptCheck editor::ProjectChecks::checkLuaScript(cons
         return check;
     }
     check.warnings = luaScriptWarnings(code, path);
+    if (targetPlatforms) {
+        std::vector<Finding> platformWarnings = luaPlatformWarnings(code, path, targetPlatforms);
+        check.warnings.insert(check.warnings.end(), platformWarnings.begin(), platformWarnings.end());
+    }
     if (!L) return check;
 
     ScriptEntry probe;

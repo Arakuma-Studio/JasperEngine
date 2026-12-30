@@ -5,7 +5,8 @@
 // from the tiles' own samples (demanded from the streamer, which loads them on its jobs, while the
 // collection waits), cuts each tile's holes (T3 R23) and welds the seams; a World of more than 64
 // tiles needs a Volume or Follow; Follow Terrain World Focus rebakes round the focus through
-// updateTiles while agents keep walking.
+// updateTiles while agents keep walking, with only the navmesh tiles within its Radius where one navmesh
+// cannot hold whole World tiles.
 
 #if JASPERENGINE_TERRAIN_WORLD
 
@@ -20,6 +21,7 @@
 #include "component/Transform.h"
 #include "jobs/JobSystem.h"
 #include "navigation/NavBakeCollector.h"
+#include "navigation/NavHash.h"
 #include "navigation/NavTerrainWorld.h"
 #include "object/navigation/NavMeshAgent.h"
 #include "subsystem/TerrainWorldRuntime.h"
@@ -31,6 +33,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -60,10 +63,10 @@ using namespace jasperengine;
 
     // tiles [0, side) a side, cooked as an export writes them, with the fixture's heights; edit
     // changes a tile before it is written
-    void writeWorld(const std::filesystem::path& folder, int side, const std::function<void(tw::WorldTile&)>& edit) {
+    void writeWorld(const std::filesystem::path& folder, int side, const std::function<void(tw::WorldTile&)>& edit, int quads, float spacing) {
         tw::WorldManifest manifest;
         manifest.guid = "25252525252525252525252525252525";
-        manifest.lattice = terrainworldtest::smallLattice(QUADS, SPACING);
+        manifest.lattice = terrainworldtest::smallLattice(quads, spacing);
         manifest.maps.maxHeight = MAX_HEIGHT;
         tw::WorldOverview overview;
         tw::initOverview(overview, manifest.lattice, tw::TileCoord(0, 0), tw::TileCoord(side - 1, side - 1), 0);
@@ -94,10 +97,10 @@ using namespace jasperengine;
         Entity world = NULL_ENTITY;
         double now = 0.0;
 
-        void addWorld(int side, const std::function<void(tw::WorldTile&)>& edit = nullptr) {
+        void addWorld(int side, const std::function<void(tw::WorldTile&)>& edit = nullptr, int quads = QUADS, float spacing = SPACING) {
             // Use the nav system's Heavy lane so each step can wait for its tile jobs.
             nav->setBakeInBackground(true);
-            writeWorld(files.path() / "World.terrainworld", side, edit);
+            writeWorld(files.path() / "World.terrainworld", side, edit, quads, spacing);
             world = scene->createEntity();
             scene->addComponent<Transform>(world, {});
             scene->addComponent<MeshComponent>(world, {});
@@ -390,6 +393,303 @@ TEST_F(TerrainWorldNav, FollowRebakes) {
     EXPECT_EQ(context->region, std::set<uint32_t>{tw::TileCoord(1, 0).key()});
     EXPECT_FALSE(walkable(ground(30.0f, 30.0f)));
     EXPECT_TRUE(walkable(ground(90.0f, 30.0f)));
+}
+
+// ---- Radius: what one navmesh holds decides what a Follow surface bakes
+
+TEST(TerrainWorldNavPlan, SettingsDecideAndEveryPlatformAgrees) {
+    const auto pool = [](const nav::NavFollowPlan& plan, int cells) {
+        return nav::checkPolyRefBits(plan.reserveTiles, nav::NavBuildConfig::maxPolysOf(cells)).empty();
+    };
+    // a web player bakes smaller tiles of the same voxels: the same choice, and its pool fits as well
+    for (const float radius : {0.0f, 20.0f, 60.0f, 128.0f, 187.0f, 250.0f, 400.0f}) {
+        for (const float worldTile : {64.0f, 256.0f, 512.0f, 1024.0f}) {
+            for (const float cell : {0.1f, 0.5f / 3.0f, 0.3f, 0.5f, 1.0f}) {
+                for (const int cells : {32, 48, 64, 128, 256}) {
+                    SCOPED_TRACE(testing::Message() << radius << " m, World tiles " << worldTile << " m, voxels " << cell << " m, tiles " << cells);
+                    const nav::NavFollowPlan desktop = nav::planFollow(radius, worldTile, cell, cells, cells);
+                    const nav::NavFollowPlan web = nav::planFollow(radius, worldTile, cell, cells, nav::WEB_MAX_TILE_CELLS);
+                    EXPECT_EQ(desktop.nearOnly, web.nearOnly);
+                    EXPECT_EQ(desktop.reach, web.reach);
+                    EXPECT_EQ(desktop.step, web.step);
+                    EXPECT_EQ(desktop.error, web.error);
+                    if (!desktop.error.empty()) continue;
+                    EXPECT_TRUE(pool(desktop, cells));
+                    EXPECT_TRUE(pool(web, nav::WEB_MAX_TILE_CELLS));
+                    if (desktop.nearOnly) {
+                        EXPECT_GE(desktop.reach, radius + desktop.step) << "all of the Radius is baked when a step starts";
+                    }
+                }
+            }
+        }
+    }
+    // whole World tiles where they fit, as ever
+    const nav::NavFollowPlan whole = nav::planFollow(20.0f, 64.0f, 0.5f, 32, 32);
+    EXPECT_FALSE(whole.nearOnly);
+    EXPECT_EQ(whole.reserveTiles, 13 * 13);
+    // an untouched surface on an untouched World
+    const nav::NavFollowPlan defaults = nav::planFollow(128.0f, 512.0f, 0.5f / 3.0f, 64, 64);
+    EXPECT_TRUE(defaults.nearOnly);
+    EXPECT_EQ(defaults.error, "");
+
+    // neither fits: the values it names are the first that do
+    const nav::NavFollowPlan large = nav::planFollow(400.0f, 512.0f, 0.5f / 3.0f, 64, 64);
+    EXPECT_EQ(large.error, "Surface too large: a Radius of 400 m has too many voxels of 0.167 m for one navmesh; set Radius to 187 m or less, or "
+                           "Voxel Size to 0.36 m or more");
+    EXPECT_EQ(nav::planFollow(187.0f, 512.0f, 0.5f / 3.0f, 64, 64).error, "");
+    EXPECT_NE(nav::planFollow(188.0f, 512.0f, 0.5f / 3.0f, 64, 64).error, "");
+    EXPECT_EQ(nav::planFollow(400.0f, 512.0f, 0.36f, 64, 64).error, "");
+    EXPECT_NE(nav::planFollow(400.0f, 512.0f, 0.35f, 64, 64).error, "");
+}
+
+// A surface whose whole World tiles fit one navmesh bakes what it did before Radius could cut them:
+// the inputs of its tiles, hashed when that came in
+TEST_F(TerrainWorldNav, WholeTilesBakeAsBefore) {
+    addWorld(3);
+    const Entity surface = surfaceEntity();
+    NavMeshSurfaceComponent& component = scene->getComponent<NavMeshSurfaceComponent>(surface);
+    navtest::resolveTransforms(*scene);
+    TerrainWorldRuntime* worldRuntime = runtime();
+    ASSERT_TRUE(worldRuntime);
+    ASSERT_TRUE(pumpUntil([&] { return worldRuntime->isReady(); }));
+    const auto inputs = [&]() {
+        std::string error;
+        nav::NavCollectStats stats;
+        nav::NavWorldContext context;
+        std::shared_ptr<nav::NavBakeInput> input;
+        EXPECT_TRUE(pumpUntil([&] {
+            input = nav::NavBakeCollector::collect(scene.get(), surface, error, &stats, {}, nullptr, &context);
+            return input != nullptr || stats.pendingTiles == 0;
+        }));
+        EXPECT_TRUE(input) << error;
+        nav::NavHasher hasher;
+        if (!input) return hasher.value();
+        for (const int value : {input->minTileX, input->minTileY, input->maxTileX, input->maxTileY, input->reserveTiles}) hasher.i32(value);
+        for (const uint64_t hash : input->tileHashes) hasher.u64(hash);
+        return hasher.value();
+    };
+    EXPECT_EQ(inputs(), 0x1c26b23fe6658096ull) << "every tile";
+    component.collectObjects = NavCollectObjects::VOLUME;
+    component.volumeCenter = Vector3(64.0f, 10.0f, 64.0f);
+    component.volumeSize = Vector3(60.0f, 40.0f, 60.0f);
+    EXPECT_EQ(inputs(), 0x282720492973a42eull) << "the tiles of a Volume";
+    component.collectObjects = NavCollectObjects::ALL;
+    component.followTerrainWorldFocus = true;
+    component.followRadius = 20.0f;
+    worldRuntime->addFocus(120.0f, 40.0f);
+    EXPECT_EQ(inputs(), 0x46630b12f808eaffull) << "the tiles within a Radius";
+}
+
+// A script's updateTiles rebuilds its box and leaves the region to the next step, which bakes the World
+// tile that came within the Radius meanwhile
+TEST_F(TerrainWorldNav, AScriptsUpdateKeepsTheFollowRegion) {
+    addWorld(2);
+    const Entity focus = navtest::transformEntity(*scene, Vector3(38.0f, 0.0f, 16.0f));
+    scene->getComponent<TerrainWorldComponent>(world).focus = focus;
+    const Entity surface = surfaceEntity();
+    NavMeshSurfaceComponent& component = scene->getComponent<NavMeshSurfaceComponent>(surface);
+    component.followTerrainWorldFocus = true;
+    component.followRadius = 20.0f;
+    navtest::resolveTransforms(*scene);
+    ASSERT_TRUE(pumpUntil([&] { return runtime()->isReady(); }));
+    const nav::NavWorldContext* context = nullptr;
+    const auto settle = [&]() {
+        for (int i = 0; i < 5; i++) {
+            pumpWorld();
+            step();
+        }
+        return pumpUntil([&] {
+            step();
+            context = nav->getTerrainWorldContext(surface);
+            return context && context->followed && !nav->isBaking(surface);
+        });
+    };
+    ASSERT_TRUE(settle());
+    ASSERT_EQ(context->region, std::set<uint32_t>{tw::TileCoord(0, 0).key()});
+
+    // 12 m on, less than a step: tile (1, 0) is within the Radius now
+    scene->getComponent<Transform>(focus).position = Vector3(50.0f, 0.0f, 16.0f);
+    ASSERT_TRUE(settle());
+    std::string error;
+    ASSERT_TRUE(nav->updateTiles(surface, AABB(48.0f, -1.0f, 14.0f, 52.0f, 40.0f, 18.0f), error)) << error;
+    ASSERT_TRUE(settle());
+    EXPECT_EQ(context->region, std::set<uint32_t>{tw::TileCoord(0, 0).key()});
+    scene->getComponent<Transform>(focus).position = Vector3(70.0f, 0.0f, 16.0f);
+    ASSERT_TRUE(settle());
+    EXPECT_TRUE(walkable(ground(90.0f, 16.0f)));
+}
+
+// World tiles of 256 m are too large for one navmesh at 0.2 m voxels: only the navmesh tiles within
+// the Radius are baked, and they come and go under a walk over World tile borders
+TEST_F(TerrainWorldNav, FollowWalksOnTheTilesWithinRadius) {
+    constexpr float RADIUS = 20.0f;
+    addWorld(2, nullptr, QUADS, 4.0f);
+    const Entity focus = navtest::transformEntity(*scene, Vector3(200.0f, 0.0f, 210.0f));
+    scene->getComponent<TerrainWorldComponent>(world).focus = focus;
+    const Entity surface = navtest::transformEntity(*scene, Vector3(), NULL_ENTITY, "Surface");
+    navtest::addSurface(*scene, surface, 0.2f, 64);
+    NavMeshSurfaceComponent& component = scene->getComponent<NavMeshSurfaceComponent>(surface);
+    component.followTerrainWorldFocus = true;
+    component.followRadius = RADIUS;
+    navtest::resolveTransforms(*scene);
+    TerrainWorldRuntime* worldRuntime = runtime();
+    ASSERT_TRUE(worldRuntime);
+    ASSERT_TRUE(pumpUntil([&] { return worldRuntime->isReady(); }));
+    const nav::NavFollowPlan plan = nav::NavBakeCollector::followPlanOf(scene.get(), component, worldRuntime->lattice().tileSize());
+    ASSERT_TRUE(plan.nearOnly);
+
+    const nav::NavWorldContext* context = nullptr;
+    ASSERT_TRUE(pumpUntil([&] {
+        step();
+        context = nav->getTerrainWorldContext(surface);
+        return context && context->followed && !nav->isBaking(surface) && nav->getNavMesh(surface);
+    }));
+    ASSERT_TRUE(nav->getLastBakeResult(surface) && nav->getLastBakeResult(surface)->ok);
+    const int side = (int)std::ceil(2.0f * plan.reach / (0.2f * 64.0f)) + 1;
+    EXPECT_LE(nav->getLastBakeResult(surface)->tilesBuilt, side * side);
+    const uint64_t generation = nav->getNavMesh(surface)->getGeneration();
+
+    Vector3 at = Vector3(200.0f, 0.0f, 210.0f);
+    const auto tick = [&](const Vector3& position) {
+        at = position;
+        scene->getComponent<Transform>(focus).position = position;
+        pumpWorld();
+        step();
+    };
+    // everywhere within the Radius, under the focus and just ahead of it
+    const auto expectNoGap = [&](const char* when) {
+        for (int k = 0; k < 8; k++) {
+            const float angle = (float)k * 0.785398f, reach = k % 2 ? RADIUS - 1.0f : RADIUS * 0.5f;
+            const Vector3 point = ground(at.x + std::cos(angle) * reach, at.z + std::sin(angle) * reach);
+            EXPECT_TRUE(walkable(point)) << when << ": no navmesh at " << point.x << ", " << point.z << " round " << at.x << ", " << at.z;
+        }
+    };
+    const auto settle = [&]() {
+        return pumpUntil([&] {
+            step();
+            return !nav->isBaking(surface);
+        });
+    };
+
+    // an agent walking the same way, while the tiles under it stay
+    const Entity walker = navtest::agent(*scene, ground(206.0f, 215.0f));
+    step();
+    NavMeshAgent handle(scene.get(), walker);
+    ASSERT_TRUE(handle.setDestination(ground(224.0f, 226.0f)));
+    for (int i = 0; i < 10; i++) tick(at);
+    ASSERT_TRUE(handle.isOnNavMesh());
+
+    // 0.2 m a tick over the border at x = 256, then the one at z = 256
+    int seen = 0, rebuilt = 0;
+    Vector3 previous = position(walker);
+    for (int i = 0; i < 600 && !testing::Test::HasFailure(); i++) {
+        const Vector3 direction = i < 350 ? Vector3(0.18f, 0.0f, 0.08f) : Vector3(0.06f, 0.0f, 0.19f);
+        tick(at + direction);
+        expectNoGap("walking");
+        if (i < 140) {
+            EXPECT_TRUE(handle.isOnNavMesh()) << "tick " << i;
+            EXPECT_NE(handle.getPathStatus(), nav::PathStatus::Invalid) << "tick " << i;
+            EXPECT_GT(position(walker).distance(previous), 0.0f) << "tick " << i;
+            previous = position(walker);
+        }
+        if (context->steps == seen || nav->isBaking(surface)) continue;
+        ASSERT_EQ(context->steps, seen + 1);
+        seen++;
+        // the row and the column that came in, never the whole square again
+        ASSERT_TRUE(nav->getLastBakeResult(surface)->ok) << nav->getLastBakeResult(surface)->error;
+        EXPECT_LE(nav->getLastBakeResult(surface)->tilesBuilt, 2 * side) << "step " << seen;
+        rebuilt += nav->getLastBakeResult(surface)->tilesBuilt;
+    }
+    ASSERT_GT(at.x, 256.0f + RADIUS);
+    ASSERT_GT(at.z, 256.0f + RADIUS);
+    EXPECT_GE(seen, 6);
+    EXPECT_GT(rebuilt, 0);
+    EXPECT_FALSE(walkable(ground(200.0f, 210.0f))) << "what was left behind is gone";
+    ASSERT_TRUE(settle());
+    EXPECT_EQ(nav->getNavMesh(surface)->getGeneration(), generation) << "one navmesh all along: agents kept their crowd";
+    // the tiles of different steps are one ground, over the World's borders too
+    EXPECT_EQ(nav->calculatePath(ground(at.x - 14.0f, at.z - 14.0f), ground(at.x + 14.0f, at.z + 14.0f)).status, nav::PathStatus::Complete);
+
+    // back and forth less than a step: nothing is baked again
+    const int steps = context->steps;
+    const Vector3 home(context->focusX, 0.0f, context->focusZ);
+    for (int i = 0; i < 40; i++) tick(home + Vector3(i % 20 < 10 ? 9.0f : -9.0f, 0.0f, 0.0f));
+    EXPECT_EQ(context->steps, steps);
+
+    // a script's own update moves nothing and leaves no gap
+    tick(home + Vector3(9.0f, 0.0f, 0.0f));
+    std::string error;
+    const nav::NavTileWindow window = context->window;
+    ASSERT_TRUE(nav->updateTiles(surface, AABB(at.x - 1.0f, -1.0f, at.z - 1.0f, at.x + 1.0f, 40.0f, at.z + 1.0f), error)) << error;
+    ASSERT_TRUE(settle());
+    EXPECT_LE(nav->getLastBakeResult(surface)->tilesBuilt, 4);
+    EXPECT_EQ(context->window.minX, window.minX);
+    EXPECT_EQ(context->window.maxX, window.maxX);
+    expectNoGap("after a script's update");
+    // and a step that was cancelled is made up for by the next one
+    scene->getComponent<Transform>(focus).position = home + Vector3(0.0f, 0.0f, 14.0f);
+    navtest::resolveTransforms(*scene);
+    scene->getSystem<TerrainWorldSystem>()->pump(now += navtest::DT);
+    for (int i = 0; i < 600 && context->steps == steps; i++) {
+        step();
+        if (context->steps > steps) nav->cancelBake(surface);
+        else pumpWorld();
+    }
+    ASSERT_EQ(context->steps, steps + 1);
+    ASSERT_TRUE(settle());
+    EXPECT_TRUE(nav->getLastBakeResult(surface)->cancelled);
+    tick(home + Vector3(0.0f, 0.0f, 28.0f));
+    ASSERT_TRUE(settle());
+    EXPECT_EQ(context->steps, steps + 2);
+    expectNoGap("after a cancelled step");
+}
+
+// Every setting as a new Terrain World (2 x 2 tiles of 512 m) and a new surface have it
+TEST_F(TerrainWorldNav, FollowBakesWithDefaults) {
+    addWorld(2, nullptr, 512);
+    const Entity focus = navtest::transformEntity(*scene, Vector3(512.0f, 0.0f, 512.0f));
+    scene->getComponent<TerrainWorldComponent>(world).focus = focus;
+    const Entity surface = navtest::transformEntity(*scene, Vector3(), NULL_ENTITY, "Surface");
+    scene->addComponent<NavMeshSurfaceComponent>(surface, NavMeshSurfaceComponent());
+    scene->getComponent<NavMeshSurfaceComponent>(surface).followTerrainWorldFocus = true;
+    navtest::resolveTransforms(*scene);
+    TerrainWorldRuntime* worldRuntime = runtime();
+    ASSERT_TRUE(worldRuntime);
+    ASSERT_TRUE(pumpUntil([&] { return worldRuntime->isReady(); }));
+    const nav::NavWorldContext* context = nullptr;
+    ASSERT_TRUE(pumpUntil([&] {
+        step();
+        context = nav->getTerrainWorldContext(surface);
+        return nav->getLastBakeResult(surface) && !nav->isBaking(surface);
+    }));
+    ASSERT_TRUE(nav->getLastBakeResult(surface)->ok) << nav->getLastBakeResult(surface)->error;
+    EXPECT_EQ(context->region.size(), 4u) << "the four tiles that meet there";
+    const float radius = scene->getComponent<NavMeshSurfaceComponent>(surface).followRadius;
+    for (const Vector3& side : {Vector3(1, 0, 0), Vector3(-1, 0, 0), Vector3(0, 0, 1), Vector3(0, 0, -1)}) {
+        const Vector3 point = Vector3(512.0f, 0.0f, 512.0f) + side * (radius - 1.0f);
+        EXPECT_TRUE(walkable(ground(point.x, point.z))) << point.x << ", " << point.z;
+    }
+}
+
+// A Radius no navmesh holds is refused before a tile loads, with the values that would do
+TEST_F(TerrainWorldNav, FollowRefusesARadiusTooLarge) {
+    addWorld(2);
+    const Entity surface = surfaceEntity();
+    NavMeshSurfaceComponent& component = scene->getComponent<NavMeshSurfaceComponent>(surface);
+    component.followTerrainWorldFocus = true;
+    component.followRadius = 5000.0f;
+    navtest::resolveTransforms(*scene);
+    TerrainWorldRuntime* worldRuntime = runtime();
+    ASSERT_TRUE(worldRuntime);
+    ASSERT_TRUE(pumpUntil([&] { return worldRuntime->isReady(); }));
+    worldRuntime->addFocus(60.0f, 60.0f);
+    std::string error;
+    nav::NavBakeError code = nav::NavBakeError::None;
+    EXPECT_FALSE(nav->bake(surface, NavBakeMode::FULL, error, &code));
+    EXPECT_EQ(code, nav::NavBakeError::TooLarge);
+    EXPECT_NE(error.find("a Radius of 5000 m has too many voxels"), std::string::npos) << error;
+    EXPECT_NE(error.find("set Radius to "), std::string::npos) << error;
+    EXPECT_EQ(worldRuntime->resident(tw::TileCoord(0, 0)), nullptr);
 }
 
 }  // namespace terrain_world_nav_test

@@ -129,7 +129,11 @@ TEST_F(VoxelCreate, DialogEstimateAndUndo) {
     const VoxelCreateEstimate lowered = estimateVoxelCreate(options, lower);
     EXPECT_NE(std::find(lowered.overBudgetTargets.begin(), lowered.overBudgetTargets.end(), "linux"), lowered.overBudgetTargets.end());
     custom.dimensions = voxel::Int3{512, 64, 64};
-    const VoxelCreateEstimate oversize = estimateVoxelCreate(custom, settings);
+    // no platform is smaller than another: its memory is what counts. The project may ask for smaller ones
+    EXPECT_TRUE(estimateVoxelCreate(custom, settings).oversizeTargets.empty());
+    VoxelProjectSettings smaller;
+    smaller.maxDimension = 256;
+    const VoxelCreateEstimate oversize = estimateVoxelCreate(custom, smaller);
     EXPECT_NE(std::find(oversize.oversizeTargets.begin(), oversize.oversizeTargets.end(), "web"), oversize.oversizeTargets.end());
 
     // what cannot be made says so
@@ -252,12 +256,16 @@ TEST_F(VoxelPanel, ErrorStripPerCode) {
     EXPECT_TRUE(has(VoxelProblemCode::OverBudget));
     project->settings().setVoxelSettings(VoxelProjectSettings{});
 
-    // oversize_for_target: larger than the web takes
+    // oversize_for_target: larger than the project takes
     voxel::VolumeDesc big = desc;
     big.dimensions = voxel::Int3{512, 64, 64};
     addVolumeWith("voxels/big.voxelvolume", big, ground);
+    EXPECT_FALSE(has(VoxelProblemCode::OversizeForTarget)) << "every platform takes 1024";
+    VoxelProjectSettings smaller;
+    smaller.maxDimension = 256;
+    project->settings().setVoxelSettings(smaller);
     EXPECT_TRUE(has(VoxelProblemCode::OversizeForTarget));
-    VoxelProjectSettings ignore;
+    VoxelProjectSettings ignore = smaller;
     ignore.ignoreDimensionLimits = true;
     project->settings().setVoxelSettings(ignore);
     EXPECT_FALSE(has(VoxelProblemCode::OversizeForTarget));

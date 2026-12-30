@@ -172,6 +172,9 @@ TEST(TerrainWorldData, PlatformBudgets) {
     EXPECT_EQ(web.inFlight, 1);
     EXPECT_EQ(web.overviewMaxSide, 2049);
     EXPECT_EQ(mobile.collisionRadius, 96.0f);
+    // iOS runs with the desktop's, as its games always have
+    EXPECT_EQ(worldPlatformBudget(WorldPlatform::IOS).maxTileQuads, 1024);
+    EXPECT_EQ(worldPlatformBudget(WorldPlatform::IOS).gpuCapBytes, desktop.gpuCapBytes);
 }
 
 }  // namespace TerrainWorldDataTest_cpp
