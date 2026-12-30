@@ -1131,7 +1131,7 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
         add(width, priority, [id, shown, width, comboFrame, enabled, tooltip, items] {
             ImGui::SetNextItemWidth(width);
             ImGui::BeginDisabled(!enabled);
-            if (ImGui::BeginCombo(id, textfit::line(shown, width - comboFrame).c_str(), ImGuiComboFlags_HeightLarge)) {
+            if (ImGui::BeginCombo(id, textfit::line(shown, width - comboFrame).c_str(), ImGuiComboFlags_HeightLargest)) {
                 items();
                 ImGui::EndCombo();
             }
