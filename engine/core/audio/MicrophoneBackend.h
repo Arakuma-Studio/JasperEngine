@@ -37,6 +37,9 @@ namespace jasperengine {
         // The permission is Denied and the OS shows its prompt no more: only its settings change it. Android
         // asks again after a first refusal; the other systems ask once
         virtual bool needsSettings() { return getPermission() == MicrophonePermission::Denied; }
+        // Whether a request goes to the OS although the permission is Denied. Always on Android: the player
+        // may have chosen "Ask every time" in the settings, which only a request finds out
+        virtual bool asksAfterDenial() { return !needsSettings(); }
         // shows the OS prompt; the permission is Undetermined until the answer, then getPermission's
         virtual void requestPermission() = 0;
         // the devices' names, the default first

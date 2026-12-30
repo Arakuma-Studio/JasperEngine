@@ -40,8 +40,8 @@ namespace jasperengine {
         static bool isDeclared();
 
         static MicrophonePermission getPermission();
-        // The permission is denied for good: the player can only change it in the system's settings
-        // (else a denied one is asked for again)
+        // The permission is denied and the system shows no question for it: the player changes it in the
+        // system's settings (else a denied one is asked for again)
         static bool needsSettings();
         // the OS prompt when it can still be shown; callback(granted, permission) on a later frame,
         // also when the answer was known already

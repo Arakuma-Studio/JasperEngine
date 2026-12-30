@@ -206,7 +206,7 @@ void Microphone::requestPermission(PermissionCallback callback){
     MicrophoneBackend* platform = microphoneBackend();
     if (mic.asking) return;
     const MicrophonePermission permission = platform->getPermission();
-    if (permission == MicrophonePermission::Undetermined || (permission == MicrophonePermission::Denied && !platform->needsSettings())) {
+    if (permission == MicrophonePermission::Undetermined || (permission == MicrophonePermission::Denied && platform->asksAfterDenial())) {
         mic.asking = true;
         platform->requestPermission();
     }

@@ -100,6 +100,7 @@ public:
     MicrophonePermission answer = MicrophonePermission::Granted;
     bool asked = false;
     bool asksOnce = true;
+    bool asksAlways = false;
     bool real = true;
     bool lost = false;
     MicrophoneBuffer* buffer = nullptr;
@@ -116,6 +117,7 @@ public:
         permission = MicrophonePermission::Undetermined;
     }
     bool needsSettings() override { return asksOnce && MicrophoneBackend::needsSettings(); }
+    bool asksAfterDenial() override { return asksAlways || MicrophoneBackend::asksAfterDenial(); }
     std::vector<std::string> getDevices() override {
         calls.devices++;
         return {"Fake"};
@@ -265,6 +267,22 @@ TEST_F(MicrophoneTest, ARefusalTheSystemAsksAgainAfterIsAskedAgain) {
     EXPECT_TRUE(Microphone::getStatus().needsSettings);
 
     fake->permission = MicrophonePermission::Granted;
+    EXPECT_FALSE(Microphone::needsSettings());
+}
+
+// Android: the player chose "Ask every time" in the settings, which nothing but a request finds out
+TEST_F(MicrophoneTest, ARequestReachesASystemThatMayAskAgainAfterItsSettings) {
+    Microphone::setDeclared(true);
+    fake->asksAlways = true;
+    fake->permission = MicrophonePermission::Denied;
+    ASSERT_TRUE(Microphone::needsSettings());
+
+    bool granted = false;
+    Microphone::requestPermission([&](bool answer, MicrophonePermission) { granted = answer; });
+    EXPECT_EQ(calls.request, 1);
+    fake->answerPrompt();
+    Microphone::update(1.0 / 60.0);
+    EXPECT_TRUE(granted);
     EXPECT_FALSE(Microphone::needsSettings());
 }
 

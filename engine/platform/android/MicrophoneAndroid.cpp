@@ -53,6 +53,8 @@ namespace {
             return !microphoneException(env) && needs == JNI_TRUE;
         }
 
+        bool asksAfterDenial() override { return true; }
+
         void requestPermission() override {
             JNIEnv* env = microphoneEnv();
             if (!env || !microphoneRequestMethod) return;

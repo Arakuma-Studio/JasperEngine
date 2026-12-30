@@ -44,7 +44,8 @@ other engine's code is copied.
 Functional
 - **R1** `Microphone.permission`: `granted`, `denied`, `undetermined`, `not_declared`, `unavailable`.
 - **R2** `Microphone.requestPermission(cb)` shows the OS prompt when undetermined, or denied without
-  `Microphone.needsSettings` (Android shows it again after a first refusal); `cb(granted,
+  `Microphone.needsSettings` (Android shows it again after a first refusal); on Android a request always
+  reaches the system, which asks again once its settings say so; `cb(granted,
   permission)` runs on a later frame, also when the answer was known; concurrent requests share one prompt.
 - **R3** `Microphone.start{device, seconds, loop, sampleRate}` returns true or false and the reason; at
   most `MAX_SECONDS` (60) and 8000-48000 Hz (0: the output's); a recording in progress is replaced.

@@ -312,9 +312,10 @@ lowpass:setParameter("cutoff", 525, 0.9)
   (`player.microphone_usage_description`) is set: set it, then restart the Play. Exports then add Android's
   RECORD_AUDIO, the iOS/macOS usage string and macOS's audio-input entitlement; without it they add none.
 - Ask first: `Microphone.requestPermission(cb)`, then `Microphone.start({seconds = 5})` in the callback when
-  `granted`. Refused on Android, the next request asks again. `Microphone.needsSettings` true: no system asks any
-  more, so tell the player to allow the microphone in the system's settings. While it is false after `denied`,
-  keep offering the request: on a slow Android phone it can turn true one request late.
+  `granted`. Refused on Android, the next request asks again. `Microphone.needsSettings` true: the
+  system shows no question, so tell the player to allow the microphone in its settings, and request again when they
+  return. While it is false after `denied`, keep offering the request: on a slow Android phone it can turn true one
+  request late.
   Recordings are mono, at most 60 s; a pause or the app going to the background stops them
   (`onStopped("paused")`): start again on resume.
 - Voice activity: compare `Microphone.level` with a threshold each frame (silence reads near 0). Repeat it:
