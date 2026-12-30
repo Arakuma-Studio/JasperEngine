@@ -341,10 +341,6 @@ void whenSceneViewReady(const CallPtr& call, uint32_t sceneId, bool focus, int t
 
 // ------------------------------------------------------------------ capture
 
-// How long a screenshot waits for the rest of the scene's content to settle (objects, HTML UI
-// documents drawn once, stateful effects replaying: some never report it) before it shoots
-constexpr long long SETTLE_WAIT_MS = 6000;
-
 struct CaptureJob {
     CallPtr call;
     w3::CaptureRequest req;
@@ -355,31 +351,17 @@ struct CaptureJob {
     uint32_t checkSceneId = NULL_PROJECT_SCENE;
     bool checkSceneView = false;
     framechecks::Luminance luminance;
-    // the rest of the content had not settled when the wait for it gave up
-    bool stillSettling = false;
-    Clock::time_point settleWaitStart;
-    bool settleWaitStarted = false;
-
-    // Its asset loads done (always waited for: up to the call's timeout_seconds, then the
-    // screenshot fails naming them), and the rest settled or waited for SETTLE_WAIT_MS
-    bool contentReady(SceneProject* sp) {
-        if (assetsLoading(sp)) return false;
-        if (sceneContentLoaded(sp)) {
-            stillSettling = false;
-            return true;
-        }
-        if (!settleWaitStarted) {
-            settleWaitStarted = true;
-            settleWaitStart = Clock::now();
-        }
-        const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - settleWaitStart).count();
-        stillSettling = true;
-        return waited >= SETTLE_WAIT_MS;
-    }
 
     // the waits' give-up rule (CaptureDeadline): checked each editor frame (the deferred calls are
     // polled once a frame), a wait armed no longer than it
     mcp::CaptureDeadline waits;
+
+    // Nothing still being created and its asset loads done (always waited for: up to the call's
+    // timeout_seconds, then the screenshot fails naming them), and the rest settled or waited for
+    bool contentReady(SceneProject* sp) {
+        return waits.contentReady(!Engine::isSettledForCapture() || assetsLoading(sp), sceneContentLoaded(sp), nowMs());
+    }
+
     // what moves while a view's content comes in: the shader work (SceneManager's load stamp), the
     // texture loads and replacements, the uploads the frame budget left for later, and for a stopped
     // Game view whether its preview is current. Not "anything pending": a creation that never ends
@@ -518,10 +500,10 @@ void finishWithPng(const CaptureJobPtr& job, std::vector<uint8_t> png, int width
         result.note = "The image is one flat colour (" + colour + "): nothing visible rendered there yet?";
     }
     if (job->req.findings && job->checkSceneId != NULL_PROJECT_SCENE) addFindings(job, info, result.note);
-    if (job->stillSettling) {
+    if (job->waits.stillSettling) {
         info["assets_loading"] = true;
         result.note += std::string(result.note.empty() ? "" : " ") +
-                       "Some content was still settling after " + std::to_string(SETTLE_WAIT_MS / 1000) +
+                       "Some content was still settling after " + std::to_string(mcp::CaptureDeadline::kSettleMs / 1000) +
                        " s (objects, HTML UI documents or effects not drawn yet); parts of the scene may be missing.";
     }
 
@@ -891,7 +873,7 @@ void captureGame(const CaptureJobPtr& job) {
         std::string unmet;
         if (!g->isVisible() || g->getWidth() <= 0 || g->getHeight() <= 0) unmet = "the view shown";
         else if (g->isEditPassDirty()) unmet = "a current preview";
-        else if (!Engine::isSettledForCapture() || !job->contentReady(s)) unmet = unmetByFrame(s);
+        else if (!job->contentReady(s)) unmet = unmetByFrame(s);
         return job->waits.viewReady(std::move(unmet));
     }, [job, sceneId](bool timedOut) {
         McpContext& c = job->call->ctx();
@@ -975,7 +957,7 @@ void captureScene(const CaptureJobPtr& job) {
             // draws a stand-in until it is in, as what was pending before the shot would.
             std::string unmet;
             if (!sceneViewShown(cx, sc)) unmet = "the view shown";
-            else if (!Engine::isSettledForCapture() || !job->contentReady(sc)) unmet = unmetByFrame(sc);
+            else if (!job->contentReady(sc)) unmet = unmetByFrame(sc);
             return job->waits.viewReady(std::move(unmet));
         }, [job, sceneId](bool timedOut) {
             McpContext& cx = job->call->ctx();
