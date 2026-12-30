@@ -1741,10 +1741,10 @@ void editor::Exporter::runExport() {
 // T3 R34: the platforms this export targets, whose terrain tiers the keys and the game take (none: all)
 std::vector<int> editor::Exporter::terrainExportPlatforms() const {
     std::vector<int> platforms;
-    if (config.mode == ExportMode::Desktop) platforms = {static_cast<int>(Platform::Linux)};
-    else if (config.mode == ExportMode::Web) platforms = {static_cast<int>(Platform::Web)};
-    else if (config.mode == ExportMode::Player) {
-        const std::string name = buildPlatformName(config.platform);
+    if (config.mode == ExportMode::Web) platforms = {static_cast<int>(Platform::Web)};
+    else if (config.mode != ExportMode::SourceCode) {
+        // a desktop build is compiled for this computer
+        const std::string name = buildPlatformName(config.mode == ExportMode::Desktop ? hostBuildPlatform() : config.platform);
         for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
             if (name == ProjectSettings::getShadowTierPlatformName(platform)) platforms.push_back(platform);
         }

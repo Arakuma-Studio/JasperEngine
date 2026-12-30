@@ -295,6 +295,13 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // the platforms (Engine::Platform) whose Terrain Quality an export of `mode` for `platform` ships
+        static std::vector<int> terrainPlatforms(Exporter& exporter, ExportMode mode, BuildPlatform platform) {
+            exporter.config.mode = mode;
+            exporter.config.platform = platform;
+            return exporter.terrainExportPlatforms();
+        }
+
         // what a Compile build of `project` for `mode` warns of the modules its switches turn off, `scan` being its
         // content and `archiveModules` those of the prebuilt engine library it links (none: it compiles the engine)
         static std::vector<BuildWarning> switchedOffWarnings(Exporter& exporter, Project* project, const ModuleScan& scan, ExportMode mode,
