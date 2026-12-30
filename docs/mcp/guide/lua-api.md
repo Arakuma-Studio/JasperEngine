@@ -991,7 +991,9 @@ The first scene starts once the saved files are restored (`System.isUserDataLoad
 most 3 s), so `init` reads them; if the restore takes longer, `data://` writes return
 `nil, "the saved files are not restored yet ..."` until it is done (the restore would replace
 them). Plain Lua `io` works with `FileData.getSystemPath("data://x")`
-paths, but on Web call `System.syncFileSystem()` after writing.
+paths, but on Web call `System.syncFileSystem()` after writing. `io.open("save.txt", "w")` works in
+Play and on desktop, is gone on the web when the page reloads, and is refused on phones: Play warns
+at the first such write, and a build warns `W-LUA-FILE-LOST` with the script and line.
 
 Data assets (Unity ScriptableObjects) are the `.dataasset` files of 2.4.3; plain data a game only
 reads can also be a JSON file (`Json.readFile("asset://levels/1.json", {allowComments = true})`)

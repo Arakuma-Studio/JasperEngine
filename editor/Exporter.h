@@ -364,6 +364,8 @@ namespace jasperengine::editor {
         // (main thread, the asset index ready); "" when nothing excluded is used
         std::string excludedReference() const;
         void warnExcludedLuaRequires(const fs::path& luaRoot);
+        // W-LUA-FILE-LOST: the shipped scripts that write a file outside data:// with Lua's io
+        void warnLuaFileWrites();
         ExportProgress progress;
         mutable std::mutex progressMutex;
         std::atomic<bool> cancelRequested{false};

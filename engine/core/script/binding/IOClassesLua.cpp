@@ -13,11 +13,15 @@
 #include "io/FileData.h"
 #include "io/FileUtils.h"
 #include "io/UserSettings.h"
+#include "Engine.h"
 #include "Log.h"
+#include "System.h"
 #include "script/LuaJson.h"
 #include "util/NumberText.h"
 
 #include <climits>
+#include <cstring>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -427,11 +431,60 @@ namespace {
     int luaPrefsGetString(lua_State* L){ return finish(L, prefsGetStringImpl(L)); }
     int luaPrefsSetString(lua_State* L){ return finish(L, prefsSetStringImpl(L)); }
 
+    // Lua's own io writes a plain path into the working folder: kept on desktop and in Play, lost on
+    // the web with the page (only the user data folder is stored), refused on phones
+    bool keptEverywhere(const char* path){
+        namespace fs = std::filesystem;
+        auto whole = [](const char* utf8){
+            std::error_code ec;
+            return fs::absolute(fs::path(reinterpret_cast<const char8_t*>(utf8)), ec).lexically_normal().generic_u8string();
+        };
+        const std::u8string root = whole((FileData::getSystemPath("data://") + "/").c_str()), file = whole(path);
+        return file.compare(0, root.size(), root) == 0;
+    }
+
+    bool warnsOfLostFiles(){
+        const Platform platform = Engine::getPlatform();
+        return System::instance().isEditor() || platform == Platform::Web || platform == Platform::Android || platform == Platform::iOS;
+    }
+
+    // io.open and io.output, with a warning at the script's first write outside data://. Upvalues:
+    // the library's function (it has none of its own, so it runs in this frame and its errors name
+    // the script's line), whether the warning was given, and whether this is io.open
+    int ioFileFunction(lua_State* L){
+        const bool isOpen = lua_toboolean(L, lua_upvalueindex(3));
+        const bool writes = lua_type(L, 1) == LUA_TSTRING &&
+                            (!isOpen || (lua_type(L, 2) == LUA_TSTRING && std::strpbrk(lua_tostring(L, 2), "wa+")));
+        if (writes && !lua_toboolean(L, lua_upvalueindex(2)) && warnsOfLostFiles() && !keptEverywhere(lua_tostring(L, 1))){
+            lua_pushboolean(L, 1);
+            lua_replace(L, lua_upvalueindex(2));
+            luaL_where(L, 1);
+            Log::warn("%s%s(\"%s\") writes outside data://. On the web the file is gone when the page reloads, and phones refuse it. "
+                      "Use SaveGame for progress, File.writeText(\"data://...\", text), or give io the path FileData.getSystemPath(\"data://...\").",
+                      lua_tostring(L, -1), isOpen ? "io.open" : "io.output", lua_tostring(L, 1));
+            lua_pop(L, 1);
+        }
+        return lua_tocfunction(L, lua_upvalueindex(1))(L);
+    }
+
+    void watchIoWrites(lua_State* L){
+        lua_getglobal(L, "io");
+        for (const char* name : {"open", "output"}){
+            lua_getfield(L, -1, name);
+            lua_pushboolean(L, 0);
+            lua_pushboolean(L, std::strcmp(name, "open") == 0);
+            lua_pushcclosure(L, ioFileFunction, 3);
+            lua_setfield(L, -2, name);
+        }
+        lua_pop(L, 1);
+    }
+
 }
 #endif //DISABLE_LUA_BINDINGS
 
 void LuaBinding::registerIOClasses(lua_State *L){
 #ifndef DISABLE_LUA_BINDINGS
+    watchIoWrites(L);
 
     luabridge::getGlobalNamespace(L)
         .beginNamespace("FileErrors")
