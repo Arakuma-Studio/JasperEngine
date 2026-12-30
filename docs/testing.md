@@ -209,6 +209,8 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   `TerrainGolden.*` in WebAssembly and fails when their digest differs from the one the native
   core suite pins (T1 AC5). `foliage` hashes T5's placement fixture the same way, then fills a new
   ring after a camera jump with one thread, within 4 ms a frame at the p99 (T5 AC1, AC4).
+- `GATE=web-page-scroll` (after `WEB_PROJECT=web-pointer tools/build.sh web`) puts the game on a page
+  that scrolls: the keys the game gets do not move the page.
 - `GATE=web-keys-audio` (after `WEB_PROJECT=web-keys-audio tools/build.sh web`) runs Chrome with the
   desktop autoplay policy (`chrome_flags` in the baseline): the page's audio is suspended until the
   first key press (`keys`: trusted CDP key events, `eval_before_input` before them, `eval` after),

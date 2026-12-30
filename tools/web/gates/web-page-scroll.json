@@ -1,0 +1,15 @@
+{
+  "description": "tools/test-projects/web-pointer (WEB_PROJECT=web-pointer tools/build.sh web) on a page three windows high: after a click on the game the arrow keys, Page Down, Space and End reach it and the page does not scroll.",
+  "project": "web-pointer",
+  "isolated": true,
+  "init_script": "document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.height = document.body.style.height = '3000px'; document.documentElement.style.overflow = document.body.style.overflow = 'auto'; })",
+  "click": 1,
+  "keys": [
+    {"code": "ArrowDown", "key": "ArrowDown", "key_code": 40},
+    {"code": "PageDown", "key": "PageDown", "key_code": 34},
+    {"code": "Space", "key": " ", "key_code": 32},
+    {"code": "End", "key": "End", "key_code": 35}
+  ],
+  "eval": "(document.documentElement.scrollHeight > innerHeight + 500 ? 'tall page' : 'page fits') + ', scrolled ' + Math.round(scrollY + document.body.scrollTop)",
+  "eval_expect": ["tall page", "scrolled 0"]
+}
