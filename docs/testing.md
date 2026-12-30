@@ -1785,8 +1785,9 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   advisory run on `main` for linux (`advisory-seed`), which a push does not build, refresh that entry from
   the volume when it is missing or a day old (`ccache-save`: one upload a day per lane): the volume's most
   recently used files up to the lane's `max-size` (`seed.py`), as a volume holds several commits' objects.
-  The lanes no run on `main` saves one of (linux-clang, linux-project, web, android, asan, smoke) and the Windows editor and OpenGL legs get theirs
-  from `.github/workflows/cache-seeds.yml`, twice a day and on demand: a job a lane, one at a time
+  The lanes no run on `main` saves one of (linux-clang, linux-project, web, android, asan, smoke), and the
+  Windows editor and OpenGL legs, get theirs from `.github/workflows/cache-seeds.yml`, twice a day and on
+  demand: a job a lane, one at a time
   (`tools/ci/plan_lanes.py` `SEED_CACHE`), mounts the lane's volume without committing it, compiles nothing and
   runs `ccache-restore` and `ccache-save` with ci.yml's caps. A fork's run only reads the entries: it never gets a
   Namespace machine, whose shared cache needs a credential. A seed there is saved only while it fits:
