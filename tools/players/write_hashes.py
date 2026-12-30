@@ -6,10 +6,13 @@ editor of that release installs only archives with these SHA-256 values.
     python3 tools/players/write_hashes.py ARCHIVE_DIR... [--version V] [--out editor/players/PlayerRuntimeHashes.gen.h]
     python3 tools/players/write_hashes.py ARCHIVE_DIR... [--version V] --record RECORDS/<job>.json
     python3 tools/players/write_hashes.py RECORDS [--version V] [--out ...]
+    python3 tools/players/write_hashes.py RECORDS [--version V] --sums SHA256SUMS
 
 --record writes the archives' record instead of the header: each one's file, id, version, sha256 and size. A folder may
 hold such records (*.json) in place of archives: each player job of a release records its own, so the job that writes
 the header reads those few KB instead of downloading every archive (.github/workflows/build-release.yml).
+--sums writes nothing: it checks a release's SHA256SUMS against the archives or records, before the release is published
+(tools/ci/release.sh). An archive with another hash, one without a record and a record without its archive exit 1.
 
 ARCHIVE_DIR holds the jasperengine-player-<id>-<version>.zip files (tools/players/package_player.py
 --zip) and the jasperengine-enginelib-<id>-<version>.zip files, whose entries are "enginelib-<id>" (their
@@ -93,11 +96,26 @@ def gather(directories: list[Path]) -> tuple[list[dict], list[str]]:
     return sorted(records, key=lambda r: r["file"]), problems
 
 
+def sums_problems(sums: Path, records: list[dict]) -> list[str]:
+    """Where the release's files and the table's hashes differ: an editor refuses such an archive."""
+    released = {}
+    for line in sums.read_text(encoding="utf-8").splitlines():
+        digest, _, name = line.partition("  ")
+        if name.startswith(tuple(prefix for prefix, _, _ in KINDS.values())) and not name.endswith("-symbols.zip"):
+            released[name] = digest
+    recorded = {r["file"]: r["sha256"] for r in records}
+    return [f"{name}: " + ("its player job recorded no hash" if name not in recorded else
+                           "recorded, but not among the release's files" if name not in released else
+                           f"sha256 {released[name]}, but its player job recorded {recorded[name]}")
+            for name in sorted(released.keys() | recorded.keys()) if released.get(name) != recorded.get(name)]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("archives", type=Path, nargs="+")
     parser.add_argument("--version", help="the release's version: every archive must be of it")
     parser.add_argument("--record", type=Path, help="write the archives' record here, not the header")
+    parser.add_argument("--sums", type=Path, help="check this SHA256SUMS against the records, and write nothing")
     parser.add_argument("--out", type=Path, default=REPO / "editor/players/PlayerRuntimeHashes.gen.h")
     args = parser.parse_args()
     entries = []
@@ -117,8 +135,13 @@ def main() -> int:
         print(f"{runtime_id}: {r['sha256']}")
     if args.record and not records:
         problems.append(f"no archive in {' '.join(map(str, args.archives))}")
+    if args.sums:
+        problems += sums_problems(args.sums, records)
+        if not problems:
+            print(f"{len(records)} archives have the hashes their player jobs recorded")
+            return 0
     if problems:
-        print(f"write_hashes: no {'record' if args.record else 'table'} written:\n  " + "\n  ".join(problems), file=sys.stderr)
+        print(f"write_hashes: {'the release differs from its records' if args.sums else 'no record written' if args.record else 'no table written'}:\n  " + "\n  ".join(problems), file=sys.stderr)
         return 1
     if args.record:
         args.record.parent.mkdir(parents=True, exist_ok=True)

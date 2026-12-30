@@ -285,6 +285,9 @@ class ReleaseWorkflow(unittest.TestCase):
 
     def test_the_table_and_the_release_hold_them(self):
         self.assertIn("pattern: enginelib-archives-*", self.job("publish"))
+        # and compares what it publishes with the hashes the editors hold (tools/ci/test_release.py)
+        self.assertIn("pattern: archive-records-*\n          path: build/archive-records\n", self.job("publish"))
+        self.assertIn("ARCHIVE_RECORDS: build/archive-records\n", self.job("publish"))
         hashes = self.job("player-hashes")
         self.assertIn("python3 tools/ci/check_enginelib.py --records build/archive-records\n          --android-abis "
                       "'arm64-v8a armeabi-v7a x86_64'", hashes)

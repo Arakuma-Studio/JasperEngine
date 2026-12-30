@@ -1985,7 +1985,8 @@ it; the next run's `changes` reads it.
   sizes and hashes (`tools/players/write_hashes.py --record`, artifacts `archive-records-*`), and `player-hashes` checks
   from the records that every release player has its archive (`tools/ci/check_enginelib.py --records`) and writes both
   kinds' hashes, without downloading the archives' 50 GB; then the editors embedding their hashes, launch checks,
-  `SHA256SUMS`, and a draft release that is published once every asset is attached.
+  `SHA256SUMS`, whose hashes must be the recorded ones (`ARCHIVE_RECORDS`, `tools/ci/release.sh`), and a draft
+  release that is published once every asset is attached.
 - **Signing**: `tools/ci/macos.sh package` signs the macOS editor's `.app` (in the zip and the dmg)
   with Developer ID and the hardened runtime, notarizes and staples the `.app` and the dmg, and
   checks both with `spctl`, when the repository secrets `MACOS_SIGN_P12_BASE64`,
