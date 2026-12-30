@@ -977,6 +977,13 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
+    ${EDITOR_DIR}/shadercost/MaliocLocator.cpp
+    ${EDITOR_DIR}/shadercost/MaliocProvider.cpp
+    ${EDITOR_DIR}/shadercost/MaliocSetup.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostCache.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostService.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostSettings.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostTypes.cpp
     ${EDITOR_DIR}/toolchains/Toolchains.cpp
     ${EDITOR_DIR}/toolchains/ToolchainsVendor.cpp
     ${EDITOR_DIR}/toolchains/ToolchainArchive.cpp
