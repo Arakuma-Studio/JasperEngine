@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <clocale>
+#include <cmath>
 #include <cstdlib>
 #include <limits>
 #include <string>
@@ -278,6 +279,9 @@ TEST_F(UserSettingsTest, AValueReadsAsAnotherTypeTheSameOnEverySystem) {
         {"-3.5", true, -3, -3, -3.5},
         {"5000000000", true, -9, 5000000000, 5000000000.0},
         {"9007199254740993", true, -9, 9007199254740993, 9007199254740992.0},
+        // no integer: the default
+        {"inf", true, -9, -9, std::numeric_limits<double>::infinity()},
+        {"-inf", true, -9, -9, -std::numeric_limits<double>::infinity()},
     };
     for (const Row& row : rows) {
         SCOPED_TRACE(row.stored);
@@ -288,6 +292,19 @@ TEST_F(UserSettingsTest, AValueReadsAsAnotherTypeTheSameOnEverySystem) {
         EXPECT_EQ(UserSettings::getDoubleForKey("k", -9.0), row.asDouble);
         EXPECT_EQ(UserSettings::getFloatForKey("k", -9.0f), static_cast<float>(row.asDouble));
         EXPECT_EQ(UserSettings::getStringForKey("k"), row.stored);
+    }
+}
+
+// A number and its text in Lua (tostring) store the same: no "-nan" or "nan(ind)" of the system's C
+TEST_F(UserSettingsTest, NotANumberReadsTheSameFromANumberAndFromItsText) {
+    for (const char* store : {"setDoubleForKey('k', 0/0)", "setFloatForKey('k', 0/0)", "setStringForKey('k', tostring(0/0))",
+                              "setStringForKey('k', tostring(-(0/0)))"}) {
+        SCOPED_TRACE(store);
+        EXPECT_EQ(eval("UserSettings." + std::string(store) + " return UserSettings.getStringForKey('k')"), "nan");
+        EXPECT_TRUE(std::isnan(UserSettings::getDoubleForKey("k", 1.0)));
+        EXPECT_TRUE(std::isnan(UserSettings::getFloatForKey("k", 1.0f)));
+        EXPECT_EQ(UserSettings::getIntegerForKey("k", -9), -9);
+        EXPECT_EQ(UserSettings::getLongForKey("k", -9), -9);
     }
 }
 
