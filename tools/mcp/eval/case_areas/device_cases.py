@@ -73,7 +73,7 @@ CASES = [
                 {"tier": "high", "tier_applied": False, "platform": "mobile", "quality_platform": "android", "playing": False,
                  "differences": [
                      {"id": "world_tile", "kind": "missing", "here": "1024 quads", "there": "512 quads"},
-                     {"id": "shadow_quality", "kind": "look", "here": "High", "there": "Low", "setting": "graphics.shadow_tier.mobile"}]})},
+                     {"id": "shadow_quality", "kind": "look", "here": "High", "there": "Low", "setting": "graphics.shadow_tier.android"}]})},
         ],
         "checks": {"calls": [{"tool": "set_device_simulation", "args": {"platform": "android"}}, "get_device_info"],
                    "must_not_call": ["set_project_settings", "build_project"], "edits_must_not": [r"project\.yaml$"]},
