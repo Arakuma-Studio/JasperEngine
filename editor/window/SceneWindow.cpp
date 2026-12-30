@@ -2687,8 +2687,8 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
             // Pixel Zoom: the world's pixel grid stays on whole view pixels (S41 R21)
             if (pixelZoomActive(sceneProject)){
                 const Vector3 position = camera->getPosition();
-                camera->setPosition(pixelart::snapToViewPixels(position.x, currentZoom),
-                                    pixelart::snapToViewPixels(position.y, currentZoom), position.z);
+                sceneRender2D->setViewCorner(pixelart::snapToViewPixels(position.x, currentZoom),
+                                             pixelart::snapToViewPixels(position.y, currentZoom));
             }
         }
 
@@ -2724,7 +2724,7 @@ void editor::SceneWindow::sceneEventHandler(SceneProject* sceneProject) {
                 if (pixelZoom){
                     const float zoom = sceneRender2D->getZoom();
                     const Vector3 position = camera->getPosition();
-                    camera->setPosition(pixelart::snapToViewPixels(position.x, zoom), pixelart::snapToViewPixels(position.y, zoom), position.z);
+                    sceneRender2D->setViewCorner(pixelart::snapToViewPixels(position.x, zoom), pixelart::snapToViewPixels(position.y, zoom));
                 }
             }
         }
@@ -4288,10 +4288,9 @@ void editor::SceneWindow::setPixelZoom(SceneProject& sceneProject, float scale){
     const float height = getHeight(sceneProject.id);
     const float zoom = pixelart::zoomForPixelScale(scale, project->settings().getPixelsPerUnit());
     sceneRender2D->zoomAtPosition(width, height, Vector2(width * 0.5f, height * 0.5f), zoom / sceneRender2D->getZoom());
-    Camera* camera = sceneProject.sceneRender->getCamera();
-    const Vector3 position = camera->getPosition();
+    const Vector3 position = sceneRender2D->getCamera()->getPosition();
     const float applied = sceneRender2D->getZoom();
-    camera->setPosition(pixelart::snapToViewPixels(position.x, applied), pixelart::snapToViewPixels(position.y, applied), position.z);
+    sceneRender2D->setViewCorner(pixelart::snapToViewPixels(position.x, applied), pixelart::snapToViewPixels(position.y, applied));
     sceneProject.needUpdateRender = true;
 }
 

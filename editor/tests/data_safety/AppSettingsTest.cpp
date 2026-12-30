@@ -5,6 +5,7 @@
 // R11, AC7)
 
 #include "AppSettings.h"
+#include "Engine.h"
 #include "support/TestTempDir.h"
 #include "util/FileUtils.h"
 
@@ -16,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if !defined(_WIN32)
@@ -170,6 +172,32 @@ TEST(AppSettings, CorruptFileIsSetAside) {
     // the next save starts from defaults instead of writing over the unreadable file
     EXPECT_TRUE(AppSettings::saveSettings());
     EXPECT_NO_THROW(YAML::LoadFile(file.string()));
+}
+
+// the Game view's simulated platform: a file from before iOS and Android were told apart keeps its
+// choice, and going back to Auto is not undone by the old key
+TEST(AppSettings, SimulatedPlatformReadsTheOldFamilies) {
+    TestTempDir dir("settings");
+    const fs::path file = dir / "settings.yaml";
+    const std::pair<const char*, int> families[] = {
+        {"0", (int)Engine::getPlatform()}, {"1", (int)jasperengine::Platform::Android}, {"2", (int)jasperengine::Platform::Web}};
+    for (const auto& [family, platform] : families) {
+        TestTempDir::write(file, std::string("editor:\n  game_view:\n    device_platform: ") + family + "\n");
+        ASSERT_TRUE(AppSettings::initializeWithFile(file));
+        EXPECT_EQ(AppSettings::getGameViewSettings().devicePlatform, platform) << family;
+    }
+    GameViewSettings settings = AppSettings::getGameViewSettings();
+    settings.devicePlatform = (int)jasperengine::Platform::iOS;
+    AppSettings::setGameViewSettings(settings);
+    ASSERT_TRUE(AppSettings::saveSettings());
+    EXPECT_EQ(YAML::LoadFile(file.string())["editor"]["game_view"]["simulated_platform"].as<std::string>(), "ios");
+    ASSERT_TRUE(AppSettings::initializeWithFile(file));
+    EXPECT_EQ(AppSettings::getGameViewSettings().devicePlatform, (int)jasperengine::Platform::iOS);
+    settings.devicePlatform = -1;
+    AppSettings::setGameViewSettings(settings);
+    ASSERT_TRUE(AppSettings::saveSettings());
+    ASSERT_TRUE(AppSettings::initializeWithFile(file));
+    EXPECT_EQ(AppSettings::getGameViewSettings().devicePlatform, -1);
 }
 
 TEST(AppSettings, AutosaveIntervalClamped) {

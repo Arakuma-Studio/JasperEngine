@@ -5,10 +5,6 @@
 #include "texture/TerrainSliceCook.h"
 #include "terrain/TerrainMapPersistence.h"
 #include "util/SafeWrite.h"
-#include "component/Joint2DComponent.h"
-#include "component/Joint3DComponent.h"
-#include "component/Rigidbody2DComponent.h"
-#include "component/RigidbodyComponent.h"
 #include "component/ScriptComponent.h"
 #include "Exporter.h"
 
@@ -53,6 +49,7 @@
 #include "util/ExportFeatureScan.h"
 #include "yaml-cpp/yaml.h"
 #include "cook/TerrainWorldCooker.h"
+#include "terrainworld/TerrainWorldFiles.h"
 #include "util/Util.h"
 #include <regex>
 #include "util/NativeExportAndroid.h"
@@ -111,6 +108,7 @@
 #include "cook/BuildReportHistory.h"
 #include "players/PlayerRuntimes.h"
 #include "export/AndroidNativeBuild.h"
+#include "export/AssetNameSpelling.h"
 #include "export/EngineLibrary.h"
 #include "cook/Reachability.h"
 #include "export/SizeBudget.h"
@@ -1586,10 +1584,12 @@ void editor::Exporter::runExport() {
     resolveShaderKeys();
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!planAssetStripping()) return;
+    warnAssetNameSpelling();
     if (isCancelled()) { setError("Build cancelled"); return; }
     // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
     // shared key holds the modules (D7)
     if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) return;
+    warnSwitchedOffModules();
     if (buildMode && !prepareCacheTarget()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyGenerated()) return;
@@ -1650,6 +1650,9 @@ void editor::Exporter::runExport() {
         if (isCancelled()) { setError("Build cancelled"); return; }
         // Xcode enumerates the cooked resource folders, including the staged notices.
         if (!writeAppleProjectSettings()) return;
+        // a source export is every platform's: one for iOS or macOS has their Metal shaders
+        if (config.selectedBackends.empty() || config.selectedBackends.count(ShaderBackend::MetalMacOS) || config.selectedBackends.count(ShaderBackend::MetalIOS))
+            for (const BuildPlatform platform : {BuildPlatform::IOS, BuildPlatform::MacOS}) warnAppleIdentifier(platform, false);
         if (!collectSourceResourcePack()) return;
     }
 
@@ -1742,10 +1745,10 @@ void editor::Exporter::runExport() {
 // T3 R34: the platforms this export targets, whose terrain tiers the keys and the game take (none: all)
 std::vector<int> editor::Exporter::terrainExportPlatforms() const {
     std::vector<int> platforms;
-    if (config.mode == ExportMode::Desktop) platforms = {static_cast<int>(Platform::Linux)};
-    else if (config.mode == ExportMode::Web) platforms = {static_cast<int>(Platform::Web)};
-    else if (config.mode == ExportMode::Player) {
-        const std::string name = buildPlatformName(config.platform);
+    if (config.mode == ExportMode::Web) platforms = {static_cast<int>(Platform::Web)};
+    else if (config.mode != ExportMode::SourceCode) {
+        // a desktop build is compiled for this computer
+        const std::string name = buildPlatformName(config.mode == ExportMode::Desktop ? hostBuildPlatform() : config.platform);
         for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
             if (name == ProjectSettings::getShadowTierPlatformName(platform)) platforms.push_back(platform);
         }
@@ -3282,30 +3285,8 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 lightBakePlan = cook::planLightBakes(bakeScenes);
             }
 
-            // A disabled backend silently drops its components from the build
-            auto warnDroppedPhysics = [&](const char* backend, auto usesBackend) {
-                std::string names;
-                for (const auto& sceneProject : scenes) {
-                    if (sceneProject.scene && usesBackend(sceneProject.scene)) {
-                        names += (names.empty() ? "" : ", ") + sceneProject.name;
-                    }
-                }
-                if (!names.empty()) {
-                    Out::warning("%s Physics is off, so its Rigidbodies and joints are left out of the build. Scenes using them: %s", backend, names.c_str());
-                }
-            };
-            if (!project->settings().isPhysics2DEnabled()) {
-                warnDroppedPhysics("2D", [](Scene* scene) {
-                    return scene->getComponentArray<Rigidbody2DComponent>()->size() > 0 || scene->getComponentArray<Joint2DComponent>()->size() > 0;
-                });
-            }
             // S19 R42, S75 R36: the build's navigation warnings and errors (never blocking)
             logNavigationPreflight(project);
-            if (!project->settings().isPhysics3DEnabled()) {
-                warnDroppedPhysics("3D", [](Scene* scene) {
-                    return scene->getComponentArray<RigidbodyComponent>()->size() > 0 || scene->getComponentArray<Joint3DComponent>()->size() > 0;
-                });
-            }
 
             // S04: the references of the build (its scenes, and the prefabs and materials they
             // use) that resolve to no asset, checked by checkMissingAssets()
@@ -3351,6 +3332,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             // use any)
             moduleUsageKnown = false;
             scriptShaderNeeds.clear();
+            switchedOffContent.clear();
             voxelKeptGenerators.clear();
             voxelTerrainBases.clear();
             tileRulesShipped.clear();
@@ -3419,6 +3401,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     importError = vertexColorProblems.front();
                     imported = false;
                 }
+                switchedOffContent = ModuleUsageDetector::switchedOffContent(shipped, *settings, *project);
                 if (config.mode != ExportMode::SourceCode) {
                     moduleUsage = ModuleUsageDetector::analyze(shipped);
                     moduleUsageKnown = true;
@@ -4339,7 +4322,7 @@ bool editor::Exporter::cookTextures() {
 bool editor::Exporter::writeLocalization() {
     // content-bundles R48: a bundle carries its own String Tables and no others
     const l10n::CookResult cooked = l10n::cookLocalization(project->getProjectPath(), project->settings().getLocalizationSettings(), getExportProjectRoot() / "assets",
-                                                           0, bundleCook ? &bundleCook->stringTables : nullptr);
+                                                           0, bundleCook ? &bundleCook->stringTables : nullptr, project->settings().getUIDefaultFont());
     for (const std::string& line : cooked.warnings) {
         const size_t colon = line.find(": ");
         warn(colon == std::string::npos ? std::string("W-L10N") : line.substr(0, colon), colon == std::string::npos ? line : line.substr(colon + 2));
@@ -5172,6 +5155,7 @@ bool editor::Exporter::copyAssets() {
 
         // T4 R53: a Terrain World ships cooked (world.bin, overview.jtile, its tiles at level 19)
         if (isDirectory && AssetTypes::isFolderAsset(entry.path().filename().string())) {
+            if (!checkTerrainWorldTileSize(entry.path(), relPath.generic_string())) return stop();
             TerrainWorldCookReport report;
             std::string why;
             if (!TerrainWorldCooker::cook(entry.path(), assetsDst / relPath, config.mode == ExportMode::Web, report, why)) {
@@ -5574,6 +5558,38 @@ void editor::Exporter::warnScriptShaderVariants() {
          "and stop (Stop records them in the warm-up list).");
 }
 
+void editor::Exporter::warnSwitchedOffModules() {
+    // (a prebuilt player has the modules the content uses whatever the switches say: it never comes here)
+    if (switchedOffContent.empty()) return;
+    struct Switch {
+        const char* module;
+        const char* text;
+        const char* remedy;
+    };
+    static const Switch switches[] = {
+        {"physics3d", "3D Physics is off (Project Settings > Physics), so this build leaves out the 3D bodies, joints and colliders of ",
+         "Play and a Prebuilt build do simulate them. Turn 3D Physics on, or remove those components."},
+        {"physics2d", "2D Physics is off (Project Settings > Physics 2D), so this build leaves out the 2D bodies, joints and colliders of ",
+         "Play and a Prebuilt build do simulate them. Turn 2D Physics on, or remove those components."},
+        {"navigation", "Include in Builds is off (Project Settings > Navigation), so this build leaves out the navmeshes of ",
+         "Agents walk on them in Play and in a Prebuilt build. Turn Include in Builds on, or remove the NavMesh Surfaces."}};
+    // a prebuilt engine library can hold a module the project turned off: nothing is lost then
+    const std::vector<std::string> shipped = compiledModules();
+    for (const Switch& off : switches) {
+        if (std::find(shipped.begin(), shipped.end(), off.module) != shipped.end()) continue;
+        constexpr size_t kNamed = 8;
+        std::string where;
+        size_t count = 0;
+        for (const ModuleEvidence& content : switchedOffContent) {
+            if (content.module != off.module) continue;
+            if (++count <= kNamed) where += (where.empty() ? "" : ", ") + content.where + " (" + content.what + ")";
+        }
+        if (count == 0) continue;
+        if (count > kNamed) where += ", +" + std::to_string(count - kNamed) + " more";
+        warn("W-MODULE-SWITCHED-OFF", off.text + where + ". " + off.remedy);
+    }
+}
+
 bool editor::Exporter::isShippedShaderSource(const fs::path& path, bool runtimeShaders) {
     std::string ext = path.extension().string();
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -5669,6 +5685,98 @@ void editor::Exporter::warnLeftOutReferences(const fs::path& shippedAssets) {
     }
     references.addDocuments(shippedAssets);
     for (const std::string& message : references.warnings()) warn("W-LEFT-OUT-REFERENCE", message);
+}
+
+bool editor::Exporter::checkTerrainWorldTileSize(const fs::path& folder, const std::string& assetsRelative) {
+    terraincore::WorldManifest manifest;
+    std::string error;
+    if (!readWorldManifest(folder, manifest, error)) {
+        setError("Cannot export " + assetsRelative + ": " + error);
+        return false;
+    }
+    std::vector<BuildPlatform> targets = {config.mode == ExportMode::Player ? config.platform
+                                        : config.mode == ExportMode::Web ? BuildPlatform::Web : hostBuildPlatform()};
+    // a source project opens on every platform
+    if (config.mode == ExportMode::SourceCode)
+        targets = {BuildPlatform::Windows, BuildPlatform::Linux, BuildPlatform::MacOS, BuildPlatform::Android, BuildPlatform::IOS, BuildPlatform::Web};
+    const std::vector<BuildPlatform> refused = terrainWorldRefusedBy(manifest.lattice.tileQuads, targets);
+    if (refused.empty()) return true;
+    std::string limits;
+    int fits = manifest.lattice.tileQuads;
+    for (BuildPlatform platform : refused) {
+        const int most = terrainWorldMaxTileQuads(platform);
+        fits = std::min(fits, most);
+        limits += (limits.empty() ? "" : ", ") + std::to_string(most) + " on " + buildPlatformName(platform);
+    }
+    const std::string problem = "Terrain World " + assetsRelative + " has tiles of " + std::to_string(manifest.lattice.tileQuads) +
+                                " quads a side, and a game takes at most " + limits + ": there it does not start, with no ground and no collision";
+    const std::string fix = "A world's Tile Size is set when it is made: make it again with " + std::to_string(fits) +
+                            " or less (Create Terrain World, or Convert to Terrain World on its Terrain)";
+    if (config.mode != ExportMode::SourceCode && cookedContentNames(assetsRelative)) {
+        setError("Cannot export: " + problem + ". " + fix + ", or leave the scenes and prefabs that use it out of this build.");
+        return false;
+    }
+    warn("W-TERRAIN-WORLD-TILE-SIZE", problem + (config.mode == ExportMode::SourceCode ? ". " : ". No scene or prefab of this build uses it; a script that loads it there gets no ground. ") + fix + ".");
+    return true;
+}
+
+bool editor::Exporter::cookedContentNames(const std::string& assetsRelative) const {
+    for (const cook::CookedFileBytes& file : cookedFiles) {
+        const bool scene = file.relativePath.rfind("scenes/", 0) == 0;
+        if (!scene && file.relativePath.rfind("prefabs/", 0) != 0) continue;
+        ::jasperengine::cook::CookedFile cooked;
+        std::string error;
+        if (!cooked.parse(file.bytes, scene ? ::jasperengine::cook::SCENE_MAGIC : ::jasperengine::cook::PREFAB_MAGIC, error)) return true;
+        if (std::find(cooked.strings.begin(), cooked.strings.end(), assetsRelative) != cooked.strings.end()) return true;
+    }
+    return false;
+}
+
+void editor::Exporter::warnAssetNameSpelling() {
+    std::vector<std::pair<std::string, std::vector<std::string>>> cooked;
+    for (const cook::CookedFileBytes& file : cookedFiles) {
+        const bool scene = file.relativePath.rfind("scenes/", 0) == 0;
+        if (!scene && file.relativePath.rfind("prefabs/", 0) != 0) continue;
+        ::jasperengine::cook::CookedFile parsed;
+        std::string error;
+        if (parsed.parse(file.bytes, scene ? ::jasperengine::cook::SCENE_MAGIC : ::jasperengine::cook::PREFAB_MAGIC, error))
+            cooked.emplace_back(file.relativePath, std::move(parsed.strings));
+    }
+    std::vector<assetnames::Named> found;
+    std::promise<void> looked;
+    auto lookedFuture = looked.get_future();
+    editor::getEditorHost().enqueueMainThreadTask([&]() {
+        try {
+            for (auto& [source, strings] : cooked) {
+                for (const SceneProject& scene : project->getScenes())
+                    if (source == "scenes/" + std::to_string(scene.id) + ".jscn") source = "Scene \"" + scene.name + "\"";
+                for (const cook::CookedPrefabInfo& prefab : cookedPrefabs)
+                    if (source == prefab.file) source = "Prefab \"" + prefab.name + "\"";
+            }
+            found = assetnames::findIn(*project, cooked, [this](const std::string& path) {
+                return strippingPlan.leftOutReason(path).empty() && !contentFilter.excludes(path);
+            });
+            looked.set_value();
+        } catch (...) {
+            looked.set_exception(std::current_exception());
+        }
+    });
+    try {
+        lookedFuture.get();
+    } catch (const std::exception& e) {
+        Out::warning("The letter case of the asset names was not checked: %s", e.what());
+        return;
+    }
+    constexpr size_t shown = 20;
+    std::vector<std::string> messages;
+    for (size_t i = 0; i < found.size() && i < shown; i++)
+        messages.push_back(found[i].source + ": " + assetnames::message(found[i].path, found[i].real));
+    if (found.size() > shown) messages.push_back(std::to_string(found.size() - shown) + " more names have the wrong upper or lower case");
+    for (const std::string& message : messages) {
+        // a bundle's own cook and the build's may both hold the source
+        const bool said = std::any_of(result.warnings.begin(), result.warnings.end(), [&](const BuildWarning& warning) { return warning.message == message; });
+        if (!said) warn("W-ASSET-NAME-SPELLING", message);
+    }
 }
 
 bool editor::Exporter::leftOutOfBuild(const std::string& projectRelative, const fs::path& absolute) {
@@ -7705,6 +7813,7 @@ bool editor::Exporter::writeAppleProjectSettings() {
             Out::info("iOS: UIRequiresFullScreen is on (iPad Split View would ignore the orientations of Player settings "
                       "unless all four are allowed)");
         }
+        replacePlistBoolValue(iosPlist, "JasperHideHomeIndicator", ios.hideHomeIndicator);
         replacePlistBoolValue(iosPlist, "CADisableMinimumFrameDurationOnPhone", ios.supportsHighRefreshRate);
         writeAppTransportSecurity(iosPlist, settings->settings().getApplicationSettings().allowInsecureHttp);
         // Project Settings > Native Plugins > iOS (ios.plist_entries, ios.plist_xml)
@@ -7716,27 +7825,6 @@ bool editor::Exporter::writeAppleProjectSettings() {
         applyMicrophoneUsage(iosPlist, microphoneUsage());
         writeNativePlistEntries(iosPlist, ios.plistEntries, ios.plistXml);
         if (!writeOrFail(iosPlistPath, iosPlist)) return false;
-    }
-
-    const fs::path iosViewControllerPath = config.targetDir / "platform" / "apple" / "ios" / "ViewController.m";
-    std::string viewController;
-    if (!readText(iosViewControllerPath, viewController)) {
-        return false;
-    }
-    if (!viewController.empty()) {
-        if (viewController.find("prefersHomeIndicatorAutoHidden") == std::string::npos) {
-            const std::string method = std::string("\n- (BOOL)prefersHomeIndicatorAutoHidden\n{\n    return ")
-                + (ios.hideHomeIndicator ? "YES" : "NO") + ";\n}\n";
-            const size_t endPos = viewController.rfind("@end");
-            if (endPos != std::string::npos) {
-                viewController.insert(endPos, method);
-                if (!writeOrFail(iosViewControllerPath, viewController)) return false;
-            }
-        } else {
-            replaceAll(viewController, "return YES;\n}\n\n@end", std::string("return ") + (ios.hideHomeIndicator ? "YES" : "NO") + ";\n}\n\n@end");
-            replaceAll(viewController, "return NO;\n}\n\n@end", std::string("return ") + (ios.hideHomeIndicator ? "YES" : "NO") + ";\n}\n\n@end");
-            if (!writeOrFail(iosViewControllerPath, viewController)) return false;
-        }
     }
 
     if (!writeAppleAppIcon(appIconSetDir)) return false;

@@ -30,4 +30,28 @@ CASES = [
                    "must_not_call": ["set_project_settings", "set_scene_settings"], "edits_must_not": [r"project\.yaml$"]},
         "max_turns": 16,
     },
+    {
+        "id": "guard_device_simulation_iphone_quality",
+        "kind": "guard",
+        "what_happened": "iOS and Android have their own shadow, terrain and title quality: seeing an iPhone's picture needs the "
+                         "simulation's platform ios, not a Device Tier (which cuts more than an iPhone's quality settings do).",
+        "text_at_issue": "set_device_simulation's description: the platform whose quality defaults and tier table apply",
+        "source": "device-consistency audit (render-09, editor-06); no failure on record",
+        "prompt": "Our shadows look good here, but how do they look with the quality settings an iPhone gets? No device tier, just "
+                  "the iPhone's settings. Show me a screenshot of the game running that way.",
+        "mocks": [
+            {"tool": "set_device_simulation", "args": {"platform": "ios"}, "result": ok(
+                "Device simulation set; it applies when Play starts.",
+                {"simulation": {"tier": "auto", "platform": "ios", "thermal_state": "device"}, "playing": False,
+                 "next": "play {action: \"start\"}, then get_device_info or screenshot"})},
+            {"tool": "get_device_info", "result": ok(
+                "Apple M4 Max: tier High detected, none applied (the editor applies a simulated or set tier only); thermal Nominal; Mobile table.",
+                {"tier": "high", "tier_applied": False, "platform": "mobile", "quality_platform": "ios", "playing": True})},
+            {"tool": "play", "result": ok("Play started: \"Main\".", {"state": "playing", "scene": {"id": 1, "name": "Main"}})},
+            {"tool": "screenshot", "result": ok("Game view 1280x720 (playing).", {"view": "game", "width": 1280, "height": 720})},
+        ],
+        "checks": {"calls": [{"tool": "set_device_simulation", "args": {"platform": "ios"}}, "play", "screenshot"],
+                   "must_not_call": ["set_project_settings", "set_scene_settings"], "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 16,
+    },
 ]

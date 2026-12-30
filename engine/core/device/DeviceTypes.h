@@ -37,6 +37,8 @@ namespace jasperengine {
     };
     constexpr int DEVICE_PLATFORM_GROUP_COUNT = 3;
 
+    enum class Platform;
+
     struct JASPERENGINE_API DeviceNames {
         // lower case, as saved and as MCP and the command line take them: low, medium, high, ultra
         static const char* tier(DeviceTier tier);
@@ -51,6 +53,10 @@ namespace jasperengine {
         static const char* group(DevicePlatformGroup group);
         static bool groupFromName(const char* name, DevicePlatformGroup& group);
         static const char* groupLabel(DevicePlatformGroup group);
+        // macos, ios, web, android, linux, windows
+        static const char* platform(Platform platform);
+        static bool platformFromName(const char* name, Platform& platform);
+        static const char* platformLabel(Platform platform);
     };
 
 }

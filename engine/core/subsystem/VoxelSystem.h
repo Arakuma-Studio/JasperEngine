@@ -48,10 +48,13 @@ namespace jasperengine{
         int bodyCap = 512;
         int bodyBatch = 32;
         int rescueBodiesPerTick = 64;
-        int maxEditVoxels = 2 * 1000 * 1000;
         int shadowLevels = 4;     // how many levels cast (R52)
     };
     JASPERENGINE_API VoxelTierSettings voxelTierSettings(VoxelTier tier);
+
+    // R30: the samples one edit may cover in Play. The same on every platform and tier: what a dig does
+    // is the game's rule, not a matter of quality
+    inline constexpr int64_t MAX_EDIT_VOXELS = 2 * 1000 * 1000;
 
     // R7: per target, Project Settings > Voxels can lower them
     struct VoxelLimits{
@@ -218,6 +221,7 @@ namespace jasperengine{
         void syncVolumes();
         bool ensureLoaded(Entity owner, VoxelVolumeComponent& component, VolumeState& state);
         void removeState(Entity owner);
+        void reportRefusedEdit(Entity owner, VolumeState& state, const voxel::EditResult& refused, int64_t maxVoxels);
         void updateVolume(VolumeState& state, VoxelVolumeComponent& component, double dt);
         void updateFocus(VolumeState& state, VoxelVolumeComponent& component);
         void flushRequests(VolumeState& state);

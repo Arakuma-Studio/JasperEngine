@@ -213,6 +213,8 @@ terraincore::TileCodec jasperengine::terrainWorldDecodeCodec() {
     return codec;
 }
 
+// The editor's export and dialogs answer the same for a build's platform (terrainWorldPlatformOf,
+// editor/cook/TerrainWorldCooker.cpp): change both together
 terraincore::WorldPlatformBudget jasperengine::terrainWorldPlatformBudget() {
 #if defined(__EMSCRIPTEN__)
 #if defined(__EMSCRIPTEN_PTHREADS__)

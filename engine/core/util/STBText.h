@@ -67,6 +67,8 @@ namespace jasperengine {
         std::vector<const FontFace*> facePointers;
         std::vector<float> faceScales;
         bool fontLoaded;
+        //the fonts of load(), for the message about characters none of them has
+        std::string fontNames;
 
         //key is the face index and the glyph index of that face packed together
         std::unordered_map<uint64_t, FontGlyph> glyphMap;
@@ -124,6 +126,13 @@ namespace jasperengine {
         //unique_ptr members are not copyable; MSVC instantiates the copy path unless these are deleted
         STBText(const STBText&) = delete;
         STBText& operator=(const STBText&) = delete;
+
+        // A character no font of a Text has draws an empty box (a bitmap font's fallback glyph): one
+        // warning per font and character (HTML UI: HTMLUI-FONT-0002). `fonts`
+        // names the font and its fallbacks, `drawsAs` what is seen instead
+        static void warnMissingGlyphs(const std::string& fonts, const std::vector<uint32_t>& codepoints, const char* drawsAs);
+        // Play start: the warnings say it again
+        static void resetWarnings();
 
         // false when load() could not open the primary font
         bool isLoaded() const { return fontLoaded; }

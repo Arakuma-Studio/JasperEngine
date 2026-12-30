@@ -259,7 +259,7 @@ WEB_LANE_INPUTS = ("engine/*", "libs/*", "CMakeLists.txt", "CMakePresets.json", 
                    "tools/build.sh", "tools/web/*", "tools/textures/runtime_size.py", "tools/ci/check-presets.sh")
 ANDROID_LANE_INPUTS = ("engine/*", "libs/*", "CMakeLists.txt", "CMakePresets.json", "docker/android.Dockerfile",
                        "tools/build.sh", "tools/android*", "tools/ci/android_*", "tools/ci/check_android_image.sh",
-                       "tools/ci/check_gradle_warnings.py")
+                       "tools/ci/check_gradle_warnings.py", "tools/ci/check_armv7_isa.py")
 # windows builds the editor + engine + compile-smoke + unit tests; pure Python/MCP-test/Linux-tool PRs skip it.
 WINDOWS_LANE_INPUTS = ("engine/*", "editor/*", "libs/*", "CMakeLists.txt", "CMakePresets.json",
                        "CopyEditorEngine.cmake", "docs/mcp/guide/*", "docs/unity-glossary.md", "docs/editor/*",

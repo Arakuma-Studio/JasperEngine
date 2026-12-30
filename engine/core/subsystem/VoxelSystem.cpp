@@ -8,6 +8,7 @@
 #include "subsystem/RenderSystem.h"
 
 #include "Engine.h"
+#include "device/Device.h"
 #include "Log.h"
 #include "Scene.h"
 #include "component/MeshComponent.h"
@@ -53,7 +54,6 @@ VoxelTierSettings jasperengine::voxelTierSettings(VoxelTier tier){
             out.bodyCap = 256;
             out.bodyBatch = 16;
             out.rescueBodiesPerTick = 32;
-            out.maxEditVoxels = 1000 * 1000;
             out.shadowLevels = 2;
             break;
         case VoxelTier::Low:
@@ -64,7 +64,6 @@ VoxelTierSettings jasperengine::voxelTierSettings(VoxelTier tier){
             out.bodyCap = 96;
             out.bodyBatch = 4;
             out.rescueBodiesPerTick = 16;
-            out.maxEditVoxels = 256 * 1000;
             out.shadowLevels = 1;
             break;
     }
@@ -362,7 +361,7 @@ VoxelTier VoxelSystem::resolveTier(const VoxelVolumeComponent& component) const{
             const terraincore::TerrainVariantInputs variant = getTerrainVariantInputs(*terrain);
             request.hasComponent = variant.hasComponentQuality;
             request.component = variant.componentQuality;
-            request.project = terraincore::TerrainQualitySettings::getPlatformTier(static_cast<int>(Engine::getPlatform()));
+            request.project = terraincore::TerrainQualitySettings::getPlatformTier(static_cast<int>(Device::getQualityPlatform()));
             request.shippedMask = terraincore::TerrainQualitySettings::getShippedMask();
             switch (terraincore::resolveTerrainQuality(request).quality){
                 case terraincore::TerrainQuality::HIGH: return VoxelTier::High;
@@ -858,6 +857,25 @@ void VoxelSystem::updateNavigation(VolumeState& state, VoxelVolumeComponent& com
     if (!blocked) state.navDirty = false;
 }
 
+// Once per volume and reason: a game may ask for the same edit every frame
+void VoxelSystem::reportRefusedEdit(Entity owner, VolumeState& state, const voxel::EditResult& refused, int64_t maxVoxels){
+    const std::string name = scene->getEntityName(owner);
+    if (refused.memoryDelta > 0){
+        if (state.memoryRefusalReported) return;
+        state.memoryRefusalReported = true;
+        const voxel::MemoryBudget& budget = *state.store->budget();
+        constexpr double MIB = 1024.0 * 1024.0;
+        Log::warn("Voxel Volume '%s': an edit was refused and changed nothing. It needs %.2f MiB more, and the volumes use %.2f of the %.2f MiB they may."
+            " Use smaller or fewer volumes, or edit less of them",
+            name.c_str(), refused.memoryDelta / MIB, budget.used() / MIB, budget.capacity() / MIB);
+        return;
+    }
+    if (state.sizeRefusalReported) return;
+    state.sizeRefusalReported = true;
+    Log::warn("Voxel Volume '%s': an edit of %lld samples was refused and changed nothing. One call may cover %lld. Use a smaller shape, or several calls over a few frames",
+        name.c_str(), static_cast<long long>(refused.samplesAsked), static_cast<long long>(maxVoxels));
+}
+
 voxel::EditResult VoxelSystem::edit(Entity owner, std::span<const voxel::EditOp> ops, voxel::EditOptions options){
     voxel::EditResult result;
     VolumeState* state = stateOf(owner);
@@ -872,8 +890,9 @@ voxel::EditResult VoxelSystem::edit(Entity owner, std::span<const voxel::EditOp>
     else if (state->asset && state->asset->slotCount > 0) options.slotCount = state->asset->slotCount;
     if (options.debrisCount == 0) options.debrisCount = component->debrisPointCount;
     options.debrisSeed = editIndex;
-    if (options.maxVoxels == 0 && !paused) options.maxVoxels = voxelTierSettings(state->tier).maxEditVoxels;
+    if (options.maxVoxels == 0 && !paused) options.maxVoxels = MAX_EDIT_VOXELS;
     result = voxel::applyEdit(*state->store, ops, options);
+    if (result.error == voxel::EditError::BudgetExceeded && !options.dryRun && !paused) reportRefusedEdit(owner, *state, result, options.maxVoxels);
     if (!result.ok || options.dryRun) return result;
     editIndex++;
     if (result.changedVoxels.empty()) return result;
