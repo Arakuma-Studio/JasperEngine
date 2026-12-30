@@ -2892,6 +2892,8 @@ bool editor::ProjectShaders::isRuntimeShadersEnabled() const{
 
 void editor::ProjectSettings::setMobilePbrTier(PbrTier tier){
     this->impl->mobilePbrTier = tier;
+    // a phone or browser simulated in Play draws its materials with it (Device::getQualityPlatform)
+    if (!impl->settingsSnapshot) MaterialPbr::setMobileTier(tier);
 }
 
 PbrTier editor::ProjectSettings::getMobilePbrTier() const{
@@ -7991,7 +7993,7 @@ void editor::Project::Impl::resetConfigs() {
     physics2DEnabled = ProjectSettings::defaultPhysics2DEnabled;
     physics3DEnabled = ProjectSettings::defaultPhysics3DEnabled;
     runtimeShadersEnabled = ProjectShaders::defaultRuntimeShadersEnabled;
-    mobilePbrTier = ProjectSettings::defaultMobilePbrTier;
+    facade().settings().setMobilePbrTier(ProjectSettings::defaultMobilePbrTier);
     facade().settings().setTagsAndLayers({}, {});
     if (!settingsSnapshot) SortingLayers::reset();
     facade().settings().setLayerCollisionMatrices(allLayersCollide(), allLayersCollide());

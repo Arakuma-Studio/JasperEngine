@@ -4864,11 +4864,11 @@ No parameters.
 
 Group: `device` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: none), the platform family whose table it reads (auto: mobile with a simulated phone) and the thermal state (device: the machine's). Applies at once while playing.
+Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: none), the platform whose quality defaults and tier table apply (auto: the simulated phone's) and the thermal state (device: the machine's). Applies at once while playing.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `platform` | `"auto"` \| `"desktop"` \| `"mobile"` \| `"web"` |  |  |
+| `platform` | `"auto"` \| `"windows"` \| `"macos"` \| `"linux"` \| `"android"` \| `"ios"` \| `"web"` \| `"desktop"` \| `"mobile"` |  |  |
 | `thermal_state` | `"device"` \| `"nominal"` \| `"fair"` \| `"serious"` \| `"critical"` |  |  |
 | `tier` | `"auto"` \| `"low"` \| `"medium"` \| `"high"` \| `"ultra"` |  |  |
 

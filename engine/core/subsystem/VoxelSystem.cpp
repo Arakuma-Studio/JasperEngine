@@ -8,6 +8,7 @@
 #include "subsystem/RenderSystem.h"
 
 #include "Engine.h"
+#include "device/Device.h"
 #include "Log.h"
 #include "Scene.h"
 #include "component/MeshComponent.h"
@@ -362,7 +363,7 @@ VoxelTier VoxelSystem::resolveTier(const VoxelVolumeComponent& component) const{
             const terraincore::TerrainVariantInputs variant = getTerrainVariantInputs(*terrain);
             request.hasComponent = variant.hasComponentQuality;
             request.component = variant.componentQuality;
-            request.project = terraincore::TerrainQualitySettings::getPlatformTier(static_cast<int>(Engine::getPlatform()));
+            request.project = terraincore::TerrainQualitySettings::getPlatformTier(static_cast<int>(Device::getQualityPlatform()));
             request.shippedMask = terraincore::TerrainQualitySettings::getShippedMask();
             switch (terraincore::resolveTerrainQuality(request).quality){
                 case terraincore::TerrainQuality::HIGH: return VoxelTier::High;
