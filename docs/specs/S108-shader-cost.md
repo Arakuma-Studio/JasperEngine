@@ -1,7 +1,7 @@
 # S108 — Shader Cost: Mali Offline Compiler in the editor, and the sRGB fix it found
 
-**Status:** proposal, nothing implemented. Owner decisions so far: every phase is in this spec, the
-engine shader fix (Part A) is part of it, the target GPUs have defaults that a developer can
+**Status:** Part A is implemented, the rest is a proposal. Owner decisions so far: every phase is in
+this spec, the engine shader fix (Part A) is part of it, the target GPUs have defaults that a developer can
 change (R14-R19), each user installs malioc themselves, and the editor makes that as easy as it can,
 for a person and for an agent (R20, R24, R56-R60). There is no Mali phone to test on (AC24).
 
@@ -130,8 +130,10 @@ The unlit path decodes the texture to linear, multiplies by a tint and encodes b
 `pow(pow(t, 2.2) * c, 1/2.2)`. That is `t * pow(c, 1/2.2)`: three `pow` a fragment instead of six,
 and none when the tint is only a uniform.
 
-- **R1** `includes/srgb.glsl` gets `tintToSRGB(vec4 srgbTexel, vec4 linearTint)`, returning
-  `vec4(texel.rgb * linearTosRGB(tint.rgb), texel.a * tint.a)`.
+- **R1** A new `includes/srgb_tint.glsl` has `tintToSRGB(vec4 srgbTexel, vec4 linearTint)`, returning
+  `vec4(texel.rgb * linearTosRGB(tint.rgb), texel.a * tint.a)`. Only the variants of R2 include it: in
+  `includes/srgb.glsl` it would change the preprocessed text of every shader, which `ShaderZeroCost`
+  holds fixed.
 - **R2** These draws use it when **nothing reads or changes the linear colour in between**:
 
   | File | Condition |
@@ -140,15 +142,17 @@ and none when the tint is only a uniform.
   | `ui.frag` | `HAS_TEXTURE`, without a font atlas, `HAS_FOG`, `USE_POST_COLOR` |
   | `lines.frag`, `points.frag` | `HAS_TEXTURE`, without `USE_POST_COLOR` |
 
-  `mesh.frag` states its condition once, as `UNLIT_ENCODED_TINT`. Alpha Clip, LOD fade and vertex
-  color tint keep working: they read only the alpha or belong to the tint.
+  Each file states its condition once, as `UNLIT_ENCODED_TINT`; in `mesh.frag` after
+  `includes/pbr.glsl`, which defines `LIT_STOCHASTIC`. Alpha Clip, LOD fade and vertex color tint keep
+  working: they read only the alpha or belong to the tint.
 - **R3** Every other variant compiles to **the same text as before**, byte for byte.
-- **R4** Project forks are untouched. `getBaseColor()` keeps its meaning, so an older forked
-  `mesh.frag` with the engine's new includes draws as it did.
+- **R4** Project forks are untouched, and so is every existing include. `getBaseColor()` keeps its
+  meaning, so an older forked `mesh.frag` with the engine's new includes draws as it did.
 - **R5** The picture changes by at most 1/255 per channel, for tints from 0 to 1 and above 1.
-- **R6** It applies on all five backends. Nothing is Mali-specific.
+- **R6** It applies on all five backends. Nothing is Mali-specific. The editor's compiled-shader cache
+  gets a new version, or an existing install would keep the old programs.
 
-A prototype on a copy of the shader library gave these numbers [V] (limiting unit's cycles):
+The final code measures [V] (limiting unit's cycles, "total"):
 
 | Variant | G52 | G57 | G615 | Immortalis-G925 |
 |---|---|---|---|---|
@@ -156,12 +160,13 @@ A prototype on a copy of the shader library gave these numbers [V] (limiting uni
 | Sprite, Alpha Clip | 1.58 → 1.04 | 1.50 → 0.75 | 0.75 → 0.38 | 0.75 → 0.38 |
 | Unlit texture, no vertex color | 1.46 → 0.50 | 1.50 → 0.25 | 0.75 → 0.12 | 0.75 → 0.12 |
 | UI image | 1.58 → 0.92 | 1.50 → 0.75 | 0.75 → 0.38 | 0.75 → 0.38 |
-| Textured line | 0.88 → 0.83 | 1.50 → 0.75 | 0.75 → 0.38 | 0.75 → 0.38 |
+| Textured line (a ribbon) | 1.46 → 0.79 | 1.50 → 0.75 | 0.75 → 0.38 | 0.75 → 0.38 |
 | Textured point | 2.13 → 1.54 | 1.75 → 1.09 | 0.88 → 0.50 | 0.88 → 0.50 |
 
-- Sprite with fog, with 2D lights, with post color, UI text and untextured draws came out identical.
+- 159 other variants (each exclusion of R2 alone and in pairs, untextured, UI text, lit) came out byte
+  for byte identical in GLSL ES.
 - A numeric simulation (tints 0 to 1, every 8-bit texel) differed in 0.001% of values, by 1/255.
-  It has not been rendered, and no phone has been timed.
+  AC2 renders it. No phone has been timed.
 - Rejected: `mediump` alone gave nothing on G57 and was worse on G52 (1.46 → 1.70). Encoding the tint
   per vertex is cheaper still, but changes gradients by up to 72/255.
 

@@ -11,6 +11,8 @@
 // Text Mesh bits ('Wld', 'Pcl'): every combination of the six bits before them, its list
 // generated on the commit S107 step 2b started from (ac6c3a9d0a) with
 //   JASPER_ZERO_COST_UPDATE=1 UNIT_SUITE=core UNIT_TEST_ARGS=--gtest_filter=ShaderZeroCost.UIVariantsUnchanged tools/build.sh unit-tests
+// The textured unlit programs that only tint their texture (S108 R2) are in the lists as they are
+// since they skip its decode; UnlitTintSkipsTheTextureDecode counts what that saves.
 
 #include "component/TextMeshComponent.h"
 #include "pool/ShaderPool.h"
@@ -22,6 +24,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -98,6 +101,40 @@ namespace {
                 i.terrain = true; i.terrainBlendMaps = true; i.terrainSurface = true; i.texCoord1 = false; i.tangent = false; e.postColor = true; e.fog = true; }},
         };
         return cases;
+    }
+
+    // the Pow instructions of a built-in variant's fragment stage, in the SPIR-V Vulkan runs (-1 and the
+    // error when it does not build). glslang drops the functions nothing calls, and one that decodes
+    // or encodes a colour holds one Pow for its three channels
+    int countPow(const std::string& variant, std::string& error){
+        constexpr uint32_t OP_EXT_INST = 12;
+        constexpr uint32_t GLSL_STD_450_POW = 26;
+        ShaderKey key;
+        ShaderData data;
+        std::string log;
+        if (!ShaderPool::parseShaderStr(variant, key)){
+            error = "no such variant";
+            return -1;
+        }
+        if (!ShaderVariantCompiler::compile(key, ShaderBackend::Vulkan, nullptr, data, &error, &log)){
+            error += "\n" + log;
+            return -1;
+        }
+        for (const ShaderStage& stage : data.stages){
+            if (stage.type != ShaderStageType::FRAGMENT || !stage.bytecode.data)
+                continue;
+            std::vector<uint32_t> words(stage.bytecode.size / sizeof(uint32_t));
+            std::memcpy(words.data(), stage.bytecode.data, words.size() * sizeof(uint32_t));
+            int count = 0;
+            // (after the header's five words; an extended instruction's number is its fifth word)
+            for (size_t offset = 5; offset < words.size() && (words[offset] >> 16) != 0; offset += words[offset] >> 16){
+                if ((words[offset] & 0xffffu) == OP_EXT_INST && offset + 4 < words.size() && words[offset + 4] == GLSL_STD_450_POW)
+                    count++;
+            }
+            return count;
+        }
+        error = "no fragment SPIR-V";
+        return -1;
     }
 
     // the scene and material lighting each case is drawn under: unlit (no lights), the three lit
@@ -397,6 +434,19 @@ TEST(ShaderZeroCost, TextMeshVariantsCompileForEveryBackend){
         }
     }
     EXPECT_GE(languages, 3) << "at least GL, GLES3 and Vulkan";
+}
+
+// S108 R2, AC1: a draw that only tints its texture encodes the tint alone (one Pow); one that reads
+// or changes the linear colour, or takes its texel another way, still decodes the texture too
+TEST(ShaderZeroCost, UnlitTintSkipsTheTextureDecode){
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
+    std::string error;
+    for (const char* variant : {"mesh_UltUv1", "mesh_UltUv1Vc4Txr", "mesh_UltUv1Uv2", "mesh_UltUv1Vc4TxrAms", "mesh_UltUv1Vc3", "mesh_UltUv1Lfd",
+                                "mesh_UltUv1TxrIstTcl", "ui_Tex", "ui_TexVc4", "lines_Vc4RibTex", "points_TexVc4", "points_TexVc4Txr"})
+        EXPECT_EQ(countPow(variant, error), 1) << variant << ": " << error;
+    for (const char* variant : {"mesh_UltUv1Vc4TxrFog", "mesh_UltUv1Vc4TxrL2d", "mesh_UltUv1Mir", "mesh_UltUv1Sto", "mesh_UltUv1Pcl", "ui_TexWld",
+                                "ui_TexPcl", "lines_Vc4PclRibTex", "points_TexVc4Pcl"})
+        EXPECT_GE(countPow(variant, error), 2) << variant << ": " << error;
 }
 
 TEST(ShaderZeroCost, CavityNormalsOnlyWithCavity){
