@@ -638,6 +638,27 @@ TEST(SaveGameSync, EachSyncConfirmsOnlyTheWritesBeforeIt){
     EXPECT_EQ(waiters.waiting(), 1u);
 }
 
+// Another browser tab saved the slot (the web layer loaded its file): the store reads it again and
+// numbers its next write after it
+TEST_F(SaveGameStoreTest, FilesChangedFromOutsideAreReadAndNotOverwritten){
+    ASSERT_TRUE(writeAndFlush("slot1", R"({"v": 1})").ok());
+    ASSERT_EQ(readJson("slot1"), R"({"v":1})");
+    const fs::path folder = dir.path() / "saves";
+    // the other tab's generation 2: made by this store in another folder
+    store.setFolder(dir.path() / "other");
+    ASSERT_TRUE(writeAndFlush("slot1", R"({"v": 1})").ok());
+    ASSERT_TRUE(writeAndFlush("slot1", R"({"v": 2})").ok());
+    store.setFolder(folder);
+    ASSERT_EQ(readJson("slot1"), R"({"v":1})");
+    fs::copy_file(dir.path() / "other" / savegame::slotFileName("slot1", 2), folder / savegame::slotFileName("slot1", 2));
+
+    store.filesChanged();
+    EXPECT_EQ(readJson("slot1"), R"({"v":2})");
+    ASSERT_TRUE(writeAndFlush("slot1", R"({"v": 3})").ok());
+    EXPECT_EQ(storeFileNames(folder), (std::vector<std::string>{savegame::slotFileName("slot1", 1), savegame::slotFileName("slot1", 2),
+                                                                savegame::slotFileName("slot1", 3)}));
+}
+
 // The child of NothingExistsUntilFirstUse (opt-in: it means something only in a process where
 // nothing called SaveGame yet)
 TEST(SaveGameStore, DISABLED_NothingExistsUntilFirstUseChild){

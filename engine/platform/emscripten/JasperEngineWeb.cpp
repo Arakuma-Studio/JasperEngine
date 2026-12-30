@@ -143,6 +143,20 @@ extern "C" {
             saves->fileSystemSynced(static_cast<uint64_t>(static_cast<uint32_t>(sync)), !failed, errName ? errName : "", err ? err : "");
     }
 
+    // files another tab stored were loaded; sameGame: a tab of this game
+    EMSCRIPTEN_KEEPALIVE
+    void jasper_web_user_data_loaded(int sameGame) {
+        if (jasperengine::savegame::SaveGameStore* saves = jasperengine::savegame::SaveGameStore::existing())
+            saves->filesChanged();
+        if (sameGame && JasperEngineWeb::hasProjectStarted())
+            jasperengine::Engine::systemUserDataChanged();
+    }
+
+    EMSCRIPTEN_KEEPALIVE
+    void jasper_web_page_hidden() {
+        JasperEngineWeb::storeClosing();
+    }
+
     // ---- SaveGame (engine/core/save/SaveGameStore.cpp)
 
     EMSCRIPTEN_KEEPALIVE
@@ -714,10 +728,17 @@ int JasperEngineWeb::init(int argc, char **argv){
     EM_ASM(
 		FS.mkdir('/datafs');
 		FS.mount(IDBFS, {}, '/datafs');
-		FS.syncfs(true, function(err) {
-			ccall('syncfs_enable_callback', null, ['string'], [err ? err.message : ""]);
-		});
 	);
+    // user_data.js restores and stores the folder: tabs of one site keep each other's files
+    EM_ASM({
+        Module.jasperengineUserData.restore(UTF8ToString($0), function(sameGame) {
+            ccall('jasper_web_user_data_loaded', null, ['number'], [sameGame ? 1 : 0]);
+        }, function(err) {
+            ccall('syncfs_enable_callback', null, ['string'], [err ? (err.message || String(err)) : ""]);
+        });
+    }, jasperengine::platformConfig().storageId.c_str());
+    // the page closes without another frame: what is not stored yet goes now
+    EM_ASM(window.addEventListener('pagehide', function() { ccall('jasper_web_page_hidden', null); }););
 
     // the project (main.lua, init(): the first scene) starts once the saved files are restored
     // (renderLoop), so its init reads them
@@ -844,9 +865,10 @@ EM_BOOL JasperEngineWeb::visibility_callback(int eventType, const EmscriptenVisi
     if (projectStarted && !pageHidden)
         jasperengine::Engine::systemVisibilityChanged(true);
 
-    // A hidden tab may be closed without another frame: files written in the last half second
-    // (and the settings the pause saved) go to IndexedDB now
-    if (pageHidden && syncWaitTime > 0)
+    // a hidden tab may be closed without another frame; a tab shown again has what others stored
+    if (pageHidden)
+        storeClosing();
+    else if (enabledIDB)
         syncFileSystemNow();
 
     return EM_FALSE;
@@ -986,7 +1008,14 @@ bool JasperEngineWeb::flushFileSystem(){
     return true;
 }
 
-void JasperEngineWeb::syncFileSystemNow(){
+// The page is hidden or closing: files written in the last half second (and the settings the pause
+// saved), or a store still on its way, go to IndexedDB without waiting for an answer
+void JasperEngineWeb::storeClosing(){
+    if (enabledIDB && (syncWaitTime > 0 || EM_ASM_INT({ return Module.jasperengineUserData.busy() ? 1 : 0; })))
+        syncFileSystemNow(true);
+}
+
+void JasperEngineWeb::syncFileSystemNow(bool closing){
     syncWaitTime = 0;
 
     // each sync numbered: SaveGame confirms a write only by a sync that started after it landed
@@ -997,11 +1026,12 @@ void JasperEngineWeb::syncFileSystemNow(){
 
     EM_ASM({
         var sync = $0;
-        FS.syncfs(function(err) {
+        var userData = Module.jasperengineUserData;
+        ($1 ? userData.storeClosing : userData.store)(function(err) {
             ccall('syncfs_callback', null, ['number', 'string', 'string'],
                   [sync, err ? (err.name || "Error") : "", err ? (err.message || err.name || String(err)) : ""]);
         });
-    }, static_cast<int>(sync));
+    }, static_cast<int>(sync), closing ? 1 : 0);
 }
 
 EM_JS_DEPS(jasper_device, "$stringToNewUTF8,$GL");

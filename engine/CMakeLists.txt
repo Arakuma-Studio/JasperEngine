@@ -496,14 +496,15 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                 -s EXPORTED_FUNCTIONS=\"['_getScreenWidth','_getScreenHeight','_changeCanvasSize','_main','_malloc','_free']\" \
                 -s EXPORTED_RUNTIME_METHODS=\"['ccall', 'cwrap']\" \
                 --pre-js \"${PLATFORM_ROOT}/crash_pre.js\" \
+                --pre-js \"${PLATFORM_ROOT}/user_data.js\" \
                 --shell-file \"${PLATFORM_ROOT}/web/shell.html\" \
                 ${EM_PRELOAD_FILES} \
                 ${EM_ADDITIONAL_LINK_FLAGS} \
                 ${USE_PTHREADS} \
                 ${ALLOW_MEMORY_GROWTH} \
                 ${USE_WEBGL2}"
-            # the pre-js is read at link time: a change of it relinks
-            LINK_DEPENDS ${PLATFORM_ROOT}/crash_pre.js
+            # the pre-js files are read at link time: a change of one relinks
+            LINK_DEPENDS "${PLATFORM_ROOT}/crash_pre.js;${PLATFORM_ROOT}/user_data.js"
         )
     endif()
 

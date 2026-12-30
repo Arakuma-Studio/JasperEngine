@@ -159,6 +159,13 @@ Nothing else in that folder is touched; a demo and its full game share it on pur
 carries over); prefix slot names to keep them apart. Two copies of a desktop game writing one
 folder at once: the last writer wins per generation.
 
+**Several browser tabs** of a web game share the saves. A tab stores only the files it wrote and removes
+only files it had, and loads what the other tabs stored before each store and when it is shown again. A
+save never replaces another tab's: it gets the slot's next number, and is then the slot's newest. Of any
+other `data://` file both tabs write, the last one written stays. `Engine.onUserDataChanged` runs, and
+the Console warns once, when a tab loaded what another tab of the game stored: read a slot again there
+before writing over it.
+
 - **Web**: a write lands in memory, then the store asks the browser to store it; `onComplete`
   fires once IndexedDB has it. A full site storage completes it with code `quota` (*free space in
   the browser's site data or save less*); with IndexedDB unavailable (private mode, storage off)

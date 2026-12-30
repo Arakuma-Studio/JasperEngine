@@ -215,6 +215,9 @@ namespace jasperengine::savegame {
         StorageInfo storage();
         // The web layer: navigator.storage.estimate()
         void setStorageEstimate(int64_t used, int64_t quota);
+        // The web layer: files of the folder were replaced from outside (another tab's saves). Slots
+        // are read again, and the next write is numbered after what is there now
+        void filesChanged();
         // The web layer: an IndexedDB sync started, and that sync ended
         void fileSystemSyncStarted(uint64_t sync);
         void fileSystemSynced(uint64_t sync, bool ok, std::string_view errorName, std::string_view message);

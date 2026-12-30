@@ -79,7 +79,7 @@ private:
     static EM_BOOL renderLoop(double time, void* userdata);
 
     static void unregisterCallbacks();
-    static void syncFileSystemNow();
+    static void syncFileSystemNow(bool closing = false);
 
     static wchar_t toCodepoint(const std::string &u);
     static std::string toUTF8(wchar_t cp);
@@ -99,6 +99,7 @@ public:
     // IndexedDB holds the user data (false: private mode, storage disabled; saves last the session)
     static bool isEnabledIDB() { return enabledIDB; }
     static bool hasProjectStarted() { return projectStarted; }
+    static void storeClosing();
 
     static int init(int argc, char **argv);
     static void changeCanvasSize(int width, int height);

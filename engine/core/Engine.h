@@ -1194,6 +1194,8 @@ namespace jasperengine {
         static bool isOrientationPending();
         // The system is short of memory: onLowMemory, before the platform frees its own caches
         static void systemLowMemory();
+        // Another tab of this web game stored files, now loaded: onUserDataChanged, and one warning
+        static void systemUserDataChanged();
         // Play stop / start in the editor: focused, visible, not paused (neither hold), no orientation
         // seen yet, and the default frame pacing again, without any event (nothing listens any
         // more)
@@ -1363,6 +1365,8 @@ namespace jasperengine {
         static FunctionSubscribe<void(int)> onOrientationChanged;
         // the system is short of memory (Android, iOS)
         static FunctionSubscribe<void()> onLowMemory;
+        // Another browser tab of this game stored files under data://, and this one has loaded them
+        static FunctionSubscribe<void()> onUserDataChanged;
         // Screen.safeArea changed (a rotation, the platform's insets, Screen.setExtraInsets): once
         // per change, after onCanvasChanged and onOrientationChanged
         static FunctionSubscribe<void()> onSafeAreaChanged;

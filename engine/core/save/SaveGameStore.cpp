@@ -1456,6 +1456,18 @@ void SaveGameStore::setStorageEstimate(int64_t used, int64_t quota){
     impl->webStorage.free = used >= 0 && quota >= 0 ? quota - used : -1;
 }
 
+void SaveGameStore::filesChanged(){
+    auto all = scanFolder(impl->resolveFolder());
+    for (auto& entry : impl->slots){
+        const std::map<uint64_t, fs::path>& generations = all[entry.first].generations;
+        if (!generations.empty()) entry.second.highest = std::max(entry.second.highest, generations.rbegin()->first);
+        if (entry.second.pending()) continue;
+        impl->drop(entry.second);
+        impl->edited(entry.first);
+    }
+    impl->changed();
+}
+
 void SaveGameStore::fileSystemSyncStarted(uint64_t sync){
     impl->syncWaiters.started(sync);
 }
