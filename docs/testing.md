@@ -51,6 +51,8 @@ UNIT_SUITE=core tools/build.sh unit-tests                   # one of them (core 
 UNIT_TEST_ARGS='--gtest_filter=Matrix4.*' tools/build.sh unit-tests
 GRAPHIC_BACKEND=vulkan UNIT_SUITE=core tools/build.sh unit-tests   # GPU suites on lavapipe
 GRAPHIC_BACKEND=gles3 UNIT_SUITE=core tools/build.sh unit-tests    # GPU suites in an OpenGL ES 3.2 context (llvmpipe, linux-backends image)
+# the same on a device without float filtering, as many phones are:
+MESA_EXTENSION_OVERRIDE=-GL_OES_texture_float_linear GRAPHIC_BACKEND=gles3 UNIT_SUITE=core UNIT_TEST_ARGS='--gtest_filter=*Terrain*' tools/build.sh unit-tests
 WERROR=1 tools/build.sh unit-tests
 RUN=0 tools/build.sh unit-tests                             # build only
 UNIT_SHARD=1/2 UNIT_SUITE=editor tools/build.sh unit-tests  # shard 1 of 2 of the selected tests
@@ -204,7 +206,7 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
 - The other test projects with a gate: `atmosphere` (S12), `post-fx` (S13), `pcss` (PCSS's two views
   of the shadow atlas in one WebGL2 draw, the Ultra tier's contact hardening) and `terrain`, a
   terrain displaced by a 16-bit heightmap, which WebGL2 and GLES3 cannot sample as R16 (the
-  renderer uploads it as R32F or R16F there). `terrain-edit` runs the op sequences of
+  renderer uploads it as R32F there). `terrain-edit` runs the op sequences of
   `TerrainGolden.*` in WebAssembly and fails when their digest differs from the one the native
   core suite pins (T1 AC5). `foliage` hashes T5's placement fixture the same way, then fills a new
   ring after a camera jump with one thread, within 4 ms a frame at the p99 (T5 AC1, AC4).

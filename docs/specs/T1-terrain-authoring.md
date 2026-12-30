@@ -421,8 +421,9 @@ Our own precedents, in preference to anything else: `edit_graph` (ops, `dry_run`
 - **R44** Single-thread web: `parallelFor` runs inline, ops never wait on a job, and `applyOps` works
   on the `st` player.
 - **R45** On GLES3 and WebGL2, the upload path converts only the dirty rectangle into a float shadow
-  copy, then uploads the shadow (trap 3 of `engine-constraints.md`). R16F precision limits are
-  reported by the `height_precision_low` issue and in `docs/scripting/terrain.md`.
+  copy, then uploads the shadow (trap 3 of `engine-constraints.md`). The heights are exact on
+  every device: where R32F does not filter, the terrain's vertex shader interpolates the texels itself
+  (`RenderFeatures::unfilteredHeights`).
 - **R46** A Vulkan upload refused for the frame's staging budget retries next frame; `updateTexture`'s
   return is checked (`TextureRender.h:71-73`). A heightmap whose single upload exceeds the platform's
   `defaultStreamStagingBytes()` on Vulkan, or larger than 2049² on any mobile or web build, is refused
@@ -872,8 +873,7 @@ Issues (severity): `no_height_map` (error, fix Create Terrain), `size_zero` (err
 `height_map_loading` (info), `mesh_unbuilt` (info), `height_map_8bit` (warning, fix Convert to
 16-bit), `height_clipped_low`, `height_clipped_high` (warning, at least 0.1 % of texels at the rail,
 fix Raise Terrain Height), `collision_resampled` (info, over 1025 samples), `navmesh_stale` (warning),
-`layer_without_texture` (warning), `blend_map_format` (warning), `height_precision_low` (warning, R16F
-on this device), `runtime_edit_map_too_large` (error, R46), `no_scene_camera` (error, replaces
+`layer_without_texture` (warning), `blend_map_format` (warning), `runtime_edit_map_too_large` (error, R46), `no_scene_camera` (error, replaces
 only-log at `MeshSystem.cpp:7005`).
 
 ### Table 3: cost of a runtime edit (per frame that uploads)

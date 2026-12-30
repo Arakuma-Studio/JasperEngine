@@ -147,6 +147,8 @@ namespace jasperengine{
         float resolution = 32; //int
         float textureBaseTiles = 1; //int
         float textureDetailTiles = 20; //int
+        // x: 1 where the shader interpolates the height map's texels itself (RenderSystem sets it)
+        Vector4 heightRead = Vector4(0.0f, 0.0f, 0.0f, 0.0f);
         //-----
 
         int rootGridSize = 2;
