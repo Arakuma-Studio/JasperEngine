@@ -91,7 +91,7 @@ void System::setMouseMode(MouseMode mode){
 }
 
 void System::setMousePosition(float x, float y){
-
+    PlatformSupport::noteNoEffect("Engine.setMousePosition");
 }
 
 int System::getSampleCount(){
@@ -144,11 +144,11 @@ bool System::isFullscreen(){
 }
 
 void System::requestFullscreen(){
-
+    PlatformSupport::noteNoEffect("System.requestFullscreen");
 }
 
 void System::exitFullscreen(){
-
+    PlatformSupport::noteNoEffect("System.exitFullscreen");
 }
 
 bool System::isWindowMaximized(){
@@ -156,15 +156,15 @@ bool System::isWindowMaximized(){
 }
 
 void System::maximizeWindow(){
-
+    PlatformSupport::noteNoEffect("System.maximizeWindow");
 }
 
 void System::restoreWindow(){
-
+    PlatformSupport::noteNoEffect("System.restoreWindow");
 }
 
 void System::setWindowSize(int width, int height){
-
+    PlatformSupport::noteNoEffect("System.setWindowSize");
 }
 
 bool System::isWindowResizable(){
@@ -172,11 +172,11 @@ bool System::isWindowResizable(){
 }
 
 void System::setWindowResizable(bool resizable){
-
+    PlatformSupport::noteNoEffect("System.setWindowResizable");
 }
 
 void System::setWindowTitle(const std::string& title){
-
+    PlatformSupport::noteNoEffect("System.setWindowTitle");
 }
 
 void System::quit(){
@@ -322,15 +322,21 @@ bool System::isEditor(){
     return false;
 }
 
+bool System::isInBackground(bool focused, bool visible){
+    return !focused || !visible;
+}
+
 NetworkReachability System::getInternetReachability(){
     return NetworkReachability::NotReachable;
 }
 
 bool System::vibrate(int milliseconds){
+    PlatformSupport::noteNoEffect("System.vibrate");
     return false;
 }
 
 bool System::hapticFeedback(HapticFeedback type){
+    PlatformSupport::noteNoEffect("System.hapticFeedback");
     return false;
 }
 
@@ -343,7 +349,7 @@ float System::getRefreshRate(){
 }
 
 void System::setKeepScreenOn(bool keepOn){
-
+    if (keepOn) PlatformSupport::noteNoEffect("Screen.sleepTimeout");
 }
 
 void System::applyOrientationPolicy(ScreenOrientation requested, uint8_t allowedMask){
@@ -655,18 +661,23 @@ void System::showCrazyGamesAd(const std::string& type){
 }
 
 void System::happytimeCrazyGames(){
+    PlatformSupport::noteNoEffect("System.happytimeCrazyGames");
 }
 
 void System::gameplayStartCrazyGames(){
+    PlatformSupport::noteNoEffect("System.gameplayStartCrazyGames");
 }
 
 void System::gameplayStopCrazyGames(){
+    PlatformSupport::noteNoEffect("System.gameplayStopCrazyGames");
 }
 
 void System::loadingStartCrazyGames(){
+    PlatformSupport::noteNoEffect("System.loadingStartCrazyGames");
 }
 
 void System::loadingStopCrazyGames(){
+    PlatformSupport::noteNoEffect("System.loadingStopCrazyGames");
 }
 
 bool System::getSimulatedSafeArea(EdgeInsets& insets){

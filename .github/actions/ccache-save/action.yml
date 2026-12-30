@@ -29,10 +29,16 @@ inputs:
     default: ''
   advisory-seed:
     description: >
-      true: this is ci.yml's advisory run, and the lane's seed is refreshed from it: a lane a push does not
-      build on Namespace, and whose job a pull request may run on GitHub's runners
+      true: this is ci.yml's advisory run, or cache-seeds.yml, and the lane's seed is refreshed from it: a
+      lane a push does not build on Namespace, and whose job a pull request may run on GitHub's runners
     required: false
     default: 'false'
+  limit-gb:
+    description: >
+      The size (decimal GB) the repository's Actions cache may reach with this lane's seed: over it none is
+      saved (cache-seeds.yml, whose lanes come after the ones main saves). Empty: no check
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -45,6 +51,7 @@ runs:
         REF: ${{ github.ref }}
         JOB_STATUS: ${{ inputs.status }}
         ADVISORY_SEED: ${{ inputs.advisory-seed }}
+        SEED_LIMIT_GB: ${{ inputs.limit-gb }}
         # (a volume's seed: the lane's entries, by gh cache list)
         GH_TOKEN: ${{ github.token }}
       run: '"$GITHUB_ACTION_PATH/trim.sh"'

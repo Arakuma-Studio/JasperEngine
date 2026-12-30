@@ -1241,6 +1241,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_allowedOrientations = presentation.allowedOrientations;
     m_keepScreenOn = presentation.keepScreenOn;
     m_pauseOnFocusLoss = presentation.pauseOnFocusLoss;
+    m_runInBackground = presentation.runInBackground;
     m_targetFrameRate = presentation.targetFrameRate;
 
     const ApplicationSettings& application = project->settings().getApplicationSettings();
@@ -2391,6 +2392,16 @@ void ProjectSettingsWindow::drawPresentationSettings() {
         endSettingsRow("Engine.onPauseRequested(reason) fires when the app loses focus, is paused, or the gamepad in use "
             "disconnects, unless an Is Menu document is showing. The game opens its pause menu there; the engine "
             "changes no time scale.");
+    }
+
+    if (settingsui::beginRow("player.run_in_background")) {
+        if (projectBeginSettingsRow("Run In Background", m_runInBackground != defaults.runInBackground)) {
+            m_runInBackground = defaults.runInBackground;
+        }
+        ImGui::Checkbox("##RunInBackground", &m_runInBackground);
+        endSettingsRow("Windows, Linux and macOS: the game keeps running while its window is out of focus, minimized or hidden "
+            "(Engine.runInBackground). Off: it pauses there, sound included, as games on phones and the web always do. In Play, "
+            "try it with the Game view's App State menu: the editor's own focus does not pause the game.");
     }
 
     if (settingsui::beginRow("player.target_frame_rate")) {
@@ -3558,7 +3569,7 @@ void ProjectSettingsWindow::drawPhysicsSettings() {
                     m_physics3DEnabled = ProjectSettings::defaultPhysics3DEnabled;
                 }
                 ImGui::Checkbox("##Physics3D", &m_physics3DEnabled);
-                endSettingsRow("Jolt-based 3D physics. When off, Jolt is left out of exported builds, along with any Rigidbodies and joints the scenes still use. Play always runs with both backends available.");
+                endSettingsRow("Jolt-based 3D physics. When off, Compile and source builds leave Jolt out, along with any Rigidbodies and joints the scenes still use, and the build warns of them. Play and Prebuilt builds always simulate what the scenes use.");
             }
             if (settingsui::beginRow("physics.queries_hit_triggers")) {
                 if (projectBeginSettingsRow("Queries Hit Triggers", !m_physicsQueries.hitTriggers3D)) {
@@ -3929,7 +3940,7 @@ void ProjectSettingsWindow::drawPhysics2DSettings() {
                     m_physics2DEnabled = ProjectSettings::defaultPhysics2DEnabled;
                 }
                 ImGui::Checkbox("##Physics2D", &m_physics2DEnabled);
-                endSettingsRow("Box2D-based 2D physics. When off, Box2D is left out of exported builds, along with any Rigidbody 2D and joints the scenes still use. Play always runs with both backends available.");
+                endSettingsRow("Box2D-based 2D physics. When off, Compile and source builds leave Box2D out, along with any Rigidbody 2D and joints the scenes still use, and the build warns of them. Play and Prebuilt builds always simulate what the scenes use.");
             }
             if (settingsui::beginRow("physics2d.queries_hit_triggers")) {
                 if (projectBeginSettingsRow("Queries Hit Triggers", !m_physicsQueries.hitTriggers2D)) {
@@ -4144,8 +4155,9 @@ void ProjectSettingsWindow::drawNavigationSettings() {
                     m_navigation.includeInBuilds = true;
                 }
                 ImGui::Checkbox("##NavIncludeInBuilds", &m_navigation.includeInBuilds);
-                endSettingsRow("Recast/Detour in exported builds. Off strips the library: navmesh bakes, queries and agents "
-                    "on navmeshes fail (logged once); NavGrids keep working.");
+                endSettingsRow("Recast/Detour in Compile and source builds. Off strips the library: navmesh bakes, queries and agents "
+                    "on navmeshes fail (logged once), and the build warns of the scenes with one; NavGrids keep working. "
+                    "Prebuilt builds always have it.");
             }
             if (settingsui::beginRow("navigation.crowd_max_agents")) {
                 if (projectBeginSettingsRow("Crowd Max Agents", settings.crowdMaxAgents != defaults.crowdMaxAgents)) {
@@ -7494,6 +7506,7 @@ bool ProjectSettingsWindow::applySettings() {
     presentation.allowedOrientations = m_allowedOrientations ? m_allowedOrientations : PresentationSettings{}.allowedOrientations;
     presentation.keepScreenOn = m_keepScreenOn;
     presentation.pauseOnFocusLoss = m_pauseOnFocusLoss;
+    presentation.runInBackground = m_runInBackground;
     presentation.targetFrameRate = m_targetFrameRate <= 0 ? -1 : std::min(m_targetFrameRate, 1000);
 
     ApplicationSettings& application = m_project->settings().getApplicationSettings();

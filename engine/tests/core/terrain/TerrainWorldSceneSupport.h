@@ -43,10 +43,10 @@ namespace terrainworldtest {
     }
 
     // tiles low..high a side of the fixture's surface, cooked as an export writes them
-    inline void writeCookedWorld(const std::filesystem::path& folder, int low, int high) {
+    inline void writeCookedWorld(const std::filesystem::path& folder, int low, int high, int tileQuads = 64) {
         WorldManifest manifest;
         manifest.guid = "11112222333344445555666677778888";
-        manifest.lattice = smallLattice(64, 1.0f);
+        manifest.lattice = smallLattice(tileQuads, 1.0f);
         manifest.maps.maxHeight = 50.0f;
         WorldOverview overview;
         initOverview(overview, manifest.lattice, TileCoord(low, low), TileCoord(high, high), 0);
@@ -76,8 +76,8 @@ namespace terrainworldtest {
         Entity entity = NULL_ENTITY;
         double now = 0.0;
 
-        explicit WorldScene(int low = -2, int high = 1) {
-            writeCookedWorld(files.path() / "World.terrainworld", low, high);
+        explicit WorldScene(int low = -2, int high = 1, int tileQuads = 64) {
+            writeCookedWorld(files.path() / "World.terrainworld", low, high, tileQuads);
             entity = scene.createEntity();
             scene.addComponent<Transform>(entity, {});
             scene.addComponent<jasperengine::MeshComponent>(entity, {});

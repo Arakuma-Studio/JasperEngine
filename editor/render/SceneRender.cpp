@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "animation/SpringBones.h"
+#include "camera/FieldOfView.h"
 #include "subsystem/TransformPropagation.h"
 #include "render/SceneRender2D.h"
 #include "render/SSAOViews.h"
@@ -4603,7 +4604,7 @@ std::array<Vector3, 8> editor::cameraGizmoCorners(const CameraComponent& camera,
 
     float nl, nr, nb, nt, fl, fr, fb, ft;
     if (camera.type == CameraType::CAMERA_PERSPECTIVE){
-        const float tanHalfFov = std::tan(camera.yfov / 2.0f);
+        const float tanHalfFov = std::tan(viewVerticalFov(camera) / 2.0f);
         const float hNear = std::abs(nearClip) * tanHalfFov;
         const float wNear = hNear * camera.aspect;
         const float hFar = std::abs(farClip) * tanHalfFov;

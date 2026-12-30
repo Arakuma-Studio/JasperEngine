@@ -3689,6 +3689,7 @@ input::PlayerHost editorInputHost(const CallPtr& call, const std::shared_ptr<int
     host.pointerInjected = [c](bool injected) {
         if (PlayInput* input = c->playInput()) input->setPointerInjected(injected);
     };
+    host.appFocus = [](bool focused) { Platform::simulateFocus(focused); };
     // the window hidden (minimized) and shown again: the game updates without drawing meanwhile
     host.appHidden = [](bool hidden) {
         Platform::setGameHiddenSimulated(hidden);

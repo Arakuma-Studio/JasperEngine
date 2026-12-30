@@ -1255,6 +1255,14 @@
   {
    "component": "camera",
    "group": "",
+   "kind": "Enum",
+   "label": "Field of View Axis",
+   "path": "fovAxis",
+   "read_only": false
+  },
+  {
+   "component": "camera",
+   "group": "",
    "kind": "Float",
    "label": "Aspect",
    "path": "aspect",

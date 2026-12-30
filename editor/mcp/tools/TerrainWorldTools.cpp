@@ -39,7 +39,6 @@
 #include <functional>
 #include <iterator>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -515,20 +514,6 @@ Entity onlyWorld(SceneProject* sceneProject, std::string& error) {
     return NULL_ENTITY;
 }
 
-// The tiles of a list (or the whole world) whose seams disagree with a neighbour now
-std::vector<TileCoord> seamTiles(TerrainWorldRuntime& runtime, const std::vector<TileCoord>& asked, int& errors) {
-    errors = 0;
-    std::vector<TileCoord> found;
-    for (const TileCoord& tile : asked.empty() ? runtime.occupancy().presentTiles() : asked) {
-        const int count = runtime.store().seamErrors(tile, false);
-        if (count > 0) {
-            errors += count;
-            found.push_back(tile);
-        }
-    }
-    return found;
-}
-
 // R32: the file's size and the tiles it reaches, before anything changes
 bool checkImport(Project* project, TerrainWorldRuntime& runtime, WorldOp& op, std::vector<TileCoord>& tiles, std::string& error) {
     TerrainWorldImportRequest request;
@@ -843,7 +828,7 @@ void editTerrainWorldTool(const CallPtr& call) {
                 entry["detected"] = {{"width", ops[i].importPlan.width}, {"height", ops[i].importPlan.height}, {"size_guessed", ops[i].importPlan.sizeGuessed}};
             } else if (ops[i].kind == WorldOpKind::RepairSeams) {
                 int errors = 0;
-                const std::vector<TileCoord> found = seamTiles(*runtime, ops[i].tiles, errors);
+                const std::vector<TileCoord> found = terrainWorldSeamTiles(*runtime, ops[i].tiles, errors);
                 entry["seam_errors"] = errors;
                 entry["tiles"] = static_cast<int>(found.size());
             }
@@ -892,28 +877,11 @@ void editTerrainWorldTool(const CallPtr& call) {
                 importHeightmapJob(call, project, sceneProject, entity, *runtime, op, base(runtime->occupancy().tileCount()), wait, timeout);
                 return;
             case WorldOpKind::RepairSeams: {
-                int errors = 0;
-                const std::vector<TileCoord> found = seamTiles(*runtime, op.tiles, errors);
-                if (found.empty()) break;
-                // the repair writes the tile with the higher (x, z) of each pair: the neighbours are kept too
-                std::set<TileCoord> keep;
-                for (const TileCoord& tile : found) {
-                    for (int dz = -1; dz <= 1; dz++) {
-                        for (int dx = -1; dx <= 1; dx++) {
-                            const TileCoord near(tile.x + dx, tile.z + dz);
-                            if (near.addressable() && runtime->present(near)) keep.insert(near);
-                        }
-                    }
-                }
-                auto change = [found](TerrainWorldRuntime& world, std::string&) {
-                    for (const TileCoord& tile : found) world.store().seamErrors(tile, true);
-                    return true;
-                };
-                auto* command = new TerrainWorldTilesCmd(project, sceneProject->id, entity, "Repair Seams",
-                                                         std::vector<TileCoord>(keep.begin(), keep.end()), change);
-                if (!addProperty(command)) {
+                std::vector<TileCoord> found;
+                int samples = 0;
+                if (!repairTerrainWorldSeams(project, sceneProject->id, entity, op.tiles, found, samples, error)) {
                     rollback();
-                    call->fail(where + "the seams could not be repaired. Nothing was changed.");
+                    call->fail(where + error);
                     return;
                 }
                 for (const TileCoord& tile : found) repaired.push_back(tileJson(tile));

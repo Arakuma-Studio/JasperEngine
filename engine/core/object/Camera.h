@@ -79,6 +79,13 @@ namespace jasperengine{
         void setYFov(float yfov);
         float getYFov() const;
 
+        // what a screen of another shape than the project's Canvas Size keeps: the vertical angle, the
+        // horizontal one, or both visible
+        void setFovAxis(FieldOfViewAxis axis);
+        FieldOfViewAxis getFovAxis() const;
+        // the vertical angle drawn at the camera's current aspect: yfov, unless fovAxis widens or narrows it
+        float getViewFov() const;
+
         void setType(CameraType type);
         CameraType getType() const;
 
