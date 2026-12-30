@@ -58,8 +58,10 @@ __declspec(noinline)
 __attribute__((noinline))
 #endif
 void stallFunctionOfTheTest(jobs::Event& reported) {
-    reported.waitFor(kSafetyNetMs);
-    std::atomic_signal_fence(std::memory_order_seq_cst);
+    // Real work after the wait: a fence generates no code, and a compiler may then jump to the function's
+    // last call (MSVC 14.51 does), which leaves no frame of this one to name
+    const volatile bool taken = reported.waitFor(kSafetyNetMs);
+    (void)taken;
 }
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)

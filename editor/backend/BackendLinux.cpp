@@ -8,6 +8,7 @@
 #include "diag/HangWatchdog.h"
 #include "EditorHost.h"
 #include "EditorFrame.h"
+#include "GamepadCodesLinux.h"
 #include "GamepadDB.h"
 #include "Input.h"
 #include "KeyCodesLinux.h"
@@ -123,6 +124,7 @@ struct Gamepad {
     int hatY = 0;
 
     editor::GamepadMapping mapping;
+    unsigned int vendor = 0;
     bool mapped = false;
     std::array<float, GAMEPAD_RAW_AXIS_COUNT> rawAxes{};
     std::array<unsigned char, GAMEPAD_RAW_BUTTON_COUNT> rawButtons{};
@@ -1998,25 +2000,6 @@ void applyHoverVisibility(bool force = false) {
     if (hide) hideEditorCursor(); else showEditorCursor();
 }
 
-int gamepadButtonForCode(unsigned short code) {
-    if (code == BTN_SOUTH) return 0;
-    if (code == BTN_EAST) return 1;
-    if (code == BTN_WEST) return 2;
-    if (code == BTN_NORTH) return 3;
-    if (code == BTN_TL) return 4;
-    if (code == BTN_TR) return 5;
-    if (code == BTN_SELECT) return 6;
-    if (code == BTN_START) return 7;
-    if (code == BTN_MODE) return 8;
-    if (code == BTN_THUMBL) return 9;
-    if (code == BTN_THUMBR) return 10;
-    if (code == BTN_DPAD_UP) return 11;
-    if (code == BTN_DPAD_RIGHT) return 12;
-    if (code == BTN_DPAD_DOWN) return 13;
-    if (code == BTN_DPAD_LEFT) return 14;
-    return -1;
-}
-
 int gamepadAxisForCode(unsigned char code) {
     switch (code) {
         case ABS_X: return 0;
@@ -2158,6 +2141,10 @@ void connectGamepad(int id, const char* path) {
     std::string guid;
     gamepad.mapped = readGamepadGuid(id, guid) &&
                      editor::findGamepadMapping(guid, gamepad.mapping);
+    gamepad.vendor = linuxGamepadVendor(guid);
+    if (!gamepad.mapped)
+        Log::print("Gamepad '%s' (%s) has no entry in the controller database: its buttons and axes follow the kernel's codes, so some may sit elsewhere",
+                   name, guid.empty() ? "no id" : guid.c_str());
 
     Engine::systemGamepadConnect(id, name);
 }
@@ -2234,7 +2221,7 @@ void pollGamepads() {
                             gamepad.rawButtons[event.number] = event.value != 0;
                     } else {
                         setGamepadButton(id, gamepad,
-                                         gamepadButtonForCode(gamepad.buttonMap[event.number]),
+                                         linuxGamepadButton(gamepad.buttonMap[event.number], gamepad.vendor),
                                          event.value != 0);
                     }
                 } else if (type == JS_EVENT_AXIS && event.number < gamepad.axisMap.size()) {

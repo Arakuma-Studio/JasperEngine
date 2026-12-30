@@ -1271,7 +1271,7 @@ static void addlenmod (char *form, const char *lenmod) {
 
 
 /*
-** JasperEngine (PATCHES.md 8): infinities and NaN for the float formats, the
+** JasperEngine (PATCHES.md 9): infinities and NaN for the float formats, the
 ** same on every system: "inf", "-inf" and "nan" ("INF", "NAN" for 'A', 'E'
 ** and 'G'), never a sign before a NaN, with the width and the flags '-', '+'
 ** and ' ' of the format; a precision and '0' do not apply to them. Returns 0

@@ -84,6 +84,11 @@ void jasperengine::audio::watchOutputInterruptions(){
             const bool began = type && type.unsignedIntegerValue == AVAudioSessionInterruptionTypeBegan && !suspended;
             jasperengine::AudioSystem::onOutputInterruption(began);
         }];
+        // iOS restarted its media services: every audio object made before is dead and says nothing of it
+        [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionMediaServicesWereResetNotification object:nil queue:nil
+                                                      usingBlock:^(NSNotification*) {
+            jasperengine::AudioSystem::onOutputLost();
+        }];
     });
 }
 

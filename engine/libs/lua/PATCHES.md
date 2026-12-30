@@ -116,7 +116,23 @@ The Windows runtime and Android's have had C99's `strftime` for years.
 - `%z` and `%Z` are still the system's own names of the time zone.
 - Test: `LuaOsDate.*` (`engine/tests/core/script/LuaOsDateTest.cpp`).
 
-## 8. Infinities and NaN have one text on every system
+## 8. `os.date` and `os.time` have the same range on every system
+
+They use the system's `gmtime`, `localtime` and `mktime`. Windows' refuse every time before 1970
+and after the year 3000, and a 32-bit `time_t` (armeabi-v7a) every one before 1901 and after 2038:
+`os.time{year=1969, month=7, day=20}` raised an error there. Every system now takes the same years, the ones an
+`int` holds.
+
+- `loslib.c`: where the system has no answer, `l_utcdate` counts the calendar's days itself, and
+  `l_localdate` and `l_maketime` ask the system about the same date in a year it knows with the same
+  calendar (`l_likeyear`). `l_strfdate` writes the years outside 1000 to 9999 itself: each `strftime`
+  pads them its own way, and Windows' ends the process beyond 9999. Times are `lua_Integer`, never a
+  narrower `time_t`, and -1 is a time like any other.
+- The hour of a local time follows the summer time rules the system has for that year: Windows applies today's to
+  every year, the others know the past ones. UTC (`"!..."`) is the same everywhere.
+- Test: `LuaOsDate.*` (`engine/tests/core/script/LuaOsDateTest.cpp`).
+
+## 9. Infinities and NaN have one text on every system
 
 Upstream writes a float with C's `printf`, which leaves the text of a NaN to the C library: 0/0 was
 "-nan" on x86 Linux, "nan" on the web and "-nan(ind)" on Windows, so a script that shows or compares it

@@ -358,7 +358,7 @@ static int tostringbuff (TValue *obj, char *buff) {
   if (ttisinteger(obj))
     len = lua_integer2str(buff, MAXNUMBER2STR, ivalue(obj));
   else if (l_unlikely(fltvalue(obj) != fltvalue(obj))) {
-    /* JasperEngine (PATCHES.md 8): C writes "-nan" or "nan(ind)" on some systems */
+    /* JasperEngine (PATCHES.md 9): C writes "-nan" or "nan(ind)" on some systems */
     strcpy(buff, "nan");
     len = 3;
   }

@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// Infinities and NaN have one text on every system (engine/libs/lua/PATCHES.md 8).
+// Infinities and NaN have one text on every system (engine/libs/lua/PATCHES.md 9).
 
 #include "lua.hpp"
 

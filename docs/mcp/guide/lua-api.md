@@ -4042,7 +4042,8 @@ return Car
 ### 4.15 Actions and Tweens
 
 Action (EntityHandle): `start()`, `pause()`, `stop()`, `restart()` (stops a running or paused
-action and starts it from the beginning, in the same update), `isRunning()`, `isPaused()`,
+action and starts it from the beginning, in the same update; `start()` on a paused action goes on
+where it was, a Sprite Animation from the frame it holds, and `stop()` then `start()` begins it again), `isRunning()`, `isPaused()`,
 `isStopped()`, `getTimeCount()`, `getActionComponent()`; rw `target` (Entity),
 `ownedTarget`, `speed` (scales the action's own time: 2 plays twice as fast, a negative speed
 plays back to the start and holds there), `startOffset` (seconds of the action's own time each new

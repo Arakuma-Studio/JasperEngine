@@ -314,6 +314,10 @@ module that its own setting turns off (3D or 2D Physics, Runtime Shader Compilat
 Include in Builds) stays off, and the build warns `W-ALWAYS-INCLUDE-MODULE`, as it does for an id
 that names no module.
 
+The settings that turn physics and navigation off change Compile and source builds only. Such a build warns
+`W-MODULE-SWITCHED-OFF` when a scene or a prefab has components the missing module ran, and names them. Play
+and Prebuilt builds go by what the content uses, whatever those settings say.
+
 ## The Build Report
 
 Every export writes `build-report.json` next to what it builds and keeps a copy in the project's
