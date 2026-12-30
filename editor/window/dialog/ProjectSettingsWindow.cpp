@@ -7,6 +7,7 @@
 #include "util/Responsive.h"
 #include "DialogFrame.h"
 #include "export/SizeBudget.h"
+#include "shadercost/ShaderCostService.h"
 #include "component/TerrainComponent.h"
 #include "ProjectSettingsWindow.h"
 #include "buildprofile/BuildProfile.h"
@@ -617,6 +618,104 @@ static void drawSizeBudgetRows(Project* project) {
     }
     if (changed) applySizeBudgetValue(project, "player.size_budgets", sizebudget::toJson(rows),
                                       removed >= 0 ? "Remove Size Budget" : "Edit Size Budgets");
+}
+
+// Quality > Shader Cost > Target GPUs (S108 R16): every edit is one step of the project history and stores the whole list
+static void drawShaderCostGpus(Project* project) {
+    namespace sc = shadercost;
+    static ImGuiTextFilter filter;
+    const std::vector<sc::TargetGpu>& stored = project->settings().getShaderCostGpus();
+    std::vector<sc::TargetGpu> gpus = sc::effectiveTargetGpus(stored);
+    sc::ShaderCostService& service = sc::ShaderCostService::get();
+    service.look(sc::ShaderCostService::searchFor(project));   // once: its list has the cores newer than this editor
+    const std::shared_ptr<const sc::ShaderCostStatus> status = service.status();
+    const bool installed = status->state == sc::ShaderCostStatus::State::Ready;
+    auto supported = [&](const std::string& core) {
+        return !installed || std::find(status->gpus.begin(), status->gpus.end(), core) != status->gpus.end();
+    };
+    const char* step = nullptr;
+    int removed = -1;
+    if (ImGui::BeginTable("##ShaderCostGpus", 4, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH)) {
+        ImGui::TableSetupColumn("GPU", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+        ImGui::TableSetupColumn("Generation", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("Main", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight() * 1.6f);
+        ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
+        ImGui::TableHeadersRow();
+        for (size_t i = 0; i < gpus.size(); i++) {
+            ImGui::PushID((int)i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(gpus[i].core.c_str());
+            if (!supported(gpus[i].core)) {
+                ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::WarningText);
+                ImGui::TextWrapped("not supported by malioc %s", status->detection.install->version.c_str());
+                ImGui::PopStyleColor();
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(sc::coreGeneration(gpus[i].core).c_str());
+            ImGui::TableNextColumn();
+            if (ImGui::RadioButton("##main", gpus[i].main) && !gpus[i].main) {
+                for (size_t j = 0; j < gpus.size(); j++) gpus[j].main = j == i;
+                step = "Set Main GPU";
+            }
+            ImGui::SetItemTooltip("The GPU that sorts lists and decides which shader is cheaper");
+            UIProbe::item("quality.shader_cost.gpus.main." + std::to_string(i));
+            ImGui::TableNextColumn();
+            ImGui::BeginDisabled(gpus.size() == 1);
+            if (ImGui::SmallButton(ICON_FA_XMARK)) removed = (int)i;
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", gpus.size() == 1 ? "At least one GPU" : "Remove this GPU");
+            UIProbe::item("quality.shader_cost.gpus.remove." + std::to_string(i));
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::BeginDisabled(gpus.size() >= sc::kMaxTargetGpus);
+    if (ImGui::SmallButton(ICON_FA_PLUS " Add GPU")) {
+        filter.Clear();
+        ImGui::OpenPopup("##AddShaderCostGpu");
+    }
+    ImGui::EndDisabled();
+    if (gpus.size() >= sc::kMaxTargetGpus && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("At most %d GPUs", (int)sc::kMaxTargetGpus);
+    UIProbe::item("quality.shader_cost.gpus.add");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(stored.empty());
+    if (ImGui::SmallButton("Reset to Defaults")) applySizeBudgetValue(project, "quality.shader_cost.gpus", nullptr, "Reset Shader Cost GPUs");
+    ImGui::EndDisabled();
+    UIProbe::item("quality.shader_cost.gpus.reset");
+    if (ImGui::BeginPopup("##AddShaderCostGpu")) {
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        filter.Draw("##search", ImGui::GetFontSize() * 16.0f);
+        if (ImGui::BeginChild("##cores", ImVec2(ImGui::GetFontSize() * 16.0f, ImGui::GetFontSize() * 18.0f))) {
+            const std::vector<std::string> cores = installed ? status->gpus : sc::knownCores({});
+            for (const char* generation : {"Newer", "Arm 5th Generation", "Valhall", "Bifrost"}) {
+                bool titled = false;
+                for (const std::string& core : cores) {
+                    if (sc::coreGeneration(core) != generation || !filter.PassFilter(core.c_str())) continue;
+                    if (std::any_of(gpus.begin(), gpus.end(), [&](const sc::TargetGpu& g) { return g.core == core; })) continue;
+                    if (!titled) ImGui::SeparatorText(generation);
+                    titled = true;
+                    if (ImGui::Selectable(core.c_str())) {
+                        gpus.push_back({core, false});
+                        step = "Add Shader Cost GPU";
+                        ImGui::CloseCurrentPopup();
+                        break;
+                    }
+                }
+                if (step) break;
+            }
+        }
+        ImGui::EndChild();
+        ImGui::EndPopup();
+    }
+    if (removed >= 0) {
+        const bool wasMain = gpus[(size_t)removed].main;
+        gpus.erase(gpus.begin() + removed);
+        if (wasMain) gpus.front().main = true;
+        step = "Remove Shader Cost GPU";
+    }
+    if (step) applySizeBudgetValue(project, "quality.shader_cost.gpus", sc::toJson(gpus), step);
 }
 
 // Always Include Modules: one check per module the export can leave out, an unknown id kept as written
@@ -2974,6 +3073,12 @@ void ProjectSettingsWindow::drawQualitySettings() {
             }
         }
         drawDeviceTierSettings();
+        if (settingsSection("Shader Cost") && settingsui::beginRow("quality.shader_cost.gpus")) {
+            projectBeginSettingsRow("Target GPUs");
+            drawShaderCostGpus(m_project);
+            endSettingsRow("The phone GPUs shader costs are measured for, with Arm's Mali Offline Compiler (Preferences > External Tools). "
+                           "The defaults were chosen by counting phone models: with your players' devices from Play Console, use those.");
+        }
     });
 }
 

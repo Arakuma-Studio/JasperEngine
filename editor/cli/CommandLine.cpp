@@ -325,6 +325,7 @@ static void printMainUsage(const std::string& commandName) {
         << "  " << commandName << " players list|install|download|remove  The prebuilt player runtimes.\n"
         << "  " << commandName << " bundle info|check|create-key  Content bundles: a file's contents and signature, what a set resolves to, the key.\n"
         << "  " << commandName << " toolchains list|install|remove  The toolchains native builds need (Android, emsdk, Linux, Visual Studio, Xcode).\n"
+        << "  " << commandName << " shader-cost setup        Whether shader costs work here, and how to install Arm's Mali Offline Compiler.\n"
         << "  " << commandName << " publish <action>         Prepare, verify and ship releases (Steam, Steam Deck).\n"
         << "  " << commandName << " reflect --emit-runtime-fields <file>  The cooked scenes' field tables (engine development).\n"
         << "  " << commandName << " shaders [options]        Generate shaders.\n"
