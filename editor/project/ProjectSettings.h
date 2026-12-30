@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -210,6 +211,13 @@ namespace jasperengine::editor{
         float getInputDeadzone() const;
         void setSimulateTouchFromMouse(bool simulate);
         bool isSimulateTouchFromMouse() const;
+        // Input > Drag Threshold, mm: how far a finger moves before the UI starts a drag or a
+        // scroll; 0: the UI's own units. New projects start with newProjectDragThreshold, 8 dp as
+        // Android's own touch slop. Nothing: nobody chose (a project without the key), which acts as 0
+        static constexpr float newProjectDragThreshold = 1.3f;
+        void setDragThreshold(std::optional<float> millimetres);
+        float getDragThreshold() const;
+        bool isDragThresholdChosen() const;
 
         // Project Settings > Time (Unity's Fixed Timestep, Maximum Allowed Timestep), seconds; the
         // defaults are the engine's (Engine::updateTime, maxDeltatime). Play stop gives the editor

@@ -724,7 +724,7 @@ bool Context::ProcessPointerMove(const PointerInput& input)
 	TouchState& scroll = state->scroll;
 	if (scroll.drag_candidate)
 	{
-		const float long_press_distance = TOUCH_LONG_PRESS_DISTANCE * density_independent_pixel_ratio;
+		const float long_press_distance = touch_slop > 0.f ? touch_slop : TOUCH_LONG_PRESS_DISTANCE * density_independent_pixel_ratio;
 		if ((input.position - scroll.start_position).SquaredMagnitude() > long_press_distance * long_press_distance)
 			scroll.drag_candidate = nullptr;
 		else if (now - scroll.start_time >= TOUCH_LONG_PRESS_TIME && !state->drag)
@@ -748,7 +748,7 @@ bool Context::ProcessPointerMove(const PointerInput& input)
 	if (scroll.scroll_container && !state->drag && !scroll.drag_candidate)
 	{
 		const Vector2f from_start = input.position - scroll.start_position;
-		const float slop = POINTER_TOUCH_SLOP * density_independent_pixel_ratio;
+		const float slop = touch_slop > 0.f ? touch_slop : POINTER_TOUCH_SLOP * density_independent_pixel_ratio;
 		if (!state->panning && from_start.SquaredMagnitude() >= slop * slop)
 		{
 			const bool horizontal = Math::Absolute(from_start.x) >= Math::Absolute(from_start.y);
@@ -949,6 +949,11 @@ void Context::PrepareMousePan()
 	mouse_pan_y = (mask & 2) != 0;
 	if (scroll_controller->GetTarget() == container)
 		scroll_controller->Reset();
+}
+
+void Context::SetTouchSlop(float pixels)
+{
+	touch_slop = pixels > 0.f ? pixels : 0.f;
 }
 
 bool Context::UpdateMousePan(int key_modifier_state)

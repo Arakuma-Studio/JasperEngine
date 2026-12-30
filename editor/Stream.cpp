@@ -2934,6 +2934,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     // their defaults
     if (project->settings().isSimulateTouchFromMouse())
         root["simulateTouchFromMouse"] = true;
+    if (project->settings().isDragThresholdChosen())
+        root["dragThreshold"] = project->settings().getDragThreshold();
     if (project->settings().getFixedTimestep() != ProjectSettings::defaultFixedTimestep || project->settings().getMaximumDeltaTime() != ProjectSettings::defaultMaximumDeltaTime ||
         project->settings().getSmoothStartFrames() != 0) {
         YAML::Node time;
@@ -3970,6 +3972,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
 
     {
         project->settings().setSimulateTouchFromMouse(node["simulateTouchFromMouse"].IsDefined() && node["simulateTouchFromMouse"].as<bool>(false));
+        project->settings().setDragThreshold(node["dragThreshold"].IsDefined() ? std::optional<float>(decodeFinite(node["dragThreshold"], 0.0f)) : std::nullopt);
         const YAML::Node time = node["time"];
         const bool timeMap = time.IsDefined() && time.IsMap();
         // out of range (a hand edit): the default, as Project Settings > Time accepts no other

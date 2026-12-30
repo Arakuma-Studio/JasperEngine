@@ -17,6 +17,7 @@
 #include "window/EditorModal.h"
 #include "widget/ColorMath.h"
 #include "window/PlayInput.h"
+#include "Input.h"
 #include "widget/ColorField.h"
 #include "shortcuts/CommandCatalog.h"
 #include "settings/SettingsRegistry.h"
@@ -1198,6 +1199,8 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_inputActionsAsset = project->settings().getInputActionsAsset();
     m_inputDeadzone = project->settings().getInputDeadzone();
     m_simulateTouchFromMouse = project->settings().isSimulateTouchFromMouse();
+    m_dragThreshold.reset();
+    if (project->settings().isDragThresholdChosen()) m_dragThreshold = project->settings().getDragThreshold();
     m_fixedTimestep = project->settings().getFixedTimestep();
     m_maximumDeltaTime = project->settings().getMaximumDeltaTime();
     m_smoothStartFrames = project->settings().getSmoothStartFrames();
@@ -4051,6 +4054,18 @@ void ProjectSettingsWindow::drawInputSettings() {
                 endSettingsRow("The mouse also acts as finger 0 (onTouchStart, onTouchMove, onTouchEnd beside the mouse events) "
                     "in Play and in desktop and web builds: a touch game plays with a mouse. The Game view's Simulate Touch "
                     "is a per-user preference for testing.");
+            }
+
+            if (settingsui::beginRow("input.drag_threshold")) {
+                if (projectBeginSettingsRow("Drag Threshold", m_dragThreshold.has_value())) m_dragThreshold.reset();
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                float millimetres = m_dragThreshold.value_or(0.0f);
+                if (ImGui::DragFloat("##DragThreshold", &millimetres, 0.05f, 0.0f, Input::maxDragThreshold,
+                                     millimetres > 0.0f ? "%.1f mm" : "Off", ImGuiSliderFlags_AlwaysClamp))
+                    m_dragThreshold = millimetres;
+                endSettingsRow("How far a finger moves on the glass before the UI drags or scrolls instead of clicking, from the "
+                    "screen's dpi: the same distance on a phone and on a tablet. Off: 4 UI units (3 dp in HTML UI), which on a "
+                    "phone is a fraction of a millimetre. New projects use 1.3 mm. The mouse is not affected.");
             }
 
             if (settingsui::beginRow("input.rebinding_overrides")) {
@@ -7539,6 +7554,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setInputActionsAsset(m_inputActionsAsset);
     m_project->settings().setInputDeadzone(m_inputDeadzone);
     m_project->settings().setSimulateTouchFromMouse(m_simulateTouchFromMouse);
+    m_project->settings().setDragThreshold(m_dragThreshold);
     m_project->settings().setFixedTimestep(m_fixedTimestep);
     m_project->settings().setMaximumDeltaTime(m_maximumDeltaTime);
     m_project->settings().setSmoothStartFrames(m_smoothStartFrames);
