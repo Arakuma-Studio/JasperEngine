@@ -1361,7 +1361,7 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files (hybrid pool on PRs/`merge_group`/`full`: shards `1..4` with `-j 2` on Namespace 8x16 + up to 20 overflow shards with `-j 2` on free `ubuntu-latest`; `advisory` up to 20 shards on `ubuntu-latest`), without the fixture project |
 | `smoke` | `SMOKE_METHOD=compile tools/smoke-test.sh tools/fixtures/post-processing`, the prebuilt `tools/fixtures/unified-lighting` and a project from each template |
 | `web` | `tools/build.sh web && tools/build.sh web-gate`; the queue and full runs also the `core-utilities` and `texture-formats` gate projects, which a push builds without their gates; path-gated to `WEB_LANE_INPUTS` |
-| `android` | `tools/build.sh android` (`ANDROID_ABIS=arm64-v8a` on a PR; every ABI on a push, in the queue and full runs), then the Android Java unit tests; path-gated to `ANDROID_LANE_INPUTS` |
+| `android` | `tools/build.sh android` (`ANDROID_ABIS=arm64-v8a` on a PR; every ABI on a push, in the queue and full runs), then the Android Java unit tests; path-gated to `ANDROID_LANE_INPUTS`. A build with armeabi-v7a ends with `tools/ci/check_armv7_isa.py`: no instruction beyond ARMv7-A with VFPv3 and NEON (the player and engine library builds run it too) |
 | `windows` (parallel jobs: `windows-editor`, `windows-engine-glcore`, `-d3d11`, `-vulkan`) | `tools/ci/windows.sh <step>` on `windows-latest` with MSVC: the editor with its CPU unit tests (`TEST_SUITES=editor`, `TEST_PARALLEL=4`, reported as `windows-editor-tests`, stopped after `TEST_TIMEOUT`), the package zipped and unpacked (its call CLI, and the GUI program's start as far as a runner without an OpenGL driver goes: `check-package`), and the Compile build of `tools/fixtures/post-processing`; the engine on each backend, OpenGL's with the core tests (`TEST_SUITES=core`, `TEST_PARALLEL=4`), each engine leg on a PR and in the queue only for its inputs (below). Each job keeps its own ccache entry |
 | `macos`, `ios` | `tools/ci/macos.sh <step>` on `macos-latest`: the editor (arm64), the engine, the CPU unit tests, a Compile build of a fixture; `XCODE_CAS=build/.cache/xcode-cas tools/ci/macos.sh xcode ios` (and `macos`) for the Xcode project, through Xcode's compilation cache |
 | `linux-clang` | `WERROR=1 tools/ci/linux_clang.sh`: `tools/toolchains/test_linux_toolchain.py` `NinjaRebuildTest` in the image (a second Ninja build of a C and C++ probe with nothing changed does no work, a touched source rebuilds its unit alone; skipped on a host without the toolchain, a failure here), then the Linux players' configuration (the full variant, every module, release) with the pinned Clang toolchain (S102 R18, R20), warnings as errors, and the player's `.comment` must name Clang and LLD; blocking, for an engine or Linux toolchain change (below) |
@@ -1991,9 +1991,12 @@ it; the next run's `changes` reads it.
   without `/Z7`), checked in its job (`tools/ci/enginelib_check.sh`, AC2) and uploaded apart
   (`enginelib-archives-*`); each job also checks that its release runtimes' binaries have no symbols
   (`tools/ci/check_stripped.py`, content-bundles R60; macOS, not the iOS static libraries), as do the
-  smoke lane for its Linux player and AC7 for the Android packages; `player-hashes` checks that every release player has its archive
-  (`tools/ci/check_enginelib.py`) and hashes both kinds; then the editors embedding their hashes, launch checks,
-  `SHA256SUMS`, and a draft release that is published once every asset is attached.
+  smoke lane for its Linux player and AC7 for the Android packages; each job records its archives'
+  sizes and hashes (`tools/players/write_hashes.py --record`, artifacts `archive-records-*`), and `player-hashes` checks
+  from the records that every release player has its archive (`tools/ci/check_enginelib.py --records`) and writes both
+  kinds' hashes, without downloading the archives' 50 GB; then the editors embedding their hashes, launch checks,
+  `SHA256SUMS`, whose hashes must be the recorded ones (`ARCHIVE_RECORDS`, `tools/ci/release.sh`), and a draft
+  release that is published once every asset is attached.
 - **Signing**: `tools/ci/macos.sh package` signs the macOS editor's `.app` (in the zip and the dmg)
   with Developer ID and the hardened runtime, notarizes and staples the `.app` and the dmg, and
   checks both with `spctl`, when the repository secrets `MACOS_SIGN_P12_BASE64`,

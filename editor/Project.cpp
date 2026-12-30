@@ -14487,6 +14487,8 @@ void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
     shaders().resetPlayShaderGlobals();
     // and CameraShake's one-time warnings (a missing Camera Shaker) say it again in this Play
     CameraShake::resetWarnings();
+    // and a Text's characters its font lacks
+    STBText::resetWarnings();
     CommandHandle::get(sceneId)->beginPlaySession();
     editor::getEditorHost().saveAllCodeEditors();
     editor::getEditorHost().requestScenePlayFocus(sceneId);
