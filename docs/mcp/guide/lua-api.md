@@ -1193,7 +1193,7 @@ end
 
 | Works on | Functions and properties |
 |---|---|
-| Windows, Linux, macOS | `System.setWindowSize`, `maximizeWindow`, `restoreWindow`, `isWindowMaximized`, `setWindowResizable`, `isWindowResizable`; `Engine.setMousePosition`; Lua's `io.popen` (an error elsewhere) and `os.execute` |
+| Windows, Linux, macOS | `System.setWindowSize`, `maximizeWindow`, `restoreWindow`, `isWindowMaximized`, `setWindowResizable`, `isWindowResizable`; `Engine.setMousePosition`, `Engine.runInBackground` (phones and the web always pause); Lua's `io.popen` (an error elsewhere) and `os.execute` |
 | those and the web | `System.requestFullscreen`, `exitFullscreen`, `isFullscreen`, `setWindowTitle`; `Engine.mouseCursor` |
 | all but iOS | `System.quit` |
 | all but Linux | `Screen.sleepTimeout` |
