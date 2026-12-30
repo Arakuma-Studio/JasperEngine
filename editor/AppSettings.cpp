@@ -1096,13 +1096,12 @@ bool AppSettings::writeMerged() {
             }
         }
     }
-    // recent projects: an ordered union, this process's records first
-    std::vector<hub::RecentProject> recent = hub::recent::fromYaml(settingsData["recent_projects"]);
-    for (hub::RecentProject& other : hub::recent::fromYaml(current["recent_projects"])) {
-        const bool seen = std::any_of(recent.begin(), recent.end(), [&](const hub::RecentProject& p) { return p.path == other.path; });
-        if (!seen) recent.push_back(std::move(other));
-    }
-    hub::recent::enforceCap(recent);
+    // recent projects: both editors' changes since this one last read the file. A file without the
+    // list (deleted, or set aside as unreadable) removed nothing.
+    const std::vector<hub::RecentProject> base = hub::recent::fromYaml(loadedSettings["recent_projects"]);
+    const std::vector<hub::RecentProject> theirs =
+        current.IsMap() && current["recent_projects"] ? hub::recent::fromYaml(current["recent_projects"]) : base;
+    const std::vector<hub::RecentProject> recent = hub::recent::merge(base, hub::recent::fromYaml(settingsData["recent_projects"]), theirs);
     merged["recent_projects"] = hub::recent::toYaml(recent);
 
     io::AtomicWriteOptions options;
@@ -1211,6 +1210,10 @@ const std::vector<hub::RecentProject>& AppSettings::getRecentProjectRecords() {
 }
 
 void AppSettings::setRecentProjectRecords(const std::vector<hub::RecentProject>& records) {
+    // the last project, taken off the list: the next start would open it and list it again
+    if (hub::recent::contains(recentProjects, lastProjectPath) && !hub::recent::contains(records, lastProjectPath)) {
+        lastProjectPath.clear();
+    }
     recentProjects = records;
     hub::recent::enforceCap(recentProjects);
     saveSettings();

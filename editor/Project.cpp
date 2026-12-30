@@ -7844,6 +7844,7 @@ void editor::Project::Impl::deleteScenes() {
 
 void editor::Project::Impl::resetConfigs() {
     projectFileSha1.clear();
+    recentProjectPath.clear();
     if (projectFileList) projectFileList->setProject({}, {}, {});
     scriptTexts = ScriptTexts();
     prefabRefsCache.clear();
@@ -9331,7 +9332,9 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
         return false;
     }
 
-    if (!isTempProject() && editor::getEditorHost().recordsRecentProjects()){
+    const bool takenOffRecent = impl->recentProjectPath == path && !hub::recent::contains(AppSettings::getRecentProjectRecords(), path);
+    if (!isTempProject() && editor::getEditorHost().recordsRecentProjects() && !takenOffRecent) {
+        impl->recentProjectPath = path;
         AppSettings::addToRecentProjects(path, false, getName());
         AppSettings::setLastProjectPath(path);
     }
@@ -9494,6 +9497,7 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
 
         // Save this as the last opened project (the Project Hub's record gets its name, S27 R21)
         if (updateLastOpened && !isTempProject() && editor::getEditorHost().recordsRecentProjects()) {
+            impl->recentProjectPath = impl->projectPath.lexically_normal();
             AppSettings::addToRecentProjects(impl->projectPath, false, getName());
             AppSettings::setLastProjectPath(impl->projectPath);
         }

@@ -102,6 +102,58 @@ TEST(AppSettings, MergeConcurrent) {
 }
 #endif
 
+// What the Project Hub's Remove from List does (issue #1759): the project, there or missing, is off
+// the list in memory, in the file and after a restart; its folder is not touched
+TEST(AppSettings, RemovedRecentProjectStaysRemoved) {
+    TestTempDir dir("settings");
+    const fs::path file = dir / "settings.yaml";
+    const fs::path kept = dir / "Kept", removed = dir / "Removed", missing = dir / "Missing";
+    fs::create_directories(kept);
+    TestTempDir::write(removed / "project.yaml", "name: Removed\n");
+    const std::string text = "last_project_path: " + removed.generic_string() + "\nrecent_projects:\n  - " + removed.generic_string() + "\n  - " +
+                             missing.generic_string() + "\n  - {path: " + kept.generic_string() + ", name: Kept, pinned: true}\n";
+    TestTempDir::write(file, text);
+    ASSERT_TRUE(AppSettings::initializeWithFile(file));
+    ASSERT_EQ(AppSettings::getRecentProjectRecords().size(), 3u);
+
+    auto remove = [](const fs::path& project) {
+        std::vector<hub::RecentProject> records = AppSettings::getRecentProjectRecords();
+        hub::recent::remove(records, project);
+        AppSettings::setRecentProjectRecords(records);
+    };
+    auto expectOnlyKept = [&](const char* when) {
+        const std::vector<hub::RecentProject>& records = AppSettings::getRecentProjectRecords();
+        ASSERT_EQ(records.size(), 1u) << when;
+        EXPECT_EQ(records[0].path, kept) << when;
+    };
+    remove(missing);
+    remove(removed);
+    expectOnlyKept("removed");
+    // the next start would open the last project, and so list it again
+    EXPECT_TRUE(AppSettings::getLastProjectPath().empty());
+    EXPECT_FALSE(YAML::LoadFile(file.string())["last_project_path"]);
+    ASSERT_TRUE(AppSettings::saveSettings());
+    ASSERT_TRUE(AppSettings::initializeWithFile(file));
+    expectOnlyKept("after a restart");
+    EXPECT_EQ(TestTempDir::read(removed / "project.yaml"), "name: Removed\n");
+
+    // another editor took a project off since this one read the file: a save here does not list it again
+    TestTempDir::write(file, text);
+    ASSERT_TRUE(AppSettings::initializeWithFile(file));
+    TestTempDir::write(file, "recent_projects:\n  - {path: " + kept.generic_string() + ", name: Kept, pinned: true}\n");
+    ASSERT_TRUE(AppSettings::saveSettings());
+    expectOnlyKept("removed by another editor");
+
+    // a file that is gone removed nothing
+    fs::remove(file);
+    ASSERT_TRUE(AppSettings::saveSettings());
+    expectOnlyKept("the file deleted");
+
+    AppSettings::clearRecentProjects();
+    ASSERT_TRUE(AppSettings::initializeWithFile(file));
+    EXPECT_TRUE(AppSettings::getRecentProjectRecords().empty());
+}
+
 TEST(AppSettings, CorruptFileIsSetAside) {
     TestTempDir dir("settings");
     const fs::path file = dir / "settings.yaml";
