@@ -73,6 +73,12 @@ namespace jasperengine{
         // its descriptor sets do not fit the frame's descriptor buffer (Vulkan; the draw is
         // skipped and counted)
         static bool reserveDescriptorBytes(bool bindings);
+        // For what the editor draws again in the frame (SokolDrawCoverage): room for `bytes` of uniform
+        // blocks, each already rounded to uniformBlockBytes, and for the descriptor sets of the draw
+        // about to be drawn. Refused without counting a skipped draw or a frame that needs a larger buffer
+        static bool reserveReplayUniforms(uint64_t bytes);
+        static uint64_t uniformBlockBytes(uint32_t size);
+        static bool fitsReplayDescriptors(bool bindings);
 
         // The pipeline and bindings the current pass applied last (render thread, every draw
         // path): a draw with the same skips the sokol call, which on D3D11 sets every state again

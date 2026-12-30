@@ -985,9 +985,13 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/shadercost/ShaderCostService.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostSettings.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostFindings.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostFork.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostList.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostRows.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTargets.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTypes.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCoverage.cpp
+    ${EDITOR_DIR}/shadercost/ShaderFrameCost.cpp
     ${EDITOR_DIR}/toolchains/Toolchains.cpp
     ${EDITOR_DIR}/toolchains/ToolchainsVendor.cpp
     ${EDITOR_DIR}/toolchains/ToolchainArchive.cpp
@@ -1507,6 +1511,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/ImporterFields.cpp
     ${EDITOR_DIR}/window/ModelImporterView.cpp
     ${EDITOR_DIR}/window/MeshAuditWindow.cpp
+    ${EDITOR_DIR}/window/ShaderCostWindow.cpp
     ${EDITOR_DIR}/window/BuildReportWindow.cpp
     ${EDITOR_DIR}/window/CrashReportsWindow.cpp
     ${EDITOR_DIR}/model/GltfDocument.cpp
@@ -1726,6 +1731,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/render/ToolsLayer.cpp
     ${EDITOR_DIR}/render/UILayer.cpp
     ${EDITOR_DIR}/render/SceneRender.cpp
+    ${EDITOR_DIR}/render/GameViewLayers.cpp
     ${EDITOR_DIR}/render/ViewCameraMirror.cpp
     ${EDITOR_DIR}/render/SceneRender2D.cpp
     ${EDITOR_DIR}/render/SceneRender3D.cpp

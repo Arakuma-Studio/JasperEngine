@@ -1,0 +1,106 @@
+// (c) JasperDev and contributors
+// SPDX-License-Identifier: MIT
+
+#include "shadercost/ShaderCostFork.h"
+
+#include "Catalog.h"
+#include "Project.h"
+#include "Scene.h"
+#include "command/type/ForkShaderCmd.h"
+#include "command/type/MultiPropertyCmd.h"
+#include "command/type/ScenePropertyCmd.h"
+#include "pool/ShaderPool.h"
+#include "shader/ShaderManifest.h"
+#include "util/ProjectChecks.h"
+
+#include <optional>
+
+namespace jasperengine::editor::shadercost {
+
+namespace {
+
+    // the component of an entity whose Custom Shader is of a type
+    std::optional<ComponentType> shaderComponent(Scene* scene, Entity entity, ShaderType type) {
+        for (ComponentType candidate : {ComponentType::MeshComponent, ComponentType::UIComponent, ComponentType::PointsComponent,
+                                        ComponentType::LineRendererComponent, ComponentType::TrailRendererComponent, ComponentType::SkyboxComponent}) {
+            ShaderType taken;
+            if (ProjectChecks::shaderTypeForComponent(candidate, taken) && taken == type &&
+                Catalog::getPropertyRef<std::string>(scene, entity, candidate, "customShader"))
+                return candidate;
+        }
+        return std::nullopt;
+    }
+
+}
+
+ForkTarget forkTarget(SceneProject* scene, const DrawnShader& drawn) {
+    ForkTarget target;
+    const ShaderSource source = sourceOf(drawn.key);
+    if (source == ShaderSource::Project) return target;
+    target.type = ShaderPool::getShaderTypeFromKey(drawn.key);
+    if (source == ShaderSource::Library) target.library = shaderBase(drawn.key);
+    if (target.type == ShaderType::POSTPROCESS) {
+        target.kind = ForkTarget::Kind::PostProcess;
+        if (scene) {
+            const std::vector<PostProcessPass>& passes = scene->scene->getPostProcessPasses();
+            for (size_t i = 0; i < passes.size() && target.pass < 0; i++)
+                if (ShaderReference::getBase(passes[i].shader) == target.library) target.pass = static_cast<int>(i);
+        }
+        return target;
+    }
+    const bool forkable = target.type == ShaderType::MESH || target.type == ShaderType::UI || target.type == ShaderType::POINTS ||
+                          target.type == ShaderType::LINES || target.type == ShaderType::SKYBOX;
+    if (!forkable || drawn.pass != "color") return target;
+    target.kind = ForkTarget::Kind::Component;
+    if (!scene || drawn.entities.empty()) return target;
+
+    const Entity first = drawn.entities.front();
+    if (target.type == ShaderType::MESH && !target.library.empty()) {
+        for (Entity entity : drawn.entities)
+            for (int submesh : submeshesUsing(scene->scene, entity, target.library)) target.uses.push_back({entity, submesh});
+        // the first one's own submesh leads: it is the one named beside the GameObject
+        for (size_t i = 0; i < target.uses.size(); i++)
+            if (target.uses[i].entity == first && target.uses[i].submesh == drawn.submesh) std::swap(target.uses[0], target.uses[i]);
+        if (!target.uses.empty()) {
+            target.kind = ForkTarget::Kind::Material;
+            return target;
+        }
+    }
+    for (Entity entity : drawn.entities)
+        if (shaderComponent(scene->scene, entity, target.type)) target.uses.push_back({entity, 0});
+    if (target.uses.empty()) target.kind = ForkTarget::Kind::None;
+    return target;
+}
+
+std::unique_ptr<ForkShaderCmd> forkCommand(Project* project, SceneProject* scene, const ForkTarget& target, const std::filesystem::path& directory,
+                                           const std::string& name, bool forkIncludes) {
+    if (!scene || !scene->scene || target.kind == ForkTarget::Kind::None) return nullptr;
+    const uint32_t sceneId = scene->id;
+    std::function<std::unique_ptr<Command>(const std::string&)> pointAt;
+    if (target.kind == ForkTarget::Kind::PostProcess) {
+        std::vector<PostProcessPass> passes = scene->scene->getPostProcessPasses();
+        if (target.pass < 0 || static_cast<size_t>(target.pass) >= passes.size()) return nullptr;
+        pointAt = [project, sceneId, passes, pass = static_cast<size_t>(target.pass)](const std::string& base) mutable {
+            passes[pass].shader = base;
+            return std::make_unique<ScenePropertyCmd<std::vector<PostProcessPass>>>(project, sceneId, "post_process", passes);
+        };
+    } else {
+        if (target.uses.empty()) return nullptr;
+        pointAt = [project, sceneId, target](const std::string& base) {
+            auto multi = std::make_unique<MultiPropertyCmd>();
+            SceneProject* open = project->getScene(sceneId);
+            for (const ForkTarget::Use& use : target.uses) {
+                if (target.kind == ForkTarget::Kind::Material) {
+                    multi->addPropertyCmd<std::string>(project, sceneId, use.entity, ComponentType::MeshComponent,
+                                                       "submeshes[" + std::to_string(use.submesh) + "].material.shader", base);
+                } else if (const std::optional<ComponentType> component = shaderComponent(open->scene, use.entity, target.type)) {
+                    multi->addPropertyCmd<std::string>(project, sceneId, use.entity, *component, "customShader", base);
+                }
+            }
+            return std::unique_ptr<Command>(std::move(multi));
+        };
+    }
+    return std::make_unique<ForkShaderCmd>(project, target.type, pointAt, directory, name, forkIncludes, target.library);
+}
+
+}

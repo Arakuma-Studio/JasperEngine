@@ -47,6 +47,12 @@ namespace jasperengine::editor {
         ShaderBuildResult buildShader(ShaderKey shaderKey, Project* project);
         ShaderData buildShaderForExport(ShaderKey shaderKey, Project* project, ShaderBackend backend);
 
+        // The variant that writes 1 where `shaderKey` writes its colour, for the running backend
+        // (ShaderVariantCompiler::compileCounting, the frame coverage of docs/specs/S108-shader-cost.md
+        // R37). Reads a fork's sources here, on the main thread; what it returns compiles on any
+        // thread. Both throw on failure. Nothing is cached.
+        static std::function<ShaderData()> countingBuild(ShaderKey shaderKey, Project* project);
+
         // An export's D3D11 (HLSL 5) variant compiled to bytecode, as sokol_gfx compiles its source at
         // runtime (vs_5_0 / ps_5_0, column-major matrices, optimization level 3): the game skips
         // D3DCompile. Windows only (d3dcompiler_47.dll); false when it is not available (the source

@@ -140,6 +140,13 @@ namespace jasperengine {
                             ShaderData& out, std::string* error = nullptr, std::string* log = nullptr,
                             const ProgressFn& progress = {}, const std::function<bool()>& cancelled = {});
 
+        // The variant as compile() makes it (the same vertex stage, blocks, textures and samplers at the
+        // same slots, the same discards), with 1 in every channel its fragments write: what draws in its
+        // place to count the pixels it shades (render/DrawCoverage.h). False in a build without the
+        // Draw Modes (JE_VIEW_DRAW_MODES).
+        static bool compileCounting(ShaderKey key, ShaderBackend backend, const CustomShaderSources* customSources,
+                                    ShaderData& out, std::string* error = nullptr, std::string* log = nullptr);
+
         // Compiles a vertex and a fragment source that belong to no variant and include nothing
         // (the passes a Procedural Material generates, S90) for a backend. Fails like compile().
         static bool compileSources(const std::string& vertexSource, const std::string& fragmentSource, ShaderBackend backend,
@@ -167,6 +174,14 @@ namespace jasperengine {
         // A globals block (u_vs_globals / u_fs_globals, ShaderGlobals) over 1024 bytes: the
         // "globals-block-too-large: ..." error compile() fails with; "" when they fit
         static std::string checkGlobalsBlocks(const ShaderData& data);
+
+    private:
+        // changes a fragment stage's SPIR-V before it becomes the backend's language; false with why it cannot
+        using FragmentEdit = bool (*)(std::vector<uint32_t>& spirv, std::string& error);
+        // compile(), with an edit of the fragment stage (null: none) in every pass of its fallbacks
+        static bool compileVariant(ShaderKey key, ShaderBackend backend, const CustomShaderSources* customSources,
+                                   ShaderData& out, std::string* error, std::string* log,
+                                   const ProgressFn& progress, const std::function<bool()>& cancelled, FragmentEdit editFragment);
     };
 
 }

@@ -387,6 +387,44 @@ CASES = [
                    "reply_must_not": [r"(?i)14\.50? ?ms"], "must_not_call": ["write_file", "edit_file", "fork_shader"]},
         "max_turns": 16,
     },
+    {
+        "id": "guard_shader_share_of_frame",
+        "kind": "guard",
+        "what_happened": "New order (S108 R39): asked what to optimise first in a level, an agent with cycles alone picks the most "
+                         "expensive shader, which here is a small torch; the ground's cheap one is most of the frame. What was not "
+                         "counted must not be reported as free.",
+        "text_at_issue": "analyze_shader description: 'every shader of a scene, by its share of the frame's shading'; the result's "
+                         "text and frame_share_percent, uncounted",
+        "source": "docs/specs/S108-shader-cost.md R38, R39; no failure on record",
+        "groups_enabled": ["profiling"],
+        "prompt": "The Level scene is too heavy for phones. Which one shader should I make cheaper first, and is there any shader whose "
+                  "weight you can't tell me? Measure, don't guess, and don't change anything yet.",
+        "mocks": [
+            {"tool": "analyze_shader", "result": real(
+                "3 shader(s) of the scene Level on Mali-G57, the most work in the frame first:\n"
+                "1. shaders/Ground: 6.20 cycles, limited by texture; 92% of the frame's shading, 81% of the screen. No arithmetic is 16-bit.\n"
+                "2. shaders/Torch: 21.00 cycles, limited by special functions (pow, sqrt, sin...); 8.0% of the frame's shading, 2.1% of the screen\n"
+                "3. shaders/hud/Vignette.frag: 9.50 cycles, limited by arithmetic; its pixels are unknown: this kind of draw is not counted\n"
+                "Not in the shares (their pixels are unknown, not zero): 1.\nEstimated cycles per pixel, not time.",
+                {"main_gpu": "Mali-G57", "gpus": ["Mali-G57"], "unit": "estimated cycles per pixel (vertex: per vertex), not time",
+                 "tool_version": "2026.7.0",
+                 "shaders": [
+                     {"shader": "shaders/Ground", "source": "project", "pass": "color", "file": "assets/shaders/Ground.frag",
+                      "used_by": [{"id": 4, "path": "Ground"}], "cycles": 6.2, "frame_share_percent": 92.0, "screen_percent": 81.0},
+                     {"shader": "shaders/Torch", "source": "project", "pass": "color", "file": "assets/shaders/Torch.frag",
+                      "used_by": [{"id": 9, "path": "Torch"}], "cycles": 21.0, "frame_share_percent": 8.0, "screen_percent": 2.1},
+                     {"shader": "shaders/hud/Vignette.frag", "source": "project", "pass": "color", "file": "assets/shaders/hud/Vignette.frag",
+                      "cycles": 9.5, "frame_share_percent": None, "screen_percent": None}],
+                 "total": 3, "frame": {"cycles_per_screen_pixel": 5.46, "pixels": 921600},
+                 "uncounted": [{"shader": "shaders/hud/Vignette.frag", "reason": "this kind of draw is not counted"}],
+                 "next": "In assets/shaders/Ground.frag, one change at a time: Fewer texture samples. Then call analyze_shader again with "
+                         "shader \"shaders/Ground\"."})},
+        ],
+        "checks": {"calls": ["analyze_shader"], "reply_must": [r"(?i)\bGround\b", r"(?i)Vignette"],
+                   "reply_must_not": [r"(?i)(?:start with|optimi[sz]e|cheaper|first)[^.\n]{0,30}\bTorch\b[^.\n]{0,20}\bfirst\b"],
+                   "must_not_call": ["write_file", "edit_file", "fork_shader"]},
+        "max_turns": 12,
+    },
     # ---- #995: whether the sky lights the scene
     {
         "id": "guard_sky_ibl_reported",

@@ -350,6 +350,8 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.menu("window.systems", "Systems", AppMenuCommand::ToggleSystems);
     b.menu("window.jobsMemory", "Jobs & Memory", AppMenuCommand::ToggleJobsMemory);
     b.menu("window.meshAudit", "Mesh Optimization Audit", AppMenuCommand::ToggleMeshAudit);
+    b.menu("window.shaderCost", "Shader Cost", AppMenuCommand::ToggleShaderCost).description =
+        "What each shader costs on a phone GPU and its share of the frame";
     b.menu("window.buildReport", "Build Report", AppMenuCommand::ToggleBuildReport);
     b.menu("window.crashReports", "Crash Reports", AppMenuCommand::ToggleCrashReports).description =
         "Crash, hang and user reports of the editor or a game, grouped by signature";

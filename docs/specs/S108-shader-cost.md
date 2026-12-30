@@ -608,3 +608,13 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   has no `compare_to`, `view` or `tolerance`.
 - **R22:** every analysis is a job from the start. The call answers with its result when it ends within 50
   seconds, else with the job.
+- **R37:** the counts come from a second draw of the frame's recorded draws, each with the variant of its
+  own shader that writes 1 in place of its colour, not from a flat colour: `discard`, moved vertices, depth,
+  stencil and scissor are those of the real draw. The target is 32-bit float (16-bit where a device cannot
+  blend 32), read back in passes of four shaders, so no overdraw saturates it.
+- **R37:** a frame takes a few editor frames: its counting variants are compiled first, and shaders that do not
+  fit in one frame's uniform buffer are counted in the next.
+- **R39:** the cost is the fragment shader's. Vertex work is not in the priority, as its count is not in the
+  frame's pixels.
+- **R40:** the project scope lists every open scene's shaders and the project's own, by cycles: scenes that
+  are not open are not loaded for it.

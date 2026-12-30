@@ -25,7 +25,9 @@
 #include "SokolPipelineCache.h"
 #include "SokolTraceHub.h"
 #include "SokolDrawRangeCheck.h"
+#include "render/DrawCoverage.h"
 #include "render/SystemRender.h"
+#include "render/ViewDrawMode.h"
 #include "device/GpuQuirks.h"
 #include "SokolTexture.h"
 #include "Log.h"
@@ -675,6 +677,10 @@ void SokolSystem::commit(){
         descriptorBudget.frameNeeded = (uint64_t)descriptorUsed + descriptorFrameSkippedBytes;
     }
     descriptorFrameSkippedBytes = 0;
+#ifdef JE_VIEW_DRAW_MODES
+    // the editor's count of the pixels each shader shades, in the frame it asked for
+    DrawCoverage::beforeCommit();
+#endif
 
     sg_commit();
     commitCount++;
@@ -692,9 +698,28 @@ void SokolSystem::commit(){
     SokolDrawBatch::endFrame();
 }
 
-bool SokolSystem::reserveUniformBytes(unsigned int size){
+uint64_t SokolSystem::uniformBlockBytes(uint32_t size){
     // sokol rounds every block up to the worst-case alignment (256 bytes) of these backends
-    return uniformBudget.reserve(roundUp(size, 256), 256);
+    return roundUp(size, 256);
+}
+
+bool SokolSystem::reserveUniformBytes(unsigned int size){
+    return uniformBudget.reserve(uniformBlockBytes(size), 256);
+}
+
+bool SokolSystem::reserveReplayUniforms(uint64_t bytes){
+    if (uniformBudget.enforced && uniformBudget.frameUsed + bytes > uniformBudget.limit)
+        return false;
+    uniformBudget.frameUsed += bytes;
+    return true;
+}
+
+bool SokolSystem::fitsReplayDescriptors(bool bindings){
+    if (!descriptorBudget.enforced)
+        return true;
+    uint32_t need = 0, used = 0, size = 0;
+    const uint32_t limit = (uint32_t)std::min<uint64_t>(descriptorBudget.limit, UINT32_MAX);
+    return jasperengine_sg_vk_next_draw_descriptors(limit, bindings, &need, &used, &size);
 }
 
 void SokolSystem::countSkippedDraw(){

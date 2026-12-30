@@ -317,6 +317,35 @@ void editor::ShaderBuilder::requestShutdown() {
 }
 
 
+// A fork's entry points and every project include they reach, overlaid on the engine library (the variant
+// system is identical for forked shaders); null for a built-in shader. Throws when they do not resolve
+static std::shared_ptr<const CustomSourceSnapshot> customSourcesOf(ShaderKey shaderKey, Project* project){
+    const uint16_t customId = ShaderPool::getCustomIdFromKey(shaderKey);
+    if (customId == 0 || ShaderPool::isLibraryCustomShader(customId))
+        return nullptr;
+    const std::string customShader = ShaderPool::getCustomShaderName(customId);
+    if (!project && !ShaderReference::isLibrary(customShader) && !ShaderReference::isBuiltin(customShader)) {
+        throw std::runtime_error("Custom shader " + customShader + " needs its project: open the project (check_shader compiles its "
+                                 "shaders for any backend)");
+    }
+    if (customShader.empty())
+        throw std::runtime_error("Unknown custom shader id");
+    std::shared_ptr<const CustomSourceSnapshot> custom = resolveCustomSources(project, customShader, ShaderPool::getShaderTypeFromKey(shaderKey));
+    if (!custom->sources.valid)
+        throw std::runtime_error(custom->sources.error.empty() ? "Could not resolve custom shader sources" : custom->sources.error);
+    return custom;
+}
+
+std::function<ShaderData()> editor::ShaderBuilder::countingBuild(ShaderKey shaderKey, Project* project){
+    return [shaderKey, custom = customSourcesOf(shaderKey, project), backend = ShaderPool::getShaderBackend()]() {
+        ShaderData data;
+        std::string error;
+        if (!ShaderVariantCompiler::compileCounting(shaderKey, backend, custom ? &custom->sources : nullptr, data, &error))
+            throw std::runtime_error(error);
+        return data;
+    };
+}
+
 ShaderData editor::ShaderBuilder::compileShader(ShaderKey shaderKey, Project* project, ShaderBackend backend, bool trackProgress, bool cancellable){
     if (cancellable && shutdownRequested) {
         throw std::runtime_error("Shutdown requested");
@@ -325,32 +354,14 @@ ShaderData editor::ShaderBuilder::compileShader(ShaderKey shaderKey, Project* pr
         ResourceProgress::updateProgress(progressId(shaderKey), 0.1f); // Starting
     }
 
-    // A fork's entry points and every project include they reach are overlaid on the
-    // engine library (the variant system is identical for forked shaders)
     std::shared_ptr<const CustomSourceSnapshot> custom;
-    const uint16_t customId = ShaderPool::getCustomIdFromKey(shaderKey);
-    if (customId != 0 && !ShaderPool::isLibraryCustomShader(customId)) {
-        std::string setupError;
-        const std::string customShader = ShaderPool::getCustomShaderName(customId);
-        if (!project && !ShaderReference::isLibrary(customShader) && !ShaderReference::isBuiltin(customShader)) {
-            setupError = "Custom shader " + customShader + " needs its project: open the project (check_shader compiles its "
-                         "shaders for any backend)";
-        } else {
-            if (customShader.empty()) {
-                setupError = "Unknown custom shader id";
-            } else {
-                custom = resolveCustomSources(project, customShader, ShaderPool::getShaderTypeFromKey(shaderKey));
-                if (!custom->sources.valid) {
-                    setupError = custom->sources.error.empty() ? "Could not resolve custom shader sources" : custom->sources.error;
-                }
-            }
+    try {
+        custom = customSourcesOf(shaderKey, project);
+    } catch (const std::exception&) {
+        if (trackProgress) {
+            ResourceProgress::failBuild(progressId(shaderKey));
         }
-        if (!setupError.empty()) {
-            if (trackProgress) {
-                ResourceProgress::failBuild(progressId(shaderKey));
-            }
-            throw std::runtime_error(setupError);
-        }
+        throw;
     }
 
     ShaderVariantCompiler::ProgressFn progress;
