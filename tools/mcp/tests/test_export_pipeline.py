@@ -361,6 +361,8 @@ async def test_what_a_build_leaves_out_is_in_its_warnings(ed: Editor):
         opened.check("Broken" not in [s["name"] for s in game["scenes"]], f"{game['scenes']}")
         opened.check_in("scenes/Broken.scene", warned.get("W-SCENE-UNREADABLE", ""), f"{warned}")
         opened.check_in('the game starts with "Main"', warned["W-SCENE-UNREADABLE"], "not with the scene the developer chose")
+        start = yaml.safe_load((still / "project.yaml").read_text())["startSceneId"]
+        opened.check_eq(start, scene_id, "the project keeps its start scene for when the file is back")
 
     # none can be read: the empty scene such a project opens with is no game
     for scene in still.rglob("*.scene"):

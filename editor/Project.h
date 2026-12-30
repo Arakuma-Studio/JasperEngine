@@ -337,6 +337,9 @@ namespace jasperengine::editor{
 
         uint32_t getStartSceneId() const;
         void setStartSceneId(uint32_t sceneId);
+        // its start scene is one this checkout could not load (getUnresolvedScenes): a build starts with
+        // another scene and says so, and the project keeps its choice
+        bool isStartSceneUnresolved() const;
 
         // what the next Play does about its audio capture (audio_session arm); it is used once
         struct AudioCaptureArm {
