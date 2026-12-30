@@ -56,4 +56,49 @@ TEST(LuaOsDate, TakesEveryFormatOnEverySystem){
     lua_close(L);
 }
 
+// Windows' own calls stop at 1970 and at the year 3000, a 32-bit time_t at 1901 and 2038
+TEST(LuaOsDate, TakesTheSameYearsOnEverySystem){
+    lua_State* L = luaL_newstate();
+    luaL_openlibs(L);
+    const auto run = [L](const std::string& code) -> std::string {
+        lua_settop(L, 0);
+        EXPECT_EQ(luaL_dostring(L, code.c_str()), LUA_OK) << code << ": " << lua_tostring(L, -1);
+        const char* text = lua_tostring(L, -1);
+        return text ? text : "";
+    };
+    const struct { const char* time; const char* date; const char* day; } dates[] = {
+        {"-1", "1969-12-31 23:59:59", "Wed 365 01 1970"},
+        {"-14182940", "1969-07-20 20:17:40", "Sun 201 29 1969"},
+        {"-2208988801", "1899-12-31 23:59:59", "Sun 365 52 1899"},
+        {"-11676096000", "1600-01-01 00:00:00", "Sat 001 52 1599"},
+        {"-62135596800", "1-01-01 00:00:00", "Mon 001 01 1"},
+        {"-62167219200", "0-01-01 00:00:00", "Sat 001 52 -1"},
+        {"-62167219201", "-1-12-31 23:59:59", "Fri 365 52 -1"},
+        {"2147483648", "2038-01-19 03:14:08", "Tue 019 03 2038"},
+        {"32535216000", "3001-01-01 00:00:00", "Thu 001 01 3001"},
+        {"253402300799", "9999-12-31 23:59:59", "Fri 365 52 9999"},
+        {"253402300800", "10000-01-01 00:00:00", "Sat 001 52 9999"},
+        {"67768036191676799", "2147485547-12-31 23:59:59", "Wed 365 01 2147485548"}};
+    for (const auto& [time, date, day] : dates){
+        EXPECT_EQ(run(std::string("return os.date('!%F %T', ") + time + ")"), date) << time;
+        EXPECT_EQ(run(std::string("return os.date('!%a %j %V %G', ") + time + ")"), day) << time;
+        EXPECT_EQ(run(std::string("return os.date('!%Y %C%y', ") + time + ")").substr(0, 1), std::string(date).substr(0, 1)) << time;
+    }
+    EXPECT_EQ(run("return os.date('!%c', -14182940)"), "Sun Jul 20 20:17:40 1969");
+    EXPECT_EQ(run("return os.date('!%c|%x|%D|%Ex', 253402300800)"), "Sat Jan  1 00:00:00 10000|01/01/00|01/01/00|01/01/00");
+    EXPECT_EQ(run("return os.date('!%#c', 253402300800)"), "Saturday, January 01, 10000 00:00:00");
+
+    // a local date gives back its time, a summer and a winter one
+    for (const char* time : {"-1", "-14182940", "-30000000", "-3000000000", "-62135596800", "4102444800", "4118000000", "32550000000", "253402300800"})
+        EXPECT_EQ(run(std::string("local t = os.date('*t', ") + time + ") return os.time(t)"), time);
+    EXPECT_EQ(run("local t = {year = 1969, month = 14, day = -3, hour = 25} os.time(t) return t.year .. '-' .. t.month .. '-' .. t.day .. ' ' .. t.hour"),
+              "1970-1-29 1");
+    EXPECT_EQ(run("return os.difftime(os.time{year = 1950, month = 1, day = 2}, os.time{year = 1950, month = 1, day = 1})"), "86400.0");
+    // past the years an int holds
+    EXPECT_EQ(run("return tostring(pcall(os.date, '!%Y', 67768036191676800))"), "false");
+    EXPECT_EQ(run("return tostring(pcall(os.date, '!%Y', math.mininteger))"), "false");
+    EXPECT_EQ(run("return tostring(pcall(os.time, {year = 2147483647 + 1900, month = 12, day = 40}))"), "false");
+    lua_close(L);
+}
+
 }  // namespace LuaOsDateTest_cpp
