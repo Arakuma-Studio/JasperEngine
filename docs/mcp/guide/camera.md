@@ -31,6 +31,14 @@ undo step, so the bounds stay. For Unity's Size, set `camera.orthographicSize` (
 become +-size up and down and +-size x aspect sideways, and follow every canvas or render target
 size; a bound written later turns it off. A Pixel Perfect Camera sets the bounds itself.
 
+## Field of view on other screen shapes
+
+A perspective camera's `yfov` is its vertical angle at the shape of the project's canvas. `camera.fovAxis`
+says what a screen of another shape keeps: `vertical` (default) the height, so a phone shows more at the
+sides and a tablet or a portrait screen less; `horizontal` the width; `both` everything the project's
+shape shows. Check it with `configure_game_view` at 2400x1080 and 1024x768. A render-texture camera
+ignores it.
+
 ## Aiming at a point
 
 A camera made by `create_entity` looks down its -Z (`useTarget` false). In Lua,

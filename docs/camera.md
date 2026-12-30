@@ -27,6 +27,22 @@ setters and MCP's `set_properties` do. **Size** (Unity's orthographic Size, 0 = 
 bounds instead: half the view's height in world units, the width following the aspect of every
 canvas or render target. A Pixel Perfect Camera sets the bounds itself.
 
+## Field of view on other screen shapes
+
+A perspective camera's **Y FOV** is its vertical angle at the shape of the project's Canvas Size.
+**Field of View Axis** says what a screen of another shape keeps:
+
+| Field of View Axis | Wider screen (20:9 phone) | Narrower screen (4:3 tablet, portrait) |
+| --- | --- | --- |
+| Vertical (default) | the same height, more at the sides | the same height, less at the sides |
+| Horizontal | the same width, less above and below | the same width, more above and below |
+| Both Visible | the same height, more at the sides | the same width, more above and below |
+
+At the project's own shape the three are the same, so changing the axis never moves the picture there.
+Unity's setting of the same name only chooses which angle its Inspector shows; here it changes what the
+game draws. From Lua, `camera.fovAxis` sets it and `camera.viewFov` is the vertical angle in use. A camera
+that renders to a texture always uses Y FOV.
+
 ## Camera Shaker
 
 Add it to a camera: **Add Component > Rendering > Camera Shaker**, or **GameObject > Add Camera
