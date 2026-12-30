@@ -6,6 +6,8 @@
 // which LuaBridge takes as Quaternion(w, x, y, z), is named with its fix, Quaternion.euler (#383).
 
 #include "util/ProjectChecks.h"
+#include "ShippingTypes.h"
+#include "project/ProjectSettings.h"
 
 #include <gtest/gtest.h>
 
