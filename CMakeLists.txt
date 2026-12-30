@@ -1100,6 +1100,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/bundle/LuaBytecode.cpp
     ${EDITOR_DIR}/export/AndroidNativeBuild.cpp
     ${EDITOR_DIR}/export/AndroidTemplateRoute.cpp
+    ${EDITOR_DIR}/export/AssetNameSpelling.cpp
     ${EDITOR_DIR}/export/AssetStripping.cpp
     ${EDITOR_DIR}/export/LeftOutReferences.cpp
     ${EDITOR_DIR}/bundle/BundleClosure.cpp

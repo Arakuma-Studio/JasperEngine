@@ -77,6 +77,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.pixelsPerUnit = settings.settings().getPixelsPerUnit();
     game.defaultFilterPoint = settings.settings().getDefaultFilterMode() == TextureFilterMode::Point;
     game.bitmapTextCacheMiB = settings.settings().getBitmapTextCacheMiB();
+    game.uiDefaultFont = settings.settings().getUIDefaultFont();
     game.textureStrategy = settings.settings().getTextureStrategy();
     game.canvasScaler = settings.settings().getUIScale();
     const LoadingSettings& loading = settings.settings().getLoadingSettings();

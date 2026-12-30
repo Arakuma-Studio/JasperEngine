@@ -703,13 +703,7 @@ async def test_file_picker_from_a_click(ed: Editor):
     await ed.call("respond_dialog", values={"platform": "Linux"})
     browse = await helper.find("Browse##target", "Build Settings")
     ed.check(browse, "its Browse button")
-    x, y = helper.centre(browse["rect"])
-    helper.xdo("mousemove", str(x), str(y))
-    await helper.frames(4)
-    # not helper.click: its frame pacer is refused once the picker holds the editor
-    helper.xdo("mousedown", "1")
-    await helper.frames(2)
-    helper.xdo("mouseup", "1")
+    await helper.click(helper.centre(browse["rect"]), settle=False)
     d = None
     for _ in range(80):
         r = await ed.call_raw("editor_status", {})

@@ -68,13 +68,9 @@ TEST_F(SaveFolderId, NoLaterNameMovesThePlayersSaves) {
         {"the project's name", [](Project& p) { p.setName("Other Name"); }},
         {"the build method", [](Project& p) { p.settings().setBuildMethod(p.settings().getBuildMethod() == "compile" ? "prebuilt" : "compile"); }},
     };
-    const std::string untouched = text("project.yaml");
     for (const Start& start : {Start{"My Game", "com.studio.game", "com.studio.game"}, Start{"My Game", "", "My_20Game"}}) {
-        dir.write("project.yaml", untouched);
+        dir.write("project.yaml", "name: " + start.name + "\n" + (start.identifier.empty() ? "" : "application:\n  identifier: " + start.identifier + "\n"));
         reload();
-        project->setName(start.name);
-        if (!start.identifier.empty()) project->settings().getApplicationSettings().identifier = start.identifier;
-        ASSERT_TRUE(project->saveProjectFile());
         EXPECT_EQ(compiled(), start.id) << "the folder an older editor's builds use";
         build();
         EXPECT_EQ(project->settings().getSaveFolderId(), start.id);

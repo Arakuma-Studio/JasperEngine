@@ -194,6 +194,62 @@ TEST(RecentProjects, MigrationCapAndPins) {
     EXPECT_FALSE(recent::parseIso("yesterday", t));
 }
 
+// one folder spelled two ways is one project, so removing it leaves no second row
+TEST(RecentProjects, SpellingsOfOneFolder) {
+    std::vector<RecentProject> records = recent::fromYaml(YAML::Load("[/p/A/, /p/A, /p/./A, /p/B]"));
+    ASSERT_EQ(records.size(), 2u);
+    EXPECT_EQ(records[0].name, "A");
+    recent::touch(records, "/p/A/", "", "2026-01-01T00:00:00Z");
+    ASSERT_EQ(records.size(), 2u);
+    EXPECT_EQ(records[0].path, fs::path("/p/A"));
+    recent::remove(records, "/p/A/");
+    ASSERT_EQ(records.size(), 1u);
+    EXPECT_EQ(records[0].path, fs::path("/p/B"));
+    EXPECT_FALSE(recent::samePath("/p/A", "/p/AB"));
+#if defined(_WIN32)
+    EXPECT_TRUE(recent::samePath("C:\\Games\\Pong\\", "c:/games/pong"));
+#elif defined(__APPLE__)
+    EXPECT_TRUE(recent::samePath("/Games/Pong", "/games/pong"));
+#else
+    EXPECT_FALSE(recent::samePath("/Games/Pong", "/games/pong"));
+#endif
+}
+
+TEST(RecentProjects, MergeKeepsBothEditorsChanges) {
+    auto record = [](const std::string& name, const std::string& opened, bool pinned = false) {
+        RecentProject p;
+        p.path = "/p/" + name;
+        p.name = name;
+        p.lastOpened = opened;
+        p.pinned = pinned;
+        return p;
+    };
+    auto names = [](const std::vector<RecentProject>& projects) {
+        std::string text;
+        for (const RecentProject& p : projects) text += p.name + " ";
+        return text;
+    };
+    const RecentProject a = record("A", "2026-01-01T00:00:00Z"), b = record("B", "2026-01-02T00:00:00Z"), c = record("C", "2026-01-03T00:00:00Z");
+    const RecentProject aOpened = record("A", "2026-02-01T00:00:00Z"), bPinned = record("B", b.lastOpened, true);
+    // removed here: gone, whatever the file's record says; what the other editor added stays
+    EXPECT_EQ(names(recent::merge({a, b}, {b}, {a, b, c})), "B C ");
+    EXPECT_EQ(names(recent::merge({a, b}, {b}, {aOpened, b})), "B ");
+    EXPECT_EQ(names(recent::merge({a, b}, {}, {a, b})), "");
+    // removed by the other editor: gone here too, unless opened here since
+    EXPECT_EQ(names(recent::merge({a, b}, {a, b}, {b})), "B ");
+    EXPECT_EQ(names(recent::merge({a, b}, {aOpened, b}, {b})), "A B ");
+    // added here, and the other editor's pin of a record this one did not change
+    const std::vector<RecentProject> pinned = recent::merge({b}, {c, b}, {bPinned});
+    ASSERT_EQ(names(pinned), "C B ");
+    EXPECT_TRUE(pinned[1].pinned);
+    // pushed out here by the cap, opened by the other editor since: it was not removed
+    std::vector<RecentProject> full;
+    for (size_t i = 0; i < recent::kCap; i++) full.push_back(record("P" + std::to_string(i), "2026-01-05T00:00:00Z", true));
+    std::vector<RecentProject> base = full;
+    base.back() = a;
+    EXPECT_TRUE(recent::contains(recent::merge(base, full, {aOpened}), "/p/A"));
+}
+
 TEST(ZipImport, NestedProject) {
     TestTempDir dir("zip-import");
     const fs::path zip = dir.path() / "Game.zip";

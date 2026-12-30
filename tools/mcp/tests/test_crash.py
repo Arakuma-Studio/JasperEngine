@@ -617,14 +617,31 @@ async def test_crash_reports_folder_group(ed: Editor):
     ed.check(not slow, f"get_crash_reports group answered in {elapsed:.3f} s")
 
 
-async def click_raw(ui: ui_input.Ui, item: dict) -> None:
-    """a click whose handler may open a picker: ui.click's frame pacer is refused while one holds the editor"""
-    x, y = ui.centre(item["rect"])
-    ui.xdo("mousemove", str(x), str(y))
-    await ui.frames(4)
-    ui.xdo("mousedown", "1")
-    await ui.frames(2)
-    ui.xdo("mouseup", "1")
+async def test_a_click_under_the_hang_notification_reaches_its_window():
+    """After a stall the editor shows "The editor was not responding ..." over its bottom right corner for 8 s: a test's
+    click on a control there waits for the control to be uncovered (ui_input.Ui.uncovered)."""
+    async with Editor(create=True, name="Hang Notice CI", extra_args=["--allow-debug-crash"], xvfb="harness") as ed:
+        ui = ui_input.for_editor(ed)
+        await ed.call("set_hang_watchdog", threshold_ms=1000)
+        inspector = (await ed.call("focus_window", window="inspector"))["rect"]
+        await ui.focus_window("hierarchy")
+        # (a slow start may have shown one in the last 60 s: the editor shows no other until they have passed)
+        for _ in range(60):
+            await ed.call("debug_crash", mode="hang", hang_ms=1500)
+            await ui.frames(4)
+            shown = (await ed.call("find_ui_item", label=ui_input.HANG_NOTICE_CLOSE, window=ui_input.HANG_NOTICE))["items"]
+            if shown:
+                break
+        ed.check(shown, f"the editor shows its notification of the stall ({ui_input.HANG_NOTICE})")
+        notice = shown[0]["window_rect"]
+        # on its text, over the Inspector (empty: nothing is selected)
+        x = max(notice["x"], inspector["x"]) + 30
+        y = notice["y"] + notice["height"] / 2
+        ed.check(x < min(notice["x"] + notice["width"], inspector["x"] + inspector["width"]) and
+                 inspector["y"] < y < inspector["y"] + inspector["height"], f"it covers a part of the Inspector: {notice}, {inspector}")
+        await ui.click(ui.at([x, y]))
+        focused = (await ed.call("editor_status"))["windows"]["focused"]
+        ed.check_eq(focused, "Inspector", "the click reached the Inspector")
 
 
 async def test_crash_reports_window():
@@ -638,7 +655,7 @@ async def test_crash_reports_window():
         for label in ("Group Similar", "Open Folder...", "Mark Handled"):
             ed.check(await ui.find(label, window), f"the window draws {label}")
 
-        await click_raw(ui, await ui.find("Open Folder...", window))
+        await ui.click(ui.centre((await ui.find("Open Folder...", window))["rect"]), settle=False)
         # editor_status runs on the main thread until the picker takes it over. The picker
         # can also answer a queued status call with its dialog, but refuses the frame pacer.
         picker = None

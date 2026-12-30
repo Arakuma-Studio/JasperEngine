@@ -4,7 +4,8 @@
 // subsystem/ActionSystem timing: an action's speed applies once (its timecount already runs at
 // the speed, durations are not divided by it again), a negative speed holds at the start, sprite
 // animations stop on their last frame after its time (also a single frame one) and zero time
-// frames cannot hang an update, SpriteAnimation::setAnimation takes a range of only frame 0.
+// frames cannot hang an update, sprite animations play their speed at every frame rate,
+// SpriteAnimation::setAnimation takes a range of only frame 0.
 // (The old particle sprite modifier's end-time test is ParticleModules.SetOverAgeFramesStayInsideTheList.)
 
 #include <gtest/gtest.h>
@@ -23,8 +24,10 @@
 #include "component/SpriteComponent.h"
 #include "component/Transform.h"
 
+#include <algorithm>
 #include <cmath>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace ActionTimingTest_cpp {
@@ -475,6 +478,94 @@ TEST(SpriteAnimationStop, SpeedScalesFrameTimes) {
     EXPECT_EQ(scene.getComponent<SpriteAnimationComponent>(anim.getEntity()).frameIndex, 2);
     step(scene, 0.05, 1);
     EXPECT_TRUE(anim.isStopped()) << "300 ms of frames at speed 2 take 150 ms";
+}
+
+// ---- the same speed at every frame rate: a frame is rarely a whole number of milliseconds
+
+namespace {
+
+    constexpr int kFrameRates[] = {30, 60, 144, 360, 2000};
+    constexpr int kSpriteFrameTimes[] = {70, 110, 90, 130};   // no update below skips a whole 400 ms cycle
+
+    // where a sprite animation of kSpriteFrameTimes is in its cycle, in ms
+    double spritePosition(const SpriteAnimationComponent& spriteanim) {
+        double position = spriteanim.spriteFrameCount;
+        for (int i = 0; i < spriteanim.frameIndex; i++) position += kSpriteFrameTimes[i];
+        return position;
+    }
+
+    // the animation's own time that passes in `seconds` of updates at `fps`, in ms
+    double playedMs(Scene& scene, const SpriteAnimationComponent& spriteanim, int fps, double seconds) {
+        double played = 0;
+        double from = spritePosition(spriteanim);
+        for (int i = 0; i < (int)std::lround(fps * seconds); i++) {
+            step(scene, 1.0 / fps);
+            const double to = spritePosition(spriteanim);
+            played += to >= from ? to - from : to - from + 400;
+            from = to;
+        }
+        return played;
+    }
+
+}
+
+TEST(SpriteAnimationFrameRate, LoopPlaysItsSpeedForTenSeconds) {
+    for (const float speed : {1.0f, 0.1f, 0.37f, 2.5f, -1.0f}) {
+        for (const int fps : kFrameRates) {
+            SCOPED_TRACE("speed " + std::to_string(speed) + " at " + std::to_string(fps) + " fps");
+            Scene scene;
+            SpriteAnimation anim(&scene);
+            anim.setAnimation({0, 1, 2, 3}, {70, 110, 90, 130}, true);
+            anim.setTarget(createSpriteTarget(scene));
+            anim.setSpeed(speed);
+            anim.start();
+            step(scene, 0.0);
+
+            const SpriteAnimationComponent& spriteanim = scene.getComponent<SpriteAnimationComponent>(anim.getEntity());
+            // a negative speed holds the frame
+            EXPECT_NEAR(playedMs(scene, spriteanim, fps, 10.0), 10000.0 * std::max(speed, 0.0f), 1.5);
+        }
+    }
+}
+
+TEST(SpriteAnimationFrameRate, PauseHoldsAndResumeKeepsTheSpeed) {
+    for (const int fps : kFrameRates) {
+        SCOPED_TRACE(std::to_string(fps) + " fps");
+        Scene scene;
+        SpriteAnimation anim(&scene);
+        anim.setAnimation({0, 1, 2, 3}, {70, 110, 90, 130}, true);
+        anim.setTarget(createSpriteTarget(scene));
+        anim.start();
+        step(scene, 0.0);
+
+        const SpriteAnimationComponent& spriteanim = scene.getComponent<SpriteAnimationComponent>(anim.getEntity());
+        EXPECT_NEAR(playedMs(scene, spriteanim, fps, 5.0), 5000.0, 1.5);
+        anim.pause();
+        step(scene, 0.0);
+        EXPECT_EQ(playedMs(scene, spriteanim, fps, 1.0), 0.0) << "paused";
+        anim.start();
+        step(scene, 0.0);
+        EXPECT_NEAR(playedMs(scene, spriteanim, fps, 5.0), 5000.0, 1.5);
+    }
+}
+
+TEST(SpriteAnimationFrameRate, OneShotEndsOnTime) {
+    for (const int fps : kFrameRates) {
+        SCOPED_TRACE(std::to_string(fps) + " fps");
+        Scene scene;
+        SpriteAnimation anim(&scene);
+        anim.setAnimation({0, 1, 2, 3}, {70, 110, 90, 130}, false);
+        anim.setTarget(createSpriteTarget(scene));
+        anim.start();
+        step(scene, 0.0);
+
+        int updates = 0;
+        while (anim.isRunning() && updates < fps) {
+            step(scene, 1.0 / fps);
+            updates++;
+        }
+        EXPECT_NEAR(updates * 1000.0 / fps, 400.0, 1000.0 / fps + 0.001) << "ended within one update of its 400 ms";
+    }
 }
 
 TEST(SpriteAnimationRange, OnlyFrameZero) {

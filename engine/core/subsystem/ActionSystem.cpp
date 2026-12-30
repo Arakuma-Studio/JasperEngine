@@ -645,6 +645,7 @@ void ActionSystem::spriteActionStart(MeshComponent& mesh, SpriteComponent& sprit
     spriteanim.frameIndex = 0;
     spriteanim.frameTimeIndex = 0;
     spriteanim.spriteFrameCount = 0;
+    spriteanim.spriteFrameRemainder = 0;
 
     setSpriteTextureRect(mesh, sprite, spriteanim);
 }
@@ -688,6 +689,7 @@ void ActionSystem::spriteSeek(MeshComponent& mesh, SpriteComponent& sprite, Spri
         spriteanim.frameTimeIndex = (spriteanim.frameTimeIndex + 1) % (int)times;
     }
     spriteanim.spriteFrameCount = (unsigned int)remaining;
+    spriteanim.spriteFrameRemainder = remaining - spriteanim.spriteFrameCount;
     setSpriteTextureRect(mesh, sprite, spriteanim);
 }
 
@@ -709,6 +711,7 @@ float ActionSystem::startPhase(Entity entity, ActionComponent& action){
 void ActionSystem::spriteActionStop(MeshComponent& mesh, SpriteComponent& sprite, SpriteAnimationComponent& spriteanim){
     spriteanim.frameTimeIndex = 0;
     spriteanim.spriteFrameCount = 0;
+    spriteanim.spriteFrameRemainder = 0;
 
     setSpriteTextureRect(mesh, sprite, spriteanim);
 }
@@ -725,7 +728,10 @@ void ActionSystem::spriteActionUpdate(double dt, Entity entity, ActionComponent&
     // frames run at the action's speed, as its timecount does (a negative speed holds the frame)
     double step = dt * 1000 * action.speed;
     if (step > 0){
-        spriteanim.spriteFrameCount += (unsigned int)step;
+        step += spriteanim.spriteFrameRemainder;
+        const unsigned int whole = (unsigned int)step;
+        spriteanim.spriteFrameCount += whole;
+        spriteanim.spriteFrameRemainder = step - whole;
     }
 
     while (true) {

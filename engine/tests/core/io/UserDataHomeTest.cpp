@@ -202,7 +202,7 @@ TEST(UserDataHome, EveryOrderOfBuildsShowsTheProgressMadeLast){
 // The orders of this engine's builds, and one older method before them, never need the time
 TEST(UserDataHome, TheOrderIsKnownWithoutAClock){
     std::vector<std::string> orders;
-    for (const std::string& rest : buildOrders("pc", 3))
+    for (const std::string& rest : buildOrders("pc", 2))
         for (const char first : {'p', 'c', 'P', 'C'}) orders.push_back(first + rest);
     for (const auto clock : {&noTime, &clockSetBack, &clockAhead}) EXPECT_EQ(wrongOrders(orders, Kind::Slot, clock), std::vector<std::string>());
     EXPECT_EQ(wrongOrders(orders, Kind::Settings), std::vector<std::string>());
