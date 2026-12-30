@@ -363,6 +363,13 @@ packing (not the APK's or a web server's compression). It holds:
   Profile's Exclude Paths is the place to drop what you are sure no script loads. When the index
   is still building, the report has no Referenced By data (`W-BUILD-REPORT-INDEX`): export again.
 - **Budgets**: each size budget the build met.
+- **Device** (not for a source export): what the game does differently on the build's platform than on
+  the computer that built it (the rows of [Device Preview](device-tiers.md)), and **Scene Memory**: what
+  each shipped scene needs of the platform's limits for textures, Terrain Worlds and voxels. From 80% of
+  a limit the export warns, naming the scene, the sizes and the largest asset: `W-TEXTURE-MEMORY` (over
+  the limit some textures are less sharp), `W-TERRAIN-WORLD-MEMORY` (some near tiles keep the far
+  ground), `W-VOXEL-MEMORY` (digging and building are refused). A scene counts with its child scenes and
+  what it references; what a script loads by a name it builds is not seen.
 
 **Window > Analysis > Build Report** opens the last export's report (after a restart, the newest of
 the history). **Report** picks another from the history (same platform first); **Compare With...**
@@ -371,7 +378,7 @@ or **Browse...** for any `build-report.json`; **Clear Comparison** ends it. Comp
 After and Delta to the categories (green smaller, orange larger). The tabs are **Files** (search,
 category filter, sortable columns, Delta when comparing), **Changes** (Added, Removed, Grown,
 Shrunk; a cooked file is matched by its source asset, so a model whose cooked name changed is one
-Grown row), **Unreferenced**, **Left Out** and **Budgets**. Selecting a file shows its **Referenced
+Grown row), **Unreferenced**, **Left Out**, **Budgets** and **Device**. Selecting a file shows its **Referenced
 By** chain; click a step to select that asset. A report from an older editor lists its 25 largest
 files only: its comparison is partial, and its Referenced By answers from the project as it is now.
 

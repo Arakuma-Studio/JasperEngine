@@ -959,6 +959,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/cook/BuildReport.cpp
     ${EDITOR_DIR}/cook/BuildReportHistory.cpp
     ${EDITOR_DIR}/cook/Reachability.cpp
+    ${EDITOR_DIR}/cook/SceneMemory.cpp
     ${EDITOR_DIR}/util/ZipArchive.cpp
     ${EDITOR_DIR}/players/ModuleUsage.cpp
     ${EDITOR_DIR}/players/PlayerRuntimes.cpp

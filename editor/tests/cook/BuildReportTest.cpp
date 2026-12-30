@@ -296,6 +296,9 @@ TEST(BuildReportTest, TextRoundTrips) {
         {"project.yaml", {"", "", "root", ""}},
         {"scenes/Main.scene", {"project.yaml", "project/scenes[0].filepath", "scene_list", ""}},
         {"textures/a\tb.png", {"scenes/Main.scene", "entity:4/SpriteComponent.texture", "scene_component", "Root/\u00c9cran"}}};
+    report.sceneMemory = {{"scenes/Main.scene", "textures", "textures/a\tb.png", 600ull << 20, 512ull << 20}};
+    report.deviceDifferences = {{"shadow_quality", "Shadow Quality", "Shadows are blurrier", "look", "High", "Low", "graphics.shadow_quality"},
+                                {"water_wakes", "Water Wakes", "Coarser", "look", "256 px", "128 px", ""}};
     const std::string text = report.toText();
     ASSERT_FALSE(Json::parse(text, nullptr, false).is_discarded()) << text;
     BuildReport read;
@@ -318,6 +321,11 @@ TEST(BuildReportTest, TextRoundTrips) {
     EXPECT_FALSE(read.runtimeKept[0].broad);
     EXPECT_EQ(read.runtimeKept[1].count, 40u);
     EXPECT_EQ(read.runtimeKept[1].line, 5u);
+    ASSERT_EQ(read.sceneMemory.size(), 1u);
+    EXPECT_EQ(read.sceneMemory[0].overBytes(), 88ull << 20);
+    ASSERT_EQ(read.deviceDifferences.size(), 2u);
+    EXPECT_EQ(read.deviceDifferences[0].setting, "graphics.shadow_quality");
+    EXPECT_EQ(read.deviceDifferences[1].there, "128 px");
     // a report without a file list, and text that is no report
     BuildReport old;
     ASSERT_TRUE(BuildReport::parse(editor::test::readText(editor::test::fixture("build-report/v1-largest-only.json")), old));
@@ -330,6 +338,8 @@ TEST(BuildReportTest, TextRoundTrips) {
     EXPECT_FALSE(compared.reachability.has_value());
     EXPECT_TRUE(compared.leftOut.empty());
     EXPECT_TRUE(compared.budgets.empty());
+    EXPECT_TRUE(compared.sceneMemory.empty());
+    EXPECT_TRUE(compared.deviceDifferences.empty());
     EXPECT_TRUE(BuildReport::parse("{\"version\": 1, \"x\": [\"a\\\"]\", {\"y\": [1, 2.5e3, -4, null, true]}]}", read))
         << "an unknown value of any shape is skipped";
     EXPECT_FALSE(BuildReport::parse("{\"version\": 2}", read));

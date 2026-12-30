@@ -439,6 +439,29 @@ std::shared_ptr<const DeviceComparison> editor::latestDeviceDifferences(const Pr
     return comparison;
 }
 
+const char* editor::deviceDifferenceKindName(DeviceDifferenceKind kind) {
+    switch (kind) {
+        case DeviceDifferenceKind::Missing: return "missing";
+        case DeviceDifferenceKind::Gameplay: return "gameplay";
+        case DeviceDifferenceKind::Look: return "look";
+        case DeviceDifferenceKind::Memory: return "memory";
+        case DeviceDifferenceKind::Speed: return "speed";
+    }
+    return "";
+}
+
+DeviceTarget editor::deviceTargetOf(BuildPlatform platform) {
+    switch (platform) {
+        case BuildPlatform::Windows: return {Target::Windows, {}};
+        case BuildPlatform::Linux: return {Target::Linux, {}};
+        case BuildPlatform::MacOS: return {Target::MacOS, {}};
+        case BuildPlatform::Android: return {Target::Android, {}};
+        case BuildPlatform::IOS: return {Target::iOS, {}};
+        case BuildPlatform::Web: return {Target::Web, {}};
+    }
+    return {};
+}
+
 std::string editor::deviceTargetLabel(const DeviceTarget& target) {
     if (target.isThisComputer()) return "This Computer";
     std::string label = target.platform ? DeviceNames::platformLabel(*target.platform) : "";

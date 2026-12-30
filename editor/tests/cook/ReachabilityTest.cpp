@@ -8,6 +8,7 @@
 
 #include "cook/BuildReport.h"
 #include "cook/Reachability.h"
+#include "cook/SceneMemory.h"
 #include "support/EditorTestSupport.h"
 
 #include <algorithm>
@@ -113,6 +114,57 @@ TEST(ReachabilityTest, TenThousandAssetsWithinBudget) {
     std::printf("[ PERF ] reachability of 10000 assets, 60001 edges: %.2f ms (budget 50 ms)\n", ms);
     EXPECT_GT(reached.size(), 9000u);
     if (editor::test::perfSlack() > 0.0) { EXPECT_LE(ms, 50.0 * editor::test::perfSlack()); }
+}
+
+// What each scene needs of the target's memory limits: its own references and its child scenes', not the
+// next level's, and a warning from 80%
+TEST(SceneMemoryTest, EachSceneAgainstTheTargetsLimits) {
+    constexpr uint64_t MB = 1ull << 20;
+    const std::vector<ReachEdge> edges = {
+        {"scenes/town.scene", "materials/wall.material", "", "mesh_material_file", ""},
+        {"materials/wall.material", "textures/wall.png", "", "material_texture", ""},
+        {"materials/wall.material", "scenes/town.scene", "", "other", ""},      // a loop ends
+        {"scenes/town.scene", "scenes/shop.scene", "", "child_scene", ""},
+        {"scenes/shop.scene", "textures/shop.png", "", "scene_component", ""},
+        {"scenes/town.scene", "scenes/cave.scene", "", "script_property", ""},  // the next level
+        {"scenes/cave.scene", "textures/cave.png", "", "scene_component", ""},
+        {"scenes/cave.scene", "worlds/deep.terrainworld", "", "scene_component", ""},
+        {"scenes/cave.scene", "worlds/small.terrainworld", "", "scene_component", ""},
+        {"scenes/cave.scene", "caves/a.voxelvolume", "", "scene_component", ""},
+        {"scenes/cave.scene", "caves/b.voxelvolume", "", "scene_component", ""},
+    };
+    AssetMemory memory;
+    memory.textures = {{"textures/wall.png", 300 * MB}, {"textures/shop.png", 220 * MB}, {"textures/cave.png", 100 * MB}, {"textures/unused.png", 900 * MB}};
+    memory.worlds = {{"worlds/deep.terrainworld", {30 * MB, 32 * MB}}, {"worlds/small.terrainworld", {40 * MB, 128 * MB}}};
+    memory.voxels = {{"caves/a.voxelvolume", 30 * MB}, {"caves/b.voxelvolume", 40 * MB}};
+    AssetMemoryLimits limits;
+    limits.textures = 512 * MB;
+    limits.voxels = 64 * MB;
+    const std::vector<std::string> scenes = {"scenes/town.scene", "scenes/shop.scene", "scenes/cave.scene"};
+    const std::vector<BuildReportSceneMemory> rows = sceneMemoryRows(edges, scenes, memory, limits);
+    std::map<std::string, BuildReportSceneMemory> byKey;
+    for (const BuildReportSceneMemory& row : rows) byKey[row.scene + "|" + row.kind] = row;
+    ASSERT_EQ(rows.size(), 5u);
+
+    const BuildReportSceneMemory& town = byKey["scenes/town.scene|textures"];
+    EXPECT_EQ(town.bytes, 520 * MB) << "with the child scene's, without the next level's";
+    EXPECT_EQ(town.largest, "textures/wall.png");
+    EXPECT_STREQ(sceneMemoryWarningCode(town), "W-TEXTURE-MEMORY");
+    const std::string text = sceneMemoryWarning(town, "Android");
+    for (const char* part : {"scenes/town.scene", "520.0 MB", "512.0 MB", "Android", "textures/wall.png"}) EXPECT_NE(text.find(part), std::string::npos) << part << ": " << text;
+
+    EXPECT_EQ(byKey["scenes/shop.scene|textures"].bytes, 220 * MB);
+    EXPECT_TRUE(sceneMemoryWarning(byKey["scenes/shop.scene|textures"], "Android").empty()) << "under 80%";
+    const BuildReportSceneMemory& world = byKey["scenes/cave.scene|terrain_world"];
+    EXPECT_EQ(world.bytes, 30 * MB) << "the world nearest to its own limit, not the sum";
+    EXPECT_EQ(world.limitBytes, 32 * MB);
+    EXPECT_EQ(world.largest, "worlds/deep.terrainworld");
+    EXPECT_EQ(world.overBytes(), 0u);
+    EXPECT_NE(sceneMemoryWarning(world, "Android").find("Over the limit"), std::string::npos) << "warned before it is over";
+    EXPECT_EQ(byKey["scenes/cave.scene|voxels"].bytes, 70 * MB) << "the volumes share one limit";
+
+    limits.textures = 0;
+    for (const BuildReportSceneMemory& row : sceneMemoryRows(edges, scenes, memory, limits)) EXPECT_NE(row.kind, "textures") << "no limit, no row";
 }
 
 }  // namespace ReachabilityTest_cpp

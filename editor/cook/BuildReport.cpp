@@ -342,6 +342,18 @@ namespace {
                 else if (pending == "note") audio.note = std::move(value);
                 else if (pending == "load_before") audio.loadBefore = std::move(value);
                 else if (pending == "load_after") audio.loadAfter = std::move(value);
+            } else if (top == Frame::MemoryItem){
+                if (pending == "scene") memory.scene = std::move(value);
+                else if (pending == "kind") memory.kind = std::move(value);
+                else if (pending == "largest") memory.largest = std::move(value);
+            } else if (top == Frame::DifferenceItem){
+                if (pending == "id") difference.id = std::move(value);
+                else if (pending == "label") difference.label = std::move(value);
+                else if (pending == "what") difference.what = std::move(value);
+                else if (pending == "kind") difference.kind = std::move(value);
+                else if (pending == "here") difference.here = std::move(value);
+                else if (pending == "there") difference.there = std::move(value);
+                else if (pending == "setting") difference.setting = std::move(value);
             }
         }
         // false: the scanner skips the object
@@ -363,6 +375,8 @@ namespace {
             else if (top == Frame::RuntimeList){ next = Frame::RuntimeItem; runtime = BuildReportRuntimeKept(); }
             else if (top == Frame::UnbakedList){ next = Frame::UnbakedItem; unbaked = BuildReportUnbakedLight(); }
             else if (top == Frame::AudioList){ next = Frame::AudioItem; audio = BuildReportAudioCook(); }
+            else if (top == Frame::MemoryList){ next = Frame::MemoryItem; memory = BuildReportSceneMemory(); }
+            else if (top == Frame::DifferenceList){ next = Frame::DifferenceItem; difference = BuildReportDeviceDifference(); }
             if (next == Frame::Skip) return false;
             frames.push_back(next);
             return true;
@@ -387,6 +401,10 @@ namespace {
                 report.lightsWithoutBakedData.push_back(std::move(unbaked));
             } else if (top == Frame::AudioItem){
                 report.audioCook.push_back(std::move(audio));
+            } else if (top == Frame::MemoryItem){
+                report.sceneMemory.push_back(std::move(memory));
+            } else if (top == Frame::DifferenceItem){
+                report.deviceDifferences.push_back(std::move(difference));
             }
         }
         bool startArray(){
@@ -400,6 +418,8 @@ namespace {
             else if (top == Frame::Top && pending == "runtime_paths_kept" && !comparisonOnly) next = Frame::RuntimeList;
             else if (top == Frame::Top && pending == "lights_without_baked_data" && !comparisonOnly) next = Frame::UnbakedList;
             else if (top == Frame::Top && pending == "audio_cook" && !comparisonOnly) next = Frame::AudioList;
+            else if (top == Frame::Top && pending == "scene_memory" && !comparisonOnly) next = Frame::MemoryList;
+            else if (top == Frame::Top && pending == "device_differences" && !comparisonOnly) next = Frame::DifferenceList;
             else if (top == Frame::ReachAssets){ next = Frame::ReachItem; reachAsset = std::move(pending); reachParts = 0; }
             if (next == Frame::Skip) return false;
             frames.push_back(next);
@@ -448,13 +468,16 @@ namespace {
                 else if (pending == "source_rate") audio.sourceRate = value;
                 else if (pending == "channels") audio.channels = value;
                 else if (pending == "source_channels") audio.sourceChannels = value;
+            } else if (top == Frame::MemoryItem){
+                if (pending == "bytes") memory.bytes = value;
+                else if (pending == "limit_bytes") memory.limitBytes = value;
             } else if (top == Frame::ReachItem){
                 reachParts = 100;   // not a string: the entry is dropped
             }
         }
 
     private:
-        enum class Frame { Top, Categories, FileList, FileItem, LeftList, LeftItem, Reach, ReachAssets, ReachItem, BudgetList, BudgetItem, StrippedList, StrippedItem, RuntimeList, RuntimeItem, UnbakedList, UnbakedItem, AudioList, AudioItem, Skip };
+        enum class Frame { Top, Categories, FileList, FileItem, LeftList, LeftItem, Reach, ReachAssets, ReachItem, BudgetList, BudgetItem, StrippedList, StrippedItem, RuntimeList, RuntimeItem, UnbakedList, UnbakedItem, AudioList, AudioItem, MemoryList, MemoryItem, DifferenceList, DifferenceItem, Skip };
 
         BuildReport& report;
         bool comparisonOnly = false;
@@ -471,6 +494,8 @@ namespace {
         BuildReportRuntimeKept runtime;
         BuildReportUnbakedLight unbaked;
         BuildReportAudioCook audio;
+        BuildReportSceneMemory memory;
+        BuildReportDeviceDifference difference;
         std::string reachAsset;
         std::string reachPart[4];
         size_t reachParts = 0;
@@ -730,6 +755,21 @@ std::string BuildReport::toText() const{
     }
     w.out += '}';
     if (!created.empty()){ w.key("created", 1, first); w.string(created); }
+    if (!deviceDifferences.empty()){
+        w.key("device_differences", 1, first);
+        w.lines(deviceDifferences, [&w](const BuildReportDeviceDifference& row){
+            bool member = true;
+            w.out += '{';
+            w.member("here", member); w.string(row.here);
+            w.member("id", member); w.string(row.id);
+            w.member("kind", member); w.string(row.kind);
+            w.member("label", member); w.string(row.label);
+            if (!row.setting.empty()){ w.member("setting", member); w.string(row.setting); }
+            w.member("there", member); w.string(row.there);
+            w.member("what", member); w.string(row.what);
+            w.out += '}';
+        });
+    }
     if (downloadBytesGzip){ w.key("download_bytes_gzip", 1, first); w.number(downloadBytesGzip); }
     if (!editorVersion.empty()){ w.key("editor_version", 1, first); w.string(editorVersion); }
     if (hasFiles){
@@ -813,6 +853,19 @@ std::string BuildReport::toText() const{
             w.member("line", member); w.number(item.line);
             w.member("pattern", member); w.string(item.pattern);
             w.member("script", member); w.string(item.script);
+            w.out += '}';
+        });
+    }
+    if (!sceneMemory.empty()){
+        w.key("scene_memory", 1, first);
+        w.lines(sceneMemory, [&w](const BuildReportSceneMemory& row){
+            bool member = true;
+            w.out += '{';
+            w.member("bytes", member); w.number(row.bytes);
+            w.member("kind", member); w.string(row.kind);
+            w.member("largest", member); w.string(row.largest);
+            w.member("limit_bytes", member); w.number(row.limitBytes);
+            w.member("scene", member); w.string(row.scene);
             w.out += '}';
         });
     }

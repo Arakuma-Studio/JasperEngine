@@ -27,7 +27,9 @@ The full reference is `docs/device-tiers.md`. This page is what an agent needs t
   `deferred_uploads`, `playing`, `simulation`, `driver`, `quirks` (`{name, reason, source: rule |
   forced_on}`), `quirks_forced_off`. GPU quirks are driver workarounds that change how a frame is made,
   never what it shows; force one with `JASPERENGINE_GPU_QUIRKS=<name>:on|off` (an editor's environment)
-  or a player's `--gpu-quirk`.
+  or a player's `--gpu-quirk`. With a platform or tier simulated, `differences` (`{id, kind: missing |
+  gameplay | look | memory | speed, here, there, setting, not_in_play}`) lists what the game does
+  differently there than on this computer.
 - `set_device_simulation`: `tier` (`auto`: the project's `quality.forced_tier` of the platform, else the
   simulated phone's, else none), `platform` (`windows`, `macos`,
   `linux`, `android`, `ios`, `web`; `auto` is the simulated phone's, else this computer's; `desktop` is this

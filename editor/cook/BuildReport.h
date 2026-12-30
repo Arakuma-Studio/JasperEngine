@@ -119,6 +119,26 @@ namespace jasperengine::editor {
         std::string loadBefore, loadAfter;
     };
 
+    // What a shipped scene needs of one of the target's memory limits (cook/SceneMemory.h)
+    struct BuildReportSceneMemory {
+        std::string scene;          // relative to the assets root
+        std::string kind;           // "textures", "terrain_world", "voxels"
+        std::string largest;        // the asset that needs most of it
+        uint64_t bytes = 0, limitBytes = 0;
+        uint64_t overBytes() const { return bytes > limitBytes ? bytes - limitBytes : 0; }
+        // from 80%: a little more content is over it
+        bool isNearLimit() const { return limitBytes && bytes >= limitBytes / 5 * 4; }
+    };
+
+    // What the game does differently on the build's platform than on the computer that made it
+    // (device/DeviceDifferences.h)
+    struct BuildReportDeviceDifference {
+        std::string id, label, what;
+        std::string kind;           // "missing", "gameplay", "look", "memory", "speed"
+        std::string here, there;    // the values on the computer that built, and on the target
+        std::string setting;        // the project setting that decides it ("" fixed)
+    };
+
     // Windows Code Signing: what signed the build and which of its files (absent when it was off)
     struct BuildReportSigning {
         std::string method;                 // "pfx", "artifact_signing"
@@ -155,6 +175,9 @@ namespace jasperengine::editor {
         // S105 R86 (absent when empty: a build without baked lighting writes the report it did)
         std::vector<BuildReportUnbakedLight> lightsWithoutBakedData;
         std::vector<BuildReportAudioCook> audioCook;   // in path order
+        // absent when empty: a report from before them, or a source export (no one platform)
+        std::vector<BuildReportSceneMemory> sceneMemory;            // in scene order
+        std::vector<BuildReportDeviceDifference> deviceDifferences; // what can be missing first
         BuildReportSigning signing;
         // a web build's download estimate (S99 R10: webDownloadGzipBytes); 0 for other builds
         uint64_t downloadBytesGzip = 0;

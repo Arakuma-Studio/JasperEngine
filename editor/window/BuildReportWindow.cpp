@@ -14,6 +14,7 @@
 #include "command/CommandHistory.h"
 #include "command/type/SetAssetMetaCmd.h"
 #include "cook/BuildReportHistory.h"
+#include "cook/SceneMemory.h"
 #include "Theme.h"
 #include "external/IconsFontAwesome6.h"
 #include "util/FileDialogs.h"
@@ -625,6 +626,52 @@ void BuildReportWindow::drawBudgetsTab() {
     table.end();
 }
 
+void BuildReportWindow::drawDeviceTab() {
+    const std::string platform = platformTitle(report.platform);
+    if (report.sceneMemory.empty() && report.deviceDifferences.empty()) {
+        textfit::wrappedDisabled(("This build has nothing here: the game runs the same on " + platform + ", or the report is from an older editor.").c_str());
+        return;
+    }
+    if (!report.sceneMemory.empty()) {
+        ImGui::TextUnformatted("Scene Memory");
+        FitTable table("build_report_scene_memory", {{"Scene", 11.0f, 60}, {"Memory", 5.0f, 40}, {"Needs / Limit", 8.0f, 50}, {"##bar", 4.0f, FitTable::MAIN}, {"Largest", 7.0f, 20}});
+        if (table.begin(ImGuiTableFlags_RowBg)) {
+            for (const BuildReportSceneMemory& row : report.sceneMemory) {
+                const std::string kind = row.kind == "textures" ? "Textures" : row.kind == "terrain_world" ? "Terrain World" : "Voxels";
+                const std::string sizes = BuildReport::formatBytes(row.bytes) + " / " + BuildReport::formatBytes(row.limitBytes);
+                table.nextRow([&](int column) { return column == 0 ? row.scene : column == 1 ? kind : column == 2 ? sizes : column == 4 ? row.largest : std::string(); });
+                if (ImGui::TableNextColumn()) table.text(row.scene);
+                if (ImGui::TableNextColumn()) table.text(kind);
+                if (ImGui::TableNextColumn()) ImGui::TextColored(row.isNearLimit() ? kLargerColor : kSmallerColor, "%s", sizes.c_str());
+                ImGui::TableNextColumn();
+                ImGui::PushStyleColor(ImGuiCol_PlotHistogram, row.isNearLimit() ? kLargerColor : kSmallerColor);
+                ImGui::ProgressBar(row.limitBytes ? std::min(1.0f, (float)((double)row.bytes / (double)row.limitBytes)) : 1.0f, ImVec2(-FLT_MIN, 0.0f), "");
+                ImGui::PopStyleColor();
+                if (row.isNearLimit()) ImGui::SetItemTooltip("%s", sceneMemoryWarning(row, platform).c_str());
+                if (ImGui::TableNextColumn()) table.text(row.largest);
+            }
+            table.end();
+        }
+        ImGui::Spacing();
+    }
+    if (report.deviceDifferences.empty()) return;
+    ImGui::TextUnformatted(("Different on " + platform + " than on the computer that built it").c_str());
+    FitTable table("build_report_differences", {{"Setting", 11.0f, 60}, {"That Computer", 13.0f, 40}, {platform.c_str(), 13.0f, 50}, {"What It Means", 12.0f, FitTable::MAIN}});
+    if (!table.begin(ImGuiTableFlags_RowBg)) return;
+    for (const BuildReportDeviceDifference& row : report.deviceDifferences) {
+        table.nextRow([&](int column) { return column == 0 ? row.label : column == 1 ? row.here : column == 2 ? row.there : row.what; });
+        if (ImGui::TableNextColumn()) table.text(row.label);
+        if (ImGui::TableNextColumn()) table.text(row.here);
+        if (ImGui::TableNextColumn()) {
+            ImGui::PushStyleColor(ImGuiCol_Text, row.kind == "missing" ? kLargerColor : Theme::Colors::PrefabText);
+            table.text(row.there);
+            ImGui::PopStyleColor();
+        }
+        if (ImGui::TableNextColumn()) table.text(row.what);
+    }
+    table.end();
+}
+
 void BuildReportWindow::drawAudioDetail(const std::string& asset) {
     const fs::path absolute = project->getAssetsPath() / FileUtils::pathFromUtf8(asset);
     if (audioFor != asset) {
@@ -760,6 +807,10 @@ void BuildReportWindow::show() {
         }
         if (ImGui::BeginTabItem("Budgets")) {
             drawBudgetsTab();
+            ImGui::EndTabItem();
+        }
+        if (report.method != "source" && ImGui::BeginTabItem("Device")) {
+            drawDeviceTab();
             ImGui::EndTabItem();
         }
         ImGui::EndTabBar();
