@@ -25,7 +25,10 @@ history row read before its click). Two rules on top of that:
  - a press, a key, a wheel turn and typed text wait until the Loading progress modal is down
    (input_ready): it opens while shaders, textures, models or sounds build, and as a modal it
    holds every input meant for the windows under it. A project's first frames build its assets,
-   so on a slow host a test's first click came while it was up.
+   so on a slow host a test's first click came while it was up;
+ - a press or a wheel turn waits while the "not responding" notification covers its point (Ui.uncovered): after a
+   stall of 3 s the editor shows it for 8 s over its bottom right corner, and it takes the input meant for the
+   control under it.
 Positions are window coordinates from the editor (find_ui_item rects, view_rect_in_window, the
 rects of editor_status and focus_window), turned into screen points with the window's origin.
 """
@@ -56,6 +59,11 @@ SETTLE_FRAMES = 2
 FRAME_PACER = "##ui_input frame pacer (no such item)"
 # the progress modal's window (editor/window/LoadingWindow.cpp), focused while it is up
 LOADING_MODAL = "Loading"
+# the notification of a stall (editor/App.cpp showHangToast): its window, and its close button's id
+HANG_NOTICE = "##HangToast"
+HANG_NOTICE_CLOSE = "##CloseHangToast"
+# a hang guard: the editor takes it down after 8 s, in the first frame after that
+HANG_NOTICE_SECONDS = 60.0
 # focus_window's windows by the ImGui names editor_status reports for them (windows.focused): any one
 # of them holds the keys (graph_editor: the window of the graph's kind). A window not listed is
 # checked by focus_window's result and editor_status's dialog only
@@ -348,6 +356,35 @@ class Ui:
         """To a screen point (at(), centre())."""
         await self._pointer(point, frames)
 
+    async def _aim(self, point: tuple[int, int] | None, press: bool = True) -> None:
+        """The pointer at `point` (None: where it is), once a press or a wheel turn there reaches the control under it."""
+        if point is not None:
+            self.xdo("mousemove", str(int(point[0])), str(int(point[1])))
+        else:
+            at = dict(part.split(":") for part in self.xdo("getmouselocation").split())
+            point = (int(at["x"]), int(at["y"]))
+        await input_ready(self.ed)
+        if press:
+            await self._clear_double_click()
+        await self.uncovered(point)
+
+    async def uncovered(self, point: tuple[int, int]) -> None:
+        """Until the "not responding" notification does not cover the screen point. Its lookup takes the
+        SETTLE_FRAMES a moved pointer needs, so a click pays nothing for it while none is up."""
+        started = time.monotonic()
+        while True:
+            items = (await self.ed.call("find_ui_item", label=HANG_NOTICE_CLOSE, window=HANG_NOTICE))["items"]
+            waited = time.monotonic() - started
+            rect = items[0]["window_rect"] if items else None
+            left, top = Ui.at(self, rect) if rect else (0, 0)
+            if not rect or not (left <= point[0] < left + rect["width"] and top <= point[1] < top + rect["height"]):
+                break
+            if waited > HANG_NOTICE_SECONDS:
+                self.ed.fail(f"the editor's \"not responding\" notification ({HANG_NOTICE}) still covers the point {tuple(point)} after "
+                             f"{waited:.0f} s: input there would land on it")
+        if waited > 1.0:
+            print(f"ui_input: waited {waited:.1f} s for the \"not responding\" notification to uncover {tuple(point)}", flush=True)
+
     async def _clear_double_click(self) -> None:
         wait = DOUBLE_CLICK_SECONDS - (time.monotonic() - self.last_release)
         if wait > 0:
@@ -355,10 +392,7 @@ class Ui:
             await self.frames(1)
 
     async def press(self, point: tuple[int, int] | None = None, button: str = "1") -> None:
-        if point is not None:
-            await self._pointer(point)
-        await input_ready(self.ed)
-        await self._clear_double_click()
+        await self._aim(point)
         self.xdo("mousedown", button)
         self.buttons_down.add(button)
         await self.frames()
@@ -410,10 +444,7 @@ class Ui:
         split = _split_double_clicks[0] > 0
         _split_double_clicks[0] -= split
         for _ in range(max(1, tries)):
-            if point is not None:   # again on a resend: the predicate may have moved it
-                await self._pointer(point)
-            await input_ready(self.ed)
-            await self._clear_double_click()
+            await self._aim(point)   # again on a resend: the predicate may have moved the pointer
             if split:
                 split = False
                 self.xdo("click", "--repeat", "2", "--delay", "700", button)
@@ -454,9 +485,7 @@ class Ui:
 
     async def wheel(self, point: tuple[int, int] | None, notches: int, modifier: str | None = None) -> None:
         """notches > 0 scrolls down (button 5), < 0 up (button 4); one notch a frame."""
-        if point is not None:
-            await self._pointer(point)
-        await input_ready(self.ed)
+        await self._aim(point, press=False)
         if modifier:
             self.xdo("keydown", modifier)
             await self.frames(1)
