@@ -295,10 +295,13 @@ TEST_F(VoxelAssetTest, ARefusedVolumeLeavesItsNeighboursAlone) {
         EXPECT_FALSE(system->getGeneratedEntities(owners[0]).empty());
         EXPECT_TRUE(system->getGeneratedEntities(owners[1]).empty());
         EXPECT_FALSE(system->getGeneratedEntities(owners[2]).empty());
+        // the memory is the game's: neither the refused volume nor what edit mode holds is in it
+        EXPECT_EQ(VoxelAssets::sharedBudget()->used(), system->getStore(owners[0])->memory().total() + system->getStore(owners[2])->memory().total());
         system->setPaused(true);
         project->applyDeviceSimulation({});
         system->update(0.0);
         system->finishPendingWork();
+        EXPECT_NE(asset->store->budget(), nullptr);
     }
 }
 

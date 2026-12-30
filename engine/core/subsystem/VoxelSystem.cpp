@@ -112,6 +112,12 @@ namespace {
     VoxelBaseResolver baseResolver;
     VoxelPlayCheck playCheck;
 
+    // The copy edit mode holds is not in a game: it takes nothing of the memory Play's volumes may use.
+    // Edit mode counts it again when it takes it back (ensureLoaded)
+    void stopCountingEditedCopy(VoxelAsset& asset){
+        if (asset.store && asset.store->budget()) asset.store->setBudget(nullptr);
+    }
+
     // view: the file's bytes, which `bytes` owns, or a pack in memory does (R54: cold bytes not doubled)
     std::shared_ptr<VoxelAsset> loadAsset(const std::string& path, std::shared_ptr<const std::vector<uint8_t>> bytes, std::span<const uint8_t> view){
         auto asset = std::make_shared<VoxelAsset>();
@@ -251,6 +257,8 @@ void VoxelSystem::setPaused(bool value){
     for (auto& item : states){
         item.second->store.reset();
         item.second->refusedInPlay = false;
+        // of every volume at once: the first script to dig may do it before the others are updated
+        if (!paused && item.second->asset) stopCountingEditedCopy(*item.second->asset);
     }
 }
 
@@ -468,6 +476,7 @@ bool VoxelSystem::ensureLoaded(Entity owner, VoxelVolumeComponent& component, Vo
     }
     if (state.refusedInPlay) return false;
     if (!state.store){
+        if (!paused) stopCountingEditedCopy(*state.asset);
         if (!paused && playCheck){
             if (std::string refusal = playCheck(*state.asset, component.runtimeGeneration); !refusal.empty()){
                 Log::error("%s", refusal.c_str());
