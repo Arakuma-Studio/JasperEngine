@@ -93,7 +93,8 @@ namespace jasperengine::voxel {
         int blocksTouched = 0;
         int blocksAllocated = 0;
         int blocksCollapsed = 0;
-        int64_t memoryDelta = 0;
+        int64_t memoryDelta = 0;              // with BudgetExceeded: not 0 when memory, not samples, refused it
+        int64_t samplesAsked = 0;             // R30: with maxVoxels, up to the op that went over it
         int64_t clampedVoxels = 0;
         double removedVolume = 0.0;           // cubic metres
         double addedVolume = 0.0;
