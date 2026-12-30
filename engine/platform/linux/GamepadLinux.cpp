@@ -4,6 +4,8 @@
 #include "GamepadLinux.h"
 
 #include "Engine.h"
+#include "GamepadCodesLinux.h"
+#include "Log.h"
 
 #include <fcntl.h>
 #include <glob.h>
@@ -21,25 +23,6 @@
 using namespace jasperengine;
 
 namespace {
-
-int buttonForCode(unsigned short code) {
-    if (code == BTN_SOUTH) return 0;
-    if (code == BTN_EAST) return 1;
-    if (code == BTN_WEST) return 2;
-    if (code == BTN_NORTH) return 3;
-    if (code == BTN_TL) return 4;
-    if (code == BTN_TR) return 5;
-    if (code == BTN_SELECT) return 6;
-    if (code == BTN_START) return 7;
-    if (code == BTN_MODE) return 8;
-    if (code == BTN_THUMBL) return 9;
-    if (code == BTN_THUMBR) return 10;
-    if (code == BTN_DPAD_UP) return 11;
-    if (code == BTN_DPAD_RIGHT) return 12;
-    if (code == BTN_DPAD_DOWN) return 13;
-    if (code == BTN_DPAD_LEFT) return 14;
-    return -1;
-}
 
 int axisForCode(unsigned char code) {
     switch (code) {
@@ -188,6 +171,10 @@ void GamepadLinux::connect(int id, const char* path) {
     // the mapped values settle on the first poll
     if (!readGuid(id, pad.guid)) pad.guid.clear();
     pad.mapped = !pad.guid.empty() && editor::findGamepadMapping(pad.guid, pad.mapping);
+    pad.vendor = linuxGamepadVendor(pad.guid);
+    if (!pad.mapped)
+        Log::print("Gamepad '%s' (%s) has no entry in the controller database: its buttons and axes follow the kernel's codes, so some may sit elsewhere",
+                   pad.name.c_str(), pad.guid.empty() ? "no id" : pad.guid.c_str());
 
     Engine::systemGamepadConnect(id, pad.name);
 }
@@ -242,7 +229,7 @@ void GamepadLinux::readEvents(int id, Pad& pad) {
                 // is to go on. The index is not the code: a pad that reports
                 // SOUTH/EAST/NORTH/WEST skips BTN_C, so index arithmetic from
                 // BTN_SOUTH lands on the wrong face buttons.
-                setButton(id, pad, buttonForCode(pad.buttonMap[event.number]),
+                setButton(id, pad, linuxGamepadButton(pad.buttonMap[event.number], pad.vendor),
                           event.value != 0);
             }
         } else if (type == JS_EVENT_AXIS) {
