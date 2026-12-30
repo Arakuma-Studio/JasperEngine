@@ -1261,6 +1261,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_webHideEmscriptenUI = web.hideEmscriptenUI;
     m_webViewportFitCover = web.viewportFitCover;
     m_webTransparentCanvas = web.transparentCanvas.value_or(false);
+    m_webOneStepPerWheelNotch = web.oneStepPerWheelNotch;
 
     const LinuxProjectSettings& linuxSettings = project->settings().getLinuxProjectSettings();
     snprintf(m_linuxApplicationNameBuffer, sizeof(m_linuxApplicationNameBuffer), "%s", linuxSettings.applicationName.c_str());
@@ -5642,6 +5643,15 @@ void ProjectSettingsWindow::drawWebSettings() {
         endSettingsRow("The web page shows through where the scene's background colour has an alpha below 1. Off: the game is "
                        "solid, as in the editor and on every other platform.");
     }
+
+    if (settingsui::beginRow("web.one_step_per_wheel_notch")) {
+        if (projectBeginSettingsRow("One Step Per Wheel Notch", !m_webOneStepPerWheelNotch)) {
+            m_webOneStepPerWheelNotch = true;
+        }
+        ImGui::Checkbox("##WebOneStepPerWheelNotch", &m_webOneStepPerWheelNotch);
+        endSettingsRow("One notch of the mouse wheel scrolls and zooms as far as on desktop and in Play. Off: four times as far, "
+                       "what web builds of older projects did. HTML UI scrolls the same either way.");
+    }
 }
 
 void ProjectSettingsWindow::drawLinuxSettings() {
@@ -7605,6 +7615,7 @@ bool ProjectSettingsWindow::applySettings() {
     web.scriptUrls = nonEmpty(m_webScriptUrls);
     web.viewportFitCover = m_webViewportFitCover;
     if (m_webTransparentCanvas != web.transparentCanvas.value_or(false)) web.transparentCanvas = m_webTransparentCanvas;
+    web.oneStepPerWheelNotch = m_webOneStepPerWheelNotch;
 
     LinuxProjectSettings& linuxSettings = m_project->settings().getLinuxProjectSettings();
     applyOverride(linuxSettings.applicationName, m_linuxApplicationNameBuffer, inheritedName);

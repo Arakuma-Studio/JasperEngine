@@ -580,6 +580,22 @@ EM_JS(int, jasper_web_transparent_canvas, (), {
     return web && web.transparentCanvas ? 1 : 0;
 });
 
+EM_JS(int, jasper_web_wheel_notch, (), {
+    var web = window.jasperengineWeb;
+    return web && web.wheelNotch > 0 ? web.wheelNotch : 1;
+});
+
+// The running wheel event's notches, up and left positive: 1 for one notch of a mouse, as on
+// desktop, fractions for a trackpad. Browsers give a notch 100, 120 or 53 pixels but always 120 of the
+// old wheelDelta; for a trackpad that is 3 times its pixels
+EM_JS(double, jasper_wheel_notches, (double delta, int mode, int vertical), {
+    if (mode == 1) return -delta / 3;
+    if (mode == 2) return -delta;
+    var old = window.event ? (vertical ? window.event.wheelDeltaY : window.event.wheelDeltaX) : 0;
+    if (old && old % 120 === 0 && Math.abs(old) !== Math.abs(delta) * 3) return old / 120;
+    return -delta / 100;
+});
+
 JasperEngineWeb::JasperEngineWeb(){
 
 }
@@ -651,6 +667,7 @@ int JasperEngineWeb::init(int argc, char **argv){
     }
 
     jasper_audio_unlock_install();
+    jasperengine::platformConfig().wheelNotch = (float)jasper_web_wheel_notch();
 
     emscripten_set_keypress_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, 0, true, key_callback);
     emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, 0, true, key_callback);
@@ -1503,12 +1520,15 @@ EM_BOOL JasperEngineWeb::pointerlock_callback(int eventType, const EmscriptenPoi
 }
 
 EM_BOOL JasperEngineWeb::wheel_callback(int eventType, const EmscriptenWheelEvent *e, void *userData) {
-    float scale;
-    switch (e->deltaMode) {
-        case DOM_DELTA_PIXEL: scale = -0.04f; break;
-        case DOM_DELTA_LINE:  scale = -1.33f; break;
-        case DOM_DELTA_PAGE:  scale = -10.0f; break;
-        default:              scale = -0.1f; break;
+    float x, y;
+    if (jasperengine::platformConfig().wheelNotch == 1.0f){
+        x = (float)jasper_wheel_notches(e->deltaX, e->deltaMode, 0);
+        y = (float)jasper_wheel_notches(e->deltaY, e->deltaMode, 1);
+    }else{
+        // an older project's: about 4 a notch
+        const float scale = e->deltaMode == DOM_DELTA_PIXEL ? -0.04f : e->deltaMode == DOM_DELTA_LINE ? -1.33f : -10.0f;
+        x = scale * (float)e->deltaX;
+        y = scale * (float)e->deltaY;
     }
 
     int modifiers = 0;
@@ -1517,7 +1537,7 @@ EM_BOOL JasperEngineWeb::wheel_callback(int eventType, const EmscriptenWheelEven
     if (e->mouse.altKey) modifiers |= D_MODIFIER_ALT;
     if (e->mouse.metaKey) modifiers |= D_MODIFIER_SUPER;
 
-    jasperengine::Engine::systemMouseScroll(scale * (float)e->deltaX, scale * (float)e->deltaY, modifiers);
+    jasperengine::Engine::systemMouseScroll(x, y, modifiers);
 
   return 0;
 }

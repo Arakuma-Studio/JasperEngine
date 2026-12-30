@@ -6594,7 +6594,9 @@ const char* editor::Exporter::webNativeStub() {
 
 std::string editor::Exporter::webSettingsScript(const WebProjectSettings& web) {
     std::string values;
-    if (web.transparentCanvas.value_or(false)) values += "transparentCanvas: true";
+    auto add = [&values](const std::string& value) { values += (values.empty() ? "" : ", ") + value; };
+    if (web.transparentCanvas.value_or(false)) add("transparentCanvas: true");
+    if (!web.oneStepPerWheelNotch) add("wheelNotch: 4");
     return values.empty() ? std::string() : "<script>window.jasperengineWeb = {" + values + "};</script>\n";
 }
 

@@ -30,6 +30,10 @@ namespace jasperengine {
         // empty: the platform's built-in or none)
         std::string iconPath;
 
+        // what one notch of a mouse wheel sends the game: 1, or 4 in a web game of an older project
+        // (Project Settings > Web > One Step Per Wheel Notch)
+        float wheelNotch = 1.0f;
+
         // never shown: X11 unmapped, Win32 not shown, macOS without a Dock icon (rendering goes on)
         bool headless = false;
         // no audio output is opened

@@ -105,6 +105,9 @@ TEST(ExportTemplate, WebPagesShowTheGamesIconWhileLoading) {
 TEST(ExportTemplate, WebSettingsReachThePage) {
     WebProjectSettings web;
     EXPECT_EQ(editor::Exporter::webSettingsScript(web), "") << "all defaults: nothing for the page to carry";
+    web.oneStepPerWheelNotch = false;
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {wheelNotch: 4};</script>\n");
+    web = {};
     web.transparentCanvas = true;
     EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {transparentCanvas: true};</script>\n");
 

@@ -3459,6 +3459,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         encodeStringList(webNode, "scriptUrls", web.scriptUrls);
         if (web.viewportFitCover != defaultWeb.viewportFitCover) webNode["viewportFitCover"] = web.viewportFitCover;
         if (web.transparentCanvas) webNode["transparentCanvas"] = *web.transparentCanvas;
+        if (web.oneStepPerWheelNotch != defaultWeb.oneStepPerWheelNotch) webNode["oneStepPerWheelNotch"] = web.oneStepPerWheelNotch;
         if (webNode.size() != 0) root["web"] = webNode;
     }
 
@@ -4735,6 +4736,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         web.scriptUrls = decodeStringList(webNode["scriptUrls"]);
         if (webNode["viewportFitCover"].IsDefined()) web.viewportFitCover = YamlNumbers::as<bool>(webNode["viewportFitCover"]);
         if (webNode["transparentCanvas"].IsDefined()) web.transparentCanvas = YamlNumbers::as<bool>(webNode["transparentCanvas"]);
+        if (webNode["oneStepPerWheelNotch"].IsDefined()) web.oneStepPerWheelNotch = YamlNumbers::as<bool>(webNode["oneStepPerWheelNotch"]);
     }
 
     if (node["linux"] && node["linux"].IsMap()) {

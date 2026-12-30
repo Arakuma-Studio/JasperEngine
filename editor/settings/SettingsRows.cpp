@@ -1775,6 +1775,7 @@ std::vector<Setting> mcpSettingsTable() {
         add(boolSetting("web.transparent_canvas", "The page shows through a background colour whose alpha is below 1 (web only).",
                         [](Project& p) { return p.settings().getWebProjectSettings().transparentCanvas.value_or(false); },
                         [](Project& p, bool v) { p.settings().getWebProjectSettings().transparentCanvas = v; }));
+        add(boolField("web.one_step_per_wheel_notch", "One notch of the mouse wheel is 1 in web builds, as on desktop; false (older projects): 4.", [](Project& p) -> bool& { return p.settings().getWebProjectSettings().oneStepPerWheelNotch; }));
         add(stringSetting("linux.application_name", "Linux .desktop name override.", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().applicationName; }));
         add(stringSetting("linux.comment", "Linux .desktop comment.", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().comment; }));
         add(stringSetting("linux.categories", "Linux .desktop categories (e.g. Game;).", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().categories; }));
@@ -5397,6 +5398,7 @@ const Placement placements[] = {
     {"web.hide_emscripten_ui", "Player", "Web", "Hide Emscripten UI", "web"},
     {"web.viewport_fit_cover", "Player", "Web", "Viewport Fit Cover", "web safe area notch viewport-fit env safe-area-inset"},
     {"web.transparent_canvas", "Player", "Web", "Transparent Canvas", "web alpha see-through background page overlay"},
+    {"web.one_step_per_wheel_notch", "Player", "Web", "One Step Per Wheel Notch", "web mouse wheel scroll speed zoom"},
     {"linux.application_name", "Player", "Linux", "App Name", "linux desktop"},
     {"linux.comment", "Player", "Linux", "Comment", "linux desktop"},
     {"linux.categories", "Player", "Linux", "Categories", "linux desktop"},

@@ -208,6 +208,7 @@ namespace jasperengine::editor {
         bool m_webResizeCanvasToWindow = true;
         bool m_webViewportFitCover = true;
         bool m_webTransparentCanvas = false;
+        bool m_webOneStepPerWheelNotch = true;
         bool m_webHideEmscriptenUI = false;
         char m_linuxApplicationNameBuffer[256] = {0};
         char m_linuxCommentBuffer[512] = {0};

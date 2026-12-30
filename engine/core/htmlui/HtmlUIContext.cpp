@@ -4,6 +4,7 @@
 #include "htmlui/HtmlTextEffects.h"
 #include "htmlui/HtmlL10n.h"
 #include "HtmlUIContext.h"
+#include "PlatformConfig.h"
 #include "audio/AudioMarkers.h"
 #include "anim/AnimText.h"
 
@@ -209,17 +210,10 @@ namespace {
         std::function<void(Rml::ElementDocument*, const std::string&, const std::string&)>* handler;
     };
 
-#if defined(__EMSCRIPTEN__)
-    // the Web layer reports about 4 engine units per wheel notch (JasperEngineWeb wheel_callback)
-    constexpr float defaultWheelScale = 0.25f;
-#else
-    constexpr float defaultWheelScale = 1.0f;
-#endif
-
 }
 
 HtmlUIContext::HtmlUIContext(const std::string& name): name(name), renderer(new RmlRenderer()), renderTarget(new RmlRenderTarget()),
-    textInputHandler(new RmlTextInputHandler()), wheelScale(defaultWheelScale){
+    textInputHandler(new RmlTextInputHandler()), wheelScale(1.0f / platformConfig().wheelNotch){
 }
 
 HtmlUIContext::~HtmlUIContext(){
