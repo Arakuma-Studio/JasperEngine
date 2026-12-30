@@ -578,6 +578,9 @@ namespace jasperengine::editor {
         // reason) when it did not land
         bool copyOrFail(const fs::path& from, const fs::path& to);
         bool writeOrFail(const fs::path& path, const std::string& content);
+        // Player > Default Icon as the PNG a game reads: a PNG file as it is, any other image
+        // converted; empty when there is none or it does not decode
+        std::string windowIconPng() const;
         // an earlier export's file this one no longer makes (false: it could not be removed)
         bool removeStale(const fs::path& path);
         // A tree the export copies file by file without entering linked folders (generated
