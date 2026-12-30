@@ -107,7 +107,7 @@ namespace jasperengine::nav {
     // previous region still within radius + S/2 (a tile leaves half a tile later than it came)
     JASPERENGINE_API std::set<uint32_t> followTiles(const TerrainWorldRuntime& runtime, float x, float z, float radius,
                                                     const std::set<uint32_t>& previous);
-    // One Follow step of a surface (the fixed tick): the first bake round the focus, then an
+    // One Follow step of a surface no bake runs on (the fixed tick): the first bake round the focus, then an
     // updateTiles over the tiles that come and go once the focus has moved S/4
     JASPERENGINE_API void followTerrainWorldFocus(NavigationSystem& system, Scene* scene, Entity surface, NavWorldContext& context);
 

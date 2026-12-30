@@ -49,30 +49,7 @@ namespace {
 
 }
 
-terraincore::WorldPlatform editor::terrainWorldPlatformOf(BuildPlatform platform) {
-    switch (platform) {
-        case BuildPlatform::Android: return terraincore::WorldPlatform::Mobile;
-        case BuildPlatform::Web: return terraincore::WorldPlatform::Web;
-        case BuildPlatform::IOS: return terraincore::WorldPlatform::IOS;
-        case BuildPlatform::Windows:
-        case BuildPlatform::Linux:
-        case BuildPlatform::MacOS: break;
-    }
-    return terraincore::WorldPlatform::Desktop;
-}
-
-int editor::terrainWorldMaxTileQuads(BuildPlatform platform) {
-    return terraincore::worldPlatformBudget(terrainWorldPlatformOf(platform)).maxTileQuads;
-}
-
-std::vector<BuildPlatform> editor::terrainWorldRefusedBy(int tileQuads, const std::vector<BuildPlatform>& platforms) {
-    std::vector<BuildPlatform> refused;
-    for (BuildPlatform platform : platforms)
-        if (tileQuads > terrainWorldMaxTileQuads(platform)) refused.push_back(platform);
-    return refused;
-}
-
-bool TerrainWorldCooker::cook(const fs::path& source, const fs::path& destination, bool web, TerrainWorldCookReport& report, std::string& error) {
+bool TerrainWorldCooker::cook(const fs::path& source, const fs::path& destination, TerrainWorldWebLimits web, TerrainWorldCookReport& report, std::string& error) {
     // a report says what this cook did, not the sum of the cooks it was given to
     report = TerrainWorldCookReport();
     terraincore::WorldManifest manifest;
@@ -173,21 +150,25 @@ bool TerrainWorldCooker::cook(const fs::path& source, const fs::path& destinatio
         high = any ? terraincore::TileCoord(std::max(high.x, tile.x), std::max(high.z, tile.z)) : tile;
         any = true;
     }
-    if (web && report.compressedBytes > WEB_MAX_BYTES) {
-        error = "a Terrain World on the web is at most 96 MiB of compressed tiles; " + source.filename().string() + " has " +
-                std::to_string(report.compressedBytes >> 20) + " MiB";
-        return false;
-    }
-    if (web && report.compressedBytes > WEB_WARN_BYTES) {
+    // a limit of the web passed: false when it ends the cook
+    const auto webLimit = [&](const std::string& message) {
+        if (web == TerrainWorldWebLimits::Refuse) error = message;
+        else report.webLimits.push_back(message);
+        return web != TerrainWorldWebLimits::Refuse;
+    };
+    if (web != TerrainWorldWebLimits::None && report.compressedBytes > WEB_MAX_BYTES) {
+        if (!webLimit("a Terrain World on the web is at most 96 MiB of compressed tiles; " + source.filename().string() + " has " +
+                      std::to_string(report.compressedBytes >> 20) + " MiB")) return false;
+    } else if (web != TerrainWorldWebLimits::None && report.compressedBytes > WEB_WARN_BYTES) {
         report.warnings.push_back(source.filename().string() + " has " + std::to_string(report.compressedBytes >> 20) +
                                   " MiB of tiles: the web keeps the whole pack in memory (R38)");
     }
 
     terraincore::WorldOverview overview;
     if (any) {
-        if (web && std::max(high.x - low.x + 1, high.z - low.z + 1) * lattice.overviewStride + 1 > terraincore::WORLD_OVERVIEW_MAX_MOBILE) {
-            error = "a Terrain World on the web spans at most " + std::to_string((terraincore::WORLD_OVERVIEW_MAX_MOBILE - 1) / lattice.overviewStride) + " tiles a side";
-            return false;
+        if (web != TerrainWorldWebLimits::None && std::max(high.x - low.x + 1, high.z - low.z + 1) * lattice.overviewStride + 1 > terraincore::WORLD_OVERVIEW_MAX_MOBILE) {
+            if (!webLimit("a Terrain World on the web spans at most " + std::to_string((terraincore::WORLD_OVERVIEW_MAX_MOBILE - 1) / lattice.overviewStride) +
+                          " tiles a side; " + source.filename().string() + " spans " + std::to_string(std::max(high.x - low.x + 1, high.z - low.z + 1)))) return false;
         }
         terraincore::initOverview(overview, lattice, low, high, manifest.maps.baseHeight);
         for (const auto& patch : overviewPatches) terraincore::setOverviewPatch(overview, *patch);

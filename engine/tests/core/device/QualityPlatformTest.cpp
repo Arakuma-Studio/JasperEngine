@@ -137,10 +137,9 @@ TEST_F(QualityPlatform, ASimulatedPlatformResolvesToItsOwnValues){
             return Engine::getTextureMemoryBudget();
         }, {0, 512, 384, 512, 0, 0}},
         // a played Terrain World; one being edited keeps the computer's (below)
-        {"world tile", [&played](){ return played.platformBudget().maxTileQuads; }, {1024, 1024, 256, 512, 1024, 1024}},
         {"world tiles kept", [&played](){ return played.platformBudget().poolSize; }, {64, 64, 16, 20, 64, 64}},
         {"world collision", [&played](){ return (int)played.platformBudget().collisionRadius; }, {128, 128, 64, 96, 128, 128}},
-        {"world edited", [&edited](){ return edited.platformBudget().maxTileQuads; }, {1024, 1024, 1024, 1024, 1024, 1024}},
+        {"world edited", [&edited](){ return edited.platformBudget().poolSize; }, {64, 64, 64, 64, 64, 64}},
         {"terrain quality", [&terrain](){ return (int)terrain.getEffectiveQuality()[0]; }, {'h', 'm', 'm', 'l', 'h', 'h'}},
     };
     const int running = (int)Engine::getPlatform();

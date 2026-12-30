@@ -30,6 +30,7 @@ exit 0
 
 FAKE_GH = r'''#!/usr/bin/env bash
 echo "$*" >> "$FAKE_GH_LOG"
+if [[ "$*" == *sizeInBytes* ]]; then echo "${FAKE_GH_BYTES-gh: no network}"; exit; fi
 [[ -n "${FAKE_GH_AGE+set}" ]] || { echo "gh: no network" >&2; exit 1; }
 echo "$FAKE_GH_AGE"
 '''
@@ -188,6 +189,35 @@ class CcacheTrim(unittest.TestCase):
             self.assertEqual(self.output.read_text(), "save=false\n", extra)
             self.assertFalse(self.gh_log.exists(), extra)
             self.output.unlink()
+
+    def test_a_seed_over_the_caches_limit_is_not_saved(self):
+        # cache-seeds.yml: past the organization's budget GitHub refuses every save, main's lanes' too (run
+        # 52042125517, 11.45 GB)
+        volume = self.volume()
+        (volume / "0" / "volR").write_bytes(os.urandom(2_000_000))
+        common = dict(event="schedule", ADVISORY_SEED="true", FAKE_GH_AGE="", JASPER_CCACHE_VOLUME="1", CCACHE_DIR=str(volume),
+                      JASPER_CCACHE_ENTRY_CAP="0.9G")
+        for used, limit, saved in (("9990000000", "10", True), ("9999000000", "10", False), ("9999000000", "20", True),
+                                   ("9999000000", "", True), ("gh: no network", "10", False)):
+            self.trim(800 * 1024, SEED_LIMIT_GB=limit, FAKE_GH_BYTES=used, **common)
+            self.assertEqual(self.output.read_text(), f"save={'true' if saved else 'false'}\n", (used, limit, self.stdout))
+            self.assertEqual("no room" in self.stdout or "could not be read" in self.stdout, not saved, self.stdout)
+            self.output.unlink()
+        # the lane's own older entry goes right after the save: not counted
+        self.assertIn('select(.key | test("^ccache-linux-[^-]+-[0-9]+-[0-9]+$") | not)', self.gh_log.read_text())
+
+    def test_a_volume_that_came_up_empty_does_not_save_its_seed_again(self):
+        # it holds the lane's entry (ccache-restore): saved again without a build, an old seed would look new
+        volume = self.volume()
+        common = dict(event="schedule", ADVISORY_SEED="true", FAKE_GH_AGE="", JASPER_CCACHE_VOLUME="1", CCACHE_DIR=str(volume),
+                      JASPER_CCACHE_ENTRY_CAP="0.9G", JASPER_CCACHE_SEED="1")
+        self.trim(800 * 1024, **common)   # (the build wrote volR)
+        self.assertEqual(self.output.read_text(), "save=true\n")
+        self.output.unlink()
+        os.utime(volume / "0" / "volR", (1, 1))
+        self.trim(800 * 1024, **common)
+        self.assertIn("this run compiled nothing: no seed", self.stdout)
+        self.assertEqual(self.output.read_text(), "save=false\n")
 
     def test_linux_unmounts_the_volume_before_the_seed_takes_its_place(self):
         # (the volume is bound on the entry's path, which the image mounts: a volume still there stays whole)

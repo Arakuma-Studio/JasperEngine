@@ -1616,7 +1616,7 @@ bool editor::InspectorWindow::drawMaterialShaderRows(ComponentType cpType, Scene
         editor::inspectorrow::noteRow();
         inspectornotes::dim("%s is not a library shader of this engine", drawnShader.c_str());
     }
-    shaderCost->row(project, [this, scene, &mesh, submesh]() { return shadercost::submeshShader(project, scene, mesh, submesh); });
+    if (!mixed) shaderCost->row(project, [this, scene, &mesh, submesh]() { return shadercost::submeshShader(project, scene, mesh, submesh); });
     // a library shader has its own parameters; the built-in Lit and forks of it read the PBR ones
     return !ShaderReference::isLibrary(drawnShader);
 }

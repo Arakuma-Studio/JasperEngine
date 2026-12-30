@@ -169,5 +169,5 @@ async def test_by_entity_and_scene(ed: Editor):
     # an edit on disk counts at once, before the editor has noticed the file
     fork = ed.project / "shaders" / "Flat.frag"
     fork.write_text(FRAG.replace("vec4(1.0, 0.5, 0.25, 1.0)", "vec4(sin(gl_FragCoord.x), cos(gl_FragCoord.y), sin(gl_FragCoord.y * 3.0), 1.0)"))
-    edited = (await ed.call("analyze_shader", shader="shaders/Flat"))["shaders"][0]
+    edited = (await ed.call("analyze_shader", scene=scene, entity=rock))["shaders"][0]
     ed.check(edited["cycles"] > flat["cycles"], f"the file as it is now: {edited['cycles']} after {flat['cycles']}")

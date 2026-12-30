@@ -18,7 +18,6 @@
 #include "Project.h"
 #include "pool/ShaderPool.h"
 #include "project/ProjectShaders.h"
-#include "shader/ShaderBuilder.h"
 #include "shader/ShaderManifest.h"
 #include "shadercost/ShaderCostFindings.h"
 #include "shadercost/ShaderCostFork.h"
@@ -338,8 +337,6 @@ void startCosts(const CallPtr& call, Project* project, SceneProject* sceneProjec
         answer->rows.push_back(describeRow(project, drawn.sceneId != 0 ? project->getScene(drawn.sceneId) : sceneProject, paths, drawn));
     }
 
-    // the files as they are now, not as the last build read them
-    ShaderBuilder::dropSourceSnapshots();
     const std::shared_ptr<ShaderCostJob> costs = ShaderCostService::get().analyze(project, request);
     JobPtr job = call->ctx().jobs().create("shader_cost", "Shader cost of " + what);
     job->setCancelHandler([costs]() { costs->cancel(); });
