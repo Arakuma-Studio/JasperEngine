@@ -1369,8 +1369,8 @@ bool ExportWindow::drawPlatformSettings(bool& targetNotEmpty) {
 
 void ExportWindow::drawDifferencesSection() {
     const DeviceTarget target = deviceTargetOf(shipPlatform());
-    const std::vector<DeviceDifference> rows = compareDevice(*m_project, target);
-    const size_t count = countDeviceDifferences(rows);
+    const std::shared_ptr<const DeviceComparison> comparison = latestDeviceDifferences(*m_project, target);
+    const size_t count = comparison->different;
     if (count == 0) return;
     const std::string title = "Different on " + deviceTargetLabel(target) + " (" + std::to_string(count) + ")###Differences";
     if (!Theme::foldoutHeader(title.c_str())) return;
@@ -1380,7 +1380,7 @@ void ExportWindow::drawDifferencesSection() {
         ImGui::TableSetupColumn("This Computer");
         ImGui::TableSetupColumn(deviceTargetLabel(target).c_str());
         ImGui::TableHeadersRow();
-        for (const DeviceDifference& row : rows) {
+        for (const DeviceDifference& row : comparison->rows) {
             if (!row.isDifferent()) continue;
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
