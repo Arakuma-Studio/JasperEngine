@@ -6,6 +6,7 @@
 // request() asks for it back (the interruption ended, the app resumed); the game's frames then start
 // a device found stopped. Never from the notification itself: miniaudio forbids it, and its own
 // handler may not have stopped the device yet, which is why a request looks for WINDOW seconds.
+// lose() is for a device that will never play again (iOS restarted its media services): a new one is opened.
 
 #ifndef JASPERENGINE_OUTPUTRECOVERY_H
 #define JASPERENGINE_OUTPUTRECOVERY_H
@@ -16,7 +17,7 @@ namespace jasperengine::audio {
 
 #if defined(__APPLE__)
     // iOS (engine/platform/apple/JasperEngineApple.mm): reports interruptions to
-    // AudioSystem::onOutputInterruption, once a process
+    // AudioSystem::onOutputInterruption and a lost device to onOutputLost, once a process
     void watchOutputInterruptions();
     // the session the interruption deactivated, active again; false while the OS refuses it
     bool activateOutputSession();
@@ -26,6 +27,8 @@ namespace jasperengine::audio {
     struct OutputDevice {
         bool (*isStopped)();
         bool (*start)();
+        // a new device in place of a lost one, stopped
+        bool (*reopen)();
     };
 
     class OutputRecovery {
@@ -39,6 +42,12 @@ namespace jasperengine::audio {
         // an interruption begins: the output is not ours until it ends or the app resumes. Any thread
         void hold() { held.store(true, std::memory_order_release); }
 
+        // the device is dead, whatever it says of itself. Any thread
+        void lose() {
+            lost.store(true, std::memory_order_release);
+            request();
+        }
+
         enum class Result { Idle, Started, Refused, GaveWarning };
 
         // the thread of the game's frames; now in seconds, of a clock that never goes back
@@ -51,13 +60,22 @@ namespace jasperengine::audio {
                 refused = 0;
             }
             if (!active) return Result::Idle;
-            if (!device.isStopped()) {
+            const bool gone = lost.load(std::memory_order_acquire);
+            if (!gone && !device.isStopped()) {
                 if (now >= until) active = false;
                 return Result::Idle;
             }
             // stopped: tried until the OS gives it back, past the window too
             if (now < nextStart) return Result::Idle;
-            if (device.start()) return Result::Started;
+            // one new device a loss: while the OS refuses it (a call that goes on), it is started like any
+            // stopped one. Cleared first: a loss told meanwhile is of the new device
+            bool open = true;
+            if (gone) {
+                lost.store(false, std::memory_order_release);
+                open = device.reopen();
+                if (!open) lost.store(true, std::memory_order_release);
+            }
+            if (open && device.start()) return Result::Started;
             nextStart = now + RETRY;
             return ++refused == WARN_AFTER ? Result::GaveWarning : Result::Refused;
         }
@@ -65,6 +83,7 @@ namespace jasperengine::audio {
     private:
         std::atomic<bool> requested{false};
         std::atomic<bool> held{false};
+        std::atomic<bool> lost{false};
         bool active = false;
         double until = 0.0;
         double nextStart = 0.0;
