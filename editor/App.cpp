@@ -4501,6 +4501,8 @@ void editor::App::updateHubCreation() {
             // the template's project, renamed, saved, with the VCS files (R18; loadProject copied
             // the engine API in)
             project.setName(done.name);
+            // never shipped: Player's identifier on iOS and macOS too (a template may be older than the setting)
+            project.settings().getApplicationSettings().identifierOnApple = true;
             // S42 R21: the New Project form's Base Resolution of a pixel-art template
             if (done.info.pixelArt && done.info.baseWidth > 0 && done.info.baseHeight > 0) {
                 project.settings().setCanvasSize(done.info.baseWidth, done.info.baseHeight);

@@ -581,6 +581,12 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   iOS holds the team id and the export method (development, ad-hoc, app-store). The name, version and
   build it shows are iOS's own in Project Settings, else Player's (macOS and Windows builds do the same);
   `W-APPLE-VERSION-BELOW-1` says when that version is below the 1.0 earlier editors shipped.
+  - Its bundle identifier is iOS > Bundle Identifier, else Player > Application Identifier in an exported
+    source project. A prebuilt build takes Player's too when Player > Use Identifier on iOS and macOS is on, which
+    it is in new projects; in a project older than the setting it stays `com.jasperengine.<project name>`, as it
+    shipped. macOS is the same. Another identifier is another app to a phone and a store, without the saves of
+    the first: `W-APPLE-IDENTIFIER` says when the two build methods differ, with both identifiers, and
+    `W-APPLE-IDENTIFIER-PLACEHOLDER` that nobody chose one.
   - `--ios-simulator` (`ios_simulator` in `build_project`): an unsigned `.app` for the simulator,
     no account needed. Build And Run on a simulator installs and launches it (Running on a device).
   - For a device, no Team ID: the project is compiled and linked for a device and stops before

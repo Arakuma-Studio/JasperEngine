@@ -1650,6 +1650,9 @@ void editor::Exporter::runExport() {
         if (isCancelled()) { setError("Build cancelled"); return; }
         // Xcode enumerates the cooked resource folders, including the staged notices.
         if (!writeAppleProjectSettings()) return;
+        // a source export is every platform's: one for iOS or macOS has their Metal shaders
+        if (config.selectedBackends.empty() || config.selectedBackends.count(ShaderBackend::MetalMacOS) || config.selectedBackends.count(ShaderBackend::MetalIOS))
+            for (const BuildPlatform platform : {BuildPlatform::IOS, BuildPlatform::MacOS}) warnAppleIdentifier(platform, false);
         if (!collectSourceResourcePack()) return;
     }
 

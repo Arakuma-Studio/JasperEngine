@@ -236,12 +236,27 @@ Exporter::AppleIdentifiers editor::Exporter::appleIdentifiersOf(const Project& p
     ids.source = settings.getApplicationIdentifier(own);
     ids.placeholder = ids.source == ApplicationSettings{}.identifier;
     const bool shared = settings.getApplicationSettings().identifierOnApple && !ids.placeholder;
-    (void)shared;
-    ids.prebuilt = !own.empty() ? ids.source : "com.jasperengine." + appName;
+    ids.prebuilt = !own.empty() || shared ? ids.source : "com.jasperengine." + appName;
     return ids;
 }
 
-void editor::Exporter::warnAppleIdentifier(BuildPlatform, bool) {}
+void editor::Exporter::warnAppleIdentifier(BuildPlatform platform, bool prebuilt) {
+    const AppleIdentifiers ids = appleIdentifiersOf(*settings, platform, getAppName());
+    if (ids.prebuilt == ids.source && !ids.placeholder) return;
+    const std::string title = platform == BuildPlatform::IOS ? "iOS" : "macOS";
+    const std::string& mine = prebuilt ? ids.prebuilt : ids.source;
+    const std::string both = title + ": this " + (prebuilt ? "prebuilt build" : "source export") + " is the app " + mine;
+    const std::string other = std::string(prebuilt ? "a source export" : "a prebuilt build") + " of this project is " + (prebuilt ? ids.source : ids.prebuilt);
+    const std::string keep = "Project Settings > " + title + " > Bundle Identifier";
+    if (ids.placeholder) {
+        warn("W-APPLE-IDENTIFIER-PLACEHOLDER", both + (ids.prebuilt == ids.source ? "" : ", and " + other) + ": Player > Application Identifier still has its placeholder, " +
+             ids.source + ". Set your own there before the game first ships; if it is out already, keep its identifier in " + keep);
+        return;
+    }
+    warn("W-APPLE-IDENTIFIER", both + ", and " + other + ". Phones and stores take another identifier for another app, which has none of the first one's saves. To stay " +
+         mine + " whatever the build method, set " + keep + " to it" +
+         (prebuilt ? "; for a game that has not shipped, turn on Player > Use Identifier on iOS and macOS" : ""));
+}
 
 std::string editor::Exporter::applicationId() const {
     return applicationIdOf(*settings, config.platform, getAppName());
