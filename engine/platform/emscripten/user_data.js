@@ -272,9 +272,11 @@
   }
 
   // The box over the page while the stored files take long to load: a game that started without them
-  // would show a returning player an empty list of saves. `give`: its button's action, once it has one
+  // would show a returning player an empty list of saves. `give`: its button's action, once it has one.
+  // Made here as the crash overlay is (crash_pre.js), so a custom shell has it too; a page gives its own
+  // texts, or a translation, in window.jasperengine.userDataText
   function waitBox() {
-    var box = null, choice = null;
+    var box = null, choice = null, page = (typeof window != "undefined" && window.jasperengine) || {}, texts = page.userDataText || {};
     return {
       show: function (loaded, give) {
         if (typeof document == "undefined" || !document.body) return;
@@ -283,17 +285,19 @@
           box.id = "jasperengine-user-data";
           box.style.cssText = "position:fixed;inset:0;z-index:2147483646;display:flex;flex-direction:column;" +
             "align-items:center;justify-content:center;gap:12px;background:#1a1a1a;color:#ccc;font:16px sans-serif";
+          box.setAttribute("role", "status");
           box.appendChild(document.createElement("div"));
           document.body.appendChild(box);
         }
-        box.firstChild.textContent = "Loading your saved games..." + (loaded ? " (" + loaded + ")" : "");
+        box.firstChild.textContent = (texts.loading || "Loading your saved games...") + (loaded ? " (" + loaded + ")" : "");
         if (give && !choice) {
           choice = document.createElement("div");
           choice.style.cssText = "display:flex;flex-direction:column;align-items:center;gap:12px;max-width:32em;padding:0 16px;text-align:center";
           var text = document.createElement("div"), button = document.createElement("button");
-          text.textContent = "This is taking long. You can keep waiting, or play now without your saved games: nothing you do " +
+          text.textContent = texts.choice || "This is taking long. You can keep waiting, or play now without your saved games: nothing you do " +
             "in this session will be saved. The games you saved before are kept for the next time.";
-          button.textContent = "Play without saving";
+          button.textContent = texts.play || "Play without saving";
+          button.style.cssText = "font:inherit;padding:12px 20px";
           button.onclick = give;
           choice.appendChild(text);
           choice.appendChild(button);
@@ -342,7 +346,7 @@
         // no half of the files either: a slot could show an old generation as its newest
         Object.keys(known).forEach(function (path) { FS.unlink(path); });
         known = {};
-        end(new Error("the player chose to play without the stored files"));
+        end(Object.assign(new Error("the player chose to play without the stored files"), { declined: true }));
         if (tx) try { tx.abort(); } catch (e) {}
       }
       var timer = setInterval(function () {

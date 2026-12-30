@@ -990,7 +990,7 @@ Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.re
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.
 The first scene starts once the saved files are restored, however long that takes, so `init`
 reads them. After 3 s the page shows the wait; after 10 s without a file it also offers to play
-without saves, and that session stores nothing. Plain Lua `io` works with `FileData.getSystemPath("data://x")`
+without saves: that session stores nothing, and its `data://` writes return `nil` and why. Plain Lua `io` works with `FileData.getSystemPath("data://x")`
 paths, but on Web call `System.syncFileSystem()` after writing.
 
 Data assets (Unity ScriptableObjects) are the `.dataasset` files of 2.4.3; plain data a game only
@@ -1096,7 +1096,7 @@ for _, s in ipairs(SaveGame.list()) do Log.print(s.slot .. " " .. s.status) end
 the HTML attribute values), `updateVirtualKeyboardText(text, caret?)`, `hideVirtualKeyboard()`,
 `setClipboardText(s)`, `getClipboardText()` (the system clipboard, UTF-8; on Web the text of
 the last copy or paste), `getDirSeparator()`, `getAssetPath()`, `getUserDataPath()`, `getLuaPath()`,
-`getShaderPath()`, `syncFileSystem()` (Web: stores the `data://` files in IndexedDB now; true),
+`getShaderPath()`, `syncFileSystem()` (Web: stores the `data://` files in IndexedDB now; false when the player chose to play without the saves),
 `isUserDataLoaded()` (Web: the saved files are restored; elsewhere true); web ads:
 `initializeCrazyGamesSDK()`, `showCrazyGamesAd(type)`, `happytimeCrazyGames()`,
 `gameplayStartCrazyGames()`, `gameplayStopCrazyGames()`, `loadingStartCrazyGames()`,

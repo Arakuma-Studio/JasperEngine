@@ -21,12 +21,12 @@ const source = fs.readFileSync(process.argv[1], "utf8");
 let clock = 1000;
 const now = () => new Date(clock += 1000);
 // the page's wall clock, its timers and its body: a slow storage without waiting for one
-let wall = 0, stalled = false;
+let wall = 0, stalled = false, texts = null;
 Date.now = () => wall;
 const timers = new Set(), body = [];
 const element = () => ({
   style: {}, children: [], appendChild(e) { this.children.push(e); e.parent = this; }, get firstChild() { return this.children[0]; },
-  remove() { const from = this.parent ? this.parent.children : body; from.splice(from.indexOf(this), 1); },
+  setAttribute() {}, remove() { const from = this.parent ? this.parent.children : body; from.splice(from.indexOf(this), 1); },
 });
 const pass = async (ms) => { for (const end = wall + ms; wall < end;) { wall += 500; [...timers].forEach((t) => t()); await new Promise(setImmediate); } };
 const shown = () => body.map((box) => box.children.flatMap((e) => e.children.length ? e.children : e).map((e) => e.textContent));
@@ -147,9 +147,9 @@ function tab(broadcast = true, game = "game", opening = null) {
     const answer = () => cb(null, IDBFS.dbs[name]);
     if (opening && !opening.length) opening.push(answer); else answer();
   } };
-  new Function("Module", "FS", "IDBFS", "BroadcastChannel", "IDBKeyRange", "document", "console", "setInterval", "clearInterval", source)(
+  new Function("Module", "FS", "IDBFS", "BroadcastChannel", "IDBKeyRange", "document", "console", "setInterval", "clearInterval", "window", source)(
     Module, FS, IDBFS, broadcast ? class extends Channel { constructor() { super(); this.page = page; } } : undefined, { only: (v) => v }, page, { warn: (text) => warnings.push(text) },
-    (t) => (timers.add(t), t), (t) => timers.delete(t));
+    (t) => (timers.add(t), t), (t) => timers.delete(t), { jasperengine: texts && { userDataText: texts } });
   const api = Module.jasperengineUserData;
   let events = 0;
   const answer = (start) => Promise.race([new Promise((r) => start((e) => r(e ? e.name : "stored"))), new Promise((r) => setTimeout(() => r("never answered"), 500))]);
@@ -402,7 +402,12 @@ const cases = {
     const early = told;
     stalled = false; pump();
     await opened;
-    return { seen, early, told, files: slow.files(), after: shown() };
+    const after = shown();
+    // with the texts of the page
+    texts = { loading: "Laden", choice: "Oder", play: "Los" }; stalled = true;
+    tab(broadcast).openSlowly(() => {});
+    await pass(11000);
+    return { seen, early, told, files: slow.files(), after, own: shown() };
   },
   // the player gives up, plays and saves; then the storage answers after all, in the middle of the
   // files or (`opening`) with the database itself: neither side reaches the other
@@ -704,6 +709,7 @@ class WebUserData(unittest.TestCase):
             self.assertEqual(out["seen"][:2], [[], [[wait]]])
             self.assertEqual([len(out["seen"][2]), out["seen"][2][0][0], out["seen"][2][0][2]], [1, wait, "Play without saving"])
             self.assertEqual((out["early"], out["told"], out["after"]), ("waits", None, []))
+            self.assertEqual(out["own"], [["Laden", "Oder", "Los"]])
             self.assertEqual(out["files"], OLD)
 
     def test_a_player_may_start_without_a_storage_that_never_answers(self):

@@ -40,6 +40,7 @@ std::string JasperEngineWeb::canvas;
 
 double JasperEngineWeb::syncDueTime = 0.0;
 bool JasperEngineWeb::enabledIDB;
+bool JasperEngineWeb::declinedIDB;
 bool JasperEngineWeb::loadedIDB;
 bool JasperEngineWeb::projectStarted = false;
 
@@ -116,8 +117,11 @@ extern "C" {
     }
 
     EMSCRIPTEN_KEEPALIVE 
-    void syncfs_enable_callback(const char* err) {
-	    if (!err || err[0]) {
+    void syncfs_enable_callback(const char* err, int declined) {
+        if (declined){
+            jasperengine::Log::warn("the player plays without the saved files the browser did not load: this session stores nothing");
+            JasperEngineWeb::setEnabledIDB(false, true);
+        }else if (!err || err[0]) {
 		    jasperengine::Log::error("Failed to enable IndexedDB: %s", err);
             JasperEngineWeb::setEnabledIDB(false);
 	    }else{
@@ -587,14 +591,19 @@ JasperEngineWeb::JasperEngineWeb(){
 
 }
 
-void JasperEngineWeb::setEnabledIDB(bool enabledIDB){
+void JasperEngineWeb::setEnabledIDB(bool enabledIDB, bool declined){
     JasperEngineWeb::enabledIDB = enabledIDB;
+    declinedIDB = declined;
     // the restore from IndexedDB is over, whether it worked or not
     JasperEngineWeb::loadedIDB = true;
 }
 
 bool JasperEngineWeb::isUserDataLoaded(){
     return loadedIDB;
+}
+
+bool JasperEngineWeb::isUserDataKept(){
+    return !declinedIDB;
 }
 
 int JasperEngineWeb::getScreenWidth(){
@@ -719,6 +728,7 @@ int JasperEngineWeb::init(int argc, char **argv){
 
     syncDueTime = 0.0;
     enabledIDB = false;
+    declinedIDB = false;
     loadedIDB = false;
     EM_ASM(
 		FS.mkdir('/datafs');
@@ -729,7 +739,7 @@ int JasperEngineWeb::init(int argc, char **argv){
         Module.jasperengineUserData.restore(UTF8ToString($0), function() {
             ccall('jasper_web_user_data_loaded', null);
         }, function(err) {
-            ccall('syncfs_enable_callback', null, ['string'], [err ? (err.message || String(err)) : ""]);
+            ccall('syncfs_enable_callback', null, ['string', 'number'], [err ? (err.message || String(err)) : "", err && err.declined ? 1 : 0]);
         });
     }, jasperengine::platformConfig().storageId.c_str());
     // the page closes without another frame: what is not stored yet goes now
@@ -1001,7 +1011,7 @@ bool JasperEngineWeb::flushFileSystem(){
     if (enabledIDB)
         syncFileSystemNow();
 
-    return true;
+    return !declinedIDB;
 }
 
 // The page is hidden or closing: files written in the last half second (and the settings the pause

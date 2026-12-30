@@ -30,6 +30,7 @@ private:
     // when the files written since the last store go to IndexedDB (emscripten_get_now; 0: none)
     static double syncDueTime;
     static bool enabledIDB;
+    static bool declinedIDB;
     static bool loadedIDB;
     // the project waits for the IndexedDB restore
     static bool projectStarted;
@@ -95,7 +96,8 @@ public:
 
     JasperEngineWeb();
 
-    static void setEnabledIDB(bool enabledIDB);
+    // declined: the player started without the stored files, so this session stores nothing
+    static void setEnabledIDB(bool enabledIDB, bool declined = false);
     // IndexedDB holds the user data (false: private mode, storage disabled; saves last the session)
     static bool isEnabledIDB() { return enabledIDB; }
     static bool hasProjectStarted() { return projectStarted; }
@@ -146,6 +148,7 @@ public:
     virtual bool syncFileSystem() override;
     virtual bool flushFileSystem() override;
     virtual bool isUserDataLoaded() override;
+    virtual bool isUserDataKept() override;
 
     virtual std::string getStringForKey(const char *key, const std::string& defaultValue) override;
     virtual void setStringForKey(const char* key, const std::string& value) override;

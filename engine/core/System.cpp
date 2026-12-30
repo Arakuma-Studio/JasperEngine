@@ -452,6 +452,10 @@ bool System::isUserDataLoaded(){
     return true;
 }
 
+bool System::isUserDataKept(){
+    return true;
+}
+
 void System::excludeFromBackup(const std::string&){
 }
 
