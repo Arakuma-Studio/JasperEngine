@@ -99,6 +99,7 @@ public:
     MicrophonePermission permission = MicrophonePermission::Undetermined;
     MicrophonePermission answer = MicrophonePermission::Granted;
     bool asked = false;
+    bool asksOnce = true;
     bool real = true;
     bool lost = false;
     MicrophoneBuffer* buffer = nullptr;
@@ -112,7 +113,9 @@ public:
     void requestPermission() override {
         calls.request++;
         asked = true;
+        permission = MicrophonePermission::Undetermined;
     }
+    bool needsSettings() override { return asksOnce && MicrophoneBackend::needsSettings(); }
     std::vector<std::string> getDevices() override {
         calls.devices++;
         return {"Fake"};
@@ -235,6 +238,34 @@ TEST_F(MicrophoneTest, PromptGrantedThenRecords) {
     EXPECT_NEAR(SoundPool::getLength(SoundPool::loadClip("microphone:part").data.get()), 0.05, 1e-6);
     EXPECT_TRUE(Microphone::releaseClip("part"));
     EXPECT_EQ(SoundPool::loadClip("microphone:part").state, ResourceLoadState::Failed);
+}
+
+TEST_F(MicrophoneTest, ARefusalTheSystemAsksAgainAfterIsAskedAgain) {
+    Microphone::setDeclared(true);
+    fake->asksOnce = false;
+    std::vector<std::string> answers;
+    auto ask = [&](MicrophonePermission answer) {
+        fake->answer = answer;
+        Microphone::requestPermission([&](bool, MicrophonePermission permission) {
+            answers.push_back(std::string(Microphone::permissionName(permission)) + (Microphone::needsSettings() ? " settings" : ""));
+        });
+        // its answer is the new one, not the refusal it asks about
+        Microphone::update(1.0 / 60.0);
+        fake->answerPrompt();
+        Microphone::update(1.0 / 60.0);
+    };
+    ask(MicrophonePermission::Denied);
+    ask(MicrophonePermission::Denied);
+    EXPECT_EQ(calls.request, 2);
+    // the second refusal is the last question
+    fake->asksOnce = true;
+    ask(MicrophonePermission::Denied);
+    EXPECT_EQ(calls.request, 2);
+    EXPECT_EQ(answers, (std::vector<std::string>{"denied", "denied", "denied settings"}));
+    EXPECT_TRUE(Microphone::getStatus().needsSettings);
+
+    fake->permission = MicrophonePermission::Granted;
+    EXPECT_FALSE(Microphone::needsSettings());
 }
 
 TEST_F(MicrophoneTest, DeniedAnswersFalseAndNothingRecords) {

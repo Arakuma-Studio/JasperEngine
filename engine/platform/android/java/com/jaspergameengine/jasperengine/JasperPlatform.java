@@ -602,14 +602,41 @@ public final class JasperPlatform {
 	// to onRequestPermissionsResult, and the native side reads it back through getMicrophonePermission.
 	private static final int MICROPHONE_REQUEST = 0x4A45;
 	private static final String MICROPHONE_ASKED = "jasperengine.microphone.asked";
+	private static final String MICROPHONE_BLOCKED = "jasperengine.microphone.blocked";
+	// An answer this soon is Android's own: nobody reads and refuses a question in it
+	private static final long NO_QUESTION_MS = 400;
 	private static volatile boolean microphoneRequestPending = false;
+	private static boolean microphoneRationaleBefore;
+	private static long microphoneRequestTime;
+
+	// shouldShowRequestPermissionRationale: refused, and Android still asks
+	private static boolean microphoneRationale(Activity activity) {
+		return androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(activity, android.Manifest.permission.RECORD_AUDIO);
+	}
+
+	private static void setMicrophoneBlocked(Activity activity, boolean blocked) {
+		android.content.SharedPreferences preferences = activity.getPreferences(Context.MODE_PRIVATE);
+		if (preferences.getBoolean(MICROPHONE_BLOCKED, false) != blocked) {
+			preferences.edit().putBoolean(MICROPHONE_BLOCKED, blocked).apply();
+		}
+	}
 
 	// 0 undetermined (never asked, or the prompt is up), 1 granted, 2 denied
 	public static int getMicrophonePermission(Activity activity) {
 		if (androidx.core.content.ContextCompat.checkSelfPermission(activity, android.Manifest.permission.RECORD_AUDIO)
-				== PackageManager.PERMISSION_GRANTED) return 1;
+				== PackageManager.PERMISSION_GRANTED) {
+			// granted in the settings; taken back later (unused for months, "Only this time"), Android asks again
+			setMicrophoneBlocked(activity, false);
+			return 1;
+		}
 		if (microphoneRequestPending) return 0;
 		return activity.getPreferences(Context.MODE_PRIVATE).getBoolean(MICROPHONE_ASKED, false) ? 2 : 0;
+	}
+
+	// Denied, and Android answers a request without showing the question
+	public static boolean microphoneNeedsSettings(Activity activity) {
+		return getMicrophonePermission(activity) == 2 && !microphoneRationale(activity)
+				&& activity.getPreferences(Context.MODE_PRIVATE).getBoolean(MICROPHONE_BLOCKED, false);
 	}
 
 	public static void requestMicrophonePermission(final Activity activity) {
@@ -618,6 +645,8 @@ public final class JasperPlatform {
 		activity.runOnUiThread(new Runnable() {
 			@Override public void run() {
 				try {
+					microphoneRationaleBefore = microphoneRationale(activity);
+					microphoneRequestTime = android.os.SystemClock.uptimeMillis();
 					androidx.core.app.ActivityCompat.requestPermissions(activity,
 							new String[] {android.Manifest.permission.RECORD_AUDIO}, MICROPHONE_REQUEST);
 				} catch (RuntimeException e) {
@@ -628,10 +657,18 @@ public final class JasperPlatform {
 		});
 	}
 
-	// MainActivity forwards every result; only the microphone's request is ours
+	// MainActivity forwards every result; only the microphone's request is ours. No rationale after a refusal
+	// means Android asks no more, or that the question was dismissed, which leaves it as it was: it asks no
+	// more when there was a rationale before (this was the second refusal) or when no question was shown.
 	public static void onRequestPermissionsResult(Activity activity, int requestCode) {
 		if (requestCode != MICROPHONE_REQUEST) return;
+		final long took = android.os.SystemClock.uptimeMillis() - microphoneRequestTime;
+		final boolean granted = androidx.core.content.ContextCompat.checkSelfPermission(activity, android.Manifest.permission.RECORD_AUDIO)
+				== PackageManager.PERMISSION_GRANTED;
+		final boolean blocked = !granted && !microphoneRationale(activity) && (microphoneRationaleBefore || took < NO_QUESTION_MS);
+		setMicrophoneBlocked(activity, blocked);
 		activity.getPreferences(Context.MODE_PRIVATE).edit().putBoolean(MICROPHONE_ASKED, true).apply();
 		microphoneRequestPending = false;
+		Log.i(TAG, "microphone permission: " + (granted ? "granted" : blocked ? "denied, Android asks no more" : "denied") + " after " + took + " ms");
 	}
 }

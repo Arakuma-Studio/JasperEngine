@@ -34,7 +34,10 @@ namespace jasperengine {
         virtual ~MicrophoneBackend() = default;
 
         virtual MicrophonePermission getPermission() = 0;
-        // shows the OS prompt when the permission is Undetermined; the answer is getPermission's later
+        // The permission is Denied and the OS shows its prompt no more: only its settings change it. Android
+        // asks again after a first refusal; the other systems ask once
+        virtual bool needsSettings() { return getPermission() == MicrophonePermission::Denied; }
+        // shows the OS prompt; the permission is Undetermined until the answer, then getPermission's
         virtual void requestPermission() = 0;
         // the devices' names, the default first
         virtual std::vector<std::string> getDevices() = 0;

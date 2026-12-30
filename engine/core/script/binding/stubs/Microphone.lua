@@ -2,7 +2,8 @@
 -- Hand-written shapes of the Microphone's arguments (engine/core/script/binding/AudioClassesLua.cpp,
 -- docs/specs/microphone-capture.md), appended to the generated stubs. Rules: docs/mcp/guide/audio.md.
 
----The microphone permission: requestPermission asks when "undetermined"; "not_declared" until Project
+---The microphone permission: requestPermission asks when "undetermined", and again when "denied" unless
+---Microphone.needsSettings; "not_declared" until Project
 ---Settings > Player > Microphone Usage Description is set; "unavailable" where there is no microphone API
 ---@alias MicrophonePermission "granted"|"denied"|"undetermined"|"not_declared"|"unavailable"
 

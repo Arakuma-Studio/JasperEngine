@@ -464,7 +464,9 @@ void LuaBinding::registerAudioClasses(lua_State* L) {
         .beginClass<Microphone>("Microphone")
         // "granted", "denied", "undetermined" (requestPermission asks), "not_declared" or "unavailable"
         .addStaticProperty("permission", +[]() { return std::string(Microphone::permissionName(Microphone::getPermission())); })
-        // Shows the OS prompt when undetermined; the function(granted, permission) runs on a later frame
+        // The permission is denied and the system no longer asks: the player changes it in its settings
+        .addStaticProperty("needsSettings", &Microphone::needsSettings)
+        // Shows the OS prompt when it still can; the function(granted, permission) runs on a later frame
         .addStaticFunction("requestPermission", &luaMicrophoneRequestPermission)
         // The microphones' names, the default first; empty until the permission is granted
         .addStaticProperty("devices", &luaMicrophoneDevices)
