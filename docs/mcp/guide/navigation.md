@@ -46,7 +46,7 @@ Bake and check a level:
   `error_code` (`nothing_collected`, `too_large`, `busy`, `tile_failed`, ...) and a `hint`.
   Warnings include Recast's own (`tile (x, y): ...`, for example "Heightfield has too many
   layers" when more than 63 floors stack in one column) and range warnings (a surface taller than
-  a tile's 8191 voxels); the bake still succeeds.
+  a tile's 8191 voxels, or more than 512 tiles, the mobile and web budget); the bake still succeeds.
 - A failed bake (refused, a tile that failed, or the save) fails the job with the reason and logs
   one Console error `NavMeshSurface '<name>': <reason>`. `get_navigation_info`'s `last_bake` keeps
   the session's outcome (`ok`, `cancelled`, `error`, `warnings`) until a bake succeeds (the

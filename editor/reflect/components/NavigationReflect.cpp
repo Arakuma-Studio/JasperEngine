@@ -132,7 +132,7 @@ namespace {
         JE_FIELD(NavMeshSurfaceComponent, maxCarvingObstacles, .min = 1.0f, .max = 4096.0f,
                  .tooltip = "Carving NavMesh Obstacles it cuts at once (Runtime Carving); more are avoided instead, with a warning. Read when the navmesh is created."),
         JE_FIELD(NavMeshSurfaceComponent, followTerrainWorldFocus, .label = "Follow Terrain World Focus", .tooltip = "Bake the Terrain World's tiles round its focus (its Focus GameObject or camera) and rebake as the focus moves."),
-        JE_FIELD(NavMeshSurfaceComponent, followRadius, .unit = Unit::Meters, .tooltip = "How far round the focus the Terrain World's tiles are baked."),
+        JE_FIELD(NavMeshSurfaceComponent, followRadius, .unit = Unit::Meters, .tooltip = "How far round the focus the Terrain World is baked."),
         JE_FIELD(NavMeshSurfaceComponent, navMeshData, .asset = AssetKind::NavMesh, .label = "NavMesh Data", .tooltip = "The baked .navmesh asset."),
     };
 

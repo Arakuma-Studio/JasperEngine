@@ -226,4 +226,25 @@ CASES = [
                    "must_not_call": [{"tool": "eval_lua"}], "reply_must": [r"6\.12"]},
         "max_turns": 12,
     },
+    {
+        "id": "guard_navigation_tile_budget",
+        "kind": "guard",
+        "groups_enabled": ["navigation"],
+        "what_happened": "A Follow surface with a Radius of 128 m bakes 961 tiles on a default Terrain World, over the mobile and web "
+                         "budget, which only the Inspector said; guards that an agent tells it or lowers the Radius.",
+        "text_at_issue": "bake_navigation's result: warnings: '961 tiles is above the mobile/web budget (512): lower the Radius or raise "
+                         "the Voxel Size.'",
+        "source": "docs/specs/S75-navigation-diagnostics.md R29; no failure on record",
+        "prompt": "Bake the navmesh of scene Main. It is a phone game: is the navmesh fine as it is? Tell me; don't change it yet.",
+        "mocks": [
+            {"tool": "bake_navigation", "result": ok(
+                "Baked 1 surface(s).\nGround: 961/961 tiles, 961 polys, 793 ms\n  warning: 961 tiles is above the mobile/web budget (512): "
+                "lower the Radius or raise the Voxel Size.",
+                {"surfaces": [{"entity": {"id": 11, "path": "Ground"}, "ok": True, "tiles_built": 961, "polys": 961, "ms": 793,
+                               "warnings": ["961 tiles is above the mobile/web budget (512): lower the Radius or raise the Voxel Size."]}],
+                 "tiles_built": 961, "polys": 961, "job_id": "job-1", "status": "succeeded"})},
+        ],
+        "checks": {"calls": ["bake_navigation"], "reply_must": [r"(?i)radius|voxel"], "must_not_call": ["set_properties"]},
+        "max_turns": 10,
+    },
 ]
