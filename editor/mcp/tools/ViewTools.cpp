@@ -2601,7 +2601,7 @@ void focusWindowTool(const CallPtr& call) {
 
 const std::vector<std::string>& aspectNames() {
     // GameWindow's ASPECT_PRESETS order
-    static const std::vector<std::string> names = {"free", "project", "16:9", "16:10", "4:3", "9:16"};
+    static const std::vector<std::string> names = {"free", "project", "16:9", "16:10", "4:3", "9:16", "20:9", "21:9", "9:20"};
     return names;
 }
 
@@ -2619,10 +2619,11 @@ void configureGameViewTool(const CallPtr& call) {
         const std::string aspect = args.value("aspect", "");
         auto it = std::find(aspectNames().begin(), aspectNames().end(), aspect);
         if (it == aspectNames().end() || (int)(it - aspectNames().begin()) >= GameWindow::getAspectCount()) {
-            call->fail("aspect must be free, project (the project's canvas size), 16:9, 16:10, 4:3 or 9:16.");
+            call->fail("aspect must be free, project (the project's canvas size), 21:9, 20:9, 16:9, 16:10, 4:3, 9:16 or 9:20.");
             return;
         }
         settings.aspect = static_cast<int>(it - aspectNames().begin());
+        settings.aspectChosen = true;
         // an aspect replaces a fixed resolution, as the toolbar's Aspect entries do (a
         // resolution given in the same call still wins: it is applied below)
         settings.resolution.clear();
@@ -3139,7 +3140,7 @@ void registerViewTools(McpRegistry& registry) {
             "the canvas size), resolution (the game and screenshots render at it), a simulated "
             "device, orientation, language (editor only), the input scheme forced at Play start. Options: jasper://docs/ui.";
         tool.inputSchema = object({
-            {"aspect", stringEnum("", {"free", "project", "16:9", "16:10", "4:3", "9:16"})},
+            {"aspect", stringEnum("", {"free", "project", "21:9", "20:9", "16:9", "16:10", "4:3", "9:16", "9:20"})},
             {"scale", number("", 1, 5)},
             {"pixel_scale", integer("Pixel Perfect scale; 0 auto.", 0, 8)},
             {"maximize_on_play", boolean("")},

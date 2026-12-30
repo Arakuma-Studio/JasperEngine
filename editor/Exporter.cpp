@@ -33,6 +33,7 @@
 #include "audio/SoundEventDocument.h"
 #include "dataasset/DataAssets.h"
 #include "util/ProjectChecks.h"
+#include "util/ScreenShapes.h"
 
 #include "audio/AudioCredits.h"
 #include "audio/AudioImport.h"
@@ -3075,6 +3076,24 @@ bool editor::Exporter::waitForAssetIdentities() {
     return true;
 }
 
+void editor::Exporter::warnScreenShapes() {
+    const std::vector<std::string> platforms = exportPlatformNames();
+    const bool phones = std::any_of(platforms.begin(), platforms.end(), [](const std::string& name) { return name == "android" || name == "ios"; });
+    // A phone, a tablet or a browser on one has these shapes: its players meet UI that is off the screen. On a
+    // computer few do, and what a cutout covers is still on the screen: a note
+    const bool handheld = platforms.size() == 1 && (phones || platforms.front() == "web");
+    for (SceneProject& sceneProject : project->getScenes()) {
+        if (!sceneProject.scene || !sceneProject.inBuild || !shipsScene(sceneProject.id)) continue;
+        const std::vector<screenshapes::Problem> problems = screenshapes::check(project, &sceneProject, phones);
+        if (problems.empty()) continue;
+        const std::string text = screenshapes::summary(sceneProject, problems);
+        if (handheld && std::any_of(problems.begin(), problems.end(), [](const screenshapes::Problem& problem) { return problem.outside(); }))
+            warn("W-UI-SCREEN-SHAPES", text);
+        else
+            note(text);
+    }
+}
+
 bool editor::Exporter::loadAndCookAllScenes() {
     setProgress("Cooking scenes...", 0.1f);
     holdForTest();
@@ -3223,6 +3242,9 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     imported = false;
                 }
             }
+            // the UI on other screens than the canvas's shape; after the cook, which reads the layouts it
+            // tries and puts back
+            if (imported) warnScreenShapes();
             // the C++ scripts the build compiles (scene_scripts.cpp)
             buildCppScripts = project->scripts().getBuildCppScripts();
 

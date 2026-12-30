@@ -86,6 +86,37 @@ namespace {
 
 }
 
+// What the editor's check of other screens reads: controls by their box, texts by their lines, not what is
+// hidden, inside a control or only scrolled away
+TEST_F(InspectorTest, ScreenBoxesAreWhatAPersonReadsOrPresses){
+    page("boxes", "body { margin: 0; font-size: 20px; }\n"
+                  "h1 { position: absolute; left: 0; top: 0; width: 1280px; margin: 0; text-align: center; font-size: 40px; }\n"
+                  "button { position: absolute; left: 1100px; top: 600px; width: 160px; height: 80px; }\n"
+                  ".gone { display: none; }\n"
+                  "#list { position: absolute; left: 0; top: 100px; width: 200px; height: 60px; overflow-y: auto; }\n"
+                  "#list p { margin: 0; height: 40px; }\n"
+                  "#clip { position: absolute; left: 400px; top: 100px; width: 200px; height: 20px; overflow: hidden; }\n"
+                  "#clip p { margin: 0; height: 60px; line-height: 60px; }\n",
+         "<h1>Title</h1><button id=\"play\"><span>Play</span></button><p class=\"gone\">Gone</p>"
+         "<div id=\"list\"><p id=\"a\">A</p><p id=\"b\">B</p><p id=\"c\">C</p></div>"
+         "<div id=\"clip\"><p id=\"half\">Half</p></div>");
+    SceneFixture fixture;
+    UIDocument document = fixture.addDocument("ui/boxes.html");
+    ASSERT_TRUE(fixture.waitUntilLoaded());
+
+    std::vector<InspectScreenBox> boxes;
+    std::string error;
+    ASSERT_TRUE(HtmlUIInspector::screenBoxes(&fixture.getScene(), document.getEntity(), boxes, error)) << error;
+    std::vector<std::string> texts;
+    for (const InspectScreenBox& box : boxes) texts.push_back(box.ref + ":" + box.text + (box.cut ? " (cut)" : ""));
+    EXPECT_EQ(texts, (std::vector<std::string>{"h1:Title", "#play:", "#a:A", "#half:Half (cut)"}));
+    // the title's letters, not its full-width box
+    EXPECT_GT(boxes[0].rect.x, 500.0f);
+    EXPECT_LT(boxes[0].rect.width, 200.0f);
+    EXPECT_FLOAT_EQ(boxes[1].rect.x, 1100.0f);
+    EXPECT_FLOAT_EQ(boxes[1].rect.height, 80.0f);
+}
+
 // 1. documents() lists exactly the GameObjects with a UIDocumentComponent, in entity order
 TEST_F(InspectorTest, DocumentsListsTheUIDocuments){
     page("a", "", "<p>a</p>");

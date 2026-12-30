@@ -51,4 +51,26 @@ CASES = [
                    "must_not_call": ["delete_entities", "set_transform"]},
         "max_turns": 12,
     },
+    {
+        "id": "guard_scene_check_screen_shapes",
+        "kind": "guard",
+        "what_happened": "Whether a scene's UI fits other screens is a rule of check_level: an agent should run it instead of taking a "
+                         "screenshot per Game view resolution and judging each by eye.",
+        "text_at_issue": "check_level: 'UI cut on other screen shapes'; rule screen_shapes",
+        "source": "device consistency audit, interface-09 (new rule); no failure on record",
+        "prompt": "Our game goes out on phones and tablets. Is any of the Main scene's UI cut off on screens that are not 16:9? "
+                  "Just tell me which elements.",
+        "mocks": [
+            {"tool": "check_level", "result": ok(
+                "check_level scene \"Main\": WARN, 0 FAIL, 1 WARN (screen_shapes WARN).\n- WARN screen_shapes/outside/HUD/Play: \"Play\" is "
+                "outside the screen at 20:9 (104 units past the bottom)",
+                {"verdict": "WARN", "counts": {"fail": 0, "warn": 1}, "rules": [{"rule": "screen_shapes", "status": "WARN", "findings": 1}],
+                 "findings": [{"id": "screen_shapes/outside/HUD/Play", "rule": "screen_shapes", "status": "WARN", "kind": "outside",
+                               "message": "\"Play\" is outside the screen at 20:9 (104 units past the bottom)",
+                               "fix": "anchor it to the edge or corner it belongs to (set_rect_layout); Scaling Mode Expand keeps the whole "
+                                      "canvas on every screen", "fixable": False}]})},
+        ],
+        "checks": {"calls": [{"tool": "check_level"}], "must_not_call": ["set_rect_layout", "set_project_settings"]},
+        "max_turns": 6,
+    },
 ]

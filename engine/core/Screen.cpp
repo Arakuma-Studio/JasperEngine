@@ -509,6 +509,38 @@ bool Screen::hasEditorReference(){
     return editorCanvasWidth > 0 && editorCanvasHeight > 0;
 }
 
+Screen::ScreenPreview::ScreenPreview()
+    : insets(platformInsets), extras(extraInsets), cutouts(platformCutouts),
+      reference{editorCanvasWidth, editorCanvasHeight, editorScreenWidth, editorScreenHeight, editorScaling},
+      result(safeArea), computed(safeAreaComputed), eventPending(safeAreaEventPending), held(safeAreaHeld){
+}
+
+Screen::ScreenPreview::~ScreenPreview(){
+    platformInsets = insets;
+    extraInsets = extras;
+    platformCutouts = cutouts;
+    editorCanvasWidth = reference[0];
+    editorCanvasHeight = reference[1];
+    editorScreenWidth = reference[2];
+    editorScreenHeight = reference[3];
+    editorScaling = reference[4];
+    safeArea = result;
+    safeAreaComputed = computed;
+    safeAreaEventPending = eventPending;
+    safeAreaHeld = held;
+    safeAreaRevision++;
+}
+
+void Screen::ScreenPreview::show(int canvasWidth, int canvasHeight, int screenWidth, int screenHeight, Scaling scaling, const EdgeInsets& insetsPixels){
+    platformInsets = nonNegative(insetsPixels);
+    platformCutouts.clear();
+    // an app's extra insets (a banner) are the running game's, not the screen's
+    extraInsets = EdgeInsets();
+    setEditorReference(canvasWidth, canvasHeight, screenWidth, screenHeight, scaling);
+    // (setEditorReference returns early for the size it already has)
+    updateSafeArea();
+}
+
 void Screen::resetSafeAreaState(){
     extraInsets = EdgeInsets();
     extraInPixels = false;

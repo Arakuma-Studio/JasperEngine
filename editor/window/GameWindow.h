@@ -230,6 +230,9 @@ namespace jasperengine::editor {
         // sets them as if picked there (MCP configure_game_view)
         const GameViewSettings& getSettings();
         void applySettings(const GameViewSettings& newSettings);
+        // A project was just made: the view shows its canvas's shape instead of the panel's (Free
+        // Aspect), unless the user chose an aspect before
+        void startNewProject();
         // Maximize On Play (F11, Edit > Maximize On Play, the toolbar): the saved setting, acting
         // at once during Play
         void toggleMaximizeOnPlay();

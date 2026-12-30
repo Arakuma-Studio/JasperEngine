@@ -638,6 +638,8 @@ namespace jasperengine::editor {
         bool swapStagingIntoPlace();
         void discardStaging();
         void warn(const std::string& code, const std::string& message);
+        // for the build's report and the Console; a project that fails on warnings does not fail on it
+        void note(const std::string& message);
         // W-SCRIPT-SHADER-VARIANTS: a compiled game or a source export without the runtime shader
         // compiler, whose scripts can make objects drawn with variants it may not carry
         void warnScriptShaderVariants();
@@ -764,6 +766,10 @@ namespace jasperengine::editor {
         // Test hook (JASPER_TEST_EXPORT_HOLD=<path>): waits before the scenes are read while <path> exists
         void holdForTest();
         bool loadAndCookAllScenes();
+        // UI that is on the project's canvas and not on a 20:9, 16:9 or 4:3 screen (util/ScreenShapes.h):
+        // one line per scene, W-UI-SCREEN-SHAPES where the target's
+        // players will meet it and a note elsewhere. Main thread, the scenes loaded
+        void warnScreenShapes();
         // its first step: returns once `waiting` (reloads waiting for their model cook) is 0, or on cancel
         void waitForModelCooks(const std::function<int()>& waiting);
         bool waitForAssetIdentities();
