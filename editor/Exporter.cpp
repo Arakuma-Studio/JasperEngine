@@ -3633,35 +3633,44 @@ bool editor::Exporter::writeCompiledContent() {
     return writeGameConfig();
 }
 
-// A scene of the build whose file cannot be read stops it: the game would miss a whole scene. With
-// Allow Missing Assets the build goes on without it, as with any other missing asset
+// A scene of the build whose file cannot be read. The project lists it and could not load it when it opened (a build
+// from the command line): the build has always gone on without it. The project has it and its file was damaged or
+// deleted since: the build stops, or goes on without it with Allow Missing Assets, as with any other missing asset
 bool editor::Exporter::leaveOutUnreadableScenes(std::string& error) {
     std::string named;
     std::vector<uint32_t> unreadable;
-    auto name = [&named](const std::string& scene) { named += (named.empty() ? "" : ", ") + scene; };
+    auto name = [&named](const fs::path& file) { named += (named.empty() ? "" : ", ") + FileUtils::pathToGenericUtf8(file); };
     for (const SceneProject& scene : project->getScenes()) {
         if (scene.filepath.empty() || scene.scene || !scene.inBuild || !shipsScene(scene.id)) continue;
         unreadable.push_back(scene.id);
-        name(FileUtils::pathToGenericUtf8(scene.filepath));
+        name(scene.filepath);
     }
-    // what the project lists and could not load when it opened; a Scene List names the scenes the project has
-    if (shippedScenes.empty())
-        for (const auto& [position, path] : project->getUnresolvedScenes()) name(FileUtils::pathToGenericUtf8(path));
-    if (named.empty()) return true;
-    if (!config.allowMissingAssets) {
+    if (!unreadable.empty() && !config.allowMissingAssets) {
         error = "Scenes of the build that cannot be read: " + named +
                 ". Restore them or remove them from Scenes In Build, or export without them (Allow Missing Assets).";
         return false;
     }
-    warn("W-SCENE-UNREADABLE", "The build is without the scenes that cannot be read (Allow Missing Assets): " + named);
-    if (unreadable.empty()) return true;
+    // (a Scene List names scenes the project has, and stops the build itself)
     if (shippedScenes.empty())
-        for (const SceneProject& scene : project->getScenes())
-            if (scene.inBuild) shippedScenes.insert(scene.id);
-    for (uint32_t id : unreadable) shippedScenes.erase(id);
-    if (!shippedScenes.empty()) return true;
-    error = "No scene of the build can be read: " + named;
-    return false;
+        for (const auto& [position, path] : project->getUnresolvedScenes()) name(path);
+    if (named.empty()) return true;
+    if (!unreadable.empty()) {
+        if (shippedScenes.empty())
+            for (const SceneProject& scene : project->getScenes())
+                if (scene.inBuild) shippedScenes.insert(scene.id);
+        for (uint32_t id : unreadable) shippedScenes.erase(id);
+        if (shippedScenes.empty()) {
+            error = "No scene of the build can be read: " + named;
+            return false;
+        }
+    }
+    std::string line = "The build is without the scenes that cannot be read: " + named + ".";
+    const uint32_t chosen = chosenStartScene();
+    const uint32_t start = shippedStartScene();
+    if (const SceneProject* first = project->getScene(start); first && chosen != 0 && start != chosen && !bundleCook)
+        line += " The start scene is not in the build: the game starts with \"" + first->name + "\".";
+    warn("W-SCENE-UNREADABLE", line);
+    return true;
 }
 
 bool editor::Exporter::checkMissingAssets() {

@@ -335,8 +335,25 @@ async def test_what_a_build_leaves_out_is_in_its_warnings(ed: Editor):
     game = json.loads((out / "project" / "content" / "game.json").read_text())
     names = [scene["name"] for scene in game["scenes"]]
     ed.check("Main" in names and "Broken" not in names, f"the game lists what ships: {names}")
+
+    # a project opened with the damaged scene in its list (a build from the command line) has always built without it;
+    # when it was the start scene, the game starts with the next one
     broken.write_text(saved)
+    await ed.call("edit_build_scenes", action="set_start", scene="scenes/Broken.scene")
+    still = ed.scratch.root / "left-out-project"
+    shutil.copytree(ed.project, still, symlinks=True, ignore=shutil.ignore_patterns("*.je-tmp", ".git"))
     await ed.call("edit_build_scenes", action="remove", scene="scenes/Broken.scene")
+    (still / broken.relative_to(ed.project)).write_text("id: [not yaml\n")
+    async with Editor(project=still, label="left-out") as opened:
+        out = opened.scratch.root / "export-left-out"
+        job = await source_export(opened, out)
+        opened.check_eq(job["status"], "succeeded", f"without Allow Missing Assets: {job.get('message')}")
+        warned = {w["code"]: w["message"] for w in job["result"]["warnings"]}
+        game = json.loads((out / "project" / "content" / "game.json").read_text())
+        opened.check_eq([s["name"] for s in game["scenes"] if s["id"] == game["startScene"]], ["Main"])
+        opened.check("Broken" not in [s["name"] for s in game["scenes"]], f"{game['scenes']}")
+        opened.check_in("scenes/Broken.scene", warned.get("W-SCENE-UNREADABLE", ""), f"{warned}")
+        opened.check_in('the game starts with "Main"', warned["W-SCENE-UNREADABLE"], "not with the scene the developer chose")
 
 
 def tiny_png() -> bytes:

@@ -356,6 +356,10 @@ namespace jasperengine::editor {
         bool shipsScene(uint32_t sceneId) const { return shippedScenes.empty() || shippedScenes.count(sceneId) > 0; }
         // the profile's start scene, else the first it lists; 0 without a Scene List
         uint32_t profileStartScene() const;
+        // the scene the developer chose to start with (the profile's, the build's, the project's; 0: none), and the
+        // one the game starts with: that one, else the first scene the build ships, as game.json falls back to
+        uint32_t chosenStartScene() const;
+        uint32_t shippedStartScene() const;
         // a path under the project, project-relative and generic ("" outside it), for the content filter
         std::string projectRelativeForFilter(const fs::path& absolute) const;
         // the project-relative prefix of a folder's paths ("assets/", "" for the project root)
@@ -863,8 +867,10 @@ namespace jasperengine::editor {
         bool writeResolvedTileRules(const fs::path& source, const fs::path& destination);
         // S04: a reference of the build's scenes (and the prefabs and materials they use) that
         // resolves to no asset fails the export, listing each one, unless allowMissingAssets
-        bool leaveOutUnreadableScenes(std::string& error);
         bool checkMissingAssets();
+        // W-SCENE-UNREADABLE: the build goes on without the scenes whose files cannot be read. False: one the project
+        // has loaded before cannot be read now, without allowMissingAssets
+        bool leaveOutUnreadableScenes(std::string& error);
         // S04: assetmap.bin at the exported assets root, the runtime's GUID <-> path map
         bool writeAssetMap();
         // S95 REQ-24: je-dataassets.json at the exported assets root (the data classes and their

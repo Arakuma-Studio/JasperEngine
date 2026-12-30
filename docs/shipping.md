@@ -114,8 +114,10 @@ something missing.
   by the command line, and in MCP's `warnings[]`, each with a code: what the build leaves out
   (`W-MODULE-SWITCHED-OFF`, `W-DATA-ASSET`, `W-LINKED-FOLDER`), ships as it is (`W-ASSET-UNCOOKED`,
   `W-FONT-UNDECODED`) or could not check (`W-NOT-CHECKED`) is there, not only in the Console.
-- **A scene that cannot be read** (a damaged or deleted file) fails the build, naming it. With Allow
-  Missing Assets the build goes on without that scene and warns `W-SCENE-UNREADABLE`.
+- **A scene that cannot be read** (a damaged or deleted file) is left out with `W-SCENE-UNREADABLE`, which names
+  its file and, when it was the start scene, the scene the game starts with instead. This is what a project
+  opened with that scene in its list does, as a build from the command line. When the file was damaged or
+  deleted after the project opened, the build fails and names it, unless Allow Missing Assets is on.
 
 **D3D11 shaders** ship as bytecode when the build runs on Windows (the game skips compiling them);
 a Windows build made on Linux or macOS ships their HLSL source, which the game compiles when first

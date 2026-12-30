@@ -835,6 +835,22 @@ uint32_t editor::Exporter::profileStartScene() const {
     return profileListedScenes.front();
 }
 
+uint32_t editor::Exporter::chosenStartScene() const {
+    if (const uint32_t start = profileStartScene()) return start;
+    return config.startSceneId != 0 ? config.startSceneId : project->getStartSceneId();
+}
+
+uint32_t editor::Exporter::shippedStartScene() const {
+    const uint32_t chosen = chosenStartScene();
+    uint32_t first = 0;
+    for (const SceneProject& scene : project->getScenes()) {
+        if (!scene.inBuild || !shipsScene(scene.id)) continue;
+        if (scene.id == chosen) return chosen;
+        if (first == 0) first = scene.id;
+    }
+    return first != 0 ? first : chosen;
+}
+
 bool editor::Exporter::writeGameConfig() {
     setProgressRaw("Writing game.json...", 0.78f);
     player::PlayerConfig game;
@@ -1097,16 +1113,8 @@ bool editor::Exporter::writeContentManifest(bool prebuilt, float progress) {
     manifest.method = prebuilt ? "prebuilt" : "compile";
     manifest.backend = config.graphicBackend.empty() ? getCMakeGraphicBackend(*config.selectedBackends.begin()) : normalizeBackend(config.graphicBackend);
     manifest.allowPlayerMismatch = config.allowPlayerMismatch;
-    // the start scene game.json names (writeGameConfig): the first scene when the project's start
-    // scene is none of its scenes (a project.yaml without startScene)
-    manifest.startScene = config.startSceneId != 0 ? config.startSceneId : project->getStartSceneId();
-    {
-        const std::vector<SceneProject>& scenes = project->getScenes();
-        const bool known = std::any_of(scenes.begin(), scenes.end(), [&](const SceneProject& scene) { return scene.id == manifest.startScene && scene.inBuild; });
-        const auto first = std::find_if(scenes.begin(), scenes.end(), [](const SceneProject& scene) { return scene.inBuild; });
-        if (!known && first != scenes.end()) manifest.startScene = first->id;
-    }
-    if (const uint32_t start = profileStartScene()) manifest.startScene = start;
+    // the start scene game.json names (writeGameConfig)
+    manifest.startScene = shippedStartScene();
     if (buildProfile) manifest.buildProfile = buildProfile->name;
     // the modules the content needs (S34 R3): a player without one of them refuses to start
     manifest.modules = prebuilt ? moduleUsage.list() : compiledModules();
