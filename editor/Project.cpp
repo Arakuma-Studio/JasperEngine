@@ -252,6 +252,7 @@
 #include "players/ModuleUsage.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderBuilder.h"
+#include "shader/ShaderSourceOverrides.h"
 #include "shader/ShaderVariantCollector.h"
 #include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
@@ -460,7 +461,7 @@ static const editor::Project* shaderForkReaderProject = nullptr;
 static void installShaderForkReader(const editor::Project* project){
     shaderForkReaderProject = project;
     ShaderManifests::setForkReader([project](const std::string& relativePath, std::string& content) {
-        return project->shaders().readShaderFile(relativePath, content);
+        return ShaderSourceOverrides::readFile(relativePath, content) || project->shaders().readShaderFile(relativePath, content);
     });
 }
 

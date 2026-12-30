@@ -15,6 +15,13 @@ editor::OffscreenDraw editor::drawOffscreen(uint32_t viewId, Framebuffer& target
                                             std::vector<uint8_t>& rgba, std::string& waitingFor,
                                             const std::function<bool(std::string&)>& ready,
                                             const std::function<bool(std::string&)>& after){
+    return drawOffscreenWith(viewId, target, layers, warmed, waitingFor, [&](){ return GraphicUtils::readFramebufferRGBA(&target, rgba); }, ready, after);
+}
+
+editor::OffscreenDraw editor::drawOffscreenWith(uint32_t viewId, Framebuffer& target, const std::vector<Engine::ViewLayer>& layers, bool& warmed,
+                                                std::string& waitingFor, const std::function<bool()>& read,
+                                                const std::function<bool(std::string&)>& ready,
+                                                const std::function<bool(std::string&)>& after){
     if (!Engine::isViewLoaded()){
         waitingFor = "the graphics view";
         return OffscreenDraw::Wait;
@@ -49,7 +56,7 @@ editor::OffscreenDraw editor::drawOffscreen(uint32_t viewId, Framebuffer& target
     if (after && !after(waitingFor)){
         return OffscreenDraw::Wait;
     }
-    if (!GraphicUtils::readFramebufferRGBA(&target, rgba)){
+    if (!read()){
         waitingFor = "the read-back";
         return OffscreenDraw::Wait;
     }

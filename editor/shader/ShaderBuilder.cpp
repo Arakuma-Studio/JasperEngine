@@ -16,6 +16,7 @@
 #include "pool/ShaderPool.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "shader/ShaderManifest.h"
+#include "shader/ShaderSourceOverrides.h"
 #include "util/SHA1.h"
 #include "project/ProjectShaders.h"
 
@@ -179,7 +180,9 @@ ShaderBuildResult editor::ShaderBuilder::buildShader(ShaderKey shaderKey, Projec
     // a library id (an effect of the engine library) is cached like a built-in
     const uint16_t keyCustomId = ShaderPool::getCustomIdFromKey(shaderKey);
     const bool isCustom = keyCustomId != 0 && !ShaderPool::isLibraryCustomShader(keyCustomId);
-    if (project) {
+    // a version under comparison: compiled from the sources it gives, the disk cache left alone
+    const std::shared_ptr<const ShaderSourceOverride> sources = isCustom ? ShaderSourceOverrides::find(ShaderPool::getCustomShaderName(keyCustomId)) : nullptr;
+    if (project && !sources) {
         lock.unlock();
         const std::filesystem::path cachePath = getShaderCachePath(shaderKey);
         const bool fresh = !isCustom || !isCustomCacheStale(shaderKey, project, cachePath);
@@ -208,7 +211,7 @@ ShaderBuildResult editor::ShaderBuilder::buildShader(ShaderKey shaderKey, Projec
 
                 lock.unlock();
                 // Persist cache after build finishes (outside lock).
-                (void)saveShaderDataCache(shaderKey, project, data);
+                if (!sources) (void)saveShaderDataCache(shaderKey, project, data);
 
                 return ShaderBuildResult(data, ResourceLoadState::Finished);
             } catch (const std::exception& e) {
@@ -233,12 +236,12 @@ ShaderBuildResult editor::ShaderBuilder::buildShader(ShaderKey shaderKey, Projec
             lock.unlock();
             // the synchronous compile blocks the main thread (a hang report names it)
             const diag::BusyScope busy("Compiling shader", 120'000);
-            ShaderData data = buildShaderInternal(shaderKey, project, false);
+            ShaderData data = buildShaderInternal(shaderKey, project, false, sources);
             lock.lock();
             shaderDataCache[shaderKey] = data;
             lock.unlock();
 
-            (void)saveShaderDataCache(shaderKey, project, data);
+            if (!sources) (void)saveShaderDataCache(shaderKey, project, data);
 
             return ShaderBuildResult(data, ResourceLoadState::Finished);
         } catch (const std::exception& e) {
@@ -258,8 +261,8 @@ ShaderBuildResult editor::ShaderBuilder::buildShader(ShaderKey shaderKey, Projec
     // a resource being built: counted by Engine::getQueuedResourceCount (the editor's loading state)
     options.tags = jobs::Tag::Asset;
     pendingBuilds[shaderKey] = jobs::submit(
-        [this, shaderKey, project]() {
-            return buildShaderInternal(shaderKey, project, true);
+        [this, shaderKey, project, sources]() {
+            return buildShaderInternal(shaderKey, project, true, sources);
         }, options
     );
 
@@ -317,7 +320,8 @@ void editor::ShaderBuilder::requestShutdown() {
 }
 
 
-ShaderData editor::ShaderBuilder::compileShader(ShaderKey shaderKey, Project* project, ShaderBackend backend, bool trackProgress, bool cancellable){
+ShaderData editor::ShaderBuilder::compileShader(ShaderKey shaderKey, Project* project, ShaderBackend backend, bool trackProgress, bool cancellable,
+                                                const std::shared_ptr<const ShaderSourceOverride>& sources){
     if (cancellable && shutdownRequested) {
         throw std::runtime_error("Shutdown requested");
     }
@@ -339,7 +343,15 @@ ShaderData editor::ShaderBuilder::compileShader(ShaderKey shaderKey, Project* pr
             if (customShader.empty()) {
                 setupError = "Unknown custom shader id";
             } else {
-                custom = resolveCustomSources(project, customShader, ShaderPool::getShaderTypeFromKey(shaderKey));
+                if (sources) {
+                    auto given = std::make_shared<CustomSourceSnapshot>();
+                    given->sources = ShaderVariantCompiler::resolveCustomShaderSources(customShader, [&sources](const std::string& path, std::string& content) {
+                        return sources->read(path, content);
+                    }, ShaderPool::getShaderTypeFromKey(shaderKey));
+                    custom = given;
+                } else {
+                    custom = resolveCustomSources(project, customShader, ShaderPool::getShaderTypeFromKey(shaderKey));
+                }
                 if (!custom->sources.valid) {
                     setupError = custom->sources.error.empty() ? "Could not resolve custom shader sources" : custom->sources.error;
                 }
@@ -370,7 +382,8 @@ ShaderData editor::ShaderBuilder::compileShader(ShaderKey shaderKey, Project* pr
     std::string error;
     std::string compileLog;
     if (!ShaderVariantCompiler::compile(shaderKey, backend, custom ? &custom->sources : nullptr,
-                                        shaderData, &error, &compileLog, progress, cancelled)) {
+                                        shaderData, &error, &compileLog, progress, cancelled,
+                                        sources ? sources->filter : ShaderVariantCompiler::SpirvFilterFn())) {
         if (cancellable && shutdownRequested) {
             throw std::runtime_error("Shutdown requested");
         }
@@ -380,10 +393,11 @@ ShaderData editor::ShaderBuilder::compileShader(ShaderKey shaderKey, Project* pr
         // the GLSL compiler log goes to the output window, where the details otherwise
         // only reach stderr/app output
         const char* failure = (error == "Error cross-compiling") ? "cross-compile" : "compile";
-        Out::error("Shader %s (%s) failed to %s:\n%s", getShaderDisplayName(shaderKey).c_str(),
+        if (!sources)   // a comparison reports its own
+            Out::error("Shader %s (%s) failed to %s:\n%s", getShaderDisplayName(shaderKey).c_str(),
                    ShaderPool::getShaderLangStr(backend).c_str(), failure,
                    compileLog.empty() ? error.c_str() : compileLog.c_str());
-        throw std::runtime_error(error);
+        throw std::runtime_error(sources && !compileLog.empty() ? compileLog : error);
     }
 
     if (trackProgress) {
@@ -391,6 +405,7 @@ ShaderData editor::ShaderBuilder::compileShader(ShaderKey shaderKey, Project* pr
         ResourceProgress::completeBuild(progressId(shaderKey));
     }
 
+    if (sources) return shaderData;
     Out::build(
         "Shader %s (%s) generated successfully",
         getShaderDisplayName(shaderKey).c_str(),
@@ -437,8 +452,9 @@ ShaderData editor::ShaderBuilder::compileShader(ShaderKey shaderKey, Project* pr
     return shaderData;
 }
 
-ShaderData editor::ShaderBuilder::buildShaderInternal(ShaderKey shaderKey, Project* project, bool trackProgress){
-    return compileShader(shaderKey, project, ShaderPool::getShaderBackend(), trackProgress, true);
+ShaderData editor::ShaderBuilder::buildShaderInternal(ShaderKey shaderKey, Project* project, bool trackProgress,
+                                                      const std::shared_ptr<const ShaderSourceOverride>& sources){
+    return compileShader(shaderKey, project, ShaderPool::getShaderBackend(), trackProgress, true, sources);
 }
 
 std::filesystem::path editor::ShaderBuilder::getShaderCachePath(ShaderKey shaderKey) {
@@ -580,6 +596,10 @@ uint32_t editor::ShaderBuilder::getCustomSourceRevision() {
 
 ShaderData editor::ShaderBuilder::buildShaderForExport(ShaderKey shaderKey, Project* project, ShaderBackend backend) {
     return compileShader(shaderKey, project, backend, false, false);
+}
+
+ShaderData editor::ShaderBuilder::buildShaderFrom(ShaderKey shaderKey, ShaderBackend backend, const std::shared_ptr<const ShaderSourceOverride>& sources) {
+    return compileShader(shaderKey, nullptr, backend, false, false, sources);
 }
 
 bool editor::ShaderBuilder::compileHlslBytecode(ShaderData& shaderData) {

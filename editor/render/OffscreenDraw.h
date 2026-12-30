@@ -33,4 +33,10 @@ namespace jasperengine::editor {
                                 const std::function<bool(std::string& waitingFor)>& ready = nullptr,
                                 const std::function<bool(std::string& waitingFor)>& after = nullptr);
 
+    // The same draw, read back by `read` (a target of another format); false to try again on a later frame
+    OffscreenDraw drawOffscreenWith(uint32_t viewId, Framebuffer& target, const std::vector<Engine::ViewLayer>& layers, bool& warmed,
+                                    std::string& waitingFor, const std::function<bool()>& read,
+                                    const std::function<bool(std::string& waitingFor)>& ready = nullptr,
+                                    const std::function<bool(std::string& waitingFor)>& after = nullptr);
+
 }

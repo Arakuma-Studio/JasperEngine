@@ -7025,6 +7025,15 @@ void RenderSystem::setFloatSceneCapture(bool on){
 #endif
 }
 
+void RenderSystem::setFloatViewTargets(bool on){
+#ifdef JE_VIEW_DRAW_MODES
+    // (the Recorder's capture needs them too)
+    SokolObject::setFloatTargets(on || floatSceneCapture);
+#else
+    (void)on;
+#endif
+}
+
 std::string RenderSystem::getFloatSceneRefusal() const{
     const RenderFeatures& features = SystemRender::getFeatures();
     if (!features.renderRGBA16F || !features.blendRGBA16F || !features.filterRGBA16F)

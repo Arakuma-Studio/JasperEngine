@@ -978,9 +978,13 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
+    ${EDITOR_DIR}/shadercost/HalfPrecision.cpp
+    ${EDITOR_DIR}/shadercost/HalfPrecisionProbe.cpp
+    ${EDITOR_DIR}/shadercost/ImageCompare.cpp
     ${EDITOR_DIR}/shadercost/MaliocLocator.cpp
     ${EDITOR_DIR}/shadercost/MaliocProvider.cpp
     ${EDITOR_DIR}/shadercost/MaliocSetup.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCompare.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostCache.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostService.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostSettings.cpp
@@ -988,6 +992,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/shadercost/ShaderCostRows.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTargets.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTypes.cpp
+    ${EDITOR_DIR}/shadercost/ShaderPreviewScene.cpp
+    ${EDITOR_DIR}/shadercost/ShaderVersions.cpp
     ${EDITOR_DIR}/toolchains/Toolchains.cpp
     ${EDITOR_DIR}/toolchains/ToolchainsVendor.cpp
     ${EDITOR_DIR}/toolchains/ToolchainArchive.cpp
@@ -1477,6 +1483,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/htmlui/StylesheetImporter.cpp
 
     ${EDITOR_DIR}/shader/ShaderBuilder.cpp
+    ${EDITOR_DIR}/shader/ShaderSourceOverrides.cpp
     ${EDITOR_DIR}/shader/ShaderVariantCollector.cpp
     ${EDITOR_DIR}/shader/ShaderListCache.cpp
     ${EDITOR_DIR}/shader/ShaderLibraryMatrix.cpp
@@ -1725,6 +1732,7 @@ set(JASPERENGINE_EDITOR_SOURCES
 
     ${EDITOR_DIR}/render/ToolsLayer.cpp
     ${EDITOR_DIR}/render/UILayer.cpp
+    ${EDITOR_DIR}/render/GameViewLayers.cpp
     ${EDITOR_DIR}/render/SceneRender.cpp
     ${EDITOR_DIR}/render/ViewCameraMirror.cpp
     ${EDITOR_DIR}/render/SceneRender2D.cpp
