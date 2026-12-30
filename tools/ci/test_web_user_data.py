@@ -20,6 +20,16 @@ const fs = require("fs");
 const source = fs.readFileSync(process.argv[1], "utf8");
 let clock = 1000;
 const now = () => new Date(clock += 1000);
+// the page's wall clock, its timers and its body: a slow storage without waiting for one
+let wall = 0, stalled = false;
+Date.now = () => wall;
+const timers = new Set(), body = [];
+const element = () => ({
+  style: {}, children: [], appendChild(e) { this.children.push(e); e.parent = this; }, get firstChild() { return this.children[0]; },
+  remove() { const from = this.parent ? this.parent.children : body; from.splice(from.indexOf(this), 1); },
+});
+const pass = async (ms) => { for (const end = wall + ms; wall < end;) { wall += 500; [...timers].forEach((t) => t()); await new Promise(setImmediate); } };
+const shown = () => body.map((box) => box.children.flatMap((e) => e.children.length ? e.children : e).map((e) => e.textContent));
 const failure = (name) => Object.assign(new Error(name), { name });
 
 // one database: path -> entry; one readwrite transaction at a time, requests answered in later ticks
@@ -83,7 +93,7 @@ class Transaction {
 const size = (entries) => [...entries.values()].reduce((sum, value) => sum + (value.contents || "").length, 0);
 function pump() {
   const tx = order[0];
-  if (!tx) return;
+  if (!tx || stalled) return;
   if (tx.page.dead && !tx.committed) return tx.abort();
   if (tx.page.unheard) return setImmediate(pump);
   const next = tx.queue.shift();
@@ -110,7 +120,7 @@ class Channel {
   }
 }
 const FOLDER = 16895, isFolder = (n) => n && (n.mode & 61440) === 16384;
-function tab(broadcast = true, game = "game") {
+function tab(broadcast = true, game = "game", opening = null) {
   const nodes = new Map([["/datafs", { mode: FOLDER, mtime: now() }]]), warnings = [];
   const need = (p) => { if (!nodes.has(p)) throw new Error("ENOENT " + p); return nodes.get(p); };
   const place = (p) => { if (!isFolder(need(p.slice(0, p.lastIndexOf("/"))))) throw new Error("ENOTDIR " + p); };
@@ -128,22 +138,25 @@ function tab(broadcast = true, game = "game") {
     unlink: (p) => { need(p); nodes.delete(p); }, rename: (a, b) => { nodes.set(b, need(a)); nodes.delete(a); },
     mkdirTree: (p) => { let at = ""; p.split("/").slice(1).forEach((part) => { at += "/" + part; if (!nodes.has(at)) { if (at !== "/datafs") place(at); nodes.set(at, { mode: FOLDER, mtime: now() }); } }); },
   };
-  const Module = {}, page = { hidden: false, dead: false }, IDBFS = { dbs: {}, getDB: (name, cb) => {
+  const Module = {}, page = { hidden: false, dead: false, body: { appendChild: (e) => body.push(e) }, createElement: element }, IDBFS = { dbs: {}, getDB: (name, cb) => {
     const mine = connection;                                   // Emscripten caches it, closed or not
     if (!IDBFS.dbs[name]) connections.push(IDBFS.dbs[name] = { transaction: () => {
       if (mine !== connection) throw failure("InvalidStateError");
       return new Transaction(page);
     } });
-    cb(null, IDBFS.dbs[name]);
+    const answer = () => cb(null, IDBFS.dbs[name]);
+    if (opening && !opening.length) opening.push(answer); else answer();
   } };
-  new Function("Module", "FS", "IDBFS", "BroadcastChannel", "IDBKeyRange", "document", "console", source)(
-    Module, FS, IDBFS, broadcast ? class extends Channel { constructor() { super(); this.page = page; } } : undefined, { only: (v) => v }, page, { warn: (text) => warnings.push(text) });
+  new Function("Module", "FS", "IDBFS", "BroadcastChannel", "IDBKeyRange", "document", "console", "setInterval", "clearInterval", source)(
+    Module, FS, IDBFS, broadcast ? class extends Channel { constructor() { super(); this.page = page; } } : undefined, { only: (v) => v }, page, { warn: (text) => warnings.push(text) },
+    (t) => (timers.add(t), t), (t) => timers.delete(t));
   const api = Module.jasperengineUserData;
   let events = 0;
   const answer = (start) => Promise.race([new Promise((r) => start((e) => r(e ? e.name : "stored"))), new Promise((r) => setTimeout(() => r("never answered"), 500))]);
   return {
     FS, warnings, page, events: () => events,
     open: () => answer((r) => api.restore(game, () => events++, r)),
+    openSlowly: (done) => api.restore(game, () => events++, done),
     store: () => answer((r) => api.store(r)),
     hide: () => { page.hidden = true; return answer((r) => api.storeClosing(r)); },
     close: () => { api.storeClosing(() => {}); page.dead = true; return settle(); },
@@ -244,6 +257,7 @@ async function history(seed, log) {
   await open();
   for (let step = 8 + below(25); step > 0; step--) {
     const t = tabs[below(tabs.length)], s = "s" + (1 + below(2)), what = below(25);
+    wall += below(3);
     if (!t) await open();
     else if (what < 7) { save(t, s); if (below(4)) store(t); }
     else if (what < 9) { remove(t, s); if (below(3)) save(t, s); store(t); }
@@ -377,6 +391,44 @@ const cases = {
     await a.store();
     return { told: await b.hide(), stored: stored() };
   },
+  // the storage answers after 60 s: the page waits and has the save
+  async slow_restore(broadcast) {
+    await pair(broadcast);
+    const slow = tab(broadcast), seen = [];
+    let told = "waits";
+    stalled = true;
+    const opened = new Promise((r) => slow.openSlowly((error) => { told = error; r(); }));
+    for (const ms of [2000, 2000, 56000]) { await pass(ms); seen.push(shown()); }
+    const early = told;
+    stalled = false; pump();
+    await opened;
+    return { seen, early, told, files: slow.files(), after: shown() };
+  },
+  // the player gives up, plays and saves; then the storage answers after all, in the middle of the
+  // files or (`opening`) with the database itself: neither side reaches the other
+  async restore_given_up(broadcast) {
+    await pair(broadcast);
+    const out = [];
+    for (const opening of [null, []]) {
+      const slow = tab(broadcast, "game", opening);
+      let error;
+      slow.openSlowly((e) => { error = e; });
+      while (!opening && !Object.keys(slow.files()).length) await new Promise(setImmediate);
+      stalled = true;
+      await pass(12000);
+      const choice = body[0].children[1];
+      const text = choice.children[0].textContent;
+      choice.children[1].onclick();
+      await settle();
+      const empty = slow.files();
+      slow.write(slot(901), "this session"); slow.write("progress.json", "this session");
+      stalled = false; if (opening) opening.forEach((answer) => answer()); pump(); await settle();
+      const told = [await slow.store(), await slow.hide()];
+      await settle();
+      out.push({ text, error: error && error.message, empty, files: slow.files(), told, next: await nextStart(), after: shown() });
+    }
+    return out;
+  },
   // two tabs gave their saves one name: the same millisecond and the same three digits
   async one_name(broadcast) {
     const out = [];
@@ -453,7 +505,7 @@ const cases = {
   async failed_delete_of_a_file_stored_again() {
     const [a, b] = await three();
     database.delete("/datafs/" + slot(1)); b.write("options.json", "volume"); await b.store(); await settle();
-    await new Promise((r) => setTimeout(r, 5));
+    wall += 5;
     quota = 60; a.remove(slot(1)); a.write(slot(901), "x".repeat(70));
     const told = await a.store(); await settle();
     await b.store();
@@ -645,6 +697,25 @@ class WebUserData(unittest.TestCase):
 
         for out in self.each("closing_twice"):
             self.assertEqual(out["stored"], {**OLD, slot(901): "first", "progress.json": "last"})
+
+    def test_a_slow_restore_is_waited_for(self):
+        for out in self.each("slow_restore"):
+            wait = "Loading your saved games..."
+            self.assertEqual(out["seen"][:2], [[], [[wait]]])
+            self.assertEqual([len(out["seen"][2]), out["seen"][2][0][0], out["seen"][2][0][2]], [1, wait, "Play without saving"])
+            self.assertEqual((out["early"], out["told"], out["after"]), ("waits", None, []))
+            self.assertEqual(out["files"], OLD)
+
+    def test_a_player_may_start_without_a_storage_that_never_answers(self):
+        session = {slot(901): "this session", "progress.json": "this session"}
+        for runs in self.each("restore_given_up"):
+            for out in runs:
+                self.assertIn("nothing you do in this session will be saved", out["text"])
+                self.assertIn("without the stored files", out["error"])
+                self.assertEqual((out["empty"], out["after"]), ({}, []))
+                self.assertEqual(out["files"], session, "a late answer changed the session's files")
+                self.assertEqual(out["told"], ["Error", "Error"])
+                self.assertEqual(out["next"]["files"], OLD, "the session reached the stored files")
 
     def test_a_save_under_a_name_another_tab_used_is_not_told_stored(self):
         for out in self.each("one_name"):

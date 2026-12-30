@@ -31,9 +31,8 @@ private:
     static double syncDueTime;
     static bool enabledIDB;
     static bool loadedIDB;
-    // the project waits for the IndexedDB restore (at most 3 s from startTime, ms)
+    // the project waits for the IndexedDB restore
     static bool projectStarted;
-    static double startTime;
 
     static int screenWidth;
     static int screenHeight;

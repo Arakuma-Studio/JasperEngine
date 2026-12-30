@@ -162,6 +162,12 @@ Nothing else in that folder is touched; a demo and its full game share it on pur
 carries over); prefix slot names to keep them apart. Two copies of a desktop game writing one
 folder at once: the last writer wins per generation.
 
+**Slow browser storage** never makes a returning player a new one: a web game starts once the stored
+files are loaded. After 3 s the page shows "Loading your saved games..."; after 10 s without a new file
+it also offers **Play without saving**, and says that nothing done in that session will be saved. That
+session stores nothing (SaveGame writes complete with `unavailable`) and takes nothing the storage answers
+later, so the two never mix and the saves are there at the next start.
+
 **Several browser tabs** of a web game share the saves. A tab stores only the files it wrote and removes
 only files it had, and loads what the other tabs stored before each store and when it is shown again. A
 save never replaces another tab's, and the later one is the slot's newest. Of any other `data://` file

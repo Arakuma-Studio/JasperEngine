@@ -988,10 +988,9 @@ not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB)
 
 Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.remove` store
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.
-The first scene starts once the saved files are restored (`System.isUserDataLoaded()`; at
-most 3 s), so `init` reads them; if the restore takes longer, `data://` writes return
-`nil, "the saved files are not restored yet ..."` until it is done (the restore would replace
-them). Plain Lua `io` works with `FileData.getSystemPath("data://x")`
+The first scene starts once the saved files are restored, however long that takes, so `init`
+reads them. After 3 s the page shows the wait; after 10 s without a file it also offers to play
+without saves, and that session stores nothing. Plain Lua `io` works with `FileData.getSystemPath("data://x")`
 paths, but on Web call `System.syncFileSystem()` after writing.
 
 Data assets (Unity ScriptableObjects) are the `.dataasset` files of 2.4.3; plain data a game only

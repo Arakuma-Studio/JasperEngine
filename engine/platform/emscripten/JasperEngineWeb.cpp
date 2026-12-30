@@ -42,7 +42,6 @@ double JasperEngineWeb::syncDueTime = 0.0;
 bool JasperEngineWeb::enabledIDB;
 bool JasperEngineWeb::loadedIDB;
 bool JasperEngineWeb::projectStarted = false;
-double JasperEngineWeb::startTime = 0.0;
 
 int JasperEngineWeb::screenWidth;
 int JasperEngineWeb::screenHeight;
@@ -118,10 +117,6 @@ extern "C" {
 
     EMSCRIPTEN_KEEPALIVE 
     void syncfs_enable_callback(const char* err) {
-        // the game started after the 3 s wait: data:// writes were refused until now (FileUtils),
-        // so the restore replaced nothing the game wrote; what it read before is older
-        if (JasperEngineWeb::hasProjectStarted())
-            jasperengine::Log::warn("user data restored from IndexedDB after the game started; data:// files can be written from now on");
 	    if (!err || err[0]) {
 		    jasperengine::Log::error("Failed to enable IndexedDB: %s", err);
             JasperEngineWeb::setEnabledIDB(false);
@@ -744,7 +739,6 @@ int JasperEngineWeb::init(int argc, char **argv){
     // (renderLoop), so its init reads them
     jasperengine::Engine::systemInit(argc, argv, new JasperEngineWeb(), false);
     projectStarted = false;
-    startTime = emscripten_get_now();
 
     jasper_ime_create();
     jasper_safe_area_create();
@@ -1190,13 +1184,10 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
         return EM_TRUE;
 
     if (!projectStarted){
-        // IndexedDB answers in a few milliseconds; a browser that never does (storage
-        // blocked) must not keep the game from starting
-        const bool timedOut = emscripten_get_now() - startTime >= 3000.0;
-        if (!loadedIDB && !timedOut)
-            return EM_TRUE;
+        // IndexedDB answers in a few milliseconds; however long it takes, a game that started without
+        // the saves would be a new player's. user_data.js shows the wait and lets the player end it
         if (!loadedIDB)
-            jasperengine::Log::warn("user data not restored after 3 s; saves may be missing");
+            return EM_TRUE;
         projectStarted = true;
         // the canvas's size: the scripts' init sees the first frame's layout
         jasperengine::Engine::setStartScreenSize(screenWidth, screenHeight);
