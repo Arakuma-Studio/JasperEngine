@@ -368,16 +368,23 @@ class Ui:
             await self._clear_double_click()
         await self.uncovered(point)
 
+    async def covered(self, point: tuple[int, int]) -> bool:
+        """Whether the "not responding" notification covers the screen point. The lookup takes SETTLE_FRAMES."""
+        items = (await self.ed.call("find_ui_item", label=HANG_NOTICE_CLOSE, window=HANG_NOTICE))["items"]
+        if not items:
+            return False
+        rect = items[0]["window_rect"]
+        left, top = Ui.at(self, rect)
+        return left <= point[0] < left + rect["width"] and top <= point[1] < top + rect["height"]
+
     async def uncovered(self, point: tuple[int, int]) -> None:
         """Until the "not responding" notification does not cover the screen point. Its lookup takes the
         SETTLE_FRAMES a moved pointer needs, so a click pays nothing for it while none is up."""
         started = time.monotonic()
         while True:
-            items = (await self.ed.call("find_ui_item", label=HANG_NOTICE_CLOSE, window=HANG_NOTICE))["items"]
+            covered = await self.covered(point)
             waited = time.monotonic() - started
-            rect = items[0]["window_rect"] if items else None
-            left, top = Ui.at(self, rect) if rect else (0, 0)
-            if not rect or not (left <= point[0] < left + rect["width"] and top <= point[1] < top + rect["height"]):
+            if not covered:
                 break
             if waited > HANG_NOTICE_SECONDS:
                 self.ed.fail(f"the editor's \"not responding\" notification ({HANG_NOTICE}) still covers the point {tuple(point)} after "
