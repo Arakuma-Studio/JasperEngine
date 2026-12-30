@@ -21,6 +21,7 @@
   var news = {};             // files a tab of this game stored meanwhile
   var unusable = {};         // file -> time of the one that could not be loaded or stored: said once
   var unsaved = null;        // why this session stores nothing: the stored files were not loaded, so its own may not replace them
+  var asked = {};            // scan() when the last caller of the next store came: the saves its answer is about
   var running = null, waiting = [], channel = null, game = "", onLoaded = null;
 
   // the time of a file in memory, 0 for a folder
@@ -80,8 +81,6 @@
     IDBFS.getDB(ROOT, function (error, db) {
       if (error) return finish(job, error);
       var tx, files, here, stored = {}, written = {}, again = {}, removed = [], dropped = [], loaded = [];
-      // a save that cannot be stored waits for a store whose caller can be told
-      var waited = job.done.some(Boolean);
       job.refused = null;
       try {
         tx = job.tx = db.transaction([FILES], "readwrite");
@@ -154,7 +153,7 @@
         var puts = Object.keys(here).filter(function (path) {
           if (here[path] === 0) return !(path in stored);
           if (isSave(path) && here[path] !== known[path] && path in stored) {
-            if (!waited) return false;
+            if (!isAskedFor(path)) return false;
             job.refused = refusal(path, "is not stored: another tab stored another save under this name");
             read(path, function (value) { loaded.push({ path: path, value: value }); });
             return false;
@@ -162,12 +161,12 @@
           if (here[path] === stored[path]) known[path] = here[path];
           return here[path] !== known[path] || (!(path in stored) && !isGone(path));
         }).sort();
-        var asked = {}, open = 1;
+        var looked = {}, open = 1;
         function answered() { if (--open === 0) attempt(function () { write(puts); }); }
         puts.forEach(function (path) {
           parents(path).concat(path).forEach(function (at) {
-            if (!(at in stored) || asked[at] || stored[at] === known[at] || stored[at] === folders[at]) return;
-            asked[at] = true;
+            if (!(at in stored) || looked[at] || stored[at] === known[at] || stored[at] === folders[at]) return;
+            looked[at] = true;
             open++;
             read(at, function (value) {
               if (value && FS.isDir(value.mode)) folders[at] = stored[at];
@@ -187,6 +186,9 @@
           done(null);
         };
       }
+      // a save that cannot be stored waits for the store its writer asked for: one that began before it was
+      // written, or that nobody waits for, has nobody to tell
+      function isAskedFor(path) { return job.asked[path] === here[path]; }
       function refusal(path, what) { return Object.assign(new Error(path + " " + what), { name: "ConstraintError" }); }
       function hasFiles(folder) {
         return Object.keys(stored).some(function (path) { return path.indexOf(folder + "/") === 0; });
@@ -212,7 +214,7 @@
           var clash = parents(path).filter(function (at) { return at in stored && !isStoredFolder(at); })[0];
           if (!clash && here[path] && (isStoredFolder(path) || hasFiles(path))) clash = path;
           if (clash) {
-            if (isSave(path) && !waited) return;
+            if (isSave(path) && !isAskedFor(path)) return;
             var what = "is not stored: another tab or game of this site has a " + (clash === path ? "folder" : "file") + " data:/" + clash.slice(ROOT.length);
             if (isSave(path) && unusable[path] !== here[path]) job.refused = refusal(path, what);
             warn(path, here[path], what);
@@ -265,8 +267,9 @@
     running = null;
     told.forEach(function (done) { done(error || job.refused); });
     if (!running && waiting.length) {
-      running = { done: waiting };
+      running = { done: waiting, asked: asked };
       waiting = [];
+      asked = {};
       store(running);
     }
   }
@@ -394,8 +397,10 @@
     // This tab's changes into IndexedDB, and other tabs' into memory; done(error), or null
     store: function (done) {
       if (unsaved) return void (done && done(unsaved));
+      if (done) asked = scan();
       if (running) return void waiting.push(done);
-      running = { done: [done] };
+      running = { done: [done], asked: asked };
+      asked = {};
       store(running);
     },
     // The page is being hidden or closed and may not live to see an answer: what surely has a place (a
@@ -409,7 +414,9 @@
           try { running.tx.abort(); } catch (e) {}                 // its connection was closed
         }
         running.done = running.done.concat(waiting, done);
+        running.asked = scan();
         waiting = [];
+        asked = {};
       } else if (running && running.tx.commit) try { running.tx.commit(); } catch (e) {}
       IDBFS.getDB(ROOT, function (error, db) {
         if (!error) try {

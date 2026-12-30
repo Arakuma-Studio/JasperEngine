@@ -581,6 +581,18 @@ const cases = {
     x.write("late.json", "x"); await x.close();
     return { told, refused, then, warnings: y.warnings, stored: stored(), next: await nextStart() };
   },
+  // a save written after its tab's store began cannot be stored: the store its writer asked for says so
+  async refused_later(broadcast) {
+    const [a, b] = await pair(broadcast), x = tab(broadcast, "x"), told = [];
+    await x.open();
+    b.write(slot(2), "b"); await b.store();
+    a.write("options.json", "volume");
+    let before = a.store(); a.write(slot(2), "a"); told.push(await before, await a.store());
+    const y = tab(broadcast, "y"); await y.open(); y.write("y.json", "y");
+    x.write("y", "x"); await x.store();
+    before = y.store(); y.write("y/saves/slot1.g1.jsave", "y"); told.push(await before, await y.store());
+    return { told, stored: stored() };
+  },
   // such a pair, and an entry the browser cannot read, are in the database already
   async restore_goes_on(broadcast) {
     put("a.json", "a"); put("bad.json", "bad"); put("save", "x"); put("save/slot1.json", "y"); put("z.json", "z");
@@ -782,6 +794,11 @@ class WebUserData(unittest.TestCase):
             self.assertEqual(out["next"]["start"], "stored")
             self.assertEqual(out["next"]["files"], out["stored"])
             self.assertEqual(sum("save/slot1.json is not stored" in text for text in out["warnings"]), 1)
+
+    def test_a_save_that_is_not_stored_is_told_to_its_own_writer(self):
+        for out in self.each("refused_later"):
+            self.assertEqual(out["told"], ["stored", "ConstraintError"] * 2)
+            self.assertEqual((out["stored"][slot(2)], out["stored"]["y"]), ("b", "x"))
 
     def test_a_restore_goes_on_without_what_it_cannot_load(self):
         for out in self.each("restore_goes_on"):
