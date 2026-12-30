@@ -27,6 +27,10 @@
     #define JASPERENGINE_NAVIGATION 1
 #endif
 
+namespace jasperengine {
+    enum class Platform;
+}
+
 namespace jasperengine::nav {
 
     // Areas are poly flags (spec D5): area a has the flag 1 << a, so an area mask is Detour's
@@ -280,6 +284,8 @@ namespace jasperengine::nav {
         // area by name ("Walkable", ...), -1 when none
         int findArea(const std::string& name) const;
         // carveTilesPerTick, Auto resolved: 4 on desktop, 2 on Android, iOS and the web
+        int effectiveCarveTilesPerTick(Platform platform) const;
+        // for the platform whose quality is in effect (Device::getQualityPlatform)
         int effectiveCarveTilesPerTick() const;
 
         // costs clamped to >= 1, names and fixed areas restored, at least one agent type,

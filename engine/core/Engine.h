@@ -381,6 +381,8 @@ namespace jasperengine {
         
         static int preferredCanvasWidth;
         static int preferredCanvasHeight;
+
+        static float designAspect;
         
         static Rect viewRect;
 
@@ -685,6 +687,11 @@ namespace jasperengine {
         
         static int getPreferredCanvasWidth();
         static int getPreferredCanvasHeight();
+
+        // width / height of the canvas the project is designed for (a camera's Field of View Axis);
+        // 0 without one. The preferred canvas's, unless an editor whose canvas is its own view's says it
+        static float getDesignAspect();
+        static void setDesignAspect(float aspect);
         
         static Rect getViewRect();
 

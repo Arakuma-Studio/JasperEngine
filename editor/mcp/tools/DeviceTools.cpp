@@ -173,7 +173,7 @@ void setDeviceSimulationTool(const CallPtr& call){
         return;
     }
     // at once, then the frames that apply it (the thermal step, the resolved settings)
-    Device::setSimulation(game->getDeviceSimulation());
+    ctx.project()->applyDeviceSimulation(game->getDeviceSimulation());
     call->afterFrames(2, [call](){
         std::string summary;
         const Json info = deviceInfoJson(call->ctx(), summary);

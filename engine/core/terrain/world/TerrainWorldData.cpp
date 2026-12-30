@@ -345,7 +345,7 @@ uint64_t jasperengine::terraincore::layerColourHash(std::span<const float> colou
 
 WorldPlatformBudget jasperengine::terraincore::worldPlatformBudget(WorldPlatform platform) {
     WorldPlatformBudget budget;
-    if (platform == WorldPlatform::Desktop) return budget;
+    if (platform == WorldPlatform::Desktop || platform == WorldPlatform::IOS) return budget;
     budget.poolSize = platform == WorldPlatform::Mobile ? 20 : 16;
     budget.maxTileQuads = platform == WorldPlatform::Mobile ? 512 : 256;
     budget.gpuCapBytes = platform == WorldPlatform::Mobile ? (32ull << 20) : (16ull << 20);
