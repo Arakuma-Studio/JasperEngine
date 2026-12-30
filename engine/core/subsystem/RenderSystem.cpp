@@ -8305,9 +8305,6 @@ bool RenderSystem::bindSubmeshTextures(MeshComponent& mesh, Submesh& submesh, Sh
 bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelines, InstancedMeshComponent* instmesh, TerrainComponent* terrain){
     ObjectRender::LoadOwner loadOwner = entityLoadOwner("mesh", scene, entity);
     const ObjectRender::LoadOwnerScope loadOwnerScope(loadOwner);
-    // a texture past the frame's upload budget fails this try (a texture still loading): the
-    // next frame tries again (#1365)
-    const Texture::BudgetedUploads budgetedUploads;
     // a ready variant draws for one still being built or created (spec S32 R8)
     bool standIn = false;
 
@@ -8401,6 +8398,8 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     std::map<std::string, unsigned int> bufferStride;
 
     std::vector<BufferRender*> buffersCreatedThisLoad;
+    // a buffer waits for a later frame's upload budget: the shaders are asked for all the same
+    bool buffersDeferred = false;
     for (auto const& buf : buffers){
         BufferRender* bufferRender = buf.second->getRender();
 
@@ -8432,9 +8431,24 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         }
 
         if (!bufferRender->isCreated()) {
+            const bool mayWait = Texture::BudgetedUploads::active() && !Engine::isAsyncThread();
+            // (asked first: the pool hashes the bytes)
+            if (mayWait && !SystemRender::hasFrameUploadRoom()) {
+                buffersDeferred = true;
+                continue;
+            }
             JE_GPU_ALLOC_SCOPE(Meshes, scene->getEntityName(entity));
             const uint64_t poolFullBefore = SystemRender::getResourcePoolExhaustions();
-            if (!MeshBufferPool::createRender(*buf.second)) {
+            std::optional<SystemRender::FrameUploadTimer> uploadTimer;
+            if (mayWait)
+                uploadTimer.emplace();
+            bool deferred = false;
+            const bool made = MeshBufferPool::createRender(*buf.second, mayWait ? &deferred : nullptr);
+            if (deferred) {
+                buffersDeferred = true;
+                continue;
+            }
+            if (!made) {
                 // a full pool is logged once by SokolSystem, not once per mesh
                 if (SystemRender::getResourcePoolExhaustions() != poolFullBefore){
                     Log::verbose("Cannot create GPU buffer '%s' (%zu bytes) for mesh entity %u: a GPU pool is full",
@@ -8772,7 +8786,7 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         // and its batch variants' (GPU Instancing), which the load does not wait for
         requestSubmeshBatchShaders(mesh, mesh.submeshes[i], shaderInputs, variant, meshShaderSrc, depthShaderSrc);
     }
-    if (!shadersReady){
+    if (!shadersReady || buffersDeferred){
         return false;
     }
 
@@ -21928,6 +21942,20 @@ LateTransformResult RenderSystem::updateLateTransforms(){
     return result;
 }
 
+namespace {
+    // An object's first load may wait for a later frame's upload budget (Texture::BudgetedUploads,
+    // #1365). One it showed until now loads again whole, in the frame it was released in
+    class FirstLoadBudget {
+    public:
+        explicit FirstLoadBudget(bool first){
+            if (first)
+                uploads.emplace();
+        }
+    private:
+        std::optional<Texture::BudgetedUploads> uploads;
+    };
+}
+
 void RenderSystem::update(double dt){
 #ifdef JASPERENGINE_EDITOR
     frameDrawn = false;
@@ -22431,10 +22459,12 @@ void RenderSystem::update(double dt){
             updateSkyEnvironment(sky);
         }
 
+        const bool skyShown = sky.loaded;
         if (sky.loaded && sky.needReload){
             destroySky(entity, sky);
         }
         if (!sky.loadCalled){
+            const FirstLoadBudget budget(!skyShown);
             loadSky(entity, sky, pipelines);
         }
 
@@ -22716,6 +22746,7 @@ void RenderSystem::update(double dt){
                 }
             }
 
+            const bool meshShown = mesh.loaded;
             if (mesh.loaded && mesh.needReload){
                 destroyMesh(entity, mesh);
             }
@@ -22738,6 +22769,7 @@ void RenderSystem::update(double dt){
                 const auto l0 = std::chrono::steady_clock::now();
 #endif
                 const uint64_t poolFullBefore = SystemRender::getResourcePoolExhaustions();
+                const FirstLoadBudget budget(!meshShown);
                 if (!loadMesh(entity, mesh, pipelines, instmesh, terrain) &&
                         SystemRender::getResourcePoolExhaustions() != poolFullBefore){
                     // failed: not drawn, not loading, not tried every frame (SokolSystem logged
@@ -22792,10 +22824,12 @@ void RenderSystem::update(double dt){
                 if (wanted != ui.shaderProperties && ShaderPool::get(ShaderType::UI, wanted, ui.customShaderId)->isCreated())
                     ui.needReload = true;
             }
+            const bool uiShown = ui.loaded;
             if (ui.loaded && ui.needReload){
                 destroyUI(entity, ui);
             }
             if (!ui.loadCalled){
+                const FirstLoadBudget budget(!uiShown);
                 loadUI(entity, ui, uiPipelines, isText);
             }
             if (ui.needUpdateAABB || transform.needUpdate){
@@ -22828,10 +22862,12 @@ void RenderSystem::update(double dt){
                 points.needReload = true;
             }
 
+            const bool pointsShown = points.loaded;
             if (points.loaded && points.needReload){
                 destroyPoints(entity, points);
             }
             if (!points.loadCalled){
+                const FirstLoadBudget budget(!pointsShown);
                 loadPoints(entity, points, uiPipelines);
             }
 

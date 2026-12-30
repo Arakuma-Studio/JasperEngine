@@ -229,10 +229,24 @@ namespace jasperengine {
 		// the commands waiting for a later frame's budget
 		static size_t get_deferred_count();
 		static uint64_t get_last_frame_upload_bytes();
-		// a texture the main thread makes now of `bytes` (a load that tries again next frame,
-		// Texture::BudgetedUploads): true and counted while this frame's uploads, the queue's
-		// included, leave room in the budget (the frame's first upload whatever its size)
+		// a texture or a mesh's buffer the main thread makes now of `bytes` (a load that tries again
+		// next frame: Texture::BudgetedUploads, MeshBufferPool::createRender): true and counted while
+		// this frame's uploads, the queue's included, leave room in the budget (the frame's first
+		// upload whatever its size); once one waits, the later ones of the frame wait too
 		static bool take_frame_upload(uint64_t bytes);
+		// false once a load of this frame was refused or the frame's uploads took
+		// FRAME_UPLOAD_MS: a load asks before it reads and decodes what it would upload
+		static bool has_frame_upload_room();
+		// the time alone: asked before a decode whose upload comes later
+		static bool has_frame_upload_time();
+		// the main thread's time of this frame's uploads, with what it made them of (a decode, mips)
+		static void add_frame_upload_ms(double ms);
+		// A frame's uploads stop here on a device too slow for its budget in bytes (#1365); one
+		// always runs. No limit with a fixed frame delta: its frames follow from the ones before
+		// them, not from the clock
+		static constexpr double FRAME_UPLOAD_MS = 50.0;
+		// (the tests: a slower device)
+		static void set_frame_upload_ms(double ms) { m_frame_upload_limit_ms = ms; }
 		// runs what waits regardless of the budget (shutdown)
 		static void drain();
 
@@ -251,6 +265,9 @@ namespace jasperengine {
 		static void run_command(const SokolRenderCommand& command);
 		static void own_data(SokolRenderCommand& command, sg_range* ranges, size_t count);
 		static void run_backlog(uint64_t budget);
+		static bool frame_upload_time_spent();
+		static void begin_frame_uploads();
+		static void follow_commits();
 
 		static void dealloc_buffer_cb(void* cleanup_data) { sg_dealloc_buffer({(uint32_t)(uintptr_t)cleanup_data}); }
 		static void dealloc_image_cb(void* cleanup_data) { sg_dealloc_image({(uint32_t)(uintptr_t)cleanup_data}); }
@@ -286,6 +303,12 @@ namespace jasperengine {
 		static std::atomic<uint64_t> m_last_frame_bytes;
 		// this frame's uploads so far, the queue's and take_frame_upload's
 		static std::atomic<uint64_t> m_frame_upload_bytes;
+		// the main thread's: what they took, and whether a load was refused (the later ones wait too)
+		static double m_frame_upload_ms;
+		static double m_frame_upload_limit_ms;
+		static bool m_frame_upload_full;
+		// the commit count they are of: a view drawn without the queue (the HTML UI's tests) starts anew too
+		static uint64_t m_frame_upload_commit;
 	};
 
 // ----------------------------------------------------------------------------------------------------

@@ -189,17 +189,28 @@ MB on desktops, 8 on mobile, 6 on the web) is how much of their data a frame upl
 - a second update of the same resource in one frame waits for the next (sokol's rule);
 - the cleanups that free a load's pixels run after the upload that reads them.
 
-A mesh loaded on the main thread (Async Loading off, the players' default) makes its textures
-within the same bytes of the frame, the queue's uploads counted first: past them the mesh's load
-waits for the next frame, as for a texture still loading, so a scene's first frame does not
-upload every texture at once. The frame's first texture goes whatever its size.
+Objects loaded on the main thread (Async Loading off, the players' default) share the frame's
+bytes, the queue's uploads counted first: the textures and buffers of the meshes, the textures of
+the UI elements, points and sky, and the images of HTML UI documents. Past them an object's load
+waits for the next frame, as for a texture still loading, and the files of the textures that wait
+are not read or decoded either, so a scene's first frame does not make everything at once (an Image
+whose Rect Transform has no size still decodes at once: its layout takes the texture's). The frame's
+first upload goes whatever its size.
+
+A frame's uploads also stop once they took 50 ms, for a device whose driver or decodes are too slow
+for the bytes: one always runs. There is no time limit with a fixed frame delta
+(`Engine.fixedDeltatime`), whose frames do not depend on the clock.
+
+An object on screen that loads again (a setting that changes its shaders) does so whole in one
+frame, whatever the budget, so it does not disappear.
 
 A monotonic readiness token (`SystemRender::getUploadToken`, `isUploadTokenComplete`) says when
 everything queued so far has run. `Engine::areScenesLoaded` and the editor's screenshots wait for
 the queue to be empty. An empty queue costs nothing.
 
-Textures the main thread creates directly (most scene loads) are not paced: they are created
-in the call that needs them. sokol-gfx creates an image from all its mips at once and updates every
+What an explicit call creates (`mesh:load()`), render targets, and the textures a draw makes for
+itself (particles, terrain detail arrays, baked lighting) are not paced: they are created in the
+call that needs them. sokol-gfx creates an image from all its mips at once and updates every
 mip together, so a large texture is not split per mip; progressive cooked textures (S14) already
 arrive small first.
 

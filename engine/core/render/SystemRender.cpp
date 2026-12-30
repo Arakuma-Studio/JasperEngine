@@ -262,6 +262,20 @@ bool SystemRender::takeFrameUploadBudget(uint64_t bytes){
     return SokolCmdQueue::take_frame_upload(bytes);
 }
 
+bool SystemRender::hasFrameUploadRoom(){
+    return SokolCmdQueue::has_frame_upload_room();
+}
+
+bool SystemRender::hasFrameUploadTime(){
+    return SokolCmdQueue::has_frame_upload_time();
+}
+
+SystemRender::FrameUploadTimer::FrameUploadTimer(): start(std::chrono::steady_clock::now()){}
+
+SystemRender::FrameUploadTimer::~FrameUploadTimer(){
+    SokolCmdQueue::add_frame_upload_ms(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+}
+
 uint64_t SystemRender::getUploadBudget(){
     return SokolCmdQueue::get_upload_budget();
 }

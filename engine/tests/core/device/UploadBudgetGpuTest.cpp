@@ -4,19 +4,24 @@
 // Upload pacing on the real queue (spec S56 R8, AC3): queued textures larger than the budget are
 // created over several frames, the readiness token completes once the last one ran, the
 // cleanups of their data wait for them, and Engine::areScenesLoaded waits for the queue. A
-// synchronous load on the main thread keeps to the same budget (#1365). A queued command owns the
-// bytes it uploads (#1439).
+// synchronous load on the main thread keeps to the same budget, in bytes and in time (#1365): the
+// textures and the buffers of its meshes, its UI images, the files it decodes. A queued command
+// owns the bytes it uploads (#1439).
 
 #include "Engine.h"
 #include "Scene.h"
 #include "component/MeshComponent.h"
+#include "component/UIComponent.h"
 #include "object/Camera.h"
 #include "object/Primitive.h"
+#include "object/ui/Image.h"
+#include "pool/TextureDataPool.h"
 #include "render/SystemRender.h"
 #include "sokol/SokolCmdQueue.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/TextureData.h"
 
+#include "../support/TestTempDir.h"
 #include "GpuEnvironment.h"
 #include "Readback.h"
 
@@ -27,6 +32,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 #include <thread>
@@ -102,6 +110,84 @@ namespace {
         EXPECT_TRUE(test::GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
         Engine::removeScene(&scene);
         return bySetScene;
+    }
+
+    // a device so slow that any one upload or decode takes the frame's time for them
+    class SlowUploads {
+    public:
+        SlowUploads(){ SokolCmdQueue::set_frame_upload_ms(1e-6); }
+        ~SlowUploads(){ SokolCmdQueue::set_frame_upload_ms(SokolCmdQueue::FRAME_UPLOAD_MS); }
+    };
+
+    // The scene of a main-thread load: `fill` adds what loads, `ready` counts what is made of it.
+    // Returns the most one frame (or the scene being set) made of `count`, which all come
+    size_t mostAFrame(uint64_t budgetBytes, size_t count, const std::function<void(Scene&)>& fill, const std::function<size_t(Scene&)>& ready){
+        EXPECT_FALSE(Engine::isAsyncLoading());
+        EXPECT_LE(Engine::getFixedDeltatime(), 0.0);
+        test::GpuEnvironment::drawFrames(1);
+        UploadBudgetScope budget(budgetBytes);
+        Scene scene;
+        Camera camera(&scene);
+        camera.setPosition(0.0f, 0.0f, 6.0f);
+        camera.setTarget(0.0f, 0.0f, 0.0f);
+        camera.activate();
+        fill(scene);
+        Engine::setScene(&scene);
+        size_t made = ready(scene);
+        size_t most = made;
+        for (int frame = 0; frame < 300 && made < count; frame++){
+            test::GpuEnvironment::drawFrames(1);
+            const size_t now = ready(scene);
+            most = std::max(most, now - made);
+            made = now;
+        }
+        EXPECT_EQ(made, count) << "everything loads";
+        Scene* current = &scene;
+        EXPECT_TRUE(test::GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+        Engine::removeScene(&scene);
+        return most;
+    }
+
+    // spheres of different sizes: buffers of their own (the same bytes would share one), and
+    // `mostAFrame`'s count of the ones made
+    constexpr size_t SPHERES = 4;
+    constexpr unsigned int SPHERE_DETAIL = 48;
+
+    struct Spheres {
+        std::vector<std::unique_ptr<Primitive>> made;
+
+        void fill(Scene& scene){
+            for (size_t i = 0; i < SPHERES; i++){
+                made.push_back(std::make_unique<Primitive>(&scene));
+                made.back()->createSphere(0.4f + 0.01f * (float)i, SPHERE_DETAIL, SPHERE_DETAIL);
+                made.back()->setPosition((float)i * 1.2f - 1.8f, 0.0f, 0.0f);
+            }
+        }
+        MeshComponent& mesh(Scene& scene, size_t i) const{ return scene.getComponent<MeshComponent>(made[i]->getEntity()); }
+        // the ones with every buffer made
+        size_t ready(Scene& scene) const{
+            size_t count = 0;
+            for (size_t i = 0; i < made.size(); i++)
+                count += mesh(scene, i).buffer.getRender()->isCreated() && mesh(scene, i).indices.getRender()->isCreated() ? 1 : 0;
+            return count;
+        }
+        uint64_t bytes(Scene& scene) const{ return mesh(scene, 0).buffer.getSize() + mesh(scene, 0).indices.getSize(); }
+    };
+
+    uint64_t sphereBytes(){
+        Scene scene;
+        Spheres spheres;
+        spheres.fill(scene);
+        return spheres.bytes(scene);
+    }
+
+    // an uncompressed TGA of one colour
+    void writeTga(const std::filesystem::path& path, int side, uint8_t value){
+        std::vector<uint8_t> file(18 + (size_t)side * side * 4, value);
+        const uint8_t header[18] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, (uint8_t)(side & 0xFF), (uint8_t)(side >> 8),
+                                    (uint8_t)(side & 0xFF), (uint8_t)(side >> 8), 32, 0x28};
+        std::copy(header, header + 18, file.begin());
+        std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(file.data()), (std::streamsize)file.size());
     }
 
     // `load` on a loading thread, its batch run by this one
@@ -198,6 +284,178 @@ TEST(UploadBudgetGpu, AMainThreadLoadSpreadsItsTexturesWithAVariantReady){
     ASSERT_TRUE(test::GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
     EXPECT_EQ(expectOneTextureABudget(), 1u) << "the scene's own load made the first texture";
     Engine::removeScene(&other);
+}
+
+// The buffers of a scene's meshes went up in its first frame, before any shader was ready (#1365)
+TEST(UploadBudgetGpu, AMainThreadLoadSpreadsItsBuffersPastTheBudget){
+    JASPER_REQUIRE_GPU();
+    const uint64_t bytes = sphereBytes();
+    ASSERT_GT(bytes, 0u);
+    Spheres spheres;
+    EXPECT_EQ(mostAFrame(bytes + bytes / 4, SPHERES, [&](Scene& scene){ spheres.fill(scene); }, [&](Scene& scene){ return spheres.ready(scene); }), 1u);
+}
+
+// ...and its UI images, each a texture of its own
+TEST(UploadBudgetGpu, AMainThreadLoadSpreadsItsUIImagesPastTheBudget){
+    JASPER_REQUIRE_GPU();
+    std::vector<uint8_t> pixels(kUploadGpuBytes, 0x80);
+    std::vector<std::unique_ptr<Image>> images;
+    const auto fill = [&](Scene& scene){
+        for (int i = 0; i < 4; i++){
+            images.push_back(std::make_unique<Image>(&scene));
+            images.back()->setSize(64, 64);
+            images.back()->setPosition((float)i * 70.0f, 0.0f);
+            images.back()->setTexture("upload-budget-ui-" + std::to_string(i),
+                                      TextureData(kUploadGpuSide, kUploadGpuSide, (unsigned int)kUploadGpuBytes, ColorFormat::RGBA, 4, pixels.data()));
+        }
+    };
+    const auto ready = [&](Scene& scene){
+        size_t count = 0;
+        for (const auto& image : images)
+            count += scene.getComponent<UIComponent>(image->getEntity()).texture.isReady() ? 1 : 0;
+        return count;
+    };
+    EXPECT_EQ(mostAFrame(kUploadGpuBytes + kUploadGpuBytes / 2, 4, fill, ready), 1u);
+}
+
+// With Async Loading off a texture's file is read and decoded in the frame that uploads it: past
+// the budget the next ones wait with their files unread. One is decoded, found too large for what
+// is left, and kept for the next frame
+TEST(UploadBudgetGpu, AMainThreadLoadDecodesNoFilesPastTheBudget){
+    JASPER_REQUIRE_GPU();
+    constexpr size_t FILES = 6;
+    test::TestTempDir dir;
+    std::vector<std::string> paths;
+    for (size_t i = 0; i < FILES; i++){
+        paths.push_back((std::filesystem::path(dir.path()) / ("budget" + std::to_string(i) + ".tga")).string());
+        writeTga(paths.back(), kUploadGpuSide, (uint8_t)(40 + i));
+    }
+    std::vector<std::unique_ptr<Primitive>> tiles;
+    const auto texture = [&](Scene& scene, size_t i) -> Texture& {
+        return scene.getComponent<MeshComponent>(tiles[i]->getEntity()).submeshes[0].material.baseColorTexture;
+    };
+    std::vector<bool> decoded(FILES, false);
+    const auto fill = [&](Scene& scene){
+        for (size_t i = 0; i < FILES; i++){
+            tiles.push_back(std::make_unique<Primitive>(&scene));
+            tiles.back()->createPlane(1.0f, 1.0f);
+            tiles.back()->setPosition((float)i * 1.2f - 3.0f, 0.0f, 0.0f);
+            tiles.back()->setTexture(paths[i]);
+        }
+    };
+    const auto ready = [&](Scene& scene){
+        for (size_t i = 0; i < FILES; i++)
+            decoded[i] = decoded[i] || TextureDataPool::get(texture(scene, i).getId()) != nullptr;
+        return (size_t)std::count(decoded.begin(), decoded.end(), true);
+    };
+    EXPECT_LE(mostAFrame(kUploadGpuBytes + kUploadGpuBytes / 2, FILES, fill, ready), 2u);
+}
+
+// An Image needs its file's size for its patches, before its texture is uploaded: on a slow device the
+// time ends those decodes too. A frame's upload may decode one more
+TEST(UploadBudgetGpu, AMainThreadLoadStopsDecodingUIImagesAtTheFramesUploadTime){
+    JASPER_REQUIRE_GPU();
+    const SlowUploads slow;
+    constexpr size_t FILES = 6;
+    test::TestTempDir dir;
+    std::vector<std::unique_ptr<Image>> images;
+    const auto fill = [&](Scene& scene){
+        for (size_t i = 0; i < FILES; i++){
+            const std::string path = (std::filesystem::path(dir.path()) / ("ui" + std::to_string(i) + ".tga")).string();
+            writeTga(path, kUploadGpuSide, (uint8_t)(40 + i));
+            images.push_back(std::make_unique<Image>(&scene));
+            images.back()->setSize(64, 64);
+            images.back()->setPosition((float)i * 70.0f, 0.0f);
+            images.back()->setTexture(path);
+        }
+    };
+    // (its size is known once decoded, and stays so when the pixels go)
+    const auto ready = [&](Scene& scene){
+        size_t count = 0;
+        for (const auto& image : images)
+            count += scene.getComponent<UIComponent>(image->getEntity()).texture.getWidth() > 0 ? 1 : 0;
+        return count;
+    };
+    EXPECT_LE(mostAFrame(1ull << 30, FILES, fill, ready), 2u);
+}
+
+// On a slow device the time ends a frame's uploads before the bytes do: one buffer a frame
+TEST(UploadBudgetGpu, AMainThreadLoadStopsAtTheFramesUploadTime){
+    JASPER_REQUIRE_GPU();
+    const SlowUploads slow;
+    Spheres spheres;
+    const auto buffers = [&](Scene& scene){
+        size_t count = 0;
+        for (size_t i = 0; i < spheres.made.size(); i++){
+            count += spheres.mesh(scene, i).buffer.getRender()->isCreated() ? 1 : 0;
+            count += spheres.mesh(scene, i).indices.getRender()->isCreated() ? 1 : 0;
+        }
+        return count;
+    };
+    // (every sphere has the same indices: one shared buffer)
+    EXPECT_LE(mostAFrame(1ull << 30, SPHERES * 2, [&](Scene& scene){ spheres.fill(scene); }, buffers), 2u);
+}
+
+// ...in the queue of a loading thread too; what waits keeps its order
+TEST(UploadBudgetGpu, QueuedTexturesStopAtTheFramesUploadTime){
+    JASPER_REQUIRE_GPU();
+    SystemRender::commitQueue();
+    SystemRender::executeQueue();
+    while (SystemRender::getDeferredUploadCount() > 0)
+        SystemRender::executeQueue();
+    UploadBudgetScope budget(1ull << 30);
+    const SlowUploads slow;
+    const std::vector<uint8_t> pixels(16 * 16 * 4, 0x80);
+    std::vector<sg_image> images;
+    std::vector<sg_view> views;
+    for (int i = 0; i < 3; i++){
+        sg_image_desc desc = {};
+        desc.width = 16;
+        desc.height = 16;
+        desc.pixel_format = SG_PIXELFORMAT_RGBA8;
+        desc.data.mip_levels[0] = {pixels.data(), pixels.size()};
+        images.push_back(SokolCmdQueue::add_command_make_image(desc));
+        sg_view_desc view = {};
+        view.texture.image = images.back();
+        views.push_back(SokolCmdQueue::add_command_make_view(view));
+    }
+    const uint64_t token = SystemRender::getUploadToken();
+    SystemRender::commitQueue();
+    for (size_t frame = 0; frame < images.size(); frame++){
+        SystemRender::executeQueue();
+        for (size_t i = 0; i < images.size(); i++){
+            EXPECT_EQ(sg_query_image_state(images[i]), i <= frame ? SG_RESOURCESTATE_VALID : SG_RESOURCESTATE_ALLOC) << "image " << i << ", frame " << frame;
+            EXPECT_EQ(sg_query_view_state(views[i]), i <= frame ? SG_RESOURCESTATE_VALID : SG_RESOURCESTATE_ALLOC) << "view " << i << ", frame " << frame;
+        }
+        EXPECT_EQ(SystemRender::isUploadTokenComplete(token), frame + 1 == images.size());
+    }
+    for (sg_view view : views)
+        sg_destroy_view(view);
+    for (sg_image image : images)
+        sg_destroy_image(image);
+}
+
+// What the scene shows and loads again (a setting that changes every variant) comes back in the frame it was
+// released in, whatever the budget: the budget is for what was never shown
+TEST(UploadBudgetGpu, AShownMeshLoadsAgainPastTheBudget){
+    JASPER_REQUIRE_GPU();
+    Scene scene;
+    Camera camera(&scene);
+    camera.setPosition(0.0f, 0.0f, 6.0f);
+    camera.setTarget(0.0f, 0.0f, 0.0f);
+    camera.activate();
+    Spheres spheres;
+    spheres.fill(scene);
+    Engine::setScene(&scene);
+    Scene* current = &scene;
+    ASSERT_TRUE(test::GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+    UploadBudgetScope budget(1);
+    for (size_t i = 0; i < SPHERES; i++)
+        spheres.mesh(scene, i).needReload = true;
+    test::GpuEnvironment::drawFrames(1);
+    for (size_t i = 0; i < SPHERES; i++)
+        EXPECT_TRUE(spheres.mesh(scene, i).loaded && !spheres.mesh(scene, i).needReload) << "sphere " << i;
+    Engine::removeScene(&scene);
 }
 
 // A loading thread frees or changes what it queued before the main thread uploads it (a scene removed, a

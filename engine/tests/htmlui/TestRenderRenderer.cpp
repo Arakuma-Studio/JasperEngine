@@ -19,12 +19,14 @@
 
 #include "jobs/JobSystem.h"
 #include "pool/ShaderPool.h"
+#include "render/SystemRender.h"
 #include "shader/ShaderVariantCompiler.h"
 
 #include <RmlUi/Core/MeshUtilities.h>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -576,8 +578,7 @@ namespace {
 
     // a 2048 x 2048 opaque PNG whose every pixel has red 200 (green and blue vary, so it does not
     // compress to nothing and its decode costs what a real one does)
-    std::string writeLargePng(const test::TempDir& dir, const std::string& name){
-        const int size = 2048;
+    std::string writeLargePng(const test::TempDir& dir, const std::string& name, int size = 2048){
         std::vector<uint8_t> rgba((size_t)size * size * 4);
         uint32_t seed = 12345u;
         for (size_t i = 0; i < (size_t)size * size; i++){
@@ -773,6 +774,51 @@ TEST_F(RenderRendererGpu, ImageDecodeIsAsync){
     HtmlUIClock::setFixedTime(std::nullopt);
     ASSERT_TRUE(drawn);
     EXPECT_TRUE(shown) << "a fixed UI time did not wait for the decode";
+}
+
+// The images of a page whose decodes ended together, in a long frame, are uploaded within the
+// frame's upload budget; the document is not ready before the last one (#1365)
+TEST_F(RenderRendererGpu, DecodedImagesUploadWithinTheFrameBudget){
+    JASPER_REQUIRE_GPU();
+    test::TempDir dir;
+    AsyncImageDecodes async;
+    HtmlUIImageCache& cache = HtmlUIImageCache::get();
+    cache.clear();
+    RenderTestContext test(128, 128);
+    ASSERT_TRUE(test.isValid());
+    ASSERT_NE(test.loadFromMemory("<rml><body/></rml>", "warm.rml"), nullptr);
+    ASSERT_TRUE(test.renderUntilDrawn());
+
+    constexpr uint64_t IMAGES = 3;
+    constexpr uint64_t IMAGE_BYTES = 256ull * 256ull * 4ull;
+    std::string body;
+    std::vector<std::shared_ptr<HtmlUIImageCache::Reference>> images;
+    for (uint64_t i = 0; i < IMAGES; i++){
+        HtmlUIImageCache::Request request;
+        request.path = writeLargePng(dir, "budget" + std::to_string(i) + ".png", 256);
+        body += "<img src=\"" + request.path + "\"/>";
+        images.push_back(cache.acquire(request));
+        ASSERT_TRUE(images.back());
+        images.back()->finish();
+    }
+    const uint64_t kept = SystemRender::getUploadBudget();
+    SystemRender::setUploadBudget(IMAGE_BYTES + IMAGE_BYTES / 2);
+    const uint64_t start = cache.getCounters().uploads;
+    Rml::ElementDocument* document = test.loadFromMemory("<rml><head><style>body { margin: 0; } img { width: 40px; height: 40px; }</style></head><body>" +
+                                                         body + "</body></rml>", "budget.rml");
+    uint64_t most = 0;
+    for (int frame = 0; document && frame < 20 && cache.getCounters().uploads - start < IMAGES; frame++){
+        const uint64_t before = cache.getCounters().uploads;
+        if (!test.renderFrame())
+            break;
+        most = std::max<uint64_t>(most, cache.getCounters().uploads - before);
+        EXPECT_EQ(cache.getDecodingCount() == 0, cache.getCounters().uploads - start == IMAGES) << "frame " << frame;
+    }
+    SystemRender::setUploadBudget(kept);
+    ASSERT_NE(document, nullptr);
+    EXPECT_EQ(cache.getCounters().uploads - start, IMAGES);
+    EXPECT_EQ(most, 1u);
+    test.context->UnloadDocument(document);
 }
 
 // R19, AC23: one decode for every context that shows a file; released images stay in the LRU

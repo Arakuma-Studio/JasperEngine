@@ -23,6 +23,7 @@
 #include "render/ShaderRender.h"
 #include "render/SystemRender.h"
 #include "texture/Framebuffer.h"
+#include "texture/Texture.h"
 #include "texture/TextureData.h"
 #include "util/GlyphAtlas.h"
 #include "compat/DiagnosticCodes.h"
@@ -42,6 +43,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 
 using namespace jasperengine;
 
@@ -1086,7 +1088,13 @@ Rml::TextureHandle RmlRenderer::LoadTexture(Rml::Vector2i& texture_dimensions, c
         texture->dead = true;
         texturesWithoutView = true;
     }else{
-        texture->render = image->texture();
+        {
+            // past the frame's upload budget it stays pending until the next draw (#1365)
+            std::optional<Texture::BudgetedUploads> budget;
+            if (!request.sync && !HtmlUIImageCache::decodesSynchronously())
+                budget.emplace();
+            texture->render = image->texture();
+        }
         if (!texture->render && image->pending()){
             pendingImages.insert(texture);
             stats.imagesPending = decodingImageCount();
@@ -1198,6 +1206,9 @@ HtmlUITexture* RmlRenderer::toTexture(Rml::TextureHandle handle){
     // S93 R18: an image whose decode finished is uploaded where it is first drawn; until then it
     // draws nothing and the context renders again next frame (no relayout: its size is known)
     if (texture->kind == HtmlUITexture::Kind::SHARED && !texture->render && !texture->dead && texture->image){
+        std::optional<Texture::BudgetedUploads> budget;
+        if (!HtmlUIImageCache::decodesSynchronously())
+            budget.emplace();
         texture->render = texture->image->texture();
         if (texture->render || texture->image->failed()){
             pendingImages.erase(texture);

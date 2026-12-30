@@ -786,6 +786,18 @@ TextureRender* Texture::findRender(TextureRender* fallBackTexture, bool deferAst
         return render.get();
     }
 
+    // past this frame's upload budget, a load that tries again next frame waits for it: before the
+    // file is read and decoded here (Async Loading off), which the frame would pay too
+    const bool budgeted = budgetedUploads && !Engine::isAsyncThread();
+    if (budgeted && loadFromPath && !Engine::isAsyncLoading() && !SystemRender::hasFrameUploadRoom()){
+        loadingAnswerCount++;
+        render = std::make_shared<TextureRender>();
+        return render.get();
+    }
+    std::optional<SystemRender::FrameUploadTimer> timer;
+    if (budgeted)
+        timer.emplace();
+
     TextureLoadResult texResult = loadPixels(deferAstc);
     if (texResult.state == ResourceLoadState::Loading){
         loadingAnswerCount++;
@@ -811,8 +823,7 @@ TextureRender* Texture::findRender(TextureRender* fallBackTexture, bool deferAst
     }
 
     if (!id.empty()){
-        // past this frame's upload budget, a load that tries again next frame waits for it
-        if (budgetedUploads && !Engine::isAsyncThread() && !SystemRender::takeFrameUploadBudget(uploadBytes(*data, numFaces))){
+        if (budgeted && !SystemRender::takeFrameUploadBudget(uploadBytes(*data, numFaces))){
             loadingAnswerCount++;
             render = std::make_shared<TextureRender>();
             return render.get();
@@ -854,6 +865,10 @@ uint32_t Texture::getStandInCount(){
 
 uint32_t Texture::getLoadingAnswerCount(){
     return loadingAnswerCount;
+}
+
+bool Texture::BudgetedUploads::active(){
+    return budgetedUploads;
 }
 
 Texture::BudgetedUploads::BudgetedUploads(): previous(budgetedUploads){

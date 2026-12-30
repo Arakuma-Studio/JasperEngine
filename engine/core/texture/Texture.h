@@ -168,15 +168,19 @@ namespace jasperengine{
             static uint32_t getLoadingAnswerCount();
             // While one lives on the calling thread, a GPU texture of pixels already loaded is made
             // only while the frame's upload budget has room (SystemRender::takeFrameUploadBudget);
-            // past it getRender answers "loading", as for pixels still loading. Only a load that
-            // tries again next frame holds one (RenderSystem::loadMesh): a scene's first frame spreads
-            // its uploads over frames instead of making one long frame of them (#1365)
+            // past it getRender answers "loading", as for pixels still loading, and a file is not read
+            // and decoded either (Async Loading off). A mesh's buffers (RenderSystem::loadMesh) and the
+            // HTML UI's images follow it too. Only a load that tries again next frame holds one
+            // (RenderSystem::update): a scene's first frame spreads its uploads over frames instead of
+            // making one long frame of them (#1365)
             class BudgetedUploads {
             public:
                 BudgetedUploads();
                 ~BudgetedUploads();
                 BudgetedUploads(const BudgetedUploads&) = delete;
                 BudgetedUploads& operator=(const BudgetedUploads&) = delete;
+                // one lives on the calling thread
+                static bool active();
             private:
                 bool previous;
             };

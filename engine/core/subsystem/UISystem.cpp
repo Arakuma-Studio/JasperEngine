@@ -31,6 +31,7 @@
 #include <cctype>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <vector>
 #include "Scene.h"
 #include "Input.h"
@@ -45,6 +46,7 @@
 #include "pixelart/BitmapText.h"
 #include "pixelart/HitStop.h"
 #include "htmlui/HtmlUIClock.h"
+#include "render/SystemRender.h"
 
 using namespace jasperengine;
 
@@ -100,7 +102,17 @@ bool UISystem::createImagePatches(ImageComponent& img, UIComponent& ui, RectTran
     if ((texWidth == 0 || texHeight == 0) && !ui.texture.empty()){
         // Reuse cached texture metadata when available. Reloading here is only
         // needed for first-time loads, not when resize just rebuilds patches.
+        // With Async Loading off that reads and decodes the file here: a first load waits for the next
+        // frame once this one's uploads and decodes took their time (#1365). One without a size does
+        // not wait: its layout takes the texture's
+        const bool mayWait = !ui.loaded && !Engine::isAsyncLoading() && !Engine::isAsyncThread() && (layout.width != 0 || layout.height != 0);
+        if (mayWait && !SystemRender::hasFrameUploadTime())
+            return false;
+        std::optional<SystemRender::FrameUploadTimer> timer;
+        if (mayWait)
+            timer.emplace();
         TextureLoadResult texResult = ui.texture.load();
+        timer.reset();
         if (texResult.state == ResourceLoadState::Finished){
             texWidth = ui.texture.getWidth();
             texHeight = ui.texture.getHeight();

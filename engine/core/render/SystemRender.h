@@ -11,6 +11,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <string>
 #include <vector>
@@ -108,9 +109,26 @@ namespace jasperengine{
         // uploads at most (QualityResolver::uploadBudgetBytes), a monotonic token of everything
         // queued so far and whether it has all run, and the commands left for a later frame
         static void setUploadBudget(uint64_t bytes);
-        // a texture made now on the main thread (Texture::BudgetedUploads): false when this
-        // frame's uploads already spent the budget
+        // a texture or a mesh's buffer made now on the main thread (Texture::BudgetedUploads,
+        // MeshBufferPool::createRender): false when this frame's uploads already spent the budget, in
+        // bytes or in time (SokolCmdQueue::FRAME_UPLOAD_MS)
         static bool takeFrameUploadBudget(uint64_t bytes);
+        // false once it is spent: asked before reading and decoding what takeFrameUploadBudget
+        // would refuse
+        static bool hasFrameUploadRoom();
+        // false once this frame's uploads and decodes took their time: asked before a decode whose
+        // upload comes later
+        static bool hasFrameUploadTime();
+        // main thread: its life counts as the frame's upload time
+        class JASPERENGINE_API FrameUploadTimer {
+        public:
+            FrameUploadTimer();
+            ~FrameUploadTimer();
+            FrameUploadTimer(const FrameUploadTimer&) = delete;
+            FrameUploadTimer& operator=(const FrameUploadTimer&) = delete;
+        private:
+            std::chrono::steady_clock::time_point start;
+        };
         static uint64_t getUploadBudget();
         static uint64_t getUploadToken();
         static bool isUploadTokenComplete(uint64_t token);

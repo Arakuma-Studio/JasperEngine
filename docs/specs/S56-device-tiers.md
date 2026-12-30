@@ -232,8 +232,11 @@ Out of scope:
   frame (`_sg_validate_update_image`, `_sg_validate_image_data`). Splitting would need a sokol patch
   on all five backends. Instead a texture larger than the budget goes alone in its frame (R8's second
   bullet), and cooked textures already stream small-first (S14's progressive tail).
-- **R8's budget covers the queue only**, as R8 says: what loading threads create or update. Textures a
-  scene load creates on the main thread are created in the call that needs them, so they are not
-  paced; routing them through the queue would change every synchronous creation's contract.
+- **R8's budget covers the main thread's scene loads too** (#1365), not the queue only: the first load
+  of a mesh, UI element, points or sky object, and the images of HTML UI documents, take their bytes
+  from the frame's budget and try again next frame past it (`SystemRender::takeFrameUploadBudget`). A
+  frame's uploads also stop after `SokolCmdQueue::FRAME_UPLOAD_MS`, decodes included, except with a
+  fixed frame delta. Test: `UploadBudgetGpu`. What an explicit call creates stays in that call:
+  routing it through the queue would change every synchronous creation's contract.
 - **R2's "vendor" input**: no backend sokol exposes gives a vendor id; the vendor is read from the
   renderer name (and from ANGLE's PCI ids on the web).
