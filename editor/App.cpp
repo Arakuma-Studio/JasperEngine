@@ -4869,6 +4869,10 @@ void editor::App::engineRender(){
         return;
     }
 
+    // a camera's Field of View Axis: the editor's own canvas is the Scene view's; in Play the game's is
+    const float designWidth = (float)project.settings().getCanvasWidth(), designHeight = (float)project.settings().getCanvasHeight();
+    Engine::setDesignAspect(project.isAnyScenePlaying() || designHeight <= 0.0f ? 0.0f : designWidth / designHeight);
+
     // S27: the game frame the last editor frame drew, read back before this one updates
     recorder::RecorderSession::get().captureFrame();
 

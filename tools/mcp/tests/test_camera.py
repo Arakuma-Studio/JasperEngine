@@ -4,6 +4,8 @@ undo step, so the bound survives Play and a canvas resize (R46: the canvas overw
 gives both back. Unity's Orthographic Size centres the bounds on the canvas's aspect and follows a
 resize; a bound written by hand turns it off; Lua's Camera.orthographicSize drives it in Play.
 
+A perspective camera's Field of View Axis: what a screen of another shape than the project's keeps.
+
 #52: a perspective camera's yfov set in a script's init draws from the first recorded frame.
 
 No camera (owner decision 2026-12-05, Unity's "No cameras rendering"): the Game view of a 3D or 2D scene
@@ -175,6 +177,51 @@ async def test_yfov_set_in_init_draws_on_the_first_frame(ed: Editor):
     ed.check(second > 0, "the cube shows")
     ed.check(abs(first - second) <= max(4, second // 50),
              f"frame 0 draws with the yfov init set, as frame 1 does: the cube covers {first} px, then {second} px")
+
+
+async def test_field_of_view_axis_on_other_screen_shapes(ed: Editor):
+    """Camera > Field of View Axis: on a screen narrower or wider than the project's 16:9, Vertical keeps the
+    height (as before), Horizontal the width, Both Visible all that 16:9 shows; the Game view draws it at edit time.
+    One undo step, saved, and in Lua"""
+    sid = (await ed.call("create_scene", name="FovAxis", type="3D", path="scenes/FovAxis"))["scene"]["id"]
+    await ed.call("create_entity", scene=sid, type="camera", name="AxisCam", position=[0, 0, 8],
+                  values={"camera": {"type": "perspective", "yfov": 1.0472}})
+    await ed.call("set_main_camera", scene=sid, entity="AxisCam")
+    await ed.call("create_entity", scene=sid, type="cube", name="Target", position=[0, 0, 0])
+
+    async def axis() -> str:
+        return (await ed.call("get_entity", scene=sid, entity="AxisCam", components=["camera"]))["components"]["camera"]["fovAxis"]
+
+    async def cube(resolution: str) -> float:
+        """the cube's side over the image's height, from the pixels it covers"""
+        await ed.call("configure_game_view", resolution=resolution)
+        shot = await ed.call_raw("screenshot", {"view": "game", "scene": sid, "max_width": 640}, timeout=300)
+        ed.check(not shot.is_error and shot.images, f"the {resolution} screenshot: {shot.text[:300]}")
+        height = pngdiff.decode(shot.images[0][0])[1]
+        return lit_pixels(shot.images[0][0]) ** 0.5 / height
+
+    ed.check_eq(await axis(), "vertical", "the default")
+    try:
+        sizes = {}
+        for name in ("vertical", "horizontal", "both"):
+            await ed.call("set_properties", scene=sid, entity="AxisCam", values={"camera": {"fovAxis": name}})
+            sizes[name] = [await cube(shape) for shape in ("640x360", "640x288", "480x360")]
+    finally:
+        await ed.call("configure_game_view", resolution="free")
+    # against 16:9, the height a 20:9 screen shows is 0.8 and a 4:3 one 4/3 of it when the width is kept
+    expected = {"vertical": (1, 1, 1), "horizontal": (1, 1 / 0.8, 0.75), "both": (1, 1, 0.75)}
+    for name, factors in expected.items():
+        base = sizes["vertical"][0]
+        for shape, size, factor in zip(("16:9", "20:9", "4:3"), sizes[name], factors):
+            ed.check(near(size / base, factor, 0.04), f"{name} at {shape}: the cube is {size / base:.3f} of its 16:9 size, not {factor:.3f}")
+
+    await ed.call("undo", scene=sid)
+    ed.check_eq(await axis(), "horizontal", "one undo gives the axis before back")
+    await ed.call("save_scene", scene=sid)
+    ed.check("fovAxis: horizontal" in (ed.project / "scenes/FovAxis.scene").read_text(), "the scene file holds it")
+    values = (await ed.call("eval_lua", scene=sid, allow_edit_mode=True,
+                            code="return object('AxisCam', 'Camera').fovAxis == FieldOfViewAxis.HORIZONTAL"))["values"]
+    ed.check_eq(values, [True], "Lua reads it")
 
 
 async def test_target_turns_use_target_on(ed: Editor):

@@ -229,6 +229,7 @@ int Engine::canvasHeight;
 
 int Engine::preferredCanvasWidth;
 int Engine::preferredCanvasHeight;
+float Engine::designAspect = 0.0f;
 
 Rect Engine::viewRect;
 
@@ -834,6 +835,18 @@ int Engine::getPreferredCanvasWidth(){
 
 int Engine::getPreferredCanvasHeight(){
     return Engine::preferredCanvasHeight;
+}
+
+float Engine::getDesignAspect(){
+    if (designAspect > 0.0f)
+        return designAspect;
+    if (preferredCanvasWidth <= 0 || preferredCanvasHeight <= 0)
+        return 0.0f;
+    return (float)preferredCanvasWidth / (float)preferredCanvasHeight;
+}
+
+void Engine::setDesignAspect(float aspect){
+    designAspect = aspect;
 }
 
 Rect Engine::getViewRect(){
