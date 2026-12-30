@@ -688,8 +688,8 @@ jobs:
         run: tools/ci/windows.sh editor
       - name: Package the zip
         run: tools/ci/windows.sh package "$JASPERENGINE_VERSION"
-      - name: Launch check (the zip's jasperengine-editor-cmd)
-        run: tools/ci/windows.sh check-cli "dist/JasperEngine-$JASPERENGINE_VERSION-windows-x64.zip"
+      - name: Launch check (the zip's two programs)
+        run: tools/ci/windows.sh check-package "dist/JasperEngine-$JASPERENGINE_VERSION-windows-x64.zip"
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
