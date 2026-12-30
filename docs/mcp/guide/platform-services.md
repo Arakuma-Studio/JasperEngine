@@ -213,12 +213,14 @@ function Music:onVisibilityChanged(visible) self.sound.volume = visible and 1 or
 | `Screen.uiScale` | (none) | the screen pixels of one logical unit: the desktop's display scaling (1.5 = 150%), Android dp, iOS points, on the web the canvas pixels of one CSS pixel (1, or `devicePixelRatio` while pixel art draws at device pixels); always in the pixels of `Screen.width` |
 | `Screen.refreshRate` | `Screen.currentResolution.refreshRateRatio` | Hz; the web measures it over its first frames |
 
-What `Screen.dpi` tells: Android the density class of the screen, near its real dpi; iOS 163 (iPad 132)
-per point times the scale, near the real one; macOS the monitor's measured dpi; Windows the display
+What `Screen.dpi` tells: Android the density class of the screen, near its real dpi; iOS an estimate, as the
+system tells no dpi: 163 per point times the scale (132 on an iPad that is no mini), within some 6% of the
+real one; macOS the monitor's measured dpi; Windows the display
 scaling (96 at 100%, 192 at 200%), whatever the monitor's size; Linux the desktop's font dpi (`Xft.dpi`: 96 at
-100%), else the measured one; the web 96 to the CSS pixel, in the pixels of `Screen.width`. So a physical size
-(Constant Physical Size) is a real length on phones and Macs, and on Windows, Linux and the web
-the size the player chose for the whole desktop.
+100%), else the measured one; the web 96 to the CSS pixel, in the pixels of `Screen.width`, no measurement
+either. So a physical size (Constant Physical Size) is about a real length on phones and Macs, and on
+Windows, Linux and the web the size the player chose for the whole desktop. A script that sizes UI itself
+uses `Screen.uiScale` (points, dp, CSS pixels), not `Screen.dpi`.
 
 Device information is read once and cached; `getInternetReachability` is asked every time (cheap,
 but not for every frame). The pixel size is `Screen.width` / `Screen.height` (as `System.getScreenWidth()/getScreenHeight()`).
