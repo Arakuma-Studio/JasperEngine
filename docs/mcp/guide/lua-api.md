@@ -1118,6 +1118,7 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | `System.getDeviceModel()`, `getDeviceType()` | `"Google Pixel 8"`, `DeviceType.*` |
 | `System.getSystemMemorySize()`, `getProcessorCount()` | MiB (0 unknown), logical processors |
 | `System.isEditor()` | true only in the editor's Play mode |
+| `System.supports(name)` | bool: this platform has the function or property (2.5.3) |
 | `System.getInternetReachability()` | `NetworkReachability.*` (a network is there, not that a server answers; not every frame) |
 | `System.vibrate([ms])` | bool; 400 ms by default, iOS ignores the length |
 | `System.hapticFeedback(HapticFeedback.*)` | bool |
@@ -1164,7 +1165,7 @@ subfolder). Use it for shared helper modules.
 | `Device.gpuName`, `Device.tierReason` | ro | the renderer name, and why it got its tier |
 | `Device.tierApplied` | ro | false in the editor until the Game view simulates a tier or a script sets one |
 | `Device.tierForced` | ro | the tier is the project's Forced Tier (`quality.forced_tier.<family>`), not the detected one |
-| `Device.thermalState` | ro | `ThermalState.Nominal`, `Fair`, `Serious`, `Critical` (desktops and the web: Nominal) |
+| `Device.thermalState` | ro | `ThermalState.Nominal`, `Fair`, `Serious`, `Critical` (Windows, Linux and the web: Nominal) |
 | `Device.setTier(tier)`, `Device.resetTier()` | fn | a graphics menu's tier for the rest of the run, and back |
 | `Device.onThermalStateChanged` | event | `function(state)` |
 | `Device.onLowMemory` | event | a low-memory warning was handled (caches cleared, streamed textures a mip lower) |
@@ -1179,6 +1180,37 @@ end
 ```
 
 Details: jasper://docs/device.
+
+### 2.5.3 What only some platforms have
+
+On the other platforms these do nothing or give an empty answer. Ask first when the game must do something else there:
+
+```lua
+if System.supports("setWindowSize") then       -- a System function; others with their class: "Engine.setMousePosition"
+    System.setWindowSize(1280, 720)
+end
+```
+
+| Works on | Functions and properties |
+|---|---|
+| Windows, Linux, macOS | `System.setWindowSize`, `maximizeWindow`, `restoreWindow`, `isWindowMaximized`, `setWindowResizable`, `isWindowResizable`; `Engine.setMousePosition`; Lua's `io.popen` (an error elsewhere) and `os.execute` |
+| those and the web | `System.requestFullscreen`, `exitFullscreen`, `isFullscreen`, `setWindowTitle`; `Engine.mouseCursor` |
+| all but iOS | `System.quit` |
+| all but Linux | `Screen.sleepTimeout` |
+| Android, iOS, the web | `System.vibrate`; `showVirtualKeyboard`, `hideVirtualKeyboard`; `Input.acceleration` (0, 0, 0 elsewhere) |
+| Android, iOS, the web, macOS (trackpad) | `System.hapticFeedback` |
+| Android, iOS, macOS | `Device.thermalState` (`Nominal` elsewhere) |
+| Android, iOS | `Input.deviceOrientation` (`Unknown` elsewhere) |
+| Android | `System.updateVirtualKeyboardText`, `getAndroidApiLevel` (0 elsewhere), `Screen.cutouts` (empty elsewhere) |
+| the web | the CrazyGames functions |
+
+- `System.supports` is about the platform, not the device: `System.vibrate` returns false on a tablet
+  without a vibrator. In Play it answers for the computer the editor runs on.
+- A development build logs once per function when a call does nothing there. `check_script` and
+  `check --lua` warn about a call without effect on one of the project's Target Platforms, unless the
+  script reads `System.supports` or `Engine.platform`.
+- Infinite and invalid numbers read `inf`, `-inf` and `nan` on every platform (`tostring(0/0)`). Test
+  for one with `x ~= x`, not by its text.
 
 ### 2.6 GameObject.instantiate / destroy (static, Unity-style)
 
