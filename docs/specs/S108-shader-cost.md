@@ -602,3 +602,9 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 - **R15, R16, R46:** Project Settings has no cycle limits and no "Add From Device" until the PRs that make
   them work, and the project file has no keys for the limits yet.
 - **R15:** a list set to exactly the defaults is stored as no key, so the project keeps following them.
+- **R21, R56:** a tooltip cannot be clicked, so the setup opens from an entry of the shader picker's list,
+  "Set Up Shader Cost...", that shows only while malioc is missing. Its tooltip says what it enables.
+- **R22:** until the snapshots and comparisons of R27 and R28 exist, `analyze_shader` returns no `snapshot` and
+  has no `compare_to`, `view` or `tolerance`.
+- **R22:** every analysis is a job from the start. The call answers with its result when it ends within 50
+  seconds, else with the job.

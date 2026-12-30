@@ -11,6 +11,7 @@
 #include "component/MeshComponent.h"
 #include "InspectorNotes.h"
 #include "InspectorRows.h"
+#include "InspectorShaderCost.h"
 #include "PaletteAssetField.h"
 #include "widget/ColorPickerWindow.h"
 
@@ -40,6 +41,7 @@
 #include "pixelart/PaletteUse.h"
 #include "shader/ShaderGlobals.h"
 #include "shader/ShaderManifest.h"
+#include "shadercost/ShaderCostTargets.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/TextureImportSettings.h"
 #include "Theme.h"
@@ -543,6 +545,7 @@ void editor::InspectorWindow::drawLibraryShaderCombo(const std::string& currentS
                 ImGui::SetTooltip("Copy %s into this project to edit it; the copy keeps its parameters, features and what the engine does with it (water floats bodies, the underwater pass switches)",
                                   currentShader.c_str());
         }
+        shaderCost->pickerEntry(project);
         ImGui::EndCombo();
     }
     if (forkLibrary)
@@ -1613,6 +1616,7 @@ bool editor::InspectorWindow::drawMaterialShaderRows(ComponentType cpType, Scene
         editor::inspectorrow::noteRow();
         inspectornotes::dim("%s is not a library shader of this engine", drawnShader.c_str());
     }
+    shaderCost->row(project, [this, scene, &mesh, submesh]() { return shadercost::submeshShader(project, scene, mesh, submesh); });
     // a library shader has its own parameters; the built-in Lit and forks of it read the PBR ones
     return !ShaderReference::isLibrary(drawnShader);
 }
