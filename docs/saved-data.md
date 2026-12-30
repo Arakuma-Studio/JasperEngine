@@ -139,11 +139,35 @@ written before the app paused (2 s)*).
 | Where | Folder |
 |---|---|
 | Editor (Play) | `<project>/.jasperengine/user/rundata/saves/` |
-| Desktop, Compile builds | `saves/` in the user data folder (`data://`: `%APPDATA%\<id>`, `$XDG_DATA_HOME/<id>` or `~/.local/share/<id>`, `~/Library/Application Support/<id>`; `<id>` is below) |
-| Desktop, prebuilt players | `saves/` in the working directory the player is started in (`data://` is `.`). Explorer, `run_build` and Build And Run start it in the build's folder; macOS's Finder starts a bare executable in the home folder |
+| Desktop, Compile builds, and prebuilt players with Save Location: User Folder | `saves/` in the user data folder (`data://`: `%APPDATA%\<id>`, `$XDG_DATA_HOME/<id>` or `~/.local/share/<id>`, `~/Library/Application Support/<id>`; `<id>` is below) |
+| Desktop, prebuilt players while Save Location is not chosen | `saves/` in the working directory the player is started in (`data://` is `.`). Explorer, `run_build` and Build And Run start it in the build's folder; macOS's Finder starts a bare executable in the home folder |
 | Android | the app's internal files, `saves/` |
 | iOS | Documents/`saves/` (backed up by iOS) |
 | Web | `/datafs/<storageId>/saves/` in IndexedDB, so two games of one site never see each other's slots |
+
+### Save Location
+
+**Project Settings > Player > Saved Data > Save Location** (`player.saved_data.save_location`) says where a Windows,
+macOS or Linux game keeps `data://`: `SaveGame` slots, `UserSettings.xml`, the log and the files it writes.
+
+| Value | Folder |
+|---|---|
+| **User Folder** (`user_folder`) | the user data folder of the table above, whichever the build method. New projects start with it |
+| **Not Chosen** (`not_chosen`) | projects from before the setting. A prebuilt player: the folder it is started in. A Compile build: the user data folder |
+
+- **A project from before the setting stays as it is until you choose**, and every desktop build reminds you with the
+  warning `W-SAVE-LOCATION`. A project set to fail its build on warnings stops there until you choose User Folder.
+- **When you choose User Folder for a game players have**, their `SaveGame` slots and `UserSettings.xml` are copied to the
+  user data folder once, at the next start of the new build, and the old ones stay where they are. The rules, and
+  what is not copied (files the game writes itself), are those of a compiled build, under "A desktop game that gets its first C++ script" below.
+- **User Folder is one way.** A build that later stops using it shows players their old saves again, those from
+  before the copy; what they saved since stays in the user data folder.
+- The first compiled desktop build of a project that has not chosen notes that in `project.yaml`
+  (`saveGame.compiledGameBuilt`), with the folder's name when that is stored too, and once only. A later prebuilt
+  build's warning then says whose saves it hides. When the file cannot be written, the build goes on.
+- **Steam Auto-Cloud** needs the same folder: the root *WinAppDataRoaming*, *MacAppSupport* or *LinuxXdgDataHome*
+  with the folder's name. Change it in the same update as Save Location, and keep the old path in Auto-Cloud too,
+  so that a new computer still downloads the older saves.
 
 ### The name of a desktop game's folder
 
@@ -170,9 +194,10 @@ released game keeps its folder.
 
 ### A desktop game that gets its first C++ script
 
-The first C++ script turns a prebuilt build into a compiled one. A prebuilt player saves in the folder it is
-started in, always; a compiled build in the user data folder. A compiled build copies the players' `SaveGame`
-slots and `UserSettings.xml` there. It only reads the old folder, and replaces and deletes nothing a player has.
+The first C++ script turns a prebuilt build into a compiled one. With Save Location: User Folder both save in the
+user data folder, and nothing moves. While it is not chosen, a prebuilt player saves in the folder it is started in,
+always; a compiled build in the user data folder. A compiled build, and a prebuilt one whose project chose User
+Folder since, copies the players' `SaveGame` slots and `UserSettings.xml` there. It only reads the old folder, and replaces and deletes nothing a player has.
 
 - **The slots** are copied when the user data folder has no `saves/`: those of the folder the game is started
   in, else of the game's own folder. They appear together or not at all. While `saves/` is there, in any form,
@@ -199,12 +224,12 @@ slots and `UserSettings.xml` there. It only reads the old folder, and replaces a
 
 **Going back to a prebuilt build brings nothing back.** The prebuilt player shows what is in its own folder, and
 the progress made in compiled builds stays in the user data folder. Once players have a compiled build, set
-**Build Method** to Compile for every later release. In these cases too the last progress is on the disk, but
+**Save Location** to User Folder, or **Build Method** to Compile, for every later release. In these cases too the last progress is on the disk, but
 not the one shown:
 
 | What happened | What is shown | Where the rest is |
 |---|---|---|
-| A compiled build, then a prebuilt one | the prebuilt build's folder | the user data folder |
+| A compiled build, then a prebuilt one without User Folder | the prebuilt build's folder | the user data folder |
 | Both have saves (older engines' builds of both methods, or a prebuilt release that ran after the copy), then a compiled build | the user data folder | the prebuilt build's folder |
 
 Downloaded [content bundles](content-bundles.md) go to `data://bundles/` of the same folder

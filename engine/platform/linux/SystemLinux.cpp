@@ -133,20 +133,21 @@ std::string SystemLinux::getAssetPath() {
 
 // An export (the Exporter defines JASPERENGINE_APP_IDENTIFIER) saves per user, as the install folder
 // may not be writable: $XDG_DATA_HOME/<identifier>, by default ~/.local/share/<identifier>, with the
-// saves of the game's prebuilt builds (io/UserDataHome.h). Other builds (a prebuilt player, a project
-// run from outside the editor, engine tests) keep the working directory.
+// saves of the game's prebuilt builds (io/UserDataHome.h); so does a prebuilt player with Save Location: User
+// Folder. Other builds (a project run from outside the editor, engine tests) keep the working directory.
 std::string SystemLinux::getUserDataPath() {
 #ifdef JASPERENGINE_APP_IDENTIFIER
-    static const std::string path = []() {
+    const std::string id = JASPERENGINE_APP_IDENTIFIER;
+#else
+    const std::string id = platformConfig().saveLocation == "user" ? platformConfig().userDataId : std::string();
+#endif
+    if (id.empty()) return ".";
+    static const std::string path = [&id]() {
         std::error_code ec;
         const std::filesystem::path executable = std::filesystem::read_symlink("/proc/self/exe", ec);
-        return userdata::openForGame(JASPERENGINE_APP_IDENTIFIER, FileUtils::xdgDataFolder(JASPERENGINE_APP_IDENTIFIER),
-                                     executable.parent_path().string());
+        return userdata::openForGame(id, FileUtils::xdgDataFolder(id), executable.parent_path().string());
     }();
     return path;
-#else
-    return ".";
-#endif
 }
 
 std::string SystemLinux::getLuaPath() {

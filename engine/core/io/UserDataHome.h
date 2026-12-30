@@ -3,9 +3,9 @@
 
 #pragma once
 
-// Where a compiled desktop game keeps its data:// (docs/saved-data.md, "Platforms and folders"): the per-user
-// folder named after its id. The game's prebuilt builds save in the folder they are started in, always, and ask
-// nothing here. While the per-user folder has no saves/, the slots those builds left are copied to a folder
+// Where a desktop game keeps its data:// (docs/saved-data.md, "Platforms and folders") when it is compiled, or its
+// Save Location is User Folder: the per-user folder named after its id. Its other prebuilt builds save in the
+// folder they are started in, always, and ask nothing here. While the per-user folder has no saves/, the slots those builds left are copied to a folder
 // beside it, which one rename then makes saves/: they are all there or none is, and then the next start tries
 // again. The old folder is only read.
 
@@ -32,7 +32,7 @@ namespace jasperengine::userdata {
     JASPERENGINE_API std::filesystem::path open(const Places& places);
     // Logs what open() had to say, once the log has its file (System::installLogSinks)
     JASPERENGINE_API void report();
-    // The platform layers' call in a compiled game: its id, the per-user folder of that name ("" when the user
+    // The platform layers' call in such a game: its id, the per-user folder of that name ("" when the user
     // has none) and Places::game. Returns the path of data://, "." for the start folder. All paths are UTF-8
     JASPERENGINE_API std::string openForGame(const std::string& id, const std::string& folder, const std::string& gameFolder);
     // Whether that name directly below data:// is a player's saves or what open() keeps beside them: in a

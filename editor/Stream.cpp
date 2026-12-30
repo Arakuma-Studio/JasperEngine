@@ -3697,6 +3697,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         YAML::Node saveGameNode = reflect::encode(reflect::saveGameSettingsStruct(), &project->settings().getSaveGameSettings(), reflect::EncodeContext{});
         if (!project->settings().getSaveFolderId().empty()) saveGameNode["folderId"] = project->settings().getSaveFolderId();
         if (project->settings().isSaveFolderFromName()) saveGameNode["folderIdFromName"] = true;
+        if (project->settings().isCompiledGameBuilt()) saveGameNode["compiledGameBuilt"] = true;
         if (saveGameNode.IsMap() && saveGameNode.size()) root["saveGame"] = saveGameNode;
     }
 
@@ -5008,6 +5009,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         SaveGameSettings saveGame;
         std::string saveFolderId;
         bool saveFolderFromName = false;
+        bool compiledGameBuilt = false;
         if (node["saveGame"] && node["saveGame"].IsMap()){
             reflect::DecodeContext ctx;
             ctx.component = "saveGame";
@@ -5015,6 +5017,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             saveGame.clamp();
             if (node["saveGame"]["folderId"]) saveFolderId = node["saveGame"]["folderId"].as<std::string>("");
             if (node["saveGame"]["folderIdFromName"]) saveFolderFromName = node["saveGame"]["folderIdFromName"].as<bool>(false);
+            if (node["saveGame"]["compiledGameBuilt"]) compiledGameBuilt = node["saveGame"]["compiledGameBuilt"].as<bool>(false);
             if (!saveFolderId.empty() && !isSaveFolderId(saveFolderId)) {
                 Out::warning("project.yaml: saveGame.folderId \"%s\" is no folder name (letters, digits, . - _): the next desktop build stores one",
                              saveFolderId.c_str());
@@ -5024,6 +5027,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         // a project without the node (older ones) gets the defaults
         project->settings().setSaveGameSettings(saveGame);
         project->settings().setSaveFolderId(saveFolderId, saveFolderFromName);
+        project->settings().setCompiledGameBuilt(compiledGameBuilt);
     }
 
     project->settings().setNavigationSettings(decodeNavigationProjectSettings(node["navigation"]));

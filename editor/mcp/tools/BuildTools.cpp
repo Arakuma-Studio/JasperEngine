@@ -42,6 +42,7 @@
 #include "cook/BuildReportHistory.h"
 #include "cook/Reachability.h"
 #include "export/SizeBudget.h"
+#include "SaveGameSettings.h"
 #include "ShippingTypes.h"
 #include "players/PlayerRuntimes.h"
 #include "platform/AndroidTools.h"
@@ -62,6 +63,7 @@
 #include "mcp/McpServer.h"
 #include "recorder/RecordInput.h"
 #include "input/InputScript.h"
+#include "player/PlayerConfig.h"
 #include "player/RunControl.h"
 
 #include "stb_image.h"
@@ -2859,12 +2861,26 @@ void runBuildResolutions(const CallPtr& call, std::vector<std::string> sizes) {
     (*step)(0);
 }
 
+// The per-user folder of a desktop game on this computer, as the platform layers name it (System::getUserDataPath);
+// empty: the user has none
+fs::path desktopDataFolder(const std::string& identifier) {
+#if defined(_WIN32)
+    const char* appData = std::getenv("APPDATA");
+    return appData && *appData ? fs::path(appData) / identifier : fs::path();
+#elif defined(__APPLE__)
+    const char* home = std::getenv("HOME");
+    return home && *home ? fs::path(home) / "Library" / "Application Support" / identifier : fs::path();
+#else
+    return FileUtils::pathFromUtf8(jasperengine::FileUtils::xdgDataFolder(identifier));
+#endif
+}
+
 // run_build bundles (content-bundles R44): copies the .jbundle files into the run's data://bundles/,
 // in place of the ones an earlier run left there, so the run sees exactly these. Where that is, as
 // the player resolves data:// (System::getUserDataPath): a prebuilt player's is its working
-// directory, which run_build makes the build's folder (the project's Application Identifier names
-// no folder for it: the runtime is the same for every game); a compiled game's is its per-user
-// folder, named after the identifier of the settings it was built with (its Build Profile's).
+// directory, which run_build makes the build's folder; a compiled game's, and a prebuilt one's
+// whose game.json says User Folder (Save Location), its per-user folder, named after the
+// identifier of the settings it was built with (its Build Profile's).
 bool runDataFolder(Project* project, const fs::path& exe, fs::path& dataDir, std::string& error) {
     std::string method, profileName;
     {
@@ -2888,36 +2904,52 @@ bool runDataFolder(Project* project, const fs::path& exe, fs::path& dataDir, std
         if (fs::is_regular_file(pack, ec) && reader.openFile(pack) == jasperengine::bundle::PackStatus::Ok && reader.isEncrypted())
             method = reader.clearBlock(block) ? "prebuilt" : "compile";
     }
-    if (method == "prebuilt") {
-        dataDir = exe.parent_path();
-        return true;
-    }
-    if (method != "compile") {
+    const bool prebuilt = method == "prebuilt";
+    if (!prebuilt && method != "compile") {
         error = "bundles: " + FileUtils::pathToGenericUtf8(exe.parent_path()) + " has no content-manifest.json naming its build method: build it "
                 "again with build_project.";
         return false;
     }
-    std::shared_ptr<Project> settings;
-    std::vector<BuildWarning> warnings;
-    if (profileName.empty()) {
-        settings = resolveBuildSettings(*project, nullptr, warnings, error);
-    } else {
-        BuildProfile profile;
-        if (buildprofiles::load(project->getProjectPath(), profileName, profile, error))
-            settings = resolveBuildSettings(*project, &profile, warnings, error);
+    std::string identifier;
+    {
+        std::ifstream in(exe.parent_path() / "game.json", std::ios::binary);
+        const Json game = in ? Json::parse(in, nullptr, false) : Json();
+        jasperengine::player::PlayerConfig config;
+        std::string unread;
+        if (prebuilt && game.is_object() && jasperengine::player::PlayerConfig::fromJson(game, config, unread)) {
+            identifier = config.saveLocation == "user" ? config.userDataId : std::string();
+            if (identifier.empty()) {
+                dataDir = exe.parent_path();
+                return true;
+            }
+        }
     }
-    if (!settings) {
-        error = "bundles: the settings this compiled game was built with do not resolve (" + error + "): build it again with build_project.";
+    if (identifier.empty()) {
+        // a compiled game, or a prebuilt one whose game.json is in its pack
+        std::shared_ptr<Project> settings;
+        std::vector<BuildWarning> warnings;
+        if (profileName.empty()) {
+            settings = resolveBuildSettings(*project, nullptr, warnings, error);
+        } else {
+            BuildProfile profile;
+            if (buildprofiles::load(project->getProjectPath(), profileName, profile, error))
+                settings = resolveBuildSettings(*project, &profile, warnings, error);
+        }
+        if (!settings) {
+            error = "bundles: the settings this game was built with do not resolve (" + error + "): build it again with build_project.";
+            return false;
+        }
+        if (prebuilt && settings->settings().getSaveGameSettings().location != SaveLocation::UserFolder) {
+            dataDir = exe.parent_path();
+            return true;
+        }
+        identifier = Exporter::desktopDataIdentifier(*settings, project->getName());
+    }
+    dataDir = desktopDataFolder(identifier);
+    if (dataDir.empty()) {
+        error = "bundles: this game keeps data:// in its per-user folder (" + identifier + "), and this user has no home folder.";
         return false;
     }
-    const std::string identifier = Exporter::desktopDataIdentifier(*settings, project->getName());
-    const std::string folder = jasperengine::FileUtils::xdgDataFolder(identifier);
-    if (folder.empty()) {
-        error = "bundles: a compiled game keeps data:// in its per-user folder (" + identifier + "), which run_build finds on Linux "
-                "only. Build it with method prebuilt, whose data:// is the build's folder.";
-        return false;
-    }
-    dataDir = FileUtils::pathFromUtf8(folder);
     return true;
 }
 

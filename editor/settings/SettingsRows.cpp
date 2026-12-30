@@ -1138,10 +1138,32 @@ void addShaderCreationSettings(const std::function<void(Setting)>& add) {
 void addSaveGameSettings(const std::function<void(Setting)>& add) {
     for (const reflect::FieldDesc& field : reflect::saveGameSettingsStruct().fields) {
         Setting s;
-        s.key = std::string("player.saved_data.") + (std::string(field.name) == "backups" ? "backups_kept" : "max_slot_size_mib");
-        s.type = "int";
+        s.key = saveGameSettingKey(field.name);
+        s.type = field.enumDesc ? "enum" : "int";
         s.description = std::string(field.tooltip ? field.tooltip : "") + " Undoable (undo scope project).";
         const reflect::FieldDesc* desc = &field;
+        if (field.enumDesc) {
+            for (const reflect::EnumItem& item : field.enumDesc->items) s.values.push_back(item.token);
+            s.get = [desc](SettingsContext& ctx) {
+                SaveGameSettings settings = ctx.project()->settings().getSaveGameSettings();
+                return Json(reflect::enumItem(*desc->enumDesc, reflect::readEnum(*desc, desc->ref(&settings)))->token);
+            };
+            s.set = [desc, names = s.values](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                SaveGameSettings settings = ctx.project()->settings().getSaveGameSettings();
+                const reflect::EnumItem* item = value.is_string() ? reflect::enumItemByToken(*desc->enumDesc, value.get<std::string>()) : nullptr;
+                if (!item) {
+                    error = "must be one of:";
+                    for (const std::string& name : names) error += " " + name;
+                    return false;
+                }
+                reflect::writeEnum(*desc, desc->ref(&settings), item->value);
+                if (apply && settings != ctx.project()->settings().getSaveGameSettings())
+                    ctx.project()->getProjectCommandHistory()->addCommand(new SaveGameSettingsCmd(ctx.project(), settings));
+                return true;
+            };
+            add(s);
+            continue;
+        }
         s.get = [desc](SettingsContext& ctx) {
             SaveGameSettings settings = ctx.project()->settings().getSaveGameSettings();
             return Json(*static_cast<int*>(desc->ref(&settings)));
@@ -5348,6 +5370,7 @@ const Placement placements[] = {
     {"player.target_frame_rate", "Player", "Resolution and Presentation", "Target Frame Rate", "fps frame rate"},
     {"player.allow_insecure_http", "Player", "Other Settings", "Allow Insecure HTTP", "http cleartext network"},
     {"player.microphone_usage_description", "Player", "Other Settings", "Microphone Usage Description", "microphone record audio voice permission privacy"},
+    {"player.saved_data.save_location", "Player", "Saved Data", "Save Location", "save folder user appdata portable game data location steam cloud"},
     {"player.saved_data.backups_kept", "Player", "Saved Data", "Backups Kept", "save game slots backups generations recovery"},
     {"player.saved_data.save_folder", "Player", "Saved Data", "Save Folder", "user data appdata location identifier saves"},
     {"player.saved_data.max_slot_size_mib", "Player", "Saved Data", "Max Slot Size (MiB)", "save game slots size cap too large"},

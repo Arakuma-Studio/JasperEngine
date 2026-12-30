@@ -297,6 +297,8 @@ namespace jasperengine::editor{
         // the recommended tiers a new project starts with: Windows, Linux, macOS High, Web Medium,
         // Android and iOS Low, and Compress Terrain Layers on
         void applyNewProjectTerrainDefaults();
+        // Save Location of a project made now, unless its template chose one (SaveGameSettings::newProjectLocation)
+        void applyNewProjectSaveLocation();
 
         // lower-case platform names of the setting: macos, ios, web, android, linux, windows
         static const char* getShadowTierPlatformName(int platform);
@@ -588,6 +590,10 @@ namespace jasperengine::editor{
         // game of that name has the same folder (Exporter::saveFolderNotice)
         bool isSaveFolderFromName() const;
         void setSaveFolderId(const std::string& id, bool fromName = false);
+        // A compiled desktop build was made while Save Location was not chosen: players may have saves in the user
+        // folder, which a prebuilt build does not show (Exporter::saveLocationNotice)
+        bool isCompiledGameBuilt() const;
+        void setCompiledGameBuilt(bool built);
 
         const LoadingSettings& getLoadingSettings() const;
 

@@ -141,6 +141,7 @@
     "threading.workers",
     "userData",
     "userData.id",
+    "userData.location",
     "version",
     "window",
     "window.height",

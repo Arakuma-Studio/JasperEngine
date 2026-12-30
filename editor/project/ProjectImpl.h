@@ -311,6 +311,7 @@ namespace jasperengine::editor{
         SaveGameSettings saveGameSettings;
         std::string saveFolderId;
         bool saveFolderFromName = false;
+        bool compiledGameBuilt = false;
         AudioSettings audioSettings;
         DebugSettings debugSettings;
         std::unique_ptr<ScriptBreakpoints> scriptBreakpoints;
