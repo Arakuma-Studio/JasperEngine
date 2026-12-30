@@ -8,8 +8,12 @@
 #include "NavTestUtil.h"
 
 #include "component/NavMeshObstacleComponent.h"
+#include "object/navigation/NavMeshSurface.h"
+#include "subsystem/FoliagePhysics.h"
 
+#include <chrono>
 #include <map>
+#include <thread>
 #include <utility>
 
 namespace NavBakeReportTest_cpp {
@@ -114,6 +118,59 @@ TEST_F(NavBakeReportTest, ErrorCodes){
             EXPECT_GT(std::string(nav::bakeErrorHint((NavBakeError)i)).size(), 10u);
         }
     }
+}
+
+// what changes while a bake runs, which collected before, is one more bake after it; a removed tree asks
+// for it once (T5 R34)
+TEST_F(NavBakeReportTest, UpdatesDuringABakeFollowIt){
+    const Entity surface = planeSurface(30.0f, 30.0f);
+    const Entity first = box(*scene, Vector3(5.0f, 1.0f, 5.0f), Vector3(2.0f, 2.0f, 2.0f));
+    const Entity second = box(*scene, Vector3(-9.0f, 1.0f, -9.0f), Vector3(2.0f, 2.0f, 2.0f));
+    bake(surface);
+    const auto walkable = [&](float x, float z) {
+        nav::NavHit hit;
+        return nav->samplePosition(Vector3(x, 0.0f, z), 0.5f, hit);
+    };
+    ASSERT_FALSE(walkable(5.0f, 5.0f));
+    ASSERT_FALSE(walkable(-9.0f, -9.0f));
+    int completed = 0;
+    scene->getComponent<NavMeshSurfaceComponent>(surface).onBakeCompleted = [&](NavMeshSurface) { completed++; };
+    std::string error;
+    ASSERT_TRUE(nav->bake(surface, NavBakeMode::FULL, error)) << error;
+    for (const Entity tree : {first, second}) {
+        const Vector3 at = scene->getComponent<Transform>(tree).worldPosition;
+        scene->destroyEntity(tree);
+        foliagephysics::updateNavigationAround(*scene, at, 2.0f);
+    }
+    NavMeshSurface handle(scene.get(), surface);
+    const auto settle = [&]() {
+        for (int tick = 0; tick < 60 * 60 && handle.isBaking(); tick++) {
+            step();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        steps(5);
+        EXPECT_FALSE(handle.isBaking());
+    };
+    settle();
+    EXPECT_TRUE(walkable(5.0f, 5.0f));
+    EXPECT_TRUE(walkable(-9.0f, -9.0f));
+    EXPECT_EQ(completed, 2) << "the bake, and one for both trees";
+
+    // a script's call is taken too; a cancel drops it with the bake
+    const Entity third = box(*scene, Vector3(5.0f, 1.0f, 5.0f), Vector3(2.0f, 2.0f, 2.0f));
+    resolveTransforms(*scene);
+    const AABB around(3.0f, 0.0f, 3.0f, 7.0f, 2.0f, 7.0f);
+    ASSERT_TRUE(handle.updateTiles(around));
+    settle();
+    EXPECT_FALSE(walkable(5.0f, 5.0f));
+    EXPECT_EQ(completed, 3);
+    ASSERT_TRUE(handle.bakeAsync());
+    scene->destroyEntity(third);
+    EXPECT_TRUE(handle.updateTiles(around));
+    EXPECT_TRUE(nav->cancelBake(surface));
+    settle();
+    EXPECT_FALSE(walkable(5.0f, 5.0f));
+    EXPECT_EQ(completed, 3);
 }
 
 TEST_F(NavBakeReportTest, TileReportsKept){

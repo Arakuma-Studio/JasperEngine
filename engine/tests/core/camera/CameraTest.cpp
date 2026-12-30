@@ -6,6 +6,9 @@
 // of Auto Resize; 0 leaves the bounds to Auto Resize as before; a bound set by hand turns both off
 // (Camera's setters, R46). Pixel Perfect precedence is CameraGpu's (it needs the renderer's frame).
 //
+// A perspective camera's Field of View Axis (device audit interface-10): Vertical keeps the height of the
+// view on every shape, Horizontal its width, Both what the project's own shape shows.
+//
 // The display camera (no-camera spec): a scene without a camera of its own draws through its default
 // camera, which draws no world; the editor's Game view switches to it and back without making it again.
 //
@@ -23,9 +26,12 @@
 #include "manager/SceneManager.h"
 #include "object/Camera.h"
 #include "subsystem/RenderSystem.h"
+#include "util/Angle.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace CameraTest_cpp {
@@ -50,6 +56,82 @@ namespace {
         }
     };
 
+}
+
+namespace {
+
+    // the project's Canvas Size, back at the end
+    struct DesignCanvas {
+        const int width = Engine::getPreferredCanvasWidth(), height = Engine::getPreferredCanvasHeight();
+        DesignCanvas(int w, int h){ Engine::setCanvasSize(w, h); }
+        ~DesignCanvas(){ Engine::setCanvasSize(width, height); }
+    };
+
+    float halfHeight(const Matrix4& projection){ return 1.0f / projection[1][1]; }
+    float halfWidth(const Matrix4& projection){ return 1.0f / projection[0][0]; }
+
+}
+
+// Field of View Axis: what a screen of another shape than the project's 16:9 keeps
+TEST_F(CameraTest, FieldOfViewAxisKeepsItsSideOnEveryShape){
+    const DesignCanvas design(1280, 720);
+    camera.setType(CameraType::CAMERA_PERSPECTIVE);
+    camera.setYFov(60.0f);
+    auto view = [&](FieldOfViewAxis axis, float width, float height){
+        camera.setFovAxis(axis);
+        canvas(width, height);
+        Matrix4 viewMatrix, projection;
+        component().needUpdate = true;
+        camera.getCurrentMatrices(viewMatrix, projection);
+        EXPECT_NEAR(std::tan(Angle::defaultToRad(camera.getViewFov()) * 0.5f), halfHeight(projection), 1e-4f) << "viewFov is what is drawn";
+        return projection;
+    };
+    const float designHalfHeight = std::tan(Angle::degToRad(30.0f));
+    const float designHalfWidth = designHalfHeight * 1280.0f / 720.0f;
+
+    struct Shape { const char* name; float width, height; };
+    for (const Shape& shape : {Shape{"16:9", 1920, 1080}, Shape{"20:9", 2400, 1080}, Shape{"4:3", 1024, 768}, Shape{"portrait", 1080, 2340}}){
+        const float aspect = shape.width / shape.height;
+        const Matrix4 vertical = view(FieldOfViewAxis::VERTICAL, shape.width, shape.height);
+        EXPECT_NEAR(halfHeight(vertical), designHalfHeight, 1e-5f) << shape.name;
+        EXPECT_NEAR(halfWidth(vertical), designHalfHeight * aspect, 1e-5f) << shape.name;
+
+        const Matrix4 horizontal = view(FieldOfViewAxis::HORIZONTAL, shape.width, shape.height);
+        EXPECT_NEAR(halfWidth(horizontal), designHalfWidth, 1e-4f) << shape.name;
+        EXPECT_NEAR(halfHeight(horizontal), designHalfWidth / aspect, 1e-4f) << shape.name;
+
+        const Matrix4 both = view(FieldOfViewAxis::BOTH, shape.width, shape.height);
+        EXPECT_NEAR(halfWidth(both), std::max(designHalfWidth, designHalfHeight * aspect), 1e-4f) << shape.name;
+        EXPECT_NEAR(halfHeight(both), std::max(designHalfHeight, designHalfWidth / aspect), 1e-4f) << shape.name;
+    }
+    EXPECT_FLOAT_EQ(camera.getYFov(), 60.0f) << "the set angle stays";
+}
+
+TEST_F(CameraTest, FieldOfViewAxisLeavesARenderTargetAlone){
+    const DesignCanvas design(1280, 720);
+    camera.setType(CameraType::CAMERA_PERSPECTIVE);
+    camera.setYFov(60.0f);
+    camera.setFovAxis(FieldOfViewAxis::HORIZONTAL);
+    camera.setFramebufferSize(256, 256);
+    camera.setRenderToTexture(true);
+    canvas(2400, 1080);
+    EXPECT_FLOAT_EQ(camera.getViewFov(), 60.0f);
+}
+
+TEST_F(CameraTest, FieldOfViewAxisFollowsANewDesignCanvas){
+    const DesignCanvas design(1280, 720);
+    camera.setType(CameraType::CAMERA_PERSPECTIVE);
+    camera.setYFov(60.0f);
+    camera.setFovAxis(FieldOfViewAxis::HORIZONTAL);
+    canvas(1000, 1000);
+    scene.getSystem<RenderSystem>()->updateCamera(component(), scene.getComponent<Transform>(camera.getEntity()));
+    component().needUpdate = false;
+    canvas(1000, 1000);
+    EXPECT_FALSE(component().needUpdate) << "nothing changed";
+    Engine::setCanvasSize(1000, 1000);
+    canvas(1000, 1000);
+    EXPECT_TRUE(component().needUpdate) << "the same aspect, another design";
+    EXPECT_NEAR(camera.getViewFov(), 60.0f, 1e-3f);
 }
 
 TEST_F(CameraTest, OrthographicSizeFollowsAspect){

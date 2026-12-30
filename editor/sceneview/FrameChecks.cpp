@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "Scene.h"
 #include "asset/MissingAssetTracker.h"
+#include "camera/FieldOfView.h"
 #include "component/CameraComponent.h"
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
@@ -271,7 +272,7 @@ namespace {
             Vector3 newEye = eye;
             Vector3 target = center;
             if (camera.type == CameraType::CAMERA_PERSPECTIVE){
-                const float halfY = std::max(camera.yfov * 0.5f, 0.01f);
+                const float halfY = std::max(viewVerticalFov(camera) * 0.5f, 0.01f);
                 const float halfX = std::atan(std::tan(halfY) * std::max(camera.aspect, 0.0001f));
                 // fitted, and never inside the near plane
                 const float fit = std::max(radius * 1.1f / std::sin(std::min(halfY, halfX)), radius + 2.0f * std::max(camera.nearClip, 0.0f));
