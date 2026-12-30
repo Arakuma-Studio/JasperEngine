@@ -6084,7 +6084,7 @@ namespace {
     // skips is left out (NativePlugins::isSkippedEntry: a .meta in an Android res/ folder fails the
     // resource compile, a .DS_Store or .meta in a framework breaks its signature's seal); unchanged
     // files keep their time; what `src` no longer has goes
-    bool mirrorNoFollow(const fs::path& root, const fs::path& src, const fs::path& dst, std::string& error) {
+    bool mirrorNoFollow(const fs::path& root, const fs::path& src, const fs::path& dst, std::vector<std::string>& leftOut, std::string& error) {
         std::error_code ec;
         const fs::file_status dstStatus = fs::symlink_status(dst, ec);
         if (fs::exists(dstStatus) && !fs::is_directory(dstStatus)) removeAllNoFollow(dst, ec);
@@ -6105,8 +6105,7 @@ namespace {
                 const fs::path resolved = (target.is_absolute() ? target : from.parent_path() / target).lexically_normal();
                 const fs::path inside = resolved.lexically_relative(root.lexically_normal());
                 if (ec || inside.empty() || *inside.begin() == ".." || !fs::exists(resolved, ec)) {
-                    warn("W-NATIVE-PLUGINS", "Native plugins: " + genericUtf8Path(from) +
-                         " is a link out of plugins/native (or to nothing); it is not exported");
+                    leftOut.push_back("Native plugins: " + genericUtf8Path(from) + " is a link out of plugins/native (or to nothing); it is not exported");
                     names.erase(from.filename());
                     continue;
                 }
@@ -6119,7 +6118,7 @@ namespace {
                 if (!linkError) continue;
                 // no links here (Windows without the privilege): the target's content
                 if (fs::is_directory(resolved, ec)) {
-                    if (!mirrorNoFollow(root, resolved, to, error)) return false;
+                    if (!mirrorNoFollow(root, resolved, to, leftOut, error)) return false;
                 } else {
                     std::error_code copyError;
                     fs::copy_file(resolved, to, fs::copy_options::overwrite_existing, copyError);
@@ -6131,7 +6130,7 @@ namespace {
                 continue;
             }
             if (fs::is_directory(status)) {
-                if (!mirrorNoFollow(root, from, to, error)) return false;
+                if (!mirrorNoFollow(root, from, to, leftOut, error)) return false;
             } else if (fs::is_regular_file(status)) {
                 std::error_code copyError;
                 const fs::file_status old = fs::symlink_status(to, copyError);
@@ -6195,10 +6194,12 @@ bool editor::Exporter::copyNativePluginFolders(const fs::path& destination, cons
             const fs::path platformTo = to / platform;
             if (fs::is_directory(fs::symlink_status(platformFrom, ec))) {
                 std::string error;
-                if (!mirrorNoFollow(source, platformFrom, platformTo, error)) {
+                std::vector<std::string> leftOut;
+                if (!mirrorNoFollow(source, platformFrom, platformTo, leftOut, error)) {
                     setError("Failed to copy the native plugins of " + folder + "/" + platform + ": " + error);
                     return false;
                 }
+                for (const std::string& line : leftOut) warn("W-NATIVE-PLUGINS", line);
             } else if (fs::exists(fs::symlink_status(platformTo, ec))) {
                 removeAllNoFollow(platformTo, ec);
             }
@@ -6210,10 +6211,12 @@ bool editor::Exporter::copyNativePluginFolders(const fs::path& destination, cons
         // a real folder only (a link to one is not followed)
         if (fs::is_directory(fs::symlink_status(from, ec))) {
             std::string error;
-            if (!mirrorNoFollow(source, from, to, error)) {
+            std::vector<std::string> leftOut;
+            if (!mirrorNoFollow(source, from, to, leftOut, error)) {
                 setError("Failed to copy the native plugins of " + platform + ": " + error);
                 return false;
             }
+            for (const std::string& line : leftOut) warn("W-NATIVE-PLUGINS", line);
         } else if (fs::exists(fs::symlink_status(to, ec))) {
             // an earlier export's: the project no longer has them
             removeAllNoFollow(to, ec);
@@ -6246,7 +6249,9 @@ bool editor::Exporter::copyMacosNativeSdks(const fs::path& projectRoot, const fs
         const fs::path to = (sdk.embedded ? frameworks : destination) / from.filename();
         (sdk.embedded ? embedded : resources).insert(from.filename());
         if (fs::is_directory(from, ec)) {
-            if (!mirrorNoFollow(scan.root, from, to, error)) return false;
+            std::vector<std::string> leftOut;
+            if (!mirrorNoFollow(scan.root, from, to, leftOut, error)) return false;
+            for (const std::string& line : leftOut) Out::warning("%s", line.c_str());
         } else {
             // an .xcframework's dynamic library that is a file
             fs::create_directories(to.parent_path(), ec);
