@@ -56,6 +56,12 @@ namespace {
 
 }
 
+std::string jasperengine::editor::navTileBudgetWarning(int64_t tiles, bool follows) {
+    if (tiles <= 512) return {};
+    return std::to_string(tiles) + " tiles is above the mobile/web budget (512): " +
+           (follows ? "lower the Radius or raise the Voxel Size." : "raise the Tile Size or the Voxel Size, or bake a Volume.");
+}
+
 NavigationEditor& NavigationEditor::get() {
     static NavigationEditor instance;
     return instance;

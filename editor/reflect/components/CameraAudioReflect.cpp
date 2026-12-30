@@ -81,6 +81,13 @@ namespace {
                        .updateFlags = kCamera, .visibleIf = &cameraOrthographic, .uiOrder = 10, .derivedIf = &cameraSizedByCanvas),
         JE_FIELD(CameraComponent, yfov, .ops = &ops::PositiveFiniteFloatAlways, .updateFlags = kCamera, .unit = Unit::Radians,
                  .step = 0.01f, .format = "%.3f", .label = "Y FOV", .visibleIf = &cameraPerspective, .uiOrder = 5),
+        // written only away from its default: scenes saved before it re-save unchanged
+        JE_FIELD(CameraComponent, fovAxis, .enumDesc = &enums::kFieldOfViewAxis, .flags = OmitIfDefault, .updateFlags = kCamera,
+                 .label = "Field of View Axis",
+                 .tooltip = "What a screen of another shape than the project's Canvas Size keeps. Vertical: the height, so a wider "
+                            "screen shows more at the sides. Horizontal: the width. Both Visible: all that the project's shape shows, "
+                            "and more on one side.",
+                 .visibleIf = &cameraPerspective, .uiOrder = 5),
         JE_FIELD(CameraComponent, aspect, .ops = &ops::PositiveFiniteFloatAlways, .updateFlags = kCamera, .visibleIf = &cameraPerspective,
                  .uiOrder = 6, .derivedIf = &cameraSizedByCanvas),
         JE_FIELD_NAMED(CameraComponent, nearClip, "near", .yamlKey = "nearClip", .ops = &ops::FiniteFloatAlways, .flags = OmitIfNonFinite,

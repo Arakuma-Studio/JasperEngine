@@ -5,6 +5,7 @@
 #define LAYERVIEWCAMERA_H
 
 #include "RenderUtil.h"
+#include "camera/FieldOfView.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
 
@@ -65,7 +66,7 @@ namespace jasperengine::editor{
         };
 
         if (camera.type == CameraType::CAMERA_PERSPECTIVE){
-            const float tanY = std::tan(camera.yfov * 0.5f);
+            const float tanY = std::tan(viewVerticalFov(camera, aspect) * 0.5f);
             const float tanX = aspect * tanY;
             float nearLeft, nearRight, nearBottom, nearTop;
             widenX(-tanX * camera.nearClip, tanX * camera.nearClip, nearLeft, nearRight);

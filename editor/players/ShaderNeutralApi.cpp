@@ -287,7 +287,7 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "getViewProjectionMatrix", "rotateView", "rotatePosition", "elevateView", "elevatePosition",
             "walkForward", "zoom", "slide", "slideForward", "slideUp", "screenToRay", "worldToScreenPoint", "screenToWorldPoint",
             "getDistanceFromTarget", "updateCamera", "autoResize", "nearClip", "farClip", "leftClip",
-            "rightClip", "bottomClip", "topClip", "aspect", "yfov", "type", "target", "up", "cullingMask"}},
+            "rightClip", "bottomClip", "topClip", "aspect", "yfov", "fovAxis", "viewFov", "type", "target", "up", "cullingMask"}},
     };
     return classes;
 }

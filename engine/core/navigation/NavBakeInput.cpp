@@ -98,10 +98,13 @@ NavBuildConfig NavBuildConfig::derive(const AgentTypeSettings& agent, NavPlane p
     config.detailSampleDist = DETAIL_SAMPLE_CELLS * config.cellSize;
     config.detailSampleMaxError = config.cellHeight;
     config.maxVertsPerPoly = 6;
-    // a tile holds at most half a polygon per cell; Detour's poly bits round it up
-    const unsigned int cells = (unsigned int)config.tileSize * (unsigned int)config.tileSize;
-    config.maxPolysPerTile = (int)nextPow2(std::max(64u, cells / 2u));
+    config.maxPolysPerTile = maxPolysOf(config.tileSize);
     return config;
+}
+
+int NavBuildConfig::maxPolysOf(int tileSize) {
+    const unsigned int cells = (unsigned int)tileSize * (unsigned int)tileSize;
+    return (int)nextPow2(std::max(64u, cells / 2u));
 }
 
 uint64_t NavBuildConfig::hash() const {

@@ -4322,7 +4322,7 @@ bool editor::Exporter::cookTextures() {
 bool editor::Exporter::writeLocalization() {
     // content-bundles R48: a bundle carries its own String Tables and no others
     const l10n::CookResult cooked = l10n::cookLocalization(project->getProjectPath(), project->settings().getLocalizationSettings(), getExportProjectRoot() / "assets",
-                                                           0, bundleCook ? &bundleCook->stringTables : nullptr);
+                                                           0, bundleCook ? &bundleCook->stringTables : nullptr, project->settings().getUIDefaultFont());
     for (const std::string& line : cooked.warnings) {
         const size_t colon = line.find(": ");
         warn(colon == std::string::npos ? std::string("W-L10N") : line.substr(0, colon), colon == std::string::npos ? line : line.substr(colon + 2));
@@ -5261,11 +5261,12 @@ bool editor::Exporter::copyAssets() {
             voxelOptions.hasTarget = config.mode != ExportMode::SourceCode;
             voxelOptions.target = config.mode == ExportMode::Player ? config.platform
                                 : config.mode == ExportMode::Web ? BuildPlatform::Web : hostBuildPlatform();
-            std::string voxelError;
-            if (!cook::cookVoxelVolumeFile(entry.path(), destPath, relPath.generic_string(), voxelOptions, voxelError)) {
+            std::string voxelError, voxelWarning;
+            if (!cook::cookVoxelVolumeFile(entry.path(), destPath, relPath.generic_string(), voxelOptions, voxelError, &voxelWarning)) {
                 setError(voxelError);
                 return stop();
             }
+            if (!voxelWarning.empty()) warn("W-VOXEL-MEMORY", voxelWarning);
             return TreeStep::Skip;
         }
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import re
 import struct
 import sys
 import tempfile
@@ -200,6 +201,33 @@ class Check(unittest.TestCase):
         self.assertIn("no jasperengine-enginelib-*.zip", out)
 
 
+    def test_the_records_show_a_player_without_its_archive(self):
+        records = self.dir / "records"
+        records.mkdir()
+
+        def check(*archives: tuple[str, str]) -> tuple[int, str]:
+            (records / "job.json").write_text(json.dumps({"format": 1, "archives": [
+                {"file": "f.zip", "kind": kind, "id": archive_id, "version": "v1", "sha256": "0" * 64, "bytes": 1}
+                for kind, archive_id in archives]}))
+            out = io.StringIO()
+            with redirect_stdout(out):
+                return ce.main(["--records", str(records), "--android-abis", "arm64-v8a x86_64"]), out.getvalue()
+
+        players = (("player", "linux-x64-glcore-release"), ("player", "android-universal-gles3-release"))
+        code, out = check(*players, ("enginelib", "linux-x64-glcore-release"), ("enginelib", "android-arm64-gles3-release"),
+                          ("enginelib", "android-x64-gles3-release"))
+        self.assertEqual(code, 0, out)
+        code, out = check(*players, ("enginelib", "linux-x64-glcore-release"), ("enginelib", "android-arm64-gles3-release"))
+        self.assertEqual(code, 1, out)
+        self.assertIn("jasperengine-enginelib-android-x64-gles3-release: missing", out)
+        self.assertNotIn("glcore-release: missing", out)
+        code, out = check(*players)
+        self.assertIn("no enginelib archive recorded", out)
+        (records / "job.json").write_text("{}")
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(ce.main(["--records", str(records)]), 1)
+
+
 class Formats(unittest.TestCase):
     def test_ar_flavours(self):
         members = {"A.cpp.o": b"aa", "AVeryLongSourceFileNameIndeed.cpp.o": b"bbb"}
@@ -225,7 +253,7 @@ class Formats(unittest.TestCase):
 class ReleaseWorkflow(unittest.TestCase):
     """AC2 in build-release.yml: every players-* job packages its engine library archives (ENGINELIB=1), checks them
     (tools/ci/enginelib_check.sh) and uploads them as enginelib-archives-<job>, apart from its player-archives-<job>;
-    player-hashes checks R2's coverage and hashes both; publish uploads both (so SHA256SUMS lists them)."""
+    player-hashes checks R2's coverage and writes the table from the records each job made of both; publish uploads both (so SHA256SUMS lists them)."""
 
     text = (HERE.parents[1] / ".github/workflows/build-release.yml").read_text()
 
@@ -248,10 +276,24 @@ class ReleaseWorkflow(unittest.TestCase):
             self.assertIn(f"name: enginelib-archives-{artifact}\n          path: build/enginelibs/archives/*.zip\n", block, name)
             self.assertIn(f"name: player-archives-{artifact}\n          path: build/players/archives/*.zip\n", block, name)
 
+            # and records them for player-hashes: a file name of its own, as the artifacts are merged into one folder
+            record = re.search(r'write_hashes\.py build/players/archives build/enginelibs/archives --version \$JASPERENGINE_VERSION '
+                               r'--record build/archive-records/([\w$-]+)\.json"', block)
+            self.assertTrue(record, name)
+            self.assertEqual("$" in record.group(1), "matrix" in artifact, name)
+            self.assertIn(f"name: archive-records-{artifact}\n          path: build/archive-records/*.json\n", block, name)
+
     def test_the_table_and_the_release_hold_them(self):
-        for name in ("player-hashes", "publish"):
-            self.assertIn("pattern: enginelib-archives-*", self.job(name), name)
-        self.assertIn("python3 tools/ci/check_enginelib.py --android-abis 'arm64-v8a armeabi-v7a x86_64'", self.job("player-hashes"))
+        self.assertIn("pattern: enginelib-archives-*", self.job("publish"))
+        # and compares what it publishes with the hashes the editors hold (tools/ci/test_release.py)
+        self.assertIn("pattern: archive-records-*\n          path: build/archive-records\n", self.job("publish"))
+        self.assertIn("ARCHIVE_RECORDS: build/archive-records\n", self.job("publish"))
+        hashes = self.job("player-hashes")
+        self.assertIn("python3 tools/ci/check_enginelib.py --records build/archive-records\n          --android-abis "
+                      "'arm64-v8a armeabi-v7a x86_64'", hashes)
+        self.assertIn("python3 tools/players/write_hashes.py build/archive-records --version $JASPERENGINE_VERSION", hashes)
+        # the records alone: downloading the 50 GB of archives took the job past its timeout (run 52439718866)
+        self.assertEqual(re.findall(r"^          (?:pattern|name): (.+)$", hashes, re.M), ["archive-records-*", "player-hashes"])
 
 
 if __name__ == "__main__":

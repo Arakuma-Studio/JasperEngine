@@ -100,7 +100,9 @@ namespace jasperengine::terraincore {
         int overviewMaxSide = WORLD_OVERVIEW_MAX_DESKTOP;
         int maxBoxTiles = WORLD_MAX_BOX_DESKTOP;
     };
-    enum class WorldPlatform : uint8_t { Desktop, Mobile, Web, WebSingleThread };
+    // IOS has a row of its own, today the desktop's numbers: iOS games have always run with them, and a
+    // smaller largest tile would take the ground away from a game with 1024-quad tiles
+    enum class WorldPlatform : uint8_t { Desktop, Mobile, IOS, Web, WebSingleThread };
     JASPERENGINE_API WorldPlatformBudget worldPlatformBudget(WorldPlatform platform);
 
 }

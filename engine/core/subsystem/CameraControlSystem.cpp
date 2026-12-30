@@ -81,6 +81,9 @@ void CameraControlSystem::setPaused(bool value){
     // the edit-mode preview never carries into play (nor play's shakes into edit mode)
     if (value != paused){
         stopPreview();
+        // what moves during the pause is not a way the followers' targets went in one frame
+        auto followers = scene->getComponentArray<CameraFollowComponent>();
+        for (size_t i = 0; i < followers->size(); i++) followers->getComponentFromIndex(i).frameStep.valid = false;
     }
     SubSystem::setPaused(value);
 }
@@ -210,8 +213,8 @@ FollowPlacement CameraControlSystem::computeFollow(Entity entity, CameraFollowCo
     CameraComponent* camera = scene->findComponent<CameraComponent>(entity);
     // obstacle avoidance: the damping goes on from where the follower would be without obstacles
     const bool avoiding = follow.avoidObstacles && avoidanceApplies(entity, follow, camera);
-    const Vector3 currentWorld = (avoiding && follow.hasFreePosition && !snapNow) ? follow.freePosition
-                                                                                  : parent.matrix * transform->position;
+    const Vector3 placedWorld = parent.matrix * transform->position;
+    const Vector3 currentWorld = (avoiding && follow.hasFreePosition && !snapNow) ? follow.freePosition : placedWorld;
 
     Vector3 offset = follow.offset;
     if (follow.offsetSpace == FollowOffsetSpace::Target){
@@ -219,41 +222,63 @@ FollowPlacement CameraControlSystem::computeFollow(Entity entity, CameraFollowCo
     }else if (follow.offsetSpace == FollowOffsetSpace::TargetYaw){
         offset = yawOf(target.rotation) * offset;
     }
-    Vector3 desired = target.position + offset;
 
     // the dead zone: in the view plane (world x / y) of a 2D camera, target moves inside the
     // rectangle centred on where the camera looks do not move it
     const bool deadZone = camera && isOrthographic(*camera) && (follow.deadZone.x > 0.0f || follow.deadZone.y > 0.0f);
-    if (deadZone && !snapNow){
-        const Vector3 focus = currentWorld - offset;
-        auto zoneAxis = [](float focusValue, float targetValue, float width){
-            const float half = std::max(0.0f, width) * 0.5f;
-            const float d = targetValue - focusValue;
-            if (d > half) return focusValue + d - half;
-            if (d < -half) return focusValue + d + half;
-            return focusValue;
-        };
-        desired.x = zoneAxis(focus.x, target.position.x, follow.deadZone.x) + offset.x;
-        desired.y = zoneAxis(focus.y, target.position.y, follow.deadZone.y) + offset.y;
-    }
-    if (follow.useBounds){
-        const Vector3 lo(std::min(follow.boundsMin.x, follow.boundsMax.x), std::min(follow.boundsMin.y, follow.boundsMax.y),
-                         std::min(follow.boundsMin.z, follow.boundsMax.z));
-        const Vector3 hi(std::max(follow.boundsMin.x, follow.boundsMax.x), std::max(follow.boundsMin.y, follow.boundsMax.y),
-                         std::max(follow.boundsMin.z, follow.boundsMax.z));
-        desired = Vector3(std::max(lo.x, std::min(hi.x, desired.x)), std::max(lo.y, std::min(hi.y, desired.y)),
-                          std::max(lo.z, std::min(hi.z, desired.z)));
-    }
+    auto desiredFrom = [&](const Vector3& from, const Vector3& targetPoint, const Vector3& turnedOffset){
+        Vector3 desired = targetPoint + turnedOffset;
+        if (deadZone && !snapNow){
+            const Vector3 focus = from - turnedOffset;
+            auto zoneAxis = [](float focusValue, float targetValue, float width){
+                const float half = std::max(0.0f, width) * 0.5f;
+                const float d = targetValue - focusValue;
+                if (d > half) return focusValue + d - half;
+                if (d < -half) return focusValue + d + half;
+                return focusValue;
+            };
+            desired.x = zoneAxis(focus.x, targetPoint.x, follow.deadZone.x) + turnedOffset.x;
+            desired.y = zoneAxis(focus.y, targetPoint.y, follow.deadZone.y) + turnedOffset.y;
+        }
+        if (follow.useBounds){
+            const Vector3 lo(std::min(follow.boundsMin.x, follow.boundsMax.x), std::min(follow.boundsMin.y, follow.boundsMax.y),
+                             std::min(follow.boundsMin.z, follow.boundsMax.z));
+            const Vector3 hi(std::max(follow.boundsMin.x, follow.boundsMax.x), std::max(follow.boundsMin.y, follow.boundsMax.y),
+                             std::max(follow.boundsMin.z, follow.boundsMax.z));
+            desired = Vector3(std::max(lo.x, std::min(hi.x, desired.x)), std::max(lo.y, std::min(hi.y, desired.y)),
+                              std::max(lo.z, std::min(hi.z, desired.z)));
+        }
+        return desired;
+    };
 
-    Vector3 world;
+    Vector3 desired;
+    Vector3 world = currentWorld;
     if (snapNow){
-        world = desired;
+        world = desired = desiredFrom(currentWorld, target.position, offset);
         follow.velocity = Vector3(0, 0, 0);
     }else{
-        world = Vector3(smoothDamp(currentWorld.x, desired.x, follow.velocity.x, follow.damping.x, follow.maxSpeed, dt),
-                        smoothDamp(currentWorld.y, desired.y, follow.velocity.y, follow.damping.y, follow.maxSpeed, dt),
-                        smoothDamp(currentWorld.z, desired.z, follow.velocity.z, follow.damping.z, follow.maxSpeed, dt));
+        // SmoothDamp holds its target still for the whole step, so the follower trails a moving one by half
+        // a frame's travel less: closer the slower the device. A longer frame damps in 60 fps steps while
+        // the target covers its way, so it ends where they would; one of 60 fps or more is one step
+        const int steps = std::clamp((int)std::lround(dt * 60.0f), 1, 60);
+        const float stepTime = dt / (float)steps;
+        // the target's way is known only when the last update ran and nothing else moved this follower
+        // since (a script or a parent, as when a wrapping world moves both): else it is held, as in one step
+        const bool sameWay = follow.hasPrevious && follow.previousWorld == placedWorld;
+        const Vector3 targetFrom = sameWay ? follow.previousTarget : target.position;
+        const Vector3 offsetFrom = sameWay ? follow.previousOffset : offset;
+        for (int i = 1; i <= steps; i++){
+            const bool last = i == steps;
+            const float part = (float)i / (float)steps;
+            desired = desiredFrom(world, last ? target.position : targetFrom + (target.position - targetFrom) * part,
+                                  last ? offset : offsetFrom + (offset - offsetFrom) * part);
+            world = Vector3(smoothDamp(world.x, desired.x, follow.velocity.x, follow.damping.x, follow.maxSpeed, stepTime),
+                            smoothDamp(world.y, desired.y, follow.velocity.y, follow.damping.y, follow.maxSpeed, stepTime),
+                            smoothDamp(world.z, desired.z, follow.velocity.z, follow.damping.z, follow.maxSpeed, stepTime));
+        }
     }
+    follow.previousTarget = target.position;
+    follow.previousOffset = offset;
 
     const Vector3 lookPoint = target.position + follow.lookAtOffset;
     if (avoiding){
@@ -270,6 +295,9 @@ FollowPlacement CameraControlSystem::computeFollow(Entity entity, CameraFollowCo
     placement.valid = true;
     placement.desired = desired;
     placement.position = parentInverse * world;
+    // (through the parent and back: compared with the same product in the next step)
+    follow.previousWorld = parent.matrix * placement.position;
+    follow.hasPrevious = true;
 
     if (follow.lookAt){
         if (camera && camera->useTarget){
@@ -463,6 +491,8 @@ void CameraControlSystem::updateFollowers(float scaledDt, float unscaledDt){
     for (size_t i = 0; i < followers->size(); i++){
         CameraFollowComponent& follow = followers->getComponentFromIndex(i);
         const Entity entity = followers->getEntity(i);
+        // off, inactive or without its target in the last update: where the target was then is old
+        if (!follow.frameStep.valid) follow.hasPrevious = false;
         follow.frameStep.valid = false;
         if (!follow.enabled || !scene->isEntityActiveInHierarchy(entity)) continue;
         // a hit-stop freezes a scaled follow, unless the camera is Hit Stop Exempt (S48)
@@ -476,6 +506,10 @@ void CameraControlSystem::updateFollowers(float scaledDt, float unscaledDt){
             start.rotation = transform->rotation;
             start.cameraTarget = camera ? camera->target : Vector3(0, 0, 0);
             start.velocity = follow.velocity;
+            start.previousTarget = follow.previousTarget;
+            start.previousOffset = follow.previousOffset;
+            start.previousWorld = follow.previousWorld;
+            start.hasPrevious = follow.hasPrevious;
             start.desired = follow.desired;
             start.writtenPosition = follow.writtenPosition;
             start.writtenRotation = follow.writtenRotation;
@@ -518,6 +552,10 @@ bool CameraControlSystem::updateLateFollowers(){
         transform->rotation = start.rotation;
         if (camera) camera->target = start.cameraTarget;
         follow.velocity = start.velocity;
+        follow.previousTarget = start.previousTarget;
+        follow.previousOffset = start.previousOffset;
+        follow.previousWorld = start.previousWorld;
+        follow.hasPrevious = start.hasPrevious;
         follow.desired = start.desired;
         follow.writtenPosition = start.writtenPosition;
         follow.writtenRotation = start.writtenRotation;

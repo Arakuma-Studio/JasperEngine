@@ -7417,6 +7417,23 @@
   {
    "display_name": "Camera",
    "enum_options": {
+    "fovAxis": [
+     [
+      0,
+      "vertical",
+      "Vertical"
+     ],
+     [
+      1,
+      "horizontal",
+      "Horizontal"
+     ],
+     [
+      2,
+      "both",
+      "Both Visible"
+     ]
+    ],
     "framebufferFilter": [
      [
       0,
@@ -7487,6 +7504,7 @@
     "depthTest",
     "enabled",
     "farClip",
+    "fovAxis",
     "framebufferFilter",
     "framebufferHeight",
     "framebufferWidth",
@@ -7542,6 +7560,11 @@
     ],
     "far": [
      2,
+     2,
+     true
+    ],
+    "fovAxis": [
+     13,
      2,
      true
     ],
@@ -7679,6 +7702,11 @@
     ],
     "far": [
      2,
+     2,
+     true
+    ],
+    "fovAxis": [
+     13,
      2,
      true
     ],
@@ -30831,6 +30859,11 @@
    ],
    "far": [
     2,
+    2,
+    true
+   ],
+   "fovAxis": [
+    13,
     2,
     true
    ],
