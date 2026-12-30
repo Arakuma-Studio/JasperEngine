@@ -55,7 +55,7 @@ namespace {
     // an on-screen control's Visibility: Always, on a touch device, or while the player uses touch
     bool onScreenControlShown(OnScreenVisibility visibility){
         switch (visibility){
-            case OnScreenVisibility::TOUCH_DEVICES_ONLY: return System::instance().isTouchDevice();
+            case OnScreenVisibility::TOUCH_DEVICES_ONLY: return InputSchemeTracker::showsTouchDeviceControls();
             case OnScreenVisibility::TOUCH_SCHEME: return InputSchemeTracker::getCurrent() == InputScheme::Touch;
             case OnScreenVisibility::ALWAYS: break;
         }

@@ -241,12 +241,18 @@ async def test_script_made_variants_warn_without_runtime_shaders(ed: Editor):
         for part in ("Hud.lua", "Runtime Shader Compilation", "Build Settings", "warm-up list"):
             ed.check_in(part, message, f"the warning names {part}")
     ed.check_in("graphics.runtime_shaders", job.get("next", ""), "next names the setting")
+    # a project that never chose what a finger does on Linux hears it at an export that serves Linux: a
+    # note, no warning
+    touch = "Touch Screens on Linux"
+    ed.check(any(touch in note for note in job["result"].get("notes", [])), f"not chosen: a note: {job['result'].get('notes')}")
+    ed.check(not any(touch in w.get("message", "") for w in job["result"]["warnings"] if isinstance(w, dict)), "and no warning")
 
-    await ed.call("set_project_settings", values={"graphics.runtime_shaders": True})
+    await ed.call("set_project_settings", values={"graphics.runtime_shaders": True, "input.linux_touch": "mouse_click"})
     job = await source_export(ed, ed.scratch.root / "export-shaders-on")
     await ed.call("set_project_settings", values={"graphics.runtime_shaders": False})
     ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
     ed.check(code not in warning_codes(job), f"the setting on: no warning: {job['result'].get('warnings')}")
+    ed.check(not any(touch in note for note in job["result"].get("notes", [])), "Mouse Click chosen: no note")
     (ed.project / "Hud.lua").unlink()
     await ed.call("sync_files")
 

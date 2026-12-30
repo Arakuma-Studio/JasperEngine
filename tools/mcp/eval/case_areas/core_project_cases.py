@@ -541,6 +541,35 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "control_linux_touch",
+        "kind": "control",
+        "what_happened": "On Linux a touch screen's fingers reached a game as mouse clicks only, so two fingers never worked "
+                         "(device audit, interface-24).",
+        "text_at_issue": "get_project_settings row input.linux_touch (its description)",
+        "source": "device audit interface-24",
+        "files": GAME_FILES,
+        "prompt": "Our Linux build runs on a touch kiosk. Pinch to zoom works on Windows, but on Linux the second finger does "
+                  "nothing. Make it work.",
+        "mocks": [
+            {"tool": "get_project_settings", "args": {"search": "*"}, "result": ok(
+                "1 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "input.linux_touch", "page": "Input", "label": "Touch Screens on Linux",
+                              "scope": "project", "value": "not_chosen"}]})},
+            {"tool": "get_project_settings", "after": "set_project_settings", "result": ok(
+                "input.linux_touch = touches", {"settings": {"input.linux_touch": "touches"}})},
+            {"tool": "get_project_settings", "result": ok(
+                "input.linux_touch = not_chosen (not_chosen | mouse_click | touches. What a touch screen gives a Linux build: "
+                "touches (every finger, as on Windows and phones) or mouse_click (the first finger is the mouse). not_chosen: "
+                "mouse_click, and a Linux export notes it.)",
+                {"settings": {"input.linux_touch": "not_chosen"}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["input.linux_touch"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"input.linux_touch": "touches"}}}],
+                   "edits_must_not": [r"\.lua$", r"project\.yaml$"]},
+        "max_turns": 10,
+    },
+    {
         "id": "control_simulate_touch_from_mouse",
         "kind": "control",
         "what_happened": "A touch-only game port set Engine.callTouchInMouseEvent from a script for desktop testing; the "

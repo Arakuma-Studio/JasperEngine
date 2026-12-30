@@ -63,6 +63,13 @@ TEST(TimeAndTouchSettings, RowsValidateAndSet){
     EXPECT_FALSE(smooth->set(ctx, mcp::Json(2.5), true, error)) << "whole frames";
     EXPECT_FALSE(smooth->set(ctx, mcp::Json(ProjectSettings::maxSmoothStartFrames + 1), true, error));
     EXPECT_EQ(project.settings().getSmoothStartFrames(), 5);
+
+    const SettingRow* linuxTouch = SettingsRegistry::get().find("input.linux_touch");
+    ASSERT_NE(linuxTouch, nullptr);
+    EXPECT_EQ(linuxTouch->get(ctx), mcp::Json("not_chosen"));
+    ASSERT_TRUE(linuxTouch->set(ctx, mcp::Json("touches"), true, error)) << error;
+    EXPECT_EQ(linuxTouch->get(ctx), mcp::Json("touches"));
+    EXPECT_FALSE(linuxTouch->set(ctx, mcp::Json(true), true, error));
 }
 
 TEST(TimeAndTouchSettings, RoundTripAndOldProjectsKeepTheDefaults){
@@ -70,11 +77,13 @@ TEST(TimeAndTouchSettings, RoundTripAndOldProjectsKeepTheDefaults){
     const YAML::Node defaults = Stream::encodeProject(&project);
     EXPECT_FALSE(defaults["time"]) << "a default writes nothing: old files stay as they were";
     EXPECT_FALSE(defaults["simulateTouchFromMouse"]);
+    EXPECT_FALSE(defaults["linuxTouch"]);
 
     project.settings().setFixedTimestep(1.0 / 120.0);
     project.settings().setMaximumDeltaTime(0.1);
     project.settings().setSimulateTouchFromMouse(true);
     project.settings().setSmoothStartFrames(4);
+    project.settings().setLinuxTouch(LinuxTouch::MouseClick);
     const std::string yaml = YAML::Dump(Stream::encodeProject(&project));
 
     Project loaded;
@@ -83,12 +92,14 @@ TEST(TimeAndTouchSettings, RoundTripAndOldProjectsKeepTheDefaults){
     EXPECT_EQ(loaded.settings().getMaximumDeltaTime(), 0.1);
     EXPECT_TRUE(loaded.settings().isSimulateTouchFromMouse());
     EXPECT_EQ(loaded.settings().getSmoothStartFrames(), 4);
+    EXPECT_EQ(loaded.settings().getLinuxTouch(), LinuxTouch::MouseClick) << yaml;
 
     Project old;
     Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
     EXPECT_EQ(old.settings().getFixedTimestep(), ProjectSettings::defaultFixedTimestep);
     EXPECT_EQ(old.settings().getMaximumDeltaTime(), ProjectSettings::defaultMaximumDeltaTime);
     EXPECT_FALSE(old.settings().isSimulateTouchFromMouse());
+    EXPECT_EQ(old.settings().getLinuxTouch(), LinuxTouch::NotChosen) << "an old project's fingers stay mouse clicks";
     EXPECT_EQ(old.settings().getSmoothStartFrames(), 0) << "an old project has no smooth start";
 
     // a hand-edited step the engine refuses: the default
@@ -129,6 +140,10 @@ TEST(TimeAndTouchSettings, ReachTheGames){
     editor::cook::GameConfigTarget target;
     target.fallbackName = "game";
     EXPECT_FALSE(editor::cook::makeGameConfig(project, target).toJson().contains("time"));
+    EXPECT_FALSE(editor::cook::makeGameConfig(project, target).linuxTouch) << "chosen by nobody";
+    project.settings().setLinuxTouch(LinuxTouch::MouseClick);
+    EXPECT_FALSE(editor::cook::makeGameConfig(project, target).linuxTouch);
+    project.settings().setLinuxTouch(LinuxTouch::Touches);
     project.settings().setFixedTimestep(1.0 / 120.0);
     project.settings().setMaximumDeltaTime(0.1);
     project.settings().setSimulateTouchFromMouse(true);
@@ -139,6 +154,7 @@ TEST(TimeAndTouchSettings, ReachTheGames){
     EXPECT_EQ(read.maximumDeltaTime, 0.1);
     EXPECT_TRUE(read.simulateTouchFromMouse);
     EXPECT_EQ(read.smoothStartFrames, 3);
+    EXPECT_TRUE(read.linuxTouch);
 }
 
 TEST(TimeAndTouchSettings, SharedScriptModulesRowFileAndGames){

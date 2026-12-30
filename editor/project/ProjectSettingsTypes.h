@@ -24,6 +24,9 @@
 
 namespace jasperengine::editor{
 
+    // Input > Touch Screens on Linux
+    enum class LinuxTouch { NotChosen, MouseClick, Touches };
+
     // project.yaml versionControl (docs/specs/S29-version-control.md R7, R21, D2); MCP
     // editor.vcs.provider, editor.vcs.lfs, editor.vcs.lock_scenes
     struct VcsProjectSettings {

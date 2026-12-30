@@ -606,6 +606,10 @@ bool JasperEngineWeb::isTouchDevice(){
     });
 }
 
+bool JasperEngineWeb::hasTouchScreen(){
+    return EM_ASM_INT({ return (navigator.maxTouchPoints > 0) ? 1 : 0; }) != 0;
+}
+
 // Browsers start an AudioContext only from a user gesture, and miniaudio resumes its devices on
 // touchend and click only, dropping its listeners after the first even when the resume fails. Every
 // gesture the browser counts (a key too: keyboard-only players, IME keys the key callback leaves to

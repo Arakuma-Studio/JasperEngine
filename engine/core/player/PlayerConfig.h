@@ -118,6 +118,7 @@ namespace jasperengine::player {
         std::string inputActions;
         // Input > Simulate Touch From Mouse (Engine::callTouchInMouseEvent)
         bool simulateTouchFromMouse = false;
+        bool linuxTouch = false;            // Input > Touch Screens on Linux: Touches (PlatformConfig::linuxTouch)
         // Project Settings > Time, seconds: the fixed step and the frame delta cap
         double fixedTimestep = 1.0 / 60.0;
         double maximumDeltaTime = 0.25;

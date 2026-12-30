@@ -44,6 +44,9 @@ namespace jasperengine { namespace test {
         bool touchDevice = false;
         float screenDpi = 0.0f;
         bool isTouchDevice() override { return touchDevice; }
+        // a computer with a touch screen
+        bool touchScreen = false;
+        bool hasTouchScreen() override { return touchScreen || touchDevice; }
         // the device's languages (the localisation tests); empty: the base's {"en-US"}
         std::vector<std::string> preferredLocales;
         std::vector<std::string> getPreferredLocales() override {

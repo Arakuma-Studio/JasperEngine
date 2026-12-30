@@ -3223,6 +3223,10 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     imported = false;
                 }
             }
+            const std::vector<std::string> targets = exportPlatformNames();
+            if (project->settings().getLinuxTouch() == LinuxTouch::NotChosen && std::find(targets.begin(), targets.end(), "linux") != targets.end())
+                note("On a Linux touch screen the first finger is the mouse in this game and the others do nothing: choose Touches (as on "
+                     "Windows) or Mouse Click in Project Settings > Input > Touch Screens on Linux (input.linux_touch)");
             // the C++ scripts the build compiles (scene_scripts.cpp)
             buildCppScripts = project->scripts().getBuildCppScripts();
 

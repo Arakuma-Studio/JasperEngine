@@ -32,6 +32,9 @@ namespace jasperengine {
 
         // never shown: X11 unmapped, Win32 not shown, macOS without a Dock icon (rendering goes on)
         bool headless = false;
+        // Linux: the fingers on a touch screen are touches; false: the first one is the mouse, as X11 makes it
+        // (Project Settings > Input > Touch Screens on Linux, game.json)
+        bool linuxTouch = false;
         // no audio output is opened
         bool silentAudio = false;
 

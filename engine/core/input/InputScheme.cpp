@@ -4,6 +4,7 @@
 #include "input/InputScheme.h"
 
 #include "Input.h"
+#include "System.h"
 
 #include <algorithm>
 #include <bitset>
@@ -404,6 +405,11 @@ std::optional<InputScheme> InputSchemeTracker::getOverride(){
     if (!s.overridden)
         return std::nullopt;
     return s.overrideScheme;
+}
+
+bool InputSchemeTracker::showsTouchDeviceControls(){
+    System& system = System::instance();
+    return system.isTouchDevice() || (getCurrent() == InputScheme::Touch && system.hasTouchScreen());
 }
 
 uint32_t InputSchemeTracker::getChangeCount(){

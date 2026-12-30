@@ -5599,8 +5599,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             return touch;
         })
         .addStaticProperty("multiTouchEnabled", &Input::isMultiTouchEnabled, &Input::setMultiTouchEnabled)
-        // System.isTouchDevice()
-        .addStaticProperty("touchSupported", +[]() { return System::instance().isTouchDevice(); })
+        .addStaticProperty("touchSupported", +[]() { return System::instance().hasTouchScreen(); })
         .addStaticFunction("getTouchDown", &Input::getTouchDown)
         .addStaticFunction("getTouchUp", &Input::getTouchUp)
         .addStaticFunction("getPointerLockState", &Input::getPointerLockState)

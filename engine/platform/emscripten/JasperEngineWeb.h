@@ -111,6 +111,7 @@ public:
     virtual int getSampleCount() override;
 
     virtual bool isTouchDevice() override;
+    virtual bool hasTouchScreen() override;
 
     virtual bool isFullscreen() override;
     virtual void requestFullscreen() override;

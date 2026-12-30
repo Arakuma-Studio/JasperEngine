@@ -76,6 +76,9 @@ namespace jasperengine {
         // the evidence is still tracked underneath. nullopt: back to the tracked value
         static void setOverride(std::optional<InputScheme> scheme);
         static std::optional<InputScheme> getOverride();
+        // an on-screen control's Touch Devices Only: always on a phone or tablet; on a computer
+        // with a touch screen while the player uses it, so keyboard players never see it
+        static bool showsTouchDeviceControls();
         // scheme changes since the last reset
         static uint32_t getChangeCount();
         // bumped by every change of the scheme, the pointer or the family (UI that follows them)

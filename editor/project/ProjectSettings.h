@@ -53,6 +53,7 @@ namespace jasperengine::editor{
     struct TitleArtProjectSettings;   // editor/titleart/TitleArtSettings.h
     struct VoxelProjectSettings;
     enum class BuildPlatform;   // editor/ShippingTypes.h
+    enum class LinuxTouch;      // editor/project/ProjectSettingsTypes.h
     enum class ModelFamily : uint8_t;
     enum class TextureFilterMode : uint8_t;
     namespace ApplePrivacy { struct Manifest; }
@@ -210,6 +211,11 @@ namespace jasperengine::editor{
         float getInputDeadzone() const;
         void setSimulateTouchFromMouse(bool simulate);
         bool isSimulateTouchFromMouse() const;
+        // Input > Touch Screens on Linux: every finger a touch, or the first one the mouse. New
+        // projects start with Touches; a project without the key keeps the mouse, and its Linux
+        // export says so (NotChosen)
+        void setLinuxTouch(LinuxTouch touch);
+        LinuxTouch getLinuxTouch() const;
 
         // Project Settings > Time (Unity's Fixed Timestep, Maximum Allowed Timestep), seconds; the
         // defaults are the engine's (Engine::updateTime, maxDeltatime). Play stop gives the editor

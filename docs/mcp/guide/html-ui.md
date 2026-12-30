@@ -2014,8 +2014,8 @@ clicks only its own. Hover-only affordances do not exist on touch: show them by 
 `:focus`/`:active`, or use `@media (hover: hover)`, which follows the last pointer used (false
 after a finger, true after the mouse, also on a touch device with a mouse attached). A finger that starts on a scrollable box pans it once it moves past a few pixels,
 where `touch-action` allows (then it gets `pointercancel` and loses `:active`); on-screen
-controls and game surfaces use `touch-action: none`. Linux desktops have no multi-touch: the
-Game view's Simulate Touch with an Alt-pinned finger and `send_input` cover testing.
+controls and game surfaces use `touch-action: none`. In the
+editor, the Game view's Simulate Touch with an Alt-pinned finger and `send_input` cover testing.
 
 **Drag scrolling (uGUI ScrollRect).** Engine properties on the scroll container (browsers
 ignore them); the defaults keep the touch pan and inertia above:
