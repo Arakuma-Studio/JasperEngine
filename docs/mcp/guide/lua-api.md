@@ -3853,6 +3853,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | `center` | rw `Vector2` | offset from the Transform position |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `pushStrength` | rw number | defaults: height 128, radius 32 (2 m x 0.5 m at 64 points a metre) |
 | `pushBodies`, `movingPlatforms`, `enabled` | rw bool | |
+| `interpolation` | rw `RigidbodyInterpolation.*` | how what the fixed steps move on it is drawn between them; `SCENE` (default), but `NONE` on a GameObject saved before the setting |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 
@@ -3983,6 +3984,7 @@ or `CharacterController(scene, entity)`. World units (metres).
 | `center` | rw `Vector3` | setting `center`, `height`, `radius` goes through `trySetSize` |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `mass`, `pushStrength` | rw number | Unity defaults: 2, 0.5, 45, 0.3, 0.02, 0.001; mass 70, push 100 N |
 | `pushBodies`, `movingPlatforms`, `inheritPlatformYaw`, `pushedByKinematics`, `detectCollisions`, `characterCollisions`, `enhancedEdgeRemoval`, `enabled` | rw bool | |
+| `interpolation` | rw `RigidbodyInterpolation.*` | how what the fixed steps move on it is drawn between them; `SCENE` (default), but `NONE` on a GameObject saved before the setting |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 

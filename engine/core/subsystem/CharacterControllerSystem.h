@@ -54,6 +54,8 @@ namespace jasperengine{
             uint16_t maskBits = 0xFFFF;
             // the world position it last put its Transform at (a different one is a teleport)
             Vector3 syncedPosition;
+            // the last step's motion, for the pose drawn between steps
+            CharacterDrawPose drawPose;
             // simpleMove's own vertical speed (gravity), reset on the ground
             float verticalSpeed = 0.0f;
             // Jolt said supported at the end of the last move (moveBy's stick-to-floor)
@@ -104,6 +106,10 @@ namespace jasperengine{
         // after the step: out of the way of the kinematic bodies that moved into it (pushedByKinematics)
         void pushOutOfKinematics(Runtime& runtime, CharacterControllerComponent& controller, float dt);
         void writeTransform(Runtime& runtime, const Vector3& worldPosition, float yawDelta);
+        // a Transform written further than this from where it was is a teleport, never drawn sliding
+        static float teleportDistance(const Runtime& runtime);
+        void drawPose(Runtime& runtime);
+        void restorePose(Runtime& runtime);
         void deliverHits(Entity entity, const Vector3& motion);
         // R17: the move by externalVelocity after the world step
         void moveExternal(Runtime& runtime, CharacterControllerComponent& controller, float dt);
@@ -122,6 +128,9 @@ namespace jasperengine{
         // After each world step: moving platforms carry, the ground state follows what moved,
         // root motion moves (dt: the fixed step)
         void postStep(float dt);
+        // PhysicsSystem::drawCharacters and restoreCharacters
+        void drawPoses();
+        void restorePoses();
         size_t count() const { return runtimes.size(); }
 
         // remaining: the part of motion the move did not make (what blocked it)
