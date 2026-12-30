@@ -571,6 +571,9 @@ scenes are `bench_nav_city` (3D) and `nav_2d_topdown` + `nav_tilemap` (2D), unde
 
 What the implementation does differently from the text above, and why.
 
+- **An `updateTiles` during a bake (R10) is not refused.** The surface keeps its box, merged with those
+  of other calls, and rebuilds their tiles in one more bake once the running one has landed; that one
+  collected before the change. `cancelBake` drops it too.
 - **Test location.** The tests are under `engine/tests/core/navigation/` (and the bench in
   `engine/tests/core/bench/NavBench.cpp`), the layout `docs/testing.md` prescribes for core tests,
   not `engine/tests/navigation/`. `NavLinkTest.GapCrossing` (AC8) is `NavAgentTest.LinkGapCrossing`.

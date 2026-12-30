@@ -845,18 +845,13 @@ void VoxelSystem::updateNavigation(VolumeState& state, VoxelVolumeComponent& com
     }
     if (state.navSinceLast < 1.0 && state.navSinceFirst < 5.0) return;
     auto surfaces = scene->getComponentArray<NavMeshSurfaceComponent>();
-    bool blocked = false;
     for (size_t i = 0; i < surfaces->size(); i++){
         NavMeshSurface surface(scene, surfaces->getEntity(i));
         if (!surface.isValid()) continue;
-        // at most one in flight per surface (R25)
-        if (surface.isBaking()){
-            blocked = true;
-            continue;
-        }
+        // at most one in flight per surface (R25): one that bakes takes it up afterwards
         surface.updateTiles(state.navBounds);
     }
-    if (!blocked) state.navDirty = false;
+    state.navDirty = false;
 }
 
 // Once per volume and reason: a game may ask for the same edit every frame
