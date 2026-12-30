@@ -200,7 +200,7 @@ namespace jasperengine {
         TerrainWorldPointState pointState(float localX, float localZ) const;
         terraincore::TileState tileState(terraincore::TileCoord tile) const;
         // The data of a tile in memory, edited or streamed; null otherwise
-        std::shared_ptr<const terraincore::WorldTile> resident(terraincore::TileCoord tile) const;
+        std::shared_ptr<const terraincore::WorldTile> resident(terraincore::TileCoord tile) const override;
         // Reads and decodes a present tile now (editor, jobs, ensureCollisionAt)
         std::shared_ptr<const terraincore::WorldTile> loadNow(terraincore::TileCoord tile);
 

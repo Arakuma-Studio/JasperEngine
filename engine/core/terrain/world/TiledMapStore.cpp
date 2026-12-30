@@ -420,14 +420,22 @@ void TiledMapStore::syncGutters(TileCoord coord) {
 }
 
 int TiledMapStore::seamErrors(TileCoord coord, bool repair) {
-    const std::shared_ptr<const WorldTile> tile = access->tile(coord);
+    // held once: a lookup a sample costs more than the comparison
+    std::shared_ptr<const WorldTile> around[3][3];
+    for (int dz = -1; dz <= 1; dz++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            const TileCoord at = offsetCoord(coord, dx, dz);
+            around[dz + 1][dx + 1] = repair ? access->tile(at) : access->resident(at);
+        }
+    }
+    const std::shared_ptr<const WorldTile> tile = around[1][1];
     if (!tile) return 0;
     const int n = worldLattice.tileQuads;
     int errors = 0;
     for (int j = 0; j <= n; j++) {
         for (int i = 0; i <= n; i += j == 0 || j == n ? 1 : n) {
             const int sx = coord.x * n + i, sz = coord.z * n + j;
-            const uint16_t mine = access->tile(coord)->sample(i + 1, j + 1);
+            const uint16_t mine = tile->sample(i + 1, j + 1);
             // the holder with the lowest (x, z) decides
             TileCoord winner = coord;
             uint16_t winning = mine;
@@ -437,7 +445,7 @@ int TiledMapStore::seamErrors(TileCoord coord, bool repair) {
                 for (int dx = (i == 0 ? -1 : 0); dx <= (i == n ? 1 : 0); dx++) {
                     if (dx == 0 && dz == 0) continue;
                     const TileCoord other = offsetCoord(coord, dx, dz);
-                    const std::shared_ptr<const WorldTile> theirs = access->tile(other);
+                    const std::shared_ptr<const WorldTile>& theirs = around[dz + 1][dx + 1];
                     if (!theirs || theirs->height.empty()) continue;
                     holders.push_back(other);
                     const uint16_t value = theirs->sample(sx - other.x * n + 1, sz - other.z * n + 1);

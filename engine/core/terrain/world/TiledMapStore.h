@@ -30,6 +30,8 @@ namespace jasperengine::terraincore {
         virtual bool present(TileCoord tile) const = 0;
         // The CPU data, loaded now if it must be; null when absent or unreadable
         virtual std::shared_ptr<const WorldTile> tile(TileCoord tile) const = 0;
+        // The CPU data if it is in memory: reads nothing
+        virtual std::shared_ptr<const WorldTile> resident(TileCoord coord) const { return tile(coord); }
         // The copy the store may change: a reader holding the old one (a job) keeps it as it was
         virtual std::shared_ptr<WorldTile> writable(TileCoord tile) = 0;
         virtual void add(TileCoord tile, std::shared_ptr<WorldTile> data) = 0;
@@ -124,8 +126,8 @@ namespace jasperengine::terraincore {
         bool removeTile(TileCoord tile);
         // Re-reads one tile's gutter ring from its neighbours, or repeats its border where none is
         void syncGutters(TileCoord tile);
-        // R51: shared samples of a tile that differ from a present neighbour's; repair resolves in
-        // favour of the tile with the lower (x, z)
+        // R51: shared samples of a tile that differ from a neighbour's. A check looks at the neighbours in
+        // memory; a repair loads the others too, and resolves in favour of the tile with the lower (x, z)
         int seamErrors(TileCoord tile, bool repair);
 
         // Whether a would-be tile fits R6: addressable, within 16,384 m and the bounding box

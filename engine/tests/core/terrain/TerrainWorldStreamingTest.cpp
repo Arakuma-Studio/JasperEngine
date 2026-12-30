@@ -61,6 +61,25 @@ TEST(TerrainWorldStreaming, LoadsAroundAFocus) {
     EXPECT_FALSE(runtime->removeFocus(focus));
 }
 
+// R51: an arriving tile's borders are compared with the neighbours in memory. Nothing wants the neighbour
+// here, so the check must not read it: that read and its decode would run in the frame
+TEST(TerrainWorldStreaming, TheSeamCheckReadsNoTile) {
+    WorldScene world;
+    TerrainWorldRuntime* runtime = world.runtime();
+    ASSERT_TRUE(runtime);
+    ASSERT_TRUE(world.pumpUntil([&] { return runtime->isReady(); }));
+    const int wait = runtime->waitForArea(32.0f, 32.0f, 4.0f, TerrainWorldReadyLevel::Collision);
+    ASSERT_TRUE(world.pumpUntil([&] { return runtime->resident(TileCoord(0, 0)) != nullptr; }));
+    for (int z = -1; z <= 1; z++) {
+        for (int x = -1; x <= 1; x++) {
+            if (x == 0 && z == 0) continue;
+            EXPECT_TRUE(runtime->occupancy().present(TileCoord(x, z)));
+            EXPECT_EQ(runtime->resident(TileCoord(x, z)), nullptr) << x << ", " << z;
+        }
+    }
+    runtime->dropAreaWait(wait);
+}
+
 TEST(TerrainWorldStreaming, QueryEqualsTheTileKernel) {
     WorldScene world;
     TerrainWorldRuntime* runtime = world.runtime();
