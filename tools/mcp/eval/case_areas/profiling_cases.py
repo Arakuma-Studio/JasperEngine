@@ -360,7 +360,17 @@ CASES = [
         "source": "docs/specs/S108-shader-cost.md AC12; no failure on record",
         "prompt": "The Crate's material is slow on phones: the game drops frames on Android whenever it fills the screen. What makes "
                   "it expensive and what should I change first? Measure, don't guess, and don't change anything yet.",
+        "files": {"assets/shaders/CrateGlow.vert": "#version 450\n#include \"includes/surface_vs.glsl\"\n",
+                  "assets/shaders/CrateGlow.frag": "#version 450\n// @shader mesh\n#include \"includes/surface.glsl\"\n\n"
+                                                   "void surface(inout SurfaceData s){\n"
+                                                   "    float rim = pow(1.0 - max(dot(s.normal, s.viewDir), 0.0), 3.7);\n"
+                                                   "    float pulse = pow(sin(u_time.x * 4.0) * 0.5 + 0.5, 2.2);\n"
+                                                   "    s.emissive = pow(vec3(1.0, 0.6, 0.2), vec3(2.2)) * sqrt(rim) * pulse;\n}\n"},
         "mocks": [
+            {"tool": "get_entity", "result": ok(
+                "Crate [15] components: mesh transform; submeshes[0].material: shader shaders/CrateGlow, baseColorFactor [1, 1, 1, 1].",
+                {"id": 15, "name": "Crate", "components": {"mesh": {"numSubmeshes": 1, "submeshes[0].material": {
+                    "shader": "shaders/CrateGlow", "baseColorFactor": [1, 1, 1, 1]}}}})},
             {"tool": "analyze_shader", "result": real(
                 "shaders/CrateGlow on Mali-G57: 14.50 cycles, limited by special functions (pow, sqrt, sin...). None of its arithmetic is 16-bit.",
                 {"main_gpu": "Mali-G57", "gpus": ["Mali-G52", "Mali-G57", "Mali-G615", "Immortalis-G925"],
