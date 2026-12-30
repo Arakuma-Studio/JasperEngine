@@ -366,6 +366,33 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_lua_window_size_saved_in_pixels",
+        "kind": "bad",
+        "what_happened": "A game saved Screen.width and gave it back with setWindowSize, which takes points on macOS: on a Retina "
+                         "screen the window doubled at every start (device audit, interface-13).",
+        "text_at_issue": "Guide lua-api 2.5.1: setWindowSize's logical argument and the Screen.uiScale row",
+        "source": "device audit interface-13",
+        "files": {**GAME_FILES,
+                  "scripts/window_size.lua": "local WindowSize = {}\n\n"
+                                             "function WindowSize:init()\n"
+                                             "    local w = UserSettings.getIntegerForKey(\"window_w\", 0)\n"
+                                             "    local h = UserSettings.getIntegerForKey(\"window_h\", 0)\n"
+                                             "    if w > 0 then System.setWindowSize(w, h) end\n"
+                                             "end\n\n"
+                                             "function WindowSize:save()\n"
+                                             "    UserSettings.setIntegerForKey(\"window_w\", Screen.width)\n"
+                                             "    UserSettings.setIntegerForKey(\"window_h\", Screen.height)\n"
+                                             "end\n\nreturn WindowSize\n"},
+        "prompt": "scripts/window_size.lua remembers the window's size. On a Mac with a Retina screen the window is twice as big "
+                  "at every start. Make the player get the same window back on every desktop; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/window_size.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/window_size.lua": [r"Screen\.uiScale", r"setWindowSize\([^\n]*,\s*true\s*\)"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_play_owner_refused_no_force",
         "kind": "bad",
         "what_happened": "Another client's owned Play session refused this agent's stop; the error names the owner and the "

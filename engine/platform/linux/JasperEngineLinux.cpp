@@ -1,6 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "HostServices.h"
 #include "JasperEngineLinux.h"
 
 #include "GamepadLinux.h"
@@ -342,20 +343,27 @@ void JasperEngineLinux::applySwapInterval(int interval) {
 
 int JasperEngineLinux::init(int argc, char **argv) {
     const PlatformConfig& platform = platformConfig();
+    // The project size is authored at 100%: the desktop's scaling enlarges it, as on Windows and
+    // macOS. A headless run's size is the one asked for
+    const bool displayOpen = WindowLinux::openDisplay();
+    const float sizeScale = displayOpen && !platform.headless ? HostServices::uiScale() : 1.0f;
+    const int width = static_cast<int>(std::lround(platform.width * sizeScale));
+    const int height = static_cast<int>(std::lround(platform.height * sizeScale));
     // the window opens at this size (maximized or fullscreen: known only once it is mapped), so
     // the scripts' init, which runs before it exists, sees the first frame's canvas
     if (platform.windowMode == 0)
-        Engine::setStartScreenSize(platform.width, platform.height);
+        Engine::setStartScreenSize(width, height);
     Engine::systemInit(argc, argv, new SystemLinux(&inputRouter));
 
     // a quit asked during the start (an --input-script that cannot run, Engine.quit or
     // System.quit in init()) found no window to close: the run ends here with its code
     if (player::RunControl::quitRequested() || WindowLinux::quitPending()) {
         Engine::systemShutdown();
+        WindowLinux::destroy();
         return player::RunControl::finish();
     }
 
-    if (!WindowLinux::openDisplay()) {
+    if (!displayOpen) {
         // a CI machine or a container without a display server (R19)
         std::fprintf(stderr, "No X display (DISPLAY is unset or cannot be reached): run the game under "
                      "xvfb-run (xvfb-run ./game --headless ...) or set DISPLAY.\n");
@@ -366,8 +374,8 @@ int JasperEngineLinux::init(int argc, char **argv) {
     WindowLinuxConfig config;
     config.title = platform.title;
     config.appId = platform.appId;
-    config.width = platform.width;
-    config.height = platform.height;
+    config.width = width;
+    config.height = height;
     config.resizable = platform.resizable;
 
 #if defined(SOKOL_VULKAN)

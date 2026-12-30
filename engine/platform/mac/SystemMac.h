@@ -32,6 +32,7 @@ namespace jasperengine {
         void maximizeWindow() override;
         void restoreWindow() override;
         void setWindowSize(int width, int height) override;
+        bool isWindowSizeLogical() override;
         bool isWindowResizable() override;
         void setWindowResizable(bool resizable) override;
         void setWindowTitle(const std::string& title) override;
@@ -67,6 +68,7 @@ namespace jasperengine {
         NetworkReachability getInternetReachability() override;
         bool hapticFeedback(HapticFeedback type) override;
         float getScreenDpi() override;
+        float getUIScale() override;
         float getRefreshRate() override;
         void setKeepScreenOn(bool keepOn) override;
         void applyFramePacing(const FramePacing& pacing) override;

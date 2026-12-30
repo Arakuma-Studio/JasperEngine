@@ -1377,7 +1377,7 @@ std::vector<Setting> mcpSettingsTable() {
             Setting s;
             s.key = width ? "player.window_width" : "player.window_height";
             s.type = "int";
-            s.description = std::string("Desktop window ") + (width ? "width" : "height") + " in pixels.";
+            s.description = std::string("Desktop window ") + (width ? "width" : "height") + " at 100% display scaling; the player's scaling enlarges it.";
             s.get = [width](SettingsContext& ctx) {
                 return Json(width ? ctx.project()->settings().getWindowWidth() : ctx.project()->settings().getWindowHeight());
             };

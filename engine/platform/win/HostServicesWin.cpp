@@ -207,6 +207,11 @@ float HostServices::screenDpi(){
     return dpi > 0 ? (float)dpi : 96.0f;
 }
 
+float HostServices::uiScale(){
+    // (screenDpi is the scaling already: 96 at 100%)
+    return screenDpi() / 96.0f;
+}
+
 float HostServices::refreshRate(){
     // the monitor of the window, else the primary one
     DEVMODEW mode{};

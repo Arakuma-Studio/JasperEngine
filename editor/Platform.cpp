@@ -15,6 +15,7 @@
 #include "imgui.h"
 #include "project/ProjectSettings.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -419,6 +420,13 @@ float editor::Platform::getScreenDpi(){
     if (simulation.device && simulation.device->dpi > 0.0f) return simulation.device->dpi;
     if (simulation.dpi > 0.0f) return simulation.dpi;
     return HostServices::screenDpi();
+}
+
+float editor::Platform::getUIScale(){
+    if (simulation.device && simulation.device->scale > 0.0f) return simulation.device->scale;
+    // a resolution with its own dpi is a phone's or a tablet's: the pixels of one dp
+    if (simulation.dpi > 0.0f) return std::max(1.0f, simulation.dpi / 160.0f);
+    return HostServices::uiScale();
 }
 
 std::string editor::Platform::getKeyLabel(int key){

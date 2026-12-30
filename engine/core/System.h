@@ -290,7 +290,13 @@ namespace jasperengine {
         virtual bool isWindowMaximized();
         virtual void maximizeWindow();
         virtual void restoreWindow();
+        // Windows and Linux: pixels; macOS: points
         virtual void setWindowSize(int width, int height);
+        // the size at 100% display scaling, as Project Settings' Default Screen Width and Height:
+        // setWindowSize with the display's scaling applied, the same apparent size on every desktop
+        void setLogicalWindowSize(int width, int height);
+        // setWindowSize takes logical units already (macOS)
+        virtual bool isWindowSizeLogical();
         virtual bool isWindowResizable();
         virtual void setWindowResizable(bool resizable);
         virtual void setWindowTitle(const std::string& title);
@@ -384,6 +390,9 @@ namespace jasperengine {
 
         // Display: dots per inch of the screen (0 unknown) and its refresh rate in Hz
         virtual float getScreenDpi();
+        // Screen.uiScale: the screen pixels of one logical unit, the scaling the system applies to
+        // its own interface (1 = 100%)
+        virtual float getUIScale();
         virtual float getRefreshRate();
         // Screen.sleepTimeout's platform part: the screen never dims while keepOn
         virtual void setKeepScreenOn(bool keepOn);

@@ -1090,7 +1090,7 @@ for _, s in ipairs(SaveGame.list()) do Log.print(s.slot .. " " .. s.status) end
 
 `System.getScreenWidth()`, `getScreenHeight()`, `isTouchDevice()`, `isFullscreen()`,
 `requestFullscreen()`, `exitFullscreen()`, `isWindowMaximized()`, `maximizeWindow()`,
-`restoreWindow()`, `setWindowSize(w, h)`, `isWindowResizable()`, `setWindowResizable(b)`,
+`restoreWindow()`, `setWindowSize(w, h [, logical])`, `isWindowResizable()`, `setWindowResizable(b)`,
 `setWindowTitle(s)`, `quit()`, `showVirtualKeyboard(text, options?)` (options
 `{keyboard = "email", enterKey = "send", autocapitalize, autocorrect, secure, multiline, maxLength}`,
 the HTML attribute values), `updateVirtualKeyboardText(text, caret?)`, `hideVirtualKeyboard()`,
@@ -1102,6 +1102,11 @@ the last copy or paste), `getDirSeparator()`, `getAssetPath()`, `getUserDataPath
 `gameplayStartCrazyGames()`, `gameplayStopCrazyGames()`, `loadingStartCrazyGames()`,
 `loadingStopCrazyGames()`. Ads and purchases on Android and iOS: the native bridge
 ([native-bridge.md](native-bridge.md), section 10).
+
+`setWindowSize(w, h)` takes screen pixels on Windows and Linux (`Screen.width` / `height`'s) and points
+on macOS. A window size menu passes `true` third: the size at 100% display scaling, as Project Settings'
+Default Screen Width and Height, the same apparent size on every desktop. To save the window's
+size, keep `Screen.width / Screen.uiScale` and give it back with `true`.
 
 Platform services ([platform-services.md](platform-services.md) has the per-platform details):
 
@@ -1129,7 +1134,8 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw | bools: where `AutoRotation` may turn; applied once at the frame's end (any order); all four off keeps the last set |
 | `Screen.sleepTimeout` | rw | `SleepTimeout.NeverSleep` (-1, keeps the screen on) or `SleepTimeout.SystemSetting` (-2) |
 | `Screen.width`, `Screen.height` | ro | the view's size in pixels (Unity's), read now: they change after a resize or a rotation; 0 before the view exists. Canvas units: `Engine.canvasWidth` / `canvasHeight` |
-| `Screen.dpi`, `Screen.refreshRate` | ro | dots per inch (0 unknown), Hz |
+| `Screen.dpi`, `Screen.refreshRate` | ro | dots per inch (0 unknown; what it measures on each platform: jasper://docs/platform-services), Hz |
+| `Screen.uiScale` | ro | the screen pixels of one logical unit: the display scaling the player set (1 = 100%, 1.5 = 150%), an Android dp, an iOS point, a CSS pixel; in the pixels of `Screen.width` |
 | `Screen.safeArea` | ro `Rect` | the part no notch, rounded corner or home indicator covers: canvas units, top-left origin, extra insets included |
 | `Screen.safeAreaInsets` | ro `EdgeInsets` | canvas units from each canvas edge |
 | `Screen.deviceSafeArea`, `Screen.deviceSafeAreaInsets` | ro | without the extra insets |

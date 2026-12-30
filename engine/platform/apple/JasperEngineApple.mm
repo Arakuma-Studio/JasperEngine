@@ -839,11 +839,25 @@ bool JasperEngineApple::hapticFeedback(jasperengine::HapticFeedback type){
 #endif
 }
 
+float JasperEngineApple::getUIScale(){
+#if TARGET_OS_IPHONE
+    // of the view the game draws into: a phone with two displays has another scale on each, and some
+    // iPhones draw at another scale than their screen says
+    MTKView* view = Renderer.view;
+    if (view && view.bounds.size.width > 0.0 && view.drawableSize.width > 0.0)
+        return (float)(view.drawableSize.width / view.bounds.size.width);
+    return (float)[UIScreen mainScreen].scale;
+#else
+    NSScreen* screen = Renderer.view.window.screen ?: [NSScreen mainScreen];
+    return screen && screen.backingScaleFactor > 0.0 ? (float)screen.backingScaleFactor : 1.0f;
+#endif
+}
+
 float JasperEngineApple::getScreenDpi(){
 #if TARGET_OS_IPHONE
     // UIKit tells no physical size: 163 points per inch on iPhones, 132 on iPads (an approximation)
     const bool pad = [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad;
-    return (float)([UIScreen mainScreen].scale * (pad ? 132.0 : 163.0));
+    return getUIScale() * (pad ? 132.0f : 163.0f);
 #else
     NSScreen* screen = Renderer.view.window.screen ?: [NSScreen mainScreen];
     NSNumber* number = screen.deviceDescription[@"NSScreenNumber"];

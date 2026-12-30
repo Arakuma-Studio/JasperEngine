@@ -1933,7 +1933,14 @@ bool JasperEngineWeb::hapticFeedback(jasperengine::HapticFeedback type){
 }
 
 float JasperEngineWeb::getScreenDpi(){
-    return (float)EM_ASM_DOUBLE({ return (window.devicePixelRatio || 1) * 96; });
+    // 96 to the CSS pixel, in the canvas's own pixels: Screen.width / Screen.dpi are inches whatever
+    // the backing store is
+    return (float)(webCanvasPixelRatio * 96.0);
+}
+
+float JasperEngineWeb::getUIScale(){
+    // the canvas pixels of a CSS pixel; not devicePixelRatio, which only a pixel art view draws at
+    return (float)webCanvasPixelRatio;
 }
 
 float JasperEngineWeb::getRefreshRate(){

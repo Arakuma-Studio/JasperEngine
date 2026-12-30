@@ -182,6 +182,7 @@ namespace jasperengine::editor{
         bool vibrate(int milliseconds) override;
         bool hapticFeedback(HapticFeedback type) override;
         float getScreenDpi() override;
+        float getUIScale() override;
         float getRefreshRate() override;
         // the host keyboard's: Play reads its keys
         std::string getKeyLabel(int key) override;
