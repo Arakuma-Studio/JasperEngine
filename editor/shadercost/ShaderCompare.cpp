@@ -339,7 +339,7 @@ struct ShaderComparison::Impl {
     ShaderCostService* service = nullptr;
     ShaderCompareRequest request;
     ShaderCompareReport result;
-    std::function<void()> onFinished;
+    std::function<void()> onFinished, onProgress;
     std::shared_ptr<ShaderComparison> self;   // while it runs
     bool finished = false;
 
@@ -499,6 +499,7 @@ struct ShaderComparison::Impl {
         auto& live = liveComparisons();
         live.erase(std::remove(live.begin(), live.end(), owner), live.end());
         const std::shared_ptr<ShaderComparison> held = std::move(self);
+        onProgress = nullptr;
         if (const std::function<void()> done = std::move(onFinished)) done();
     }
 
@@ -980,6 +981,10 @@ void ShaderComparison::setOnFinished(std::function<void()> done) {
     else impl->onFinished = std::move(done);
 }
 
+void ShaderComparison::setOnProgress(std::function<void()> moved) {
+    if (!impl->finished) impl->onProgress = std::move(moved);
+}
+
 float ShaderComparison::progress() const {
     const Impl& d = *impl;
     switch (d.stage) {
@@ -1019,6 +1024,7 @@ bool ShaderComparison::processFrame() {
     // the measuring has its own time limits
     if (!d.finished && d.stage != Impl::Stage::Costs && compareNow() - d.lastMove > kStuckSeconds)
         d.fail("Still waiting for " + (d.waitingFor.empty() ? std::string("the pictures") : d.waitingFor) + " after " + std::to_string(static_cast<int>(kStuckSeconds)) + " s: nothing was decided.");
+    if (!d.finished && d.onProgress) d.onProgress();
     const bool running = !liveComparisons().empty();
     // a read-back waits for the commit of the frame that drew, and idle scenes commit nothing
     if (Engine::isViewLoaded()) SystemRender::commit();

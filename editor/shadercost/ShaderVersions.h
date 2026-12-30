@@ -66,6 +66,8 @@ namespace jasperengine::editor::shadercost {
 
         // The version as the sources of another shader, `alias`, in the same folder (ShaderSourceOverrides)
         static std::shared_ptr<ShaderSourceOverride> as(const ShaderVersion& version, const std::string& alias);
+        // Where the project has the version's file `path`, normalized
+        static std::filesystem::path fileOf(const Project* project, const std::string& shader, const std::string& path);
         // A name beside the shader for a version of it: "shaders/water~before"
         static std::string aliasOf(const std::string& shader, const std::string& suffix);
 

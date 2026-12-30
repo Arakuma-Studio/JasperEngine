@@ -158,6 +158,7 @@ namespace jasperengine::editor::shadercost {
         std::string step() const;            // "Measuring the cost"
         const ShaderCompareReport& report() const;   // once done()
         void setOnFinished(std::function<void()> done);   // called once, from the editor's frame or cancel()
+        void setOnProgress(std::function<void()> moved);  // each frame it runs
 
         // The editor's frame calls it, outside a render pass; true while a comparison runs
         static bool processFrame();

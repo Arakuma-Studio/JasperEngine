@@ -191,6 +191,11 @@ void ShaderVersions::committed(Project* project, const std::string& shader, Shad
     });
 }
 
+fs::path ShaderVersions::fileOf(const Project* project, const std::string& shader, const std::string& path) {
+    const fs::path file = shaderFilePath(project->getProjectPath(), project->getAssetsPath(), shader, path);
+    return (file.empty() ? project->getProjectPath() / FileUtils::pathFromUtf8(path) : file).lexically_normal();
+}
+
 std::string ShaderVersions::aliasOf(const std::string& shader, const std::string& suffix) {
     if (isUiEffectShader(shader)) return shader.substr(0, shader.size() - 5) + "~" + suffix + ".frag";
     return withoutExtension(ShaderReference::getBase(shader)) + "~" + suffix;
@@ -291,15 +296,14 @@ std::vector<ShaderSnapshotInfo> ShaderVersions::list(const fs::path& folder, boo
 }
 
 bool ShaderVersions::restore(Project* project, const ShaderVersion& version, std::string& error) {
-    const fs::path projectRoot = project->getProjectPath(), assetsRoot = project->getAssetsPath();
+    const fs::path projectRoot = project->getProjectPath();
     std::vector<WriteFilesCmd::Item> items;
     for (const auto& [path, content] : version.files) {
         if (!ShaderVariantCompiler::isSafeRelativePath(path)) {
             error = "the snapshot names a file outside the project: " + path;
             return false;
         }
-        fs::path file = shaderFilePath(projectRoot, assetsRoot, version.shader, path);
-        if (file.empty()) file = projectRoot / FileUtils::pathFromUtf8(path);
+        const fs::path file = fileOf(project, version.shader, path);
         std::string now;
         if (readVersionFile(file, now) && now == content) continue;
         items.push_back({file, content});

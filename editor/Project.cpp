@@ -461,7 +461,7 @@ static const editor::Project* shaderForkReaderProject = nullptr;
 static void installShaderForkReader(const editor::Project* project){
     shaderForkReaderProject = project;
     ShaderManifests::setForkReader([project](const std::string& relativePath, std::string& content) {
-        return ShaderSourceOverrides::readFile(relativePath, content) || project->shaders().readShaderFile(relativePath, content);
+        return editor::ShaderSourceOverrides::readFile(relativePath, content) || project->shaders().readShaderFile(relativePath, content);
     });
 }
 
