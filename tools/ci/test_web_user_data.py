@@ -20,15 +20,16 @@ const fs = require("fs");
 const source = fs.readFileSync(process.argv[1], "utf8");
 let clock = 1000;
 const now = () => new Date(clock += 1000);
-// the page's wall clock, its timers and its body: a slow storage without waiting for one
-let wall = 0, stalled = false, texts = null;
+// the page's wall clock and its running time, its timers and its body: a slow storage without waiting for one
+let wall = 0, running = 0, stalled = false, texts = null;
 Date.now = () => wall;
+performance.now = () => running;
 const timers = new Set(), body = [];
 const element = () => ({
   style: {}, children: [], appendChild(e) { this.children.push(e); e.parent = this; }, get firstChild() { return this.children[0]; },
   setAttribute() {}, remove() { const from = this.parent ? this.parent.children : body; from.splice(from.indexOf(this), 1); },
 });
-const pass = async (ms) => { for (const end = wall + ms; wall < end;) { wall += 500; [...timers].forEach((t) => t()); await new Promise(setImmediate); } };
+const pass = async (ms) => { for (const end = running + ms; running < end;) { running += 500; wall += 500; [...timers].forEach((t) => t()); await new Promise(setImmediate); } };
 const shown = () => body.map((box) => box.children.flatMap((e) => e.children.length ? e.children : e).map((e) => e.textContent));
 const failure = (name) => Object.assign(new Error(name), { name });
 
@@ -72,7 +73,7 @@ class Transaction {
     const rows = () => [...this.view()].sort((a, b) => a[0] < b[0] ? -1 : 1);
     const keys = (only) => () => rows().filter((row) => !only || +row[1].timestamp == +only).map((row) => ({ primaryKey: row[0], key: row[1].timestamp }));
     return {
-      get: (path) => request((r) => reads(path) || unreadable.has(path) ? fail(r, "DataError") : answer(r, this.view().get(path))),
+      get: (path) => request((r) => reads(path) ? fail(r, "AbortError") : unreadable.has(path) ? fail(r, "DataError") : answer(r, this.view().get(path))),
       getAllKeys: () => request((r) => answer(r, rows().map((row) => row[0]))),
       put: (value, path) => request(() => this.work.set(path, value)),
       delete: (path) => request(() => this.work.set(path, null)),
@@ -593,6 +594,55 @@ const cases = {
     before = y.store(); y.write("y/saves/slot1.g1.jsave", "y"); told.push(await before, await y.store());
     return { told, stored: stored() };
   },
+  // two slots saved in one frame: both are written before the store for the first one is asked for
+  async two_saves_at_once(broadcast) {
+    const [a, b] = await pair(broadcast);
+    a.write(slot(901), "a"); await a.store(); await settle();
+    b.write(slot(905, "slot2"), "fine"); b.write(slot(901), "b");
+    const first = b.store(), second = b.store();
+    await first;
+    const told = [await first, await second];
+    b.write("options.json", "volume"); told.push(await b.store());
+    return { told, stored: stored() };
+  },
+  // the browser ends the restore after two files, and once more after one; or never lets it end
+  async restore_breaks_off(broadcast) {
+    await pair(broadcast);
+    const out = [];
+    for (const lasts of [[4, 1, 99], [4, 1, 1, 1]]) {
+      const t = tab(broadcast), seen = [];
+      let told = "waits";
+      reads = () => {
+        if (lasts[0]-- > 0) return false;
+        lasts.shift();
+        order[0].error = failure("AbortError");
+        order[0].abort();
+        return true;
+      };
+      t.openSlowly((error) => { told = error ? error.message : "loaded"; });
+      await settle();
+      seen.push(shown().map((box) => box[2]), t.files(), told);
+      await pass(2500); await settle(); await pass(2500); await settle();
+      if (told === "waits") body[0].children[1].children[1].onclick();
+      out.push({ seen, told, files: t.files(), after: shown(), store: await t.store(), warnings: t.warnings });
+      reads = () => {};
+    }
+    return out;
+  },
+  // the computer's clock is set forward or back during the restore
+  async clock_set_during_the_restore(broadcast) {
+    await pair(broadcast);
+    const out = [];
+    for (const jump of [3600000, -3600000]) {
+      const t = tab(broadcast);
+      stalled = true;
+      t.openSlowly(() => {});
+      await pass(1000); wall += jump; await pass(1000); out.push(shown());
+      await pass(2000); out.push(shown().map((box) => box.length)); await pass(8000); out.push(shown().map((box) => box.length));
+      stalled = false; pump(); await settle();
+    }
+    return out;
+  },
   // such a pair, and an entry the browser cannot read, are in the database already
   async restore_goes_on(broadcast) {
     put("a.json", "a"); put("bad.json", "bad"); put("save", "x"); put("save/slot1.json", "y"); put("z.json", "z");
@@ -799,6 +849,25 @@ class WebUserData(unittest.TestCase):
         for out in self.each("refused_later"):
             self.assertEqual(out["told"], ["stored", "ConstraintError"] * 2)
             self.assertEqual((out["stored"][slot(2)], out["stored"]["y"]), ("b", "x"))
+
+    def test_a_save_refused_beside_a_stored_one_is_not_told_stored(self):
+        for out in self.each("two_saves_at_once"):
+            self.assertEqual(out["told"], ["ConstraintError", "ConstraintError", "stored"])
+            self.assertEqual((out["stored"][slot(901)], out["stored"][slot(905, "slot2")]), ("a", "fine"))
+
+    def test_a_restore_that_breaks_off_starts_no_game_with_half_the_files(self):
+        for healed, never in self.each("restore_breaks_off"):
+            for out in (healed, never):
+                self.assertEqual(out["seen"], [["Play without saving"], {}, "waits"])
+                self.assertEqual([text.split(" (")[0] for text in out["warnings"]], ["The saved files are not loaded yet"])
+                self.assertEqual(out["after"], [])
+            self.assertEqual((healed["told"], healed["files"], healed["store"]), ("loaded", OLD, "stored"))
+            self.assertEqual((never["told"], never["files"]), ("the player chose to play without the stored files", {}))
+            self.assertNotEqual(never["store"], "stored")
+
+    def test_the_wait_does_not_follow_the_computers_clock(self):
+        for out in self.each("clock_set_during_the_restore"):
+            self.assertEqual(out, [[], [1], [3]] * 2)
 
     def test_a_restore_goes_on_without_what_it_cannot_load(self):
         for out in self.each("restore_goes_on"):

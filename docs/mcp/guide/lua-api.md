@@ -990,7 +990,8 @@ Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.re
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.
 The first scene starts once the saved files are restored, however long that takes, so `init`
 reads them. After 3 s the page shows the wait; after 10 s without a file it also offers to play
-without saves: that session stores nothing, and its `data://` writes return `nil` and why. Plain Lua `io` works with `FileData.getSystemPath("data://x")`
+without saves: that session stores nothing, its `data://` writes return `nil` and why, and its
+changes to UserSettings end with it. Plain Lua `io` works with `FileData.getSystemPath("data://x")`
 paths, but on Web call `System.syncFileSystem()` after writing.
 
 Data assets (Unity ScriptableObjects) are the `.dataasset` files of 2.4.3; plain data a game only

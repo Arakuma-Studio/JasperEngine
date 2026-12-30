@@ -21,8 +21,10 @@
   var news = {};             // files a tab of this game stored meanwhile
   var unusable = {};         // file -> time of the one that could not be loaded or stored: said once
   var unsaved = null;        // why this session stores nothing: the stored files were not loaded, so its own may not replace them
-  var asked = {};            // scan() when the last caller of the next store came: the saves its answer is about
-  var running = null, waiting = [], channel = null, game = "", onLoaded = null;
+  // the next store: who waits for its answer (`done`); scan() when the last of them came (`asked`), the saves
+  // the answer is about; the save the store before could not keep (`before`), which may be one of theirs
+  var waiting = { done: [], asked: {}, before: null };
+  var running = null, channel = null, game = "", onLoaded = null;
 
   // the time of a file in memory, 0 for a folder
   function modified(path) {
@@ -263,15 +265,15 @@
   }
 
   function finish(job, error) {
-    var told = job.done.filter(Boolean);
     running = null;
-    told.forEach(function (done) { done(error || job.refused); });
-    if (!running && waiting.length) {
-      running = { done: waiting, asked: asked };
-      waiting = [];
-      asked = {};
-      store(running);
-    }
+    if (waiting.done.length) waiting.before = job.refused;
+    job.done.filter(Boolean).forEach(function (done) { done(error || job.refused || job.before); });
+    if (!running && waiting.done.length) begin();
+  }
+  function begin() {
+    running = waiting;
+    waiting = { done: [], asked: {}, before: null };
+    store(running);
   }
 
   // The box over the page while the stored files take long to load: a game that started without them
@@ -316,13 +318,14 @@
 
   M.jasperengineUserData = {
     // The stored files into memory, once, at the start; done(error) once they are there, however long it
-    // takes. The player sees the wait after 3 s, and after 10 s without a file may play without saves: that
-    // session stores nothing and an answer that comes later is dropped, so the two never mix. `loaded()`
-    // runs whenever a later store loaded files another tab of this game (gameId) stored
+    // takes. The player sees the wait after 3 s, and after 10 s without a file (at once when the restore broke
+    // off, which is tried again) may play without saves: that session stores nothing and an answer that comes
+    // later is dropped, so the two never mix. `loaded()` runs whenever a later store loaded files another tab
+    // of this game (gameId) stored
     restore: function (gameId, loaded, done) {
       game = gameId;
       onLoaded = loaded;
-      var ready = false, tx = null, count = 0, began = Date.now(), moved = began, box = waitBox();
+      var ready = false, tx = null, count = 0, broken = false, retry = Infinity, began = performance.now(), moved = began, box = waitBox();
       if (typeof BroadcastChannel != "undefined") {
         channel = new BroadcastChannel("jasperengine-user-data");
         channel.onmessage = function (event) {
@@ -345,63 +348,88 @@
         box.hide();
         answer(error);
       }
-      function giveUp() {
-        // no half of the files either: a slot could show an old generation as its newest
+      // no half of the files: a slot could show an old generation as its newest
+      function forget() {
         Object.keys(known).forEach(function (path) { FS.unlink(path); });
         known = {};
+        folders = {};
+        count = 0;
+      }
+      function giveUp() {
+        forget();
         end(Object.assign(new Error("the player chose to play without the stored files"), { declined: true }));
         if (tx) try { tx.abort(); } catch (e) {}
       }
-      var timer = setInterval(function () {
-        var now = Date.now();
-        if (now - began >= 3000) box.show(count, now - moved >= 10000 ? giveUp : null);
-      }, 500);
-      IDBFS.getDB(ROOT, function (error, db) {
+      function tick() {
+        var now = performance.now();
+        if (now >= retry) {
+          retry = Infinity;
+          read();
+        }
+        if (broken || now - began >= 3000) box.show(count, broken || now - moved >= 10000 ? giveUp : null);
+      }
+      // the browser ended the restore: again in 2 s, with a new connection
+      function again(error) {
         if (!done) return;
-        if (error) return end(error);
-        try {
-          tx = db.transaction([FILES], "readonly");
-          var files = tx.objectStore(FILES), isParent = {};
-          tx.onabort = function () { end(tx.error || new Error("the restore was aborted")); };
-          tx.oncomplete = function () { end(null); };
-          files.getAllKeys().onsuccess = function (event) {
-            var paths = event.target.result;
-            paths.forEach(function (path) { parents(path).forEach(function (at) { isParent[at] = true; }); });
-            // one after the other: all at once would hold every file twice
-            (function next(i) {
-              if (i === paths.length || !done) return;
-              var path = paths[i], request = files.get(path);
-              function skip(time, why) { warn(path, time, "is not loaded (" + why + "); it stays stored"); }
-              request.onsuccess = function () {
-                if (!done) return;
-                var value = request.result;
-                count++;
-                moved = Date.now();
-                try {
-                  if (isParent[path] && !FS.isDir(value.mode)) skip(value.timestamp.getTime(), "a folder has the same name");
-                  else load(path, value);
-                } catch (e) { skip(value && value.timestamp && value.timestamp.getTime(), e.message || e); }
-                next(i + 1);
-              };
-              request.onerror = function (event) {
-                event.preventDefault();
-                if (!done) return;
-                skip(0, request.error.message);
-                next(i + 1);
-              };
-            })(0);
-          };
-        } catch (e) { end(e); }
-      });
+        if (!broken) console.warn("The saved files are not loaded yet (" + (error && error.message) + "); trying again");
+        broken = true;
+        forget();
+        if (IDBFS.dbs[ROOT]) try { IDBFS.dbs[ROOT].close(); } catch (e) {}
+        delete IDBFS.dbs[ROOT];
+        retry = performance.now() + 2000;
+        tick();
+      }
+      var timer = setInterval(tick, 500);
+      function read() {
+        if (!done) return;
+        // a database that does not open at all, as in some private windows, is no reason to ask the player
+        function refused(error) { if (broken) again(error); else end(error); }
+        IDBFS.getDB(ROOT, function (error, db) {
+          if (!done) return;
+          if (error) return refused(error);
+          try {
+            tx = db.transaction([FILES], "readonly");
+            var files = tx.objectStore(FILES), isParent = {};
+            tx.onabort = function () { again(tx.error || new Error("the restore was aborted")); };
+            tx.oncomplete = function () { end(null); };
+            files.getAllKeys().onsuccess = function (event) {
+              var paths = event.target.result;
+              paths.forEach(function (path) { parents(path).forEach(function (at) { isParent[at] = true; }); });
+              // one after the other: all at once would hold every file twice
+              (function next(i) {
+                if (i === paths.length || !done) return;
+                var path = paths[i], request = files.get(path);
+                function skip(time, why) { warn(path, time, "is not loaded (" + why + "); it stays stored"); }
+                request.onsuccess = function () {
+                  if (!done) return;
+                  var value = request.result;
+                  count++;
+                  moved = performance.now();
+                  try {
+                    if (isParent[path] && !FS.isDir(value.mode)) skip(value.timestamp.getTime(), "a folder has the same name");
+                    else load(path, value);
+                  } catch (e) { skip(value && value.timestamp && value.timestamp.getTime(), e.message || e); }
+                  next(i + 1);
+                };
+                request.onerror = function (event) {
+                  event.preventDefault();
+                  if (!done || request.error.name === "AbortError") return;
+                  skip(0, request.error.message);
+                  next(i + 1);
+                };
+              })(0);
+            };
+          } catch (e) { refused(e); }
+        });
+      }
+      read();
     },
     // This tab's changes into IndexedDB, and other tabs' into memory; done(error), or null
     store: function (done) {
       if (unsaved) return void (done && done(unsaved));
-      if (done) asked = scan();
-      if (running) return void waiting.push(done);
-      running = { done: [done], asked: asked };
-      asked = {};
-      store(running);
+      if (done) waiting.asked = scan();
+      waiting.done.push(done);
+      if (!running) begin();
     },
     // The page is being hidden or closed and may not live to see an answer: what surely has a place (a
     // file stored before, a save) goes at once, then a store does the rest and has the answer
@@ -413,10 +441,9 @@
           running.again = true;
           try { running.tx.abort(); } catch (e) {}                 // its connection was closed
         }
-        running.done = running.done.concat(waiting, done);
+        running.done = running.done.concat(waiting.done, done);
         running.asked = scan();
-        waiting = [];
-        asked = {};
+        waiting = { done: [], asked: {}, before: null };
       } else if (running && running.tx.commit) try { running.tx.commit(); } catch (e) {}
       IDBFS.getDB(ROOT, function (error, db) {
         if (!error) try {
@@ -439,6 +466,8 @@
       });
       if (!running || running.done.indexOf(done) < 0) M.jasperengineUserData.store(done);
     },
-    busy: function () { return !!running; }
+    busy: function () { return !!running; },
+    // the player plays without the saves, and nothing of this session is to be stored
+    declined: function () { return !!unsaved && !!unsaved.declined; }
   };
 })();

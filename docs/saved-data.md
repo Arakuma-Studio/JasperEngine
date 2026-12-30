@@ -163,11 +163,12 @@ carries over); prefix slot names to keep them apart. Two copies of a desktop gam
 folder at once: the last writer wins per generation.
 
 **Slow browser storage** never makes a returning player a new one: a web game starts once the stored
-files are loaded. After 3 s the page shows "Loading your saved games..."; after 10 s without a new file
-it also offers **Play without saving**, and says that nothing done in that session will be saved. That
-session stores nothing (SaveGame writes complete with `unavailable`) and takes nothing the storage answers
-later, so the two never mix and the saves are there at the next start. `File` and `Json` writes to `data://`
-return `nil` and why there, `System.syncFileSystem()` false. A page's own texts, or a translation, replace
+files are loaded. After 3 s the page shows "Loading your saved games..."; after 10 s without a new file,
+or at once when the browser breaks the loading off (it is tried again every 2 s), it also offers **Play
+without saving**, and says that nothing done in that session will be saved. That session stores nothing
+(SaveGame writes complete with `unavailable`) and takes nothing the storage answers later, so the two never
+mix and the saves are there at the next start. `File` and `Json` writes to `data://` return `nil` and why
+there, `System.syncFileSystem()` false; UserSettings can be read and set, and the changes end with the session. A page's own texts, or a translation, replace
 these (Head Include or Custom HTML Shell; the box is `#jasperengine-user-data`):
 `<script>window.jasperengine = {userDataText: {loading: "...", choice: "...", play: "..."}}</script>`.
 

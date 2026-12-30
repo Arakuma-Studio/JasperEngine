@@ -4,7 +4,8 @@
 // SaveGame's test project (docs/specs/savegame.md AC22, AC23): lua/main.lua writes slot1 the first
 // time and reads it back on every later start. Checked in a browser (WEB_PROJECT=savegame
 // tools/build.sh web, then GATE=savegame tools/build.sh web-gate: the page reloads and reads the
-// slot from IndexedDB, and pollPausedFile below finds a file written at time scale 0 there;
+// slot from IndexedDB, pollPausedFile below finds a file written at time scale 0 there, and
+// settingsWithoutSaves checks UserSettings;
 // GATE=savegame-quota: a 64 KiB site quota fails the larger write with
 // "quota") and on an Android emulator (ANDROID_PROJECT=savegame tools/build.sh android, then
 // tools/android-emulator-test.sh <apk> --kill-relaunch-after 'savegame: written'
@@ -40,8 +41,30 @@ static void pollPausedFile(){
 #endif
 }
 
+// The settings of a session played without the saves (the player's choice in user_data.js, put on here for
+// a moment): the game reads what it sets, and localStorage keeps what it had. Last, as the settings stay a
+// copy in memory once that choice is made
+static void settingsWithoutSaves(){
+#ifdef __EMSCRIPTEN__
+    UserSettings::setStringForKey("volume", "stored");
+    UserSettings::setStringForKey("name", "stored");
+    EM_ASM({
+        Module.storedSettings = JSON.stringify(localStorage);
+        Module.jasperengineUserData.declined = function(){ return true; };
+    });
+    UserSettings::setStringForKey("volume", "session");
+    UserSettings::removeKey("name");
+    const bool works = UserSettings::getStringForKey("volume") == "session" && !UserSettings::hasKey("name");
+    UserSettings::removeAllKeys();
+    const bool kept = EM_ASM_INT({ return JSON.stringify(localStorage) === Module.storedSettings ? 1 : 0; });
+    if (works && kept && !UserSettings::hasKey("volume")) Log::print("savegame: settings of a session without saves are not stored");
+    else Log::print("savegame: settings of a session without saves: read back %d, stored ones kept %d", works, kept);
+#endif
+}
+
 JASPERENGINE_INIT void init(){
     Engine::setCanvasSize(1000, 480);
     Engine::setScene(&scene);
     pollPausedFile();
+    settingsWithoutSaves();
 }

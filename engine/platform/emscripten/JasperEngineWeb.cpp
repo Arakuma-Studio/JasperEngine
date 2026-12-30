@@ -1657,7 +1657,8 @@ int JasperEngineWeb::jasperengine_gamepad_button(int button){
 // into the new one once ("<storageId>/\u0001jasperengine:v2"), so "" is a value like any other.
 // Typed values use System's text format (the getters and setters of the base class).
 // localStorage is synchronous: there is nothing to save. It can throw (storage disabled, quota):
-// a read then gives the default and a failed write is logged once.
+// a read then gives the default and a failed write is logged once. In a session the player chose to
+// play without the saves, the settings are a copy in memory: they are read and set, and nothing is stored.
 
 // the JS library functions the store uses (stringToNewUTF8 brings malloc in)
 EM_JS_DEPS(jasper_user_settings, "$UTF8ToString,$stringToNewUTF8,$lengthBytesUTF8");
@@ -1667,7 +1668,25 @@ EM_JS(void, jasper_settings_install, (), {
     var SOH = String.fromCharCode(1);
     var TOMBSTONE = SOH + "jasperengine:deleted";
     var migrated = {};
-    function storage() { try { return window.localStorage; } catch (e) { return null; } }
+    var session = null;
+    function inMemory(ls) {
+        var values = new Map();
+        for (var i = 0; ls && i < ls.length; i++) values.set(ls.key(i), ls.getItem(ls.key(i)));
+        return {
+            get length() { return values.size; },
+            key: function(i) { return Array.from(values.keys())[i]; },
+            getItem: function(k) { return values.has(k) ? values.get(k) : null; },
+            setItem: function(k, value) { values.set(k, value); },
+            removeItem: function(k) { values.delete(k); }
+        };
+    }
+    function storage() {
+        if (session) return session;
+        var ls = null;
+        try { ls = window.localStorage; } catch (e) {}
+        if (Module.jasperengineUserData.declined()) return session = inMemory(ls);
+        return ls;
+    }
     function marker(id, name) { return id + "/" + SOH + "jasperengine:" + name; }
     function migrate(ls, id) {
         if (migrated[id]) return;
