@@ -156,6 +156,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.allowedOrientations = player.allowedOrientations;
     game.keepScreenOn = player.keepScreenOn;
     game.pauseOnFocusLoss = player.pauseOnFocusLoss;
+    game.runInBackground = player.runInBackground;
     // the project has String Tables (an export names what it shipped instead)
     if (player.localization) game.localization = "l10n/manifest.json";
     game.allowInsecureHttp = settings.settings().getApplicationSettings().allowInsecureHttp;

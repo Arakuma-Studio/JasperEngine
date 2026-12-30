@@ -155,7 +155,7 @@ std::set<uint32_t> nav::followTiles(const TerrainWorldRuntime& runtime, float x,
 
 void nav::followTerrainWorldFocus(NavigationSystem& system, Scene* scene, Entity surface, NavWorldContext& context) {
     const NavMeshSurfaceComponent* component = scene->findComponent<NavMeshSurfaceComponent>(surface);
-    if (!component || !component->enabled || !component->followTerrainWorldFocus || component->plane != NavPlane::XZ || system.isBaking(surface))
+    if (!component || !component->enabled || !component->followTerrainWorldFocus || component->plane != NavPlane::XZ)
         return;
     const Entity world = followedTerrainWorld(scene);
     TerrainWorldRuntime* runtime = navFollowedRuntime(scene, world);

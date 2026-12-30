@@ -452,6 +452,7 @@ void applySettings(const PlayerConfig& game) {
     Engine::setVSyncCount(game.vsync ? 1 : 0);
     Engine::setDynamicBatchingDefault(game.dynamicBatching);
     Engine::setPauseOnFocusLoss(game.pauseOnFocusLoss);
+    Engine::setRunInBackgroundDefault(game.runInBackground);
     if (game.hasPlayerSettings) {
         Http::setInsecureHttpAllowed(game.allowInsecureHttp);
         Engine::setTargetFrameRate(game.targetFrameRate);

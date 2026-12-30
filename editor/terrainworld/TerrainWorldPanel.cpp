@@ -11,7 +11,6 @@
 #include "command/CommandHistory.h"
 #include "command/type/PropertyCmd.h"
 #include "command/type/TerrainWorldTilesCmd.h"
-#include "cook/TerrainWorldCooker.h"
 #include "component/TerrainWorldComponent.h"
 #include "external/IconsFontAwesome6.h"
 #include "subsystem/TerrainWorldRuntime.h"
@@ -23,14 +22,11 @@
 #include "util/FileDialogs.h"
 #include "util/FileUtils.h"
 #include "window/EditorModal.h"
-#include "window/TargetPlatformsUi.h"
 
 #include "imgui.h"
 
 #include <algorithm>
 #include <cstdio>
-#include <functional>
-#include <map>
 #include <vector>
 
 using namespace jasperengine;
@@ -52,30 +48,6 @@ namespace {
 
     constexpr int TILE_QUADS[] = {64, 128, 256, 512, 1024};
 
-    // Under Tile Size: the largest each platform's game takes, and the Target Platforms this size leaves without the world
-    void tileSizeTargets(Project* project, int tileQuads) {
-        const TerrainWorldTileSizeNote note = terrainWorldTileSizeNote(tileQuads, project->settings().getTargetPlatforms());
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 22.0f);
-        ImGui::TextDisabled("%s", note.limits.c_str());
-        if (!note.problem.empty()) ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f), "%s", note.problem.c_str());
-        ImGui::PopTextWrapPos();
-    }
-
-}
-
-TerrainWorldTileSizeNote editor::terrainWorldTileSizeNote(int tileQuads, uint8_t targetPlatforms) {
-    const std::vector<BuildPlatform> platforms = {BuildPlatform::Windows, BuildPlatform::Linux, BuildPlatform::MacOS,
-                                                  BuildPlatform::IOS, BuildPlatform::Android, BuildPlatform::Web};
-    auto listed = [](std::string& list, BuildPlatform platform) { list += (list.empty() ? "" : ", ") + std::string(targetPlatformTitle(platform)); };
-    TerrainWorldTileSizeNote note;
-    std::map<int, std::string, std::greater<int>> byLimit;
-    for (BuildPlatform platform : platforms) listed(byLimit[terrainWorldMaxTileQuads(platform)], platform);
-    for (const auto& [most, names] : byLimit) note.limits += (note.limits.empty() ? "Largest tiles: " : "; ") + std::to_string(most) + " on " + names;
-    std::string refused;
-    for (BuildPlatform platform : terrainWorldRefusedBy(tileQuads, platforms))
-        if (targetPlatforms & ProjectSettings::targetPlatformBit(platform)) listed(refused, platform);
-    if (!refused.empty()) note.problem = "Builds for " + refused + " refuse a world with tiles of " + std::to_string(tileQuads) + " quads.";
-    return note;
 }
 
 // ------------------------------------------------------------------ Create Terrain World
@@ -122,7 +94,6 @@ void CreateTerrainWorldDialog::show() {
     if (EditorModal::combo("Tile Size", "tile_quads", &quadsIndex, {"64 quads", "128 quads", "256 quads", "512 quads", "1024 quads"})) {
         settings.tileQuads = TILE_QUADS[quadsIndex];
     }
-    tileSizeTargets(project, settings.tileQuads);
     ImGui::SetNextItemWidth(width);
     EditorModal::inputFloat("Spacing", "spacing", &settings.spacing, 0.0f, 0.0f, "%.2f m");
     ImGui::SetNextItemWidth(width);
@@ -225,7 +196,6 @@ void ConvertTerrainWorldDialog::show() {
         const float side = static_cast<float>(plan.world.tileQuads) * plan.world.spacing;
         ImGui::TextDisabled("%i x %i tiles of %.0f m (%i quads at %.2f m)", plan.world.gridWidth, plan.world.gridLength, side, plan.world.tileQuads,
                             plan.world.spacing);
-        tileSizeTargets(project, plan.world.tileQuads);
     } else {
         EditorModal::error(why);
     }
