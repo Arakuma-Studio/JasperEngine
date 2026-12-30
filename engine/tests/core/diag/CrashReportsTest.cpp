@@ -200,6 +200,22 @@ TEST(CrashHook, DeclinedReportStaysPending) {
     EXPECT_FALSE(dir.exists("reports/" + sessionId(1) + "/handled"));
 }
 
+// A hook written before the ANR reports uploads whatever it is given: the system's trace of every
+// thread must not be among it unasked
+TEST(CrashHook, AnrReportsOnlyWhenAskedFor) {
+    TempDir dir;
+    const std::string id = sessionId(1) + "-anr";
+    fakeReport(dir, id, "anr.txt");
+    ASSERT_EQ(runCrashTest({"--mode", "hook", "--out", dir.str()}), 0);
+    EXPECT_FALSE(dir.exists("hook-calls.txt")) << dir.read("hook-calls.txt");
+    EXPECT_FALSE(dir.exists("reports/" + id + "/handled"));
+
+    // asked for: the one there, then the one the system's records give after the start, each once
+    ASSERT_EQ(runCrashTest({"--mode", "hook", "--anr", "--out", dir.str()}), 0);
+    ASSERT_EQ(runCrashTest({"--mode", "hook", "--anr", "--out", dir.str()}), 0);
+    EXPECT_EQ(lines(dir.read("hook-calls.txt")), (std::vector<std::string>{id + " anr", "20261230T100000Z-4242-anr anr"}));
+}
+
 TEST(CrashSession, CleanExitLeavesNothing) {
     TempDir dir;
     ASSERT_EQ(runCrashTest({"--mode", "session", "--out", dir.str()}), 0);

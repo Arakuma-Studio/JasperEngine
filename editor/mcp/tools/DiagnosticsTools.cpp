@@ -297,7 +297,7 @@ void registerDiagnosticsTools(McpRegistry& registry) {
             {"limit", withDefault(integer("", 1, 100), 10)},
             {"include_text", withDefault(boolean(""), false)},
             {"folder", string("Absolute path of a reports root. Default: this editor's.")},
-            {"kinds", array(stringEnum("", {"crash", "hang", "abnormal_exit", "user"}), "")},
+            {"kinds", array(stringEnum("", {"crash", "hang", "abnormal_exit", "user", "anr"}), "")},
             {"group", withDefault(boolean(""), false)},
             {"files", array(string(""), "File names to inline as text, 64 KiB each.")},
         });

@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include "LuaBinding.h"
 #include "log/Logger.h"
+#include "diag/AnrReport.h"
 #include "diag/HangWatchdog.h"
 #include "LuaWatchdog.h"
 #include "util/SubscriptionOwnerIndex.h"
@@ -2215,6 +2216,8 @@ void LuaBinding::cleanup(){
     ScriptScheduler::clear();
     // nor a microphone callback
     Microphone::forgetCallbacks();
+    // nor Crash.setReportHook's wait for the ANR reports
+    diag::anr::whenCollected(nullptr);
     releaseProfilerState();
     clearScriptChunks(luastate);
     clearModuleForks();
