@@ -1241,6 +1241,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_allowedOrientations = presentation.allowedOrientations;
     m_keepScreenOn = presentation.keepScreenOn;
     m_pauseOnFocusLoss = presentation.pauseOnFocusLoss;
+    m_runInBackground = presentation.runInBackground;
     m_targetFrameRate = presentation.targetFrameRate;
 
     const ApplicationSettings& application = project->settings().getApplicationSettings();
@@ -2391,6 +2392,16 @@ void ProjectSettingsWindow::drawPresentationSettings() {
         endSettingsRow("Engine.onPauseRequested(reason) fires when the app loses focus, is paused, or the gamepad in use "
             "disconnects, unless an Is Menu document is showing. The game opens its pause menu there; the engine "
             "changes no time scale.");
+    }
+
+    if (settingsui::beginRow("player.run_in_background")) {
+        if (projectBeginSettingsRow("Run In Background", m_runInBackground != defaults.runInBackground)) {
+            m_runInBackground = defaults.runInBackground;
+        }
+        ImGui::Checkbox("##RunInBackground", &m_runInBackground);
+        endSettingsRow("Windows, Linux and macOS: the game keeps running while its window is out of focus, minimized or hidden "
+            "(Engine.runInBackground). Off: it pauses there, sound included, as games on phones and the web always do. In Play, "
+            "try it with the Game view's App State menu: the editor's own focus does not pause the game.");
     }
 
     if (settingsui::beginRow("player.target_frame_rate")) {
@@ -7522,6 +7533,7 @@ bool ProjectSettingsWindow::applySettings() {
     presentation.allowedOrientations = m_allowedOrientations ? m_allowedOrientations : PresentationSettings{}.allowedOrientations;
     presentation.keepScreenOn = m_keepScreenOn;
     presentation.pauseOnFocusLoss = m_pauseOnFocusLoss;
+    presentation.runInBackground = m_runInBackground;
     presentation.targetFrameRate = m_targetFrameRate <= 0 ? -1 : std::min(m_targetFrameRate, 1000);
 
     ApplicationSettings& application = m_project->settings().getApplicationSettings();

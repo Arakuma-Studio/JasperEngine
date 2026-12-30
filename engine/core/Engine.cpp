@@ -333,6 +333,9 @@ bool Engine::drawEventsWithoutDraw = false;
 bool Engine::gameTimeHeld = false;
 bool Engine::osPaused = false;
 bool Engine::nativePaused = false;
+bool Engine::backgroundPaused = false;
+bool Engine::runInBackground = true;
+bool Engine::runInBackgroundDefault = true;
 std::atomic<bool> Engine::focused = true;
 bool Engine::dynamicBatching = true;
 bool Engine::dynamicBatchingDefault = true;
@@ -729,8 +732,10 @@ Scene* Engine::getLastScene(){
 bool Engine::advanceGameClocks(Scheduler& scheduler, double frameTime) {
     if (paused || simulationHeld || gameEventsPaused) return false;
     // a hit-stop freezes the game timers with the game delta
-    scheduler.advance(TimeDomain::Game, frameTime * timeScale * pixelart::HitStop::getWorldFactor());
-    scheduler.advance(TimeDomain::Unscaled, frameTime);
+    // (a fast time scale makes a long game delta of a short frame: no stall)
+    const bool stalled = frameTime > RepeatPace::STALL_SECONDS;
+    scheduler.advance(TimeDomain::Game, frameTime * timeScale * pixelart::HitStop::getWorldFactor(), stalled);
+    scheduler.advance(TimeDomain::Unscaled, frameTime, stalled);
     scheduler.advance(TimeDomain::Frames, 1.0);
     return true;
 }
@@ -2556,6 +2561,7 @@ void Engine::systemInit(int argc, char* argv[], System* system, bool startProjec
     osPaused = false;
     focusGainWhilePaused = false;
     nativePaused = false;
+    backgroundPaused = false;
     focused = true;
     visible = true;
     lastOrientation = 0;
@@ -3893,8 +3899,19 @@ void Engine::setNativePause(bool held){
     applyPause();
 }
 
+void Engine::updateBackgroundPause(){
+    const Platform platform = getPlatform();
+    const bool desktop = platform == Platform::Windows || platform == Platform::Linux || platform == Platform::MacOS;
+    const bool held = !runInBackground && desktop && System::hasInstance() && System::instance().isInBackground(focused, visible);
+    if (held == backgroundPaused) return;
+    backgroundPaused = held;
+    applyPause();
+    // nothing moves: a few frames a second keep the window's picture
+    applyFramePacing();
+}
+
 void Engine::applyPause(){
-    const bool want = osPaused || nativePaused;
+    const bool want = osPaused || nativePaused || backgroundPaused;
     if (want == paused) return;
     paused = want;
     // a backgrounded app expects no heartbeat; resume re-arms on the next frame
@@ -3957,6 +3974,9 @@ void Engine::systemFocus(bool hasFocus){
     }
     if (hasFocus)
         PerfSampler::noteResumed();
+    // coming back, onResume goes before onFocus(true)
+    if (hasFocus)
+        updateBackgroundPause();
     // the key and button ups after a focus loss go to another window: the next frame sees them; the
     // UI presses end now (D6, cancelled)
     if (!hasFocus){
@@ -3976,6 +3996,9 @@ void Engine::systemFocus(bool hasFocus){
         focusLossSeen = true;
         requestPause("focus_lost");
     }
+    // leaving, onPause goes after onFocus(false)
+    if (!hasFocus)
+        updateBackgroundPause();
 }
 
 void Engine::systemVisibilityChanged(bool isVisible){
@@ -3988,6 +4011,7 @@ void Engine::systemVisibilityChanged(bool isVisible){
     else
         Log::print("Window hidden: updating at %g Hz without drawing", getHiddenUpdateFps());
     Engine::onVisibilityChanged.call(isVisible);
+    updateBackgroundPause();
 }
 
 void Engine::systemOrientationChanged(){
@@ -4064,6 +4088,8 @@ void Engine::resetApplicationState(){
     osPaused = false;
     focusGainWhilePaused = false;
     nativePaused = false;
+    backgroundPaused = false;
+    runInBackground = runInBackgroundDefault;
     if (paused){
         paused = false;
         AudioSystem::setPlatformPaused(false);
@@ -4106,6 +4132,24 @@ bool Engine::isFocused(){
 
 bool Engine::isPaused(){
     return paused;
+}
+
+bool Engine::isPausedByApp(){
+    return osPaused;
+}
+
+void Engine::setRunInBackgroundDefault(bool enabled){
+    runInBackgroundDefault = enabled;
+    setRunInBackground(enabled);
+}
+
+void Engine::setRunInBackground(bool enabled){
+    runInBackground = enabled;
+    updateBackgroundPause();
+}
+
+bool Engine::isRunInBackground(){
+    return runInBackground;
 }
 
 void Engine::setDynamicBatchingDefault(bool enabled){
@@ -4169,6 +4213,11 @@ void Engine::applyFramePacing(){
     framePacing = PlatformRules::computeFramePacing(getPlatform(), QualityResolver::targetFrameRate(targetFrameRate), vSyncCount,
                                                     system.getRefreshRate(), system.getMaxSwapInterval(),
                                                     system.canDisableVSync());
+    // Run In Background off, in the background: the picture stands still (the editor's own window
+    // keeps its rate)
+    constexpr double BACKGROUND_PAUSED_FPS = 15.0;
+    if (backgroundPaused && !system.isEditor())
+        framePacing.limiterFps = framePacing.limiterFps > 0.0 ? std::min(framePacing.limiterFps, BACKGROUND_PAUSED_FPS) : BACKGROUND_PAUSED_FPS;
     system.applyFramePacing(framePacing);
 }
 

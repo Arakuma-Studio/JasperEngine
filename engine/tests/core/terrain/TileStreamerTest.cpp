@@ -8,6 +8,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <map>
 
 namespace TileStreamerTest_cpp {
@@ -238,6 +239,40 @@ TEST(TileStreamer, RespectsMemoryCaps) {
         EXPECT_LE(stream.streamer.stats().cpuBytes, stream.streamer.budgets().cpuCapBytes);
     }
     EXPECT_GT(stream.streamer.stats().evictedCpu, 0);
+}
+
+// A low-memory warning: what is wanted or drawn keeps its page, the rest goes, and tiles are kept again after it
+TEST(TileStreamer, ReleaseSpareKeepsWhatIsWantedOrDrawn) {
+    Stream stream(20);
+    double now = 0.0;
+    const auto residents = [&] {
+        std::vector<TileCoord> tiles;
+        for (const TileCoord tile : stream.streamer.knownTiles()) if (stream.streamer.state(tile) == TileState::Resident) tiles.push_back(tile);
+        return tiles;
+    };
+    stream.focus(32.0f, 32.0f);
+    stream.settle(now);
+    const std::vector<TileCoord> first = residents();
+    stream.focus(32.0f + 64.0f * 10.0f, 32.0f);
+    stream.settle(now);
+    const std::vector<TileCoord> both = residents();
+    ASSERT_EQ(both.size(), first.size() * 2) << "the first place is kept for a way back";
+    const uint64_t cap = stream.streamer.budgets().gpuCapBytes;
+
+    // a view that is no focus still draws one of the first tiles
+    const TileCoord seen(1, 0);
+    stream.streamer.releaseSpare([&](TileCoord tile) { return tile == seen; });
+    EXPECT_EQ(stream.streamer.state(seen), TileState::Resident);
+    for (const TileCoord tile : both) {
+        const bool spare = std::find(first.begin(), first.end(), tile) != first.end() && !(tile == seen);
+        EXPECT_EQ(stream.streamer.state(tile), spare ? TileState::Cold : TileState::Resident) << tile.x << ", " << tile.z;
+    }
+    EXPECT_EQ(stream.streamer.stats().residentPages, static_cast<int>(first.size()) + 1);
+    EXPECT_EQ(stream.streamer.budgets().gpuCapBytes, cap);
+
+    stream.focus(32.0f, 32.0f);
+    stream.settle(now);
+    EXPECT_EQ(residents().size(), both.size()) << "back where it was, both places kept";
 }
 
 TEST(TileStreamer, PoolExhaustedFallsBack) {

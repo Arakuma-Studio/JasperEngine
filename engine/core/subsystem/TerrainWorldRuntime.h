@@ -300,6 +300,7 @@ namespace jasperengine {
         Entity entity;
         std::shared_ptr<TerrainWorldSource> worldSource;
         bool isPlaying;
+        int lowMemoryWarnings = 0;      // Device::getLowMemoryCount() as last answered
 
         terraincore::WorldManifest worldManifest;
         terraincore::WorldOccupancy worldOccupancy;

@@ -347,7 +347,6 @@ WorldPlatformBudget jasperengine::terraincore::worldPlatformBudget(WorldPlatform
     WorldPlatformBudget budget;
     if (platform == WorldPlatform::Desktop || platform == WorldPlatform::IOS) return budget;
     budget.poolSize = platform == WorldPlatform::Mobile ? 20 : 16;
-    budget.maxTileQuads = platform == WorldPlatform::Mobile ? 512 : 256;
     budget.gpuCapBytes = platform == WorldPlatform::Mobile ? (32ull << 20) : (16ull << 20);
     budget.cpuCapBytes = platform == WorldPlatform::Mobile ? (32ull << 20) : (16ull << 20);
     budget.nearTiles = 6;
@@ -358,4 +357,24 @@ WorldPlatformBudget jasperengine::terraincore::worldPlatformBudget(WorldPlatform
     budget.overviewMaxSide = WORLD_OVERVIEW_MAX_MOBILE;
     budget.maxBoxTiles = WORLD_MAX_BOX_MOBILE;
     return budget;
+}
+
+uint64_t jasperengine::terraincore::worldTilePageBytes(const WorldLattice& lattice, const WorldMaps& maps) {
+    const auto square = [](int side) { return static_cast<uint64_t>(side) * static_cast<uint64_t>(side); };
+    return square(lattice.heightSide()) * 2 + square(lattice.blendSide()) * 4 * static_cast<uint64_t>(std::max(maps.blendMaps, 0)) +
+           (maps.hasHoles ? square(lattice.holeSide()) : 0);
+}
+
+void jasperengine::terraincore::fitWorldBudget(WorldPlatformBudget& budget, const WorldLattice& lattice, const WorldMaps& maps) {
+    // the 3 x 3 tiles round a still camera, and what PREDICT_SECONDS adds at 80 m/s: with room for 12, tiles
+    // of 512 in a 4 km world were decoded nearly twice for each upload
+    constexpr uint64_t PAGES = 16;
+    const uint64_t page = worldTilePageBytes(lattice, maps);
+    // in memory a tile has its grass maps too, and two more tiles are on their way to a page: without room
+    // for them the last one was dropped and read again
+    const uint64_t density = static_cast<uint64_t>(lattice.densitySide()) * static_cast<uint64_t>(lattice.densitySide());
+    const uint64_t tile = page + density * static_cast<uint64_t>(std::max(maps.densityMaps, 0));
+    const WorldPlatformBudget most;
+    budget.gpuCapBytes = std::max(budget.gpuCapBytes, std::min(PAGES * page, most.gpuCapBytes));
+    budget.cpuCapBytes = std::max(budget.cpuCapBytes, std::min((PAGES + 2) * tile, most.cpuCapBytes));
 }
