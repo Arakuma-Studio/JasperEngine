@@ -7,8 +7,10 @@
 // lays it out on demand, once); and the em font size scales by the em square as CSS does; Auto Size
 // keeps a line inside its fixed box in either unit and shrinks a long word before breaking it (#1135);
 // a box with no RectTransform lays a text out as its RectTransform does, and a Text Mesh lays its
-// text out y up in its own box, at the world raster, its bounds in metres (S107). No GPU: UISystem lays the glyphs out on the CPU (the built-in Roboto and pixel font).
+// text out y up in its own box, at the world raster, its bounds in metres (S107); a character no
+// font of the Text has is warned about once. No GPU: UISystem lays the glyphs out on the CPU (the built-in Roboto and pixel font).
 
+#include "LogCapture.h"
 #include "Scene.h"
 #include "component/RectTransformComponent.h"
 #include "component/TextComponent.h"
@@ -664,6 +666,47 @@ TEST(TextLayoutTest, TextMeshIsYUpUnderAUICamera){
     EXPECT_FALSE(text.worldRaster);
     EXPECT_TRUE(ui.automaticFlipY);
     EXPECT_TRUE(text.needUpdateText);
+}
+
+// A character no font of the Text has is an empty box (a bitmap font's fallback glyph): a warning
+// says it once per font and character, as HTMLUI-FONT-0002 does for an HTML document
+TEST(TextLayoutTest, ACharacterTheFontLacksIsWarnedOnce){
+    using jasperengine::test::LogCapture;
+    STBText::resetWarnings();
+    const std::string lacks = " not in the engine font: ";
+
+    LogCapture log;
+    TextLayoutScene covered(CameraType::CAMERA_UI, "Play \xD8\xB3\xD9\x84\xD8\xA7\xD9\x85\n\ttwo\xE2\x80\x8B");
+    covered.scene.getSystem<UISystem>()->update(0);
+    EXPECT_EQ(log.count(D_LOG_WARN, "Text: "), 0u) << "Latin, Arabic, a line feed, a tab and a zero-width space draw no box";
+
+    // U+65E5 twice and U+672C
+    TextLayoutScene japanese(CameraType::CAMERA_UI, "\xE6\x97\xA5\xE6\x9C\xAC\xE6\x97\xA5");
+    japanese.scene.getSystem<UISystem>()->update(0);
+    ASSERT_EQ(log.count(D_LOG_WARN, "(U+65E5), "), 1u);
+    EXPECT_EQ(log.count(D_LOG_WARN, "(U+672C) are" + lacks + "they draw as an empty box"), 1u);
+
+    // the same characters again, in another size too, say nothing; a new one is said alone
+    japanese.text->setFontSize(20);
+    japanese.text->setText("\xE6\x97\xA5\xE8\xAA\x9E");
+    japanese.scene.getSystem<UISystem>()->update(0);
+    EXPECT_EQ(log.count(D_LOG_WARN, "(U+65E5)"), 1u);
+    EXPECT_EQ(log.count(D_LOG_WARN, "(U+8A9E) is" + lacks + "it draws as an empty box"), 1u);
+
+    // a bitmap font is another font
+    japanese.component().font[0] = pixelart::kBuiltinPixelFont;
+    japanese.component().needReloadAtlas = true;
+    japanese.component().needUpdateText = true;
+    japanese.scene.getSystem<UISystem>()->update(0);
+    ASSERT_NE(japanese.component().bitmapText, nullptr);
+    EXPECT_EQ(log.count(D_LOG_WARN, "the font's fallback glyph"), 1u);
+
+    // Play's start forgets what was said
+    STBText::resetWarnings();
+    japanese.text->setText("\xE6\x97\xA5");
+    japanese.scene.getSystem<UISystem>()->update(0);
+    EXPECT_EQ(log.count(D_LOG_WARN, "(U+65E5)"), 3u);
+    STBText::resetWarnings();
 }
 
 }  // namespace subsystem_TextLayoutTest_cpp
