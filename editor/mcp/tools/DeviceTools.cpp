@@ -149,6 +149,49 @@ Json deviceInfoJson(McpContext& ctx, std::string& summary){
 }
 
 void getDeviceInfoTool(const CallPtr& call){
+    const Json& args = call->args();
+    if (args.contains("test")){
+        const Json& test = args["test"];
+        if (!test.is_object()){
+            call->fail("test must be an object: {gpu, platform, memory_mb, cores}.");
+            return;
+        }
+        for (const auto& [key, value] : test.items()){
+            const bool number = key == "memory_mb" || key == "cores";
+            if (!number && key != "gpu" && key != "platform"){
+                call->fail("test." + key + " is unknown: use gpu, platform, memory_mb and cores.");
+                return;
+            }
+            if (number ? !value.is_number_integer() || value.get<long long>() < 0 || value.get<long long>() > DeviceRules::MAX_MEMORY_MB : !value.is_string()){
+                call->fail("test." + key + (number ? " must be a whole number from 0 to " + std::to_string(DeviceRules::MAX_MEMORY_MB) + "." : " must be a string."));
+                return;
+            }
+        }
+        DeviceRulePlatform platform = DeviceRulePlatform::Android;
+        if (!DeviceRules::platformFromName(test.value("platform", "android"), platform) || platform == DeviceRulePlatform::Any){
+            call->fail("test.platform must be android, apple, pc or web.");
+            return;
+        }
+        const DeviceSpecs specs = Device::specsOf(test.value("gpu", ""), platform, test.value("memory_mb", 0), test.value("cores", 0));
+        const DeviceDetectionSettings settings = call->ctx().project() ? projectDeviceDetection(*call->ctx().project())
+                                                                       : DeviceDetectionSettings();
+        const DeviceDetection detection = Device::detectTier(specs, GpuTierDatabase::builtIn(), settings);
+        Json rules = Json::array();
+        for (size_t i = 0; i < settings.rules.size(); i++){
+            std::string error;
+            if (!settings.rules[i].validate(error))
+                rules.push_back({{"rule", (int)i + 1}, {"skipped", error}});
+            else if (const int by = settings.shadowedBy(i); by >= 0)
+                rules.push_back({{"rule", (int)i + 1}, {"never_used", "rule " + std::to_string(by + 1) + " takes every device of it"}});
+        }
+        Json out = {{"detected_tier", DeviceNames::tier(detection.tier)}, {"rule", detection.kind}, {"reason", detection.reason}};
+        if (!rules.empty())
+            out["rule_problems"] = rules;
+        if (settings.rules.empty())
+            out["next"] = "the project has no rules: set_project_settings quality.device_detection.rules";
+        call->ok(detection.reason + ".", out);
+        return;
+    }
     std::string summary;
     const Json info = deviceInfoJson(call->ctx(), summary);
     call->ok(summary + ".", info);
@@ -212,10 +255,12 @@ void registerDeviceTools(McpRegistry& registry){
         tool.name = "get_device_info";
         tool.title = "Get Device Info";
         tool.description =
-            "GPU, driver, quirks, detected Device Tier and why, tier in effect (in the editor only if simulated), thermal, memory, overrides, "
-            "upload queue; with a platform or tier simulated, what differs in the game and its settings. Tier table: "
+            "GPU, quirks, thermal, memory, the Device Tier, why, and what it changes (none in the editor until simulated); "
+            "with a platform or tier simulated, what differs in the game and its settings. Tier table: "
             "quality.device_tiers.* in set_project_settings. jasper://docs/device";
-        tool.inputSchema = object({});
+        tool.inputSchema = object({
+            {"test", anyObject("Another device by the project's rules: {gpu, platform, memory_mb, cores}")},
+        });
         tool.annotations.readOnly = true;
         tool.annotations.idempotent = true;
         tool.activity = ToolActivity::Read;

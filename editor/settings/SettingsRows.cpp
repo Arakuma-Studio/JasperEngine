@@ -1040,6 +1040,63 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
         });
     preset.values = {"off", "recommended"};
     add(preset);
+    // the rules as DeviceSettings writes them
+    add(deviceSetting("quality.device_detection.rules", "list",
+        "The project's own rules, in order: the first that holds picks a device's tier, before the engine's GPU list. Each: {tier, platform "
+        "(any, android, apple, pc, web), gpu (names or patterns by commas, \"adreno 6[0-3]\\d, mali g57\"), vendor, memory_from_mb, "
+        "memory_to_mb, cores_from, cores_to}; every condition given has to hold. Memory is what the device reports (a 4 GB phone: about "
+        "3600). Try them with get_device_info test.",
+        [](const DeviceSettings& d) {
+            DeviceSettings only;
+            only.detection.rules = d.detection.rules;
+            const Json written = Json::parse(only.toJson());
+            return written.contains("detection") ? written["detection"]["rules"] : Json::array();
+        },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            DeviceSettings read;
+            if (!DeviceSettings::fromJson(Json{{"detection", {{"rules", v}}}}.dump(), read, e)) return false;
+            for (size_t i = 0; i < read.detection.rules.size(); i++) {
+                std::string why;
+                if (read.detection.rules[i].validate(why)) continue;
+                e = "rule " + std::to_string(i + 1) + ": " + why;
+                return false;
+            }
+            d.detection.rules = read.detection.rules;
+            return true;
+        }));
+    const struct { const char* key; int DeviceTierThresholds::* field; int most; const char* text; } thresholds[] = {
+        {"mobile_low_mb", &DeviceTierThresholds::mobileLowMB, DeviceRules::MAX_MEMORY_MB,
+         "Android and iOS: a GPU neither a rule nor the engine knows is Low with less reported memory than this (default 3072)."},
+        {"mobile_medium_mb", &DeviceTierThresholds::mobileMediumMB, DeviceRules::MAX_MEMORY_MB,
+         "Android and iOS: such a GPU is Medium with less reported memory than this, else High (default 6144)."},
+        {"web_low_mb", &DeviceTierThresholds::webLowMB, DeviceRules::MAX_MEMORY_MB,
+         "Web: an unknown GPU is Low with less reported memory than this, else Medium (default 4096)."},
+        {"desktop_medium_cores", &DeviceTierThresholds::desktopMediumCores, DeviceRules::MAX_CORES,
+         "Desktop: an unknown GPU is Medium up to this many cores, else High (default 2)."}};
+    for (const auto& item : thresholds) {
+        const auto field = item.field;
+        const int most = item.most;
+        add(deviceSetting(std::string("quality.device_detection.thresholds.") + item.key, "int", item.text,
+            [field](const DeviceSettings& d) { return Json(d.detection.thresholds.*field); },
+            [field, most](DeviceSettings& d, const Json& v, std::string& e) {
+                long long value;
+                if (!readInt(v, 0, most, value, e)) return false;
+                d.detection.thresholds.*field = (int)value;
+                return true;
+            }));
+    }
+    Setting unknownPhone = deviceSetting("quality.device_detection.thresholds.mobile_unknown", "enum",
+        "Android and iOS: the tier of an unknown GPU on a device that reports no memory (default medium).",
+        [](const DeviceSettings& d) { return Json(DeviceNames::tier(d.detection.thresholds.mobileUnknown)); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            std::string text;
+            if (!readString(v, text, e, 16)) return false;
+            if (DeviceNames::tierFromName(text.c_str(), d.detection.thresholds.mobileUnknown)) return true;
+            e = "must be low, medium, high or ultra";
+            return false;
+        });
+    unknownPhone.values = {"low", "medium", "high", "ultra"};
+    add(unknownPhone);
     add(deviceSetting("quality.fixed_resolution.height", "int",
         "Pixels every scene without a fixed resolution of its own draws its main camera at, on every device, stretched to the view: "
         "0 (the default) is off, the view's own resolution; up to 8192. Its UI is drawn at that size too.",
@@ -5837,6 +5894,12 @@ const Placement placements[] = {
     {"quality.thermal_critical.lower_tier", "Quality", "Thermal Response", "Lower Tier Effects (Critical)", "thermal heat hot throttling shadows post-processing"},
     {"quality.thermal_min_render_scale", "Quality", "Thermal Response", "Lowest Render Scale %", "thermal heat hot throttling resolution minimum"},
     {"quality.recovery_seconds", "Quality", "Thermal Response", "Recovery Time (s)", "thermal heat cool down memory warning wait"},
+    {"quality.device_detection.rules", "Quality", "Device Detection", "Rules", "gpu name pattern vendor memory cores tier rule detection adreno mali"},
+    {"quality.device_detection.thresholds.mobile_low_mb", "Quality", "Device Detection", "Unknown Phone: Low Under (MB)", "gpu memory threshold tier detection"},
+    {"quality.device_detection.thresholds.mobile_medium_mb", "Quality", "Device Detection", "Unknown Phone: Medium Under (MB)", "gpu memory threshold tier detection"},
+    {"quality.device_detection.thresholds.mobile_unknown", "Quality", "Device Detection", "Unknown Phone: No Memory Reported", "gpu memory threshold tier detection"},
+    {"quality.device_detection.thresholds.web_low_mb", "Quality", "Device Detection", "Unknown Web GPU: Low Under (MB)", "gpu memory threshold tier detection browser"},
+    {"quality.device_detection.thresholds.desktop_medium_cores", "Quality", "Device Detection", "Unknown PC: Medium Up To (Cores)", "gpu cpu cores threshold tier detection"},
     {"quality.device_preset", "Quality", "Device Tiers", "Preset", "device tier recommended off automatic quality thermal low end"},
     {"physics.enabled", "Physics", "", "3D Physics", "jolt rigidbody"},
     {"physics.layer_collision_matrix", "Physics", "Layer Collision Matrix", "Layer Collision Matrix", "layers collide"},
