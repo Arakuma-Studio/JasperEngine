@@ -146,6 +146,13 @@ for minutes: a game that wants something on screen meanwhile shows a loading sce
 (`SceneManager.setLoadingScene`, `loadingDelay`), which the transition reveals while the load runs,
 and draws the bar there.
 
+On D3D11 a scene load waits while the compiler works, 60 s at most for one shader, instead of the
+Loading Timeout (Project Settings > Player); a shader that does not compile ends that. A loading scene
+stays until then. Without one the game runs as before, and after 2 s of compiling a player draws a
+plain progress bar near the bottom of the safe area. The game's own screenshots do not have it, and it
+never shows over a loading scene or a Transition. **Project Settings > Player > Shader Loading Bar**
+and `SceneManager.shaderLoadingBar` turn it off.
+
 ## Settings
 
 **Project Settings > Graphics > Shader Creation**:
