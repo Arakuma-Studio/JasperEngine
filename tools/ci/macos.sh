@@ -20,10 +20,11 @@
 #   tools/ci/macos.sh compile-smoke <project-dir> [backend]  a Compile build of the project, as Build with
 #                                            Method Compile makes it (tools/ci/compile-smoke.sh)
 #   tools/ci/macos.sh package <version>      dist/JasperEngine-<version>-macos-universal.zip (the signed .app,
-#                                            ditto) and .dmg (the .app and an Applications link). With every
-#                                            variable of DEVELOPER_ID_VARS set: the .app Developer ID signed
-#                                            (hardened runtime, editor/resources/macos/JasperEngine.entitlements),
-#                                            the .app and the .dmg notarized and stapled; with none, ad-hoc
+#                                            ditto) and .dmg (the .app and an Applications link, LZMA). With
+#                                            every variable of DEVELOPER_ID_VARS set: the .app Developer ID
+#                                            signed (hardened runtime,
+#                                            editor/resources/macos/JasperEngine.entitlements), the .app and
+#                                            the .dmg notarized and stapled; with none, ad-hoc
 #   tools/ci/macos.sh signing-cleanup        deletes package's temporary keychain and API key (after a cancel)
 #   tools/ci/macos.sh check-cli [zip]        tools/ci/check-call-cli.py on the editor of instdir/, or of that
 #                                            zip unpacked
@@ -321,8 +322,12 @@ step_package() {
     rm -rf "$stage" && mkdir -p "$stage"
     ditto "$APP" "$stage/JasperEngine.app"
     ln -s /Applications "$stage/Applications"
-    hdiutil create -volname JasperEngine -srcfolder "$stage" -ov -format UDZO "$base.dmg"
-    rm -rf "$stage"
+    # LZMA (macOS 10.15+; the editor needs 12.0), from an uncompressed image: create, compressing by
+    # itself, leaves unused gaps in the file (44 MB of nightly-20261228's 379 MB), convert none
+    local raw=build/macos/dmg-raw.dmg
+    hdiutil create -volname JasperEngine -srcfolder "$stage" -ov -format UDRO "$raw"
+    hdiutil convert "$raw" -format ULMO -o "$base.dmg"
+    rm -rf "$stage" "$raw"
     if [[ $developer_id == 1 ]]; then
         codesign --force --timestamp --keychain "$KEYCHAIN" --sign "$IDENTITY" "$base.dmg"
         notarize "$base.dmg" "$base.dmg"
