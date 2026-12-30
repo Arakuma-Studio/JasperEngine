@@ -576,7 +576,8 @@ NativeEngine::NativeEngine(struct android_app *app) {
         std::exit(launched);
     }
 
-    jasperengine::Engine::systemInit(0, nullptr, system);
+    // (the project starts in gameLoop, once the UI thread no longer waits for this one)
+    jasperengine::Engine::systemInit(0, nullptr, system, false);
 }
 
 NativeEngine::~NativeEngine() {
@@ -823,6 +824,16 @@ void NativeEngine::gameLoop() {
             if (mApp->destroyRequested) {
                 return;
             }
+        }
+
+        // the commands sent until now are read: the UI thread goes on while the project starts
+        if (!mProjectStart.started()) {
+            if (isAnimating()) {
+                mProjectStart.start([] { jasperengine::Engine::systemStartProject(); },
+                                    [this](int32_t cmd) { handleEngineCommand(cmd); });
+            }
+            // (what came meanwhile is read before the first frame: the window may be gone)
+            continue;
         }
 
         handleGameActivityInput();
@@ -1678,14 +1689,32 @@ void NativeEngine::handleCommand(int32_t cmd) {
             jasperengine::android::releaseKeptWindows();
             break;
         case APP_CMD_GAINED_FOCUS:
-            mHasFocus = true;
+        case APP_CMD_LOST_FOCUS:
+            mHasFocus = cmd == APP_CMD_GAINED_FOCUS;
             mState.mHasFocus = appState.mHasFocus = mHasFocus;
+            break;
+        case APP_CMD_START:
+            // visible again, not resumed: onResume follows
+            mIsVisible = true;
+            break;
+        case APP_CMD_STOP:
+            mIsVisible = false;
+            break;
+        default:
+            break;
+    }
+
+    if (!mProjectStart.hold(cmd))
+        handleEngineCommand(cmd);
+}
+
+void NativeEngine::handleEngineCommand(int32_t cmd) {
+    switch (cmd) {
+        case APP_CMD_GAINED_FOCUS:
             jasperengine::Engine::systemFocusChanged(true);
             jasperengine::Engine::systemFocus(true);
             break;
         case APP_CMD_LOST_FOCUS:
-            mHasFocus = false;
-            mState.mHasFocus = appState.mHasFocus = mHasFocus;
             // the fingers and pressed buttons are let go (a notification shade, a call)
             jasperengine::Engine::systemFocusChanged(false);
             jasperengine::Engine::systemFocus(false);
@@ -1697,14 +1726,9 @@ void NativeEngine::handleCommand(int32_t cmd) {
             jasperengine::Engine::systemResume();
             break;
         case APP_CMD_STOP:
-            mIsVisible = false;
             // a stopped game is paused, whatever came between onPause and here (a pause again is
             // nothing); only APP_CMD_RESUME ends it, never a focus gain (Engine::systemFocus)
             jasperengine::Engine::systemPause();
-            break;
-        case APP_CMD_START:
-            // visible again, not resumed: onResume follows
-            mIsVisible = true;
             break;
         case APP_CMD_WINDOW_INSETS_CHANGED:
             // the display cutout or the system bars changed: read in the next doFrame, after the

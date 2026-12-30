@@ -402,7 +402,8 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   again; the run needs a new view and its expectations from both sides of the return. `--once TEXT`
   fails on a second line containing TEXT. `tools/test-projects/app-lifecycle` uses both (S95 AC-17:
   an HTML UI document keeps its DOM through the loss); its `main.cpp` says how to lose and restore
-  the WebGL context of its web build by hand.
+  the WebGL context of its web build by hand. Its init takes 3 s on Android:
+  `--forbid '[android] onStart waited'` checks that the UI thread does not wait for the first scene.
 - `--task-relaunch clear-task|stack|launcher` (repeatable) starts the activity again while it lives:
   `am start -W -f 0x10008000` (NEW_TASK | CLEAR_TASK: the old instance finishes; the new one waits
   with no native side and recreates, so the engine run ends and starts again), `-f 0x18000000 -d
