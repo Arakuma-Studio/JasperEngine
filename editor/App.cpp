@@ -2270,7 +2270,9 @@ void editor::App::showProjectNotice(){
     const std::vector<const ProjectNotice*> unanswered = notices.unanswered(project);
     if (unanswered.empty()) return;
     const ProjectNotice& notice = *unanswered.front();
-    drawNotice("##ProjectNotice", ImVec4(0.36f, 0.27f, 0.08f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION, Theme::Colors::WarningText, notice.text, {
+    // the next one takes its place once it is answered
+    const std::string text = unanswered.size() == 1 ? notice.text : "(1 of " + std::to_string(unanswered.size()) + ") " + notice.text;
+    drawNotice("##ProjectNotice", ImVec4(0.36f, 0.27f, 0.08f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION, Theme::Colors::WarningText, text, {
         {notice.button.c_str(), notice.details, [this, &notices, &notice]() { notices.restore(project, notice.id); }},
         {"Show Setting", "", [this, &notice]() {
             const SettingRow* row = SettingsRegistry::get().find(notice.setting);

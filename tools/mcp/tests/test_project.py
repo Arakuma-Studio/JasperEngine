@@ -187,6 +187,7 @@ async def test_a_notice_of_an_upgrade_waits_for_an_answer(ed: Editor):
         await ed.call("undo", scope="project")
         ed.check_eq((await ed.call("get_project_settings", keys=["quality.device_preset"]))["settings"]["quality.device_preset"],
                     "off", "one undo step")
+        ed.check_eq([n["id"] for n in (await ed.call("editor_status"))["notices"]], ["device-quality-off"], "undone: not answered")
 
         await ed.call("open_project", path=str(dismissed), unsaved="discard")
         await ed.call("set_project_settings", values={key: "dismiss"})

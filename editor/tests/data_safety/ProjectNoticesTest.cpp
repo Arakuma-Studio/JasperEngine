@@ -91,10 +91,21 @@ TEST_F(ProjectNoticesTest, TheButtonBringsBackWhatTheProjectHadAfterASaveToo) {
     EXPECT_EQ(now.lowMemoryMips, 1);
     EXPECT_FALSE(YAML::Load(readProject())["notices"].IsDefined()) << "answered for everyone";
 
+    EXPECT_FALSE(project.getNotices().restore(project, DEVICE_QUALITY)) << "already answered";
+
+    // undone, the project is as it was before the answer: the notice too, with what a save loses
     project.getProjectCommandHistory()->undo();
     EXPECT_EQ(project.settings().getDeviceSettings(), loaded) << "one undo step";
+    EXPECT_EQ(shown(project), Ids{DEVICE_QUALITY});
+    ASSERT_TRUE(project.saveProjectFile());
+    const YAML::Node undone = YAML::Load(readProject());
+    ASSERT_EQ(undone["notices"].size(), 1u) << readProject();
+    EXPECT_EQ(YAML::Dump(undone["notices"]), YAML::Dump(saved["notices"]));
     project.getProjectCommandHistory()->redo();
     EXPECT_EQ(project.settings().getDeviceSettings(), now);
+    EXPECT_TRUE(shown(project).empty());
+    ASSERT_TRUE(project.saveProjectFile());
+    EXPECT_FALSE(YAML::Load(readProject())["notices"].IsDefined());
 
     Project again;
     again.setSkipProjectLock(true);
@@ -146,6 +157,11 @@ TEST_F(ProjectNoticesTest, NoneWhenNothingChangedForTheProject) {
     EXPECT_TRUE(shown(project).empty());
     ASSERT_TRUE(project.saveProjectFile());
     EXPECT_FALSE(YAML::Load(readProject())["notices"].IsDefined());
+    // taken back after that save
+    project.settings().setDeviceSettings(DeviceSettings());
+    EXPECT_EQ(shown(project), Ids{DEVICE_QUALITY});
+    ASSERT_TRUE(project.saveProjectFile());
+    ASSERT_EQ(YAML::Load(readProject())["notices"].size(), 1u) << readProject();
 }
 
 // An optional field that came without a new format: a project without it is told, also one of the current
@@ -167,6 +183,16 @@ TEST_F(ProjectNoticesTest, AMissingFieldRaisesItWhateverTheFormat) {
         project.setSkipProjectLock(true);
         return project.loadProject(dir.path(), false);
     };
+
+    // a condition that throws raises nothing, and the project opens
+    ProjectNotice broken = notice;
+    broken.raisedBy = [](const YAML::Node& root) { return root["canvasWidth"].as<int>() == 0; };
+    ProjectNotices::define(broken);
+    writeProject(current);
+    Project unread;
+    ASSERT_TRUE(open(unread));
+    EXPECT_TRUE(shown(unread).empty());
+    ProjectNotices::define(notice);
 
     writeProject(current + "canvasWidth: 640\ncanvasHeight: 360\n");
     Project chosen;

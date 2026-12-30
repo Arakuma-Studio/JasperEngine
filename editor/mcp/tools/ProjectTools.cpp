@@ -977,15 +977,15 @@ Setting projectNoticeSetting(const std::string& id) {
     s.mcp = true;
     s.type = "enum";
     s.values = {"restore", "dismiss"};
-    s.description = "Answers a notice of an upgrade: restore brings back what the project had (undo scope project), dismiss keeps the change.";
-    s.get = [id](SettingsContext& ctx) { return ctx.project()->getNotices().isOpen(id) ? Json("open") : Json(); };
+    s.description = "Answers a notice of an upgrade: restore brings back how it was (undo scope project), dismiss keeps the change.";
+    s.get = [id](SettingsContext& ctx) { return ctx.project()->getNotices().isOpen(*ctx.project(), id) ? Json("open") : Json(); };
     s.set = [id](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
         ProjectNotices& notices = ctx.project()->getNotices();
         if (value != "restore" && value != "dismiss") {
             error = "must be restore or dismiss";
             return false;
         }
-        if (!notices.isOpen(id)) {
+        if (!notices.isOpen(*ctx.project(), id)) {
             error = "the project has no open notice \"" + id + "\"";
             return false;
         }

@@ -45,8 +45,8 @@ namespace {
         ProjectNotice notice;
         notice.id = "device-quality-off";
         notice.format = 3;
-        notice.text = "Automatic quality cuts are now off. This project had them by default: weak devices and hot phones now draw at full quality.";
-        notice.details = "Brings back what the project had: on weak devices a lower resolution, simpler shadows and fewer effects, on hot phones "
+        notice.text = "The engine no longer lowers quality by itself: on weak devices and hot phones this project's game now draws at the quality the project sets.";
+        notice.details = "Brings back what the engine did by itself: on weak devices a lower resolution, simpler shadows and fewer effects, on hot phones "
                          "a lower resolution and at most 30 fps, and softer textures when memory runs low. Without them the game asks more "
                          "of those devices. One undo step.";
         notice.button = "Use Recommended";
@@ -121,15 +121,17 @@ void ProjectNotices::load(const Project& project, int versionRead, const YAML::N
         }
     }
     for (const ProjectNotice& notice : noticeTable()) {
-        if (isOpen(notice.id)) continue;
+        if (entryOf(notice.id)) continue;
         std::pair<std::string, mcp::Json> entry(notice.id, mcp::Json::object());
+        bool raised = versionRead < notice.format;
         // a notice never keeps a project from opening
         try {
-            if (versionRead >= notice.format && !(notice.raisedBy && notice.raisedBy(root))) continue;
-            if (notice.before) entry.second = notice.before(root);
+            if (!raised && notice.raisedBy) raised = notice.raisedBy(root);
+            if (raised && notice.before) entry.second = notice.before(root);
         } catch (const std::exception& e) {
             Out::warning("project.yaml: what the notice %s needs could not be read: %s", notice.id.c_str(), e.what());
         }
+        if (!raised) continue;
         if (isPending(project, entry)) open.push_back(std::move(entry));
     }
     for (const ProjectNotice* notice : unanswered(project)) Out::warning("%s", notice->text.c_str());
@@ -161,24 +163,30 @@ std::vector<const ProjectNotice*> ProjectNotices::unanswered(const Project& proj
     return list;
 }
 
-bool ProjectNotices::isOpen(const std::string& id) const {
-    return std::any_of(open.begin(), open.end(), [&id](const auto& entry) { return entry.first == id; });
+const std::pair<std::string, mcp::Json>* ProjectNotices::entryOf(const std::string& id) const {
+    const auto entry = std::find_if(open.begin(), open.end(), [&id](const auto& e) { return e.first == id; });
+    return entry == open.end() ? nullptr : &*entry;
+}
+
+bool ProjectNotices::isOpen(const Project& project, const std::string& id) const {
+    const auto* entry = entryOf(id);
+    return entry && isPending(project, *entry);
 }
 
 bool ProjectNotices::restore(Project& project, const std::string& id) {
-    const auto entry = std::find_if(open.begin(), open.end(), [&id](const auto& e) { return e.first == id; });
     const ProjectNotice* notice = find(id);
-    if (entry == open.end() || !notice) return false;
-    const mcp::Json before = entry->second;
-    // answered first: the command may write project.yaml itself
-    open.erase(entry);
+    if (!notice || !isOpen(project, id)) return false;
+    const mcp::Json before = entryOf(id)->second;
+    // Kept where `pending` hides it, so an undo brings it back. Without one it is answered now, before the
+    // command, which may write project.yaml itself
+    if (!notice->pending) open.erase(std::remove_if(open.begin(), open.end(), [&id](const auto& e) { return e.first == id; }), open.end());
     if (notice->restore) notice->restore(project, before);
     project.saveProjectFile();
     return true;
 }
 
 bool ProjectNotices::dismiss(const Project& project, const std::string& id) {
-    if (!isOpen(id)) return false;
+    if (!isOpen(project, id)) return false;
     dismissed.insert(id);
     writeAnswers(project.getProjectPath());
     return true;
@@ -186,7 +194,7 @@ bool ProjectNotices::dismiss(const Project& project, const std::string& id) {
 
 std::string ProjectNotices::agentText(const ProjectNotice& notice) {
     return notice.text + " Tell the user: set_project_settings {\"values\": {\"project_notices." + notice.id +
-           "\": \"restore\"}} brings back what the project had, \"dismiss\" keeps the change.";
+           "\": \"restore\"}} brings back how it was, \"dismiss\" keeps the change.";
 }
 
 fs::path ProjectNotices::file(const fs::path& projectPath) {

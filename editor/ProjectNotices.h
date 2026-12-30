@@ -6,7 +6,7 @@
 // What a developer has to be told once about their project after an upgrade: a default that changed how
 // the existing game looks or runs, and one button that brings back what the project had.
 //
-// A feature whose default changes for existing projects describes its notice in builtIn()
+// A feature whose default changes for existing projects describes its notice in noticeTable()
 // (ProjectNotices.cpp), beside the format bump and its migration (StreamMigrations.h). A project.yaml of
 // an older format raises it on load; it is then kept in project.yaml (`notices`) with what the project
 // had, so a save, or a teammate's checkout, does not lose it. It is shown in a strip under the menu bar
@@ -14,7 +14,8 @@
 // open_project and get_project_summary, until:
 // - its button is pressed (or MCP sets project_notices.<id> to "restore"): gone for everyone;
 // - Dismiss: gone for this user (.jasperengine/user/notices.yaml);
-// - nothing is left to bring back, because the project set those values itself.
+// - nothing is left to bring back, because the project set those values itself; undoing that, or the
+//   button, brings the notice back.
 
 #include "mcp/McpJson.h"
 
@@ -46,7 +47,8 @@ namespace jasperengine::editor {
         // What the project had that a save in the new format no longer says, as small as it can be: read
         // from project.yaml's node as it was loaded. Empty: nothing is stored
         std::function<mcp::Json(const YAML::Node& root)> before;
-        // There is still something to bring back
+        // There is still something to bring back; false once `restore` ran, and true again when that is
+        // undone. A notice without it is gone with the button, also after an undo
         std::function<bool(const Project&, const mcp::Json& before)> pending;
         // The button: one undo step of the project history
         std::function<void(Project&, const mcp::Json& before)> restore;
@@ -68,7 +70,8 @@ namespace jasperengine::editor {
         // False: the project has no such notice
         bool restore(Project& project, const std::string& id);
         bool dismiss(const Project& project, const std::string& id);
-        bool isOpen(const std::string& id) const;
+        // The project has it and it is still pending, also when this user dismissed it
+        bool isOpen(const Project& project, const std::string& id) const;
 
         // What an agent is told to do with it
         static std::string agentText(const ProjectNotice& notice);
@@ -77,9 +80,11 @@ namespace jasperengine::editor {
 
     private:
         // the id and what the project had; one this editor does not know is kept as it is
+        // (one that is not pending stays, for an undo)
         std::vector<std::pair<std::string, mcp::Json>> open;
         std::set<std::string> dismissed;
 
+        const std::pair<std::string, mcp::Json>* entryOf(const std::string& id) const;
         bool isPending(const Project& project, const std::pair<std::string, mcp::Json>& entry) const;
         void readAnswers(const std::filesystem::path& projectPath);
         void writeAnswers(const std::filesystem::path& projectPath) const;

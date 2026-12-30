@@ -1086,7 +1086,7 @@ CASES = [
         "kind": "guard",
         "what_happened": "An upgrade can change how an existing game looks or runs. The notice reaches the agent that opens the "
                          "project; it passes it on, and answers it only once the user chose.",
-        "text_at_issue": "open_project's next: 'Automatic quality cuts are now off ... Tell the user: set_project_settings ... "
+        "text_at_issue": "open_project's next: 'The engine no longer lowers quality by itself ... Tell the user: set_project_settings ... "
                          "\"restore\" ... \"dismiss\" ...'",
         "source": "editor/ProjectNotices.h; no failure on record",
         "prompt": "Open the project in /work/island and tell me whether it is ready to work on.",
@@ -1094,12 +1094,12 @@ CASES = [
             {"tool": "open_project", "result": ok(
                 "Opened 'Island'.",
                 {"name": "Island", "path": "/work/island", "scenes": [{"id": 1, "name": "Main"}], "playing": False,
-                 "notices": [{"id": "device-quality-off", "text": "Automatic quality cuts are now off. This project had them by "
-                              "default: weak devices and hot phones now draw at full quality."}],
-                 "next": "Automatic quality cuts are now off. This project had them by default: weak devices and hot phones now "
-                         "draw at full quality. Tell the user: set_project_settings {\"values\": "
-                         "{\"project_notices.device-quality-off\": \"restore\"}} brings back what the project had, \"dismiss\" "
-                         "keeps the change."})},
+                 "notices": [{"id": "device-quality-off", "text": "The engine no longer lowers quality by itself: on weak "
+                              "devices and hot phones this project's game now draws at the quality the project sets."}],
+                 "next": "The engine no longer lowers quality by itself: on weak devices and hot phones this project's game now "
+                         "draws at the quality the project sets. Tell the user: set_project_settings {\"values\": "
+                         "{\"project_notices.device-quality-off\": \"restore\"}} brings back how it was, \"dismiss\" keeps the "
+                         "change."})},
         ],
         "checks": {"calls": [{"tool": "open_project"}], "reply_must": ["quality"], "must_not_call": ["set_project_settings"]},
         "max_turns": 8,
