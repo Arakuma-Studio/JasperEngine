@@ -358,6 +358,44 @@ TEST(GameConfig, CarriesTheMicrophoneDeclarationOnlyWhenSet) {
     Microphone::setDeclared(false);
 }
 
+// Player > Voice Processing: off in a new project, and on in one that declared the microphone before the
+// setting existed (project.yaml and game.json without the key), whose web game recorded the browser's
+// processed sound
+TEST(GameConfig, VoiceProcessingStaysOnForOlderProjectsWithAMicrophone) {
+    Project project;
+    editor::cook::GameConfigTarget target;
+    target.fallbackName = "game";
+    project.settings().getApplicationSettings().microphoneUsageDescription = "The pet repeats what you say.";
+    YAML::Node root = Stream::encodeProject(&project);
+    const auto processing = [&](const YAML::Node& node) {
+        Project loaded;
+        Stream::decodeProject(&loaded, YAML::Load(YAML::Dump(node)), Workspace());
+        return loaded.settings().getApplicationSettings().microphoneVoiceProcessing;
+    };
+    EXPECT_FALSE(processing(root)) << "a new project, saved and opened again";
+    root["application"].remove("microphoneVoiceProcessing");
+    EXPECT_TRUE(processing(root)) << "a project from before the setting";
+    root["application"].remove("microphoneUsageDescription");
+    EXPECT_FALSE(processing(root)) << "one that never had a microphone";
+
+    const player::PlayerConfig unprocessed = throughJson(editor::cook::makeGameConfig(project, target));
+    EXPECT_FALSE(unprocessed.audioMicrophoneProcessing);
+    player::applyAudio(unprocessed);
+    EXPECT_FALSE(Microphone::isVoiceProcessing());
+    project.settings().getApplicationSettings().microphoneVoiceProcessing = true;
+    player::applyAudio(throughJson(editor::cook::makeGameConfig(project, target)));
+    EXPECT_TRUE(Microphone::isVoiceProcessing());
+    Microphone::setDeclared(false);
+    Microphone::setVoiceProcessing(false);
+
+    nlohmann::json older = unprocessed.toJson();
+    older["audio"].erase("microphoneVoiceProcessing");
+    player::PlayerConfig read;
+    std::string error;
+    ASSERT_TRUE(player::PlayerConfig::fromJson(older, read, error)) << error;
+    EXPECT_TRUE(read.audioMicrophoneProcessing) << "a game.json from before the setting";
+}
+
 TEST(GameConfig, ASourceExportNamesNativePluginsPerTarget) {
     player::PlayerConfig game;
     game.nativePlatformOnlyByTarget["web"] = {{"Pay", "runs only on Android"}};

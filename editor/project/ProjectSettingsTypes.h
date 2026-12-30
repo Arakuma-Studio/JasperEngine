@@ -175,6 +175,10 @@ namespace jasperengine::editor{
         // (exports add RECORD_AUDIO, NSMicrophoneUsageDescription with this text, macOS's audio-input
         // entitlement); empty, every Microphone call answers not_declared, the editor's Play too
         std::string microphoneUsageDescription;
+        // The browser's echo cancellation, noise suppression and automatic volume on the web's
+        // microphone; every other platform records it unprocessed. A project that declared the
+        // microphone before this setting existed has it on (Stream), as its web game always did
+        bool microphoneVoiceProcessing = false;
     };
 
     // Player > Resolution and Presentation, shared by every platform: Unity's Default

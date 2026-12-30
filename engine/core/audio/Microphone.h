@@ -38,6 +38,11 @@ namespace jasperengine {
         // game.json, the editor's Play)
         static void setDeclared(bool declared);
         static bool isDeclared();
+        // Project Settings > Player > Voice Processing: on the web the browser's echo cancellation,
+        // noise suppression and automatic volume; no other platform's microphone has it. For the
+        // next recording
+        static void setVoiceProcessing(bool enabled);
+        static bool isVoiceProcessing();
 
         static MicrophonePermission getPermission();
         // the OS prompt when the permission is undetermined; callback(granted, permission) on a

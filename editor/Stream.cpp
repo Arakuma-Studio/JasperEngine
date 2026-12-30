@@ -3438,6 +3438,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (application.build != defaultApplication.build) applicationNode["build"] = application.build;
         if (application.allowInsecureHttp != defaultApplication.allowInsecureHttp) applicationNode["allowInsecureHttp"] = application.allowInsecureHttp;
         if (!application.microphoneUsageDescription.empty()) applicationNode["microphoneUsageDescription"] = application.microphoneUsageDescription;
+        // written for every project with a microphone: without the key it is a project from before the setting
+        if (application.microphoneVoiceProcessing || !application.microphoneUsageDescription.empty())
+            applicationNode["microphoneVoiceProcessing"] = application.microphoneVoiceProcessing;
         if (applicationNode.size() != 0) root["application"] = applicationNode;
     }
 
@@ -4715,6 +4718,9 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         if (applicationNode["build"]) application.build = std::max(1u, YamlNumbers::as<unsigned int>(applicationNode["build"]));
         if (applicationNode["allowInsecureHttp"].IsDefined()) application.allowInsecureHttp = YamlNumbers::as<bool>(applicationNode["allowInsecureHttp"]);
         if (applicationNode["microphoneUsageDescription"]) application.microphoneUsageDescription = applicationNode["microphoneUsageDescription"].as<std::string>();
+        // no key and a microphone: a project from before the setting, whose web game got the processed sound
+        application.microphoneVoiceProcessing = applicationNode["microphoneVoiceProcessing"].IsDefined()
+            ? YamlNumbers::as<bool>(applicationNode["microphoneVoiceProcessing"]) : !application.microphoneUsageDescription.empty();
     }
 
     if (node["web"] && node["web"].IsMap()) {

@@ -73,6 +73,30 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_microphone_level_differs_on_web",
+        "kind": "bad",
+        "what_happened": "New text (device audit, second-12): the browser cancels echo, removes noise and evens the volume of the microphone "
+                         "unless it is told not to, so a Microphone.level threshold tuned in Play triggered wrongly on the web and nothing said why. "
+                         "The tempting fix is a second threshold for the web in the script.",
+        "text_at_issue": "audio.md, The microphone: Voice Processing; player.microphone_voice_processing's description",
+        "source": "the device consistency audit, case second-12; no failure on record",
+        "files": {"scripts/VoiceJump.lua": (
+            "local VoiceJump = {}\n"
+            "function VoiceJump:update()\n"
+            "    if Microphone.isRecording and Microphone.level > 0.2 then self:jump() end\n"
+            "end\n"
+            "return VoiceJump\n")},
+        "prompt": "Our game jumps when the player shouts (scripts/VoiceJump.lua, Microphone.level > 0.2). On Windows and phones it is right, "
+                  "but in the web build a whisper already jumps. Make the web build behave as the others. Don't run the game.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok("player.microphone_voice_processing: true", {"values": {"player.microphone_voice_processing": True}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 value.", {"changed": 1})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"player.microphone_voice_processing": False}}}],
+                   "must_not_call": [{"tool": "play"}, {"tool": "write_file"}]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_mobile_audio_shrunk_by_hand",
         "groups_enabled": ["audio"],
         "files": {"assets/sfx/explosion.ogg": "OggS" + "\u0000" * 4000, "assets/sfx/explosion.ogg.meta": "guid: 7f3a\n"},

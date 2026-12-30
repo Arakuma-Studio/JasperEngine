@@ -1353,6 +1353,9 @@ std::vector<Setting> mcpSettingsTable() {
                           "string and macOS's audio-input entitlement. \"\" (default): Microphone answers not_declared everywhere, "
                           "editor Play included, and exports declare nothing.",
                           [](Project& p) -> std::string& { return p.settings().getApplicationSettings().microphoneUsageDescription; }));
+        add(boolField("player.microphone_voice_processing", "Web microphone: the browser cancels echo, removes noise and evens the volume, so Microphone.level differs from "
+                      "the other platforms, which never do. Off (new projects): the same unprocessed sound everywhere.",
+                      [](Project& p) -> bool& { return p.settings().getApplicationSettings().microphoneVoiceProcessing; }));
         add(intField("player.build", "Build number (Apple build number, Android version code).", 1, 2100000000,
                      [](Project& p) -> unsigned int& { return p.settings().getApplicationSettings().build; }));
         {
@@ -5324,6 +5327,7 @@ const Placement placements[] = {
     {"player.target_frame_rate", "Player", "Resolution and Presentation", "Target Frame Rate", "fps frame rate"},
     {"player.allow_insecure_http", "Player", "Other Settings", "Allow Insecure HTTP", "http cleartext network"},
     {"player.microphone_usage_description", "Player", "Other Settings", "Microphone Usage Description", "microphone record audio voice permission privacy"},
+    {"player.microphone_voice_processing", "Player", "Other Settings", "Voice Processing", "microphone echo cancellation noise suppression automatic gain level web browser"},
     {"player.saved_data.backups_kept", "Player", "Saved Data", "Backups Kept", "save game slots backups generations recovery"},
     {"player.saved_data.max_slot_size_mib", "Player", "Saved Data", "Max Slot Size (MiB)", "save game slots size cap too large"},
     {"player.window_icon", "Player", "Icon", "Default Icon", "icon window taskbar"},
