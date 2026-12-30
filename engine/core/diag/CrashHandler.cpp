@@ -840,6 +840,26 @@ namespace jasperengine::diag::crash {
         slot->seq.store(seq + 2, std::memory_order_release);
     }
 
+    void setGpu(std::string_view name, std::string_view driver) {
+        detail::Tag& gpu = detail::state().gpu;
+        // a GL_VERSION can carry a build's hashes and date after the version: the name stays whole
+        std::string text(name.substr(0, 56));
+        if (!driver.empty()) {
+            if (!text.empty()) text += ", ";
+            text += driver.substr(0, sizeof(gpu.value) - 1 - text.size());
+        }
+        const uint32_t seq = gpu.seq.load(std::memory_order_relaxed);
+        gpu.seq.store(seq + 1, std::memory_order_release);
+        je_crash_common::copyText(gpu.value, sizeof(gpu.value), text);
+        gpu.seq.store(seq + 2, std::memory_order_release);
+    }
+
+    void setShaderCounts(size_t pending, uint64_t ready) {
+        crash::detail::CrashState& s = detail::state();
+        s.shadersPending.store(static_cast<uint32_t>(pending), std::memory_order_relaxed);
+        s.shadersReady.store(ready, std::memory_order_relaxed);
+    }
+
     fs::path reportsDirectory() {
         je_crash_common::Common& c = je_crash_common::common();
         std::lock_guard<std::mutex> lock(c.mutex);

@@ -2606,6 +2606,10 @@ void Engine::systemViewLoaded(){
     // gles3 player runs on an OpenGL ES context)
     Log::print("Graphics: %s; %s; %s", SystemRender::getBackendName(), SystemRender::getApiVersion().c_str(),
               SystemRender::getDeviceName().c_str());
+    {
+        const std::string driver = SystemRender::getDriverVersion();
+        diag::crash::setGpu(SystemRender::getDeviceName(), driver.empty() ? SystemRender::getApiVersion() : driver);
+    }
     // the GPU's tier (spec S56 R2), logged with its reason; a player applies it from here
     Device::detect();
     {
