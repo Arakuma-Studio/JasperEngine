@@ -29,7 +29,9 @@
 #include "project/ProjectSettings.h"
 
 #include <fstream>
+#include <functional>
 #include <set>
+#include <utility>
 
 #if !defined(_WIN32)
     #include <sys/wait.h>
@@ -242,6 +244,62 @@ TEST_F(VoxelAssetTest, PlayAsAPhoneLeavesOutWhatItsGameWould) {
     EXPECT_NE(system->getStore(owner), nullptr);
     system->setPaused(true);
     project->applyDeviceSimulation({});
+}
+
+// The refused volume's state is replaced by an empty one, whoever asks for it first in Play, while the
+// volumes around it go on
+TEST_F(VoxelAssetTest, ARefusedVolumeLeavesItsNeighboursAlone) {
+    std::vector<Entity> owners;
+    for (const bool heavy : {false, true, false}) {
+        assetPath = "voxels/cave" + std::to_string(owners.size()) + ".voxelvolume";
+        addVolume();
+        if (heavy) fillWithNoise(*asset->store);
+        owners.push_back(owner);
+    }
+    VoxelProjectSettings settings;
+    settings.cpuBudgetMB = 1;
+    project->settings().setVoxelSettings(settings);
+    system->finishPendingWork();
+    DeviceSimulation android;
+    android.platform = jasperengine::Platform::Android;
+    // the last: a script's On Edited of the first volume, in the middle of the update of them all
+    bool digsRefused = false;
+    VoxelVolumeComponent& first = sceneProject->scene->getComponent<VoxelVolumeComponent>(owners[0]);
+    first.onEdited.add("test", [&](VoxelEditEvent) {
+        if (!digsRefused) return;
+        EXPECT_FALSE(system->edit(owners[1], digAt(0), {}).ok);
+    });
+    const std::vector<std::pair<const char*, std::function<void()>>> askers = {
+        {"update", [&] { system->update(0.0); }},
+        {"fixedUpdate", [&] { system->fixedUpdate(0.02); }},
+        {"finishPendingWork", [&] { system->finishPendingWork(); }},
+        {"edit", [&] { EXPECT_FALSE(system->edit(owners[1], digAt(0), {}).ok); }},
+        {"onEdited", [&] {
+             digsRefused = true;
+             EXPECT_TRUE(system->edit(owners[0], digAt(1), {}).ok);
+             system->update(0.0);
+         }},
+    };
+    for (const auto& [name, ask] : askers) {
+        SCOPED_TRACE(name);
+        for (Entity volume : owners) ASSERT_FALSE(system->getGeneratedEntities(volume).empty());
+        project->applyDeviceSimulation(android);
+        system->setPaused(false);
+        ask();
+        EXPECT_NE(system->getError(owners[1]), "");
+        system->update(0.0);
+        system->finishPendingWork();
+        EXPECT_NE(system->getStore(owners[0]), nullptr);
+        EXPECT_EQ(system->getStore(owners[1]), nullptr);
+        EXPECT_NE(system->getStore(owners[2]), nullptr);
+        EXPECT_FALSE(system->getGeneratedEntities(owners[0]).empty());
+        EXPECT_TRUE(system->getGeneratedEntities(owners[1]).empty());
+        EXPECT_FALSE(system->getGeneratedEntities(owners[2]).empty());
+        system->setPaused(true);
+        project->applyDeviceSimulation({});
+        system->update(0.0);
+        system->finishPendingWork();
+    }
 }
 
 TEST_F(VoxelAssetTest, ExternalChangeReloads) {

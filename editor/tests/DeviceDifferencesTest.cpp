@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -123,7 +124,33 @@ TEST_F(DeviceDifferences, ATierAddsItsOwnCells) {
     EXPECT_EQ(findRow(rows, "particle_budget")->there, "2,000");
 }
 
-// The Game view counts them every frame: nothing the game reads moves, and no consumer resolves again
+// Every frame of the Game view, the panel and the Build window: read once, and again when it matters
+TEST_F(DeviceDifferences, TheLatestAreReadAgainOnlyAfterAChange) {
+    const DeviceTarget android{Target::Android, std::nullopt};
+    const DeviceTarget web{Target::Web, std::nullopt};
+    const std::shared_ptr<const DeviceComparison> first = latestDeviceDifferences(project, android);
+    EXPECT_EQ(first->different, countDeviceDifferences(first->rows));
+    EXPECT_EQ(findRow(first->rows, "particle_budget")->there, "65,536");
+    const std::shared_ptr<const DeviceComparison> browser = latestDeviceDifferences(project, web);
+    EXPECT_EQ(findRow(browser->rows, "particle_budget")->there, "131,072");
+    EXPECT_EQ(latestDeviceDifferences(project, android), first);
+    EXPECT_EQ(latestDeviceDifferences(project, web), browser);
+
+    // a project setting
+    project.settings().setParticleWorldBudget(5000);
+    const std::shared_ptr<const DeviceComparison> edited = latestDeviceDifferences(project, android);
+    EXPECT_EQ(findRow(edited->rows, "particle_budget")->there, "5,000");
+    EXPECT_EQ(latestDeviceDifferences(project, android), edited);
+    // the tier table
+    DeviceSettings settings;
+    settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).set(DeviceOverride::ParticleBudget, 2000.0f);
+    QualityResolver::setSettings(settings);
+    EXPECT_EQ(findRow(latestDeviceDifferences(project, {Target::Android, DeviceTier::Low})->rows, "particle_budget")->there, "2,000");
+    // what is held is not changed under its reader
+    EXPECT_EQ(findRow(first->rows, "particle_budget")->there, "65,536");
+}
+
+// Reading them while the game runs: nothing the game reads moves, and no consumer resolves again
 TEST_F(DeviceDifferences, ReadingThemChangesNothing) {
     DeviceSimulation simulation;
     simulation.platform = Target::iOS;

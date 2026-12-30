@@ -1353,7 +1353,7 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
     // what that changes in the game, counted, before the menu is ever opened; it opens Device Preview
     const DeviceTarget previewTarget = DevicePreviewWindow::targetOf(*this);
     const std::string previewLabel = DevicePreviewWindow::summary(
-        previewTarget, previewTarget.isThisComputer() ? 0 : countDeviceDifferences(compareDevice(*project, previewTarget)));
+        previewTarget, previewTarget.isThisComputer() ? 0 : latestDeviceDifferences(*project, previewTarget)->different);
     add(textfit::buttonWidth(previewLabel.c_str()), previewTarget.isThisComputer() ? 28 : 89, [previewLabel, previewTarget] {
         if (toggleButton((previewLabel + "##GameDevicePreview").c_str(), !previewTarget.isThisComputer(),
                          "What the game does differently on another platform or Device Tier (Window > General > Device Preview)"))

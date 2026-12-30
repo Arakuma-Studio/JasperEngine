@@ -11,6 +11,7 @@
 
 #include "device/DeviceTypes.h"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -57,6 +58,14 @@ namespace jasperengine::editor {
     // Every row, the ones that differ or not, in the order of their kind
     std::vector<DeviceDifference> compareDevice(const Project& project, const DeviceTarget& target);
     size_t countDeviceDifferences(const std::vector<DeviceDifference>& rows);
+
+    struct DeviceComparison {
+        std::vector<DeviceDifference> rows;
+        size_t different = 0;
+    };
+    // compareDevice's rows, read again only once a setting they read, or the device in effect
+    // (QualityResolver::getRevision), changed: for what draws them every frame. Main thread.
+    std::shared_ptr<const DeviceComparison> latestDeviceDifferences(const Project& project, const DeviceTarget& target);
 
     // "Android", "Android, Low", "Low" (this computer at a tier), "This Computer"
     std::string deviceTargetLabel(const DeviceTarget& target);

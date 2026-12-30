@@ -97,7 +97,8 @@ namespace jasperengine::editor::voxeltest {
         std::shared_ptr<VoxelSystem> system;
         std::shared_ptr<VoxelAsset> asset;
         Entity owner = NULL_ENTITY;
-        const std::string assetPath = "voxels/cave.voxelvolume";
+        // the next addVolume's
+        std::string assetPath = "voxels/cave.voxelvolume";
 
         void SetUp() override {
             // a level below the scratch directory: a project directly in the temp directory is the

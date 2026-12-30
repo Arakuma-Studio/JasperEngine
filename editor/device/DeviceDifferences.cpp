@@ -32,8 +32,11 @@
 #include "voxel/VoxelProjectSettings.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <map>
+#include <utility>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -43,10 +46,45 @@ namespace {
     using Target = jasperengine::Platform;
     using Kind = DeviceDifferenceKind;
 
-    // What a row's functions read: the project, and the device whose values are in effect
+    // The project's settings the rows read, and nothing else reaches them: comparing two of these says
+    // whether the rows are still right (latestDeviceDifferences)
+    struct DeviceRowSettings {
+        std::array<ShadowTier, 6> shadowTier;                       // by Platform
+        std::array<terraincore::TerrainQuality, 6> terrainQuality;  // by Platform
+        std::array<FoliageQuality, 3> foliageQuality;               // by DevicePlatformGroup
+        std::array<float, 3> foliageDistanceScale;
+        std::array<AtmosphereQuality, 3> atmosphereQuality;
+        TextureProjectSettings textures;
+        VoxelProjectSettings voxels;
+        TitleArtPlatformTiers titles3D;
+        TitleArtGroupValues titleMemory;
+        TitleArtGroupValues titleBudget;
+        LightMode lightMode;
+        PbrTier mobilePbrTier;
+        uint32_t particleBudget;
+        int carveTilesPerTick;
+        int htmlUiSamples;
+        int targetFrameRate;
+        bool vSync;
+
+        explicit DeviceRowSettings(const ProjectSettings& s):
+            foliageQuality(s.getFoliageQuality()), foliageDistanceScale(s.getFoliageDistanceScale()), atmosphereQuality(s.getAtmosphereQuality()),
+            textures(s.getTextureSettings()), voxels(s.getVoxelSettings()), titles3D(s.getTitleArtSettings().realtime3DQuality),
+            titleMemory(s.getTitleArtSettings().cacheBudgetMiB), titleBudget(s.getTitleArtSettings().frameBudgetMs), lightMode(s.getLightMode()),
+            mobilePbrTier(s.getMobilePbrTier()), particleBudget(s.getParticleWorldBudget()),
+            carveTilesPerTick(s.getNavigationSettings().settings.carveTilesPerTick), htmlUiSamples(s.getHtmlUiMsaaSamples()),
+            targetFrameRate(s.getPresentationSettings().targetFrameRate), vSync(s.isVSyncEnabled()) {
+            for (int platform = 0; platform < 6; platform++) {
+                shadowTier[(size_t)platform] = s.getShadowTier(platform);
+                terrainQuality[(size_t)platform] = s.getTerrainQualityTier(platform);
+            }
+        }
+        bool operator==(const DeviceRowSettings&) const = default;
+    };
+
+    // What a row's functions read: those settings, and the device whose values are in effect
     struct DeviceRowContext {
-        const Project& project;
-        const ProjectSettings& settings;
+        const DeviceRowSettings& settings;
         Target platform;
         DevicePlatformGroup group;
         size_t groupIndex() const { return (size_t)group; }
@@ -102,16 +140,16 @@ namespace {
     std::string groupKey(const char* prefix, const DeviceRowContext& c) { return std::string(prefix) + c.groupName(); }
 
     std::string foliageText(const DeviceRowContext& c) {
-        const FoliageQuality quality = c.settings.getFoliageQuality()[c.groupIndex()];
+        const FoliageQuality quality = c.settings.foliageQuality[c.groupIndex()];
         const terraincore::FoliageTierLimits limits = terraincore::foliageTierLimits((terraincore::FoliageTier)quality);
         return std::string(devicePlainQuality((int)quality)) + ", " + std::to_string((int)std::lround(limits.detailDensity * 100.0f)) +
                "% of the details, " + deviceNumber(limits.maxVisibleTrees) + " trees";
     }
 
     std::string frameRateText(const DeviceRowContext& c) {
-        const int wanted = QualityResolver::targetFrameRate(c.settings.getPresentationSettings().targetFrameRate);
+        const int wanted = QualityResolver::targetFrameRate(c.settings.targetFrameRate);
         // a display too fast to be the limit
-        const FramePacing pacing = PlatformRules::computeFramePacing(c.platform, wanted, c.settings.isVSyncEnabled() ? 1 : 0, 100000.0, 1, true);
+        const FramePacing pacing = PlatformRules::computeFramePacing(c.platform, wanted, c.settings.vSync ? 1 : 0, 100000.0, 1, true);
         if (c.group == DevicePlatformGroup::Mobile) return "At most " + std::to_string(pacing.mobileFps) + " fps";
         if (pacing.limiterFps > 0.0) return "At most " + std::to_string((int)std::lround(pacing.limiterFps)) + " fps";
         return pacing.swapInterval == 0 ? "No limit" : "The display's";
@@ -120,7 +158,7 @@ namespace {
     std::string titles3DText(const DeviceRowContext& c) {
 #if defined(JASPERENGINE_TITLE_ART_3D) && JASPERENGINE_TITLE_ART_3D
         titleart::TitleTier tier = titleart::TitleTier::High;
-        titleart::titleTierFromName(c.settings.getTitleArtSettings().realtime3DQuality.of(c.platformName()), tier);
+        titleart::titleTierFromName(c.settings.titles3D.of(c.platformName()), tier);
         const std::optional<DeviceTier> device = QualityResolver::getTier();
         // Android's default graphics API and every browser are OpenGL ES (TitleArtRuntime::tierFor)
         const bool gles = c.platform == Target::Android || c.platform == Target::Web ||
@@ -145,11 +183,11 @@ namespace {
         static const std::vector<DeviceRow> rows = {
             // ---- what can be missing
             {"voxel_memory", "Voxel Volume Memory", "The game does not show a Voxel Volume whose file is larger, and its export warns", Kind::Missing,
-             [](const DeviceRowContext& c) { return deviceMiB((uint64_t)lowerVoxelLimits(voxelPlatformLimits(c.platform), c.settings.getVoxelSettings()).cpuBudget); },
+             [](const DeviceRowContext& c) { return deviceMiB((uint64_t)lowerVoxelLimits(voxelPlatformLimits(c.platform), c.settings.voxels).cpuBudget); },
              [](const DeviceRowContext&) { return std::string("voxel.cpu_budget_mb"); }, ""},
             {"particle_budget", "Particle Budget", "Effects with more particles than this in a scene emit fewer", Kind::Missing,
              [](const DeviceRowContext& c) {
-                 const uint32_t set = c.settings.getParticleWorldBudget();
+                 const uint32_t set = c.settings.particleBudget;
                  return deviceNumber(QualityResolver::particleBudget(set > 0 ? set : particles::defaultWorldBudget(c.platform)));
              },
              [](const DeviceRowContext&) { return std::string("particles.world_budget"); }, ""},
@@ -166,19 +204,23 @@ namespace {
                         std::to_string(t.lodLevels) + " levels, collision " + std::to_string(t.collisionRadius) + " chunks";
              }, nullptr, ""},
             {"carved_tiles", "Carved Tiles per Step", "Obstacles that move open and close paths more slowly", Kind::Gameplay,
-             [](const DeviceRowContext& c) { return std::to_string(c.settings.getNavigationSettings().settings.effectiveCarveTilesPerTick(c.platform)); },
+             [](const DeviceRowContext& c) {
+                 nav::NavigationSettings navigation;
+                 navigation.carveTilesPerTick = c.settings.carveTilesPerTick;
+                 return std::to_string(navigation.effectiveCarveTilesPerTick(c.platform));
+             },
              [](const DeviceRowContext&) { return std::string("navigation.carve_tiles_per_tick"); }, ""},
             // ---- how it looks
             {"shadow_quality", "Shadow Quality", "Shadows end nearer to the camera and have softer, coarser edges", Kind::Look,
              [](const DeviceRowContext& c) {
-                 const ShadowTier tier = QualityResolver::shadowTier(c.settings.getShadowTier((int)c.platform));
+                 const ShadowTier tier = QualityResolver::shadowTier(c.settings.shadowTier[(size_t)c.platform]);
                  const ShadowTierSettings& t = ShadowTiers::getSettings(tier);
                  return std::string(devicePlainQuality((int)tier)) + ", " + deviceDecimal(QualityResolver::shadowDistance(t.shadowDistance)) + " m, " +
                         std::to_string(t.maxCascades) + " cascades";
              },
              [](const DeviceRowContext& c) { return platformKey("graphics.shadow_tier.", c); }, ""},
             {"lights", "Lights per Object", "A mesh takes only its strongest lights and averages the rest: a large floor under many lights looks different", Kind::Look,
-             [](const DeviceRowContext& c) { return std::string(LightingTiers::usesTiledLights(c.settings.getLightMode(), LightingTiers::getTier()) ? "All" : "The scene's Max Lights per Object"); },
+             [](const DeviceRowContext& c) { return std::string(LightingTiers::usesTiledLights(c.settings.lightMode, LightingTiers::getTier()) ? "All" : "The scene's Max Lights per Object"); },
              [](const DeviceRowContext&) { return std::string("graphics.light_mode"); }, ""},
             {"contact_shadows", "Contact Shadows", "The small shadows where things touch", Kind::Look,
              [](const DeviceRowContext&) {
@@ -187,7 +229,7 @@ namespace {
              }, nullptr, ""},
             {"atmosphere_quality", "Volumetric Fog and Clouds", "Coarser fog, light shafts and clouds", Kind::Look,
              [](const DeviceRowContext& c) {
-                 const AtmosphereQuality quality = QualityResolver::volumetrics(c.settings.getAtmosphereQuality()[c.groupIndex()]);
+                 const AtmosphereQuality quality = QualityResolver::volumetrics(c.settings.atmosphereQuality[c.groupIndex()]);
                  switch (quality) {
                      case AtmosphereQuality::OFF: return std::string("Off");
                      case AtmosphereQuality::LOW: return std::string("Low");
@@ -198,13 +240,13 @@ namespace {
              [](const DeviceRowContext& c) { return groupKey("quality.atmosphere_quality_", c); }, ""},
             {"material_effects", "Material Effects", "Iridescence, brushed metal and clear coat are simplified", Kind::Look,
              [](const DeviceRowContext& c) {
-                 const PbrTier tier = MaterialPbr::resolveTier(c.group != DevicePlatformGroup::Desktop, c.settings.getMobilePbrTier());
+                 const PbrTier tier = MaterialPbr::resolveTier(c.group != DevicePlatformGroup::Desktop, c.settings.mobilePbrTier);
                  return std::string(tier == PbrTier::FULL ? "Full" : "Reduced");
              },
              [](const DeviceRowContext&) { return std::string("graphics.mobile_pbr_tier"); }, ""},
             {"terrain_material", "Terrain Material", "Fewer painted layers at one point, and repeating textures show more", Kind::Look,
              [](const DeviceRowContext& c) {
-                 switch (c.settings.getTerrainQualityTier((int)c.platform)) {
+                 switch (c.settings.terrainQuality[(size_t)c.platform]) {
                      case terraincore::TerrainQuality::LOW: return std::string("Low");
                      case terraincore::TerrainQuality::MEDIUM: return std::string("Medium");
                      default: return std::string("High");
@@ -212,7 +254,7 @@ namespace {
              },
              [](const DeviceRowContext& c) { return platformKey("graphics.terrainQuality.", c); }, ""},
             {"foliage_distance", "Foliage Distance", "Grass and trees disappear nearer to the camera", Kind::Look,
-             [](const DeviceRowContext& c) { return "x" + deviceDecimal(c.settings.getFoliageDistanceScale()[c.groupIndex()]); },
+             [](const DeviceRowContext& c) { return "x" + deviceDecimal(c.settings.foliageDistanceScale[c.groupIndex()]); },
              [](const DeviceRowContext& c) { return groupKey("quality.foliage_distance_", c); }, ""},
             {"world_detail", "Terrain World Detail", "The ground gets simpler nearer to the camera", Kind::Look,
              [](const DeviceRowContext& c) {
@@ -227,7 +269,7 @@ namespace {
              }, nullptr, ""},
             {"html_ui_edges", "HTML UI Edges", "Rounded and rotated edges of HTML screens are less smooth", Kind::Look,
              [](const DeviceRowContext& c) {
-                 const int set = c.settings.getHtmlUiMsaaSamples();
+                 const int set = c.settings.htmlUiSamples;
                  const int samples = set > 0 ? set : UIDocumentSystem::autoSampleCount(c.platform);
                  return samples > 1 ? std::to_string(samples) + " samples" : std::string("1 sample");
              },
@@ -237,15 +279,15 @@ namespace {
             {"texture_quality", "Texture Quality", "Textures lose their sharpest levels", Kind::Look,
              [](const DeviceRowContext& c) {
                  static const char* const names[] = {"Full", "Half", "Quarter", "Eighth"};
-                 return std::string(names[std::clamp(QualityResolver::textureQuality(c.settings.getTextureSettings().textureQuality[c.groupIndex()]), 0, 3)]);
+                 return std::string(names[std::clamp(QualityResolver::textureQuality(c.settings.textures.textureQuality[c.groupIndex()]), 0, 3)]);
              },
              [](const DeviceRowContext& c) { return groupKey("texture.texture_quality.", c); }, ""},
             {"texture_size", "Texture Max Size", "Textures with no Max Size of their own are made smaller", Kind::Look,
-             [](const DeviceRowContext& c) { return deviceNumber(c.settings.getTextureSettings().defaultMaxSize[(size_t)c.textures()]) + " px"; },
+             [](const DeviceRowContext& c) { return deviceNumber(c.settings.textures.defaultMaxSize[(size_t)c.textures()]) + " px"; },
              [](const DeviceRowContext& c) { return std::string("texture.default_max_size.") + textureFamilyName(c.textures()); }, kPlatformTextures},
             {"texture_format", "Texture Compression", "Another compression has other small defects", Kind::Look,
              [](const DeviceRowContext& c) {
-                 switch (c.settings.getTextureSettings().defaultQuality[(size_t)c.textures()]) {
+                 switch (c.settings.textures.defaultQuality[(size_t)c.textures()]) {
                      case TextureCookQuality::None: return std::string("None");
                      case TextureCookQuality::Low: return std::string(textureFamilyLabel(c.textures())) + ", Low";
                      case TextureCookQuality::High: return std::string(textureFamilyLabel(c.textures())) + ", High";
@@ -254,12 +296,12 @@ namespace {
              },
              [](const DeviceRowContext& c) { return std::string("texture.default_quality.") + textureFamilyName(c.textures()); }, kPlatformTextures},
             {"texture_fallback", "Low-Memory Fallback", "On a GPU that reads none of a texture's formats, gradients show bands", Kind::Look,
-             [](const DeviceRowContext& c) { return std::string(c.settings.getTextureSettings().lowMemoryFallback[c.groupIndex()] ? "On" : "Off"); },
+             [](const DeviceRowContext& c) { return std::string(c.settings.textures.lowMemoryFallback[c.groupIndex()] ? "On" : "Off"); },
              [](const DeviceRowContext& c) { return groupKey("texture.low_memory_fallback.", c); }, "Only such a GPU uses it"},
             // ---- memory
             {"texture_memory", "Texture Memory", "When a scene's textures need more, the largest lose sharpness", Kind::Memory,
              [](const DeviceRowContext& c) {
-                 const int mb = c.settings.getTextureSettings().memoryBudgetMB[c.groupIndex()];
+                 const int mb = c.settings.textures.memoryBudgetMB[c.groupIndex()];
                  return mb > 0 ? deviceNumber(mb) + " MB" : std::string("No limit");
              },
              [](const DeviceRowContext& c) { return groupKey("texture.memory_budget_mb.", c); }, ""},
@@ -269,7 +311,7 @@ namespace {
                  return deviceMiB(b.gpuCapBytes) + ", " + std::to_string(b.poolSize) + " tiles";
              }, nullptr, ""},
             {"title_memory", "Title Memory", "Realtime titles that do not fit are drawn again when they come back", Kind::Memory,
-             [](const DeviceRowContext& c) { return titleGroupText(c.settings.getTitleArtSettings().cacheBudgetMiB, c.group, " MiB"); },
+             [](const DeviceRowContext& c) { return titleGroupText(c.settings.titleMemory, c.group, " MiB"); },
              [](const DeviceRowContext&) { return std::string("title_art.cache_budget_mib"); }, ""},
             // ---- speed
             {"frame_rate", "Frame Rate Limit", "Scripts that move things without Time.deltaTime run at another speed", Kind::Speed, frameRateText,
@@ -278,7 +320,7 @@ namespace {
              [](const DeviceRowContext&) { return deviceMiB(QualityResolver::uploadBudgetBytes()); },
              [](const DeviceRowContext& c) { return groupKey("graphics.upload_budget_mb.", c); }, ""},
             {"title_budget", "Title Drawing per Frame", "Animated titles update less often", Kind::Speed,
-             [](const DeviceRowContext& c) { return titleGroupText(c.settings.getTitleArtSettings().frameBudgetMs, c.group, " ms"); },
+             [](const DeviceRowContext& c) { return titleGroupText(c.settings.titleBudget, c.group, " ms"); },
              [](const DeviceRowContext&) { return std::string("title_art.frame_budget_ms"); }, ""},
             {"thermal_response", "Thermal Response", "A hot device renders at a lower resolution and frame rate", Kind::Speed,
              [](const DeviceRowContext& c) { return std::string(QualityResolver::getSettings().thermalResponse[c.groupIndex()] ? "On" : "Off"); },
@@ -315,12 +357,12 @@ namespace {
         }
     };
 
-    DeviceValues readDevice(const Project& project, const DeviceTarget& target) {
+    DeviceValues readDevice(const DeviceRowSettings& settings, const DeviceTarget& target) {
         DeviceSimulation simulation;
         simulation.platform = target.platform ? *target.platform : Engine::getPlatform();
         simulation.tier = target.tier;
         const DeviceQualityScope scope(simulation);
-        const DeviceRowContext context{project, project.settings(), *simulation.platform, QualityResolver::getPlatformGroup()};
+        const DeviceRowContext context{settings, *simulation.platform, QualityResolver::getPlatformGroup()};
         DeviceValues values;
         // a script's Device.setTier counts too
         if (const std::optional<DeviceTier> tier = QualityResolver::getTier())
@@ -349,8 +391,9 @@ const char* editor::deviceDifferenceKindLabel(DeviceDifferenceKind kind) {
 }
 
 std::vector<DeviceDifference> editor::compareDevice(const Project& project, const DeviceTarget& target) {
-    const DeviceValues here = readDevice(project, {});
-    const DeviceValues there = readDevice(project, target);
+    const DeviceRowSettings settings(project.settings());
+    const DeviceValues here = readDevice(settings, {});
+    const DeviceValues there = readDevice(settings, target);
     std::vector<DeviceDifference> out;
     const std::vector<DeviceRow>& rows = deviceRows();
     for (size_t i = 0; i < rows.size(); i++) {
@@ -373,6 +416,27 @@ std::vector<DeviceDifference> editor::compareDevice(const Project& project, cons
 
 size_t editor::countDeviceDifferences(const std::vector<DeviceDifference>& rows) {
     return (size_t)std::count_if(rows.begin(), rows.end(), [](const DeviceDifference& row) { return row.isDifferent(); });
+}
+
+std::shared_ptr<const DeviceComparison> editor::latestDeviceDifferences(const Project& project, const DeviceTarget& target) {
+    static std::optional<DeviceRowSettings> settings;
+    static uint32_t revision = 0;
+    // one per target asked for: the Game view's and a build's are open at once
+    static std::map<std::pair<int, int>, std::shared_ptr<const DeviceComparison>> comparisons;
+    DeviceRowSettings now(project.settings());
+    if (!settings || revision != QualityResolver::getRevision() || !(*settings == now)) {
+        comparisons.clear();
+        settings.emplace(std::move(now));
+        revision = QualityResolver::getRevision();
+    }
+    std::shared_ptr<const DeviceComparison>& comparison = comparisons[{target.platform ? (int)*target.platform : -1, target.tier ? (int)*target.tier : -1}];
+    if (!comparison) {
+        auto fresh = std::make_shared<DeviceComparison>();
+        fresh->rows = compareDevice(project, target);
+        fresh->different = countDeviceDifferences(fresh->rows);
+        comparison = std::move(fresh);
+    }
+    return comparison;
 }
 
 std::string editor::deviceTargetLabel(const DeviceTarget& target) {

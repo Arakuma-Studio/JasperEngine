@@ -56,14 +56,14 @@ void DevicePreviewWindow::show() {
             ImGui::TextUnformatted("Play shows the game as this computer runs it. Choose a platform to see what is different there.");
             ImGui::PopTextWrapPos();
         } else {
-            const std::vector<DeviceDifference> rows = compareDevice(*project, target);
-            const size_t count = countDeviceDifferences(rows);
+            const std::shared_ptr<const DeviceComparison> comparison = latestDeviceDifferences(*project, target);
+            const size_t count = comparison->different;
             ImGui::PushTextWrapPos(0.0f);
             if (count == 0) ImGui::Text("Nothing in this list is different on %s.", deviceTargetLabel(target).c_str());
             else ImGui::Text("%zu %s different on %s than on this computer.", count, count == 1 ? "thing is" : "things are", deviceTargetLabel(target).c_str());
             textfit::wrappedDisabled(deviceNotShownText());
             ImGui::PopTextWrapPos();
-            drawRows(rows, target);
+            drawRows(comparison->rows, target);
         }
     }
     ImGui::End();
