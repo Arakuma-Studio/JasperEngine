@@ -45,6 +45,9 @@ namespace SoLoud
     int miniaudio_capture_open(const char *, unsigned int, captureCallback, void *, unsigned int *) { return CAPTURE_NOT_IMPLEMENTED; }
     int miniaudio_capture_lost() { return 0; }
     void miniaudio_capture_close() {}
+    // JasperEngine patch: the playback device (soloud.h)
+    int miniaudio_playback_stopped() { return 0; }
+    int miniaudio_playback_start() { return 0; }
 }
 
 #else
@@ -135,6 +138,17 @@ namespace SoLoud
         ma_device_start(&gDevice);
         aSoloud->mBackendString = "MiniAudio";
         return 0;
+    }
+
+    // JasperEngine patch: the playback device after the OS stopped it (soloud.h)
+    int miniaudio_playback_stopped()
+    {
+        return ma_device_get_state(&gDevice) == ma_device_state_stopped ? 1 : 0;
+    }
+
+    int miniaudio_playback_start()
+    {
+        return ma_device_start(&gDevice) == MA_SUCCESS ? 1 : 0;
     }
 
     // JasperEngine patch: one capture device (soloud.h), on a context of its own so the playback

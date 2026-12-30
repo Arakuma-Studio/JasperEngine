@@ -82,7 +82,7 @@ Android compiles Lua with `-DLUA_USE_C89` (`engine/CMakeLists.txt`), which turne
 other target. Scripts then overflowed at 2^31 on those phones only, and they refused the bytecode
 the editor compiles once for every target ("integer size mismatch"). Every target now has a
 `long long` `lua_Integer` and a `double` `lua_Number`; the rest of what `LUA_USE_C89` selects
-(`sprintf`, Lua's own hexadecimal float conversion, the C89 `os.date` options) is unchanged. Windows
+(`sprintf`, Lua's own hexadecimal float conversion) is unchanged. Windows
 already ran with `LUA_USE_C89` and these types (`LUA_USE_WINDOWS` kept `LUA_C89_NUMBERS` off).
 
 - `luaconf.h`: `LUA_C89_NUMBERS` is defined as 0, with no condition.
@@ -103,3 +103,15 @@ new one).
 - `loslib.c`: `l_realclock` (`QueryPerformanceCounter`, else `CLOCK_MONOTONIC`) and
   `l_startclock`, which `luaopen_os` runs once a process; `os_clock` returns `l_realclock`.
 - Test: `LuaOsClock.CountsRealTime` (`engine/tests/core/script/LuaOsClockTest.cpp`).
+
+## 7. `os.date` takes the same formats on every system
+
+Upstream has three lists of valid conversion specifiers: C89's (Android here, 5), Windows' with its `#`
+options, and C99's. A script written with `%F`, `%T` or `%e` raised "invalid conversion
+specifier" on Windows and Android players, and one with `%#d` everywhere but Windows. One list now holds them all.
+The Windows runtime and Android's have had C99's `strftime` for years.
+
+- `loslib.c`: one `LUA_STRFTIMEOPTIONS`; `l_strftime` writes the `#` options where `strftime` has
+  none (a number without its leading zeros, the long date), as the Windows runtime does in the C locale.
+- `%z` and `%Z` are still the system's own names of the time zone.
+- Test: `LuaOsDate.*` (`engine/tests/core/script/LuaOsDateTest.cpp`).

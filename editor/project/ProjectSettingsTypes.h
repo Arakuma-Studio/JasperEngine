@@ -166,6 +166,10 @@ namespace jasperengine::editor{
     struct ApplicationSettings {
         std::string name;  // empty = project name
         std::string identifier = "com.yourcompany.project";
+        // Whether a prebuilt iOS or macOS game without a Bundle Identifier of its own takes `identifier`, as a source
+        // export does. A project without the key (project.yaml appleUsesPlayerIdentifier) is older: it stays the com.jasperengine.<name> it shipped as, since
+        // another identifier is another app to a phone and a store. New projects write true
+        bool identifierOnApple = false;
         std::string version = "1.0";
         unsigned int build = 1;  // Apple build number and Android version code
         // Plain http:// to hosts other than localhost (Http, every platform and the editor's

@@ -661,15 +661,20 @@ void SceneViewController::applyPoseNow(SceneProject& sceneProject, const SceneCa
     if (!sceneProject.sceneRender){
         return;
     }
-    Camera* camera = sceneProject.sceneRender->getCamera();
-    camera->setPosition(pose.position);
-    camera->setUp(pose.up);
-    camera->setTarget(pose.target);
     if (sceneProject.sceneType == SceneType::SCENE_3D){
+        Camera* camera = sceneProject.sceneRender->getCamera();
+        camera->setPosition(pose.position);
+        camera->setUp(pose.up);
+        camera->setTarget(pose.target);
         paneOrthoSize(sceneProject.viewState, sceneProject.viewState.activePane) = std::clamp(pose.orthoSize, MIN_ORTHO_SIZE, MAX_ORTHO_SIZE);
         applyProjection(sceneProject, runtime(sceneProject.id), false);
-    }else if (pose.orthoSize > 0.0f){
-        static_cast<SceneRender2D*>(sceneProject.sceneRender)->setZoom(std::clamp(pose.orthoSize, 0.01f, 1000.0f));
+    }else{
+        SceneRender2D* sceneRender2D = static_cast<SceneRender2D*>(sceneProject.sceneRender);
+        if (pose.orthoSize > 0.0f){
+            sceneRender2D->setZoom(std::clamp(pose.orthoSize, 0.01f, 1000.0f));
+        }
+        // (a bookmark stored while the view could tilt keeps its corner only)
+        sceneRender2D->setViewCorner(pose.position.x, pose.position.y);
     }
     sceneProject.needUpdateRender = true;
 }

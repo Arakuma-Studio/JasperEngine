@@ -3,6 +3,7 @@
 
 #include "DeviceProfiles.h"
 
+#include "Engine.h"
 #include "imgui.h"
 #include "util/PlatformRules.h"
 
@@ -82,6 +83,10 @@ namespace {
         return profile;
     }
 
+}
+
+jasperengine::Platform editor::profilePlatform(const DeviceProfile& profile){
+    return std::string(profile.platform) == "ios" ? jasperengine::Platform::iOS : jasperengine::Platform::Android;
 }
 
 const DeviceProfile* editor::findDeviceProfile(const std::string& id){

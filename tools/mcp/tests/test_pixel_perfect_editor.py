@@ -4,7 +4,8 @@ for the Game view's size (k = 4 for 320 x 180 at 1280 x 720), configure_game_vie
 forces k (1x is the base image at one physical pixel per pixel), the project's Pixels Per Unit and
 integer Scaling modes are settings (an .aseprite sheet of pixels per unit "project" imports
 again with the project's), and in the Scene view (real input in the harness's Xvfb) a
-wheel notch steps the Pixel Zoom (2x to 3x) and the Move tool moves on whole pixels.
+wheel notch steps the Pixel Zoom (2x to 3x), the Move tool moves on whole pixels and zooming out and
+panning keep the view straight on the sprites (#1763).
 
 Runs on an owned empty project with a 320 x 180 canvas.
 """
@@ -210,3 +211,37 @@ async def test_scene_view_pixel_zoom_and_move_snap(ed: Editor):
     after = (await ed.call("get_entity", scene=s["scene"], entity=s["sprite"], components=["transform"]))["components"]["transform"]["position"]
     ed.check(after[:2] != before[:2], f"the drag moved it: {before} -> {after}")
     ed.check(float(after[0]).is_integer() and float(after[1]).is_integer(), f"on whole pixels: {after}")
+
+
+def check_straight(ed: Editor, camera: dict, when: str) -> None:
+    (px, py, pz), (tx, ty, tz) = camera["position"], camera["target"]
+    ed.check(abs(px - tx) < 1e-3 and abs(py - ty) < 1e-3 and pz > tz, f"{when}: the 2D view looks straight at the scene: {camera}")
+
+
+async def test_scene_view_pixel_zoom_keeps_the_view_straight(ed: Editor):
+    """Zooming out and panning snapped the camera to whole view pixels without what it looks at: the 2D
+    view turned, a little more with each notch, until its sprites were edge-on or past its clip planes (#1763)"""
+    s = await setup(ed)
+    await ed.call("select_scene", scene=s["scene"])
+    await ed.call("set_properties", scene=s["scene"], entity=s["sprite"],
+                  values={"transform": {"position": [100, 60, 0]}, "sprite": {"width": 64, "height": 64}})
+    await ed.call("select_entities", scene=s["scene"], entities=[])
+    await ed.call("set_scene_camera", scene=s["scene"], center=[132, 92], zoom=1, display={"pixel_zoom": True})
+    ui = Ui(ed)
+    await ui.focus_window("scene")
+    rect, _ = await scene_view(ed)
+    off_centre = ui.at(rect, (rect["width"] * 0.31 + 0.5, rect["height"] * 0.42 + 0.5))
+    for notch in range(1, 4):
+        await ui.wheel(off_centre, 1)
+        _, info = await scene_view(ed)
+        check_straight(ed, info["camera"], f"after {notch} notches out")
+    ed.check(abs(info["camera"]["zoom"] - 8) < 1e-4, f"1x, 1/2x, 1/4x, 1/8x: {info['camera']}")
+    await ui.drag(ui.centre(rect), (ui.centre(rect)[0] + 41, ui.centre(rect)[1] - 27), button="2")
+    _, info = await scene_view(ed)
+    check_straight(ed, info["camera"], "after a pan")
+    # the sprite is drawn where a straight view shows it, at its whole size: a click there picks it
+    x = (132 - info["camera"]["position"][0]) / info["camera"]["zoom"]
+    y = rect["height"] - (92 - info["camera"]["position"][1]) / info["camera"]["zoom"]
+    for dx, dy in ((0, 0), (-3, -3), (3, 3)):
+        got = await ed.call("pick_at", scene=s["scene"], x=x + dx, y=y + dy)
+        ed.check((got["would_select"] or {}).get("entity") == s["sprite"], f"the sprite is at ({x + dx}, {y + dy}): {got}")

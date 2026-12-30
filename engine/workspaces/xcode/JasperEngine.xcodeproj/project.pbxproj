@@ -3464,6 +3464,7 @@
 		4C58425289CB64313F6593BD /* details_element.c in Sources */ = {isa = PBXBuildFile; fileRef = 4C584252C04C9F14D03A6161 /* details_element.c */; };
 		4C584252CBA007FB0F3495C5 /* dialog_element.c in Sources */ = {isa = PBXBuildFile; fileRef = 4C584252F8C5104FD3B2F8A0 /* dialog_element.c */; };
 		4C5842524751C287B76A85E4 /* directory_element.c in Sources */ = {isa = PBXBuildFile; fileRef = 4C584252D609AB109B33CCBB /* directory_element.c */; };
+		4A534E47ABF204BA75EEE192 /* OutputRecovery.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47DABC6698FFAD89F9 /* OutputRecovery.h */; };
 		4C5842524F952BB3E3A4F8F3 /* div_element.c in Sources */ = {isa = PBXBuildFile; fileRef = 4C584252CDC787C9ADB7568A /* div_element.c */; };
 		4C5842525F66964922C6FC94 /* document.c in Sources */ = {isa = PBXBuildFile; fileRef = 4C584252EC89FA8206DECE09 /* document.c */; };
 		4C58425229E12A6966731B90 /* element.c in Sources */ = {isa = PBXBuildFile; fileRef = 4C584252B5FF7E0FC34BD00E /* element.c */; };
@@ -8928,6 +8929,7 @@
 		505645430000000000000091 /* tvgSaveModule.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = tvgSaveModule.h; sourceTree = "<group>"; };
 		505645430000000000000092 /* tvgSaver.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = tvgSaver.cpp; sourceTree = "<group>"; };
 		505645430000000000000093 /* tvgScene.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = tvgScene.cpp; sourceTree = "<group>"; };
+		4A534E47DABC6698FFAD89F9 /* OutputRecovery.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = OutputRecovery.h; sourceTree = "<group>"; };
 		505645430000000000000094 /* tvgScene.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = tvgScene.h; sourceTree = "<group>"; };
 		505645430000000000000095 /* tvgShape.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = tvgShape.cpp; sourceTree = "<group>"; };
 		505645430000000000000096 /* tvgShape.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = tvgShape.h; sourceTree = "<group>"; };
@@ -12278,6 +12280,7 @@
 				4A534E478C2A964FA571E181 /* AudioFileCheck.h */,
 				4A534E47238F638B6921C9C5 /* AudioMeter.cpp */,
 				4A534E47B2A2155B16BB00CE /* TruePeak.cpp */,
+				4A534E47DABC6698FFAD89F9 /* OutputRecovery.h */,
 				4A534E4799D5B065A0FD015C /* AudioMeter.h */,
 				4A534E47EA336A0838677E68 /* TruePeak.h */,
 				4A534E47B73414AD69BCE3B9 /* AudioCapture.cpp */,
@@ -18638,6 +18641,7 @@
 				4A534E47E82490C4662C58AF /* WebSocketCodec.h in Headers */,
 				4A534E47C5314B5D2773B31B /* GridComponent.h in Headers */,
 				4A534E476060A3C4AA0582DC /* TilemapCollider2DComponent.h in Headers */,
+				4A534E47ABF204BA75EEE192 /* OutputRecovery.h in Headers */,
 				4A534E47A1C277E3D4CEED42 /* TilemapLayerComponent.h in Headers */,
 				4A534E47B8E519C0B4F56667 /* Grid.h in Headers */,
 				4A534E47CAEA749A48C679DA /* TilemapLayer.h in Headers */,

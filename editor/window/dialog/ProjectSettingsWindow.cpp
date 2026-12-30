@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "window/TerrainQualityPanel.h"
+#include "util/CppIdentifier.h"
 #include "util/TextFit.h"
 #include "util/Responsive.h"
 #include "DialogFrame.h"
@@ -1248,6 +1249,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     snprintf(m_applicationVersionBuffer, sizeof(m_applicationVersionBuffer), "%s", application.version.c_str());
     m_applicationBuild = static_cast<int>(application.build);
     m_allowInsecureHttp = application.allowInsecureHttp;
+    m_identifierOnApple = application.identifierOnApple;
     snprintf(m_microphoneUsageBuffer, sizeof(m_microphoneUsageBuffer), "%s", application.microphoneUsageDescription.c_str());
 
     const WebProjectSettings& web = project->settings().getWebProjectSettings();
@@ -1635,6 +1637,12 @@ std::string ProjectSettingsWindow::inheritedApplicationIdentifier() const {
     return m_applicationIdentifierBuffer[0] ? m_applicationIdentifierBuffer : ApplicationSettings{}.identifier;
 }
 
+std::string ProjectSettingsWindow::prebuiltAppleIdentifier() const {
+    const std::string shared = inheritedApplicationIdentifier();
+    if (m_identifierOnApple && shared != ApplicationSettings{}.identifier) return shared;
+    return "com.jasperengine." + (m_projectNameBuffer[0] ? toIdentifier(m_projectNameBuffer) : std::string("jasperengine-project"));
+}
+
 std::string ProjectSettingsWindow::inheritedApplicationVersion() const {
     return m_applicationVersionBuffer[0] ? m_applicationVersionBuffer : ApplicationSettings{}.version;
 }
@@ -1672,6 +1680,16 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 endSettingsRow("Reverse-DNS id behind the Apple bundle identifiers and the Android package name.");
                 if (!isSharedIdentifierValid(m_applicationIdentifierBuffer)) {
                     textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "Use letters and digits only, for example com.company.game.");
+                }
+            }
+
+            if (settingsui::beginRow("player.identifier_on_apple")) {
+                projectBeginSettingsRow("Use Identifier on iOS and macOS");
+                ImGui::Checkbox("##IdentifierOnApple", &m_identifierOnApple);
+                endSettingsRow("Prebuilt iOS and macOS builds without a Bundle Identifier of their own use it, as an exported source project does. "
+                    "A published app must keep its identifier, since another one is a new app to phones and stores: leave this off for a game that has shipped without it.");
+                if (!m_identifierOnApple) {
+                    textfit::wrappedDisabled(("Prebuilt iOS and macOS builds stay " + prebuiltAppleIdentifier() + ", the identifier they had so far.").c_str());
                 }
             }
 
@@ -5690,8 +5708,8 @@ void ProjectSettingsWindow::drawMacOSSettings() {
     }
 
     if (settingsui::beginRow("macos.bundle_identifier")) {
-        drawOverrideSetting("Bundle Identifier", "##MacOSBundleIdentifier", m_macOSBundleIdentifierBuffer, inheritedApplicationIdentifier(),
-            "CFBundleIdentifier. Empty means the shared identifier.");
+        drawOverrideSetting("Bundle Identifier", "##MacOSBundleIdentifier", m_macOSBundleIdentifierBuffer, prebuiltAppleIdentifier(),
+            "CFBundleIdentifier. Empty: a prebuilt build has the one shown, a source export Player's Application Identifier.");
         drawOverrideWarning(m_macOSBundleIdentifierBuffer, isAppleBundleIdentifierValid,
             "Use letters, digits and hyphens, for example com.company.my-game.");
     }
@@ -5736,8 +5754,8 @@ void ProjectSettingsWindow::drawIOSSettings() {
     }
 
     if (settingsui::beginRow("ios.bundle_identifier")) {
-        drawOverrideSetting("Bundle Identifier", "##IOSBundleIdentifier", m_iosBundleIdentifierBuffer, inheritedApplicationIdentifier(),
-            "CFBundleIdentifier. Empty means the shared identifier.");
+        drawOverrideSetting("Bundle Identifier", "##IOSBundleIdentifier", m_iosBundleIdentifierBuffer, prebuiltAppleIdentifier(),
+            "CFBundleIdentifier. Empty: a prebuilt build has the one shown, a source export Player's Application Identifier.");
         drawOverrideWarning(m_iosBundleIdentifierBuffer, isAppleBundleIdentifierValid,
             "Use letters, digits and hyphens, for example com.company.my-game.");
     }
@@ -7490,6 +7508,13 @@ bool ProjectSettingsWindow::applySettings() {
     }
     application.build = static_cast<unsigned int>(std::max(1, m_applicationBuild));
     application.allowInsecureHttp = m_allowInsecureHttp;
+    // one undoable step of its own: it decides which app a phone and a store see
+    if (m_identifierOnApple != application.identifierOnApple) {
+        auto* command = new ProjectSettingsValuesCmd(m_project, {{"player.identifier_on_apple", mcp::Json(m_identifierOnApple)}},
+                                                     "Change Use Identifier on iOS and macOS");
+        command->setNoMerge();
+        m_project->getProjectCommandHistory()->addCommand(command);
+    }
     // Microphone Usage Description: one undoable step of the project history (it decides what exports declare)
     {
         std::string usage = application.microphoneUsageDescription;

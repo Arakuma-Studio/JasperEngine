@@ -99,6 +99,15 @@ namespace jasperengine::editor {
             exporter.settings = project;
             return exporter.windowsVersionInfo();
         }
+        // what an iOS or macOS build, prebuilt or a source export, warns about its identifier
+        static std::vector<BuildWarning> appleIdentifierWarnings(Project* project, BuildPlatform platform, bool prebuilt) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.resetResult();
+            exporter.warnAppleIdentifier(platform, prebuilt);
+            return exporter.getResult().warnings;
+        }
 
         // the modules `project`'s settings allow (the most a game of it can need)
         static std::vector<std::string> settingsModules(const Project& project) { return Exporter::settingsModules(project, project); }
@@ -192,6 +201,24 @@ namespace jasperengine::editor {
             exporter.config.targetDir = targetDir;
             exporter.bundleCook = cook;
             const bool ok = (!cook || exporter.planAssetStripping()) && exporter.copyAssets();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
+        // the asset copy of an export of `mode` for `platform` whose build holds only `scenes`, cooked first as an
+        // export cooks them; the warnings it gave and its error
+        static bool copyAssetsFor(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, ExportMode mode, BuildPlatform platform,
+                                  const std::set<uint32_t>& scenes, std::vector<BuildWarning>& warnings, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = mode;
+            exporter.config.platform = platform;
+            exporter.config.assetsDir = project->getAssetsPath();
+            exporter.config.targetDir = targetDir;
+            exporter.resetResult();
+            if (!cook::SceneCooker::cookProject(project, exporter.cookedFiles, exporter.cookedPrefabs, error, &scenes)) return false;
+            const bool ok = exporter.copyAssets();
+            warnings = exporter.getResult().warnings;
             error = exporter.getProgress().errorMessage;
             return ok;
         }
