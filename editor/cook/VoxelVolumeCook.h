@@ -51,9 +51,8 @@ namespace jasperengine::editor::cook {
 
     // `name` is what an error calls the volume. False, with the reason, when it is over the target's
     // limit, does not read, or has a generator nothing here can evaluate. `warning` takes what the target's
-    // game will refuse to load for its memory: it ships all the same. `memoryBytes`: what
-    // the volume holds once loaded. Runs on the export's thread: the
-    // VoxelAssets base resolver is called there.
+    // game will refuse to load for its memory: it ships all the same. `memoryBytes`: what the
+    // volume holds once loaded. Runs on the export's thread: the VoxelAssets base resolver is called there.
     bool cookVoxelVolume(std::span<const uint8_t> source, const std::string& name, const VoxelCookOptions& options,
                          std::vector<uint8_t>& out, std::string& error, std::string* warning = nullptr, uint64_t* memoryBytes = nullptr);
     bool cookVoxelVolumeFile(const std::filesystem::path& source, const std::filesystem::path& destination, const std::string& name,
