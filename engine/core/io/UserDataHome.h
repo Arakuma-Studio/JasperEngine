@@ -32,6 +32,10 @@ namespace jasperengine::userdata {
     JASPERENGINE_API std::filesystem::path open(const Places& places);
     // Logs what open() had to say, once the log has its file (System::installLogSinks)
     JASPERENGINE_API void report();
+    // The id of a game that keeps its data:// in the per-user folder; "" for one that keeps it in the folder it is
+    // started in. compiledId: what a compiled build has built in (JASPERENGINE_APP_IDENTIFIER), "" in a prebuilt
+    // player, which goes by its game.json (PlatformConfig)
+    JASPERENGINE_API std::string perUserId(const std::string& compiledId);
     // The platform layers' call in such a game: its id, the per-user folder of that name ("" when the user
     // has none) and Places::game. Returns the path of data://, "." for the start folder. All paths are UTF-8
     JASPERENGINE_API std::string openForGame(const std::string& id, const std::string& folder, const std::string& gameFolder);

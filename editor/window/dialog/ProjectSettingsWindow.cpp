@@ -2090,7 +2090,7 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
                 ImGui::InputTextWithHint("##SaveFolder", Exporter::desktopDataIdentifier(*m_project, m_project->getName()).c_str(),
                                          m_saveFolderBuffer, sizeof(m_saveFolderBuffer));
-                endSettingsRow("Name of the folder in each player's user data where compiled desktop builds save. The first desktop build stores it, and it stays when the "
+                endSettingsRow("Name of the folder in each player's user data where compiled desktop builds save, and prebuilt ones with Save Location: User Folder. The first desktop build stores it, and it stays when the "
                                "identifier or the name changes. A change after a release leaves the players' saves in the old folder.");
                 if (m_saveFolderBuffer[0] && !isSaveFolderId(m_saveFolderBuffer)) {
                     textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "Use letters, digits, . - and _ only.");

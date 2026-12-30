@@ -8,6 +8,7 @@
 #include "PlatformConfig.h"
 #include "io/AtomicFile.h"
 #include "io/UserDataHome.h"
+#include "player/PlayerConfig.h"
 #include "save/SaveFormat.h"
 #include "save/SaveGameStore.h"
 
@@ -584,6 +585,27 @@ TEST(UserDataHome, OpensTheFolderOfTheGamesId){
     EXPECT_EQ(userdata::openForGame("Arcade", "", ""), ".") << "a user without a home folder";
     for (const char* none : {"", ".", ".."}) EXPECT_EQ(userdata::openForGame(none, folder, ""), ".") << none;
     platformConfig().userDataId = idBefore;
+}
+
+// Which games ask for the per-user folder at all: every compiled one, and of the prebuilt ones only those whose
+// project chose User Folder. A game whose project has not chosen (or is of an older editor) stays where it is
+TEST(UserDataHome, OnlyAChosenUserFolderMovesAPrebuiltGame){
+    PlatformConfig& platform = platformConfig();
+    const std::string idBefore = platform.userDataId, locationBefore = platform.saveLocation;
+    struct Case { const char *userData, *prebuilt; };
+    for (const Case& c : {Case{"", ""}, Case{R"(,"userData":{"id":"Arcade"})", ""}, Case{R"(,"userData":{"id":"Arcade","location":""})", ""},
+                          Case{R"(,"userData":{"id":"Arcade","location":"later"})", ""}, Case{R"(,"userData":{"location":"user"})", ""},
+                          Case{R"(,"userData":{"id":"Arcade","location":"user"})", "Arcade"}}) {
+        player::PlayerConfig game;
+        std::string error;
+        ASSERT_TRUE(player::PlayerConfig::parse(std::string(R"({"schemaVersion":2,"name":"Arcade")") + c.userData + "}", game, error)) << error;
+        platform.userDataId = game.userDataId;
+        platform.saveLocation = game.saveLocation;
+        EXPECT_EQ(userdata::perUserId(""), c.prebuilt) << c.userData;
+        EXPECT_EQ(userdata::perUserId("Arcade"), "Arcade") << c.userData << ": a compiled one, as ever";
+    }
+    platform.userDataId = idBefore;
+    platform.saveLocation = locationBefore;
 }
 
 // SaveGame itself: a named slot of the prebuilt build, started in a folder that is not the game's, read by the

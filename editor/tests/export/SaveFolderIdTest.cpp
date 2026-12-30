@@ -230,9 +230,11 @@ TEST_F(SaveFolderId, SaveLocationIsRemindedOfUntilItIsChosen) {
     const auto location = [&]() {
         editor::cook::GameConfigTarget target;
         target.fallbackName = "game";
+        const auto game = editor::cook::makeGameConfig(*project, target).toJson();
         player::PlayerConfig read;
         std::string error;
-        EXPECT_TRUE(player::PlayerConfig::fromJson(editor::cook::makeGameConfig(*project, target).toJson(), read, error)) << error;
+        EXPECT_TRUE(player::PlayerConfig::fromJson(game, read, error)) << error;
+        EXPECT_EQ(game.at("userData").contains("location"), !read.saveLocation.empty()) << "not chosen: the game.json of before the setting";
         return read.saveLocation;
     };
     for (const char* method : {"prebuilt", "compile", "auto"}) {

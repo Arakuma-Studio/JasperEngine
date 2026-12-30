@@ -189,9 +189,9 @@ std::string SystemMac::getAssetPath() {
 // Other builds (a project run from outside the editor, engine tests) keep the working directory.
 std::string SystemMac::getUserDataPath() {
 #ifdef JASPERENGINE_APP_IDENTIFIER
-    const std::string id = JASPERENGINE_APP_IDENTIFIER;
+    const std::string id = userdata::perUserId(JASPERENGINE_APP_IDENTIFIER);
 #else
-    const std::string id = platformConfig().saveLocation == "user" ? platformConfig().userDataId : std::string();
+    const std::string id = userdata::perUserId("");
 #endif
     if (id.empty()) return ".";
     static const std::string path = [&id]() {
