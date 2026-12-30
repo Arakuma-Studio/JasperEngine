@@ -27,6 +27,8 @@ device:
         render_scale: 1.0
       medium:
         render_scale: 1.0
+notices:
+  - id: device-quality-off
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true

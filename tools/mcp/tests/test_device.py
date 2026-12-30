@@ -193,7 +193,11 @@ async def test_device_simulation_in_play(ed: Editor):
         ed.check_eq((await ed.call("get_post_processing_status", scene=sid))["render_scale_applied"], 1.0)
         await check_cortao_quality(ed, "high", 16)
 
+        # a project setting: not while playing; the simulation applies again in the next Play
+        await ed.call("play", action="stop")
         await ed.call("set_project_settings", values={"quality.device_preset": "recommended"})
+        await ed.call("play", action="start", scene=sid)
+        await ed.call("focus_window", window="game")
         status = await scale_becomes(ed, sid, 0.5)
         ed.check_eq(status["render_scale_applied"], 0.5, "the renderer draws at Low's scale")
         info = await ed.call("get_device_info")

@@ -44,8 +44,6 @@ shaderKeys:
   - type: mesh
     properties: 2267776286728
   - type: blit
-  - type: blit
-    properties: 4096
   - type: htmlui
   - type: htmlui
     properties: 1

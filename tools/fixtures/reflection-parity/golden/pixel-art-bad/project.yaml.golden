@@ -10,6 +10,8 @@ palettes:
 pixelArt:
   enabled: true
 htmlUiMsaaSamples: 4
+notices:
+  - id: device-quality-off
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true

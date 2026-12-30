@@ -36,6 +36,4 @@ sceneType: scene_2d
 mainCamera: 0
 shaderKeys:
   - type: blit
-  - type: blit
-    properties: 4096
 entities: ~

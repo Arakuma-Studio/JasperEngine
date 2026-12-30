@@ -86,8 +86,6 @@ shaderKeys:
   - type: sky
   - type: depth
   - type: blit
-  - type: blit
-    properties: 4096
   - type: mesh
     properties: 1027
     customShader: library:decal#BLEND_ADDITIVE,DECAL_BLEND_ALPHA,VERTEX_COLOR

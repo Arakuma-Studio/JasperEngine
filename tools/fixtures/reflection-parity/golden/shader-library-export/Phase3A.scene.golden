@@ -80,8 +80,6 @@ shaderKeys:
   - type: depth
     properties: 268288
   - type: blit
-  - type: blit
-    properties: 4096
   - type: mesh
     properties: 1091
     customShader: library:depth_fade#BLEND_ADDITIVE,EDGE_FADE,FADE_BLEND_ADDITIVE,MASK,SOFT

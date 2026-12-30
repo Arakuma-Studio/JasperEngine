@@ -134,7 +134,8 @@ void ProjectNotices::load(const Project& project, int versionRead, const YAML::N
         if (!raised) continue;
         if (isPending(project, entry)) open.push_back(std::move(entry));
     }
-    for (const ProjectNotice* notice : unanswered(project)) Out::warning("%s", notice->text.c_str());
+    // told, not warned: nothing is wrong with the project
+    for (const ProjectNotice* notice : unanswered(project)) Out::info("%s", notice->text.c_str());
 }
 
 bool ProjectNotices::raise(const Project& project, const std::string& id, mcp::Json before) {
@@ -143,7 +144,7 @@ bool ProjectNotices::raise(const Project& project, const std::string& id, mcp::J
     std::pair<std::string, mcp::Json> entry(id, std::move(before));
     if (!isPending(project, entry)) return false;
     open.push_back(std::move(entry));
-    Out::warning("%s", notice->text.c_str());
+    Out::info("%s", notice->text.c_str());
     return true;
 }
 

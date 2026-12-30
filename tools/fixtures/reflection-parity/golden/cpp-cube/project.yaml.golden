@@ -10,6 +10,8 @@ foliageQuality:
   mobile: low
   web: low
 htmlUiMsaaSamples: 0
+notices:
+  - id: device-quality-off
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true
