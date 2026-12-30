@@ -364,6 +364,9 @@ namespace jasperengine::editor {
         // (main thread, the asset index ready); "" when nothing excluded is used
         std::string excludedReference() const;
         void warnExcludedLuaRequires(const fs::path& luaRoot);
+        // the build's note of the plugins/native data files copyLua() left out (below the Lua root), and a
+        // W-NATIVE-PLUGIN-DATA for each that a shipped script names in a string
+        void notePluginData(const std::vector<std::string>& files);
         ExportProgress progress;
         mutable std::mutex progressMutex;
         std::atomic<bool> cancelRequested{false};
@@ -707,6 +710,9 @@ namespace jasperengine::editor {
         // the project); Always Include Modules keeps no other (ModuleUsageDetector::alwaysIncluded)
         static std::vector<std::string> settingsModules(const Project& settings, const Project& project);
     private:
+        // a file of plugins/native that is no Lua script: the platform projects take it, never the game's
+        // content (its Lua mocks ship with the other scripts); absolute and projectRoot in one form
+        static bool isNativePluginData(const fs::path& absolute, const fs::path& projectRoot);
         // the per-file rules of the lua tree's walk (shipsProjectFile asks them too)
         static bool luaTreeTakes(const fs::path& absolute, const fs::path& relPath, const fs::path& projectRoot,
                                  bool luaRootIsProjectRoot, bool luaRootIsAssetsRoot);

@@ -2112,6 +2112,12 @@ bool editor::Exporter::leavesOutTopLevel(const fs::path& treeRoot, const fs::pat
     return !firstComponent.empty() && (Project::isNonAssetTopLevelDir(firstComponent) || isTestRootDir(testRoot, treeRoot / firstComponent));
 }
 
+bool editor::Exporter::isNativePluginData(const fs::path& absolute, const fs::path& projectRoot) {
+    if (isLuaSourceFile(absolute)) return false;
+    const fs::path rel = absolute.lexically_normal().lexically_relative(NativePlugins::root(projectRoot).lexically_normal());
+    return !rel.empty() && *rel.begin() != "..";
+}
+
 bool editor::Exporter::luaTreeTakes(const fs::path& absolute, const fs::path& relPath, const fs::path& projectRoot,
                                     bool luaRootIsProjectRoot, bool luaRootIsAssetsRoot) {
     // project support files that should not ship in the Lua directory, and metas (S04)
@@ -2143,7 +2149,8 @@ bool editor::Exporter::shipsProjectFile(const Project& project, const fs::path& 
     const fs::path testRoot = gametests::findRoot(projectRoot);
     fs::path rel;
     if (below(project.getLuaPath(), absolute, rel) && !leavesOutTopLevel(project.getLuaPath(), rel, testRoot) &&
-            luaTreeTakes(absolute, rel, projectRoot, canonicalLua == canonicalProject, canonicalLua == canonicalAssets)) {
+            luaTreeTakes(absolute, rel, projectRoot, canonicalLua == canonicalProject, canonicalLua == canonicalAssets) &&
+            !isNativePluginData(absolute, projectRoot)) {
         return true;
     }
     // the assets tree (copyAssets): never plugins/native (the platform projects take it), nor an editor script
@@ -5893,6 +5900,7 @@ bool editor::Exporter::copyLua() {
 
     const std::string filterPrefix = contentFilter.empty() ? std::string() : filterPrefixOf(luaSrc);
     bool failed = false;
+    std::vector<std::string> pluginData;
     const fs::path testRoot = gametests::findRoot(project->getProjectPath());
     walkTree(luaSrc, [&](const fs::directory_entry& entry, const fs::path& relPath, bool isDirectory, const fs::path& real) {
         // Skip hidden directories (starting with '.'), build directories and the test root
@@ -5914,6 +5922,13 @@ bool editor::Exporter::copyLua() {
             const std::string projectRelative = luaRoot.empty() ? relPath.generic_string() : luaRoot + "/" + relPath.generic_string();
             if (leftOutOfBuild(projectRelative, entry.path())) return TreeStep::Skip;
         }
+        if (isNativePluginData(entry.path(), walkedProject)) {
+            pluginData.push_back(FileUtils::pathToGenericUtf8(relPath));
+            // (an older editor's export copied it here)
+            if (removeStale(luaDst / relPath)) return TreeStep::Skip;
+            failed = true;
+            return TreeStep::Stop;
+        }
 
         if (!copyOrFail(entry.path(), luaDst / relPath)) {
             failed = true;
@@ -5929,7 +5944,42 @@ bool editor::Exporter::copyLua() {
         return false;
     }
     warnExcludedLuaRequires(luaSrc);
+    std::sort(pluginData.begin(), pluginData.end());
+    notePluginData(pluginData);
     return true;
+}
+
+void editor::Exporter::notePluginData(const std::vector<std::string>& files) {
+    if (files.empty()) return;
+    constexpr size_t kNamed = 5;
+    std::string names;
+    for (size_t i = 0; i < files.size() && i < kNamed; i++) names += (i ? ", " : "") + files[i];
+    if (files.size() > kNamed) names += ", +" + std::to_string(files.size() - kNamed) + " more";
+    const std::string note = "Data files of plugins/native are left out of the game's Lua folder: " + names +
+                             ". If a script reads one in the game, move it to a folder outside plugins/native";
+    Out::info("%s", note.c_str());
+    {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.notes.push_back(note);
+    }
+    // a script that names one whole in a string (a path put together at run time cannot be seen)
+    constexpr char STRING_ENDS[] = {'"', '\'', ']'};
+    std::set<std::string> unnamed(files.begin(), files.end());
+    for (const fs::path& script : luaExportedPaths) {
+        if (unnamed.empty()) return;
+        std::string text;
+        if (!isLuaSourceFile(script) || !assetio::readFile(getExportProjectRoot() / "lua" / script, text)) continue;
+        for (auto file = unnamed.begin(); file != unnamed.end();) {
+            const bool named = std::any_of(std::begin(STRING_ENDS), std::end(STRING_ENDS), [&](char end) { return text.find(*file + end) != std::string::npos; });
+            if (!named) {
+                ++file;
+                continue;
+            }
+            warn("W-NATIVE-PLUGIN-DATA", FileUtils::pathToGenericUtf8(script) + " names " + *file +
+                                             ", a data file of plugins/native, which is left out of the game: move it to a folder outside plugins/native and name it there");
+            file = unnamed.erase(file);
+        }
+    }
 }
 
 bool editor::Exporter::copyCppScripts() {

@@ -737,6 +737,11 @@ dynamic frameworks in `Frameworks/` beside the executable and the resource `.bun
 
 The editor's `.meta` files in `plugins/native` are neither listed, carried nor copied into a build.
 
+When the Lua folder is the project itself, the data files scripts can read (`.json`, `.txt`, ...) ship with
+them, but not those of `plugins/native`: the platform projects take them. The build's notes list the ones left
+out, and `W-NATIVE-PLUGIN-DATA` names a script with the path of one in a string. A data file that the game reads
+goes in a folder outside `plugins/native`. The plugins' Lua mocks ship with the other scripts.
+
 ## Privacy manifest (iOS and macOS)
 
 Every iOS and macOS build ships a privacy manifest, `PrivacyInfo.xcprivacy` (the app's root on
