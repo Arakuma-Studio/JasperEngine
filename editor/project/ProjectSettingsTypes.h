@@ -19,6 +19,7 @@
 #include <filesystem>
 #include <map>
 #include <set>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -180,9 +181,11 @@ namespace jasperengine::editor{
         // entitlement); empty, every Microphone call answers not_declared, the editor's Play too
         std::string microphoneUsageDescription;
         // The browser's echo cancellation, noise suppression and automatic volume on the web's
-        // microphone; every other platform records it unprocessed. A project that declared the
-        // microphone before this setting existed has it on (Stream), as its web game always did
-        bool microphoneVoiceProcessing = false;
+        // microphone; every other platform records it unprocessed. Empty: never chosen, a project
+        // that declared the microphone before this setting existed, whose web game always had them.
+        // Declaring the microphone chooses off (player.microphone_usage_description)
+        std::optional<bool> microphoneVoiceProcessing;
+        bool isMicrophoneVoiceProcessing() const { return microphoneVoiceProcessing.value_or(!microphoneUsageDescription.empty()); }
     };
 
     // Player > Resolution and Presentation, shared by every platform: Unity's Default

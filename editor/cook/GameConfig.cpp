@@ -213,6 +213,6 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.audioIosSession = audio.iosSessionCategory;
     // Player > Microphone Usage Description: set, the game may use the microphone on every platform
     game.audioMicrophone = !settings.settings().getApplicationSettings().microphoneUsageDescription.empty();
-    game.audioMicrophoneProcessing = settings.settings().getApplicationSettings().microphoneVoiceProcessing;
+    game.audioMicrophoneProcessing = settings.settings().getApplicationSettings().isMicrophoneVoiceProcessing();
     return game;
 }

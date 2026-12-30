@@ -85,8 +85,9 @@ Agent UX and Lua
 - **R24** `application.microphoneVoiceProcessing` (Player > Voice Processing), game.json
   `audio.microphoneVoiceProcessing`: off asks the browser for `echoCancellation`, `noiseSuppression` and
   `autoGainControl` off, so the web records what the other platforms do; on leaves them to the browser.
-  Off in a new project. A project.yaml or game.json with a microphone and without the key reads as on:
-  its web game recorded the processed sound (no version bump).
+  Declaring the microphone writes it off. A project.yaml or game.json with a microphone and without the key
+  reads as on, and a save keeps it absent until someone chooses: its web game recorded the processed sound (no
+  version bump).
 
 Data, exports and privacy
 - **R16** `application.microphoneUsageDescription` in project.yaml, optional, default empty (no

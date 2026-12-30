@@ -15,6 +15,7 @@
 #include "Stream.h"
 #include "System.h"
 #include "Workspace.h"
+#include "command/type/ProjectSettingsValuesCmd.h"
 #include "cook/GameConfig.h"
 #include "debug/ConsoleCommands.h"
 #include "net/Http.h"
@@ -365,34 +366,48 @@ TEST(GameConfig, VoiceProcessingStaysOnForOlderProjectsWithAMicrophone) {
     Project project;
     editor::cook::GameConfigTarget target;
     target.fallbackName = "game";
-    project.settings().getApplicationSettings().microphoneUsageDescription = "The pet repeats what you say.";
-    YAML::Node root = Stream::encodeProject(&project);
-    const auto processing = [&](const YAML::Node& node) {
+    ApplicationSettings& application = project.settings().getApplicationSettings();
+    const auto reopened = [](const YAML::Node& node) {
         Project loaded;
         Stream::decodeProject(&loaded, YAML::Load(YAML::Dump(node)), Workspace());
-        return loaded.settings().getApplicationSettings().microphoneVoiceProcessing;
+        return loaded.settings().getApplicationSettings();
     };
-    EXPECT_FALSE(processing(root)) << "a new project, saved and opened again";
-    root["application"].remove("microphoneVoiceProcessing");
-    EXPECT_TRUE(processing(root)) << "a project from before the setting";
-    root["application"].remove("microphoneUsageDescription");
-    EXPECT_FALSE(processing(root)) << "one that never had a microphone";
+    EXPECT_FALSE(reopened(Stream::encodeProject(&project)).isMicrophoneVoiceProcessing()) << "no microphone";
+
+    // a project from before the setting: on, and still never chosen after a save
+    application.microphoneUsageDescription = "The pet repeats what you say.";
+    const YAML::Node older = Stream::encodeProject(&project);
+    EXPECT_FALSE(older["application"]["microphoneVoiceProcessing"].IsDefined());
+    EXPECT_TRUE(reopened(older).isMicrophoneVoiceProcessing());
+    EXPECT_FALSE(reopened(older).microphoneVoiceProcessing.has_value());
+
+    // its declaration cleared and undone: still on
+    ProjectSettingsValuesCmd clear(&project, {{"player.microphone_usage_description", ""}}, "Clear");
+    ASSERT_TRUE(clear.execute());
+    clear.undo();
+    EXPECT_TRUE(application.isMicrophoneVoiceProcessing());
+
+    // a microphone declared now chooses off, and the file says so
+    application = ApplicationSettings();
+    std::string error;
+    ASSERT_TRUE(ProjectSettingsValuesCmd(&project, {{"player.microphone_usage_description", "The pet repeats what you say."}}, "Declare").execute());
+    EXPECT_FALSE(application.isMicrophoneVoiceProcessing());
+    EXPECT_FALSE(reopened(Stream::encodeProject(&project)).isMicrophoneVoiceProcessing());
 
     const player::PlayerConfig unprocessed = throughJson(editor::cook::makeGameConfig(project, target));
     EXPECT_FALSE(unprocessed.audioMicrophoneProcessing);
     player::applyAudio(unprocessed);
     EXPECT_FALSE(Microphone::isVoiceProcessing());
-    project.settings().getApplicationSettings().microphoneVoiceProcessing = true;
+    application.microphoneVoiceProcessing = true;
     player::applyAudio(throughJson(editor::cook::makeGameConfig(project, target)));
     EXPECT_TRUE(Microphone::isVoiceProcessing());
     Microphone::setDeclared(false);
     Microphone::setVoiceProcessing(false);
 
-    nlohmann::json older = unprocessed.toJson();
-    older["audio"].erase("microphoneVoiceProcessing");
+    nlohmann::json olderGame = unprocessed.toJson();
+    olderGame["audio"].erase("microphoneVoiceProcessing");
     player::PlayerConfig read;
-    std::string error;
-    ASSERT_TRUE(player::PlayerConfig::fromJson(older, read, error)) << error;
+    ASSERT_TRUE(player::PlayerConfig::fromJson(olderGame, read, error)) << error;
     EXPECT_TRUE(read.audioMicrophoneProcessing) << "a game.json from before the setting";
 }
 
