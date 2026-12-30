@@ -728,8 +728,10 @@ Scene* Engine::getLastScene(){
 bool Engine::advanceGameClocks(Scheduler& scheduler, double frameTime) {
     if (paused || simulationHeld || gameEventsPaused) return false;
     // a hit-stop freezes the game timers with the game delta
-    scheduler.advance(TimeDomain::Game, frameTime * timeScale * pixelart::HitStop::getWorldFactor());
-    scheduler.advance(TimeDomain::Unscaled, frameTime);
+    // (a fast time scale makes a long game delta of a short frame: no stall)
+    const bool stalled = frameTime > RepeatPace::STALL_SECONDS;
+    scheduler.advance(TimeDomain::Game, frameTime * timeScale * pixelart::HitStop::getWorldFactor(), stalled);
+    scheduler.advance(TimeDomain::Unscaled, frameTime, stalled);
     scheduler.advance(TimeDomain::Frames, 1.0);
     return true;
 }

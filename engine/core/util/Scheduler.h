@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -33,6 +34,26 @@ namespace jasperengine {
 
     class Scheduler;
 
+    // How many of the periods that ended in a frame a repeating timer runs (the Scheduler's and the
+    // scripts' invokeRepeating): all of them, so a slow device calls it as often as a fast one, up to
+    // MAX_RUNS a frame. A period under 1/60 s (a timer meant as "every frame") gets what 60 frames a
+    // second would have run. A stall, a frame longer than STALL_SECONDS, is one run.
+    class JASPERENGINE_API RepeatPace {
+    public:
+        static constexpr int MAX_RUNS = 8;
+        static constexpr double STALL_SECONDS = 0.25;
+
+        // the clock went on by a frame's delta
+        void advance(double delta, bool stalled);
+        // of a timer with `elapsed` periods (1 or more) due now
+        int runs(double period, uint64_t elapsed) const;
+
+    private:
+        double behind = 0.0;    // frames of 1/60 s, under one
+        int extra = 0;          // those this frame makes up, besides its own
+        bool stalled = false;
+    };
+
     // A scheduled task: copyable and weak (inert once the task is done or cancelled)
     struct TimerHandle {
         Scheduler* scheduler = nullptr;
@@ -47,7 +68,9 @@ namespace jasperengine {
 
     struct TimerOpts {
         uint32_t count = 0;               // every(): how many times (0: until cancelled)
-        bool catchUp = false;             // every(): after a stall, up to 8 missed periods at once
+        // every(), the periods that ended since the last run: unset, RepeatPace's; true, all of them, up
+        // to 8, after a stall too; false, one run
+        std::optional<bool> catchUp;
         uint64_t ownerKey = 0;            // cancelOwner / SubscriptionOwnerIndex::releaseOwner
         const char* debugName = nullptr;  // static text, for list_timers and crash reports
     };
@@ -93,8 +116,8 @@ namespace jasperengine {
     // Delayed and repeating calls on one owner thread, on the clocks of TimeDomain:
     // - work scheduled during process() runs no earlier than the next process() of its domain;
     // - equal due times run in the order they were scheduled;
-    // - a repeating task fires at most once per process() and keeps its phase (no burst
-    //   after a stall) unless catchUp;
+    // - a repeating task makes up the periods a slow frame passed (RepeatPace), once after a
+    //   stall, and keeps its phase; catchUp changes that;
     // - post() and schedules from other threads go through an inbox the owner thread takes
     //   at processPosted() (FIFO);
     // - while a CrashHook is set tasks run under the crash guard (a faulting one is
@@ -136,8 +159,10 @@ namespace jasperengine {
         // Owner thread: every task of the owner; returns how many
         size_t cancelOwner(uint64_t ownerKey);
 
-        // Owner thread
+        // Owner thread. The second form says whether the delta is a stall (the first: over
+        // RepeatPace::STALL_SECONDS)
         void advance(TimeDomain domain, double delta);
+        void advance(TimeDomain domain, double delta, bool stalled);
         double now(TimeDomain domain) const;
         // Runs the tasks of the domain due when it starts; returns how many ran
         size_t process(TimeDomain domain);
@@ -191,6 +216,7 @@ namespace jasperengine {
         std::vector<HeapEntry> heaps[TIME_DOMAIN_COUNT];
         std::vector<HeapEntry> deferred;       // scheduled during a process(): back after it
         double time[TIME_DOMAIN_COUNT] = {0};
+        RepeatPace pace[TIME_DOMAIN_COUNT];
         uint64_t nextSeq = 1;
         uint64_t ran = 0;                      // owner thread
         std::atomic<uint64_t> cancelledCount{0};
