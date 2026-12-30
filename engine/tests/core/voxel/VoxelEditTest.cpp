@@ -357,6 +357,37 @@ TEST(VoxelDeterminism, GoldenHash) {
     EXPECT_EQ(contentHash(store), 0x659ad177d96702d6ull) << std::hex << contentHash(store);
 }
 
+TEST(VoxelDeterminism, LargeShapesGoldenHash) {
+    // Shapes that cover whole blocks, on borders and across them. The constants were recorded with the
+    // code that visited every sample: what is done a block at a time must give its bytes.
+    Store store(desc(160, 128, 160, 4));
+    store.setBase(std::make_shared<FunctionBase>([](double x, double y, double z) { return (y - 70.0) * 0.5 + (x - z) * 0.03125; }));
+    std::vector<EditOp> ops;
+    ops.push_back(digOp(sphereShape(80.0, 64.0, 80.0, 48.0)));
+    ops.push_back(addOp(boxShape(40.0, 40.0, 40.0, 24.0, 24.0, 24.0), 5));
+    ops.back().shape.rotation = Quatd{0.8660254037844386, 0.0, 0.5, 0.0};
+    ops.push_back(digOp(capsuleShape(Vec3d{20.0, 30.0, 140.0}, Vec3d{140.0, 90.0, 30.0}, 27.5)));
+    ops.back().blend = 3.0;
+    EditOp paint;
+    paint.kind = EditKind::Paint;
+    paint.shape = sphereShape(64.0, 48.0, 64.0, 40.0);
+    paint.material = 9;
+    paint.weight = 0.6;
+    paint.falloff = 0.25;
+    ops.push_back(paint);
+    ops.push_back(addOp(boxShape(120.0, 100.0, 120.0, 32.0, 20.0, 32.0), 2));
+    EditOptions options;
+    options.debrisCount = 16;
+    const EditResult result = applyEdit(store, ops, options);
+    ASSERT_TRUE(result.ok);
+    EXPECT_EQ(contentHash(store), 0x21a075daa4ab9bc8ull) << std::hex << contentHash(store);
+    EXPECT_EQ(result.voxelsChanged, 1457748);
+    EXPECT_EQ(result.surfaceVoxelsChanged, 599048);
+    EXPECT_EQ(result.removedVolume, 430524.0);
+    EXPECT_EQ(result.addedVolume, 168524.0);
+    EXPECT_EQ(result.debrisPoints.size(), 16u);
+}
+
 TEST(VoxelSample, GetValueAtMatchesAnalytic) {
     Store store(desc(64, 64, 64, 1, BoundsMode::Closed, 0.5f));
     store.setBase(std::make_shared<FunctionBase>([](double, double y, double) { return y - 30.25; }));
