@@ -8,6 +8,7 @@
 
 #include "TempDir.h"
 #include "support/TestArchive.h"
+#include "util/FileUtils.h"
 #include "util/Sha256.h"
 
 #include <gtest/gtest.h>
@@ -21,6 +22,7 @@
 namespace MaliocSetupTest_cpp {
 
 using namespace jasperengine::editor::shadercost;
+using jasperengine::editor::FileUtils;
 using namespace jaspertest::archive;
 using jasperengine::test::TempDir;
 namespace fs = std::filesystem;
@@ -97,11 +99,12 @@ namespace {
 }
 
 TEST(MaliocSetup, StepsOfEachSystem) {
-    struct Case { const char* os; const char* arch; const char* package; const char* install; };
-    for (const Case& c : {Case{"windows", "x86_64", "Arm_Performance_Studio_2026.7_windows_x86-64.msi", "msiexec /i \"/home/ana/My Downloads/Arm_Performance_Studio_2026.7_windows_x86-64.msi\" /passive EULA=1"},
-                          Case{"macos", "arm64", "Arm_Performance_Studio_2026.7_macos_arm64.dmg", "hdiutil attach '/home/ana/My Downloads/Arm_Performance_Studio_2026.7_macos_arm64.dmg'"},
-                          Case{"linux", "x86_64", "Arm_Performance_Studio_2026.7_linux_x86-64.tgz",
-                               "/opt/jasper/jasperengine-editor shader-cost setup --package '/home/ana/My Downloads/Arm_Performance_Studio_2026.7_linux_x86-64.tgz'"}}) {
+    struct Case { const char* os; const char* arch; const char* package; const char* before; const char* after; };
+    for (const Case& c : {Case{"windows", "x86_64", "Arm_Performance_Studio_2026.7_windows_x86-64.msi", "msiexec /i \"", "\" /passive EULA=1"},
+                          Case{"macos", "arm64", "Arm_Performance_Studio_2026.7_macos_arm64.dmg", "hdiutil attach '", "'"},
+                          Case{"linux", "x86_64", "Arm_Performance_Studio_2026.7_linux_x86-64.tgz", "/opt/jasper/jasperengine-editor shader-cost setup --package '", "'"}}) {
+        // the separators of the computer the test runs on
+        const std::string command = c.before + FileUtils::pathToUtf8(placesOf().downloads / c.package) + c.after;
         const SetupInfo setup = maliocSetup({c.os, c.arch}, placesOf(), missing());
         EXPECT_FALSE(setup.ready);
         EXPECT_TRUE(setup.supported);
@@ -111,7 +114,7 @@ TEST(MaliocSetup, StepsOfEachSystem) {
         EXPECT_EQ(download.url, kMaliocDownloadPage);
         EXPECT_FALSE(download.done);
         EXPECT_NE(download.command.find(std::string("https://artifacts.tools.arm.com/arm-performance-studio/2026.7/") + c.package), std::string::npos) << download.command;
-        EXPECT_NE(stepOf(setup, "install").command.find(c.install), std::string::npos) << stepOf(setup, "install").command;
+        EXPECT_NE(stepOf(setup, "install").command.find(command), std::string::npos) << stepOf(setup, "install").command;
         EXPECT_EQ(stepOf(setup, "check").command, "/opt/jasper/jasperengine-editor shader-cost setup");
         // the user decides on the licence, before any step
         EXPECT_NE(setup.next.find("Ask the user"), std::string::npos) << setup.next;

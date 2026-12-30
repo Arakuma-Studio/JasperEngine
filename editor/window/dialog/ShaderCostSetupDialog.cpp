@@ -87,7 +87,7 @@ void ShaderCostSetupDialog::open(Project* project, const std::string& path, std:
 
 void ShaderCostSetupDialog::close() {
     m_isOpen = false;
-    m_nextLook.cancel();
+    scheduler().cancel(m_nextLook);
     if (m_check) m_check->cancel();
     m_check.reset();
     // an unpacking under way goes on: it ends by itself, and the next look finds it
