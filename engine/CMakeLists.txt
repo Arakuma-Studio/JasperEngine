@@ -503,8 +503,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                 ${USE_PTHREADS} \
                 ${ALLOW_MEMORY_GROWTH} \
                 ${USE_WEBGL2}"
-            # the pre-js files are read at link time: a change of one relinks
-            LINK_DEPENDS "${PLATFORM_ROOT}/crash_pre.js;${PLATFORM_ROOT}/user_data.js"
+            # the pre-js is read at link time: a change of it relinks
+            LINK_DEPENDS ${PLATFORM_ROOT}/crash_pre.js
         )
     endif()
 
@@ -3371,8 +3371,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     # edited script or asset relinks instead of shipping the previous bundle (appended after
     # PLATFORM_PROPERTIES, whose LINK_DEPENDS of the crash pre-js would replace them)
     if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
-        # the page (--shell-file) is read at link time too
-        set(EM_PRELOAD_DEPENDS ${PLATFORM_ROOT}/web/shell.html)
+        # the page (--shell-file) and the second pre-js are read at link time too
+        set(EM_PRELOAD_DEPENDS ${PLATFORM_ROOT}/web/shell.html ${PLATFORM_ROOT}/user_data.js)
         foreach(preloadDir assets lua content protected)
             if(EXISTS "${PROJECT_ROOT}/${preloadDir}")
                 jasperengine_glob_escape(preloadGlob "${PROJECT_ROOT}/${preloadDir}")
