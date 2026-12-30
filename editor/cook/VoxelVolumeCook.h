@@ -21,6 +21,10 @@
 #include <string>
 #include <vector>
 
+namespace jasperengine {
+    struct VoxelAsset;
+}
+
 namespace jasperengine::voxel {
     class BaseSource;
 }
@@ -53,6 +57,14 @@ namespace jasperengine::editor::cook {
                          std::vector<uint8_t>& out, std::string& error, std::string* warning = nullptr);
     bool cookVoxelVolumeFile(const std::filesystem::path& source, const std::filesystem::path& destination, const std::string& name,
                              const VoxelCookOptions& options, std::string& error, std::string* warning = nullptr);
+
+    // Why the target's game will not show a volume whose file in the build is `cooked`: over the memory the
+    // target has for voxels. "" when it loads it.
+    std::string voxelMemoryProblem(const std::string& name, std::span<const uint8_t> cooked, BuildPlatform target, const VoxelProjectSettings& settings);
+
+    // The same for a loaded volume, cooked here to know. A volume that cannot be too large is not cooked,
+    // and an unchanged one is cooked once.
+    std::string voxelMemoryProblem(const VoxelAsset& asset, bool keepGenerator, BuildPlatform target, const VoxelProjectSettings& settings);
 
     // The volumes (assets-relative) some component ships with runtimeGeneration on
     std::set<std::string> voxelVolumesGeneratedAtRuntime(const ModuleScan& scan);

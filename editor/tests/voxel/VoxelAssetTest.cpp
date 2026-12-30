@@ -12,6 +12,8 @@
 #include "asset/AssetTypes.h"
 #include "asset/EditedAssetFiles.h"
 #include "command/type/VoxelEditCmd.h"
+#include "cook/VoxelVolumeCook.h"
+#include "device/Device.h"
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
 #include "reload/HotReloadService.h"
@@ -183,6 +185,63 @@ TEST_F(VoxelAssetTest, FailedLoadRefusesToOverwrite) {
     EXPECT_NE(error.find(assetPath), std::string::npos) << error;
     saveSceneVoxelAssets(*project, *sceneProject);
     EXPECT_EQ(TestTempDir::read(assetFile()), garbage);
+}
+
+// A volume the open scene holds is loaded already, so Play as another platform asks before it takes its
+// copy: too heavy for that game, it is not shown, with the text of the build's warning
+TEST_F(VoxelAssetTest, PlayAsAPhoneLeavesOutWhatItsGameWould) {
+    addVolume();
+    fillWithNoise(*asset->store);
+    VoxelProjectSettings settings;
+    settings.cpuBudgetMB = 1;
+    project->settings().setVoxelSettings(settings);
+    system->update(0.0);
+    system->finishPendingWork();
+    ASSERT_FALSE(system->getGeneratedEntities(owner).empty());
+
+    // as this computer, Play shows it
+    system->setPaused(false);
+    system->update(0.0);
+    EXPECT_NE(system->getStore(owner), nullptr);
+    EXPECT_EQ(system->getError(owner), "");
+    system->setPaused(true);
+
+    DeviceSimulation android;
+    android.platform = jasperengine::Platform::Android;
+    project->applyDeviceSimulation(android);
+    system->setPaused(false);
+    system->update(0.0);
+    EXPECT_EQ(system->getStore(owner), nullptr);
+    EXPECT_TRUE(system->getGeneratedEntities(owner).empty());
+    EXPECT_FALSE(system->edit(owner, digAt(0), {}).ok);
+    voxel::SaveOptions save;
+    save.slotCount = 1;
+    save.generatorJson = voxel::generatorToJson(asset->generator);
+    cook::VoxelCookOptions options;
+    options.hasTarget = true;
+    options.target = BuildPlatform::Android;
+    options.settings = settings;
+    std::vector<uint8_t> cooked;
+    std::string error, warning;
+    ASSERT_TRUE(cook::cookVoxelVolume(voxel::saveVolumeFile(*asset->store, save), assetPath, options, cooked, error, &warning)) << error;
+    EXPECT_NE(warning, "");
+    EXPECT_EQ(system->getError(owner), warning);
+
+    // Stop: edit mode has it again
+    system->setPaused(true);
+    project->applyDeviceSimulation({});
+    system->update(0.0);
+    EXPECT_EQ(system->getStore(owner), asset->store.get());
+    EXPECT_EQ(system->getError(owner), "");
+
+    // with the memory Android has by itself it is shown there
+    project->settings().setVoxelSettings({});
+    project->applyDeviceSimulation(android);
+    system->setPaused(false);
+    system->update(0.0);
+    EXPECT_NE(system->getStore(owner), nullptr);
+    system->setPaused(true);
+    project->applyDeviceSimulation({});
 }
 
 TEST_F(VoxelAssetTest, ExternalChangeReloads) {
