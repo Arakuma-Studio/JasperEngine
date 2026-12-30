@@ -927,7 +927,7 @@ Recorded while implementing (`terrain/t4-worlds`). The code is what holds; each 
 - **R25: Follow follows the first Terrain World** (entity order) whose runtime runs; other Worlds a surface collects follow the Volume and 64-tile rules. Its focus is the World's Focus GameObject, else its camera, else a script's focus. The first bake round the focus is a Dirty bake (only tiles whose inputs differ from the loaded navmesh), then each step is an `updateTiles` over the box of the World tiles that come and go. A navmesh made by a Follow bake reserves a tile pool for the whole region (`NavBakeInput::reserveTiles`), so steps replace tiles in place and never rebuild the navmesh under its agents.
 - **R25: Follow bakes only the navmesh tiles within Radius where whole World tiles do not fit one navmesh.** The default surface on a default
   World (0.167 m voxels, 512 m tiles) was refused on every platform, since the pool must hold every World tile the Radius can touch.
-  `planFollow` decides from the settings alone, with the Inspector's tile size and not a web player's; where whole tiles fit, nothing changed.
+  `planFollow` decides from the settings alone; where whole tiles fit, nothing changed.
   The square it bakes has a margin of a quarter of the Radius (a navmesh tile at least) and moves once the focus has gone that far, so the
   Radius is covered whenever a step starts; `NavBakeInput::keep` holds the tiles a step leaves as they are.
   A surface added in the editor starts with a Radius of 80 m: at most 400 tiles on a default World, within the 512 of S75's mobile and web

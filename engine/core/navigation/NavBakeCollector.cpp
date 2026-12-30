@@ -1556,15 +1556,6 @@ Entity nav::followedTerrainWorld(Scene* scene) {
     return NULL_ENTITY;
 }
 
-namespace {
-
-    // the tile size the surface asks for, before configOf's limit on the web
-    int authoredTileCells(const NavMeshSurfaceComponent& surface) {
-        return std::clamp(surface.overrideTileSize ? surface.tileSize : 64, 16, 1024);
-    }
-
-}
-
 NavFrame NavBakeCollector::frameOf(Scene* scene, Entity surface) {
     NavFrame frame;
     if (const Transform* transform = scene->findComponent<Transform>(surface)) {
@@ -1591,7 +1582,7 @@ float NavBakeCollector::unitScaleOf(Scene* scene, const NavMeshSurfaceComponent&
 
 NavFollowPlan NavBakeCollector::followPlanOf(Scene* scene, const NavMeshSurfaceComponent& surface, float worldTileSize) {
     const NavBuildConfig config = configOf(scene, surface);
-    return planFollow(surface.followRadius, worldTileSize, config.cellSize, authoredTileCells(surface), config.tileSize);
+    return planFollow(surface.followRadius, worldTileSize, config.cellSize, config.tileSize);
 }
 
 bool NavBakeCollector::followPlanOf(Scene* scene, const NavMeshSurfaceComponent& surface, NavFollowPlan& plan) {
@@ -1611,13 +1602,7 @@ bool NavBakeCollector::followPlanOf(Scene* scene, const NavMeshSurfaceComponent&
 
 NavBuildConfig NavBakeCollector::configOf(Scene* scene, const NavMeshSurfaceComponent& surface) {
     const AgentTypeSettings agent = getSettings().agentTypeOrDefault(surface.agentType);
-    int tileSize = authoredTileCells(surface);
-#ifdef __EMSCRIPTEN__
-    // a web player bakes in tiles of at most 32 cells: every Recast pass of a tile then fits the
-    // main-thread slice of a single-threaded build (spec R23), and threaded web builds bake the
-    // same bytes. Baked assets keep the tile size they were baked with.
-    tileSize = std::min(tileSize, WEB_MAX_TILE_CELLS);
-#endif
+    const int tileSize = std::clamp(surface.overrideTileSize ? surface.tileSize : 64, 16, 1024);
     return NavBuildConfig::derive(agent, surface.plane, surface.overrideCellSize ? surface.cellSize : 0.0f, tileSize,
                                   surface.minRegionArea, surface.runtimeCarving, unitScaleOf(scene, surface));
 }

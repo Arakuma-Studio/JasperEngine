@@ -49,7 +49,7 @@ namespace {
 
 }
 
-NavFollowPlan nav::planFollow(float radius, float worldTileSize, float cellSize, int tileCells, int bakedTileCells) {
+NavFollowPlan nav::planFollow(float radius, float worldTileSize, float cellSize, int tileCells) {
     NavFollowPlan plan;
     // whole World tiles: the pool covers the region wherever it goes, with a navmesh tile to spare a side
     const auto whole = [&](float tileSize) {
@@ -57,15 +57,14 @@ NavFollowPlan nav::planFollow(float radius, float worldTileSize, float cellSize,
         return side * side;
     };
     const float tileSize = cellSize * (float)tileCells;
-    const float bakedTileSize = cellSize * (float)bakedTileCells;
-    if (navFollowPoolFits(whole(tileSize), tileCells)) {
-        plan.reserveTiles = whole(bakedTileSize);
+    plan.reserveTiles = whole(tileSize);
+    if (navFollowPoolFits(plan.reserveTiles, tileCells)) {
         return plan;
     }
     plan.nearOnly = true;
     plan.step = navFollowStep(radius, tileSize);
     plan.reach = radius + plan.step;
-    plan.reserveTiles = navFollowTiles(plan.reach, bakedTileSize);
+    plan.reserveTiles = navFollowTiles(plan.reach, tileSize);
     if (navFollowFits(radius, cellSize, tileCells))
         return plan;
 

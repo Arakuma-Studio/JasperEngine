@@ -58,8 +58,7 @@ namespace jasperengine::nav {
     };
 
     // What a Follow surface bakes round its focus. Its settings and the World's tile size alone
-    // decide it, never where the focus is, so it stays the same all through a walk; and the tile size
-    // set in the Inspector does, not a web player's smaller one, so it is the same on every platform.
+    // decide it, never where the focus is, so it stays the same all through a walk.
     struct NavFollowPlan {
         // only the navmesh tiles round the focus: whole World tiles do not fit one navmesh
         bool nearOnly = false;
@@ -73,8 +72,7 @@ namespace jasperengine::nav {
         // neither fits: what is too large, and the values that would do
         std::string error;
     };
-    // tileCells: the surface's own tile size, bakedTileCells: this platform's (NavBuildConfig::tileSize)
-    JASPERENGINE_API NavFollowPlan planFollow(float radius, float worldTileSize, float cellSize, int tileCells, int bakedTileCells);
+    JASPERENGINE_API NavFollowPlan planFollow(float radius, float worldTileSize, float cellSize, int tileCells);
 
     // What a surface keeps of its Terrain Worlds between collections
     struct JASPERENGINE_API NavWorldContext {

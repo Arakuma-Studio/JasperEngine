@@ -221,7 +221,7 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
             child.indent = true;
             child.intMin = 16;
             child.intMax = 1024;
-            child.help = "Voxels per tile side (carving: at most 255)";
+            child.help = "Voxels per tile side (carving: at most 255). A web build without threads bakes tiles over 64 with hitches";
             propertyRow(RowPropertyType::Int, cpType, "tileSize", "Tile Size", sceneProject, entities, child);
         }
         RowSettings regions = settingsAdvanced;
@@ -331,6 +331,13 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
                                          "(Advanced) to radius / 3.";
                 editor::inspectornotes::warning(text);
                 infoRow("estimateVoxels", text);
+            }
+            // (it always bakes in the game, whose web build without threads cuts a tile's slowest pass no finer)
+            if (tileSize > 64 && surface.followTerrainWorldFocus) {
+                const std::string text = "Tiles over 64 voxels take longer than the Web Bake Budget: a web build without threads "
+                                         "hitches while it bakes them. Lower the Tile Size to 64.";
+                editor::inspectornotes::warning(text);
+                infoRow("estimateWebTiles", text);
             }
             const std::string budget = navTileBudgetWarning(tiles, surface.followTerrainWorldFocus);
             if (!budget.empty()) {

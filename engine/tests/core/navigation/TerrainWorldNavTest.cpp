@@ -502,49 +502,42 @@ TEST_F(TerrainWorldNavOneThread, FollowRebakes) {
 
 // ---- Radius: what one navmesh holds decides what a Follow surface bakes
 
-TEST(TerrainWorldNavPlan, SettingsDecideAndEveryPlatformAgrees) {
+TEST(TerrainWorldNavPlan, SettingsDecide) {
     const auto pool = [](const nav::NavFollowPlan& plan, int cells) {
         return nav::checkPolyRefBits(plan.reserveTiles, nav::NavBuildConfig::maxPolysOf(cells)).empty();
     };
-    // a web player bakes smaller tiles of the same voxels: the same choice, and its pool fits as well
     for (const float radius : {0.0f, 20.0f, 60.0f, 128.0f, 187.0f, 250.0f, 400.0f}) {
         for (const float worldTile : {64.0f, 256.0f, 512.0f, 1024.0f}) {
             for (const float cell : {0.1f, 0.5f / 3.0f, 0.3f, 0.5f, 1.0f}) {
                 for (const int cells : {32, 48, 64, 128, 256}) {
                     SCOPED_TRACE(testing::Message() << radius << " m, World tiles " << worldTile << " m, voxels " << cell << " m, tiles " << cells);
-                    const nav::NavFollowPlan desktop = nav::planFollow(radius, worldTile, cell, cells, cells);
-                    const nav::NavFollowPlan web = nav::planFollow(radius, worldTile, cell, cells, nav::WEB_MAX_TILE_CELLS);
-                    EXPECT_EQ(desktop.nearOnly, web.nearOnly);
-                    EXPECT_EQ(desktop.reach, web.reach);
-                    EXPECT_EQ(desktop.step, web.step);
-                    EXPECT_EQ(desktop.error, web.error);
-                    if (!desktop.error.empty()) continue;
-                    EXPECT_TRUE(pool(desktop, cells));
-                    EXPECT_TRUE(pool(web, nav::WEB_MAX_TILE_CELLS));
-                    if (desktop.nearOnly) {
-                        EXPECT_GE(desktop.reach, radius + desktop.step) << "all of the Radius is baked when a step starts";
+                    const nav::NavFollowPlan plan = nav::planFollow(radius, worldTile, cell, cells);
+                    if (!plan.error.empty()) continue;
+                    EXPECT_TRUE(pool(plan, cells));
+                    if (plan.nearOnly) {
+                        EXPECT_GE(plan.reach, radius + plan.step) << "all of the Radius is baked when a step starts";
                     }
                 }
             }
         }
     }
     // whole World tiles where they fit, as ever
-    const nav::NavFollowPlan whole = nav::planFollow(20.0f, 64.0f, 0.5f, 32, 32);
+    const nav::NavFollowPlan whole = nav::planFollow(20.0f, 64.0f, 0.5f, 32);
     EXPECT_FALSE(whole.nearOnly);
     EXPECT_EQ(whole.reserveTiles, 13 * 13);
     // an untouched surface on an untouched World
-    const nav::NavFollowPlan defaults = nav::planFollow(128.0f, 512.0f, 0.5f / 3.0f, 64, 64);
+    const nav::NavFollowPlan defaults = nav::planFollow(128.0f, 512.0f, 0.5f / 3.0f, 64);
     EXPECT_TRUE(defaults.nearOnly);
     EXPECT_EQ(defaults.error, "");
 
     // neither fits: the values it names are the first that do
-    const nav::NavFollowPlan large = nav::planFollow(400.0f, 512.0f, 0.5f / 3.0f, 64, 64);
+    const nav::NavFollowPlan large = nav::planFollow(400.0f, 512.0f, 0.5f / 3.0f, 64);
     EXPECT_EQ(large.error, "Surface too large: a Radius of 400 m has too many voxels of 0.167 m for one navmesh; set Radius to 187 m or less, or "
                            "Voxel Size to 0.36 m or more");
-    EXPECT_EQ(nav::planFollow(187.0f, 512.0f, 0.5f / 3.0f, 64, 64).error, "");
-    EXPECT_NE(nav::planFollow(188.0f, 512.0f, 0.5f / 3.0f, 64, 64).error, "");
-    EXPECT_EQ(nav::planFollow(400.0f, 512.0f, 0.36f, 64, 64).error, "");
-    EXPECT_NE(nav::planFollow(400.0f, 512.0f, 0.35f, 64, 64).error, "");
+    EXPECT_EQ(nav::planFollow(187.0f, 512.0f, 0.5f / 3.0f, 64).error, "");
+    EXPECT_NE(nav::planFollow(188.0f, 512.0f, 0.5f / 3.0f, 64).error, "");
+    EXPECT_EQ(nav::planFollow(400.0f, 512.0f, 0.36f, 64).error, "");
+    EXPECT_NE(nav::planFollow(400.0f, 512.0f, 0.35f, 64).error, "");
 }
 
 // A surface whose whole World tiles fit one navmesh bakes what it did before Radius could cut them:
