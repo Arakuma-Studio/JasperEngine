@@ -578,7 +578,8 @@ namespace {
 
     // a 2048 x 2048 opaque PNG whose every pixel has red 200 (green and blue vary, so it does not
     // compress to nothing and its decode costs what a real one does)
-    std::string writeLargePng(const test::TempDir& dir, const std::string& name, int size = 2048){
+    std::string writeLargePng(const test::TempDir& dir, const std::string& name){
+        const int size = 2048;
         std::vector<uint8_t> rgba((size_t)size * size * 4);
         uint32_t seed = 12345u;
         for (size_t i = 0; i < (size_t)size * size; i++){
@@ -790,12 +791,12 @@ TEST_F(RenderRendererGpu, DecodedImagesUploadWithinTheFrameBudget){
     ASSERT_TRUE(test.renderUntilDrawn());
 
     constexpr uint64_t IMAGES = 3;
-    constexpr uint64_t IMAGE_BYTES = 256ull * 256ull * 4ull;
+    constexpr uint64_t IMAGE_BYTES = 2048ull * 2048ull * 4ull;
     std::string body;
     std::vector<std::shared_ptr<HtmlUIImageCache::Reference>> images;
     for (uint64_t i = 0; i < IMAGES; i++){
         HtmlUIImageCache::Request request;
-        request.path = writeLargePng(dir, "budget" + std::to_string(i) + ".png", 256);
+        request.path = writeLargePng(dir, "budget" + std::to_string(i) + ".png");
         body += "<img src=\"" + request.path + "\"/>";
         images.push_back(cache.acquire(request));
         ASSERT_TRUE(images.back());
