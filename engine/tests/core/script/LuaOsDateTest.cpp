@@ -96,7 +96,9 @@ TEST(LuaOsDate, TakesTheSameYearsOnEverySystem){
     EXPECT_EQ(run("return os.difftime(os.time{year = 1950, month = 1, day = 2}, os.time{year = 1950, month = 1, day = 1})"), "86400.0");
     // past the years an int holds
     EXPECT_EQ(run("return tostring(pcall(os.date, '!%Y', 67768036191676800))"), "false");
-    EXPECT_EQ(run("return tostring(pcall(os.date, '!%Y', math.mininteger))"), "false");
+    for (const char* time : {"math.mininteger", "math.maxinteger"})
+        for (const char* format : {"!%Y", "%Y"})
+            EXPECT_EQ(run(std::string("return tostring(pcall(os.date, '") + format + "', " + time + "))"), "false") << time;
     EXPECT_EQ(run("return tostring(pcall(os.time, {year = 2147483647 + 1900, month = 12, day = 40}))"), "false");
     lua_close(L);
 }

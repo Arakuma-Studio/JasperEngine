@@ -369,11 +369,13 @@ static lua_Integer l_daystomonth (lua_Integer year, int month) {
 /* the UTC date of any time; 0 when its year is no 'int' */
 static int l_utcdate (lua_Integer t, struct tm *r) {
   lua_Integer days = l_floordiv(t, DAYSECONDS);
-  int seconds = (int)(t - days * DAYSECONDS);
+  int seconds = (int)(t % DAYSECONDS);
   lua_Integer year = l_floordiv(days, 146097) * 400 + 1970;
   int month = 11;
   time_t zero = 0;
   struct tm zerotm;
+  if (seconds < 0)
+    seconds += DAYSECONDS;
   *r = *l_gmtime(&zero, &zerotm);  /* what a system adds to 'tm' */
   year += l_floordiv(days - l_daystomonth(year, 0), 366);
   while (l_daystomonth(year + 1, 0) <= days)
@@ -421,7 +423,7 @@ static int l_localdate (lua_Integer t, struct tm *r) {
         stm->tm_year + (year - like) > INT_MAX)
       return 0;
     *r = *stm;
-    r->tm_year += (int)(year - like);
+    r->tm_year = (int)(r->tm_year + (year - like));
     return 1;
   }
   if (stm != r)
@@ -458,7 +460,10 @@ static int l_maketime (struct tm *date, lua_Integer *t) {
     shift = (l_daystomonth(year, 0) - l_daystomonth(l_likeyear(year), 0)) * DAYSECONDS;
     l_utcdate(seconds - shift, &tried);
     tried.tm_isdst = isdst;
-    *t = (lua_Integer)mktime(&tried) + shift;
+    st = mktime(&tried);
+    if (st == (time_t)-1)  /* that year is no 1969: a failure */
+      return 0;
+    *t = (lua_Integer)st + shift;
     return l_localdate(*t, date);
   }
   *date = tried;
