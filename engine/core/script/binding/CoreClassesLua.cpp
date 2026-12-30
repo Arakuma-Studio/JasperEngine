@@ -27,6 +27,7 @@
 #include <climits>
 #include <cmath>
 #include "Log.h"
+#include "util/PlatformRules.h"
 #include "util/SubscriptionOwnerIndex.h"
 #include "debug/DebugOverlay.h"
 #include "debug/DebugStats.h"
@@ -254,6 +255,45 @@ static int luaScreenSetExtraInsets(lua_State* L){
     return 0;
 }
 
+// The engine calls the on-screen keyboard itself for every text field, so a script's call says here,
+// not in System, that the platform has none
+static void noteWithoutEffect(const char* name){
+    if (!PlatformSupport::supports(name, Engine::getPlatform())) PlatformSupport::noteNoEffect(name);
+}
+
+// lua_CFunction: the value of global[name], nil for a name the global does not have
+static int luaReadMember(lua_State* L){
+    lua_gettable(L, 1);
+    return 1;
+}
+
+// System.supports(name): whether the platform the game runs on has a function or property, by its
+// Lua name ("Engine.setMousePosition"; a System function without "System."). True for one every
+// platform has; false and a warning for a name that does not exist
+static int luaSystemSupports(lua_State* L){
+    const char* name = luaL_checkstring(L, 1);
+    if (PlatformSupport::find(name)){
+        lua_pushboolean(L, PlatformSupport::supports(name, Engine::getPlatform()));
+        return 1;
+    }
+    const char* dot = strchr(name, '.');
+    if (dot) lua_pushlstring(L, name, (size_t)(dot - name));
+    else lua_pushliteral(L, "System");
+    lua_pushglobaltable(L);
+    lua_insert(L, -2);
+    lua_rawget(L, -2);
+    bool exists = false;
+    if (lua_istable(L, -1)){
+        lua_pushcfunction(L, luaReadMember);
+        lua_insert(L, -2);
+        lua_pushstring(L, dot ? dot + 1 : name);
+        exists = lua_pcall(L, 2, 1, 0) == LUA_OK && !lua_isnil(L, -1);
+    }
+    if (!exists) Log::warn("System.supports(\"%s\"): there is no such function or property", name);
+    lua_pushboolean(L, exists);
+    return 1;
+}
+
 // System.showVirtualKeyboard(text [, options]): options {keyboard, enterKey, autocapitalize,
 // autocorrect, secure, multiline, maxLength} with the HTML attribute values (text-entry R6);
 // without options the platform's plain keyboard, as before
@@ -308,6 +348,7 @@ static int luaSystemShowVirtualKeyboard(lua_State* L){
     }
     bool hadInvalid = false;
     const std::wstring text = StringUtils::utf8ToWString(utf8, hadInvalid);
+    noteWithoutEffect("System.showVirtualKeyboard");
     if (withOptions)
         System::instance().showVirtualKeyboard(text, traits);
     else
@@ -326,6 +367,7 @@ static int luaSystemUpdateVirtualKeyboardText(lua_State* L){
     const std::wstring text = StringUtils::utf8ToWString(utf8, hadInvalid);
     const int length = (int)StringUtils::decodeUtf8ToCodepoints(utf8, hadInvalid).size();
     const int caret = caretGiven ? std::clamp((int)caretArg, 0, length) : length;
+    noteWithoutEffect("System.updateVirtualKeyboardText");
     Engine::resetTextInputState(utf8, (size_t)caret);
     System::instance().updateVirtualKeyboardText(text, caret, caret);
     return 0;
@@ -5693,7 +5735,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticFunction("getScreenHeight", [] () { return System::instance().getScreenHeight(); })
         .addStaticFunction("showVirtualKeyboard", &luaSystemShowVirtualKeyboard)
         .addStaticFunction("updateVirtualKeyboardText", &luaSystemUpdateVirtualKeyboardText)
-        .addStaticFunction("hideVirtualKeyboard", [] () { System::instance().hideVirtualKeyboard(); })
+        .addStaticFunction("hideVirtualKeyboard", [] () { noteWithoutEffect("System.hideVirtualKeyboard"); System::instance().hideVirtualKeyboard(); })
         .addStaticFunction("setClipboardText", [] (const std::string& text) { System::instance().setClipboardText(text); })
         .addStaticFunction("getClipboardText", [] () { return System::instance().getClipboardText(); })
         .addStaticFunction("isTouchDevice", [] () { return System::instance().isTouchDevice(); })
@@ -5778,6 +5820,8 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticFunction("getDeviceType", [] () { return System::instance().getDeviceType(); })
         .addStaticFunction("getSystemMemorySize", [] () { return System::instance().getSystemMemorySize(); })
         .addStaticFunction("getProcessorCount", [] () { return System::instance().getProcessorCount(); })
+        // whether this platform has a function or property that only some have (lua-api.md 2.5.3)
+        .addStaticFunction("supports", &luaSystemSupports)
         .addStaticFunction("isEditor", [] () { return System::instance().isEditor(); })
         .addStaticFunction("getInternetReachability", [] () { return System::instance().getInternetReachability(); })
         // Handheld.Vibrate: 400 ms by default (Unity's length); iOS ignores the length
@@ -5811,7 +5855,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("tierApplied", &Device::isTierApplied)
         // whether the tier is the project's Forced Tier (Project Settings > Quality), not the detected one
         .addStaticProperty("tierForced", &Device::isTierForced)
-        // the platform's thermal state (ThermalState); Nominal on desktops and the web
+        // the platform's thermal state (ThermalState); Nominal on Windows, Linux and the web
         .addStaticProperty("thermalState", &Device::getThermalState)
         // the GPU quirks in effect: the names of the driver workarounds this device runs with
         // (read-only: a quirk changes how a frame is made, never what it shows)

@@ -259,12 +259,13 @@ WEB_LANE_INPUTS = ("engine/*", "libs/*", "CMakeLists.txt", "CMakePresets.json", 
                    "tools/build.sh", "tools/web/*", "tools/textures/runtime_size.py", "tools/ci/check-presets.sh")
 ANDROID_LANE_INPUTS = ("engine/*", "libs/*", "CMakeLists.txt", "CMakePresets.json", "docker/android.Dockerfile",
                        "tools/build.sh", "tools/android*", "tools/ci/android_*", "tools/ci/check_android_image.sh",
-                       "tools/ci/check_gradle_warnings.py")
+                       "tools/ci/check_gradle_warnings.py", "tools/ci/check_armv7_isa.py")
 # windows builds the editor + engine + compile-smoke + unit tests; pure Python/MCP-test/Linux-tool PRs skip it.
 WINDOWS_LANE_INPUTS = ("engine/*", "editor/*", "libs/*", "CMakeLists.txt", "CMakePresets.json",
                        "CopyEditorEngine.cmake", "docs/mcp/guide/*", "docs/unity-glossary.md", "docs/editor/*",
                        "NOTICE.md", "LICENSE", "tools/lua_api/*", "tools/ci/windows.sh", "tools/ci/platform-common.sh",
                        "tools/ci/check-notices.py", "tools/ci/check-windows-imports.py", "tools/ci/check-call-cli.py",
+                       "tools/ci/check-editor-start.py", "tools/ci/check-console-launcher.py",
                        "tools/ci/compile-smoke.sh", "tools/fixtures/post-processing/*", "tools/ci/gtest-gate.py",
                        "tools/ci/unit_split.py", ".github/actions/report/*", ".github/actions/ccache-*")
 # windows engine-glcore builds `cmake -S engine` + core tests (which also compiles editor/procmat/*): an

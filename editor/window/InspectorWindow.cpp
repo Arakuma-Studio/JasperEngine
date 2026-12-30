@@ -295,6 +295,7 @@ static std::vector<editor::EnumEntry>& entriesTransparencyMode = *editor::Inspec
 static std::vector<editor::EnumEntry>& entriesCapsuleCastShadows = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCapsuleCastShadows);
 static std::vector<editor::EnumEntry>& entriesCapsuleDirection = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCapsuleDirection);
 // render-target framebuffers have no mipmaps, so only the non-mipmap filters apply
+static std::vector<editor::EnumEntry>& entriesFieldOfViewAxis = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kFieldOfViewAxis);
 static std::vector<editor::EnumEntry>& entriesCameraUpdateMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kCameraUpdateMode);
 static std::vector<editor::EnumEntry>& entriesAudioAttenuation = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kAudioSourceAttenuation);
 static std::vector<editor::EnumEntry>& entriesUIDocumentRenderMode = *editor::InspectorWindow::enumEntries(editor::reflect::enums::kUIDocumentRenderMode);
@@ -4601,7 +4602,8 @@ void editor::InspectorWindow::drawCameraComponent(ComponentType cpType, ScenePro
     Scene* scene = sceneProject->scene;
     CameraComponent& camera = scene->getComponent<CameraComponent>(entities[0]);
 
-    float firstColSize = std::max({getLabelSize("Auto Resize"), getLabelSize("Culling Mask"), getLabelSize("Transparency Mode")});
+    float firstColSize = std::max({getLabelSize("Auto Resize"), getLabelSize("Culling Mask"), getLabelSize("Transparency Mode"),
+                                   getLabelSize("Field of View Axis")});
 
     beginTable(cpType, firstColSize);
 
@@ -4625,6 +4627,13 @@ void editor::InspectorWindow::drawCameraComponent(ComponentType cpType, ScenePro
         fovSettings.format = "%.3f";
         fovSettings.stepSize = 0.01f;
         propertyRow(RowPropertyType::Float, cpType, "yfov", "Y FOV", sceneProject, entities, fovSettings);
+
+        RowSettings axisSettings;
+        axisSettings.enumEntries = &entriesFieldOfViewAxis;
+        axisSettings.help = "What a screen of another shape than the project's Canvas Size keeps. Vertical: the height, so a wider "
+                            "screen shows more at the sides. Horizontal: the width. Both Visible: all that the project's shape "
+                            "shows, and more on one side.";
+        propertyRow(RowPropertyType::Enum, cpType, "fovAxis", "Field of View Axis", sceneProject, entities, axisSettings);
 
         propertyRow(RowPropertyType::Float, cpType, "aspect", "Aspect", sceneProject, entities, defaultSettings);
     }

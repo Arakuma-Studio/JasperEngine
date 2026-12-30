@@ -168,6 +168,15 @@ jobs:
       # docs/specs/content-bundles.md R60: no symbol table, debug section or engine export in a release runtime's binaries
       - name: Release binaries without symbols (R60)
         run: tools/ci/logged.sh "players-linux-$PLAYER_BACKENDS-stripped" "python3 -I tools/ci/check_stripped.py build/players/archives"
+      # what player-hashes needs of them, so that it does not download them
+      - name: The archives' ids, sizes and SHA-256
+        run: tools/ci/logged.sh "players-linux-$PLAYER_BACKENDS-record" "python3 -I tools/players/write_hashes.py build/players/archives build/enginelibs/archives --version $JASPERENGINE_VERSION --record build/archive-records/linux-$PLAYER_BACKENDS.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-records-linux-${{ matrix.backend }}
+          path: build/archive-records/*.json
+          if-no-files-found: error
+          retention-days: 14
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP
       # shards download them alone (every packager writes them into build/enginelibs/archives)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -223,6 +232,15 @@ jobs:
           PLAYER_PLATFORM=web PLAYER_FLAVOURS='$PLAYER_FLAVOURS' PLAYER_ZIP=1 ENGINELIB=1 tools/build.sh players"
       - name: The engine library archives' checks (S102 AC2)
         run: tools/ci/logged.sh players-web-enginelib-check 'tools/ci/enginelib_check.sh --no-coverage build/enginelibs/archives build/players/archives'
+      # what player-hashes needs of them, so that it does not download them
+      - name: The archives' ids, sizes and SHA-256
+        run: tools/ci/logged.sh "players-web-record" "python3 -I tools/players/write_hashes.py build/players/archives build/enginelibs/archives --version $JASPERENGINE_VERSION --record build/archive-records/web.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-records-web
+          path: build/archive-records/*.json
+          if-no-files-found: error
+          retention-days: 14
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP
       # shards download them alone (every packager writes them into build/enginelibs/archives)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -292,6 +310,15 @@ jobs:
       # docs/specs/content-bundles.md R60: every library of a release runtime stripped, the engine's exporting the JNI entry points alone
       - name: Release binaries without symbols (R60)
         run: tools/ci/logged.sh "players-android-$PLAYER_VARIANTS-stripped" "python3 -I tools/ci/check_stripped.py build/players/archives"
+      # what player-hashes needs of them, so that it does not download them
+      - name: The archives' ids, sizes and SHA-256
+        run: tools/ci/logged.sh "players-android-$PLAYER_VARIANTS-record" "python3 -I tools/players/write_hashes.py build/players/archives build/enginelibs/archives --version $JASPERENGINE_VERSION --record build/archive-records/android-$PLAYER_VARIANTS.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-records-android-${{ matrix.variant }}
+          path: build/archive-records/*.json
+          if-no-files-found: error
+          retention-days: 14
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP
       # shards download them alone (every packager writes them into build/enginelibs/archives)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -379,6 +406,17 @@ jobs:
         env:
           BACKEND: ${{ matrix.backend }}
         run: tools/ci/logged.sh "players-windows-$BACKEND-stripped" "python -I tools/ci/check_stripped.py build/players/archives"
+      # what player-hashes needs of them, so that it does not download them
+      - name: The archives' ids, sizes and SHA-256
+        env:
+          BACKEND: ${{ matrix.backend }}
+        run: tools/ci/logged.sh "players-windows-$BACKEND-record" "python -I tools/players/write_hashes.py build/players/archives build/enginelibs/archives --version $JASPERENGINE_VERSION --record build/archive-records/windows-$BACKEND.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-records-windows-${{ matrix.backend }}
+          path: build/archive-records/*.json
+          if-no-files-found: error
+          retention-days: 14
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP
       # shards download them alone (every packager writes them into build/enginelibs/archives)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -457,6 +495,17 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
         run: tools/ci/logged.sh "players-apple-$TARGET-stripped" "python3 -I tools/ci/check_stripped.py build/players/archives"
+      # what player-hashes needs of them, so that it does not download them
+      - name: The archives' ids, sizes and SHA-256
+        env:
+          TARGET: ${{ matrix.target }}
+        run: tools/ci/logged.sh "players-apple-$TARGET-record" "python3 -I tools/players/write_hashes.py build/players/archives build/enginelibs/archives --version $JASPERENGINE_VERSION --record build/archive-records/apple-$TARGET.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-records-apple-${{ matrix.target }}
+          path: build/archive-records/*.json
+          if-no-files-found: error
+          retention-days: 14
       # the engine library archives (S102 R1, AC2) apart from the players: the nightly's archive jobs and its MCP
       # shards download them alone (every packager writes them into build/enginelibs/archives)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -477,18 +526,18 @@ jobs:
           lane: release-players-apple-${{ matrix.target }}
           status: ${{ job.status }}
 
-  # The table the editors compile in (docs/specs/S30-shipping.md D5): no release without every runtime
+  # The table the editors compile in (docs/specs/S30-shipping.md D5): no release without every runtime. From the
+  # archives' records, a few KB that each player job writes of its own archives: the 50 GB of archives took 7 to 10
+  # min to download, and two nights running more than the job's 15 (runs 52439718866 and 52669657618), which cost
+  # them the release
   player-hashes:
     name: Player runtime hashes
     needs: [players-linux, players-web, players-android, players-windows, players-apple]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    # It downloads 17.6 GB of player archives, then 32 GB of engine library archives: 5 to 7 min on five nights of
-    # late December, 7 to 10 min the job. On 12-29 and 12-30 a file came at 8 to 11 MB/s (18 to 37 before), and 15 min
-    # cut the job with only the two 6.7 GB macOS archives still to come: about 22 min at that speed. Twice that (#1756)
-    timeout-minutes: 45
+    timeout-minutes: 15
     env:
-      JASPER_CI_REPRO: python3 tools/ci/check_enginelib.py --android-abis "arm64-v8a armeabi-v7a x86_64" <player and engine library archives> && python3 tools/players/write_hashes.py <player and engine library archives> --version ${{ inputs.version }}
+      JASPER_CI_REPRO: python3 tools/ci/check_enginelib.py --records <the archive-records artifacts> --android-abis "arm64-v8a armeabi-v7a x86_64" && python3 tools/players/write_hashes.py <the archive-records artifacts> --version ${{ inputs.version }}
     steps:
       - name: Every player job succeeded
         env:
@@ -506,23 +555,18 @@ jobs:
           filter: blob:none
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: player-archives-*
-          path: build/player-archives
+          pattern: archive-records-*
+          path: build/archive-records
           merge-multiple: true
-      # the engine library archives' hashes join the players' (docs/specs/S102-prebuilt-engine-library.md R3)
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: enginelib-archives-*
-          path: build/player-archives
-          merge-multiple: true
-      # R2 across the release: an engine library archive for every release player (Android: each of its ABIs), each
-      # built with its platform's pinned toolchain, no asset over 1.5 GB (each job checked its own archives, AC2)
+      # R2 across the release: an engine library archive for every release player (Android: each of its ABIs). Each
+      # job checked its own archives (AC2: the pinned toolchain, no asset over 1.5 GB)
       - name: An engine library archive for every player (S102 R2, AC2)
         run: >-
-          tools/ci/logged.sh enginelib-coverage "python3 tools/ci/check_enginelib.py --android-abis 'arm64-v8a armeabi-v7a x86_64'
-          build/player-archives"
+          tools/ci/logged.sh enginelib-coverage "python3 tools/ci/check_enginelib.py --records build/archive-records
+          --android-abis 'arm64-v8a armeabi-v7a x86_64'"
+      # the player runtimes and the engine library archives (docs/specs/S102-prebuilt-engine-library.md R3)
       - name: Write the table
-        run: tools/ci/logged.sh player-hashes "python3 tools/players/write_hashes.py build/player-archives --version $JASPERENGINE_VERSION"
+        run: tools/ci/logged.sh player-hashes "python3 tools/players/write_hashes.py build/archive-records --version $JASPERENGINE_VERSION"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: player-hashes
@@ -644,8 +688,8 @@ jobs:
         run: tools/ci/windows.sh editor
       - name: Package the zip
         run: tools/ci/windows.sh package "$JASPERENGINE_VERSION"
-      - name: Launch check (the zip's jasperengine-editor-cmd)
-        run: tools/ci/windows.sh check-cli "dist/JasperEngine-$JASPERENGINE_VERSION-windows-x64.zip"
+      - name: Launch check (the zip's two programs)
+        run: tools/ci/windows.sh check-package "dist/JasperEngine-$JASPERENGINE_VERSION-windows-x64.zip"
       - id: upload
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -876,8 +920,15 @@ jobs:
           pattern: enginelib-archives-*
           path: build/release-assets
           merge-multiple: true
+      # what the editors' table was written from: release.sh compares it with the files it publishes
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: archive-records-*
+          path: build/archive-records
+          merge-multiple: true
       - name: SHA256SUMS, draft, upload, publish
         env:
+          ARCHIVE_RECORDS: build/archive-records
           GH_TOKEN: ${{ github.token }}
           CHANNEL: ${{ inputs.channel }}
           COMMIT: ${{ inputs.commit }}

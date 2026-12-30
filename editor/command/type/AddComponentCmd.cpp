@@ -3,6 +3,7 @@
 
 #include "AddComponentCmd.h"
 #include "preset/Preset.h"
+#include "component/NavMeshSurfaceComponent.h"
 #include "component/SplineComponent.h"
 #include "component/TrailRendererComponent.h"
 #include "component/ImageComponent.h"
@@ -10,6 +11,7 @@
 #include "component/ParticleSystemComponent.h"
 #include "component/RectTransformComponent.h"
 #include "component/SpriteComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/TilemapLayerComponent.h"
 #include "component/Transform.h"
@@ -143,6 +145,17 @@ bool editor::AddComponentCmd::execute() {
             if (componentType == ComponentType::Light2DComponent){
                 if (Light2DComponent* light = scene->findComponent<Light2DComponent>(entity)){
                     light->height = Light2DComponent::NEW_HEIGHT;
+                }
+            }
+
+            // a NavMesh Surface added in the editor to a scene with a Terrain World follows its focus:
+            // one navmesh does not hold a whole World of the default size. Its Radius keeps the bake of
+            // such a World within the mobile and web budget of 512 tiles. The struct defaults (off,
+            // 128 m) stay the loader's and the scripts'
+            if (componentType == ComponentType::NavMeshSurfaceComponent){
+                if (NavMeshSurfaceComponent* surface = scene->findComponent<NavMeshSurfaceComponent>(entity)){
+                    surface->followRadius = 80.0f;
+                    surface->followTerrainWorldFocus = scene->getComponentArray<TerrainWorldComponent>()->size() > 0;
                 }
             }
 

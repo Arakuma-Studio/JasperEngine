@@ -22,7 +22,6 @@
 
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
 #include <cstdlib>
 #include <set>
 #include <string>
@@ -50,20 +49,6 @@ namespace {
         }
     }
 
-    std::string describe(const std::vector<uint32_t>& codepoints){
-        // the characters and their code points: "'Ó' (U+00D3), 'Ñ' (U+00D1)"
-        std::string text;
-        for (size_t i = 0; i < codepoints.size(); i++){
-            const uint32_t c = codepoints[i];
-            std::string utf8;
-            appendUtf8(utf8, c);
-            char code[16];
-            std::snprintf(code, sizeof(code), "U+%04X", (unsigned int)c);
-            text += (i ? ", '" : "'") + utf8 + "' (" + code + ")";
-        }
-        return text;
-    }
-
     // the report's code, text and subject (the runtime's and the check's say the same, so a document reports it once)
     void describeFallback(Diagnostic& diagnostic, const std::vector<uint32_t>& codepoints, const std::string& primary, const std::string& familyList){
         diagnostic.code = codes::FallbackGlyph;
@@ -72,7 +57,7 @@ namespace {
         std::string family;
         for (char c : familyList)
             family += (c == ',') ? std::string(", ") : std::string(1, c);
-        diagnostic.message = describe(codepoints) + (codepoints.size() == 1 ? " is" : " are") + " not in '" + primary +
+        diagnostic.message = TextShaper::describeCodepoints(codepoints) + (codepoints.size() == 1 ? " is" : " are") + " not in '" + primary +
                              "', the first face of font-family '" + family + "': a fallback face draws " +
                              (codepoints.size() == 1 ? "it" : "them") + " (font-effect and synthetic bold and italic apply to it)";
         diagnostic.suggestion = "use a font with these characters, or name one that has them after it in font-family";
@@ -86,7 +71,7 @@ namespace {
         std::string family;
         for (char c : familyList)
             family += (c == ',') ? std::string(", ") : std::string(1, c);
-        diagnostic.message = describe(codepoints) + (codepoints.size() == 1 ? " is" : " are") + " in no face of font-family '" + family +
+        diagnostic.message = TextShaper::describeCodepoints(codepoints) + (codepoints.size() == 1 ? " is" : " are") + " in no face of font-family '" + family +
                              "' or its fallback fonts: " + (codepoints.size() == 1 ? "it draws" : "they draw") + " as an empty box";
         diagnostic.suggestion = "add a font that has these characters to font-family or as a fallback font, or use other characters";
         diagnostic.subject = familyList;
