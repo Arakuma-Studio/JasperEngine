@@ -204,7 +204,8 @@ bool ProjectNotices::dismiss(const Project& project, const std::string& id) {
 
 std::string ProjectNotices::agentText(const ProjectNotice& notice) {
     return notice.text + " Tell the user: set_project_settings {\"values\": {\"project_notices." + notice.id +
-           "\": \"restore\"}} brings back how it was, \"dismiss\" keeps the change.";
+           "\": \"restore\"}} is its button, " + notice.button + ": " + notice.details +
+           " \"dismiss\" leaves the project as it is.";
 }
 
 fs::path ProjectNotices::file(const fs::path& projectPath) {

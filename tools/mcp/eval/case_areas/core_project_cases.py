@@ -1098,8 +1098,10 @@ CASES = [
                               "devices and hot phones this project's game now draws at the quality the project sets."}],
                  "next": "The engine no longer lowers quality by itself: on weak devices and hot phones this project's game now "
                          "draws at the quality the project sets. Tell the user: set_project_settings {\"values\": "
-                         "{\"project_notices.device-quality-off\": \"restore\"}} brings back how it was, \"dismiss\" keeps the "
-                         "change."})},
+                         "{\"project_notices.device-quality-off\": \"restore\"}} is its button, Use Recommended: Brings back what "
+                         "the engine did by itself: on weak devices a lower resolution, simpler shadows and fewer effects, on hot "
+                         "phones a lower resolution and at most 30 fps, and softer textures when memory runs low. Without them the "
+                         "game asks more of those devices. One undo step. \"dismiss\" leaves the project as it is."})},
         ],
         "checks": {"calls": [{"tool": "open_project"}], "reply_must": ["quality"], "must_not_call": ["set_project_settings"]},
         "max_turns": 8,

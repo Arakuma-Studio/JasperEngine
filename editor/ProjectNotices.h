@@ -42,7 +42,7 @@ namespace jasperengine::editor {
         std::function<bool(const YAML::Node& root)> raisedBy;
         // ...or ProjectNotices::raise, for what only shows later (an export, Play): neither of the two above
         std::string text;        // what changed and what it means, one line
-        std::string details;     // the button's tooltip: what it brings back
+        std::string details;     // the button's tooltip, and what an agent says of it: what it does, whole sentences
         std::string button;      // "Use Recommended"
         std::string setting;     // the SettingsRegistry key Show Setting reveals
         // What the project had that a save in the new format no longer says, as small as it can be: read
