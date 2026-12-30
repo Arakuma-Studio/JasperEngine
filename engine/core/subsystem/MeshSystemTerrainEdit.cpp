@@ -74,7 +74,8 @@ namespace {
         std::vector<TextureRegion> regions;
         packTerrainMapRects(data.getData(), width, format, uploadFormat, rects, packed, regions);
         if (!render->updateRegions(regions, packed.data(), packed.size())) {
-            // R46: updated this frame already (two terrains on one map), or no staging room
+            // R46: updated this frame already (two terrains on one map), no staging room, or a loading
+            // thread updates the scene: a later frame writes them
             for (const TexelRect& rect : rects) dirty.mark(rect, width, height);
             return 0;
         }
@@ -128,6 +129,8 @@ void MeshSystem::flushTerrainEdit(TerrainComponent& terrain, double nowSeconds) 
 
     // DC9: before anything draws this frame. The maps share the budget, each first in its turn
     size_t left = state.uploadBudget > 0 ? state.uploadBudget : static_cast<size_t>(Engine::defaultTerrainUploadBytes());
+    // (a write larger than the frame's staging buffer would be refused in every frame)
+    left = std::min(left, static_cast<size_t>(std::max(Engine::getGpuResourceLimits().streamStagingBytes, 0)) / 2);
     bool heightsWait = false;
     state.frame++;
     for (size_t i = 0; i < state.uploads.size(); i++) {

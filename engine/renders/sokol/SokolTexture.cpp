@@ -802,22 +802,12 @@ bool SokolTexture::createDynamicMapTexture(const std::string& label, int width, 
     return image.id != SG_INVALID_ID && sampler.id != SG_INVALID_ID && view.id != SG_INVALID_ID;
 }
 
-namespace {
-    // a loading thread's updateRegions, until the render thread's queue runs it
-    struct QueuedRegions {
-        sg_image image;
-        std::vector<sgj_image_region> regions;
-        std::vector<uint8_t> data;
-    };
-
-    void runQueuedRegions(void* queued){
-        std::unique_ptr<QueuedRegions> work(static_cast<QueuedRegions*>(queued));
-        SokolSystem::updateImageRegions(work->image, work->regions.data(), (int)work->regions.size(), {work->data.data(), work->data.size()});
-    }
-}
-
 bool SokolTexture::updateRegions(std::span<const TextureRegion> regions, const void* data, size_t size){
     RenderBackendTime::Scope backendTime;   // (tests: the backend's share of a frame)
+    // never from a loading thread: queued, a write the render thread then refuses would be lost with
+    // nobody told. The caller keeps what it could not write for a frame of the render thread
+    if (Engine::isAsyncThread())
+        return false;
     if (!regionUpdates || image.id == SG_INVALID_ID || !isCurrent() || regions.empty() || !data || size == 0)
         return false;
     const uint64_t frame = SystemRender::getFrameCount();
@@ -827,12 +817,8 @@ bool SokolTexture::updateRegions(std::span<const TextureRegion> regions, const v
     rects.reserve(regions.size());
     for (const TextureRegion& region : regions)
         rects.push_back({region.x, region.y, region.width, region.height, region.offset});
-    if (Engine::isAsyncThread()){
-        const uint8_t* bytes = static_cast<const uint8_t*>(data);
-        SokolCmdQueue::add_command_custom(runQueuedRegions, new QueuedRegions{image, std::move(rects), std::vector<uint8_t>(bytes, bytes + size)});
-    }else if (!SokolSystem::updateImageRegions(image, rects.data(), (int)rects.size(), {data, size})){
+    if (!SokolSystem::updateImageRegions(image, rects.data(), (int)rects.size(), {data, size}))
         return false;
-    }
     lastMapUpdateFrame = frame;
     lastUpdateFrame = frame;
     return true;

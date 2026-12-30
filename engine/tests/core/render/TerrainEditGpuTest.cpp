@@ -15,6 +15,7 @@
 #include "pool/TexturePool.h"
 #include "render/SystemRender.h"
 #include "render/TextureRender.h"
+#include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "terrain/TerrainOps.h"
 #include "texture/Texture.h"
@@ -38,6 +39,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace TerrainEditGpuTest_cpp {
@@ -320,6 +322,49 @@ TEST(TerrainEditGpu, AnEditOverTheBudgetArrivesWhole){
     EXPECT_FALSE(waits());
     EXPECT_GT(lowest(), flat + 0.5f) << "whole: the ranges are the new heights' alone";
     stage.expectUploaded("after the last frame");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A write the backend refuses is not lost: its squares stay marked and a later frame writes them. Refused
+// here by an earlier write of the same frame, and to a loading thread that updates the scene
+TEST(TerrainEditGpu, ARefusedWriteStaysMarked){
+    JASPER_REQUIRE_GPU();
+    TempDir dir;
+    EditGpuStage stage(dir, "terrain-dig-refused", std::vector<uint16_t>((size_t)EDIT_GPU_MAP * EDIT_GPU_MAP, 16000));
+    ASSERT_TRUE(detachTerrainMapsForRuntime(stage.component(), stage.terrain->getEntity()));
+    ASSERT_TRUE(stage.settle());
+    const auto waits = [&stage](){
+        for (const TerrainEditState::Upload& upload : stage.component().editState->uploads)
+            if (!upload.dirty.empty()) return true;
+        return false;
+    };
+    const auto flush = [&stage](){ stage.scene.getSystem<MeshSystem>()->flushTerrainEdit(stage.component(), 0.0); };
+
+    TextureData& data = stage.component().heightMap.getData();
+    TextureRender* render = stage.component().heightMap.getRender();
+    ASSERT_NE(render, nullptr);
+    std::vector<uint8_t> packed;
+    std::vector<TextureRegion> regions;
+    packTerrainMapRects(data.getData(), data.getWidth(), ColorFormat::RED16, render->getUploadFormat(),
+                        std::vector<terraincore::TexelRect>{{0, 0, 1, 1}}, packed, regions);
+    ASSERT_TRUE(render->updateRegions(regions, packed.data(), packed.size())) << "the frame's one write";
+    ASSERT_TRUE(stage.raise(0.0f, 0.0f, 1.5f, 1.0f));
+    flush();
+    EXPECT_TRUE(waits()) << "refused: the squares stay marked";
+    GpuEnvironment::drawFrames(3);
+    EXPECT_FALSE(waits());
+    stage.expectUploaded("after the frame that could write");
+
+    ASSERT_TRUE(stage.raise(2.0f, 1.0f, 0.5f, 0.5f));
+    std::thread loading([&flush](){
+        Engine::AsyncThreadScope scope;
+        flush();
+    });
+    loading.join();
+    EXPECT_TRUE(waits()) << "a loading thread writes nothing, and says so";
+    GpuEnvironment::drawFrames(3);
+    EXPECT_FALSE(waits());
+    stage.expectUploaded("after the loading thread's frame");
     EXPECT_NO_ENGINE_ERRORS();
 }
 

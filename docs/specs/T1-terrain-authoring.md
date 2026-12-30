@@ -424,7 +424,7 @@ Our own precedents, in preference to anything else: `edit_graph` (ops, `dry_run`
   (`packTerrainMapRects`, trap 3 of `engine-constraints.md`); there is no float copy of the map. R16F precision limits are
   reported by the `height_precision_low` issue and in `docs/scripting/terrain.md`.
 - **R46** An upload refused for the frame's Vulkan staging budget retries next frame (`updateRegions`
-  returns false and the squares stay marked). No size of height map is refused for runtime edits on any
+  returns false and the squares stay marked), as does one asked for on a loading thread. No size of height map is refused for runtime edits on any
   platform: an edit costs what it touches, and the GPU holds the map once, as it does without Allow Runtime
   Edits.
 

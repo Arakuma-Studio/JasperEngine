@@ -201,6 +201,7 @@ extern "C" bool sgj_update_image_regions(sg_image img_id, const sgj_image_region
             return false;
     }
     const uint8_t* bytes = (const uint8_t*)data;
+    (void)bytes;    // Metal and Vulkan take the block whole
 #if defined(_SOKOL_ANY_GL)
     _sg_gl_cache_store_texture_sampler_binding(0);
     _sg_gl_cache_bind_texture_sampler(0, img->gl.target, img->gl.tex[img->cmn.active_slot], 0);
@@ -252,6 +253,8 @@ extern "C" bool sgj_update_image_regions(sg_image img_id, const sgj_image_region
     // recorded in the frame's stream command buffer, which runs before its passes; the staging
     // buffer belongs to the frame's slot, whose fence is waited for before it is written again
     _sg_vk_acquire_frame_command_buffers();
+    if (!_sg.vk.frame.stream_cmd_buf)   // (the wait for the frame's fence failed)
+        return false;
     const VkDeviceSize start = _sg_vk_shared_buffer_memcpy(&_sg.vk.stage.stream, data, (uint32_t)size);
     if (start == _SG_VK_SHARED_BUFFER_OVERFLOW_RESULT)
         return false;
@@ -272,7 +275,6 @@ extern "C" bool sgj_update_image_regions(sg_image img_id, const sgj_image_region
     _sg_vk_image_barrier(cmd_buf, img, _SG_VK_ACCESS_TEXTURE);
     return true;
 #else
-    (void)bytes;
     return false;
 #endif
 }
