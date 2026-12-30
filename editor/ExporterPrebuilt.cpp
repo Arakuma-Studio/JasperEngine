@@ -722,6 +722,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     resolveShaderKeys();
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
+    warnAssetNameSpelling();
     if (cancelled()) return false;
     if (!copyLua()) return false;
     if (!checkHtmlUIReferences()) return false;

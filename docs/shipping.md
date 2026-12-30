@@ -407,6 +407,13 @@ a shipped document no scene places reads it, when a path a script builds may nam
 or when Always Include names it: add it there if only C++, a data file or a path joined across
 functions names it. The export log says when a whole font is left out.
 
+**A name in the wrong upper or lower case** (`sprites/hero.png` for a file called `sprites/Hero.png`) works
+in the editor on Windows and macOS, whose disks ignore the case, and is missing in a game on Android, iOS,
+Linux or the web, or with its content in a pack. The editor warns once per path, with the file's real name,
+when something loads one. An export lists those its scenes and prefabs, scripts, data files, dialogues and UI
+documents name (`W-ASSET-NAME-SPELLING`, up to 20) and goes on. A path a script puts together while the
+game runs is seen only when the editor loads it.
+
 **What ships and names a file left out** is a build warning, `W-LEFT-OUT-REFERENCE`, in the export's
 result and the Console: "`Main.scene > Screen > videoplayer.clip` names `assets/video/intro.webm`, which
 Asset Stripping leaves out of this build". The build reads the strings of the scenes and prefabs as it

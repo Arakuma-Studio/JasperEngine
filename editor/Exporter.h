@@ -809,6 +809,8 @@ namespace jasperengine::editor {
         // S98 REQ-9, REQ-12: the plan on the main thread, then the FBX files it ships imported
         // (their linked textures ship with them); fails naming an FBX that cannot be imported
         bool planAssetStripping();
+        // W-ASSET-NAME-SPELLING: what the cooked scenes, scripts and documents name in the wrong letter case
+        void warnAssetNameSpelling();
         // whether the plan leaves a project-relative file out (recorded once, with its bytes)
         bool leftOutOfBuild(const std::string& projectRelative, const fs::path& absolute);
         // W-LEFT-OUT-REFERENCE: what ships under `shippedAssets` or in the cooked scenes and names a file
