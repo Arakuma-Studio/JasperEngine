@@ -625,6 +625,8 @@ namespace jasperengine::editor {
         std::string windowsSigningBlocker() const;
         bool signWindowsBuild(const fs::path& root);
         bool finalizeMacOS();
+        // W-APPLE-IDENTIFIER: the other build method makes another app; -PLACEHOLDER: no identifier was chosen
+        void warnAppleIdentifier(BuildPlatform platform, bool prebuilt);
         bool finalizeWeb();
         bool finalizeAndroid();
         bool finalizeIOS();
@@ -675,6 +677,13 @@ namespace jasperengine::editor {
         std::string applicationId() const;
     public:
         static std::string applicationIdOf(const Project& project, BuildPlatform platform, const std::string& appName);
+        // The bundle identifier of an iOS or macOS game by how it is built: a prebuilt player, or Xcode from a source export
+        struct AppleIdentifiers {
+            std::string prebuilt;
+            std::string source;
+            bool placeholder = false;     // nobody chose one: `source` is ApplicationSettings' default
+        };
+        static AppleIdentifiers appleIdentifiersOf(const Project& project, BuildPlatform platform, const std::string& appName);
         // What a Compile build names its per-user data folder after (JASPERENGINE_APP_IDENTIFIER,
         // System::getUserDataPath; the web's storage prefix): the build settings' Application
         // Identifier, else the project's name when the identifier is the default every project shares

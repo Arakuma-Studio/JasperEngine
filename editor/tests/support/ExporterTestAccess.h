@@ -99,6 +99,15 @@ namespace jasperengine::editor {
             exporter.settings = project;
             return exporter.windowsVersionInfo();
         }
+        // what an iOS or macOS build, prebuilt or a source export, warns about its identifier
+        static std::vector<BuildWarning> appleIdentifierWarnings(Project* project, BuildPlatform platform, bool prebuilt) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.resetResult();
+            exporter.warnAppleIdentifier(platform, prebuilt);
+            return exporter.getResult().warnings;
+        }
 
         // the modules `project`'s settings allow (the most a game of it can need)
         static std::vector<std::string> settingsModules(const Project& project) { return Exporter::settingsModules(project, project); }
