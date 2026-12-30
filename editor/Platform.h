@@ -60,6 +60,8 @@ namespace jasperengine::editor{
         static int hapticCount;
         static bool hostFocused;
         static bool hostFocusKnown;
+        // the focus the game lost went with the editor window's, not by a simulation
+        static bool focusLossFromHost;
         // send_input {type: "app", action: "hide"}: the game updates without drawing
         static bool gameHiddenSimulated;
         // send_input {type: "app", action: "view_lost" / "view_restored"} (setViewLostSimulated)
@@ -109,6 +111,9 @@ namespace jasperengine::editor{
         // The editor window's OS focus as Engine::systemFocus while a Play session runs (its
         // changes only: Play starts focused); headless MCP runs have no user to focus anything
         static void forwardHostFocus(bool focused, bool playSessionActive);
+        // send_input {type: "app", action: "focus_lost" / "focus_gained"} and the Game view's App
+        // State menu: the game's window loses the focus and gets it back
+        static void simulateFocus(bool focused);
         // The editor window's visibility as Engine::systemVisibilityChanged while a Play session
         // runs: hidden while the window can't be seen (minimized, unmapped, covered on macOS) or
         // the game is hidden by send_input. Also headless: an Xvfb window is mapped, and a test
@@ -177,6 +182,10 @@ namespace jasperengine::editor{
         DeviceType getDeviceType() override;
         int getSystemMemorySize() override;
         bool isEditor() override;
+        // Run In Background off: only the focus loss and the hidden window that send_input or the
+        // Game view's App State menu simulate. The editor's own window loses the focus to every
+        // other program, and a tool drives Play from there
+        bool isInBackground(bool focused, bool visible) override;
         NetworkReachability getInternetReachability() override;
         // recorded (MCP), never felt: false
         bool vibrate(int milliseconds) override;

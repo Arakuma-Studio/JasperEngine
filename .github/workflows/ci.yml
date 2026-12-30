@@ -483,7 +483,8 @@ jobs:
       - uses: ./.github/actions/ccache-restore
         with:
           lane: project-linux
-          max-size: 0.4G
+          # (0.4G kept a third of the build: 725 of 2,218 compiles hit, 2026-12-30)
+          max-size: 0.9G
           volume-max-size: 2.0G
           toolchain: ${{ steps.image.outputs.tag }}
 
@@ -1264,7 +1265,7 @@ jobs:
     name: windows (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.run_windows == 'true'
-    runs-on: ${{ fromJSON(needs.changes.outputs.runs_on)[format('windows-{0}', matrix.part)] || 'windows-latest' }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.runs_on)[format('windows-{0}', matrix.part)] || 'windows-2022' }}
     # a cold editor build (about 230 min, as after a cache-key change) plus the advisory editor-test
     # step's own 75: past the job's limit GitHub cancels the job, and Check counts it red
     timeout-minutes: 330
@@ -1408,7 +1409,7 @@ jobs:
     name: windows (editor, ahead)
     needs: changes
     if: needs.changes.outputs.windows_ahead == 'true'
-    runs-on: ${{ fromJSON(needs.changes.outputs.runs_on)['windows-editor-ahead'] || 'windows-latest' }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.runs_on)['windows-editor-ahead'] || 'windows-2022' }}
     continue-on-error: true
     timeout-minutes: 60
     steps:

@@ -14,6 +14,7 @@
 #include <cmath>
 #include "NativeEngine.h"
 #include "Log.h"
+#include "io/AndroidSettingText.h"
 #include "util/PlatformRules.h"
 #include "util/StringUtils.h"
 
@@ -254,8 +255,7 @@ FILE* JasperEngineAndroid::platformFopen(const char* fname, const char* mode) {
     return funopen(asset, android_read, android_write, android_seek, android_close);
 }
 
-// ---- UserSettings: SharedPreferences through UserSettings.java (it catches its own
-// exceptions: a key read with another type than it was written with gives the default).
+// ---- UserSettings: SharedPreferences through UserSettings.java (it catches its own exceptions).
 // Strings cross as UTF-16 (newJavaString / javaStringToUtf8): NewStringUTF and
 // GetStringUTFChars use modified UTF-8, which differs outside the BMP.
 
@@ -290,49 +290,21 @@ namespace {
 
 }
 
-bool JasperEngineAndroid::getBoolForKey(const char *key, bool defaultValue){
+bool JasperEngineAndroid::getStoredText(const char *key, SettingType wanted, std::string& text){
+    if (!key) return false;
     UserSettingsCall call(key);
-    const bool value = call.env->CallBooleanMethod(call.jniData.userSettingsObjRef, call.jniData.getBoolForKeyRef, call.key, defaultValue);
-    return call.done("UserSettings.getBoolForKey") ? value : defaultValue;
-}
-
-int JasperEngineAndroid::getIntegerForKey(const char *key, int defaultValue){
-    UserSettingsCall call(key);
-    const int value = call.env->CallIntMethod(call.jniData.userSettingsObjRef, call.jniData.getIntegerForKeyRef, call.key, defaultValue);
-    return call.done("UserSettings.getIntegerForKey") ? value : defaultValue;
-}
-
-long JasperEngineAndroid::getLongForKey(const char *key, long defaultValue){
-    UserSettingsCall call(key);
-    const long value = static_cast<long>(call.env->CallLongMethod(call.jniData.userSettingsObjRef, call.jniData.getLongForKeyRef, call.key,
-                                                                  static_cast<jlong>(defaultValue)));
-    return call.done("UserSettings.getLongForKey") ? value : defaultValue;
-}
-
-float JasperEngineAndroid::getFloatForKey(const char *key, float defaultValue){
-    UserSettingsCall call(key);
-    const float value = call.env->CallFloatMethod(call.jniData.userSettingsObjRef, call.jniData.getFloatForKeyRef, call.key, defaultValue);
-    return call.done("UserSettings.getFloatForKey") ? value : defaultValue;
-}
-
-double JasperEngineAndroid::getDoubleForKey(const char *key, double defaultValue){
-    UserSettingsCall call(key);
-    const double value = call.env->CallDoubleMethod(call.jniData.userSettingsObjRef, call.jniData.getDoubleForKeyRef, call.key, defaultValue);
-    return call.done("UserSettings.getDoubleForKey") ? value : defaultValue;
+    jstring stored = (jstring)call.env->CallObjectMethod(call.jniData.userSettingsObjRef, call.jniData.getTextForKeyRef, call.key,
+                                                               static_cast<jchar>(jasperengine::androidSettingLetter(wanted)));
+    const bool found = call.done("UserSettings.getTextForKey") && stored &&
+                       jasperengine::androidSettingText(javaStringToUtf8(call.env, stored), wanted, text);
+    if (stored)
+        call.env->DeleteLocalRef(stored);
+    return found;
 }
 
 std::string JasperEngineAndroid::getStringForKey(const char *key, const std::string& defaultValue){
-    UserSettingsCall call(key);
-    jstring strDefaultValue = newJavaString(call.env, defaultValue);
-    jstring rv = (jstring)call.env->CallObjectMethod(call.jniData.userSettingsObjRef, call.jniData.getStringForKeyRef, call.key, strDefaultValue);
-    std::string value = defaultValue;
-    if (call.done("UserSettings.getStringForKey") && rv)
-        value = javaStringToUtf8(call.env, rv);
-    if (strDefaultValue)
-        call.env->DeleteLocalRef(strDefaultValue);
-    if (rv)
-        call.env->DeleteLocalRef(rv);
-    return value;
+    std::string text;
+    return getStoredText(key, SettingType::STRING, text) ? text : defaultValue;
 }
 
 void JasperEngineAndroid::setBoolForKey(const char *key, bool value){
@@ -347,7 +319,7 @@ void JasperEngineAndroid::setIntegerForKey(const char *key, int value){
     call.done("UserSettings.setIntegerForKey");
 }
 
-void JasperEngineAndroid::setLongForKey(const char *key, long value){
+void JasperEngineAndroid::setLongForKey(const char *key, int64_t value){
     UserSettingsCall call(key);
     call.env->CallVoidMethod(call.jniData.userSettingsObjRef, call.jniData.setLongForKeyRef, call.key, static_cast<jlong>(value));
     call.done("UserSettings.setLongForKey");

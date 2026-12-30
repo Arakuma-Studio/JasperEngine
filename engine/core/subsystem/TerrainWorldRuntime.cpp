@@ -45,6 +45,9 @@ namespace {
         return true;
     }
 
+    // What a frame may spend decoding when there are no workers, past the section it is in
+    constexpr std::chrono::milliseconds DECODE_STEP_BUDGET(4);
+
     // R17: reads through AssetIOService, decodes in its Background continuation (Tag::Asset), polled
     class AssetTileIO final : public terraincore::TileIO {
     public:
@@ -74,6 +77,8 @@ namespace {
                 }
                 return data;
             };
+            // with no workers a job is this thread's: poll decodes the tile a section at a time instead
+            const bool stepped = jobs::hasSystem() && jobs::system().isSingleThreaded();
             AssetIOService::ReadRequest request;
             request.path = load.path;
             request.priority = ioPriorityOf(priority);
@@ -82,7 +87,14 @@ namespace {
             request.onFailure = [error](const std::string& message) {
                 if (!AssetIOService::isCancellation(message)) *error = message;
             };
-            load.task = AssetIOService::instance().submitRead(request, decode);
+            if (stepped) {
+                load.steps = std::make_unique<Steps>();
+                load.steps->tile = tile;
+                load.steps->read = AssetIOService::instance().submitRead(
+                    request, [](std::vector<uint8_t>&& bytes) { return std::make_shared<std::vector<uint8_t>>(std::move(bytes)); });
+            } else {
+                load.task = AssetIOService::instance().submitRead(request, decode);
+            }
             const uint64_t handle = ++next;
             loads.emplace(handle, std::move(load));
             return handle;
@@ -95,8 +107,12 @@ namespace {
                 return terraincore::TileLoadStatus::Failed;
             }
             Load& load = it->second;
-            if (!load.task.isReady()) return terraincore::TileLoadStatus::Pending;
-            if (load.task.status() == jobs::TaskStatus::Completed) data = load.task.get();
+            if (load.steps) {
+                if (!decodeSteps(load, data)) return terraincore::TileLoadStatus::Pending;
+            } else {
+                if (!load.task.isReady()) return terraincore::TileLoadStatus::Pending;
+                if (load.task.status() == jobs::TaskStatus::Completed) data = load.task.get();
+            }
             error = load.error->empty() ? std::string("the file could not be read: ") + load.path : *load.error;
             loads.erase(it);
             return data ? terraincore::TileLoadStatus::Done : terraincore::TileLoadStatus::Failed;
@@ -110,16 +126,50 @@ namespace {
         }
 
     private:
+        // A load's decode on this thread, across frames
+        struct Steps {
+            terraincore::TileCoord tile;
+            jobs::Task<std::shared_ptr<std::vector<uint8_t>>> read;
+            std::shared_ptr<std::vector<uint8_t>> bytes;
+            std::shared_ptr<terraincore::WorldTile> data;
+            std::unique_ptr<terraincore::TileDecoder> decoder;
+        };
         struct Load {
             std::string path;
             jobs::CancelToken cancel;
             std::shared_ptr<std::string> error;
             jobs::Task<std::shared_ptr<terraincore::WorldTile>> task;
+            std::unique_ptr<Steps> steps;
         };
+
+        // True when the load ended: data has the tile, or load.error the reason
+        bool decodeSteps(Load& load, std::shared_ptr<terraincore::WorldTile>& data) {
+            Steps& steps = *load.steps;
+            if (!steps.decoder) {
+                if (!steps.read.isReady()) return false;
+                if (steps.read.status() == jobs::TaskStatus::Completed) steps.bytes = steps.read.get();
+                if (!steps.bytes) return true;
+                steps.data = std::make_shared<terraincore::WorldTile>();
+                steps.decoder = std::make_unique<terraincore::TileDecoder>(*steps.bytes, terrainWorldDecodeCodec(), *steps.data);
+                return false;
+            }
+            const auto started = std::chrono::steady_clock::now();
+            do {
+                const terraincore::TileError result = steps.decoder->step();
+                if (result != terraincore::TileError::None) {
+                    *load.error = std::string("the tile is ") + terraincore::tileErrorName(result);
+                    return true;
+                }
+            } while (!steps.decoder->done() && std::chrono::steady_clock::now() - started < DECODE_STEP_BUDGET);
+            if (!steps.decoder->done()) return false;
+            if (tileMatches(*steps.data, steps.tile, lattice, *load.error)) data = steps.data;
+            return true;
+        }
 
         void cancelLoad(Load& load) {
             load.cancel.cancel();
             load.task.cancel();
+            if (load.steps) load.steps->read.cancel();
             AssetIOService::instance().cancel(load.path, load.cancel);
         }
 
@@ -214,8 +264,6 @@ terraincore::TileCodec jasperengine::terrainWorldDecodeCodec() {
     return codec;
 }
 
-// The editor's export and dialogs answer the same for a build's platform (terrainWorldPlatformOf,
-// editor/cook/TerrainWorldCooker.cpp): change both together
 terraincore::WorldPlatformBudget jasperengine::terrainWorldPlatformBudget(Platform platform) {
     switch (platform) {
         case Platform::Web:
@@ -288,11 +336,9 @@ bool TerrainWorldRuntime::start(std::string& error) {
         error = why;
         return false;
     }
-    const terraincore::WorldPlatformBudget budget = platformBudget();
-    if (worldManifest.lattice.tileQuads > budget.maxTileQuads) {
-        error = "tile_quads " + std::to_string(worldManifest.lattice.tileQuads) + " is past this platform's limit of " + std::to_string(budget.maxTileQuads);
-        return false;
-    }
+    terraincore::WorldPlatformBudget budget = platformBudget();
+    fitWorldBudget(budget, worldManifest.lattice, worldManifest.maps);
+    lowMemoryWarnings = Device::getLowMemoryCount();
     for (const terraincore::WorldTileInfo& info : worldManifest.tiles) worldOccupancy.setTile(info.coord, true, info.minHeight, info.maxHeight);
 
     io = std::make_unique<AssetTileIO>(*worldSource, worldManifest.lattice);
@@ -592,6 +638,11 @@ void TerrainWorldRuntime::pump(double now) {
         }
     }
     streamer->update(now);
+    // (the count starts again when a play session ends)
+    if (const int warnings = Device::getLowMemoryCount(); warnings != lowMemoryWarnings) {
+        if (warnings > lowMemoryWarnings) streamer->releaseSpare([this](terraincore::TileCoord tile) { return render && render->draws(tile); });
+        lowMemoryWarnings = warnings;
+    }
 
     for (const terraincore::TileStreamEvent& event : streamer->takeEvents()) {
         switch (event.kind) {

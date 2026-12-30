@@ -1364,7 +1364,7 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `smoke` | `SMOKE_METHOD=compile tools/smoke-test.sh tools/fixtures/post-processing`, the prebuilt `tools/fixtures/unified-lighting` and a project from each template |
 | `web` | `tools/build.sh web && tools/build.sh web-gate`; the queue and full runs also the `core-utilities` and `texture-formats` gate projects, which a push builds without their gates; path-gated to `WEB_LANE_INPUTS` |
 | `android` | `tools/build.sh android` (`ANDROID_ABIS=arm64-v8a` on a PR; every ABI on a push, in the queue and full runs), then the Android Java unit tests; path-gated to `ANDROID_LANE_INPUTS`. A build with armeabi-v7a ends with `tools/ci/check_armv7_isa.py`: no instruction beyond ARMv7-A with VFPv3 and NEON (the player and engine library builds run it too) |
-| `windows` (parallel jobs: `windows-editor`, `windows-engine-glcore`, `-d3d11`, `-vulkan`) | `tools/ci/windows.sh <step>` on `windows-latest` with MSVC: the editor with its CPU unit tests (`TEST_SUITES=editor`, `TEST_PARALLEL=4`, reported as `windows-editor-tests`, stopped after `TEST_TIMEOUT`), the package zipped and unpacked (its call CLI, and the GUI program's start as far as a runner without an OpenGL driver goes: `check-package`), and the Compile build of `tools/fixtures/post-processing`; the engine on each backend, OpenGL's with the core tests (`TEST_SUITES=core`, `TEST_PARALLEL=4`), each engine leg on a PR and in the queue only for its inputs (below). Each job keeps its own ccache entry |
+| `windows` (parallel jobs: `windows-editor`, `windows-engine-glcore`, `-d3d11`, `-vulkan`) | `tools/ci/windows.sh <step>` on `windows-2022` (Namespace's Visual C++ too) with MSVC: the editor with its CPU unit tests (`TEST_SUITES=editor`, `TEST_PARALLEL=4`, reported as `windows-editor-tests`, stopped after `TEST_TIMEOUT`), the package zipped and unpacked (its call CLI, and the GUI program's start as far as a runner without an OpenGL driver goes: `check-package`), and the Compile build of `tools/fixtures/post-processing`; the engine on each backend, OpenGL's with the core tests (`TEST_SUITES=core`, `TEST_PARALLEL=4`), each engine leg on a PR and in the queue only for its inputs (below). Each job keeps its own ccache entry |
 | `macos`, `ios` | `tools/ci/macos.sh <step>` on `macos-latest`: the editor (arm64), the engine, the CPU unit tests, a Compile build of a fixture; `XCODE_CAS=build/.cache/xcode-cas tools/ci/macos.sh xcode ios` (and `macos`) for the Xcode project, through Xcode's compilation cache |
 | `linux-clang` | `WERROR=1 tools/ci/linux_clang.sh`: `tools/toolchains/test_linux_toolchain.py` `NinjaRebuildTest` in the image (a second Ninja build of a C and C++ probe with nothing changed does no work, a touched source rebuilds its unit alone; skipped on a host without the toolchain, a failure here), then the Linux players' configuration (the full variant, every module, release) with the pinned Clang toolchain (S102 R18, R20), warnings as errors, and the player's `.comment` must name Clang and LLD; blocking, for an engine or Linux toolchain change (below) |
 | `prebuilt-enginelib-linux` | S102 R16: the Linux full-variant engine library archive (`PLAYER_VARIANTS=full PLAYER_ZIP=1 tools/build.sh players`), its checks (`tools/ci/check_enginelib.py`: R14's size, no per-game unit, its toolchain record), then `tools/ci/enginelib_link.py --platform linux --compare-local` (AC3, AC6) with the `linux` lane's editor; for an archive-path change (below); advisory until it has been green on `main` for a week |
@@ -1759,7 +1759,7 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   | Windows editor | | 0.92 (cold, PR 176's run 45274919394) | 0.95G | 1.4G | |
   | Windows OpenGL | 2,703 | 1.50 (cold, same run) | 1.6G | 2.3G | 100 % (PR 621) |
   | Windows D3D11, Vulkan | | 0.35 each (cold, same run) | 0.4G | 0.55G | |
-  | project-linux (`linux-project`) | 2,300 | not measured (part of linux's before) | 0.4G | 2.0G | |
+  | project-linux (`linux-project`) | 2,300 | 0.78 (its volume, 2026-12-30; 0.4G kept 725 of 2,218 compiles) | 0.9G | 2.0G | |
   | linux-clang | about 2,200 (one player) | not measured (Clang's objects are no GCC lane's) | 0.6G | 1.0G | |
   | prebuilt-enginelib-linux | the player and a game's shared tree | not measured | 0.8G | 1.4G | |
 
@@ -1787,10 +1787,23 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   advisory run on `main` for linux (`advisory-seed`), which a push does not build, refresh that entry from
   the volume when it is missing or a day old (`ccache-save`: one upload a day per lane): the volume's most
   recently used files up to the lane's `max-size` (`seed.py`), as a volume holds several commits' objects.
-  asan and smoke, which a pull request does not run while `PR_ADVISORY_LANES` is off, and web, android, linux-project and the Windows engine
-  legs, which no run on `main` builds regularly, refresh none on Namespace. The lane's older entry goes once
-  the new one is there (`prune.sh`): over the repository's cache budget (reached at 11 GB on 2026-12-27,
-  below `max_cache_size_gb`) GitHub refuses a save with a warning only. The `caches` job deletes the entries
+  The lanes no run on `main` saves one of (linux-clang, linux-project, web, android, asan, smoke), and the
+  Windows editor and OpenGL legs, get theirs from `.github/workflows/cache-seeds.yml`, twice a day and on
+  demand: a job a lane, one at a time
+  (`tools/ci/plan_lanes.py` `SEED_CACHE`), mounts the lane's volume without committing it, compiles nothing and
+  runs `ccache-restore` and `ccache-save` with ci.yml's caps. A fork's run only reads the entries: it never gets a
+  Namespace machine, whose shared cache needs a credential. A seed there is saved only while it fits:
+  the Actions cache must stay within the repository variable `ACTIONS_CACHE_GB` (default 10, what GitHub gives
+  free). Past it GitHub charges the organization's budget, and refuses every save, main's lanes' too, once
+  that is spent (at 11 GB on 2026-12-27, below `max_cache_size_gb`, with a warning only). The lanes a pull
+  request's `Check` waits for come first; a lane without room says `no room` in its log.
+  Windows (the editor and the OpenGL leg) works across the two pools since both run Visual C++ 14.44.35207 in
+  the same folder: GitHub's `windows-2022`, not `windows-latest` (14.52), and `ccache-restore` sets
+  `CCACHE_COMPILERCHECK=string:<toolset version>`, as cl.exe's time, ccache's default, is each image's own
+  (and its servicing build may differ: 19.44.35230 and .35229). A D3D11 build on GitHub's runner from
+  Namespace's objects hit 2,830 of 2,975 compiles, 4 min 36 s (run 52815180182). When either image moves to
+  another toolset, that lane's entry stops matching until both have it. The lane's older entry goes once
+  the new one is there (`prune.sh`). The `caches` job deletes the entries
   no run has read for 7 days. The Namespace Macs' Xcode 26.1.1
   had no entry before (the hosted runners' 26.6 one never matched). What main keeps carries
   `saved-by.txt` (run, commit, time), which `ccache-restore` prints: `restored <size>, saved by run ...`.

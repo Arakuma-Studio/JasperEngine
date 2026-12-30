@@ -1333,6 +1333,8 @@ std::vector<Setting> mcpSettingsTable() {
                       [](Project& p) -> bool& { return p.settings().getPresentationSettings().keepScreenOn; }));
         add(boolField("player.pause_on_focus_loss", "Engine.onPauseRequested(reason) fires on a focus loss, an app pause and the gamepad's disconnect while no Is Menu document shows.",
                       [](Project& p) -> bool& { return p.settings().getPresentationSettings().pauseOnFocusLoss; }));
+        add(boolField("player.run_in_background", "Desktops: true = the game keeps running while its window is out of focus or hidden, false = it pauses there, as on phones and the web (which ignore this).",
+                      [](Project& p) -> bool& { return p.settings().getPresentationSettings().runInBackground; }));
         {
             Setting s;
             s.key = "player.target_frame_rate";
@@ -5325,6 +5327,7 @@ const Placement placements[] = {
     {"player.allowed_orientations", "Player", "Resolution and Presentation", "Allowed Orientations for Auto Rotation", "orientation rotation android ios"},
     {"player.keep_screen_on", "Player", "Resolution and Presentation", "Keep Screen On", "sleep timeout screen on"},
     {"player.pause_on_focus_loss", "Player", "Resolution and Presentation", "Pause On Focus Loss", "pause menu focus lost background onPauseRequested"},
+    {"player.run_in_background", "Player", "Resolution and Presentation", "Run In Background", "focus lost alt-tab minimized hidden window pause desktop windows linux macos"},
     {"player.target_frame_rate", "Player", "Resolution and Presentation", "Target Frame Rate", "fps frame rate"},
     {"player.allow_insecure_http", "Player", "Other Settings", "Allow Insecure HTTP", "http cleartext network"},
     {"player.microphone_usage_description", "Player", "Other Settings", "Microphone Usage Description", "microphone record audio voice permission privacy"},
