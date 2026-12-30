@@ -210,8 +210,8 @@ namespace jasperengine {
         JASPERENGINE_API const char* platformName(Platform platform);
 
         // A call that has no effect here says so, once per function and run, in a development build
-        // of the game (a warning; Kind::Extra: a debug line). The editor stays silent: its Play has no window of the game's own, and the
-        // checker names the platforms the project targets. Any thread.
+        // of the game (a warning; Kind::Extra: a debug line). The editor stays silent: its Play has no
+        // window of the game's own, and the checker names the platforms the project targets. Any thread.
         JASPERENGINE_API void noteNoEffect(const char* name);
         // the functions named so far are named again (tests)
         JASPERENGINE_API void forgetNotes();
