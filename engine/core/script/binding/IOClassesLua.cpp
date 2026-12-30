@@ -499,9 +499,9 @@ void LuaBinding::registerIOClasses(lua_State *L){
             luabridge::overload<const std::string&, int>(+[](const std::string& key, int defaultValue) -> int {
                 return luaKey(key, "getIntegerForKey") ? UserSettings::getIntegerForKey(key.c_str(), defaultValue) : defaultValue; }))
         .addStaticFunction("getLongForKey",
-            luabridge::overload<const std::string&>(+[](const std::string& key) -> long {
+            luabridge::overload<const std::string&>(+[](const std::string& key) -> int64_t {
                 return luaKey(key, "getLongForKey") ? UserSettings::getLongForKey(key.c_str()) : 0; }),
-            luabridge::overload<const std::string&, long>(+[](const std::string& key, long defaultValue) -> long {
+            luabridge::overload<const std::string&, int64_t>(+[](const std::string& key, int64_t defaultValue) -> int64_t {
                 return luaKey(key, "getLongForKey") ? UserSettings::getLongForKey(key.c_str(), defaultValue) : defaultValue; }))
         .addStaticFunction("getFloatForKey",
             luabridge::overload<const std::string&>(+[](const std::string& key) -> float {
@@ -527,7 +527,7 @@ void LuaBinding::registerIOClasses(lua_State *L){
             if (luaKey(key, "setBoolForKey")) UserSettings::setBoolForKey(key.c_str(), value); })
         .addStaticFunction("setIntegerForKey", +[](const std::string& key, int value) {
             if (luaKey(key, "setIntegerForKey")) UserSettings::setIntegerForKey(key.c_str(), value); })
-        .addStaticFunction("setLongForKey", +[](const std::string& key, long value) {
+        .addStaticFunction("setLongForKey", +[](const std::string& key, int64_t value) {
             if (luaKey(key, "setLongForKey")) UserSettings::setLongForKey(key.c_str(), value); })
         .addStaticFunction("setFloatForKey", +[](const std::string& key, float value) {
             if (luaKey(key, "setFloatForKey")) UserSettings::setFloatForKey(key.c_str(), value); })

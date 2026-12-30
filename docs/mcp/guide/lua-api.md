@@ -872,9 +872,10 @@ setters `setBoolForKey(k, v)`, `setIntegerForKey`, `setLongForKey`, `setFloatFor
 `setDoubleForKey`, `setStringForKey`, `setDataForKey`; `hasKey(k)`, `deleteKey(k)` (=
 `removeKey(k)`), `deleteAll()`, `save()`.
 
-- Read a key with the type you wrote it with (as in Unity): another type gives the default
-  (Android keeps the types, desktop and web store text). Getters never raise: a stored value
-  that does not read as the type asked for gives the default, with a warning once per key.
+- Read a key with the type you wrote it with. Another type converts the same on every system:
+  `true` is 1, a number is true unless it is 0, an integer loses the fraction, a string gets the
+  number's text. Getters never raise: what does not convert gives the default, with a warning
+  once per key.
 - `hasKey` is true for a stored empty string, and `getString` returns that `""`.
 - `setInt` takes an integer within 32 bits (`6 / 2` is fine, `3.5` raises "integer expected";
   larger: `UserSettings.setLongForKey`); `setString` takes a string (`Json.encode` tables).
