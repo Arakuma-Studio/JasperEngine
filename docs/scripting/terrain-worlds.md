@@ -11,6 +11,16 @@ negative radius, a position that is not finite, a focus id that does not exist. 
 start answers as one with nothing loaded (`isReady()` false, every tile `"absent"`), and
 `addFocus`, `setFocus`, `waitForArea` and `onAreaReady` raise with the reason.
 
+## Where a world runs
+
+A world's Tile Size is set when it is made (Create Terrain World, Convert to Terrain World), and a
+game refuses to start one with larger tiles than its platform takes: no ground and no collision.
+
+A phone's or the web's limit can be lower than the desktop's. Both dialogs show them all and name the
+project's Target Platforms a size leaves out. A build for a platform that cannot run a world one of its
+scenes or prefabs uses fails, naming the world. A world nothing in the build uses, and a source export,
+give the warning `W-TERRAIN-WORLD-TILE-SIZE`.
+
 ## Focuses
 
 The active camera is a focus (Use Camera Focus), and so is the component's Focus GameObject. A

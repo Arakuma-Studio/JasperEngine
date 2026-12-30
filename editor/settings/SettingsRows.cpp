@@ -1270,6 +1270,9 @@ std::vector<Setting> mcpSettingsTable() {
                                       "two or more dot-separated parts of letters and digits, each starting with a letter");
             add(s);
         }
+        add(boolField("player.identifier_on_apple", "Prebuilt iOS and macOS builds without their own bundle_identifier use player.identifier, as a source "
+                      "export does. Off (projects older than this setting): com.jasperengine.<project name>. Another identifier is a new app to phones and stores.",
+                      [](Project& p) -> bool& { return p.settings().getApplicationSettings().identifierOnApple; }));
         add(stringSetting("player.version", "Application version (1 to 3 numeric parts, e.g. 1.2.0).",
                           [](Project& p) -> std::string& { return p.settings().getApplicationSettings().version; },
                           [](const std::string& v) { return isNumericVersion(v, 3, 65535); }, "1 to 3 numeric parts, each 0-65535"));
@@ -5318,6 +5321,7 @@ const Placement placements[] = {
     {"player.product_name", "Player", "", "Project Name", "name title"},
     {"player.application_name", "Player", "", "Product Name", "application display name"},
     {"player.identifier", "Player", "", "Application Identifier", "bundle package reverse domain"},
+    {"player.identifier_on_apple", "Player", "", "Use Identifier on iOS and macOS", "bundle identifier prebuilt apple app store"},
     {"player.version", "Player", "", "Version", ""},
     {"player.build", "Player", "", "Build", "build number version code"},
     {"player.default_orientation", "Player", "Resolution and Presentation", "Default Orientation", "orientation portrait landscape auto rotation android ios"},

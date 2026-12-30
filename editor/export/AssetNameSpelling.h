@@ -6,10 +6,12 @@
 // A file named in the wrong upper or lower case ("sprites/Hero.PNG" for sprites/hero.png). The disks of
 // Windows and macOS find it; Android, iOS, Linux, the web and every content pack do not, so it works
 // in the editor and is missing in the game. The editor warns once per path when something loads one,
-// and an export lists those its scenes, scripts and documents name (W-ASSET-NAME-SPELLING).
+// and an export lists those its scenes, scripts and documents name (W-ASSET-NAME-SPELLING). So is an
+// accented name stored in another Unicode form, which macOS alone takes for the same.
 
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -34,7 +36,7 @@ namespace jasperengine::editor {
         struct Directory {
             std::filesystem::file_time_type time;
             std::unordered_set<std::string> names;
-            std::unordered_map<std::string, std::string> byFolded;
+            std::map<std::u32string, std::string> byFolded;
         };
         const Directory& list(const std::string& relative);
 

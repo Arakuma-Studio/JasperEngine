@@ -509,8 +509,11 @@ craftsman-end-motor (a port reconstructed from a retail binary). Profiles are ge
 - **The identity finding is fixed for name, version and build**: a prebuilt iOS, macOS or Windows build uses
   Project Settings > Player's when the platform has none of its own, as a Compile build does, and
   `resolveIdentity` shows them. Only what is shown follows Product Name: the executable, the bundle's
-  file name, the identifier and the save folder stay derived as before. The iOS and macOS identifier is
-  still `com.jasperengine.<app>` unless the platform has its own.
+  file name, the identifier and the save folder stay derived as before.
+- **The identity finding's identifier**: a prebuilt iOS or macOS build takes Player's Application Identifier when
+  `appleUsesPlayerIdentifier` is on. New projects write it; one without the key keeps
+  `com.jasperengine.<app>`, so no stored value was rewritten and no version was bumped. `resolveIdentity`
+  shows what the build writes.
 - **The snapshot (R14) is a `Project` in a settings-snapshot mode** (`Project::makeSettingsSnapshot`):
   decoding a second `Project` ran setters that apply to engine globals (shadow tiers, audio,
   threading, the window title...) and `resetConfigs` closes documents and clears pools. The snapshot

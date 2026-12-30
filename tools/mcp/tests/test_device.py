@@ -146,7 +146,7 @@ async def test_device_simulation_in_play(ed: Editor):
 
     out = await ed.call("set_device_simulation", tier="low", platform="mobile")
     ed.check_eq(out["playing"], False)
-    ed.check_eq(out["simulation"], {"tier": "low", "platform": "mobile", "thermal_state": "device"})
+    ed.check_eq(out["simulation"], {"tier": "low", "platform": "android", "thermal_state": "device"}, "mobile: Android without a simulated phone")
     info = await ed.call("get_device_info")
     ed.check_eq(info["tier_applied"], False, "a simulation applies in Play only")
 
@@ -162,6 +162,7 @@ async def test_device_simulation_in_play(ed: Editor):
         ed.check_eq(info["tier"], "low")
         ed.check_eq(info["tier_source"], "simulated")
         ed.check_eq(info["platform"], "mobile")
+        ed.check_eq(info["quality_platform"], "android")
         applied = {o["setting"]: o for o in info["applied_overrides"]}
         ed.check(applied.get("render_scale", {}).get("value") == 0.5, f"Low's render scale: {applied}")
         ed.check(applied.get("ssao", {}).get("value") is False, f"Low's SSAO: {applied}")
@@ -210,6 +211,39 @@ async def test_device_simulation_in_play(ed: Editor):
     ed.check_eq(info["simulation"]["tier"], "medium", "the toolbar keeps its choice for the next Play")
     await ed.call("set_device_simulation", tier="auto", platform="auto", thermal_state="device")
     await ed.check_error("set_device_simulation", tier="extreme")
+
+
+async def test_simulated_platform_quality(ed: Editor):
+    """With no tier, Play takes the quality of the simulated platform: iOS apart from Android, a simulated phone's own."""
+    keys = ["graphics.shadow_tier.ios", "graphics.shadow_tier.android"]
+    before = await settings_of(ed, *keys)
+    sid = (await ed.call("list_scenes"))["selected_scene_id"]
+    await ed.call("set_project_settings", values={keys[0]: "medium", keys[1]: "low"})
+    await ed.call("set_device_simulation", tier="auto", platform="ios", thermal_state="device")
+    await ed.call("play", action="start", scene=sid)
+
+    async def shadow_tier() -> str:
+        await ed.call("wait", frames=3)
+        lua = await ed.call("eval_lua", code="return Engine.scene.effectiveShadowTier == ShadowTier.MEDIUM and 'medium' "
+                                                  "or Engine.scene.effectiveShadowTier == ShadowTier.LOW and 'low' or 'other'")
+        return lua["values"][0]
+
+    try:
+        ed.check_eq(await shadow_tier(), "medium", "iOS's own shadow tier")
+        ed.check_eq((await ed.call("get_device_info"))["tier_applied"], False, "a platform alone applies no tier")
+        out = await ed.call("set_device_simulation", platform="android")
+        ed.check_eq((out["quality_platform"], out["platform"]), ("android", "mobile"))
+        ed.check_eq(await shadow_tier(), "low", "Android's own shadow tier")
+        await ed.call("configure_game_view", device="iphone_13")
+        out = await ed.call("set_device_simulation", platform="auto")
+        ed.check_eq(out["quality_platform"], "ios", "the simulated phone's platform")
+        ed.check_eq(await shadow_tier(), "medium")
+    finally:
+        await ed.call("play", action="stop")
+        await ed.call("configure_game_view", device="none")
+        await ed.call("set_project_settings", values=before)
+        await ed.call("set_device_simulation", platform="auto")
+    await ed.check_error("set_device_simulation", platform="playstation")
 
 
 async def test_device_info_quirks(ed: Editor):
