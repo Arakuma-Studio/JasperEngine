@@ -7,11 +7,13 @@
 #include "TerrainWorldTestSupport.h"
 #include "TerrainWorldSceneSupport.h"
 
+#include "Engine.h"
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/TerrainWorldComponent.h"
 #include "component/Transform.h"
+#include "device/Device.h"
 #include "io/AssetIOService.h"
 #include "jobs/JobSystem.h"
 #include "object/TerrainEdit.h"
@@ -60,6 +62,29 @@ TEST(TerrainWorldStreaming, LoadsAroundAFocus) {
     EXPECT_EQ(runtime->pointState(1000.0f, 1000.0f), jasperengine::TerrainWorldPointState::Absent);
     EXPECT_TRUE(runtime->removeFocus(focus));
     EXPECT_FALSE(runtime->removeFocus(focus));
+}
+
+// R34: tiles of the largest size load with the limits of every platform. Red before: a phone refused to
+// start a world with tiles over 512 quads and the web one over 256, so the game had no ground
+TEST(TerrainWorldStreaming, TheLargestTilesLoadOnEveryPlatform) {
+    using jasperengine::Device;
+    using jasperengine::Platform;
+    struct Reset {
+        ~Reset() { Device::resetSession(); }
+    } reset;
+    for (const auto& [platform, pool] : {std::pair{Platform::Android, 20}, {Platform::Web, 16}, {Platform::iOS, 64}, {Platform::Linux, 64}}) {
+        SCOPED_TRACE(jasperengine::DeviceNames::platform(platform));
+        jasperengine::DeviceSimulation simulation;
+        simulation.platform = platform;
+        Device::setSimulation(simulation);
+        WorldScene world(0, 0, jasperengine::terraincore::WORLD_TILE_QUADS_MAX);
+        TerrainWorldRuntime* runtime = world.runtime();
+        ASSERT_TRUE(runtime);
+        EXPECT_EQ(runtime->tiles().budgets().poolSize, pool) << "the platform's own limits";
+        ASSERT_GT(runtime->addFocus(10.0f, 10.0f), 0);
+        ASSERT_TRUE(world.pumpUntil([&] { return runtime->resident(TileCoord(0, 0)) != nullptr; }));
+        EXPECT_EQ(runtime->pointState(1000.0f, 1000.0f), jasperengine::TerrainWorldPointState::Full);
+    }
 }
 
 // R51: an arriving tile's borders are compared with the neighbours in memory. Nothing wants the neighbour

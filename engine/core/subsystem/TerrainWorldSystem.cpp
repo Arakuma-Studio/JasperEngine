@@ -582,7 +582,7 @@ void TerrainWorldSystem::pump(double now) {
             }
         }
 
-        const terraincore::WorldPlatformBudget budget = terrainWorldPlatformBudget();
+        const terraincore::WorldPlatformBudget budget = runtime->platformBudget();
         runtime->applySettings(component->poolSize, component->lodDistance, component->uploadBudget, budget.nearTiles);
         // R29: brushes, edit_terrain and generation make tiles; a game's Lua edits do not
         runtime->store().options().autoAddTiles = component->autoAddTiles && !runtime->playing();

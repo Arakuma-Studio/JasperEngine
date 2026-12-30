@@ -15,6 +15,7 @@
 #include "terrain/world/WorldLattice.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -108,6 +109,9 @@ namespace jasperengine::terraincore {
         // This frame's uploads, priority first, within the byte budget but always one (R13)
         std::vector<TileCoord> planUploads();
         void uploaded(TileCoord tile, uint64_t gpuBytes);
+        // The system is short of memory: drops now the tiles kept for a way back, those neither wanted, pinned
+        // nor drawn (a view that is no focus draws some). The caps stay: tiles are kept again from then on
+        void releaseSpare(const std::function<bool(TileCoord)>& drawn);
         // R13: a refused upload keeps its data and goes again next frame
         void uploadRefused(TileCoord tile);
 
@@ -151,6 +155,8 @@ namespace jasperengine::terraincore {
         void pollLoads(double now);
         void startLoads(double now);
         void cancelFarLoads();
+        void dropPage(uint32_t key, Record& record);
+        void dropData(uint32_t key, Record& record);
         void evict();
         void recount();
         float bandRadius(const StreamFocus& focus) const;

@@ -202,7 +202,8 @@ class WiringTest(unittest.TestCase):
     WORKFLOWS = {"nightly.yml": ("decide", 20), "mcp-timings-refit.yml": ("scheduled", 20),
                  "images.yml": ("scheduled", 120)}
     # ci.yml's 4h advisory catch-up schedule is self-guarded by plan_lanes.py (--previous-runs: no-op when main did not move)
-    SELF_GUARDED = {"ci.yml"}
+    # (cache-seeds.yml: a lane whose entry is under a day old saves none, .github/actions/ccache-save/trim.sh)
+    SELF_GUARDED = {"ci.yml", "cache-seeds.yml"}
 
     def test_every_scheduled_workflow_has_the_guard(self):
         scheduled = {p.name for p in (ROOT / ".github/workflows").glob("*.yml") if "\n  schedule:\n" in p.read_text()}
