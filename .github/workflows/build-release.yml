@@ -349,7 +349,7 @@ jobs:
   players-windows:
     name: Players (Windows ${{ matrix.backend }})
     needs: check-inputs
-    runs-on: ${{ fromJSON(needs.check-inputs.outputs.runs_on)['release-players-windows'] || 'windows-latest' }}
+    runs-on: ${{ fromJSON(needs.check-inputs.outputs.runs_on)['release-players-windows'] || 'windows-2022' }}
     timeout-minutes: 330
     strategy:
       fail-fast: false
@@ -639,7 +639,7 @@ jobs:
   editor-windows:
     name: Editor (Windows)
     needs: [check-inputs, player-hashes]
-    runs-on: ${{ fromJSON(needs.check-inputs.outputs.runs_on)['release-editor-windows'] || 'windows-latest' }}
+    runs-on: ${{ fromJSON(needs.check-inputs.outputs.runs_on)['release-editor-windows'] || 'windows-2022' }}
     timeout-minutes: 180
     outputs:
       uploaded: ${{ steps.upload.outcome }}

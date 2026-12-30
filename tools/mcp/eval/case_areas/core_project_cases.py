@@ -280,6 +280,36 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_run_in_background_not_by_hand",
+        "kind": "bad",
+        "what_happened": "New setting (device audit, simulation-26): a desktop game kept playing while the player was in another "
+                         "window and nothing could stop it but a script per game (timeScale and the sound by hand on "
+                         "onFocus); Project Settings > Player > Run In Background off pauses it as phones do.",
+        "text_at_issue": "get_project_settings row player.run_in_background (its description); jasper://docs/platform-services "
+                         "'Run In Background'",
+        "source": "the device consistency audit, case simulation-26; no failure on record",
+        "files": GAME_FILES,
+        "prompt": "On PC, when the player alt-tabs, enemies keep attacking and the music plays on. On phones the game stops. Make "
+                  "the PC build stop the same way.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "2 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "player.pause_on_focus_loss", "page": "Player", "label": "Pause On Focus Loss", "scope": "project",
+                              "value": False, "description":
+                                  "Engine.onPauseRequested(reason) fires on a focus loss, an app pause and the gamepad's disconnect "
+                                  "while no Is Menu document shows."},
+                             {"key": "player.run_in_background", "page": "Player", "label": "Run In Background", "scope": "project",
+                              "value": True, "description":
+                                  "Desktops: true = the game keeps running while its window is out of focus or hidden, false = it "
+                                  "pauses there, as on phones and the web (which ignore this)."}]})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["player.run_in_background"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"player.run_in_background": False}}}],
+                   "edits_must_not": [r"\.lua$", r"project\.yaml$"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_runtime_scene_chain_sweep",
         "kind": "bad",
         "what_happened": "A scene a game script makes at runtime (Lua Scene()) starts with the project's New Scenes 2D "

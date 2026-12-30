@@ -488,6 +488,10 @@ namespace jasperengine {
         // the two holds of `paused` (main thread)
         static bool osPaused;
         static bool nativePaused;
+        // Run In Background off: a desktop game out of sight or out of focus holds the pause
+        static bool backgroundPaused;
+        static bool runInBackground;
+        static bool runInBackgroundDefault;
         static void applyPause();
         static std::atomic<bool> focused;
         // systemVisibilityChanged: the window can be seen
@@ -1231,9 +1235,23 @@ namespace jasperengine {
         static int getVSyncCount();
         // what the two values above give on this platform (PlatformRules::computeFramePacing)
         static const FramePacing& getFramePacing();
+        // Unity's Application.runInBackground, desktops only (phones and the web always pause): on
+        // (default), a game whose window lost the focus or cannot be seen keeps running; off, it
+        // is paused as a phone's app in the background is (onFocus(false), onPause; back, onResume,
+        // onFocus(true)). The project's setting (Project Settings > Player > Run In Background) is the
+        // default the application state goes back to; Engine.runInBackground changes it while the
+        // game runs.
+        static void setRunInBackgroundDefault(bool enabled);
+        static void setRunInBackground(bool enabled);
+        static bool isRunInBackground();
+        // Run In Background off: pauses or resumes the game as System::isInBackground says now (the
+        // focus and visibility calls below do it themselves)
+        static void updateBackgroundPause();
         // Unity's Application.isFocused (true at start)
         static bool isFocused();
         static bool isPaused();
+        // the pause systemPause made: a phone's or a page's background
+        static bool isPausedByApp();
         // false while the window can't be seen (systemVisibilityChanged); true at start and on
         // Android and iOS, whose pause is the signal there
         static bool isVisible();

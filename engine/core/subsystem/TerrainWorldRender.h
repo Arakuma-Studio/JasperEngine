@@ -9,6 +9,7 @@
 // its draw items. RenderSystemTerrainWorld.cpp fills and draws it.
 
 #include "Export.h"
+#include "terrain/world/WorldLattice.h"
 
 #include <cstddef>
 #include <memory>
@@ -31,6 +32,9 @@ namespace jasperengine {
 
         TerrainWorldRender(const TerrainWorldRender&) = delete;
         TerrainWorldRender& operator=(const TerrainWorldRender&) = delete;
+
+        // whether a view's last selection draws the tile from its page
+        bool draws(terraincore::TileCoord tile) const;
 
         struct Impl;
         std::unique_ptr<Impl> impl;

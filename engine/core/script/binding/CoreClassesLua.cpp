@@ -3938,6 +3938,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("vSyncCount", &Engine::getVSyncCount, &Engine::setVSyncCount)
         // Dynamic Batching (Project Settings > Graphics): the same image, fewer draw calls
         .addStaticProperty("dynamicBatching", &Engine::isDynamicBatching, &Engine::setDynamicBatching)
+        .addStaticProperty("runInBackground", &Engine::isRunInBackground, &Engine::setRunInBackground)
         .addStaticProperty("isFocused", &Engine::isFocused)
         // a shown, interactive UIDocument with Is Menu exists (Back goes there first)
         .addStaticFunction("isMenuShowing", &Engine::isMenuShowing)
