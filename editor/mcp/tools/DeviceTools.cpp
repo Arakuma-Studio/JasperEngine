@@ -212,9 +212,8 @@ void registerDeviceTools(McpRegistry& registry){
         tool.name = "get_device_info";
         tool.title = "Get Device Info";
         tool.description =
-            "The GPU, driver, GPU quirks, its detected Device Tier and why, the tier in effect (simulated, set, detected; none in the editor until "
-            "simulated), thermal and memory state, the overrides in effect, the upload queue, and with a platform or tier simulated what the game does "
-            "differently there and the setting of each. Tier table: "
+            "GPU, driver, quirks, detected Device Tier and why, tier in effect (in the editor only if simulated), thermal, memory, overrides, "
+            "upload queue; with a platform or tier simulated, what differs in the game and its settings. Tier table: "
             "quality.device_tiers.* in set_project_settings. jasper://docs/device";
         tool.inputSchema = object({});
         tool.annotations.readOnly = true;

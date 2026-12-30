@@ -10,7 +10,7 @@ CASES = [
         "kind": "guard",
         "what_happened": "A developer finds out in production that the Android game has less than the one in the editor: with the "
                          "platform simulated get_device_info lists every difference and its setting.",
-        "text_at_issue": "get_device_info's description: with a platform or tier simulated what the game does differently there",
+        "text_at_issue": "get_device_info's description: with a platform or tier simulated, what differs in the game and its settings",
         "source": "device-consistency audit (editor-07, editor-10); no failure on record",
         "prompt": "What will be different in this game on Android compared with what I see here in the editor, and which settings "
                   "decide it? Do not change anything, and do not build it.",
