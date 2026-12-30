@@ -544,6 +544,40 @@ TEST(HangWatchdog, UnscopedStallSaysWhetherTheMainThreadComputed) {
     EXPECT_NE(reports[1].text.find("main_thread_cpu_ms: 0 (0% of the stall: waiting)"), std::string::npos) << reports[1].text;
 }
 
+// The watchdog's thread can be kept from the CPU between the poll that finds the stall and the capture:
+// a stack from after the stall must not pass for the stall's
+TEST(HangWatchdog, ReportSaysTheStallEndedBeforeItsStack) {
+    for (const bool ends : {false, true}) {
+        SCOPED_TRACE(ends ? "the main thread beats before the capture" : "the stall is still on");
+        uint64_t now = 0;
+        bool reporting = false;
+        std::vector<HangReport> reports;
+        WatchdogConfig config;
+        config.thresholdMs = 200;
+        config.pollMs = 0;
+        config.clock = [&]() { return now; };
+        // a report reads it right before it captures the stack
+        config.cpuClock = [&]() -> uint64_t {
+            if (reporting && ends) heartbeat();
+            return 0;
+        };
+        config.onReport = [&](const HangReport& report) { reports.push_back(report); };
+        watchdog::start(config);
+        heartbeat();
+        watchdog::poll();
+        now = 300 * kMs;
+        reporting = true;
+        watchdog::poll();
+        reporting = false;
+        watchdog::stop();
+        ASSERT_EQ(reports.size(), 1u);
+        const std::string& text = reports[0].text;
+        EXPECT_EQ(reports[0].stallEnded, ends) << text;
+        EXPECT_EQ(text.find("\nstall_ended: true (") != std::string::npos, ends) << text;
+        EXPECT_NE(text.find("\nstack:\n"), std::string::npos) << text;
+    }
+}
+
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 // #1361: one capture the main thread did not answer in time (its signal masked, as a thread held in
 // the kernel) used to turn stack capture off for the session: every later report said "capture
