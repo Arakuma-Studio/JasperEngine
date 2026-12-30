@@ -344,6 +344,10 @@ namespace jasperengine::editor{
         // the browser smooths the edges of a scene drawn straight to the canvas, which no other platform does.
         // Empty (on): a project made before the setting
         std::optional<bool> canvasAntialiasing;
+        // MB of WebAssembly memory at 90 % of which the game gets its low-memory warning; 0: 768 on
+        // phones and tablets, elsewhere all a page may have
+        static constexpr unsigned int maxMemoryBudgetMB = 2048;
+        unsigned int memoryBudgetMB = 0;
     };
 
     struct LinuxProjectSettings {

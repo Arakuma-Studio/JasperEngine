@@ -217,6 +217,7 @@ namespace jasperengine::editor {
         bool m_webOneStepPerWheelNotch = true;
         float m_webMaxPixelRatio = 1.0f;
         bool m_webCanvasAntialiasing = false;
+        int m_webMemoryBudgetMB = 0;
         bool m_webHideEmscriptenUI = false;
         char m_linuxApplicationNameBuffer[256] = {0};
         char m_linuxCommentBuffer[512] = {0};

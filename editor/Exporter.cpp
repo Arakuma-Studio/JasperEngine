@@ -7178,6 +7178,7 @@ std::string editor::Exporter::webSettingsScript(const WebProjectSettings& web) {
     if (!web.oneStepPerWheelNotch.value_or(false)) add("wheelNotch: 4");
     if (web.maxPixelRatio.value_or(1.0f) > 1.0f) add("maxPixelRatio: " + YamlNumbers::text(*web.maxPixelRatio));
     if (!web.canvasAntialiasing.value_or(true)) add("antialias: false");
+    if (web.memoryBudgetMB > 0) add("memoryBudgetMB: " + std::to_string(web.memoryBudgetMB));
     return values.empty() ? std::string() : "<script>window.jasperengineWeb = {" + values + "};</script>\n";
 }
 

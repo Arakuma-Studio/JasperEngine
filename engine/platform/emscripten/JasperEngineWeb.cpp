@@ -3,6 +3,7 @@
 
 #include "JasperEngineWeb.h"
 #include "WebKeyMap.h"
+#include "WebMemoryPressure.h"
 #include "WebTextEntry.h"
 
 #include <stdio.h>
@@ -642,6 +643,11 @@ EM_JS(double, jasper_wheel_notches, (double delta, int mode, int vertical), {
     return -delta / 100;
 });
 
+EM_JS(int, jasper_web_memory_budget, (), {
+    var web = window.jasperengineWeb;
+    return web && web.memoryBudgetMB > 0 ? web.memoryBudgetMB : 0;
+});
+
 JasperEngineWeb::JasperEngineWeb(){
 
 }
@@ -1201,21 +1207,20 @@ std::string JasperEngineWeb::getGpuRendererName(){
 }
 
 void JasperEngineWeb::pollMemoryPressure(){
-    // every 5 s; a warning when the use crosses 90 %, again only once it fell under 80 %
     static double lastPoll = 0.0;
-    static bool pressed = false;
+    static jasperengine::web::MemoryPressure wasmPressure, scriptPressure;
+    static const uint64_t budget = jasperengine::web::memoryBudget(jasper_web_memory_budget(),
+        jasperengine::System::instance().getDeviceType() == jasperengine::DeviceType::Handheld, emscripten_get_heap_max());
     const double now = emscripten_get_now();
     if (now - lastPoll < 5000.0) return;
     lastPoll = now;
-    const double heapMax = (double)emscripten_get_heap_max();
-    const double wasmUse = heapMax > 0.0 ? (double)emscripten_get_heap_size() / heapMax : 0.0;
-    const double use = std::max(wasmUse, jasper_js_heap_use());
-    if (!pressed && use >= 0.9) {
-        pressed = true;
-        jasperengine::Log::warn("Memory: %.0f%% of the page's heap in use, a low-memory warning", use * 100.0);
+    const double wasmUse = budget > 0 ? (double)emscripten_get_heap_size() / (double)budget : 0.0;
+    const double scriptUse = jasper_js_heap_use();
+    const bool wasm = wasmPressure.update(wasmUse), script = scriptPressure.update(scriptUse);
+    if (wasm || script){
+        jasperengine::Log::warn("Memory: %.0f%% of the page's %s in use, a low-memory warning", (wasm ? wasmUse : scriptUse) * 100.0,
+                                wasm ? (std::to_string(budget >> 20) + " MB budget (Project Settings > Web > Memory Budget)").c_str() : "script heap");
         jasperengine::Device::reportLowMemory();
-    } else if (pressed && use < 0.8) {
-        pressed = false;
     }
 }
 
