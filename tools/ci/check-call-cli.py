@@ -34,7 +34,7 @@ def find_editor(start: Path) -> Path:
 
 def run(editor: Path, *args: str) -> subprocess.CompletedProcess:
     with tempfile.TemporaryDirectory() as cwd:
-        proc = subprocess.run([str(editor), *args], cwd=cwd, capture_output=True, text=True, timeout=120)
+        proc = subprocess.run([str(editor), *args], cwd=cwd, capture_output=True, encoding="utf-8", errors="replace", timeout=120)
         if os.listdir(cwd):
             raise SystemExit(f"check-call-cli: {args} wrote {os.listdir(cwd)} in the working directory")
     return proc
@@ -67,4 +67,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    # Windows writes a pipe in its code page (cp1252), which has no character for much of what the editor prints
+    for stream in (sys.stdout, sys.stderr):
+        stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())
