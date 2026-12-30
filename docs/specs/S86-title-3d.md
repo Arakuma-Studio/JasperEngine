@@ -1514,8 +1514,8 @@ rest of S82 lands in 6B.
     direct and ambient light use three.js's units (irradiance x BRDF with the Lambert term diffuse / pi), not the engine's
     pi-scaled lobes, which made the lights pi times brighter than the references.
 31. **Implementation (wiring, `ta/w3-3d-runtime`): Realtime 3D in games.**
-    - **Tier.** `TitleArtRuntime::tierFor` resolves R37 for a title: the component's `qualityTier`, else S56's device tier
-      (`QualityResolver::getTier`) where one applies, else Realtime 3D Quality for `Engine::getPlatform()`; GLES3 clamps High
+    - **Tier.** `TitleArtRuntime::tierFor` resolves R37 for a title: the component's `qualityTier`, else the Title Art Quality
+      cell of S56's device tier (`QualityResolver::automaticChoice`), else Realtime 3D Quality for `Engine::getPlatform()`; GLES3 clamps High
       to Medium. `TitleArtSystem` puts it into `TitleArtLiveState::tier`, so the job, the state hash and the prebake key carry
       it, but only for a document with a 3D layer (every 2D title's keys stay as they were). The setting is
       `title_art.realtime_3d_quality`, an object `{windows, linux, macos, ios, android, web}` (Project Settings > Title Art >

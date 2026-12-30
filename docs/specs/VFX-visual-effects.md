@@ -343,7 +343,7 @@ camelCase. Every layer has Name, Enabled, Start, Duration and Order.
 - **R37. Render Mode.** Live evaluates layers. Baked plays the asset's baked sheet (R44) as one
   camera-facing quad with frame blending; Screen, Overlay and Screen-space Lettering layers stay
   live. Auto picks Baked on
-  the Low device tier when a current bake exists, else Live.
+  a device tier whose Visual Effects cell says Baked (S56) when a current bake exists, else Live.
 - **R38. Optional modules.** Lettering needs the `titleart` player module, video Media needs
   `video`, and marker sounds need `soundlayer`. In a player built without one, that layer or sound
   is skipped and logged once. The `module_off` check says so before export.

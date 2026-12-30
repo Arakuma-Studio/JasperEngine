@@ -2793,7 +2793,8 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                     "- Tiled lights every point and spot light per pixel from screen tiles (Forward+, up to 32 a tile; a per-frame CPU job "
                     "and one data texture)\n"
                     "- Per Object caps each object's lights at Max Lights Per Object (the rest fold into its ambient)\n"
-                    "- Automatic is Tiled on Medium tiers and above, Per Object on Low");
+                    "- Automatic is Tiled (with Platform Defaults Per Platform, Per Object on Android and iOS), unless the Lighting Quality of a "
+                    "device tier (Quality > Device Tiers) says otherwise");
             }
 
             if (settingsui::beginRow("particles.world_budget")) {
@@ -3936,7 +3937,8 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
         endSettingsRow("Off (the default): the table and the heat of a device lower nothing. Recommended writes the usual cuts for weak "
                        "devices: Low halves the render scale and has Low shadows, coarser LODs, no SSAO and no volumetrics; Medium "
                        "renders at 0.85. Thermal Response goes on for Mobile, and Lower Textures on Low Memory "
-                       "to Half Size, which helps the system not close the game. It fills empty cells only, on every platform.");
+                       "to Half Size, which helps the system not close the game. It also sets on every tier what Light Mode Automatic, "
+                       "contact shadows, Visual Effects on Auto and Title Art on Auto pick there. It fills empty cells only, on every platform.");
     }
     // one platform's table at a time: a search that only another's rows match turns to it
     for (int turn = 0; settingsui::searching() && turn < DEVICE_PLATFORM_GROUP_COUNT; turn++) {
@@ -5046,7 +5048,7 @@ void ProjectSettingsWindow::drawTitleArtSettings() {
                     row.end();
                 }
                 endSettingsRow("The quality tier of Realtime 3D titles whose Quality Tier is Auto, per platform (Windows, Linux, macOS, iOS, "
-                               "Android, HTML5). A device tier wins where one applies; GLES3 and WebGL2 draw High as Medium.");
+                               "Android, HTML5). The Device Tiers table's Title Art Quality wins where it is set; GLES3 and WebGL2 draw High as Medium.");
             }
             ImGui::EndTable();
         }

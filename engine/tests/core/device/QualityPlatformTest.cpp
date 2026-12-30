@@ -130,6 +130,8 @@ TEST_F(QualityPlatform, ASimulatedPlatformResolvesToItsOwnValues){
         {"foliage distance (%)", [](){ return (int)(Engine::getFoliageDistanceScale() * 100.0f); }, {100, 50, 25, 50, 100, 100}},
         {"lighting tier", [](){ return (int)LightingTiers::getTier(); }, {lightHigh, lightLow, lightMedium, lightLow, lightHigh, lightHigh}},
         {"tiled lights", [](){ return LightingTiers::usesTiledLights() ? 1 : 0; }, {1, 0, 1, 0, 1, 1}},
+        // the mask's divisor: 1 full, 2 half, 0 off
+        {"contact shadows", [](){ return LightingTiers::contactShadowDivisor(); }, {1, 0, 2, 0, 1, 1}},
         {"material lobes", [](){ return (int)MaterialPbr::getRuntimeTier(); }, {pbrFull, pbrReduced, pbrReduced, pbrReduced, pbrFull, pbrFull}},
         // the first letter: high, medium, low
         // the defaults of settings left automatic

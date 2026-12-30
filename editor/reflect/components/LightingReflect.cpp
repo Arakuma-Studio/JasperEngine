@@ -142,7 +142,8 @@ namespace {
         JE_FIELD(LightComponent, contactShadows, .flags = OmitIfDefault,
                  .tooltip = "Screen-space shadows of small details the shadow map misses, from a directional or spot light with Shadows "
                             "on. A fullscreen pass after the depth pre-pass (which it turns on) marching 8-16 depth samples a pixel; "
-                            "full resolution on High, half on Medium, off on Low.",
+                            "half resolution (with Platform Defaults Per Platform full on desktop, off on Android and iOS), unless the "
+                            "Device Tiers table's Contact Shadows says otherwise.",
                  .group = "Shadows", .visibleIf = &lightCastsContactShadows),
         JE_FIELD(LightComponent, contactShadowLength, .flags = OmitIfDefault, .unit = Unit::Meters, .min = 0.0f,
                  .label = "Contact Length", .tooltip = "How far the march reaches towards the light.", .group = "Shadows",

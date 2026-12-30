@@ -68,7 +68,8 @@ namespace {
             case DeviceOverrideInfo::Kind::AtLeast: return std::max(*a, *b);
             case DeviceOverrideInfo::Kind::Multiplier: return std::min(*a, *b);
             case DeviceOverrideInfo::Kind::Off: return 0.0f;
-            case DeviceOverrideInfo::Kind::Cap: return std::min(*a, *b);
+            case DeviceOverrideInfo::Kind::Cap:
+            case DeviceOverrideInfo::Kind::Choice: return std::min(*a, *b);
         }
         return a;
     }
@@ -432,6 +433,11 @@ uint32_t QualityResolver::maxDecals(uint32_t maxDecals){
 float QualityResolver::simulationDistanceScale(){
     const auto& c = resolvedCell(DeviceOverride::SimulationDistance);
     return c ? std::clamp(*c, 0.25f, 1.0f) : 1.0f;
+}
+
+std::optional<int> QualityResolver::automaticChoice(DeviceOverride field){
+    const auto& c = resolvedCell(field);
+    return c ? std::optional<int>((int)*c) : std::nullopt;
 }
 
 uint64_t QualityResolver::uploadBudgetBytes(){

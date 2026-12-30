@@ -18,7 +18,9 @@ namespace jasperengine {
     // The curated settings a Device Tier overrides (Project Settings > Quality > Device Tiers,
     // docs/device-tiers.md). A tier never raises quality above the project's (or the scene's)
     // value: caps take the smaller, Texture Quality the larger drop, the effect toggles can only
-    // turn an effect off; the LOD biases multiply. Stored as ints: append only.
+    // turn an effect off; the LOD biases multiply. The automatic choices are the exception: such a cell
+    // is what "Automatic" means on that tier, instead of the platform's default, and never touches a value
+    // the scene or the project chose. Stored as ints: append only.
     enum class DeviceOverride : int {
         RenderScale,      // at most (0.1..1), the dynamic resolution's maximum
         MsaaSamples,      // at most (1, 2, 4)
@@ -38,12 +40,16 @@ namespace jasperengine {
         SimulationDistance, // multiplies every Simulation Culling distance (0.25..1)
         SpringBones,      // 0: Spring Bones off (the bones show the animation)
         MaxDecals,        // runtime decals alive in a scene at most (RuntimeDecals' pool)
-        SSAOQuality       // CORTAO quality at most (0 Low .. 2 High), independent of SSAO Off
+        SSAOQuality,      // CORTAO quality at most (0 Low .. 2 High), independent of SSAO Off
+        LightingQuality,  // Light Mode Automatic, the light tiles and the baked shadows' filter (0 Low .. 2 High)
+        ContactShadows,   // contact shadows' resolution (0 Off, 1 Half, 2 Full)
+        VfxQuality,       // Visual Effects of Render Mode Auto (0 Baked, 1 Live)
+        TitleArtQuality   // Title Art's automatic quality (0 Low .. 2 High)
     };
-    constexpr int DEVICE_OVERRIDE_COUNT = 19;
+    constexpr int DEVICE_OVERRIDE_COUNT = 23;
 
     struct DeviceOverrideInfo {
-        enum class Kind { Cap, Multiplier, AtLeast, Off };
+        enum class Kind { Cap, Multiplier, AtLeast, Off, Choice };
         const char* key;      // snake_case, as saved and in MCP keys
         const char* label;    // the Project Settings row
         const char* tooltip;
@@ -150,8 +156,9 @@ namespace jasperengine {
         // The usual cuts, and nothing else set. Low: half the render scale, Low shadows, LOD Bias 0.5,
         // no volumetrics or SSAO (CORTAO at Low where SSAO is allowed), 4 Cavity World samples,
         // Simulation Distance 0.6, 64 decals. Medium: render scale 0.85, CORTAO at Medium, 8 Cavity
-        // samples, Simulation Distance 0.8. High and Ultra: nothing. The thermal response on Mobile,
-        // and one mip on low memory
+        // samples, Simulation Distance 0.8. The automatic choices of every tier: lighting, contact
+        // shadows and Title Art as good as the tier, baked Visual Effects on Low. The thermal response
+        // on Mobile, and one mip on low memory
         static DeviceSettings recommended();
         // The cuts of other where this one has none: a cell set here stays
         void fillQualityCuts(const DeviceSettings& other);

@@ -14,7 +14,11 @@ The full reference is `docs/device-tiers.md`. This page is what an agent needs t
 - **The editor applies none by itself**: in edit mode and in Play without a simulation, the project's
   values render. `get_device_info` still reports what this machine detects.
 - A tier only lowers quality. Its cells cap the project's or the scene's value; an empty cell
-  (`null`) inherits.
+  (`null`) inherits. An empty table draws the same on every tier.
+- Four cells replace the platform's default of an automatic setting instead, and never a value the
+  scene or the project chose: `lighting_quality` (Light Mode `automatic`), `contact_shadows`,
+  `vfx_quality` (Render Mode Auto), `title_art_quality` (Quality auto). To draw the same on every
+  device leave them `null`.
 
 ## Tools (group `device`)
 
@@ -54,7 +58,7 @@ the value this computer's key has. Memory limits stay per platform; build_projec
 
 | Key | Value |
 |---|---|
-| `quality.device_preset` | `off` (default: every cell empty, no thermal response, no mip on low memory) or `recommended` (fills the empty cells of Low and Medium on every family, thermal response on for mobile, `quality.low_memory_mips` 1; cells already set stay); reads `custom` otherwise |
+| `quality.device_preset` | `off` (default: every cell empty, no thermal response, no mip on low memory) or `recommended` (fills the empty cells on every family: cuts on Low and Medium, the automatic settings on each tier, thermal response on for mobile, `quality.low_memory_mips` 1; cells already set stay); reads `custom` otherwise |
 | `quality.device_tiers.<desktop|mobile|web>.<low|medium|high|ultra>` | object of cells, merged in; `null` inherits |
 | `quality.device_detection.rules` | the whole ordered list; the first rule that holds picks the tier, before the engine's GPU list: `{"tier": "low", "platform": "android", "gpu": "adreno 6[0-3]\\d, mali g57", "vendor": "qualcomm", "memory_from_mb": 0, "memory_to_mb": 3800, "cores_from": 0, "cores_to": 0}`; only `tier` is required, with a platform or a condition. Check it with `get_device_info` `test` |
 | `quality.device_detection.thresholds.*` | an unknown GPU: `mobile_low_mb` 3072, `mobile_medium_mb` 6144, `mobile_unknown` `medium`, `web_low_mb` 4096, `desktop_medium_cores` 2 |
@@ -69,7 +73,8 @@ Cells: `render_scale` (0.1..1), `msaa_samples` (1, 2, 4), `shadow_quality` (`low
 `shadow_distance` (m), `lod_bias`, `shadow_lod_bias` (factors), `lit_quality` (`standard`, `high`),
 `texture_quality` (mips dropped, 0..3), `bloom`, `ssao`, `volumetrics` (`false` turns off; `true` is
 refused), `target_frame_rate`, `max_pixel_lights`, `particle_budget`, `cavity_samples` (4, 8, 16:
-caps Cavity's World samples), `max_decals` (1..4096: caps the runtime decals' pool).
+caps Cavity's World samples), `max_decals` (1..4096: caps the runtime decals' pool), `lighting_quality` and `title_art_quality`
+(`low`, `medium`, `high`), `contact_shadows` (`off`, `half`, `full`), `vfx_quality` (`baked`, `live`).
 
 For CORTAO, `ssao_quality` caps the scene's request at `low`, `medium` or `high`
 (8, 12 or 16 samples, reported as 0, 1 or 2 in `applied_overrides`). The preset sets

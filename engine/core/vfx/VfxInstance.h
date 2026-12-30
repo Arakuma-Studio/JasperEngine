@@ -74,7 +74,7 @@ namespace jasperengine { namespace vfx {
         static void collect(bool all = false);
     };
 
-    enum class RenderMode : uint8_t { Live, Baked, Auto };     // R37 (Auto: Baked on the Low tier with a current bake)
+    enum class RenderMode : uint8_t { Live, Baked, Auto };     // R37 (Auto: Baked where the tier's Visual Effects cell says so, with a current bake)
     enum class LoopMode : uint8_t { Asset, On, Off };          // R24
 
     // what an owner tells an instance each frame

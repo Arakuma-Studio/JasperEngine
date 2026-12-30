@@ -34,7 +34,9 @@ namespace jasperengine {
     // project's or the scene's value in: render scale and MSAA (RenderSystem's post-processing
     // tiers), the shadow tier and distance, the LOD biases (LOD selection multiplies lodBias()
     // into each mesh's, contract C4), Lit Quality, Texture Quality, bloom, SSAO, volumetrics, the
-    // target frame rate, pixel lights, the particle budget and Cavity's World samples. With no
+    // target frame rate, pixel lights, the particle budget, Cavity's World samples and the automatic
+    // choices of the lighting, Visual Effects and Title Art. No consumer reads the tier itself: a
+    // table without cells looks the same on every tier (QualityResolverTest). With no
     // tier, no thermal step and no memory pressure every getter returns its input (one branch).
     //
     // Main thread. getRevision() goes up with every change, so a consumer that caches what it
@@ -123,6 +125,10 @@ namespace jasperengine {
         static uint32_t maxDecals(uint32_t maxDecals);
         // the Device Tier's Simulation Distance multiplier (1 without one); not thermal-adjusted
         static float simulationDistanceScale();
+        // What an automatic choice is on this tier (LightingQuality, ContactShadows, VfxQuality,
+        // TitleArtQuality, as the cell holds it); none: the platform's default. Only an "automatic"
+        // value asks: one the scene or the project chose stays
+        static std::optional<int> automaticChoice(DeviceOverride field);
         static uint64_t uploadBudgetBytes();
 
         // the cells in effect now, with where each comes from

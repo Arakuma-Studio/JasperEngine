@@ -169,8 +169,9 @@ Out of scope:
 
 - **Light Mode** is a project setting, `graphics.light_mode` (Project Settings > Graphics > Light
   Mode): Automatic (default), Per Object, Tiled. Automatic is Tiled on the Medium tier and above
-  and Per Object on Low; the tier is `LightingTiers::getTier()`: S56's device tier where one
-  applies, else the platform's default (desktop High, web Medium, phones Low). A scene whose
+  and Per Object on Low; the tier is `LightingTiers::getTier()`: the Lighting Quality cell of S56's
+  device tier where the project has one, else the platform's default (Medium; with Platform Defaults
+  per platform desktop High, web Medium, phones Low). Contact shadows have a cell of their own. A scene whose
   lights are all directional stays Per Object whatever the mode (the overlap note with `draw-perf`'s
   `Dlo`): the tiles would hold the same lights, so sun-only scenes, the default scene among them,
   draw exactly as before.
@@ -219,7 +220,7 @@ Out of scope:
   2 / width^2 - 2; highlights are normalised as the engine's Blinn-Phong ((n + 2) / 8 pi); the
   diffuse is Scheuermann's wrapped Lambert. Strands follow the mesh's tangent turned by Strand
   Rotation, or the flow map (the lobe's one map).
-- **Exports** ship both states of what the device tier decides at run time (Tiled under Automatic,
+- **Exports** ship both states of what the device tier's cells decide at run time (Tiled under Automatic,
   contact shadows), the OIT variant of every submesh that may blend in a scene with an Order
   Independent camera, and the two passes (`lightingpass`, `lightingpass_Oir`).
 

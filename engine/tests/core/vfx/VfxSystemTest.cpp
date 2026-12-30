@@ -831,6 +831,10 @@ TEST_F(VfxSystem, AutoRenderMode) {
     for (const auto& tier : tiers) {
         SCOPED_TRACE(tier.name);
         QualityResolver::setTier(tier.tier);
+        QualityResolver::setSettings(DeviceSettings());
+        system.update(kFrame);
+        EXPECT_EQ(bakedInstance->resolvedRenderMode(), vfx::RenderMode::Live) << "no cell: every tier is Live";
+        QualityResolver::setSettings(DeviceSettings::recommended());
         system.update(kFrame);
         EXPECT_EQ(bakedInstance->resolvedRenderMode(), tier.expected);
         EXPECT_EQ(unbakedInstance->resolvedRenderMode(), vfx::RenderMode::Live) << "no current bake: Live";

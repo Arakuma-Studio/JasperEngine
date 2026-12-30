@@ -5,7 +5,7 @@
 
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
-#include "device/Device.h"
+#include "device/QualityResolver.h"
 #include "math/Quaternion.h"
 #include "particles/EmitterRuntime.h"
 #include "render/ShaderRender.h"
@@ -321,7 +321,7 @@ namespace {
                 return vfx::RenderMode::Live;
             if (renderModeAsked == vfx::RenderMode::Baked)
                 return vfx::RenderMode::Baked;
-            if (renderModeAsked == vfx::RenderMode::Auto && Device::isTierApplied() && Device::getTier() == DeviceTier::Low)
+            if (renderModeAsked == vfx::RenderMode::Auto && QualityResolver::automaticChoice(DeviceOverride::VfxQuality) == 0)
                 return vfx::RenderMode::Baked;
             return vfx::RenderMode::Live;
         }

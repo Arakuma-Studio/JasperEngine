@@ -701,7 +701,7 @@ void bakeVfxTool(const CallPtr& call) {
             for (const vfxedit::VfxBakeFile& f : made.files) written.push_back(f.path);
             structured["written"] = written;
             structured["undo"] = {{"scope", "project"}};
-            structured["next"] = output == "baked" ? "A Visual Effect with Render Mode Baked (or Auto on the Low tier) plays it; editing the effect makes it stale (stale_bake)."
+            structured["next"] = output == "baked" ? "A Visual Effect with Render Mode Baked (or Auto where the device tier's vfx_quality is baked) plays it; editing the effect makes it stale (stale_bake)."
                                                    : "Undo with scope project removes these files.";
             text += " Wrote " + std::to_string(made.files.size()) + " file(s) as one undo step \"Bake Visual Effect\".";
         }

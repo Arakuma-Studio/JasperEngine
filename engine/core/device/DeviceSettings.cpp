@@ -32,6 +32,9 @@ namespace {
     const char* const kDeviceLitNames[] = {"Standard", "High"};
     const char* const kDeviceSSAOQualityNames[] = {"Low", "Medium", "High"};
     const char* const kDeviceOffNames[] = {"Off"};
+    const char* const kDeviceQualityNames[] = {"Low", "Medium", "High"};
+    const char* const kDeviceContactNames[] = {"Off", "Half", "Full"};
+    const char* const kDeviceVfxNames[] = {"Baked", "Live"};
 
     using OverrideKind = DeviceOverrideInfo::Kind;
 
@@ -68,6 +71,15 @@ namespace {
         {"ssao_quality", "CORTAO Quality", "Caps CORTAO at Low (8 samples), Medium (12) or High (16). "
             "Classic is unchanged. SSAO Off disables both methods.",
             OverrideKind::Cap, true, 0.0f, 2.0f, true, kDeviceSSAOQualityNames, 3},
+        {"lighting_quality", "Lighting Quality", "What Light Mode Automatic draws: Low lights per object, Medium and High in screen "
+            "tiles (High in finer ones). Low also gives baked shadows on moving objects a hard, stepped edge. Empty: the platform's default.",
+            OverrideKind::Choice, true, 0.0f, 2.0f, false, kDeviceQualityNames, 3},
+        {"contact_shadows", "Contact Shadows", "The resolution of the lights' contact shadows: Off, Half or Full. Empty: the platform's default.",
+            OverrideKind::Choice, true, 0.0f, 2.0f, false, kDeviceContactNames, 3},
+        {"vfx_quality", "Visual Effects", "Visual Effects whose Render Mode is Auto: Baked plays the bake of one that has it, Live "
+            "simulates. Empty: Live.", OverrideKind::Choice, true, 0.0f, 1.0f, false, kDeviceVfxNames, 2},
+        {"title_art_quality", "Title Art Quality", "The quality of titles whose Quality is Auto. Empty: the project's Realtime 3D Quality.",
+            OverrideKind::Choice, true, 0.0f, 2.0f, false, kDeviceQualityNames, 3},
     };
 
     template<size_t N>
@@ -275,6 +287,14 @@ DeviceSettings DeviceSettings::recommended(){
         medium.set(DeviceOverride::SSAOQuality, 1.0f);
         medium.set(DeviceOverride::Cavity, 8.0f);
         medium.set(DeviceOverride::SimulationDistance, 0.8f);
+        // what the automatic choices do on each tier, whatever the platform
+        for (int t = 0; t < DEVICE_TIER_COUNT; t++){
+            const float quality = (float)std::min(t, 2);
+            group[(size_t)t].set(DeviceOverride::LightingQuality, quality);
+            group[(size_t)t].set(DeviceOverride::ContactShadows, quality);
+            group[(size_t)t].set(DeviceOverride::TitleArtQuality, quality);
+        }
+        low.set(DeviceOverride::VfxQuality, 0.0f);
     }
     // desktop and web have no thermal signal, macOS reports one it does not need to act on
     settings.thermalResponse[(size_t)DevicePlatformGroup::Mobile] = true;

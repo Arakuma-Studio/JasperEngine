@@ -97,6 +97,53 @@ namespace {
         }
     }
 
+    // Project 4 -> 5: the lighting, contact shadows, Visual Effects and Title Art no longer follow the
+    // device's tier by themselves; the Device Tiers table says what they draw, and an empty cell is the
+    // platform's default. Where a tier drew better than that default, the project gets the cell that keeps
+    // it; where it drew worse nothing is written, so no device's picture gets worse. A project whose
+    // platforms share one default (platformDefaults: equal) wants no difference between devices
+    void projectV4ToV5(YAML::Node& root, MigrationLog& log){
+        const YAML::Node shared = root["platformDefaults"];
+        if (shared.IsDefined() && shared.IsScalar() && shared.Scalar() == "equal")
+            return;
+        // Title Art's Realtime 3D Quality, the platform's default there: 0 low, 1 medium, 2 high
+        const auto titleQuality = [&root](const char* platform, int fallback){
+            const YAML::Node settings = root["titleArt"];
+            if (!settings.IsDefined() || !settings.IsMap()) return fallback;
+            const YAML::Node platforms = settings["realtime3DQuality"];
+            if (!platforms.IsDefined() || !platforms.IsMap() || !platforms[platform].IsDefined() || !platforms[platform].IsScalar())
+                return fallback;
+            const std::string name = platforms[platform].Scalar();
+            return name == "low" ? 0 : name == "medium" ? 1 : name == "high" ? 2 : fallback;
+        };
+        struct Family { const char* name; int lighting; int title; };
+        const Family families[] = {
+            {"desktop", 2, std::min({titleQuality("windows", 2), titleQuality("linux", 2), titleQuality("macos", 2)})},
+            {"mobile", 0, std::min(titleQuality("android", 0), titleQuality("ios", 1))},
+            {"web", 1, titleQuality("web", 0)}};
+        const char* const tiers[] = {"low", "medium", "high", "ultra"};
+        bool any = false;
+        const auto keep = [&](const char* family, const char* tier, const char* cell, int value){
+            YAML::Node cells = root["device"]["tiers"][family][tier];
+            if (cells[cell].IsDefined()) return;
+            cells[cell] = value;
+            any = true;
+        };
+        for (const Family& family : families){
+            for (int t = 0; t < 4; t++){
+                const int tier = std::min(t, 2);
+                if (tier > family.lighting){
+                    keep(family.name, tiers[t], "lighting_quality", tier);
+                    keep(family.name, tiers[t], "contact_shadows", tier);
+                }
+                if (tier > family.title) keep(family.name, tiers[t], "title_art_quality", tier);
+            }
+        }
+        if (any)
+            log.info("the lighting, contact shadows and Title Art no longer follow the device by themselves: Project Settings > Quality > "
+                     "Device Tiers now holds what stronger devices drew better (a weak device draws the platform's default)");
+    }
+
     // Every light component below node (scenes nest entities in children; prefabs list their
     // members): a shadowBias saved in NDC depth units (default 0.002) means a bias of
     // shadowBias shadow texels now, so it is reset to the new default of 1.0. The old units
@@ -1273,7 +1320,7 @@ const char* StreamMigrations::versionKey(DocumentKind kind){
 int StreamMigrations::currentVersion(DocumentKind kind){
     switch (kind){
         case DocumentKind::Scene: return 14;
-        case DocumentKind::Project: return 4;
+        case DocumentKind::Project: return 5;
         case DocumentKind::Material: return 1;
         // Prefab::FILE_VERSION
         case DocumentKind::Prefab: return 12;
@@ -1329,6 +1376,7 @@ const std::vector<Migration>& StreamMigrations::table(DocumentKind kind){
         {1, 2, "Transparency Sort Mode Perspective and FBX Submesh Order Used Materials for a project without them", projectV1ToV2},
         {2, 3, "automatic quality cuts off where the project set none", projectV2ToV3},
         {3, 4, "Device Tiers render scales under 0.5 to 0.5", projectV3ToV4},
+        {4, 5, "what stronger devices drew better as Device Tiers cells", projectV4ToV5},
     };
     static const std::vector<Migration> material = {
         {0, 1, "stamp the material format version", materialV0ToV1},

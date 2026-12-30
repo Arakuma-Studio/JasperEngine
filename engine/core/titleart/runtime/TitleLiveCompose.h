@@ -14,7 +14,7 @@
 //   a kernel its estimate) is over the title's live budget (0.5 ms on mobile and web, 1 ms on
 //   desktop). check_title's fx_live_budget reports both with the same functions.
 // - Tiers: S83's mobile tier (FxTier::Mobile: its reductions, D11, D12, §6.7) is the device's on
-//   S56's Mobile and Web platform groups and on a device of S56's Low tier; the editor's Game
+//   S56's Mobile and Web platform groups and where the Device Tiers table's Title Art Quality is Low; the editor's Game
 //   view simulation sets both, so Play shows the simulated device's tier.
 // - Thread-safety: pure functions of the document and the registry.
 
@@ -82,7 +82,7 @@ namespace jasperengine::titleart {
     // R9: one title's live budget on a platform group (desktop 1 ms, mobile and web 0.5 ms)
     JASPERENGINE_API double titleLiveBudgetMs(DevicePlatformGroup group);
     // S83's tier on a device: the project's Effects Quality for its platform group
-    // (TitleArtRuntimeSettings::fullEffects), and Mobile on S56's Low tier
+    // (TitleArtRuntimeSettings::fullEffects), and Mobile where Title Art Quality is Low
     JASPERENGINE_API FxTier titleFxTierFor(bool fullEffects, std::optional<DeviceTier> tier);
 
 }

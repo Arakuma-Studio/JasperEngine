@@ -311,7 +311,7 @@ void RenderSystem::writeBakedLightingTail(const LightDataTail& tail, Entity enti
         layers = Vector4((float)placement.firstMaskLayer, (float)placement.maskLayers, (float)std::max(placement.firstBounceLayer, 0),
                          bounce ? (float)placement.bounceLayers : 0.0f);
     }else if (field == ShaderPool::BakedLighting::DEPTH_TILES && data && bakedDepthTexture.getWidth() > 0){
-        // R38: a tile's side, the tiles a row, and the taps: one on the Low tier, four above it
+        // R38: a tile's side, the tiles a row, and the taps: one at Lighting Quality Low, four above it
         layers = Vector4((float)data->depthTileSize, (float)data->depthTilesPerRow(),
                          LightingTiers::getTier() == LightingTier::LOW ? 1.0f : 4.0f, 0.0f);
     }

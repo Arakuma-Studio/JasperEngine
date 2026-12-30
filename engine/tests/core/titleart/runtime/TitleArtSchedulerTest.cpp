@@ -524,7 +524,10 @@ TEST_F(TitleArtSchedulerTest, RenderTiersFollowTheSimulatedDevice) {
     QualityResolver::setPlatformGroup(DevicePlatformGroup::Desktop);
     QualityResolver::setTier(DeviceTier::Low);
     TitleArtRuntime::setState(*live, titleArtSchedulerStateOf("tiers"));
-    EXPECT_EQ(live->state().fxTier, (int)FxTier::Mobile) << "a Low desktop device takes it too";
+    EXPECT_EQ(live->state().fxTier, (int)FxTier::Desktop) << "no cell: a Low device draws the platform's";
+    QualityResolver::setSettings(DeviceSettings::recommended());
+    TitleArtRuntime::setState(*live, titleArtSchedulerStateOf("tiers"));
+    EXPECT_EQ(live->state().fxTier, (int)FxTier::Mobile) << "Title Art Quality Low takes it too";
     QualityResolver::setTier(DeviceTier::High);
     TitleArtRuntime::setState(*live, titleArtSchedulerStateOf("tiers"));
     EXPECT_EQ(live->state().fxTier, (int)FxTier::Desktop);

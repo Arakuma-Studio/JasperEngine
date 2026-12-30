@@ -9,6 +9,8 @@
 #include "render/ContactShadows.h"
 #include "render/CortaoLut.h"
 #include "device/Device.h"
+#include "device/DeviceSettings.h"
+#include "device/QualityResolver.h"
 #include "render/LightingTiers.h"
 #include "texture/Material.h"
 #include "texture/MaterialPbr.h"
@@ -63,18 +65,39 @@ TEST(LightingTiers, AutomaticIsTiledFromMediumAndPerObjectOnLow){
     EXPECT_FALSE(LightingTiers::modeFromName("forward", mode));
 }
 
-// S56: the device's tier decides where it applies; setTier still wins
-TEST(LightingTiers, FollowTheDeviceTier){
+// S56: the cells of the device's tier decide, each its own feature; without them the platform's default
+// on every tier; setTier still wins
+TEST(LightingTiers, FollowTheTiersCells){
     LightingTiers::resetTier();
+    QualityResolver::reset();
+    const LightingTier platform = LightingTiers::getTier();
+    const int contact = LightingTiers::contactShadowDivisor();
+    for (DeviceTier tier : {DeviceTier::Low, DeviceTier::Medium, DeviceTier::High, DeviceTier::Ultra}){
+        Device::setTier(tier);
+        EXPECT_EQ(LightingTiers::getTier(), platform) << DeviceNames::tier(tier);
+        EXPECT_EQ(LightingTiers::contactShadowDivisor(), contact) << DeviceNames::tier(tier);
+    }
+
+    DeviceSettings settings;
+    settings.applyRecommended();
+    settings.tier(QualityResolver::getPlatformGroup(), DeviceTier::Medium).set(DeviceOverride::LightingQuality, 0.0f);
+    QualityResolver::setSettings(settings);
     Device::setTier(DeviceTier::Low);
     EXPECT_EQ(LightingTiers::getTier(), LightingTier::LOW);
     EXPECT_FALSE(LightingTiers::usesTiledLights());
+    EXPECT_EQ(LightingTiers::contactShadowDivisor(), 0);
+    Device::setTier(DeviceTier::Medium);
+    EXPECT_FALSE(LightingTiers::usesTiledLights()) << "its own cell";
+    EXPECT_EQ(LightingTiers::contactShadowDivisor(), 2) << "half resolution";
     Device::setTier(DeviceTier::Ultra);
-    EXPECT_EQ(LightingTiers::getTier(), LightingTier::ULTRA);
+    EXPECT_EQ(LightingTiers::getTier(), LightingTier::HIGH);
+    EXPECT_EQ(LightingTiers::contactShadowDivisor(), 1);
     LightingTiers::setTier(LightingTier::MEDIUM);
     EXPECT_EQ(LightingTiers::getTier(), LightingTier::MEDIUM);
+    EXPECT_EQ(LightingTiers::contactShadowDivisor(), 2);
     LightingTiers::resetTier();
     Device::resetTier();
+    QualityResolver::reset();
 }
 
 TEST(ContactShadows, LightCoordinateIsBendsInNdc){

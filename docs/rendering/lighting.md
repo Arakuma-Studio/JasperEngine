@@ -4,13 +4,13 @@ For contact shading that follows a moving object, see [Screen Space Ambient Occl
 For contacts that should stay visible from every camera, see [Baked Ambient Occlusion](../baked-lighting.md#baked-ambient-occlusion).
 
 The forward renderer's five features from [Lighting after The Forge](../specs/S57-forge-lighting.md)
-are opt-in or follow the device tier. Each costs nothing while off.
+are opt-in or follow the platform and the Device Tiers table. Each costs nothing while off.
 
 | Feature | Where | Turned on by | What it costs when on |
 |---|---|---|---|
-| Light Mode Tiled | Project Settings > Graphics > Light Mode | Automatic: the Medium tier and above, when the scene has a point or spot light | a CPU job a camera pass, one RGBA32F data texture (48 KB at 16x9, 112 KB at 32x18), 4-6 texel fetches per light per pixel |
+| Light Mode Tiled | Project Settings > Graphics > Light Mode | Automatic: Lighting Quality Medium and above, when the scene has a point or spot light | a CPU job a camera pass, one RGBA32F data texture (48 KB at 16x9, 112 KB at 32x18), 4-6 texel fetches per light per pixel |
 | Capsule shadows | Scene settings > Capsule Shadows; the Capsule Shadow Caster component | the scene setting, with a caster and a shadowed directional light | up to 32 capsule tests per lit pixel (culled per object), no pass |
-| Contact shadows | Light > Shadows > Contact Shadows | a directional or spot light with Shadows on; off on the Low tier | the depth pre-pass (turned on), a fullscreen R8 pass of 8-16 depth reads a pixel, full resolution on High, half on Medium |
+| Contact shadows | Light > Shadows > Contact Shadows | a directional or spot light with Shadows on; with Platform Defaults per platform off on Android and iOS; the Device Tiers table's Contact Shadows decides instead where it is set | the depth pre-pass (turned on), a fullscreen R8 pass of 8-16 depth reads a pixel, half resolution; with Platform Defaults per platform full on desktop |
 | Order Independent transparency | Camera > Transparency Mode | Order Independent on a camera | one extra pass into RGBA16F + R16F targets sharing the camera's depth, a fullscreen resolve |
 | Hair shading model | Material > Shading Model > Hair | the material | a few ALU per light over the Standard model (the `PBR_HAIR` variant) |
 
@@ -19,14 +19,15 @@ are opt-in or follow the device tier. Each costs nothing while off.
 - **Per Object** (today's forward path): each lit object takes its `Max Lights Per Object` (4, 8
   or 16) most important lights, and folds the rest into its spherical-harmonics ambient. A large
   mesh (terrain, a level block) spends its slots on lights far from most of its pixels.
-- **Tiled** (Forward+): the camera's view is cut into a grid of screen tiles (16x9, 32x18 on
-  High and Ultra). A job projects every point and spot light's range sphere to the screen and lists
+- **Tiled** (Forward+): the camera's view is cut into a grid of screen tiles (16x9, 32x18 at
+  High). A job projects every point and spot light's range sphere to the screen and lists
   it in the tiles it covers, up to 32 lights a tile and 256 a view (past that the nearest to the
   camera win). Directional lights and lights of unlimited range are in every tile. Each pixel
   lights itself with its tile's lights, so a light never pops as objects pick other lights.
-- **Automatic** (default) is Tiled on the Medium tier and above and Per Object on Low. The tier is
-  the platform's until the device tiers (S56) resolve the device's: Medium everywhere in a new
-  project; desktop High, web Medium, Android and iOS Low with Platform Defaults per platform.
+- **Automatic** (default) is Tiled at Lighting Quality Medium and above and Per Object at Low: Medium
+  everywhere in a new project; High on desktop, Medium on the web, Low on Android and iOS with Platform
+  Defaults per platform. A [Device Tiers](../device-tiers.md#project-settings--quality--device-tiers) cell
+  for the device's tier decides instead.
 - A scene whose lights are all directional keeps Per Object (no texture, no job): the tiles would
   hold the same lights.
 - A scene with no more lights reaching an object than its cap lights it identically in both modes:

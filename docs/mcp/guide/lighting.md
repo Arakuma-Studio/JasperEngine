@@ -11,8 +11,9 @@ For agents: what to set and how to check it. The full reference is `docs/renderi
   `direction [0.4, -0.8, -0.4]` at no rotation. A light whose world direction points up (from below the floor) casts no
   shadow on it; Lua `Light:getWorldDirection()` reads the result.
 
-- Light Mode: `set_project_settings` `graphics.light_mode` automatic (default: Tiled on the Medium
-  tier and above, Per Object on Low), per_object, tiled. Tiled draws every point and spot light per
+- Light Mode: `set_project_settings` `graphics.light_mode` automatic (default: Tiled, but
+  Per Object on Android and iOS with `quality.platform_defaults` `per_platform`; a device tier's
+  `lighting_quality` overrides it), per_object, tiled. Tiled draws every point and spot light per
   pixel from screen tiles (up to 32 a tile, 256 a view); a scene of directional lights alone stays
   per object.
 - Capsule shadows: add a `capsuleshadowcaster` component to the character's root
@@ -23,7 +24,8 @@ For agents: what to set and how to check it. The full reference is `docs/renderi
   directional light needs `shadows: true`.
 - Contact shadows: `set_properties` on a directional or spot `light` with `shadows: true`:
   `contactShadows: true`, `contactShadowLength` (metres), `contactShadowThickness` (metres),
-  `contactShadowSampleCount` 8..16. Off on the Low tier.
+  `contactShadowSampleCount` 8..16. With `quality.platform_defaults` `per_platform` off on
+  Android and iOS until `quality.device_tiers.mobile.<tier>` sets `contact_shadows` `half` or `full`.
 - Order Independent transparency: `set_properties` on the `camera`:
   `transparencyMode: "order_independent"`, `oitWeightScale`. Only alpha-blended materials take it.
 - Area Light (a soft panel, window or screen): a `light` with `type: "area"` (`add_component` then
