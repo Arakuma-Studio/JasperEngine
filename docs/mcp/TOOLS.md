@@ -1596,7 +1596,7 @@ Let the game run `seconds` (wall clock), `game_seconds`, `frames` (steps a pause
 
 Group: `editor_ux` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Read (no args) or set the Game view toolbar (editor preferences; no undo): aspect (project = the canvas size), resolution (the game and screenshots render at it), a simulated device, orientation, language (editor only), the input scheme forced at Play start. Options: jasper://docs/ui.
+Read (no args) or set the Game view toolbar (preferences; no undo): aspect (project = the canvas size), resolution (the game and screenshots render at it), a simulated device, language (editor only), input scheme forced at Play start. Options: jasper://docs/ui.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -5941,7 +5941,7 @@ Creates or edits a .tilerules: values, layers, groups, rules, template (blob_47,
 
 Group: `core`. Hints: destructive
 
-Scene Check of a scene or entity (Level World, Level, Grid); only: visible or selection. References, missing assets, stacked duplicates, zero scale, UI cut on other screen shapes, tilemap rules; empty_objects, reachable when listed. fix [ids, rules, all] previews; output:true applies (one undo step). jasper://docs/tilemaps.
+Scene Check of a scene, entity (Level (World), Grid). References, missing assets, stacked duplicates, zero scale, UI cut on other screens, tilemaps; empty_objects, reachable if listed. fix [ids, rules, all] previews; output:true applies (one undo step). jasper://docs/tilemaps.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
