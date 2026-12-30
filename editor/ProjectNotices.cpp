@@ -8,6 +8,7 @@
 #include "Workspace.h"
 #include "command/CommandHistory.h"
 #include "command/type/DeviceSettingsCmd.h"
+#include "command/type/PlatformDefaultsCmd.h"
 #include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
 #include "device/DeviceSettings.h"
@@ -221,9 +222,31 @@ namespace {
         return notice;
     }
 
+    // A project made before Platform Defaults keeps its values per platform: said once, until it is equalized
+    ProjectNotice platformsDiffer() {
+        ProjectNotice notice;
+        notice.id = "platforms-differ";
+        notice.raisedBy = [](const YAML::Node& root) { return !root["platformDefaults"].IsDefined(); };
+        notice.raisedByEveryLoad = true;
+        notice.text = "This game looks different on phones and the web than on this computer. Window > General > Device Preview lists how.";
+        notice.details = "Gives every platform the same value for each quality setting that the project has not set itself: phones and the web "
+                         "draw more and work more than now, computers draw a little less. Memory limits stay per platform. One undo step.";
+        notice.button = "Equalize";
+        notice.setting = "quality.platform_defaults";
+        notice.pending = [](const Project& project, const mcp::Json&) {
+            return project.settings().getPlatformDefaults() == PlatformDefaultsMode::PER_PLATFORM;
+        };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new PlatformDefaultsCmd(&project, PlatformDefaultsMode::EQUAL);
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
-        static std::list<ProjectNotice> table = {deviceQualityOff(), dragThreshold(), microphoneVoiceProcessing(), characterInterpolationNone()};
+        static std::list<ProjectNotice> table = {deviceQualityOff(), dragThreshold(), microphoneVoiceProcessing(), characterInterpolationNone(), platformsDiffer()};
         return table;
     }
 
@@ -289,7 +312,7 @@ bool ProjectNotices::raise(const Project& project, const std::string& id, mcp::J
 
 bool ProjectNotices::isStored(const std::string& id) {
     const ProjectNotice* notice = find(id);
-    return !notice || !notice->button.empty();
+    return !notice || (!notice->button.empty() && !notice->raisedByEveryLoad);
 }
 
 bool ProjectNotices::isPending(const Project& project, const std::pair<std::string, mcp::Json>& entry) const {

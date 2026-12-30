@@ -161,7 +161,7 @@ async def test_a_notice_of_an_upgrade_waits_for_an_answer(ed: Editor):
         project = ed.scratch.root / name
         project.mkdir()
         (project / "project.yaml").write_text(
-            "formatVersion: 2\nname: Older\ndragThreshold: 0\ndevice: {tiers: {mobile: {low: {ssao: null}}}}\n")
+            "formatVersion: 2\nname: Older\ndragThreshold: 0\nplatformDefaults: equal\ndevice: {tiers: {mobile: {low: {ssao: null}}}}\n")
         return project
 
     restored, dismissed = write_older("older-restored"), write_older("older-dismissed")
