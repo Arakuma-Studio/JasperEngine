@@ -32,7 +32,8 @@ void Action::start(){
     // idempotent and must not leave a trigger that can resurrect the action after
     // a later stop. setTarget() sets stop/start directly when a restart is needed.
     action.startTrigger = action.state != ActionState::Running;
-    action.stopTrigger = false;
+    // stop() then start() on a paused one begins again, as restart() does, and is no resume
+    if (action.state != ActionState::Paused) action.stopTrigger = false;
     action.pauseTrigger = false;
 }
 
