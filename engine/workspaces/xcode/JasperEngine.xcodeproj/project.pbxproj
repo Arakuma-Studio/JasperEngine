@@ -5342,6 +5342,7 @@
 		4A534E473E62B74C2572EDF2 /* HttpStreaming.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E4710B45FCEB9CF0977 /* HttpStreaming.cpp */; };
 		4A534E47B8521A3CF7D9ADCB /* AreaLightMath.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47C32AD1D967C89E5D /* AreaLightMath.cpp */; };
 		4A534E470AB045C99F6C4A71 /* AreaLightMath.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47C32AD1D967C89E5D /* AreaLightMath.cpp */; };
+		4A534E4742B5DC4423A8CA41 /* RenderScale.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47DEACC9B304BFF2FF /* RenderScale.h */; };
 		4A534E4756349D911283993B /* IesProfile.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E477112FA3A0A05F6D9 /* IesProfile.cpp */; };
 		4A534E4756448E70050EF8A0 /* IesProfile.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E477112FA3A0A05F6D9 /* IesProfile.cpp */; };
 		4A534E4783F36D220A3BF759 /* RenderSystemLightProfiles.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 4A534E47E0D5D6B1D8260B79 /* RenderSystemLightProfiles.cpp */; };
@@ -9454,6 +9455,7 @@
 		5649444530ABB74C28194112 /* loopfilter_tmpl_8.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = loopfilter_tmpl_8.c; sourceTree = "<group>"; };
 		56494445DAFDED32938CE05A /* looprestoration_tmpl_16.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = looprestoration_tmpl_16.c; sourceTree = "<group>"; };
 		56494445F90641FF35175BE0 /* looprestoration_tmpl_8.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = looprestoration_tmpl_8.c; sourceTree = "<group>"; };
+		4A534E47DEACC9B304BFF2FF /* RenderScale.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = RenderScale.h; sourceTree = "<group>"; };
 		4A534E4757FA39FDF9C138D1 /* HttpStreaming.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = HttpStreaming.h; sourceTree = "<group>"; };
 		564944459C6C5AA568207526 /* lr_apply_tmpl_16.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = lr_apply_tmpl_16.c; sourceTree = "<group>"; };
 		56494445A3CA93712BBC2635 /* lr_apply_tmpl_8.c */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.c; path = lr_apply_tmpl_8.c; sourceTree = "<group>"; };
@@ -13418,6 +13420,7 @@
 				4A534E47973A7EBDE64900B7 /* CortaoLut.h */,
 				4A534E477D003EAE48213669 /* CortaoRenderer.h */,
 				4A534E479D8008E25DD594A9 /* SSAOFrameStats.h */,
+				4A534E47DEACC9B304BFF2FF /* RenderScale.h */,
 				4A534E4724A7466E456E017C /* SSAOVariants.h */,
 			);
 			path = render;
@@ -18271,6 +18274,7 @@
 				434F4D50CAD3E1B340F0C5D6 /* RewriteSession.h in Headers */,
 				434F4D506DF08590F28D3BA6 /* RcssGrammar.h in Headers */,
 				434F4D500E54632153226D99 /* Nesting.h in Headers */,
+				4A534E4742B5DC4423A8CA41 /* RenderScale.h in Headers */,
 				434F4D506A9B9A45089ADA48 /* NamedColors.h in Headers */,
 				434F4D50FF814F81636F29D0 /* MediaQuery.h in Headers */,
 				434F4D50D76395CAC77CC200 /* Import.h in Headers */,

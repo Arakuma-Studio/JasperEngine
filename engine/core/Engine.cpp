@@ -568,6 +568,9 @@ void Engine::executeSceneOnce(Scene* scene) {
 
 #ifdef JASPERENGINE_EDITOR
 void Engine::executePreviewOnce(Scene* scene) {
+    // the project's Fixed Resolution is the game's
+    if (scene)
+        scene->getSystem<RenderSystem>()->setDisableFixedResolution(true);
     addOneTimeScene(scene, true);
 }
 #endif
