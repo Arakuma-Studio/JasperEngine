@@ -554,6 +554,13 @@ TEST_F(SaveGameStoreTest, DeleteDuringAnAsyncReadStaysDeleted){
     EXPECT_TRUE(storeFileNames(dir.path() / "saves").empty());
 }
 
+TEST_F(SaveGameStoreTest, DeleteStoresTheFileSystem){
+    ASSERT_TRUE(writeAndFlush("slot1", R"({"i":1})").ok());
+    const int syncs = test::TestSystem::get().fileSystemSyncs;
+    ASSERT_TRUE(store.remove("slot1").ok());
+    EXPECT_EQ(test::TestSystem::get().fileSystemSyncs, syncs + 1) << "the web's IndexedDB keeps the slot until a store";
+}
+
 // A delete never runs beside a write it could not wait for: that write would publish its
 // generation after the files went, and the slot would come back
 TEST_F(SaveGameStoreTest, DeleteWhileAWriteRunsIsRefused){

@@ -1222,6 +1222,8 @@ SaveError SaveGameStore::remove(std::string_view slotName, std::chrono::millisec
     impl->edited(name);
     impl->slots.erase(name);
     impl->changed();
+    // the web: the files leave IndexedDB too, else the slot is back at the next start
+    if (System::hasInstance()) System::instance().syncFileSystem();
     return {};
 }
 
