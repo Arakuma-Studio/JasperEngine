@@ -1828,13 +1828,16 @@ TEST(PlayerConfigAudioTest, TheOutputStageAndTheIosSessionTravelInGameJson) {
     player::PlayerConfig game;
     game.audioOutputStage = "linear";
     game.audioIosSession = "ambient";
+    game.audioOtherApps = "take_over";
     player::PlayerConfig back;
     std::string error;
     ASSERT_TRUE(player::PlayerConfig::fromJson(game.toJson(), back, error)) << error;
     EXPECT_EQ(back.audioOutputStage, "linear");
     EXPECT_EQ(back.audioIosSession, "ambient");
+    EXPECT_EQ(back.audioOtherApps, "take_over");
 
-    // a game.json of an older export has neither
+    // a game.json of an older export has none of them
+    EXPECT_EQ(audio::otherAppsFromName(player::PlayerConfig().audioOtherApps), AudioOtherApps::PlatformDefault);
     EXPECT_EQ(player::PlayerConfig().audioOutputStage, "roundoff");
     EXPECT_EQ(player::PlayerConfig().audioIosSession, "default");
     EXPECT_EQ(AudioSystem::outputStageFromName("roundoff"), AudioOutputStage::Roundoff);
@@ -1874,6 +1877,7 @@ TEST(NewProjectAudioTest, TheMixerIsTheSpecsAndATemplatesAudioNodeIsLeftAlone) {
     EXPECT_EQ(written["audio"]["mixer"].as<std::string>(), "audio/Main.mixer");
     EXPECT_EQ(written["audio"]["outputStage"].as<std::string>(), "linear");
     EXPECT_EQ(written["audio"]["iosSessionCategory"].as<std::string>(), "ambient");
+    EXPECT_EQ(written["audio"]["otherApps"].as<std::string>(), "mix");
     EXPECT_EQ(written["name"].as<std::string>(), "T");
 
     fs::remove_all(dir);

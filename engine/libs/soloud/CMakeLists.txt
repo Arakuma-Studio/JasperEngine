@@ -94,6 +94,8 @@
 # src/backend/miniaudio/soloud_miniaudio.cpp) read and restart the playback device, which miniaudio stops on an
 # iOS interruption and leaves stopped; when to restart it is the engine's (engine/core/audio/OutputRecovery.h).
 # miniaudio_playback_reopen opens another one in place of a device iOS's media services restart killed.
+# Soloud::mIosSessionCategory and mIosSessionOptions (include/soloud.h, src/backend/miniaudio/soloud_miniaudio.cpp):
+# the iOS audio session of the playback device's miniaudio context (engine/core/audio/OtherApps.h).
 
 include_directories ("${CMAKE_CURRENT_SOURCE_DIR}/include")
 

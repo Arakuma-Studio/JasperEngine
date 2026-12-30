@@ -165,6 +165,19 @@ new Audio Sources get), `audio.unused_clip_cache` (16: MiB of clips nothing play
 near -3.5 dBFS) or `linear` (samples pass unchanged, hard-clipped at 0 dBFS as a last guard: keep a
 limiter on Master). `audio.ios_session_category`: `default` (ignores the
 silent switch and stops the player's music), `ambient`, `solo_ambient`, `playback`; iOS only.
+`audio.other_apps` (Audio With Other Apps, Android and iOS; `mix` in new projects):
+
+| Value | Android | iOS |
+|---|---|---|
+| `mix` | the player's music plays along; nothing is asked for | the same: `ambient`, or `playback` that mixes |
+| `take_over` | the audio focus: the music stops; the game is silent while another app has the sound (a call, a video) and quieter while one speaks (navigation) | `solo_ambient`, or `playback` |
+| `lower_others` | the focus that lowers others: the music plays quieter while the game is on the screen | `playback` that lowers others: the silent switch is ignored |
+| `platform` | as `mix` (a project from before the setting) | what `audio.ios_session_category` says |
+
+With an `ambient` or `solo_ambient` session `mix` and `take_over` respect the silent switch, with the others they ignore
+it. `AudioSystem.otherApps = AudioOtherApps.TakeOver` changes it in a game (a music switch in its options). Android holds
+the focus from the first sound on and gives it back while the app is away. An iOS build of a project with neither set
+warns `W-IOS-AUDIO-SESSION`. Play in the editor and desktop builds change nothing for other apps.
 `audio.loudness_target_lufs` (-18), `audio.loudness_tolerance_lu` (2), `audio.true_peak_ceiling_dbtp`
 (-1) only measure: they change no sample. Reading loudness: `jasper://docs/sound`.
 

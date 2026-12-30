@@ -3995,11 +3995,12 @@ void Engine::systemFocus(bool hasFocus){
         const diag::journal::Field fields[] = {{"focused", hasFocus}};
         diag::journal::logEngine("engine.focus", fields);
     }
-    if (hasFocus)
+    if (hasFocus){
         PerfSampler::noteResumed();
-    // coming back, onResume goes before onFocus(true)
-    if (hasFocus)
+        AudioSystem::onWindowFocused();
+        // coming back, onResume goes before onFocus(true)
         updateBackgroundPause();
+    }
     // the key and button ups after a focus loss go to another window: the next frame sees them; the
     // UI presses end now (D6, cancelled)
     if (!hasFocus){

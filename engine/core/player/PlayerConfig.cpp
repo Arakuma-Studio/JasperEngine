@@ -227,7 +227,7 @@ json PlayerConfig::toJson() const {
                     {"hangWatchdog", hangWatchdog}, {"hangMs", hangMs}, {"webOverlay", crashWebOverlay},
                     {"journalBytes", crashJournalBytes}, {"journalEngineEvents", crashJournalEngineEvents}};
     out["audio"] = {{"mixer", audioMixer}, {"maxRealVoices", audioMaxRealVoices}, {"maxVoices", audioMaxVoices},
-                    {"sampleRate", audioSampleRate}, {"outputStage", audioOutputStage}, {"iosSessionCategory", audioIosSession}, {"seed", audioSeed},
+                    {"sampleRate", audioSampleRate}, {"outputStage", audioOutputStage}, {"iosSessionCategory", audioIosSession}, {"otherApps", audioOtherApps}, {"seed", audioSeed},
                     {"musicGroup", audioMusicGroup}, {"unusedClipCacheMb", audioUnusedClipCacheMb}};
     // written only when on: an older player and a game.json without it have no microphone
     if (audioMicrophone) out["audio"]["microphone"] = true;
@@ -550,6 +550,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.audioSeed = audio->value("seed", config.audioSeed);
             config.audioOutputStage = audio->value("outputStage", config.audioOutputStage);
             config.audioIosSession = audio->value("iosSessionCategory", config.audioIosSession);
+            config.audioOtherApps = audio->value("otherApps", config.audioOtherApps);
             config.audioMusicGroup = audio->value("musicGroup", config.audioMusicGroup);
             config.audioUnusedClipCacheMb = audio->value("unusedClipCacheMb", config.audioUnusedClipCacheMb);
             config.audioMicrophone = audio->value("microphone", config.audioMicrophone);
@@ -679,11 +680,12 @@ void applyAudio(const PlayerConfig& game) {
     const AudioConfig defaults;
     const AudioOutputStage stage = AudioSystem::outputStageFromName(game.audioOutputStage);
     const IosAudioSession session = AudioSystem::iosSessionFromName(game.audioIosSession);
+    const AudioOtherApps otherApps = audio::otherAppsFromName(game.audioOtherApps);
     if (game.audioMaxRealVoices != defaults.maxRealVoices || game.audioMaxVoices != defaults.maxVoices ||
         game.audioSampleRate != defaults.sampleRate || stage != defaults.outputStage || session != defaults.iosSession ||
-        game.audioSeed != (int)defaults.seed || game.audioMusicGroup != defaults.musicGroup) {
+        game.audioSeed != (int)defaults.seed || game.audioMusicGroup != defaults.musicGroup || otherApps != defaults.otherApps) {
         AudioSystem::configure({game.audioMaxRealVoices, game.audioMaxVoices, game.audioSampleRate, stage, session, (uint32_t)game.audioSeed,
-                                game.audioMusicGroup});
+                                game.audioMusicGroup, otherApps});
     }
     if (game.audioUnusedClipCacheMb >= 0 && (uint64_t)game.audioUnusedClipCacheMb * 1024 * 1024 != SoundPool::defaultUnusedBudget) {
         SoundPool::setUnusedBudget((uint64_t)game.audioUnusedClipCacheMb * 1024 * 1024);

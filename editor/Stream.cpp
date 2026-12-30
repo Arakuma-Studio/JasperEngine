@@ -3762,6 +3762,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (audio.truePeakCeilingDbtp != defaults.truePeakCeilingDbtp) audioNode["truePeakCeilingDbtp"] = audio.truePeakCeilingDbtp;
         if (audio.outputStage != defaults.outputStage) audioNode["outputStage"] = audio.outputStage;
         if (audio.iosSessionCategory != defaults.iosSessionCategory) audioNode["iosSessionCategory"] = audio.iosSessionCategory;
+        if (audio.otherApps != defaults.otherApps) audioNode["otherApps"] = audio.otherApps;
         // Import Defaults: only the platforms that set a value, only the values set
         YAML::Node importDefaults(YAML::NodeType::Map);
         for (size_t p = 0; p < kAudioPlatformCount; p++) {
@@ -5064,6 +5065,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             if (audioNode["truePeakCeilingDbtp"]) audio.truePeakCeilingDbtp = YamlNumbers::as<float>(audioNode["truePeakCeilingDbtp"]);
             if (audioNode["outputStage"]) audio.outputStage = audioNode["outputStage"].as<std::string>();
             if (audioNode["iosSessionCategory"]) audio.iosSessionCategory = audioNode["iosSessionCategory"].as<std::string>();
+            if (audioNode["otherApps"]) audio.otherApps = audioNode["otherApps"].as<std::string>();
             // a value that does not read keeps the built-in default, reported (a later editor's value)
             if (audioNode["importDefaults"] && audioNode["importDefaults"].IsMap()) {
                 for (const auto& platformEntry : audioNode["importDefaults"]) {

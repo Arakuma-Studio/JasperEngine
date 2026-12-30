@@ -1586,6 +1586,7 @@ void editor::Exporter::runExport() {
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!planAssetStripping()) return;
     warnAssetNameSpelling();
+    warnIosAudioSession();
     if (isCancelled()) { setError("Build cancelled"); return; }
     // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
     // shared key holds the modules (D7)
@@ -9778,6 +9779,15 @@ void editor::Exporter::warnUndeclaredRecordAudio() {
     warn("W-MICROPHONE-UNDECLARED", "Project Settings > Android lists RECORD_AUDIO but Player > Microphone Usage Description is "
                                     "empty: the package asks for the permission, and Microphone answers not_declared. Set the "
                                     "description to use the microphone, or remove record_audio");
+}
+
+void editor::Exporter::warnIosAudioSession() {
+    if (config.mode != ExportMode::Player || config.platform != BuildPlatform::IOS || !settings) return;
+    const AudioSettings& audio = settings->settings().getAudioSettings();
+    if (audio.iosSessionCategory != "default" || audio.otherApps != "platform") return;
+    warn("W-IOS-AUDIO-SESSION", "the game sounds with the iPhone's silent switch on, and stops the player's music when it starts: "
+                                "Project Settings > Audio > iOS Audio Session is Default. New projects use Ambient (it respects the switch "
+                                "and the music plays on) and Audio With Other Apps: Mix; Playback keeps the sound as it is, without this message");
 }
 
 namespace {

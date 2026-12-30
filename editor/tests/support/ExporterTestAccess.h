@@ -38,6 +38,17 @@ namespace jasperengine::editor {
             exporter.resetResult();
             return exporter.prepareBuildProfile();
         }
+        // what a build for `platform` says of the project's audio session
+        static std::vector<BuildWarning> audioSessionWarnings(Project* project, BuildPlatform platform) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.config.mode = ExportMode::Player;
+            exporter.config.platform = platform;
+            exporter.resetResult();
+            exporter.settings = project;
+            exporter.warnIosAudioSession();
+            return exporter.result.warnings;
+        }
         using TreeStep = Exporter::TreeStep;
 
         // what preparing an export of `mode` for `platform` makes of `project` (prepareBuildProfile): the Android Min SDK

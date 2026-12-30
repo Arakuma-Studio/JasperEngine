@@ -50,6 +50,9 @@ namespace jasperengine { namespace test {
             return preferredLocales.empty() ? System::getPreferredLocales() : preferredLocales;
         }
         float getScreenDpi() override { return screenDpi; }
+        // every AudioSystem request for the OS's audio focus
+        std::vector<AudioOtherApps> focusRequests;
+        void requestAudioFocus(AudioOtherApps choice) override { focusRequests.push_back(choice); }
         // how often the engine asked for the screen's highest rate
         int maxRefreshRateReads = 0;
         float getMaxRefreshRate() override {

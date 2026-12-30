@@ -4435,6 +4435,10 @@ std::vector<Setting> mcpSettingsTable() {
                   {"roundoff", "linear"}, &AudioSettings::outputStage);
         audioEnum("audio.ios_session_category", "The iOS audio session: default (miniaudio's: ignores the silent switch, stops the player's music), ambient, solo_ambient, playback.",
                   {"default", "ambient", "solo_ambient", "playback"}, &AudioSettings::iosSessionCategory);
+        audioEnum("audio.other_apps", "Android and iOS: mix (play along with the player's music), take_over (stop it), lower_others (it plays "
+                  "quieter; on iOS the game then ignores the silent switch), platform (a project from before this: Android mixes, iOS by "
+                  "audio.ios_session_category). AudioSystem.otherApps changes it in a game.",
+                  {"platform", "mix", "take_over", "lower_others"}, &AudioSettings::otherApps);
 
         // ---- scripting
         {
@@ -5708,6 +5712,7 @@ const Placement placements[] = {
     {"audio.true_peak_ceiling_dbtp", "Audio", "Loudness and Output", "True Peak Ceiling", "dbtp true peak ceiling limiter"},
     {"audio.output_stage", "Audio", "Loudness and Output", "Output Stage", "roundoff linear clip clipper output limiter"},
     {"audio.ios_session_category", "Audio", "Loudness and Output", "iOS Audio Session", "ios ambient silent switch session category music"},
+    {"audio.other_apps", "Audio", "Loudness and Output", "Audio With Other Apps", "android ios audio focus mix duck lower interrupt stop background music spotify navigation call"},
     {"scripting.lua_dir", "Scripting", "", "Lua Directory", "lua"},
     {"scripting.script_dirs", "Scripting", "", "Script Directories", "c++ cpp"},
     {"scripting.cxx_standard", "Scripting", "", "C++ Standard", "cpp c++17 c++20 c++23"},

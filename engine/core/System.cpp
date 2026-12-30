@@ -88,6 +88,10 @@ void System::setMouseCursor(CursorType type){
 
 }
 
+void System::requestAudioFocus(AudioOtherApps choice){
+
+}
+
 void System::setMouseMode(MouseMode mode){
 
 }

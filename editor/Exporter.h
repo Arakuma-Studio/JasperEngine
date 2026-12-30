@@ -676,6 +676,8 @@ namespace jasperengine::editor {
         // (an earlier export's goes); a record_audio permission without a declaration is a warning
         bool writeMicrophoneSession(const fs::path& nativeRoot);
         void warnUndeclaredRecordAudio();
+        // W-IOS-AUDIO-SESSION: an iOS game of a project from before both audio session settings
+        void warnIosAudioSession();
         // where the content steps' shaderlib notices come from (copyEngine's copy, else the editor's)
         fs::path shaderlibSourceDir() const;
         // the engine sources a build's notices come from (the export's engine copy, or the editor's)

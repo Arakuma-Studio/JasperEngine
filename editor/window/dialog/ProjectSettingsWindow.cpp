@@ -3934,6 +3934,20 @@ void ProjectSettingsWindow::drawAudioSettings() {
                     endSettingsRow("iOS only. Ambient respects the silent switch and mixes with the player's music. "
                                    "Default ignores the switch and interrupts the music.");
                 }
+
+                if (settingsui::beginRow("audio.other_apps")) {
+                    if (projectBeginSettingsRow("Audio With Other Apps", audio.otherApps != defaults.otherApps)) audio.otherApps = defaults.otherApps;
+                    static const char* otherValues[] = {"platform", "mix", "take_over", "lower_others"};
+                    static const char* otherNames[] = {"Platform Default", "Mix", "Take Over", "Lower the Others"};
+                    int other = 0;
+                    for (int i = 0; i < 4; i++) if (audio.otherApps == otherValues[i]) other = i;
+                    ImGui::SetNextItemWidth(-helpMarkerWidth());
+                    if (textfit::combo("##AudioOtherApps", &other, otherNames, 4)) audio.otherApps = otherValues[other];
+                    endSettingsRow("Android and iOS. Mix: the player's music plays along. Take Over: it stops, and the game is silent while another "
+                                   "app has the sound (a call). Lower the Others: it plays quieter while the game is on the screen; on iOS this ignores "
+                                   "the silent switch. Platform Default, for projects from before this setting: Android mixes, iOS does what "
+                                   "iOS Audio Session says.");
+                }
             }
 
             if (settingsSection("Capture and QA", 0)) {

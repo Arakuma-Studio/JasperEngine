@@ -1512,7 +1512,8 @@ The other subsystems (from `self.scene:getActionSystem()`, `getMeshSystem()`, ..
 
 `AudioSystem` (static): `AudioSystem.stopAll()`, `pauseAll()` / `resumeAll()` (the mixer's Master
 bus holds, as in the app pause but apart from it; a source a script paused stays paused), `AudioSystem.globalVolume` (rw,
-= `AudioListener.volume`), `preload(path [, loadType])` (decode or open a clip ahead; held until
+= `AudioListener.volume`), `AudioSystem.otherApps` (rw, `AudioOtherApps.PlatformDefault`, `Mix`, `TakeOver`, `LowerOthers`: the player's
+music on Android and iOS, jasper://docs/audio), `preload(path [, loadType])` (decode or open a clip ahead; held until
 `unload` or the editor's Play stop), `unload(path [, loadType])` (Unity's UnloadAudioData: the preload pin goes and the cached
 copies nothing holds drop; returns how many; a held clip goes at its release), `getLoadState(path [,
 loadType])` (`AudioLoadState.*` of a clip in the cache: a preload turns Loaded or Failed by itself), `isOutputAvailable()` (false without an audio device: sounds still mix, meters still read),
@@ -4744,6 +4745,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `AudioSourceState` | `Playing`, `Paused`, `Stopped` |
 | `AudioSourceAttenuation` | `NO_ATTENUATION`, `INVERSE_DISTANCE`, `LINEAR_DISTANCE`, `EXPONENTIAL_DISTANCE` |
 | `AudioLoadType` | `Auto`, `DecompressOnLoad`, `CompressedInMemory`, `Streaming` |
+| `AudioOtherApps` | `PlatformDefault`, `Mix`, `TakeOver`, `LowerOthers` |
 | `AudioLoadState` | `Unloaded`, `Loading`, `Loaded`, `Failed` |
 | `AnchorPreset` | `NONE`, `TOP_LEFT`, `TOP_RIGHT`, `BOTTOM_LEFT`, `BOTTOM_RIGHT`, `CENTER_LEFT`, `CENTER_TOP`, `CENTER_RIGHT`, `CENTER_BOTTOM`, `CENTER`, `LEFT_WIDE`, `TOP_WIDE`, `RIGHT_WIDE`, `BOTTOM_WIDE`, `VERTICAL_CENTER_WIDE`, `HORIZONTAL_CENTER_WIDE`, `FULL_LAYOUT` |
 | `PivotPreset` | `CENTER`, `TOP_CENTER`, `BOTTOM_CENTER`, `LEFT_CENTER`, `RIGHT_CENTER`, `TOP_LEFT`, `BOTTOM_LEFT`, `TOP_RIGHT`, `BOTTOM_RIGHT` |
