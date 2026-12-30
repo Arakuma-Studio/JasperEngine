@@ -225,7 +225,6 @@
 #include "pixelart/particles/PixelParticlePresets.h"
 #include "particles/ParticleEffectCodec.h"
 #include "vfx/VfxCodec.h"
-#include "vfx/VfxRender.h"
 #include "sprite/SpriteAtlasBuilder.h"
 #include "component/UIDocumentComponent.h"
 #include "component/VideoPlayerComponent.h"
@@ -5737,7 +5736,7 @@ void editor::ProjectShaders::collectRequiredShaderKeys(const SceneProject* scene
     const std::vector<fs::path> effects = impl->findProjectFiles([](const std::string& path) { return fs::path(path).extension() == ".vfx"; });
     if (!effects.empty()) {
         // (with what the scene's Post-processing Volumes turn on, as the renderer's pass set)
-        const std::vector<bool> postColor = ShaderVariantCollector::postColorStates(PostProcessingScene::passSettings(sceneProject->scene), scriptsPost);
+        const PostProcessingSettings settings = PostProcessingScene::passSettings(sceneProject->scene);
         for (const fs::path& effect : effects) {
             std::ifstream file(facade().getProjectPath() / effect, std::ios::binary);
             if (!file) {
@@ -5752,9 +5751,7 @@ void editor::ProjectShaders::collectRequiredShaderKeys(const SceneProject* scene
             // a current bake ships with the effect (R105): Render Mode Baked or Auto may draw its quad (R37)
             const bool currentBake = vfxedit::vfxBakeStatusOnDisk(const_cast<Project*>(&facade()), document, FileUtils::pathToGenericUtf8(effect)) ==
                                      vfxedit::VfxBakeStatus::Current;
-            for (const bool state : postColor) vfx::collectShaderKeys(document, state, keys, currentBake);
-            // its Particles layers draw through the particle programs (not in collectShaderKeys)
-            ShaderVariantCollector::addVfxParticleKeys(document, postColor, keys);
+            ShaderVariantCollector::addVfxKeys(document, currentBake, settings, scriptsPost, keys);
         }
     }
 }

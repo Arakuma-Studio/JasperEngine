@@ -20,12 +20,21 @@
 #include "render/SSAOVariants.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/Material.h"
+#include "vfx/VfxCodec.h"
+#include "vfx/VfxRender.h"
 
 #include <gtest/gtest.h>
 
 #include "support/EditorTestSupport.h"
 
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <set>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace DeviceTierVariantsTest_cpp {
 
@@ -242,6 +251,19 @@ TEST_F(DeviceTierVariants, ALoweredRenderScaleAlwaysHasItsVariants){
     vignette.vignetteEnabled = true;
     vignette.vignetteIntensity = 0.5f;
     graded.setPostProcessing(vignette);
+    std::ifstream file(std::filesystem::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/vfx/reference_blast.vfx", std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    vfx::VfxDocument effect;
+    std::vector<vfx::Issue> issues;
+    ASSERT_TRUE(vfx::VfxCodec::read(text, effect, issues));
+    // the effect's programs with the post-processing colour in them, and without
+    std::set<ShaderKey> effectGraded, effectPlain;
+    vfx::collectShaderKeys(effect, true, effectGraded);
+    vfx::collectShaderKeys(effect, false, effectPlain);
+    ASSERT_NE(effectGraded, effectPlain);
+    const auto holds = [](const std::set<ShaderKey>& keys, const std::set<ShaderKey>& wanted){
+        return std::includes(keys.begin(), keys.end(), wanted.begin(), wanted.end());
+    };
 
     const auto meshPostColor = [](const std::set<ShaderKey>& keys, bool on){
         for (const ShaderKey& key : keys){
@@ -267,6 +289,13 @@ TEST_F(DeviceTierVariants, ALoweredRenderScaleAlwaysHasItsVariants){
         EXPECT_TRUE(keys.count(ShaderPool::getShaderKey(ShaderType::BLIT, UBER_VIGNETTE))) << "the uber pass takes the vignette";
         EXPECT_TRUE(meshPostColor(keys, true)) << "at full scale the meshes apply it";
         EXPECT_TRUE(meshPostColor(keys, false)) << "at a lowered one they do not";
+        std::set<ShaderKey> effectKeys;
+        ShaderVariantCollector::addVfxKeys(effect, false, vignette, false, effectKeys);
+        EXPECT_TRUE(holds(effectKeys, effectGraded)) << "so does a Visual Effect at full scale";
+        EXPECT_TRUE(holds(effectKeys, effectPlain)) << "and at a lowered one";
+        effectKeys.clear();
+        ShaderVariantCollector::addVfxKeys(effect, false, PostProcessingSettings(), false, effectKeys);
+        EXPECT_FALSE(holds(effectKeys, effectGraded)) << "without a grade there is one form only";
     }
 }
 

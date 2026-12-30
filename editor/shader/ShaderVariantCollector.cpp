@@ -34,6 +34,7 @@
 #include "particles/ParticleEffectLibrary.h"
 #include "particles/ParticleEffectCodec.h"
 #include "vfx/VfxCompiled.h"
+#include "vfx/VfxRender.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "render/AtmosphereQuality.h"
 #include "shader/ShaderManifest.h"
@@ -1878,6 +1879,15 @@ void editor::ShaderVariantCollector::addVfxParticleKeys(const vfx::VfxDocument& 
     const fs::path noRoot;
     Collector collector(nullptr, environments, postColor, keys, noRoot);
     collector.collectVfxParticles(document);
+}
+
+void editor::ShaderVariantCollector::addVfxKeys(const vfx::VfxDocument& document, bool currentBake, const PostProcessingSettings& settings,
+                                               bool scriptsSetPostProcessing, std::set<ShaderKey>& keys){
+    const std::vector<bool> postColor = postColorStates(settings, scriptsSetPostProcessing);
+    for (const bool state : postColor)
+        vfx::collectShaderKeys(document, state, keys, currentBake);
+    // its Particles layers draw through the particle programs (not in vfx::collectShaderKeys)
+    addVfxParticleKeys(document, postColor, keys);
 }
 
 void editor::ShaderVariantCollector::addFluidKeys(std::set<ShaderKey>& keys){

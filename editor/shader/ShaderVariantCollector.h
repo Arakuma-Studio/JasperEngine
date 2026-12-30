@@ -144,6 +144,10 @@ namespace jasperengine::editor {
         // .particles or an inline emitter), with each post colour state given; the effect's own
         // layers are vfx::collectShaderKeys'
         static void addVfxParticleKeys(const vfx::VfxDocument& document, const std::vector<bool>& postColor, std::set<ShaderKey>& keys);
+        // every program of a Visual Effect in a scene of these settings, in each state the scene's
+        // own shaders are collected in (postColorStates)
+        static void addVfxKeys(const vfx::VfxDocument& document, bool currentBake, const PostProcessingSettings& settings,
+                               bool scriptsSetPostProcessing, std::set<ShaderKey>& keys);
 
         // The PostProcessingSettings switches a script may flip (their camelCase names): the
         // effects of the uber pass, the bloom and blur, the grade (monochrome is part of its
