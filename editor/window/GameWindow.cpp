@@ -912,9 +912,12 @@ void editor::GameWindow::drawDeviceTierItems() {
         item((std::string(DeviceNames::tierLabel((DeviceTier)t)) + "##tier").c_str(), settings.deviceTier, t);
     ImGui::Separator();
     ImGui::TextDisabled("Platform");
-    item(Platform::getSimulation().device ? "Auto (Mobile)##platform" : "Auto (Desktop)##platform", settings.devicePlatform, -1);
-    for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++)
-        item((std::string(DeviceNames::groupLabel((DevicePlatformGroup)g)) + "##platform").c_str(), settings.devicePlatform, g);
+    const DeviceProfile* device = Platform::getSimulation().device;
+    const std::string automatic = std::string("Auto (") + (device ? DeviceNames::platformLabel(profilePlatform(*device)) : "This Computer") + ")##platform";
+    item(automatic.c_str(), settings.devicePlatform, -1);
+    using Target = jasperengine::Platform;
+    for (Target platform : {Target::Windows, Target::MacOS, Target::Linux, Target::Android, Target::iOS, Target::Web})
+        item((std::string(DeviceNames::platformLabel(platform)) + "##platform").c_str(), settings.devicePlatform, (int)platform);
     ImGui::Separator();
     ImGui::TextDisabled("Thermal State");
     item("This Machine##thermal", settings.deviceThermal, -1);
@@ -1310,7 +1313,7 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
     const int atmosphereIndex = std::clamp(settings.atmosphereQuality + 1, 0, 4);
     addCombo("##GameAtmosphere", "Fog & Clouds", ICON_FA_SMOG " ", atmosphereLabels[atmosphereIndex], Theme::dpi(120.0f), atmosphereIndex ? 58 : 32, true,
              "Preview Atmosphere Quality: the volumetric fog and clouds tier of this view (Project: the project's "
-             "desktop Atmosphere Quality). A script's Engine.setAtmosphereQuality still wins.", [this, atmosphereIndex] {
+             "Atmosphere Quality, in Play the simulated platform's). A script's Engine.setAtmosphereQuality still wins.", [this, atmosphereIndex] {
         for (int i = 0; i < 5; i++) {
             if (ImGui::Selectable(atmosphereLabels[i], atmosphereIndex == i)) {
                 settings.atmosphereQuality = i - 1;
@@ -1323,12 +1326,13 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
     // the Device Tier, its platform and the thermal state the game sees (S56)
     const DeviceSimulation tierSimulation = getDeviceSimulation();
     std::string tierLabel = (tierSimulation.tier ? DeviceNames::tierLabel(*tierSimulation.tier) : "Auto");
-    if (settings.devicePlatform >= 0) tierLabel += std::string(" | ") + DeviceNames::groupLabel(*tierSimulation.group);
+    if (settings.devicePlatform >= 0) tierLabel += std::string(" | ") + DeviceNames::platformLabel(*tierSimulation.platform);
     if (tierSimulation.thermal) tierLabel += std::string(" | ") + DeviceNames::thermalLabel(*tierSimulation.thermal);
     const DeviceDetection& detection = Device::getDetection();
     addCombo("##GameDeviceTierCombo", "Device Tier", "Tier: ", tierLabel, Theme::dpi(named ? 260.0f : 130.0f), tierSimulation.tier || tierSimulation.thermal ? 59 : 31, true,
              "Device simulation in Play: the Device Tier whose overrides apply (Project Settings > Quality > Device "
-             "Tiers), the platform family whose table it reads and the thermal state the game sees. Auto applies no "
+             "Tiers), the platform whose quality the game takes (shadows, lights, fog, foliage, terrain, materials, HTML UI "
+             "edges and its tier table) and the thermal state the game sees. Auto applies no "
              "tier in the editor; this machine detects " + (detection.detected ? detection.reason : std::string("nothing yet")) + ".",
              [this] { drawDeviceTierItems(); });
 
@@ -1620,9 +1624,9 @@ DeviceSimulation editor::GameWindow::getDeviceSimulation() const {
     if (settings.deviceTier >= 0)
         simulation.tier = (DeviceTier)std::clamp(settings.deviceTier, 0, DEVICE_TIER_COUNT - 1);
     if (settings.devicePlatform >= 0)
-        simulation.group = (DevicePlatformGroup)std::clamp(settings.devicePlatform, 0, DEVICE_PLATFORM_GROUP_COUNT - 1);
-    else if (Platform::getSimulation().device)
-        simulation.group = DevicePlatformGroup::Mobile;
+        simulation.platform = (jasperengine::Platform)std::clamp(settings.devicePlatform, 0, 5);
+    else if (const DeviceProfile* device = Platform::getSimulation().device)
+        simulation.platform = profilePlatform(*device);
     if (settings.deviceThermal >= 0)
         simulation.thermal = (ThermalState)std::clamp(settings.deviceThermal, 0, THERMAL_STATE_COUNT - 1);
     return simulation;
@@ -2332,7 +2336,7 @@ void editor::GameWindow::drawStats(ViewOverlays& overlays, const SceneProject* s
     if (const DeviceProfile* device = Platform::getSimulation().device)
         in.device = std::string(device->name) + ", " + PlatformRules::orientationName(Platform::getSimulation().orientation);
     in.deviceTier = std::string(Device::isTierApplied() ? DeviceNames::tierLabel(Device::getTier()) : "Auto (none applied)") + " (" +
-                    DeviceNames::groupLabel(QualityResolver::getPlatformGroup()) + ")  Thermal: " + DeviceNames::thermalLabel(Device::getThermalState()) +
+                    DeviceNames::platformLabel(Device::getQualityPlatform()) + ")  Thermal: " + DeviceNames::thermalLabel(Device::getThermalState()) +
                     (QualityResolver::getThermalResponse() >= ThermalState::Serious ? ", responding" : "");
     const Rect safe = Screen::getSafeArea();
     in.safeArea[0] = std::round(safe.getX());

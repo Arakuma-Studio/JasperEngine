@@ -38,7 +38,7 @@ expect("desktop" 1 0)
 expect("switched off" 0 0 -DBOX2D_ENABLE_SIMD=OFF)
 expect("Android arm64-v8a" 1 0 -DANDROID_ABI=arm64-v8a)
 expect("Android x86_64" 1 0 -DANDROID_ABI=x86_64)
-# built with -mfpu=fp-armv8, without NEON
+# built with -mfpu=vfpv3, without NEON
 expect("Android armeabi-v7a" 0 0 -DANDROID_ABI=armeabi-v7a)
 expect("web" 1 1 -DEMSCRIPTEN=1)
 expect("web, JASPERENGINE_WASM_SIMD=ON" 1 1 -DEMSCRIPTEN=1 -DJASPERENGINE_WASM_SIMD=ON)

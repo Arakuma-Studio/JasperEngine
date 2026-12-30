@@ -57,6 +57,8 @@ namespace jasperengine::diag {
         uint32_t index = 0;               // the session's hang-NNN number (recoveries: the stall's)
         bool recovered = false;           // the "recovered after X s" event
         bool shutdown = false;            // reported in the shutdown window
+        bool stallEnded = false;          // the main thread beat again before the stack was complete:
+                                          // the stack may be from after the stall
         uint64_t stalledMs = 0;
         uint64_t thresholdMs = 0;         // the effective one (busy scopes included)
         std::string phase;

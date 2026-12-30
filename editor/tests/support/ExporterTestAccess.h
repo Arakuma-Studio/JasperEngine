@@ -99,6 +99,15 @@ namespace jasperengine::editor {
             exporter.settings = project;
             return exporter.windowsVersionInfo();
         }
+        // what an iOS or macOS build, prebuilt or a source export, warns about its identifier
+        static std::vector<BuildWarning> appleIdentifierWarnings(Project* project, BuildPlatform platform, bool prebuilt) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.resetResult();
+            exporter.warnAppleIdentifier(platform, prebuilt);
+            return exporter.getResult().warnings;
+        }
 
         // the modules `project`'s settings allow (the most a game of it can need)
         static std::vector<std::string> settingsModules(const Project& project) { return Exporter::settingsModules(project, project); }
@@ -192,6 +201,24 @@ namespace jasperengine::editor {
             exporter.config.targetDir = targetDir;
             exporter.bundleCook = cook;
             const bool ok = (!cook || exporter.planAssetStripping()) && exporter.copyAssets();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
+        // the asset copy of an export of `mode` for `platform` whose build holds only `scenes`, cooked first as an
+        // export cooks them; the warnings it gave and its error
+        static bool copyAssetsFor(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, ExportMode mode, BuildPlatform platform,
+                                  const std::set<uint32_t>& scenes, std::vector<BuildWarning>& warnings, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = mode;
+            exporter.config.platform = platform;
+            exporter.config.assetsDir = project->getAssetsPath();
+            exporter.config.targetDir = targetDir;
+            exporter.resetResult();
+            if (!cook::SceneCooker::cookProject(project, exporter.cookedFiles, exporter.cookedPrefabs, error, &scenes)) return false;
+            const bool ok = exporter.copyAssets();
+            warnings = exporter.getResult().warnings;
             error = exporter.getProgress().errorMessage;
             return ok;
         }
@@ -293,6 +320,29 @@ namespace jasperengine::editor {
             kept = exporter.buildSymbolsDir;
             error = exporter.getProgress().errorMessage;
             return ok;
+        }
+
+        // the platforms (Engine::Platform) whose Terrain Quality an export of `mode` for `platform` ships
+        static std::vector<int> terrainPlatforms(Exporter& exporter, ExportMode mode, BuildPlatform platform) {
+            exporter.config.mode = mode;
+            exporter.config.platform = platform;
+            return exporter.terrainExportPlatforms();
+        }
+
+        // what a Compile build of `project` for `mode` warns of the modules its switches turn off, `scan` being its
+        // content and `archiveModules` those of the prebuilt engine library it links (none: it compiles the engine)
+        static std::vector<BuildWarning> switchedOffWarnings(Exporter& exporter, Project* project, const ModuleScan& scan, ExportMode mode,
+                                                             const std::vector<std::string>& archiveModules) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = mode;
+            exporter.resetResult();
+            exporter.prebuiltModules = archiveModules;
+            exporter.moduleUsageKnown = mode != ExportMode::SourceCode;
+            if (exporter.moduleUsageKnown) exporter.moduleUsage = ModuleUsageDetector::analyze(scan);
+            exporter.switchedOffContent = ModuleUsageDetector::switchedOffContent(scan, *project, *project);
+            exporter.warnSwitchedOffModules();
+            return exporter.getResult().warnings;
         }
 
         // a desktop build's check of its binaries (docs/specs/content-bundles.md R60, R62): whether the

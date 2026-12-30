@@ -238,7 +238,7 @@ namespace jasperengine::editor {
         // the Game view fills the editor now (maximized in the last show())
         bool isMaximizedNow() const { return maximizedShown; }
         // what Play simulates of the device (Device::setSimulation, applied each frame of Play):
-        // the toolbar's Device Tier, platform family (Auto: Mobile with a simulated phone) and
+        // the toolbar's Device Tier, platform (Auto: the simulated phone's, else none) and
         // thermal state
         DeviceSimulation getDeviceSimulation() const;
         // the toolbar's Input Scheme menu: "auto", "keyboard_mouse", "gamepad" or "touch" kept in

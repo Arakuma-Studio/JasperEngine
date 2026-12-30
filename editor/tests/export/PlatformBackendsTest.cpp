@@ -7,6 +7,7 @@
 #include <gtest/gtest.h>
 
 #include "ShippingTypes.h"
+#include "support/ExporterTestAccess.h"
 
 #include <set>
 #include <string>
@@ -36,6 +37,21 @@ TEST(PlatformBackends, HostDesktopBackendsAreTheHostPlatformsPreset) {
     ASSERT_FALSE(host.empty());
     const std::set<ShaderBackend> preset = sourceExportBackends(hostBuildPlatform());
     for (ShaderBackend backend : host) EXPECT_TRUE(preset.count(backend)) << static_cast<int>(backend);
+}
+
+// Red before on Windows and macOS: a compiled desktop build shipped Linux's Terrain Quality on every computer
+TEST(PlatformBackends, AnExportShipsTheTerrainQualityOfThePlatformItRunsOn) {
+    Exporter exporter;
+    auto names = [&](ExportMode mode, BuildPlatform platform) {
+        std::string out;
+        for (const int index : ExporterTestAccess::terrainPlatforms(exporter, mode, platform)) out += std::string(ProjectSettings::getShadowTierPlatformName(index)) + " ";
+        return out;
+    };
+    EXPECT_EQ(names(ExportMode::Desktop, hostBuildPlatform()), std::string(buildPlatformName(hostBuildPlatform())) + " ");
+    EXPECT_EQ(names(ExportMode::Web, BuildPlatform::Web), "web ");
+    for (const BuildPlatform platform : {BuildPlatform::Windows, BuildPlatform::Linux, BuildPlatform::MacOS, BuildPlatform::Android, BuildPlatform::IOS, BuildPlatform::Web})
+        EXPECT_EQ(names(ExportMode::Player, platform), std::string(buildPlatformName(platform)) + " ");
+    EXPECT_EQ(names(ExportMode::SourceCode, BuildPlatform::Linux), "") << "every platform's";
 }
 
 }  // namespace PlatformBackendsTest_cpp

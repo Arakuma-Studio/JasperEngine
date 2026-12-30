@@ -314,6 +314,10 @@ module that its own setting turns off (3D or 2D Physics, Runtime Shader Compilat
 Include in Builds) stays off, and the build warns `W-ALWAYS-INCLUDE-MODULE`, as it does for an id
 that names no module.
 
+The settings that turn physics and navigation off change Compile and source builds only. Such a build warns
+`W-MODULE-SWITCHED-OFF` when a scene or a prefab has components the missing module ran, and names them. Play
+and Prebuilt builds go by what the content uses, whatever those settings say.
+
 ## The Build Report
 
 Every export writes `build-report.json` next to what it builds and keeps a copy in the project's
@@ -412,7 +416,9 @@ in the editor on Windows and macOS, whose disks ignore the case, and is missing 
 Linux or the web, or with its content in a pack. The editor warns once per path, with the file's real name,
 when something loads one. An export lists those its scenes and prefabs, scripts, data files, dialogues and UI
 documents name (`W-ASSET-NAME-SPELLING`, up to 20) and goes on. A path a script puts together while the
-game runs is seen only when the editor loads it.
+game runs is seen only when the editor loads it. The same warning names an accented letter stored in another
+form (`ó` as one character, or as `o` and its accent, which files from a Mac may have): only macOS takes one
+for the other.
 
 **What ships and names a file left out** is a build warning, `W-LEFT-OUT-REFERENCE`, in the export's
 result and the Console: "`Main.scene > Screen > videoplayer.clip` names `assets/video/intro.webm`, which
@@ -588,6 +594,12 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   iOS holds the team id and the export method (development, ad-hoc, app-store). The name, version and
   build it shows are iOS's own in Project Settings, else Player's (macOS and Windows builds do the same);
   `W-APPLE-VERSION-BELOW-1` says when that version is below the 1.0 earlier editors shipped.
+  - Its bundle identifier is iOS > Bundle Identifier, else Player > Application Identifier in an exported
+    source project. A prebuilt build takes Player's too when Player > Use Identifier on iOS and macOS is on, which
+    it is in new projects; in a project older than the setting it stays `com.jasperengine.<project name>`, as it
+    shipped. macOS is the same. Another identifier is another app to a phone and a store, without the saves of
+    the first: `W-APPLE-IDENTIFIER` says when the two build methods differ, with both identifiers, and
+    `W-APPLE-IDENTIFIER-PLACEHOLDER` that nobody chose one.
   - `--ios-simulator` (`ios_simulator` in `build_project`): an unsigned `.app` for the simulator,
     no account needed. Build And Run on a simulator installs and launches it (Running on a device).
   - For a device, no Team ID: the project is compiled and linked for a device and stops before

@@ -58,8 +58,10 @@ __declspec(noinline)
 __attribute__((noinline))
 #endif
 void stallFunctionOfTheTest(jobs::Event& reported) {
-    reported.waitFor(kSafetyNetMs);
-    std::atomic_signal_fence(std::memory_order_seq_cst);
+    // Real work after the wait: a fence generates no code, and a compiler may then jump to the function's
+    // last call (MSVC 14.51 does), which leaves no frame of this one to name
+    const volatile bool taken = reported.waitFor(kSafetyNetMs);
+    (void)taken;
 }
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
@@ -547,6 +549,40 @@ TEST(HangWatchdog, UnscopedStallSaysWhetherTheMainThreadComputed) {
     EXPECT_EQ(reports[0].phase, "unknown");
     EXPECT_NE(reports[0].text.find("main_thread_cpu_ms: 300 (100% of the stall: computing)"), std::string::npos) << reports[0].text;
     EXPECT_NE(reports[1].text.find("main_thread_cpu_ms: 0 (0% of the stall: waiting)"), std::string::npos) << reports[1].text;
+}
+
+// The watchdog's thread can be kept from the CPU between the poll that finds the stall and the capture:
+// a stack from after the stall must not pass for the stall's
+TEST(HangWatchdog, ReportSaysTheStallEndedBeforeItsStack) {
+    for (const bool ends : {false, true}) {
+        SCOPED_TRACE(ends ? "the main thread beats before the capture" : "the stall is still on");
+        uint64_t now = 0;
+        bool reporting = false;
+        std::vector<HangReport> reports;
+        WatchdogConfig config;
+        config.thresholdMs = 200;
+        config.pollMs = 0;
+        config.clock = [&]() { return now; };
+        // a report reads it right before it captures the stack
+        config.cpuClock = [&]() -> uint64_t {
+            if (reporting && ends) heartbeat();
+            return 0;
+        };
+        config.onReport = [&](const HangReport& report) { reports.push_back(report); };
+        watchdog::start(config);
+        heartbeat();
+        watchdog::poll();
+        now = 300 * kMs;
+        reporting = true;
+        watchdog::poll();
+        reporting = false;
+        watchdog::stop();
+        ASSERT_EQ(reports.size(), 1u);
+        const std::string& text = reports[0].text;
+        EXPECT_EQ(reports[0].stallEnded, ends) << text;
+        EXPECT_EQ(text.find("\nstall_ended: true (") != std::string::npos, ends) << text;
+        EXPECT_NE(text.find("\nstack:\n"), std::string::npos) << text;
+    }
 }
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)

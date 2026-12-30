@@ -82,7 +82,7 @@ Android compiles Lua with `-DLUA_USE_C89` (`engine/CMakeLists.txt`), which turne
 other target. Scripts then overflowed at 2^31 on those phones only, and they refused the bytecode
 the editor compiles once for every target ("integer size mismatch"). Every target now has a
 `long long` `lua_Integer` and a `double` `lua_Number`; the rest of what `LUA_USE_C89` selects
-(`sprintf`, Lua's own hexadecimal float conversion, the C89 `os.date` options) is unchanged. Windows
+(`sprintf`, Lua's own hexadecimal float conversion) is unchanged. Windows
 already ran with `LUA_USE_C89` and these types (`LUA_USE_WINDOWS` kept `LUA_C89_NUMBERS` off).
 
 - `luaconf.h`: `LUA_C89_NUMBERS` is defined as 0, with no condition.
@@ -103,3 +103,31 @@ new one).
 - `loslib.c`: `l_realclock` (`QueryPerformanceCounter`, else `CLOCK_MONOTONIC`) and
   `l_startclock`, which `luaopen_os` runs once a process; `os_clock` returns `l_realclock`.
 - Test: `LuaOsClock.CountsRealTime` (`engine/tests/core/script/LuaOsClockTest.cpp`).
+
+## 7. `os.date` takes the same formats on every system
+
+Upstream has three lists of valid conversion specifiers: C89's (Android here, 5), Windows' with its `#`
+options, and C99's. A script written with `%F`, `%T` or `%e` raised "invalid conversion
+specifier" on Windows and Android players, and one with `%#d` everywhere but Windows. One list now holds them all.
+The Windows runtime and Android's have had C99's `strftime` for years.
+
+- `loslib.c`: one `LUA_STRFTIMEOPTIONS`; `l_strftime` writes the `#` options where `strftime` has
+  none (a number without its leading zeros, the long date), as the Windows runtime does in the C locale.
+- `%z` and `%Z` are still the system's own names of the time zone.
+- Test: `LuaOsDate.*` (`engine/tests/core/script/LuaOsDateTest.cpp`).
+
+## 8. `os.date` and `os.time` have the same range on every system
+
+They use the system's `gmtime`, `localtime` and `mktime`. Windows' refuse every time before 1970
+and after the year 3000, and a 32-bit `time_t` (armeabi-v7a) every one before 1901 and after 2038:
+`os.time{year=1969, month=7, day=20}` raised an error there. Every system now takes the same years, the ones an
+`int` holds.
+
+- `loslib.c`: where the system has no answer, `l_utcdate` counts the calendar's days itself, and
+  `l_localdate` and `l_maketime` ask the system about the same date in a year it knows with the same
+  calendar (`l_likeyear`). `l_strfdate` writes the years outside 1000 to 9999 itself: each `strftime`
+  pads them its own way, and Windows' ends the process beyond 9999. Times are `lua_Integer`, never a
+  narrower `time_t`, and -1 is a time like any other.
+- The hour of a local time follows the summer time rules the system has for that year: Windows applies today's to
+  every year, the others know the past ones. UTC (`"!..."`) is the same everywhere.
+- Test: `LuaOsDate.*` (`engine/tests/core/script/LuaOsDateTest.cpp`).

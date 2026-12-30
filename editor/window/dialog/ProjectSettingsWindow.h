@@ -198,6 +198,7 @@ namespace jasperengine::editor {
         char m_iosTeamIdBuffer[32] = {0};
         int m_iosExportMethodIndex = 0;        // development, ad-hoc, app-store, enterprise
         bool m_allowInsecureHttp = false;
+        bool m_identifierOnApple = false;
         char m_microphoneUsageBuffer[512] = {0};
         bool m_versionControlMetadata = true;
         VcsProjectSettings m_vcs;
@@ -440,6 +441,8 @@ namespace jasperengine::editor {
         // What an empty override resolves to, read from the buffers so hints follow typing.
         std::string inheritedApplicationName() const;
         std::string inheritedApplicationIdentifier() const;
+        // a prebuilt iOS or macOS build's, as the fields stand
+        std::string prebuiltAppleIdentifier() const;
         std::string inheritedApplicationVersion() const;
         std::string inheritedApplicationBuild() const;
 

@@ -209,7 +209,8 @@ OpenEngine (MIT, `Copyright (c) 2026 Gamecrafters Guild Limited and contributors
   matches the dSYM.
 - **R24** Web: `engine/platform/emscripten/crash_pre.js` linked with `--pre-js` (in the link flags
   at `engine/CMakeLists.txt:229`, so custom shells keep it). It hooks `Module.onAbort`,
-  `window` `error` and `unhandledrejection`, wraps `Module.print/printErr` into a 200-line ring,
+  `window` `error` and `unhandledrejection` (fatal only when the game is dead: `docs/crash-diagnostics.md`,
+  "The web"), wraps `Module.print/printErr` into a 200-line ring,
   and on the first fatal event logs `JASPERENGINE CRASH: <message>` + stack + ring to
   `console.error`, calls `window.jasperengine.onCrash(report)` if defined (report = `{message,
   stack, logTail, buildHash, userAgent, time}`), and shows a DOM overlay "The game stopped
@@ -230,7 +231,8 @@ OpenEngine (MIT, `Copyright (c) 2026 Gamecrafters Guild Limited and contributors
   Buttons **Open Report**, **Show in Folder**, **Copy Report Path**, **Dismiss** (writes `handled`).
   Variants: "…while it was not responding (hang report saved)" and "…no report was saved".
 - **R28** After a hang recovers, a footer toast for 8 s: `The editor was not responding for 7.4 s
-  (Importing model.glb). Details saved.` with **Open**. At most one toast per 60 s.
+  (Importing model.glb). Details saved.` with **Open**. A click beside its buttons closes it. At most
+  one toast per 60 s.
 - **R29** Preferences › **Diagnostics**: Hang Watchdog (on), Report After (s) [1–60, 3], Interrupt
   Runaway Lua In Play After (s) [0–120, 10], Hang Minidump After (s) [Windows, 0], Show Crash
   Notice On Startup (on), **Open Crash Reports Folder**. Undoable through the settings path.

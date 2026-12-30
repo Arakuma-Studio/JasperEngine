@@ -7,7 +7,9 @@
 #include "buffer/Buffer.h"
 #include "math/Vector4.h"
 #include "texture/TextureData.h"
+#include "util/STBText.h"
 #include "util/StringUtils.h"
+#include "util/TextShaper.h"
 #include "Log.h"
 
 #include <algorithm>
@@ -177,6 +179,7 @@ namespace jasperengine::pixelart {
         extents.assign(cp.size(), CharExtent());
         shown.assign(cp.size(), 0);
         int inkRight = 0;
+        std::vector<uint32_t> missing;
         for (size_t l = 0; l < lines.size(); l++){
             const BitmapLine& line = lines[l];
             const int lineTop = (int)l * f.getLineHeight();
@@ -184,6 +187,8 @@ namespace jasperengine::pixelart {
             for (size_t i = line.first; i < line.first + line.count; i++){
                 if (i > line.first) pen += f.getSpacing() + f.kerning(cp[i - 1], cp[i]);
                 const bool has = f.hasGlyph(cp[i]);
+                if (!has && cp[i] >= 0x20 && !TextShaper::isDefaultIgnorable(cp[i]))
+                    missing.push_back(cp[i]);
                 const BitmapGlyph* g = f.glyph(cp[i]);
                 placed.push_back({i, (uint32_t)l, pen, has ? cp[i] : kCacheFallbackGlyph, g});
                 CharExtent& extent = extents[i];
@@ -204,6 +209,8 @@ namespace jasperengine::pixelart {
                 shown[after] = true;
             }
         }
+        if (!missing.empty())
+            STBText::warnMissingGlyphs("\"" + f.getPath() + "\"", missing, "the font's fallback glyph");
         for (size_t i = 0; i < cp.size(); i++){
             if (cp[i] == 10)
                 continue;
