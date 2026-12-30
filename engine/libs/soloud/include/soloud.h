@@ -633,6 +633,11 @@ namespace SoLoud
 	int miniaudio_capture_lost();
 	// stops and closes it: no callback runs after this returns
 	void miniaudio_capture_close();
+	// JasperEngine patch: the playback device the MINIAUDIO backend opened. 1 when it is open and
+	// stopped (an iOS interruption stops it, and nothing in miniaudio starts it again)
+	int miniaudio_playback_stopped();
+	// starts it again, not from a miniaudio callback; 1 when it runs
+	int miniaudio_playback_start();
 };
 
 #endif
