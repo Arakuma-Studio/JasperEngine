@@ -757,6 +757,35 @@ ModuleUsage ModuleUsageDetector::analyze(const ModuleScan& scan) {
     return Analysis(scan, tables).run();
 }
 
+std::vector<ModuleEvidence> ModuleUsageDetector::switchedOffContent(const ModuleScan& scan, const Project& settings, const Project& project) {
+    const std::vector<std::string> allowed = Exporter::settingsModules(settings, project);
+    std::vector<std::string> off;
+    for (const char* module : {"physics3d", "physics2d", "navigation"})
+        if (std::find(allowed.begin(), allowed.end(), module) == allowed.end()) off.push_back(module);
+    std::vector<ModuleEvidence> found;
+    if (off.empty()) return found;
+    for (const ModuleContent& content : scan.contents) {
+        if (!content.registry) continue;
+        ModuleScan one;
+        one.navigationInBuilds = false;
+        one.contents.push_back(content);
+        const ModuleUsage usage = analyze(one);
+        for (const std::string& module : off) {
+            if (module == "navigation") {
+                // a NavGrid works without the module, so an agent alone says nothing: a navmesh does
+                for (Entity entity : content.entities) {
+                    if (!content.registry->isEntityCreated(entity) || !content.registry->findComponent<NavMeshSurfaceComponent>(entity)) continue;
+                    found.push_back({module, content.label, "NavMesh Surface on " + content.registry->getEntityName(entity)});
+                    break;
+                }
+            } else if (const std::vector<ModuleEvidence> evidence = usage.evidenceOf(module); !evidence.empty()) {
+                found.push_back(evidence.front());
+            }
+        }
+    }
+    return found;
+}
+
 bool ModuleUsageDetector::isScriptDocument(const std::string& path) {
     const std::string ext = lower(fs::path(path).extension().string());
     return ext == ".html" || ext == ".htm" || ext == ".rml" || ext == ".xhtml";

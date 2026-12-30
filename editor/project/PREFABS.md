@@ -885,8 +885,8 @@ first step is still a nested root of X.
 
 ### Import (section 9)
 
-`importPrefab` phase 1 (`prepareBranch` leaves out a nested root's children) decodes this
-prefab's GameObjects, then for each nested root in order: imports it with
+`importPrefab` phase 1 (`makeBranch`, which leaves out a nested root's children) copies this
+prefab's GameObjects from the templates decoded once, then for each nested root in order: imports it with
 `nextImportDeferred` (GameObjects only), then decodes the GameObjects X adds to it below
 their resolved parent at their `childIndex` (nested roots among them join the queue). Then
 the map with stripped objects; every reference of X's GameObjects but its nested roots is

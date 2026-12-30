@@ -10,6 +10,8 @@
 #import "Renderer.h"
 #import <Foundation/Foundation.h>
 
+#include "audio/OutputRecovery.h"
+#include "subsystem/AudioSystem.h"
 #include "util/PlatformRules.h"
 
 #include <ifaddrs.h>
@@ -33,6 +35,7 @@
 #import <UIKit/UIKit.h>
 #import <MetalKit/MetalKit.h>
 #import <AudioToolbox/AudioToolbox.h>
+#import <AVFoundation/AVFoundation.h>
 #import <CoreMotion/CoreMotion.h>
 
 #import "ios/EngineView.h"
@@ -64,6 +67,33 @@ static void setAppleCursorHidden(bool hidden){
         [NSCursor unhide];
     }
     appleCursorHidden = hidden;
+}
+#endif
+
+#if TARGET_OS_IPHONE
+void jasperengine::audio::watchOutputInterruptions(){
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:nil
+                                                      usingBlock:^(NSNotification* note) {
+            NSNumber* type = note.userInfo[AVAudioSessionInterruptionTypeKey];
+            NSNumber* reason = note.userInfo[AVAudioSessionInterruptionReasonKey];
+            // the session iOS deactivated while the app was suspended: told once the app is back, and
+            // no end follows
+            const bool suspended = reason && reason.unsignedIntegerValue == AVAudioSessionInterruptionReasonAppWasSuspended;
+            const bool began = type && type.unsignedIntegerValue == AVAudioSessionInterruptionTypeBegan && !suspended;
+            jasperengine::AudioSystem::onOutputInterruption(began);
+        }];
+        // iOS restarted its media services: every audio object made before is dead and says nothing of it
+        [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionMediaServicesWereResetNotification object:nil queue:nil
+                                                      usingBlock:^(NSNotification*) {
+            jasperengine::AudioSystem::onOutputLost();
+        }];
+    });
+}
+
+bool jasperengine::audio::activateOutputSession(){
+    return [[AVAudioSession sharedInstance] setActive:YES error:nil] == YES;
 }
 #endif
 

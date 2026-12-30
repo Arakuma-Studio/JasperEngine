@@ -12,6 +12,7 @@
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
 #include "component/VoxelVolumeComponent.h"
+#include "device/Device.h"
 #include "object/TerrainEdit.h"
 #include "object/physics/Rigidbody.h"
 #include "object/voxel/GroundQuery.h"
@@ -205,6 +206,20 @@ TEST_F(VoxelTerrain, AutoTierFollowsTerrain) {
     EXPECT_EQ(system->resolveTier(volume), VoxelTier::Low);
     terraincore::TerrainQualitySettings::clearGlobalOverride();
     ground.quality = TerrainQualitySetting::HIGH;
+    EXPECT_EQ(system->resolveTier(volume), VoxelTier::High);
+    // the terrain on Auto too: the project's tier for the platform the Game view simulates
+    ground.quality = TerrainQualitySetting::AUTO;
+    terraincore::TerrainQualitySettings::setPlatformTier((int)Platform::Android, terraincore::TerrainQuality::LOW);
+    terraincore::TerrainQualitySettings::setPlatformTier((int)Platform::iOS, terraincore::TerrainQuality::MEDIUM);
+    DeviceSimulation simulation;
+    simulation.platform = Platform::Android;
+    Device::setSimulation(simulation);
+    EXPECT_EQ(system->resolveTier(volume), VoxelTier::Low);
+    simulation.platform = Platform::iOS;
+    Device::setSimulation(simulation);
+    EXPECT_EQ(system->resolveTier(volume), VoxelTier::Medium);
+    Device::resetSession();
+    terraincore::TerrainQualitySettings::reset();
     EXPECT_EQ(system->resolveTier(volume), VoxelTier::High);
     volume.quality = VoxelQuality::Low;
     EXPECT_EQ(system->resolveTier(volume), VoxelTier::Low);

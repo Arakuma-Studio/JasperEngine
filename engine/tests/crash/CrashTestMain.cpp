@@ -123,7 +123,9 @@ namespace je_crash_test {
     void crashTestStall() {
         // A different thread must capture this frame while the main thread is in it.
         std::thread(diag::watchdog::poll).join();
-        std::atomic_signal_fence(std::memory_order_seq_cst);
+        // real work after the wait: as the last call it could be jumped to, and leave no frame of this one
+        const volatile bool joined = true;
+        (void)joined;
     }
 
 #if defined(__linux__) && !defined(__ANDROID__)

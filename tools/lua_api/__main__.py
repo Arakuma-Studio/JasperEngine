@@ -29,7 +29,8 @@ def _data_header(api, md, path):
     for name, text in (('json', text_json + '\n'), ('markdown', md)):
         out.append(f'static const char* const {name}Parts[] = {{')
         for part in stubs.c_string_literals(text):
-            out.append('    ' + '\n    '.join(part) + ',')
+            # in parentheses: a compiler takes a bare run of literals in an array for a missing comma (-Wstring-concatenation)
+            out.append('    (' + '\n    '.join(part) + '),')
         out.append('};')
         out.append(f'static const unsigned int {name}PartCount = sizeof({name}Parts) / sizeof({name}Parts[0]);')
         out.append('')

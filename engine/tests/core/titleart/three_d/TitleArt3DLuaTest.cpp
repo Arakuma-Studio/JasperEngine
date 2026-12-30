@@ -15,6 +15,8 @@
 #include "Scene.h"
 #include "component/TitleArtRendererComponent.h"
 #include "component/Transform.h"
+#include "Engine.h"
+#include "device/Device.h"
 #include "device/QualityResolver.h"
 #include "script/LuaBinding.h"
 #include "subsystem/TitleArtRuntime.h"
@@ -129,6 +131,23 @@ TEST(TitleArt3DLua, TheTierGoesIntoTheState) {
     if (!QualityResolver::getTier().has_value()) {
         EXPECT_EQ(TitleArtRuntime::tierFor(live3D, "auto"), (int)TitleTier::Medium);
     }
+    // the platform the Game view simulates takes the project's quality for it, not its family's
+    // default; a browser and an Android phone draw High as Medium (OpenGL ES)
+    settings.realtime3DTier[(int)Platform::iOS] = (int)TitleTier::High;
+    settings.realtime3DTier[(int)Platform::Android] = (int)TitleTier::Medium;
+    settings.realtime3DTier[(int)Platform::Web] = (int)TitleTier::High;
+    TitleArtScheduler::get().configure(settings);
+    const std::pair<Platform, TitleTier> simulated[] = {
+        {Platform::iOS, TitleTier::High}, {Platform::Android, TitleTier::Medium}, {Platform::Web, TitleTier::Medium}};
+    for (const auto& [platform, tier] : simulated) {
+        DeviceSimulation simulation;
+        simulation.platform = platform;
+        Device::setSimulation(simulation);
+        // (OpenGL ES tests clamp iOS's High too)
+        const TitleTier expected = clampTitleTierForBackend(tier, Engine::getGraphicBackend() == GraphicBackend::GLES3);
+        EXPECT_EQ(TitleArtRuntime::tierFor(live3D, "auto"), (int)expected) << DeviceNames::platform(platform);
+    }
+    Device::resetSession();
     TitleArtScheduler::get().configure(before);
     TitleArtLiveState low, high;
     low.tier = 3;

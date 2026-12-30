@@ -1227,6 +1227,11 @@ jobs:
         env:
           ABIS: ${{ github.event_name == 'pull_request' && 'ANDROID_ABIS=arm64-v8a ' || '' }}
         run: tools/ci/logged.sh android-build "${ABIS}tools/build.sh android"
+      # the Java the exports ship, on the plain JVM (engine/platform/android/java-bridge/test)
+      - name: Java unit tests
+        run: >-
+          tools/ci/logged.sh android-java-tests "tools/build.sh exec android engine/workspaces/androidstudio/gradlew
+          -p engine/workspaces/androidstudio --no-daemon :jasperbridge:testDebugUnitTest"
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.event_name == 'push' && env.JASPER_CCACHE_VOLUME != '1'

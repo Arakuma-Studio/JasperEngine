@@ -11,6 +11,7 @@
 #include "component/LightComponent.h"
 #include "component/LocalVolumetricFogComponent.h"
 #include "component/Transform.h"
+#include "device/Device.h"
 #include "render/AtmosphereMath.h"
 #include "render/AtmosphereQuality.h"
 #include "render/FogProfile.h"
@@ -81,7 +82,7 @@ namespace {
     }
 
     const char* diagnosticPlatformGroup(){
-        const Platform platform = Engine::getPlatform();
+        const Platform platform = Device::getQualityPlatform();
         if (platform == Platform::Web)
             return "Web";
         if (platform == Platform::Android || platform == Platform::iOS)

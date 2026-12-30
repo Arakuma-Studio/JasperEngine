@@ -114,6 +114,7 @@
 #include "util/VersionControlFiles.h"
 #include "util/FbxImporter.h"
 #include "model/ModelAudit.h"
+#include "export/AssetNameSpelling.h"
 #include "export/AssetStripping.h"
 #include "window/CodeEditor.h"
 #include "window/ImageViewerWindow.h"
@@ -2892,6 +2893,8 @@ bool editor::ProjectShaders::isRuntimeShadersEnabled() const{
 
 void editor::ProjectSettings::setMobilePbrTier(PbrTier tier){
     this->impl->mobilePbrTier = tier;
+    // a phone or browser simulated in Play draws its materials with it (Device::getQualityPlatform)
+    if (!impl->settingsSnapshot) MaterialPbr::setMobileTier(tier);
 }
 
 PbrTier editor::ProjectSettings::getMobilePbrTier() const{
@@ -3180,6 +3183,7 @@ void editor::Project::openAssetDatabase() {
     }
     impl->assetDatabase.setReadOnly(impl->readOnlyAssets);
     impl->assetDatabase.open(impl->projectPath, relativeAssets);
+    assetnames::watch(impl->projectPath);
     impl->openAssetChanges = impl->assetDatabase.takeOpenChanges();
     impl->openAssetChangesDone = 0;
     impl->relinkAnimatorFiles(impl->assetDatabase.takeOpenMoves());
@@ -6195,8 +6199,8 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
                     float zoom = 0.0f;
                     float walkSpeedOffset = 0.0f;
                     Stream::decodeEditorCamera(editorCam, targetScene->editorCameraState, zoom, walkSpeedOffset);
-                    if ((targetScene->sceneType == SceneType::SCENE_2D || targetScene->sceneType == SceneType::SCENE_UI) && zoom > 0.0f) {
-                        static_cast<SceneRender2D*>(targetScene->sceneRender)->setZoom(zoom);
+                    if (targetScene->sceneType == SceneType::SCENE_2D || targetScene->sceneType == SceneType::SCENE_UI) {
+                        static_cast<SceneRender2D*>(targetScene->sceneRender)->restoreView(zoom);
                     }
                     if (targetScene->sceneType == SceneType::SCENE_3D) {
                         static_cast<SceneRender3D*>(targetScene->sceneRender)->setWalkSpeedOffset(walkSpeedOffset);
@@ -7991,7 +7995,7 @@ void editor::Project::Impl::resetConfigs() {
     physics2DEnabled = ProjectSettings::defaultPhysics2DEnabled;
     physics3DEnabled = ProjectSettings::defaultPhysics3DEnabled;
     runtimeShadersEnabled = ProjectShaders::defaultRuntimeShadersEnabled;
-    mobilePbrTier = ProjectSettings::defaultMobilePbrTier;
+    facade().settings().setMobilePbrTier(ProjectSettings::defaultMobilePbrTier);
     facade().settings().setTagsAndLayers({}, {});
     if (!settingsSnapshot) SortingLayers::reset();
     facade().settings().setLayerCollisionMatrices(allLayersCollide(), allLayersCollide());
@@ -8056,6 +8060,7 @@ void editor::Project::Impl::resetConfigs() {
     modelSettings = {};
     inspectedAssets.clear();
     customResolutions.clear();
+    assetnames::unwatch(projectPath);
     projectPath.clear();
     if (!settingsSnapshot) {
         SoundEventLibrary::clear();
@@ -8805,6 +8810,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         resetConfigs();
         // T5 R21, R66: a project made now says what its platforms draw; one without the key is older
         facade().settings().setFoliageQuality(ProjectSettings::newProjectFoliageQuality);
+        // its prebuilt iOS and macOS games take Player's identifier; one without the key keeps the one it shipped with
+        facade().settings().getApplicationSettings().identifierOnApple = true;
         // and keeps its scenes' script property values when a default changes (old files follow)
         changedPropertyDefaults = ProjectSettings::newProjectChangedPropertyDefaults;
         // Clear the last project path in settings when creating a new temp project (a
@@ -14490,6 +14497,7 @@ void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
     // Check Build Content in Play (scene-check-presets-build-content R12, R13): the exporter's plan,
     // cached, when the project strips anything
     PlayContentCheck::get().begin(*this, sceneProject->name);
+    assetnames::recheck();
 
     // the startup writes generated sources in the write scope of the thread that started Play
     const std::vector<fs::path> writeRoot = safewrite::Scope::currentRoots();

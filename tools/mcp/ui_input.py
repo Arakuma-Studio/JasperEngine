@@ -368,22 +368,26 @@ class Ui:
             await self._clear_double_click()
         await self.uncovered(point)
 
+    async def covered(self, point: tuple[int, int]) -> bool:
+        """Whether the "not responding" notification covers the screen point. The lookup takes SETTLE_FRAMES."""
+        items = (await self.ed.call("find_ui_item", label=HANG_NOTICE_CLOSE, window=HANG_NOTICE))["items"]
+        if not items:
+            return False
+        rect = items[0]["window_rect"]
+        left, top = Ui.at(self, rect)
+        return left <= point[0] < left + rect["width"] and top <= point[1] < top + rect["height"]
+
     async def uncovered(self, point: tuple[int, int]) -> None:
         """Until the "not responding" notification does not cover the screen point. Its lookup takes the
         SETTLE_FRAMES a moved pointer needs, so a click pays nothing for it while none is up."""
-        started = time.monotonic()
-        while True:
-            items = (await self.ed.call("find_ui_item", label=HANG_NOTICE_CLOSE, window=HANG_NOTICE))["items"]
-            waited = time.monotonic() - started
-            rect = items[0]["window_rect"] if items else None
-            left, top = Ui.at(self, rect) if rect else (0, 0)
-            if not rect or not (left <= point[0] < left + rect["width"] and top <= point[1] < top + rect["height"]):
-                break
-            if waited > HANG_NOTICE_SECONDS:
+        started = None
+        while await self.covered(point):
+            if started is None:
+                started = time.monotonic()
+                print(f"ui_input: the \"not responding\" notification covers {tuple(point)}, waiting", flush=True)
+            elif time.monotonic() - started > HANG_NOTICE_SECONDS:
                 self.ed.fail(f"the editor's \"not responding\" notification ({HANG_NOTICE}) still covers the point {tuple(point)} after "
-                             f"{waited:.0f} s: input there would land on it")
-        if waited > 1.0:
-            print(f"ui_input: waited {waited:.1f} s for the \"not responding\" notification to uncover {tuple(point)}", flush=True)
+                             f"{time.monotonic() - started:.0f} s: input there would land on it")
 
     async def _clear_double_click(self) -> None:
         wait = DOUBLE_CLICK_SECONDS - (time.monotonic() - self.last_release)
@@ -397,19 +401,22 @@ class Ui:
         self.buttons_down.add(button)
         await self.frames()
 
-    async def release(self, button: str = "1") -> None:
+    async def release(self, button: str = "1", settle: bool = True) -> None:
         self.xdo("mouseup", button)
         self.buttons_down.discard(button)
-        await self.frames()
+        if settle:
+            await self.frames()
         self.last_release = time.monotonic()
 
     async def click(self, point: tuple[int, int] | None = None, button: str = "1",
-                    modifier: str | None = None) -> None:
+                    modifier: str | None = None, settle: bool = True) -> None:
         """A single click: press and release frames apart, never read as a double click; with
-        modifier ("ctrl", "shift", "alt") held from a frame before the press to the release."""
+        modifier ("ctrl", "shift", "alt") held from a frame before the press to the release.
+        settle=False: returns at the release, for a click that opens a file picker, which refuses
+        the frame pacer while it holds the editor."""
         await self._modifier_down(modifier)
         await self.press(point, button)
-        await self.release(button)
+        await self.release(button, settle)
         await self._modifier_up(modifier)
 
     async def _modifier_down(self, modifier: str | None) -> None:

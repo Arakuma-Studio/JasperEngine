@@ -23,7 +23,10 @@ namespace jasperengine{
         int frameIndex = 0;
         int frameTimeIndex = 0;
 
+        // whole milliseconds the current frame has shown; the part of one left over is kept beside it
+        // (not stored), so the speed is the same at every frame rate
         unsigned int spriteFrameCount = 0;
+        double spriteFrameRemainder = 0;
     };
     
 }
