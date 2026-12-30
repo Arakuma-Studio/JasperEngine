@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-#include "shadercost/HalfPrecisionProbe.h"
+#include "HalfPrecisionProbe.h"
 
 #include "pool/ShaderPool.h"
 #include "render/CameraRender.h"
@@ -11,7 +11,7 @@
 #include "render/ShaderRender.h"
 #include "render/TextureRender.h"
 #include "shader/ShaderVariantCompiler.h"
-#include "shadercost/HalfPrecision.h"
+#include "HalfPrecision.h"
 
 #include <algorithm>
 #include <cstdint>

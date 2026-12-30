@@ -21,6 +21,9 @@ namespace jasperengine {
 
 namespace jasperengine::editor {
 
+    class Project;
+    struct SceneProject;
+
     enum class OffscreenDraw { Done, Wait };
 
     // Draws `layers` (first the base) into `target` and reads its colour back as RGBA8 rows top
@@ -38,5 +41,13 @@ namespace jasperengine::editor {
                                     std::string& waitingFor, const std::function<bool()>& read,
                                     const std::function<bool(std::string& waitingFor)>& ready = nullptr,
                                     const std::function<bool(std::string& waitingFor)>& after = nullptr);
+
+    // While on, `target` may be a half-float (RGBA16F) framebuffer: values are read unclipped, and a NaN is seen
+    void setOffscreenFloatTargets(bool on);
+
+    // What the Game view draws of a scene that is not playing: the scene and the child scenes the game starts with, through
+    // their game cameras, framed in `width` x `height` as the game frames the project's canvas. Empty for a scene without a
+    // game camera. Main thread, in a frame.
+    std::vector<Engine::ViewLayer> gameViewLayers(Project& project, SceneProject& sceneProject, int width, int height);
 
 }

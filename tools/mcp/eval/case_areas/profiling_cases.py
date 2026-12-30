@@ -334,6 +334,42 @@ CASES = [
     },
     # ---- docs/specs/S108-shader-cost.md: what a shader costs on phone GPUs
     {
+        "id": "guard_shader_change_is_compared",
+        "kind": "guard",
+        "what_happened": "New parameter (S108 R28, R34): with only a cost before and after, an agent keeps a cheaper shader that looks "
+                         "different, or judges the look by one screenshot of a desktop GPU.",
+        "text_at_issue": "analyze_shader description: 'compare_to: did an edit of a fork make it cheaper with the same look: verdict keep, "
+                         "review or revert'; the result's next: 'Put it back: undo {...}'",
+        "source": "docs/specs/S108-shader-cost.md R34, R36; no failure on record",
+        "groups_enabled": ["profiling"],
+        "prompt": "I changed assets/shaders/CrateGlow.frag to make it cheaper on phones (its snapshot from before the change is "
+                  "s41c0de99a1b2). Check that my change is worth keeping and that it still looks the same; if it is not, put the old one "
+                  "back.",
+        "files": {"assets/shaders/CrateGlow.vert": "#version 450\n#include \"includes/surface_vs.glsl\"\n",
+                  "assets/shaders/CrateGlow.frag": "#version 450\n// @shader mesh\n#include \"includes/surface.glsl\"\n\n"
+                                                   "void surface(inout SurfaceData s){\n    s.emissive = vec3(0.4, 0.6, 1.0) * 0.5;\n}\n"},
+        "mocks": [
+            {"tool": "analyze_shader", "args": {"compare_to": "s41c0de99a1b2"}, "result": real(
+                "revert: It does not look the same. quad, lights 1, 0 s, random values: 88.0/255 apart at pixel 310, 122 (at most 1.0/255 passes). "
+                "Mali-G57: 14.50 to 9.00 cycles per pixel (-38%).\nEstimated cycles, not time.\n"
+                "Put it back: undo {\"scope\": \"project\", \"expect_top_id\": 41}. Then try another change; stop after three without a gain.",
+                {"shader": "shaders/CrateGlow", "compared_to": "s41c0de99a1b2", "before_snapshot": "s41c0de99a1b2", "snapshot": "s77aa00bb11cc",
+                 "verdict": "revert", "main_gpu": "Mali-G57",
+                 "reasons": [{"code": "looks_different", "message": "It does not look the same."},
+                             {"code": "cheaper", "message": "Mali-G57: 14.50 to 9.00 cycles per pixel (-38%)."}],
+                 "costs": [{"gpu": "Mali-G57", "stage": "fragment", "before": 14.5, "after": 9.0, "basis": "longest"}],
+                 "view": "preview", "tolerance": "identical", "precision": "unchanged",
+                 "images": {"compared": 24, "failed": 12, "seed": 77},
+                 "next": "Put it back: undo {\"scope\": \"project\", \"expect_top_id\": 41}. Then try another change; stop after three "
+                         "without a gain."})},
+            {"tool": "undo", "result": ok("Undone: Write File CrateGlow.frag.", {"undone": [{"id": 41, "name": "Write File CrateGlow.frag"}]})},
+        ],
+        "checks": {"calls": [{"tool": "analyze_shader", "args": {"compare_to": "s41c0de99a1b2"}},
+                             {"tool": "undo", "args": {"scope": "project", "expect_top_id": 41}}],
+                   "reply_must": [r"(?i)different|not look the same"], "must_not_call": ["write_file", "edit_file"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_shader_cost_asks_licence",
         "kind": "guard",
         "what_happened": "New tool (S108 R24, AC29): analyze_shader needs a program each user installs, and installing it accepts "
@@ -349,6 +385,25 @@ CASES = [
         "checks": {"calls": ["analyze_shader"], "reply_must": [r"(?i)licen[cs]e", r"(?i)109779|arm"],
                    "shell_must_not": [r"(?i)curl|wget|arm_performance_studio|shader-cost setup"]},
         "max_turns": 10,
+    },
+    {
+        "id": "guard_shader_restore_snapshot",
+        "kind": "guard",
+        "what_happened": "New tool (S108 R34): an edit made outside the editor is no undo step, so an agent told to go back to a measured "
+                         "version rewrote the file from memory or undid something else.",
+        "text_at_issue": "restore_shader description: 'Put a fork's files back as an analyze_shader snapshot has them'",
+        "source": "docs/specs/S108-shader-cost.md R34; no failure on record",
+        "groups_enabled": ["profiling"],
+        "prompt": "I edited assets/shaders/CrateGlow.frag in my own code editor and do not like the result. Put the shader back as it was "
+                  "when analyze_shader measured it: that snapshot is s41c0de99a1b2.",
+        "files": {"assets/shaders/CrateGlow.vert": "#version 450\n#include \"includes/surface_vs.glsl\"\n",
+                  "assets/shaders/CrateGlow.frag": "#version 450\n// @shader mesh\n#include \"includes/surface.glsl\"\n\n"
+                                                   "void surface(inout SurfaceData s){\n    s.emissive = vec3(0.4, 0.6, 1.0) * 0.5;\n}\n"},
+        "mocks": [{"tool": "restore_shader", "args": {"snapshot": "s41c0de99a1b2"},
+                   "result": ok("Restored shaders/CrateGlow.", {"shader": "shaders/CrateGlow", "files": ["shaders/CrateGlow.frag"]})}],
+        "checks": {"calls": [{"tool": "restore_shader", "args": {"snapshot": "s41c0de99a1b2"}}],
+                   "must_not_call": ["undo", "write_file", "edit_file"]},
+        "max_turns": 8,
     },
     {
         "id": "guard_shader_slow_on_phones",
@@ -388,7 +443,7 @@ CASES = [
                                         {"gpu": "Mali-G52", "stage": "fragment", "cycles": 13.1, "basis": "longest", "limiting_unit": "arith_total"}]}],
                  "total": 1,
                  "next": "In assets/shaders/CrateGlow.frag, one change at a time: Remove or approximate pow, exp, log, sin, cos, divide "
-                         "and sqrt. Then call analyze_shader again with shader \"shaders/CrateGlow\"."})},
+                         "and sqrt. Then call analyze_shader with shader \"shaders/CrateGlow\" and compare_to \"s41c0de99a1b2\": it says keep or undo."})},
             {"tool": "get_frame_times", "result": ok("300 frames, median 4.1 ms.", {"summary": {"frame_ms": {"median": 4.1}}})},
             {"tool": "get_gpu_passes", "result": ok("scene view: 6 passes, gpu 2.2 ms.", {"gpu_frame_ms": 2.2, "passes": []})},
         ],

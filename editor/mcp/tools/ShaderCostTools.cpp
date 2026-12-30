@@ -235,7 +235,7 @@ void finishCosts(McpJob& job, const ShaderCostReport& report, const CostAnswer& 
         }
     }
     const CostRow& top = answer.rows[order.front()];
-    CostedShader costed{top.shader, top.file, top.fork, mainCost(report, order.front())};
+    CostedShader costed{top.shader, top.file, top.fork, mainCost(report, order.front()), shaders.front().value("snapshot", std::string())};
     const std::string next = costNext(costed);
 
     Json data = {{"main_gpu", report.mainGpu}, {"gpus", report.gpus}, {"unit", "estimated cycles per pixel (vertex: per vertex), not time"},

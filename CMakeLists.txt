@@ -1732,7 +1732,6 @@ set(JASPERENGINE_EDITOR_SOURCES
 
     ${EDITOR_DIR}/render/ToolsLayer.cpp
     ${EDITOR_DIR}/render/UILayer.cpp
-    ${EDITOR_DIR}/render/GameViewLayers.cpp
     ${EDITOR_DIR}/render/SceneRender.cpp
     ${EDITOR_DIR}/render/ViewCameraMirror.cpp
     ${EDITOR_DIR}/render/SceneRender2D.cpp

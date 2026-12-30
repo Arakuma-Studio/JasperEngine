@@ -1,7 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-#include "shadercost/HalfPrecision.h"
+#include "HalfPrecision.h"
 
 #include <array>
 #include <initializer_list>

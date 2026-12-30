@@ -10,7 +10,6 @@
 #include "pool/ShaderPool.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectShaders.h"
-#include "render/GameViewLayers.h"
 #include "render/OffscreenDraw.h"
 #include "render/RenderUtil.h"
 #include "render/SystemRender.h"
@@ -21,7 +20,6 @@
 #include "shadercost/HalfPrecisionProbe.h"
 #include "shadercost/ShaderCostTargets.h"
 #include "shadercost/ShaderPreviewScene.h"
-#include "subsystem/RenderSystem.h"
 #include "texture/Framebuffer.h"
 
 #include <algorithm>
@@ -486,7 +484,7 @@ struct ShaderComparison::Impl {
         probe.reset();
         if (target) target->destroy();
         target.reset();
-        if (floatTargets) RenderSystem::setFloatViewTargets(false);
+        if (floatTargets) setOffscreenFloatTargets(false);
         floatTargets = false;
         for (const std::string& name : std::vector<std::string>(overridden)) give(name, nullptr);
     }
@@ -794,7 +792,7 @@ struct ShaderComparison::Impl {
                 fail("This computer's graphics cannot draw the preview: compare with view scene.");
                 return false;
             }
-            RenderSystem::setFloatViewTargets(true);
+            setOffscreenFloatTargets(true);
             floatTargets = true;
             for (Slot of : {Slot::Before, Slot::After, Slot::Before16, Slot::After16})
                 if (guard || of == Slot::Before || of == Slot::After) give(alias(of), sourcesOf(of, alias(of)));

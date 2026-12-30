@@ -604,7 +604,18 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 - **R15:** a list set to exactly the defaults is stored as no key, so the project keeps following them.
 - **R21, R56:** a tooltip cannot be clicked, so the setup opens from an entry of the shader picker's list,
   "Set Up Shader Cost...", that shows only while malioc is missing. Its tooltip says what it enables.
-- **R22:** until the snapshots and comparisons of R27 and R28 exist, `analyze_shader` returns no `snapshot` and
-  has no `compare_to`, `view` or `tolerance`.
 - **R22:** every analysis is a job from the start. The call answers with its result when it ends within 50
   seconds, else with the job.
+- **R22, R34:** a tool of its own, `restore_shader`, puts a snapshot back: `analyze_shader` stays read-only, and
+  an edit that is no undo step of the editor has no other way back.
+- **R27:** only the project's shaders get a snapshot: `engine` names the others' source. An analysis keeps the
+  ones of the shaders it returns. The same sources have one id, and measuring them again makes them the newest.
+- **R28:** `view` defaults to `preview` for a mesh shader and to `scene` for the others, which have no sphere or
+  quad. A UI effect compares with `none` only. A shader drawn as more than 8 variants is compared by GameObject.
+- **R30:** when the preview draws another variant than the one measured, the verdict is at most `review`. A view
+  that shows nothing of the shader ends the comparison: two empty pictures are always the same.
+- **R31:** `scene` draws into 8 bits, as the game does, so a NaN is seen in `preview` only.
+- **R33:** the rounding is bit maths written into the SPIR-V, not `OpQuantizeToF16`: SPIRV-Cross translates that
+  one to `packHalf2x16`, which GLSL 4.1 does not have, and does not translate it for HLSL. A small draw with a
+  known answer checks it on the editor's own GPU before a comparison believes it. With any reduced precision in
+  the new version both versions are drawn at 16 bits and compared with each other.

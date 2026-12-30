@@ -20,7 +20,7 @@
 #include "pool/TextureDataPool.h"
 #include "texture/Framebuffer.h"
 #include "util/ProjectFileWrites.h"
-#include "render/GameViewLayers.h"
+#include "render/OffscreenDraw.h"
 #include "render/SceneRender.h"
 #include "spritenormals/SpriteNormalsWatcher.h"
 #include "pixelart/PixelArtMode.h"
