@@ -453,16 +453,17 @@ async def test_web_page_and_favicon(ed: Editor):
     job = await source_export(ed, out)
     ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
     content = out / "project" / "content"
-    ed.check_eq(json.loads((content / "game.json").read_text()).get("icon"), "icon.png")
+    ed.check_eq(json.loads((content / "game.json").read_text())["window"].get("icon"), "icon.png")
     icon = (content / "icon.png").read_bytes()
     ed.check(icon.startswith(b"\x89PNG") and icon[16:24] == struct.pack(">II", 2, 2), f"the 2x2 image as a PNG: {icon[:24]!r}")
     ed.check_eq((out / "project" / "export-settings" / "favicon.png").read_bytes(), icon, "the page's icon too")
     ed.check("W-ICON" not in warning_codes(job), f"no warning: {job['result'].get('warnings')}")
 
-    (ed.project / "web" / "icon.bmp").write_bytes(b"no image")
+    (ed.project / "web" / "icon.ico").write_bytes(b"\0\0\1\0")
+    await ed.call("set_project_settings", values={"player.window_icon": "web/icon.ico"})
     job = await source_export(ed, out)
     ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
-    ed.check_in("W-ICON", warning_codes(job), "an icon that does not decode is named")
+    ed.check_in("W-ICON", warning_codes(job), "an icon the build cannot read is named")
     await ed.call("set_project_settings", values={"player.window_icon": ""})
 
 
