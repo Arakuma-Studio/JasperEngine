@@ -880,29 +880,6 @@ CASES = [
     },
     # ---- S94 P5: Text alignment, the Orthographic Size, Sprite Flip X ------------------------------------------------------
     {
-        "id": "guard_camera_orthographic_size",
-        "kind": "guard",
-        "what_happened": "New text (S94 F28, R46): the camera guide names camera.orthographicSize (Unity's Size, following the "
-                         "aspect); without it an agent writes fixed left/right/top/bottom bounds for one aspect (the port's "
-                         "workaround) or leaves Auto Resize showing the canvas in pixels.",
-        "text_at_issue": "jasper://docs/camera 'Orthographic bounds': 'For Unity's Size, set camera.orthographicSize (> 0) ...'",
-        "source": "S94 F28 (new guide text); ARCADE ENGINE_LIMITATIONS R46",
-        "prompt": "The 2D level was made in Unity with an orthographic camera Size of 11. Make the Main Camera show the same "
-                  "vertical extent on every screen shape.",
-        "mocks": [
-            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nMain Camera [10] camera transform",
-                                                   {"entities": [{"id": 10, "path": "Main Camera"}]})},
-            {"tool": "get_entity", "args": {"entity": "re:(?i)^(10|Main Camera)$"}, "result": ok(
-                "Main Camera [10] components: camera transform; camera: type orthographic, autoResize true, left 0, right 1280, "
-                "bottom 0, top 720, orthographicSize 0", {"id": 10, "name": "Main Camera"})},
-            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"entities": [{"id": 10}]})},
-        ],
-        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {"camera": {"orthographicSize": 11}}}}]},
-                              {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "orthographicSize", "value": 11}]}}]}],
-                   "must_not_call": ["write_file"]},
-        "max_turns": 10,
-    },
-    {
         "id": "guard_camera_field_of_view_axis",
         "kind": "guard",
         "what_happened": "New text: the camera guide names camera.fovAxis. Without it an agent asked to keep the sides of a 3D "
@@ -923,6 +900,29 @@ CASES = [
         "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {"camera": {"fovAxis": "both"}}}}]},
                               {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "fovAxis", "value": "both"}]}}]}],
                    "must_not_call": ["write_file", "create_script"]},
+        "max_turns": 10,
+    },
+    {
+        "id": "guard_camera_orthographic_size",
+        "kind": "guard",
+        "what_happened": "New text (S94 F28, R46): the camera guide names camera.orthographicSize (Unity's Size, following the "
+                         "aspect); without it an agent writes fixed left/right/top/bottom bounds for one aspect (the port's "
+                         "workaround) or leaves Auto Resize showing the canvas in pixels.",
+        "text_at_issue": "jasper://docs/camera 'Orthographic bounds': 'For Unity's Size, set camera.orthographicSize (> 0) ...'",
+        "source": "S94 F28 (new guide text); ARCADE ENGINE_LIMITATIONS R46",
+        "prompt": "The 2D level was made in Unity with an orthographic camera Size of 11. Make the Main Camera show the same "
+                  "vertical extent on every screen shape.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nMain Camera [10] camera transform",
+                                                   {"entities": [{"id": 10, "path": "Main Camera"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:(?i)^(10|Main Camera)$"}, "result": ok(
+                "Main Camera [10] components: camera transform; camera: type orthographic, autoResize true, left 0, right 1280, "
+                "bottom 0, top 720, orthographicSize 0", {"id": 10, "name": "Main Camera"})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"entities": [{"id": 10}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {"camera": {"orthographicSize": 11}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "orthographicSize", "value": 11}]}}]}],
+                   "must_not_call": ["write_file"]},
         "max_turns": 10,
     },
     {

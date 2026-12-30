@@ -179,6 +179,14 @@ async def test_yfov_set_in_init_draws_on_the_first_frame(ed: Editor):
              f"frame 0 draws with the yfov init set, as frame 1 does: the cube covers {first} px, then {second} px")
 
 
+def centre_colour_pixels(png: bytes) -> int:
+    """Pixels of the centre pixel's colour: the unlit cube there, whatever the sky behind it."""
+    width, height, rgba = pngdiff.decode(png)
+    at = (height // 2 * width + width // 2) * 4
+    centre = rgba[at:at + 3]
+    return sum(1 for i in range(0, width * height * 4, 4) if max(abs(rgba[i + c] - centre[c]) for c in range(3)) <= 4)
+
+
 async def test_field_of_view_axis_on_other_screen_shapes(ed: Editor):
     """Camera > Field of View Axis: on a screen narrower or wider than the project's 16:9, Vertical keeps the
     height (as before), Horizontal the width, Both Visible all that 16:9 shows; the Game view draws it at edit time.
@@ -198,7 +206,7 @@ async def test_field_of_view_axis_on_other_screen_shapes(ed: Editor):
         shot = await ed.call_raw("screenshot", {"view": "game", "scene": sid, "max_width": 640}, timeout=300)
         ed.check(not shot.is_error and shot.images, f"the {resolution} screenshot: {shot.text[:300]}")
         height = pngdiff.decode(shot.images[0][0])[1]
-        return lit_pixels(shot.images[0][0]) ** 0.5 / height
+        return centre_colour_pixels(shot.images[0][0]) ** 0.5 / height
 
     ed.check_eq(await axis(), "vertical", "the default")
     try:
