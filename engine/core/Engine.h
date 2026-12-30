@@ -1203,6 +1203,8 @@ namespace jasperengine {
         // quarter turn reported before the view size flips waits for it (at most
         // ORIENTATION_SIZE_TIMEOUT seconds, checked every frame), a half turn fires at once.
         static void systemOrientationChanged();
+        // The screen's refresh rate changed while the game runs (Android): the frames are paced again
+        static void systemDisplayRateChanged();
         static constexpr double ORIENTATION_SIZE_TIMEOUT = 0.5;
         // a quarter turn is known and waits for its view size (Screen holds the safe-area insets
         // the platform pushes meanwhile: they belong to the new size)
