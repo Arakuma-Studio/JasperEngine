@@ -38,7 +38,7 @@
 
 std::string JasperEngineWeb::canvas;
 
-int JasperEngineWeb::syncWaitTime;
+double JasperEngineWeb::syncDueTime = 0.0;
 bool JasperEngineWeb::enabledIDB;
 bool JasperEngineWeb::loadedIDB;
 bool JasperEngineWeb::projectStarted = false;
@@ -722,7 +722,7 @@ int JasperEngineWeb::init(int argc, char **argv){
         });
     }, canvas.c_str());
 
-    syncWaitTime = 0;
+    syncDueTime = 0.0;
     enabledIDB = false;
     loadedIDB = false;
     EM_ASM(
@@ -995,8 +995,10 @@ std::string JasperEngineWeb::getUserDataPath(){
 }
 
 bool JasperEngineWeb::syncFileSystem(){
-    if (enabledIDB)
-        syncWaitTime = 500;
+    // real time, from the first write not stored yet: a paused game (time scale 0) stores too, and
+    // so does one that writes every frame
+    if (enabledIDB && syncDueTime <= 0.0)
+        syncDueTime = emscripten_get_now() + 500.0;
 
     return true;
 }
@@ -1011,12 +1013,12 @@ bool JasperEngineWeb::flushFileSystem(){
 // The page is hidden or closing: files written in the last half second (and the settings the pause
 // saved), or a store still on its way, go to IndexedDB without waiting for an answer
 void JasperEngineWeb::storeClosing(){
-    if (enabledIDB && (syncWaitTime > 0 || EM_ASM_INT({ return Module.jasperengineUserData.busy() ? 1 : 0; })))
+    if (enabledIDB && (syncDueTime > 0.0 || EM_ASM_INT({ return Module.jasperengineUserData.busy() ? 1 : 0; })))
         syncFileSystemNow(true);
 }
 
 void JasperEngineWeb::syncFileSystemNow(bool closing){
-    syncWaitTime = 0;
+    syncDueTime = 0.0;
 
     // each sync numbered: SaveGame confirms a write only by a sync that started after it landed
     static uint32_t syncCount = 0;
@@ -1170,7 +1172,7 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
         jasperengine::Engine::systemShutdown();
 
         // shutdown also writes files and this loop will not run again
-        if (syncWaitTime > 0)
+        if (syncDueTime > 0.0)
             syncFileSystemNow();
 
         // a page has no process exit code: the run's (R19) is logged for the browser gate
@@ -1273,13 +1275,8 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
     // the browser presents the canvas when this animation frame returns
     jasperengine::Engine::systemFramePresented();
 
-    if (syncWaitTime > 0) {
-		syncWaitTime -= (int)(jasperengine::Engine::getDeltatime()*1000);
-
-        if (syncWaitTime <= 0){
-            syncFileSystemNow();
-        }
-    }
+    if (syncDueTime > 0.0 && emscripten_get_now() >= syncDueTime)
+        syncFileSystemNow();
 
     return EM_TRUE;
 }
