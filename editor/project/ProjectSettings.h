@@ -27,6 +27,7 @@ namespace jasperengine{
     struct GamepadCursorSettings;
     struct InputManagerAction;
     struct SortingLayerInfo;
+    enum class PlatformDefaultsMode : int;   // engine/core/device/PlatformDefaults.h
     enum class ShadowTier : int;
     enum class TransparencySortMode : uint8_t;
     namespace pixelart { struct TransitionDefaults; }
@@ -114,11 +115,10 @@ namespace jasperengine::editor{
         static constexpr bool defaultVSyncEnabled = true;
         static constexpr bool defaultDynamicBatching = true;
         static constexpr std::array<AtmosphereQuality, 3> defaultAtmosphereQuality = {AtmosphereQuality::HIGH, AtmosphereQuality::LOW, AtmosphereQuality::LOW};
-        // a project without the field; a new project writes High, Low, Low
+        // a project without the field
         static constexpr std::array<FoliageQuality, 3> defaultFoliageQuality = {FoliageQuality::HIGH, FoliageQuality::HIGH, FoliageQuality::HIGH};
-        static constexpr std::array<FoliageQuality, 3> newProjectFoliageQuality = {FoliageQuality::HIGH, FoliageQuality::LOW, FoliageQuality::LOW};
         static constexpr std::array<float, 3> defaultFoliageDistanceScale = {1.0f, 1.0f, 1.0f};
-        // S92 R16: new projects are Auto (0: 1 sample on phones and the web, 4 on desktop); a
+        // S92 R16: new projects are Auto (0: 1 sample, 4 on desktop with Platform Defaults Per Platform); a
         // project.yaml without the key had 4
         static constexpr int defaultHtmlUiMsaaSamples = 0;
         static constexpr int legacyHtmlUiMsaaSamples = 4;
@@ -308,9 +308,6 @@ namespace jasperengine::editor{
         bool isShipAllTerrainTiers() const;
         void setCompressTerrainLayers(bool compress);
         bool isCompressTerrainLayers() const;
-        // the recommended tiers a new project starts with: Windows, Linux, macOS High, Web Medium,
-        // Android and iOS Low, and Compress Terrain Layers on
-        void applyNewProjectTerrainDefaults();
         // Save Location of a project made now, unless its template chose one (SaveGameSettings::newProjectLocation)
         void applyNewProjectSaveLocation();
 
@@ -386,6 +383,10 @@ namespace jasperengine::editor{
         // Project Settings > Graphics > Mobile PBR Tier: the extended lobes the Android, iOS and
         // HTML5 exports draw (Reduced: no iridescence, anisotropy direction maps or clear coat
         // normal maps, MaterialPbr). Desktop exports and the editor draw them all.
+        // Quality > Platform Defaults: what the settings nobody set are worth. Only the choice: a change
+        // that moves their values too is PlatformDefaultsCmd's (project/PlatformDefaultValues.h)
+        void setPlatformDefaults(PlatformDefaultsMode mode);
+        PlatformDefaultsMode getPlatformDefaults() const;
         void setMobilePbrTier(PbrTier tier);
         PbrTier getMobilePbrTier() const;
 

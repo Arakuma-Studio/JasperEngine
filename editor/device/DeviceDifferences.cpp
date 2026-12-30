@@ -15,6 +15,7 @@
 #include "render/AtmosphereQuality.h"
 #include "render/LightingTiers.h"
 #include "render/shadow/ShadowTiers.h"
+#include "settings/SettingsRegistry.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/UIDocumentSystem.h"
 #include "subsystem/VoxelSystem.h"
@@ -58,6 +59,7 @@ namespace {
         TextureProjectSettings textures;
         VoxelProjectSettings voxels;
         TitleArtPlatformTiers titles3D;
+        TitleArtEffectsQuality titleEffects;
         TitleArtGroupValues titleMemory;
         TitleArtGroupValues titleBudget;
         LightMode lightMode;
@@ -67,14 +69,17 @@ namespace {
         int htmlUiSamples;
         int targetFrameRate;
         bool vSync;
+        PlatformDefaultsMode platformDefaults;                       // the engine's getters answer by it
 
         explicit DeviceRowSettings(const ProjectSettings& s):
             foliageQuality(s.getFoliageQuality()), foliageDistanceScale(s.getFoliageDistanceScale()), atmosphereQuality(s.getAtmosphereQuality()),
             textures(s.getTextureSettings()), voxels(s.getVoxelSettings()), titles3D(s.getTitleArtSettings().realtime3DQuality),
+            titleEffects(s.getTitleArtSettings().effectsQuality),
             titleMemory(s.getTitleArtSettings().cacheBudgetMiB), titleBudget(s.getTitleArtSettings().frameBudgetMs), lightMode(s.getLightMode()),
             mobilePbrTier(s.getMobilePbrTier()), particleBudget(s.getParticleWorldBudget()),
             carveTilesPerTick(s.getNavigationSettings().settings.carveTilesPerTick), htmlUiSamples(s.getHtmlUiMsaaSamples()),
-            targetFrameRate(s.getPresentationSettings().targetFrameRate), vSync(s.isVSyncEnabled()) {
+            targetFrameRate(s.getPresentationSettings().targetFrameRate), vSync(s.isVSyncEnabled()),
+            platformDefaults(s.getPlatformDefaults()) {
             for (int platform = 0; platform < 6; platform++) {
                 shadowTier[(size_t)platform] = s.getShadowTier(platform);
                 shadowMemoryMiB[(size_t)platform] = s.getShadowMemoryMiB(platform);
@@ -268,8 +273,9 @@ namespace {
              [](const DeviceRowContext&) { return std::string("title_art.realtime_3d_quality"); }, ""},
             {"title_effects", "Title Effects", "Cheaper versions of the effects of live titles", Kind::Look,
              [](const DeviceRowContext& c) {
-                 return std::string(titleart::titleFxTierFor(c.group, QualityResolver::getTier()) == titleart::FxTier::Mobile ? "Mobile" : "Full");
-             }, nullptr, ""},
+                 return std::string(titleart::titleFxTierFor(c.settings.titleEffects.of(c.groupName()), QualityResolver::getTier()) == titleart::FxTier::Mobile ? "Mobile" : "Full");
+             },
+             [](const DeviceRowContext&) { return std::string("title_art.effects_quality"); }, ""},
             {"html_ui_edges", "HTML UI Edges", "Rounded and rotated edges of HTML screens are less smooth", Kind::Look,
              [](const DeviceRowContext& c) {
                  const int set = c.settings.htmlUiSamples;
@@ -408,7 +414,7 @@ std::vector<DeviceDifference> editor::compareDevice(const Project& project, cons
     const std::vector<DeviceRow>& rows = deviceRows();
     for (size_t i = 0; i < rows.size(); i++) {
         const DeviceRow& row = rows[i];
-        out.push_back({row.id, row.label, row.what, row.kind, here.rows[i], there.rows[i], there.settings[i], row.notInPlay});
+        out.push_back({row.id, row.label, row.what, row.kind, here.rows[i], there.rows[i], there.settings[i], here.settings[i], row.notInPlay});
     }
     for (int f = 0; f < DEVICE_OVERRIDE_COUNT; f++) {
         const DeviceOverride field = (DeviceOverride)f;
@@ -418,7 +424,7 @@ std::vector<DeviceDifference> editor::compareDevice(const Project& project, cons
         const DeviceOverrideInfo& info = DeviceOverrides::info(field);
         auto text = [field](const AppliedDeviceOverride* cell) { return cell ? DeviceOverrides::format(field, cell->value) : std::string("The project's"); };
         out.push_back({std::string("tier_") + info.key, info.label, info.tooltip, Kind::Look, text(mine), text(theirs),
-                       theirs ? there.tierSetting : here.tierSetting, ""});
+                       theirs ? there.tierSetting : here.tierSetting, here.tierSetting, ""});
     }
     std::stable_sort(out.begin(), out.end(), [](const DeviceDifference& a, const DeviceDifference& b) { return a.kind < b.kind; });
     return out;
@@ -447,6 +453,33 @@ std::shared_ptr<const DeviceComparison> editor::latestDeviceDifferences(const Pr
         comparison = std::move(fresh);
     }
     return comparison;
+}
+
+std::vector<std::pair<std::string, mcp::Json>> editor::equalizeDeviceDifference(Project& project, const DeviceDifference& row, const DeviceTarget& target) {
+    if (!target.platform || !row.isDifferent() || row.setting.empty()) return {};
+    if (row.kind == DeviceDifferenceKind::Memory || row.kind == DeviceDifferenceKind::Speed) return {};
+    const SettingRow* there = SettingsRegistry::get().find(row.setting);
+    const SettingRow* here = SettingsRegistry::get().find(row.settingHere);
+    if (!there || !here) return {};
+    SettingsContext context{&project};
+    const mcp::Json before = there->get(context);
+    mcp::Json value;
+    if (row.setting != row.settingHere) {
+        value = here->get(context);
+    } else if (row.id == "material_effects") {
+        value = "full";     // computers always draw them all
+    } else if (row.id == "title_3d") {
+        value = {{DeviceNames::platform(*target.platform), before.at(DeviceNames::platform(Engine::getPlatform()))}};
+        if (value.begin().value() == before.at(value.begin().key())) return {};
+    } else if (row.id == "title_effects") {
+        const char* there = DeviceNames::group(QualityResolver::platformGroupOf((int)*target.platform));
+        value = {{there, before.at(DeviceNames::group(QualityResolver::platformGroupOf((int)Engine::getPlatform())))}};
+        if (value.at(there) == before.at(there)) return {};
+    } else {
+        return {};
+    }
+    if (value == before) return {};
+    return {{row.setting, value}};
 }
 
 const char* editor::deviceDifferenceKindName(DeviceDifferenceKind kind) {

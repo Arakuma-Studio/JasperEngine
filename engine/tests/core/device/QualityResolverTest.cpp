@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <functional>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -225,6 +226,60 @@ TEST_F(QualityResolverTest, RecommendedRaisesNothing){
                     EXPECT_LE(with[i], without[i]) << "value " << i << ", " << DeviceNames::group(group) << " " << DeviceNames::tier(tier)
                                                    << " " << DeviceNames::thermal(state);
             }
+        }
+    }
+}
+
+// The order of docs/device-tiers.md: what the project gives the platform first, then the tier's cell,
+// which only lowers it. Every cell, with one below the project's value and one above
+TEST_F(QualityResolverTest, ACellNeverRaisesTheProjectsValue){
+    struct Case {
+        DeviceOverride field;
+        std::function<double()> now;
+        float below;
+        double lowered;
+        std::optional<float> above;   // none: the cell only turns off
+        double project;
+    };
+    const std::vector<Case> cases = {
+        {DeviceOverride::RenderScale, [](){ return (double)QualityResolver::renderScale(0.75f); }, 0.5f, 0.5, 1.0f, 0.75},
+        {DeviceOverride::MsaaSamples, [](){ return (double)QualityResolver::msaaSamples(2); }, 1.0f, 1, 4.0f, 2},
+        {DeviceOverride::ShadowQuality, [](){ return (double)(int)QualityResolver::shadowTier(ShadowTier::MEDIUM); }, 0.0f, 0, 3.0f, 1},
+        {DeviceOverride::ShadowDistance, [](){ return (double)QualityResolver::shadowDistance(60.0f); }, 40.0f, 40, 100.0f, 60},
+        {DeviceOverride::LodBias, [](){ return (double)QualityResolver::lodBias(); }, 0.5f, 1, 1.0f, 2},
+        {DeviceOverride::ShadowLodBias, [](){ return (double)QualityResolver::shadowLodBias(); }, 0.5f, 1, 1.0f, 2},
+        {DeviceOverride::LitQuality, [](){ return (double)(int)QualityResolver::litQuality(LitQuality::HIGH); }, 0.0f, 0, 1.0f, 1},
+        {DeviceOverride::TextureQuality, [](){ return (double)QualityResolver::textureQuality(1); }, 2.0f, 2, 0.0f, 1},
+        {DeviceOverride::Bloom, [](){ return QualityResolver::bloom(true) ? 1.0 : 0.0; }, 0.0f, 0, std::nullopt, 1},
+        {DeviceOverride::SSAO, [](){ return QualityResolver::ssao(true) ? 1.0 : 0.0; }, 0.0f, 0, std::nullopt, 1},
+        {DeviceOverride::Volumetrics, [](){ return (double)(int)QualityResolver::volumetrics(AtmosphereQuality::LOW); }, 0.0f,
+            (double)(int)AtmosphereQuality::OFF, std::nullopt, (double)(int)AtmosphereQuality::LOW},
+        {DeviceOverride::TargetFrameRate, [](){ return (double)QualityResolver::targetFrameRate(60); }, 30.0f, 30, 120.0f, 60},
+        {DeviceOverride::MaxPixelLights, [](){ return (double)QualityResolver::maxPixelLights(6); }, 4.0f, 4, 8.0f, 6},
+        {DeviceOverride::ParticleBudget, [](){ return (double)QualityResolver::particleBudget(65536u); }, 5000.0f, 5000, 100000.0f, 65536},
+        {DeviceOverride::Cavity, [](){ return (double)QualityResolver::cavityWorldSamples(8); }, 4.0f, 4, 16.0f, 8},
+        {DeviceOverride::SimulationDistance, [](){ return (double)QualityResolver::simulationDistanceScale(); }, 0.5f, 0.5, 1.0f, 1},
+        {DeviceOverride::SpringBones, [](){ return QualityResolver::springBones() ? 1.0 : 0.0; }, 0.0f, 0, std::nullopt, 1},
+        {DeviceOverride::MaxDecals, [](){ return (double)QualityResolver::maxDecals(256u); }, 64.0f, 64, 1024.0f, 256},
+        {DeviceOverride::SSAOQuality, [](){ return (double)QualityResolver::ssaoQuality(1); }, 0.0f, 0, 2.0f, 1},
+    };
+    ASSERT_EQ(cases.size(), 19u) << "the cells this order was agreed for";
+    QualityResolver::setPlatformGroup(DevicePlatformGroup::Mobile);
+    for (const Case& c : cases){
+        const char* name = DeviceOverrides::info(c.field).key;
+        auto with = [&c](std::optional<float> cell){
+            DeviceSettings settings;
+            settings.lodBias = settings.shadowLodBias = 2.0f;
+            settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low) = DeviceTierOverrides();
+            settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).set(c.field, cell);
+            QualityResolver::setSettings(settings);
+            QualityResolver::setTier(DeviceTier::Low);
+            return c.now();
+        };
+        EXPECT_DOUBLE_EQ(with(std::nullopt), c.project) << name << " inherits";
+        EXPECT_DOUBLE_EQ(with(c.below), c.lowered) << name << " lowers";
+        if (c.above) {
+            EXPECT_DOUBLE_EQ(with(c.above), c.project) << name << " does not raise";
         }
     }
 }

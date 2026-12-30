@@ -7,8 +7,11 @@
 #include "Backend.h"
 #include "Project.h"
 #include "Theme.h"
+#include "command/type/PlatformDefaultsCmd.h"
+#include "command/type/ProjectSettingsValuesCmd.h"
 #include "device/Device.h"
 #include "external/IconsFontAwesome6.h"
+#include "project/ProjectSettings.h"
 #include "settings/SettingsRegistry.h"
 #include "util/Responsive.h"
 #include "util/TextFit.h"
@@ -95,6 +98,17 @@ void DevicePreviewWindow::drawToolbar(const DeviceTarget& target) {
     ImGui::Checkbox("Show All", &showAll);
     if (UIProbe::enabled()) UIProbe::item("devicePreview.showAll");
     ImGui::SetItemTooltip("List what is the same on both too");
+    if (project->settings().getPlatformDefaults() == PlatformDefaultsMode::PER_PLATFORM) {
+        flow.nextButton("Equalize");
+        if (ImGui::Button("Equalize")) {
+            auto* command = new PlatformDefaultsCmd(project, PlatformDefaultsMode::EQUAL);
+            command->setNoMerge();
+            project->getProjectCommandHistory()->addCommand(command);
+        }
+        if (UIProbe::enabled()) UIProbe::item("devicePreview.equalize");
+        ImGui::SetItemTooltip("Give every quality setting you did not set yourself one value on all platforms, chosen with phones in mind, as new projects have. "
+                              "Phones and browsers draw more than today, computers less: try it on a weak phone. One undo step.");
+    }
 }
 
 void DevicePreviewWindow::drawRows(const std::vector<DeviceDifference>& rows, const DeviceTarget& target) {
@@ -105,7 +119,7 @@ void DevicePreviewWindow::drawRows(const std::vector<DeviceDifference>& rows, co
     ImGui::TableSetupColumn("This Computer", ImGuiTableColumnFlags_WidthStretch, 1.6f);
     ImGui::TableSetupColumn(deviceTargetLabel(target).c_str(), ImGuiTableColumnFlags_WidthStretch, 1.6f);
     ImGui::TableSetupColumn("In Play", ImGuiTableColumnFlags_WidthStretch, 0.9f);
-    ImGui::TableSetupColumn("##Open", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize, ImGui::GetFrameHeight());
+    ImGui::TableSetupColumn("##Open", ImGuiTableColumnFlags_WidthFixed | ImGuiTableColumnFlags_NoResize, ImGui::GetFrameHeight() * 2.0f + ImGui::GetStyle().ItemSpacing.x);
     ImGui::TableHeadersRow();
     bool first = true;
     DeviceDifferenceKind kind = DeviceDifferenceKind::Missing;
@@ -149,7 +163,19 @@ void DevicePreviewWindow::drawRows(const std::vector<DeviceDifference>& rows, co
             ImGui::SetItemTooltip("Open %s", setting ? SettingsRegistry::get().location(*setting).c_str() : row.setting.c_str());
         } else {
             ImGui::TextDisabled(ICON_FA_LOCK);
-            ImGui::SetItemTooltip("No project setting changes this");
+            ImGui::SetItemTooltip("%s", project->settings().getPlatformDefaults() == PlatformDefaultsMode::EQUAL
+                                            ? "No project setting changes this" : "No setting of its own: Equalize above makes the ones that change the game or its look equal");
+        }
+        const std::vector<std::pair<std::string, mcp::Json>> equal = equalizeDeviceDifference(*project, row, target);
+        if (!equal.empty()) {
+            ImGui::SameLine();
+            if (ImGui::SmallButton(ICON_FA_EQUALS "##Equalize")) {
+                auto* command = new ProjectSettingsValuesCmd(project, equal, "Equalize " + row.label);
+                command->setNoMerge();
+                project->getProjectCommandHistory()->addCommand(command);
+            }
+            if (UIProbe::enabled()) UIProbe::item("devicePreview.equalize." + row.id);
+            ImGui::SetItemTooltip("Give %s this computer's value: %s", deviceTargetLabel(target).c_str(), row.here.c_str());
         }
         ImGui::PopID();
     }

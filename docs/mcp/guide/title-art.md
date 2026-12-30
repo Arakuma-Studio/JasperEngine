@@ -174,8 +174,9 @@ prefab variant may override one alone), the Live Effects (`sweepEnabled`, `sweep
   targets are effect or generator params marked `live` composes in the same frame, no re-render
   (`get_title`'s `live.composes`); over the title's live budget (0.5 ms mobile and web, 1 ms
   desktop, predicted), or with an effect without a live variant after it, it re-renders and
-  `live.fallback` says why. Phones and the web draw the effects' mobile tier (the Game view's
-  device simulation shows it in Play).
+  `live.fallback` says why. `title_art.effects_quality` {desktop, mobile, web} chooses the effects' full or
+  mobile versions (default mobile; full on desktop with `quality.platform_defaults` per_platform; the Game
+  view's device simulation shows it in Play).
 - **Glyph Atlas**: for text that changes every frame (counters). Each glyph renders once with the
   look into atlas pages (`get_title`'s `glyph_atlas.pages`); a change then costs a compose of the
   plates and cells, no render. Effects that read neighbours (warp, distort, hull plates, masks)
@@ -297,7 +298,8 @@ value by value in `3d.lighting`, a material's environment in `3d.face.environmen
   with their materials (`KHR_materials_*`) beside the title for use as a model.
 - Realtime 3D in a game renders at a tier: the component's `qualityTier` (`auto`, `high`, `medium`, `low`; Lua
   `t.qualityTier`), else the device's S56 tier where one applies, else `title_art.realtime_3d_quality` (`{windows, linux,
-  macos, ios, android, web}`, default high, high, high, medium, low, low); GLES3/WebGL2 draw high as medium. The export cooks
+  macos, ios, android, web}`, default medium; high, high, high, medium, low, low with `quality.platform_defaults` per_platform);
+  GLES3/WebGL2 draw high as medium. The export cooks
   what a player needs (`assets/je-titleart/`): each 3D layer's mesh at every Realtime tier when no Exposed parameter changes its
   geometry (text, font, size, depth, bevel, band shapes; a material, lighting, transform or skew parameter is fine; a new title
   exposes its text, so `{"op":"unexpose","name":"text"}` makes a title fixed), and the

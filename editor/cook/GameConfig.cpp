@@ -132,6 +132,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.transformAwareText = settings.settings().getHtmlUiRenderSettings().transformAwareText;
     game.imageCacheMiB = settings.settings().getHtmlUiRenderSettings().imageCacheMiB;
     game.mobilePbrTier = settings.settings().getMobilePbrTier();
+    game.platformDefaults = settings.settings().getPlatformDefaults();
     game.dynamicBatching = settings.settings().isDynamicBatching();
     game.gpuInstancing = settings.settings().getDrawSubmissionSettings().gpuInstancing;
     game.lightMode = settings.settings().getLightMode();

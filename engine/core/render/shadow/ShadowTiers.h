@@ -10,6 +10,8 @@
 
 namespace jasperengine {
 
+    enum class PlatformDefaultsMode : int;
+
     // Shadow quality tier: what one platform can afford (docs/rendering/shadows.md). The scene's
     // Quality picks one (SceneSettings::shadowQuality), or AUTO takes the platform's from the
     // project (graphics.shadowTier.<platform>). Stored as ints: append only.
@@ -58,7 +60,9 @@ namespace jasperengine {
 
         // the default tier of a platform (Engine::Platform as an int: MacOS, iOS, Web, Android,
         // Linux, Windows)
+        // (the project's Platform Defaults decide it: device/PlatformDefaults.h)
         static ShadowTier defaultTier(int platform);
+        static ShadowTier defaultTier(int platform, PlatformDefaultsMode mode);
         // the project's tier of a platform (graphics.shadowTier.<platform>): set by the editor and
         // by an exported game's startup code, the default until then
         static void setPlatformTier(int platform, ShadowTier tier);

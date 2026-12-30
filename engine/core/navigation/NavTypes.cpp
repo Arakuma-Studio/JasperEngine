@@ -7,6 +7,7 @@
 #include "Engine.h"
 #include "Log.h"
 #include "device/Device.h"
+#include "device/PlatformDefaults.h"
 
 #include <algorithm>
 #include <atomic>
@@ -129,6 +130,8 @@ int NavigationSettings::findArea(const std::string& name) const {
 int NavigationSettings::effectiveCarveTilesPerTick(Platform platform) const {
     if (carveTilesPerTick > 0)
         return std::min(carveTilesPerTick, 64);
+    if (PlatformDefaults::isEqual())
+        return equaldefaults::CARVED_TILES_PER_TICK;
     // Auto: the tile builds a frame of the platform affords next to everything else (spec S74 R14)
     return platform == Platform::Android || platform == Platform::iOS || platform == Platform::Web ? 2 : 4;
 }

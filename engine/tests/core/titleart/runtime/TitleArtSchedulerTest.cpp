@@ -505,6 +505,22 @@ TEST_F(TitleArtSchedulerTest, RenderTiersFollowTheSimulatedDevice) {
     TitleArtRuntime::setState(*live, titleArtSchedulerStateOf("tiers"));
     EXPECT_EQ(live->state().fxTier, (int)FxTier::Mobile) << "the web takes the mobile tier";
 
+    // Project Settings > Title Art > Effects Quality decides it per platform group
+    TitleArtScheduler& scheduler = TitleArtScheduler::get();
+    const TitleArtRuntimeSettings before = scheduler.settings();
+    TitleArtRuntimeSettings full = before;
+    ASSERT_TRUE(parseTitleArtRuntimeSettings(R"({"version": 1, "effects_quality": {"desktop": "mobile", "web": "full"}})", full));
+    scheduler.configure(full);
+    TitleArtRuntime::setState(*live, titleArtSchedulerStateOf("tiers"));
+    EXPECT_EQ(live->state().fxTier, (int)FxTier::Desktop) << "raised for the web";
+    QualityResolver::setPlatformGroup(DevicePlatformGroup::Mobile);
+    TitleArtRuntime::setState(*live, titleArtSchedulerStateOf("tiers"));
+    EXPECT_EQ(live->state().fxTier, (int)FxTier::Mobile) << "a group the file leaves out keeps its value";
+    QualityResolver::setPlatformGroup(DevicePlatformGroup::Desktop);
+    TitleArtRuntime::setState(*live, titleArtSchedulerStateOf("tiers"));
+    EXPECT_EQ(live->state().fxTier, (int)FxTier::Mobile) << "lowered for computers";
+    scheduler.configure(before);
+
     QualityResolver::setPlatformGroup(DevicePlatformGroup::Desktop);
     QualityResolver::setTier(DeviceTier::Low);
     TitleArtRuntime::setState(*live, titleArtSchedulerStateOf("tiers"));

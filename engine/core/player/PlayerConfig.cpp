@@ -101,7 +101,7 @@ namespace {
 
 PlayerConfig::PlayerConfig() {
     navigation = nav::NavigationSettings::defaults();
-    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) shadowTiers[platform] = ShadowTiers::defaultTier(platform);
+    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) shadowTiers[platform] = ShadowTiers::defaultTier(platform, PlatformDefaultsMode::PER_PLATFORM);
     collision3D.fill(LAYER_MASK_EVERYTHING);
     collision2D.fill(LAYER_MASK_EVERYTHING);
 }
@@ -195,6 +195,8 @@ json PlayerConfig::toJson() const {
     if (imageCacheMiB >= 0)
         out["htmlUi"]["imageCacheMiB"] = imageCacheMiB;
     out["mobilePbrTier"] = nameOf(kPbrTier, mobilePbrTier);
+    // written only when Equal, so an older project's game has the config it had
+    if (platformDefaults != PlatformDefaultsMode::PER_PLATFORM) out["platformDefaults"] = PlatformDefaults::getName(platformDefaults);
     out["dynamicBatching"] = dynamicBatching;
     out["pauseOnFocusLoss"] = pauseOnFocusLoss;
     out["runInBackground"] = runInBackground;
@@ -499,6 +501,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.imageCacheMiB = htmlUi->value("imageCacheMiB", config.imageCacheMiB);
         }
         valueOf(kPbrTier, in.value("mobilePbrTier", "reduced"), config.mobilePbrTier);
+        PlatformDefaults::fromName(in.value("platformDefaults", std::string()).c_str(), config.platformDefaults);
         config.dynamicBatching = in.value("dynamicBatching", config.dynamicBatching);
         config.pauseOnFocusLoss = in.value("pauseOnFocusLoss", config.pauseOnFocusLoss);
         config.runInBackground = in.value("runInBackground", config.runInBackground);

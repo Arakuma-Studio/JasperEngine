@@ -3,6 +3,8 @@
 
 #include "ShadowTiers.h"
 
+#include "device/PlatformDefaults.h"
+
 #include <algorithm>
 #include <cstring>
 
@@ -54,6 +56,12 @@ float ShadowTiers::pointKernelReach(ShadowTier tier){
 }
 
 ShadowTier ShadowTiers::defaultTier(int platform){
+    return defaultTier(platform, PlatformDefaults::getMode());
+}
+
+ShadowTier ShadowTiers::defaultTier(int platform, PlatformDefaultsMode mode){
+    if (mode == PlatformDefaultsMode::EQUAL)
+        return equaldefaults::SHADOWS;
     // Engine::Platform: MacOS, iOS, Web, Android, Linux, Windows
     switch (platform){
         case 1: // iOS
