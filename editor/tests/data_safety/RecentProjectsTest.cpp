@@ -132,4 +132,26 @@ TEST(RecentProjects, InteractiveEditorRecords) {
     EXPECT_TRUE(listsRecentProject(recentProjectPaths(root), setup.project)) << YAML::Dump(root);
 }
 
+// taken off the list while it is open: saving it does not list it again, opening it does
+TEST(RecentProjects, SaveKeepsRemovedProjectOffTheList) {
+    RecentProjectsInteractiveHost interactive;
+    RecentProjectsHostGuard host(&interactive);
+    RecentProjectsSetup setup;
+    auto listed = [&]() { return listsRecentProject(recentProjectPaths(YAML::LoadFile(setup.settings.string())), setup.project); };
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(setup.project));
+    ASSERT_TRUE(listed());
+    std::vector<hub::RecentProject> records = AppSettings::getRecentProjectRecords();
+    hub::recent::remove(records, setup.project);
+    AppSettings::setRecentProjectRecords(records);
+    EXPECT_FALSE(listed());
+    ASSERT_TRUE(project.saveProject());
+    EXPECT_FALSE(listed());
+    EXPECT_TRUE(AppSettings::getLastProjectPath().empty());
+    ASSERT_TRUE(project.loadProject(setup.project));
+    EXPECT_TRUE(listed());
+    releaseRecentProject(project);
+}
+
 }  // namespace RecentProjectsTest_cpp

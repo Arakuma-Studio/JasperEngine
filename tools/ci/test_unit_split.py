@@ -570,7 +570,7 @@ class RunParallel(unittest.TestCase):
 
     def make_fake_gtest(self, tests_by_suite: dict[str, list[str]], *, fail_tests: set[str] = frozenset(),
                         hang: str | None = None, hang_after: Path | None = None,
-                        record_log: Path | None = None, hang_child: Path | None = None) -> Path:
+                        record_log: Path | None = None, hang_child: Path | None = None, output: bytes = b"") -> Path:
         """Creates an executable python script pretending to be a googletest binary. At the test hang it
         prints the test's start and never ends, once the file hang_after exists when given; with
         hang_child it first starts a child that outlives nothing on its own and writes its pid there."""
@@ -612,6 +612,8 @@ if list_only:
                 print(f"  {{t}}")
     sys.exit(0)
 
+sys.stdout.buffer.write({output!r})
+sys.stdout.buffer.flush()
 completed = len(Path(RECORD).read_text().splitlines()) if RECORD and Path(RECORD).exists() else 0
 ran = []
 failed = False
@@ -774,6 +776,17 @@ sys.exit(1 if failed else 0)
         r = self.run_cli("run", "--binary", str(binary), "--result-prefix", prefix, "--parallel", "2")
         self.assertEqual(r.returncode, 1)
         self.assertIn("FAILED:   Beta.Bad", r.stdout)
+
+    def test_output_the_console_code_page_lacks_hides_no_failure(self):
+        # Windows' code page for a pipe is cp1252 (-I would ignore the variable that sets it here)
+        binary = self.make_fake_gtest({"Alpha": ["Bad"]}, fail_tests={"Alpha.Bad"}, output="título 日本 ".encode() + b"\xff\n")
+        r = subprocess.run([sys.executable, str(HERE / "unit_split.py"), "run", "--binary", str(binary),
+                            "--result-prefix", str(self.dir / "res" / "core")],
+                           capture_output=True, encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "cp1252"}, timeout=120)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("título 日本 \ufffd\n", r.stdout)
+        self.assertIn("[  FAILED  ] Alpha.Bad", r.stdout)
+        self.assertIn("FAILED:   Alpha.Bad", r.stdout)
 
     def test_a_hung_shard_is_stopped_named_and_waits_for_no_other_shard(self):
         rec = self.dir / "rec.jsonl"

@@ -50,6 +50,9 @@ namespace jasperengine::editor{
         // What the Play library and the exports compile: project->settings().getScriptDirs() plus plugins/native/cpp
         // (the C++ native plugins) when that folder exists
         std::vector<std::filesystem::path> getBuildScriptDirs() const;
+        // Before a C++ build: a project whose C++ or CMake names an engine library its engine-api
+        // copy was synced without gets every library's headers (util/EngineApiSync.h)
+        void ensureEngineLibraryHeaders();
         // plugins/native/cpp has C++ sources (the Play library is built for them)
         bool hasNativeCppPlugins() const;
 

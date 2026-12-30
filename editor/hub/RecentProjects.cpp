@@ -3,6 +3,8 @@
 
 #include "hub/RecentProjects.h"
 
+#include "vcs/VcsPathKey.h"
+
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -32,6 +34,24 @@ namespace {
         return era * 146097 + (long long)doe - 719468;
     }
 
+    // "/games/Pong/" as "/games/Pong", so the folder has a name; a root stays
+    fs::path withoutTrailingSeparator(const fs::path& path) {
+        return !path.has_filename() && path.has_relative_path() ? path.parent_path() : path;
+    }
+
+    std::vector<RecentProject>::const_iterator find(const std::vector<RecentProject>& projects, const fs::path& path) {
+        return std::find_if(projects.begin(), projects.end(), [&](const RecentProject& p) { return recent::samePath(p.path, path); });
+    }
+
+}
+
+bool recent::samePath(const fs::path& a, const fs::path& b) {
+    auto key = [](const fs::path& path) { return vcs::genericUtf8(withoutTrailingSeparator(path.lexically_normal())); };
+    return a == b || vcs::pathKeysEqual(key(a), key(b));
+}
+
+bool recent::contains(const std::vector<RecentProject>& projects, const fs::path& path) {
+    return find(projects, path) != projects.end();
 }
 
 std::vector<RecentProject> recent::fromYaml(const YAML::Node& node) {
@@ -50,9 +70,9 @@ std::vector<RecentProject> recent::fromYaml(const YAML::Node& node) {
             if (entry["thumbnail"] && entry["thumbnail"].IsScalar()) p.thumbnail = entry["thumbnail"].as<std::string>();
         }
         if (p.path.empty()) continue;
+        p.path = withoutTrailingSeparator(p.path);
         if (p.name.empty()) p.name = p.path.filename().string();
-        const bool duplicate = std::any_of(projects.begin(), projects.end(), [&](const RecentProject& other) { return other.path == p.path; });
-        if (!duplicate) projects.push_back(std::move(p));
+        if (!contains(projects, p.path)) projects.push_back(std::move(p));
     }
     enforceCap(projects);
     return projects;
@@ -74,33 +94,33 @@ YAML::Node recent::toYaml(const std::vector<RecentProject>& projects) {
 
 void recent::touch(std::vector<RecentProject>& projects, const fs::path& path, const std::string& name, const std::string& now) {
     RecentProject p;
-    auto it = std::find_if(projects.begin(), projects.end(), [&](const RecentProject& other) { return other.path == path; });
+    auto it = find(projects, path);
     if (it != projects.end()) {
         p = *it;
         projects.erase(it);
     }
-    p.path = path;
+    p.path = withoutTrailingSeparator(path);
     if (!name.empty()) p.name = name;
-    if (p.name.empty()) p.name = path.filename().string();
+    if (p.name.empty()) p.name = p.path.filename().string();
     p.lastOpened = now;
     projects.insert(projects.begin(), std::move(p));
     enforceCap(projects);
 }
 
 void recent::remove(std::vector<RecentProject>& projects, const fs::path& path) {
-    projects.erase(std::remove_if(projects.begin(), projects.end(), [&](const RecentProject& p) { return p.path == path; }), projects.end());
+    projects.erase(std::remove_if(projects.begin(), projects.end(), [&](const RecentProject& p) { return samePath(p.path, path); }), projects.end());
 }
 
 void recent::setPinned(std::vector<RecentProject>& projects, const fs::path& path, bool pinned) {
     for (RecentProject& p : projects) {
-        if (p.path == path) p.pinned = pinned;
+        if (samePath(p.path, path)) p.pinned = pinned;
     }
 }
 
 void recent::relocate(std::vector<RecentProject>& projects, const fs::path& from, const fs::path& to) {
-    remove(projects, to);
+    if (!samePath(from, to)) remove(projects, to);
     for (RecentProject& p : projects) {
-        if (p.path == from) p.path = to;
+        if (samePath(p.path, from)) p.path = withoutTrailingSeparator(to);
     }
 }
 
@@ -111,6 +131,28 @@ void recent::enforceCap(std::vector<RecentProject>& projects) {
         if (last == projects.rend()) break;   // more than 30 pinned: all stay
         projects.erase(std::next(last).base());
     }
+}
+
+std::vector<RecentProject> recent::merge(const std::vector<RecentProject>& base, const std::vector<RecentProject>& mine,
+                                         const std::vector<RecentProject>& theirs) {
+    std::vector<RecentProject> merged;
+    // this editor's records first
+    for (const RecentProject& p : mine) {
+        const auto before = find(base, p.path);
+        const auto other = find(theirs, p.path);
+        const bool unchanged = before != base.end() && *before == p;
+        if (other == theirs.end() && unchanged) continue;   // the other editor removed it
+        merged.push_back(other != theirs.end() && unchanged ? *other : p);
+    }
+    for (const RecentProject& p : theirs) {
+        if (contains(mine, p.path)) continue;
+        const auto before = find(base, p.path);
+        // removed here, or pushed out by the cap: that one stays when the other editor opened it since
+        const bool pushedOut = mine.size() >= kCap && before != base.end() && !(*before == p);
+        if (before == base.end() || pushedOut) merged.push_back(p);
+    }
+    enforceCap(merged);
+    return merged;
 }
 
 std::vector<RecentProject> recent::listed(const std::vector<RecentProject>& projects, Sort sort, const std::string& filter) {
