@@ -15,7 +15,10 @@ focus) runs it again.
   GameObject, stacked duplicates (a later copy with the same components, values, children and
   transform),
   a zero scale on something that draws, collides or has children, and the tilemap and level rules
-  (bounds, coverage, collision, seams, limits). **Empty Objects** (a childless GameObject with only
+  (bounds, coverage, collision, seams, limits). **Screen Shapes** lays the scene's UI out on a 20:9
+  phone, a 16:9 screen and a 4:3 tablet (turned for a portrait canvas) and lists the elements that
+  are whole on the project's own canvas and cut there, or under the phone's camera cutout; it needs
+  Play stopped. **Empty Objects** (a childless GameObject with only
   a Transform that nothing references) runs only when ticked in Rules.
 - Each finding shows **Fix** when the check can fix it (a dead reference cleared, a number clamped,
   a later copy or empty object deleted, a zero scale axis set to 1), else **Can't Fix** with what

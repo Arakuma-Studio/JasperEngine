@@ -523,6 +523,7 @@ bool AppSettings::applySettings(const YAML::Node& node) {
             if (editorNode["game_view"]) {
                 auto gameNode = editorNode["game_view"];
                 if (gameNode["aspect"]) gameViewSettings.aspect = gameNode["aspect"].as<int>();
+                if (gameNode["aspect_chosen"]) gameViewSettings.aspectChosen = gameNode["aspect_chosen"].as<bool>();
                 if (gameNode["scale"]) gameViewSettings.scale = gameNode["scale"].as<float>();
                 if (gameNode["pixelScale"]) gameViewSettings.pixelScale = std::clamp(gameNode["pixelScale"].as<int>(), 0, 8);
                 if (gameNode["maximize_on_play"]) gameViewSettings.maximizeOnPlay = gameNode["maximize_on_play"].as<bool>();
@@ -892,6 +893,7 @@ bool AppSettings::saveSettings() {
         editorNode["panels"] = panelsNode;
         YAML::Node gameNode;
         gameNode["aspect"] = gameViewSettings.aspect;
+        if (gameViewSettings.aspectChosen) gameNode["aspect_chosen"] = true;
         gameNode["scale"] = gameViewSettings.scale;
         if (gameViewSettings.pixelScale != 0) gameNode["pixelScale"] = gameViewSettings.pixelScale;
         gameNode["maximize_on_play"] = gameViewSettings.maximizeOnPlay;

@@ -119,59 +119,63 @@ namespace {
         return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
     }
 
-    // The line boxes of an element's direct text: each line's text measured as the font engine
-    // lays it out (the widths RmlUi keeps are only filled when it draws), from the baseline
-    // RmlUi places it at, as tall as the line height, with the space a justified line adds.
-    // Collapsible white space at the ends of a line hangs and is left out.
-    std::vector<InspectRect> textLines(Rml::Element* element){
-        std::vector<InspectRect> lines;
-        if (isLeaf(element))
-            return lines;
-        const int count = element->GetNumChildren();
-        for (int i = 0; i < count; i++){
-            Rml::ElementText* text = rmlui_dynamic_cast<Rml::ElementText*>(element->GetChild(i));
-            if (!text)
-                continue;
-            const Rml::FontFaceHandle font = text->GetFontFaceHandle();
-            if (!font)
-                continue;
-            // the line box above the baseline as the layout places it (InlineBoxBase::GetStrut, as
-            // Chromium: whole-pixel ascent and descent, the half-leading rounded down)
-            const Rml::FontMetrics& metrics = Rml::GetFontEngineInterface()->GetFontMetrics(font);
-            const float lineHeight = text->GetLineHeight();
-            float ascent = std::floor(metrics.ascent + 0.5f);
-            float descent = std::floor(metrics.descent + 0.5f);
-            if (descent < metrics.descent && ascent >= 1.0f){
-                descent += 1.0f;
-                ascent -= 1.0f;
-            }
-            const float top = ascent + std::floor(0.5f * (lineHeight - (ascent + descent)));
-            const Rml::Vector2f origin = text->GetAbsoluteOffset(Rml::BoxArea::Border);
-            for (const Rml::ElementText::Line& line : text->GetLines()){
-                const std::string& content = line.text;
-                size_t begin = 0, end = content.size();
-                while (begin < end && isSpace(content[begin]))
-                    begin++;
-                while (end > begin && isSpace(content[end - 1]))
-                    end--;
-                if (begin == end)
-                    continue;
-                float leading = begin > 0 ? (float)Rml::ElementUtilities::GetStringWidth(text, Rml::StringView(content.data(), content.data() + begin)) : 0.0f;
-                float width = (float)Rml::ElementUtilities::GetStringWidth(text, Rml::StringView(content.data() + begin, content.data() + end));
-                // a justified line: the space the layout added around its characters
-                for (const Rml::JustificationSpacing& spacing : text->GetJustification(line)){
-                    const float added = spacing.before + spacing.after;
-                    if (spacing.offset < (int)begin)
-                        leading += added;
-                    else if (spacing.offset < (int)end)
-                        width += added;
-                }
-                const float baseline = origin.y + line.position.y;
-                lines.push_back(InspectRect{origin.x + line.position.x + leading, baseline - top, width, lineHeight});
-            }
-        }
+}
+
+// The line boxes of an element's direct text: each line's text measured as the font engine
+// lays it out (the widths RmlUi keeps are only filled when it draws), from the baseline
+// RmlUi places it at, as tall as the line height, with the space a justified line adds.
+// Collapsible white space at the ends of a line hangs and is left out.
+std::vector<InspectRect> inspect::textLines(Rml::Element* element){
+    std::vector<InspectRect> lines;
+    if (isLeaf(element))
         return lines;
+    const int count = element->GetNumChildren();
+    for (int i = 0; i < count; i++){
+        Rml::ElementText* text = rmlui_dynamic_cast<Rml::ElementText*>(element->GetChild(i));
+        if (!text)
+            continue;
+        const Rml::FontFaceHandle font = text->GetFontFaceHandle();
+        if (!font)
+            continue;
+        // the line box above the baseline as the layout places it (InlineBoxBase::GetStrut, as
+        // Chromium: whole-pixel ascent and descent, the half-leading rounded down)
+        const Rml::FontMetrics& metrics = Rml::GetFontEngineInterface()->GetFontMetrics(font);
+        const float lineHeight = text->GetLineHeight();
+        float ascent = std::floor(metrics.ascent + 0.5f);
+        float descent = std::floor(metrics.descent + 0.5f);
+        if (descent < metrics.descent && ascent >= 1.0f){
+            descent += 1.0f;
+            ascent -= 1.0f;
+        }
+        const float top = ascent + std::floor(0.5f * (lineHeight - (ascent + descent)));
+        const Rml::Vector2f origin = text->GetAbsoluteOffset(Rml::BoxArea::Border);
+        for (const Rml::ElementText::Line& line : text->GetLines()){
+            const std::string& content = line.text;
+            size_t begin = 0, end = content.size();
+            while (begin < end && isSpace(content[begin]))
+                begin++;
+            while (end > begin && isSpace(content[end - 1]))
+                end--;
+            if (begin == end)
+                continue;
+            float leading = begin > 0 ? (float)Rml::ElementUtilities::GetStringWidth(text, Rml::StringView(content.data(), content.data() + begin)) : 0.0f;
+            float width = (float)Rml::ElementUtilities::GetStringWidth(text, Rml::StringView(content.data() + begin, content.data() + end));
+            // a justified line: the space the layout added around its characters
+            for (const Rml::JustificationSpacing& spacing : text->GetJustification(line)){
+                const float added = spacing.before + spacing.after;
+                if (spacing.offset < (int)begin)
+                    leading += added;
+                else if (spacing.offset < (int)end)
+                    width += added;
+            }
+            const float baseline = origin.y + line.position.y;
+            lines.push_back(InspectRect{origin.x + line.position.x + leading, baseline - top, width, lineHeight});
+        }
     }
+    return lines;
+}
+
+namespace {
 
     // ---- contrast ----
 

@@ -2286,6 +2286,9 @@ void Engine::computeViewLayout(int screenWidth, int screenHeight, int preferredW
         return;
     }
 
+    if (scalingMode == Scaling::EXPAND)
+        scalingMode = (int64_t)screenWidth * preferredHeight > (int64_t)preferredWidth * screenHeight ? Scaling::FITHEIGHT : Scaling::FITWIDTH;
+
     //When canvas size is changed
     if (screenWidth != 0 && screenHeight != 0){
         if (scalingMode == Scaling::FITWIDTH){
