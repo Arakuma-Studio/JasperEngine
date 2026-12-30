@@ -19,6 +19,7 @@
 #include "command/type/PropertyCmd.h"
 #include "command/type/ScenePropertyCmd.h"
 #include "component/LightComponent.h"
+#include "device/Device.h"
 #include "external/IconsFontAwesome6.h"
 #include "lighting/LightModeRules.h"
 #include "render/shadow/CascadeFit.h"
@@ -399,7 +400,7 @@ void editor::InspectorWindow::drawSceneShadows(SceneProject* sceneProject){
 
     inspectorrow::row("Effective Tier", inspectorrow::need(inspectorrow::Field::Text));
     const ShadowTier tier = scene->getEffectiveShadowTier();
-    std::string tierText = tierLabel(tier) + " on " + std::string(ProjectSettings::getShadowTierPlatformName(static_cast<int>(Engine::getPlatform())));
+    std::string tierText = tierLabel(tier) + " on " + std::string(ProjectSettings::getShadowTierPlatformName(static_cast<int>(Device::getQualityPlatform())));
     if (scene->getShadowQuality() == ShadowQuality::NONE)
         tierText += ", hard only";
     inspectornotes::dim("%s", tierText.c_str());

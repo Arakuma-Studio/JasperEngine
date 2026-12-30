@@ -5,12 +5,14 @@
 // with a label and a page, an unwired row is refused, and the row-level search filters pages
 // and rows.
 
+#include "Project.h"
 #include "settings/SettingsRegistry.h"
 #include "settings/SettingsSearch.h"
 #include "window/dialog/EditorSettingsWindow.h"
 #include "window/dialog/ProjectSettingsWindow.h"
 #include "window/dialog/SettingsCategoryList.h"
 #include "window/EditorModal.h"
+#include "texture/MaterialPbr.h"
 #include "imgui.h"
 
 #include "support/EditorTestSupport.h"
@@ -326,6 +328,22 @@ TEST(SettingsRegistry, TheWindowDropsItsPageListWithoutRoom) {
     EXPECT_EQ(settingsui::frameFor(ImVec2(600, 600), em), Frame::Compact) << "half a screen";
     EXPECT_EQ(settingsui::frameFor(ImVec2(950, 300), em), Frame::Compact) << "a short one";
     EXPECT_EQ(settingsui::frameFor(ImVec2(1250, 650), em * 2.0f), Frame::Compact) << "1280x720 at 200%";
+}
+
+// Mobile PBR Tier is what a phone or browser simulated in Play draws with, not only an export's
+TEST(SettingsRegistry, MobilePbrTierReachesTheEditorsMaterials) {
+    using jasperengine::MaterialPbr;
+    using jasperengine::PbrTier;
+    const SettingRow* row = SettingsRegistry::get().find("graphics.mobile_pbr_tier");
+    ASSERT_NE(row, nullptr);
+    Project project;
+    SettingsContext ctx;
+    ctx.projectPtr = &project;
+    std::string error;
+    ASSERT_TRUE(row->set(ctx, mcp::Json("full"), true, error)) << error;
+    EXPECT_EQ(MaterialPbr::getMobileTier(), PbrTier::FULL);
+    ASSERT_TRUE(row->set(ctx, mcp::Json("reduced"), true, error)) << error;
+    EXPECT_EQ(MaterialPbr::getMobileTier(), PbrTier::REDUCED);
 }
 
 }  // namespace SettingsRegistryTest_cpp

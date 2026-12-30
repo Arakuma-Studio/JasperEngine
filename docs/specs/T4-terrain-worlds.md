@@ -956,3 +956,7 @@ Recorded while implementing (`terrain/t4-worlds`). The code is what holds; each 
   far samples made it answer 8 for every chunk that was not flat, which is what the colliders were tested with. With
   the bits it means once the pass is clamped, the crate at the four-chunk corner of that test never settles. Both
   builders (`TerrainWorldCollision`, Physics Placement's `addWorldChunks`) take `TerrainWorldCollision::CHUNK_BITS_PER_SAMPLE`.
+- **R34, R38: every export checks the Tile Size, not only the web's.** The check reads the runtime's own table
+  (`terrainWorldMaxTileQuads`) for the build's platform and refuses a world a shipped scene or prefab uses; an unused one warns.
+  iOS answers with the desktop's limit, as its runtime does (nothing defines the macro `terrainWorldPlatformBudget` tests).
+  The web's 96 MiB and 128 tiles a side are refused by the compiled web export alone.

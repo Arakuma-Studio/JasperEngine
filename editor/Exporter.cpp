@@ -53,6 +53,7 @@
 #include "util/ExportFeatureScan.h"
 #include "yaml-cpp/yaml.h"
 #include "cook/TerrainWorldCooker.h"
+#include "terrainworld/TerrainWorldFiles.h"
 #include "util/Util.h"
 #include <regex>
 #include "util/NativeExportAndroid.h"
@@ -1652,6 +1653,9 @@ void editor::Exporter::runExport() {
         if (isCancelled()) { setError("Build cancelled"); return; }
         // Xcode enumerates the cooked resource folders, including the staged notices.
         if (!writeAppleProjectSettings()) return;
+        // a source export is every platform's: one for iOS or macOS has their Metal shaders
+        if (config.selectedBackends.empty() || config.selectedBackends.count(ShaderBackend::MetalMacOS) || config.selectedBackends.count(ShaderBackend::MetalIOS))
+            for (const BuildPlatform platform : {BuildPlatform::IOS, BuildPlatform::MacOS}) warnAppleIdentifier(platform, false);
         if (!collectSourceResourcePack()) return;
     }
 
@@ -2907,9 +2911,9 @@ bool editor::Exporter::collectWebArtifacts() {
         if (!copyOrFail(src, config.destinationDir / (page ? std::string("index.html") : appName + ext))) return false;
     }
     // an earlier export's page (before index.html), which would load this build's player as if current
-    std::string foldName = appName;
-    std::transform(foldName.begin(), foldName.end(), foldName.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (foldName != "index" && !removeStale(config.destinationDir / (appName + ".html"))) return false;
+    std::string lowerName = appName;
+    std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lowerName != "index" && !removeStale(config.destinationDir / (appName + ".html"))) return false;
 
     if (!copyLicenses()) {
         return false;
@@ -5174,6 +5178,7 @@ bool editor::Exporter::copyAssets() {
 
         // T4 R53: a Terrain World ships cooked (world.bin, overview.jtile, its tiles at level 19)
         if (isDirectory && AssetTypes::isFolderAsset(entry.path().filename().string())) {
+            if (!checkTerrainWorldTileSize(entry.path(), relPath.generic_string())) return stop();
             TerrainWorldCookReport report;
             std::string why;
             if (!TerrainWorldCooker::cook(entry.path(), assetsDst / relPath, config.mode == ExportMode::Web, report, why)) {
@@ -5671,6 +5676,51 @@ void editor::Exporter::warnLeftOutReferences(const fs::path& shippedAssets) {
     }
     references.addDocuments(shippedAssets);
     for (const std::string& message : references.warnings()) warn("W-LEFT-OUT-REFERENCE", message);
+}
+
+bool editor::Exporter::checkTerrainWorldTileSize(const fs::path& folder, const std::string& assetsRelative) {
+    terraincore::WorldManifest manifest;
+    std::string error;
+    if (!readWorldManifest(folder, manifest, error)) {
+        setError("Cannot export " + assetsRelative + ": " + error);
+        return false;
+    }
+    std::vector<BuildPlatform> targets = {config.mode == ExportMode::Player ? config.platform
+                                        : config.mode == ExportMode::Web ? BuildPlatform::Web : hostBuildPlatform()};
+    // a source project opens on every platform
+    if (config.mode == ExportMode::SourceCode)
+        targets = {BuildPlatform::Windows, BuildPlatform::Linux, BuildPlatform::MacOS, BuildPlatform::Android, BuildPlatform::IOS, BuildPlatform::Web};
+    const std::vector<BuildPlatform> refused = terrainWorldRefusedBy(manifest.lattice.tileQuads, targets);
+    if (refused.empty()) return true;
+    std::string limits;
+    int fits = manifest.lattice.tileQuads;
+    for (BuildPlatform platform : refused) {
+        const int most = terrainWorldMaxTileQuads(platform);
+        fits = std::min(fits, most);
+        limits += (limits.empty() ? "" : ", ") + std::to_string(most) + " on " + buildPlatformName(platform);
+    }
+    const std::string problem = "Terrain World " + assetsRelative + " has tiles of " + std::to_string(manifest.lattice.tileQuads) +
+                                " quads a side, and a game takes at most " + limits + ": there it does not start, with no ground and no collision";
+    const std::string fix = "A world's Tile Size is set when it is made: make it again with " + std::to_string(fits) +
+                            " or less (Create Terrain World, or Convert to Terrain World on its Terrain)";
+    if (config.mode != ExportMode::SourceCode && cookedContentNames(assetsRelative)) {
+        setError("Cannot export: " + problem + ". " + fix + ", or leave the scenes and prefabs that use it out of this build.");
+        return false;
+    }
+    warn("W-TERRAIN-WORLD-TILE-SIZE", problem + (config.mode == ExportMode::SourceCode ? ". " : ". No scene or prefab of this build uses it; a script that loads it there gets no ground. ") + fix + ".");
+    return true;
+}
+
+bool editor::Exporter::cookedContentNames(const std::string& assetsRelative) const {
+    for (const cook::CookedFileBytes& file : cookedFiles) {
+        const bool scene = file.relativePath.rfind("scenes/", 0) == 0;
+        if (!scene && file.relativePath.rfind("prefabs/", 0) != 0) continue;
+        ::jasperengine::cook::CookedFile cooked;
+        std::string error;
+        if (!cooked.parse(file.bytes, scene ? ::jasperengine::cook::SCENE_MAGIC : ::jasperengine::cook::PREFAB_MAGIC, error)) return true;
+        if (std::find(cooked.strings.begin(), cooked.strings.end(), assetsRelative) != cooked.strings.end()) return true;
+    }
+    return false;
 }
 
 void editor::Exporter::warnAssetNameSpelling() {

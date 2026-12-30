@@ -49,17 +49,35 @@ namespace {
 
 }
 
+terraincore::WorldPlatform editor::terrainWorldPlatformOf(BuildPlatform platform) {
+    switch (platform) {
+        case BuildPlatform::Android: return terraincore::WorldPlatform::Mobile;
+        case BuildPlatform::Web: return terraincore::WorldPlatform::Web;
+        case BuildPlatform::IOS:
+        case BuildPlatform::Windows:
+        case BuildPlatform::Linux:
+        case BuildPlatform::MacOS: break;
+    }
+    return terraincore::WorldPlatform::Desktop;
+}
+
+int editor::terrainWorldMaxTileQuads(BuildPlatform platform) {
+    return terraincore::worldPlatformBudget(terrainWorldPlatformOf(platform)).maxTileQuads;
+}
+
+std::vector<BuildPlatform> editor::terrainWorldRefusedBy(int tileQuads, const std::vector<BuildPlatform>& platforms) {
+    std::vector<BuildPlatform> refused;
+    for (BuildPlatform platform : platforms)
+        if (tileQuads > terrainWorldMaxTileQuads(platform)) refused.push_back(platform);
+    return refused;
+}
+
 bool TerrainWorldCooker::cook(const fs::path& source, const fs::path& destination, bool web, TerrainWorldCookReport& report, std::string& error) {
     // a report says what this cook did, not the sum of the cooks it was given to
     report = TerrainWorldCookReport();
     terraincore::WorldManifest manifest;
     if (!readWorldManifest(source, manifest, error)) return false;
     const terraincore::WorldLattice& lattice = manifest.lattice;
-    if (web && lattice.tileQuads > WEB_MAX_TILE_QUADS) {
-        error = "a Terrain World on the web takes tile_quads up to " + std::to_string(WEB_MAX_TILE_QUADS) + "; " + source.filename().string() +
-                " has " + std::to_string(lattice.tileQuads);
-        return false;
-    }
 
     std::map<uint32_t, bool> present;
     for (const terraincore::WorldTileInfo& info : manifest.tiles) present[info.coord.key()] = true;
