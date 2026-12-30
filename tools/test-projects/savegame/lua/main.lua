@@ -1,5 +1,6 @@
 -- SaveGame's test project (main.cpp says where it runs): the first start writes slot1 and, once it
--- is stored, a 256 KiB slot; a later start (a reload, a relaunch after a kill) reads slot1 back
+-- is stored, a 256 KiB slot and a file written at time scale 0; a later start (a reload, a relaunch
+-- after a kill) reads slot1 back
 -- random bytes: the browser compresses what IndexedDB stores, and a repeated byte would fit any quota
 local function noise(bytes)
     local parts = {}
@@ -13,7 +14,14 @@ end
 
 local function writeBig()
     SaveGame.write("big", {blob = noise(256 * 1024)}, {onComplete = function(ok, err)
-        if ok then Log.print("savegame: big ok") else Log.print("savegame: " .. err.code .. " (" .. err.message .. ")") end
+        if ok then
+            Log.print("savegame: big ok")
+            -- a pause menu that writes the options: stored while the game is still paused
+            Time.timeScale = 0
+            File.writeText("data://paused.txt", "volume")
+        else
+            Log.print("savegame: " .. err.code .. " (" .. err.message .. ")")
+        end
     end})
 end
 
