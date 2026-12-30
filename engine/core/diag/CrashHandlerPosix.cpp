@@ -536,10 +536,12 @@ __attribute__((noinline)) void fatal(int sig, siginfo_t* info, void* context) {
     s.reportingThread.store(threadId(), std::memory_order_relaxed);
     if (s.beforeReportForTesting) s.beforeReportForTesting();
     const char* why = s.pendingReasonSet.load(std::memory_order_acquire) ? s.pendingReason : reason(sig);
-    headline(sig, info, why);
     if (s.sessionDir[0]) mkdir(s.sessionDir, 0700);
     const int report = s.crashFile[0] ? open(s.crashFile, O_CREAT | O_WRONLY | O_TRUNC, 0600) : -1;
     raw(report, s.header, s.headerLength);
+    // Before any other FATAL line, but after the file has its header: a first log call that faults or
+    // hangs (damaged memory, a lock of liblog) still leaves a crash.txt, which tells the next start it was a crash
+    headline(sig, info, why);
 #if defined(__ANDROID__)
     char headerLine[1024];
     size_t used = 0;

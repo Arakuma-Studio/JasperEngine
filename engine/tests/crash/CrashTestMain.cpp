@@ -24,6 +24,7 @@
 //   threads  (Linux) parks five threads: "Park A", "Park B" and "Park C" (thread::spawnNamed) in
 //            crashTestParkedA/B/C, "Foreign park" (a raw pthread: no alternate stack, as Mesa's) in
 //            crashTestParkedForeign, "Blocked park" with every signal blocked; then segfaults
+//   headline_fault  (POSIX) segfaults, and again as the headline is logged
 //   heap_smash  (Linux, glibc's allocator) parks "Park A", overwrites a freed chunk's free-list links
 //            and allocates: glibc aborts inside malloc ("corrupted ... list") or faults following
 //            the smashed link, with its arena locked either way
@@ -110,6 +111,11 @@ namespace je_crash_test {
         const ssize_t ignored = write(fd, line, std::strlen(line));
         const ssize_t end = write(fd, "\n", 1);
         (void)ignored; (void)end; close(fd);
+    }
+
+    // an Android log call that faults: the memory it needs is what the crash damaged
+    void faultingHeadline(const char*) {
+        raise(SIGSEGV);
     }
 
     char sentinelPath[1024]{};
@@ -332,6 +338,12 @@ int main(int argc, char** argv) {
     if (name == "bus") {
         log("last line before the crash");
         raise(SIGBUS);
+        return 1;
+    }
+    if (name == "headline_fault") {
+        log("last line before the crash");
+        diag::crash::detail::state().headlineForTesting = &faultingHeadline;
+        diag::crash::debugCrash("segv");
         return 1;
     }
     if (name == "chain_after_return") {

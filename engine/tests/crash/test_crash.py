@@ -26,7 +26,7 @@ def main():
     if os.name == "nt":
         modes.extend(["pure_call", "recursive_abort", "cached_thread_name"])
     else:
-        modes.extend(["bus", "chain", "chain_after_return", "recursive_chain", "recursive_chain_return"])
+        modes.extend(["headline_fault", "bus", "chain", "chain_after_return", "recursive_chain", "recursive_chain_return"])
     if sys.platform.startswith("linux"):
         # every other thread's stack after the report ("threads:"); heap_smash needs glibc's
         # allocator (ASan's replaces it and does not abort on the smashed links)
@@ -62,6 +62,13 @@ def main():
                 assert " report=" not in result.stderr, result.stderr
                 assert not files, "the recursive test faults before opening its report"
                 print(f"PASS native crash: {mode} (immediate termination)")
+                continue
+            if mode == "headline_fault":
+                # the log is the first thing after crash.txt has its header: the next start knows it was a crash
+                assert result.returncode in (-signal.SIGSEGV, 77), (mode, result.returncode, result.stderr)
+                assert len(files) == 1, (mode, "no crash.txt", result.stderr[-5000:])
+                assert re.match(r"JasperEngine crash report v1\nproduct: .*\n(?s:.*)session: .+\n", files[0].read_text()), files[0].read_text()
+                print(f"PASS native crash: {mode}")
                 continue
             assert len(files) == 1, (mode, result.returncode, result.stderr[-5000:])
             report = files[0].read_text()

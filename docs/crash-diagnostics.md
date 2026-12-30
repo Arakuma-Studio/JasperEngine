@@ -115,11 +115,13 @@ SIGSEGV (invalid memory access) at 0x10, thread Render, up 12.3 s, frame 345, sh
 
 - The address only for a fault of the hardware: `abort()` and a signal sent by a process have none.
   `frame 0`: none was drawn. `renderer not started`: it crashed before the GPU was set up.
-- An uncaught C++ exception gives its text (at most 200 bytes) instead of the signal, as Android's own
-  runtime would have.
+- An uncaught C++ exception has another headline, since Android's C++ runtime sets its message first:
+  `terminating due to uncaught exception of type std::runtime_error: <its text>`. That is the text as the
+  code wrote it, so do not put a player's data into an exception.
 - `shaders`: those compiling or being created at the last frame, and those created since the start.
-- No scene name, tag or path. Those texts are the game's author's or its players', and this line leaves
-  the device with Android's report, whatever the player agreed to. They are in `crash.txt`, which stays.
+- The engine puts no scene name, tag or path in it. Those texts are the game's author's or its players',
+  and this line leaves the device with Android's report, whatever the player agreed to. They are in
+  `crash.txt`, which stays.
 - A message set before stays the headline: Android keeps the first, so the allocator's ("Scudo ERROR:
   corrupted chunk header ...") or a library's failed `CHECK` is not hidden. So does a line the game itself
   logged at the Fatal level: use Error for what the game survives.
