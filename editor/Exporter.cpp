@@ -3659,10 +3659,16 @@ bool editor::Exporter::leaveOutUnreadableScenes(std::string& error) {
             for (const SceneProject& scene : project->getScenes())
                 if (scene.inBuild) shippedScenes.insert(scene.id);
         for (uint32_t id : unreadable) shippedScenes.erase(id);
-        if (shippedScenes.empty()) {
-            error = "No scene of the build can be read: " + named;
-            return false;
-        }
+    }
+    // (an empty set would mean every scene; a project that opened without any has an empty new scene, which is no game)
+    const std::vector<SceneProject>& scenes = project->getScenes();
+    const bool anyLeft = (unreadable.empty() || !shippedScenes.empty()) &&
+            (bundleCook || std::any_of(scenes.begin(), scenes.end(), [this](const SceneProject& scene) {
+                return scene.scene && scene.inBuild && shipsScene(scene.id) && (!scene.filepath.empty() || scene.isModified);
+            }));
+    if (!anyLeft) {
+        error = "No scene of the build can be read: " + named + ". Restore one, or add another to Scenes In Build.";
+        return false;
     }
     std::string line = "The build is without the scenes that cannot be read: " + named + ".";
     const uint32_t chosen = chosenStartScene();

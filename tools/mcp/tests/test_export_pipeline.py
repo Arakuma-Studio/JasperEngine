@@ -306,8 +306,9 @@ async def test_never_saved_scene_ships(ed: Editor):
 
 
 async def test_what_a_build_leaves_out_is_in_its_warnings(ed: Editor):
-    """Red control: only the Console names them (the build reports no warnings), and the scene fails the build with
-    "scene Broken is not loaded for the cook", with allow_missing_assets too"""
+    """Red control: only the Console names them (the build reports no warnings), the scene fails the build with
+    "scene Broken is not loaded for the cook", with allow_missing_assets too, and a project without a readable scene
+    exports a game of one empty scene"""
     scene_id = (await ed.call("create_scene", name="Broken", type="2D", path="scenes/Broken", in_build=True))["scene"]["id"]
     await ed.call("save_project")
     font = ed.project / "ui" / "damaged.woff2"
@@ -320,6 +321,8 @@ async def test_what_a_build_leaves_out_is_in_its_warnings(ed: Editor):
     ed.check_in("damaged.woff2", warned.get("W-FONT-UNDECODED", ""), f"the font no player reads: {warned}")
     font.unlink()
 
+    await install_stand_in_runtime(ed)
+    await ed.call("edit_build_scenes", action="set_start", scene="scenes/Broken.scene")
     await ed.call("close_scene", scene=scene_id)
     broken = scene_file(ed, "Broken")
     saved = broken.read_text()
@@ -328,18 +331,22 @@ async def test_what_a_build_leaves_out_is_in_its_warnings(ed: Editor):
                             timeout_seconds=900, expect_error=True)
     ed.check_in("scenes/Broken.scene", message, "the failure names the file")
     ed.check_in("Allow Missing Assets", message, "and the way on")
-    job = await source_export(ed, out, allow_missing_assets=True)
+    out = ed.scratch.root / "player-left-out"
+    job = await ed.call("build_project", mode="player", platform="linux", method="prebuilt", output_dir=str(out), timeout_seconds=600,
+                        allow_missing_assets=True)
     ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
     warned = {w["code"]: w["message"] for w in job["result"]["warnings"]}
     ed.check_in("scenes/Broken.scene", warned.get("W-SCENE-UNREADABLE", ""), f"{warned}")
-    game = json.loads((out / "project" / "content" / "game.json").read_text())
-    names = [scene["name"] for scene in game["scenes"]]
-    ed.check("Main" in names and "Broken" not in names, f"the game lists what ships: {names}")
+    ed.check_in('the game starts with "Main"', warned["W-SCENE-UNREADABLE"])
+    game = json.loads((out / "game.json").read_text())
+    names = {scene["id"]: scene["name"] for scene in game["scenes"]}
+    ed.check("Broken" not in names.values(), f"the game lists what ships: {names}")
+    ed.check_eq(names.get(game["startScene"]), "Main")
+    ed.check_eq(json.loads((out / "content-manifest.json").read_text())["startScene"], game["startScene"],
+                "a player refuses to start without the manifest's start scene")
 
-    # a project opened with the damaged scene in its list (a build from the command line) has always built without it;
-    # when it was the start scene, the game starts with the next one
+    # a project opened with the damaged scene in its list (a build from the command line) has always built without it
     broken.write_text(saved)
-    await ed.call("edit_build_scenes", action="set_start", scene="scenes/Broken.scene")
     still = ed.scratch.root / "left-out-project"
     shutil.copytree(ed.project, still, symlinks=True, ignore=shutil.ignore_patterns("*.je-tmp", ".git"))
     await ed.call("edit_build_scenes", action="remove", scene="scenes/Broken.scene")
@@ -354,6 +361,15 @@ async def test_what_a_build_leaves_out_is_in_its_warnings(ed: Editor):
         opened.check("Broken" not in [s["name"] for s in game["scenes"]], f"{game['scenes']}")
         opened.check_in("scenes/Broken.scene", warned.get("W-SCENE-UNREADABLE", ""), f"{warned}")
         opened.check_in('the game starts with "Main"', warned["W-SCENE-UNREADABLE"], "not with the scene the developer chose")
+
+    # none can be read: the empty scene such a project opens with is no game
+    for scene in still.rglob("*.scene"):
+        scene.write_text("id: [not yaml\n")
+    proc = await asyncio.to_thread(subprocess.run, harness.editor_command() + ["export", "--project", str(still), "--platform", "linux",
+                                                                             "--out", str(ed.scratch.root / "none-left"), "--allow-missing-assets"],
+                                   capture_output=True, text=True, timeout=600, env={**os.environ, "HOME": str(ed.scratch.home)})
+    ed.check(proc.returncode != 0, f"exit {proc.returncode}: {proc.stdout[-2000:]}")
+    ed.check_in("No scene of the build can be read", proc.stdout + proc.stderr)
 
 
 def tiny_png() -> bytes:
