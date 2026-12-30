@@ -121,6 +121,11 @@ runs:
             echo "JASPER_CCACHE_READONLY=1" >> "$GITHUB_ENV"
             echo "ccache-restore: $LANE read-only: ccache-save changes and saves nothing"
         fi
+        # Windows: the compiler is its toolset version, which the key holds too, not cl.exe's time (ccache's
+        # default): GitHub's windows-2022 and Namespace's Windows have the same 14.44.35207 in the same folder,
+        # installed at other times and one servicing build apart (19.44.35230 and .35229). With it a hosted
+        # build of a Namespace volume's objects hit 95 % of its compiles, without it none can
+        [[ "$RUNNER_OS" != Windows ]] || echo "CCACHE_COMPILERCHECK=string:$toolchain" >> "$GITHUB_ENV"
         {
             echo "CCACHE_DIR=$dir"
             # no cap while building: a cleanup in the middle of a build evicts restored entries before the

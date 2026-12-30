@@ -15,7 +15,7 @@
 # that failed or was cancelled (JOB_STATUS) keeps its volume whole, only cut to the cap: its working set
 # lacks what the build did not reach, all of it when a step before the build failed, and Namespace
 # commits a job whose runner exits cleanly, a failed one too. On a push, and in ci.yml's advisory run on
-# main where the lane asks for it (ADVISORY_SEED: linux, which a push does not build), the volume's most recently
+# main and cache-seeds.yml where the lane asks for it (ADVISORY_SEED: what a push does not build), the volume's most recently
 # used files that fit the entry's cap (max-size; seed.py) are also uploaded, as the lane's Actions-cache
 # entry, when that entry, the seed of an empty volume and of a run on GitHub's runners (ccache-restore), is
 # missing or SEED_MAX_AGE old; `gh` lists the entries. What is kept names the run that kept it (SAVED_BY,
@@ -59,6 +59,23 @@ bytes() {
 saved_by() {
     printf 'run %s attempt %s (%s %s), commit %s, lane %s, %s%s\n' "${GITHUB_RUN_ID:-?}" "${GITHUB_RUN_ATTEMPT:-?}" \
         "${GITHUB_WORKFLOW:-?}" "$EVENT" "${GITHUB_SHA:-?}" "$LANE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${1:-}"
+}
+
+# whether the seed in <dir> keeps the repository's Actions cache within SEED_LIMIT_GB (none: no check), without
+# the lane's older entries, which prune.sh deletes right after the save. Past what GitHub gives free the cache
+# costs money or, once the organization's budget for it is spent, every save is refused, main's lanes' too
+seed_fits() {
+    [[ -n "${SEED_LIMIT_GB:-}" ]] || return 0
+    local used size
+    used="$(gh cache list --repo "${GITHUB_REPOSITORY:-}" --limit 1000 --json key,sizeInBytes \
+        --jq "map(select(.key | test(\"^ccache-$LANE-[^-]+-[0-9]+-[0-9]+\$\") | not) | .sizeInBytes) | add // 0" 2>&1)"
+    [[ "$used" =~ ^[0-9]+$ ]] || { echo "ccache-save: the Actions cache's size could not be read ($used)"; return 1; }
+    size="$(( $(du -sk "$1" | cut -f1) * 1024 ))"
+    awk -v used="$used" -v size="$size" -v limit="$SEED_LIMIT_GB" 'BEGIN {
+        fits = used + size <= limit * 1e9
+        printf "ccache-save: the Actions cache holds %.2f GB of other entries, this seed %.2f GB, the limit is %s GB: %s\n",
+            used / 1e9, size / 1e9, limit, fits ? "it fits" : "no room"
+        exit !fits }'
 }
 
 if [[ -z "${JASPER_CCACHE_LANE:-}" ]]; then
@@ -192,6 +209,11 @@ if [[ "${JASPER_CCACHE_VOLUME:-}" == 1 && "$REF" == refs/heads/main && ( "$EVENT
     elif [[ "$age" != fail ]]; then
         echo "ccache-save: the Actions cache listed no age ($age); no seed"
     fi
+    # (a volume that came up empty holds the seed itself: without a build of its own it has nothing newer)
+    if [[ "$seed" == true && "${JASPER_CCACHE_SEED:-}" == 1 \
+        && -z "$(find "$DIR" -mindepth 2 -type f -newer "$JASPER_CCACHE_MARKER" -print -quit 2> /dev/null)" ]]; then
+        echo "ccache-save: the volume was empty and this run compiled nothing: no seed"; seed=false
+    fi
     if [[ "$seed" == true ]]; then
         cap="$(bytes "${JASPER_CCACHE_ENTRY_CAP:-}")"
         # the entry's path, part of its version: every OS restores it there. Linux has the volume bound on it,
@@ -205,6 +227,8 @@ if [[ "${JASPER_CCACHE_VOLUME:-}" == 1 && "$REF" == refs/heads/main && ( "$EVENT
         rm -rf "$copy" && mkdir -p "$copy"
         if [[ -z "$cap" ]] || ! copied="$("$py" -I "$(dirname "${BASH_SOURCE[0]}")/seed.py" "$DIR" "$copy" "$cap")"; then
             echo "ccache-save: nothing copied under the Actions-cache cap ${JASPER_CCACHE_ENTRY_CAP:-?} (${copied:-no output}): no seed"
+        elif ! seed_fits "$copy"; then
+            echo "ccache-save: no seed"
         elif [[ "$RUNNER_OS" == Linux ]] && ! { sudo umount "$entry" && rmdir "$entry"; }; then
             echo "ccache-save: the volume could not be unmounted from $entry: no seed"
         else
