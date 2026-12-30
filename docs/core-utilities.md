@@ -188,7 +188,9 @@ h.cancel();   // from any thread
 ```
 
 Work scheduled while the scheduler runs waits for its next run; equal due times run in order; a
-repeating timer fires once per run and keeps its phase unless `catchUp` (up to 8 missed periods).
+repeating timer runs each period a slow frame passed and keeps its phase (`RepeatPace`: one run after
+a stall over 0.25 s; a period under 1/60 s runs once a frame at 60 fps); `catchUp = true` runs up to 8
+missed periods after a stall too, `catchUp = false` one per run.
 Tasks up to 48 bytes are stored without allocating.
 
 The editor has its own scheduler (`editor::scheduler()`): `EditorHost::enqueueMainThreadTask`
