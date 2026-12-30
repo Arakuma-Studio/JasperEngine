@@ -40,6 +40,7 @@ namespace jasperengine::editor {
         // without a new number, and the file has not got it. Asked at every load, of the file as it was
         // read: a new project has to be created with the field, and the button has to leave it written
         std::function<bool(const YAML::Node& root)> raisedBy;
+        // ...or ProjectNotices::raise, for what only shows later (an export, Play): neither of the two above
         std::string text;        // what changed and what it means, one line
         std::string details;     // the button's tooltip: what it brings back
         std::string button;      // "Use Recommended"
@@ -48,7 +49,8 @@ namespace jasperengine::editor {
         // from project.yaml's node as it was loaded. Empty: nothing is stored
         std::function<mcp::Json(const YAML::Node& root)> before;
         // There is still something to bring back; false once `restore` ran, and true again when that is
-        // undone. A notice without it is gone with the button, also after an undo
+        // undone. A notice without it is gone with the button, also after an undo. Asked for every frame:
+        // cheap, and no file is read
         std::function<bool(const Project&, const mcp::Json& before)> pending;
         // The button: one undo step of the project history
         std::function<void(Project&, const mcp::Json& before)> restore;
@@ -62,6 +64,10 @@ namespace jasperengine::editor {
 
         // The project's, once its settings are loaded: those project.yaml holds, and those an older format raises
         void load(const Project& project, int versionRead, const YAML::Node& root);
+        // Opens one now, with what the project had when its button needs that; the next save writes it. False, and
+        // nothing happens: it is open, this user dismissed it, or it is not pending. To be called as often as the
+        // case comes up, on the main thread; it needs a `pending`, or it is back after its own button
+        bool raise(const Project& project, const std::string& id, mcp::Json before = mcp::Json::object());
         // project.yaml's `notices`: a sequence, or null when there are none
         YAML::Node encode(const Project& project) const;
 

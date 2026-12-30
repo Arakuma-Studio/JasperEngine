@@ -226,6 +226,61 @@ TEST_F(ProjectNoticesTest, AMissingFieldRaisesItWhateverTheFormat) {
     EXPECT_TRUE(shown(answered).empty()) << "answered for everyone";
 }
 
+// What only shows after the load (an export, Play) opens its notice then, however often it comes up
+TEST_F(ProjectNoticesTest, RaisedAfterTheLoad) {
+    ProjectNotice notice;
+    notice.id = "test-raised-later";
+    notice.text = "The canvas is not 800 wide.";
+    notice.button = "Use 800";
+    notice.setting = "graphics.canvas_width";
+    notice.pending = [](const Project& project, const mcp::Json&) { return project.settings().getCanvasWidth() != 800; };
+    notice.restore = [](Project& project, const mcp::Json&) { project.settings().setCanvasSize(800, 600); };
+    ProjectNotices::define(notice);
+    struct Forget {
+        ~Forget() { ProjectNotices::define({"test-raised-later"}); }
+    } forget;
+    const Ids later{"test-raised-later"};
+    const auto open = [this](Project& project) {
+        project.setSkipProjectLock(true);
+        return project.loadProject(dir.path(), false);
+    };
+    writeProject("formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) +
+                 "\nname: Later\ncanvasWidth: 640\ncanvasHeight: 360\n");
+    const std::string written = readProject();
+    {
+        Project project;
+        ASSERT_TRUE(open(project));
+        EXPECT_TRUE(shown(project).empty()) << "a load never raises it";
+        EXPECT_FALSE(project.getNotices().raise(project, "test-not-defined"));
+        EXPECT_TRUE(project.getNotices().raise(project, later[0], {{"width", 640}}));
+        EXPECT_FALSE(project.getNotices().raise(project, later[0])) << "it is open";
+        EXPECT_EQ(shown(project), later);
+        EXPECT_EQ(readProject(), written) << "raising writes nothing";
+        ASSERT_TRUE(project.saveProjectFile());
+    }
+    EXPECT_EQ(YAML::Load(readProject())["notices"][0]["before"]["width"].as<int>(), 640) << readProject();
+    {
+        Project again;
+        ASSERT_TRUE(open(again));
+        EXPECT_EQ(shown(again), later);
+        ASSERT_TRUE(again.getNotices().restore(again, later[0]));
+        EXPECT_FALSE(again.getNotices().raise(again, later[0])) << "answered";
+        EXPECT_TRUE(shown(again).empty());
+    }
+    writeProject(written);
+    {
+        Project project;
+        ASSERT_TRUE(open(project));
+        ASSERT_TRUE(project.getNotices().raise(project, later[0]));
+        ASSERT_TRUE(project.getNotices().dismiss(project, later[0]));
+        EXPECT_FALSE(project.getNotices().raise(project, later[0]));
+    }
+    Project dismissed;
+    ASSERT_TRUE(open(dismissed));
+    EXPECT_FALSE(dismissed.getNotices().raise(dismissed, later[0])) << "dismissed for good";
+    EXPECT_TRUE(shown(dismissed).empty());
+}
+
 // Another feature's notice: its own format, what it stores and its button; one this editor does not know
 // (a newer editor's) is kept as it was
 TEST_F(ProjectNoticesTest, AnotherFeaturesNotice) {

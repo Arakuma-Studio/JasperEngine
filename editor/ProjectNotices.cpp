@@ -137,6 +137,16 @@ void ProjectNotices::load(const Project& project, int versionRead, const YAML::N
     for (const ProjectNotice* notice : unanswered(project)) Out::warning("%s", notice->text.c_str());
 }
 
+bool ProjectNotices::raise(const Project& project, const std::string& id, mcp::Json before) {
+    const ProjectNotice* notice = find(id);
+    if (!notice || dismissed.count(id) != 0 || entryOf(id)) return false;
+    std::pair<std::string, mcp::Json> entry(id, std::move(before));
+    if (!isPending(project, entry)) return false;
+    open.push_back(std::move(entry));
+    Out::warning("%s", notice->text.c_str());
+    return true;
+}
+
 bool ProjectNotices::isPending(const Project& project, const std::pair<std::string, mcp::Json>& entry) const {
     const ProjectNotice* notice = find(entry.first);
     return !notice || !notice->pending || notice->pending(project, entry.second);
