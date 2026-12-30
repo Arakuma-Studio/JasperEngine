@@ -37,8 +37,9 @@ namespace jasperengine{
         bool renderR16F = false, blendR16F = false, filterR16F = false;
         // RGBA16F and R16F colour attachments can be multisampled (the OIT targets under MSAA)
         bool msaaRGBA16F = false, msaaR16F = false;
-        // the largest side of a 2D texture (0: unknown)
+        // the largest side of a 2D texture and of a cube map's face (0: unknown)
         int maxTextureSize2D = 0;
+        int maxTextureSizeCube = 0;
     };
 
     // the kinds of GPU objects, each in a pool of its own (Engine::GpuResourceLimits)

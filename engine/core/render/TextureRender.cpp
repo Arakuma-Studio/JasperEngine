@@ -3,6 +3,11 @@
 
 #include "TextureRender.h"
 #include "Engine.h"
+#include "Log.h"
+#include "render/SystemRender.h"
+#include "texture/TextureData.h"
+
+#include <algorithm>
 
 using namespace jasperengine;
 
@@ -27,12 +32,36 @@ bool TextureRender::createTexture(
         return false;
 }
 
+size_t TextureRender::levelsOverLimit(int width, int height, int limit){
+    size_t levels = 0;
+    while (limit > 0 && std::max(mipDimension(width, (int)levels), mipDimension(height, (int)levels)) > limit)
+        levels++;
+    return levels;
+}
+
 bool TextureRender::createTextureLevels(const std::string& label, TextureType type, GpuTextureFormat format,
                                         int width, int height, int numFaces, std::span<const TextureLevel> levels,
                                         TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV,
                                         bool regionUpdates){
     if (!Engine::isViewLoaded() || isCreated())
         return false;
+    // a texture larger than the device takes (a phone's 4096) starts at its first mip that fits: as
+    // it is, the graphics API refuses it and what draws with it is black
+    const RenderFeatures& features = SystemRender::getFeatures();
+    const int limit = type == TextureType::TEXTURE_CUBE ? features.maxTextureSizeCube : features.maxTextureSize2D;
+    if (const size_t dropped = levelsOverLimit(width, height, limit); dropped > 0){
+        if (dropped >= levels.size()){
+            Log::error("Texture '%s': %i x %i is larger than this device's limit of %i and it has no smaller mip to use instead: "
+                       "lower its Max Size or generate its mip maps", label.c_str(), width, height, limit);
+            return false;
+        }
+        const int fullWidth = width, fullHeight = height;
+        width = mipDimension(width, (int)dropped);
+        height = mipDimension(height, (int)dropped);
+        levels = levels.subspan(dropped);
+        Log::warn("Texture '%s': %i x %i is larger than this device's limit of %i, so it is drawn at %i x %i",
+                  label.c_str(), fullWidth, fullHeight, limit, width, height);
+    }
     if (!backend.createTextureLevels(label, type, format, width, height, numFaces, levels, minFilter, magFilter, wrapU, wrapV, regionUpdates))
         return false;
     gpuFormat = format;

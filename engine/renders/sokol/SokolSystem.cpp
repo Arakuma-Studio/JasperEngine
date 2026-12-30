@@ -1027,6 +1027,7 @@ const RenderFeatures& SokolSystem::getFeatures(){
         features.msaaRGBA16F = rgba16f.msaa;
         features.msaaR16F = r16f.msaa;
         features.maxTextureSize2D = sg_query_limits().max_image_size_2d;
+        features.maxTextureSizeCube = sg_query_limits().max_image_size_cube;
         for (size_t f = 0; f < kGpuTextureFormatCount; f++)
             features.textureFormats.set((GpuTextureFormat)f, SokolTexture::isFormatSupported((GpuTextureFormat)f));
         featuresQueried = true;

@@ -31,11 +31,15 @@ namespace jasperengine {
                 TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV);
 
         // levels as given (level 0 first, each with every face or array slice contiguous), in a
-        // cooked or uncompressed GPU format: the one upload path of file textures (spec S14 D9)
+        // cooked or uncompressed GPU format: the one upload path of file textures (spec S14 D9).
+        // Larger than the device takes, it starts at its first level that fits
         bool createTextureLevels(const std::string& label, TextureType type, GpuTextureFormat format,
                                  int width, int height, int numFaces, std::span<const TextureLevel> levels,
                                  TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV,
                                  bool regionUpdates = false);
+
+        // how many of the first levels are larger than `limit` on a side (0: no limit known)
+        static size_t levelsOverLimit(int width, int height, int limit);
 
         // a 3D texture: width x height x depth RGBA8 texels (x fastest, then y, then the
         // slices), linear or nearest and repeat or clamp on every axis, no mipmaps

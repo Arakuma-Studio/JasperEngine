@@ -19,6 +19,9 @@ How JasperEngine turns texture files into what each platform's GPU samples (spec
    `assets/je-cooked/<family>/<k>.ktx2` with `index.json`; the sources they replace stay out.
 5. **The runtime** looks a texture path up in its family's `index.json`; anything not there (user
    files, svg, ktx2, files only read from their source) loads raw.
+6. **A device's size limit** (4096 on many phones and browsers): a larger cooked texture is drawn at
+   its first mip that fits and pixels a script made are shrunk to it, with one line in the log. One
+   without mip maps is not drawn; the Inspector warns about a mobile or web cook past 4096.
 
 ## Source formats
 

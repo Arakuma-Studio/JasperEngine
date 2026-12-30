@@ -11,14 +11,23 @@
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Primitive.h"
+#include "pool/TexturePool.h"
+#include "render/SystemRender.h"
 #include "subsystem/RenderSystem.h"
+#include "texture/TextureData.h"
 
 #include "GpuEnvironment.h"
 #include "ImageCompare.h"
 #include "LogCapture.h"
+#include "Readback.h"
 #include "TestSystem.h"
 
 #include <gtest/gtest.h>
+
+#include <array>
+#include <memory>
+#include <span>
+#include <vector>
 
 namespace RenderGpuTest_cpp {
 
@@ -129,6 +138,60 @@ TEST_F(RenderGpu, AnInvalidSwapchainSkipsItsPasses){
     Engine::setFramebuffer(nullptr);
     GpuEnvironment::drawFrames(3);
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A texture larger than the device takes (a phone's 4096) is drawn at its first mip that fits. Without
+// the fix the whole chain went to the graphics API, which refuses it
+TEST_F(RenderGpu, ATextureOverTheDevicesLimitStartsAtAMipThatFits){
+    JASPER_REQUIRE_GPU();
+    EXPECT_EQ(TextureRender::levelsOverLimit(8192, 16, 4096), 1u);
+    EXPECT_EQ(TextureRender::levelsOverLimit(100, 16384, 4096), 2u);
+    EXPECT_EQ(TextureRender::levelsOverLimit(4096, 4096, 4096), 0u);
+    EXPECT_EQ(TextureRender::levelsOverLimit(8192, 8192, 0), 0u) << "no limit known";
+
+    const int limit = SystemRender::getFeatures().maxTextureSize2D;
+    ASSERT_GT(limit, 0);
+    std::vector<std::vector<uint8_t>> pixels;
+    std::vector<TextureLevel> levels;
+    for (int level = 0; level < 3; level++){
+        TextureLevel l;
+        l.width = mipDimension(limit * 2, level);
+        l.height = mipDimension(8, level);
+        pixels.emplace_back(static_cast<size_t>(l.width) * l.height * 4, static_cast<uint8_t>(50 * (level + 1)));
+        l.data = pixels.back().data();
+        l.size = pixels.back().size();
+        levels.push_back(l);
+    }
+    auto create = [&](TextureRender& texture, size_t count){
+        return texture.createTextureLevels("over-the-limit", TextureType::TEXTURE_2D, GpuTextureFormat::RGBA8, limit * 2, 8, 1,
+                                           std::span<const TextureLevel>(levels).first(count), TextureFilter::NEAREST, TextureFilter::NEAREST,
+                                           TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE);
+    };
+    TextureRender texture;
+    ASSERT_TRUE(create(texture, 3));
+    EXPECT_EQ(texture.getLevelCount(), 2);
+    std::vector<uint8_t> read;
+    ASSERT_TRUE(readTexture(texture, limit, 4, read));
+    EXPECT_EQ(read.front(), 100) << "the second level's pixels";
+    EXPECT_EQ(read.back(), 100);
+    texture.destroyTexture();
+
+    // no smaller level: refused, with what to do
+    LogCapture log;
+    TextureRender single;
+    EXPECT_FALSE(create(single, 1));
+    EXPECT_TRUE(log.contains("over-the-limit")) << "the error names the texture";
+
+    // pixels a game makes (an image it downloaded) have no levels yet: shrunk to the limit
+    auto data = std::make_shared<std::array<TextureData, 6>>();
+    data->at(0) = TextureData(limit * 2, 2, static_cast<unsigned int>(limit * 2 * 2 * 4), ColorFormat::RGBA, 4, pixels[0].data());
+    const std::shared_ptr<TextureRender> pooled = TexturePool::get("over-the-limit-pixels", TextureType::TEXTURE_2D, data, TextureFilter::NEAREST,
+                                                                   TextureFilter::NEAREST, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE);
+    ASSERT_NE(pooled, nullptr);
+    ASSERT_TRUE(readTexture(*pooled, limit, 1, read));
+    EXPECT_EQ(read.front(), 50);
+    pooled->destroyTexture();
+    TexturePool::remove("over-the-limit-pixels");
 }
 
 }  // namespace RenderGpuTest_cpp

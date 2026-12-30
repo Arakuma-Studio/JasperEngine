@@ -394,19 +394,23 @@ bool SokolTexture::createTexture(
         return false;
     }
 
+    const RenderFeatures& features = SystemRender::getFeatures();
+    const int sizeLimit = type == TextureType::TEXTURE_CUBE ? features.maxTextureSizeCube : features.maxTextureSize2D;
+    if (sizeLimit > 0 && (width > sizeLimit || height > sizeLimit)){
+        Log::error("Texture '%s': size %i x %i is not supported (the device's limit is %i)", label.c_str(), width, height, sizeLimit);
+        return false;
+    }
+
     // float data: checked here (sokol only validates in debug builds, and reads
     // width * height * bytesPerTexel bytes whatever the size says)
     const bool floatFormat = isFloatPixelFormat(pixelFormat);
     if (floatFormat){
-        const RenderFeatures& features = SystemRender::getFeatures();
         if (sg_isvalid() && !sg_query_pixelformat(pixelFormat).sample){
             Log::error("Texture '%s': this device can't sample colour format %s", label.c_str(), TextureData::getColorFormatName(colorFormat));
             return false;
         }
-        if (width <= 0 || height <= 0 ||
-            (features.maxTextureSize2D > 0 && (width > features.maxTextureSize2D || height > features.maxTextureSize2D))){
-            Log::error("Texture '%s': size %i x %i is not supported (the device's limit is %i)",
-                       label.c_str(), width, height, features.maxTextureSize2D);
+        if (width <= 0 || height <= 0){
+            Log::error("Texture '%s': size %i x %i is not supported", label.c_str(), width, height);
             return false;
         }
         const int faces = (numFaces > 1) ? numFaces : 1;
