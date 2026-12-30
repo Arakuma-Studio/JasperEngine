@@ -340,7 +340,10 @@ TEST(UserDataHome, ASlotThatCannotBeReadKeepsThemTogether){
         fs::permissions(locked, readable ? fs::perms::owner_read | fs::perms::owner_write : fs::perms::none);
     };
     open(false);
-    if (std::ifstream(locked)) return;      // (Windows, or an administrator: nothing is locked)
+    if (std::ifstream(locked)){     // (Windows, or an administrator: nothing is locked)
+        open(true);
+        return;
+    }
     fs::path folder;
     {
         const LogCapture log;
