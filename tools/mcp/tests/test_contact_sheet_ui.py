@@ -83,13 +83,7 @@ async def save_sheet(ed: Editor, name: str) -> Path:
     before = {e["id"] for e in (await ed.call("get_undo_history", scope="project", limit=500))["entries"]}
     save = await ui.find("Save As...##cs_save", "Contact Sheet")
     ed.check(save is not None, f"{name}: Save As...")
-    x, y = ui.centre(save["rect"])
-    ui.xdo("mousemove", str(x), str(y))
-    await ui.frames(4)
-    # The file picker blocks the ui.click frame pacer once the button goes up.
-    ui.xdo("mousedown", "1")
-    await ui.frames(2)
-    ui.xdo("mouseup", "1")
+    await ui.click(ui.centre(save["rect"]), settle=False)
     picker = None
     for _ in range(80):
         r = await ed.call_raw("editor_status", {})

@@ -50,6 +50,11 @@ namespace jasperengine::player {
     struct PlayerConfig;
 }
 
+namespace jasperengine::editor::platform {
+    struct IosProjectSettings;
+    struct WindowsVersionInfo;
+}
+
 namespace jasperengine::editor {
 
     // an export's Sprite Atlas build and whether it remaps its members (Exporter.cpp; the header
@@ -610,6 +615,10 @@ namespace jasperengine::editor {
         bool writeContentManifest(bool prebuilt, float progress = 0.88f);
         bool finalizeLinux();
         bool finalizeWindows();
+        // The executable's version resource: Windows' own values, else Player's, as a Compile build writes them
+        platform::WindowsVersionInfo windowsVersionInfo() const;
+        // CFBundleShortVersionString of a prebuilt bundle: `versionName` (iOS or macOS), else Player > Version
+        std::string appleVersion(const std::string& versionName);
         // Build Settings > Windows > Code Signing: what stops it before anything is built ("" none or
         // off), and the signing of every .exe and .dll below `root` once nothing changes them any more
         // (the content manifest, written after it, lists their signed hashes); a no-op when it is off
@@ -619,6 +628,8 @@ namespace jasperengine::editor {
         bool finalizeWeb();
         bool finalizeAndroid();
         bool finalizeIOS();
+        // what finalizeIOS stages the player's Xcode project with, but its folders
+        platform::IosProjectSettings iosProjectSettings();
         // R7: <dest>.staging-<pid> swapped in, the old build moved aside and deleted after
         bool swapStagingIntoPlace();
         void discardStaging();
@@ -809,6 +820,8 @@ namespace jasperengine::editor {
         // S98 REQ-9, REQ-12: the plan on the main thread, then the FBX files it ships imported
         // (their linked textures ship with them); fails naming an FBX that cannot be imported
         bool planAssetStripping();
+        // W-ASSET-NAME-SPELLING: what the cooked scenes, scripts and documents name in the wrong letter case
+        void warnAssetNameSpelling();
         // whether the plan leaves a project-relative file out (recorded once, with its bytes)
         bool leftOutOfBuild(const std::string& projectRelative, const fs::path& absolute);
         // W-LEFT-OUT-REFERENCE: what ships under `shippedAssets` or in the cooked scenes and names a file

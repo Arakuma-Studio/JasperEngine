@@ -722,6 +722,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     resolveShaderKeys();
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
+    warnAssetNameSpelling();
     if (cancelled()) return false;
     if (!copyLua()) return false;
     if (!checkHtmlUIReferences()) return false;
@@ -1235,12 +1236,7 @@ bool editor::Exporter::finalizeWindows() {
     // the icon and version resources: patched on a Windows host; elsewhere the engine's icon
     // stays in the file (the window and taskbar take icon.png at runtime)
     std::string error;
-    platform::WindowsVersionInfo info;
-    const WindowsProjectSettings& windows = settings->settings().getWindowsProjectSettings();
-    info.productName = windows.productName.empty() ? project->getName() : windows.productName;
-    info.companyName = windows.companyName;
-    info.fileVersion = windows.fileVersion;
-    info.productVersion = windows.productVersion;
+    const platform::WindowsVersionInfo info = windowsVersionInfo();
     fs::path icon = settings->settings().getWindowIcon();
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
     if (platform::canPatchExecutableResources()) {
@@ -1256,6 +1252,24 @@ bool editor::Exporter::finalizeWindows() {
     result.executable = stagingDir / app;
     result.artifacts = {stagingDir / app};
     return true;
+}
+
+platform::WindowsVersionInfo editor::Exporter::windowsVersionInfo() const {
+    const ProjectSettings& values = settings->settings();
+    const WindowsProjectSettings& windows = values.getWindowsProjectSettings();
+    return {values.getApplicationName(windows.productName), windows.companyName, values.getApplicationFileVersion(windows.fileVersion),
+            values.getApplicationFileVersion(windows.productVersion)};
+}
+
+std::string editor::Exporter::appleVersion(const std::string& versionName) {
+    const ProjectSettings& values = settings->settings();
+    const std::string version = ProjectSettings::toAppleVersion(values.getApplicationVersion(versionName));
+    // an app shipped by an editor that wrote 1.0 whatever Player > Version said
+    if (versionName.empty() && version.rfind("0", 0) == 0)
+        warn("W-APPLE-VERSION-BELOW-1", "This build's version is " + version + " (Player > Version). Earlier editors shipped it as 1.0 when Version Name was empty, "
+             "and the App Store takes no lower version for the same app: if a 1.0 is out, set Project Settings > " +
+             std::string(config.platform == BuildPlatform::IOS ? "iOS" : "macOS") + " > Version Name to a higher one");
+    return version;
 }
 
 std::string editor::Exporter::windowsSigningBlocker() const {
@@ -1309,11 +1323,11 @@ bool editor::Exporter::finalizeMacOS() {
     const fs::path bundle = stagingDir / (app + ".app");
     platform::MacBundleSettings macBundle;
     const MacOSProjectSettings& mac = settings->settings().getMacOSProjectSettings();
-    macBundle.bundleName = mac.applicationName.empty() ? project->getName() : mac.applicationName;
+    macBundle.bundleName = settings->settings().getApplicationName(mac.applicationName);
     macBundle.executable = app;
     macBundle.bundleIdentifier = mac.bundleIdentifier.empty() ? "com.jasperengine." + app : mac.bundleIdentifier;
-    macBundle.version = mac.versionName.empty() ? "1.0" : mac.versionName;
-    macBundle.build = mac.buildNumber.empty() ? "1" : mac.buildNumber;
+    macBundle.version = appleVersion(mac.versionName);
+    macBundle.build = ProjectSettings::toAppleVersion(settings->settings().getApplicationBuild(mac.buildNumber));
     macBundle.highDpi = mac.highDpi;
     fs::path icon = mac.icon.empty() ? settings->settings().getWindowIcon() : mac.icon;
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
@@ -1580,22 +1594,29 @@ bool editor::Exporter::finalizeAndroid() {
     return true;
 }
 
-bool editor::Exporter::finalizeIOS() {
-    setProgressRaw("Writing the Xcode project...", 0.9f);
+platform::IosProjectSettings editor::Exporter::iosProjectSettings() {
     platform::IosProjectSettings xcode;
     const IOSProjectSettings& ios = settings->settings().getIOSProjectSettings();
     xcode.appName = getAppName();
-    xcode.displayName = ios.applicationName.empty() ? project->getName() : ios.applicationName;
+    xcode.displayName = settings->settings().getApplicationName(ios.applicationName);
     xcode.bundleIdentifier = applicationId();
-    xcode.version = ios.versionName.empty() ? "1.0" : ios.versionName;
-    xcode.build = ios.buildNumber.empty() ? "1" : ios.buildNumber;
+    xcode.version = appleVersion(ios.versionName);
+    xcode.build = ProjectSettings::toAppleVersion(settings->settings().getApplicationBuild(ios.buildNumber));
     xcode.teamId = ios.teamId;
     xcode.exportMethod = ios.exportMethod;
     xcode.hideStatusBar = ios.hideStatusBar;
+    xcode.hideHomeIndicator = ios.hideHomeIndicator;
+    xcode.highRefreshRate = ios.supportsHighRefreshRate;
     xcode.presentation = settings->settings().getPresentationSettings();
     fs::path icon = ios.icon.empty() ? settings->settings().getWindowIcon() : ios.icon;
     if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
     xcode.iconPng = icon;
+    return xcode;
+}
+
+bool editor::Exporter::finalizeIOS() {
+    setProgressRaw("Writing the Xcode project...", 0.9f);
+    platform::IosProjectSettings xcode = iosProjectSettings();
     xcode.runtimeDir = player->dir / "ios";
     xcode.projectDir = stagingDir / getAppName();
     xcode.simulator = config.iosSimulator;

@@ -59,7 +59,10 @@ vol:paint(VoxelShape.sphere(center, 2), {material = 3, weight = 1, falloff = 0.5
 
 A call applies at once, or returns `r.ok == false` with `r.error` and changes nothing: `out_of_bounds`,
 `invalid_shape`, `invalid_material`, `missing_asset`, `budget_exceeded`, `not_loaded`. The values are absolute,
-not rates. One call has a budget (High 2 M samples, Medium 1 M, Low 256 k), so a big explosion is several calls.
+not rates. One call covers at most 2,000,000 samples (the shape's box, at the volume's voxel size) on every
+platform and quality; a refused call writes one line per volume in the log. A dig of about 2,000,000 samples takes
+roughly 100 ms on one desktop core, and a phone or a browser can take several times that: split a very large dig
+into smaller ones over a few frames.
 
 Other shapes:
 

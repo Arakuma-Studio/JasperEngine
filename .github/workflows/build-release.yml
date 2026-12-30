@@ -33,6 +33,18 @@ on:
         description: stop at a complete draft
         type: boolean
         default: false
+    # whether each editor was uploaded (success, or nothing): a release that failed before its editors has none for the
+    # nightly's archive jobs, one that failed after them has
+    outputs:
+      editor_linux:
+        description: the outcome of the Linux editor's upload
+        value: ${{ jobs.editor-linux.outputs.uploaded }}
+      editor_windows:
+        description: the outcome of the Windows editor's upload
+        value: ${{ jobs.editor-windows.outputs.uploaded }}
+      editor_macos:
+        description: the outcome of the macOS editor's upload
+        value: ${{ jobs.editor-macos.outputs.uploaded }}
     # the macOS editor's Developer ID signing and notarization (tools/ci/macos.sh package); without
     # them (a fork) it is signed ad-hoc
     secrets:
@@ -471,7 +483,10 @@ jobs:
     needs: [players-linux, players-web, players-android, players-windows, players-apple]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # It downloads 17.6 GB of player archives, then 32 GB of engine library archives: 5 to 7 min on five nights of
+    # late December, 7 to 10 min the job. On 12-29 and 12-30 a file came at 8 to 11 MB/s (18 to 37 before), and 15 min
+    # cut the job with only the two 6.7 GB macOS archives still to come: about 22 min at that speed. Twice that (#1756)
+    timeout-minutes: 45
     env:
       JASPER_CI_REPRO: python3 tools/ci/check_enginelib.py --android-abis "arm64-v8a armeabi-v7a x86_64" <player and engine library archives> && python3 tools/players/write_hashes.py <player and engine library archives> --version ${{ inputs.version }}
     steps:
@@ -521,6 +536,8 @@ jobs:
     needs: [check-inputs, player-hashes]
     runs-on: ${{ fromJSON(needs.check-inputs.outputs.runs_on)['release-editor-linux'] || 'ubuntu-latest' }}
     timeout-minutes: 150
+    outputs:
+      uploaded: ${{ steps.upload.outcome }}
     env:
       JASPER_CI_REPRO: JASPERENGINE_VERSION=${{ inputs.version }} SKIP_ENGINE=1 tools/build.sh linux && tools/ci/package-linux.sh ${{ inputs.version }}
     steps:
@@ -562,7 +579,8 @@ jobs:
             dist/JasperEngine-${{ inputs.version }}-linux-x86_64.zip
           if-no-files-found: error
           retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: editor-linux-install
           path: build/editor-linux-install.tar
@@ -579,6 +597,8 @@ jobs:
     needs: [check-inputs, player-hashes]
     runs-on: ${{ fromJSON(needs.check-inputs.outputs.runs_on)['release-editor-windows'] || 'windows-latest' }}
     timeout-minutes: 180
+    outputs:
+      uploaded: ${{ steps.upload.outcome }}
     defaults:
       run:
         shell: bash
@@ -626,7 +646,8 @@ jobs:
         run: tools/ci/windows.sh package "$JASPERENGINE_VERSION"
       - name: Launch check (the zip's jasperengine-editor-cmd)
         run: tools/ci/windows.sh check-cli "dist/JasperEngine-$JASPERENGINE_VERSION-windows-x64.zip"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets-windows
           path: dist/JasperEngine-${{ inputs.version }}-windows-x64.zip
@@ -643,6 +664,8 @@ jobs:
     needs: [check-inputs, player-hashes]
     runs-on: ${{ fromJSON(needs.check-inputs.outputs.runs_on)['release-editor-macos'] || 'macos-latest' }}
     timeout-minutes: 240
+    outputs:
+      uploaded: ${{ steps.upload.outcome }}
     env:
       ARCHS: universal
       EDITOR_TESTS: '0'
@@ -690,7 +713,8 @@ jobs:
         run: tools/ci/macos.sh signing-cleanup
       - name: Launch check (the zip's signed app)
         run: tools/ci/macos.sh check-cli "dist/JasperEngine-$JASPERENGINE_VERSION-macos-universal.zip"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-assets-macos
           path: |

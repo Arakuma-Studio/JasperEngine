@@ -26,6 +26,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -268,6 +269,36 @@ TEST_F(RmlFontEffectsTest, EffectPagePixels){
         EXPECT_EQ(vertex.colour.green, 0);
         EXPECT_EQ(vertex.colour.alpha, 255);
     }
+}
+
+// A distance effect's texture is made from its page's, asked for while it is being made (RmlFontEngine::variantTexture): the
+// render manager's list of callback textures may grow, and so move, under the callback that is running.
+TEST_F(RmlFontEffectsTest, ATextureMadeWhileTheListGrowsIsKept){
+    const Rml::byte pixel[4] = {255, 255, 255, 255};
+    const Rml::Vector2i size(1, 1);
+    std::vector<std::unique_ptr<Rml::CallbackTextureSource>> pages;
+    for (int i = 0; i < 200; i++){
+        pages.emplace_back(new Rml::CallbackTextureSource([&](const Rml::CallbackTextureInterface& texture){
+            return texture.GenerateTexture(Rml::Span<const Rml::byte>(pixel, 4), size);
+        }));
+    }
+    int made = 0;
+    const std::string captured(200, 'x');   // on the heap: read after the list moved
+    size_t capturedLength = 0;
+    Rml::CallbackTextureSource variant([&, captured](const Rml::CallbackTextureInterface& texture){
+        made++;
+        for (const auto& page : pages)
+            EXPECT_EQ(page->GetTexture(texture.GetRenderManager()).GetDimensions(), size);
+        capturedLength = captured.size();
+        return texture.GenerateTexture(Rml::Span<const Rml::byte>(pixel, 4), size);
+    });
+
+    const Rml::Texture texture = variant.GetTexture(context->GetRenderManager());
+    EXPECT_EQ(texture.GetDimensions(), size);
+    EXPECT_EQ(texture.GetDimensions(), size);
+    EXPECT_EQ(made, 1) << "the texture went into the list's old entries: it is made again, and the first one leaks";
+    EXPECT_EQ(capturedLength, captured.size());
+    EXPECT_EQ(recording.getLiveTextureCount(), pages.size() + 1);
 }
 
 // S16: effect glyphs go into their pages in place (the renderer uploads the page again): no text is

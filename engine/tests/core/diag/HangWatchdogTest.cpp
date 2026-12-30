@@ -46,14 +46,19 @@ namespace HangWatchdogTest_cpp {
 using namespace jasperengine;
 using namespace jasperengine::diag;
 
-// Exported by the test binary so dladdr can name the interrupted main-thread frame.
+// The safety net of a wait for another thread: a test waits for what the thread did, not for a time. A
+// loaded machine can keep the watchdog's, which runs at a low priority, from the CPU for a second.
+constexpr double kSafetyNetMs = 10000.0;
+
+// Stalls until the report is taken: a shorter stall ends before a late capture, whose stack is then the
+// caller's. Exported by the test binary so dladdr can name the interrupted main-thread frame.
 #if defined(_MSC_VER)
 __declspec(noinline)
 #else
 __attribute__((noinline))
 #endif
 void stallFunctionOfTheTest(jobs::Event& reported) {
-    reported.waitFor(700.0);
+    reported.waitFor(kSafetyNetMs);
     std::atomic_signal_fence(std::memory_order_seq_cst);
 }
 
@@ -65,7 +70,7 @@ __attribute__((noinline)) void stallMaskedOfTheTest(jobs::Event& reported) {
     sigfillset(&all);
     for (int fault : {SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT, SIGTRAP}) sigdelset(&all, fault);
     pthread_sigmask(SIG_BLOCK, &all, &previous);
-    reported.waitFor(10000.0);
+    reported.waitFor(kSafetyNetMs);
     pthread_sigmask(SIG_SETMASK, &previous, nullptr);
 }
 #endif
@@ -170,7 +175,7 @@ TEST(HangWatchdog, InjectedStallReports) {
     heartbeat();
     const HealthSnapshot alive = watchdog::health();
     sampled.set();
-    recovered.waitFor(1000.0);
+    recovered.waitFor(kSafetyNetMs);
     watchdog::stop();
 
     ASSERT_EQ(reports.size(), 1u);
@@ -336,7 +341,7 @@ TEST(HangWatchdog, ReportsJobOccupancy) {
     b.name = "occupancy job B";
     auto first = system.submit(block, a);
     auto second = system.submit(block, b);
-    const bool bothRunning = occupied.waitFor(1000.0);
+    const bool bothRunning = occupied.waitFor(kSafetyNetMs);
     std::vector<HangReport> reports;
     {
         ManualWatchdog dog;

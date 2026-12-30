@@ -56,6 +56,10 @@
 	<string>12.0</string>
 	<key>UIStatusBarHidden</key>
 	{{STATUS_BAR_HIDDEN}}
+	<key>JasperHideHomeIndicator</key>
+	{{HOME_INDICATOR_HIDDEN}}
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	{{HIGH_REFRESH_RATE}}
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<false/>
 	<key>UISupportedInterfaceOrientations</key>

@@ -261,6 +261,11 @@ class EngineLibsOverride(unittest.TestCase):
         verdict, why = pi.gate_verdict({j: "skipped" for j in jobs} | {"mcp": "success"}, {}, jobs, "mcp", files)
         self.assertIsNone(verdict)
         self.assertEqual(pi.next_gate(gate, verdict, why, "3", "c" * 40)["clean"], 10)
+        # but not one whose release stopped before the editors: the archive jobs are skipped then too
+        for result in ("failure", "cancelled"):
+            stopped = {j: "skipped" for j in jobs} | {"mcp": "success", "release": result}
+            verdict, why = pi.gate_verdict(stopped, {}, jobs, "mcp", files)
+            self.assertIs(verdict, False, why)
         # the history keeps the newest GATE_HISTORY nights
         for i in range(pi.GATE_HISTORY + 5):
             gate = pi.next_gate(gate, True, "x", str(i), "d" * 40)
