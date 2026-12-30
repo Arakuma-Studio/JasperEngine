@@ -122,6 +122,7 @@ void MeshSystem::refitTerrainNodes(TerrainComponent& terrain, int rectX, int rec
     for (int root = 0; root < terrain.rootGridSize * terrain.rootGridSize; root++) {
         refitTerrainNode(terrain, terrain.grid[root], rectX, rectY, rectW, rectH, data.getWidth(), data.getHeight(), widen);
     }
+    terrain.needUpdateNodes = true;
 }
 
 void MeshSystem::flushTerrainEdit(TerrainComponent& terrain, double nowSeconds) {

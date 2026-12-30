@@ -1,15 +1,20 @@
 {
-  "description": "tools/test-projects/terrain-edit (WEB_PROJECT=terrain-edit tools/build.sh web): T1 AC5, TerrainGolden's op sequences on a fixed seed map, hashed in wasm. The digest below is pinned from the native core suite (TerrainGolden.Hashes checks it matches golden/op_hashes.json), so this gate fails when a kernel's bytes differ from x86-64. AC37: the canvas is the terrain's green when an edit of a 4097 x 4097 height map reached the GPU, the sky's red when it did not.",
+  "description": "tools/test-projects/terrain-edit (WEB_PROJECT=terrain-edit tools/build.sh web): T1 AC5, TerrainGolden's op sequences on a fixed seed map, hashed in wasm. The digest below is pinned from the native core suite (TerrainGolden.Hashes checks it matches golden/op_hashes.json), so this gate fails when a kernel's bytes differ from x86-64. AC37: the canvas is the terrain's green (its linear 0.157, 0.784, 0.353 as sRGB) once an edit of a 4097 x 4097 height map is drawn, the sky's red when it is not.",
   "rgb": [
-    40,
-    200,
-    90
+    110,
+    229,
+    160
   ],
   "tolerance": 40,
+  "seconds": 10,
   "isolated": true,
   "console": [
     {
       "text": "[gate] terrain-edit 7dab692baeaa2627",
+      "level": "log"
+    },
+    {
+      "text": "[gate] the edit has arrived",
       "level": "log"
     }
   ]

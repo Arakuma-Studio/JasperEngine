@@ -319,8 +319,10 @@ Our own precedents, in preference to anything else: `edit_graph` (ops, `dry_run`
   kernels call `noise::compat` if T2 has landed; whichever of T1 and T2 lands second deletes the
   header (T2 R36, N13). No `TODO`, no dead path.
 - **R23** A map edit does not rebuild the terrain. Height edits refit the node ranges overlapping the
-  dirty rectangle and their ancestors (`MeshSystemTerrainEdit.cpp`), keep `heightMapLoaded` true, and
-  bump a new `TerrainComponent::surfaceRevision`. `SplineSystem.cpp:713`, `MeshTriangles.cpp:162` and
+  dirty rectangle and their ancestors (`MeshSystemTerrainEdit.cpp`), keep `heightMapLoaded` true,
+  have the main camera select its nodes again (`needUpdateNodes`: a still camera culled them at their
+  old heights; `TerrainEditGpu.GroundRaisedIntoAStillViewIsDrawn`), and bump a new
+  `TerrainComponent::surfaceRevision`. `SplineSystem.cpp:713`, `MeshTriangles.cpp:162` and
   foliage read the revision. During a stroke the revision advances at most 4 times a second, and
   always at the end. `set_terrain_maps`, property changes and structural changes keep the full
   rebuild.

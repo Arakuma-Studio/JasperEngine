@@ -79,7 +79,17 @@ JASPERENGINE_INIT void init(){
 
     Engine::onUpdate.add("terrainEditGate", [](){
         static int drawn = 0;
-        if (drawn > 10 || !scene.getSystem<RenderSystem>()->isAllLoaded()) return;
+        static int whole = 0;
+        if (drawn > 10){
+            // a large edit arrives over several frames: the gate takes its picture after this line
+            const TerrainComponent& terrain = ground->getComponent<TerrainComponent>();
+            if (!terrain.editState || !terrain.editState->runtimeDetached) return;
+            for (const TerrainEditState::Upload& upload : terrain.editState->uploads)
+                if (!upload.dirty.empty()) return;
+            if (++whole == 3) Log::print("[gate] the edit has arrived");
+            return;
+        }
+        if (!scene.getSystem<RenderSystem>()->isAllLoaded()) return;
         // once the flat ground has been drawn from its texture: the edit has to reach that one
         if (++drawn <= 10) return;
         TerrainComponent& terrain = ground->getComponent<TerrainComponent>();

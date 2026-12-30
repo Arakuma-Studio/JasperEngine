@@ -6,6 +6,7 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "component/CameraComponent.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "object/Camera.h"
@@ -218,6 +219,7 @@ TEST(TerrainEditGpu, RectanglesOfAMapReadBack){
 // normal map (T3 R14) too, which each edit bakes again
 TEST(TerrainEditGpu, UploadMatchesFreshLoad){
     JASPER_REQUIRE_GPU();
+    GpuEnvironment::setView(160, 90, 160, 90, Scaling::STRETCH);
     TempDir dir;
     for (const bool macroNormal : {false, true}){
         SCOPED_TRACE(macroNormal ? "Macro Normal" : "vertex normals");
@@ -252,6 +254,28 @@ TEST(TerrainEditGpu, UploadMatchesFreshLoad){
         ASSERT_TRUE(settled(fresh));
         EXPECT_LT(editGpuDifference(editGpuTarget(), afterEdit), 0.1) << "what the edit drew is what a fresh load of the map draws";
     }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// Ground outside the view raised into it: the nodes are selected again though the camera is still, so what
+// is drawn is what the camera draws once it moves
+TEST(TerrainEditGpu, GroundRaisedIntoAStillViewIsDrawn){
+    JASPER_REQUIRE_GPU();
+    GpuEnvironment::setView(160, 90, 160, 90, Scaling::STRETCH);
+    TempDir dir;
+    EditGpuStage stage(dir, "terrain-raise-into-view", std::vector<uint16_t>((size_t)EDIT_GPU_MAP * EDIT_GPU_MAP, 2000));
+    // level, over the ground: what lies near the camera is below its view
+    stage.camera.setPosition(0.0f, 1.5f, 3.9f);
+    stage.camera.setTarget(0.0f, 1.5f, 0.0f);
+    ASSERT_TRUE(stage.settle());
+    const std::vector<uint8_t> flat = editGpuTarget();
+    ASSERT_TRUE(stage.raise(0.0f, 0.0f, 3.5f, 2.5f));
+    ASSERT_TRUE(stage.settle());
+    const std::vector<uint8_t> still = editGpuTarget();
+    ASSERT_GT(editGpuDifference(still, flat), 1.0) << "the hill shows";
+    stage.camera.getComponent<CameraComponent>().needUpdate = true;
+    GpuEnvironment::drawFrames(4);
+    EXPECT_LT(editGpuDifference(editGpuTarget(), still), 0.1) << "nothing of the hill was missing before the camera moved";
     EXPECT_NO_ENGINE_ERRORS();
 }
 
