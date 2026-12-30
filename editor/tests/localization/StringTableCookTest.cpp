@@ -101,6 +101,54 @@ TEST(StringTableCook, CookedLookupMatchesJson) {
     EXPECT_TRUE(hasWarning(narrowed, "W-L10N-LANGUAGE-DROPPED"));
 }
 
+// A character of a shipped language's texts that no font of the game has is an empty box: one
+// warning per language, until a font with it is a Language Font, the Default Font or a font a
+// scene names
+TEST(StringTableCook, CharactersNoFontHasAreAWarning) {
+    const auto japanese = [](const jasperengine::test::TempDir& dir) {
+        dir.write("assets/l10n/ui.stringtable",
+            R"({"format": "jasperengine.stringtable", "version": 1, "guid": "1", "namespace": "ui", "source_language": "en",)"
+            R"( "entries": [{"key": "play", "text": "Play\u200b"}]})");
+        st::StringTableSet set;
+        std::string error;
+        ASSERT_TRUE(st::loadSet(dir.path(), dir.path() / "assets" / "l10n" / "ui.stringtable", set, error)) << error;
+        // U+3042 U+3044: hiragana, in the fixture font
+        ASSERT_TRUE(st::applyOps(set, st::Json::parse(R"([{"op": "add_language", "language": "ja"},
+            {"op": "set", "key": "play", "language": "ja", "text": "\u3042\u3044"}])"), error)) << error;
+        ASSERT_TRUE(st::commitSet(nullptr, nullptr, set, "Translate", &error)) << error;
+    };
+    const auto lines = [](const st::CookResult& result) {
+        std::vector<std::string> out;
+        for (const std::string& w : result.warnings) if (w.rfind("W-L10N-MISSING-GLYPHS", 0) == 0) out.push_back(w);
+        return out;
+    };
+    jasperengine::test::TempDir dir;
+    ASSERT_NO_FATAL_FAILURE(japanese(dir));
+    const fs::path out = dir.path() / "export" / "assets";
+    LocalizationSettings settings;
+    std::vector<std::string> found = lines(st::cookLocalization(dir.path(), settings, out));
+    ASSERT_EQ(found.size(), 1u) << "ja alone: the engine font has the English texts\n" << ::testing::PrintToString(found);
+    EXPECT_NE(found[0].find("ja: "), std::string::npos) << found[0];
+    EXPECT_NE(found[0].find("(U+3042), "), std::string::npos) << found[0];
+    EXPECT_NE(found[0].find("(first in \"ui.play\")"), std::string::npos) << found[0];
+
+    // a font file nothing names is no font of the game
+    fs::create_directories(dir.path() / "assets" / "fonts");
+    fs::copy_file(fs::path(JASPER_TEST_REPO_DIR) / "engine" / "tests" / "core" / "titleart" / "fonts" / "Stick-Regular.ttf",
+                  dir.path() / "assets" / "fonts" / "My Kana.ttf");
+    EXPECT_EQ(lines(st::cookLocalization(dir.path(), settings, out)).size(), 1u);
+
+    settings.fonts["ja"] = {"fonts/My Kana.ttf"};
+    EXPECT_TRUE(lines(st::cookLocalization(dir.path(), settings, out)).empty()) << "a Language Font";
+    settings.fonts.clear();
+    settings.fonts["ko"] = {"fonts/My Kana.ttf"};
+    EXPECT_EQ(lines(st::cookLocalization(dir.path(), settings, out)).size(), 1u) << "another language's font";
+    settings.fonts.clear();
+    EXPECT_TRUE(lines(st::cookLocalization(dir.path(), settings, out, 0, nullptr, "fonts/My Kana.ttf")).empty()) << "the Default Font";
+    dir.write("assets/ui/menu.css", "@font-face { font-family: Kana; src: url(\"../fonts/My%20Kana.ttf\"); }\n");
+    EXPECT_TRUE(lines(st::cookLocalization(dir.path(), settings, out)).empty()) << "a font a style names";
+}
+
 TEST(StringTableCook, HashCollisionIsAnExportError) {
     // two keys of one table with one hash: an export error naming both (forced: one key twice)
     jasperengine::test::TempDir dir;
