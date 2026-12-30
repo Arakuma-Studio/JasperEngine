@@ -3458,6 +3458,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (web.hideEmscriptenUI != defaultWeb.hideEmscriptenUI) webNode["hideEmscriptenUI"] = web.hideEmscriptenUI;
         encodeStringList(webNode, "scriptUrls", web.scriptUrls);
         if (web.viewportFitCover != defaultWeb.viewportFitCover) webNode["viewportFitCover"] = web.viewportFitCover;
+        if (web.transparentCanvas != defaultWeb.transparentCanvas) webNode["transparentCanvas"] = web.transparentCanvas;
         if (webNode.size() != 0) root["web"] = webNode;
     }
 
@@ -4733,6 +4734,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         if (webNode["hideEmscriptenUI"].IsDefined()) web.hideEmscriptenUI = YamlNumbers::as<bool>(webNode["hideEmscriptenUI"]);
         web.scriptUrls = decodeStringList(webNode["scriptUrls"]);
         if (webNode["viewportFitCover"].IsDefined()) web.viewportFitCover = YamlNumbers::as<bool>(webNode["viewportFitCover"]);
+        if (webNode["transparentCanvas"].IsDefined()) web.transparentCanvas = YamlNumbers::as<bool>(webNode["transparentCanvas"]);
     }
 
     if (node["linux"] && node["linux"].IsMap()) {

@@ -6579,6 +6579,12 @@ const char* editor::Exporter::webNativeStub() {
            "emit: function(p, e, d) { this._pendingEvents.push([p, e, d]); }};</script>";
 }
 
+std::string editor::Exporter::webSettingsScript(const WebProjectSettings& web) {
+    std::string values;
+    if (web.transparentCanvas) values += "transparentCanvas: true";
+    return values.empty() ? std::string() : "<script>window.jasperengineWeb = {" + values + "};</script>\n";
+}
+
 std::vector<std::string> editor::Exporter::webNativePluginFiles(const fs::path& webPluginsDir) {
     std::vector<std::string> files;
     std::error_code ec;
@@ -6655,7 +6661,7 @@ bool editor::Exporter::writeExportSettingsScript(std::string& cmakeContent) {
     std::erase_if(folderFiles, [](const std::string& file) { return file.find(';') != std::string::npos; });
     std::vector<std::string> pageFiles = nativeFiles;
     pageFiles.insert(pageFiles.end(), folderFiles.begin(), folderFiles.end());
-    value("native_scripts", webNativeScripts(web.scriptUrls, pageFiles));
+    value("native_scripts", webSettingsScript(web) + webNativeScripts(web.scriptUrls, pageFiles));
     // first in <head>, always: web.head_include snippets and plugin scripts may register before
     // the engine starts (it adopts what they queued)
     value("native_stub", webNativeStub());

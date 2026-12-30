@@ -1426,7 +1426,7 @@ Entities are plain integers (`0` = none).
 | `getEntityList()`, `getLastEntity()`, `isParentOf(a, b)`, `findOldestParent(e)` | |
 | `createEntity()`, `destroyEntity(e)` | low level; prefer `GameObject(self.scene)` / `GameObject.destroy` |
 | `camera` | rw property, Entity of the active camera (also when it is disabled: `Camera(scene, scene.camera).rendering` says whether it renders); `setCamera(cameraWrapperOrEntity)` |
-| `backgroundColor` (Vector4, rw); `setBackgroundColor(r,g,b[,a])` | |
+| `backgroundColor` (Vector4, rw); `setBackgroundColor(r,g,b[,a])` | the alpha only counts on the web with Project Settings > Web > Transparent Canvas (`web.transparent_canvas`): the page shows through |
 | `gravity2D` (Vector2, rw); `setGravity2D(x, y)` | |
 | `gravity3D` (Vector3, rw); `setGravity3D(x, y, z)` | |
 | `physicsInterpolation` (bool, rw) | bodies drawn between their last two fixed steps (default true); the scene setting `physics_interpolation` |

@@ -1483,8 +1483,8 @@ bool editor::Exporter::finalizeWeb() {
         }
     }
     // a development page reports its log to the editor that serves it (R11); a release page carries no reporter
-    const std::string headInclude = config.developmentBuild || config.buildType == "Debug" ? web.headInclude + "\n" + platform::webDevelopmentReporter()
-                                                                                         : web.headInclude;
+    const std::string headInclude = webSettingsScript(web) + web.headInclude +
+                                    (config.developmentBuild || config.buildType == "Debug" ? "\n" + platform::webDevelopmentReporter() : std::string());
     page = composeWebPage(page, settings->settings().getApplicationName(web.applicationName), headInclude, web.resizeCanvasToWindow,
                           web.hideEmscriptenUI, true,
                           settings->settings().getCanvasWidth(), settings->settings().getCanvasHeight(), threads, webNativeScripts(web.scriptUrls, nativeFiles));

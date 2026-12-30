@@ -574,6 +574,12 @@ void JasperEngineWeb::hideVirtualKeyboard(){
     jasper_ime_focus(0);
 }
 
+// Project Settings > Web, which the exported page's head holds (Exporter::webSettingsScript)
+EM_JS(int, jasper_web_transparent_canvas, (), {
+    var web = window.jasperengineWeb;
+    return web && web.transparentCanvas ? 1 : 0;
+});
+
 JasperEngineWeb::JasperEngineWeb(){
 
 }
@@ -735,7 +741,9 @@ int JasperEngineWeb::init(int argc, char **argv){
 
     EmscriptenWebGLContextAttributes attr;
     emscripten_webgl_init_context_attributes(&attr);
-    attr.alpha = true;
+    // solid, as the other platforms' windows are: a canvas with alpha shows the page through a
+    // background colour with an alpha below 1
+    attr.alpha = jasper_web_transparent_canvas() != 0;
     attr.depth = true;
     attr.stencil = true;
     attr.antialias = true;

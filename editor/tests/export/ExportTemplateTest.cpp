@@ -101,6 +101,23 @@ TEST(ExportTemplate, WebPagesShowTheGamesIconWhileLoading) {
     EXPECT_NE(composed.find("#loading { display: none !important; }"), std::string::npos) << composed;
 }
 
+// Web > Transparent Canvas is kept with the project and reaches the engine through the page's head
+TEST(ExportTemplate, WebSettingsReachThePage) {
+    WebProjectSettings web;
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "") << "all defaults: nothing for the page to carry";
+    web.transparentCanvas = true;
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {transparentCanvas: true};</script>\n");
+
+    TestTempDir dir("web-settings");
+    TestTempDir::write(dir / "game/project.yaml", "name: WebSettings\nassetsDir: assets\nluaDir: scripts\nweb:\n  transparentCanvas: true\n");
+    Project project;
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir / "game", false));
+    EXPECT_TRUE(project.settings().getWebProjectSettings().transparentCanvas);
+    ASSERT_TRUE(project.saveProjectFile());
+    EXPECT_NE(TestTempDir::read(dir / "game/project.yaml").find("transparentCanvas: true"), std::string::npos);
+}
+
 // An Android Compile build ships its shaders as the prebuilt player's .sdat files, at the assets'
 // shaders/ (shader://), and its library embeds none (a library's read-only data is stored
 // uncompressed in the package, once per ABI). The tree holds one export's shaders whichever came

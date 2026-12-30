@@ -1260,6 +1260,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_webResizeCanvasToWindow = web.resizeCanvasToWindow;
     m_webHideEmscriptenUI = web.hideEmscriptenUI;
     m_webViewportFitCover = web.viewportFitCover;
+    m_webTransparentCanvas = web.transparentCanvas;
 
     const LinuxProjectSettings& linuxSettings = project->settings().getLinuxProjectSettings();
     snprintf(m_linuxApplicationNameBuffer, sizeof(m_linuxApplicationNameBuffer), "%s", linuxSettings.applicationName.c_str());
@@ -5632,6 +5633,15 @@ void ProjectSettingsWindow::drawWebSettings() {
         endSettingsRow("Adds viewport-fit=cover to the page's viewport: on phones the page reaches under the notch and the "
                        "safe area comes from env(safe-area-inset-*) (Screen.safeArea, the Safe Area component).");
     }
+
+    if (settingsui::beginRow("web.transparent_canvas")) {
+        if (projectBeginSettingsRow("Transparent Canvas", m_webTransparentCanvas)) {
+            m_webTransparentCanvas = false;
+        }
+        ImGui::Checkbox("##WebTransparentCanvas", &m_webTransparentCanvas);
+        endSettingsRow("The web page shows through where the scene's background colour has an alpha below 1. Off: the game is "
+                       "solid, as in the editor and on every other platform.");
+    }
 }
 
 void ProjectSettingsWindow::drawLinuxSettings() {
@@ -7594,6 +7604,7 @@ bool ProjectSettingsWindow::applySettings() {
     web.hideEmscriptenUI = m_webHideEmscriptenUI;
     web.scriptUrls = nonEmpty(m_webScriptUrls);
     web.viewportFitCover = m_webViewportFitCover;
+    web.transparentCanvas = m_webTransparentCanvas;
 
     LinuxProjectSettings& linuxSettings = m_project->settings().getLinuxProjectSettings();
     applyOverride(linuxSettings.applicationName, m_linuxApplicationNameBuffer, inheritedName);

@@ -1772,6 +1772,7 @@ std::vector<Setting> mcpSettingsTable() {
                             [](Project& p) -> std::vector<std::string>& { return p.settings().getWebProjectSettings().scriptUrls; },
                             [](const std::string& v) { return v.find_first_of("<>\"") != std::string::npos ? std::string("is not a URL") : std::string(); }));
         add(boolField("web.viewport_fit_cover", "Page viewport-fit=cover: canvas under the notch, safe area from env().", [](Project& p) -> bool& { return p.settings().getWebProjectSettings().viewportFitCover; }));
+        add(boolField("web.transparent_canvas", "The page shows through a background colour whose alpha is below 1 (web only).", [](Project& p) -> bool& { return p.settings().getWebProjectSettings().transparentCanvas; }));
         add(stringSetting("linux.application_name", "Linux .desktop name override.", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().applicationName; }));
         add(stringSetting("linux.comment", "Linux .desktop comment.", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().comment; }));
         add(stringSetting("linux.categories", "Linux .desktop categories (e.g. Game;).", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().categories; }));
@@ -5393,6 +5394,7 @@ const Placement placements[] = {
     {"web.resize_canvas_to_window", "Player", "Web", "Resize Canvas To Window", "web"},
     {"web.hide_emscripten_ui", "Player", "Web", "Hide Emscripten UI", "web"},
     {"web.viewport_fit_cover", "Player", "Web", "Viewport Fit Cover", "web safe area notch viewport-fit env safe-area-inset"},
+    {"web.transparent_canvas", "Player", "Web", "Transparent Canvas", "web alpha see-through background page overlay"},
     {"linux.application_name", "Player", "Linux", "App Name", "linux desktop"},
     {"linux.comment", "Player", "Linux", "Comment", "linux desktop"},
     {"linux.categories", "Player", "Linux", "Categories", "linux desktop"},

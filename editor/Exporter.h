@@ -1121,6 +1121,9 @@ namespace jasperengine::editor {
         // file names in name order, and the <script> tags of web.script_urls then of those files
         // (served from plugins/ next to the page)
         static const char* webNativeStub();
+        // the <script> that hands the engine what it reads of Project Settings > Web when it starts
+        // (window.jasperengineWeb, JasperEngineWeb.cpp), "" when all of it is the default
+        static std::string webSettingsScript(const WebProjectSettings& web);
         static std::vector<std::string> webNativePluginFiles(const fs::path& webPluginsDir);
         // the drop-in plugin folders' web/*.js below plugins/native (nativeRoot): "AdsKit/ads.js",
         // in plugin-name order; the page loads them from plugins/<Name>/ after the flat ones

@@ -1,5 +1,5 @@
 {
-  "description": "tools/test-projects/web-pointer (WEB_PROJECT=web-pointer tools/build.sh web): S93 R2 on the web. Three drags pressed on the 640x360 canvas, which is smaller than the window: released off its left edge, released on the canvas, released past its bottom-right corner. Each release reaches the game once (the counter), the off-canvas ones clamped to the canvas. No pixel check: the scene is empty.",
+  "description": "tools/test-projects/web-pointer (WEB_PROJECT=web-pointer tools/build.sh web): S93 R2 on the web. Three drags pressed on the 640x360 canvas, which is smaller than the window: released off its left edge, released on the canvas, released past its bottom-right corner. Each release reaches the game once (the counter), the off-canvas ones clamped to the canvas. The canvas is opaque: the page never shows through a background colour (Web > Transparent Canvas is off). No pixel check: the scene is empty.",
   "isolated": true,
   "drags": [
     {"from": [0.5, 0.5], "to": [-0.1, 0.5]},
@@ -14,5 +14,7 @@
     {"text": "[gate] down 0 at 320,180", "level": "log"},
     {"text": "[gate] up 3: button 0 at 640,360", "level": "log"}
   ],
-  "ordered": true
+  "ordered": true,
+  "eval": "'alpha ' + document.querySelector('canvas').getContext('webgl2').getContextAttributes().alpha",
+  "eval_expect": ["alpha false"]
 }
