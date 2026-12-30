@@ -156,10 +156,14 @@ Next to the table:
 
 ## Game view: Device simulation
 
-The Game view toolbar's **Device** menu: Auto, Low, Medium, High or Ultra, a platform family (Auto
-is Mobile while a phone is simulated, else Desktop) and a thermal state (This Machine, Nominal,
-Fair, Serious, Critical). In Play the chosen tier's overrides apply, from the chosen family's
-table. The Stats overlay shows the tier in effect, the family and the thermal state. Play's end
+The Game view toolbar's **Device** menu: Auto, Low, Medium, High or Ultra, a platform (Windows,
+macOS, Linux, Android, iOS or Web; Auto is the simulated phone's, else this computer's) and a thermal
+state (This Machine, Nominal, Fair, Serious, Critical). In Play the chosen tier's overrides apply, from
+the table of the platform's family. With no tier too, Play takes the quality the project gives that
+platform: shadow tier, Light Mode's Automatic, Atmosphere Quality, Foliage Quality and Distance,
+Terrain Quality, Mobile PBR Tier, HTML UI MSAA's Auto and Realtime 3D Quality (`Device::getQualityPlatform`;
+a game always reads its own platform). It is the platform's quality, not its GPU or speed. The Stats
+overlay shows the tier in effect, the platform and the thermal state. Play's end
 ends the simulation; the toolbar keeps its choice for the next Play.
 
 ## Thermal response

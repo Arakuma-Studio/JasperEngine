@@ -23,6 +23,9 @@ namespace {
     const char* const kDeviceThermalLabels[] = {"Nominal", "Fair", "Serious", "Critical"};
     const char* const kDeviceGroupNames[] = {"desktop", "mobile", "web"};
     const char* const kDeviceGroupLabels[] = {"Desktop", "Mobile", "Web"};
+    // Platform's order
+    const char* const kDevicePlatformNames[] = {"macos", "ios", "web", "android", "linux", "windows"};
+    const char* const kDevicePlatformLabels[] = {"macOS", "iOS", "Web", "Android", "Linux", "Windows"};
 
     const char* const kDeviceShadowNames[] = {"Low", "Medium", "High", "Ultra"};
     const char* const kDeviceLitNames[] = {"Standard", "High"};
@@ -135,6 +138,22 @@ bool DeviceNames::groupFromName(const char* name, DevicePlatformGroup& group){
 
 const char* DeviceNames::groupLabel(DevicePlatformGroup group){
     return kDeviceGroupLabels[std::clamp((int)group, 0, DEVICE_PLATFORM_GROUP_COUNT - 1)];
+}
+
+const char* DeviceNames::platform(Platform platform){
+    return kDevicePlatformNames[std::clamp((int)platform, 0, 5)];
+}
+
+bool DeviceNames::platformFromName(const char* name, Platform& platform){
+    int index = 0;
+    if (!name || !deviceNameIndex(kDevicePlatformNames, deviceLowerCase(name).c_str(), index))
+        return false;
+    platform = (Platform)index;
+    return true;
+}
+
+const char* DeviceNames::platformLabel(Platform platform){
+    return kDevicePlatformLabels[std::clamp((int)platform, 0, 5)];
 }
 
 // ---------------------------------------------------------------- the cells

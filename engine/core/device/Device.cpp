@@ -203,7 +203,7 @@ std::optional<DeviceTier> Device::pickTier(std::optional<DeviceTier> simulated, 
 
 void Device::applyTier(){
     const DeviceRunState& s = deviceRunState();
-    const DevicePlatformGroup group = s.simulation.group ? *s.simulation.group : QualityResolver::platformGroupOf((int)Engine::getPlatform());
+    const DevicePlatformGroup group = QualityResolver::platformGroupOf((int)getQualityPlatform());
     QualityResolver::setTier(pickTier(s.simulation.tier, s.setTier, s.configured, QualityResolver::getSettings().forcedTier[(size_t)group], s.detection));
     QualityResolver::setPlatformGroup(group);
 }
@@ -315,6 +315,11 @@ void Device::setSimulation(const DeviceSimulation& simulation){
 
 const DeviceSimulation& Device::getSimulation(){
     return deviceRunState().simulation;
+}
+
+Platform Device::getQualityPlatform(){
+    const std::optional<Platform>& simulated = deviceRunState().simulation.platform;
+    return simulated ? *simulated : Engine::getPlatform();
 }
 
 void Device::resetSession(){

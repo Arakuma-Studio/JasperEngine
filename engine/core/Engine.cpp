@@ -1292,7 +1292,7 @@ AtmosphereQuality Engine::getAtmosphereQualityDefault(Platform platform){
 }
 
 AtmosphereQuality Engine::getAtmosphereQualityDefault(){
-    return getAtmosphereQualityDefault(getPlatform());
+    return getAtmosphereQualityDefault(Device::getQualityPlatform());
 }
 
 void Engine::setAtmosphereQuality(AtmosphereQuality quality){
@@ -1337,7 +1337,7 @@ void Engine::setFoliageQuality(FoliageQuality quality){
 }
 
 FoliageQuality Engine::getFoliageQuality(){
-    return foliageQualityOverridden ? foliageQualityOverride : getFoliageQualityDefault(getPlatform());
+    return foliageQualityOverridden ? foliageQualityOverride : getFoliageQualityDefault(Device::getQualityPlatform());
 }
 
 void Engine::resetFoliageQuality(){
@@ -1375,7 +1375,7 @@ float Engine::getFoliageDistanceScaleDefault(Platform platform){
 }
 
 float Engine::getFoliageDistanceScaleDefault(){
-    return getFoliageDistanceScaleDefault(getPlatform());
+    return getFoliageDistanceScaleDefault(Device::getQualityPlatform());
 }
 
 void Engine::setFoliageDistanceScale(float scale){

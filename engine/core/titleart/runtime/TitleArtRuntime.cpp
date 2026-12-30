@@ -9,6 +9,7 @@
 #include "subsystem/TitleArtRuntime.h"
 
 #include "Engine.h"
+#include "device/Device.h"
 #include "device/QualityResolver.h"
 #include "io/Data.h"
 #include "texture/Texture.h"
@@ -466,16 +467,16 @@ float TitleArtRuntime::referenceScale(){
 int TitleArtRuntime::tierFor(const TitleArtLive& live, const std::string& qualityTier){
 #if defined(JASPERENGINE_TITLE_ART_3D) && JASPERENGINE_TITLE_ART_3D
     if (!live.has3D()) return 0;
-    const int platform = std::clamp((int)Engine::getPlatform(), 0, 5);
+    // the platform the editor's Game view simulates, else the running one
+    const Platform target = Device::getQualityPlatform();
+    const int platform = std::clamp((int)target, 0, 5);
     // the project's Realtime 3D Quality: the build's export wrote it; the editor's settings else
     TitleTier project = (TitleTier)std::clamp(TitleArtScheduler::get().settings().realtime3DTier[platform], 1, 3);
     titleCookedProjectTier(platform, project);
-    // the editor's Game view simulating another platform group (S56) takes that group's default
-    // (desktop High, mobile and web Low, as Android and HTML5)
-    const DevicePlatformGroup group = QualityResolver::getPlatformGroup();
-    if (group != QualityResolver::platformGroupOf(platform)) project = group == DevicePlatformGroup::Desktop ? TitleTier::High : TitleTier::Low;
     const std::optional<DeviceTier> device = QualityResolver::getTier();
-    const bool gles = Engine::getGraphicBackend() == GraphicBackend::GLES3;
+    // a simulated browser or Android phone runs OpenGL ES (Android's default graphics API)
+    const bool simulatedGles = target != Engine::getPlatform() && (target == Platform::Web || target == Platform::Android);
+    const bool gles = simulatedGles || Engine::getGraphicBackend() == GraphicBackend::GLES3;
     return (int)resolveTitleTier(qualityTier, project, device.has_value(), device.value_or(DeviceTier::High), gles);
 #else
     (void)live;

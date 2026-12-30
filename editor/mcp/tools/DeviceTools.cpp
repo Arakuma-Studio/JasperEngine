@@ -14,11 +14,13 @@
 #include "mcp/McpSchema.h"
 
 #include "Engine.h"
+#include "Platform.h"
 #include "Project.h"
 #include "device/Device.h"
 #include "device/GpuQuirks.h"
 #include "device/QualityResolver.h"
 #include "render/SystemRender.h"
+#include "window/DeviceProfiles.h"
 #include "window/GameWindow.h"
 
 #include <cmath>
@@ -42,7 +44,7 @@ Json deviceCellJson(DeviceOverride field, float value){
 Json deviceSimulationJson(const GameViewSettings& settings){
     return Json{
         {"tier", settings.deviceTier >= 0 ? Json(DeviceNames::tier((DeviceTier)settings.deviceTier)) : Json("auto")},
-        {"platform", settings.devicePlatform >= 0 ? Json(DeviceNames::group((DevicePlatformGroup)settings.devicePlatform)) : Json("auto")},
+        {"platform", settings.devicePlatform >= 0 ? Json(DeviceNames::platform((jasperengine::Platform)settings.devicePlatform)) : Json("auto")},
         {"thermal_state", settings.deviceThermal >= 0 ? Json(DeviceNames::thermal((ThermalState)settings.deviceThermal)) : Json("device")},
     };
 }
@@ -83,6 +85,7 @@ Json deviceInfoJson(McpContext& ctx, std::string& summary){
         {"tier_applied", applied},
         {"tier_source", source},
         {"platform", DeviceNames::group(group)},
+        {"quality_platform", DeviceNames::platform(Device::getQualityPlatform())},
         {"thermal_state", DeviceNames::thermal(Device::getThermalState())},
         {"thermal_response", DeviceNames::thermal(QualityResolver::getThermalResponse())},
         {"thermal_response_enabled", (bool)QualityResolver::getSettings().thermalResponse[(size_t)group]},
@@ -149,10 +152,13 @@ void setDeviceSimulationTool(const CallPtr& call){
     }
     if (args.contains("platform")){
         const std::string name = args.value("platform", "auto");
-        DevicePlatformGroup group;
+        const DeviceProfile* device = Platform::getSimulation().device;
+        jasperengine::Platform platform;
         if (name == "auto") settings.devicePlatform = -1;
-        else if (DeviceNames::groupFromName(name.c_str(), group)) settings.devicePlatform = (int)group;
-        else { call->fail("platform must be auto, desktop, mobile or web."); return; }
+        else if (name == "desktop") settings.devicePlatform = (int)Engine::getPlatform();
+        else if (name == "mobile") settings.devicePlatform = (int)(device ? profilePlatform(*device) : jasperengine::Platform::Android);
+        else if (DeviceNames::platformFromName(name.c_str(), platform)) settings.devicePlatform = (int)platform;
+        else { call->fail("platform must be auto, windows, macos, linux, android, ios, web, desktop (this computer) or mobile (the simulated phone's, else android)."); return; }
     }
     if (args.contains("thermal_state")){
         const std::string name = args.value("thermal_state", "device");
@@ -203,11 +209,11 @@ void registerDeviceTools(McpRegistry& registry){
         tool.title = "Set Device Simulation";
         tool.description =
             "Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play "
-            "(auto: none), the platform family whose table it reads (auto: mobile with a simulated phone) and the thermal "
+            "(auto: none), the platform whose quality defaults and tier table apply (auto: the simulated phone's) and the thermal "
             "state (device: the machine's). Applies at once while playing.";
         tool.inputSchema = object({
             {"tier", stringEnum("", {"auto", "low", "medium", "high", "ultra"})},
-            {"platform", stringEnum("", {"auto", "desktop", "mobile", "web"})},
+            {"platform", stringEnum("", {"auto", "windows", "macos", "linux", "android", "ios", "web", "desktop", "mobile"})},
             {"thermal_state", stringEnum("", {"device", "nominal", "fair", "serious", "critical"})},
         });
         tool.annotations.idempotent = true;
