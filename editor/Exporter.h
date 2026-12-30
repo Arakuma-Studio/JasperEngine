@@ -1115,7 +1115,10 @@ namespace jasperengine::editor {
         // a prebuilt web page: the markers filled, the head additions of the Compile shell, the loader tag
         static std::string composeWebPage(std::string page, const std::string& title, const std::string& headInclude, bool resize,
                                           bool hideUi, bool favicon, int canvasWidth, int canvasHeight, bool threads,
-                                          const std::string& nativeScripts = "");
+                                          const std::string& nativeScripts = "", bool viewportCover = false);
+        // a prebuilt Linux game's .desktop launcher entry (Project Settings > Linux)
+        static std::string composeDesktopEntry(const std::string& title, const std::string& comment, const std::string& categories,
+                                               const std::string& app, bool icon);
         // Web native plugins, the same for both build methods: the JasperNative stub (first in
         // <head>: scripts may register before the engine starts), the plugins/native/web/*.js
         // file names in name order, and the <script> tags of web.script_urls then of those files
