@@ -9015,29 +9015,18 @@ void editor::Project::keepProjectFile() {
 
 namespace {
 
-    // project.yaml's text with saveGame.folderId (and folderIdFromName), every other byte as it was; empty when
-    // the file has a form (a flow map) lines cannot be added to
-    std::string withSaveFolderId(const std::string& text, const std::string& id, bool fromName) {
-        const std::vector<std::string> lines = {"folderId: \"" + id + "\"\n", "folderIdFromName: true\n"};
-        const auto value = [&](const std::string& indent) { return indent + lines[0] + (fromName ? indent + lines[1] : std::string()); };
-        const std::string key = "saveGame:";
+    // project.yaml's text with these lines added at its end, every other byte as it was; empty when the file has a
+    // form (a flow map, one of the keys already there) they cannot be added to
+    std::string withRootKeys(const std::string& text, const std::vector<std::pair<std::string, std::string>>& added) {
         std::string out = text;
         if (!out.empty() && out.back() != '\n') out += '\n';
-        size_t at = out.compare(0, key.size(), key) == 0 ? 0 : out.find("\n" + key);
-        if (at == std::string::npos) {
-            out += key + "\n" + value("  ");
-        } else {
-            at = out.find('\n', at == 0 ? 0 : at + 1) + 1;
-            const size_t indent = out.find_first_not_of(' ', at);
-            out.insert(at, value(indent == std::string::npos || indent == at ? std::string("  ") : out.substr(at, indent - at)));
-        }
+        for (const auto& [key, value] : added) out += key + ": " + value + "\n";
         try {
             const YAML::Node before = YAML::Load(text);
             const YAML::Node after = YAML::Load(out);
-            const size_t added = before["saveGame"] ? 0 : 1;
-            const size_t settings = before["saveGame"] && before["saveGame"].IsMap() ? before["saveGame"].size() : 0;
-            if (after.IsMap() && after.size() == before.size() + added && after["saveGame"].IsMap() &&
-                after["saveGame"].size() == settings + (fromName ? 2 : 1) && after["saveGame"]["folderId"].as<std::string>("") == id) return out;
+            bool good = after.IsMap() && after.size() == before.size() + added.size();
+            for (const auto& [key, value] : added) good = good && !before[key] && after[key].as<std::string>("") == YAML::Load(value).as<std::string>();
+            if (good) return out;
         } catch (const YAML::Exception&) {
         }
         return std::string();
@@ -9057,9 +9046,11 @@ bool editor::Project::storeSaveFolderId(const std::string& id, bool fromName) {
         return false;
     }
     text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
-    text = withSaveFolderId(text, id, fromName);
+    std::vector<std::pair<std::string, std::string>> added = {{"saveFolder", "\"" + id + "\""}};
+    if (fromName) added.emplace_back("saveFolderFromName", "true");
+    text = withRootKeys(text, added);
     if (text.empty()) {
-        Out::warning("%s", (kept + "Its saveGame is not a block of lines.").c_str());
+        Out::warning("%s", (kept + "No line can be added to it.").c_str());
         return false;
     }
     // the editor's own project.yaml, as saveProjectFile writes it

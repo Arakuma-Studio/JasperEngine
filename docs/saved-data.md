@@ -147,11 +147,11 @@ written before the app paused (2 s)*).
 
 ### The name of a desktop game's folder
 
-The first desktop build stores the folder's name in `project.yaml` (`saveGame.folderId`), and every later build
+The first desktop build stores the folder's name in `project.yaml` (`saveFolder`), and every later build
 uses it: a new Application Identifier, bundle identifier, Product Name or project name never moves the players'
-saves. Commit the file. The stored name is the one builds had until then, the Application
-Identifier, else the project's name (other characters than letters, digits, `.` and `-` as `_XX`), so a
-released game keeps its folder.
+saves. Commit the file. An older editor that saves the project keeps the name. The stored name is the one builds
+had until then, the Application Identifier, else the project's name (other characters than letters, digits, `.`
+and `-` as `_XX`), so a released game keeps its folder.
 
 - **Project Settings > Player > Saved Data > Save Folder** (`player.saved_data.save_folder`) shows and changes
   it. After a release a change leaves the players' saves in the old folder.

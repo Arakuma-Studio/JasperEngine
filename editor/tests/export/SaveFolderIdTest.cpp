@@ -1,16 +1,19 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The name of the players' data folder (project.yaml saveGame.folderId): the first desktop build stores the one
+// The name of the players' data folder (project.yaml saveFolder): the first desktop build stores the one
 // it ships, and no later change of the project's names moves the players' saves (docs/saved-data.md)
 
 #include "asset/FileOpsTestProject.h"
 
 #include <gtest/gtest.h>
 
+#include "DocumentFile.h"
 #include "Exporter.h"
 #include "SaveGameSettings.h"
 #include "ShippingTypes.h"
+#include "Stream.h"
+#include "StreamSchema.h"
 #include "buildprofile/BuildProfile.h"
 #include "cook/GameConfig.h"
 #include "player/PlayerConfig.h"
@@ -30,7 +33,7 @@ using namespace jasperengine::editor::test;
 
 namespace {
 
-    const std::string MODE_LINE = "  folderId: \"com.studio.game\"\n";
+    const std::string FOLDER_LINE = "saveFolder: \"com.studio.game\"\n";
 
     class SaveFolderId : public FileOpsProjectTest {
     protected:
@@ -107,9 +110,9 @@ TEST_F(SaveFolderId, NoLaterNameMovesThePlayersSaves) {
 TEST_F(SaveFolderId, ABuildWritesThatValueAlone) {
     struct Case { std::string before, after; };
     const std::string head = "# mine\nname: Game\napplication:\n  identifier: com.studio.game\n";
-    for (const Case& c : {Case{head, head + "saveGame:\n" + MODE_LINE},
-                          Case{"saveGame:\n    backups: 3   # few\n" + head, "saveGame:\n    folderId: \"com.studio.game\"\n    backups: 3   # few\n" + head},
-                          Case{head + "saveGame: {backups: 3}\n", head + "saveGame: {backups: 3}\n"}}) {
+    for (const Case& c : {Case{head, head + FOLDER_LINE},
+                          Case{"saveGame:\n    backups: 3   # few\n" + head + "saveGameNotes: x", "saveGame:\n    backups: 3   # few\n" + head + "saveGameNotes: x\n" + FOLDER_LINE},
+                          Case{"{name: Game, application: {identifier: com.studio.game}}\n", "{name: Game, application: {identifier: com.studio.game}}\n"}}) {
         dir.write("project.yaml", c.before);
         reload();
         project->settings().setSaveGameSettings({5, 8});
@@ -121,6 +124,40 @@ TEST_F(SaveFolderId, ABuildWritesThatValueAlone) {
         project->settings().setSaveGameSettings({});
         EXPECT_EQ(project->settings().getSaveFolderId(), "com.studio.game");
     }
+}
+
+// An editor from before the name writes project.yaml from what it knows, and keeps the root keys it does not know
+// (DocumentFiles::overlayUnknownRootKeys); a saveGame it writes has nothing it does not know. A renamed game would
+// lose its players' saves there, so the name has root keys of its own
+TEST_F(SaveFolderId, AnOlderEditorsSaveKeepsTheName) {
+    const std::string before = "name: Same Name\nsaveGame:\n  backups: 3\n";
+    dir.write("project.yaml", before);
+    reload();
+    build();
+    EXPECT_EQ(text("project.yaml"), before + "saveFolder: \"Same_20Name\"\nsaveFolderFromName: true\n");
+    ASSERT_TRUE(project->saveProjectFile());
+    // its save: this editor's without the two, over the file that has them. A Material's root knows neither
+    YAML::Node older = Stream::encodeProject(project.get());
+    for (const char* key : {"saveFolder", "saveFolderFromName"}) {
+        EXPECT_TRUE(older[key]) << key << " is no root key";
+        older.remove(key);
+    }
+    DocumentFiles::overlayUnknownRootKeys(older, dir.path() / "project.yaml", RootKind::Material);
+    EXPECT_EQ(older["saveFolder"].as<std::string>(""), "Same_20Name");
+    EXPECT_TRUE(older["saveFolderFromName"].as<bool>(false));
+
+    // and the same rule for a project's keys: a later editor's setting survives this one's save, at the root
+    dir.write("project.yaml", text("project.yaml") + "aLaterSetting: 5\n");
+    reload();
+    ASSERT_TRUE(project->saveProjectFile());
+    EXPECT_NE(text("project.yaml").find("\naLaterSetting: 5"), std::string::npos);
+
+    // what this editor knows and clears does not come back from the file
+    ASSERT_TRUE(set(""));
+    ASSERT_TRUE(project->saveProjectFile());
+    reload();
+    EXPECT_EQ(project->settings().getSaveFolderId(), "");
+    EXPECT_EQ(text("project.yaml").find("saveFolder"), std::string::npos);
 }
 
 TEST_F(SaveFolderId, AFileAnotherProgramChangedIsLeftAlone) {
@@ -147,7 +184,7 @@ TEST_F(SaveFolderId, AFolderNamedAfterTheProjectIsAskedAbout) {
     dir.write("project.yaml", before);
     reload();
     EXPECT_TRUE(build().empty());
-    EXPECT_EQ(text("project.yaml"), before + "saveGame:\n  folderId: \"Same_20Name\"\n  folderIdFromName: true\n");
+    EXPECT_EQ(text("project.yaml"), before + "saveFolder: \"Same_20Name\"\nsaveFolderFromName: true\n");
     reload();
     EXPECT_TRUE(build().empty()) << "no identifier: nothing to choose";
     project->settings().getApplicationSettings().identifier = "com.studio.game";
@@ -189,7 +226,7 @@ TEST_F(SaveFolderId, SaveProjectAsLeavesTheFolderBehind) {
     ASSERT_TRUE(project->saveProjectToPath(other.path() / "Copy"));
     EXPECT_EQ(text("project.yaml"), original);
     EXPECT_EQ(project->settings().getSaveFolderId(), "");
-    EXPECT_EQ(other.read("Copy/project.yaml").find("folderId"), std::string::npos);
+    EXPECT_EQ(other.read("Copy/project.yaml").find("saveFolder"), std::string::npos);
     project->settings().getApplicationSettings().identifier = "com.studio.second";
     build();
     EXPECT_EQ(compiled(), "com.studio.second");
@@ -220,7 +257,7 @@ TEST_F(SaveFolderId, ABuildProfilesOwnIdentifierKeepsAFolderOfItsOwn) {
 
 TEST_F(SaveFolderId, ABrokenIdIsNotUsed) {
     for (const char* broken : {"../other", "..", "a b", ""}) {
-        dir.write("project.yaml", "name: Game\nsaveGame:\n  folderId: \"" + std::string(broken) + "\"\n");
+        dir.write("project.yaml", "name: Game\nsaveFolder: \"" + std::string(broken) + "\"\n");
         reload();
         EXPECT_EQ(compiled(), "Game") << broken;
     }
