@@ -4,27 +4,29 @@
 #include "ParticleWorld.h"
 
 #include "jobs/JobSystem.h"
+#include "Engine.h"
+#include "device/Device.h"
 #include "device/QualityResolver.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#if defined(__APPLE__)
-    #include <TargetConditionals.h>
-#endif
 
 using namespace jasperengine;
 
 namespace jasperengine::particles {
 
+uint32_t defaultWorldBudget(Platform platform){
+    switch (platform){
+        case Platform::Web: return kBudgetWeb;
+        case Platform::Android:
+        case Platform::iOS: return kBudgetMobile;
+        default: return kBudgetDesktop;
+    }
+}
+
 uint32_t defaultWorldBudget(){
-#if defined(__EMSCRIPTEN__)
-    return kBudgetWeb;
-#elif defined(JASPERENGINE_ANDROID) || defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
-    return kBudgetMobile;
-#else
-    return kBudgetDesktop;
-#endif
+    return defaultWorldBudget(Device::getQualityPlatform());
 }
 
 namespace {

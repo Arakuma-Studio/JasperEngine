@@ -145,6 +145,8 @@ struct NavigationSystem::Runtime {
         NavBakeMode bakeMode = NavBakeMode::DIRTY;
         std::vector<nav::NavTileCoord> bakeRemoved;
         bool bakeReplacesAll = false;
+        // T4 R25: once it lands, every tile of its Follow region is baked (NavWorldContext::landed)
+        bool bakeCoversRegion = false;
         nav::NavCollectStats bakeStats;
         std::chrono::steady_clock::time_point bakeStarted;
         std::unique_ptr<NavBakeResult> lastResult;
@@ -847,6 +849,7 @@ bool NavigationSystem::bake(Entity surface, NavBakeMode mode, std::string& error
     state.bakeMode = mode;
     state.bakeRemoved = std::move(removed);
     state.bakeReplacesAll = replaceAll;
+    state.bakeCoversRegion = true;
     state.bakeStats = std::move(stats);
     state.bakeStarted = std::chrono::steady_clock::now();
     return true;
@@ -874,13 +877,28 @@ bool NavigationSystem::updateTiles(Entity surface, const AABB& worldBounds, std:
         reloadNavMesh(surface, error);
         keepBakeData = keep;
     }
+    // a script's own update leaves a Follow surface's region where it is: only its steps move it, and
+    // rebuild what comes in (T4 R25)
+    const bool followed = state.world.followed;
+    if (!state.world.hasTarget) {
+        state.world.stepping = false;
+        if (followed) {
+            state.world.target = state.world.region;
+            state.world.targetX = state.world.focusX;
+            state.world.targetZ = state.world.focusZ;
+            state.world.hasTarget = true;
+        }
+    }
+    const bool lands = state.world.stepping || state.world.landed;
     nav::NavCollectStats stats;
     nav::NavBakeError collectError = nav::NavBakeError::None;
     std::shared_ptr<nav::NavBakeInput> input = nav::NavBakeCollector::collect(scene, surface, error, &stats, {}, &collectError, &state.world);
     state.collectPending = false;
     if (!input) {
-        if (stats.pendingTiles == 0)
+        if (stats.pendingTiles == 0) {
+            state.world.hasTarget = false;
             return refuseBake(&state.lastResult, collectError, error, code, &stats);
+        }
         // T4 R25: started, waiting for its tiles
         state.collectPending = true;
         state.pendingUpdate = true;
@@ -890,6 +908,8 @@ bool NavigationSystem::updateTiles(Entity surface, const AABB& worldBounds, std:
     }
     if (!state.mesh || !state.mesh->getData() || state.mesh->getHeader().config.hash() != input->config.hash())
         return bake(surface, NavBakeMode::FULL, error, code);
+    // the first bake round the focus is still to come
+    state.world.followed = followed;
 
     // the tiles whose bounds (with their border) meet the box, in nav space
     const nav::NavFrame frame = nav::NavBakeCollector::frameOf(scene, surface);
@@ -910,6 +930,8 @@ bool NavigationSystem::updateTiles(Entity surface, const AABB& worldBounds, std:
         float tmin[3], tmax[3];
         input->tileBounds(coord.x, coord.y, tmin, tmax);
         if (tmax[0] + border < lo.x || tmin[0] - border > hi.x || tmax[2] + border < lo.z || tmin[2] - border > hi.z)
+            continue;
+        if (input->keep.contains(coord.x, coord.y))
             continue;
         if (input->tileHashes[(size_t)index] != 0)
             tiles.push_back((uint32_t)index);
@@ -933,6 +955,7 @@ bool NavigationSystem::updateTiles(Entity surface, const AABB& worldBounds, std:
     state.bakeMode = NavBakeMode::DIRTY;
     state.bakeRemoved = std::move(removed);
     state.bakeReplacesAll = false;
+    state.bakeCoversRegion = lands;
     state.bakeStats = std::move(stats);
     state.bakeStarted = std::chrono::steady_clock::now();
     return true;
@@ -1208,6 +1231,7 @@ void NavigationSystem::processBakes(double budgetMs) {
         for (const nav::NavTileReport& tile : result->tiles)
             state.tileMs[{tile.y, tile.x}] = tile.milliseconds;
         result->ok = true;
+        state.world.landed = state.bakeCoversRegion;
         state.dirtyTiles = 0;
         state.loaded = true;
         if (component)

@@ -133,10 +133,11 @@ async def test_create(ed: Editor):
                   ops=[{"op": "dig", "shape": {"type": "sphere", "center": [500, 0, 0], "radius": 1}}])
     await refused(ed, "edit_voxels", "invalid_shape", create={"name": "Nope", "size": [32, 32, 32]},
                   ops=[{"op": "dig", "shape": {"type": "sphere", "center": [5, 5, 5]}}])
-    dry = await ed.call("edit_voxels", create={"name": "Dry", "size": [1024, 128, 1024]}, dry_run=True)
+    dry = await ed.call("edit_voxels", create={"name": "Dry", "size": [1024, 64, 1024], "base": "solid_ground"}, dry_run=True)
     ed.check(dry["dry_run"] and dry["estimated_memory"] > 0, f"{dry}")
     targets = set(dry["over_budget_targets"])
-    ed.check({"android", "ios", "web"} <= targets and "linux" not in targets, f"1024 is over mobile and web: {dry['over_budget_targets']}")
+    # iOS runs volumes with the desktop's memory
+    ed.check({"android", "web"} <= targets and not {"linux", "ios"} & targets, f"over Android's and the web's memory: {dry['over_budget_targets']}")
     ed.check_eq(sorted(p.name for p in ed.project.rglob("*.voxelvolume")), files, "nothing written by refusals and dry runs")
     ed.check_eq(await history_size(ed, scene), before, "no undo step from refusals and dry runs")
 
