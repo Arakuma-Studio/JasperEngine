@@ -154,6 +154,16 @@ void UIDocumentSystem::renderDeferred(){
     }
 }
 
+void UIDocumentSystem::setFirstDraws(uint64_t drawSerial, bool sceneStarts, uint64_t componentsWaitSince){
+    if (HtmlUIContext* screen = getContext())
+        screen->setFirstDraws(drawSerial, sceneStarts, componentsWaitSince);
+}
+
+uint64_t UIDocumentSystem::getStartDocumentsWaitSince() const{
+    const HtmlUIContext* screen = getContext();
+    return screen ? screen->getStartDocumentsWaitSince() : UIFirstDraw::NONE;
+}
+
 bool UIDocumentSystem::isScreenRenderDeferred() const{
     return renderState && renderState->screenDeferred;
 }

@@ -51,6 +51,10 @@ bool RenderInterface::SetColourScale(float scale)
 
 void RenderInterface::SetTransform(const Matrix4f* /*transform*/) {}
 
+void RenderInterface::BeginDocument(ElementDocument* /*document*/) {}
+
+void RenderInterface::EndDocument(ElementDocument* /*document*/) {}
+
 LayerHandle RenderInterface::PushLayer()
 {
 	return {};

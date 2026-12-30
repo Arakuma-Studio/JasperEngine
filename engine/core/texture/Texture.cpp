@@ -104,6 +104,7 @@ namespace {
     // getRender's stand-ins on this thread (getStandInCount)
     thread_local uint32_t standInCount = 0;
     thread_local uint32_t loadingAnswerCount = 0;
+    thread_local uint32_t budgetWaitCount = 0;
     // a Texture::BudgetedUploads lives on this thread
     thread_local bool budgetedUploads = false;
 
@@ -791,6 +792,7 @@ TextureRender* Texture::findRender(TextureRender* fallBackTexture, bool deferAst
     const bool budgeted = budgetedUploads && !Engine::isAsyncThread();
     if (budgeted && loadFromPath && !Engine::isAsyncLoading() && !SystemRender::hasFrameUploadRoom()){
         loadingAnswerCount++;
+        budgetWaitCount++;
         render = std::make_shared<TextureRender>();
         return render.get();
     }
@@ -825,6 +827,7 @@ TextureRender* Texture::findRender(TextureRender* fallBackTexture, bool deferAst
     if (!id.empty()){
         if (budgeted && !SystemRender::takeFrameUploadBudget(uploadBytes(*data, numFaces))){
             loadingAnswerCount++;
+            budgetWaitCount++;
             render = std::make_shared<TextureRender>();
             return render.get();
         }
@@ -865,6 +868,10 @@ uint32_t Texture::getStandInCount(){
 
 uint32_t Texture::getLoadingAnswerCount(){
     return loadingAnswerCount;
+}
+
+uint32_t Texture::getBudgetWaitCount(){
+    return budgetWaitCount;
 }
 
 bool Texture::BudgetedUploads::active(){

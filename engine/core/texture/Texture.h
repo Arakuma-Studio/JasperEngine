@@ -166,6 +166,8 @@ namespace jasperengine{
             // getRender's answers on this thread for an image still loading: a draw that got one
             // showed nothing of that image (a frame that must show it looks at this)
             static uint32_t getLoadingAnswerCount();
+            // ...and those of them that only the frame's upload budget made (BudgetedUploads)
+            static uint32_t getBudgetWaitCount();
             // While one lives on the calling thread, a GPU texture of pixels already loaded is made
             // only while the frame's upload budget has room (SystemRender::takeFrameUploadBudget);
             // past it getRender answers "loading", as for pixels still loading, and a file is not read

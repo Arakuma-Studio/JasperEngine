@@ -106,8 +106,10 @@ bool UISystem::createImagePatches(ImageComponent& img, UIComponent& ui, RectTran
         // frame once this one's uploads and decodes took their time (#1365). One without a size does
         // not wait: its layout takes the texture's
         const bool mayWait = !ui.loaded && !Engine::isAsyncLoading() && !Engine::isAsyncThread() && (layout.width != 0 || layout.height != 0);
-        if (mayWait && !SystemRender::hasFrameUploadTime())
+        if (mayWait && !SystemRender::hasFrameUploadTime()){
+            ui.patchesWaitedAt = SystemRender::getFrameCount();
             return false;
+        }
         std::optional<SystemRender::FrameUploadTimer> timer;
         if (mayWait)
             timer.emplace();

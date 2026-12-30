@@ -346,6 +346,7 @@ void HtmlUIContext::destroy(){
         context->UnloadAllDocuments();
     }
     activeElement.reset();
+    firstDraws.clear();
     touches.clear();
     touchPresses.clear();
 

@@ -340,6 +340,7 @@ void prepare<UIComponent>(UIComponent& ui, Entity, CloneContext& ctx) {
     ui.needUpdateAABB = true;
     ui.focused = false;
     ui.pointerMoved = false;
+    if (!ctx.move || !ui.firstDraw.drawn) ui.firstDraw = UIFirstDraw();
     // the target scene's groups set these (a scene without any group never runs the sync)
     ui.groupAlpha = 1.0f;
     ui.groupLayerAlpha = 1.0f;
@@ -386,6 +387,7 @@ void prepare<PointsComponent>(PointsComponent& points, Entity, CloneContext& ctx
     points.needUpdateTexture = false;
     points.uiGroupAlpha = 1.0f;
     points.loadedTransparent = false;
+    if (!ctx.move || !points.firstDraw.drawn) points.firstDraw = UIFirstDraw();
 }
 
 template<>
@@ -842,6 +844,7 @@ void prepare<ParticleSystemComponent>(ParticleSystemComponent& particles, Entity
     }
     // the copy simulates on its own (its runtime is made at its first update)
     particles.state.reset();
+    particles.firstDraw = UIFirstDraw();
     particles.needReload = true;
     for (Entity& plane : particles.collisionPlanes) {
         plane = ctx.remap(plane);

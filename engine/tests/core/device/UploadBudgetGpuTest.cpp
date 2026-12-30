@@ -5,7 +5,8 @@
 // created over several frames, the readiness token completes once the last one ran, the
 // cleanups of their data wait for them, and Engine::areScenesLoaded waits for the queue. A
 // synchronous load on the main thread keeps to the same budget, in bytes and in time (#1365): the
-// textures and the buffers of its meshes, its UI images, the files it decodes. A queued command
+// textures and the buffers of its meshes, its UI images, the files it decodes. The UI those images
+// are of appears whole. A queued command
 // owns the bytes it uploads (#1439).
 
 #include "Engine.h"
@@ -13,7 +14,9 @@
 #include "component/MeshComponent.h"
 #include "component/UIComponent.h"
 #include "object/Camera.h"
+#include "object/GameObject.h"
 #include "object/Primitive.h"
+#include "object/Sprite.h"
 #include "object/ui/Image.h"
 #include "pool/TextureDataPool.h"
 #include "render/SystemRender.h"
@@ -30,6 +33,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstring>
 #include <filesystem>
@@ -191,6 +195,115 @@ namespace {
         std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(file.data()), (std::streamsize)file.size());
     }
 
+    // Colours a UI under test shows, one each, over a black background
+    using UIColor = std::array<uint8_t, 3>;
+    constexpr UIColor UI_RED{255, 0, 0}, UI_GREEN{0, 255, 0}, UI_BLUE{0, 0, 255}, UI_YELLOW{255, 255, 0}, UI_MAGENTA{255, 0, 255},
+                      UI_CYAN{0, 255, 255};
+
+    // the colours the last frame shows of `colors`, a bit each
+    unsigned int shownColors(const std::vector<UIColor>& colors){
+        Framebuffer& target = test::GpuEnvironment::target();
+        std::vector<uint8_t> rgba;
+        EXPECT_TRUE(test::readTexture(target.getRender().getColorTexture(), (int)target.getWidth(), (int)target.getHeight(), rgba));
+        unsigned int shown = 0;
+        for (size_t c = 0; c < colors.size(); c++){
+            size_t count = 0;
+            for (size_t i = 0; i + 3 < rgba.size(); i += 4)
+                count += std::abs(rgba[i] - colors[c][0]) < 9 && std::abs(rgba[i + 1] - colors[c][1]) < 9 && std::abs(rgba[i + 2] - colors[c][2]) < 9 ? 1 : 0;
+            if (count > 500)
+                shown |= 1u << c;
+        }
+        return shown;
+    }
+
+    // A UI scene: black, its elements side by side
+    class UIStage {
+    public:
+        Scene scene;
+        Camera camera{&scene};
+
+        UIStage(){
+            scene.setBackgroundColor(0.0f, 0.0f, 0.0f, 1.0f);
+            camera.setType(CameraType::CAMERA_UI);
+            camera.activate();
+        }
+        ~UIStage(){ Engine::removeScene(&scene); }
+
+        Image& image(Image* parent = nullptr){
+            images.push_back(std::make_unique<Image>(&scene));
+            Image& made = *images.back();
+            made.setSize(64, 64);
+            if (parent){
+                parent->addChild(&made);
+                made.setIgnoreScissor(true);   // it lies below its parent
+                made.setPosition(0.0f, (float)(++children) * 70.0f);
+            }else{
+                made.setPosition((float)(slots++ % 8) * 70.0f, 0.0f);
+            }
+            return made;
+        }
+        // an image larger than half of the tests' budget
+        Image& image(UIColor color, Image* parent = nullptr){
+            Image& made = image(parent);
+            paint(made, color);
+            return made;
+        }
+        void paint(Image& image, UIColor color){
+            painted.emplace_back(kUploadGpuBytes);
+            std::vector<uint8_t>& pixels = painted.back();
+            for (size_t i = 0; i < pixels.size(); i += 4){
+                pixels[i] = color[0];
+                pixels[i + 1] = color[1];
+                pixels[i + 2] = color[2];
+                pixels[i + 3] = 255;
+            }
+            static int serial = 0;
+            image.setTexture("upload-budget-stage-" + std::to_string(serial++),
+                             TextureData(kUploadGpuSide, kUploadGpuSide, (unsigned int)kUploadGpuBytes, ColorFormat::RGBA, 4, pixels.data()));
+        }
+        // one without a texture
+        Image& panel(UIColor color){
+            Image& made = image();
+            made.setColor(color[0] / 255.0f, color[1] / 255.0f, color[2] / 255.0f, 1.0f);
+            return made;
+        }
+
+        // every frame's shownColors until `all` are shown, 100 frames at most
+        std::vector<unsigned int> play(const std::vector<UIColor>& colors, unsigned int all){
+            std::vector<unsigned int> frames;
+            do {
+                test::GpuEnvironment::drawFrames(1);
+                frames.push_back(shownColors(colors));
+            } while (frames.back() != all && frames.size() < 100);
+            EXPECT_EQ(frames.back(), all) << "the UI never appeared";
+            return frames;
+        }
+
+    private:
+        std::vector<std::vector<uint8_t>> painted;
+        std::vector<std::unique_ptr<Image>> images;
+        int slots = 0, children = 0;
+    };
+
+    // While one lives the shaders of what a UIStage draws are ready: what a test's first frame leaves out waits
+    // for something else
+    class WarmUIStage {
+    public:
+        WarmUIStage(){
+            stage.image(UI_RED);
+            stage.panel(UI_GREEN);
+            sprite.setSize(64, 64);
+            sprite.setPosition(0.0f, 100.0f, 0.0f);
+            Engine::setScene(&stage.scene);
+            Scene* current = &stage.scene;
+            EXPECT_TRUE(test::GpuEnvironment::runFrames([current](){ return current->getSystem<RenderSystem>()->isAllLoaded(); }));
+        }
+
+    private:
+        UIStage stage;
+        Sprite sprite{&stage.scene};
+    };
+
     // `load` on a loading thread, its batch run by this one
     template<class Load> void onALoadingThread(Load load){
         std::atomic<bool> done{false};
@@ -317,6 +430,139 @@ TEST(UploadBudgetGpu, AMainThreadLoadSpreadsItsUIImagesPastTheBudget){
         return count;
     };
     EXPECT_EQ(mostAFrame(kUploadGpuBytes + kUploadGpuBytes / 2, 4, fill, ready), 1u);
+}
+
+// Spread over frames, a menu would build up in the player's sight, where the one long frame before showed
+// it whole: nothing of it is drawn until the images it started with are uploaded, also while the game's time stands
+// still. The rest of the scene does not wait. Drawn once, it stays: an image a script sets later comes
+// when it is uploaded
+TEST(UploadBudgetGpu, AScenesUIAppearsWhole){
+    JASPER_REQUIRE_GPU();
+    const WarmUIStage warm;
+    const float timeScale = Engine::getTimeScale();
+    for (const float scale : {1.0f, 0.0f}){
+        SCOPED_TRACE("time scale " + std::to_string(scale));
+        UIStage stage;
+        Sprite sprite(&stage.scene);
+        sprite.setSize(64, 64);
+        sprite.setPosition(0.0f, 100.0f, 0.0f);
+        sprite.setColor(0.0f, 1.0f, 1.0f);
+        stage.panel(UI_MAGENTA);
+        Image& first = stage.image(UI_RED);
+        stage.image(UI_GREEN);
+        stage.image(UI_BLUE);
+        stage.image(UI_YELLOW);
+        const std::vector<UIColor> colors{UI_MAGENTA, UI_RED, UI_GREEN, UI_BLUE, UI_YELLOW, UI_CYAN};
+        const unsigned int ui = 0x1F, world = 0x20;
+
+        UploadBudgetScope budget(kUploadGpuBytes + kUploadGpuBytes / 2);
+        Engine::setTimeScale(scale);
+        Engine::setScene(&stage.scene);
+        const std::vector<unsigned int> frames = stage.play(colors, ui | world);
+        EXPECT_GE(frames.size(), 3u) << "the images were not spread over frames";
+        for (size_t frame = 0; frame + 1 < frames.size(); frame++)
+            EXPECT_EQ(frames[frame], world) << "frame " << frame;
+
+        stage.paint(first, UI_GREEN);
+        stage.image(UI_RED);
+        for (const unsigned int shown : stage.play(colors, ui | world))
+            EXPECT_EQ(shown & ~0x2u, (ui | world) & ~0x2u);
+        Engine::setTimeScale(timeScale);
+    }
+}
+
+// What fits in one frame's budget is drawn in the frame it always was
+TEST(UploadBudgetGpu, AUIWithinTheBudgetAppearsInItsFirstFrame){
+    JASPER_REQUIRE_GPU();
+    const WarmUIStage warm;
+    UIStage stage;
+    stage.panel(UI_MAGENTA);
+    stage.image(UI_RED);
+    stage.image(UI_GREEN);
+    UploadBudgetScope budget(kUploadGpuBytes * 2);
+    Engine::setScene(&stage.scene);
+    EXPECT_EQ(stage.play({UI_MAGENTA, UI_RED, UI_GREEN}, 7u).size(), 1u);
+}
+
+// A UI shown in play appears whole too. It waits for its own images only, not for those of another UI under the
+// same ordinary parent, and what is on screen stays
+TEST(UploadBudgetGpu, AUIShownInPlayWaitsForItsOwnImages){
+    JASPER_REQUIRE_GPU();
+    const WarmUIStage warm;
+    const std::vector<UIColor> colors{UI_MAGENTA, UI_CYAN, UI_RED, UI_GREEN, UI_BLUE};
+    UIStage stage;
+    GameObject parent(&stage.scene);
+    stage.panel(UI_MAGENTA);
+    UploadBudgetScope budget(kUploadGpuBytes + kUploadGpuBytes / 2);
+    Engine::setScene(&stage.scene);
+    stage.play(colors, 1u);
+
+    Image& window = stage.image(UI_RED);
+    stage.image(UI_GREEN, &window);
+    stage.image(UI_BLUE, &window);
+    parent.addChild(&window);
+    parent.addChild(&stage.panel(UI_CYAN));
+    const std::vector<unsigned int> frames = stage.play(colors, 0x1Fu);
+    EXPECT_GE(frames.size(), 3u);
+    for (size_t frame = 0; frame + 1 < frames.size(); frame++)
+        EXPECT_EQ(frames[frame], 3u) << "frame " << frame;
+}
+
+// A paused app loads nothing: its UI is drawn with what it has rather than not at all. The resume brings the rest,
+// and hides nothing that was drawn
+TEST(UploadBudgetGpu, APausedAppShowsTheUIItHas){
+    JASPER_REQUIRE_GPU();
+    const WarmUIStage warm;
+    const std::vector<UIColor> colors{UI_MAGENTA, UI_RED, UI_GREEN, UI_BLUE, UI_YELLOW};
+    UIStage stage;
+    stage.panel(UI_MAGENTA);
+    stage.image(UI_RED);
+    stage.image(UI_GREEN);
+    stage.image(UI_BLUE);
+    stage.image(UI_YELLOW);
+    UploadBudgetScope budget(kUploadGpuBytes + kUploadGpuBytes / 2);
+    Engine::setScene(&stage.scene);
+    test::GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(shownColors(colors), 0u);
+
+    Engine::systemPause();
+    test::GpuEnvironment::drawFrames(3);
+    unsigned int before = shownColors(colors);
+    EXPECT_EQ(before & 1u, 1u);
+    EXPECT_NE(before, 0x1Fu);
+    Engine::systemResume();
+    for (const unsigned int shown : stage.play(colors, 0x1Fu)){
+        EXPECT_EQ(shown & before, before) << "hidden again";
+        before = shown;
+    }
+}
+
+// Nothing waits for an image that does not come, nor for one that is not shown, was changed or is gone
+TEST(UploadBudgetGpu, AUIDoesNotWaitForAnImageThatDoesNotCome){
+    JASPER_REQUIRE_GPU();
+    const WarmUIStage warm;
+    const std::vector<UIColor> colors{UI_MAGENTA, UI_RED, UI_GREEN};
+    UIStage stage;
+    stage.panel(UI_MAGENTA);
+    stage.image().setTexture("upload-budget-no-such-file.png");
+    stage.image(UI_RED);
+    for (int i = 0; i < 8; i++)
+        stage.image(UI_BLUE).setVisible(false);
+    stage.image(UI_GREEN);
+    Image& changed = stage.image(UI_BLUE);
+    auto removed = std::make_unique<Image>(&stage.scene);
+    removed->setSize(64, 64);
+    stage.paint(*removed, UI_BLUE);
+
+    UploadBudgetScope budget(kUploadGpuBytes + kUploadGpuBytes / 2);
+    Engine::setScene(&stage.scene);
+    test::GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(shownColors(colors), 0u);
+    changed.setTexture("upload-budget-no-such-file-either.png");
+    removed.reset();
+    const std::vector<unsigned int> frames = stage.play(colors, 7u);
+    for (size_t frame = 0; frame + 1 < frames.size(); frame++)
+        EXPECT_EQ(frames[frame], 0u) << "frame " << frame;
 }
 
 // With Async Loading off a texture's file is read and decoded in the frame that uploads it: past

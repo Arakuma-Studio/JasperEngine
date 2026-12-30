@@ -1292,6 +1292,7 @@ void RenderSystem::load(){
     // Game view, a game a scene it had set aside) keeps them: reset, every object would load again
     // in the first update, and what is made on its draw (an Outline's renders) would never be ready
     if (!loadedSinceDestroy){
+        uiStartSerial = uiDrawSerial;
         ssrProbeOverflowWarned = false;
         hasLights = false;
         lightsWithoutLight = false;
@@ -1540,6 +1541,8 @@ void RenderSystem::destroy(){
     for (int i = 0; i < transforms->size(); i++){
         Entity entity = transforms->getEntity(i);
         Signature signature = scene->getSignature(entity);
+        if (ParticleSystemComponent* particles = scene->findComponent<ParticleSystemComponent>(entity))
+            particles->firstDraw = UIFirstDraw();
 
         if (signature.test(scene->getComponentId<MeshComponent>())){
             MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
@@ -1549,12 +1552,14 @@ void RenderSystem::destroy(){
             }
         }else if (signature.test(scene->getComponentId<UIComponent>())){
             UIComponent& ui = scene->getComponent<UIComponent>(entity);
+            ui.firstDraw = UIFirstDraw();
             if (ui.loaded){
                 if (reloadView) ui.needReload = true;
                 destroyUI(entity, ui);
             }
         }else if (signature.test(scene->getComponentId<PointsComponent>())){
             PointsComponent& points = scene->getComponent<PointsComponent>(entity);
+            points.firstDraw = UIFirstDraw();
             if (points.loaded){
                 if (reloadView) points.needReload = true;
                 destroyPoints(entity, points);
@@ -21984,6 +21989,9 @@ void RenderSystem::update(double dt){
     if (paused) {
         return;
     }
+    uiRootsWaitSince.clear();
+    uiStartWaitSince = UIFirstDraw::NONE;
+    uiWaitFrame = SystemRender::getFrameCount();
 
     // 2D sorting (S52 R9): one flag, so a scene of default renderers runs the 2D loop as it was
     updateSortingActive();
@@ -22831,7 +22839,13 @@ void RenderSystem::update(double dt){
             }
             if (!ui.loadCalled){
                 const FirstLoadBudget budget(!uiShown);
+                const uint32_t waitsBefore = Texture::getBudgetWaitCount();
                 loadUI(entity, ui, uiPipelines, isText);
+                // (a Text Mesh is in the world)
+                if (!ui.firstDraw.drawn && (Texture::getBudgetWaitCount() != waitsBefore || ui.patchesWaitedAt == SystemRender::getFrameCount()) &&
+                        transform.visible && isRenderActive(entity, signature) && !signature.test(scene->getComponentId<TextMeshComponent>()) &&
+                        !uiDrawSkipped(ui.color, ui.groupAlpha, ui.drawBlendMode, ui.writesStencil))
+                    noteUIWait(entity, ui.firstDraw);
             }
             if (ui.needUpdateAABB || transform.needUpdate){
                 ui.worldAABB = transform.modelMatrix * ui.aabb;
@@ -22869,7 +22883,11 @@ void RenderSystem::update(double dt){
             }
             if (!points.loadCalled){
                 const FirstLoadBudget budget(!pointsShown);
+                const uint32_t waitsBefore = Texture::getBudgetWaitCount();
                 loadPoints(entity, points, uiPipelines);
+                if (!points.firstDraw.drawn && Texture::getBudgetWaitCount() != waitsBefore && transform.visible && isRenderActive(entity, signature) &&
+                        isUIParticle(entity))
+                    noteUIWait(entity, points.firstDraw);
             }
 
             bool sortTransparentPoints = points.isTransparent() && batchSort;
@@ -23067,8 +23085,74 @@ void RenderSystem::drawFramePasses(){
     }
 #endif
     // (a screen document showing a camera's target waits for drawCameras' render-to-texture round)
-    if (renderDocuments)
-        scene->getSystem<UIDocumentSystem>()->renderOffscreen(targetViewRect(), true);
+    if (renderDocuments){
+        const std::shared_ptr<UIDocumentSystem> documents = scene->getSystem<UIDocumentSystem>();
+        documents->setFirstDraws(uiDrawSerial, uiDrawSerial == uiStartSerial, areUIWaitsCurrent() ? uiStartWaitSince : UIFirstDraw::NONE);
+        documents->renderOffscreen(targetViewRect(), true);
+    }
+}
+
+Entity RenderSystem::uiRootOf(Entity entity) const{
+    Entity root = entity;
+    Entity current = entity;
+    for (int guard = 0; current != NULL_ENTITY && guard < 4096; guard++){
+        if (scene->findComponent<RectTransformComponent>(current))
+            root = current;
+        const Transform* transform = scene->findComponent<Transform>(current);
+        current = transform ? transform->parent : NULL_ENTITY;
+    }
+    return root;
+}
+
+void RenderSystem::noteUIWait(Entity entity, UIFirstDraw& firstDraw){
+    if (firstDraw.serial == UIFirstDraw::NONE)
+        firstDraw.serial = uiDrawSerial;
+    if (uiDrawSerial == uiStartSerial)
+        firstDraw.start = true;
+    const auto root = uiRootsWaitSince.emplace(uiRootOf(entity), firstDraw.serial).first;
+    root->second = std::min(root->second, firstDraw.serial);
+    if (firstDraw.start)
+        uiStartWaitSince = std::min(uiStartWaitSince, firstDraw.serial);
+}
+
+bool RenderSystem::areUIWaitsCurrent() const{
+    return SystemRender::getFrameCount() - uiWaitFrame <= 1;
+}
+
+bool RenderSystem::holdsUI(Entity entity, UIFirstDraw& firstDraw, bool loaded){
+    if (firstDraw.drawn)
+        return false;
+    if (uiDrawSerial == uiStartSerial)
+        firstDraw.start = true;
+    if (!loaded)
+        return false;
+    if (firstDraw.serial == UIFirstDraw::NONE)
+        firstDraw.serial = uiDrawSerial;
+
+    // what began to wait later does not hold back what could draw before it
+    if (areUIWaitsCurrent()){
+        if (firstDraw.start && uiStartWaitSince <= firstDraw.serial)
+            return true;
+        if (!uiRootsWaitSince.empty()){
+            const auto root = uiRootsWaitSince.find(uiRootOf(entity));
+            if (root != uiRootsWaitSince.end() && root->second <= firstDraw.serial)
+                return true;
+        }
+    }
+    if (firstDraw.start && scene->getSystem<UIDocumentSystem>()->getStartDocumentsWaitSince() <= firstDraw.serial)
+        return true;
+    firstDraw.drawn = true;
+    return false;
+}
+
+bool RenderSystem::holdsUIParticle(Entity entity, UIFirstDraw& firstDraw, bool loaded){
+    if (firstDraw.drawn)
+        return false;
+    if (!isUIParticle(entity)){
+        firstDraw.drawn = true;
+        return false;
+    }
+    return holdsUI(entity, firstDraw, loaded);
 }
 
 // 2D light shadow pass (1D polar rows): world space, so every view shares it
@@ -23173,6 +23257,7 @@ void RenderSystem::draw(){
     // (drawCameras drew what renderOffscreen put off; nothing waits here)
     scene->getSystem<UIDocumentSystem>()->renderDeferred();
     endBatchFrame();
+    uiDrawSerial++;
     // the main camera's pass made every MVP with its view
     mainViewMVPStale = false;
 
@@ -25028,7 +25113,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             UIComponent& ui = scene->getComponent<UIComponent>(entity);
 
             if (transform.visible && renderActive && !canvasSkipped && !samplesCameraTarget(camera, ui.texture) &&
-                    !uiDrawSkipped(ui.color, ui.groupAlpha, ui.drawBlendMode, ui.writesStencil))
+                    !uiDrawSkipped(ui.color, ui.groupAlpha, ui.drawBlendMode, ui.writesStencil) && !holdsUI(entity, ui.firstDraw, ui.loaded))
                 submitUI(entity, ui, transform, colorPip, hasLentTextures() ? lentTexture(entity) : nullptr);
 
         }else if (signature.test(scene->getComponentId<PointsComponent>())){
@@ -25040,7 +25125,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             // camera's ordering computed in update().
             // (UI particles draw here, over a FLATTEN layer of their group: hidden only at its alpha 0)
             if (transform.visible && renderActive && !(canvasSkipped && isUIParticle(entity) && !passCanvasLayers.count(canvasSkipGroup)) &&
-                    !samplesCameraTarget(camera, points.texture)){
+                    !samplesCameraTarget(camera, points.texture) && !holdsUIParticle(entity, points.firstDraw, points.loaded)){
                 if (!points.isTransparent() || !distanceSort){
                     drawPoints(entity, points, transform, camera, cameraTransform, colorPip);
                 }else{
@@ -25080,7 +25165,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
             ParticleSystemComponent& particles = scene->getComponent<ParticleSystemComponent>(entity);
             if (particles.enabled && particles.state && particles.state->render.loaded && transform.visible && isParticleRenderActive(entity, uiCullingMask) &&
                     transform.parent != NULL_ENTITY && isUIParticle(entity)){
-                if (!(canvasSkipped && !passCanvasLayers.count(canvasSkipGroup)))
+                if (!(canvasSkipped && !passCanvasLayers.count(canvasSkipGroup)) && !holdsUI(entity, particles.firstDraw, true))
                     drawParticles(entity, particles, transform, camera, cameraTransform, colorPip);
             }else if (sorted2D && particles.enabled && particles.state && particles.state->render.loaded && transform.visible &&
                       isParticleRenderActive(entity, cullingMask)){
@@ -25677,7 +25762,7 @@ void RenderSystem::renderCanvasGroupLayers(CameraComponent& camera, Transform& c
             return nullptr;
         UIComponent& ui = scene->getComponent<UIComponent>(entity);
         if (!isRenderActive(entity, signature) || !isLayerVisible(entity, cullingMask) || samplesCameraTarget(camera, ui.texture) ||
-                uiDrawSkipped(ui.color, ui.groupLayerAlpha, ui.drawBlendMode, ui.writesStencil))
+                uiDrawSkipped(ui.color, ui.groupLayerAlpha, ui.drawBlendMode, ui.writesStencil) || holdsUI(entity, ui.firstDraw, ui.loaded))
             return nullptr;
         return &ui;
     };

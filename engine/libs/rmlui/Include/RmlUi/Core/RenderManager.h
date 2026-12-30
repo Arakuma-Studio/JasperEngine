@@ -9,6 +9,7 @@
 namespace Rml {
 
 class Element;
+class ElementDocument;
 class Geometry;
 class CompiledFilter;
 class CompiledShader;
@@ -105,6 +106,10 @@ public:
 
 	CompiledFilter CompileFilter(const String& name, const Dictionary& parameters);
 	CompiledShader CompileShader(const String& name, const Dictionary& parameters);
+
+	/// Fork (UB-1): RenderInterface::BeginDocument and EndDocument.
+	void BeginDocument(ElementDocument* document);
+	void EndDocument(ElementDocument* document);
 
 	/// A layer covering the region of the top layer (Fork, P7-F2: GetLayerRegion).
 	LayerHandle PushLayer();

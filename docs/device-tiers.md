@@ -208,6 +208,17 @@ frame always goes, also after the queue used the frame's budget, and an upload o
 started is not cut short. A single 4096 x 4096 texture (64 MB uncompressed, more with its mips) is
 such a frame whatever the budget: compress it, or stream it.
 
+A UI appears whole: its images spread over frames, nothing of it is drawn before the ones it started
+with are uploaded. The UI components and the HTML UI documents a scene starts with wait for each
+other. What is shown or created later waits for its own images only: those of its root, the top object of the
+UI's hierarchy (an ordinary GameObject above it is not part of it), or the UI Document's. Only the drawing waits: layout, input, events and scripts go on, and a UI whose images
+fit in one frame's budget is drawn in its first frame. Nothing waits for an image that is missing or
+broken, is not visible, was changed or removed, or is still decoding on a loading thread. A paused app loads
+nothing, so its UI components are drawn with the images they have, and the rest come after the resume;
+the scene behind the UI, Text Meshes and documents in the world or in a texture
+do not wait for it either. What was drawn once stays: an image a script sets later comes when it is
+uploaded.
+
 An object on screen that loads again (a setting that changes its shaders) does so whole in one
 frame, whatever the budget, so it does not disappear.
 

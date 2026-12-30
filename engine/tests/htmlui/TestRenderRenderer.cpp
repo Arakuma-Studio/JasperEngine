@@ -4,7 +4,7 @@
 // RmlRenderer: scissor conversion, geometry and texture lifetimes, deferred releases, pooled
 // geometry buffers, waiting for shaders, GPU objects after a context is destroyed and after
 // view loss; S93's images: texture sources and regions, the asynchronous decode and the process
-// image cache (R18-R20).
+// image cache (R18-R20), the pages that wait for their uploads (#1365).
 
 #include "TestGoldenCommon.h"
 #include "TestRenderCommon.h"
@@ -15,6 +15,7 @@
 #include "HtmlUIClock.h"
 #include "HtmlUIImageCache.h"
 #include "component/UIDocumentComponent.h"
+#include "object/ui/Image.h"
 #include "subsystem/UIDocumentSystem.h"
 
 #include "jobs/JobSystem.h"
@@ -31,6 +32,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <functional>
+#include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include "stb_image_write.h"
@@ -820,6 +824,140 @@ TEST_F(RenderRendererGpu, DecodedImagesUploadWithinTheFrameBudget){
     EXPECT_EQ(cache.getCounters().uploads - start, IMAGES);
     EXPECT_EQ(most, 1u);
     test.context->UnloadDocument(document);
+}
+
+namespace {
+
+    // The page and the UI images of one scene, uploaded one image a frame
+    class UploadHoldStage {
+    public:
+        SceneFixture fixture;
+
+        // a decoded image of one colour, larger than half of the budget
+        std::string image(const std::string& name, uint8_t r, uint8_t g, uint8_t b){
+            const std::string path = dir.file(name + ".png").generic_string();
+            std::vector<uint8_t> rgba((size_t)SIDE * SIDE * 4, 255);
+            for (size_t i = 0; i < rgba.size(); i += 4){
+                rgba[i] = r;
+                rgba[i + 1] = g;
+                rgba[i + 2] = b;
+            }
+            stbi_write_png(path.c_str(), SIDE, SIDE, 4, rgba.data(), SIDE * 4);
+            decode(path);
+            return path;
+        }
+        // one whose file ends in the middle of its pixels
+        std::string brokenImage(){
+            image("whole", 9, 9, 9);
+            const std::string broken = dir.file("broken.png").generic_string();
+            const std::string bytes = dir.read("whole.png");
+            dir.write("broken.png", bytes.substr(0, bytes.size() / 2));
+            decode(broken);
+            return broken;
+        }
+        UIDocument page(const std::string& name, const std::string& body){
+            const std::string path = dir.file(name + ".html").generic_string();
+            dir.write(name + ".html", "<html><head><style>body { margin: 0; } img, div { position: absolute; width: 40px; height: 40px; }</style></head><body>" +
+                                           body + "</body></html>");
+            return fixture.addDocument(path);
+        }
+        // (by its name: the markup's "/" is the assets folder)
+        static std::string img(const std::string& path, int x, int y){
+            return "<img src=\"" + std::filesystem::path(path).filename().string() + "\" style=\"left: " + std::to_string(x) + "px; top: " + std::to_string(y) + "px\">";
+        }
+        static constexpr int SIDE = 512;
+        static constexpr uint64_t IMAGE_BYTES = (uint64_t)SIDE * SIDE * 4;
+
+    private:
+        void decode(const std::string& path){
+            HtmlUIImageCache::Request request;
+            request.path = path;
+            decoded.push_back(HtmlUIImageCache::get().acquire(request));
+            ASSERT_TRUE(decoded.back());
+            decoded.back()->finish();
+        }
+        test::TempDir dir;
+        std::vector<std::shared_ptr<HtmlUIImageCache::Reference>> decoded;
+    };
+
+    // the points of the last frame that show something, a bit each
+    unsigned int shownAt(const std::vector<std::pair<int, int>>& points, Screen& screen){
+        EXPECT_TRUE(screen.read());
+        unsigned int shown = 0;
+        for (size_t i = 0; i < points.size(); i++)
+            shown |= screen.isBackground(points[i].first, points[i].second) ? 0u : 1u << i;
+        return shown;
+    }
+
+}
+
+// #1365: with their images spread over frames, the pages and the UI Images a scene starts with appear together, whole,
+// and as they look without a budget: the shadow baked while the page waited is in it. A page shown later waits
+// for its own images, not for one that cannot be decoded, and what is on screen stays
+TEST_F(RenderRendererGpu, DocumentsAppearWholeWithTheScenesUI){
+    JASPER_REQUIRE_GPU();
+    AsyncImageDecodes async;
+    const uint64_t kept = SystemRender::getUploadBudget();
+    std::vector<uint8_t> reference;
+    for (const bool paced : {false, true}){
+        SCOPED_TRACE(paced ? "one image a frame" : "no budget");
+        HtmlUIImageCache::get().clear();
+        {
+            // the UI programs first, and a frame: the engine's first applies the device tier's budget
+            SceneFixture warm;
+            warm.addDocument("s93/shared-image.html");
+            warm.add<Image>().setSize(8, 8);
+            ASSERT_TRUE(warm.waitUntilLoaded());
+        }
+        SystemRender::setUploadBudget(paced ? UploadHoldStage::IMAGE_BYTES * 3 / 2 : 1ull << 30);
+        UploadHoldStage stage;
+        std::vector<uint8_t> pixels(UploadHoldStage::IMAGE_BYTES, 200);
+        for (int i = 0; i < 2; i++){
+            Image& image = stage.fixture.add<Image>();
+            image.setSize(40, 40);
+            image.setPosition(10.0f + 50.0f * (float)i, 200.0f);
+            image.setTexture("upload-hold-" + std::to_string(paced) + std::to_string(i),
+                             TextureData(UploadHoldStage::SIDE, UploadHoldStage::SIDE, (unsigned int)pixels.size(), ColorFormat::RGBA, 4, pixels.data()));
+        }
+        stage.page("menu", UploadHoldStage::img(stage.image("a", 220, 30, 30), 10, 10) + UploadHoldStage::img(stage.image("b", 30, 220, 30), 60, 10) +
+                           "<div style=\"left: 120px; top: 10px; background: #fff; box-shadow: 0 0 12px 4px #f0f; border-radius: 9px\"></div>");
+        stage.page("score", "<div style=\"left: 10px; top: 100px; background: #ff0\"></div>");
+        const std::vector<std::pair<int, int>> start{{30, 30}, {80, 30}, {140, 30}, {30, 120}, {30, 220}, {80, 220}};
+
+        Screen screen;
+        std::vector<unsigned int> frames;
+        while ((frames.empty() || frames.back() != 0x3Fu) && frames.size() < 100){
+            GpuEnvironment::drawFrames(1);
+            frames.push_back(shownAt(start, screen));
+        }
+        EXPECT_EQ(frames.back(), 0x3Fu) << "the UI never appeared";
+        if (paced){
+            EXPECT_GE(frames.size(), 3u) << "the images were not spread over frames";
+        }else{
+            EXPECT_EQ(frames.size(), 1u) << "what fits in a frame draws in it";
+        }
+        for (size_t frame = 0; frame + 1 < frames.size(); frame++)
+            EXPECT_EQ(frames[frame], 0u) << "frame " << frame;
+
+        stage.page("shop", UploadHoldStage::img(stage.image("c", 30, 30, 220), 200, 10) + UploadHoldStage::img(stage.brokenImage(), 250, 10) +
+                           UploadHoldStage::img(stage.image("d", 220, 220, 30), 300, 10) + "<div style=\"left: 350px; top: 10px; background: #0ff\"></div>");
+        const std::vector<std::pair<int, int>> shop{{220, 30}, {320, 30}, {370, 30}};
+        unsigned int shown = 0;
+        for (int frame = 0; frame < 100 && shown != 7u; frame++){
+            GpuEnvironment::drawFrames(1);
+            shown = shownAt(shop, screen);
+            EXPECT_TRUE(shown == 0u || shown == 7u) << "frame " << frame << " shows " << shown;
+            EXPECT_EQ(shownAt(start, screen), 0x3Fu) << "frame " << frame;
+        }
+        EXPECT_EQ(shown, 7u) << "the page waits for an image that does not come";
+        if (!paced)
+            reference = screen.rgba;
+        else
+            EXPECT_EQ(screen.rgba, reference) << "not the image drawn without a budget";
+    }
+    SystemRender::setUploadBudget(kept);
+    // (the broken image's)
+    TestSystem::get().clearLogs();
 }
 
 // R19, AC23: one decode for every context that shows a file; released images stay in the LRU

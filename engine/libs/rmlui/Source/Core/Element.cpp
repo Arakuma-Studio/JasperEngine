@@ -269,6 +269,23 @@ void Element::Render()
 	if (computed.opacity() <= 0.f)
 		return;
 
+	// Fork (UB-1): the render interface hears which document is drawn.
+	struct DocumentScope {
+		RenderManager* render_manager;
+		ElementDocument* document;
+		DocumentScope(RenderManager* render_manager, ElementDocument* document) : render_manager(render_manager), document(document)
+		{
+			if (render_manager)
+				render_manager->BeginDocument(document);
+		}
+		~DocumentScope()
+		{
+			if (render_manager)
+				render_manager->EndDocument(document);
+		}
+	};
+	const DocumentScope document_scope(owner_document == this ? GetRenderManager() : nullptr, owner_document);
+
 	UpdateAbsoluteOffsetAndRenderBoxData();
 	// (Only an opacity below 1 makes a leaf; the test is inline, as most elements are opaque.)
 	if (computed.opacity() < 1.f || opacity_leaf)

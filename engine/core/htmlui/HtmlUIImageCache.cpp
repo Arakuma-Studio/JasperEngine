@@ -381,6 +381,10 @@ bool HtmlUIImageCache::Reference::failed() const{
     return entry->failed;
 }
 
+bool HtmlUIImageCache::Reference::waitsForUpload() const{
+    return !entry->texture && !entry->failed && entry->waitedAt == SystemRender::getFrameCount();
+}
+
 void HtmlUIImageCache::Reference::finish(){
     if (entry->source)
         entry->source->result(true);

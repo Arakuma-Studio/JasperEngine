@@ -237,7 +237,10 @@ Out of scope:
   from the frame's budget and try again next frame past it (`SystemRender::takeFrameUploadBudget`). The
   main thread's first upload of a frame always goes, so a long backlog of the queue never keeps a load waiting. A
   frame's uploads also stop after `SokolCmdQueue::FRAME_UPLOAD_MS`, decodes included, except with a
-  fixed frame delta. Test: `UploadBudgetGpu`. What an explicit call creates stays in that call:
+  fixed frame delta. A UI drawn for the first time waits, whole, for the images that draw needs
+  (`RenderSystem::holdsUI`, `HtmlUIContext::holdFirstDraws`; `docs/device-tiers.md` has the rules): it
+  would build up on screen otherwise. Tests: `UploadBudgetGpu`,
+  `RenderRendererGpu.DocumentsAppearWholeWithTheScenesUI`. What an explicit call creates stays in that call:
   routing it through the queue would change every synchronous creation's contract.
 - **R2's "vendor" input**: no backend sokol exposes gives a vendor id; the vendor is read from the
   renderer name (and from ANGLE's PCI ids on the web).
