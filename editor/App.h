@@ -211,9 +211,10 @@ namespace jasperengine::editor{
         float footerDeltaMs = 0.0f;
 
         bool benchmarkEnabled = false;
-        // quitWithoutPrompts by a stop signal left unsaved changes: their backups outlive the session
+        // the editor ends without having asked about its unsaved changes: their backups outlive the session
         bool keepSessionBackups = false;
-        // whoever sent the signal waits for the end: no cook that can take long (endProjectSession)
+        // whoever sent the signal waits for the end, and an editor that lost its graphics device
+        // cannot show it works: no cook that can take long (endProjectSession)
         bool stoppedBySignal = false;
         std::vector<float> frameTimes;
         bool benchmarkExit = false;
@@ -907,8 +908,19 @@ namespace jasperengine::editor{
         // MCP busy policy: an export started in the Build Settings window is running
         bool isExportRunning() const { return exportWindow.isExporting(); }
         // MCP stdio client gone, or a stop signal: close without save prompts, reporting unsaved
-        // changes on stderr; keepBackupsOfUnsaved leaves their auto-saved copies for the next open
-        void quitWithoutPrompts(const std::string& reason, bool keepBackupsOfUnsaved = false);
+        // changes on stderr and leaves them backed up for the next open (backUpUnsavedWork). bySignal:
+        // SIGTERM and the like, with little time left
+        void quitWithoutPrompts(const std::string& reason, bool bySignal = false);
+        // The editor cannot draw any more and closes (EditorFrame): what is not saved is backed up
+        // first, for the next start, and a message says what happened
+        void graphicsDeviceLost(const std::string& reason);
+        // The system ends the user's session (Windows: log off, shut down, restart) and the process
+        // with it, as soon as this returns: what is not saved is backed up
+        void systemSessionEnds();
+        // Project::backUpUnsavedWork, and what has no backup to name; the session's backups stay
+        Project::UnsavedWork backUpUnsavedWork();
+        // What to tell the user of it
+        static std::string unsavedWorkText(const Project::UnsavedWork& work);
     };
 
 }

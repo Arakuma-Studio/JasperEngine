@@ -453,6 +453,16 @@ namespace jasperengine::editor{
         // A scene's Auto Save backup is due (or a changed scene's first interval starts): the
         // editor renders a frame for it even when idle, as frames are what run tickAutosave
         bool isAutosaveDue() const;
+        // The editor has to end now, without a question (its graphics device is gone, a stop signal):
+        // every modified scene and prefab goes to its Auto Save backup, whatever the interval and the
+        // setting, and the writes are waited for. A scene in Play has the one made when Play started.
+        // The user's files stay as they are, and a backup that cannot be written leaves the previous one
+        struct UnsavedWork {
+            // the documents with unsaved changes: the ones whose backup holds them, and the others
+            std::vector<std::string> kept;
+            std::vector<std::string> lost;
+        };
+        UnsavedWork backUpUnsavedWork();
         // The autosave interval in effect for a scene (it doubles when encoding it is slow)
         float getAutosaveInterval(uint32_t sceneId) const;
 
@@ -482,7 +492,7 @@ namespace jasperengine::editor{
         // holds; one warning names how many (false when there are none)
         bool warnPreservedNotInBuild(const SceneProject& sceneProject) const;
         // A clean end of the session (a new project, quit; loadProject does the same for the project
-        // it leaves): this process's backups are deleted (R16) unless keepBackups (a stop by signal
+        // it leaves): this process's backups are deleted (R16) unless keepBackups (an end that asked nobody,
         // with unsaved changes: the next open offers them), the lock released
         // (quick, for a stop by signal: whoever sent it waits, so what was cooked with a prefab's unsaved
         // changes stays until the next cook)
