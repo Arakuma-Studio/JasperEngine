@@ -425,8 +425,8 @@ def web_fetched_gzip(out: Path) -> int:
 async def test_build_sizes_and_download_budget(ed: Editor):
     """S99 R10, R11, AC3: build_project's result says what the build weighs (a web build also its
     gzip download estimate); a build over its platform group's Download Budget still succeeds,
-    with W-BUILD-OVER-BUDGET and a next naming the tools that inspect its largest category. The
-    CLI's build --json has the same fields. (The Linux and web runtimes of the tests above are
+    with W-BUILD-OVER-BUDGET and a next naming the tools that inspect its largest category. It says
+    what the platform changes in the game too. The CLI's build --json has the same fields. (The Linux and web runtimes of the tests above are
     installed.)"""
     for platform in ("linux", "web"):
         out = ed.scratch.root / f"sized-{platform}"
@@ -445,7 +445,14 @@ async def test_build_sizes_and_download_budget(ed: Editor):
             ed.check(abs(result["download_bytes_gzip"] - expected) <= expected * 0.05 + 64,
                      f"download_bytes_gzip {result['download_bytes_gzip']}, gzip -9 of the fetched files {expected}")
             ed.check_eq(report["download_bytes_gzip"], result["download_bytes_gzip"])
+            # what the web gets less of than this computer, in the result and in the report
+            different = result["device_differences"]
+            rows = {row["id"]: row for row in report["device_differences"]}
+            ed.check_eq(different["count"], len(rows))
+            ed.check(any(line.startswith("Voxel Volume Memory: ") for line in different["can_be_missing"]), f"{different}")
+            ed.check_eq((rows["voxel_memory"]["there"], rows["voxel_memory"]["setting"]), ("32 MiB", "voxel.cpu_budget_mb"))
         else:
+            ed.check("device_differences" not in result and "device_differences" not in report, "Linux on Linux is no different")
             ed.check("download_bytes_gzip" not in result, "only a web build has a download estimate")
         ed.check("download_budget" not in result and "W-BUILD-OVER-BUDGET" not in warning_codes(r), "no budget, no verdict")
 
