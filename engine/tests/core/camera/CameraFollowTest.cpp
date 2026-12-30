@@ -162,6 +162,63 @@ TEST_F(Follow, DampedFollowTrailsTheSameAtLowFrameRates){
     }
 }
 
+// The way a target went while the follower did not run, or while something else moved the follower, is
+// not one it follows on its next step: a camera already in place stays there
+TEST_F(Follow, ALongFrameNeverGoesBackToAnOldTarget){
+    enum class Case { Component, GameObject, Pause, TargetGone, WrappedWorld, WrappedParent };
+    const Vector3 away(100, 0, 0);
+    auto system = scene.getSystem<CameraControlSystem>();
+    for (const Case which : {Case::Component, Case::GameObject, Case::Pause, Case::TargetGone, Case::WrappedWorld, Case::WrappedParent}){
+        for (const int fps : {10, 20, 30, 60}){
+            for (const bool late : {false, true}){
+                const float dt = 1.0f / fps;
+                const Entity world = object(Vector3(0, 0, 0));
+                const Entity parent = which == Case::WrappedParent ? world : NULL_ENTITY;
+                const Entity target = object(Vector3(0, 0, 0), parent);
+                const Entity cam = object(Vector3(0, 0, 0), parent);
+                {
+                    CameraFollowComponent& f = follow(cam, target);
+                    f.offset = Vector3(0, 0, 0);
+                    f.damping = Vector3(0.2f, 0.2f, 0.2f);
+                    f.lookAt = false;
+                }
+                step(dt, 3);
+                CameraFollow handle(&scene, cam);
+                if (which == Case::Component) handle.setEnabled(false);
+                if (which == Case::GameObject) scene.setEntityActive(cam, false);
+                if (which == Case::Pause) system->setPaused(true);
+                if (which == Case::TargetGone) handle.setTarget(NULL_ENTITY);
+                if (which == Case::WrappedParent){
+                    position(world) = away;
+                }else{
+                    if (which != Case::WrappedWorld) system->update(dt);
+                    position(target) = away;
+                    position(cam) = away;
+                }
+                if (which == Case::Component) handle.setEnabled(true);
+                if (which == Case::GameObject) scene.setEntityActive(cam, true);
+                if (which == Case::Pause) system->setPaused(false);
+                if (which == Case::TargetGone) handle.setTarget(target);
+                const Vector3 placed = position(cam);
+                float off = 0.0f;
+                for (int i = 0; i < 3; i++){
+                    step(dt);
+                    if (late){
+                        // the late transform pass follows again from the same start
+                        position(target).y += 1.0e-4f;
+                        system->updateLateFollowers();
+                    }
+                    off = std::max(off, (position(cam) - placed).length());
+                }
+                EXPECT_LT(off, 0.001f) << "case " << (int)which << " at " << fps << " fps" << (late ? ", late pass" : "");
+                scene.destroyEntity(cam);
+                scene.destroyEntity(target);
+                scene.destroyEntity(world);
+            }
+        }
+    }
+}
+
 TEST_F(Follow, ZeroDampingSnapsAndTheCurrentFramePoseIsUsed){
     Entity root = object(Vector3(10, 0, 0));
     Entity target = object(Vector3(1, 0, 0), root);

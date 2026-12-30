@@ -81,6 +81,9 @@ void CameraControlSystem::setPaused(bool value){
     // the edit-mode preview never carries into play (nor play's shakes into edit mode)
     if (value != paused){
         stopPreview();
+        // what moves during the pause is not a way the followers' targets went in one frame
+        auto followers = scene->getComponentArray<CameraFollowComponent>();
+        for (size_t i = 0; i < followers->size(); i++) followers->getComponentFromIndex(i).frameStep.valid = false;
     }
     SubSystem::setPaused(value);
 }
@@ -210,8 +213,8 @@ FollowPlacement CameraControlSystem::computeFollow(Entity entity, CameraFollowCo
     CameraComponent* camera = scene->findComponent<CameraComponent>(entity);
     // obstacle avoidance: the damping goes on from where the follower would be without obstacles
     const bool avoiding = follow.avoidObstacles && avoidanceApplies(entity, follow, camera);
-    const Vector3 currentWorld = (avoiding && follow.hasFreePosition && !snapNow) ? follow.freePosition
-                                                                                  : parent.matrix * transform->position;
+    const Vector3 placedWorld = parent.matrix * transform->position;
+    const Vector3 currentWorld = (avoiding && follow.hasFreePosition && !snapNow) ? follow.freePosition : placedWorld;
 
     Vector3 offset = follow.offset;
     if (follow.offsetSpace == FollowOffsetSpace::Target){
@@ -259,11 +262,16 @@ FollowPlacement CameraControlSystem::computeFollow(Entity entity, CameraFollowCo
         // the target covers its way, so it ends where they would; one of 60 fps or more is one step
         const int steps = std::clamp((int)std::lround(dt * 60.0f), 1, 60);
         const float stepTime = dt / (float)steps;
+        // the target's way is known only when the last update ran and nothing else moved this follower
+        // since (a script or a parent, as when a wrapping world moves both): else it is held, as in one step
+        const bool sameWay = follow.hasPrevious && follow.previousWorld == placedWorld;
+        const Vector3 targetFrom = sameWay ? follow.previousTarget : target.position;
+        const Vector3 offsetFrom = sameWay ? follow.previousOffset : offset;
         for (int i = 1; i <= steps; i++){
             const bool last = i == steps;
             const float part = (float)i / (float)steps;
-            desired = desiredFrom(world, last ? target.position : follow.previousTarget + (target.position - follow.previousTarget) * part,
-                                  last ? offset : follow.previousOffset + (offset - follow.previousOffset) * part);
+            desired = desiredFrom(world, last ? target.position : targetFrom + (target.position - targetFrom) * part,
+                                  last ? offset : offsetFrom + (offset - offsetFrom) * part);
             world = Vector3(smoothDamp(world.x, desired.x, follow.velocity.x, follow.damping.x, follow.maxSpeed, stepTime),
                             smoothDamp(world.y, desired.y, follow.velocity.y, follow.damping.y, follow.maxSpeed, stepTime),
                             smoothDamp(world.z, desired.z, follow.velocity.z, follow.damping.z, follow.maxSpeed, stepTime));
@@ -287,6 +295,9 @@ FollowPlacement CameraControlSystem::computeFollow(Entity entity, CameraFollowCo
     placement.valid = true;
     placement.desired = desired;
     placement.position = parentInverse * world;
+    // (through the parent and back: compared with the same product in the next step)
+    follow.previousWorld = parent.matrix * placement.position;
+    follow.hasPrevious = true;
 
     if (follow.lookAt){
         if (camera && camera->useTarget){
@@ -480,6 +491,8 @@ void CameraControlSystem::updateFollowers(float scaledDt, float unscaledDt){
     for (size_t i = 0; i < followers->size(); i++){
         CameraFollowComponent& follow = followers->getComponentFromIndex(i);
         const Entity entity = followers->getEntity(i);
+        // off, inactive or without its target in the last update: where the target was then is old
+        if (!follow.frameStep.valid) follow.hasPrevious = false;
         follow.frameStep.valid = false;
         if (!follow.enabled || !scene->isEntityActiveInHierarchy(entity)) continue;
         // a hit-stop freezes a scaled follow, unless the camera is Hit Stop Exempt (S48)
@@ -495,6 +508,8 @@ void CameraControlSystem::updateFollowers(float scaledDt, float unscaledDt){
             start.velocity = follow.velocity;
             start.previousTarget = follow.previousTarget;
             start.previousOffset = follow.previousOffset;
+            start.previousWorld = follow.previousWorld;
+            start.hasPrevious = follow.hasPrevious;
             start.desired = follow.desired;
             start.writtenPosition = follow.writtenPosition;
             start.writtenRotation = follow.writtenRotation;
@@ -539,6 +554,8 @@ bool CameraControlSystem::updateLateFollowers(){
         follow.velocity = start.velocity;
         follow.previousTarget = start.previousTarget;
         follow.previousOffset = start.previousOffset;
+        follow.previousWorld = start.previousWorld;
+        follow.hasPrevious = start.hasPrevious;
         follow.desired = start.desired;
         follow.writtenPosition = start.writtenPosition;
         follow.writtenRotation = start.writtenRotation;
