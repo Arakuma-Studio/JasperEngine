@@ -819,6 +819,37 @@ TEST_F(CoroutineTest, InvokeAndInvokeRepeating) {
     EXPECT_EQ(eval("return Fast"), "90");
 }
 
+// Two seconds of Lua and C++ timers at 60, 30, 20 and 15 fps: as many calls on each
+TEST_F(CoroutineTest, RepeatingTimersKeepTheirRateAtLowFrameRates) {
+    addScript("Rates", R"(
+        local M = {}
+        function M:init()
+            Repeated, Every, Tiny, Once = 0, 0, 0, 0
+            self:invokeRepeating(function() Repeated = Repeated + 1 end, 0.02, 0.02)
+            self:invokeRepeating("tiny", 0, 0.0001)
+            Timer.every(0.02, function() Every = Every + 1 end, { owner = self })
+            Timer.every(0.02, function() Once = Once + 1 end, { owner = self, catchUp = false })
+        end
+        function M:tiny() Tiny = Tiny + 1 end
+        return M
+    )");
+    start();
+    for (int fps : {60, 30, 20, 15}) {
+        Engine::setFixedDeltatime(1.0 / fps);
+        int native = 0;
+        const TaskId timer = ScriptScheduler::every(0.02, 0.02, [&native]() { native++; });
+        ASSERT_EQ(run("Repeated, Every, Tiny, Once = 0, 0, 0, 0"), "");
+        frames(2 * fps);
+        ScriptScheduler::cancel(timer);
+        EXPECT_NEAR(std::stoi(eval("return Repeated")), 100, 1) << fps << " fps, invokeRepeating";
+        EXPECT_NEAR(std::stoi(eval("return Every")), 100, 1) << fps << " fps, Timer.every";
+        EXPECT_NEAR(native, 100, 1) << fps << " fps, C++";
+        EXPECT_NEAR(std::stoi(eval("return Tiny")), 120, 1) << fps << " fps, an interval of about nothing";
+        EXPECT_NEAR(std::stoi(eval("return Once")), std::min(100, 2 * fps), 1) << fps << " fps, catchUp = false";
+    }
+    run("Repeated, Every, Tiny, Once = nil, nil, nil, nil");
+}
+
 TEST_F(CoroutineTest, TimerEveryCountFalseAndUnscaled) {
     Engine::setTimeScale(0.0f);
     ASSERT_EQ(run(R"(

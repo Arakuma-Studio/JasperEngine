@@ -35,6 +35,25 @@ namespace {
 
 }
 
+TEST(LuaCamera, FieldOfViewAxisRoundTrip){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    Scene scene;
+    Camera camera(&scene);
+    luabridge::setGlobal(L, &camera, "cam");
+    EXPECT_EQ(runCameraLua(L,
+        "assert(FieldOfViewAxis.VERTICAL == 0 and FieldOfViewAxis.HORIZONTAL == 1 and FieldOfViewAxis.BOTH == 2)\n"
+        "assert(cam.fovAxis == FieldOfViewAxis.VERTICAL, 'the default')\n"
+        "cam.yfov = 60\n"
+        "assert(math.abs(cam.viewFov - 60) < 0.01)\n"
+        "cam.fovAxis = FieldOfViewAxis.BOTH\n"
+        "assert(cam.fovAxis == FieldOfViewAxis.BOTH and math.abs(cam.yfov - 60) < 0.01)\n"),
+        "");
+    EXPECT_NE(runCameraLua(L, "cam.viewFov = 3"), "") << "read-only";
+    lua_pushnil(L);
+    lua_setglobal(L, "cam");
+}
+
 TEST(LuaCamera, UpdateModeFieldsRoundTrip){
     lua_State* L = LuaBinding::getLuaState();
     ASSERT_NE(L, nullptr);

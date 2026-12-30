@@ -7,6 +7,7 @@
 #include "StringUtils.h"
 
 #include <algorithm>
+#include <cstdio>
 
 #include "hb.h"
 #include "SheenBidi/SheenBidi.h"
@@ -210,6 +211,35 @@ bool TextShaper::isDefaultIgnorable(uint32_t c){
            (c >= 0x2060 && c <= 0x206F) || c == 0x3164 || (c >= 0xFE00 && c <= 0xFE0F) || c == 0xFEFF || c == 0xFFA0 ||
            (c >= 0xFFF0 && c <= 0xFFF8) || (c >= 0x1BCA0 && c <= 0x1BCA3) || (c >= 0x1D173 && c <= 0x1D17A) ||
            (c >= 0xE0000 && c <= 0xE0FFF);
+}
+
+std::string TextShaper::describeCodepoints(const std::vector<uint32_t>& codepoints, size_t limit){
+    const size_t shown = limit == 0 ? codepoints.size() : std::min(limit, codepoints.size());
+    std::string text;
+    for (size_t i = 0; i < shown; i++){
+        const uint32_t c = codepoints[i];
+        text += i ? ", '" : "'";
+        if (c < 0x80){
+            text += (char)c;
+        }else if (c < 0x800){
+            text += (char)(0xC0 | (c >> 6));
+        }else if (c < 0x10000){
+            text += (char)(0xE0 | (c >> 12));
+        }else{
+            text += (char)(0xF0 | (c >> 18));
+            text += (char)(0x80 | ((c >> 12) & 0x3F));
+        }
+        if (c >= 0x800)
+            text += (char)(0x80 | ((c >> 6) & 0x3F));
+        if (c >= 0x80)
+            text += (char)(0x80 | (c & 0x3F));
+        char code[16];
+        std::snprintf(code, sizeof(code), "' (U+%04X)", (unsigned int)c);
+        text += code;
+    }
+    if (shown < codepoints.size())
+        text += ", and " + std::to_string(codepoints.size() - shown) + " more";
+    return text;
 }
 
 unsigned int TextShaper::selectFace(const std::vector<const FontFace*>& faces, uint32_t codepoint, unsigned int current){

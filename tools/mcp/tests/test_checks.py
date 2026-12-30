@@ -231,7 +231,10 @@ async def test_cli_lua_isolated_state():
         check(not marker.exists(), "a checked script cannot write files")
         check(not process_marker.exists(), "a checked script cannot spawn a process")
         by_path = {f["path"]: f for f in data["findings"]}
-        check("scripts/Writer.lua" not in by_path, f"io is an inert stand-in, os.execute is gone (no crash): {data}")
+        # io is an inert stand-in and os.execute is gone, without a crash: what is said is the text's own,
+        # os.execute does nothing on phones and the web, which the project targets
+        writer = [(f["severity"], f["line"], f["message"]) for f in data["findings"] if f["path"] == "scripts/Writer.lua"]
+        check_eq(writer, [("warning", 3, "os.execute does nothing on Android, iOS and the web, which the project targets")], f"{data}")
         check_eq((by_path["scripts/Forever.lua"]["line"], code), (2, 1), f"an endless loop is stopped: {data}")
         check("did not finish loading" in by_path["scripts/Forever.lua"]["message"], by_path["scripts/Forever.lua"]["message"])
         check("not enough memory" in by_path["scripts/Hungry.lua"]["message"], f"memory is capped: {data}")

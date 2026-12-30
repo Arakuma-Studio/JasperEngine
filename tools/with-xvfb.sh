@@ -31,7 +31,9 @@ dir="$(mktemp -d)"
 mkfifo "$dir/display"
 # read-write: the open does not wait for a writer, so a server that never starts cannot block it
 exec 4<>"$dir/display"
-Xvfb -displayfd 3 -screen 0 "$SCREEN" -nolisten tcp 3>"$dir/display" >"$dir/xvfb.log" 2>&1 &
+# -noreset: else the server starts over each time its last client leaves, and a test that opens its
+# own connection meanwhile gets none
+Xvfb -displayfd 3 -screen 0 "$SCREEN" -nolisten tcp -noreset 3>"$dir/display" >"$dir/xvfb.log" 2>&1 &
 server=$!
 stop() {
     kill "$server" 2>/dev/null || true

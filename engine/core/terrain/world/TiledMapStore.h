@@ -15,6 +15,7 @@
 #include "terrain/world/TerrainTileFormat.h"
 #include "terrain/world/WorldLattice.h"
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -30,6 +31,11 @@ namespace jasperengine::terraincore {
         virtual bool present(TileCoord tile) const = 0;
         // The CPU data, loaded now if it must be; null when absent or unreadable
         virtual std::shared_ptr<const WorldTile> tile(TileCoord tile) const = 0;
+        // The CPU data if it is in memory: reads nothing
+        virtual std::shared_ptr<const WorldTile> resident(TileCoord coord) const { return tile(coord); }
+        // The heights to read once: from memory, else from the file without keeping them there. The rest of the
+        // tile may be missing
+        virtual std::shared_ptr<const WorldTile> heights(TileCoord coord) const { return tile(coord); }
         // The copy the store may change: a reader holding the old one (a job) keeps it as it was
         virtual std::shared_ptr<WorldTile> writable(TileCoord tile) = 0;
         virtual void add(TileCoord tile, std::shared_ptr<WorldTile> data) = 0;
@@ -124,9 +130,16 @@ namespace jasperengine::terraincore {
         bool removeTile(TileCoord tile);
         // Re-reads one tile's gutter ring from its neighbours, or repeats its border where none is
         void syncGutters(TileCoord tile);
-        // R51: shared samples of a tile that differ from a present neighbour's; repair resolves in
-        // favour of the tile with the lower (x, z)
+        // R51: shared samples of a tile that differ from a present neighbour's, loading the tiles that are not
+        // in memory. repair resolves in favour of the tile with the lower (x, z)
         int seamErrors(TileCoord tile, bool repair);
+        // The same against the neighbours in memory, loading nothing: for each arriving tile, in its frame.
+        // A neighbour that is not there is compared when it arrives
+        int seamErrorsInMemory(TileCoord tile);
+        // Those of `tiles` with such samples, and how many (one shared by two of them counts twice), for a check
+        // or a repair of the world, which must miss none (edit_terrain_world's repair_seams, the panel's Repair
+        // Seams). Each tile is read at most once and only its border is held, so a world of any size can be asked
+        std::vector<TileCoord> seamTiles(const std::vector<TileCoord>& tiles, int& errors);
 
         // Whether a would-be tile fits R6: addressable, within 16,384 m and the bounding box
         bool canCreate(TileCoord tile, std::string* why) const;
@@ -178,6 +191,12 @@ namespace jasperengine::terraincore {
         std::shared_ptr<WorldTile> makeTile(TileCoord tile);
         WriteResult writeStored(MapId map, TexelRect rect, std::span<const uint8_t> in, bool allowCreate);
         void markDirty(MapId map, TexelRect rect);
+        // A tile (the middle one) and its eight neighbours, null where there is none to compare. Of a WorldTile
+        // or of its border alone
+        template<class Tile>
+        using TileRing = std::array<std::array<std::shared_ptr<const Tile>, 3>, 3>;
+        template<class Tile>
+        int compareSeams(TileCoord tile, const TileRing<Tile>& around, bool repair);
 
         WorldLattice worldLattice;
         WorldMaps& worldMaps;
