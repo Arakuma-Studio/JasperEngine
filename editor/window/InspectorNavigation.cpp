@@ -33,6 +33,7 @@
 #include "navigation/NavTypes.h"
 #include "navigation/NavBakeCollector.h"
 #include "navigation/NavBakeInput.h"
+#include "navigation/NavTerrainWorld.h"
 #include "reflect/Enums.h"
 #include "subsystem/NavigationSystem.h"
 #include "util/UIProbe.h"
@@ -184,7 +185,7 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
     if (surface.followTerrainWorldFocus) {
         RowSettings child = settingsAdvanced;
         child.indent = true;
-        child.help = "How far round the focus the Terrain World's tiles are baked (metres)";
+        child.help = "How far round the focus the Terrain World is baked (metres)";
         propertyRow(RowPropertyType::FloatPositive, cpType, "followRadius", "Radius", sceneProject, entities, child);
     }
     endTable();
@@ -269,6 +270,19 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
     {
         // the bake's own configuration (nav units: metres, scene points on a 2D surface)
         const nav::NavBuildConfig config = nav::NavBakeCollector::configOf(scene, surface);
+        nav::NavFollowPlan follow;
+        if (nav::NavBakeCollector::followPlanOf(scene, surface, follow)) {
+            if (follow.error.empty() && follow.nearOnly) {
+                const std::string text = "Bakes only the navmesh tiles within Radius: one navmesh does not hold whole World tiles at this Voxel Size.";
+                editor::inspectornotes::dim("%s", text.c_str());
+                infoRow("followNearOnly", text);
+            } else if (!follow.error.empty() && surface.collectObjects == NavCollectObjects::VOLUME) {
+                // (the input report below says it for the other modes)
+                const std::string text = "A bake would fail: " + follow.error;
+                editor::inspectornotes::warning(text);
+                infoRow("estimateError", text);
+            }
+        }
         float cellSize = config.cellSize;
         int tileSize = config.tileSize;
         int64_t wide = -1, high = -1;
@@ -294,6 +308,12 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
                 const std::string text = "A bake would fail: " + report->error + " (" + nav::bakeErrorName(report->errorCode) + ")";
                 editor::inspectornotes::warning(text);
                 infoRow("estimateError", text);
+                // a Terrain World it bakes whole: the way out is one click
+                if (report->errorCode == nav::NavBakeError::TooLarge && !surface.followTerrainWorldFocus && surface.plane == nav::NavPlane::XZ &&
+                    nav::followedTerrainWorld(scene) != NULL_ENTITY && ImGui::Button("Turn On Follow Terrain World Focus##navsurface_follow")) {
+                    CommandHandle::get(sceneProject->id)->addCommandNoMerge(
+                        new PropertyCmd<bool>(project, sceneProject->id, entity, cpType, "followTerrainWorldFocus", true));
+                }
             }
         }
         if (wide >= 0 && high >= 0) {
@@ -312,11 +332,10 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
                 editor::inspectornotes::warning(text);
                 infoRow("estimateVoxels", text);
             }
-            if (tiles > 512) {
-                const std::string text = std::to_string(tiles) + " tiles is above the mobile/web budget (512): raise the Tile Size or the "
-                                         "Voxel Size, or bake a Volume.";
-                editor::inspectornotes::warning(text);
-                infoRow("estimateTiles", text);
+            const std::string budget = navTileBudgetWarning(tiles, surface.followTerrainWorldFocus);
+            if (!budget.empty()) {
+                editor::inspectornotes::warning(budget);
+                infoRow("estimateTiles", budget);
             }
             const std::string limit = nav::checkPolyRefBits(tiles, config.maxPolysPerTile);
             if (!limit.empty()) {

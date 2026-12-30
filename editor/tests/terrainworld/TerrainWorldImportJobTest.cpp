@@ -651,6 +651,41 @@ TEST_F(TerrainWorldFilesChangedTest, AnUndoneStrokeOverADroppedImportGoesToo) {
     EXPECT_NEAR(heightAt(64 + 20, 20), flat, 0.0001f);
 }
 
+// R51: Repair Seams is the whole world's, whatever is in memory, and one undo step
+TEST_F(TerrainWorldFilesChangedTest, RepairSeamsReachesTilesNotInMemory) {
+    std::string bytes = importFolderFiles(folder)[tileName];
+    WorldTile bad;
+    ASSERT_EQ(decodeTile(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size()), terrainWorldEditorCodec(), bad), TileError::None);
+    const uint16_t good = bad.sample(1, 21);
+    bad.setSample(1, 21, static_cast<uint16_t>(good + 77));
+    std::vector<uint8_t> changed;
+    ASSERT_TRUE(encodeTile(bad, terrainWorldEditorCodec(), TileEncodeOptions{}, changed));
+    put(folder / tileName, std::string(changed.begin(), changed.end()));
+    scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+    ASSERT_NE(runtime(), nullptr);
+    ASSERT_EQ(runtime()->resident(TileCoord(0, 0)), nullptr);
+    ASSERT_EQ(runtime()->resident(TileCoord(-1, 0)), nullptr);
+    const auto before = importFolderFiles(folder);
+    const size_t steps = history()->position();
+
+    std::vector<TileCoord> repaired;
+    int samples = 0;
+    std::string error;
+    ASSERT_TRUE(repairTerrainWorldSeams(project.get(), scene->id, world, {}, repaired, samples, error)) << error;
+    EXPECT_EQ(repaired, (std::vector<TileCoord>{TileCoord(-1, 0), TileCoord(0, 0)}));
+    EXPECT_EQ(samples, 1);
+    ASSERT_EQ(history()->position(), steps + 1) << "one undo step";
+    EXPECT_EQ(runtime()->tile(TileCoord(0, 0))->sample(1, 21), good) << "the tile with the lower x decides";
+    EXPECT_NE(importFolderFiles(folder), before);
+    ASSERT_TRUE(repairTerrainWorldSeams(project.get(), scene->id, world, {}, repaired, samples, error)) << error;
+    EXPECT_TRUE(repaired.empty());
+    EXPECT_EQ(history()->position(), steps + 1) << "nothing to repair is no step";
+
+    ASSERT_TRUE(history()->undo());
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    EXPECT_EQ(importFolderFiles(folder), before);
+}
+
 TEST_F(TerrainWorldFilesChangedTest, AStrokeUnderDroppedRemovedTilesGoesToo) {
     const size_t steps = history()->position();
     const std::string tile = "tiles/2_0.jtile";

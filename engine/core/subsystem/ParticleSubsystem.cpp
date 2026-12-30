@@ -8,6 +8,7 @@
 #include "pixelart/HitStop.h"
 #include "Log.h"
 #include "Scene.h"
+#include "camera/FieldOfView.h"
 #include "component/CameraComponent.h"
 #include "component/MeshComponent.h"
 #include "component/SplineComponent.h"
@@ -1503,7 +1504,7 @@ float ParticleSubsystem::significanceOf(const particles::ParticleSystemState& st
                                         state.boundsMax[2] - state.boundsMin[2]).length();
     if (camera->type != CameraType::CAMERA_PERSPECTIVE)
         return 1.0f;
-    const float view = std::max(cameraDistance, 0.001f) * 2.0f * std::tan(camera->yfov * 0.5f);
+    const float view = std::max(cameraDistance, 0.001f) * 2.0f * std::tan(viewVerticalFov(*camera) * 0.5f);
     return std::clamp(2.0f * radius / std::max(view, 0.001f), 0.0f, 1.0f);
 }
 

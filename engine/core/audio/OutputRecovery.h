@@ -38,9 +38,9 @@ namespace jasperengine::audio {
         static constexpr int WARN_AFTER = 4;           // refused starts
 
         // any thread
-        void request() { requested.store(true, std::memory_order_release); }
+        void request() { asked.store(Ask::Start, std::memory_order_release); }
         // an interruption begins: the output is not ours until it ends or the app resumes. Any thread
-        void hold() { held.store(true, std::memory_order_release); }
+        void hold() { asked.store(Ask::Hold, std::memory_order_release); }
 
         // the device is dead, whatever it says of itself. Any thread
         void lose() {
@@ -48,12 +48,22 @@ namespace jasperengine::audio {
             request();
         }
 
+        // a device opens anew by itself: a loss told before was of the one gone. Before it opens
+        void opening() { lost.store(false, std::memory_order_release); }
+        // nothing asked for
+        void reset() {
+            asked.store(Ask::Nothing, std::memory_order_release);
+            opening();
+            active = false;
+        }
+
         enum class Result { Idle, Started, Refused, GaveWarning };
 
         // the thread of the game's frames; now in seconds, of a clock that never goes back
         Result update(double now, const OutputDevice& device) {
-            if (held.exchange(false, std::memory_order_acq_rel)) active = false;
-            if (requested.exchange(false, std::memory_order_acq_rel)) {
+            const Ask ask = asked.exchange(Ask::Nothing, std::memory_order_acq_rel);
+            if (ask == Ask::Hold) active = false;
+            if (ask == Ask::Start) {
                 active = true;
                 until = now + WINDOW;
                 nextStart = now;
@@ -81,8 +91,9 @@ namespace jasperengine::audio {
         }
 
     private:
-        std::atomic<bool> requested{false};
-        std::atomic<bool> held{false};
+        // the last thing told stands: frames may not run between two (no sound, so nothing to recover)
+        enum class Ask { Nothing, Start, Hold };
+        std::atomic<Ask> asked{Ask::Nothing};
         std::atomic<bool> lost{false};
         bool active = false;
         double until = 0.0;

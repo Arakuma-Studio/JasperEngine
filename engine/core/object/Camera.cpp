@@ -9,6 +9,7 @@
 #include "Engine.h"
 #include "subsystem/RenderSystem.h"
 #include "subsystem/TransformPropagation.h"
+#include "camera/FieldOfView.h"
 #include "component/CameraComponent.h"
 #include "component/PixelPerfectCameraComponent.h"
 #include "component/Transform.h"
@@ -315,6 +316,25 @@ float Camera::getYFov() const{
     CameraComponent& camera = getComponent<CameraComponent>();
 
     return Angle::radToDefault(camera.yfov);
+}
+
+void Camera::setFovAxis(FieldOfViewAxis axis){
+    CameraComponent& camera = getComponent<CameraComponent>();
+
+    if (camera.fovAxis != axis){
+        camera.fovAxis = axis;
+
+        camera.needUpdate = true;
+        markChanged<CameraComponent>();
+    }
+}
+
+FieldOfViewAxis Camera::getFovAxis() const{
+    return getComponent<CameraComponent>().fovAxis;
+}
+
+float Camera::getViewFov() const{
+    return Angle::radToDefault(viewVerticalFov(getComponent<CameraComponent>()));
 }
 
 void Camera::setType(CameraType type){

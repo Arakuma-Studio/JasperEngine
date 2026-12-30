@@ -28,6 +28,7 @@
 #include "VfxPreviewScene.h"
 #include "VfxTiming.h"
 #include "asset/AssetRef.h"
+#include "camera/FieldOfView.h"
 #include "component/CameraComponent.h"
 #include "component/Transform.h"
 #include "reflect/Reflect.h"
@@ -747,7 +748,7 @@ bool renderVfxSceneFilmstrip(Project* project, uint32_t sceneId, Entity entity, 
     setup.camera.position = cameraTransform->worldPosition;
     setup.camera.target = cameraTransform->worldPosition + (camera->worldDirection.squaredLength() > 0.0f ? camera->worldDirection : Vector3(0.0f, 0.0f, -1.0f));
     setup.camera.up = camera->worldUp.squaredLength() > 0.0f ? camera->worldUp : Vector3(0.0f, 1.0f, 0.0f);
-    setup.camera.fovY = camera->yfov > 0.0f ? camera->yfov : kVfxPreviewFov;
+    setup.camera.fovY = camera->yfov > 0.0f ? viewVerticalFov(*camera) : kVfxPreviewFov;
     setup.camera.aspect = (float)width / (float)height;
     setup.camera.nearClip = std::max(0.001f, camera->nearClip);
     setup.camera.farClip = std::max(setup.camera.nearClip * 2.0f, camera->farClip);

@@ -19,6 +19,7 @@
 #include "tilemap/TilesetEdit.h"
 #include "titleart/fonts/WebFontDecode.h"
 #include "titleart/library/TitleLibraryCli.h"
+#include "util/ConsoleLauncher.h"
 #include "util/EditorDiagnostics.h"
 #include "util/ShellEnv.h"
 #include "util/TextEncoding.h"
@@ -309,6 +310,8 @@ bool takeHubFlags(std::vector<char*>& args) {
 }
 
 int main(int argc, char* argv[]) {
+    // before anything is printed or started
+    editor::joinLauncherConsole();
     // Windows before 10 1903 ignores the UTF-8 code page of the manifest: every narrow path would
     // be in the ANSI code page there, so the editor does not start (games still run)
     if (!editor::TextEncoding::checkWindowsCodePage()) {

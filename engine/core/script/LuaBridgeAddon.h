@@ -269,6 +269,7 @@ namespace luabridge
     template<> struct Stack<jasperengine::AtmosphereQuality> : EnumWrapper<jasperengine::AtmosphereQuality>{};
     template<> struct Stack<jasperengine::AtmosphereQualityOverride> : EnumWrapper<jasperengine::AtmosphereQualityOverride>{};
     template<> struct Stack<jasperengine::CameraType> : EnumWrapper<jasperengine::CameraType>{};
+    template<> struct Stack<jasperengine::FieldOfViewAxis> : EnumWrapper<jasperengine::FieldOfViewAxis>{};
     template<> struct Stack<jasperengine::CameraUpdateMode> : EnumWrapper<jasperengine::CameraUpdateMode>{};
     template<> struct Stack<jasperengine::PlayMode> : EnumWrapper<jasperengine::PlayMode>{};
     template<> struct Stack<jasperengine::FrustumPlane> : EnumWrapper<jasperengine::FrustumPlane>{};

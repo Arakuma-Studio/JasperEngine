@@ -12,6 +12,7 @@
 #include "component/WaterExcluderComponent.h"
 #include "component/WaterWakeComponent.h"
 #include "Log.h"
+#include "device/Device.h"
 #include "object/environment/Water.h"
 #include "subsystem/SplineSystem.h"
 #include "util/MeshTriangles.h"
@@ -107,7 +108,7 @@ int WaterInteractionSystem::getWakeMapSize(int resolution){
         case WaterWakeResolution::HIGH: return 512;
         case WaterWakeResolution::AUTO: break;
     }
-    const Platform platform = Engine::getPlatform();
+    const Platform platform = Device::getQualityPlatform();
     return (platform == Platform::Android || platform == Platform::iOS || platform == Platform::Web) ? 128 : 256;
 }
 

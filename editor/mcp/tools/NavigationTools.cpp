@@ -280,6 +280,9 @@ void bakeNavigationTool(const CallPtr& call) {
                 result.islandCount = last->islandCount;
                 result.islands = last->islands;
             }
+            const NavMeshSurfaceComponent* component = sp && sp->scene ? sp->scene->findComponent<NavMeshSurfaceComponent>(surface) : nullptr;
+            const std::string budget = result.ok && component ? navTileBudgetWarning(result.tilesTotal, component->followTerrainWorldFocus) : "";
+            if (!budget.empty()) result.warnings.push_back(budget);
             list.push_back(bakeResultJson(sp, surface, result));
             ok += result.ok ? 1 : 0;
             built += result.tilesBuilt;

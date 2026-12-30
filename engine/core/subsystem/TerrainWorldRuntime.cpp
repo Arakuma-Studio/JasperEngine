@@ -6,6 +6,7 @@
 #include "Engine.h"
 #include "Scene.h"
 #include "component/Transform.h"
+#include "device/Device.h"
 #include "io/AssetIOService.h"
 #include "io/FileData.h"
 #include "physics/TerrainWorldCollision.h"
@@ -215,18 +216,23 @@ terraincore::TileCodec jasperengine::terrainWorldDecodeCodec() {
 
 // The editor's export and dialogs answer the same for a build's platform (terrainWorldPlatformOf,
 // editor/cook/TerrainWorldCooker.cpp): change both together
-terraincore::WorldPlatformBudget jasperengine::terrainWorldPlatformBudget() {
-#if defined(__EMSCRIPTEN__)
+terraincore::WorldPlatformBudget jasperengine::terrainWorldPlatformBudget(Platform platform) {
+    switch (platform) {
+        case Platform::Web:
 #if defined(__EMSCRIPTEN_PTHREADS__)
-    return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Web);
+            return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Web);
 #else
-    return terraincore::worldPlatformBudget(terraincore::WorldPlatform::WebSingleThread);
+            // simulated too: the build every web export has
+            return terraincore::worldPlatformBudget(terraincore::WorldPlatform::WebSingleThread);
 #endif
-#elif defined(__ANDROID__) || (defined(__APPLE__) && defined(JASPERENGINE_IOS))
-    return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Mobile);
-#else
-    return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Desktop);
-#endif
+        case Platform::Android: return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Mobile);
+        case Platform::iOS: return terraincore::worldPlatformBudget(terraincore::WorldPlatform::IOS);
+        default: return terraincore::worldPlatformBudget(terraincore::WorldPlatform::Desktop);
+    }
+}
+
+terraincore::WorldPlatformBudget jasperengine::terrainWorldPlatformBudget() {
+    return terrainWorldPlatformBudget(Engine::getPlatform());
 }
 
 const char* jasperengine::terrainWorldPointStateName(TerrainWorldPointState state) {
@@ -267,6 +273,10 @@ TerrainWorldRuntime::~TerrainWorldRuntime() {
     }
 }
 
+terraincore::WorldPlatformBudget TerrainWorldRuntime::platformBudget() const {
+    return terrainWorldPlatformBudget(isPlaying ? Device::getQualityPlatform() : Engine::getPlatform());
+}
+
 bool TerrainWorldRuntime::start(std::string& error) {
     if (!worldSource) {
         error = "the Terrain World has no data";
@@ -278,7 +288,7 @@ bool TerrainWorldRuntime::start(std::string& error) {
         error = why;
         return false;
     }
-    const terraincore::WorldPlatformBudget budget = terrainWorldPlatformBudget();
+    const terraincore::WorldPlatformBudget budget = platformBudget();
     if (worldManifest.lattice.tileQuads > budget.maxTileQuads) {
         error = "tile_quads " + std::to_string(worldManifest.lattice.tileQuads) + " is past this platform's limit of " + std::to_string(budget.maxTileQuads);
         return false;
@@ -308,7 +318,7 @@ bool TerrainWorldRuntime::start(std::string& error) {
 
 void TerrainWorldRuntime::applySettings(int poolSize, float lodDistance, float uploadBudgetMiB, int maxNearTiles) {
     if (!streamer) return;
-    const terraincore::WorldPlatformBudget budget = terrainWorldPlatformBudget();
+    const terraincore::WorldPlatformBudget budget = platformBudget();
     terraincore::StreamBudgets& limits = streamer->budgets();
     limits.poolSize = poolSize > 0 ? poolSize : budget.poolSize;
     limits.lodDistance = lodDistance > 0.0f ? lodDistance : budget.lodDistance;
@@ -588,7 +598,7 @@ void TerrainWorldRuntime::pump(double now) {
             case terraincore::TileStreamEvent::Kind::CpuReady: {
                 revisions[event.tile.key()]++;
                 // R51: borders against resident neighbours, one warning a tile
-                const int errors = checkSeams(event.tile, false);
+                const int errors = mapStore ? mapStore->seamErrorsInMemory(event.tile) : 0;
                 if (errors > 0) {
                     statsCache.seamErrors += errors;
                     if (seamWarned.insert(event.tile.key()).second) {
@@ -751,11 +761,11 @@ std::shared_ptr<const terraincore::WorldTile> TerrainWorldRuntime::resident(terr
     return streamer ? streamer->data(tile) : nullptr;
 }
 
-std::shared_ptr<terraincore::WorldTile> TerrainWorldRuntime::decodeFile(terraincore::TileCoord tile, std::string& error) const {
+std::shared_ptr<terraincore::WorldTile> TerrainWorldRuntime::decodeFile(terraincore::TileCoord tile, std::string& error, std::span<const uint32_t> only) const {
     std::vector<uint8_t> bytes;
     if (!AssetIOService::readFile(worldSource->tilePath(tile), 0, 0, bytes, error)) return nullptr;
     auto data = std::make_shared<terraincore::WorldTile>();
-    const terraincore::TileError result = decodeTile(bytes, terrainWorldDecodeCodec(), *data);
+    const terraincore::TileError result = decodeTile(bytes, terrainWorldDecodeCodec(), *data, only);
     if (result != terraincore::TileError::None) {
         error = std::string("the tile is ") + terraincore::tileErrorName(result);
         return nullptr;
@@ -995,13 +1005,6 @@ void TerrainWorldRuntime::fileChanged(terraincore::TileCoord tile, bool exists) 
     else overviewPatchPending = true;
 }
 
-int TerrainWorldRuntime::checkSeams(terraincore::TileCoord tile, bool repair) {
-    if (!mapStore) return 0;
-    // only neighbours in memory: a cold neighbour is checked when it arrives
-    if (!resident(tile)) return 0;
-    return mapStore->seamErrors(tile, repair);
-}
-
 TerrainWorldStats TerrainWorldRuntime::stats() const {
     TerrainWorldStats out = statsCache;
     out.tiles = worldOccupancy.tileCount();
@@ -1042,6 +1045,14 @@ std::shared_ptr<const terraincore::WorldTile> TerrainWorldRuntime::tile(terrainc
     if (std::shared_ptr<const terraincore::WorldTile> data = resident(coord)) return data;
     // the store edits what is there: a cold tile is read now (an edit is never made over a guess)
     return const_cast<TerrainWorldRuntime*>(this)->loadNow(coord);
+}
+
+std::shared_ptr<const terraincore::WorldTile> TerrainWorldRuntime::heights(terraincore::TileCoord coord) const {
+    if (std::shared_ptr<const terraincore::WorldTile> data = resident(coord)) return data;
+    if (!present(coord)) return nullptr;
+    const uint32_t only[] = {terraincore::TILE_SECTION_HEIGHT};
+    std::string error;
+    return decodeFile(coord, error, only);
 }
 
 std::shared_ptr<terraincore::WorldTile> TerrainWorldRuntime::writable(terraincore::TileCoord coord) {
