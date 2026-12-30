@@ -181,6 +181,11 @@ namespace jasperengine{
         };
         struct ReducedTiming {
             uint8_t interval = 4;
+            // > 0: seconds of game time between two calls, instead of interval frames
+            float seconds = 0.0f;
+            int64_t period = 0;                     // the period of `seconds` the game time was in
+            uint64_t periodFrame = UINT64_MAX;      // the frame it was looked at, and whether it was a new one
+            bool newPeriod = false;
             uint64_t frame = UINT64_MAX;
             double lastTime = 0.0;
             double delta = 0.0;
@@ -257,7 +262,7 @@ namespace jasperengine{
         void evaluateSimulation(bool all, const std::vector<Entity>* only);
         void applyTransition(const Transition& transition);
         void applyFlags(Entity root, const SimulationCullingComponent& component, SimulationState state);
-        void setEntityFlags(Entity entity, uint8_t flags, uint8_t interval, bool physics);
+        void setEntityFlags(Entity entity, uint8_t flags, uint8_t interval, float seconds, bool physics);
         void sendMessages();
         void flushRemoved();
 

@@ -179,6 +179,17 @@ bool SimulationCulling::getReducedScriptDelta(Scene* scriptScene, Entity scriptE
     return true;
 }
 
+namespace {
+
+    // which period of `seconds` the game time is in, GameObjects spread over the period (the golden
+    // ratio's multiples are never close to each other)
+    int64_t reducedPeriod(Entity entity, float seconds) {
+        const double phase = std::fmod(entity * 0.6180339887498949, 1.0);
+        return static_cast<int64_t>(std::floor(Engine::getGameTime() / seconds + phase));
+    }
+
+}
+
 SimulationGate CullingSystem::gate(Entity entity, int family, double& delta) {
     const uint8_t flags = getSimFlags(entity);
     if (!flags) return SimulationGate::Call;
@@ -189,7 +200,20 @@ SimulationGate CullingSystem::gate(Entity entity, int family, double& delta) {
     if ((flags & SimReduced) && family == 1 && entity < reducedTimings.size()) {
         ReducedTiming& timing = reducedTimings[entity];
         const uint64_t frame = Engine::getGameFrames();
-        if ((frame + entity) % timing.interval != 0) {
+        bool due;
+        if (timing.seconds > 0.0f) {
+            // the whole frame has one answer: every script of it, onUpdate and onPostUpdate
+            if (timing.periodFrame != frame) {
+                const int64_t period = reducedPeriod(entity, timing.seconds);
+                timing.newPeriod = period != timing.period;
+                timing.period = period;
+                timing.periodFrame = frame;
+            }
+            due = timing.newPeriod;
+        } else {
+            due = (frame + entity) % timing.interval == 0;
+        }
+        if (!due) {
             skippedThisFrame++;
             return SimulationGate::Skip;
         }
@@ -1002,9 +1026,10 @@ void CullingSystem::applyFlags(Entity root, const SimulationCullingComponent& co
         flags |= SimReduced;
     }
     const uint8_t interval = static_cast<uint8_t>(std::clamp(component.reducedUpdateInterval, 2, 60));
+    const float seconds = std::isfinite(component.reducedUpdateSeconds) ? std::max(0.0f, component.reducedUpdateSeconds) : 0.0f;
     auto transforms = scene->getComponentArray<Transform>();
     if (!transforms->hasEntity(root)) {
-        setEntityFlags(root, flags, interval, true);
+        setEntityFlags(root, flags, interval, seconds, true);
         return;
     }
     // the GameObject and its descendants, but the branches with a Simulation Culling of their own
@@ -1016,11 +1041,11 @@ void CullingSystem::applyFlags(Entity root, const SimulationCullingComponent& co
             i = scene->findBranchLastIndex(entity);
             continue;
         }
-        setEntityFlags(entity, flags, interval, true);
+        setEntityFlags(entity, flags, interval, seconds, true);
     }
 }
 
-void CullingSystem::setEntityFlags(Entity entity, uint8_t flags, uint8_t interval, bool physics) {
+void CullingSystem::setEntityFlags(Entity entity, uint8_t flags, uint8_t interval, float seconds, bool physics) {
     ensureSimFlags(entity);
     const uint8_t previous = simFlags[entity];
     simFlags[entity] = flags;
@@ -1029,11 +1054,15 @@ void CullingSystem::setEntityFlags(Entity entity, uint8_t flags, uint8_t interva
         // entering the band resets its clock: the first reduced call gets the time since now
         ReducedTiming& timing = reducedTimings[entity];
         timing.interval = interval;
+        timing.seconds = seconds;
+        timing.period = seconds > 0.0f ? reducedPeriod(entity, seconds) : 0;
+        timing.periodFrame = UINT64_MAX;
         timing.lastTime = Engine::getGameTime();
         timing.frame = Engine::getGameFrames();
         timing.delta = Engine::getDeltatime();
     } else if (flags & SimReduced) {
         reducedTimings[entity].interval = interval;
+        reducedTimings[entity].seconds = seconds;
     }
     if (physics && ((previous ^ flags) & SimPhysicsFrozen)) {
         const bool frozen = (flags & SimPhysicsFrozen) != 0;
