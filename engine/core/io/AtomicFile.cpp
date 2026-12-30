@@ -307,14 +307,18 @@ namespace {
         return ec;
 #else
         // A hard link of the temp at the target fails with EEXIST when it is there, atomically;
-        // then the temp's own name goes. Where the file system has no hard links: the system's
-        // no-replace rename, else a check right before a plain rename (the window left is that rename)
-        if (::link(from.c_str(), to.c_str()) == 0){
-            ::unlink(from.c_str());
-            return {};
+        // then the temp's own name goes. For a folder, and where the file system has no hard links: the
+        // system's no-replace rename, else a check right before a plain rename (the window left is that
+        // rename, which refuses a folder that holds anything)
+        std::error_code statError;
+        if (!fs::is_directory(fs::symlink_status(from, statError))){
+            if (::link(from.c_str(), to.c_str()) == 0){
+                ::unlink(from.c_str());
+                return {};
+            }
+            if (errno == EEXIST)
+                return std::make_error_code(std::errc::file_exists);
         }
-        if (errno == EEXIST)
-            return std::make_error_code(std::errc::file_exists);
     #if defined(__APPLE__)
         if (::renamex_np(from.c_str(), to.c_str(), RENAME_EXCL) == 0)
             return {};
@@ -405,7 +409,7 @@ namespace {
             if (!error)
                 error = injectedFault("rename", to);
             if (!error)
-                error = publish && options.createOnly ? renameNoReplace(from, to) : renameOnce(from, to, publish);
+                error = options.createOnly ? renameNoReplace(from, to) : renameOnce(from, to, publish);
             if (!error)
                 return true;
             if (error == std::errc::file_exists)
@@ -782,7 +786,11 @@ WriteResult AtomicFileWriter::commit(){
 bool renameWithRetry(const fs::path& from, const fs::path& to, const AtomicWriteOptions& options, std::error_code& error){
     int attempts = 0;
     bool cancelled = false;
-    return renameRetrying(from, to, options, false, error, attempts, cancelled);
+    if (!renameRetrying(from, to, options, false, error, attempts, cancelled))
+        return false;
+    if (options.createOnly && options.durability == Durability::Document)
+        syncParentDirectory(to);
+    return true;
 }
 
 bool renameWithRetry(const fs::path& from, const fs::path& to, std::error_code& error){

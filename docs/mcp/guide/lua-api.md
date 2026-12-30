@@ -981,9 +981,9 @@ Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata
 desktop player its working directory (`run_build`'s: the build's folder); desktop Compile
 builds a per-user folder named after Project Settings `application.identifier` (the project
 name when it is the default): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`), Windows
-`%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (saves and `data://` files of
-a prebuilt build of the game are brought over from its folder; files Lua's `io` opens are
-not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
+`%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
+`UserSettings.xml` of the game's prebuilt builds are copied over once; other files they
+wrote are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
 
 Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.remove` store
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.

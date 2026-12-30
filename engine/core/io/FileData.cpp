@@ -5,7 +5,6 @@
 //
 
 #include "FileData.h"
-#include "io/UserDataHome.h"
 #include "io/UserDataOverride.h"
 #include "Data.h"
 #include "io/ContentFiles.h"
@@ -148,14 +147,13 @@ bool FileData::isAssetReadable(const std::string& path){
 std::string FileData::getSystemPath(std::string path){
     // Return full/absolute paths unchanged
     if (beginWith(path, "/") || (path.length() > 1 && path[1] == ':')){
-        return userdata::requestedAbsolute(path);
+        return path;
     }
 
     if (beginWith(path, "data://")){
         path = path.substr(7, path.length());
         const std::string& sandbox = getUserDataOverride();
-        if (!sandbox.empty()) return sandbox + "/" + FileData::simplifyPath(path);
-        return userdata::requestedAbsolute(System::instance().getUserDataPath() + "/" + FileData::simplifyPath(path));
+        return (sandbox.empty() ? System::instance().getUserDataPath() : sandbox) + "/" + FileData::simplifyPath(path);
     }
     if (beginWith(path, "asset://")){
         path = path.substr(8, path.length());

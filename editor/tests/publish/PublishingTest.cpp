@@ -598,7 +598,7 @@ TEST(Publishing, PrepareLeavesOutTheSavesOfWhoeverPlayedTheBuild) {
     TestTempDir dir("release-played");
     const fs::path build = dir / "Game/build/linux";
     writeLinuxBuild(build);
-    const std::vector<std::string> played = {"saves/hero-1.g3.jsave", "UserSettings.xml", ".jasperengine-saves.json"};
+    const std::vector<std::string> played = {"saves/hero-1.g3.jsave", "UserSettings.xml", ".jasperengine-saves"};
     for (const std::string& file : played) TestTempDir::write(build / file, "x");
     TestTempDir::write(build / "readme.txt", "ships");
     PrepareRequest request;

@@ -11,6 +11,8 @@
 #include "io/FileUtils.h"
 #include "io/UserDataHome.h"
 
+#include <filesystem>
+
 #if defined(SOKOL_VULKAN)
 #include "VulkanContext.h"
 #endif
@@ -135,7 +137,12 @@ std::string SystemLinux::getAssetPath() {
 // run from outside the editor, engine tests) keep the working directory.
 std::string SystemLinux::getUserDataPath() {
 #ifdef JASPERENGINE_APP_IDENTIFIER
-    static const std::string path = userdata::openForGame(JASPERENGINE_APP_IDENTIFIER, FileUtils::xdgDataFolder(JASPERENGINE_APP_IDENTIFIER));
+    static const std::string path = []() {
+        std::error_code ec;
+        const std::filesystem::path executable = std::filesystem::read_symlink("/proc/self/exe", ec);
+        return userdata::openForGame(JASPERENGINE_APP_IDENTIFIER, FileUtils::xdgDataFolder(JASPERENGINE_APP_IDENTIFIER),
+                                     executable.parent_path().string());
+    }();
     return path;
 #else
     return ".";

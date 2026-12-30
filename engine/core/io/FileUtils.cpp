@@ -245,7 +245,7 @@ bool FileUtils::resolve(const std::string& path, bool forWrite, std::string& nor
                 return false;
             }
             normalized = path;
-            systemPath = FileData::getSystemPath(path);
+            systemPath = path;
             return true;
         }
         std::string joined;

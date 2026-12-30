@@ -4,10 +4,9 @@
 #pragma once
 
 // Where a compiled desktop game keeps its data:// (docs/saved-data.md, "Platforms and folders"): the per-user
-// folder named after its id. The game's prebuilt builds save in the folder they are started in, always, and
-// ask nothing here. When the per-user folder has no slot file at all, the slots and settings left there, or
-// else in the game's own folder, are copied, once. Nothing is ever replaced or deleted, no date is asked, and
-// the old folder is only read.
+// folder named after its id. The game's prebuilt builds save in the folder they are started in, always, and ask
+// nothing here. While the per-user folder has no saves/, the slots those builds left are copied to a folder
+// beside it, which one rename then makes saves/: they are all there or none is. The old files are only read.
 
 #include "Export.h"
 
@@ -27,32 +26,24 @@ namespace jasperengine::userdata {
         std::filesystem::path game;
     };
 
-    // What data:// is, before anything reads it: the per-user folder, with the saves of the game's prebuilt
-    // builds copied there (under a lock another starting copy of the game waits for), or the folder they are in
-    // when that failed. Logs nothing: report() does
+    // What data:// is, before anything reads it: the per-user folder, or for this run the folder whose slots
+    // could not be copied there. Logs nothing: report() does
     JASPERENGINE_API std::filesystem::path open(const Places& places);
-    // Logs what open() and requested() had to say: the platform calls it once the log has its file
-    // (System::installLogSinks), a file that is asked for does too
+    // Logs what open() had to say, once the log has its file (System::installLogSinks)
     JASPERENGINE_API void report();
-    // The platform layers' call in a compiled game: its id and the per-user folder of that name (UTF-8, "" when
-    // the user has none). Returns the UTF-8 path of data://, "." for the start folder
-    JASPERENGINE_API std::string openForGame(const std::string& id, const std::string& folder);
-
-    // A file the game wrote itself (data://save.json) that only the other place has is copied when the
-    // game first asks for it; `relative` is the path below data://. Returns the path to use: the one in
-    // the data folder, or the old one when the copy failed. Thread-safe; one check when there is nothing to do
-    JASPERENGINE_API std::filesystem::path requested(const std::string& relative, const std::filesystem::path& inDataFolder);
-    // The same for an absolute path inside the data folder (System.getUserDataPath() .. "/save.json")
-    JASPERENGINE_API std::string requestedAbsolute(const std::string& systemPath);
+    // The platform layers' call in a compiled game: its id, the per-user folder of that name ("" when the user
+    // has none) and Places::game. Returns the path of data://, "." for the start folder. All paths are UTF-8
+    JASPERENGINE_API std::string openForGame(const std::string& id, const std::string& folder, const std::string& gameFolder);
     // Whether that name directly below data:// is a player's saves or what open() keeps beside them: in a
     // build's folder, somebody played there (a release leaves it out)
     JASPERENGINE_API bool isPlayerData(const std::string& name);
-    // Tests: open() was never called
-    JASPERENGINE_API void forget();
 
-    // <per-user folder>/...
-    constexpr const char* RECORD_FILE = ".jasperengine-saves.json";
-    // every compiled build makes it, those of older engines too: UserSettings.xml was looked for once
+    // <per-user folder>/... Notes that nothing but a deletion by hand makes matter:
+    // saves/ was there, so a player who deletes all of it gets no old slots again
+    constexpr const char* SAVES_MARKER = ".jasperengine-saves";
+    // UserSettings.xml was looked for once. Every compiled build makes it, those of older engines too
     constexpr const char* SETTINGS_MARKER = ".jasperengine-migrated";
+    // Slots on their way to saves/, in a folder of this name and a unique end
+    constexpr const char* INCOMING = ".jasperengine-incoming-";
 
 }

@@ -193,7 +193,10 @@ std::string SystemMac::getUserDataPath() {
         NSArray* paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
         if ([paths count] == 0) return std::string(".");
         NSString* dir = [[paths objectAtIndex:0] stringByAppendingPathComponent:[NSString stringWithUTF8String:JASPERENGINE_APP_IDENTIFIER]];
-        return userdata::openForGame(JASPERENGINE_APP_IDENTIFIER, [dir UTF8String]);
+        // the folder that holds the .app; a bare executable's own
+        NSString* bundle = [[NSBundle mainBundle] bundlePath];
+        if ([[bundle pathExtension] isEqualToString:@"app"]) bundle = [bundle stringByDeletingLastPathComponent];
+        return userdata::openForGame(JASPERENGINE_APP_IDENTIFIER, [dir UTF8String], bundle ? [bundle UTF8String] : "");
     }();
     return path;
 #else

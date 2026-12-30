@@ -112,7 +112,6 @@
 #include "export/AssetNameSpelling.h"
 #include "export/EngineLibrary.h"
 #include "cook/Reachability.h"
-#include "export/SaveFolderScan.h"
 #include "export/SizeBudget.h"
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "sprite/SpriteAtlasBuilder.h"
@@ -1344,7 +1343,7 @@ std::string editor::Exporter::saveFolderNotice(const Project& settings) {
     const std::string own = toStorageId(settings.settings().getApplicationIdentifier());
     if (own == stored) return std::string();
     return "Compiled builds keep the players' saves in the folder \"" + stored + "\", named after the project before it had an Application Identifier: another game with "
-           "that name would share it. If players have this game, keep it (their saves are there); else use \"" + own +
+           "that name would share it. If players have this game, prebuilt or compiled, keep it: their saves are in it or name it. Otherwise use \"" + own +
            "\". Set either in Project Settings > Player > Saved Data > Save Folder (player.saved_data.save_folder)";
 }
 
@@ -1646,9 +1645,6 @@ void editor::Exporter::runExport() {
     // Lua before assets, which skips the sources the lua tree took
     if (!copyLua()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
-    // a compiled desktop game brings over what its prebuilt builds saved in the game's folder (io/UserDataHome.h)
-    if (isDesktopPlatform(config.platform))
-        if (const std::string said = saveFolderWarning(saveFolderRawUses(getExportProjectRoot() / "lua")); !said.empty()) warn("W-SAVE-RAW-IO", said);
     if (!checkHtmlUIReferences()) return;
     checkSoundEventClips();
     if (isCancelled()) { setError("Build cancelled"); return; }
