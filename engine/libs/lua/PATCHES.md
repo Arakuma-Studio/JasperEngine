@@ -131,3 +131,15 @@ and after the year 3000, and a 32-bit `time_t` (armeabi-v7a) every one before 19
 - The hour of a local time follows the summer time rules the system has for that year: Windows applies today's to
   every year, the others know the past ones. UTC (`"!..."`) is the same everywhere.
 - Test: `LuaOsDate.*` (`engine/tests/core/script/LuaOsDateTest.cpp`).
+
+## 9. Infinities and NaN have one text on every system
+
+Upstream writes a float with C's `printf`, which leaves the text of a NaN to the C library: 0/0 was
+"-nan" on x86 Linux, "nan" on the web and "-nan(ind)" on Windows, so a script that shows or compares it
+behaved differently. It is now "nan", without a sign, and "inf" or "-inf"; `string.format`'s `%A`, `%E`
+and `%G` give "NAN" and "INF". The width and the flags `-`, `+` and space apply (never a sign before a
+NaN), `0` and a precision do not. Finite numbers and `%q` are unchanged.
+
+- `lobject.c`: `tostringbuff` (`tostring`, `print`, `..`). `lstrlib.c`: `formatnonfinite`, which
+  `str_format` asks first for `a`, `A`, `f`, `e`, `E`, `g` and `G`.
+- Tests: `LuaNumberText.*` (`engine/tests/core/script/LuaNumberTextTest.cpp`).
