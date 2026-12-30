@@ -165,6 +165,15 @@ namespace {
             EXPECT_EQ(std::memcmp(back.data(), expected.data(), back.size()), 0) << when << ": the GPU's map is the CPU's";
         }
 
+        // what a frame with an edit streams besides the map: the main camera's nodes, selected again
+        // (each write takes whole 16-byte steps: SokolSystem::reserveStreamBytes)
+        uint64_t nodeBytes(){
+            uint64_t bytes = 0;
+            for (InterleavedBuffer& buffer : component().views[0].nodesbuffer)
+                bytes += ((uint64_t)buffer.getSize() + 15) / 16 * 16;
+            return bytes;
+        }
+
         uint64_t streamBytesOfAStillFrame(){
             uint64_t bytes = 0;
             for (int frame = 0; frame < 4; frame++){
@@ -300,7 +309,7 @@ TEST(TerrainEditGpu, ADigUploadsOnlyWhatItTouched){
     }
     EXPECT_GT(largest, still) << "the digs went up as a write into the map";
     // two digs, each in at most four squares of 64 x 64 texels, 4 bytes a texel at the most
-    EXPECT_LE(largest, still + 2 * 4 * 64 * 64 * 4) << "bytes in one frame; the frames before the dig took " << still;
+    EXPECT_LE(largest, still + stage.nodeBytes() + 2 * 4 * 64 * 64 * 4) << "bytes in one frame; the frames before the dig took " << still;
     EXPECT_EQ(stage.component().heightMap.getRender()->getRevision(), revision) << "the map was not made again";
     stage.expectUploaded("after the digs");
     EXPECT_NO_ENGINE_ERRORS();
@@ -333,11 +342,13 @@ TEST(TerrainEditGpu, AnEditOverTheBudgetArrivesWhole){
     };
     int frames = 0;
     for (; frames < 40 && waits(); frames++){
-        if (frames < 10){
+        const bool edits = frames < 10;
+        if (edits){
             ASSERT_TRUE(stage.raise(-3.9f, -3.9f, 0.02f, 0.01f)) << "the first square, again";
         }
         GpuEnvironment::drawFrames(1);
-        EXPECT_LE(SystemRender::getStreamBytesLastFrame(), still + budget) << "frame " << frames;
+        const uint64_t map = SystemRender::getStreamBytesLastFrame() - still - (edits ? stage.nodeBytes() : 0);
+        EXPECT_LE(map, budget) << "frame " << frames << ": bytes of the map";
         if (waits()){
             EXPECT_FLOAT_EQ(lowest(), flat) << "frame " << frames << ": the squares not there yet are drawn at the old height";
         }
