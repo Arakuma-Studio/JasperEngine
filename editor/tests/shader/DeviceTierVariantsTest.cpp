@@ -12,6 +12,7 @@
 #include "Scene.h"
 #include "device/DeviceSettings.h"
 #include "device/QualityResolver.h"
+#include "object/Light.h"
 #include "object/Primitive.h"
 #include "object/environment/PostProcessingVolume.h"
 #include "pool/ShaderPool.h"
@@ -79,22 +80,31 @@ namespace {
 
 TEST_F(DeviceTierVariants, ReachableTiersShipTheirVariants){
     Scene scene;
+    // (only a lit mesh receives SSAO)
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
     Primitive sphere(&scene);
     sphere.createSphere(1.0f, 24, 12);
     scene.setSSAOEnabled(true);
+    const auto meshesWithoutSSAO = [](const std::set<ShaderKey>& keys){
+        size_t count = 0;
+        for (uint64_t properties : tierVariantProperties(keys, ShaderType::MESH))
+            count += (properties & shaderPropertyBit(21)) ? 0 : 1;
+        return count;
+    };
 
     // the defaults, no tier can change anything: the scene's own variants
     QualityResolver::setSettings(DeviceSettings());
     const std::set<ShaderKey> plain = collectTierKeys(scene);
 
-    // the Recommended tiers: Low's half render scale and Medium's 0.85 need the upscale, and Low's
-    // SSAO off adds the meshes' variants without it
+    // the Recommended tiers: Low's half render scale and Medium's 0.85 need the upscale (which every
+    // scene ships: ALoweredRenderScaleAlwaysHasItsVariants), and Low's SSAO off the meshes' variants without it
     DeviceSettings recommended;
     recommended.applyRecommended();
     QualityResolver::setSettings(recommended);
     const std::set<ShaderKey> tiered = collectTierKeys(scene);
     EXPECT_TRUE(hasUpscale(tiered)) << "the Low tier's render scale draws through BLIT 'Scl'";
-    EXPECT_GT(tiered.size(), plain.size());
+    EXPECT_GT(meshesWithoutSSAO(tiered), meshesWithoutSSAO(plain)) << "Low draws without SSAO";
     for (const ShaderKey& key : plain)
         EXPECT_TRUE(tiered.count(key)) << ShaderPool::getShaderStr(ShaderPool::getShaderTypeFromKey(key), ShaderPool::getPropertiesFromKey(key), 0);
 }
