@@ -11,8 +11,8 @@ checks what landed:
 - Stop puts the variants of the objects scripts made during Play, in scenes a load replaced too, in the
   warm-up list, never in a scene file;
 - a never-saved scene is cooked (game.json loads it), with W-SCENE-UNSAVED;
-- what a build leaves out is in its warnings, each with a code, and a scene of the build that cannot be read
-  fails it, unless allow_missing_assets leaves the scene out;
+- what a build leaves out is in its warnings, each with a code: a scene that could not be read when the project
+  opened too. One damaged since fails the build, unless allow_missing_assets leaves it out;
 - the web page step (export-settings/apply.cmake) writes index.html and always links a favicon;
 - a source export in a folder named with spaces, @ and glob characters configures with every source.
 
