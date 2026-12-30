@@ -112,6 +112,12 @@ namespace jasperengine::diag::crash {
     // A key: value line of crash.txt (16 slots of 128 bytes; an empty value removes it)
     JASPERENGINE_API void setTag(std::string_view key, std::string_view value);
 
+    // What an Android crash's headline says of the renderer (docs/crash-diagnostics.md, "Android's
+    // headline"); not in crash.txt. The GPU and its driver when the renderer starts, the shaders being
+    // made and made each frame (two relaxed stores)
+    JASPERENGINE_API void setGpu(std::string_view name, std::string_view driver);
+    JASPERENGINE_API void setShaderCounts(size_t pending, uint64_t ready);
+
     // Where reports go: <root>/reports (empty before install)
     JASPERENGINE_API std::filesystem::path reportsDirectory();
     // This session's folder (it exists once something was reported)

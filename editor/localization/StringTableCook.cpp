@@ -5,6 +5,7 @@
 
 #include "Project.h"
 #include "io/AtomicFile.h"
+#include "localization/LanguageFontCheck.h"
 #include "localization/MessageFormat.h"
 #include "localization/StringTableRuntime.h"
 #include "titleart/localisation/TitleLanguageNames.h"
@@ -121,7 +122,7 @@ LocalizationManifest editor::l10n::editorManifest(const LocalizationSettings& se
 }
 
 editor::l10n::CookResult editor::l10n::cookLocalization(const fs::path& projectPath, const LocalizationSettings& settings, const fs::path& assetsOut,
-                                                        uint64_t seed, const std::set<std::string>* onlyNamespaces) {
+                                                        uint64_t seed, const std::set<std::string>* onlyNamespaces, const std::string& defaultFont) {
     CookResult result;
     const ProjectTables tables = loadProjectTables(projectPath);
     for (const std::string& error : tables.errors) result.warnings.push_back("W-L10N-BAD-TABLE: " + error + " (left out)");
@@ -142,6 +143,7 @@ editor::l10n::CookResult editor::l10n::cookLocalization(const fs::path& projectP
     std::set<std::string> knownKeys;
     std::map<std::string, size_t> untranslated;
     std::map<std::string, size_t> stale;
+    std::map<std::string, LanguageCharacters> characters;
     for (const StringTableSet& set : tables.sets) {
         if (onlyNamespaces && !onlyNamespaces->count(set.table.ns)) {
             // its keys still resolve: they are another bundle's, not unknown
@@ -193,6 +195,7 @@ editor::l10n::CookResult editor::l10n::cookLocalization(const fs::path& projectP
             if (TitleArtLanguage::match(code, {set.table.sourceLanguage}).empty()) untranslated[code] += set.table.entries.size();
         }
         for (const auto& [code, entries] : languages) {
+            for (const l10nrt::StringTable::Entry& entry : entries) addCharacters(characters[code], entry.text, set.table.ns + "." + entry.key);
             std::string bytes;
             std::string error;
             if (!l10nrt::StringTable::cook(code, entries, bytes, &error, seed)) {
@@ -219,6 +222,7 @@ editor::l10n::CookResult editor::l10n::cookLocalization(const fs::path& projectP
     for (const auto& [code, count] : stale) {
         if (count) result.warnings.push_back("W-L10N-STALE: " + code + ": " + std::to_string(count) + " translations need review (their source changed)");
     }
+    for (std::string& warning : languageFontWarnings(projectPath, manifest.fonts, defaultFont, characters)) result.warnings.push_back(std::move(warning));
     std::set<std::string> namespaces;
     for (const StringTableSet& set : tables.sets) namespaces.insert(set.table.ns);
     for (const auto& [key, reference] : referencedKeys(projectPath)) {
