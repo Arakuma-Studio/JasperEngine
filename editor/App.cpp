@@ -190,6 +190,7 @@
 #include "model/ModelCookQueue.h"
 #include "model/FbxImportQueue.h"
 #include "pixelart/aseprite/AsepriteEditorHooks.h"
+#include "shadercost/ShaderCostService.h"
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "pixelart/cleanup/CleanupSession.h"
 
@@ -7784,6 +7785,7 @@ void editor::App::closeWindow(){
 
     project.clearTrash();
 
+    shadercost::ShaderCostService::get().shutdown();   // it builds shaders
     editor::ShaderBuilder::requestShutdown();
     Backend::closeWindow();
 }
