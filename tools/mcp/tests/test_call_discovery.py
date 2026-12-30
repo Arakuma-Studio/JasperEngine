@@ -4,7 +4,8 @@ Discovery: two harness editors serve HTTP on their own free ports with their own
 share one per-user config directory (XDG_CONFIG_HOME), so both write their instance files to
 <config>/mcp/instances. `editors --json` lists both; `call --project A editor_status` reaches A
 (its pid and project); with no target the CLI exits 2 naming both; an instance file holds no
-token and has mode 0600; after A is SIGKILLed, `editors` drops its stale file. A request with
+token and has mode 0600; after A is SIGKILLed, `editors` drops its stale file. A stale file of A
+whose process number and port are others' by then never gets a call for A to run on B. A request with
 Origin: http://evil is still refused with 403 (regression of the HTTP transport).
 
 Spawn: `call --project <scratch copy> get_scene_tree` with no editor running starts one headless
@@ -18,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import http.client
+import http.server
 import json
 import os
 import re
@@ -26,6 +28,7 @@ import signal
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -114,7 +117,75 @@ async def test_discovery():
             a.check(not (instances / f"{entry_a['pid']}.json").exists(), "editors pruned A's stale file")
             p = await asyncio.to_thread(run_cli, ["call", "--quiet", "editor_status"], config, home, cwd)
             a.check(p.returncode == 0, f"one live editor: no target needed: {p.stderr}")
+
+            # A's file is there again, its process number is another program's and its port is B's now
+            info = json.loads(next(iter(instances.glob("*.json"))).read_text())
+            (instances / f"{os.getpid()}.json").write_text(json.dumps({**info, "pid": os.getpid(), "project": str(a.project)}))
+            before = await b.call("get_scene_tree")
+            create = ["create_entity", "--name", "Wrong", "--type", "empty"]
+            p = await asyncio.to_thread(run_cli, ["call", "--json", "--project", str(a.project), *create], config, home, cwd)
+            b.check_eq(await b.call("get_scene_tree"), before, f"a call for A leaves B alone: {p.stdout}")
+            env_line = json.loads(p.stdout.splitlines()[0])
+            b.check(p.returncode == 0 and env_line["editor"]["spawned"], f"A has no editor: a one-shot one ran it: {p.stdout} {p.stderr}")
+            p = await asyncio.to_thread(run_cli, ["call", "--project", str(a.project), "--no-wait", *create], config, home, cwd)
+            b.check(p.returncode == 2 and "no editor has" in p.stderr, f"--no-wait needs A's editor: {p.returncode} {p.stderr}")
+            p = await asyncio.to_thread(run_cli, ["call", "--port", str(port_b), "--project", str(a.project), *create], config, home, cwd)
+            b.check(p.returncode == 1 and str(a.project) in p.stderr and str(b.project) in p.stderr,
+                    f"a port the caller named: the error names both projects: {p.returncode} {p.stderr}")
+            b.check_eq(await b.call("get_scene_tree"), before, "B is as it was")
     finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+class OpeningEditor(http.server.BaseHTTPRequestHandler):
+    """An editor whose project opens after its first answer, as far as `call` sees one"""
+    project = ""
+    calls: list = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_DELETE(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self):
+        message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        result = {"protocolVersion": message.get("params", {}).get("protocolVersion"), "serverInfo": {"name": "opening"}}
+        if message["method"] == "tools/list":
+            result = {"tools": [{"name": "editor_status", "inputSchema": {"type": "object", "properties": {}}}]}
+        elif message["method"] == "tools/call":
+            self.calls.append(message["params"])
+            refused = {"code": "other_project", "project": {"path": "/tmp/unsaved", "temporary": True}}
+            result = {"content": [{"type": "text", "text": "answer"}], "isError": len(self.calls) == 1,
+                      "structuredContent": refused if len(self.calls) == 1 else {"project": {"path": self.project}}}
+        body = json.dumps({"jsonrpc": "2.0", "id": message.get("id"), "result": result}).encode() if "id" in message else b""
+        self.send_response(200 if body else 202)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+async def test_an_editor_that_still_opens_its_project():
+    root = Path(tempfile.mkdtemp(prefix="jasper-opening-"))
+    config, home, cwd, project = root / "config", root / "home", root / "cwd", root / "project"
+    instances = config / "jasperengine" / "mcp" / "instances"
+    for d in (home, cwd, project, instances):
+        d.mkdir(parents=True)
+    calls: list = []
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), type("Opening", (OpeningEditor,), {"project": str(project), "calls": calls}))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        port = server.server_address[1]
+        (instances / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "port": port, "project": str(project)}))
+        p = await asyncio.to_thread(run_cli, ["call", "--project", str(project), "editor_status"], config, home, cwd)
+        if p.returncode != 0 or len(calls) != 2 or any(Path(c["_meta"]["jasper/project"]) != project for c in calls):
+            raise TestFailure(f"the call waits for the project to open: {p.returncode} {calls} {p.stdout} {p.stderr}")
+    finally:
+        server.shutdown()
+        server.server_close()
         shutil.rmtree(root, ignore_errors=True)
 
 
