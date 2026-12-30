@@ -2033,6 +2033,7 @@ SpriteAnimationComponent editor::Stream::decodeSpriteAnimationComponent(const YA
     spriteanim.frameIndex = 0;
     spriteanim.frameTimeIndex = 0;
     spriteanim.spriteFrameCount = 0;
+    spriteanim.spriteFrameRemainder = 0;
 
     if (node["loop"]) spriteanim.loop = YamlNumbers::as<bool>(node["loop"]);
 

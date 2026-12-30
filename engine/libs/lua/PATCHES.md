@@ -91,6 +91,19 @@ already ran with `LUA_USE_C89` and these types (`LUA_USE_WINDOWS` kept `LUA_C89_
 - Tests: the armeabi-v7a build (`ANDROID_ABIS=armeabi-v7a tools/build.sh android`) compiling
   that `static_assert`; `LuaBytecode.*` (`editor/tests/bundle/LuaBytecodeTest.cpp`).
 
+## 6. `os.clock()` is real time on every system
+
+Upstream returns C's `clock()`: processor time on Linux, macOS, iOS and Android, real time on
+Windows and the web, where a 32-bit `clock_t` stopped it after about 36 minutes. A script's one
+second cooldown lasted one second on some systems and, on the others, as long as the game took to use one
+second of processor. It is now the monotonic real time since the process first opened the `os`
+library, one start for all its Lua states (the clock does not go back when the engine makes a
+new one).
+
+- `loslib.c`: `l_realclock` (`QueryPerformanceCounter`, else `CLOCK_MONOTONIC`) and
+  `l_startclock`, which `luaopen_os` runs once a process; `os_clock` returns `l_realclock`.
+- Test: `LuaOsClock.CountsRealTime` (`engine/tests/core/script/LuaOsClockTest.cpp`).
+
 ## 7. `os.date` takes the same formats on every system
 
 Upstream has three lists of valid conversion specifiers: C89's (Android here, 5), Windows' with its `#`

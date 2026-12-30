@@ -578,7 +578,9 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   uses `DEVELOPER_DIR` when set, else the active developer directory, else the Xcode in
   `/Applications` (the Mac's `xcode-select` setting is not changed). On other computers, or
   without Xcode, the build is the Xcode project ("Open on a Mac with Xcode"). Project Settings >
-  iOS holds the team id and the export method (development, ad-hoc, app-store).
+  iOS holds the team id and the export method (development, ad-hoc, app-store). The name, version and
+  build it shows are iOS's own in Project Settings, else Player's (macOS and Windows builds do the same);
+  `W-APPLE-VERSION-BELOW-1` says when that version is below the 1.0 earlier editors shipped.
   - `--ios-simulator` (`ios_simulator` in `build_project`): an unsigned `.app` for the simulator,
     no account needed. Build And Run on a simulator installs and launches it (Running on a device).
   - For a device, no Team ID: the project is compiled and linked for a device and stops before

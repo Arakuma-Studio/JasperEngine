@@ -236,6 +236,8 @@ TEST(AppleTemplates, TheXcodeWorkspaceOfAGameWithoutLuaHasItsLuaFolder) {
     ASSERT_TRUE(ExporterTestAccess::writeAppleProjectSettings(exporter, &project, target, error)) << error;
     ASSERT_TRUE(fs::is_directory(target / "project" / "lua"));
     EXPECT_TRUE(fs::is_empty(target / "project" / "lua"));
+    // iOS > Hide Home Indicator, on by default, which the workspace's view controller reads
+    EXPECT_NE(readTemplateFile(target / "workspaces/xcode/ios/Info.plist").find("<key>JasperHideHomeIndicator</key>\n\t<true/>"), std::string::npos);
 }
 
 // Doriax 323fc511e: the engine API sync walks no SDK bundle (none is vendored now; a guard)
