@@ -27,6 +27,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -200,7 +201,7 @@ namespace jasperengine {
         TerrainWorldPointState pointState(float localX, float localZ) const;
         terraincore::TileState tileState(terraincore::TileCoord tile) const;
         // The data of a tile in memory, edited or streamed; null otherwise
-        std::shared_ptr<const terraincore::WorldTile> resident(terraincore::TileCoord tile) const;
+        std::shared_ptr<const terraincore::WorldTile> resident(terraincore::TileCoord tile) const override;
         // Reads and decodes a present tile now (editor, jobs, ensureCollisionAt)
         std::shared_ptr<const terraincore::WorldTile> loadNow(terraincore::TileCoord tile);
 
@@ -224,8 +225,6 @@ namespace jasperengine {
         void releaseFlushed(terraincore::TileCoord tile);
         // R31: an external change (git pull): reload it
         void fileChanged(terraincore::TileCoord tile, bool exists);
-        // R51: the seams of a tile against its resident neighbours; repair favours the lower (x, z)
-        int checkSeams(terraincore::TileCoord tile, bool repair);
         // R52: the overview from every tile again (Rebuild Overview); a job unless wait
         void rebuildOverview(bool wait);
         // Whether the overview changed since it was last saved, for the editor's cache
@@ -262,6 +261,7 @@ namespace jasperengine {
         // TileAccess, for the store: present tiles load now when they must
         bool present(terraincore::TileCoord tile) const override;
         std::shared_ptr<const terraincore::WorldTile> tile(terraincore::TileCoord tile) const override;
+        std::shared_ptr<const terraincore::WorldTile> heights(terraincore::TileCoord coord) const override;
         std::shared_ptr<terraincore::WorldTile> writable(terraincore::TileCoord tile) override;
         void add(terraincore::TileCoord tile, std::shared_ptr<terraincore::WorldTile> data) override;
         void restore(terraincore::TileCoord tile, std::shared_ptr<terraincore::WorldTile> data) override;
@@ -289,7 +289,7 @@ namespace jasperengine {
         void refreshOverview(double now);
         void keepFileBase(terraincore::TileCoord tile);
         void rebuildDerived(terraincore::TileCoord tile, terraincore::WorldTile& data);
-        std::shared_ptr<terraincore::WorldTile> decodeFile(terraincore::TileCoord tile, std::string& error) const;
+        std::shared_ptr<terraincore::WorldTile> decodeFile(terraincore::TileCoord tile, std::string& error, std::span<const uint32_t> only = {}) const;
 
         Scene* scene;
         Entity entity;

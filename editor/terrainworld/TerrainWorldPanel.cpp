@@ -520,9 +520,11 @@ void TerrainWorldPanel::show() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("A heightmap file into the tiles it covers, as a job you can cancel; one undo step.");
         buttons.nextButton("Repair Seams");
         if (ImGui::Button("Repair Seams")) {
-            int repaired = 0;
-            for (const terraincore::TileCoord& tile : runtime->occupancy().presentTiles()) repaired += runtime->checkSeams(tile, true);
-            message = std::to_string(repaired) + " border samples repaired";
+            std::vector<terraincore::TileCoord> repaired;
+            int samples = 0;
+            std::string why;
+            message = repairTerrainWorldSeams(project, sceneProject->id, entity, {}, repaired, samples, why)
+                          ? std::to_string(samples) + " border samples repaired" : why;
         }
         ImGui::SetItemTooltip("Make neighbouring tiles agree on the heights of the edge they share");
     }
