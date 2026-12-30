@@ -87,7 +87,7 @@ TEST(Workspace, PreservesUnknownKeys) {
 }
 
 TEST(Workspace, DropsDeadEntityIds) {
-    test::ensureEngine();
+    editor::test::ensureEngine();
     Scene scene;
     const Entity alive = scene.createEntity();
     const Entity gone = scene.createEntity();
@@ -167,26 +167,26 @@ TEST(Workspace, RoundTripsViewState) {
 
 // AC20: opening and saving a scene never touches its file (the view state is the workspace's)
 TEST(Workspace, SceneFileBytesUnchanged) {
-    test::ensureEngine();
-    const std::filesystem::path directory = test::fixture("scenes");
+    editor::test::ensureEngine();
+    const std::filesystem::path directory = editor::test::fixture("scenes");
     int checked = 0;
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
         if (entry.path().extension() != ".scene") {
             continue;
         }
-        test::DecodedScene decoded = test::decodeSceneFile(entry.path());
+        editor::test::DecodedScene decoded = editor::test::decodeSceneFile(entry.path());
         ASSERT_TRUE(decoded.scene) << entry.path();
         // what the Scene view keeps for it, as a user would leave it
         decoded.scene->viewState.setLayout(SceneViewLayout::QUAD);
         decoded.scene->viewState.bookmarks[1].defined = true;
         decoded.scene->viewState.measures.push_back({1, Vector3(0, 0, 0), Vector3(1, 0, 0)});
         decoded.scene->viewState.hiddenEntities.insert(1);
-        const std::string saved = test::encodeSceneText(decoded);
+        const std::string saved = editor::test::encodeSceneText(decoded);
         for (const char* key : {"cameraSettings", "bookmarks", "measures", "layerFilter", "hiddenEntities", "pickLockedEntities"}) {
             EXPECT_EQ(saved.find(std::string(key) + ":"), std::string::npos) << key << " written into " << entry.path();
         }
-        test::DecodedScene again = test::decodeSceneText(saved, entry.path().filename().string());
-        EXPECT_EQ(test::encodeSceneText(again), saved) << entry.path() << ": a second save differs";
+        editor::test::DecodedScene again = editor::test::decodeSceneText(saved, entry.path().filename().string());
+        EXPECT_EQ(editor::test::encodeSceneText(again), saved) << entry.path() << ": a second save differs";
         checked++;
     }
     EXPECT_GT(checked, 0);
@@ -216,7 +216,7 @@ TEST(Workspace, ATurned2DViewOpensStraight) {
     std::ofstream(dir.path() / "project.yaml") << "name: Turned\nscenes:\n  - filepath: Main.scene\n";
     std::ofstream(dir.path() / "Main.scene") << "id: 77\nname: Main\nsceneType: scene_2d\nscene:\n  backgroundColor: [0, 0, 0, 1]\nentities: []\n";
     // what a few wheel notches with Pixel Zoom saved: x, y off the target's, z slid along the tilt
-    std::ofstream(Workspace::getWorkspaceFile(dir.path())) <<
+    std::ofstream(Workspace::getUserDirectory(dir.path()) / "workspace.yaml") <<
         "scenes:\n"
         "  Main.scene:\n"
         "    cameraSettings:\n"
