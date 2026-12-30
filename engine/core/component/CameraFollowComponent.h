@@ -44,6 +44,8 @@ namespace jasperengine{
         Quaternion rotation;
         Vector3 cameraTarget = Vector3(0, 0, 0);
         Vector3 velocity = Vector3(0, 0, 0);
+        Vector3 previousTarget = Vector3(0, 0, 0);
+        Vector3 previousOffset = Vector3(0, 0, 0);
         Vector3 desired = Vector3(0, 0, 0);
         Vector3 writtenPosition = Vector3(0, 0, 0);
         Quaternion writtenRotation;
@@ -99,6 +101,8 @@ namespace jasperengine{
         // (DontDestroyOnLoad); a scene file cannot name one
         bool targetPersistent = false;
         Vector3 velocity = Vector3(0, 0, 0);        // SmoothDamp state per axis
+        Vector3 previousTarget = Vector3(0, 0, 0);  // the target and the turned offset of the last step (world)
+        Vector3 previousOffset = Vector3(0, 0, 0);
         Vector3 desired = Vector3(0, 0, 0);         // the position aimed at this frame (world)
         Vector3 writtenPosition = Vector3(0, 0, 0); // the local values written last frame
         Quaternion writtenRotation;

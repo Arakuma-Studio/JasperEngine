@@ -219,41 +219,58 @@ FollowPlacement CameraControlSystem::computeFollow(Entity entity, CameraFollowCo
     }else if (follow.offsetSpace == FollowOffsetSpace::TargetYaw){
         offset = yawOf(target.rotation) * offset;
     }
-    Vector3 desired = target.position + offset;
 
     // the dead zone: in the view plane (world x / y) of a 2D camera, target moves inside the
     // rectangle centred on where the camera looks do not move it
     const bool deadZone = camera && isOrthographic(*camera) && (follow.deadZone.x > 0.0f || follow.deadZone.y > 0.0f);
-    if (deadZone && !snapNow){
-        const Vector3 focus = currentWorld - offset;
-        auto zoneAxis = [](float focusValue, float targetValue, float width){
-            const float half = std::max(0.0f, width) * 0.5f;
-            const float d = targetValue - focusValue;
-            if (d > half) return focusValue + d - half;
-            if (d < -half) return focusValue + d + half;
-            return focusValue;
-        };
-        desired.x = zoneAxis(focus.x, target.position.x, follow.deadZone.x) + offset.x;
-        desired.y = zoneAxis(focus.y, target.position.y, follow.deadZone.y) + offset.y;
-    }
-    if (follow.useBounds){
-        const Vector3 lo(std::min(follow.boundsMin.x, follow.boundsMax.x), std::min(follow.boundsMin.y, follow.boundsMax.y),
-                         std::min(follow.boundsMin.z, follow.boundsMax.z));
-        const Vector3 hi(std::max(follow.boundsMin.x, follow.boundsMax.x), std::max(follow.boundsMin.y, follow.boundsMax.y),
-                         std::max(follow.boundsMin.z, follow.boundsMax.z));
-        desired = Vector3(std::max(lo.x, std::min(hi.x, desired.x)), std::max(lo.y, std::min(hi.y, desired.y)),
-                          std::max(lo.z, std::min(hi.z, desired.z)));
-    }
+    auto desiredFrom = [&](const Vector3& from, const Vector3& targetPoint, const Vector3& turnedOffset){
+        Vector3 desired = targetPoint + turnedOffset;
+        if (deadZone && !snapNow){
+            const Vector3 focus = from - turnedOffset;
+            auto zoneAxis = [](float focusValue, float targetValue, float width){
+                const float half = std::max(0.0f, width) * 0.5f;
+                const float d = targetValue - focusValue;
+                if (d > half) return focusValue + d - half;
+                if (d < -half) return focusValue + d + half;
+                return focusValue;
+            };
+            desired.x = zoneAxis(focus.x, targetPoint.x, follow.deadZone.x) + turnedOffset.x;
+            desired.y = zoneAxis(focus.y, targetPoint.y, follow.deadZone.y) + turnedOffset.y;
+        }
+        if (follow.useBounds){
+            const Vector3 lo(std::min(follow.boundsMin.x, follow.boundsMax.x), std::min(follow.boundsMin.y, follow.boundsMax.y),
+                             std::min(follow.boundsMin.z, follow.boundsMax.z));
+            const Vector3 hi(std::max(follow.boundsMin.x, follow.boundsMax.x), std::max(follow.boundsMin.y, follow.boundsMax.y),
+                             std::max(follow.boundsMin.z, follow.boundsMax.z));
+            desired = Vector3(std::max(lo.x, std::min(hi.x, desired.x)), std::max(lo.y, std::min(hi.y, desired.y)),
+                              std::max(lo.z, std::min(hi.z, desired.z)));
+        }
+        return desired;
+    };
 
-    Vector3 world;
+    Vector3 desired;
+    Vector3 world = currentWorld;
     if (snapNow){
-        world = desired;
+        world = desired = desiredFrom(currentWorld, target.position, offset);
         follow.velocity = Vector3(0, 0, 0);
     }else{
-        world = Vector3(smoothDamp(currentWorld.x, desired.x, follow.velocity.x, follow.damping.x, follow.maxSpeed, dt),
-                        smoothDamp(currentWorld.y, desired.y, follow.velocity.y, follow.damping.y, follow.maxSpeed, dt),
-                        smoothDamp(currentWorld.z, desired.z, follow.velocity.z, follow.damping.z, follow.maxSpeed, dt));
+        // SmoothDamp holds its target still for the whole step, so the follower trails a moving one by half
+        // a frame's travel less: closer the slower the device. A longer frame damps in 60 fps steps while
+        // the target covers its way, so it ends where they would; one of 60 fps or more is one step
+        const int steps = std::clamp((int)std::lround(dt * 60.0f), 1, 60);
+        const float stepTime = dt / (float)steps;
+        for (int i = 1; i <= steps; i++){
+            const bool last = i == steps;
+            const float part = (float)i / (float)steps;
+            desired = desiredFrom(world, last ? target.position : follow.previousTarget + (target.position - follow.previousTarget) * part,
+                                  last ? offset : follow.previousOffset + (offset - follow.previousOffset) * part);
+            world = Vector3(smoothDamp(world.x, desired.x, follow.velocity.x, follow.damping.x, follow.maxSpeed, stepTime),
+                            smoothDamp(world.y, desired.y, follow.velocity.y, follow.damping.y, follow.maxSpeed, stepTime),
+                            smoothDamp(world.z, desired.z, follow.velocity.z, follow.damping.z, follow.maxSpeed, stepTime));
+        }
     }
+    follow.previousTarget = target.position;
+    follow.previousOffset = offset;
 
     const Vector3 lookPoint = target.position + follow.lookAtOffset;
     if (avoiding){
@@ -476,6 +493,8 @@ void CameraControlSystem::updateFollowers(float scaledDt, float unscaledDt){
             start.rotation = transform->rotation;
             start.cameraTarget = camera ? camera->target : Vector3(0, 0, 0);
             start.velocity = follow.velocity;
+            start.previousTarget = follow.previousTarget;
+            start.previousOffset = follow.previousOffset;
             start.desired = follow.desired;
             start.writtenPosition = follow.writtenPosition;
             start.writtenRotation = follow.writtenRotation;
@@ -518,6 +537,8 @@ bool CameraControlSystem::updateLateFollowers(){
         transform->rotation = start.rotation;
         if (camera) camera->target = start.cameraTarget;
         follow.velocity = start.velocity;
+        follow.previousTarget = start.previousTarget;
+        follow.previousOffset = start.previousOffset;
         follow.desired = start.desired;
         follow.writtenPosition = start.writtenPosition;
         follow.writtenRotation = start.writtenRotation;
