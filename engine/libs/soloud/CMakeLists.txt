@@ -90,6 +90,9 @@
 # (docs/specs/microphone-capture.md R14). Its own context, which on iOS leaves the audio session's category
 # alone (the engine switches it while it records); mono float frames to a callback on miniaudio's thread; a
 # device that stopped by itself or an interruption is reported lost. Without WITH_MINIAUDIO: CAPTURE_NOT_IMPLEMENTED.
+# miniaudio_playback_stopped and miniaudio_playback_start (include/soloud.h,
+# src/backend/miniaudio/soloud_miniaudio.cpp) read and restart the playback device, which miniaudio stops on an
+# iOS interruption and leaves stopped; when to restart it is the engine's (engine/core/audio/OutputRecovery.h).
 
 include_directories ("${CMAKE_CURRENT_SOURCE_DIR}/include")
 

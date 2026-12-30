@@ -448,3 +448,10 @@ None new (R19: the effect table already exposes parameters).
     up to 1 dB over the tone (CI read -0.07 dBTP behind the -1 dBTP limiter; locally 6 Play starts in 10 read
     over -0.9 dBTP, while the limiter's output held its ceiling). The first 11 frames now only fill the filter; their samples still count.
     `AudioMixerRuntimeTest.TheLoudnessReadingHoldsTheCeilingWhereverItJoins`.
+
+### The iOS interruption restart
+
+§2 and §3 drop sound-layer's restart after an interruption. It is in now, without the device suspend:
+miniaudio stops its device on a call, an alarm or Siri, and nothing started it again, so the game stayed silent
+until it was closed. `engine/core/audio/OutputRecovery.h` starts it when the interruption ends and when the app
+resumes.
