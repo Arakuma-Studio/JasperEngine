@@ -5157,8 +5157,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         float zoom = 0.0f;
         float walkSpeedOffset = 0.0f;
         Stream::decodeEditorCamera(editorCam, state->editorCamera, zoom, walkSpeedOffset);
-        if ((loadedScene.sceneType == SceneType::SCENE_2D || loadedScene.sceneType == SceneType::SCENE_UI) && zoom > 0.0f) {
-            static_cast<SceneRender2D*>(loadedScene.sceneRender)->setZoom(zoom);
+        if (loadedScene.sceneType == SceneType::SCENE_2D || loadedScene.sceneType == SceneType::SCENE_UI) {
+            static_cast<SceneRender2D*>(loadedScene.sceneRender)->restoreView(zoom);
         }
         if (loadedScene.sceneType == SceneType::SCENE_3D) {
             static_cast<SceneRender3D*>(loadedScene.sceneRender)->setWalkSpeedOffset(walkSpeedOffset);

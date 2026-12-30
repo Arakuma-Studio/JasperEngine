@@ -3,15 +3,26 @@
 
 // S26 R36 (AC20): the Scene view's workspace.yaml keys. An older entry loads with today's
 // behaviour (the fly speed offset migrated), unknown keys survive a save, and GameObjects that
-// are gone are not written back.
+// are gone are not written back. A 2D view saved turned (Pixel Zoom moved its camera without what it
+// looks at, #1763) opens straight, and a bookmark of such a view recalls straight.
 
 #include "Workspace.h"
+#include "sceneview/SceneViewController.h"
 #include "sceneview/SceneViewState.h"
 #include "support/EditorTestSupport.h"
+#include "support/TestTempDir.h"
 
 #include "Scene.h"
+#include "component/CameraComponent.h"
+#include "object/Camera.h"
+#include "render/SceneRender2D.h"
 
 #include <gtest/gtest.h>
+
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <string>
 
 namespace SceneViewStateTest_cpp {
 
@@ -76,7 +87,7 @@ TEST(Workspace, PreservesUnknownKeys) {
 }
 
 TEST(Workspace, DropsDeadEntityIds) {
-    test::ensureEngine();
+    editor::test::ensureEngine();
     Scene scene;
     const Entity alive = scene.createEntity();
     const Entity gone = scene.createEntity();
@@ -156,29 +167,93 @@ TEST(Workspace, RoundTripsViewState) {
 
 // AC20: opening and saving a scene never touches its file (the view state is the workspace's)
 TEST(Workspace, SceneFileBytesUnchanged) {
-    test::ensureEngine();
-    const std::filesystem::path directory = test::fixture("scenes");
+    editor::test::ensureEngine();
+    const std::filesystem::path directory = editor::test::fixture("scenes");
     int checked = 0;
     for (const auto& entry : std::filesystem::directory_iterator(directory)) {
         if (entry.path().extension() != ".scene") {
             continue;
         }
-        test::DecodedScene decoded = test::decodeSceneFile(entry.path());
+        editor::test::DecodedScene decoded = editor::test::decodeSceneFile(entry.path());
         ASSERT_TRUE(decoded.scene) << entry.path();
         // what the Scene view keeps for it, as a user would leave it
         decoded.scene->viewState.setLayout(SceneViewLayout::QUAD);
         decoded.scene->viewState.bookmarks[1].defined = true;
         decoded.scene->viewState.measures.push_back({1, Vector3(0, 0, 0), Vector3(1, 0, 0)});
         decoded.scene->viewState.hiddenEntities.insert(1);
-        const std::string saved = test::encodeSceneText(decoded);
+        const std::string saved = editor::test::encodeSceneText(decoded);
         for (const char* key : {"cameraSettings", "bookmarks", "measures", "layerFilter", "hiddenEntities", "pickLockedEntities"}) {
             EXPECT_EQ(saved.find(std::string(key) + ":"), std::string::npos) << key << " written into " << entry.path();
         }
-        test::DecodedScene again = test::decodeSceneText(saved, entry.path().filename().string());
-        EXPECT_EQ(test::encodeSceneText(again), saved) << entry.path() << ": a second save differs";
+        editor::test::DecodedScene again = editor::test::decodeSceneText(saved, entry.path().filename().string());
+        EXPECT_EQ(editor::test::encodeSceneText(again), saved) << entry.path() << ": a second save differs";
         checked++;
     }
     EXPECT_GT(checked, 0);
+}
+
+namespace {
+
+    // the view looks straight at the scene plane, its corner at x, y and the plane inside its clips
+    void expectStraight(const SceneProject& scene, float x, float y, const char* when) {
+        const Camera* camera = scene.sceneRender->getCamera();
+        const Vector3 position = camera->getPosition();
+        const Vector3 target = camera->getTarget();
+        EXPECT_FLOAT_EQ(position.x, x) << when;
+        EXPECT_FLOAT_EQ(position.y, y) << when;
+        EXPECT_FLOAT_EQ(target.x, position.x) << when << ": the view is turned";
+        EXPECT_FLOAT_EQ(target.y, position.y) << when << ": the view is turned";
+        EXPECT_GT(position.z, target.z) << when;
+        EXPECT_LT(std::abs(position.z), camera->getFarClip()) << when << ": the scene plane is past the clip planes";
+        EXPECT_FLOAT_EQ(camera->getUp().y, 1.0f) << when;
+    }
+
+}
+
+TEST(Workspace, ATurned2DViewOpensStraight) {
+    jasperengine::test::TestTempDir dir("turned-2d-view");
+    std::filesystem::create_directories(Workspace::getUserDirectory(dir.path()));
+    std::ofstream(dir.path() / "project.yaml") << "name: Turned\nscenes:\n  - filepath: Main.scene\n";
+    std::ofstream(dir.path() / "Main.scene") << "id: 77\nname: Main\nsceneType: scene_2d\nscene:\n  backgroundColor: [0, 0, 0, 1]\nentities: []\n";
+    // what a few wheel notches with Pixel Zoom saved: x, y off the target's, z slid along the tilt
+    std::ofstream(Workspace::getUserDirectory(dir.path()) / "workspace.yaml") <<
+        "scenes:\n"
+        "  Main.scene:\n"
+        "    cameraSettings:\n"
+        "      easing: false\n"
+        "    editorCamera:\n"
+        "      type: ortho\n"
+        "      position: [-3168, -1760, -12661]\n"
+        "      target: [-3169.2, -1764.8, -12662]\n"
+        "      up: [0, 1, 0]\n"
+        "      nearClip: -10000\n"
+        "      farClip: 10000\n"
+        "      zoom: 8\n";
+
+    Project project;
+    editor::test::useProjectPaths(&project);
+    project.setSkipProjectLock(true);
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
+    ASSERT_FALSE(project.getScenes().empty());
+    SceneProject& scene = project.getScenes().front();
+    ASSERT_TRUE(scene.sceneRender);
+    ASSERT_EQ(scene.sceneType, SceneType::SCENE_2D);
+    EXPECT_FLOAT_EQ(static_cast<SceneRender2D*>(scene.sceneRender)->getZoom(), 8.0f) << "the workspace entry was read";
+    expectStraight(scene, -3168.0f, -1760.0f, "opened");
+
+    SceneViewController view(&project);
+    CameraBookmark& bookmark = scene.viewState.bookmarks[1];
+    bookmark.defined = true;
+    bookmark.pose.position = Vector3(40.0f, 24.0f, -12661.0f);
+    bookmark.pose.target = Vector3(43.0f, 20.0f, -12662.0f);
+    bookmark.pose.orthographic = true;
+    bookmark.pose.orthoSize = 0.5f;
+    std::string error;
+    ASSERT_TRUE(view.recallBookmark(scene, 1, error)) << error;
+    expectStraight(scene, 40.0f, 24.0f, "recalled");
+    EXPECT_FLOAT_EQ(static_cast<SceneRender2D*>(scene.sceneRender)->getZoom(), 0.5f);
+
+    editor::test::closeProject(project);
 }
 
 }  // namespace SceneViewStateTest_cpp

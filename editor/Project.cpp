@@ -6197,8 +6197,8 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
                     float zoom = 0.0f;
                     float walkSpeedOffset = 0.0f;
                     Stream::decodeEditorCamera(editorCam, targetScene->editorCameraState, zoom, walkSpeedOffset);
-                    if ((targetScene->sceneType == SceneType::SCENE_2D || targetScene->sceneType == SceneType::SCENE_UI) && zoom > 0.0f) {
-                        static_cast<SceneRender2D*>(targetScene->sceneRender)->setZoom(zoom);
+                    if (targetScene->sceneType == SceneType::SCENE_2D || targetScene->sceneType == SceneType::SCENE_UI) {
+                        static_cast<SceneRender2D*>(targetScene->sceneRender)->restoreView(zoom);
                     }
                     if (targetScene->sceneType == SceneType::SCENE_3D) {
                         static_cast<SceneRender3D*>(targetScene->sceneRender)->setWalkSpeedOffset(walkSpeedOffset);
