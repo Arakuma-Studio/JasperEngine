@@ -46,6 +46,7 @@ void SpriteAnimation::setAnimation(std::vector<int> frames, std::vector<int> fra
     spriteanim.frameIndex = 0;
     spriteanim.frameTimeIndex = 0;
     spriteanim.spriteFrameCount = 0;
+    spriteanim.spriteFrameRemainder = 0;
 }
 
 void SpriteAnimation::setAnimation(int startFrame, int endFrame, int interval, bool loop){
