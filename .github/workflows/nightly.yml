@@ -54,14 +54,29 @@ jobs:
     name: Route the jobs
     # after decide: a late scheduled run that skips itself starts nothing (tools/ci/scheduled_guard.py)
     needs: decide
-    if: ${{ !cancelled() && needs.decide.outputs.skip != 'true' }}
+    # decide failed or was cancelled: nothing of the night runs (the report says so). Whether to skip it and which
+    # release's players the MCP shards take are its outputs: without them the shards compiled the engine for hours
+    if: >-
+      ${{ !cancelled() && needs.decide.outputs.skip != 'true'
+      && needs.decide.result != 'failure' && needs.decide.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       runs_on: ${{ steps.runners.outputs.runs_on }}
       gtest_order: ${{ steps.order.outputs.gtest_order }}
     steps:
+      # as ci.yml's: git gives up on a download under 1 MB/s for 30 s and the action fetches again (up to 3 times);
+      # the last try, only after three slow ones, takes as long as it needs. (Without it a hung download took decide's
+      # 10 minutes, and the night's: run 52287345682)
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: &checkout-guard
+          GIT_HTTP_LOW_SPEED_LIMIT: 1000000
+          GIT_HTTP_LOW_SPEED_TIME: 30
+      - &checkout-last
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.checkout.outcome == 'failure'
       - uses: ./.github/actions/runners
         id: runners
         with:
@@ -219,6 +234,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: ./.github/actions/free-disk
         with:
           need: 30
@@ -268,6 +287,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: ./.github/actions/free-disk
         with:
           need: 40
@@ -406,6 +429,10 @@ jobs:
       - name: LF checkout
         run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       # a second try when the first fails (ci.yml's windows job)
       - uses: jakoch/install-vulkan-sdk-action@a1ad645e5ad5074820eecac037d488aa236da65c # v1.8.2
         id: vulkan-sdk
@@ -451,7 +478,9 @@ jobs:
   plan:
     name: MCP shards (the whole suite CI can run)
     needs: decide
-    if: ${{ !cancelled() && !inputs.dry_run && needs.decide.outputs.skip != 'true' }}
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.decide.outputs.skip != 'true'
+      && needs.decide.result != 'failure' && needs.decide.result != 'cancelled' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -596,6 +625,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: ./.github/actions/free-disk
         with:
           need: 40
@@ -649,6 +682,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       # dav1d's x86-64 asm: the simulator build has an x86_64 slice
       - name: NASM
         run: command -v nasm > /dev/null || tools/ci/retry.sh brew install nasm
@@ -682,6 +719,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: ./.github/actions/free-disk
         with:
           need: 40
@@ -738,6 +779,10 @@ jobs:
       actions: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nightly-plan
@@ -811,6 +856,10 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: nightly-plan
@@ -928,6 +977,10 @@ jobs:
       JASPER_MCP_COVERAGE_DIR: /src/build/coverage/runs
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: ./.github/actions/free-disk
         with:
           need: 40
@@ -979,6 +1032,10 @@ jobs:
       contents: write  # the ci-plan-inputs data branch (tools/ci/plan_inputs.py publish), main only
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: nightly-coverage-map-*
@@ -1029,6 +1086,10 @@ jobs:
       players_version: ${{ steps.decide.outputs.players_version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - name: Skip a late scheduled run
         id: scheduled
         if: github.event_name == 'schedule'
@@ -1096,6 +1157,10 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - name: Delete the older nightly releases and their tags
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1136,6 +1201,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: ./.github/actions/free-disk
         with:
           need: 30
@@ -1191,12 +1260,16 @@ jobs:
   # ------------------------------------------- the engine library archives (S102, S103) ---
   # docs/specs/S102-prebuilt-engine-library.md AC3-AC6 and S103 AC1, AC2, AC4, AC7, on this run's release: they
   # need its archives and editors, so they wait for it (and the Apple ones for its Apple jobs: the 48-vCPU macOS
-  # quota, §10). No release this night, nothing to link: skipped, and R17's gate count stands. The shared-tree
+  # quota, §10). No release this night, nothing to link: skipped, and R17's gate count stands. Nor when the release
+  # stopped before the editor a job runs (build-release.yml's editor_* outputs): the release's failure is the night's,
+  # not eleven more (run 52439718866, "Artifact not found for name: editor-linux-install"). The shared-tree
   # builds of AC6 keep a volume of their own (nightly-<id>, tools/ci/plan_lanes.py NIGHTLY_OWN_CACHE)
   prebuilt-enginelib-linux:
     name: Prebuilt engine library (Linux)
     needs: [runners, decide, release]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success'
+      && (needs.release.result == 'success' || needs.release.outputs.editor_linux == 'success') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-linux'] || 'ubuntu-latest' }}
     timeout-minutes: 180
     env:
@@ -1205,6 +1278,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: ./.github/actions/free-disk
         with:
           need: 40
@@ -1258,7 +1335,9 @@ jobs:
   enginelib-linux-toolchain:
     name: Pinned Linux toolchain only (AC4)
     needs: [runners, decide, release]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success'
+      && (needs.release.result == 'success' || needs.release.outputs.editor_linux == 'success') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-enginelib-linux-toolchain'] || 'ubuntu-latest' }}
     timeout-minutes: 150
     env:
@@ -1267,6 +1346,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: ./.github/actions/free-disk
         with:
           need: 30
@@ -1309,7 +1392,9 @@ jobs:
   prebuilt-enginelib-windows:
     name: Prebuilt engine library (Windows)
     needs: [runners, decide, release]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success'
+      && (needs.release.result == 'success' || needs.release.outputs.editor_windows == 'success') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-windows'] || 'windows-latest' }}
     timeout-minutes: 180
     defaults:
@@ -1323,6 +1408,10 @@ jobs:
       - name: LF checkout
         run: git config --global core.autocrlf false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         with:
           arch: x64
@@ -1367,7 +1456,9 @@ jobs:
   prebuilt-enginelib-macos:
     name: Prebuilt engine library (macOS)
     needs: [runners, decide, release]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success'
+      && (needs.release.result == 'success' || needs.release.outputs.editor_macos == 'success') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-macos'] || 'macos-latest' }}
     timeout-minutes: 180
     env:
@@ -1377,6 +1468,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - name: Xcode 26.1.1 (R19)
         run: tools/ci/xcode_pin.sh
       # (after a `brew update`, as ci.yml's macos)
@@ -1426,7 +1521,9 @@ jobs:
   enginelib-floors-macos:
     name: Apple floor (newer Xcode, Command Line Tools only)
     needs: [runners, decide, release]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success'
+      && (needs.release.result == 'success' || needs.release.outputs.editor_macos == 'success') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-enginelib-floors-macos'] || 'macos-latest' }}
     timeout-minutes: 120
     env:
@@ -1435,6 +1532,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       # (after a `brew update`, as ci.yml's macos)
       - name: Install Ninja, ccache and NASM
         run: |
@@ -1462,7 +1563,9 @@ jobs:
   prebuilt-enginelib-ios:
     name: Prebuilt engine library (iOS simulator)
     needs: [runners, decide, release]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success'
+      && (needs.release.result == 'success' || needs.release.outputs.editor_macos == 'success') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-ios'] || 'macos-latest' }}
     timeout-minutes: 150
     env:
@@ -1473,6 +1576,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - name: Xcode 27.0 (R19)
         run: tools/ci/xcode_pin.sh
       - name: NASM
@@ -1509,7 +1616,9 @@ jobs:
   prebuilt-enginelib-web:
     name: Prebuilt engine library (web)
     needs: [runners, decide, release]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success'
+      && (needs.release.result == 'success' || needs.release.outputs.editor_linux == 'success') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-web'] || 'ubuntu-latest' }}
     timeout-minutes: 150
     env:
@@ -1518,6 +1627,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: ./.github/actions/free-disk
         with:
           need: 30
@@ -1569,7 +1682,9 @@ jobs:
   prebuilt-enginelib-android:
     name: Prebuilt engine library (Android)
     needs: [runners, decide, release]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success'
+      && (needs.release.result == 'success' || needs.release.outputs.editor_linux == 'success') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-prebuilt-enginelib-android'] || 'ubuntu-latest' }}
     timeout-minutes: 180
     env:
@@ -1578,6 +1693,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: ./.github/actions/free-disk
         with:
           need: 50
@@ -1650,7 +1769,9 @@ jobs:
   android-compile:
     name: Android fast route, no Gradle (S103 AC1, AC2)
     needs: [runners, decide, release]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success'
+      && (needs.release.result == 'success' || needs.release.outputs.editor_linux == 'success') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-android-compile'] || 'ubuntu-latest' }}
     timeout-minutes: 180
     env:
@@ -1659,6 +1780,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: ./.github/actions/free-disk
         with:
           need: 45
@@ -1706,7 +1831,9 @@ jobs:
   android-template:
     name: Android template route and its parity (S103 AC4, AC7)
     needs: [runners, decide, release]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success'
+      && (needs.release.result == 'success' || needs.release.outputs.editor_linux == 'success') }}
     runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)['nightly-android-template'] || 'ubuntu-latest' }}
     timeout-minutes: 180
     env:
@@ -1715,6 +1842,10 @@ jobs:
       - name: Start
         run: echo "JASPER_CI_STARTED=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: ./.github/actions/free-disk
         with:
           need: 60
@@ -1768,7 +1899,9 @@ jobs:
   export-parity:
     name: Exported Android and Xcode projects unchanged (S103 AC12)
     needs: [runners, decide, release]
-    if: ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success' && needs.release.result != 'skipped' }}
+    if: >-
+      ${{ !cancelled() && !inputs.dry_run && needs.runners.result == 'success'
+      && (needs.release.result == 'success' || needs.release.outputs.editor_linux == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -1829,6 +1962,10 @@ jobs:
       contents: write   # the ci-plan-inputs data branch only (tools/ci/plan_inputs.py publish)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ci-report-mcp-*
@@ -1862,8 +1999,14 @@ jobs:
     permissions:
       contents: read
       issues: write
+      actions: read   # the run's jobs, and their errors (tools/ci/report.py job-errors)
+      checks: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        continue-on-error: true
+        env: *checkout-guard
+      - *checkout-last
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ci-report-*
@@ -1871,6 +2014,7 @@ jobs:
           merge-multiple: true
       - name: Render the report
         env:
+          GH_TOKEN: ${{ github.token }}
           NEEDS: ${{ toJSON(needs) }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
@@ -1882,8 +2026,11 @@ jobs:
               lanes: (del(.slow, .mcp, .release, ."windows-engine", .smoke, .parity) | with_entries(select(.value.result != "skipped"))
                       | map_values({run: true, why: "nightly"}))}' \
             build/nightly-needs.json > build/nightly-lanes.json
+          # what lane reports leave out: decide's and the release's jobs without one, and why a job stopped early
+          python3 tools/ci/report.py job-errors --run "$GITHUB_RUN_ID" --out build/nightly-job-errors.json
           if ! python3 tools/ci/report.py render --reports build/ci-reports --lanes build/nightly-lanes.json \
-              --needs build/nightly-needs.json --run-url "$RUN_URL" --sha "$GITHUB_SHA" --out build/comment.md; then
+              --needs build/nightly-needs.json --run-url "$RUN_URL" --sha "$GITHUB_SHA" \
+              --job-errors build/nightly-job-errors.json --out build/comment.md; then
             echo "::warning::report.py render failed; the issue gets the failing jobs only"
             { echo "The nightly run of $(date -u +%Y-%m-%d) on $GITHUB_SHA failed: $RUN_URL"; echo
               jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | "- \(.key): \(.value.result)"' \

@@ -15,6 +15,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -329,6 +330,39 @@ class NightlyWiringTest(unittest.TestCase):
         self.assertIn("GH_TOKEN: ${{ github.token }}", mcp)
         shard = (ROOT / "tools/ci/mcp_shard.sh").read_text()
         self.assertIn('tools/ci/nightly-mcp-players.sh "${players_from[@]}" "$JASPER_MCP_RELEASE_PLAYERS" &', shard)
+
+    def test_nothing_runs_without_decides_answer(self):
+        # run 52287345682: decide was cancelled in its checkout, every condition on its empty outputs held, and ten
+        # shards compiled the engine for up to three hours each
+        failed = re.compile(r"needs\.decide\.result != 'failure' && needs\.decide\.result != 'cancelled'")
+        for name in ("runners", "plan"):
+            self.assertRegex(job(self.nightly, name).split("    steps:")[0], failed, name)
+        # what needs decide and starts by itself (not the report, nor the gate's count, which run whatever happened)
+        # needs one of those to have succeeded, or decide itself
+        for name in re.findall(r"^  ([a-z0-9-]+):$", self.nightly[self.nightly.index("\njobs:"):], re.M):
+            head = job(self.nightly, name).split("    steps:")[0]
+            if name in ("decide", "runners", "plan") or "!cancelled()" not in head or "decide" not in head.split("needs:")[1].split("\n")[0]:
+                continue
+            self.assertRegex(head, r"needs\.(runners|plan)\.result == 'success'", name)
+
+    def test_an_archive_job_does_not_start_without_the_editor_it_runs(self):
+        # run 52439718866: the release stopped before its editors, and eleven jobs failed in their download of one
+        release = (ROOT / ".github/workflows/build-release.yml").read_text()
+        found = {}
+        for name in re.findall(r"^  ([a-z0-9-]+):$", self.nightly[self.nightly.index("\njobs:"):], re.M):
+            block = job(self.nightly, name)
+            artifact = re.search(r"name: (editor-linux-install|release-assets-(?:windows|macos))\n", block)
+            if not artifact:
+                continue
+            editor = {"editor-linux-install": "linux"}.get(artifact.group(1), artifact.group(1).rsplit("-", 1)[-1])
+            self.assertIn(f"&& (needs.release.result == 'success' || needs.release.outputs.editor_{editor} == 'success') }}}}",
+                          block, name)
+            self.assertIn(f"value: ${{{{ jobs.editor-{editor}.outputs.uploaded }}}}", release, name)
+            builds = job(release, f"editor-{editor}")
+            self.assertIn("uploaded: ${{ steps.upload.outcome }}", builds, name)
+            self.assertRegex(builds, rf"- id: upload\n        uses: actions/upload-artifact@.*\n        with:\n          name: {artifact.group(1)}\n")
+            found[name] = editor
+        self.assertEqual(len(found), 11, found)
 
     def test_what_it_waits_for_is_what_the_release_builds(self):
         release = (ROOT / ".github/workflows/build-release.yml").read_text()

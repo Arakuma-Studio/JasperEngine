@@ -74,7 +74,7 @@ import tempfile
 import textwrap
 import unittest
 from unittest import mock
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -1596,6 +1596,79 @@ class IssueWiringTest(unittest.TestCase):
         self.assertIn("is green: https://github.com/o/r/actions/runs/99", calls[1]["--body-file"])
         args, _ = self.run_step(step, True, [["issue list", "", 0]])
         self.assertEqual([a[:2] for a in args], [["issue", "list"]])
+
+
+class JobErrorsTest(unittest.TestCase):
+    """How the nightly's failed jobs ended, above the lanes: run 52439718866's comment named eleven lanes that "failed
+    before it wrote any result" and not the job whose timeout left them without an editor."""
+
+    SHA = "9000827ccba6bdab643e8b6fd33ac0654aef8333"
+    RUN = "https://github.com/o/r/actions/runs/99"
+
+    def jobs(self) -> str:
+        """gh --jq's output: one object after another"""
+        def one(number, name, conclusion, ended, step):
+            return json.dumps({"id": number, "name": name, "conclusion": conclusion, "completed_at": ended,
+                               "html_url": f"{self.RUN}/job/{number}",
+                               "steps": [{"name": "Set up job", "conclusion": "success"}, {"name": step, "conclusion": conclusion}]})
+        download = f"Run actions/download-artifact@{self.SHA}"
+        return "\n".join([one(2, "Prebuilt engine library (Linux)", "failure", "2026-12-29T06:19:41Z", download),
+                          one(1, "Nightly release / Player runtime hashes", "cancelled", "2026-12-29T06:19:07Z", download)]) + "\n"
+
+    def ended(self, annotations: dict[int, object]) -> list[dict]:
+        def gh(*args, check=True):
+            if "/jobs" in args[1]:
+                return self.jobs()
+            got = annotations[int(args[1].split("/")[-2])]
+            if got is None:
+                raise SystemExit("report.py: gh api failed (1): HTTP 403")
+            return json.dumps([{"annotation_level": level, "message": message} for level, message in got])
+        with mock.patch.object(report, "gh", gh):
+            return report.job_errors("o/r", "99")
+
+    def test_the_first_to_end_comes_first_with_githubs_errors(self):
+        ended = self.ended({1: [("failure", "The job has exceeded the maximum execution time of 15m0s"),
+                                ("failure", "The operation was canceled.")],
+                            2: [("warning", "Retention days"), ("failure", "Artifact not found for name: editor-linux-install\n  Please"),
+                                ("failure", "Process completed with exit code 1.")]})
+        self.assertEqual([(j["name"], j["errors"]) for j in ended], [
+            ("Nightly release / Player runtime hashes", ["The job has exceeded the maximum execution time of 15m0s"]),
+            ("Prebuilt engine library (Linux)", ["Artifact not found for name: editor-linux-install"])])
+        lanes = report.load_lanes(None) | {"event": "nightly", "lanes": {"prebuilt-enginelib-linux": {"run": True, "why": "nightly"}}}
+        body = report.render({}, lanes, self.RUN, "a" * 40, [], {"prebuilt-enginelib-linux": "failure"}, ended=ended)
+        first = body.index(f"- [Nightly release / Player runtime hashes]({self.RUN}/job/1): cancelled in "
+                           "`Run actions/download-artifact`; The job has exceeded the maximum execution time of 15m0s\n")
+        self.assertLess(first, body.index(f"]({self.RUN}/job/2): failure in "))
+        self.assertLess(body.index("editor\\-linux\\-install"), body.index("### prebuilt-enginelib-linux"))
+
+    def test_a_job_whose_errors_do_not_come_keeps_its_line(self):
+        self.assertEqual([j["errors"] for j in self.ended({1: None, 2: []})], [[], []])
+
+    def test_no_answer_is_no_failure(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(report, "gh", side_effect=SystemExit("HTTP 502")), \
+                redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as said:
+            out = Path(tmp) / "jobs.json"
+            self.assertEqual(report.main(["job-errors", "--run", "99", "--repo", "o/r", "--out", str(out)]), 0)
+            self.assertEqual(json.loads(out.read_text()), [])
+        self.assertIn("HTTP 502", said.getvalue())
+
+    def test_the_lines_are_inert(self):
+        lines = "\n".join(report.job_error_lines([
+            {"name": "x](https://evil.example) @someone", "result": "??", "url": "https://evil.example/a/b/actions/runs/1/job/2x",
+             "step": "`a", "errors": ["<img src=x>", 7]}, "not a job"]))
+        self.assertNotIn("](https://evil", lines)
+        self.assertNotIn("<img", lines)
+        self.assertNotIn("@someone", lines)
+        self.assertEqual(report.job_error_lines({"a": 1}), [])
+        self.assertEqual(report.job_error_lines([]), [])
+
+    def test_the_nightly_asks_and_may(self):
+        head, step = workflow_step("nightly.yml", "report", "report.py render")
+        self.assertIn("actions: read", head)
+        self.assertIn("checks: read", head)
+        self.assertIn("GH_TOKEN: ${{ github.token }}", step)
+        self.assertLess(step.index('report.py job-errors --run "$GITHUB_RUN_ID" --out build/nightly-job-errors.json'),
+                        step.index("--job-errors build/nightly-job-errors.json"))
 
 
 class NightlyTimeTest(unittest.TestCase):
