@@ -99,7 +99,9 @@ time_since_start_ms, frame, last_frame_ms, play_state, scene, lua` (in a Lua pha
 `main_thread_cpu_ms` (the main thread's CPU time since its last beat, and whether that is computing
 or waiting), on Linux `main_thread` (its state, kernel wait and whether it masks the capture signal),
 `main_thread_syscall` and `main_thread_pc` (where it waits in the kernel, read from `/proc` without
-its help), `stack`, and what each job thread runs (the main thread: `no job`). The editor frame
+its help), `stack`, and what each job thread runs (the main thread: `no job`). `stall_ended: true`,
+only then present, says the main thread responded again before the stack was complete: the stall was
+real, but the stack may be from after it. The editor frame
 names its phases (`Frame Start`, `Scene Views`, `Main-Thread Tasks`, `Editor UI`, `Editor Render`,
 `Present/Wait`), so a stall outside every busy scope still has one. A stack capture the main thread
 does not answer in 250 ms is withdrawn and tried again on a later report (1, 2, 4 ... 16 reports
