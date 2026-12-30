@@ -105,6 +105,26 @@ names its phases (`Frame Start`, `Scene Views`, `Main-Thread Tasks`, `Editor UI`
 does not answer in 250 ms is withdrawn and tried again on a later report (1, 2, 4 ... 16 reports
 apart while they keep timing out), never turned off for the session.
 
+**Android's headline.** Android keeps the first FATAL log line of a process as its abort message: the
+`Abort message:` of the tombstone and the title Play Console shows for a native crash. The engine's
+handler therefore logs one line that says the crash before the report's own lines:
+
+```text
+SIGSEGV (invalid memory access) at 0x10, thread Render, up 12.3 s, frame 345, shaders 3 pending 57 ready, Example GPU 1, OpenGL ES 3.2 driver 1.0
+```
+
+- The address only for a fault of the hardware: `abort()` and a signal sent by a process have none.
+  `frame 0`: none was drawn. `renderer not started`: it crashed before the GPU was set up.
+- An uncaught C++ exception gives its text (at most 200 bytes) instead of the signal, as Android's own
+  runtime would have.
+- `shaders`: those compiling or being created at the last frame, and those created since the start.
+- No scene name, tag or path. Those texts are the game's author's or its players', and this line leaves
+  the device with Android's report, whatever the player agreed to. They are in `crash.txt`, which stays.
+- A message set before stays the headline: Android keeps the first, so the allocator's ("Scudo ERROR:
+  corrupted chunk header ...") or a library's failed `CHECK` is not hidden. So does a line the game itself
+  logged at the Fatal level: use Error for what the game survives.
+- `crash.txt` is unchanged, and has the same facts under their keys but the GPU and the shaders.
+
 **Sessions.** Each run writes `sessions/<pid>.json` and removes it on a clean exit. At the next
 start, a marker whose process is gone means that session ended abnormally: with `crash.txt` it
 crashed, with a hang report but no crash it was killed while not responding, with neither it

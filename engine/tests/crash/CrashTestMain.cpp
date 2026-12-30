@@ -28,6 +28,9 @@
 //            and allocates: glibc aborts inside malloc ("corrupted ... list") or faults following
 //            the smashed link, with its arena locked either way
 //
+// Where there is no Android log, the crash modes write the headline an Android crash logs first
+// (CrashState.h, formatHeadline) to DIR/headline.txt.
+//
 // --journal configures a 16 KiB Gameplay Journal before the install and logs three entries
 // (test.one, test.two, test.three) before the mode runs.
 
@@ -45,6 +48,7 @@
 #include "util/CrashGuard.h"
 #include "thread/ThreadUtil.h"
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <atomic>
@@ -98,6 +102,16 @@ namespace je_crash_test {
     }
 
 #if !defined(_WIN32)
+    char headlinePath[1024]{};
+    void keepHeadline(const char* line) {
+        // async-signal-safe calls only; appending shows a second line
+        const int fd = open(headlinePath, O_CREAT | O_WRONLY | O_APPEND, 0600);
+        if (fd < 0) return;
+        const ssize_t ignored = write(fd, line, std::strlen(line));
+        const ssize_t end = write(fd, "\n", 1);
+        (void)ignored; (void)end; close(fd);
+    }
+
     char sentinelPath[1024]{};
     bool previousReturns = false;
     void previousHandler(int sig, siginfo_t*, void*) {
@@ -293,6 +307,16 @@ int main(int argc, char** argv) {
     diag::crash::install(config);
     // as Engine::systemDraw reports each drawn frame: crash.txt's "frame:" says this one
     diag::watchdog::setFrameInfo(1234, 16.0f);
+#if !defined(_WIN32)
+    {
+        const std::string file = (root / "headline.txt").string();
+        std::memcpy(headlinePath, file.c_str(), std::min(file.size() + 1, sizeof(headlinePath) - 1));
+        diag::crash::detail::state().headlineForTesting = &keepHeadline;
+        // as Engine::systemViewLoaded and ShaderPool::updateCreationProgress do
+        diag::crash::setGpu("Test GPU 650", "OpenGL ES 3.2 driver 1.0");
+        diag::crash::setShaderCounts(3, 57);
+    }
+#endif
     log(std::string("crash test mode ") + mode);
     if (withJournal) {
         const diag::journal::Field one[] = {{"n", int64_t(1)}};
