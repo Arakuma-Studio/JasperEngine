@@ -1343,7 +1343,7 @@ std::string editor::Exporter::saveFolderNotice(const Project& settings) {
     const std::string own = toStorageId(settings.settings().getApplicationIdentifier());
     if (own == stored) return std::string();
     return "Compiled builds keep the players' saves in the folder \"" + stored + "\", named after the project before it had an Application Identifier: another game with "
-           "that name would share it. If players have this game, prebuilt or compiled, keep it: their saves are in it or name it. Otherwise use \"" + own +
+           "that name would share it. If players have this game, prebuilt or compiled, keep it, or compiled builds may not find their saves. Otherwise use \"" + own +
            "\". Set either in Project Settings > Player > Saved Data > Save Folder (player.saved_data.save_folder)";
 }
 

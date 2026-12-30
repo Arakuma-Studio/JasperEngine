@@ -6,7 +6,8 @@
 // Where a compiled desktop game keeps its data:// (docs/saved-data.md, "Platforms and folders"): the per-user
 // folder named after its id. The game's prebuilt builds save in the folder they are started in, always, and ask
 // nothing here. While the per-user folder has no saves/, the slots those builds left are copied to a folder
-// beside it, which one rename then makes saves/: they are all there or none is. The old files are only read.
+// beside it, which one rename then makes saves/: they are all there or none is, and then the next start tries
+// again. The old folder is only read.
 
 #include "Export.h"
 
@@ -26,8 +27,8 @@ namespace jasperengine::userdata {
         std::filesystem::path game;
     };
 
-    // What data:// is, before anything reads it: the per-user folder, or for this run the folder whose slots
-    // could not be copied there. Logs nothing: report() does
+    // What data:// is, before anything reads it: the per-user folder (the start folder only when that cannot be
+    // made), with the older slots and settings when they could be copied. Logs nothing: report() does
     JASPERENGINE_API std::filesystem::path open(const Places& places);
     // Logs what open() had to say, once the log has its file (System::installLogSinks)
     JASPERENGINE_API void report();

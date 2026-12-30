@@ -91,7 +91,7 @@ The full feature list. The [README](../README.md) has the overview.
 
 ## Notes for older projects
 
-**Saves of older desktop builds**: a desktop game built with the Compile method now keeps its user data (`data://`, `UserSettings.xml`) in a per-user folder (`~/.local/share/<identifier>`, `%APPDATA%\<identifier>`, `~/Library/Application Support/<identifier>`, after Project Settings `application.identifier`) instead of the working directory (a prebuilt player, the same runtime for every game, keeps the working directory: [saved-data.md](saved-data.md)). A compiled build copies the `SaveGame` slots and the `UserSettings.xml` its prebuilt builds left, once; other files a game wrote are not moved: "A desktop game that gets its first C++ script" there.
+**Saves of older desktop builds**: a desktop game built with the Compile method now keeps its user data (`data://`, `UserSettings.xml`) in a per-user folder (`~/.local/share/<identifier>`, `%APPDATA%\<identifier>`, `~/Library/Application Support/<identifier>`, `<identifier>` being Project Settings `player.saved_data.save_folder`) instead of the working directory (a prebuilt player, the same runtime for every game, keeps the working directory: [saved-data.md](saved-data.md)). A compiled build copies the `SaveGame` slots and the `UserSettings.xml` its prebuilt builds left, once; other files a game wrote are not moved: "A desktop game that gets its first C++ script" there.
 
 Names follow Unity; see [docs/unity-glossary.md](unity-glossary.md) for the old names and how to migrate older projects.
 

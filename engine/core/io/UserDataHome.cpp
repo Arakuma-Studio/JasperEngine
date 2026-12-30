@@ -13,7 +13,6 @@
 #include <algorithm>
 #include <cstdint>
 #include <fstream>
-#include <set>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -36,9 +35,14 @@ namespace {
         lines.emplace_back(error, std::move(text));
     }
 
+    // (on Windows a name need not be valid UTF-16, and the conversion throws then: such a name is none of ours)
     std::string homeUtf8(const fs::path& path){
-        const std::u8string text = path.generic_u8string();
-        return std::string(text.begin(), text.end());
+        try {
+            const std::u8string text = path.generic_u8string();
+            return std::string(text.begin(), text.end());
+        } catch (const std::system_error&) {
+            return "?";
+        }
     }
 
     fs::path homePath(const std::string& utf8){
@@ -63,22 +67,27 @@ namespace {
         return savegame::parseSlotFileName(homeUtf8(file.filename()), slot, generation, corrupt);
     }
 
-    // The files of this game's slots in saves/ of a folder; none when no one is a save (a newer engine's is
-    // one). `own`: the folder is the game's, so slots that name no game (those of older engines) are its own.
-    // False when the folder cannot be listed
+    // The files of this game's slots in saves/ of a folder. `own`: the folder is the game's, so slots that name
+    // no game (those of older engines) are its own. False, with a line for the log, when they cannot be known: the
+    // folder cannot be listed, a slot file cannot be read, or none is a save (a newer engine's is one)
     bool slotsOf(const fs::path& folder, const std::string& id, bool own, std::vector<fs::path>& out){
         out.clear();
         if (missing(folder / SAVES)) return true;
         bool readable = false, others = false;
+        std::string why;
         std::error_code ec;
         fs::directory_iterator it(folder / SAVES, ec);
-        for (; !ec && it != fs::directory_iterator(); it.increment(ec)){
+        for (; !ec && why.empty() && it != fs::directory_iterator(); it.increment(ec)){
             std::error_code typeError;
+            const fs::file_type type = it->status(typeError).type();
+            // (a link that leads nowhere may be a slot on a drive that is not there)
+            const bool unknown = type == fs::file_type::none || type == fs::file_type::unknown || type == fs::file_type::not_found;
             bool corrupt = false;
-            if (!isSlotName(it->path(), corrupt) || !it->is_regular_file(typeError)) continue;
+            if (!isSlotName(it->path(), corrupt) || (type != fs::file_type::regular && !unknown)) continue;
             std::string head(savegame::MAX_HEADER_BYTES, '\0');
             std::ifstream in(it->path(), std::ios::binary);
             in.read(head.data(), static_cast<std::streamsize>(head.size()));
+            if (!in.is_open() || in.bad()) why = "cannot read " + homeUtf8(it->path());
             head.resize(static_cast<size_t>(std::max<std::streamsize>(in.gcount(), 0)));
             savegame::SaveFile header;
             savegame::SaveError error;
@@ -91,10 +100,11 @@ namespace {
             readable = readable || (ours && !corrupt && (parsed || error.code == savegame::SaveErrorCode::NewerFormat));
             if (ours) out.push_back(it->path());
         }
-        if (ec) say(true, "Saves: cannot read " + homeUtf8(folder / SAVES) + ": " + ec.message());
+        if (ec) why = "cannot list it: " + ec.message();
+        else if (why.empty() && !out.empty() && !readable) why = "every slot file is damaged";
+        if (!why.empty()) say(true, "Saves: cannot copy the saves of " + homeUtf8(folder / SAVES) + " (" + why + "); trying again at the next start");
         else if (others) say(false, "Saves: " + homeUtf8(folder) + " has saves nothing says are this game's: left alone");
-        if (!readable) out.clear();
-        return !ec;
+        return why.empty();
     }
 
     // To a file that is not there; it is on the disk after this
@@ -122,7 +132,8 @@ namespace {
         if (fs::symlink_status(folder, ec).type() != fs::file_type::directory) return;
         std::vector<fs::path> files;
         for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec))
-            if (isSlotName(it->path(), corrupt) || isSlotName(io::temporarySiblingTarget(it->path()), corrupt)) files.push_back(it->path());
+            if (isSlotName(it->path(), corrupt) || isSlotName(io::temporarySiblingTarget(homePath(homeUtf8(it->path().filename()))), corrupt))
+                files.push_back(it->path());
         for (const fs::path& file : files)
             if (fs::symlink_status(file, ec).type() == fs::file_type::regular) fs::remove(file, ec);
         fs::remove(folder, ec);
@@ -156,26 +167,8 @@ namespace {
         if (missing(marker)) io::writeFileAtomic(marker, text);
     }
 
-    // A game can save there: files can be made beside the settings and the slots
-    bool writable(const fs::path& folder){
-        io::AtomicFileWriter settings, slot;
-        return settings.open(folder / SETTINGS) && slot.open(folder / SAVES / LOCK_FILE);
-    }
-
-    // The per-user folder has a file the player or the game made, or cannot be asked
-    bool playedIn(const fs::path& perUser){
-        // what the engine writes there in any run
-        static const std::set<std::string> engine = {"logs", "crash", "bundles", ".cache", "shadercache", "pipelinecache"};
-        std::error_code ec;
-        for (fs::directory_iterator it(perUser, ec), end; !ec && it != end; it.increment(ec)){
-            const std::string name = homeUtf8(it->path().filename());
-            if (name.rfind(".jasperengine-", 0) != 0 && !engine.count(name)) return true;
-        }
-        return static_cast<bool>(ec);
-    }
-
-    // The slots, unless the per-user folder has saves/ or had it. Returns the folder this run uses
-    fs::path bringSlots(const Places& places){
+    // The slots, unless the per-user folder has saves/ or had it
+    void bringSlots(const Places& places){
         const fs::path saves = places.perUser / SAVES, marker = places.perUser / SAVES_MARKER;
         std::vector<fs::path> sources = {places.start}, slots;
         if (!missing(saves) || !missing(marker)) sources.clear();
@@ -186,16 +179,12 @@ namespace {
             std::string error;
             if (copySlots(slots, places.perUser, error))
                 say(false, "Saves: copied the saves of " + homeUtf8(source) + " to " + homeUtf8(places.perUser));
-            else if (missing(saves)){       // (else another copy of the game was first)
-                const bool stay = !playedIn(places.perUser) && writable(source);
-                say(true, "Saves: cannot copy the saves of " + homeUtf8(source) + " to " + homeUtf8(places.perUser) + " (" + error + "); " +
-                          (stay ? "using them where they are, and trying again at the next start" : "they stay where they are"));
-                return stay ? source : places.perUser;
-            }
+            else if (missing(saves))        // (else another copy of the game was first)
+                say(true, "Saves: cannot copy the saves of " + homeUtf8(source) + " to " + homeUtf8(places.perUser) + " (" + error +
+                          "); trying again at the next start");
             break;
         }
         if (!missing(saves)) mark(marker, "saves/ was here: older saves are not copied to this folder again\n");
-        return places.perUser;
     }
 
     // The start folder's settings, once, as older engines did
@@ -233,9 +222,9 @@ std::filesystem::path open(const Places& places){
     io::ScopedFileLock lock(places.perUser / LOCK_FILE);
     for (fs::directory_iterator it(places.perUser, ec), end; lock.isLocked() && !ec && it != end; it.increment(ec))
         if (homeUtf8(it->path().filename()).rfind(INCOMING, 0) == 0) removeIncoming(it->path());
-    const fs::path used = bringSlots(places);
-    if (used == places.perUser) bringSettings(places);
-    return used;
+    bringSlots(places);
+    bringSettings(places);
+    return places.perUser;
 }
 
 bool isPlayerData(const std::string& name){
@@ -251,8 +240,7 @@ std::string openForGame(const std::string& id, const std::string& folder, const 
     places.id = id;
     places.perUser = homePath(folder);
     places.game = homePath(gameFolder);
-    const fs::path chosen = open(places);
-    return chosen == places.perUser ? folder : homeUtf8(chosen);
+    return open(places) == places.perUser ? folder : ".";
 }
 
 }

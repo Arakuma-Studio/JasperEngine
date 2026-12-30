@@ -314,8 +314,12 @@ TEST(UserDataHome, OnlyFilesOfSlotsAreSaves){
     TestTempDir::write(world.game / "saves/hero-1.g7.jsave", "cut short");
     TestTempDir::write(world.game / "saves/hero-1.g8.jsave.corrupt", slotBytes(8, 8, wallMs()));
     TestTempDir::write(world.game / "saves/slot1.json", "the game's own");
-    EXPECT_EQ(world.folderFor('c'), world.user);
-    EXPECT_FALSE(fs::exists(world.user / "saves")) << "nothing was settled";
+    {
+        const LogCapture log;
+        EXPECT_EQ(world.folderFor('c'), world.user);
+        EXPECT_EQ(log.count(D_LOG_ERROR, "every slot file is damaged"), 1u);
+    }
+    EXPECT_FALSE(fs::exists(world.user / "saves") || fs::exists(world.user / userdata::SAVES_MARKER)) << "nothing was settled";
     world.putSlot(world.game, 6, 60);
     EXPECT_EQ(world.progressIn(world.folderFor('c')).slot, 60u);
     EXPECT_TRUE(fs::exists(world.user / "saves/hero-1.g7.jsave"));
@@ -327,36 +331,53 @@ TEST(UserDataHome, OnlyFilesOfSlotsAreSaves){
     TestTempDir::write(closed.game / "saves", "no folder");
     const LogCapture log;
     EXPECT_EQ(closed.folderFor('c'), closed.user);
-    EXPECT_EQ(log.count(D_LOG_ERROR, "Saves: cannot read"), 1u);
+    EXPECT_EQ(log.count(D_LOG_ERROR, "cannot list it"), 1u);
 }
 
-// One slot of several that cannot be read: none is copied, and the game goes on where they are
-TEST(UserDataHome, ASlotThatCannotBeReadKeepsThemTogether){
+// Slots that cannot be read, all or one of them (also in a folder where nothing then says whose they are), are not
+// "no saves": the log says so, nothing is copied or settled, and the next start tries again
+TEST(UserDataHome, SlotsThatCannotBeReadAreNotNone){
+    for (const bool elsewhere : {false, true}){
+        for (const bool alone : {false, true}){
+            HomeWorld world;
+            if (elsewhere) world.start = world.dir / "elsewhere";
+            world.play('p');
+            if (!alone) world.putSlot(world.startFolder(), 5, 5, ID, "slot-2");
+            const fs::path file = world.startFolder() / "saves/hero-1.g1.jsave", away = world.dir / "away";
+            // a link to a drive that is not there
+            fs::rename(file, away);
+            std::error_code ec;
+            fs::create_symlink(world.dir / "unplugged", file, ec);
+            if (ec) return;     // (Windows without the right to make a link)
+            const LogCapture log;
+            EXPECT_EQ(world.folderFor('c'), world.user);
+            EXPECT_EQ(log.count(D_LOG_ERROR, "cannot read"), 1u);
+            EXPECT_FALSE(fs::exists(world.user / "saves") || fs::exists(world.user / userdata::SAVES_MARKER));
+            fs::rename(away, world.dir / "unplugged");
+            EXPECT_EQ(world.play('c').slot, 1u);
+            EXPECT_NE(fs::exists(world.user / "saves/slot-2.g5.jsave"), alone);
+        }
+    }
+}
+
+// Names that are no text (Windows: not valid UTF-16, elsewhere not UTF-8) beside the saves do not stop the game
+TEST(UserDataHome, NamesThatAreNoTextAreLeftAlone){
     HomeWorld world;
+#if defined(_WIN32)
+    const fs::path name = std::wstring(L"x\xD800");
+#else
+    const fs::path name = "x\xFF";
+#endif
     world.play('P');
-    world.putSlot(world.game, 5, 5, "", "slot-2");
-    const fs::path locked = world.game / "saves/slot-2.g5.jsave";
-    const auto open = [&](bool readable) {
-        fs::permissions(locked, readable ? fs::perms::owner_read | fs::perms::owner_write : fs::perms::none);
-    };
-    open(false);
-    if (std::ifstream(locked)){     // (Windows, or an administrator: nothing is locked)
-        open(true);
-        return;
+    const std::vector<fs::path> folders = {world.user, world.user / (userdata::INCOMING + std::string("1-0")), world.game / "saves"};
+    for (const fs::path& folder : folders){
+        fs::create_directories(folder);
+        std::ofstream(folder / name) << "x";        // (macOS makes no such file)
     }
-    fs::path folder;
-    {
-        const LogCapture log;
-        userdata::Places places{ID, world.user, world.game, world.game};
-        folder = userdata::open(places);
-        userdata::report();
-        EXPECT_EQ(log.count(D_LOG_ERROR, "cannot read"), 1u);
-    }
-    open(true);
-    EXPECT_EQ(folder, world.game);
-    EXPECT_FALSE(fs::exists(world.user / "saves"));
-    EXPECT_EQ(world.play('c').slot, 1u);
-    EXPECT_TRUE(fs::exists(world.user / "saves/slot-2.g5.jsave"));
+    EXPECT_EQ(userdata::open({ID, world.user, world.game, world.game}), world.user);
+    EXPECT_EQ(world.progressIn(world.user).slot, 1u);
+    // (the world reads names as text)
+    for (const fs::path& folder : folders) fs::remove(folder / name);
 }
 
 // The old folder is only read: a read-only one works
@@ -371,11 +392,11 @@ TEST(UserDataHome, AReadOnlyStartFolderIsCopied){
 }
 
 // Each step fails in turn, every write from there on, or the game is killed there. saves/ is there with every
-// slot or not at all, the run has its saves all the same, and so do the next
+// slot or not at all, and the next start has them all
 TEST(UserDataHome, ACopyThatStopsAnywhereLeavesNoPart){
     for (const char* how : {"one step", "disk full", "killed"}){
         int steps = 0;
-        bool inOld = false, inNew = false;
+        bool before = false, after = false;
         for (int stop = 1; stop == 1 || steps >= stop - 1; stop++){
             const std::string what = std::string(how) + ", step " + std::to_string(stop);
             HomeWorld world;
@@ -397,23 +418,41 @@ TEST(UserDataHome, ACopyThatStopsAnywhereLeavesNoPart){
             const bool copied = fs::exists(world.user / "saves");
             EXPECT_EQ(copied, fs::exists(world.user / "saves/hero-1.g1.jsave") && fs::exists(world.user / "saves/slot-2.g9.jsave")) << what;
             if (!folder.empty()){
-                EXPECT_EQ(folder, copied ? world.user : world.game) << what;
-                EXPECT_EQ(world.progressIn(folder).slot, 1u) << what;
+                EXPECT_EQ(folder, world.user) << what;
                 EXPECT_TRUE(world.leftOver().empty()) << what;
-                EXPECT_EQ(log.count(D_LOG_ERROR, "using them where they are"), copied ? 0u : 1u) << what;
-                EXPECT_TRUE(copied || !fs::exists(world.user / "UserSettings.xml")) << what << ": the settings stay with the slots";
-                (copied ? inNew : inOld) = true;
-                // it goes on there
-                world.putSlot(folder, 2, ++world.last, ID);
-                TestTempDir::write(folder / "UserSettings.xml", std::to_string(world.last));
+                EXPECT_EQ(log.count(D_LOG_ERROR, "cannot copy the saves"), copied ? 0u : 1u) << what;
+                (copied ? after : before) = true;
             }
             const Progress seen = world.progressIn(world.folderFor('c'));
-            EXPECT_TRUE(seen.atLeast({world.last, world.last})) << what << ": " << seen;
+            // (settings that could not be copied are not tried again, as before)
+            EXPECT_TRUE(seen.atLeast({1, folder.empty() ? 1u : 0u})) << what << ": " << seen;
             EXPECT_TRUE(world.leftOver().empty()) << what;
             EXPECT_TRUE(fs::exists(world.user / "saves/slot-2.g9.jsave")) << what;
         }
         EXPECT_GT(steps, 10);
-        EXPECT_TRUE(how == std::string("killed") || (inOld && inNew)) << how << " stopped both before and after the rename";
+        EXPECT_TRUE(how == std::string("killed") || (before && after)) << how << " stopped both before and after the rename";
+    }
+}
+
+// What the game writes in a run whose copy failed is what the next start shows, and nothing older over it
+TEST(UserDataHome, ARunAfterAFailedCopyLosesNothing){
+    for (const bool slot : {true, false}){
+        HomeWorld world;
+        world.play('P', SLOT | SETTINGS);
+        fs::path folder;
+        {
+            const Faults faults([&](std::string_view step, const fs::path&) { return step == "write"; });
+            folder = world.folderFor('c');
+        }
+        TestTempDir::write(folder / "save.json", "new");
+        TestTempDir::write(folder / "UserSettings.xml", "7");
+        if (slot) world.putSlot(folder, 1, 7, ID);
+        const fs::path next = world.folderFor('c');
+        EXPECT_EQ(next, folder);
+        EXPECT_TRUE(fs::exists(next / "save.json"));
+        EXPECT_EQ(world.progressIn(next).settings, 7u);
+        EXPECT_EQ(world.progressIn(next).slot, slot ? 7u : 1u);
+        EXPECT_EQ(world.progressIn(world.game).slot, 1u) << "the old ones stay where they are";
     }
 }
 
@@ -476,35 +515,6 @@ TEST(UserDataHome, OfTwoStartsAtOnceOneCopies){
         EXPECT_FALSE(fs::exists(world.user / "saves/hero-1.g1.jsave"));
         EXPECT_TRUE(world.leftOver().empty());
         EXPECT_EQ(world.progressIn(folder).settings, 1u);
-    }
-}
-
-// When the copy fails, the run uses the old folder only when it can save there, and when the per-user folder has
-// nothing of the player's that it would hide
-TEST(UserDataHome, TheOldFolderIsUsedOnlyWhenNothingIsLost){
-    for (const char* what : {"nothing", "logs", "UserSettings.xml", "save.json", "read-only"}){
-        HomeWorld world;
-        world.play('P', SLOT | SETTINGS);
-        world.folderFor('C');
-        fs::remove(world.user / "UserSettings.xml");
-        const std::string name = what;
-        const bool file = name == "UserSettings.xml" || name == "save.json", readOnly = name == "read-only";
-        if (file) TestTempDir::write(world.user / name, "7");
-        if (name == "logs") TestTempDir::write(world.user / "logs/player.log", "x");
-        const LogCapture log;
-        fs::path folder;
-        {
-            const std::string game = world.game.generic_string();
-            const Faults faults([&](std::string_view step, const fs::path& path) {
-                return (step == "rename" && path == world.user / "saves") ||
-                       (readOnly && step == "open" && path.generic_string().rfind(game, 0) == 0);
-            });
-            folder = world.folderFor('c');
-        }
-        EXPECT_EQ(folder, file || readOnly ? world.user : world.game) << what;
-        EXPECT_EQ(log.count(D_LOG_ERROR, "cannot copy the saves"), 1u) << what;
-        EXPECT_FALSE(fs::exists(world.user / "saves")) << what;
-        EXPECT_EQ(world.progressIn(world.folderFor('c')).slot, 1u) << what << ": the next start tried again";
     }
 }
 

@@ -979,8 +979,8 @@ local state = Json.readFile("data://garden.json") or {coins = 0, plots = {}}
 
 Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; a prebuilt
 desktop player its working directory (`run_build`'s: the build's folder); desktop Compile
-builds a per-user folder named after Project Settings `application.identifier` (the project
-name when it is the default): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`), Windows
+builds a per-user folder named by Project Settings `player.saved_data.save_folder` (the first
+desktop build stores the identifier, else the project's name): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`), Windows
 `%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
 `UserSettings.xml` of the game's prebuilt builds are copied over once; other files they
 wrote are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
