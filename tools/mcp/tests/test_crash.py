@@ -651,16 +651,6 @@ async def test_a_click_on_the_hang_notification_closes_it():
         ed.check_eq((await ed.call("editor_status"))["windows"]["focused"], "Inspector", "the next one did")
 
 
-async def click_raw(ui: ui_input.Ui, item: dict) -> None:
-    """a click whose handler may open a picker: ui.click's frame pacer is refused while one holds the editor"""
-    x, y = ui.centre(item["rect"])
-    ui.xdo("mousemove", str(x), str(y))
-    await ui.frames(4)
-    ui.xdo("mousedown", "1")
-    await ui.frames(2)
-    ui.xdo("mouseup", "1")
-
-
 async def test_crash_reports_window():
     async with Editor(create=True, name="Crash Reports Window CI", xvfb="harness") as ed:
         root = ed.scratch.root / "device-crash"
@@ -672,7 +662,7 @@ async def test_crash_reports_window():
         for label in ("Group Similar", "Open Folder...", "Mark Handled"):
             ed.check(await ui.find(label, window), f"the window draws {label}")
 
-        await click_raw(ui, await ui.find("Open Folder...", window))
+        await ui.click(ui.centre((await ui.find("Open Folder...", window))["rect"]), settle=False)
         # editor_status runs on the main thread until the picker takes it over. The picker
         # can also answer a queued status call with its dialog, but refuses the frame pacer.
         picker = None

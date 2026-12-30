@@ -401,19 +401,22 @@ class Ui:
         self.buttons_down.add(button)
         await self.frames()
 
-    async def release(self, button: str = "1") -> None:
+    async def release(self, button: str = "1", settle: bool = True) -> None:
         self.xdo("mouseup", button)
         self.buttons_down.discard(button)
-        await self.frames()
+        if settle:
+            await self.frames()
         self.last_release = time.monotonic()
 
     async def click(self, point: tuple[int, int] | None = None, button: str = "1",
-                    modifier: str | None = None) -> None:
+                    modifier: str | None = None, settle: bool = True) -> None:
         """A single click: press and release frames apart, never read as a double click; with
-        modifier ("ctrl", "shift", "alt") held from a frame before the press to the release."""
+        modifier ("ctrl", "shift", "alt") held from a frame before the press to the release.
+        settle=False: returns at the release, for a click that opens a file picker, which refuses
+        the frame pacer while it holds the editor."""
         await self._modifier_down(modifier)
         await self.press(point, button)
-        await self.release(button)
+        await self.release(button, settle)
         await self._modifier_up(modifier)
 
     async def _modifier_down(self, modifier: str | None) -> None:

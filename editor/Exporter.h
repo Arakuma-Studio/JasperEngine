@@ -50,6 +50,11 @@ namespace jasperengine::player {
     struct PlayerConfig;
 }
 
+namespace jasperengine::editor::platform {
+    struct IosProjectSettings;
+    struct WindowsVersionInfo;
+}
+
 namespace jasperengine::editor {
 
     // an export's Sprite Atlas build and whether it remaps its members (Exporter.cpp; the header
@@ -610,6 +615,10 @@ namespace jasperengine::editor {
         bool writeContentManifest(bool prebuilt, float progress = 0.88f);
         bool finalizeLinux();
         bool finalizeWindows();
+        // The executable's version resource: Windows' own values, else Player's, as a Compile build writes them
+        platform::WindowsVersionInfo windowsVersionInfo() const;
+        // CFBundleShortVersionString of a prebuilt bundle: `versionName` (iOS or macOS), else Player > Version
+        std::string appleVersion(const std::string& versionName);
         // Build Settings > Windows > Code Signing: what stops it before anything is built ("" none or
         // off), and the signing of every .exe and .dll below `root` once nothing changes them any more
         // (the content manifest, written after it, lists their signed hashes); a no-op when it is off
@@ -619,6 +628,8 @@ namespace jasperengine::editor {
         bool finalizeWeb();
         bool finalizeAndroid();
         bool finalizeIOS();
+        // what finalizeIOS stages the player's Xcode project with, but its folders
+        platform::IosProjectSettings iosProjectSettings();
         // R7: <dest>.staging-<pid> swapped in, the old build moved aside and deleted after
         bool swapStagingIntoPlace();
         void discardStaging();

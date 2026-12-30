@@ -17,6 +17,7 @@
 #include "jobs/JobSystem.h"
 #include "support/AllocationCounter.h"
 #include "support/JobsTestUtil.h"
+#include "LogCapture.h"
 #include "../ecs/EcsTestUtil.h"
 
 #include <gtest/gtest.h>
@@ -327,6 +328,59 @@ TEST_F(VoxelSystemFixture, PlayCopiesTheStore) {
     system->setPaused(true);
     scene->update(1.0 / 60.0);
     EXPECT_EQ(system->getStore(owner), asset->store.get());
+}
+
+TEST_F(VoxelSystemFixture, OneEditMayCoverTheSameOnEveryQuality) {
+    uint64_t firstHash = 0;
+    for (const VoxelQuality quality : {VoxelQuality::High, VoxelQuality::Medium, VoxelQuality::Low}) {
+        SCOPED_TRACE(static_cast<int>(quality));
+        const Entity owner = volume(desc(256, 128, 256, 3), "mem://limit" + std::to_string(static_cast<int>(quality)), quality);
+        scene->update(1.0 / 60.0);
+        // 101 x 101 x 101 samples: over what Medium and Low took
+        const EditOp op = digOp(sphereShape(128.0, 60.0, 128.0, 50.0));
+        const EditResult result = system->edit(owner, std::span<const EditOp>(&op, 1), EditOptions{});
+        ASSERT_TRUE(result.ok) << editErrorCode(result.error);
+        const uint64_t hash = contentHash(*system->getStore(owner));
+        if (firstHash == 0) firstHash = hash;
+        EXPECT_EQ(hash, firstHash);
+        scene->destroyEntity(owner);
+    }
+}
+
+TEST_F(VoxelSystemFixture, ARefusedEditIsLoggedOncePerVolume) {
+    const Entity owner = volume(desc(256, 256, 256, 2), "mem://refused");
+    scene->setEntityName(owner, "Quarry");
+    scene->update(1.0 / 60.0);
+    const test::LogCapture log;
+    const uint64_t before = contentHash(*system->getStore(owner));
+    const EditOp tooBig = digOp(sphereShape(128.0, 128.0, 128.0, 70.0));   // 141 x 141 x 141
+    EditOptions dryRun;
+    dryRun.dryRun = true;
+    EXPECT_FALSE(system->edit(owner, std::span<const EditOp>(&tooBig, 1), dryRun).ok);
+    EXPECT_EQ(log.count(D_LOG_WARN, "Quarry"), 0u) << "a dry run only asks";
+    for (int i = 0; i < 3; i++) {
+        const EditResult refused = system->edit(owner, std::span<const EditOp>(&tooBig, 1), EditOptions{});
+        EXPECT_EQ(refused.error, EditError::BudgetExceeded);
+    }
+    EXPECT_EQ(contentHash(*system->getStore(owner)), before);
+    EXPECT_EQ(log.count(D_LOG_WARN, "Quarry"), 1u);
+    EXPECT_EQ(log.count(D_LOG_WARN, "'Quarry': an edit of 2803221 samples was refused and changed nothing. One call may cover 2000000"), 1u);
+
+    // the script's own limit wins, on a volume of its own
+    const Entity other = volume(desc(64, 64, 64, 2), "mem://refusedown");
+    scene->setEntityName(other, "Pit");
+    scene->update(1.0 / 60.0);
+    const EditOp small = digOp(sphereShape(32.0, 32.0, 32.0, 10.0));
+    EditOptions own;
+    own.maxVoxels = 1000;
+    EXPECT_FALSE(system->edit(other, std::span<const EditOp>(&small, 1), own).ok);
+    EXPECT_EQ(log.count(D_LOG_WARN, "'Pit': an edit of 9261 samples was refused and changed nothing. One call may cover 1000"), 1u);
+
+    // out of memory: another reason, with another way out
+    voxel::Store* store = system->getStore(other);
+    store->setBudget(std::make_shared<MemoryBudget>(store->memory().total() + 1024));
+    for (int i = 0; i < 3; i++) EXPECT_FALSE(system->edit(other, std::span<const EditOp>(&small, 1), EditOptions{}).ok);
+    EXPECT_EQ(log.count(D_LOG_WARN, "'Pit': an edit was refused and changed nothing. It needs"), 1u);
 }
 
 TEST_F(VoxelSystemFixture, NoComponentNoCost) {

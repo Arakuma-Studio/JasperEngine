@@ -7705,6 +7705,7 @@ bool editor::Exporter::writeAppleProjectSettings() {
             Out::info("iOS: UIRequiresFullScreen is on (iPad Split View would ignore the orientations of Player settings "
                       "unless all four are allowed)");
         }
+        replacePlistBoolValue(iosPlist, "JasperHideHomeIndicator", ios.hideHomeIndicator);
         replacePlistBoolValue(iosPlist, "CADisableMinimumFrameDurationOnPhone", ios.supportsHighRefreshRate);
         writeAppTransportSecurity(iosPlist, settings->settings().getApplicationSettings().allowInsecureHttp);
         // Project Settings > Native Plugins > iOS (ios.plist_entries, ios.plist_xml)
@@ -7716,27 +7717,6 @@ bool editor::Exporter::writeAppleProjectSettings() {
         applyMicrophoneUsage(iosPlist, microphoneUsage());
         writeNativePlistEntries(iosPlist, ios.plistEntries, ios.plistXml);
         if (!writeOrFail(iosPlistPath, iosPlist)) return false;
-    }
-
-    const fs::path iosViewControllerPath = config.targetDir / "platform" / "apple" / "ios" / "ViewController.m";
-    std::string viewController;
-    if (!readText(iosViewControllerPath, viewController)) {
-        return false;
-    }
-    if (!viewController.empty()) {
-        if (viewController.find("prefersHomeIndicatorAutoHidden") == std::string::npos) {
-            const std::string method = std::string("\n- (BOOL)prefersHomeIndicatorAutoHidden\n{\n    return ")
-                + (ios.hideHomeIndicator ? "YES" : "NO") + ";\n}\n";
-            const size_t endPos = viewController.rfind("@end");
-            if (endPos != std::string::npos) {
-                viewController.insert(endPos, method);
-                if (!writeOrFail(iosViewControllerPath, viewController)) return false;
-            }
-        } else {
-            replaceAll(viewController, "return YES;\n}\n\n@end", std::string("return ") + (ios.hideHomeIndicator ? "YES" : "NO") + ";\n}\n\n@end");
-            replaceAll(viewController, "return NO;\n}\n\n@end", std::string("return ") + (ios.hideHomeIndicator ? "YES" : "NO") + ";\n}\n\n@end");
-            if (!writeOrFail(iosViewControllerPath, viewController)) return false;
-        }
     }
 
     if (!writeAppleAppIcon(appIconSetDir)) return false;
