@@ -658,3 +658,7 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 - **R35:** the window keeps a version of each project shader it measures, the eight that weigh most in a
   list, as `analyze_shader` keeps the ones it returns: that is what Compare With... has to offer besides
   the shader's origin and the last commit.
+- **R49:** the audit measures Play with an Android device of each tier simulated, not the stopped scene, which draws
+  the desktop's variants. The table's part of `docs/perf/shader-cost.md` is generated (`tools/perf/shader_cost.py`).
+- **R50:** `mediump` in Lit and particles gets no issue: it gains nothing worth a change (the document has the
+  numbers).
