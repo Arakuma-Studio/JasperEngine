@@ -340,8 +340,8 @@ async def test_a_lost_display_ends_like_a_crash():
     first) Xlib's default handler called exit(1) under the running editor: its static destructors
     ran while it still worked (under ASan a heap-use-after-free in the static App's teardown). Now
     the editor ends as its crash handler ends it: the line naming the cause (which the harness
-    shows), a report of the session, the session left unclean so the next start reports it, and no
-    destructor run (an ASan editor prints no report)."""
+    shows), a report of the session, the session left unclean so the next start reports it, the unsaved
+    scenes in their Auto Save backups, and no destructor run (an ASan editor prints no report)."""
     with tempfile.TemporaryDirectory(prefix="jasper-display-root-") as root_text:
         root = Path(root_text)
         env = {"JASPERENGINE_CRASH_REPORT_DIR": str(root)}
@@ -351,6 +351,7 @@ async def test_a_lost_display_ends_like_a_crash():
             session = (await first.call("get_crash_reports"))["session"]
             # an open scene, as a user's session has: its editor camera is what the old exit encoded
             await first.call("create_scene", name="Lost", type="3D", path="scenes/Lost")
+            await first.call("create_entity", name="Survivor", type="empty")
             first._xvfb.stop()
             try:
                 for _ in range(100):
@@ -371,6 +372,9 @@ async def test_a_lost_display_ends_like_a_crash():
                         re.search(r"^time_since_start_ms: \d+$", lost, re.M) and re.search(r"^frame: [1-9]\d*$", lost, re.M),
                         f"the report's time and frame: {lost}")
             first.check(re.search(r"^stack: none \(no signal", lost, re.M), f"no stack, said so: {lost}")
+            # what was not saved is in the scene's Auto Save backup, a moment after the change
+            backups = [p for p in (first.project / ".jasperengine" / "backup").rglob("*.scene") if "Survivor" in p.read_text()]
+            first.check(backups, "the unsaved change is in a backup")
         finally:
             await first.close()
         async with Editor(create=True, name="Display Lost Restart CI", env=env) as ed:

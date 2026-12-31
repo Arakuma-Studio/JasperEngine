@@ -122,6 +122,60 @@ namespace jasperengine::editor {
             }
         }
 
+        // The largest page side: a build ships the pages as they are (no texture cook reduces them), and a
+        // phone or browser cannot load one over its GPU's limit
+        constexpr int kPsdPageSize = 4096;
+        // the longest side a layer may have
+        constexpr int kPsdLayerPageSize = 8192;
+
+        struct PsdPackedLayers {
+            std::vector<sprite::PackedFrame> frames;   // the member's frames, in order
+            std::vector<pixelart::PixelImage> pages;
+        };
+
+        // The layers in pages of at most kPsdPageSize. A layer too large to share one has a page of its
+        // own, larger than that only when the layer is.
+        bool psdPackLayers(const sprite::PackMember& member, PsdPackedLayers& out, std::string& error) {
+            sprite::PackSettings shared;
+            shared.maxSize = kPsdPageSize;
+            const int border = shared.padding * 2 + shared.extrude * 2;
+            out.frames.resize(member.frames.size());
+            const auto pack = [&](const std::vector<size_t>& layers, const sprite::PackSettings& settings) {
+                if (layers.empty()) return true;
+                sprite::PackMember part;
+                part.path = member.path;
+                for (size_t i : layers) part.frames.push_back(member.frames[i]);
+                sprite::PackResult packed = sprite::pack({part}, settings);
+                if (!packed.ok()) {
+                    error = packed.error.message;
+                    return false;
+                }
+                // (a layer without a visible pixel makes no page: it stays on the first)
+                const int first = packed.pages.empty() ? 0 : static_cast<int>(out.pages.size());
+                for (size_t k = 0; k < layers.size(); k++) {
+                    out.frames[layers[k]] = packed.layout.frames[k];
+                    out.frames[layers[k]].page += first;
+                }
+                for (pixelart::PixelImage& page : packed.pages) out.pages.push_back(std::move(page));
+                return true;
+            };
+            std::vector<size_t> small, large;
+            for (size_t i = 0; i < member.frames.size(); i++) {
+                const pixelart::PixelImage& image = *member.frames[i].image;
+                (std::max(image.width(), image.height()) + border > kPsdPageSize ? large : small).push_back(i);
+            }
+            if (!pack(small, shared)) return false;
+            for (size_t i : large) {
+                const pixelart::PixelImage& image = *member.frames[i].image;
+                sprite::PackSettings own;
+                own.maxSize = kPsdLayerPageSize;
+                // alone on its page a layer needs no border: one of exactly kPsdPageSize keeps to it
+                if (std::max(image.width(), image.height()) <= kPsdPageSize) own.padding = own.extrude = 0;
+                if (!pack({i}, own)) return false;
+            }
+            return true;
+        }
+
         std::string psdComponentKey(ComponentType type) { return Catalog::getComponentName(type, true); }
 
         Entity psdNodeEntity(const PsdLayerNode& node, size_t fallback) {
@@ -197,18 +251,16 @@ namespace jasperengine::editor {
             frameNames.push_back(name);
             member.frames.push_back({name, f.image, false});
         }
-        sprite::PackSettings settings;
-        settings.maxSize = 8192;
-        sprite::PackResult packed = sprite::pack({member}, settings);
-        if (!packed.ok()) {
-            out.error = assetPath + ": " + packed.error.message;
+        PsdPackedLayers packed;
+        if (!psdPackLayers(member, packed, error)) {
+            out.error = assetPath + ": " + error;
             return out;
         }
         out.sheet.source = assetPath;
         out.sheet.pixelsPerUnit = static_cast<float>(out.pixelsPerUnit);
-        for (const pixelart::IntSize& size : packed.layout.pages) out.sheet.pages.push_back({std::string(), size.w, size.h});
+        for (const pixelart::PixelImage& page : packed.pages) out.sheet.pages.push_back({std::string(), page.width(), page.height()});
         for (size_t i = 0; i < frames.size(); i++) {
-            const sprite::PackedFrame& p = packed.layout.frames[i];
+            const sprite::PackedFrame& p = packed.frames[i];
             SpriteFrame frame;
             frame.name = frameNames[i];
             frame.key = "layer:" + std::to_string(frames[i].layerId);

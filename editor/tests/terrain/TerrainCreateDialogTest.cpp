@@ -103,14 +103,14 @@ TEST_F(TerrainCreateDialogTest, CreateIsOneUndoStep) {
     EXPECT_TRUE(scene->scene->isEntityCreated(island));
 }
 
-TEST_F(TerrainCreateDialogTest, MemoryLineWarnsPerPlatform) {
+TEST_F(TerrainCreateDialogTest, MemoryLineWarnsOfResampledCollision) {
     CreateTerrainDialog::Settings settings;
     settings.heightmap = 4097;
     const std::string line = CreateTerrainDialog::memoryLine(settings);
-    EXPECT_NE(line.find("mobile and web"), std::string::npos) << line;
+    EXPECT_NE(line.find("32.0 MB"), std::string::npos) << line;
     EXPECT_NE(line.find("Collision samples 1025"), std::string::npos) << line;
     settings.heightmap = 513;
-    EXPECT_EQ(CreateTerrainDialog::memoryLine(settings).find("mobile"), std::string::npos);
+    EXPECT_EQ(CreateTerrainDialog::memoryLine(settings).find("Collision"), std::string::npos);
 }
 
 // R10, R24, R28: a list that makes a map and writes heights is undone and redone as a whole

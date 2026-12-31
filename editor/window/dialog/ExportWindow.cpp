@@ -1861,7 +1861,9 @@ void ExportWindow::startConfiguredExport(bool overwriteTarget) {
 
     // Set start scene
     const SceneProject* startScene = m_project->getScene(m_startSceneId);
-    if (startScene && !startScene->filepath.empty() && startScene->inBuild) {
+    if (m_project->isStartSceneUnresolved()) {
+        exportConfig.startSceneId = m_project->getStartSceneId();
+    } else if (startScene && !startScene->filepath.empty() && startScene->inBuild) {
         exportConfig.startSceneId = startScene->id;
         m_projectSettingsDirty = m_projectSettingsDirty || m_project->getStartSceneId() != exportConfig.startSceneId;
         m_project->setStartSceneId(exportConfig.startSceneId);
