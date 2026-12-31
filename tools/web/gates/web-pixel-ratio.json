@@ -1,5 +1,5 @@
 {
-  "description": "tools/test-projects/web-pointer (WEB_PROJECT=web-pointer tools/build.sh web) at a device pixel ratio of 3 with Project Settings > Web > Max Pixel Ratio 2 and Canvas Antialiasing off: the browser smooths no edges, the canvas has two pixels a side for one of the page's, keeps the CSS size the page gave it, and a drag reaches the game at the place it has without a ratio. No pixel check: the scene is empty.",
+  "description": "tools/test-projects/web-pointer (WEB_PROJECT=web-pointer tools/build.sh web) at a device pixel ratio of 3 with Project Settings > Web > Max Pixel Ratio 2 and Canvas Antialiasing off: the browser smooths no edges, the canvas has two pixels a side for one of the page's, keeps its CSS size (the default window size, 960x540), and a drag reaches the game at the place it has without a ratio. No pixel check: the scene is empty.",
   "project": "web-pointer",
   "isolated": true,
   "chrome_flags": ["--force-device-scale-factor=3"],
@@ -13,5 +13,5 @@
   ],
   "ordered": true,
   "eval": "(() => { const c = document.querySelector('canvas'), r = c.getBoundingClientRect(); return 'backing ' + c.width + 'x' + c.height + ' css ' + r.width + 'x' + r.height + ' dpr ' + devicePixelRatio + ' antialias ' + c.getContext('webgl2').getContextAttributes().antialias; })()",
-  "eval_expect": ["backing 1280x720 css 640x360 dpr 3 antialias false"]
+  "eval_expect": ["backing 1920x1080 css 960x540 dpr 3 antialias false"]
 }
