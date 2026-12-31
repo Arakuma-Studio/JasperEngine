@@ -12,6 +12,7 @@
 #include "buildprofile/BuildProfile.h"
 #include "publish/StoreLimits.h"
 #include "io/AtomicFile.h"
+#include "io/UserDataHome.h"
 #include "platform/ExternalTools.h"
 #include "player/ContentManifest.h"
 #include "players/PlayerRuntimes.h"
@@ -534,6 +535,34 @@ namespace {
         if (ec) warnings.push_back("W-BUILD-SYMBOLS: cannot copy the build's symbols from " + dir + ": " + ec.message());
     }
 
+    // Whoever tried the build in its folder left saves there (a prebuilt player's data:// is where it is
+    // started): shipped, every player would start with them. The build's own folder keeps them
+    void leaveOutPlayerData(const std::string& name, const fs::path& content, std::vector<std::string>& warnings, std::vector<std::string>& problems) {
+        player::ContentManifest manifest;
+        findContentManifest(content, manifest);
+        std::error_code ec;
+        std::vector<fs::path> found;
+        for (fs::directory_iterator it(content, ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string file = editor::FileUtils::pathToGenericUtf8(it->path().filename());
+            // (what the build itself wrote stays)
+            const bool shipped = std::any_of(manifest.files.begin(), manifest.files.end(), [&](const auto& entry) {
+                return entry.first == file || entry.first.rfind(file + "/", 0) == 0;
+            });
+            if (!shipped && jasperengine::userdata::isPlayerData(file)) found.push_back(it->path());
+        }
+        std::sort(found.begin(), found.end());
+        std::string list;
+        for (const fs::path& path : found) {
+            fs::remove_all(path, ec);
+            const std::string file = editor::FileUtils::pathToGenericUtf8(path.filename());
+            if (ec) problems.push_back(name + ": cannot leave out " + file + ": " + ec.message());
+            list += (list.empty() ? "" : ", ") + file;
+        }
+        if (!list.empty())
+            warnings.push_back("W-PLAYER-DATA: " + name + ": the build's folder holds the saves of someone who played it there (" + list +
+                               "): left out of the release");
+    }
+
     // a prebuilt player's own symbols (its runtime's symbols/, when the archive shipped them)
     void copyPlayerSymbols(const std::string& playerId, const fs::path& symbols, std::vector<std::string>& warnings) {
         if (playerId.empty()) return;
@@ -695,6 +724,8 @@ bool prepareRelease(const PrepareRequest& request, const PublishTools& tools, Pr
             problems.push_back(name + ": cannot copy " + source.string() + ": " + ec.message());
             return false;
         }
+        leaveOutPlayerData(name, content, result.warnings, problems);
+        if (!problems.empty()) return false;
         if (!splitSymbols(content, symbols, target, tools, result.warnings, problems)) return false;
 
         player::ContentManifest manifest;
