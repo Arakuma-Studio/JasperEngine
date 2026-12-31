@@ -4,7 +4,8 @@
 // subsystem/ActionSystem timing: an action's speed applies once (its timecount already runs at
 // the speed, durations are not divided by it again), a negative speed holds at the start, sprite
 // animations stop on their last frame after its time (also a single frame one) and zero time
-// frames cannot hang an update, sprite animations play their speed at every frame rate,
+// frames cannot hang an update, sprite animations play their speed at every frame rate, a
+// non-looping Animation ends on its last keys, its tweens' and its nested clips' end,
 // SpriteAnimation::setAnimation takes a range of only frame 0.
 // (The old particle sprite modifier's end-time test is ParticleModules.SetOverAgeFramesStayInsideTheList.)
 
@@ -26,6 +27,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -159,6 +161,183 @@ TEST(ActionSpeed, NonLoopingAnimationEndsOnItsLastKeyAtSpeedTwo) {
     step(scene, 0.3, 4);
     EXPECT_TRUE(animation.isStopped());
     EXPECT_NEAR(scene.getComponent<Transform>(target).position.x, 10.0f, 1e-4f) << "the last key, not the pose at half the clip";
+}
+
+// ---- the end of a non-looping Animation
+
+namespace {
+
+    // Plays `clip` with an update that lands `before` seconds of clip time short of `end`, then the
+    // one that ends it; the target's x afterwards
+    float playToTheEnd(Scene& scene, Animation& clip, Entity target, float end, float before) {
+        clip.start();
+        step(scene, (end - before) / clip.getSpeed());
+        EXPECT_TRUE(clip.isRunning());
+        step(scene, 0.125);
+        EXPECT_TRUE(clip.isStopped());
+        return scene.getComponent<Transform>(target).position.x;
+    }
+
+}
+
+// the loop-end tolerance ends a clip up to 1e-5 s early: its last key shows all the same (a Step
+// key there never did, a linear track stopped short of its value)
+TEST(AnimationEnd, AClipEndingAHairEarlyShowsItsLastKey) {
+    struct Case { const char* name; float duration, start, frame, lastKey, speed, trackSpeed, offset, end; };
+    const Case cases[] = {
+        {"its duration ends it",          1.0f, 0.0f,  0.0f, 1.0f,  1.0f, 1.0f, 0.0f, 1.0f},
+        {"its actions end it",           -1.0f, 0.0f,  0.0f, 1.0f,  1.0f, 1.0f, 0.0f, 1.0f},
+        {"clip at speed 2",               1.0f, 0.0f,  0.0f, 1.0f,  2.0f, 1.0f, 0.0f, 1.0f},
+        {"frame with a Start Time",       1.0f, 0.25f, 0.0f, 0.75f, 1.0f, 1.0f, 0.0f, 1.0f},
+        {"Start Time, its actions end it", -1.0f, 0.7f, 0.0f, 0.6f, 1.0f, 1.0f, 0.0f, 1.3f},
+        {"track at speed 2",             -1.0f, 0.0f,  0.0f, 1.0f,  1.0f, 2.0f, 0.0f, 0.5f},
+        {"track with a Start Offset",    -1.0f, 0.0f,  0.5f, 1.0f,  1.0f, 1.0f, 0.5f, 0.5f},
+    };
+    for (EaseType ease : {EaseType::LINEAR, EaseType::STEP}) {
+        for (const Case& c : cases) {
+            SCOPED_TRACE(std::string(c.name) + (ease == EaseType::STEP ? ", Step" : ", linear"));
+            Scene scene;
+            Entity target = createTransformTarget(scene);
+            TranslateTracks track(&scene, {0.0f, c.lastKey}, {Vector3(0, 0, 0), Vector3(10, 0, 0)});
+            track.setEasing(0, ease);
+            track.setSpeed(c.trackSpeed);
+            track.setStartOffset(c.offset);
+
+            Animation clip(&scene);
+            clip.setDuration(c.duration);
+            clip.addActionFrame(c.start, c.frame, track.getEntity(), target);
+            clip.setSpeed(c.speed);
+
+            EXPECT_NEAR(playToTheEnd(scene, clip, target, c.end, 5e-6f), 10.0f, 1e-5f);
+        }
+    }
+}
+
+// frame times summed in floats end a clip early by themselves: 144 Hz ends a 1 s clip at 0.99999827 s
+// and 100, 120 and 144 Hz a 2 s one just below 2 s, on every play
+TEST(AnimationEnd, EveryFrameRateShowsTheLastKey) {
+    for (EaseType ease : {EaseType::LINEAR, EaseType::STEP}) {
+        for (float length : {1.0f, 2.0f}) {
+            for (int rate : {30, 60, 100, 120, 144}) {
+                SCOPED_TRACE(std::to_string(rate) + " Hz, " + std::to_string(length) + (ease == EaseType::STEP ? " s, Step" : " s, linear"));
+                Scene scene;
+                Entity target = createTransformTarget(scene);
+                TranslateTracks track(&scene, {0.0f, length}, {Vector3(0, 0, 0), Vector3(0.4f, 0, 0)});
+                track.setEasing(0, ease);
+                Animation clip(&scene);
+                clip.setDuration(length);
+                clip.addActionFrame(0.0f, track.getEntity(), target);
+                clip.start();
+                step(scene, 1.0f / (float)rate, (int)length * rate + 2);
+                EXPECT_TRUE(clip.isStopped());
+                EXPECT_FLOAT_EQ(scene.getComponent<Transform>(target).position.x, 0.4f);
+            }
+        }
+    }
+}
+
+// tweens and nested clips are sampled at the end as tracks are: they stopped up to a frame short of it
+// (a nested clip only when its parent updates first, which is the order they were created in)
+TEST(AnimationEnd, TweensAndNestedClipsReachTheirEnd) {
+    for (const char* kind : {"tween", "tween in a nested clip", "nested clip, parent first", "nested clip, parent last",
+                             "nested clip at speed 2"}) {
+        for (float duration : {-1.0f, 1.0f}) {
+            for (bool early : {false, true}) {
+                SCOPED_TRACE(std::string(kind) + ", duration " + std::to_string(duration) + (early ? ", a hair early" : ", 0.3 s updates"));
+                const std::string name = kind;
+                const bool nested = name != "tween";
+                const bool faster = name == "nested clip at speed 2";
+                Scene scene;
+                Entity target = createTransformTarget(scene);
+                PositionTween tween(&scene);
+                tween.setAction(Vector3(0, 0, 0), Vector3(10, 0, 0), 1.0f);
+                TranslateTracks track(&scene, {0.0f, faster ? 2.0f : 1.0f}, {Vector3(0, 0, 0), Vector3(10, 0, 0)});
+
+                Animation first(&scene), second(&scene);
+                Animation& clip = name == "nested clip, parent last" ? second : first;
+                Animation& inner = name == "nested clip, parent last" ? first : second;
+                const Entity action = name.rfind("tween", 0) == 0 ? tween.getEntity() : track.getEntity();
+                if (nested) {
+                    inner.addActionFrame(0.0f, action, target);
+                    inner.setSpeed(faster ? 2.0f : 1.0f);
+                    clip.addActionFrame(0.0f, inner.getEntity());
+                } else {
+                    clip.addActionFrame(0.0f, action, target);
+                }
+                clip.setDuration(duration);
+
+                if (early) {
+                    EXPECT_NEAR(playToTheEnd(scene, clip, target, 1.0f, 5e-6f), 10.0f, 1e-5f);
+                } else {
+                    clip.start();
+                    step(scene, 0.3, 5);
+                    EXPECT_TRUE(clip.isStopped());
+                    EXPECT_NEAR(scene.getComponent<Transform>(target).position.x, 10.0f, 1e-5f);
+                }
+            }
+        }
+    }
+}
+
+// what ends with its clip stops before it, a tween as a track: each onStop is called once
+TEST(AnimationEnd, ActionsStopBeforeTheirClip) {
+    for (bool useTween : {false, true}) {
+        SCOPED_TRACE(useTween ? "tween" : "track");
+        Scene scene;
+        Entity target = createTransformTarget(scene);
+        TranslateTracks track(&scene, {0.0f, 1.0f}, {Vector3(0, 0, 0), Vector3(10, 0, 0)});
+        PositionTween tween(&scene);
+        tween.setAction(Vector3(0, 0, 0), Vector3(10, 0, 0), 1.0f);
+        const Entity action = useTween ? tween.getEntity() : track.getEntity();
+        Animation clip(&scene);
+        clip.addActionFrame(0.0f, action, target);
+
+        std::vector<std::string> stopped;
+        scene.getComponent<ActionComponent>(action).onStop.add("test", std::function<void()>([&stopped]() { stopped.push_back("action"); }));
+        scene.getComponent<ActionComponent>(clip.getEntity()).onStop.add("test", std::function<void()>([&stopped]() { stopped.push_back("clip"); }));
+        clip.start();
+        step(scene, 0.3, 6);
+        EXPECT_EQ(stopped, (std::vector<std::string>{"action", "clip"}));
+    }
+}
+
+// the end moves no action back: a looping one does not start over, a frame shorter than its keys
+// is sampled at the clip's time as on every other update
+TEST(AnimationEnd, NothingJumpsBack) {
+    {
+        Scene scene;
+        Entity target = createTransformTarget(scene);
+        TranslateTracks track(&scene, {0.0f, 1.0f}, {Vector3(0, 0, 0), Vector3(10, 0, 0)});
+        track.setLoop(true);
+        Animation clip(&scene);
+        clip.setDuration(1.0f);
+        clip.addActionFrame(0.0f, track.getEntity(), target);
+        EXPECT_NEAR(playToTheEnd(scene, clip, target, 1.0f, 5e-6f), 10.0f, 1e-3f) << "a looping track";
+    }
+    {
+        Scene scene;
+        Entity target = createTransformTarget(scene);
+        PositionTween tween(&scene);
+        tween.setAction(Vector3(0, 0, 0), Vector3(10, 0, 0), 1.0f);
+        tween.setLoop(true);
+        Animation clip(&scene);
+        clip.addActionFrame(0.0f, tween.getEntity(), target);
+        clip.start();
+        step(scene, 0.3, 5);
+        EXPECT_TRUE(clip.isStopped());
+        EXPECT_NEAR(scene.getComponent<Transform>(target).position.x, 9.0f, 1e-4f) << "a looping tween keeps its value";
+    }
+    {
+        Scene scene;
+        Entity target = createTransformTarget(scene);
+        TranslateTracks track(&scene, {0.0f, 1.0f}, {Vector3(0, 0, 0), Vector3(10, 0, 0)});
+        Animation clip(&scene);
+        clip.addActionFrame(0.0f, 0.5f, track.getEntity(), target);
+        clip.start();
+        step(scene, 0.3, 3);
+        EXPECT_TRUE(clip.isStopped());
+        EXPECT_NEAR(scene.getComponent<Transform>(target).position.x, 6.0f, 1e-4f) << "a 0.5 s frame of a 1 s track";
+    }
 }
 
 // ---- Start Offset and Random Start (runtime-core spec 6.7)

@@ -1130,6 +1130,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/export/AssetStripping.cpp
     ${EDITOR_DIR}/export/DeviceTextureLimits.cpp
     ${EDITOR_DIR}/export/LeftOutReferences.cpp
+    ${EDITOR_DIR}/export/LuaFileWrites.cpp
     ${EDITOR_DIR}/bundle/BundleClosure.cpp
     ${EDITOR_DIR}/bundle/BundleExport.cpp
     ${EDITOR_DIR}/bundle/BundlePlay.cpp
@@ -1927,6 +1928,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/command/type/ThreadingSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/AndroidSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/ShaderCreationSettingsCmd.cpp
+    ${EDITOR_DIR}/command/type/SaveFolderCmd.cpp
     ${EDITOR_DIR}/command/type/SaveGameSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/SaveSlotCmd.cpp
     ${EDITOR_DIR}/command/type/HtmlUiRenderSettingsCmd.cpp

@@ -25,6 +25,7 @@
 #include "settings/SettingsRegistry.h"
 #include "reflect/Reflect.h"
 #include "command/type/ShaderCreationSettingsCmd.h"
+#include "command/type/SaveFolderCmd.h"
 #include "command/type/SaveGameSettingsCmd.h"
 #include "texture/TextureCookReport.h"
 #include "util/FileDialogs.h"
@@ -1389,6 +1390,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     snprintf(m_applicationVersionBuffer, sizeof(m_applicationVersionBuffer), "%s", application.version.c_str());
     m_applicationBuild = static_cast<int>(application.build);
     m_allowInsecureHttp = application.allowInsecureHttp;
+    m_microphoneVoiceProcessing = application.isMicrophoneVoiceProcessing();
     m_identifierOnApple = application.identifierOnApple;
     snprintf(m_microphoneUsageBuffer, sizeof(m_microphoneUsageBuffer), "%s", application.microphoneUsageDescription.c_str());
 
@@ -1477,6 +1479,9 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_threading = project->settings().getThreadingSettings();
     m_shaderCreation = project->shaders().getShaderCreationSettings();
     m_saveGame = project->settings().getSaveGameSettings();
+    m_saveFolderShown = project->settings().getSaveFolderId();
+    m_keepSaveFolder = false;
+    snprintf(m_saveFolderBuffer, sizeof(m_saveFolderBuffer), "%s", m_saveFolderShown.c_str());
     m_htmlUiRender = project->settings().getHtmlUiRenderSettings();
     m_drawSubmission = project->settings().getDrawSubmissionSettings();
     m_transitions = project->settings().getTransitionDefaults();
@@ -2216,6 +2221,22 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 value = std::clamp(value, static_cast<int>(field.min), static_cast<int>(field.max));
                 endSettingsRow(field.tooltip ? field.tooltip : "");
             }
+            if (settingsui::beginRow("player.saved_data.save_folder")) {
+                projectBeginSettingsRow("Save Folder");
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                ImGui::InputTextWithHint("##SaveFolder", Exporter::desktopDataIdentifier(*m_project, m_project->getName()).c_str(),
+                                         m_saveFolderBuffer, sizeof(m_saveFolderBuffer));
+                endSettingsRow("Name of the folder in each player's user data where compiled desktop builds save. The first desktop build stores it, and it stays when the "
+                               "identifier or the name changes. A change after a release leaves the players' saves in the old folder.");
+                if (m_saveFolderBuffer[0] && !isSaveFolderId(m_saveFolderBuffer)) {
+                    textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "Use letters, digits, . - and _ only.");
+                } else if (m_saveFolderShown == m_saveFolderBuffer && !m_keepSaveFolder) {
+                    if (const std::string notice = Exporter::saveFolderNotice(*m_project); !notice.empty()) {
+                        textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), notice.c_str());
+                        if (ImGui::Button("Keep This Folder")) m_keepSaveFolder = true;
+                    }
+                }
+            }
             ImGui::EndTable();
         }
 
@@ -2238,6 +2259,19 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 endSettingsRow("Why the game records the player (iOS and macOS show it in their prompt). Set, it also turns the "
                     "microphone on for Android, Windows, Linux and the Web, which show no text: exports add RECORD_AUDIO and "
                     "the Apple usage string. Empty: no microphone anywhere, editor Play included (Microphone answers not_declared).");
+            }
+            if (settingsui::beginRow("player.microphone_voice_processing")) {
+                const bool defaultProcessing = ApplicationSettings{}.isMicrophoneVoiceProcessing();
+                if (projectBeginSettingsRow("Voice Processing", m_microphoneVoiceProcessing != defaultProcessing)) {
+                    m_microphoneVoiceProcessing = defaultProcessing;
+                }
+                // without a microphone there is nothing to process
+                ImGui::BeginDisabled(m_microphoneUsageBuffer[0] == 0);
+                ImGui::Checkbox("##MicrophoneVoiceProcessing", &m_microphoneVoiceProcessing);
+                ImGui::EndDisabled();
+                endSettingsRow("Web: the browser cancels echo, removes noise and evens the volume of the microphone, so Microphone.level "
+                    "reads differently from the other platforms, which never do this. Off: the same unprocessed sound everywhere. "
+                    "On for projects that used the microphone before this setting, as their web games sounded.");
             }
 
             ImGui::EndTable();
@@ -7699,6 +7733,8 @@ bool ProjectSettingsWindow::applySettings() {
     }
     application.build = static_cast<unsigned int>(std::max(1, m_applicationBuild));
     application.allowInsecureHttp = m_allowInsecureHttp;
+    // unchanged, it stays never chosen in a project from before the setting
+    if (m_microphoneVoiceProcessing != application.isMicrophoneVoiceProcessing()) application.microphoneVoiceProcessing = m_microphoneVoiceProcessing;
     // one undoable step of its own: it decides which app a phone and a store see
     if (m_identifierOnApple != application.identifierOnApple) {
         auto* command = new ProjectSettingsValuesCmd(m_project, {{"player.identifier_on_apple", mcp::Json(m_identifierOnApple)}},
@@ -7919,6 +7955,12 @@ bool ProjectSettingsWindow::applySettings() {
     // undoable: the budget and warm draws apply to the editor at once
     if (m_saveGame != m_project->settings().getSaveGameSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new SaveGameSettingsCmd(m_project, m_saveGame));
+    }
+    // (no row edited: one a build stored since the window opened stays)
+    if ((m_keepSaveFolder || m_saveFolderShown != m_saveFolderBuffer) && (!m_saveFolderBuffer[0] || isSaveFolderId(m_saveFolderBuffer))) {
+        m_project->getProjectCommandHistory()->addCommand(new SaveFolderCmd(m_project, m_saveFolderBuffer));
+        m_saveFolderShown = m_saveFolderBuffer;
+        m_keepSaveFolder = false;
     }
     if (m_shaderCreation != m_project->shaders().getShaderCreationSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new ShaderCreationSettingsCmd(m_project, m_shaderCreation));
