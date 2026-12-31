@@ -605,6 +605,14 @@ void diag::watchdog::setContext(ContextSlot slot, std::string_view value) {
     c.seq.store(seq + 2, std::memory_order_release);
 }
 
+std::string diag::watchdog::context(ContextSlot slot) {
+    return slot < ContextSlot::Count ? je_hang::readContext(je_hang::shared(), slot) : std::string();
+}
+
+uint64_t diag::watchdog::frame() {
+    return je_hang::shared().frame.load(std::memory_order_relaxed);
+}
+
 std::vector<diag::HangNotice> diag::watchdog::takeNotices() {
     je_hang::Shared& s = je_hang::shared();
     std::lock_guard<std::mutex> lock(s.mutex);

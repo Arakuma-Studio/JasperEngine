@@ -73,6 +73,11 @@ namespace jasperengine {
 
     namespace PlatformRules {
 
+        struct WindowSize {
+            int width = 0;
+            int height = 0;
+        };
+
         // bit of an orientation in an allowed-orientations mask (Screen.autorotateTo*)
         constexpr uint8_t orientationBit(ScreenOrientation orientation){
             return (uint8_t)(1u << (unsigned)orientation);
@@ -96,6 +101,10 @@ namespace jasperengine {
         JASPERENGINE_API ScreenOrientation resolveOrientation(ScreenOrientation current, ScreenOrientation requested, uint8_t allowedMask);
         // a window's orientation: wider than high (or square) is LandscapeLeft, else Portrait
         JASPERENGINE_API ScreenOrientation orientationFromSize(int width, int height);
+        // The first window of a project of width x height at a display scaling (1 = 100%): enlarged as far
+        // as it fits availableWidth x availableHeight (0: unknown, no limit), its shape kept, never
+        // smaller than width x height
+        JASPERENGINE_API WindowSize scaledWindowSize(int width, int height, float scale, int availableWidth, int availableHeight);
         // the DeviceOrientation of a device held so that it shows `orientation`
         JASPERENGINE_API DeviceOrientation deviceOrientationOf(ScreenOrientation orientation);
 
@@ -143,8 +152,8 @@ namespace jasperengine {
         JASPERENGINE_API bool iosRequiresFullScreen(ScreenOrientation defaultOrientation, uint8_t allowedMask);
 
         // Unity's frame pacing (Application.targetFrameRate, QualitySettings.vSyncCount):
-        // - Android, iOS: mobileFps = targetFrameRate (default 60), clamped to [1, refreshRate];
-        //   vSyncCount is ignored
+        // - Android, iOS: mobileFps = targetFrameRate (default 60), clamped to [1, refreshRate], the
+        //   fastest rate the screen can change to; vSyncCount is ignored
         // - Web: a limiter at targetFrameRate (none by default); vSyncCount is ignored
         // - desktops and the editor: vSyncCount > 0 presents every vSyncCount-th vblank and ignores
         //   targetFrameRate (past maxSwapInterval: interval 1 and a limiter at refreshRate /

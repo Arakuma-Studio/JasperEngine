@@ -111,7 +111,7 @@ namespace {
         }
 
         const ShaderKey key = ShaderPool::getShaderKey(ShaderType::MESH, 0);
-        test::TempDir dir;
+        jasperengine::test::TempDir dir;
         RowTool tool;
         std::atomic<int> source{1};   // before the service, whose worker reads it
         Project project;

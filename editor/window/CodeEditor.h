@@ -41,6 +41,8 @@ namespace jasperengine::editor {
         int breakpointMenuLine = -1;  // 1-based: the gutter's right click opened its settings
         ScriptBreakpointDraft breakpointDraft;  // what that popup edits
         bool breakpointCallbackSet = false;
+        // its text came from a backup (restoreBackup), which goes once it is saved or closed
+        bool recovered = false;
         // a refused breakpoint's reason, shown in the status row for a while
         std::string breakpointMessage;
         double breakpointMessageTime = 0.0;
@@ -100,6 +102,7 @@ namespace jasperengine::editor {
         // the Files Changed prompt
         bool reloadIfChangedOnDisk(EditorInstance& instance);
         bool loadFileContent(EditorInstance& instance);
+        void discardBackup(EditorInstance& instance);
         bool save(EditorInstance& instance);
         // Whether the file is neither what the buffer read nor what a save would write: the prompt asks then
         bool askIfChanged(EditorInstance& instance);
@@ -140,6 +143,13 @@ namespace jasperengine::editor {
 
         bool isFocused() const;
         void closeAll();
+
+        // The editor has to end without asking (Project::backUpUnsavedWork): each unsaved file goes
+        // to a copy beside the scenes' backups, never over the file; its name to kept or lost
+        void backUpUnsaved(std::vector<std::string>& kept, std::vector<std::string>& lost);
+        // Recover Unsaved Changes > Restore: the backup's text into the open file, unsaved; Undo takes
+        // the file's back. False when the file is not open or the backup does not read
+        bool restoreBackup(const SceneBackupInfo& backup);
 
         bool saveLastFocused();
         void saveAll();

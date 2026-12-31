@@ -125,6 +125,8 @@ namespace jasperengine{
         // (tests) the pages alive besides the configured buffers (0 where the backend has none)
         static int getBudgetPagesAlive(int kind);
         static void restoreBudgets();
+        // (tests) RenderFeatures::unfilteredHeights as on a device that cannot filter them
+        static void simulateUnfilteredHeights(bool simulate);
         // (tests, Vulkan) sokol's own count of the frame being recorded in a per-frame buffer
         // (0 stream staging, 1 uniforms, 2 descriptors) and its size; false on other backends
         static bool getVulkanFrameBufferUsage(int which, uint64_t& used, uint64_t& size);

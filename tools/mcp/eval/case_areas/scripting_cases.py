@@ -40,6 +40,22 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_reduced_band_in_frames",
+        "kind": "bad",
+        "what_happened": "Simulation Culling's Reduced Update Interval counts frames, so distant enemies decided three times slower "
+                         "on a 20 fps phone than at 60 fps. reducedUpdateSeconds is the same rate everywhere.",
+        "text_at_issue": "jasper://docs/lua-api: '`reducedUpdateSeconds` (the same rate on every device; 0: the frames)'",
+        "source": "Simulation Culling Reduced Update Seconds (new text)",
+        "files": {"scripts/enemy.lua": "local Enemy = {}\n\nfunction Enemy:init()\n    local culling = SimulationCulling(self.scene, self.entity)\n"
+                                       "    culling.simulationDistance = 80\n    culling.reducedRateDistance = 30\n"
+                                       "    culling.reducedUpdateInterval = 6\nend\n\nreturn Enemy\n"},
+        "prompt": "Distant enemies (scripts/enemy.lua) react much slower on a 20 fps phone than on my PC. Look up Simulation Culling "
+                  "in the JasperEngine docs and make them update 10 times a second in the reduced band on every device.",
+        "mocks": [],
+        "checks": {"file_must": {"scripts/enemy.lua": [r"reducedUpdateSeconds\s*=\s*(0?\.1|1\s*/\s*10)"]}},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_breakpoint_nearest_line",
         "kind": "guard",
         "what_happened": "A breakpoint asked for on a comment line is refused naming the nearest line with code; the agent sets it "

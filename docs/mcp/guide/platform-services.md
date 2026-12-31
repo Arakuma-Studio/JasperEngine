@@ -50,8 +50,9 @@ simulates another language; `"system"` is the host's.
 | `Engine.vSyncCount` | project VSync (1 or 0) | present every Nth vblank, 0..4 |
 
 - Android / iOS: the game runs at `targetFrameRate` (Android frame pacing, iOS
-  `preferredFramesPerSecond`), capped by the display; `vSyncCount` is ignored. 120 fps on iPhone
-  needs Player > iOS > High Refresh Rate.
+  `preferredFramesPerSecond`), capped by the fastest rate the display can change to; `vSyncCount` is
+  ignored. 120 fps on iPhone needs Player > iOS > High Refresh Rate. The log says the rate in use on
+  Android ("Frame rate: 120 fps on a 120 Hz screen"): the battery saver keeps a screen at 60 Hz.
 - Desktops and editor Play: with `vSyncCount > 0` `targetFrameRate` is ignored (as Unity); with
   `vSyncCount = 0` frames are capped at `targetFrameRate`.
 - Web: `targetFrameRate` skips animation frames; `vSyncCount` is ignored.
@@ -209,7 +210,18 @@ function Music:onVisibilityChanged(visible) self.sound.volume = visible and 1 or
 | `System.getInternetReachability()` | `Application.internetReachability` | says a network is there, not that a server answers. Android adds `ACCESS_NETWORK_STATE` to the export when a script calls it |
 | `System.vibrate([ms])` | `Handheld.Vibrate` | 400 ms by default; iOS ignores the length; `false` without a vibrator. Android adds `VIBRATE` to the export when a script calls it |
 | `System.hapticFeedback(HapticFeedback.X)` | (iOS feedback generators) | `Light`, `Medium`, `Heavy`, `Selection`, `Success`, `Warning`, `Error`; Android haptic constants, web vibration patterns, Force Touch trackpads |
-| `Screen.dpi`, `Screen.refreshRate` | `Screen.dpi`, `Screen.currentResolution.refreshRateRatio` | 0 = unknown dpi. iOS dpi is an approximation (163 / 132 points per inch); the web measures the refresh rate over its first frames |
+| `Screen.dpi` | `Screen.dpi` | dots per inch, 0 = unknown; not a measurement everywhere (below) |
+| `Screen.uiScale` | (none) | the screen pixels of one logical unit: the desktop's display scaling (1.5 = 150%), Android dp, iOS points, on the web the canvas pixels of one CSS pixel (1, or `devicePixelRatio` while pixel art draws at device pixels); always in the pixels of `Screen.width` |
+| `Screen.refreshRate` | `Screen.currentResolution.refreshRateRatio` | Hz; the web measures it over its first frames |
+
+What `Screen.dpi` tells: Android the density class of the screen, near its real dpi; iOS an estimate, as the
+system tells no dpi: 163 per point times the scale (132 on an iPad that is no mini), within some 6% of the
+real one; macOS the monitor's measured dpi; Windows the display
+scaling (96 at 100%, 192 at 200%), whatever the monitor's size; Linux the desktop's font dpi (`Xft.dpi`: 96 at
+100%), else the measured one; the web 96 to the CSS pixel, in the pixels of `Screen.width`, no measurement
+either. So a physical size (Constant Physical Size) is about a real length on phones and Macs, and on
+Windows, Linux and the web the size the player chose for the whole desktop. A script that sizes UI itself
+uses `Screen.uiScale` (points, dp, CSS pixels), not `Screen.dpi`.
 
 Device information is read once and cached; `getInternetReachability` is asked every time (cheap,
 but not for every frame). The pixel size is `Screen.width` / `Screen.height` (as `System.getScreenWidth()/getScreenHeight()`).

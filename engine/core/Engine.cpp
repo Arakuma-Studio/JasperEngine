@@ -97,6 +97,7 @@
 #include "object/DialogueRunner.h"
 #endif
 #include "object/SimulationCulling.h"
+#include "subsystem/NavigationSystem.h"
 #include "device/QualityResolver.h"
 #include "pool/SoundPool.h"
 #include "pool/TextureDataPool.h"
@@ -386,6 +387,7 @@ FunctionSubscribe<void(bool)> Engine::onFocus;
 FunctionSubscribe<void(bool)> Engine::onVisibilityChanged;
 FunctionSubscribe<void(int)> Engine::onOrientationChanged;
 FunctionSubscribe<void()> Engine::onLowMemory;
+FunctionSubscribe<void()> Engine::onUserDataChanged;
 FunctionSubscribe<void()> Engine::onSafeAreaChanged;
 FunctionSubscribe<void()> Engine::onSceneLoaded;
 FunctionSubscribe<void(int,float,float)> Engine::onTouchStart;
@@ -2142,6 +2144,7 @@ void Engine::removeSubscriptionsByTag(const std::string& substring) {
     onOrientationChanged.removeByTagSubstring(substring);
     onVisibilityChanged.removeByTagSubstring(substring);
     onLowMemory.removeByTagSubstring(substring);
+    onUserDataChanged.removeByTagSubstring(substring);
     onSafeAreaChanged.removeByTagSubstring(substring);
     onSceneLoaded.removeByTagSubstring(substring);
     onBack.removeByTagSubstring(substring);
@@ -2243,6 +2246,7 @@ void Engine::clearAllSubscriptions(bool includeLifecycle) {
         onOrientationChanged.clear();
         onVisibilityChanged.clear();
         onLowMemory.clear();
+        onUserDataChanged.clear();
         onSafeAreaChanged.clear();
     }
     // the input scripts the game ran (a Lua replay, a test's input) end with it; what they held is
@@ -4089,6 +4093,16 @@ void Engine::systemLowMemory(){
     Device::reportLowMemory();
 }
 
+void Engine::systemUserDataChanged(){
+    static bool warned = false;
+    if (!warned){
+        warned = true;
+        Log::warn("The game is open in another tab too, which stored files under data://: this tab has loaded them "
+                  "(Engine.onUserDataChanged). Of a file both tabs write, the last one stored stays; saves are all kept.");
+    }
+    Engine::onUserDataChanged.call();
+}
+
 void Engine::applySimulatedSafeArea(){
     if (!System::hasInstance()) return;
     const Platform platform = getPlatform();
@@ -4134,6 +4148,8 @@ void Engine::resetApplicationState(){
     PerfSampler::resetSession();
     // a Simulation Culling distance scale a script set (the per-scene state goes with the scenes)
     SimulationCulling::resetSession();
+    // and a Web Bake Budget
+    NavigationSystem::resetSession();
     applyFramePacing();
     dynamicBatching = dynamicBatchingDefault;
     // no extra insets, and the next safe area is where the game starts (no event)
@@ -4194,7 +4210,10 @@ double Engine::getHiddenUpdateFps(){
 }
 
 void Engine::setTargetFrameRate(int fps){
-    targetFrameRate = fps <= 0 ? -1 : std::min(fps, 1000);
+    fps = fps <= 0 ? -1 : std::min(fps, 1000);
+    // (scripts set the same rate every frame, and pacing asks the system for the screen's rates)
+    if (fps == targetFrameRate) return;
+    targetFrameRate = fps;
     applyFramePacing();
 }
 
@@ -4203,7 +4222,9 @@ int Engine::getTargetFrameRate(){
 }
 
 void Engine::setVSyncCount(int count){
-    vSyncCount = std::clamp(count, 0, 4);
+    count = std::clamp(count, 0, 4);
+    if (count == vSyncCount) return;
+    vSyncCount = count;
     applyFramePacing();
 }
 
@@ -4225,13 +4246,24 @@ void Engine::applyQualityChanges(){
     SystemRender::setUploadBudget(QualityResolver::uploadBudgetBytes());
 }
 
+void Engine::systemDisplayRateChanged(){
+    applyFramePacing();
+}
+
 void Engine::applyFramePacing(){
     if (!System::hasInstance()) return;
     System& system = System::instance();
     // the device tier's and the thermal response's cap on the game's rate (QualityResolver)
     framePacing = PlatformRules::computeFramePacing(getPlatform(), QualityResolver::targetFrameRate(targetFrameRate), vSyncCount,
-                                                    system.getRefreshRate(), system.getMaxSwapInterval(),
+                                                    system.getMaxRefreshRate(), system.getMaxSwapInterval(),
                                                     system.canDisableVSync());
+    // (mobileFps: phones only) once for each rate asked for
+    static int toldRate = 0;
+    const int asked = QualityResolver::targetFrameRate(targetFrameRate);
+    if (framePacing.mobileFps > 0 && asked > framePacing.mobileFps && asked != toldRate){
+        toldRate = asked;
+        Log::print("Engine.targetFrameRate: %d fps asked, this screen does at most %d", asked, framePacing.mobileFps);
+    }
     // Run In Background off, in the background: the picture stands still (the editor's own window
     // keeps its rate)
     constexpr double BACKGROUND_PAUSED_FPS = 15.0;

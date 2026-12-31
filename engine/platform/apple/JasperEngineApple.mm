@@ -794,11 +794,33 @@ bool JasperEngineApple::hapticFeedback(jasperengine::HapticFeedback type){
 #endif
 }
 
+float JasperEngineApple::getUIScale(){
+#if TARGET_OS_IPHONE
+    // of the view the game draws into: a phone with two displays has another scale on each, and some
+    // iPhones draw at another scale than their screen says
+    MTKView* view = Renderer.view;
+    if (view && view.bounds.size.width > 0.0 && view.drawableSize.width > 0.0)
+        return (float)(view.drawableSize.width / view.bounds.size.width);
+    return (float)[UIScreen mainScreen].scale;
+#else
+    NSScreen* screen = Renderer.view.window.screen ?: [NSScreen mainScreen];
+    return screen && screen.backingScaleFactor > 0.0 ? (float)screen.backingScaleFactor : 1.0f;
+#endif
+}
+
 float JasperEngineApple::getScreenDpi(){
 #if TARGET_OS_IPHONE
-    // UIKit tells no physical size: 163 points per inch on iPhones, 132 on iPads (an approximation)
-    const bool pad = [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad;
-    return (float)([UIScreen mainScreen].scale * (pad ? 132.0 : 163.0));
+    // UIKit tells no physical size: 132 points per inch on iPads, 163 on iPhones (an estimate: the 3x
+    // ones have about 153) and on iPad minis, which only their model tells (those iOS 15 and later run on)
+    static const float pointsPerInch = [this]() -> float {
+        if ([UIDevice currentDevice].userInterfaceIdiom != UIUserInterfaceIdiomPad) return 163.0f;
+        const std::string model = getDeviceModel();
+        for (const char* mini : {"iPad5,1", "iPad5,2", "iPad11,1", "iPad11,2", "iPad14,1", "iPad14,2", "iPad16,1", "iPad16,2"}) {
+            if (model == mini) return 163.0f;
+        }
+        return 132.0f;
+    }();
+    return getUIScale() * pointsPerInch;
 #else
     NSScreen* screen = Renderer.view.window.screen ?: [NSScreen mainScreen];
     NSNumber* number = screen.deviceDescription[@"NSScreenNumber"];
