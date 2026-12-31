@@ -833,8 +833,8 @@ void registerDocsTools(McpRegistry& registry) {
                 "1. tool_groups {\"enable\": [\"profiling\"]}, then analyze_shader. If the Mali Offline Compiler is missing, ask me about "
                 "Arm's licence and wait for my answer before you install anything.\n"
                 "2. Take the most expensive shader and its next step. Stop if it says the shader is not the problem.\n"
-                "3. Fork it if it is the engine's, change one thing, check_shader, and analyze_shader again. Keep the change only if the cycles "
-                "fell on the main GPU, no other GPU got worse and a screenshot looks the same; else put it back.\n"
+                "3. Fork it if it is the engine's, analyze it, change one thing, and analyze_shader with compare_to its snapshot. Do what its "
+                "next says: keep the change, or put it back.\n"
                 "4. Stop after three changes without a gain.\n"
                 "5. Report the cycles before and after per GPU, what you changed, and that cycles are an estimate, not a frame time.";
             result.messages.push_back({{"role", "user"}, {"content", {{"type", "text"}, {"text", text}}}});
