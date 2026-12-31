@@ -114,8 +114,9 @@ The settings alone decide this (Radius, Voxel Size, Tile Size and the World's ti
 same on every platform and never changes during a walk; the Inspector says when it applies. A Radius
 too large even for that is refused, with the largest Radius and the smallest Voxel Size that fit.
 
-A single-threaded web build follows only when a script sets
-`NavMeshSurface.followTerrainWorldFocus`.
+A web build without threads bakes them on the main thread, a slice a frame within the **Web Bake
+Budget**, so there the new tiles take longer to arrive. Keep Tile Size at 64 or less for it: a larger
+tile can take longer than the budget, and the game hitches (the Inspector warns).
 
 ### Runtime carving
 
