@@ -4645,6 +4645,7 @@ local near, edge = nav:findClosestEdge(Vector3(0, 0, 0), nil, 5.0)
 | `randomPoint([filter[, options]])` | options `center` + `radius` (reachable within it, not uniform), `sameIslandAs`, `seed`; none: anywhere, uniform by area |
 | `moveAlongSurface(from, to[, filter])` | one step along the surface: hit `position`, `hit` (a wall stopped it), `distance`, `area` |
 | `randomSeed` | rw: restarts the stream (a scene starts at 0x5EED) |
+| `NavigationSystem.webBakeBudget` | rw, ms of a frame (0.5-50, every scene) a web build without threads bakes for; no effect where bakes have threads; Stop restores the project's. Loading screen: raise it once `surface:bakeAsync()` returned true, set the old value back when `surface.isBaking` is false |
 | NavMeshQueryFilter `agentType`, `areaMask`, `setAreaCost(area, cost)`, `getAreaCost(area)`, `resetAreaCost(area)` | costs >= 1; the areas it does not set cost the project's |
 | NavMeshAgent `setAreaCost(area, cost)`, `getAreaCost(area)`, `resetAreaCost(area)` | runtime only (gone at Stop) |
 | NavMeshAgent `calculatePath(target)`, `setPath(path)`, `path`, `steeringTarget`, `isPathStale` | `setPath` takes a path of `calculatePath` (false, and no path, when refused); `path` starts at the agent |
