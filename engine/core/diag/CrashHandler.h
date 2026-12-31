@@ -87,11 +87,12 @@ namespace jasperengine::diag::crash {
         std::string category;                      // a user report's category ("other", "gameplay" ...)
     };
 
-    // Once, on the main thread, as early as possible. Allocates the ring and prepares the
-    // session paths before arming the native fatal handlers (or the browser hooks on web).
+    // Once per engine run, on the main thread, as early as possible. Allocates the ring and prepares
+    // the session paths before arming the native fatal handlers (or the browser hooks on web). A run
+    // after a shutdown() in the same process goes on with the same handlers and session.
     JASPERENGINE_API bool install(const Config& config);
     JASPERENGINE_API bool isInstalled();
-    // A clean exit: the session marker goes (an unclean one leaves it for the next start)
+    // A run's clean end: the session marker goes (an unclean one leaves it for the next start)
     JASPERENGINE_API void shutdown();
 
     // The calling thread gets an alternate signal stack (POSIX) or a stack guarantee (Windows),

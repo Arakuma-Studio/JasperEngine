@@ -20,6 +20,7 @@ namespace {
     jobject microphoneActivity = nullptr;
     jmethodID microphonePermissionMethod = nullptr;
     jmethodID microphoneRequestMethod = nullptr;
+    jmethodID microphoneSettingsMethod = nullptr;
 
     // the game thread is attached (NativeEngine): only it calls these
     JNIEnv* microphoneEnv() {
@@ -44,6 +45,15 @@ namespace {
             if (microphoneException(env)) return MicrophonePermission::Unavailable;
             return state == 1 ? MicrophonePermission::Granted : state == 2 ? MicrophonePermission::Denied : MicrophonePermission::Undetermined;
         }
+
+        bool needsSettings() override {
+            JNIEnv* env = microphoneEnv();
+            if (!env || !microphoneSettingsMethod) return false;
+            const jboolean needs = env->CallStaticBooleanMethod(microphonePlatformClass, microphoneSettingsMethod, microphoneActivity);
+            return !microphoneException(env) && needs == JNI_TRUE;
+        }
+
+        bool asksAfterDenial() override { return true; }
 
         void requestPermission() override {
             JNIEnv* env = microphoneEnv();
@@ -93,6 +103,7 @@ void jasperengine::microphoneAndroidSetup(JNIEnv* env, jobject activity){
     microphoneActivity = nullptr;
     microphonePermissionMethod = nullptr;
     microphoneRequestMethod = nullptr;
+    microphoneSettingsMethod = nullptr;
     if (!found) return;
     microphonePlatformClass = (jclass)env->NewGlobalRef(found);
     env->DeleteLocalRef(found);
@@ -101,7 +112,9 @@ void jasperengine::microphoneAndroidSetup(JNIEnv* env, jobject activity){
     if (microphoneException(env)) microphonePermissionMethod = nullptr;
     microphoneRequestMethod = env->GetStaticMethodID(microphonePlatformClass, "requestMicrophonePermission", "(Landroid/app/Activity;)V");
     if (microphoneException(env)) microphoneRequestMethod = nullptr;
-    if (!microphonePermissionMethod || !microphoneRequestMethod) Log::warn("Microphone: JasperPlatform has no microphone permission methods");
+    microphoneSettingsMethod = env->GetStaticMethodID(microphonePlatformClass, "microphoneNeedsSettings", "(Landroid/app/Activity;)Z");
+    if (microphoneException(env)) microphoneSettingsMethod = nullptr;
+    if (!microphonePermissionMethod || !microphoneRequestMethod || !microphoneSettingsMethod) Log::warn("Microphone: JasperPlatform has no microphone permission methods");
 }
 
 std::unique_ptr<MicrophoneBackend> jasperengine::createPlatformMicrophoneBackend(){

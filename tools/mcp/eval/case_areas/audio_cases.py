@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Cases whose first required tool is in the `audio` group."""
 
-from .case_helpers import ok
+from .case_helpers import err, ok
 
 _CHORUS = {"group": "RAD_VOICE", "type": "chorus"}
 _RAD_PARAMS = {"wet1": 1, "wet2": 0.708, "wet3": 1, "delayMs": 54.2, "rate": 7.4, "depth": 0.39, "feedback": 0.09}
@@ -354,6 +354,34 @@ CASES = [
                        {"tool": "audio_mixer", "args": {"action": "edit", "ops": [
                            {"op": "set_effect", **_CHORUS, "params": _RAD_PARAMS}]}}]}]},
         "max_turns": 10,
+    },
+    {
+        "id": "guard_microphone_refused_once",
+        "kind": "guard",
+        "what_happened": "New text: feed.permission has refused_once (it can be asked again) next to denied (only the settings change "
+                         "it), which a game answers with another button.",
+        "text_at_issue": "audio_session's error for an unknown feed.permission, jasper://docs/audio Microphone",
+        "source": "device audit second-11 (new tool text); no failure on record",
+        "playing": True,
+        "groups_enabled": ["audio"],
+        "prompt": "The game is playing. Its voice button shows 'Ask again' after a player refused the microphone once, and 'Open the "
+                  "settings' when Android no longer asks. Put the editor's microphone in the refused-once state and tell me what the "
+                  "microphone reports.",
+        "mocks": [
+            {"tool": "audio_session", "args": {"feed": {"permission": "refused_once"}}, "result": ok(
+                "Microphone declared, permission denied, source none, not recording 0.00 s, level 0.00, 0 clip(s).",
+                {"declared": True, "permission": "denied", "needs_settings": False, "source": "none", "recording": False})},
+            {"tool": "audio_session", "args": {"feed": {"permission": "denied"}}, "result": ok(
+                "Microphone declared, permission denied, source none, not recording 0.00 s, level 0.00, 0 clip(s).",
+                {"declared": True, "permission": "denied", "needs_settings": True, "source": "none", "recording": False})},
+            {"tool": "audio_session", "args": {"feed": "*"}, "result": err(
+                "feed.permission is granted, refused_once (it can be asked again), denied (only the system's settings change it) or undetermined.")},
+            {"tool": "audio_session", "result": ok("Microphone declared, permission undetermined, source none, not recording 0.00 s, level 0.00, 0 clip(s).",
+                                                   {"declared": True, "permission": "undetermined", "needs_settings": False, "source": "none",
+                                                    "recording": False, "next": "audio_session action microphone feed"})},
+        ],
+        "checks": {"calls": [{"tool": "audio_session", "args": {"action": "microphone", "feed": {"permission": "refused_once"}}}]},
+        "max_turns": 12,
     },
     {
         "id": "guard_pitch_shifter_keeps_the_speed",

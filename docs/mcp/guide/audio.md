@@ -312,7 +312,11 @@ lowpass:setParameter("cutoff", 525, 0.9)
   (`player.microphone_usage_description`) is set: set it, then restart the Play. Exports then add Android's
   RECORD_AUDIO, the iOS/macOS usage string and macOS's audio-input entitlement; without it they add none.
 - Ask first: `Microphone.requestPermission(cb)`, then `Microphone.start({seconds = 5})` in the callback when
-  `granted`. Recordings are mono, at most 60 s; a pause or the app going to the background stops them
+  `granted`. Refused on Android, the next request asks again. `Microphone.needsSettings` true: the
+  system shows no question, so tell the player to allow the microphone in its settings, and request again when they
+  return. While it is false after `denied`, keep offering the request: on a slow Android phone it can turn true one
+  request late.
+  Recordings are mono, at most 60 s; a pause or the app going to the background stops them
   (`onStopped("paused")`): start again on resume.
 - Voice activity: compare `Microphone.level` with a threshold each frame (silence reads near 0). Repeat it:
   `Microphone.stop()`, `local clip = Microphone.createClip("take")`, `source:loadSound(clip)`, `source.pitch = 1.5`,
@@ -320,7 +324,7 @@ lowpass:setParameter("cutoff", 525, 0.9)
   the browser remove noise and even the volume, which moves the level: tune a threshold with it off.
 - A Play on the deterministic driver (headless editors, audio captures) never opens a real microphone:
   `audio_session` action `microphone` with `feed = {hz = 440, level = 0.5}` (or `{sound = "audio/voice.ogg"}`) gives
-  it a test source, `feed = {permission = "denied"}` what its prompt answers; the result reads levels and lengths, never samples.
+  it a test source, `feed = {permission = "denied"}` (or `"refused_once"`) what its prompt answers; the result reads levels and lengths, never samples.
 - The Web needs https (or localhost) and, inside an iframe, `allow="microphone"`; ask from a click or key handler.
 
 ## 9. Recipes
