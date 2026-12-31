@@ -325,7 +325,8 @@ void ShaderCostWindow::show(){
     if (query.scope == shadercost::CostScope::Shader && query.shader.empty()){
         responsive::emptyState(ICON_FA_MICROCHIP, "No shader chosen", "Type a project shader's path, library:<name> or a built-in one such as mesh:Ult,Uv1.");
     }else{
-        list.update(project, query, ShaderBuilder::getCustomSourceRevision());
+        // a comparison draws the scene with the other version: nothing is counted meanwhile
+        if (!compareDialog.isComparing()) list.update(project, query, ShaderBuilder::getCustomSourceRevision());
         if (list.running()) Backend::getApp().requestContinuousFrames(0.5);
         switch (list.state()){
             case shadercost::ShaderCostList::State::ToolMissing:

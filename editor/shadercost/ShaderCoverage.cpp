@@ -16,6 +16,7 @@
 #include "render/ShaderRender.h"
 #include "render/SystemRender.h"
 #include "shader/ShaderBuilder.h"
+#include "shader/ShaderSourceOverrides.h"
 #include "texture/Framebuffer.h"
 
 #include <algorithm>
@@ -164,6 +165,8 @@ bool ShaderCoverageRun::advance() {
     SceneProject* scene = project->getScene(sceneId);
     if (!scene || !scene->scene) return fail("The scene was closed.");
     if (!Engine::isViewLoaded()) return fail("There is no graphics device.");
+    // a comparison draws the scene with another version of a shader: the frame after it is the scene's own
+    if (ShaderSourceOverrides::count() > 0 && seconds < kCountSeconds) return false;
     const int width = std::clamp(static_cast<int>(project->settings().getCanvasWidth()), 1, kLargestSide);
     const int height = std::clamp(static_cast<int>(project->settings().getCanvasHeight()), 1, kLargestSide);
     const std::vector<Engine::ViewLayer> layers = frameLayers(project, scene, width, height);
