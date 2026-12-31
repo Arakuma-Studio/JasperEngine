@@ -4692,7 +4692,7 @@ editor::Project::UnsavedWork editor::App::backUpUnsavedWork() {
     // (a project still loading has nothing of the user's yet)
     if (projectLoading) return {};
     Project::UnsavedWork work = project.backUpUnsavedWork();
-    if (codeEditor && codeEditor->hasUnsavedChanges()) work.lost.push_back("the files changed in the Code Editor");
+    if (codeEditor) codeEditor->backUpUnsaved(work.kept, work.lost);
     if (spriteNormalsWindow && spriteNormalsWindow->hasUnsavedPaint()) work.lost.push_back("the Sprite Normal Map window's paint strokes");
     keepSessionBackups = !work.kept.empty() || !work.lost.empty();
     return work;

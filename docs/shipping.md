@@ -455,6 +455,12 @@ to Always Include, or clear the reference. It does not see:
 
 Under Exclude From Build nothing warns: leaving the file out was asked for.
 
+**Animation data larger than many phones and browsers take** (textures of 4096) is `W-TEXTURE-SIZE` in a
+build for Android or the web, and in a source export. It names the shipped Vertex Animations whose texture is
+larger, whose meshes stand still in their rest pose there, and the models with a skin of more joints, which do
+not draw there with OpenGL ES or WebGL. Bake the first with the Mobile & Web preset, a lower sample rate or
+fewer clips; give a skin fewer joints or split it over several models.
+
 A path a Lua script builds at runtime names no file the build can follow, so Referenced Only
 keeps every asset it may name (more ships, never less):
 
