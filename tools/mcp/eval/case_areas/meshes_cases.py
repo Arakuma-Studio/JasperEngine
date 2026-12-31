@@ -325,15 +325,9 @@ CASES = [
             {"tool": "check_render_budgets", "args": {"platform": "re:^(mobile|web)$"}, "result": err(
                 "FAIL Main on mobile: max_shader_cycles on Mali-G57 cannot be checked: Mali Offline Compiler is not installed on this computer. "
                 "Next: analyze_shader {} gives the steps to install it. Ask the user before installing: it means accepting Arm's licence. "
-                "triangles 41204, draw_calls 38 (38 without instancing), mesh memory 3.20 MB, download 4.10 MB (within the budget).",
-                {"ok": False, "scene": "Main", "platform": "mobile", "violations": [], "offenders": [],
-                 "shader_cost": {"status": "cannot_be_checked", "unit": "estimated cycles per pixel, not time",
-                                 "checks": [{"metric": "max_shader_cycles", "gpu": "Mali-G57", "limit": 8, "value": None, "status": "cannot_be_checked",
-                                             "problem": "Mali Offline Compiler is not installed on this computer"}],
-                                 "error": {"code": "tool_missing", "message": "Mali Offline Compiler is not installed on this computer"}},
-                 "next": {"tool": "analyze_shader", "arguments": {}}})},
+                "triangles 41204, draw_calls 38 (38 without instancing), mesh memory 3.20 MB, download 4.10 MB (within the budget).")},
             {"tool": "check_render_budgets", "result": err("No render budget for desktop: set one with set_project_settings.")},
-            {"tool": "get_project_settings", "result": ok("1 setting(s).", {"values": {"quality.shader_cost.gpus": [
+            {"tool": "get_project_settings", "result": ok("1 setting(s).", {"settings": {"quality.shader_cost.gpus": [
                 {"core": "Mali-G57", "main": True, "max_shader_cycles": 8}]}})},
             {"tool": "analyze_shader", "result": err(
                 "Mali Offline Compiler is not installed on this computer\nIt is Arm's own free program. STOP and ask the user first: installing "
