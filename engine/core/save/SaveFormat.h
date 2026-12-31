@@ -7,7 +7,7 @@
 // One save file, `<slot>.g<N>.jsave` (docs/specs/savegame.md R18, R19). Little-endian:
 //   header   magic "JSAV\r\n\x1A\n", format u16 (1), flags u16 (0), header size u32 (44 +
 //            metadata), generation u64, saved-at i64 (Unix ms, UTC), data version u32, section
-//            count u32, metadata size u32, metadata (a JLV1 table {engine, meta, platform, requires})
+//            count u32, metadata size u32, metadata (a JLV1 table {engine, game, meta, platform, requires})
 //   sections name length u16, name, payload length u32, payload (one JLV1 value)
 //   footer   XXH3-64 (seed 0) of every byte before it, then "JSAVEND\n"
 // Readers check every length against the bytes left before they allocate, and the footer before
@@ -45,7 +45,7 @@ namespace jasperengine::savegame {
         uint64_t generation = 0;
         int64_t savedAtMs = 0;
         uint32_t dataVersion = 1;
-        // JLV1 table {engine, meta, platform, requires}
+        // JLV1 table {engine, game, meta, platform, requires}
         std::string metadata;
         std::vector<SaveSection> sections;
     };
@@ -56,6 +56,9 @@ namespace jasperengine::savegame {
         std::string requirements;
         std::string engine;
         std::string platform;
+        // the data folder's id of the desktop game that wrote it (PlatformConfig::userDataId); older
+        // readers skip it
+        std::string game;
     };
 
     JASPERENGINE_API std::string buildMetadata(const SaveMetadata& metadata);

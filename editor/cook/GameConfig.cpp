@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "DebugSettings.h"
+#include "Exporter.h"
 #include "Project.h"
 #include "render/shadow/ShadowTiers.h"
 #include "terrain/TerrainQuality.h"
@@ -76,6 +77,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.title = window.title.empty() ? game.name : window.title;
     game.vsync = settings.settings().isVSyncEnabled();
     game.storageId = toIdentifier(game.name);
+    game.userDataId = Exporter::desktopDataIdentifier(settings, project.getName());
     game.canvasWidth = settings.settings().getCanvasWidth();
     game.canvasHeight = settings.settings().getCanvasHeight();
     game.scaling = settings.settings().getScalingMode();

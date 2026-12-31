@@ -1911,6 +1911,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/command/type/ThreadingSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/AndroidSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/ShaderCreationSettingsCmd.cpp
+    ${EDITOR_DIR}/command/type/SaveFolderCmd.cpp
     ${EDITOR_DIR}/command/type/SaveGameSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/SaveSlotCmd.cpp
     ${EDITOR_DIR}/command/type/HtmlUiRenderSettingsCmd.cpp

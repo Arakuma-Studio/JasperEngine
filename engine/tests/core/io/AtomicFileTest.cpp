@@ -659,6 +659,32 @@ TEST(AtomicFile, RenameWithRetryMovesFiles){
     EXPECT_EQ(ec, std::errc::no_such_file_or_directory);
 }
 
+// With createOnly a file or a whole folder gets a free name, and never one that is taken, not even an empty
+// folder's (which a plain rename replaces on POSIX systems)
+TEST(AtomicFile, RenameCreateOnlyTakesNoNameThatIsThere){
+    io::AtomicWriteOptions options;
+    options.createOnly = true;
+    for (const bool folder : {true, false}){
+        for (const char* there : {"nothing", "an empty folder", "a folder", "a file"}){
+            TestTempDir dir("atomic");
+            const fs::path from = dir / "from", to = dir / "to";
+            TestTempDir::write(folder ? from / "a.txt" : from, "a");
+            const std::string kind = there;
+            if (kind == "an empty folder") fs::create_directories(to);
+            if (kind == "a folder") TestTempDir::write(to / "b.txt", "b");
+            if (kind == "a file") TestTempDir::write(to, "b");
+            std::error_code ec;
+            const bool renamed = io::renameWithRetry(from, to, options, ec);
+            EXPECT_EQ(renamed, kind == "nothing") << folder << " on " << there << ": " << ec.message();
+            EXPECT_EQ(TestTempDir::read(folder ? (renamed ? to : from) / "a.txt" : renamed ? to : from), "a") << folder << " on " << there;
+            if (renamed) continue;
+            EXPECT_EQ(ec, std::errc::file_exists) << folder << " on " << there;
+            EXPECT_EQ(fs::is_directory(to), kind != "a file") << folder << " on " << there;
+            EXPECT_EQ(fs::exists(to / "b.txt"), kind == "a folder") << folder << " on " << there;
+        }
+    }
+}
+
 TEST(AtomicFile, ProcessIds){
     EXPECT_GT(io::currentProcessId(), 0);
     EXPECT_TRUE(io::isProcessRunning(io::currentProcessId()));
