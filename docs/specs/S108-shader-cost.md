@@ -587,7 +587,7 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 | 2 | Parts B and C: malioc, results, target GPUs, settings UI | nothing |
 | 3 | Part D: `analyze_shader`, Inspector, guide, evals | 2 |
 | 4 | Part E: compare, precision guard, verdict | 3 |
-| 5 | Part F: coverage and the Shader Cost window | 3 |
+| 5 | Part F: coverage and the Shader Cost window, with R35 | 3, 4 |
 | 6 | Part G: budgets, baseline, builds | 5 |
 | 7 | Part H: devices | 4 |
 | 8 | Part I: audit document and issues | 5 |
@@ -643,6 +643,21 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   one to `packHalf2x16`, which GLSL 4.1 does not have, and does not translate it for HLSL. A small draw with a
   known answer checks it on the editor's own GPU before a comparison believes it. With any reduced precision in
   the new version both versions are drawn at 16 bits and compared with each other.
+- **R37:** the counts come from a second draw of the frame's recorded draws, each with the variant of its
+  own shader that writes 1 in place of its colour, not from a flat colour: `discard`, moved vertices, depth,
+  stencil and scissor are those of the real draw. The target is 32-bit float (16-bit where a device cannot
+  blend 32), read back in passes of four shaders, so no overdraw saturates it.
+- **R37:** a frame takes a few editor frames: its counting variants are compiled first, and shaders that do not
+  fit in one frame's uniform buffer are counted in the next.
+- **R38:** a scene that is still loading after 20 seconds is counted as it is: a shader that frame did not draw
+  is unknown, not zero, and the answer says so.
+- **R39:** the cost is the fragment shader's. Vertex work is not in the priority, as its count is not in the
+  frame's pixels.
+- **R40:** the project scope lists every open scene's shaders and the project's own, by cycles: scenes that
+  are not open are not loaded for it.
+- **R35:** the window keeps a version of each project shader it measures, the eight that weigh most in a
+  list, as `analyze_shader` keeps the ones it returns: that is what Compare With... has to offer besides
+  the shader's origin and the last commit.
 - **R46:** a Mali older than Bifrost has `core: null` too, with `why_no_core`: malioc measures none.
 - **R46, R48:** launch options with a blank, or over the 91 bytes of an Android property, reach a Development
   Build in a private file that it reads once (`docs/shipping.md`). Before, they were cut without a word.

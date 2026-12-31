@@ -134,6 +134,7 @@
 #include "mcp/McpActivityWindow.h"
 #include "window/JobsMemoryWindow.h"
 #include "window/MeshAuditWindow.h"
+#include "window/ShaderCostWindow.h"
 #include "window/BuildReportWindow.h"
 #include "window/CrashReportsWindow.h"
 #include "window/ImporterFields.h"
@@ -416,6 +417,7 @@ editor::App::App(){
     assetReferencesWindow = new AssetReferencesWindow(&project);
     jobsMemoryWindow = new JobsMemoryWindow();
     meshAuditWindow = new MeshAuditWindow(&project);
+    shaderCostWindow = new ShaderCostWindow(&project);
     buildReportWindow = new BuildReportWindow(&project);
     crashReportsWindow = new CrashReportsWindow(&project);
     animationStatisticsWindow = new AnimationStatisticsWindow(&project);
@@ -1009,6 +1011,7 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
             catalogItem("window.systems", windowMenuLabel(SystemsWindow::WINDOW_NAME)),
             catalogItem("window.jobsMemory", windowMenuLabel(JobsMemoryWindow::WINDOW_NAME)),
             catalogItem("window.meshAudit", windowMenuLabel(MeshAuditWindow::WINDOW_NAME)),
+            catalogItem("window.shaderCost", windowMenuLabel(ShaderCostWindow::WINDOW_NAME)),
             catalogItem("window.buildReport", windowMenuLabel(BuildReportWindow::WINDOW_NAME)),
             catalogItem("window.crashReports", windowMenuLabel(CrashReportsWindow::WINDOW_NAME)),
             catalogItem("window.animationStatistics", windowMenuLabel(AnimationStatisticsWindow::WINDOW_NAME))
@@ -1315,6 +1318,9 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             break;
         case AppMenuCommand::ToggleMeshAudit:
             showEditorWindow(meshAuditWindow);
+            break;
+        case AppMenuCommand::ToggleShaderCost:
+            showEditorWindow(shaderCostWindow);
             break;
         case AppMenuCommand::ToggleBuildReport:
             showEditorWindow(buildReportWindow);
@@ -3696,6 +3702,7 @@ void editor::App::show(){
     assetReferencesWindow->show();
     jobsMemoryWindow->show();
     meshAuditWindow->show();
+    shaderCostWindow->show();
     buildReportWindow->show();
     crashReportsWindow->show();
     animationStatisticsWindow->show();
@@ -6395,6 +6402,7 @@ void editor::App::engineViewDestroyed(){
     ParticleEffectPreview::releaseGpu();
     pixelart::fx::EffectCapture::releaseGpu();
     shadercost::ShaderComparison::releaseGpu();
+    shaderCostWindow->releaseGpu();
     procmat::ProceduralRun::releaseGpu();
     ProceduralMaterialWindow::releaseGpu();
     // Closing during project loading can leave uploads committed before any scene frame
