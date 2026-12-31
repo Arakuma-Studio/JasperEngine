@@ -2573,6 +2573,17 @@ ShadowTier editor::ProjectSettings::getShadowTier(int platform) const{
     return impl->shadowTiers[platform];
 }
 
+void editor::ProjectSettings::setShadowMemoryMiB(int platform, int mib){
+    if (platform < 0 || platform >= ShadowTiers::PLATFORM_COUNT)
+        return;
+    impl->shadowMemoryMiB[platform] = std::clamp(mib, 0, ShadowTiers::MAX_MEMORY_MIB);
+    if (!impl->settingsSnapshot) ShadowTiers::setPlatformMemoryMiB(platform, impl->shadowMemoryMiB[platform]);
+}
+
+int editor::ProjectSettings::getShadowMemoryMiB(int platform) const{
+    return platform >= 0 && platform < ShadowTiers::PLATFORM_COUNT ? impl->shadowMemoryMiB[platform] : 0;
+}
+
 void editor::ProjectSettings::setLightMode(LightMode mode){
     impl->lightMode = mode;
     // the editor's renderer reads it every frame (LightingTiers::usesTiledLights)
@@ -2609,14 +2620,16 @@ void editor::ProjectSettings::applyNewProjectTerrainDefaults(){
     impl->compressTerrainLayers = true;
 }
 
-void editor::ProjectCook::beginTerrainExport(const std::vector<int>& platforms){
+void editor::ProjectCook::beginTerrainExport(const std::vector<int>& platforms, uint32_t prefabTiers){
     std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
     impl->terrainExportPlatforms = platforms;
+    impl->terrainExportPrefabTiers = prefabTiers;
 }
 
 void editor::ProjectCook::endTerrainExport(){
     std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
     impl->terrainExportPlatforms.reset();
+    impl->terrainExportPrefabTiers = 0;
 }
 
 uint32_t editor::ProjectCook::getGeneratedTerrainTiers() const{
@@ -2627,16 +2640,31 @@ uint32_t editor::ProjectCook::getGeneratedTerrainTiers() const{
     return getShippedTerrainTiers();
 }
 
+uint32_t editor::ProjectCook::getTerrainTiersOf(const EntityRegistry& registry){
+    uint32_t mask = 0;
+    auto terrains = registry.getComponentArray<TerrainComponent>();
+    for (size_t i = 0; i < terrains->size(); i++){
+        switch (terrains->getComponentFromIndex(i).quality){
+            case TerrainQualitySetting::HIGH: mask |= terraincore::terrainQualityBit(terraincore::TerrainQuality::HIGH); break;
+            case TerrainQualitySetting::MEDIUM: mask |= terraincore::terrainQualityBit(terraincore::TerrainQuality::MEDIUM); break;
+            case TerrainQualitySetting::LOW: mask |= terraincore::terrainQualityBit(terraincore::TerrainQuality::LOW); break;
+            default: break;
+        }
+    }
+    return mask;
+}
+
 uint32_t editor::ProjectCook::getShippedTerrainTiers() const{
     if (impl->shipAllTerrainTiers || facade().shaders().scriptsMention("setTerrainQuality") || facade().shaders().scriptsMention("terrainQuality")){
         return terraincore::TERRAIN_ALL_TIERS;
     }
     std::vector<int> platforms;
+    uint32_t mask = 0;
     {
         std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
         if (impl->terrainExportPlatforms) platforms = *impl->terrainExportPlatforms;
+        mask = impl->terrainExportPrefabTiers;
     }
-    uint32_t mask = 0;
     if (platforms.empty()){
         for (terraincore::TerrainQuality tier : impl->terrainQualityTiers){
             mask |= terraincore::terrainQualityBit(tier);
@@ -2647,18 +2675,7 @@ uint32_t editor::ProjectCook::getShippedTerrainTiers() const{
         }
     }
     for (const SceneProject& sceneProject : impl->scenes){
-        if (!sceneProject.scene){
-            continue;
-        }
-        auto terrains = sceneProject.scene->getComponentArray<TerrainComponent>();
-        for (size_t i = 0; i < terrains->size(); i++){
-            switch (terrains->getComponentFromIndex(i).quality){
-                case TerrainQualitySetting::HIGH: mask |= terraincore::terrainQualityBit(terraincore::TerrainQuality::HIGH); break;
-                case TerrainQualitySetting::MEDIUM: mask |= terraincore::terrainQualityBit(terraincore::TerrainQuality::MEDIUM); break;
-                case TerrainQualitySetting::LOW: mask |= terraincore::terrainQualityBit(terraincore::TerrainQuality::LOW); break;
-                default: break;
-            }
-        }
+        mask |= sceneProject.scene ? getTerrainTiersOf(*sceneProject.scene) : sceneProject.terrainTiers;
     }
     return mask;
 }
@@ -4471,7 +4488,7 @@ void editor::ProjectSettings::setAudioSettings(const AudioSettings& settings){
     AudioSystem::configure({impl->audioSettings.maxRealVoices, impl->audioSettings.maxVoices, impl->audioSettings.sampleRate,
                             AudioSystem::outputStageFromName(impl->audioSettings.outputStage),
                             AudioSystem::iosSessionFromName(impl->audioSettings.iosSessionCategory), (uint32_t)impl->audioSettings.seed,
-                            impl->audioSettings.musicGroup});
+                            impl->audioSettings.musicGroup, ::jasperengine::audio::otherAppsFromName(impl->audioSettings.otherApps)});
     AudioMixerDocument::setDefaultOutputGroup(impl->audioSettings.defaultOutputGroup);
     if (mixerChanged || AudioMixer::getPath() != impl->audioSettings.mixer) {
         facade().applyAudioMixer();
@@ -5532,6 +5549,8 @@ struct editor::Project::ShaderKeyPrefabs {
     const Project* project = nullptr;
     std::vector<ShaderVariantContent> prefabContents;
     ScriptedSSAO scriptedSSAO;
+    // the tiers their Terrains' own Quality asks for (ProjectCook::getTerrainTiersOf)
+    uint32_t terrainTiers = 0;
     std::vector<std::unique_ptr<EntityRegistry>> fileRegistries;
     std::vector<std::shared_ptr<Scene>> previewScenes;
     std::set<fs::path> loadedBefore;
@@ -5700,7 +5719,14 @@ std::unique_ptr<editor::Project::ShaderKeyPrefabs, void (*)(editor::Project::Sha
             impl->shaderKeyPreviews.prefabs.emplace(path, std::move(stamp));
         }
     }
+    for (const ShaderVariantContent& content : prefabContents) {
+        if (content.registry) gathered->terrainTiers |= ProjectCook::getTerrainTiersOf(*content.registry);
+    }
     return gathered;
+}
+
+uint32_t editor::ProjectShaders::prefabTerrainTiers() const {
+    return gatherShaderKeyPrefabs()->terrainTiers;
 }
 
 uint64_t editor::Project::Impl::shaderKeyPreviewInputs() const {
@@ -5764,7 +5790,8 @@ void editor::ProjectShaders::collectRequiredShaderKeys(const SceneProject* scene
     const bool scriptsPost = scriptsSetPostProcessing();
     ShaderVariantCollector::collectScene(sceneProject->scene, sceneContent, prefabContents, keys, facade().getProjectPath(), scriptsSetLightCapacity(),
                                          scriptsPost, scriptsPost ? scriptsPostProcessingFields() : std::vector<std::string>(),
-                                         scriptsSetShadowQuality(), scriptsMention("litQuality"), facade().settings().getMobilePbrTier(), facade().cook().getShippedTerrainTiers(),
+                                         scriptsSetShadowQuality(), scriptsMention("litQuality"), facade().settings().getMobilePbrTier(),
+                                         facade().cook().getShippedTerrainTiers() | prefabs.terrainTiers,
                                          scriptsSetLight2D(), scriptsMention("Outline"), prefabs.scriptedSSAO);
     // a fluid a script makes (FluidSimulation in Lua or C++) needs its programs too
     if (scriptsMention("FluidSimulation"))
@@ -6318,6 +6345,8 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
                 if (openedScene && openedScene->scene && !isAnyScenePlaying()) tilemapimport::reimportLinkedOnOpen(*this, openedId);
             });
         }
+
+        if (loadSceneData) impl->notices.raise(*this, "character-interpolation-none");
 
         // The path answers again, so it is no longer one the project only knows by
         // name. Reordering invalidates targetScene, which must not be used after.
@@ -8019,6 +8048,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().settings().setDeviceSettings(DeviceSettings());
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++){
         facade().settings().setShadowTier(platform, ShadowTiers::defaultTier(platform));
+        facade().settings().setShadowMemoryMiB(platform, 0);
     }
     facade().settings().setLightMode(ProjectSettings::defaultLightMode);
     facade().settings().setThreadingSettings(ThreadingProjectSettings());
@@ -9599,6 +9629,7 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         impl->projectLoadReport = std::move(projectReport);
         logLoadReport(impl->projectLoadReport);
         impl->notices.load(*this, projectDocument.migration.versionRead, projectNode);
+        impl->notices.raise(*this, "character-interpolation-none");
         setUnresolvedSceneStates(workspace.statesForUnresolvedScenes(this));
 
         // unlike the other settings it applies while editing too, textures are shared with Play
@@ -10069,6 +10100,7 @@ bool editor::Project::Impl::prepareSceneSave(SceneProject* sceneProject, const s
     // the variants of a fork whose files are gone: the export could only fail building them
     facade().shaders().dropDeadForkKeys(shaderKeys);
     sceneProject->shaderKeys = std::move(shaderKeys);
+    sceneProject->terrainTiers = ProjectCook::getTerrainTiersOf(*sceneProject->scene);
 
     // paths assigned since the last save get their assets' GUIDs (S04); a background save
     // had it done before it became one (resolving may reload what a moved path feeds)

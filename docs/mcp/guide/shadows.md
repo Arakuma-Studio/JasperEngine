@@ -40,6 +40,7 @@ interface, migration) is `docs/rendering/shadows.md`.
 
 `set_project_settings` `graphics.shadow_tier.<platform>` (windows, linux, macos, web, android,
 ios): low, medium, high, ultra. Defaults: desktop high, web medium, mobile low.
+`graphics.shadow_memory.<platform>`: the MiB its shadow maps may take, 0 the tier's.
 
 ## Checking
 
@@ -52,6 +53,8 @@ ios): low, medium, high, ultra. Defaults: desktop high, web medium, mobile low.
   wrote) `frames_since_render` updates ago; `passes` and `draw_calls` by path. A still scene settles
   to every slot skip and 0 draw calls after two frames. To see what a change redrew, read `update`
   before it: a slot drew since when `update - frames_since_render` is past it.
+- `short_of_memory` in its result: the platforms whose builds draw these lights with smaller maps or
+  none. Raise their `graphics.shadow_memory.<platform>`.
 - Look at it: `set_scene_settings shadows_debug_view: "shadow_factor"` (grey lit fraction) or
   `"cascades"`, then `screenshot view: "scene"`; set it back to `"none"`.
 - `set_shadow_debug` `{fit_camera_offset?, fit_camera_euler?, freeze_cache?, force_rerender?}`

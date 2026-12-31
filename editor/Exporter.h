@@ -9,6 +9,7 @@
 #include "buildprofile/BuildProfile.h"
 #include "cook/BuildReport.h"
 #include "cook/LightBakeCook.h"
+#include "cook/SceneMemory.h"
 #include "cook/SceneCooker.h"
 #include "players/ModuleUsage.h"
 #include "shader/ShaderBuilder.h"
@@ -234,6 +235,9 @@ namespace jasperengine::editor {
         // build-size-tools: the report's history id and its size budget rows
         std::string buildReportId;
         std::vector<BuildReportBudget> sizeBudgets;
+        // the report's scene memory and device differences (none for a source export)
+        std::vector<BuildReportSceneMemory> sceneMemory;
+        std::vector<BuildReportDeviceDifference> deviceDifferences;
         // the Build Profile the build resolved ("" none)
         std::string buildProfile;
         // Android: the package name; iOS: the bundle identifier ("" elsewhere)
@@ -502,6 +506,9 @@ namespace jasperengine::editor {
         // loaded; what copyAssets() shipped without some lights' data, and each cooked file's source
         std::map<std::string, cook::LightBakeShipment> lightBakePlan;
         std::vector<BuildReportUnbakedLight> lightsWithoutBakedData;
+        // what the cooks measured, and the textures an asset loads as others (an atlas's or an import's pages)
+        AssetMemory assetMemory;
+        std::vector<ReachEdge> cookedTextureEdges;
         std::map<std::string, std::pair<std::string, uint64_t>> cookedLightBakeSizes;
         // S106 R138: assets-relative, the .tilerules a game reads (Values layers with Runtime Rules
         // on); the others ship cooked into the scenes. Unknown (every one ships) until the scan ran
@@ -512,11 +519,13 @@ namespace jasperengine::editor {
         // loaded (loadAndCookAllScenes); a source export has no such answer (every module allowed)
         ModuleUsage moduleUsage;
         bool moduleUsageKnown = false;
-        // with Runtime Shader Compilation off, what in the shipped scripts can ask for a shader
-        // variant the export did not cook (ModuleUsage's runtimeshaders evidence); empty with it on
+        // what in the shipped scripts can ask for a shader variant the export did not cook
+        // (ModuleUsage's runtimeshaders evidence)
         std::vector<ModuleEvidence> scriptShaderNeeds;
         // the scenes and prefabs whose components need a module the project's switches turn off
         std::vector<ModuleEvidence> switchedOffContent;
+        // the variants the build would ship if Build Settings > Shaders did not exclude them
+        std::set<ShaderKey> excludedShaderKeys;
         // The build keeps the runtime shader compiler for what its shader list cannot be sure of: `where`
         // draws `what`. Nothing when Runtime Shader Compilation is off or the build has the compiler anyway
         void keepShaderCompiler(const std::string& where, const std::string& what);
@@ -669,9 +678,11 @@ namespace jasperengine::editor {
         void warn(const std::string& code, const std::string& message);
         // for the build's report and the Console; a build script that stops on warnings does not stop on it
         void note(const std::string& message);
-        // W-SCRIPT-SHADER-VARIANTS: a compiled game or a source export without the runtime shader
-        // compiler, whose scripts can make objects drawn with variants it may not carry
-        void warnScriptShaderVariants();
+        // the shader variants a game can ask for and the build does not carry: excluded in Build Settings,
+        // or made by scripts. Without the runtime shader compiler they are the warnings W-SHADER-EXCLUDED and
+        // W-SCRIPT-SHADER-VARIANTS, with it a note, as the player's device compiles them (once the player or
+        // the engine library is chosen)
+        void reportUnshippedShaders();
         // W-MODULE-SWITCHED-OFF: a compiled game or a source export without the physics or the navigation
         // its scenes use, which Play and a prebuilt player have
         void warnSwitchedOffModules();
@@ -685,6 +696,8 @@ namespace jasperengine::editor {
         // (an earlier export's goes); a record_audio permission without a declaration is a warning
         bool writeMicrophoneSession(const fs::path& nativeRoot);
         void warnUndeclaredRecordAudio();
+        // W-IOS-AUDIO-SESSION: an iOS game of a project from before both audio session settings
+        void warnIosAudioSession();
         // where the content steps' shaderlib notices come from (copyEngine's copy, else the editor's)
         fs::path shaderlibSourceDir() const;
         // the engine sources a build's notices come from (the export's engine copy, or the editor's)
@@ -855,6 +868,10 @@ namespace jasperengine::editor {
         // of the engine and total; false when a fail budget stopped the export (its report written)
         bool checkSizeBudgets(bool content, const fs::path& outputDir, const std::string& method);
         std::string buildReportPlatform() const;
+        // the platform the build runs on (a source export: this computer's, though it runs on any)
+        BuildPlatform targetPlatform() const;
+        // the report's scene memory and device differences, and a warning per kind of memory a scene is near the limit of
+        void reportTargetLimits(const std::vector<ReachEdge>& edges, const std::string& assetsPrefix);
         // each file's asset (main thread) and, with the index ready, why each asset ships
         void mapBuildReportAssets();
         // What walkTree() does after visiting an entry: enter it (a folder; a file goes on to the
@@ -1168,7 +1185,10 @@ namespace jasperengine::editor {
         // a prebuilt web page: the markers filled, the head additions of the Compile shell, the loader tag
         static std::string composeWebPage(std::string page, const std::string& title, const std::string& headInclude, bool resize,
                                           bool hideUi, bool favicon, int canvasWidth, int canvasHeight, bool threads,
-                                          const std::string& nativeScripts = "");
+                                          const std::string& nativeScripts = "", bool viewportCover = false);
+        // a prebuilt Linux game's .desktop launcher entry (Project Settings > Linux)
+        static std::string composeDesktopEntry(const std::string& title, const std::string& comment, const std::string& categories,
+                                               const std::string& app, bool icon);
         // Web native plugins, the same for both build methods: the JasperNative stub (first in
         // <head>: scripts may register before the engine starts), the plugins/native/web/*.js
         // file names in name order, and the <script> tags of web.script_urls then of those files

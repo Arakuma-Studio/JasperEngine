@@ -118,9 +118,12 @@ line fills in when the measurement ends and again after you save a fork.
   so does **Set Up Shader Cost...** at the end of a shader picker while the program is missing. From a
   shell: `jasperengine-editor shader-cost setup`. Without it nothing changes in the editor.
 - **Choose the GPUs** in **Project Settings > Quality > Shader Cost**. The main one is the one shown.
+  **Add From Device** adds the GPU of the last phone a build ran on. A game started with Build And Run or
+  `run_build` names its phone's GPU, and `run_build` returns it as `gpu {name, core, tier}`; `core` is what
+  the compiler calls it, `null` for a GPU that is not a Mali or that it does not measure.
 - **Read the number** as an estimate of the shader alone: the cycles one pixel takes in the busiest
-  part of the GPU. It is not a frame time. Overdraw, memory traffic and the size on screen are not in
-  it, so a cheap shader that covers the screen several times can cost more than an expensive small one.
+  part of the GPU. It is not a frame time, and memory traffic is not in it. A cheap shader that covers
+  the screen several times can cost more than an expensive small one: the window below counts that.
 - **"The longest path is unknown"** means a loop has no constant upper bound: the number is then all of
   the code, and compares only with another number of that kind.
 
@@ -134,8 +137,39 @@ line fills in when the measurement ends and again after you save a fork.
 | more than 32 work registers | the GPU runs fewer threads: fewer values in use at once |
 | little 16-bit arithmetic | `mediump` on colours, kept only if the cycles fall (a desktop GPU does not show the precision a phone loses) |
 
-The same measurement for a script or an agent, by shader, GameObject or whole scene (its shaders, most
-expensive first):
+**Window > Analysis > Shader Cost** lists every shader of the scene, the ones that weigh most first. It
+draws the Game camera's frame once more for itself and counts the pixels each shader shades: what is
+hidden behind something else counts nothing, two overlapping transparent sprites count twice, and a
+full-screen pass counts the whole screen.
+
+| Column | What it says |
+|---|---|
+| Shader, Used By | the shader and what draws with it; double-click a row to select its first GameObject |
+| Screen | the pixels it shades over the screen's; more than 100% is overdraw |
+| Cycles, Limited By, 16-bit, Spill | the cost of one pixel, on the chosen GPU |
+| Share of Frame | screen times cycles, as a part of all the shading counted |
+
+**Scope** is the scene, the whole project (every open scene and the project's own shaders, by cycles
+alone) or one shader by name; **GPU** is remembered for you, not for the project. A row's menu forks
+the shader for every GameObject of the row, opens its files, compares it with an earlier version, or
+copies a prompt for an AI agent. The list measures again when you save a fork; after moving things
+in the scene, press **Refresh**.
+
+**Compare With...**, in the same menu, tells whether a change to one of the project's own shaders was
+worth it. It compares the files as they are now with a version measured before (one is kept each time
+its cost is measured), with the shader it was copied from, or with the last commit: the pictures of the
+view that differs most and their difference x8, the cycles before and after on each GPU, and a verdict.
+**Restore** puts the earlier version back as one undo step.
+
+**unknown** is not zero: HTML UI and a few other draws cannot be counted yet, and the line above the
+table says how many are left out of the total. Shadow and depth passes and vertex work are not in it.
+The cycles are the worst case. A shader with a loop that a setting limits (volumetric fog, clouds, the lights
+of Lit) is measured with the loop's highest count, so it can cost far less than its share says.
+The shaders are the ones the editor draws the scene with: the device tier of a phone can turn effects off
+or choose another Light Mode, and then the phone draws others.
+
+The same measurement for a script or an agent, by shader, GameObject or whole scene (its shaders, the
+largest share of the frame first):
 
 ```sh
 jasperengine-editor call --project <dir> analyze_shader --shader shaders/water
@@ -143,7 +177,51 @@ jasperengine-editor call --project <dir> analyze_shader --entity Player
 jasperengine-editor call --project <dir> analyze_shader --scene scenes/Level.scene --gpus '["Mali-G57"]'
 ```
 
+To make a fork cheaper and know that it still looks the same, analyze it, change one thing, and compare
+with the `snapshot` id of the first answer (or with `engine`, what it was forked from, or `committed`):
+
+```sh
+jasperengine-editor call --project <dir> analyze_shader --shader shaders/water --compare_to <snapshot>
+```
+
+The answer is **keep** (cheaper, and the same picture on every view it drew), **review** (cheaper, but
+worse on another GPU or not fully checked) or **revert**, with the reasons, the cycles before and after,
+and the picture of the view that differs most. `restore_shader` puts a snapshot's files back.
+
 It exits 1 when the program is missing, with the setup steps. Shaders and results stay on the computer.
+
+### Before and after on a phone
+
+Cycles are an estimate and a desktop GPU shows no 16-bit maths. With an Android phone connected, `device`
+runs both versions on it after the comparison on the computer:
+
+```sh
+# once, and again whenever something other than the shader changed: the Development Build on the phone
+jasperengine-editor call --project <dir> build_project --mode player --platform android --development true --run_device auto
+# the shader before the change: its `snapshot` id is the version to compare with
+jasperengine-editor call --project <dir> analyze_shader --shader shaders/water
+# change assets/shaders/water.frag, then
+jasperengine-editor call --project <dir> analyze_shader --shader shaders/water --compare_to <snapshot> \
+    --device auto --input_script assets/level.input.json
+```
+
+- The game plays the recording five times: before, after, after, before, and once with the shader hidden. Only
+  the shader's compiled files differ between the runs. Without `input_script` it plays by itself for 10 seconds.
+  At most the first 600 frames are timed, and a recording needs 95 or more.
+- **GPU time**: the median of the passes the shader draws in, for each version, and the **noise**: how far the
+  runs of one version are from each other. A difference inside the noise, or a phone whose driver gives no GPU
+  times, is reported as **no measurable difference**, never as a gain. A phone raises and lowers its GPU's clock
+  with the load, so a small gain can stay hidden: use a recording where the shader fills the screen.
+- **The picture**: the same frame of each run, compared as `tolerance` says. When a version does not repeat its own
+  picture (random numbers, the real clock) the pictures cannot be compared, and the answer says so.
+- **`precision: "device"`** means a Mali drew both versions the same. It says nothing about time. Another
+  vendor's GPU runs the comparison too and is named, but proves nothing about a Mali's 16-bit maths.
+- The new version falling back to another shader, or not compiling on the phone, is a **revert**. Slower there is
+  a **review**.
+- Afterwards, also when it fails or is cancelled, the phone gets the build's own shader back. If it was
+  unplugged, the answer says what it still has and the command that undoes it.
+- Android only, with a Development Build whose content the project still matches: an old one is refused with the
+  build command.
 
 ## In code
 
@@ -282,6 +360,11 @@ the run. The mesh benchmark gate (spec S55) runs both:
 python3 tools/fixtures/mesh-bench/generate.py /tmp/mesh-bench
 python3 tools/perf/mesh_bench.py --editor <jasperengine-editor> --project /tmp/mesh-bench --json mesh-bench.json --check
 ```
+
+In a Development player, `--profile-capture <file>` with an input script starts with the script's first frame,
+so two runs of one recording capture the same frames; the capture's `Render scale` monitor is there while
+Dynamic Resolution runs. On Android, a Development Build takes `--profile`, `--profile-capture` and `--log-level`
+from its launch options too (`run_build` `args`); write the capture under `/data/data/<package>/files/`.
 
 ## Replaying a recording as a benchmark
 

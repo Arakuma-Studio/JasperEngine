@@ -14,6 +14,7 @@
 
 #include "harness/GpuEnvironment.h"
 #include "harness/ImageCompare.h"
+#include "harness/UniformAudit.h"
 
 #include "htmlui/HtmlUIClock.h"
 
@@ -196,6 +197,8 @@ TEST_P(EffectGoldenTest, GoldensAndInvariants){
         GTEST_SKIP() << "no GPU";
     }
     ASSERT_TRUE(warmUpEffect(*m)) << m->name << ": its variants do not compile";
+    // every draw of the renders below sets each uniform block its shader declares
+    const UniformAudit uniforms;
     const std::string fixture = fixtureOf(*m);
     // transitions are captured part-way (5.2: progress 40%)
     const bool transition = m->category == "transition";
@@ -310,6 +313,8 @@ TEST_P(EffectGoldenTest, GoldensAndInvariants){
         const std::string license = readText(sourcePath("../../shaderlib/effects/LICENSE.shaders-com.txt"));
         EXPECT_NE(license.find("  " + m->name + " "), std::string::npos) << m->name << " is not listed in LICENSE.shaders-com.txt (I7)";
     }
+    EXPECT_GT(uniforms.draws(), 0u);
+    EXPECT_EQ(uniforms.incompleteDraws(), 0u) << m->name << ": " << uniforms.firstIncomplete();
 }
 
 // a hardware tolerance names a built-in effect (a renamed or removed effect takes its entry along)

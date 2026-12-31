@@ -20,6 +20,7 @@
 #include "pool/TextureDataPool.h"
 #include "texture/Framebuffer.h"
 #include "util/ProjectFileWrites.h"
+#include "render/OffscreenDraw.h"
 #include "render/SceneRender.h"
 #include "spritenormals/SpriteNormalsWatcher.h"
 #include "pixelart/PixelArtMode.h"
@@ -133,6 +134,7 @@
 #include "mcp/McpActivityWindow.h"
 #include "window/JobsMemoryWindow.h"
 #include "window/MeshAuditWindow.h"
+#include "window/ShaderCostWindow.h"
 #include "window/BuildReportWindow.h"
 #include "window/CrashReportsWindow.h"
 #include "window/ImporterFields.h"
@@ -191,6 +193,7 @@
 #include "model/ModelCookQueue.h"
 #include "model/FbxImportQueue.h"
 #include "pixelart/aseprite/AsepriteEditorHooks.h"
+#include "shadercost/ShaderCompare.h"
 #include "shadercost/ShaderCostService.h"
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "pixelart/cleanup/CleanupSession.h"
@@ -414,6 +417,7 @@ editor::App::App(){
     assetReferencesWindow = new AssetReferencesWindow(&project);
     jobsMemoryWindow = new JobsMemoryWindow();
     meshAuditWindow = new MeshAuditWindow(&project);
+    shaderCostWindow = new ShaderCostWindow(&project);
     buildReportWindow = new BuildReportWindow(&project);
     crashReportsWindow = new CrashReportsWindow(&project);
     animationStatisticsWindow = new AnimationStatisticsWindow(&project);
@@ -1007,6 +1011,7 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
             catalogItem("window.systems", windowMenuLabel(SystemsWindow::WINDOW_NAME)),
             catalogItem("window.jobsMemory", windowMenuLabel(JobsMemoryWindow::WINDOW_NAME)),
             catalogItem("window.meshAudit", windowMenuLabel(MeshAuditWindow::WINDOW_NAME)),
+            catalogItem("window.shaderCost", windowMenuLabel(ShaderCostWindow::WINDOW_NAME)),
             catalogItem("window.buildReport", windowMenuLabel(BuildReportWindow::WINDOW_NAME)),
             catalogItem("window.crashReports", windowMenuLabel(CrashReportsWindow::WINDOW_NAME)),
             catalogItem("window.animationStatistics", windowMenuLabel(AnimationStatisticsWindow::WINDOW_NAME))
@@ -1313,6 +1318,9 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             break;
         case AppMenuCommand::ToggleMeshAudit:
             showEditorWindow(meshAuditWindow);
+            break;
+        case AppMenuCommand::ToggleShaderCost:
+            showEditorWindow(shaderCostWindow);
             break;
         case AppMenuCommand::ToggleBuildReport:
             showEditorWindow(buildReportWindow);
@@ -2280,16 +2288,19 @@ void editor::App::showProjectNotice(){
     const ProjectNotice& notice = *unanswered.front();
     // the next one takes its place once it is answered
     const std::string text = unanswered.size() == 1 ? notice.text : "(1 of " + std::to_string(unanswered.size()) + ") " + notice.text;
-    drawNotice("##ProjectNotice", ImVec4(0.36f, 0.27f, 0.08f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION, Theme::Colors::WarningText, text, {
-        {notice.button.c_str(), notice.details, [this, &notices, &notice]() { notices.restore(project, notice.id); }},
-        {"Show Setting", "", [this, &notice]() {
+    std::vector<NoticeAction> actions;
+    if (!notice.button.empty())
+        actions.push_back({notice.button.c_str(), notice.details, [this, &notices, &notice]() { notices.restore(project, notice.id); }});
+    if (!notice.setting.empty()) {
+        actions.push_back({"Show Setting", "", [this, &notice]() {
             const SettingRow* row = SettingsRegistry::get().find(notice.setting);
             if (!row) return;
             projectSettingsWindow.open(&project, row->page.c_str());
             settingsui::requestReveal(notice.setting);
-        }},
-        {"Dismiss", "Not shown to you again; whoever else works on the project still sees it", [this, &notices, &notice]() { notices.dismiss(project, notice.id); }}
-    });
+        }});
+    }
+    actions.push_back({"Dismiss", "Not shown to you again; whoever else works on the project still sees it", [this, &notices, &notice]() { notices.dismiss(project, notice.id); }});
+    drawNotice("##ProjectNotice", ImVec4(0.36f, 0.27f, 0.08f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION, Theme::Colors::WarningText, text, actions);
 }
 
 void editor::App::showHangToast(){
@@ -3058,6 +3069,8 @@ void editor::App::setup() {
     PoseRender::setFrameRequester([this]() { requestRedraw(); });
     ParticleEffectPreview::setFrameRequester([this]() { requestRedraw(); });
     pixelart::fx::EffectCapture::setFrameRequester([this]() { requestRedraw(); });
+    shadercost::ShaderComparison::setFrameRequester([this]() { requestRedraw(); });
+    shadercost::ShaderComparison::setThumbnailHold([this](bool hold) { return !projectWindow || projectWindow->holdThumbnailRenders(hold); });
     procmat::ProceduralRun::setFrameRequester([this]() { requestRedraw(); });
     ProceduralMaterialWindow::setFrameRequester([this]() { requestRedraw(); });
     // the Visual Effect preview renderer: runVfxCheck's source, and the frames its stages and renders need.
@@ -3692,6 +3705,7 @@ void editor::App::show(){
     assetReferencesWindow->show();
     jobsMemoryWindow->show();
     meshAuditWindow->show();
+    shaderCostWindow->show();
     buildReportWindow->show();
     crashReportsWindow->show();
     animationStatisticsWindow->show();
@@ -5341,6 +5355,8 @@ void editor::App::engineRender(){
     // contact sheet captures (capture_contact_sheet, the Contact Sheet dialog): their scratch scenes
     // step and draw here too
     pixelart::fx::EffectCapture::processFrame();
+    // two versions of a shader drawn alike (analyze_shader compare_to): private scenes, and the Game camera's view
+    shadercost::ShaderComparison::processFrame();
     // Procedural Material evaluations and their lit balls (preview_procedural_material, bake_procedural_material):
     // the evaluator draws its own passes here, outside any render pass
     procmat::ProceduralRun::processFrame();
@@ -5669,65 +5685,8 @@ void editor::App::renderGameViewSecondary(SceneProject& sceneProject) {
         target->create();
     }
 
-    int canvasWidth = 0;
-    int canvasHeight = 0;
-    Rect viewRect;
-    Engine::computeViewLayout(width, height, (int)project.settings().getCanvasWidth(), (int)project.settings().getCanvasHeight(), project.settings().getScalingMode(),
-                              canvasWidth, canvasHeight, viewRect);
-    // a Pixel Perfect Camera on the game camera lays the view out as Play does (S41 R20); its layer
-    // scenes draw on the same viewport and canvas
-    PixelPerfectViewRequest pixelRequest;
-    if (Engine::getPixelPerfectRequest(sceneProject.scene, cameraEntity, pixelRequest)) {
-        // Use Project Canvas is the project's canvas (the Engine's is the editor's view here)
-        if (pixelRequest.referenceWidth <= 0 || pixelRequest.referenceHeight <= 0) {
-            pixelRequest.referenceWidth = (int)project.settings().getCanvasWidth();
-            pixelRequest.referenceHeight = (int)project.settings().getCanvasHeight();
-        }
-        const jasperengine::pixelart::PixelPerfectLayout layout = Engine::computePixelPerfectView(pixelRequest, width, height,
-                                                                                    Engine::getPixelPerfectForcedScale());
-        if (layout.baseWidth > 0) {
-            viewRect = layout.viewport;
-            canvasWidth = std::max(1, (int)std::lround(layout.canvasWidth));
-            canvasHeight = std::max(1, (int)std::lround(layout.canvasHeight));
-        }
-    }
-
-    // a UI scene's camera covers its Canvas Scaler UI size (what it is laid out at), any other the canvas
-    auto layerCanvas = [&](SceneProject* layerScene, Entity layerCamera, float& layerWidth, float& layerHeight) {
-        layerWidth = (float)canvasWidth;
-        layerHeight = (float)canvasHeight;
-        CameraComponent* camera = layerScene->scene->findComponent<CameraComponent>(layerCamera);
-        if (layerScene->sceneType == SceneType::SCENE_UI && layerScene->scene->getCanvasScale().scaled &&
-            camera && camera->type == CameraType::CAMERA_UI) {
-            const Vector2 ui = layerScene->scene->getSystem<UISystem>()->getCanvasSize();
-            layerWidth = ui.x;
-            layerHeight = ui.y;
-        }
-    };
-
-    std::vector<Engine::ViewLayer> layers;
-    float mainCanvasWidth = 0.0f, mainCanvasHeight = 0.0f;
-    layerCanvas(&sceneProject, cameraEntity, mainCanvasWidth, mainCanvasHeight);
-    layers.push_back({sceneProject.scene, cameraEntity, viewRect, false, true, false, mainCanvasWidth, mainCanvasHeight});
-    layers.back().atmosphereQuality = gameWindow->getSettings().atmosphereQuality;
-
-    for (const ChildSceneRef& childSceneRef : sceneProject.childScenes) {
-        SceneProject* childScene = project.getScene(childSceneRef.id);
-        if (!childSceneRef.startActive || !childScene || !childScene->scene) continue;
-        const Entity childCamera = project.getGameCamera(childSceneRef.id);
-        if (childCamera == NULL_ENTITY) continue;
-
-        // an inline child was updated and drawn this frame as a layer of the Scene view
-        if (!childScene->expandedInline) {
-            childScene->scene->getSystem<MeshSystem>()->update(0);
-            childScene->scene->getSystem<UISystem>()->update(0);
-            childScene->scene->getSystem<UIDocumentSystem>()->update(0);
-            childScene->scene->getSystem<RenderSystem>()->update(0);
-        }
-        float childCanvasWidth = 0.0f, childCanvasHeight = 0.0f;
-        layerCanvas(childScene, childCamera, childCanvasWidth, childCanvasHeight);
-        layers.push_back({childScene->scene, childCamera, viewRect, false, false, false, childCanvasWidth, childCanvasHeight});
-    }
+    std::vector<Engine::ViewLayer> layers = gameViewLayers(project, sceneProject, width, height);
+    layers.front().atmosphereQuality = gameWindow->getSettings().atmosphereQuality;
 
     // (the Game view's transition preview draws inside it: ScreenTransition::setViewDrawId)
     Engine::drawView(GAME_VIEW_ID, target, layers);
@@ -6423,6 +6382,8 @@ void editor::App::shutdownBackgroundWork() {
     PoseRender::setFrameRequester(nullptr);
     ParticleEffectPreview::setFrameRequester(nullptr);
     pixelart::fx::EffectCapture::setFrameRequester(nullptr);
+    shadercost::ShaderComparison::setFrameRequester(nullptr);
+    shadercost::ShaderComparison::setThumbnailHold(nullptr);
     procmat::ProceduralRun::setFrameRequester(nullptr);
     ProceduralMaterialWindow::setFrameRequester(nullptr);
     vfxedit::uninstallVfxPreviews();
@@ -6443,6 +6404,8 @@ void editor::App::engineViewDestroyed(){
     vfxedit::releaseVfxPreviewGpu();
     ParticleEffectPreview::releaseGpu();
     pixelart::fx::EffectCapture::releaseGpu();
+    shadercost::ShaderComparison::releaseGpu();
+    shaderCostWindow->releaseGpu();
     procmat::ProceduralRun::releaseGpu();
     ProceduralMaterialWindow::releaseGpu();
     // Closing during project loading can leave uploads committed before any scene frame
@@ -6569,6 +6532,7 @@ void editor::App::prepareForProjectSwitch() {
     editor::texsynth::projectSwitching();
     // a Procedural Material preview or bake stops: its result belongs to the project it began in
     procmat::ProceduralRun::projectSwitching();
+    shadercost::ShaderComparison::projectSwitching();
     // physics gestures are cancelled, the sessions and the decomposition cache dropped
     physicsPlacementWindow->resetForProjectSwitch();
     projectWindow->cancelThumbnailWork();
@@ -7212,7 +7176,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      under their existing keys; an older cache draws the same at twice the cost.
     // v85: a terrain's vertex, depth and G-buffer programs read its heights unfiltered where the device cannot
     //      filter them (heightRead in u_vs_terrainParams), under their existing keys.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v85";
+    // v87: the atmosphere's RGBA8 targets hold a square root and are dithered (atmospherePack,
+    //      heightFogSlice), under the existing keys of the passes that write and read them.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v87";
 }
 
 void editor::App::pushTabNotificationStyle(){

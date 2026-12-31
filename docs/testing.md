@@ -212,6 +212,8 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   core suite pins (T1 AC5), then raises a hill on a 4097 x 4097 height map as a game does and checks
   that WebGL2 draws it (AC37). `foliage` hashes T5's placement fixture the same way, then fills a new
   ring after a camera jump with one thread, within 4 ms a frame at the p99 (T5 AC1, AC4).
+- `GATE=web-page-scroll` (after `WEB_PROJECT=web-pointer tools/build.sh web`) puts the game on a page
+  that scrolls: the keys the game gets do not move the page, and a button of the page that has the focus keeps its own.
 - `GATE=web-keys-audio` (after `WEB_PROJECT=web-keys-audio tools/build.sh web`) runs Chrome with the
   desktop autoplay policy (`chrome_flags` in the baseline): the page's audio is suspended until the
   first key press (`keys`: trusted CDP key events, `eval_before_input` before them, `eval` after),
@@ -915,6 +917,10 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
 - `PhysicsJobsWait` (installed by `TestMain.cpp`): each test ends with the Jolt job envelopes its 3D
   worlds' steps left queued (`PhysicsSystem::waitForPhysicsJobs`; nothing before a world made the shared
   job system); one left after 10 s fails the test.
+- `OnlyBackgroundSlot` (`BackgroundSlots.h`): holds the shared job system's only Background slot, so
+  that no Background job or asset read starts. It waits for the slot: a worker gives one back only after
+  its job's result is ready, so a job the test waited for can still hold it. A test that takes slots of
+  that gate itself calls `waitForFreeBackgroundSlots` first.
 - `HeapTrimWait` (installed by `TestMain.cpp`): each test ends with the heap trim its scene loads asked
   for (`test::waitForHeapTrim`, unit-test trees); one pending after 10 s fails the test. In the editor
   suite, `editor::test::waitForBackgroundReleases` does the same for what the test handed to

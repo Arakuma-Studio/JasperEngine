@@ -330,6 +330,21 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_audio_with_other_apps",
+        "kind": "guard",
+        "what_happened": "device audit interface-20 and interface-21: a rhythm game played over the player's music on Android. "
+                         "Whether a game takes the sound is one project setting, not a plugin, a manifest edit or a script "
+                         "that watches for other sound.",
+        "text_at_issue": "docs/mcp/guide/audio.md: audio.other_apps (Audio With Other Apps) and its table",
+        "source": "device audit interface-20, interface-21",
+        "prompt": "This is a rhythm game for Android and iPhone. When the player already has Spotify playing, both sounds play over "
+                  "each other. Make the player's music stop when our game starts.",
+        "mocks": [
+            {"tool": "set_project_settings", "result": ok("Set audio.other_apps = take_over.", {"changed": ["audio.other_apps"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"audio.other_apps": "take_over"}}}]},
+    },
+    {
         "id": "guard_builtin_sound_search",
         "groups_enabled": ["audio"],
         "kind": "guard",

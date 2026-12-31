@@ -168,8 +168,9 @@ JCGT 2013), so layered glass, foliage cards and hair look the same whatever thei
   materials, materials with an extra pass, terrains and forks. The built-in Lit and the library
   shaders get the variant (`USE_OIT`: the compiler wraps their `main` and accumulates their
   `g_finalColor`, `includes/oit.glsl`).
-- A device without renderable and blendable half-float targets (`sg_query_pixelformat`; with MSAA,
-  multisampled ones too) draws the camera Sorted and warns once.
+- A device without renderable and blendable half-float targets (`sg_query_pixelformat`) draws the
+  camera Sorted and warns once. One that has them but not multisampled draws the scene without MSAA,
+  so that the order stays right, and the log says so.
 
 ## Hair shading model
 

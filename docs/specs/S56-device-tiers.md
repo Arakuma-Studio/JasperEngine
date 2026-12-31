@@ -196,13 +196,19 @@ Out of scope:
 - **Thermal Response is a setting per platform family**, off by default.
   macOS reports NSProcessInfo's state (R12) but does not act on it by default ("desktop ... stays
   Nominal" in R6 is Windows, Linux and the web, which have no signal).
-- **Recovery** steps down one state per 30 s spent below the applied state, and any reading at or
+- **What a hot device does is the project's** (`DeviceSettings::thermalSerious`, `thermalCritical`,
+  `recoverySeconds`): one set for all platforms, since only Mobile and macOS report heat; the defaults are
+  R6's numbers. The frame cap, like a tier's Target Frame Rate, also holds with vsync on, where the
+  game's own target frame rate is ignored: it is no choice between the two, and Play under a simulated
+  hot phone shows the rate the phone runs at.
+- **Recovery** steps down one state per Recovery Time (30 s) spent below the applied state, and any reading at or
   above it restarts the wait. Stepping up is immediate. Critical with no tier applied takes High's
   cells (the project's values count as Ultra).
 - **`Device.thermalState` and `onThermalStateChanged` are the platform's state**, so a game can react
   itself; `get_device_info` reports the response's state (`thermal_response`) beside it.
-- **Memory pressure** keeps one more mip off streamed textures for the rest of the run, up to the
-  project's `lowMemoryMips` (0, the default, to 2), clears the pools' unused entries (`Engine::clearUnusedPools`), and fires
+- **Memory pressure** keeps one more mip off streamed textures, up to the project's `lowMemoryMips`
+  (0, the default, to 2), until a Recovery Time passes without a warning (one mip each; a warning after
+  one came back keeps that mip away for the rest of the run), clears the pools' unused entries (`Engine::clearUnusedPools`), and fires
   `Device.onLowMemory` at the next frame (`Engine.onLowMemory` still fires at once, as before).
   Several warnings in one frame are one response. Android counts `onTrimMemory` at RUNNING_LOW and
   above except UI_HIDDEN (not pressure). The web warns when the wasm heap passes 90% of its maximum

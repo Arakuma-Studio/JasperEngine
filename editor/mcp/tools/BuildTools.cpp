@@ -556,6 +556,21 @@ Json artifactsJson(const fs::path& dir) {
     return list;
 }
 
+// How the game differs on the build's platform, short: the rows are in the report. Returns the next step
+// when a scene is near a memory limit there.
+std::string addDeviceDifferences(const ExportResult& report, Json& result) {
+    if (report.buildReport.empty()) return std::string();
+    if (!report.deviceDifferences.empty()) {
+        Json missing = Json::array();
+        for (const BuildReportDeviceDifference& row : report.deviceDifferences) {
+            if (row.kind == "missing") missing.push_back(row.label + ": " + row.here + " -> " + row.there);
+        }
+        result["device_differences"] = {{"count", report.deviceDifferences.size()}, {"can_be_missing", missing}};
+    }
+    const bool memory = std::any_of(report.sceneMemory.begin(), report.sceneMemory.end(), [](const BuildReportSceneMemory& row) { return row.isNearLimit(); });
+    return memory ? "get_build_report: scene_memory says which scenes are near or over this platform's memory, and their largest asset" : std::string();
+}
+
 // S99 R10, R11: what the build weighs, and the Download Budget it was held to. Returns the next
 // step when the build is over its budget: the tools that inspect its largest category.
 std::string addBuildSizes(const ExportResult& report, Json& result) {
@@ -713,6 +728,7 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
     for (const BuildWarning& warning : r.result.warnings) result["warnings"].push_back({{"code", warning.code}, {"message", warning.message}});
     if (!r.result.notes.empty()) result["notes"] = r.result.notes;
     const std::string budgetNext = addBuildSizes(r.result, result);
+    const std::string deviceNext = addDeviceDifferences(r.result, result);
     if (progress.finished && !progress.failed && r.deploy && !r.deploy->result.ok) {
         // built, but the device run failed: the error names the fix
         result["step"] = "device";
@@ -791,7 +807,9 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
         // every hint that applies: the build's own (a non-target platform), Asset Stripping's and the Download Budget's
         std::string next = r.next;
         if (result.contains("next")) next = next.empty() ? result["next"].get<std::string>() : next + "; " + result["next"].get<std::string>();
-        if (!budgetNext.empty()) next = next.empty() ? budgetNext : next + "; " + budgetNext;
+        for (const std::string& more : {budgetNext, deviceNext}) {
+            if (!more.empty()) next = next.empty() ? more : next + "; " + more;
+        }
         for (const BuildWarning& warning : r.result.warnings) {
             std::string hint;
             if (warning.code == "W-SCRIPT-SHADER-VARIANTS")
@@ -801,6 +819,9 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
             else if (warning.code == "W-ANDROID-MIN-SDK")
                 hint = "W-ANDROID-MIN-SDK: set_project_settings android.min_sdk " + std::to_string(AndroidProjectSettings::MIN_SDK_FLOOR) +
                        " or higher";
+            else if (warning.code == "W-IOS-AUDIO-SESSION")
+                hint = "W-IOS-AUDIO-SESSION: ask the user, then set_project_settings audio.ios_session_category ambient and "
+                       "audio.other_apps mix, or audio.ios_session_category playback to keep the sound";
             if (!hint.empty()) next = next.empty() ? hint : next + "; " + hint;
         }
         if (!next.empty()) result["next"] = next;
@@ -1679,6 +1700,22 @@ bool buildReportInfo(Project* project, const Json& args, Json& data, std::string
                       {"left_out", {{"count", report.leftOut.size()}, {"bytes", report.leftOutBytes()}, {"top", leftOutTop}}},
                       {"budgets", budgets}, {"history", ids}};
     if (!report.reachability) data["report"]["reachability"] = nullptr;
+    if (!report.sceneMemory.empty()) {
+        Json rows = Json::array();
+        for (const BuildReportSceneMemory& row : report.sceneMemory) {
+            if (rows.size() < 50) rows.push_back({{"scene", row.scene}, {"kind", row.kind}, {"bytes", row.bytes}, {"limit_bytes", row.limitBytes}, {"largest", row.largest}});
+        }
+        if (rows.size() < report.sceneMemory.size()) data["report"]["scene_memory_count"] = report.sceneMemory.size();
+        data["report"]["scene_memory"] = std::move(rows);
+    }
+    if (!report.deviceDifferences.empty()) {
+        Json rows = Json::array();
+        for (const BuildReportDeviceDifference& row : report.deviceDifferences) {
+            rows.push_back({{"id", row.id}, {"what", row.what}, {"kind", row.kind}, {"here", row.here}, {"there", row.there}});
+            if (!row.setting.empty()) rows.back()["setting"] = row.setting;
+        }
+        data["report"]["device_differences"] = std::move(rows);
+    }
     text = "Build Report " + report.platform + " " + name + ": " + BuildReport::formatBytes(report.totalBytes);
     // the audio cook's clips (Compression Format Vorbis): before and after bytes, and why the original shipped
     if (!report.audioCook.empty()) {

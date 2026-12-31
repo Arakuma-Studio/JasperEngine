@@ -542,6 +542,19 @@ namespace jasperengine{
         // Only the forks `which` names (a hot reload of some shader files, S05)
         static void clearForks(const std::function<bool(const std::string& fork)>& which);
 
+        // What drawing alone sees of a fork: two versions compared in the editor (Shader Cost)
+        // draw as one shader, whose files stay what every list, export and check reads. Inside a
+        // DrawnScope get() gives the manifest of these sources; null takes them back
+        static void setDrawnFork(const std::string& base, SourceReader reader);
+        // Around code that draws, on its thread (Scene: each system's work)
+        class JASPERENGINE_API DrawnScope{
+        public:
+            DrawnScope();
+            ~DrawnScope();
+            DrawnScope(const DrawnScope&) = delete;
+            DrawnScope& operator=(const DrawnScope&) = delete;
+        };
+
         // the library shaders the build has, by name, sorted
         static std::vector<std::string> getLibraryShaderNames();
         // manifest lines of the library entry files, by library path ("library/toon.frag")
