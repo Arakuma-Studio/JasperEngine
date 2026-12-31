@@ -357,6 +357,17 @@ TEST(DevicePatch, DecidesPatchOrNamesWhyNot) {
     EXPECT_FALSE(decidePatch(&record, browser, true, record.playerId, "id1", true).patch);
 }
 
+// a debug.* property holds 91 bytes, and the player splits it at blanks
+TEST(DeviceCommands, LaunchArgumentsThatFitAProperty) {
+    using devicecmd::fitsLaunchProperty;
+    EXPECT_TRUE(fitsLaunchProperty({}));
+    EXPECT_TRUE(fitsLaunchProperty({"--quit-after", "600", "--fixed-fps", "60"}));
+    EXPECT_TRUE(fitsLaunchProperty({std::string(45, 'a'), std::string(45, 'b')})) << "91 with the blank between them";
+    EXPECT_FALSE(fitsLaunchProperty({std::string(46, 'a'), std::string(45, 'b')}));
+    EXPECT_FALSE(fitsLaunchProperty({"--scene", "Boss Fight"}));
+    EXPECT_FALSE(fitsLaunchProperty({"--", ""}));
+}
+
 TEST(DeviceRecords, RoundTripAndIgnoreANewerFile) {
     TestTempDir dir("device-records");
     DeviceRecords records;

@@ -13,6 +13,7 @@
 #include "platform/IosProject.h"
 #include "platform/WebServe.h"
 #include "player/DevelopmentContent.h"
+#include "player/LaunchArgsFile.h"
 #include "thread/ThreadUtil.h"
 #include "util/CommandRunner.h"
 #include "util/FileUtils.h"
@@ -360,16 +361,30 @@ namespace {
             std::string output;
             adb({"shell", "am force-stop " + devicecmd::shellQuote(appId)}, output);
             // the options through the system property NativeEngine reads, cleared once the game is
-            // ready (or after 30 s) so a later start from the launcher runs without them
-            std::string words;
-            for (const std::string& arg : request.playerArgs) words += (words.empty() ? "" : " ") + arg;
+            // ready (or after 30 s) so a later start from the launcher runs without them. What the
+            // property cannot hold goes in a file the player takes once (player/LaunchArgsFile.h)
+            std::string words, why;
+            const bool inProperty = devicecmd::fitsLaunchProperty(request.playerArgs);
+            if (inProperty)
+                for (const std::string& arg : request.playerArgs) words += (words.empty() ? "" : " ") + arg;
             adb({"shell", "setprop debug.jasperengine.args " + devicecmd::shellQuote(words)}, output);
             argsSet = !words.empty();
+            if (!inProperty) {
+                if (!request.development) {
+                    error = "the launch arguments are over 91 bytes or hold a blank, which only a Development Build takes on Android: build one, or give fewer";
+                    return false;
+                }
+                argsFile = true;
+                if (!handFileToApp("args", nlohmann::json(request.playerArgs).dump(), player::LAUNCH_ARGS_FILE, why)) {
+                    error = device.name + " cannot get the launch arguments: " + why;
+                    clearArgs();
+                    return false;
+                }
+            }
             // the remote console's token: never a system property (every app reads debug.*) nor a
             // command line; a file only the app's user can read (R18)
             if (!request.consoleToken.empty()) {
-                std::string why;
-                if (!handTokenToApp(request.consoleToken, why)) {
+                if (!handFileToApp("console", request.consoleToken + "\n", console::remote::ANDROID_TOKEN_FILE, why)) {
                     std::lock_guard<std::mutex> lock(stateMutex);
                     consoleProblem = device.name + " cannot get the remote console's token: " + why;
                 }
@@ -412,6 +427,7 @@ namespace {
             std::string output;
             adb({"shell", "am force-stop " + devicecmd::shellQuote(appId)}, output);
             stopping = true;
+            clearArgs();   // stopped before it was ready
             finish(std::nullopt, true);
             halt();
         }
@@ -457,6 +473,7 @@ namespace {
         std::atomic<bool> running{false};
         std::atomic<bool> stopping{false};
         std::atomic<bool> argsSet{false};
+        std::atomic<bool> argsFile{false};   // the launch arguments file was written and may still be there
         std::mutex monitorMutex;
         std::condition_variable monitorWake;
         std::chrono::steady_clock::time_point launchedAt;
@@ -471,18 +488,19 @@ namespace {
         }
 
         void clearArgs() {
-            if (!argsSet.exchange(false)) return;
             std::string output;
-            adb({"shell", "setprop debug.jasperengine.args ''"}, output);
+            if (argsSet.exchange(false)) adb({"shell", "setprop debug.jasperengine.args ''"}, output);
+            if (argsFile.exchange(false))
+                adbRun(devicecmd::runAs(adbPath, device.id, appId, std::string("rm -f files/") + player::LAUNCH_ARGS_FILE), output);
         }
 
-        // The token into <app>/files/.je-remote-console, readable by the app's user alone (umask 077,
-        // written by run-as, which a Development Build's debuggable package allows). It travels as a
-        // file: a host folder only this user can enter, then the device's shell-only /data/local/tmp
-        // (no app can read it), so no process argument holds it on either side. The player deletes it
-        // once read (console::remote::takeTokenFile).
-        bool handTokenToApp(const std::string& token, std::string& why) {
-            const std::string name = "console-" + deviceconsole::makeToken().substr(0, 16);
+        // A file into <app>/files/<appFile>, readable and writable by the app's user alone (umask 077, written by
+        // run-as, which a Development Build's debuggable package allows): the remote console's token and the launch
+        // arguments. It travels as a file: a host folder only this user can enter, then the device's shell-only
+        // /data/local/tmp (no app can read it), so no process argument holds it on either side. The player deletes it
+        // once read (player::takePrivateFile). An earlier run's goes first: a file keeps the mode it was made with.
+        bool handFileToApp(const std::string& kind, const std::string& bytes, const char* appFile, std::string& why) {
+            const std::string name = kind + "-" + deviceconsole::makeToken().substr(0, 16);
             std::error_code ec;
             const fs::path folder = fs::temp_directory_path(ec) / ("jasper-" + name);
             fs::create_directories(folder, ec);
@@ -491,8 +509,8 @@ namespace {
                 why = "no private temporary folder (" + ec.message() + ")";
                 return false;
             }
-            const fs::path local = folder / "token";
-            const bool written = io::writeFileAtomic(local, token + "\n").ok();
+            const fs::path local = folder / kind;
+            const bool written = io::writeFileAtomic(local, bytes).ok();
             const std::string remote = devicecmd::remoteRoot(appId) + "/" + name;
             std::string output;
             bool ok = written && adb({"shell", "mkdir -p " + devicecmd::shellQuote(devicecmd::remoteRoot(appId))}, output) == 0 &&
@@ -504,7 +522,8 @@ namespace {
                 adb({"shell", "rm -f " + devicecmd::shellQuote(remote)}, output);
                 return false;
             }
-            const std::string script = "umask 077 && cat " + devicecmd::shellQuote(remote) + " > files/" + console::remote::ANDROID_TOKEN_FILE;
+            const std::string target = std::string("files/") + appFile;
+            const std::string script = "umask 077 && rm -f " + target + " && cat " + devicecmd::shellQuote(remote) + " > " + target;
             const int copied = adbRun(devicecmd::runAs(adbPath, device.id, appId, script), output);
             adb({"shell", "rm -f " + devicecmd::shellQuote(remote)}, output);
             if (copied != 0) {
@@ -580,7 +599,7 @@ namespace {
                 monitorWake.wait_for(lock, std::chrono::seconds(1));
                 if (!running || stopping) break;
                 lock.unlock();
-                if (argsSet && (state().ready || std::chrono::steady_clock::now() - launchedAt > std::chrono::seconds(30))) clearArgs();
+                if ((argsSet || argsFile) && (state().ready || std::chrono::steady_clock::now() - launchedAt > std::chrono::seconds(30))) clearArgs();
                 std::string output;
                 const int code = adb({"shell", "pidof " + devicecmd::shellQuote(appId)}, output, 5000);
                 lock.lock();

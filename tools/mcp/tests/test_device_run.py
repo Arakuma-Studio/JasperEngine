@@ -105,6 +105,18 @@ if args[:1] == ["logcat"]:
     signal.pause()
 if args[:1] == ["shell"]:
     command = " ".join(args[1:])
+    if command.startswith("run-as ") and ".je-launch-args" in command:
+        # the launch arguments: the pushed file into the app's files folder, or its removal
+        import re
+        target = os.path.join(state, "device_args")
+        pushed = re.search(r"args-[0-9a-f]+", command)
+        if pushed:
+            shutil.copy(os.path.join(state, "pushed_files", pushed.group(0)), target)
+            shutil.copy(target, os.path.join(state, "device_args_sent"))
+            open(os.path.join(state, "device_args_script"), "w").write(command)
+        elif os.path.exists(target):
+            os.remove(target)
+        sys.exit(0)
     if command.startswith("run-as ") and ".je-remote-console" in command:
         # the app copies the pushed token into its own files folder: what the player then reads
         import re
@@ -453,6 +465,31 @@ async def test_run_build_device_refuses_unrecorded_packages(ed: Editor):
     ed.check_in("the package this project built", msg)
     msg = await ed.call("run_build", device=DEVICE, input=[{"type": "key", "key": "space"}], expect_error=True)
     ed.check_in("input is desktop-only", msg)
+
+
+async def test_run_build_device_long_arguments_reach_the_game(ed: Editor):
+    """A debug.* property holds 91 bytes and splits at blanks: longer arguments go in a file only the app reads"""
+    await setup_android(ed)
+    if "installed.apk" not in os.listdir(ADB_DIR):
+        await build_and_run(ed)
+    taken = ADB_DIR / "device_args_sent"
+    short = ["--frame-debugger"]
+    long = ["--scene", "Boss Fight", "--input-script", "asset://replays/" + "a" * 80 + ".input.json"]
+    for args, by_file in ((short, False), (long, True)):
+        clear_calls()
+        taken.unlink(missing_ok=True)
+        await ed.call("run_build", device=DEVICE, args=args, seconds=0.5, screenshot=False)
+        shells = shell_calls(calls())
+        properties = [s for s in shells if s.startswith("setprop debug.jasperengine.args")]
+        if by_file:
+            ed.check_eq(json.loads(taken.read_text()), args)
+            script = (ADB_DIR / "device_args_script").read_text()
+            ed.check("umask 077" in script and "files/.je-launch-args" in script, f"for the app's user alone: {script}")
+            ed.check(all("Boss" not in p for p in properties), f"nothing cut short in the property: {properties}")
+            ed.check(not (ADB_DIR / "device_args").exists(), "and gone from the phone after the run")
+        else:
+            ed.check_in("--frame-debugger", properties[0])
+            ed.check(not taken.exists(), "the property is enough")
 
 
 async def test_run_build_device_reports_crash(ed: Editor):

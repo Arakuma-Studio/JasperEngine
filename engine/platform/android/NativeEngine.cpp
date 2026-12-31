@@ -44,6 +44,7 @@
 #include "render/SystemRender.h"
 #include "util/StringUtils.h"
 #include "../common/PlatformDefaults.h"
+#include "player/LaunchArgsFile.h"
 #include "player/PlayerLaunch.h"
 #include "device/Device.h"
 
@@ -548,6 +549,16 @@ NativeEngine::NativeEngine(struct android_app *app) {
     if (__system_property_get("debug.jasperengine.args", property) > 0) {
         std::istringstream words(property);
         for (std::string word; words >> word;) launchArgs.push_back(word);
+    }
+    // the arguments a property cannot carry: a file the editor's Build And Run and run_build wrote into this app's own files
+    // folder with run-as, taken once by a Development player (a release player never looks)
+    {
+        std::vector<std::string> fileArgs;
+        std::string problem;
+        if (jasperengine::player::takeLaunchArgs(mInternalDataPath + "/" + jasperengine::player::LAUNCH_ARGS_FILE, fileArgs, problem))
+            launchArgs.insert(launchArgs.end(), fileArgs.begin(), fileArgs.end());
+        else if (!problem.empty())
+            __android_log_print(ANDROID_LOG_ERROR, "JasperEngine", "Launch arguments ignored: %s", problem.c_str());
     }
 #if JASPERENGINE_REMOTE_CONSOLE
     // the remote console's token: a file the editor's Build And Run wrote into this app's own
