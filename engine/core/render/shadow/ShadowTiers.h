@@ -71,8 +71,13 @@ namespace jasperengine {
         // Whether an export cooks those variants for a shader backend (ShaderBackend as an
         // int: GLCore, GLES3, D3D11, MetalMacOS, MetalIOS, Vulkan): a platform the backend
         // ships to has a tier of High or above. GLES3 ships to Android and the web (a desktop
-        // GLES3 build falls back to Medium), Vulkan to Android, Linux and Windows.
+        // GLES3 build falls back to Medium), Vulkan to Android, Linux and Windows. Every
+        // backend in a game whose build carries them everywhere (setHighFiltersCooked).
         static bool cooksHighFilters(int shaderBackend);
+        // A game's build cooked the High filters for each of its backends, whatever its platforms'
+        // tiers: one of its scenes or scripts asks for High or Ultra itself
+        // (PlayerConfig::highShadowFilters). Set at start; false in the editor.
+        static void setHighFiltersCooked(bool cooked);
 
         // lower-case names, as saved and as MCP and Lua take them: low, medium, high, ultra
         static const char* getName(ShadowTier tier);

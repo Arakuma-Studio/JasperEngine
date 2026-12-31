@@ -27,6 +27,8 @@ namespace {
 
     // the project's tiers by Engine::Platform, -1 for the default
     int platformTiers[ShadowTiers::PLATFORM_COUNT] = {-1, -1, -1, -1, -1, -1};
+
+    bool highFiltersCooked = false;
 }
 
 const ShadowTierSettings& ShadowTiers::getSettings(ShadowTier tier){
@@ -76,7 +78,13 @@ bool ShadowTiers::usesHighFilters(ShadowTier tier){
     return tier == ShadowTier::HIGH || tier == ShadowTier::ULTRA;
 }
 
+void ShadowTiers::setHighFiltersCooked(bool cooked){
+    highFiltersCooked = cooked;
+}
+
 bool ShadowTiers::cooksHighFilters(int shaderBackend){
+    if (highFiltersCooked)
+        return true;
     // the platforms (Engine::Platform: MacOS, iOS, Web, Android, Linux, Windows) of each
     // ShaderBackend (GLCore, GLES3, D3D11, MetalMacOS, MetalIOS, Vulkan)
     static const int platforms[][3] = {

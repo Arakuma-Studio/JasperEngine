@@ -1597,7 +1597,7 @@ Let the game run `seconds` (wall clock), `game_seconds`, `frames` (steps a pause
 
 Group: `editor_ux` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Read (no args) or set the Game view toolbar (preferences; no undo): aspect (project = the canvas size), resolution (the game and screenshots render at it), a simulated device, language (editor only), input scheme forced at Play start. Options: jasper://docs/ui.
+Read (no args) or set the Game view toolbar (no undo): aspect (project = canvas size), resolution (game and screenshots use it), simulated device, language (editor only), input scheme at Play start. Options: jasper://docs/ui.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1619,6 +1619,7 @@ Read (no args) or set the Game view toolbar (preferences; no undo): aspect (proj
 | `physics_debug_contacts` | boolean |  |  |
 | `physics_debug_queries` | boolean |  |  |
 | `pixel_scale` | integer (0..8) |  | Pixel Perfect scale; 0 auto. |
+| `play_as_release` | boolean |  |  |
 | `resolution` |  |  | "WxH", "WxH@dpi", a name, free, or {width, height, dpi, name}. |
 | `safe_area_outline` | boolean |  |  |
 | `scale` | number (1..5) |  |  |

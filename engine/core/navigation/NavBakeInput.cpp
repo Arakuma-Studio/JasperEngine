@@ -53,6 +53,16 @@ namespace {
                aMin[2] <= bMax[2] && aMax[2] >= bMin[2];
     }
 
+    // a tile's box with the border its build reads
+    void navTileReadBounds(const NavBakeInput& input, NavTileCoord tile, float* outMin, float* outMax) {
+        const float border = input.config.borderWorldSize();
+        input.tileBounds(tile.x, tile.y, outMin, outMax);
+        outMin[0] -= border;
+        outMin[2] -= border;
+        outMax[0] += border;
+        outMax[2] += border;
+    }
+
 }
 
 NavBuildConfig NavBuildConfig::derive(const AgentTypeSettings& agent, NavPlane plane, float cellSize, int tileSize,
@@ -140,31 +150,49 @@ Vector3 NavTerrainInput::localAt(int i, int j) const {
     return Vector3(centerX + x, heightAt(i, j), centerZ + z);
 }
 
+bool NavTerrainInput::heightRange(float& low, float& high) const {
+    low = std::numeric_limits<float>::max();
+    high = -std::numeric_limits<float>::max();
+    if (samples < 2 || (!tileSamples && heights.size() < (size_t)samples * (size_t)samples))
+        return false;
+    if (tileSamples) {
+        for (int j = 0; j < samples; j++) {
+            for (int i = 0; i < samples; i++) {
+                const float h = heightAt(i, j);
+                low = std::min(low, h);
+                high = std::max(high, h);
+            }
+        }
+    }
+    for (float h : heights) {
+        low = std::min(low, h);
+        high = std::max(high, h);
+    }
+    return true;
+}
+
 void NavTerrainInput::computeBounds() {
+    float low, high;
+    if (heightRange(low, high)) {
+        computeBounds(low, high);
+        return;
+    }
     fromNav = toNav.inverse();
     for (int a = 0; a < 3; a++) {
         bmin[a] = std::numeric_limits<float>::max();
         bmax[a] = -std::numeric_limits<float>::max();
     }
-    if (samples < 2 || (!tileSamples && heights.size() < (size_t)samples * (size_t)samples))
-        return;
-    float minH = std::numeric_limits<float>::max(), maxH = -std::numeric_limits<float>::max();
-    if (tileSamples) {
-        for (int j = 0; j < samples; j++) {
-            for (int i = 0; i < samples; i++) {
-                const float h = heightAt(i, j);
-                minH = std::min(minH, h);
-                maxH = std::max(maxH, h);
-            }
-        }
-    }
-    for (float h : heights) {
-        minH = std::min(minH, h);
-        maxH = std::max(maxH, h);
+}
+
+void NavTerrainInput::computeBounds(float low, float high) {
+    fromNav = toNav.inverse();
+    for (int a = 0; a < 3; a++) {
+        bmin[a] = std::numeric_limits<float>::max();
+        bmax[a] = -std::numeric_limits<float>::max();
     }
     // the 8 corners of the local box bound the lattice under any affine map
     for (int c = 0; c < 8; c++) {
-        const Vector3 local(centerX + ((c & 1) ? halfSize : -halfSize), (c & 2) ? maxH : minH, centerZ + ((c & 4) ? halfSize : -halfSize));
+        const Vector3 local(centerX + ((c & 1) ? halfSize : -halfSize), (c & 2) ? high : low, centerZ + ((c & 4) ? halfSize : -halfSize));
         const Vector3 p = toNav * local;
         for (int a = 0; a < 3; a++) {
             bmin[a] = std::min(bmin[a], p[(unsigned)a]);
@@ -231,8 +259,11 @@ void NavBakeInput::computeTileGrid() {
 }
 
 void NavBakeInput::finalize() {
-    for (NavTerrainInput& terrain : terrains)
-        terrain.computeBounds();
+    // a World's tiles have their bounds from the collector, which remembers their height ranges
+    for (NavTerrainInput& terrain : terrains) {
+        if (!terrain.tileSamples)
+            terrain.computeBounds();
+    }
     for (NavConvexVolume& volume : volumes) {
         volume.bmin[0] = volume.bmin[2] = std::numeric_limits<float>::max();
         volume.bmax[0] = volume.bmax[2] = -std::numeric_limits<float>::max();
@@ -251,6 +282,7 @@ void NavBakeInput::finalize() {
     const int count = tileCount();
     tileTriangles.assign((size_t)count, {});
     tileHashes.assign((size_t)count, 0);
+    tileLinks.assign((size_t)count, {});
     nonEmptyTiles.clear();
     if (count == 0)
         return;
@@ -279,107 +311,116 @@ void NavBakeInput::finalize() {
     }
 
     // links belong to the tile of their start
-    std::vector<std::vector<uint32_t>> tileLinks((size_t)count);
     for (size_t l = 0; l < links.size(); l++) {
         const NavTileCoord tile = tileAt(links[l].start);
         if (tile.x >= minTileX && tile.x <= maxTileX && tile.y >= minTileY && tile.y <= maxTileY)
             tileLinks[tileIndex(tile.x, tile.y)].push_back((uint32_t)l);
     }
 
-    const uint64_t configHash = config.hash();
-    std::vector<uint8_t> hasInput((size_t)count, 0);
+    std::vector<uint8_t> any((size_t)count, 0);
     jobs::parallelFor((size_t)count, [&](size_t index) {
-        const NavTileCoord tile = tileCoord((uint32_t)index);
-        float boxMin[3], boxMax[3];
-        tileBounds(tile.x, tile.y, boxMin, boxMax);
-        boxMin[0] -= border;
-        boxMin[2] -= border;
-        boxMax[0] += border;
-        boxMax[2] += border;
-
-        NavHasher hasher;
-        hasher.u64(configHash);
-        hasher.i32(tile.x);
-        hasher.i32(tile.y);
-        hasher.f32(bmin[1]);
-        hasher.f32(bmax[1]);
-        bool any = false;
-
-        const std::vector<uint32_t>& bucket = tileTriangles[index];
-        hasher.u64(bucket.size());
-        for (uint32_t t : bucket) {
-            for (int c = 0; c < 3; c++)
-                hasher.floats(&vertices[(size_t)triangles[(size_t)t * 3 + (size_t)c] * 3], 3);
-            hasher.u8(triangleAreas[t]);
-        }
-        any = any || !bucket.empty();
-
-        for (size_t k = 0; k < terrains.size(); k++) {
-            const NavTerrainInput& terrain = terrains[k];
-            int i0, i1, j0, j1;
-            if (!terrain.cellRange(boxMin, boxMax, i0, i1, j0, j1))
-                continue;
-            any = true;
-            hasher.u64(k);
-            hasher.floats(&terrain.toNav[0][0], 16);
-            hasher.f32(terrain.halfSize);
-            hasher.f32(terrain.spacing);
-            hasher.i32(terrain.samples);
-            hasher.u8(terrain.recastArea);
-            // a World's tiles share toNav: their centres tell them apart (other lattices hash as before)
-            if (terrain.tileSamples) {
-                hasher.f32(terrain.centerX);
-                hasher.f32(terrain.centerZ);
-            }
-            hasher.i32(i0);
-            hasher.i32(i1);
-            hasher.i32(j0);
-            hasher.i32(j1);
-            for (int j = j0; j <= j1; j++) {
-                for (int i = i0; i <= i1; i++)
-                    hasher.f32(terrain.heightAt(i, j));
-            }
-            // T3 R23: a hole under this tile bakes it again. No holes hash as before.
-            if (!terrain.holeCells.empty()) {
-                for (int j = j0; j < j1; j++) {
-                    for (int i = i0; i < i1; i++)
-                        hasher.u8(terrain.isHoleCell(i, j) ? 1 : 0);
-                }
-            }
-        }
-
-        for (const NavConvexVolume& volume : volumes) {
-            if (!overlaps(boxMin, boxMax, volume.bmin, volume.bmax))
-                continue;
-            hasher.floats(volume.points.data(), volume.points.size());
-            hasher.f32(volume.minY);
-            hasher.f32(volume.maxY);
-            hasher.u8(volume.recastArea);
-            if (volume.boundaryOnly)
-                hasher.boolean(true);
-        }
-
-        for (uint32_t l : tileLinks[index]) {
-            const NavLinkInput& link = links[l];
-            hasher.floats(link.start, 3);
-            hasher.floats(link.end, 3);
-            hasher.f32(link.radius);
-            hasher.boolean(link.bidirectional);
-            hasher.u8(link.area);
-            hasher.u8(link.polyArea);
-            hasher.u32(link.userId);
-            if (link.polyArea >= FIRST_LINK_COST_AREA)
-                hasher.f32(linkAreaCosts[(size_t)(link.polyArea - FIRST_LINK_COST_AREA)]);
-        }
-
-        hasInput[index] = any ? 1 : 0;
-        tileHashes[index] = any ? hasher.value() : 0;
+        any[index] = hasInput((uint32_t)index) ? 1 : 0;
+        if (any[index] && !deferHashes)
+            tileHashes[index] = hashTile((uint32_t)index);
     }, {/*grain*/ 4});
 
-    for (size_t i = 0; i < hasInput.size(); i++) {
-        if (hasInput[i])
+    for (size_t i = 0; i < any.size(); i++) {
+        if (any[i])
             nonEmptyTiles.push_back((uint32_t)i);
     }
+}
+
+bool NavBakeInput::hasInput(uint32_t index) const {
+    if (!tileTriangles[index].empty())
+        return true;
+    float boxMin[3], boxMax[3];
+    navTileReadBounds(*this, tileCoord(index), boxMin, boxMax);
+    for (const NavTerrainInput& terrain : terrains) {
+        int i0, i1, j0, j1;
+        if (terrain.cellRange(boxMin, boxMax, i0, i1, j0, j1))
+            return true;
+    }
+    return false;
+}
+
+uint64_t NavBakeInput::hashTile(uint32_t index) const {
+    const NavTileCoord tile = tileCoord(index);
+    float boxMin[3], boxMax[3];
+    navTileReadBounds(*this, tile, boxMin, boxMax);
+
+    NavHasher hasher;
+    hasher.u64(config.hash());
+    hasher.i32(tile.x);
+    hasher.i32(tile.y);
+    hasher.f32(bmin[1]);
+    hasher.f32(bmax[1]);
+
+    const std::vector<uint32_t>& bucket = tileTriangles[index];
+    hasher.u64(bucket.size());
+    for (uint32_t t : bucket) {
+        for (int c = 0; c < 3; c++)
+            hasher.floats(&vertices[(size_t)triangles[(size_t)t * 3 + (size_t)c] * 3], 3);
+        hasher.u8(triangleAreas[t]);
+    }
+
+    for (size_t k = 0; k < terrains.size(); k++) {
+        const NavTerrainInput& terrain = terrains[k];
+        int i0, i1, j0, j1;
+        if (!terrain.cellRange(boxMin, boxMax, i0, i1, j0, j1))
+            continue;
+        hasher.u64(k);
+        hasher.floats(&terrain.toNav[0][0], 16);
+        hasher.f32(terrain.halfSize);
+        hasher.f32(terrain.spacing);
+        hasher.i32(terrain.samples);
+        hasher.u8(terrain.recastArea);
+        // a World's tiles share toNav: their centres tell them apart (other lattices hash as before)
+        if (terrain.tileSamples) {
+            hasher.f32(terrain.centerX);
+            hasher.f32(terrain.centerZ);
+        }
+        hasher.i32(i0);
+        hasher.i32(i1);
+        hasher.i32(j0);
+        hasher.i32(j1);
+        for (int j = j0; j <= j1; j++) {
+            for (int i = i0; i <= i1; i++)
+                hasher.f32(terrain.heightAt(i, j));
+        }
+        // T3 R23: a hole under this tile bakes it again. No holes hash as before.
+        if (!terrain.holeCells.empty()) {
+            for (int j = j0; j < j1; j++) {
+                for (int i = i0; i < i1; i++)
+                    hasher.u8(terrain.isHoleCell(i, j) ? 1 : 0);
+            }
+        }
+    }
+
+    for (const NavConvexVolume& volume : volumes) {
+        if (!overlaps(boxMin, boxMax, volume.bmin, volume.bmax))
+            continue;
+        hasher.floats(volume.points.data(), volume.points.size());
+        hasher.f32(volume.minY);
+        hasher.f32(volume.maxY);
+        hasher.u8(volume.recastArea);
+        if (volume.boundaryOnly)
+            hasher.boolean(true);
+    }
+
+    for (uint32_t l : tileLinks[index]) {
+        const NavLinkInput& link = links[l];
+        hasher.floats(link.start, 3);
+        hasher.floats(link.end, 3);
+        hasher.f32(link.radius);
+        hasher.boolean(link.bidirectional);
+        hasher.u8(link.area);
+        hasher.u8(link.polyArea);
+        hasher.u32(link.userId);
+        if (link.polyArea >= FIRST_LINK_COST_AREA)
+            hasher.f32(linkAreaCosts[(size_t)(link.polyArea - FIRST_LINK_COST_AREA)]);
+    }
+
+    return hasher.value();
 }
 
 size_t NavBakeInput::memoryBytes() const {
@@ -390,6 +431,8 @@ size_t NavBakeInput::memoryBytes() const {
         bytes += volume.points.capacity() * sizeof(float);
     bytes += links.capacity() * sizeof(NavLinkInput);
     for (const std::vector<uint32_t>& bucket : tileTriangles)
+        bytes += bucket.capacity() * sizeof(uint32_t);
+    for (const std::vector<uint32_t>& bucket : tileLinks)
         bytes += bucket.capacity() * sizeof(uint32_t);
     bytes += tileHashes.capacity() * sizeof(uint64_t);
     bytes += (triangleSources.capacity() + terrainSources.capacity() + volumeSources.capacity()) * sizeof(Entity);

@@ -15,6 +15,7 @@
 #include "component/TerrainComponent.h"
 #include "device/DeviceSettings.h"
 #include "object/Terrain.h"
+#include "player/PlayerConfig.h"
 #include "pool/ShaderPool.h"
 #include "render/SceneRender.h"
 #include "render/SSAOVariants.h"
@@ -273,6 +274,54 @@ TEST_F(ProjectShaderList, AScriptNamingATransitionAddsItsProgram) {
     keys.clear();
     project.shaders().collectBuildShaderKeys(keys);
     EXPECT_EQ(project.shaders().finishBuildShaderKeys(keys, {}, {}).count(transition), 1u) << "the script names one: its program ships";
+}
+
+// The High shadow filters ('Shq') of a phone's or the web's build, whose platforms default to Low and
+// Medium: a closed scene of Quality High ships them (red before: they were left out, and a game with
+// no shader compiler drew Medium), and game.json tells the game they are there. Quality Auto, the
+// platform's tier, ships none, as before.
+TEST_F(ProjectShaderList, ASceneOfHighShadowsShipsTheirFiltersForEveryPlatform) {
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(4) | shaderPropertyBit(6);   // Puc, Shw, Nor
+    const std::set<ShaderKey> keys = {ShaderPool::getShaderKey(ShaderType::MESH, lit),
+                                      ShaderPool::getShaderKey(ShaderType::MESH, lit | ShaderPool::getShadowsHQProperty())};
+    const auto shipped = [&](const std::string& quality, player::PlayerConfig& game) {
+        std::string scene = sceneText(12, "Closed");
+        scene.insert(scene.find("entities:"), "  shadowQuality: " + quality + "\n");
+        projectShaderListWriteText(dir.path() / "Closed.scene", scene);
+        Exporter exporter;
+        std::string error;
+        EXPECT_TRUE(ExporterTestAccess::cookShaders(exporter, &project, dir / ("build-" + quality), {ShaderBackend::GLES3}, keys, game, error)) << error;
+        std::set<std::string> names;
+        std::error_code ec;
+        for (const fs::directory_entry& entry : fs::directory_iterator(dir / ("build-" + quality) / "shaders", ec)) {
+            if (entry.path().extension() == ".sdat") names.insert(entry.path().stem().string());
+        }
+        return names;
+    };
+    const std::string plain = "mesh_PucShwNor_glsl300es", filters = "mesh_PucShwNorShq_glsl300es";
+
+    player::PlayerConfig automatic;
+    EXPECT_EQ(shipped("auto", automatic), std::set<std::string>{plain});
+    EXPECT_FALSE(automatic.toJson().contains("highShadowFilters")) << "an Auto project's game.json stays as it was";
+
+    player::PlayerConfig high;
+    EXPECT_EQ(shipped("high", high), (std::set<std::string>{plain, filters}));
+    EXPECT_TRUE(high.highShadowFilters);
+}
+
+// ... and so does a script that names High or Ultra, or sets a level read from elsewhere; one that
+// only names the lower levels does not
+TEST_F(ProjectShaderList, AScriptAsksForHighShadowsWhenItCanSetThem) {
+    const auto asks = [&](const std::string& script) {
+        projectShaderListWriteText(dir.path() / "scripts" / "game.lua", script);
+        project.shaders().refreshClosedSceneShaderKeys();
+        return project.shaders().buildAsksForHighShadows();
+    };
+    EXPECT_FALSE(asks("self.scene.shadowDistance = 30\n"));
+    EXPECT_FALSE(asks("self.scene.shadowQuality = ShadowQuality.LOW\n"));
+    EXPECT_TRUE(asks("self.scene.shadowQuality = phone and ShadowQuality.MEDIUM or ShadowQuality.HIGH\n"));
+    EXPECT_TRUE(asks("self.scene.shadowQuality = ShadowQuality.ULTRA -- a cutscene\n"));
+    EXPECT_TRUE(asks("self.scene.shadowQuality = settings.shadows\n"));
 }
 
 TEST_F(ProjectShaderList, PlayRecordsTheCurrentCortaoPassesWithoutASavedSceneEdit) {

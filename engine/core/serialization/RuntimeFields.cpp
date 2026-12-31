@@ -31,9 +31,10 @@ namespace jasperengine::cook {
     template<typename T>
     void loadComponentOf(Reader& r, const ComponentTable& table, const LoadContext& ctx) {
         auto value = std::make_unique<T>();
+        const ComponentHooks* hooks = componentHooks(table.keyHash);
+        if (hooks && hooks->beforeFields) hooks->beforeFields(value.get());
         readStruct(r, *table.body, value.get());
         Reader extra = r.record();
-        const ComponentHooks* hooks = componentHooks(table.keyHash);
         if (hooks && hooks->readExtra && !extra.atEnd()) hooks->readExtra(extra, value.get(), ctx);
         if (extra.failed()) {
             Log::error("Cooked content: %s: %s", table.cppName, extra.error().c_str());

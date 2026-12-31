@@ -149,6 +149,9 @@ type, never runs in Play, and skips scenes that did not load completely (below).
   **Recover Unsaved Changes** offers **Restore** (the scene takes the backup's content and stays
   modified; save to keep it), **Discard** (asks first, then deletes the backup) or **Decide
   Later** (the saved file opens; the backup is offered again next time).
+- A backup is not offered while the editor that wrote it still runs. That is told by its process
+  number and start time together: after a power loss another program can have the number. A backup of
+  an editor older than this rule has only the number. Quitting deletes only backups this run wrote.
 - A backup counts only for the exact file it was made from (its SHA-1 is recorded, not its
   time). If the file changed since (a `git pull`, another editor), the backup is moved to
   `backup/stale/` with a warning and never offered or deleted automatically.
