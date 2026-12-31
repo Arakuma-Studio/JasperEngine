@@ -4,8 +4,11 @@
 // T5 AC2, AC3, AC5, AC21, AC24, AC30, AC43: FoliageSystem without a GPU
 
 #include "FoliageTestSupport.h"
+#include "component/CameraComponent.h"
+#include "component/MeshComponent.h"
 #include "component/Transform.h"
 #include "component/TerrainComponent.h"
+#include "device/Device.h"
 
 #include "io/AssetIOService.h"
 #include "jobs/JobSystem.h"
@@ -22,6 +25,148 @@ using namespace jasperengine;
 using namespace jasperengine::terraincore;
 
 using namespace foliagetest;
+
+// A phone's or a browser's caps on a computer
+struct SimulatedPlatform {
+    explicit SimulatedPlatform(Platform platform) {
+        DeviceSimulation simulation;
+        simulation.platform = platform;
+        Device::setSimulation(simulation);
+    }
+    ~SimulatedPlatform() { Device::setSimulation(DeviceSimulation()); }
+};
+
+// The camera sees 90 degrees around a direction in XZ, as a drawn frame leaves its planes
+void lookAlong(FoliageFixture& fixture, float yaw) {
+    const Vector3 eye = fixture.scene->getComponent<Transform>(fixture.camera->getEntity()).worldPosition;
+    CameraComponent& camera = fixture.scene->getComponent<CameraComponent>(fixture.camera->getEntity());
+    camera.farClip = 1000.0f;
+    const auto plane = [&](FrustumPlane which, const Vector3& normal, const Vector3& point) {
+        camera.frustumPlanes[which] = Plane(normal.x, normal.y, normal.z, -normal.dotProduct(point));
+    };
+    const auto toward = [](float angle) { return Vector3(std::sin(angle), 0.0f, std::cos(angle)); };
+    const float quarter = 0.785398f;
+    plane(FRUSTUM_PLANE_NEAR, toward(yaw), eye);
+    plane(FRUSTUM_PLANE_FAR, toward(yaw) * -1.0f, eye + toward(yaw) * camera.farClip);
+    plane(FRUSTUM_PLANE_LEFT, toward(yaw + quarter), eye);
+    plane(FRUSTUM_PLANE_RIGHT, toward(yaw - quarter), eye);
+    plane(FRUSTUM_PLANE_TOP, Vector3(0.0f, -1.0f, 0.0f), Vector3(0.0f, 1000.0f, 0.0f));
+    plane(FRUSTUM_PLANE_BOTTOM, Vector3(0.0f, 1.0f, 0.0f), Vector3(0.0f, -1000.0f, 0.0f));
+}
+
+uint64_t detailsSeen(FoliageFixture& fixture, FoliageViewList& list) {
+    for (const Entity prototype : fixture.foliage->getEntities(fixture.entity)) fixture.scene->getComponent<MeshComponent>(prototype).loaded = true;
+    const CameraComponent& camera = fixture.scene->getComponent<CameraComponent>(fixture.camera->getEntity());
+    FoliageViewRequest request;
+    request.planes = camera.frustumPlanes;
+    request.farClip = camera.farClip;
+    request.eye = fixture.scene->getComponent<Transform>(fixture.camera->getEntity()).worldPosition;
+    request.main = true;
+    fixture.foliage->buildView(list, request);
+    return list.detailVisible;
+}
+
+TEST(FoliageSystemCore, SeenCellsFillBeforeTheRest) {
+    // counted in cells, not frames: the main thread's 0.5 ms does not change the order
+    const SimulatedPlatform web(Platform::Web);
+    constexpr float REACH = 56.0f;
+    const auto secondLayer = [](FoliageFixture& fixture) {
+        TerrainFoliageLayer layer = fixture.terrain().foliageLayers[0];
+        layer.seed = 8;
+        fixture.terrain().foliageLayers.push_back(layer);
+    };
+    FoliageViewList list;
+    FoliageFixture full(REACH);
+    secondLayer(full);
+    lookAlong(full, 0.0f);
+    full.settle();
+    const uint64_t seen = detailsSeen(full, list);
+    const uint32_t cells = full.foliage->getStats(full.entity).detailCellsPlaced;
+    ASSERT_GT(seen, 0u);
+
+    FoliageFixture filling(REACH);
+    secondLayer(filling);
+    lookAlong(filling, 0.0f);
+    // the meshes load first, so a cell counts as seen as soon as it is placed
+    filling.terrain().foliageLayers[0].drawDistance = 0.0f;
+    filling.terrain().foliageLayers[1].drawDistance = 0.0f;
+    filling.settle();
+    filling.terrain().foliageLayers[0].drawDistance = REACH;
+    filling.terrain().foliageLayers[1].drawDistance = REACH;
+
+    uint32_t placed = 0;
+    int miscounted = 0;
+    for (int i = 0; i < FoliageFixture::SETTLE_FRAMES; i++) {
+        filling.frame();
+        const FoliageStats& stats = filling.foliage->getStats(filling.entity);
+        placed = stats.detailCellsPlaced;
+        // every cell that waits is counted, once the first update that had the time has counted them
+        if (placed && placed + stats.pendingCells != cells) miscounted++;
+        if (detailsSeen(filling, list) == seen) break;
+        filling.foliage->waitForJobs();
+    }
+    EXPECT_EQ(detailsSeen(filling, list), seen);
+    EXPECT_EQ(miscounted, 0) << "frames whose pending cells were not the ones left";
+    // a quarter of the ring is in view, and the cells its edges cross
+    EXPECT_LE(placed, cells * 45 / 100) << "of " << cells << " cells";
+}
+
+TEST(FoliageSystemCore, CellsAheadOfTheMotionFillFirst) {
+    // the camera looks along Z and moves along -X: neither side is in view, one is where it
+    // goes (the ring reaches a cell farther to that side, so distance alone fills the other one first)
+    const SimulatedPlatform web(Platform::Web);
+    FoliageFixture fixture(40.0f, 30.0f, 0.0f);
+    fixture.terrain().foliageLayers[0].drawDistance = 0.0f;
+    fixture.settle();
+    for (int i = 0; i < 30; i++) {
+        fixture.setCamera(30.0f - static_cast<float>(i + 1), 0.0f);
+        lookAlong(fixture, 0.0f);
+        fixture.frame();
+    }
+    fixture.terrain().foliageLayers[0].drawDistance = 40.0f;
+    const auto around = [&](float x) { return fixture.foliage->getInstancesInRadius(fixture.entity, Vector3(x, 0.0f, -12.0f), 8.0f, 1).size(); };
+    for (int i = 0; i < FoliageFixture::SETTLE_FRAMES && around(-20.0f) == 0; i++) {
+        ASSERT_EQ(around(20.0f), 0u) << "behind the motion before ahead of it";
+        fixture.frame();
+        fixture.foliage->waitForJobs();
+    }
+    EXPECT_GT(around(-20.0f), 0u);
+    EXPECT_EQ(around(20.0f), 0u);
+}
+
+TEST(FoliageTreesCore, SeenCellsAreBuiltBeforeTheRest) {
+    // 16 cells of 2,000 trees: more than one frame's budget
+    FoliageFixture fixture;
+    fixture.terrain().foliageLayers.clear();
+    std::vector<TreeRecord> added;
+    for (int i = 0; i < 32000; i++) added.push_back(treeAt((detHash01(i, 0, 5u) - 0.5f) * WORLD, (detHash01(i, 1, 5u) - 0.5f) * WORLD, 5));
+    lookAlong(fixture, 0.785398f);
+    withTrees(fixture, {});
+    TreeDelta delta;
+    fixture.foliage->getOrCreateTreeStore(fixture.entity)->apply({}, added, {}, &delta);
+    fixture.foliage->treesChanged(fixture.entity, delta);
+
+    // from the middle, along +X +Z: that quarter is seen whole and the opposite one not at all
+    int partial = 0;
+    for (int i = 0; i < FoliageFixture::SETTLE_FRAMES; i++) {
+        fixture.frame();
+        size_t seenLeft = 4, behind = 0;
+        fixture.foliage->forEachResidentCell(fixture.entity, [&](int x, int z, std::span<const FoliageInstance> instances, std::span<const uint32_t>) {
+            if (instances.empty()) return;
+            if (x >= 0 && z >= 0) seenLeft--;
+            if (x < -1 && z < -1) behind++;
+        });
+        if (seenLeft) {
+            partial++;
+            EXPECT_EQ(behind, 0u) << "frame " << i;
+        }
+        if (!fixture.foliage->hasPendingUpdates()) break;
+        fixture.foliage->waitForJobs();
+        terrainworldtest::drainTerrainJobs();
+    }
+    EXPECT_FALSE(fixture.foliage->hasPendingUpdates());
+    EXPECT_GT(partial, 0) << "every cell was built in one frame: nothing was ordered";
+}
 
 TEST(FoliageSystemCore, SameHashWithZeroOneAndFourWorkers) {
     uint64_t hashes[3] = {0, 0, 0};

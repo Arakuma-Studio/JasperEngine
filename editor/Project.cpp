@@ -4621,6 +4621,8 @@ void editor::Project::resetPlayAudio(bool starting) const{
     // AudioListener.volume / AudioSystem.globalVolume: SoLoud's global volume, which the editor's
     // preview and the next Play hear too
     AudioSystem::setGlobalVolume(1.0f);
+    // and AudioSystem.outputOffset, a player's calibration
+    AudioSystem::setOutputOffset(0.0);
     AudioMixer::setMasterPaused(false);
     AudioMixer::resetRuntime(starting);
     if (starting) AudioMixer::loadRemembered();
@@ -4695,6 +4697,19 @@ void editor::ProjectSettings::setSaveGameSettings(const SaveGameSettings& settin
     if (changed && impl->modelLoaded){
         facade().cook().markGeneratedSourcesDirty();
     }
+}
+
+const std::string& editor::ProjectSettings::getSaveFolderId() const{
+    return impl->saveFolderId;
+}
+
+bool editor::ProjectSettings::isSaveFolderFromName() const{
+    return impl->saveFolderFromName;
+}
+
+void editor::ProjectSettings::setSaveFolderId(const std::string& id, bool fromName){
+    impl->saveFolderId = id;
+    impl->saveFolderFromName = fromName && !id.empty();
 }
 
 const editor::ShaderCreationProjectSettings& editor::ProjectShaders::getShaderCreationSettings() const{
@@ -8030,6 +8045,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().settings().setVfxReduceFlashing(ProjectSettings::defaultVfxReduceFlashing);
     facade().shaders().setShaderCreationSettings(ShaderCreationProjectSettings());
     facade().settings().setSaveGameSettings(SaveGameSettings());
+    facade().settings().setSaveFolderId("");
     windowMode = ProjectSettings::defaultWindowMode;
     windowWidth = ProjectSettings::defaultWindowWidth;
     windowHeight = ProjectSettings::defaultWindowHeight;
@@ -9054,6 +9070,57 @@ void editor::Project::keepProjectFile() {
     }
 }
 
+namespace {
+
+    // project.yaml's text with these lines added at its end, every other byte as it was; empty when the file has a
+    // form (a flow map, one of the keys already there) they cannot be added to
+    std::string withRootKeys(const std::string& text, const std::vector<std::pair<std::string, std::string>>& added) {
+        std::string out = text;
+        if (!out.empty() && out.back() != '\n') out += '\n';
+        for (const auto& [key, value] : added) out += key + ": " + value + "\n";
+        try {
+            const YAML::Node before = YAML::Load(text);
+            const YAML::Node after = YAML::Load(out);
+            bool good = after.IsMap() && after.size() == before.size() + added.size();
+            for (const auto& [key, value] : added) good = good && !before[key] && after[key].as<std::string>("") == YAML::Load(value).as<std::string>();
+            if (good) return out;
+        } catch (const YAML::Exception&) {
+        }
+        return std::string();
+    }
+
+}
+
+bool editor::Project::storeSaveFolderId(const std::string& id, bool fromName) {
+    settings().setSaveFolderId(id, fromName);
+    if (impl->projectPath.empty() || impl->settingsSnapshot) return false;
+    const fs::path file = impl->projectPath / "project.yaml";
+    const std::string kept = "The save folder \"" + id + "\" is not in project.yaml yet, so a later change of the identifier or the name "
+                             "would give the game another one: save the project (File > Save Project). ";
+    std::string text;
+    if (isProjectFileReplaced() || !DocumentFiles::readBytes(file, text)) {
+        Out::warning("%s", (kept + "Another program changed the file, or it cannot be read.").c_str());
+        return false;
+    }
+    text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
+    std::vector<std::pair<std::string, std::string>> added = {{"saveFolder", "\"" + id + "\""}};
+    if (fromName) added.emplace_back("saveFolderFromName", "true");
+    text = withRootKeys(text, added);
+    if (text.empty()) {
+        Out::warning("%s", (kept + "No line can be added to it.").c_str());
+        return false;
+    }
+    // the editor's own project.yaml, as saveProjectFile writes it
+    safewrite::EditorInternal ownProjectFile(file);
+    const io::WriteResult written = DocumentFiles::write(file, FileUtils::withLineEndings(file, text));
+    if (!written.ok()) {
+        Out::warning("%s", (kept + written.message).c_str());
+        return false;
+    }
+    impl->projectFileSha1 = projectYamlSha1(text);
+    return true;
+}
+
 bool editor::Project::Impl::refuseReplacedProjectFile() {
     if (!facade().isProjectFileReplaced()) {
         return false;
@@ -9377,6 +9444,12 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
         }
 
         impl->projectPath = path;
+        // the copy may become another game, whose players' saves have no place in this one's folder
+        if (const std::string folder = settings().getSaveFolderId(); !folder.empty()) {
+            settings().setSaveFolderId("");
+            Out::info("The copy has no Save Folder yet: its first desktop build names one. If it is still the same game, set Project Settings > "
+                      "Player > Saved Data > Save Folder to \"%s\", where its players' saves are.", folder.c_str());
+        }
         // the copy's project.yaml, which this session has not read
         impl->projectFileSha1.clear();
         refreshTrustedRoots();

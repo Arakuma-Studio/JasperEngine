@@ -29,6 +29,8 @@ struct InputDeviceInfo {
     // sticks and an A button: connected from the moment it is there. Any other device (a fingerprint
     // reader that calls itself a gamepad) takes a slot only once it sends a gamepad's event.
     bool controller = false;
+    // its maker's USB number, 0 when Android does not know it
+    int32_t vendor = 0;
 };
 
 class GamepadSlots {
@@ -97,7 +99,8 @@ public:
             pad.axes[D_GAMEPAD_AXIS_LEFT_TRIGGER] = -1.0f;
             pad.axes[D_GAMEPAD_AXIS_RIGHT_TRIGGER] = -1.0f;
             const InputDeviceInfo* device = findPresent(deviceId);
-            Engine::systemGamepadConnect(slot, device && !device->name.empty() ? device->name : "Gamepad");
+            Engine::systemGamepadConnect(slot, device && !device->name.empty() ? device->name : "Gamepad",
+                                         device ? device->vendor : 0);
             return slot;
         }
         return -1;

@@ -5,9 +5,11 @@
 
 #include "System.h"
 #include "AppSettings.h"
+#include "device/Device.h"
 #include "math/EdgeInsets.h"
 #include "math/Rect.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -40,11 +42,19 @@ namespace jasperengine::editor {
         bool homeIndicator;          // the iOS bar at the bottom
         bool supportsUpsideDown;     // iPhones with a notch do not turn upside down
         const char* model;           // System.getDeviceModel() in Play
+        const char* gpu;             // as its driver names it: what the Device Tier is detected from
     };
 
     const std::vector<DeviceProfile>& deviceProfiles();
     // whose quality defaults the device takes: iOS or Android
     jasperengine::Platform profilePlatform(const DeviceProfile& profile);
+    // the Device Tier the phone detects at startup (Device::detectTier); none for the Custom device
+    std::optional<DeviceTier> profileTier(const DeviceProfile& profile);
+    // What Play simulates for the Game view's choices (device: the simulated phone, or nullptr). The
+    // platform: the one chosen, else the phone's, else none. The tier: the one chosen, else the one an
+    // exported game would apply there without a detected GPU: the project's Forced Tier of that platform,
+    // else the phone's own; none on this computer without a Forced Tier
+    DeviceSimulation gameViewSimulation(const GameViewSettings& settings, const DeviceProfile* device, const DeviceSettings& project);
     // nullptr when there is no profile of that id; "custom" is the Custom device
     const DeviceProfile* findDeviceProfile(const std::string& id);
     // the Custom device's profile (id "custom"), as last set: the Game view's CustomDeviceSettings

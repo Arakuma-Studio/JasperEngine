@@ -41,6 +41,9 @@ namespace jasperengine::editor {
         static std::string formatBytes(uint64_t bytes);
         // problems `--check` and `check` fail on: failed cooks and R2 / R6 warnings
         static std::vector<std::string> problems(const std::vector<TextureReportRow>& rows);
+        // what an Android build of these cooks without the ETC2 Fallback costs a device with no
+        // ASTC, for the build's notes; "" when nothing is cooked to ASTC
+        static std::string astcOnlyNote(const std::vector<TextureReportRow>& rows);
     };
 
 }

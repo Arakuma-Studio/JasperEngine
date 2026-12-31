@@ -15,7 +15,8 @@ namespace jasperengine{
     // GameObject is beyond Simulation Distance from every simulation focus, or over ground that is
     // not loaded, its scripts' update callbacks are skipped, its Animator stops and its dynamic
     // bodies freeze (kinematic, in place); between Reduced Rate Distance and Simulation Distance its
-    // scripts' onUpdate and onPostUpdate run every Reduced Update Interval frames. It applies to
+    // scripts' onUpdate and onPostUpdate run every Reduced Update Interval frames, or every Reduced
+    // Update Seconds. It applies to
     // the GameObject and the descendants whose nearest Simulation Culling is this one. Evaluated by
     // CullingSystem while the scene runs; a disabled component is Full and acts on nothing.
     struct SimulationCullingComponent{
@@ -24,6 +25,7 @@ namespace jasperengine{
         float simulationDistance = 64.0f;   // metres from the nearest focus to the bounds' surface
         float reducedRateDistance = 0.0f;   // 0: no reduced band
         int reducedUpdateInterval = 4;      // frames, 2..60
+        float reducedUpdateSeconds = 0.0f;  // the interval in game time, the same at any frame rate; 0: the frames above
         float hysteresis = 2.0f;            // metres past an edge before moving outward
         float boundsRadius = 0.0f;          // 0: the rendered or collider bounds when it starts, else 0.5 m
         bool simulateWhenVisible = true;    // a visible GameObject beyond the distance is Reduced (Full without a band)

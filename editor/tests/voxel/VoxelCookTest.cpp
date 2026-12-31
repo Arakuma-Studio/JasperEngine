@@ -5,6 +5,8 @@
 
 #include "cook/VoxelVolumeCook.h"
 
+#include "VoxelTestScene.h"
+
 #include "Exporter.h"
 #include "Project.h"
 #include "Scene.h"
@@ -65,19 +67,7 @@ using namespace jasperengine::editor::cook;
     std::vector<uint8_t> noisyFile() {
         voxel::Store noisy(desc(128, 32, 128));
         noisy.setBase(voxel::makeEmptyBase());
-        uint32_t random = 1;
-        std::vector<int16_t> sdf(voxel::BLOCK_SAMPLES);
-        std::vector<uint16_t> material(voxel::BLOCK_SAMPLES);
-        for (int block = 0; block < 8 * 2 * 8; block++) {
-            for (int i = 0; i < voxel::BLOCK_SAMPLES; i++) {
-                random = random * 1664525u + 1013904223u;
-                sdf[i] = static_cast<int16_t>(random >> 16);
-                material[i] = static_cast<uint16_t>(random >> 8);
-            }
-            voxel::BlockContent content;
-            content.data = voxel::BlockData::create(sdf.data(), material.data());
-            noisy.writeBlock(voxel::BlockKey{0, block % 8, block / 64, block / 8 % 8}, content);
-        }
+        voxeltest::fillWithNoise(noisy);
         voxel::SaveOptions save;
         save.slotCount = 1;
         save.generatorJson = voxel::generatorToJson(voxel::GeneratorDesc());
@@ -148,7 +138,6 @@ TEST(VoxelExport, OversizeFailsNamingTarget) {
     EXPECT_TRUE(cookVoxelVolume(file, "caves/big.voxelvolume", source, cooked, error)) << error;
 }
 
-// the settings never raise a limit
 // a volume the target's game refuses to load for its memory ships with a warning: a game that is out
 // already with such a volume can still be built
 TEST(VoxelExport, AVolumeOverTheTargetsMemoryIsAWarning) {
@@ -204,6 +193,7 @@ TEST(VoxelExport, TheBuildGoesOnWithTheMemoryWarning) {
     editor::test::closeProject(project);
 }
 
+// the settings never raise a limit
 TEST(VoxelExport, SettingsOnlyLowerLimits) {
     VoxelProjectSettings settings;
     settings.maxDimension = 2048;

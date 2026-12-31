@@ -29,6 +29,7 @@ namespace {
 
     struct MicrophoneState {
         bool declared = false;
+        bool voiceProcessing = false;
         // the platform's, or the test's (setBackendForTesting, feedTestSource) until shutdown
         std::unique_ptr<MicrophoneBackend> backend;
         MicrophoneBuffer buffer;
@@ -188,6 +189,14 @@ void Microphone::setDeclared(bool declared){
 
 bool Microphone::isDeclared(){
     return microphoneState().declared;
+}
+
+void Microphone::setVoiceProcessing(bool enabled){
+    microphoneState().voiceProcessing = enabled;
+}
+
+bool Microphone::isVoiceProcessing(){
+    return microphoneState().voiceProcessing;
 }
 
 MicrophonePermission Microphone::getPermission(){
