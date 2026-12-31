@@ -7,7 +7,9 @@
 #include "util/FileUtils.h"
 #include "util/ContentHash.h"
 #include "util/PngWriter.h"
-#include "pool/TextureDataPool.h"
+#include "asset/AssetFileWrite.h"
+#include "texture/TextureData.h"
+#include "stb_image.h"
 #include "stb_image_write.h"
 
 #include <algorithm>
@@ -27,11 +29,18 @@ TerrainMapFileWriter& TerrainMapFileWriter::get(){
 }
 
 void TerrainMapFileWriter::enqueue(const fs::path& path, int width, int height, int channels, int bytesPerChannel, std::vector<unsigned char> pixels,
-                                   const fs::path& root){
+                                   const fs::path& root, Reshape reshape){
     std::unique_lock<std::mutex> lock(mutex);
-    failedJobs.erase(path.string());  // superseded by newer pixels
-    refusedJobs.erase(path.string());
+    // what older pixels still waiting were allowed goes on: the file is as it was before them
+    for (auto* waiting : {&failedJobs, &refusedJobs}){
+        const auto older = waiting->find(path.string());
+        if (older == waiting->end()) continue;
+        reshape = std::max(reshape, older->second.reshape);
+        waiting->erase(older);  // superseded by newer pixels
+    }
+    if (keptOver.erase(path.string())) reshape = Reshape::Any;
     Job& job = jobs[path.string()];
+    job.reshape = std::max(job.reshape, reshape);
     job.width = width;
     job.height = height;
     job.channels = channels;
@@ -50,21 +59,15 @@ namespace {
                data.getSize() == map.pixels.size() && std::equal(map.pixels.begin(), map.pixels.end(), pixels);
     }
 
-    // The bytes still give the pixels the editor loaded: decoded as they are, or as the pool does (the
-    // map's import settings)
+    // The bytes still give the pixels the editor loaded. A map loads as its file holds it: pixels its
+    // import settings made of the file are not the file's, and are not written over it
     bool decodesToLoadedMap(std::span<const uint8_t> bytes, const TerrainMapFileWriter::LoadedMap& map) {
         TextureData plain;
         std::vector<unsigned char> copy(bytes.begin(), bytes.end());
-        if (plain.loadTextureFromMemory(copy.data(), static_cast<unsigned int>(copy.size()))) {
-            plain.setDataOwned(true);
-            if (sameTerrainPixels(plain, map)) return true;
-        }
-        try {
-            const std::shared_ptr<std::array<TextureData, 6>> pooled = TextureDataPool::shareDecoded(TextureDataPool::decodeBytes(map.assetPath, bytes));
-            return sameTerrainPixels(pooled->at(0), map);
-        } catch (const std::exception&) {
-            return false;   // it does not decode any more: not the file the map was loaded from
-        }
+        // (one that does not decode any more is not the file the map was loaded from)
+        if (!plain.loadTextureFromMemory(copy.data(), static_cast<unsigned int>(copy.size()))) return false;
+        plain.setDataOwned(true);
+        return sameTerrainPixels(plain, map);
     }
 
 }
@@ -81,11 +84,21 @@ void TerrainMapFileWriter::noteLoaded(const std::string& path, LoadedMap map){
     loadedMaps[path] = std::move(loaded);
 }
 
-void TerrainMapFileWriter::noteFile(const std::string& path, std::span<const uint8_t> bytes){
+void TerrainMapFileWriter::noteFile(const std::string& path, std::span<const uint8_t> bytes, bool keepMine){
     const uint64_t hash = hashContent64(bytes.data(), bytes.size());
     std::unique_lock<std::mutex> lock(mutex);
     fileHashes[path] = hash;
     loadedMaps.erase(path);
+    if (keepMine){
+        bool waiting = false;
+        for (auto* writes : {&jobs, &failedJobs, &refusedJobs}){
+            const auto write = writes->find(path);
+            if (write == writes->end()) continue;
+            write->second.reshape = Reshape::Any;
+            waiting = true;
+        }
+        if (!waiting) keptOver.insert(path);
+    }
     const auto refused = refusedJobs.find(path);
     if (refused == refusedJobs.end()) return;
     jobs.try_emplace(path, std::move(refused->second));
@@ -104,6 +117,7 @@ void TerrainMapFileWriter::noteRead(const std::string& path, std::span<const uin
 bool TerrainMapFileWriter::releaseLocked(const std::string& path){
     // (a write that failed is tried again, on the file as it was known)
     if (jobs.count(path) || failedJobs.count(path) || writingPath == path) return false;
+    keptOver.erase(path);
     fileHashes.erase(path);
     loadedMaps.erase(path);
     return refusedJobs.erase(path) > 0;
@@ -134,6 +148,7 @@ void TerrainMapFileWriter::forget(const std::string& path){
     condition.wait(lock, [&]{ return writingPath != path; });
     failedJobs.erase(path);
     refusedJobs.erase(path);
+    keptOver.erase(path);
     fileHashes.erase(path);
     loadedMaps.erase(path);
 }
@@ -242,7 +257,31 @@ TerrainMapFileWriter::~TerrainMapFileWriter(){
     }
 }
 
-EditedAssetFiles::Written TerrainMapFileWriter::writeJob(const std::string& path, const Job& job){
+std::string TerrainMapFileWriter::reshapeRefusal(const std::string& path, const Job& job){
+    std::error_code ec;
+    std::string bytes;
+    if (job.reshape == Reshape::Any || !fs::is_regular_file(fs::path(path), ec) || !assetio::readFile(fs::path(path), bytes)) return std::string();
+    const std::span<const uint8_t> content(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
+    // (one another program changed is asked about by the write itself)
+    int width = 0, height = 0, channels = 0;
+    const int length = static_cast<int>(content.size());
+    if (!asRead(path)(content) || !stbi_info_from_memory(content.data(), length, &width, &height, &channels)) return std::string();
+    const int bytesPerChannel = stbi_is_16_bit_from_memory(content.data(), length) ? 2 : 1;
+    const bool channelsGo = job.channels < channels && job.reshape != Reshape::Format;
+    if (job.width == width && job.height == height && job.bytesPerChannel >= bytesPerChannel && !channelsGo) return std::string();
+    const auto describe = [](int w, int h, int bytes, int c){
+        return std::to_string(w) + " x " + std::to_string(h) + ", " + std::to_string(bytes * 8) + " bits, " + std::to_string(c) + (c == 1 ? " channel" : " channels");
+    };
+    return "the edited map is " + describe(job.width, job.height, job.bytesPerChannel, job.channels) + " and its file is " +
+           describe(width, height, bytesPerChannel, channels) + ". An edit does not change that: the file was left as it is";
+}
+
+EditedAssetFiles::Written TerrainMapFileWriter::writeJob(const std::string& path, const Job& job, std::string* refusal){
+    if (const std::string why = reshapeRefusal(path, job); !why.empty()){
+        std::fprintf(stderr, "[ERROR] Terrain map %s not written: %s\n", path.c_str(), why.c_str());
+        if (refusal) *refusal = why;
+        return EditedAssetFiles::Written::Failed;
+    }
     // encoded in memory, then written: beneath the job's root when it has one (the queuing
     // thread's write scope), else as a plain replace-by-rename
     std::string bytes;
@@ -308,15 +347,20 @@ bool TerrainMapFileWriter::drainLocked(std::unique_lock<std::mutex>& lock){
         writingPath = path;
         lock.unlock();
 
-        const EditedAssetFiles::Written written = writeJob(path, job);
-        if (written == EditedAssetFiles::Written::Failed){
+        std::string refusal;
+        const EditedAssetFiles::Written written = writeJob(path, job, &refusal);
+        if (!refusal.empty()){
+            Out::error("Terrain map \"%s\" not saved: %s.", path.c_str(), refusal.c_str());
+        }else if (written == EditedAssetFiles::Written::Failed){
             // Out marshals to the main thread when called from a worker.
             Out::error("Failed to write terrain map %s — the edit is kept in memory and the write will be retried on the next save", path.c_str());
         }
 
         lock.lock();
-        if (written != EditedAssetFiles::Written::Yes && jobs.find(path) == jobs.end()){
-            (written == EditedAssetFiles::Written::Changed ? refusedJobs : failedJobs)[path] = std::move(job);
+        if (written != EditedAssetFiles::Written::Yes){
+            const auto newer = jobs.find(path);
+            if (newer == jobs.end()) (written == EditedAssetFiles::Written::Changed ? refusedJobs : failedJobs)[path] = std::move(job);
+            else newer->second.reshape = std::max(newer->second.reshape, job.reshape);
         }
         writingPath.clear();
         condition.notify_all();
