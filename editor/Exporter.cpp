@@ -160,6 +160,7 @@
 
 #include "microphone_session_ios.h"
 #include "asset/MissingAssetTracker.h"
+#include "ProjectNotices.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
@@ -5677,7 +5678,7 @@ void editor::Exporter::warnSwitchedOffModules() {
     }
 }
 
-void editor::Exporter::warnSolidWebCanvas() {
+void editor::Exporter::noteWebSettings() {
     // (a source export for GLES3 / WebGL2 only is the web's)
     const bool web = config.mode == ExportMode::Web || (config.mode == ExportMode::Player && config.platform == BuildPlatform::Web) ||
                      (config.mode == ExportMode::SourceCode && config.selectedBackends == std::set<ShaderBackend>{ShaderBackend::GLES3});
@@ -5687,6 +5688,8 @@ void editor::Exporter::warnSolidWebCanvas() {
         if (scene.scene && scene.inBuild && shipsScene(scene.id) && scene.scene->getBackgroundColor().w < 1.0f) seeThrough.push_back(scene.name);
     const std::string notice = webSolidCanvasNotice(settings->settings().getWebProjectSettings(), seeThrough);
     if (!notice.empty()) warn("W-WEB-CANVAS-SOLID", notice);
+    for (const std::string& id : webNoticesToRaise(project->settings().getWebProjectSettings(), !seeThrough.empty()))
+        project->getNotices().raise(*project, id);
 }
 
 bool editor::Exporter::isShippedShaderSource(const fs::path& path, bool runtimeShaders) {
@@ -6712,6 +6715,12 @@ std::string editor::Exporter::webSettingsScript(const WebProjectSettings& web) {
     std::string values;
     if (web.transparentCanvas.value_or(false)) values += "transparentCanvas: true";
     return values.empty() ? std::string() : "<script>window.jasperengineWeb = {" + values + "};</script>\n";
+}
+
+std::vector<std::string> editor::Exporter::webNoticesToRaise(const WebProjectSettings& web, bool seeThroughScenes) {
+    std::vector<std::string> ids;
+    if (!web.transparentCanvas && seeThroughScenes) ids.push_back("web-canvas-solid");
+    return ids;
 }
 
 std::string editor::Exporter::webSolidCanvasNotice(const WebProjectSettings& web, const std::vector<std::string>& seeThroughScenes) {

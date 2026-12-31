@@ -8,15 +8,18 @@
 #include "Workspace.h"
 #include "command/CommandHistory.h"
 #include "command/type/DeviceSettingsCmd.h"
+#include "command/type/ProjectSettingsValuesCmd.h"
 #include "device/DeviceSettings.h"
 #include "io/AtomicFile.h"
 #include "mcp/McpValues.h"
 #include "project/ProjectSettings.h"
+#include "settings/SettingsRegistry.h"
 #include "util/FileUtils.h"
 
 #include <algorithm>
 #include <exception>
 #include <list>
+#include <optional>
 #include <system_error>
 
 namespace fs = std::filesystem;
@@ -85,9 +88,33 @@ namespace {
         return notice;
     }
 
+    // The button turns a web setting on that the project never chose (Exporter::webNoticesToRaise)
+    ProjectNotice webSetting(const std::string& id, const std::string& key, std::optional<bool> WebProjectSettings::* field) {
+        ProjectNotice notice;
+        notice.id = id;
+        notice.setting = key;
+        notice.pending = [field](const Project& project, const mcp::Json&) {
+            return !(project.settings().getWebProjectSettings().*field).value_or(false);
+        };
+        notice.restore = [key](Project& project, const mcp::Json&) {
+            const SettingRow* row = SettingsRegistry::get().find(key);
+            project.getProjectCommandHistory()->addCommandNoMerge(
+                new ProjectSettingsValuesCmd(&project, {{key, true}}, "Turn On " + (row ? row->label : key)));
+        };
+        return notice;
+    }
+
+    ProjectNotice webCanvasSolid() {
+        ProjectNotice notice = webSetting("web-canvas-solid", "web.transparent_canvas", &WebProjectSettings::transparentCanvas);
+        notice.text = "The web game is now solid, as in Play: the page no longer shows through where a scene's background colour has an alpha below 1.";
+        notice.details = "Turns on Transparent Canvas: the page shows through the background again, as in this project's earlier web builds. One undo step.";
+        notice.button = "Show The Page";
+        return notice;
+    }
+
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
-        static std::list<ProjectNotice> table = {deviceQualityOff()};
+        static std::list<ProjectNotice> table = {deviceQualityOff(), webCanvasSolid()};
         return table;
     }
 
