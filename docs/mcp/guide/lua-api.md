@@ -1107,7 +1107,8 @@ the last copy or paste), `getDirSeparator()`, `getAssetPath()`, `getUserDataPath
 
 `setWindowSize(w, h)` takes screen pixels on Windows and Linux (`Screen.width` / `height`'s) and points
 on macOS. A window size menu passes `true` third: the size at 100% display scaling, as Project Settings'
-Default Screen Width and Height, the same apparent size on every desktop. To save the window's
+Default Screen Width and Height, the same apparent size on every desktop. It is not limited to the
+screen: at 200% a large size can be larger than it. To save the window's
 size, keep `Screen.width / Screen.uiScale` and give it back with `true`.
 
 Platform services ([platform-services.md](platform-services.md) has the per-platform details):

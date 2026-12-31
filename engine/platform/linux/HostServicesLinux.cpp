@@ -173,7 +173,7 @@ NetworkReachability HostServices::internetReachability(){
 
 namespace {
     // Xft.dpi, the font dpi GNOME, KDE and xrdb set for the display's scaling; 0 when unset
-    float desktopFontDpi(Display* display){
+    float readFontDpi(Display* display){
         XrmInitialize();
         const char* resources = XResourceManagerString(display);
         XrmDatabase database = resources ? XrmGetStringDatabase(resources) : nullptr;
@@ -186,6 +186,13 @@ namespace {
         }
         XrmDestroyDatabase(database);
         return dpi > 0.0f ? dpi : 0.0f;
+    }
+
+    // read once: Xlib keeps the resources it got when the display was opened, and a script may ask
+    // every frame
+    float desktopFontDpi(Display* display){
+        static const float dpi = readFontDpi(display);
+        return dpi;
     }
 }
 

@@ -1249,6 +1249,26 @@ TEST_F(PlatformServicesTest, ALogicalWindowSizeFollowsTheDisplayScaling) {
     EXPECT_EQ(system.windowSizes, expected);
 }
 
+// the first window on Linux: a big project on a small screen at 200% opened past the screen's edges
+TEST(PlatformRulesTest, AWindowIsEnlargedOnlyAsFarAsItFits) {
+    struct Case { const char* what; int width, height; float scale; int availableWidth, availableHeight; int expectedWidth, expectedHeight; };
+    const Case cases[] = {
+        {"fits", 1280, 720, 2.0f, 2880, 1800, 2560, 1440},
+        {"too wide at 200%", 1920, 1080, 2.0f, 2880, 1800, 2880, 1620},
+        {"too high at 200%", 1920, 1080, 2.0f, 3840, 2100, 3733, 2100},
+        {"a portrait project", 720, 1280, 2.0f, 2880, 1800, 1013, 1800},
+        {"larger than the screen at 100%", 1920, 1080, 1.5f, 1366, 768, 1920, 1080},
+        {"higher than the screen at 100%", 800, 1200, 2.0f, 2880, 1000, 800, 1200},
+        {"100%", 1920, 1080, 1.0f, 3840, 2160, 1920, 1080},
+        {"the screen is unknown", 1920, 1080, 2.0f, 0, 0, 3840, 2160},
+    };
+    for (const Case& c : cases) {
+        const PlatformRules::WindowSize size = PlatformRules::scaledWindowSize(c.width, c.height, c.scale, c.availableWidth, c.availableHeight);
+        EXPECT_EQ(size.width, c.expectedWidth) << c.what;
+        EXPECT_EQ(size.height, c.expectedHeight) << c.what;
+    }
+}
+
 TEST(EditorPlatform, SimulatedDeviceTurnsForTheGamesRequests) {
     Project project;
     editor::Platform platform(&project);
