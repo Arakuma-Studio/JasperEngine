@@ -1584,8 +1584,9 @@ void editor::Exporter::runExport() {
     if (!loadAndCookAllScenes()) return;
     warnScriptShaderVariants();
     if (!checkMissingAssets()) return;
-    if (!checkShaderBudgets()) return;
     resolveShaderKeys();
+    // (after the list: it draws open scenes, and what only a drawn scene has counts as a doubt there)
+    if (!checkShaderBudgets()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!planAssetStripping()) return;
     warnAssetNameSpelling();
