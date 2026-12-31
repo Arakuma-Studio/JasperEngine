@@ -508,6 +508,9 @@ namespace jasperengine::editor {
         std::vector<ModuleEvidence> scriptShaderNeeds;
         // the scenes and prefabs whose components need a module the project's switches turn off
         std::vector<ModuleEvidence> switchedOffContent;
+        // The build keeps the runtime shader compiler for what its shader list cannot be sure of: `where`
+        // draws `what`. Nothing when Runtime Shader Compilation is off or the build has the compiler anyway
+        void keepShaderCompiler(const std::string& where, const std::string& what);
         // the prebuilt build's player: the smallest installed variant with every needed module
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones

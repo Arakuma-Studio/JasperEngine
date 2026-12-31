@@ -191,6 +191,19 @@ namespace jasperengine::editor {
             return exporter.config.selectedShaderKeys;
         }
 
+        // the modules a Compile build of `project` compiles in, its scenes loaded and cooked first; the
+        // notes say why
+        static std::vector<std::string> compiledModules(Exporter& exporter, Project* project, const std::filesystem::path& targetDir) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::Desktop;
+            exporter.config.targetDir = targetDir;
+            exporter.resetResult();
+            if (!exporter.loadAndCookAllScenes()) return {exporter.getProgress().errorMessage};
+            exporter.resolveShaderKeys();
+            return exporter.compiledModules();
+        }
+
         // the shader files (targetDir/shaders) and the game.json of a prebuilt player's build of `project`, its
         // scenes loaded and cooked first; of `keys` instead of what the scenes need. The export's error on failure
         static bool cookShaders(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, const std::set<ShaderBackend>& backends,

@@ -1,5 +1,5 @@
 """T5 AC29, AC39: foliage in a built game. A prebuilt player with no runtime shader compiler draws what
-the export collected, grass and trees, from the cooked scene and its tree file."""
+the export collected with the scene closed, grass and trees, from the cooked scene and its tree file."""
 
 from __future__ import annotations
 
@@ -38,6 +38,8 @@ async def test_prebuilt_lite_player_draws_foliage(ed: Editor):
     await ed.call("set_properties", scene=sid, entity=camera, values={"camera": {"target": [0, 8, 0]}})
     await ed.call("save_scene", scene=sid)
     await ed.call("set_project_settings", values={"graphics.runtime_shaders": False})
+    # the build lists its shaders from the file: an open scene would add what it drew here
+    await ed.call("create_scene", name="Empty", type="3d", in_build=False, close_previous=True)
 
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-foliage"

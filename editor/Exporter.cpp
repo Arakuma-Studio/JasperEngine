@@ -1855,9 +1855,11 @@ void editor::Exporter::resolveShaderKeys() {
     if (config.shaderKeysOverride.empty()) {
         waitForDrawnScenes();
     }
+    // variants the list has only because an open scene drew them, or Play once did
+    std::set<ShaderKey> onlySeen;
     std::promise<void> collected;
     auto collectedFuture = collected.get_future();
-    editor::getEditorHost().enqueueMainThreadTask([this, &keys, &deadForks, &collected]() {
+    editor::getEditorHost().enqueueMainThreadTask([this, &keys, &deadForks, &onlySeen, &collected]() {
         try {
             highShadowsAsked = project->shaders().buildAsksForHighShadows();
             if (!config.shaderKeysOverride.empty()) {
@@ -1870,14 +1872,15 @@ void editor::Exporter::resolveShaderKeys() {
                 // keys and, where it is loaded, what its objects were loaded with and what its content needs
                 // now (a save writes no loaded state: ProjectShaders::collectSavedShaderKeys); the bundles'
                 // scenes alone when the build makes bundles (content-bundles R4)
-                project->shaders().collectBuildShaderKeys(keys, &deadForks, bundleCook ? &bundleCook->scenes : nullptr);
+                project->shaders().collectBuildShaderKeys(keys, &deadForks, bundleCook ? &bundleCook->scenes : nullptr, &onlySeen);
             }
             if (bundleCook && !bundleCook->base && config.shaderKeysOverride.empty()) {
                 // what every build ships, the additions and the warm-up list are base's (R4)
                 ShaderVariantCollector::addDirectionalOnlyTwins(keys);
                 for (ShaderKey key : config.shaderExclusions) keys.erase(ShaderPool::normalizeKey(key));
             } else {
-                keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
+                keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks,
+                                                                config.shaderKeysOverride.empty() ? &onlySeen : nullptr);
             }
             collected.set_value();
         } catch (...) {
@@ -1890,7 +1893,25 @@ void editor::Exporter::resolveShaderKeys() {
              " were left out: its files are gone");
     }
 
+    if (!onlySeen.empty()) {
+        const ShaderKey first = *onlySeen.begin();
+        keepShaderCompiler(std::to_string(onlySeen.size()) + " shader variant(s)",
+                           "drawn in the editor and in no scene's own list, " +
+                               getShaderDisplayName(ShaderPool::getShaderTypeFromKey(first), ShaderPool::getPropertiesFromKey(first),
+                                                    ShaderPool::getCustomIdFromKey(first)) +
+                               " among them");
+    }
+
     config.selectedShaderKeys = std::move(keys);
+}
+
+void editor::Exporter::keepShaderCompiler(const std::string& where, const std::string& what) {
+    // (a content bundle runs in a game built apart: its manifest asks for no compiler)
+    if (!moduleUsageKnown || bundleCook || !settings->shaders().isRuntimeShadersEnabled() || moduleUsage.needs("runtimeshaders")) return;
+    moduleUsage.modules.insert("runtimeshaders");
+    moduleUsage.evidence.push_back({"runtimeshaders", where, what});
+    note("The build keeps the runtime shader compiler, which makes it larger: " + where + ": " + what +
+         ". The build's shader list may lack what this draws on another device, and without the compiler it would not be drawn.");
 }
 
 // the project's warm-up list without what this export does not build (false: none, or unreadable,
@@ -3429,6 +3450,13 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 if (config.mode != ExportMode::SourceCode) {
                     moduleUsage = ModuleUsageDetector::analyze(shipped);
                     moduleUsageKnown = true;
+                    for (const ModuleContent& content : shipped.contents) {
+                        ShaderVariantContent drawn;
+                        drawn.registry = content.registry;
+                        drawn.entities = content.entities;
+                        const std::string mesh = ShaderVariantCollector::findUnlistedMesh(drawn);
+                        if (!mesh.empty()) keepShaderCompiler(content.label, "the mesh of " + mesh + ", which no file holds");
+                    }
                 }
                 // Runtime Shader Compilation off: what the scripts can ask for besides what the build
                 // cooks (W-SCRIPT-SHADER-VARIANTS). Strip Engine Code off keeps every module without

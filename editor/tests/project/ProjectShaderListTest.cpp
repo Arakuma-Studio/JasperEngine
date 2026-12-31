@@ -28,6 +28,7 @@
 #include "project/ProjectSettings.h"
 #include "project/ProjectShaders.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -521,6 +522,56 @@ TEST_F(ProjectShaderList, AnExportWhereNothingDrawsListsTheOpenSceneAtOnce) {
     std::set<ShaderKey> sceneKeys;
     project.shaders().collectBuildShaderKeys(sceneKeys);
     EXPECT_EQ(keys, project.shaders().finishBuildShaderKeys(sceneKeys, {}, {}));
+}
+
+// A Compile build leaves out the runtime shader compiler when no script can need it. It stays, and a note
+// says so, for what the list cannot be sure of: a variant only Play drew, a mesh no file holds
+TEST_F(ProjectShaderList, ABuildKeepsTheShaderCompilerWhenItsListMayLackSomething) {
+    auto compiler = [&](const char* folder, std::string& note) {
+        Exporter exporter;
+        const std::vector<std::string> modules = ExporterTestAccess::compiledModules(exporter, &project, dir.path() / folder);
+        EXPECT_NE(std::find(modules.begin(), modules.end(), "navigation"), modules.end()) << "the scenes loaded and the modules are known";
+        note.clear();
+        for (const std::string& line : exporter.getResult().notes)
+            if (line.find("runtime shader compiler") != std::string::npos) note += line;
+        return std::find(modules.begin(), modules.end(), "runtimeshaders") != modules.end();
+    };
+    std::string note;
+    EXPECT_FALSE(compiler("plain", note));
+    EXPECT_EQ(note, "");
+
+    // a variant the scenes give, as Play recorded it
+    std::set<ShaderKey> keys;
+    project.shaders().collectBuildShaderKeys(keys);
+    ASSERT_FALSE(keys.empty());
+    auto record = [&](ShaderKey key) {
+        projectShaderListWriteText(project.shaders().getShaderWarmupPath(),
+                                   R"({"version": 1, "family": "gl", "shaders": [{"key": ")" + ShaderPool::getShaderKeyText(ShaderPool::getStorageKey(key)) +
+                                       R"(", "custom": ""}], "pipelines": []})");
+    };
+    record(*keys.begin());
+    EXPECT_FALSE(compiler("listed", note)) << note;
+
+    // and one they do not
+    const ShaderKey played = ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, ShaderPool::getTerrainWorldProperty(ShaderType::MESH)));
+    ASSERT_EQ(keys.count(played), 0u);
+    record(played);
+    EXPECT_TRUE(compiler("played", note));
+    EXPECT_NE(note.find("Twd"), std::string::npos) << note;
+
+    // the user turned the compiler off: it stays out
+    project.shaders().setRuntimeShadersEnabled(false);
+    EXPECT_FALSE(compiler("off", note));
+    EXPECT_EQ(note, "");
+    project.shaders().setRuntimeShadersEnabled(true);
+
+    fs::remove(project.shaders().getShaderWarmupPath());
+    projectShaderListWriteText(dir.path() / "Closed.scene",
+                               sceneText(12, "Closed", "  - type: Entity\n    entity: 1002\n    name: Filled\n    components:\n      transform:\n"
+                                                       "        position: [0, 0, 0]\n        scale: [1, 1, 1]\n        rotation: [1, 0, 0, 0]\n"
+                                                       "      mesh:\n        numSubmeshes: 1\n"));
+    EXPECT_TRUE(compiler("filled", note));
+    EXPECT_NE(note.find("the mesh of Filled"), std::string::npos) << note;
 }
 
 // A fork whose files are gone can't be built: its variants leave the list a build makes, whether a

@@ -297,6 +297,9 @@ navigation meshes. The build finds what the project reaches:
   light capacity, shadow and lit quality are all cooked). HTTP requests and downloads, `Bundles`
   and `SaveGame` are neutral; `Http.getTexture` and a response's `textureData` are not (a texture
   put on a material can select another variant);
+  it also stays, and a note of the build says why, when the shaders the build lists from the scene
+  files may not be all the game draws: a mesh no file holds, or a variant only an open scene or Play
+  drew (Play records them in the warm-up list, `ShaderWarmup.json`);
 - a dynamic access that can reach anything (`_G`, `_ENV`, `load`, `debug`, `package`, a
   `require` of a computed name), or C++ scripts: every module. Such a name as a table key or in
   its declaration (`{ load = true }`, `local debug = ...`) is no access; its later uses are.

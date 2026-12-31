@@ -752,8 +752,9 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     };
     if (!loadAndCookAllScenes()) return false;
     if (!checkMissingAssets()) return false;
-    if (selectPlayer && !selectPlayerVariant()) return false;
+    // (the list first: what it cannot be sure of needs a player with the shader compiler)
     resolveShaderKeys();
+    if (selectPlayer && !selectPlayerVariant()) return false;
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
     warnAssetNameSpelling();
