@@ -7165,7 +7165,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      under their existing keys; an older cache draws the same at twice the cost.
     // v85: a terrain's vertex, depth and G-buffer programs read its heights unfiltered where the device cannot
     //      filter them (heightRead in u_vs_terrainParams), under their existing keys.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v85";
+    // v88: every points variant draws instanced quads (includes/point_quad.glsl), a project's fork too: an older
+    //      cache draws point primitives, 1 pixel wide on Direct3D 11.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v88";
 }
 
 void editor::App::pushTabNotificationStyle(){
