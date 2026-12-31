@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <vector>
 
 namespace ShadowSlotPlannerTest_cpp {
@@ -207,13 +208,14 @@ TEST(ShadowSlotPlanner, MemoryFitTellsWhatTheBudgetTakes){
     limits.memoryBytes = 8 * MiB;
     fit = ShadowSlotPlanner::memoryFit(requests, limits);
     EXPECT_EQ(fit.neededBytes, 12 * MiB);
-    EXPECT_GE(fit.reducedLights, 1);
-    EXPECT_EQ(fit.droppedLights, 0);
+    ASSERT_FALSE(fit.reduced.empty());
+    EXPECT_EQ(std::count(fit.reduced.begin(), fit.reduced.end(), 3u), 1) << "the least important gives way first";
+    EXPECT_TRUE(fit.dropped.empty());
 
     // not even the smallest maps of all three
     limits.memoryBytes = MiB / 2;
     fit = ShadowSlotPlanner::memoryFit(requests, limits);
-    EXPECT_GE(fit.droppedLights, 1);
+    EXPECT_EQ(std::count(fit.dropped.begin(), fit.dropped.end(), 3u), 1);
     EXPECT_FALSE(fit.fits());
 
     // no budget

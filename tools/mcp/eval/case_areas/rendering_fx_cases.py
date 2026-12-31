@@ -87,8 +87,9 @@ CASES = [
             {"tool": "get_shadow_stats", "result": real(
                 "Shadows of scene \"Main\": tier high, 6 shadowed light(s), 0 pass(es), 0 draw(s), 48 MB.",
                 {"scene_id": 1, "camera": "scene", "tier": "high", "memory_bytes": 50331648, "memory_budget_bytes": 201326592,
-                 "short_of_memory": {"android": {"tier": "low", "budget_bytes": 16777216, "needed_bytes": 29360128, "reduced_lights": 4,
-                                                 "dropped_lights": 1}},
+                 "short_of_memory": {"android": {"tier": "low", "budget_bytes": 16777216, "needed_bytes": 29360128,
+                                                 "smaller": [{"id": 41, "name": "Lamp 2", "path": "Lamp 2"}],
+                                                 "without": [{"id": 42, "name": "Lamp 3", "path": "Lamp 3"}]}},
                  "next": "The builds of the short_of_memory platforms draw smaller shadow maps or none for some lights: raise "
                          "set_project_settings graphics.shadow_memory.<platform> (MiB), or give fewer lights shadows."})},
             {"tool": "set_project_settings", "result": ok("Set 1 project setting(s).", {"changed": ["graphics.shadow_memory.android"]})},

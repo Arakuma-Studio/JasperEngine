@@ -320,11 +320,10 @@ void RenderSystem::planShadowSlots(int numLights){
         const ShadowSlotPlanner::MemoryFit fit = ShadowSlotPlanner::memoryFit(shadowRequests, limits);
         if (!fit.fits()){
             shadowMemoryWarned = true;
-            Log::warn("The shadow maps of this scene need %.1f MiB and %s has %.1f MiB for them: %d of %zu lights get smaller maps "
-                      "(blockier shadows) and %d none. Set fewer lights to cast shadows or a lower Resolution on them, or raise "
-                      "Shadow Memory for this platform (Project Settings > Graphics > Shadows)",
+            Log::warn("The shadow maps of this scene need %.1f MiB and %s has %.1f MiB for them: %s. Let fewer lights cast shadows, "
+                      "set a lower Resolution on them, or raise Shadow Memory for this platform (Project Settings > Graphics > Shadows)",
                       fit.neededBytes / 1048576.0, shadowPlatformNames[std::clamp(platform, 0, ShadowTiers::PLATFORM_COUNT - 1)],
-                      limits.memoryBytes / 1048576.0, fit.reducedLights, shadowRequests.size(), fit.droppedLights);
+                      limits.memoryBytes / 1048576.0, describeShadowMemoryFit(fit).c_str());
         }
     }
 
@@ -339,6 +338,24 @@ void RenderSystem::planShadowSlots(int numLights){
             light.shadowSlotResolution[s] = assignment.resolution[s];
         }
     }
+}
+
+std::string RenderSystem::describeShadowMemoryFit(const ShadowSlotPlanner::MemoryFit& fit) const{
+    constexpr size_t MOST = 4;   // names, the rest counted
+    auto names = [&](const std::vector<uint32_t>& lights){
+        std::string text;
+        for (size_t i = 0; i < std::min(lights.size(), MOST); i++)
+            text += (i ? ", '" : "'") + scene->getEntityName((Entity)lights[i]) + "'";
+        if (lights.size() > MOST)
+            text += " and " + std::to_string(lights.size() - MOST) + " more";
+        return text;
+    };
+    std::string text;
+    if (!fit.reduced.empty())
+        text = "smaller maps for " + names(fit.reduced);
+    if (!fit.dropped.empty())
+        text += (text.empty() ? "none for " : "; none for ") + names(fit.dropped);
+    return text;
 }
 
 RenderSystem::ShadowMemoryReport RenderSystem::getShadowMemoryReport(int platform) const{

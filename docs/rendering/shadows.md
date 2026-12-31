@@ -73,7 +73,7 @@ each platform replaces the memory its tier gives the shadow maps (MiB, 0: the ti
 The memory budget is kept: when the maps of a scene would exceed it, the static layers of the
 least important lights go first, then the least important maps are halved (a directional light's
 farthest cascade first), and a light whose smallest maps do not fit draws none. The scene's Shadows
-section names every platform where that happens with the lights the scene has now, so a desktop shows
+section names every platform where that happens and the lights it happens to, so a desktop shows
 what a phone build loses; a game logs one warning. Raise that platform's Shadow Memory, or give fewer
 lights shadows. `get_shadow_stats` reports what each light got and `short_of_memory`. The measured costs are
 in `docs/rendering/shadow-budgets.md`. High and Ultra freeze their cascade fits and have room for

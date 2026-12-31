@@ -2109,6 +2109,8 @@ namespace jasperengine{
 			ShadowSlotPlanner::MemoryFit fit;
 		};
 		ShadowMemoryReport getShadowMemoryReport(int platform) const;
+		// "smaller maps for 'Lamp', 'Torch' and 3 more; none for 'Candle'"
+		std::string describeShadowMemoryFit(const ShadowSlotPlanner::MemoryFit& fit) const;
 
 		// S57's lighting this update and its last frame (get_render_stats "lighting")
 		struct LightingStats{

@@ -80,13 +80,13 @@ namespace jasperengine {
         const ShadowPlan& plan(const std::vector<ShadowLightRequest>& requests, const Limits& limits, uint64_t frame);
         const ShadowPlan& getPlan() const { return current; }
         // what limits.memoryBytes takes from these lights, planned from nothing: the bytes their maps
-        // need without a budget (static layers, which only save time, left out), how many lights get a
-        // smaller map than that and how many none
+        // need without a budget (static layers, which only save time, left out), the ids of the lights that
+        // get a smaller map than that and of those that get none
         struct MemoryFit {
             uint64_t neededBytes = 0;
-            int reducedLights = 0;
-            int droppedLights = 0;
-            bool fits() const { return reducedLights == 0 && droppedLights == 0; }
+            std::vector<uint32_t> reduced;
+            std::vector<uint32_t> dropped;
+            bool fits() const { return reduced.empty() && dropped.empty(); }
         };
         static MemoryFit memoryFit(std::vector<ShadowLightRequest> requests, const Limits& limits);
         void reset();

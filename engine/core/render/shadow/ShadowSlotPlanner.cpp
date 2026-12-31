@@ -186,12 +186,12 @@ ShadowSlotPlanner::MemoryFit ShadowSlotPlanner::memoryFit(std::vector<ShadowLigh
         if (wanted.lights[i].firstSlot < 0)
             continue;   // no slot left for it: memory changes nothing
         if (got.lights[i].firstSlot < 0){
-            fit.droppedLights++;
+            fit.dropped.push_back(requests[i].id);
             continue;
         }
         for (unsigned int s = 0; s < SHADOW_LIGHT_MAX_SLOTS; s++){
             if (got.lights[i].resolution[s] < wanted.lights[i].resolution[s]){
-                fit.reducedLights++;
+                fit.reduced.push_back(requests[i].id);
                 break;
             }
         }

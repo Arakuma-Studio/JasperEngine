@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <memory>
 #include <string>
 
 using namespace jasperengine;
@@ -55,14 +56,15 @@ namespace {
     std::string shadowMemoryNote(Scene& scene){
         static const char* const platformLabels[ShadowTiers::PLATFORM_COUNT] = {"macOS", "iOS", "Web", "Android", "Linux", "Windows"};
         std::string platforms;
+        const std::shared_ptr<RenderSystem> render = scene.getSystem<RenderSystem>();
         for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++){
-            const RenderSystem::ShadowMemoryReport report = scene.getSystem<RenderSystem>()->getShadowMemoryReport(platform);
+            const RenderSystem::ShadowMemoryReport report = render->getShadowMemoryReport(platform);
             if (report.fit.fits())
                 continue;
-            char line[160];
-            std::snprintf(line, sizeof(line), "\n%s: %.1f of %.1f MiB, %d smaller, %d without", platformLabels[platform],
-                          report.fit.neededBytes / 1048576.0, report.budgetBytes / 1048576.0, report.fit.reducedLights, report.fit.droppedLights);
-            platforms += line;
+            char line[80];
+            std::snprintf(line, sizeof(line), "\n%s (needs %.1f MiB, has %.1f): ", platformLabels[platform],
+                          report.fit.neededBytes / 1048576.0, report.budgetBytes / 1048576.0);
+            platforms += line + render->describeShadowMemoryFit(report.fit);
         }
         if (platforms.empty())
             return platforms;

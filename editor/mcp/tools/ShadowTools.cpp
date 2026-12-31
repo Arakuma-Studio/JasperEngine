@@ -151,6 +151,12 @@ void getShadowStatsTool(const CallPtr& call){
         std::to_string(stats.passes) + " pass(es), " + std::to_string(totalDraws) + " draw(s), " +
         std::to_string(stats.memoryBytes / (1024 * 1024)) + " MB.";
     // the platforms whose budget these lights do not fit, whatever this one's is
+    auto lightsJson = [&](const std::vector<uint32_t>& ids){
+        Json out = Json::array();
+        for (uint32_t id : ids)
+            out.push_back(McpRefs::entityJson(sceneProject, (Entity)id));
+        return out;
+    };
     Json shortage = Json::object();
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++){
         const RenderSystem::ShadowMemoryReport report = render->getShadowMemoryReport(platform);
@@ -158,7 +164,7 @@ void getShadowStatsTool(const CallPtr& call){
             continue;
         shortage[ProjectSettings::getShadowTierPlatformName(platform)] = {
             {"tier", ShadowTiers::getName(report.tier)}, {"budget_bytes", report.budgetBytes}, {"needed_bytes", report.fit.neededBytes},
-            {"reduced_lights", report.fit.reducedLights}, {"dropped_lights", report.fit.droppedLights}};
+            {"smaller", lightsJson(report.fit.reduced)}, {"without", lightsJson(report.fit.dropped)}};
     }
     if (!shortage.empty()){
         result["short_of_memory"] = shortage;
