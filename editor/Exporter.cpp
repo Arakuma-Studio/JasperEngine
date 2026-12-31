@@ -1227,8 +1227,8 @@ bool editor::Exporter::prepareBuildProfile() {
     nativePlugins.reset();
     if (!prepareBuildProfileSettings()) return false;
     if (!prepareNativePlugins()) return false;
-    prepareAndroidMinSdk();
     if (project && nativePluginsPlatform() == "web") project->getNotices().raise(*project, "microphone-voice-processing");
+    prepareAndroidMinSdk();
     return true;
 }
 
