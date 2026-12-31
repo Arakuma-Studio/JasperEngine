@@ -489,6 +489,8 @@ std::string compareNext(Project* project, const ShaderCompareReport& report) {
             if (report.device) return "Keep it. Report what the phone said and what it did not: a GPU time inside the noise is no gain.";
             return "Keep it. Change one more thing, or stop and report the cycles before and after per GPU: they are an estimate, not a frame time.";
         case CompareVerdict::Review:
+            if (std::any_of(report.reasons.begin(), report.reasons.end(), [](const CompareReason& reason) { return reason.code == "loop_maximum_changed"; }))
+                return "Put the loop's old maximum back and compare again.";
             return "Do not call it done: fix what the reasons name, or tell the user and let them decide.";
         case CompareVerdict::Revert: break;
     }

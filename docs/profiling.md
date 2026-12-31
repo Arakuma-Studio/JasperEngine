@@ -133,6 +133,8 @@ arithmetic. The line fills in when the measurement ends and again after you save
   the screen several times can cost more than an expensive small one: the window below counts that.
 - **"The longest path is unknown"** means a loop has no constant upper bound: the number is then all of
   the code, and compares only with another number of that kind.
+- **"at most"** means a loop is counted at its maximum, because the compiler cannot know the value that ends it
+  sooner: a setting, or the lights that reach a tile. The tooltip has the turns.
 
 | What it says | What usually helps |
 |---|---|
@@ -170,8 +172,10 @@ view that differs most and their difference x8, the cycles before and after on e
 
 **unknown** is not zero: HTML UI and a few other draws cannot be counted yet, and the line above the
 table says how many are left out of the total. Shadow and depth passes and vertex work are not in it.
-The cycles are the worst case. A shader with a loop that a setting limits (volumetric fog, clouds, the lights
-of Lit) is measured with the loop's highest count, so it can cost far less than its share says.
+The cycles are the worst case. **max** marks a shader with a loop that the scene ends sooner (volumetric fog,
+clouds, the lights of Lit): it is counted at the loop's maximum, so it can cost far less. Point at the
+shader for the turns. A lower maximum makes the count smaller, not a pixel cheaper: **Compare With...** says
+so, and never calls it a gain.
 The shaders are the ones the main GPU's device tier draws, and the pixels are those of the editor's own
 frame, which has the Game view's whole resolution. Where the tier draws 3D at a lower render scale the line says it:
 the UI and full-resolution passes then weigh more on the phone than their share says. It also names the

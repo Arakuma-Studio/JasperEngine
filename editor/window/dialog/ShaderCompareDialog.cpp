@@ -197,10 +197,11 @@ void ShaderCompareDialog::drawCosts(const shadercost::ShaderCompareReport& repor
         cell(cost.stage == shadercost::CostStage::Fragment ? "pixel" : "vertex");
         cell(cyclesCell(cost.before));
         cell(cyclesCell(cost.after));
-        const bool cheaper = cost.before && cost.after && *cost.after < *cost.before * 0.995;
+        const bool counted = cost.turns == shadercost::LoopTurns::Same;
+        const bool cheaper = counted && cost.before && cost.after && *cost.after < *cost.before * 0.995;
         if (cost.worse()) ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::ErrorText);
         else if (cheaper) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
-        cell(changeCell(cost.before, cost.after) + (cost.spillWorse ? ", spills more" : "") + (cost.occupancyWorse ? ", fewer threads" : ""));
+        cell(changeCell(cost.before, cost.after) + (counted ? "" : ", other loop maximum") + (cost.spillWorse ? ", spills more" : "") + (cost.occupancyWorse ? ", fewer threads" : ""));
         if (cost.worse() || cheaper) ImGui::PopStyleColor();
         cell(cost.unitBefore == cost.unitAfter || cost.unitBefore.empty() ? cost.unitAfter : cost.unitBefore + ", then " + cost.unitAfter);
     }
@@ -229,6 +230,9 @@ void ShaderCompareDialog::drawResult(const shadercost::ShaderCompareReport& repo
         }
         ImGui::Bullet();
         ImGui::TextWrapped("%s", reason.message.c_str());
+        if (reason.code == "loop_maximum_changed")
+            ImGui::TextWrapped("If a lower maximum is the whole edit, it saves nothing while the scene's own value stays within it. "
+                               "Compare again with the old maximum to see what a turn costs.");
     }
     EditorModal::message(shadercost::verdictText(report));
     ImGui::Spacing();

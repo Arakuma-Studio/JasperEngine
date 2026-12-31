@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace jasperengine::editor::shadercost {
@@ -29,6 +30,9 @@ namespace jasperengine::editor::shadercost {
     struct ShaderLoop {
         LoopCount count = LoopCount::Unknown;
         std::optional<uint32_t> maximum;   // the turns it cannot pass, where constants say so
+        // A fingerprint of the code that decides when it ends, the same in two modules whatever their ids; 0: none was made.
+        // It tells whether a loop with no known maximum is still the same one.
+        uint64_t end = 0;
 
         bool operator==(const ShaderLoop&) const = default;
     };
@@ -39,5 +43,15 @@ namespace jasperengine::editor::shadercost {
     // The shader's answer: what its loops are, Uniform first, then PixelCount (both: the cost is a ceiling), then
     // Unknown, so that one loop that is not followed hides no other; nullopt (no module) is Unknown
     LoopCount shaderLoopCount(const std::optional<std::vector<ShaderLoop>>& loops);
+
+    // The loops a cost counts at a maximum or in a way nobody knows: neither Constant nor Pixel
+    std::vector<ShaderLoop> boundedLoops(const std::optional<std::vector<ShaderLoop>>& loops);
+
+    // "8 and 4 turns", "a maximum that is not known", "no such loop": the turns those loops are counted at, the most first
+    std::string loopTurnsText(const std::vector<ShaderLoop>& bounded);
+
+    // How the turns that two versions of a shader are counted at differ. Same: their cycles compare.
+    enum class LoopTurns { Same, Fewer, More, Other };
+    LoopTurns compareLoopTurns(const std::optional<std::vector<ShaderLoop>>& before, const std::optional<std::vector<ShaderLoop>>& after);
 
 }

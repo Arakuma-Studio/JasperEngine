@@ -6,6 +6,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
+#include <set>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -125,7 +128,9 @@ namespace {
                             if (block == 0) return false;
                             endBlock(blocks[block], in, function);
                             block = 0;
-                        } else if (hasResult(in.op)) {
+                        } else if (!hasResult(in.op)) {
+                            if (block != 0) others.emplace(in.word(2), in.op);
+                        } else {
                             define(in, 2);
                             if (in.op == OpVariable && in.words > 4) storeTo(in.word(2), in.word(4), 0);
                             if (in.op != OpFunctionCall) break;
@@ -149,6 +154,7 @@ namespace {
 
         const std::vector<uint32_t>& words;
         std::unordered_map<uint32_t, LoopInstruction> definitions;
+        std::unordered_map<uint32_t, uint32_t> others;                           // what an id is that is not followed
         std::unordered_map<uint32_t, LoopBlock> blocks;
         std::vector<uint32_t> order;                                             // of the blocks, as the module has them
         std::unordered_map<uint32_t, std::vector<LoopStore>> stores;             // by the variable or parameter they end in
@@ -265,6 +271,7 @@ namespace {
             for (const auto& [id, in] : module.definitions)
                 if (in.op == OpPhi && in.block == loop.header) return result;
             if (loop.exits.empty()) return result;
+            note(loop.exits.size());
             bool uniform = false, pixelCount = false, unknown = false, pixel = false;
             for (const LoopExit& exit : loop.exits) {
                 atoms.clear();
@@ -273,6 +280,7 @@ namespace {
                 LoopSources all = 0;
                 LoopSources end = 0;       // what the counter itself is compared with
                 for (const Atom& atom : atoms) {
+                    note((atom.leavesWhenTrue ? 2u : 0u) + (atom.enough ? 1u : 0u));
                     const LoopInstruction* in = module.definition(atom.value);
                     const bool compares = in && isComparison(in->op);
                     const uint32_t counter = compares ? (counterOf(in->word(3)) ? counterOf(in->word(3)) : counterOf(in->word(4))) : 0;
@@ -292,6 +300,7 @@ namespace {
                 else if (all & kFromUniform) uniform = true;
             }
             result.count = uniform ? LoopCount::Uniform : pixelCount ? LoopCount::PixelCount : unknown ? LoopCount::Unknown : pixel ? LoopCount::Pixel : LoopCount::Constant;
+            result.end = noted;
             return result;
         }
 
@@ -431,7 +440,6 @@ namespace {
                 case 178: case 179: case 188: case 189: stay = LessEqual; break;
                 case 172: case 173: case 186: case 187: stay = Greater; break;
                 case 174: case 175: case 190: case 191: stay = GreaterEqual; break;
-                default: return;
             }
             if (stay == None) return;
             if (stay != NotEqual) {
@@ -449,11 +457,35 @@ namespace {
 
         // What a counter starts at
         LoopSources start(uint32_t counter) {
-            std::vector<uint32_t> values;
+            std::vector<uint32_t> values, steps;
             const std::vector<LoopStore>& stores = module.stores.at(counter);
-            for (const LoopStore& store : stores)
-                if (!loop.blocks.count(store.block)) values.push_back(store.value);
+            for (const LoopStore& store : stores) (loop.blocks.count(store.block) ? steps : values).push_back(store.value);
+            sources(std::move(steps));   // a constant each, for the fingerprint alone
             return sources(std::move(values));
+        }
+
+        void note(uint64_t value) {
+            noted = (noted ^ value) * 0x100000001b3ull;
+            noted ^= noted >> 29;
+        }
+
+        // An id by its place among the ones met so far: two modules number the same code differently
+        void noteId(uint32_t id) { note(met.emplace(id, met.size()).first->second); }
+
+        void noteInstruction(uint32_t id) {
+            const LoopInstruction* in = module.definition(id);
+            if (!in) {
+                const auto other = module.others.find(id);
+                return note(other == module.others.end() ? 0u : other->second);
+            }
+            note(in->op);
+            // the literals; every other word from the third on is an id
+            const bool constant = in->op >= OpConstantTrue && in->op <= OpSpecConstantOp;
+            const uint32_t literals = constant ? 3 : in->op == OpCompositeExtract ? 4 : in->op == OpCompositeInsert || in->op == OpVectorShuffle ? 5 : ~0u;
+            for (uint32_t i = 3; i < in->words; i++) {
+                if (i >= literals || in->op == OpVariable || (in->op == OpExtInst && i == 4)) note(in->word(i));
+                else if (in->op != OpExtInst || i > 4) noteId(in->word(i));
+            }
         }
 
         // Everything the values are computed from
@@ -465,11 +497,15 @@ namespace {
                 if (!values.empty()) {
                     const uint32_t id = values.back();
                     values.pop_back();
-                    if (seen.insert(id).second) found |= follow(id, values, pointers);
+                    if (!seen.insert(id).second) continue;
+                    noteInstruction(id);
+                    found |= follow(id, values, pointers);
                 } else if (!pointers.empty()) {
                     const uint32_t id = pointers.back();
                     pointers.pop_back();
-                    if (contents.insert(id).second) found |= open(id, values, pointers, parameters);
+                    if (!contents.insert(id).second) continue;
+                    noteInstruction(id);
+                    found |= open(id, values, pointers, parameters);
                 } else if (!parameters.empty()) {
                     const uint32_t id = parameters.back();
                     parameters.pop_back();
@@ -591,6 +627,8 @@ namespace {
         std::unordered_set<uint32_t> counters;
         std::unordered_map<uint32_t, LoopSources> textures;
         std::vector<Atom> atoms;
+        uint64_t noted = 0xcbf29ce484222325ull;      // ShaderLoop::end
+        std::unordered_map<uint32_t, uint64_t> met;
     };
 
 }
@@ -610,6 +648,50 @@ LoopCount shaderLoopCount(const std::optional<std::vector<ShaderLoop>>& loops) {
     for (const LoopCount next : {LoopCount::Pixel, LoopCount::Unknown, LoopCount::PixelCount, LoopCount::Uniform})
         if (std::any_of(loops->begin(), loops->end(), [next](const ShaderLoop& loop) { return loop.count == next; })) count = next;
     return count;
+}
+
+std::vector<ShaderLoop> boundedLoops(const std::optional<std::vector<ShaderLoop>>& loops) {
+    std::vector<ShaderLoop> bounded;
+    for (const ShaderLoop& loop : loops.value_or(std::vector<ShaderLoop>()))
+        if (loop.count != LoopCount::Constant && loop.count != LoopCount::Pixel) bounded.push_back(loop);
+    return bounded;
+}
+
+std::string loopTurnsText(const std::vector<ShaderLoop>& bounded) {
+    if (bounded.empty()) return "no such loop";
+    std::set<uint32_t, std::greater<>> turns;
+    bool unknown = false;
+    for (const ShaderLoop& loop : bounded) {
+        if (loop.maximum) turns.insert(*loop.maximum);
+        else unknown = true;
+    }
+    std::string text;
+    size_t left = turns.size();
+    for (const uint32_t number : turns) text += std::to_string(number) + (--left > 1 ? ", " : left == 1 ? " and " : turns.size() == 1 && number == 1 ? " turn" : " turns");
+    if (unknown) text += std::string(text.empty() ? "" : " and ") + "a maximum that is not known";
+    return text;
+}
+
+LoopTurns compareLoopTurns(const std::optional<std::vector<ShaderLoop>>& before, const std::optional<std::vector<ShaderLoop>>& after) {
+    if (!before || !after) return LoopTurns::Other;
+    std::vector<ShaderLoop> from = boundedLoops(before), to = boundedLoops(after);
+    // the most turns first; without a maximum last, by what ends them
+    const auto key = [](const ShaderLoop& loop) { return std::make_tuple(!loop.maximum, ~loop.maximum.value_or(0), loop.count, loop.maximum ? 0 : loop.end); };
+    const auto order = [&key](const ShaderLoop& a, const ShaderLoop& b) { return key(a) < key(b); };
+    std::sort(from.begin(), from.end(), order);
+    std::sort(to.begin(), to.end(), order);
+    const auto same = [&key](const ShaderLoop& a, const ShaderLoop& b) { return key(a) == key(b) && (a.maximum || a.end != 0); };
+    if (std::equal(from.begin(), from.end(), to.begin(), to.end(), same)) return LoopTurns::Same;
+
+    // a loop that one version does not have takes no turn there
+    bool fewer = false, more = false;
+    for (size_t i = 0; i < std::max(from.size(), to.size()); i++) {
+        const std::optional<uint32_t> was = i < from.size() ? from[i].maximum : 0u, is = i < to.size() ? to[i].maximum : 0u;
+        if (!was || !is) return LoopTurns::Other;
+        fewer |= *is < *was;
+        more |= *is > *was;
+    }
+    return fewer == more ? LoopTurns::Other : fewer ? LoopTurns::Fewer : LoopTurns::More;
 }
 
 }
