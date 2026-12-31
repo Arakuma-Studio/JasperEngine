@@ -117,6 +117,10 @@ something missing.
   Project Settings > Graphics > Scaling Mode **Expand** keeps the whole canvas on every screen; an anchor
   is what puts a button at a wider screen's edge. The check stops no build by itself; a build
   script that stops on the listed warnings stops on `W-UI-SCREEN-SHAPES`.
+- **A script that writes a file with Lua's `io` outside `data://`** gets the warning `W-LUA-FILE-LOST` with its line
+  (`io.open("save.txt", "w")`) in a Web, Android or iOS build: on the web such a file is gone when the page reloads, and phones refuse it. Write with
+  `SaveGame` or `File.writeText("data://...", text)`. A path the script computes is not seen here; Play warns at the first such write.
+  A build script that stops on the listed warnings stops on this one.
 - **Warnings** of every build are listed when it completes ("Build completed with 2 warning(s)"),
   by the command line, and in MCP's `warnings[]`, each with a code: what the build leaves out
   (`W-MODULE-SWITCHED-OFF`, `W-DATA-ASSET`, `W-LINKED-FOLDER`), ships as it is (`W-ASSET-UNCOOKED`,
@@ -809,7 +813,7 @@ Windows, Linux and the Web, which show no text. A build then declares it, and on
 | iOS | `NSMicrophoneUsageDescription`, and the session bridge (`plugins/native/ios/JasperEngineMicrophone.m` in the Xcode project): the player links no microphone API of its own |
 | macOS | `NSMicrophoneUsageDescription`, and `com.apple.security.device.audio-input` in the signature's entitlements (the hardened runtime and the App Sandbox give a notarized app silence without it) |
 | Windows, Linux | nothing (Windows' privacy switch can still deny the device: `permission` turns `denied`) |
-| Web | nothing (the browser asks; it needs https or localhost, and `allow="microphone"` on an iframe) |
+| Web | nothing (the browser asks; it needs https or localhost, and `allow="microphone"` on an iframe). **Voice Processing** (Other Settings) decides whether the browser cancels echo, removes noise and evens the volume; off, the sound is unprocessed as on the other platforms. It is on in projects that used the microphone before the setting existed; the editor says so when it builds them for the web |
 
 Without the description a build adds none of these and `Microphone` answers `not_declared`; an
 Android permission list naming `record_audio` without it warns `W-MICROPHONE-UNDECLARED`. A game
@@ -997,6 +1001,7 @@ jasperengine-editor publish deck-rollback
   `apksigner verify`, unsigned macOS arm64 code), copies it into
   `<releasesDir>/<release>/content/<target>`, moves debug symbols to `symbols/<target>` (`.pdb`,
   `.dSYM`, and on Linux the DWARF split off with `objcopy`/`strip` when binutils is installed),
+  leaves out the saves of whoever played the build in its folder (`W-PLAYER-DATA`, [saved-data.md](saved-data.md)),
   checks again and writes `release.json`. A release name is used once.
 
   Release builds of either method already ship stripped. A prebuilt player's symbols come from

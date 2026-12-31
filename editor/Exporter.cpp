@@ -54,6 +54,7 @@
 #include "util/Util.h"
 #include <regex>
 #include "util/NativeExportAndroid.h"
+#include "ProjectNotices.h"
 #include "platform/AndroidPackager.h"
 #include "platform/AndroidIcons.h"
 #include "util/NativePlugins.h"
@@ -71,6 +72,7 @@
 #include "EditorHost.h"
 #include "Generator.h"
 #include "Out.h"
+#include "SaveGameSettings.h"
 #include "App.h"
 #include "util/Sha256.h"
 #include "Stream.h"
@@ -122,6 +124,7 @@
 #include "sprite/SpriteSheetSources.h"
 #include "asset/DepEdge.h"
 #include "export/LeftOutReferences.h"
+#include "export/LuaFileWrites.h"
 #include "serialization/CookedScene.h"
 #include "asset/ImportedAssets.h"
 #include "sprite/SpriteSheetPool.h"
@@ -370,6 +373,16 @@ namespace {
             }
         }
         return out;
+    }
+
+    // Not the default one, which every project shares
+    bool hasOwnIdentifier(const editor::Project& settings) {
+        return settings.settings().getApplicationIdentifier() != editor::ApplicationSettings{}.identifier;
+    }
+
+    // The save folder the names of the project give, before a desktop build stored one
+    std::string saveFolderOfNames(const editor::Project& settings, const std::string& projectName) {
+        return toStorageId(hasOwnIdentifier(settings) ? settings.settings().getApplicationIdentifier() : projectName);
     }
 
     std::string escapeXmlAttribute(const std::string& value) {
@@ -1219,7 +1232,28 @@ bool editor::Exporter::exportProject(Project* proj, const ExportConfig& cfg) {
     return progress.finished && !progress.failed;
 }
 
+bool editor::Exporter::savesInDesktopFolder() const {
+    return config.mode == ExportMode::Desktop || config.mode == ExportMode::SourceCode ||
+           (config.mode == ExportMode::Player && isDesktopPlatform(config.platform));
+}
+
+void editor::Exporter::keepSaveFolder() {
+    // a project never saved has no name of its own yet
+    if (!project || !savesInDesktopFolder() || project->isTempProject()) return;
+    const std::string id = saveFolderOfNames(*project, project->getName());
+    if (const std::string& stored = project->settings().getSaveFolderId(); !stored.empty()) {
+        if (stored != id && saveFolderNotice(*project).empty())
+            Out::info("Compiled builds keep the players' saves in the folder \"%s\" (Project Settings > Player > Saved Data > Save Folder), though the project's names "
+                      "say \"%s\" now. If this project began as a copy of another game's folder, clear it before you release it.", stored.c_str(), id.c_str());
+        return;
+    }
+    if (isSaveFolderId(id) && project->storeSaveFolderId(id, !hasOwnIdentifier(*project)))
+        Out::info("Compiled builds keep the players' saves in the folder \"%s\" from now on, whatever the identifier or the name becomes: "
+                  "project.yaml keeps it (Project Settings > Player > Saved Data > Save Folder). Commit the file.", id.c_str());
+}
+
 bool editor::Exporter::prepareBuildProfile() {
+    keepSaveFolder();
     // the build reads the project's shaders from the disk as they are now: a file changed a moment ago
     // (or with Auto Refresh off) has not been reloaded
     ShaderManifests::clearForks();
@@ -1227,7 +1261,14 @@ bool editor::Exporter::prepareBuildProfile() {
     nativePlugins.reset();
     if (!prepareBuildProfileSettings()) return false;
     if (!prepareNativePlugins()) return false;
+    if (project && nativePluginsPlatform() == "web") project->getNotices().raise(*project, "microphone-voice-processing");
     prepareAndroidMinSdk();
+    // a build that uses the folder (a profile with an identifier of its own has another)
+    if (const std::string notice = saveFolderNotice(*settings); savesInDesktopFolder() && !notice.empty()) {
+        // a player build starts its result again and then reports what preparing found (runPlayerBuild)
+        if (config.mode == ExportMode::Player) profileWarnings.push_back({"W-SAVE-FOLDER-NAME", notice});
+        else warn("W-SAVE-FOLDER-NAME", notice);
+    }
     return true;
 }
 
@@ -1297,8 +1338,18 @@ bool editor::Exporter::prepareNativePlugins() {
 }
 
 std::string editor::Exporter::desktopDataIdentifier(const Project& settings, const std::string& projectName) {
-    const std::string identifier = settings.settings().getApplicationIdentifier();
-    return toStorageId(identifier != ApplicationSettings{}.identifier ? identifier : projectName);
+    const std::string& stored = settings.settings().getSaveFolderId();
+    return stored.empty() ? saveFolderOfNames(settings, projectName) : stored;
+}
+
+std::string editor::Exporter::saveFolderNotice(const Project& settings) {
+    const std::string& stored = settings.settings().getSaveFolderId();
+    if (!settings.settings().isSaveFolderFromName() || !hasOwnIdentifier(settings)) return std::string();
+    const std::string own = toStorageId(settings.settings().getApplicationIdentifier());
+    if (own == stored) return std::string();
+    return "Compiled builds keep the players' saves in the folder \"" + stored + "\", named after the project before it had an Application Identifier: another game with "
+           "that name would share it. If players have this game, prebuilt or compiled, keep it, or compiled builds may not find their saves. Otherwise use \"" + own +
+           "\". Set either in Project Settings > Player > Saved Data > Save Folder (player.saved_data.save_folder)";
 }
 
 bool editor::Exporter::prepareBuildProfileSettings() {
@@ -1401,6 +1452,35 @@ void editor::Exporter::warnExcludedLuaRequires(const fs::path& luaRoot) {
                                               "), which Build Profile '" + contentFilter.profileName() + "' excludes (" + why + ")");
         }
     }
+}
+
+bool editor::Exporter::shipsWherePlainFilesAreLost() const {
+    const std::vector<std::string> platforms = exportPlatformNames();
+    for (const BuildPlatform platform : {BuildPlatform::Web, BuildPlatform::Android, BuildPlatform::IOS}) {
+        if (std::find(platforms.begin(), platforms.end(), buildPlatformName(platform)) == platforms.end()) continue;
+        if (config.mode != ExportMode::SourceCode || config.selectedBackends.empty()) return true;
+        for (const ShaderBackend backend : sourceExportBackends(platform))
+            if (config.selectedBackends.count(backend)) return true;
+    }
+    return false;
+}
+
+void editor::Exporter::warnLuaFileWrites() {
+    if (!shipsWherePlainFilesAreLost()) return;
+    std::string where;
+    size_t count = 0;
+    for (const fs::path& relative : luaExportedPaths) {
+        std::ifstream file(getExportProjectRoot() / "lua" / relative, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        for (const LuaFileWrite& write : findLuaFileWrites(text))
+            if (++count <= 3)
+                where += (where.empty() ? "" : "; ") + FileUtils::pathToGenericUtf8(relative) + ":" + std::to_string(write.line) + " (\"" + StringUtils::repairUtf8(write.path) + "\")";
+    }
+    if (!count) return;
+    if (count > 3) where += "; +" + std::to_string(count - 3) + " more";
+    warn("W-LUA-FILE-LOST", "Lua's io writes files outside data:// in " + where + ". On the web such a file is gone when the page reloads, "
+                            "and phones refuse it. Use SaveGame for progress, File.writeText(\"data://...\", text), or give io the path "
+                            "FileData.getSystemPath(\"data://...\").");
 }
 
 bool editor::Exporter::generateShaders(const ExportConfig& cfg, Project* sourceProject) {
@@ -6071,6 +6151,7 @@ bool editor::Exporter::copyLua() {
         return false;
     }
     warnExcludedLuaRequires(luaSrc);
+    warnLuaFileWrites();
     std::sort(pluginData.begin(), pluginData.end());
     notePluginData(pluginData);
     return true;
