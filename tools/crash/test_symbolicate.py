@@ -98,8 +98,8 @@ def check_group_fixtures(root: Path, failures: list) -> None:
     got = [{k: g[k] for k in GROUP_KEYS} for g in out["groups"]]
     if got != expected["groups"]:
         failures.append("--group differs from expected.json:\n" + json.dumps(got, indent=1))
-    if out["reports"] != 10:
-        failures.append(f"10 fixture reports, read {out['reports']}")
+    if out["reports"] != 12:
+        failures.append(f"12 fixture reports, read {out['reports']}")
     print(f"--group: {len(got)} groups of {out['reports']} fixture reports")
     module = tool_module()
     for symbol, name in expected["short_names"]:
@@ -107,15 +107,15 @@ def check_group_fixtures(root: Path, failures: list) -> None:
             failures.append(f"short_name({symbol!r}) = {module.short_name(symbol)!r}, expected {name!r}")
     # the filters and the split
     code, out, _ = group_json("--group", str(reports), "--kinds", "user,hang")
-    if code != 0 or sorted(g["kind"] for g in out["groups"]) != ["hang", "user"]:
+    if code != 0 or sorted(g["kind"] for g in out["groups"]) != ["hang", "hang", "user"]:
         failures.append(f"--kinds user,hang: {out}")
     code, out, _ = group_json("--group", str(reports), "--by", "version", "--kinds", "crash")
     split = [g for g in out["groups"] if "addItem" in g["signature"]] if out else []
     if code != 0 or sorted(g["version"] for g in split) != ["1.3", "1.4"]:
         failures.append(f"--by version splits the 1.3 and 1.4 crashes of one bug: {split}")
     code, out, _ = group_json("--group", str(reports), "--since", "2026-11-05")
-    if code != 0 or out["reports"] != 6:
-        failures.append(f"--since 2026-11-05 keeps 6 reports: {out and out['reports']}")
+    if code != 0 or out["reports"] != 8:
+        failures.append(f"--since 2026-11-05 keeps 8 reports: {out and out['reports']}")
     code, out, _ = group_json("--group", str(reports), "--top", "1")
     if code != 0 or len(out["groups"]) != 1:
         failures.append(f"--top 1: {out}")

@@ -146,6 +146,11 @@ context-menu key is `MENU`, the ISO `<>` key `WORLD_2`, F13-F24 their keys. An e
 Shift, Ctrl, Alt and Meta from its `location`. A hidden or minimized desktop window releases the
 gamepads too (platform-services.md, Hidden windows).
 
+On a page that scrolls, the arrow keys, Page Up and Down, Home, End, Space and the wheel move the game
+only, from a click on it until one elsewhere; a button or text field of the page that has the focus keeps
+its keys. Shortcuts with Ctrl, Cmd or Alt, the function keys and Ctrl+wheel stay the browser's: do not use
+them for the game.
+
 ## Driving and checking input (MCP)
 
 - `send_input` `{type:"key", key:"space", hold_frames: 0}` presses and releases in the same

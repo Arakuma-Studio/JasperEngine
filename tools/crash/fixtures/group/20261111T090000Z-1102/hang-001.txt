@@ -1,0 +1,26 @@
+JasperEngine hang report v1
+product: Forest Run
+version: 1.6
+build_id: 7f0a2c94e1b64e6d8d3b5a6c9e10f427-1
+platform: windows-x86_64
+session: 20261111T090000Z-1102
+hang: 1
+stalled_ms: 5480
+threshold_ms: 5000
+phase: lua
+busy_scopes: Loading level > Spawning enemies
+busy_scope: Loading level (budget unlimited, for 9.1 s)
+busy_scope: Spawning enemies (budget 2000 ms, for 5.3 s)
+shutdown: false
+frame: 19033
+last_frame_ms: 16.70
+play_state: playing
+scene: forest-2
+lua: enemies.lua:88 spawnWave
+stall_ended: true (the main thread responded again before the stack was complete: it may be from after the stall)
+stack:
+#0 ForestRun.exe+0xa3d0
+#1 ForestRun.exe+0x7d10
+job system:
+  main (main): busy
+  worker 1 (worker): idle
