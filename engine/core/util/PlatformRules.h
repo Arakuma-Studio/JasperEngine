@@ -159,9 +159,11 @@ namespace jasperengine {
         //   targetFrameRate (past maxSwapInterval: interval 1 and a limiter at refreshRate /
         //   vSyncCount); vSyncCount 0 presents unsynchronized (synchronized where !canDisableVSync)
         //   with a limiter at targetFrameRate (none by default)
-        // refreshRate <= 0 counts as 60.
+        // frameRateCap (a device tier's or the thermal response's, 0: none) also limits a desktop with
+        // vsync. refreshRate <= 0 counts as 60.
         JASPERENGINE_API FramePacing computeFramePacing(Platform platform, int targetFrameRate, int vSyncCount,
-                                                        double refreshRate, int maxSwapInterval, bool canDisableVSync);
+                                                        double refreshRate, int maxSwapInterval, bool canDisableVSync,
+                                                        int frameRateCap = 0);
 
         // The update rate of a desktop window nobody can see (minimized, hidden, covered): the game
         // updates without drawing at its own rate, vSyncCount first (refreshRate / vSyncCount), then

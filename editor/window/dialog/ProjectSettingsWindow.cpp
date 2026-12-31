@@ -3444,7 +3444,8 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
         endSettingsRow("What streamed textures drop to when the system warns that memory is low. Off (the default): nothing changes, only "
                        "unused resources are freed and Device.onLowMemory runs. Half Size: the first warning halves their width and "
                        "height; Quarter Size: a second one halves them again. They look softer, and freeing memory helps the system not "
-                       "close the game.");
+                       "close the game. They sharpen again, step by step, after each Recovery Time without another warning. "
+                       "If a warning comes after they did, that size stays for the rest of the run.");
     }
 
     if (settingsSection("Thermal Response")) {
@@ -3458,10 +3459,48 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             bool on = d.thermalResponse[g];
             ImGui::Checkbox(("##ThermalResponse" + std::to_string(g)).c_str(), &on);
             d.thermalResponse[g] = on;
-            endSettingsRow("Off (the default): a hot device changes nothing. On: at a Serious thermal state the render scale drops by 20% and the frame rate is "
-                           "capped at 30; at Critical the tier below's shadows and post-processing apply too. It recovers 30 s "
-                           "after the device cools down. Android and iOS report thermal states, macOS too; Windows, Linux and "
-                           "the web stay Nominal.");
+            endSettingsRow("Off (the default): a hot device changes nothing. On: at a Serious and at a Critical thermal state the values "
+                           "below apply. Android and iOS report thermal states, macOS too; Windows, Linux and the web stay Nominal.");
+        }
+        const struct { const char* name; const char* label; DeviceThermalStep& step; const DeviceThermalStep& usual; } steps[] = {
+            {"serious", "Serious", d.thermalSerious, defaults.thermalSerious},
+            {"critical", "Critical", d.thermalCritical, defaults.thermalCritical}};
+        for (const auto& item : steps) {
+            ImGui::PushID(item.name);
+            const std::string key = std::string("quality.thermal_") + item.name + ".";
+            const std::string suffix = std::string(" (") + item.label + ")";
+            if (settingsui::beginRow((key + "render_scale").c_str())) {
+                int& percent = item.step.renderScale;
+                if (projectBeginSettingsRow(("Render Scale %" + suffix).c_str(), percent != item.usual.renderScale)) percent = item.usual.renderScale;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                ImGui::InputInt("##ThermalRenderScale", &percent, 5, 10);
+                percent = std::clamp(percent, 0, 100);
+                if (percent > 0) percent = std::max(percent, DeviceSettings::MIN_THERMAL_RENDER_SCALE);
+                endSettingsRow("How much of its render scale a hot device keeps. 0 leaves the resolution as it is.");
+            }
+            if (settingsui::beginRow((key + "max_frame_rate").c_str())) {
+                int& fps = item.step.maxFrameRate;
+                if (projectBeginSettingsRow(("Max Frame Rate" + suffix).c_str(), fps != item.usual.maxFrameRate)) fps = item.usual.maxFrameRate;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                ImGui::InputInt("##ThermalMaxFrameRate", &fps, 5, 30);
+                fps = std::clamp(fps, 0, DeviceSettings::MAX_THERMAL_FRAME_RATE);
+                endSettingsRow("Frames per second at most on a hot device. 0 caps nothing.");
+            }
+            if (settingsui::beginRow((key + "lower_tier").c_str())) {
+                bool& on = item.step.lowerTier;
+                if (projectBeginSettingsRow(("Lower Tier Effects" + suffix).c_str(), on != item.usual.lowerTier)) on = item.usual.lowerTier;
+                ImGui::Checkbox("##ThermalLowerTier", &on);
+                endSettingsRow("The shadow and post-processing cells of the tier below, from the Device Tiers table, apply on a hot device.");
+            }
+            ImGui::PopID();
+        }
+        if (settingsui::beginRow("quality.recovery_seconds")) {
+            if (projectBeginSettingsRow("Recovery Time (s)", d.recoverySeconds != defaults.recoverySeconds)) d.recoverySeconds = defaults.recoverySeconds;
+            ImGui::SetNextItemWidth(-helpMarkerWidth());
+            ImGui::DragFloat("##RecoverySeconds", &d.recoverySeconds, 1.0f, 0.0f, DeviceSettings::MAX_RECOVERY_SECONDS, "%.0f");
+            d.recoverySeconds = std::clamp(d.recoverySeconds, 0.0f, DeviceSettings::MAX_RECOVERY_SECONDS);
+            endSettingsRow("How long a device has to stay cooler before one state is undone, and how long after the last memory warning the "
+                           "textures of Lower Textures on Low Memory get a mip back.");
         }
     }
 
