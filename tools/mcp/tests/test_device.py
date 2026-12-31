@@ -317,7 +317,7 @@ async def test_simulated_web_pixel_ratio(ed: Editor):
     async def drawn() -> list:
         await ed.call("wait", frames=3)
         size = (await ed.call("configure_game_view"))["resolution"]
-        lua = await ed.call("eval_lua", code="return Screen.uiScale, Screen.dpi")
+        lua = await ed.call("eval_lua", code="return Screen.uiScale, Screen.dpi", allow_edit_mode=True)
         return [size["width"], size["height"], *lua["values"]]
 
     try:
