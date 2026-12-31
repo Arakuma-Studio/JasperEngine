@@ -223,6 +223,17 @@ TEST_F(DeterministicDriverTest, DspClockScheduledPlayAndPlaybackTime) {
     EXPECT_NEAR(tone.getPlaybackTime(), (3200.0 - 2400.0 - latency) / 48000.0, 1e-6);
     EXPECT_NEAR(tone.getPlayingTime(), 2400.0 / 48000.0, 1e-6) << "read once a frame, before its mix, and running through the delay";
 
+    // a calibration comes off the playback time only; the two clocks and the scheduled play stay
+    EXPECT_EQ(AudioSystem::getSystemLatency(), 0.0) << "no system behind this driver";
+    AudioSystem::setOutputOffset(0.01);
+    EXPECT_NEAR(tone.getPlaybackTime(), (3200.0 - 2400.0 - latency) / 48000.0 - 0.01, 1e-6);
+    EXPECT_DOUBLE_EQ(AudioSystem::getOutputLatency(), latency / 48000.0);
+    AudioSystem::setOutputOffset(std::nan(""));
+    EXPECT_EQ(AudioSystem::getOutputOffset(), 0.01) << "not a number: kept";
+    AudioSystem::setOutputOffset(-7.0);
+    EXPECT_EQ(AudioSystem::getOutputOffset(), -1.0) << "within one second";
+    AudioSystem::setOutputOffset(0.0);
+
     // a time already passed plays at once
     tone.stop();
     frame();

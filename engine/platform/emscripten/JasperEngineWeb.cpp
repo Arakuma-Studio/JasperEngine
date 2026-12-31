@@ -659,6 +659,32 @@ bool JasperEngineWeb::isTouchDevice(){
     });
 }
 
+// A game on a page that scrolls: from a press on the canvas until one elsewhere, the keys that scroll and
+// the wheel are the game's and do not move the page too. While something else of the page has the focus (a
+// button reached with Tab, a text field) the keys are its own. Shortcuts (Ctrl, Cmd, Alt, function keys)
+// and Ctrl+wheel stay the browser's. The engine's listeners run first
+EM_JS(void, jasper_page_scroll_guard_install, (), {
+    var canvas = Module.canvas;
+    if (!canvas || canvas.jasperScrollGuard) return;
+    canvas.jasperScrollGuard = true;
+    var playing = false;
+    function press(e) { playing = e.target === canvas; }
+    function mine(e) {
+        var active = document.activeElement;
+        return playing && document.hasFocus() && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing &&
+            (!active || active === canvas || active === document.body || active === document.documentElement);
+    }
+    window.addEventListener('mousedown', press, true);
+    window.addEventListener('touchstart', press, true);
+    window.addEventListener('focusin', function(e) { if (e.target === canvas) playing = true; });
+    // Space scrolls at its keypress, which the engine reads: its keydown stays
+    window.addEventListener('keydown', function(e) {
+        if (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down)|Home|End)$/.test(e.key) && mine(e)) e.preventDefault();
+    });
+    window.addEventListener('keypress', function(e) { if (e.key === ' ' && mine(e)) e.preventDefault(); });
+    canvas.addEventListener('wheel', function(e) { if (playing && document.hasFocus() && !e.ctrlKey) e.preventDefault(); }, { passive: false });
+});
+
 // Browsers start an AudioContext only from a user gesture, and miniaudio resumes its devices on
 // touchend and click only, dropping its listeners after the first even when the resume fails. Every
 // gesture the browser counts (a key too: keyboard-only players, IME keys the key callback leaves to
@@ -710,6 +736,7 @@ int JasperEngineWeb::init(int argc, char **argv){
 
     jasper_audio_unlock_install();
     jasperengine::platformConfig().wheelNotch = (float)jasper_web_wheel_notch();
+    jasper_page_scroll_guard_install();
 
     emscripten_set_keypress_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, 0, true, key_callback);
     emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, 0, true, key_callback);
@@ -2093,6 +2120,19 @@ float JasperEngineWeb::getScreenDpi(){
 float JasperEngineWeb::getUIScale(){
     // the canvas pixels of a CSS pixel; not devicePixelRatio, which may be more than the canvas draws at
     return (float)webCanvasPixelRatio;
+}
+
+// AudioContext.outputLatency of the engine's running device (miniaudio's); 0 in a browser without it
+double JasperEngineWeb::getAudioOutputLatency(){
+    return EM_ASM_DOUBLE({
+        var ma = window.miniaudio;
+        if (!ma || !ma.devices || !ma.device_state) return 0;
+        for (var i = 0; i < ma.devices.length; ++i) {
+            var device = ma.devices[i];
+            if (device && device.webaudio && device.state === ma.device_state.started) return device.webaudio.outputLatency || 0;
+        }
+        return 0;
+    });
 }
 
 float JasperEngineWeb::getRefreshRate(){

@@ -3154,6 +3154,7 @@ const FieldEntry kBody_SimulationCullingComponent_fields[] = {
     JE_RF(SimulationCullingComponent, simulationDistance, 0x7be7276cu, Float),
     JE_RF(SimulationCullingComponent, reducedRateDistance, 0x61257efbu, Float),
     JE_RF(SimulationCullingComponent, reducedUpdateInterval, 0xa69dd5a2u, Int),
+    JE_RF(SimulationCullingComponent, reducedUpdateSeconds, 0x298035e0u, Float),
     JE_RF(SimulationCullingComponent, hysteresis, 0x067c857bu, Float),
     JE_RF(SimulationCullingComponent, boundsRadius, 0xf1a54d53u, Float),
     JE_RF(SimulationCullingComponent, simulateWhenVisible, 0x1130f258u, Bool),

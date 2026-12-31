@@ -12,6 +12,7 @@
 #include "device/DeviceSettings.h"
 #include "io/AtomicFile.h"
 #include "mcp/McpValues.h"
+#include "project/ProjectCook.h"
 #include "project/ProjectSettings.h"
 #include "settings/SettingsRegistry.h"
 #include "util/FileUtils.h"
@@ -19,6 +20,7 @@
 #include <algorithm>
 #include <exception>
 #include <list>
+#include <optional>
 #include <system_error>
 
 namespace fs = std::filesystem;
@@ -87,6 +89,53 @@ namespace {
         return notice;
     }
 
+    // Voice Processing off, and back to never chosen: through the setting's own row an undo would choose on
+    class MicrophoneProcessingOffCmd: public Command{
+        Project* project;
+        std::optional<bool> before;
+
+        void apply(std::optional<bool> value) {
+            project->settings().getApplicationSettings().microphoneVoiceProcessing = value;
+            project->cook().markGeneratedSourcesDirty();
+            project->saveProjectFile();
+        }
+
+    public:
+        explicit MicrophoneProcessingOffCmd(Project* project): project(project) {}
+
+        bool execute() override {
+            before = project->settings().getApplicationSettings().microphoneVoiceProcessing;
+            apply(false);
+            return true;
+        }
+        void undo() override { apply(before); }
+        bool affectsStructure() const override { return false; }
+        std::string describe() const override { return "Turn Off Voice Processing"; }
+        const char* typeName() const override { return "MicrophoneProcessingOffCmd"; }
+    };
+
+    // Raised by a web build (Exporter::prepareBuildProfile): only the web's microphone has it
+    ProjectNotice microphoneVoiceProcessing() {
+        ProjectNotice notice;
+        notice.id = "microphone-voice-processing";
+        notice.text = "In this project's web game the browser cancels echo, removes noise and evens the volume of the microphone, as before; "
+                      "no other platform does, so Microphone.level reads differently there. New projects have this off.";
+        notice.details = "Turns Player > Voice Processing off, so the web records the same unprocessed sound as the other platforms. "
+                         "Check the web game's Microphone.level thresholds again afterwards. One undo step.";
+        notice.button = "Turn Off Voice Processing";
+        notice.setting = "player.microphone_voice_processing";
+        notice.pending = [](const Project& project, const mcp::Json&) {
+            const ApplicationSettings& application = project.settings().getApplicationSettings();
+            return !application.microphoneVoiceProcessing && application.isMicrophoneVoiceProcessing();
+        };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new MicrophoneProcessingOffCmd(&project);
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
     // The button gives a web setting the project never chose the value `button`; `asBefore`: it is still what
     // an older project has without it (Exporter::webNoticesToRaise)
     ProjectNotice webSetting(const std::string& id, const std::string& key, mcp::Json button, std::function<bool(const WebProjectSettings&)> asBefore) {
@@ -136,7 +185,7 @@ namespace {
 
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
-        static std::list<ProjectNotice> table = {deviceQualityOff(), webCanvasSolid(), webWheelStrength(), webPixelRatio()};
+        static std::list<ProjectNotice> table = {deviceQualityOff(), webCanvasSolid(), webWheelStrength(), webPixelRatio(), microphoneVoiceProcessing()};
         return table;
     }
 
