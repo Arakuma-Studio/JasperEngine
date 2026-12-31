@@ -259,9 +259,10 @@ void Context::SwapHoverChain(Element* old_hover, Element* new_hover, ElementSet&
 	ObserverPtr<Element> old_obs = old_hover ? old_hover->GetObserverPtr() : ObserverPtr<Element>();
 	ObserverPtr<Element> new_obs = new_hover ? new_hover->GetObserverPtr() : ObserverPtr<Element>();
 	const bool target_changed = old_hover != new_hover;
+	// (FX-REMOVE: before the first listener runs, as it may destroy elements of either chain)
+	const ElementObservers mouse_left = compat_events ? ObserveDifference(chain, new_chain) : ElementObservers();
+	const ElementObservers mouse_entered = compat_events ? ObserveDifference(new_chain, chain) : ElementObservers();
 
-	ElementSet old_chain;
-	old_chain.swap(chain);
 	chain = new_chain;
 
 	// the DOM's order: the pointer events, then the compatibility mouse events
@@ -273,7 +274,7 @@ void Context::SwapHoverChain(Element* old_hover, Element* new_hover, ElementSet&
 			element->DispatchEvent(EventId::Pointerleave, parameters);
 	if (compat_events)
 	{
-		SendEvents(old_chain, new_chain, EventId::Mouseout, parameters);
+		SendEvents(mouse_left, EventId::Mouseout, parameters);
 		for (auto& element : leaving_obs)
 			if (element)
 				element->DispatchEvent(EventId::Mouseleave, parameters);
@@ -281,12 +282,10 @@ void Context::SwapHoverChain(Element* old_hover, Element* new_hover, ElementSet&
 	for (auto& element : leaving_obs)
 		if (element)
 			RemoveHoverRef(element.get());
-	for (Element* element : old_chain)
-		if (!new_chain.count(element) && std::find(leaving.begin(), leaving.end(), element) == leaving.end())
-			RemoveHoverRef(element);
 
+	// (FX-REMOVE: not one that a listener took out of the context: OnElementDetach has forgotten it already)
 	for (auto& element : entering_obs)
-		if (element)
+		if (element && element->GetContext() == this)
 			AddHoverRef(element.get());
 	if (target_changed && new_obs)
 		new_obs->DispatchEvent(EventId::Pointerover, parameters);
@@ -295,7 +294,7 @@ void Context::SwapHoverChain(Element* old_hover, Element* new_hover, ElementSet&
 			element->DispatchEvent(EventId::Pointerenter, parameters);
 	if (compat_events)
 	{
-		SendEvents(new_chain, old_chain, EventId::Mouseover, parameters);
+		SendEvents(mouse_entered, EventId::Mouseover, parameters);
 		for (auto& element : entering_obs)
 			if (element)
 				element->DispatchEvent(EventId::Mouseenter, parameters);
@@ -511,14 +510,19 @@ void Context::UpdatePointerHover(PointerId id, PointerState& state, int key_modi
 			new_drag_chain.insert(element);
 		if (current->drag_started && current->drag_verbose)
 		{
-			ElementSet old_drag_chain = current->drag_hover_chain;
-			SendEvents(old_drag_chain, new_drag_chain, EventId::Dragout, drag_parameters);
-			SendEvents(new_drag_chain, old_drag_chain, EventId::Dragover, drag_parameters);
+			const ElementObservers all = ObserveDifference(new_drag_chain, {});
+			const ElementObservers left = ObserveDifference(current->drag_hover_chain, new_drag_chain);
+			const ElementObservers entered = ObserveDifference(new_drag_chain, current->drag_hover_chain);
+			SendEvents(left, EventId::Dragout, drag_parameters);
+			SendEvents(entered, EventId::Dragover, drag_parameters);
+			new_drag_chain = StillInContext(all);
 			current = LookupPointer(id);
 			if (!current)
 				return;
 		}
-		current->drag_hover_chain.swap(new_drag_chain);
+		// (a listener may have ended the drag)
+		if (current->drag)
+			current->drag_hover_chain.swap(new_drag_chain);
 		if (current->drag_hover && current->drag_verbose)
 			current->drag_hover->DispatchEvent(EventId::Dragmove, drag_parameters);
 	}
@@ -610,7 +614,9 @@ bool Context::ProcessPointerDown(const PointerInput& input)
 	Element* new_focus = state->hover ? FindPointerFocusElement(state->hover) : nullptr;
 	if (!prevented && new_focus && new_focus != focus)
 	{
+		const ObserverPtr<Element> focus_observer = new_focus->GetObserverPtr();
 		new_focus->Focus();
+		new_focus = (focus_observer && focus_observer->GetContext() == this) ? focus_observer.get() : nullptr;
 		state = LookupPointer(id);
 		if (!state)
 			return true;

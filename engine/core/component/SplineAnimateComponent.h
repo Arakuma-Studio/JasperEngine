@@ -58,7 +58,7 @@ namespace jasperengine{
         // runtime (not saved): SplineSystem's and the Lua API's
         bool playing = false;
         bool awoken = false;                // playOnAwake was applied
-        float elapsed = 0.0f;               // seconds of travel since the start (Duration and Speed)
+        double elapsed = 0.0;               // seconds of travel since the start (a float loses whole frames within hours)
         float normalizedTime = 0.0f;        // 0-1 progress of the current pass (before easing)
         float distance = 0.0f;              // world units along the curve now
         bool completed = false;             // Once: reached the end

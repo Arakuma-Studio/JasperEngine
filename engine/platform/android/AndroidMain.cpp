@@ -68,6 +68,9 @@ namespace {
         return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
     }
 
+    // the instance whose game did not answer in time as it left the screen (UI thread only)
+    struct android_app* lateGame = nullptr;
+
     void logLateGame(const char* callback, std::chrono::steady_clock::time_point start) {
         __android_log_print(ANDROID_LOG_WARN, "JasperEngine",
                             "[android] %s waited %d ms for the game, which is in a long frame, and went on without it",
@@ -89,7 +92,10 @@ namespace {
                                 static_cast<int>(waited.count()));
     }
 
-    void startAndLogALongWait(GameActivity* activity) { logLongWait("onStart", glueOnStart, activity); }
+    void startAndLogALongWait(GameActivity* activity) {
+        lateGame = nullptr; // (it came back since)
+        logLongWait("onStart", glueOnStart, activity);
+    }
     void resumeAndLogALongWait(GameActivity* activity) { logLongWait("onResume", glueOnResume, activity); }
 
     // Android has disconnected the window by then: what a late frame draws or swaps on it fails with an
@@ -109,8 +115,10 @@ namespace {
     void stopWithLimit(GameActivity* activity) {
         const auto start = std::chrono::steady_clock::now();
         if (!jasperengine::android::stopActivity(static_cast<struct android_app*>(activity->instance), APP_CMD_STOP,
-                                                 jasperengine::android::LIFECYCLE_WAIT_LIMIT))
+                                                 jasperengine::android::LIFECYCLE_WAIT_LIMIT)) {
+            lateGame = static_cast<struct android_app*>(activity->instance);
             logLateGame("onStop", start);
+        }
     }
 
     void saveStateWithLimit(GameActivity* activity, SaveInstanceStateRecallback recallback, void* context) {
@@ -162,6 +170,27 @@ void jasperengine::android::releaseKeptWindows() {
 extern "C" JNIEXPORT void JNICALL
 Java_com_jaspergameengine_jasperengine_MainActivity_endProcessNative(JNIEnv*, jclass) {
     _exit(0);
+}
+
+// MainActivity.terminateNativeCode: GameActivity's own, after it, waits for the end of the engine run
+// without a limit and then frees what the game's thread uses. False: the run goes on, and MainActivity
+// calls that one later, once waitForRunEndNative (on a thread of its own) has returned.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_jaspergameengine_jasperengine_MainActivity_endRunNative(JNIEnv*, jclass, jlong handle) {
+    // the handle is GameActivity.cpp's NativeCode, which is a GameActivity
+    auto* app = static_cast<struct android_app*>(reinterpret_cast<GameActivity*>(handle)->instance);
+    const auto start = std::chrono::steady_clock::now();
+    // a game that was late for onStop, a moment ago in the same message of the UI thread, gets no more
+    const auto limit = app == lateGame ? std::chrono::milliseconds(0) : jasperengine::android::LIFECYCLE_WAIT_LIMIT;
+    lateGame = nullptr;
+    if (jasperengine::android::endRun(app, APP_CMD_DESTROY, limit)) return JNI_TRUE;
+    logLateGame("onDestroy", start);
+    return JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_jaspergameengine_jasperengine_MainActivity_waitForRunEndNative(JNIEnv*, jclass, jlong handle) {
+    jasperengine::android::waitForRunEnd(static_cast<struct android_app*>(reinterpret_cast<GameActivity*>(handle)->instance));
 }
 
 void android_main(struct android_app* app) {

@@ -57,6 +57,8 @@ namespace jasperengine::editor::mcp {
 
     // Paths compare as canonical directories (symlinks, "..", a trailing separator, case on Windows)
     bool sameProjectPath(const std::string& a, const std::string& b);
+    // structuredContent.code of a call refused because the editor has another project open
+    inline constexpr const char* OTHER_PROJECT = "other_project";
 
     // Keeps this editor's instance file current (McpServer: HTTP started/stopped, every frame)
     class InstanceRecord {

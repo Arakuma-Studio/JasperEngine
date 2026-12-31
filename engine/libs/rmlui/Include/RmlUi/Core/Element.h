@@ -878,6 +878,8 @@ private:
 
 	OwnedElementList children;
 	int num_non_dom_children;
+	// The deferral that was alive when it left its context (ElementReleaseDeferral, fork FX-REMOVE).
+	uint32_t release_deferral = 0;
 
 	// Defines which box area to use for clipping; this is usually padding, but may be content.
 	BoxArea clip_area;

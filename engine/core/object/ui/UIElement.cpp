@@ -126,7 +126,8 @@ namespace {
 
     // takes element out of its parent or the detached pool, for an insertion under parent;
     // nullptr (and an error) when the DOM forbids it
-    Rml::ElementPtr takeForInsertion(Rml::Element* parent, Rml::Element* child, const char* method){
+    Rml::ElementPtr takeForInsertion(const UIElement& into, Rml::Element* child, const char* method){
+        Rml::Element* parent = UIElementAccess::get(into);
         if (rmlui_dynamic_cast<Rml::ElementDocument*>(child)){
             Log::error("[HTML UI] UIElement::%s: a document cannot be inserted into an element", method);
             return nullptr;
@@ -135,8 +136,16 @@ namespace {
             Log::error("[HTML UI] UIElement::%s: the new child contains the parent (HierarchyRequestError)", method);
             return nullptr;
         }
-        if (Rml::Element* oldParent = child->GetParentNode())
-            return oldParent->RemoveChild(child);
+        if (Rml::Element* oldParent = child->GetParentNode()){
+            Rml::ElementDocument* document = documentOf(child);
+            Rml::ElementPtr taken = oldParent->RemoveChild(child);
+            // the removal of a hovered or focused element sends events, whose listeners may destroy the new parent
+            if (UIElementAccess::get(into) != parent){
+                HtmlUIElementRegistry::adopt(std::move(taken), document);
+                return nullptr;
+            }
+            return taken;
+        }
         return HtmlUIElementRegistry::release(child);
     }
 
@@ -340,9 +349,12 @@ void UIElement::setTextContent(const std::string& text){
             return;
     }
 
-    while (element->GetNumChildren() > 0){
+    // (the removal of a hovered or focused child sends events, whose listeners may destroy this element)
+    while (get() == element && element->GetNumChildren() > 0){
         element->RemoveChild(element->GetFirstChild());
     }
+    if (get() != element)
+        return;
 
     // a text node takes the string as it is: no markup or entity is parsed
     if (!text.empty()){
@@ -683,7 +695,7 @@ UIElement UIElement::appendChild(const UIElement& child){
             element->AppendChild(childElement->RemoveChild(childElement->GetChild(0)));
         return child;
     }
-    Rml::ElementPtr taken = takeForInsertion(element, childElement, "appendChild");
+    Rml::ElementPtr taken = takeForInsertion(*this, childElement, "appendChild");
     if (!taken)
         return UIElement();
     return wrap(element->AppendChild(std::move(taken)));
@@ -711,7 +723,7 @@ UIElement UIElement::insertBefore(const UIElement& child, const UIElement& refer
     }
     if (referenceElement == childElement)
         return child;
-    Rml::ElementPtr taken = takeForInsertion(element, childElement, "insertBefore");
+    Rml::ElementPtr taken = takeForInsertion(*this, childElement, "insertBefore");
     if (!taken)
         return UIElement();
     return wrap(element->InsertBefore(std::move(taken), referenceElement));
@@ -742,7 +754,7 @@ UIElement UIElement::replaceChild(const UIElement& newChild, const UIElement& ol
     }
     if (newElement == oldElement)
         return oldChild;
-    Rml::ElementPtr taken = takeForInsertion(element, newElement, "replaceChild");
+    Rml::ElementPtr taken = takeForInsertion(*this, newElement, "replaceChild");
     if (!taken)
         return UIElement();
     Rml::ElementDocument* document = documentOf(element);

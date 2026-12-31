@@ -4464,7 +4464,7 @@ Crash, hang, abnormal_exit and user report folders of this editor, newest first 
 | `folder` | string |  | Absolute path of a reports root. Default: this editor's. |
 | `group` | boolean |  |  |
 | `include_text` | boolean |  |  |
-| `kinds` | array of `"crash"` \| `"hang"` \| `"abnormal_exit"` \| `"user"` |  |  |
+| `kinds` | array of `"crash"` \| `"hang"` \| `"abnormal_exit"` \| `"user"` \| `"anr"` |  |  |
 | `limit` | integer (1..100) |  | Default: `10`. |
 
 
