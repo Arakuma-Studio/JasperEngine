@@ -271,6 +271,17 @@ float WindowWin::monitorScale(HWND window) {
     return static_cast<float>(monitorDpi(monitor)) / 96.0f;
 }
 
+void WindowWin::availableClientArea(bool resizable, int& width, int& height) {
+    RECT frame{};
+    const HMONITOR monitor = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    adjustWindowRectForDpi(frame, windowStyle(resizable, false, false), FALSE,
+                           WS_EX_APPWINDOW, monitorDpi(monitor));
+    RECT workArea{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
+    width = static_cast<int>((workArea.right - workArea.left) - (frame.right - frame.left));
+    height = static_cast<int>((workArea.bottom - workArea.top) - (frame.bottom - frame.top));
+}
+
 void WindowWin::getClientSize(int& width, int& height) {
     RECT rect{};
     if (gWindow) GetClientRect(gWindow, &rect);

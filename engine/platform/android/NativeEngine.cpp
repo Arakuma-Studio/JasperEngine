@@ -395,11 +395,12 @@ static jasperengine::android::GamepadSlots gamepads;
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_jaspergameengine_jasperengine_JasperGamepads_inputDevicesNative(JNIEnv* env, jclass, jintArray ids, jobjectArray names,
-                                                                          jbooleanArray controllers) {
+                                                                          jbooleanArray controllers, jintArray vendors) {
     std::vector<jasperengine::android::InputDeviceInfo> devices(env->GetArrayLength(ids));
     for (jsize i = 0; i < static_cast<jsize>(devices.size()); i++) {
         jasperengine::android::InputDeviceInfo& device = devices[i];
         env->GetIntArrayRegion(ids, i, 1, &device.id);
+        env->GetIntArrayRegion(vendors, i, 1, &device.vendor);
         jboolean controller = JNI_FALSE;
         env->GetBooleanArrayRegion(controllers, i, 1, &controller);
         device.controller = controller == JNI_TRUE;
@@ -842,8 +843,10 @@ void NativeEngine::gameLoop() {
         // the commands sent until now are read: the UI thread goes on while the project starts
         if (!mProjectStart.started()) {
             if (isAnimating()) {
+                jasperengine::android::setProjectStarting(true);
                 mProjectStart.start([] { jasperengine::Engine::systemStartProject(); },
                                     [this](int32_t cmd) { handleEngineCommand(cmd); });
+                jasperengine::android::setProjectStarting(false);
             }
             // (what came meanwhile is read before the first frame: the window may be gone)
             continue;
