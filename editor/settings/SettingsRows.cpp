@@ -1049,6 +1049,47 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
             d.lowMemoryMips = (int)mips;
             return true;
         }));
+    // what a thermal state changes where the family's thermal response is on
+    const struct { const char* name; const char* label; DeviceThermalStep DeviceSettings::*step; } steps[] = {
+        {"serious", "Serious", &DeviceSettings::thermalSerious}, {"critical", "Critical", &DeviceSettings::thermalCritical}};
+    for (const auto& item : steps) {
+        const auto step = item.step;
+        const std::string key = std::string("quality.thermal_") + item.name + ".";
+        const std::string where = std::string(" at a ") + item.label + " thermal state, where quality.thermal_response.<family> is on.";
+        add(deviceSetting(key + "render_scale", "int", "Per cent of the render scale" + where + " 10 to 100; 0: unchanged.",
+            [step](const DeviceSettings& d) { return Json((d.*step).renderScale); },
+            [step](DeviceSettings& d, const Json& v, std::string& e) {
+                long long percent;
+                if (!readInt(v, 0, 100, percent, e)) return false;
+                if (percent != 0 && percent < DeviceSettings::MIN_THERMAL_RENDER_SCALE) {
+                    e = "must be 0 (unchanged) or from 10 to 100";
+                    return false;
+                }
+                (d.*step).renderScale = (int)percent;
+                return true;
+            }));
+        add(deviceSetting(key + "max_frame_rate", "int", "Frames per second at most" + where + " 0: no cap.",
+            [step](const DeviceSettings& d) { return Json((d.*step).maxFrameRate); },
+            [step](DeviceSettings& d, const Json& v, std::string& e) {
+                long long fps;
+                if (!readInt(v, 0, DeviceSettings::MAX_THERMAL_FRAME_RATE, fps, e)) return false;
+                (d.*step).maxFrameRate = (int)fps;
+                return true;
+            }));
+        add(deviceSetting(key + "lower_tier", "bool", "The shadow and post-processing cells of the device tier below apply too" + where,
+            [step](const DeviceSettings& d) { return Json((d.*step).lowerTier); },
+            [step](DeviceSettings& d, const Json& v, std::string& e) { return readBool(v, (d.*step).lowerTier, e); }));
+    }
+    add(deviceSetting("quality.recovery_seconds", "number",
+        "Seconds a device has to stay cooler before the thermal response goes one state back, and without a memory warning before a "
+        "mip of quality.low_memory_mips comes back. 0 to 600.",
+        [](const DeviceSettings& d) { return Json(d.recoverySeconds); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            double seconds;
+            if (!readNumber(v, 0.0, DeviceSettings::MAX_RECOVERY_SECONDS, seconds, e)) return false;
+            d.recoverySeconds = (float)seconds;
+            return true;
+        }));
     for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++) {
         const DevicePlatformGroup group = (DevicePlatformGroup)g;
         for (int t = 0; t < DEVICE_TIER_COUNT; t++) {
@@ -1063,8 +1104,8 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
                 [group, tier](DeviceSettings& d, const Json& v, std::string& e) { return mergeDeviceTier(d.tier(group, tier), v, e); }));
         }
         add(deviceSetting(std::string("quality.thermal_response.") + DeviceNames::group(group), "bool",
-            std::string("Off by default. When on, on ") + DeviceNames::groupLabel(group) + ", a Serious thermal state lowers the render scale by 20% and caps the "
-            "frame rate at 30; Critical also takes the tier below's shadows and post-processing; recovery after 30 s.",
+            std::string("Off by default. When on, on ") + DeviceNames::groupLabel(group) + ", a Serious and a Critical thermal state change what "
+            "quality.thermal_serious.* and quality.thermal_critical.* say, until quality.recovery_seconds after the device cooled.",
             [g](const DeviceSettings& d) { return Json((bool)d.thermalResponse[g]); },
             [g](DeviceSettings& d, const Json& v, std::string& e) {
                 bool on;
@@ -5693,6 +5734,13 @@ const Placement placements[] = {
     {"quality.lod_bias", "Quality", "", "LOD Bias", "lod level of detail bias meshes distance"},
     {"quality.shadow_lod_bias", "Quality", "", "Shadow LOD Bias", "lod level of detail shadows casters bias"},
     {"quality.low_memory_mips", "Quality", "", "Lower Textures on Low Memory", "memory warning mip streaming texture pressure blurry"},
+    {"quality.thermal_serious.render_scale", "Quality", "Thermal Response", "Render Scale % (Serious)", "thermal heat hot throttling resolution"},
+    {"quality.thermal_serious.max_frame_rate", "Quality", "Thermal Response", "Max Frame Rate (Serious)", "thermal heat hot throttling fps cap limit"},
+    {"quality.thermal_serious.lower_tier", "Quality", "Thermal Response", "Lower Tier Effects (Serious)", "thermal heat hot throttling shadows post-processing"},
+    {"quality.thermal_critical.render_scale", "Quality", "Thermal Response", "Render Scale % (Critical)", "thermal heat hot throttling resolution"},
+    {"quality.thermal_critical.max_frame_rate", "Quality", "Thermal Response", "Max Frame Rate (Critical)", "thermal heat hot throttling fps cap limit"},
+    {"quality.thermal_critical.lower_tier", "Quality", "Thermal Response", "Lower Tier Effects (Critical)", "thermal heat hot throttling shadows post-processing"},
+    {"quality.recovery_seconds", "Quality", "Thermal Response", "Recovery Time (s)", "thermal heat cool down memory warning wait"},
     {"quality.device_preset", "Quality", "Device Tiers", "Preset", "device tier recommended off automatic quality thermal low end"},
     {"physics.enabled", "Physics", "", "3D Physics", "jolt rigidbody"},
     {"physics.layer_collision_matrix", "Physics", "Layer Collision Matrix", "Layer Collision Matrix", "layers collide"},
