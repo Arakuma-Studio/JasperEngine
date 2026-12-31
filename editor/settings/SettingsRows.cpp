@@ -146,7 +146,8 @@ const EnumMap<Scaling> scalingModes[] = {
     {"fit_width", Scaling::FITWIDTH}, {"fit_height", Scaling::FITHEIGHT}, {"letterbox", Scaling::LETTERBOX},
     {"crop", Scaling::CROP}, {"stretch", Scaling::STRETCH}, {"native", Scaling::NATIVE},
     // S41: whole-number scales of the canvas
-    {"integer", Scaling::INTEGER}, {"integer_expand", Scaling::INTEGER_EXPAND}};
+    {"integer", Scaling::INTEGER}, {"integer_expand", Scaling::INTEGER_EXPAND},
+    {"expand", Scaling::EXPAND}};
 const EnumMap<TextureStrategy> textureStrategies[] = {
     {"fit", TextureStrategy::FIT}, {"resize", TextureStrategy::RESIZE}, {"none", TextureStrategy::NONE}};
 const EnumMap<PbrTier> pbrTiers[] = {{"full", PbrTier::FULL}, {"reduced", PbrTier::REDUCED}};
@@ -2145,7 +2146,7 @@ std::vector<Setting> mcpSettingsTable() {
             s.key = "graphics.scaling_mode";
             s.type = "enum";
             s.values = enumNames(scalingModes);
-            s.description = "How the canvas maps to the screen.";
+            s.description = "How the canvas maps to the screen; expand keeps all of it on every shape.";
             s.get = [](SettingsContext& ctx) { return Json(enumName(scalingModes, ctx.project()->settings().getScalingMode())); };
             s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
                 Scaling mode;
@@ -5477,7 +5478,7 @@ const Placement placements[] = {
     {"sprite_atlas.mode", "2D", "Sprite Atlas", "Mode", "sprite atlas packer pages enabled for builds"},
     {"graphics.canvas_width", "Graphics", "", "Canvas Width", "reference resolution base resolution pixel art"},
     {"graphics.canvas_height", "Graphics", "", "Canvas Height", "reference resolution base resolution pixel art"},
-    {"graphics.scaling_mode", "Graphics", "", "Scaling Mode", "letterbox fit crop stretch integer pixel perfect"},
+    {"graphics.scaling_mode", "Graphics", "", "Scaling Mode", "letterbox fit crop stretch expand integer pixel perfect aspect"},
     {"graphics.pixels_per_unit", "Graphics", "", "Pixels Per Unit", "pixel art ppu sprite tilemap"},
     {"graphics.ui_scale", "Graphics", "UI", "UI Scale", "canvas scaler ui scaling reference resolution match width height constant pixel physical size dpi"},
     {"graphics.texture_strategy", "Graphics", "", "Texture Strategy", "power of two"},

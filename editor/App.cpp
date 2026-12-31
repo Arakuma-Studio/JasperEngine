@@ -4546,6 +4546,7 @@ void editor::App::updateHubCreation() {
             std::error_code ec;
             if (!done.info.startScene.empty() && std::filesystem::exists(start, ec)) project.openScene(start);
             AppSettings::addToRecentProjects(done.dir, true, done.name);
+            gameWindow->startNewProject();
             projectHub.close();
             hubOverTemp = false;
         });
@@ -4635,6 +4636,7 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
     // --create: File > New Project + Save Project without the dialogs
     if (project.createProjectAt(options.createDir, options.createName, &error)) {
         std::fprintf(stderr, "[mcp] created project %s at %s\n", project.getName().c_str(), options.createDir.string().c_str());
+        gameWindow->startNewProject();
         return true;
     }
     std::fprintf(stderr, "[mcp] project_unavailable: could not create the project at %s: %s\n",

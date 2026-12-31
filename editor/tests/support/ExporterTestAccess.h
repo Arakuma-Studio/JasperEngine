@@ -221,6 +221,19 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // the Lua tree and then the assets of a source export into targetDir, as an export copies them
+        static bool copyLuaAndAssets(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::SourceCode;
+            exporter.config.assetsDir = project->getAssetsPath();
+            exporter.config.luaDir = project->getLuaPath();
+            exporter.config.targetDir = targetDir;
+            const bool ok = exporter.copyLua() && exporter.copyAssets();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // the asset copy of an export of `mode` for `platform` whose build holds only `scenes`, cooked first as an
         // export cooks them; the warnings it gave and its error
         static bool copyAssetsFor(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, ExportMode mode, BuildPlatform platform,

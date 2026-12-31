@@ -30,6 +30,9 @@ namespace jasperengine::editor {
     // zstd both ways, level 9 (D7)
     terraincore::TileCodec terrainWorldEditorCodec();
 
+    // The file of `folder` a name with a '/' says ("tiles/0_0.jtile"), in the system's separators: Windows
+    // opens no such name below a folder in the long form (\\?\C:\..., how an export walks the assets)
+    std::filesystem::path worldFilePath(const std::filesystem::path& folder, const std::string& name);
     // `inFile`: takes manifest.yaml as this editor writes it, without what the tiles add to `out`
     bool readWorldManifest(const std::filesystem::path& folder, terraincore::WorldManifest& out, std::string& error, std::string* inFile = nullptr);
     bool writeWorldManifest(const std::filesystem::path& folder, const terraincore::WorldManifest& manifest, std::string& error);

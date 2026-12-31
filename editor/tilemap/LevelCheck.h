@@ -6,7 +6,8 @@
 // Level checks (docs/specs/S106-level-design.md R123, R128, R129, §6.7): what check_level, the
 // "Check Level" button of the Level, Level World and Grid Inspectors and the final flow tests
 // report about a scene, a Level World, a Level or a Grid. Each rule gives findings, each PASS, WARN
-// or FAIL; the worst is the verdict. Reads only: nothing here writes the scene or the project.
+// or FAIL; the worst is the verdict. Reads only: nothing here writes the scene or the project
+// (screen_shapes lays the scene's UI out at other sizes and puts it back).
 //
 // Rules, in their run (and result) order:
 //   references  a `required` script property left unset, a reference to a GameObject that no longer
@@ -28,6 +29,10 @@
 //                       within epsilon (WARN)
 //   zero_scale          a zero axis of the local scale on something that draws, collides or has
 //                       children (FAIL)
+//   screen_shapes       an element of the scene's UI that is whole on the project's canvas and cut, or
+//                       under a phone's camera cutout, on a 20:9, 16:9 or 4:3 screen (WARN;
+//                       util/ScreenShapes.h). It does not run while a scene plays
+//                       (Result::notRun says so)
 //   empty_objects       only when named: a childless GameObject with only a Transform, not a prefab
 //                       instance and not referenced by a script (WARN)
 //   reachable   only when asked for by name (§6.7): each target `start` cannot reach under
@@ -191,6 +196,7 @@ namespace jasperengine::editor::levelcheck {
         Status verdict = Status::Pass;
         std::vector<RuleSummary> rules;    // the rules that ran, in run order
         std::vector<Finding> findings;
+        std::string notRun;                // a rule left out, and why ("": every one asked for ran)
         // the reachable rule's start and its cell, when it ran
         Entity start = NULL_ENTITY;
         std::optional<CellCoord> startCell;

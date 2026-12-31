@@ -123,6 +123,14 @@ void editor::Exporter::warn(const std::string& code, const std::string& message)
     Out::warning("%s: %s", code.c_str(), message.c_str());
 }
 
+void editor::Exporter::note(const std::string& message) {
+    {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.notes.push_back(message);
+    }
+    Out::info("%s", message.c_str());
+}
+
 void editor::Exporter::warnPrivacy(const std::string& platform, const std::vector<std::string>& warnings) {
     for (const std::string& warning : warnings) {
         const size_t colon = warning.find(": ");
@@ -1673,7 +1681,7 @@ bool editor::Exporter::finalizeIOS() {
         Out::info("%s", note.c_str());
     }
     std::lock_guard<std::mutex> lock(progressMutex);
-    result.notes = notes;
+    result.notes.insert(result.notes.end(), notes.begin(), notes.end());
     result.artifacts = artifacts;
     result.executable = artifacts.empty() ? xcode.projectDir : artifacts.front();
     return true;
