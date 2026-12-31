@@ -118,7 +118,7 @@ something missing.
   is what puts a button at a wider screen's edge. The check stops no build by itself; a build
   script that stops on the listed warnings stops on `W-UI-SCREEN-SHAPES`.
 - **A script that writes a file with Lua's `io` outside `data://`** gets the warning `W-LUA-FILE-LOST` with its line
-  (`io.open("save.txt", "w")`): on the web such a file is gone when the page reloads, and phones refuse it. Write with
+  (`io.open("save.txt", "w")`) in a Web, Android or iOS build: on the web such a file is gone when the page reloads, and phones refuse it. Write with
   `SaveGame` or `File.writeText("data://...", text)`. A path the script computes is not seen here; Play warns at the first such write.
   A build script that stops on the listed warnings stops on this one.
 - **Warnings** of every build are listed when it completes ("Build completed with 2 warning(s)"),

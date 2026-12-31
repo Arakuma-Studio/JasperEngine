@@ -75,6 +75,14 @@ TEST_F(LuaIoWriteWarning, ReadsAndWritesInDataDoNotWarn) {
     EXPECT_EQ(warned(), 0u) << "an exported desktop game keeps the file";
 }
 
+// "sesión.txt" in a script saved as Latin-1. On Windows such a path cannot be converted, which threw out of io.open
+TEST_F(LuaIoWriteWarning, APathThatIsNoUtf8OpensAsBeforeWithoutAWarning) {
+    const std::string error = run("local f, why = io.open(FOLDER .. '/sesi\xF3n.txt', 'w'); if f then f:write('1'); f:close() end\n"
+                                  "assert(f or type(why) == 'string')\n");
+    EXPECT_EQ(error, "");
+    EXPECT_EQ(warned(), 0u);
+}
+
 TEST_F(LuaIoWriteWarning, ErrorsStillNameTheScriptsLine) {
     EXPECT_EQ(run("io.open(FOLDER .. '/save.txt', 'what')"), "save.lua:2: bad argument #2 to 'open' (invalid mode)");
 }

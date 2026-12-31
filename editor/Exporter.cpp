@@ -1403,7 +1403,19 @@ void editor::Exporter::warnExcludedLuaRequires(const fs::path& luaRoot) {
     }
 }
 
+bool editor::Exporter::shipsWherePlainFilesAreLost() const {
+    const std::vector<std::string> platforms = exportPlatformNames();
+    for (const BuildPlatform platform : {BuildPlatform::Web, BuildPlatform::Android, BuildPlatform::IOS}) {
+        if (std::find(platforms.begin(), platforms.end(), buildPlatformName(platform)) == platforms.end()) continue;
+        if (config.mode != ExportMode::SourceCode || config.selectedBackends.empty()) return true;
+        for (const ShaderBackend backend : sourceExportBackends(platform))
+            if (config.selectedBackends.count(backend)) return true;
+    }
+    return false;
+}
+
 void editor::Exporter::warnLuaFileWrites() {
+    if (!shipsWherePlainFilesAreLost()) return;
     std::string where;
     size_t count = 0;
     for (const fs::path& relative : luaExportedPaths) {
@@ -1411,7 +1423,7 @@ void editor::Exporter::warnLuaFileWrites() {
         const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
         for (const LuaFileWrite& write : findLuaFileWrites(text))
             if (++count <= 3)
-                where += (where.empty() ? "" : "; ") + FileUtils::pathToGenericUtf8(relative) + ":" + std::to_string(write.line) + " (\"" + write.path + "\")";
+                where += (where.empty() ? "" : "; ") + FileUtils::pathToGenericUtf8(relative) + ":" + std::to_string(write.line) + " (\"" + StringUtils::repairUtf8(write.path) + "\")";
     }
     if (!count) return;
     if (count > 3) where += "; +" + std::to_string(count - 3) + " more";

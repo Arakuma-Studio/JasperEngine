@@ -18,9 +18,11 @@
 #include "System.h"
 #include "script/LuaJson.h"
 #include "util/NumberText.h"
+#include "util/StringUtils.h"
 
 #include <climits>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -432,15 +434,22 @@ namespace {
     int luaPrefsSetString(lua_State* L){ return finish(L, prefsSetStringImpl(L)); }
 
     // Lua's own io writes a plain path into the working folder: kept on desktop and in Play, lost on
-    // the web with the page (only the user data folder is stored), refused on phones
-    bool keptEverywhere(const char* path){
+    // the web with the page (only the user data folder is stored), refused on phones. A path that is no
+    // UTF-8 opens as the library opens it, without a warning: only the library knows its characters
+    bool keptEverywhere(const std::string& path){
         namespace fs = std::filesystem;
-        auto whole = [](const char* utf8){
+        const std::string data = FileData::getSystemPath("data://") + "/";
+        if (!StringUtils::isValidUtf8(path) || !StringUtils::isValidUtf8(data)) return true;
+        auto whole = [](const std::string& utf8){
             std::error_code ec;
-            return fs::absolute(fs::path(reinterpret_cast<const char8_t*>(utf8)), ec).lexically_normal().generic_u8string();
+            return fs::absolute(fs::path(std::u8string(utf8.begin(), utf8.end())), ec).lexically_normal().generic_u8string();
         };
-        const std::u8string root = whole((FileData::getSystemPath("data://") + "/").c_str()), file = whole(path);
-        return file.compare(0, root.size(), root) == 0;
+        try{
+            const std::u8string root = whole(data), file = whole(path);
+            return file.compare(0, root.size(), root) == 0;
+        }catch (const std::exception&){
+            return true;    // a name the system cannot convert; nothing may leave a function Lua calls
+        }
     }
 
     bool warnsOfLostFiles(){

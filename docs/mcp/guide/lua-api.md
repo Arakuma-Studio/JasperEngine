@@ -996,7 +996,7 @@ without saves: that session stores nothing, its `data://` writes return `nil` an
 changes to UserSettings end with it. Plain Lua `io` works with `FileData.getSystemPath("data://x")`
 paths, but on Web call `System.syncFileSystem()` after writing. `io.open("save.txt", "w")` works in
 Play and on desktop, is gone on the web when the page reloads, and is refused on phones: Play warns
-at the first such write, and a build warns `W-LUA-FILE-LOST` with the script and line.
+at the first such write, and a Web, Android or iOS build warns `W-LUA-FILE-LOST` with the script and line.
 
 Data assets (Unity ScriptableObjects) are the `.dataasset` files of 2.4.3; plain data a game only
 reads can also be a JSON file (`Json.readFile("asset://levels/1.json", {allowComments = true})`)
