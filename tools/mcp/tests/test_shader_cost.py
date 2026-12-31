@@ -1,5 +1,6 @@
-"""analyze_shader (docs/specs/S108-shader-cost.md R22-R26; AC11, AC28), with a shell script in place of the
-Mali Offline Compiler: one cycle for every 1,000 bytes of GLSL ES it is given.
+"""analyze_shader (docs/specs/S108-shader-cost.md R22-R34; AC11, AC14-AC17, AC28), with a shell script in place of
+the Mali Offline Compiler: one cycle for every 1,000 bytes of GLSL ES it is given, and on Mali-G615 one more for
+every atan (what costs only another GPU).
 
 The tests run in order: malioc is missing until `shader-cost setup --package` installs the fake one,
 and the same editor finds it on its next call.
@@ -15,6 +16,7 @@ import subprocess
 import tarfile
 
 import harness
+import pngdiff
 from harness import Editor, tool_meta
 
 CI = True
@@ -26,6 +28,20 @@ LICENCE = "developer.arm.com"
 VERT = "#version 450\n#include \"includes/surface_vs.glsl\"\n"
 FRAG = ("#version 450\n// @shader mesh\nout vec4 g_finalColor;\n#include \"includes/output.glsl\"\n"
         "void main() { g_finalColor = finalizeColor(vec4(1.0, 0.5, 0.25, 1.0)); }\n")
+
+MANIFEST = ("#version 450\n// @shader mesh\n// @property speed range(0, 4) 1 \"Speed\"\n"
+            "uniform u_fs_customParams { float speed; float time; } customParams;\nout vec4 g_finalColor;\n#include \"includes/output.glsl\"\n")
+
+
+def stripes(colour: str, x: str = "gl_FragCoord.x * 0.05") -> str:
+    """A fork whose picture is `colour` in stripes that its time and a parameter move."""
+    return MANIFEST + (f"void main() {{\n    float x = {x} + customParams.time * customParams.speed;\n"
+                       f"    g_finalColor = finalizeColor(vec4({colour}, 1.0));\n}}\n")
+
+
+WAVE = "vec3(0.5 + 0.5 * sin(x), 0.4, 0.2)"
+# the same wave, the long way
+LONG_WAVE = "vec3(0.5 + 0.5 * sin(x), 0.4, 0.2) * (sin(x) * sin(x) + cos(x) * cos(x)) + vec3(tan(x) * cos(x) - sin(x)) * 0.01"
 
 
 def fake_package(ed: Editor):
@@ -47,7 +63,7 @@ def fake_package(ed: Editor):
     script = ("#!/bin/sh\ncase \"$1\" in\n--version) echo 'Mali Offline Compiler v2026.7.0 (Build 39474b)' ;;\n"
               f"--list) echo '{cores}' ;;\n"
               f"*) echo run >> '{root}/malioc-runs'\n"
-              "   cost=$(wc -c | awk '{printf \"%.3f\", $1 / 1000}')\n"
+              "   cost=$(awk -v gpu=\"$5\" '{n += length($0) + 1; if (gpu == \"Mali-G615\") n += 1000 * gsub(/atan\\(/, \"\")} END {printf \"%.3f\", n / 1000}')\n"
               f"   sed -e \"s/@COST@/$cost/g\" -e \"s/@CORE@/$5/g\" '{root}/malioc-'\"${{3#--}}.json\" ;;\nesac\n").encode()
     package = root / "Arm_Performance_Studio_2026.7_linux_x86-64.tgz"
     with tarfile.open(package, "w:gz") as archive:
@@ -171,3 +187,132 @@ async def test_by_entity_and_scene(ed: Editor):
     fork.write_text(FRAG.replace("vec4(1.0, 0.5, 0.25, 1.0)", "vec4(sin(gl_FragCoord.x), cos(gl_FragCoord.y), sin(gl_FragCoord.y * 3.0), 1.0)"))
     edited = (await ed.call("analyze_shader", scene=scene, entity=rock))["shaders"][0]
     ed.check(edited["cycles"] > flat["cycles"], f"the file as it is now: {edited['cycles']} after {flat['cycles']}")
+
+
+async def written(ed: Editor, name: str, content: str):
+    return await ed.call("write_file", path=f"shaders/{name}.frag", content=content, timeout=300)
+
+
+async def compare(ed: Editor, **args) -> dict:
+    """compare_to with its job waited for, past the call's own limit on a slow computer."""
+    data = await ed.call("analyze_shader", timeout=600, **args)
+    while data.get("status") == "running":
+        await asyncio.sleep(1.0)
+        data = await ed.call("get_job", job_id=data.get("job_id") or data["id"])
+    return data["result"] if "result" in data else data
+
+
+def why(data: dict) -> set[str]:
+    return {reason["code"] for reason in data["reasons"]}
+
+
+async def test_compare_verdicts(ed: Editor):
+    await ed.call("write_file", path="shaders/Wave.vert", content=VERT, timeout=300)
+    await written(ed, "Wave", stripes(LONG_WAVE))
+    first = (await ed.call("analyze_shader", shader="shaders/Wave"))["shaders"][0]
+    snapshot = first["snapshot"]
+
+    # AC14: the same picture for less
+    await written(ed, "Wave", stripes(WAVE))
+    kept = await compare(ed, shader="shaders/Wave", compare_to=snapshot)
+    ed.check_eq((kept["verdict"], why(kept)), ("keep", {"cheaper", "looks_the_same"}), f"cheaper and the same: {kept}")
+    ed.check_eq((kept["images"]["compared"], kept["images"]["failed"], kept["precision"]), (24, 0, "unchanged"), "every view of the preview")
+    main = next(cost for cost in kept["costs"] if (cost["gpu"], cost["stage"]) == ("Mali-G57", "fragment"))
+    ed.check(main["before"] == first["cycles"] and main["after"] < main["before"], f"its cost before and after: {main}")
+
+    # another hue is not the same shader; the step that made it is the one to undo
+    await written(ed, "Wave", stripes("vec3(0.4, 0.5 + 0.5 * sin(x), 0.2)"))
+    hue = await compare(ed, shader="shaders/Wave", compare_to=kept["snapshot"])
+    ed.check_eq(hue["verdict"], "revert", f"another hue: {hue}")
+    ed.check_in("looks_different", why(hue), "why")
+    ed.check_in('undo {"scope": "project", "expect_top_id"', hue["next"], "how to put it back")
+    await ed.call("undo", scope="project", expect_top_id=int(hue["next"].split('"expect_top_id": ')[1].split("}")[0]))
+    ed.check_eq((ed.project / "shaders" / "Wave.frag").read_text(), stripes(WAVE), "the version before it")
+
+    # an edit that is no step of the editor goes back by its snapshot
+    (ed.project / "shaders" / "Wave.frag").write_text(stripes("vec3(0.4, 0.5 + 0.5 * sin(x), 0.2)"))
+    outside = await compare(ed, shader="shaders/Wave", compare_to=kept["snapshot"], view="none")
+    ed.check_eq(outside["verdict"], "revert", f"not cheaper: {outside}")
+    ed.check_in(f'restore_shader {{"snapshot": "{kept["snapshot"]}"}}', outside["next"], "how to put it back")
+    await ed.call("restore_shader", snapshot=kept["snapshot"])
+    ed.check_eq((ed.project / "shaders" / "Wave.frag").read_text(), stripes(WAVE), "restored")
+
+    # AC14: cheaper here, dearer on another GPU
+    await written(ed, "Wave", stripes("vec3(0.5 + 0.5 * sin(x), 0.4, 0.2) + max(atan(x) - 2.0, 0.0)"))
+    moved = await compare(ed, shader="shaders/Wave", compare_to=snapshot)
+    ed.check_eq((moved["verdict"], "worse_elsewhere" in why(moved)), ("review", True), f"worse on Mali-G615: {moved}")
+
+    # AC17: what does not compile is never kept
+    await written(ed, "Wave", stripes("vec3(nothing_like_it(x))"))
+    broken = await compare(ed, shader="shaders/Wave", compare_to=snapshot)
+    ed.check_eq((broken["verdict"], "does_not_compile" in why(broken)), ("revert", True), f"it does not compile: {broken}")
+    ed.check_in("nothing_like_it", broken["reasons"][0]["message"], "the compiler's words")
+    await ed.call("restore_shader", snapshot=kept["snapshot"])
+
+    await ed.check_error("analyze_shader", {"shader": "mesh:Ult", "compare_to": "engine"}, contains="fork_shader")
+    await ed.check_error("analyze_shader", {"shader": "shaders/Wave", "compare_to": "s000000000000"}, contains="no snapshot")
+    await ed.check_error("analyze_shader", {"shader": "shaders/Wave", "compare_to": "engine"}, contains="no engine shader is close enough")
+    await ed.check_error("analyze_shader", {"shader": "shaders/Wave", "tolerance": "similar"}, contains="compare_to")
+
+
+async def test_animated_and_mediump(ed: Editor):
+    # AC15: only a comment changed, and it moves with time
+    await ed.call("write_file", path="shaders/Clock.vert", content=VERT, timeout=300)
+    await written(ed, "Clock", stripes(WAVE))
+    snapshot = (await ed.call("analyze_shader", shader="shaders/Clock"))["shaders"][0]["snapshot"]
+    await written(ed, "Clock", stripes(WAVE) + "// the same\n")
+    same = await compare(ed, shader="shaders/Clock", compare_to=snapshot)
+    ed.check_eq((same["images"]["compared"], same["images"]["failed"], why(same)), (24, 0, {"not_cheaper"}), f"equal to itself: {same}")
+
+    # AC16: large coordinates in 16 bits. This GPU runs mediump at 32, where nothing shows
+    await written(ed, "Clock", stripes(LONG_WAVE, "fract((gl_FragCoord.x + 5000.0) * 0.05) * 6.0"))
+    snapshot = (await ed.call("analyze_shader", shader="shaders/Clock"))["shaders"][0]["snapshot"]
+    await written(ed, "Clock", stripes(WAVE, "0.0").replace("float x = 0.0", "mediump float wide = gl_FragCoord.x + 5000.0;\n    float x = fract(wide * 0.05) * 6.0"))
+    half = await compare(ed, shader="shaders/Clock", compare_to=snapshot)
+    ed.check_eq((half["verdict"], why(half) - {"cheaper"}, half["precision"]), ("revert", {"breaks_at_16_bits"}, "emulated"), f"broken at 16 bits alone: {half}")
+    ed.check(half["images"]["worst"]["at_16_bits"], "the worst view is a 16-bit one")
+
+    # reduced precision where 16 bits are enough
+    await written(ed, "Clock", stripes(WAVE, "fract((gl_FragCoord.x + 5000.0) * 0.05) * 6.0").replace("finalizeColor(vec4(", "finalizeColor(vec4(shade * ").replace(
+        "    g_finalColor", "    mediump float shade = 1.0;\n    g_finalColor"))
+    fine = await compare(ed, shader="shaders/Clock", compare_to=snapshot)
+    ed.check_eq((fine["verdict"], fine["images"]["failed"]), ("keep", 0), f"a safe one: {fine}")
+
+
+async def test_compare_reply_and_committed(ed: Editor):
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(ed.project)]
+    await ed.call("write_file", path="shaders/Kept.vert", content=VERT, timeout=300)
+    await written(ed, "Kept", stripes(LONG_WAVE))
+    for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "first"]):
+        done = await asyncio.to_thread(subprocess.run, git + args, capture_output=True, text=True)
+        ed.check_eq(done.returncode, 0, f"git {args}: {done.stderr}")
+    await ed.call("tool_groups", enable=["vcs"])
+    ed.check_eq((await ed.call("get_vcs_status", refresh=True)).get("state"), "active", "after git init")
+    await written(ed, "Kept", stripes(WAVE))
+    reply = await ed.call_raw("analyze_shader", {"shader": "shaders/Kept", "compare_to": "committed", "view": "none"}, timeout=600)
+    ed.check(reply.text.startswith("review:") and "view none" in reply.text, f"cheaper than the commit, not looked at: {reply.text[:400]}")
+    ed.check("not time" in reply.text and reply.value["next"] in reply.text, "an estimate, and the next step")
+    seen = await ed.call_raw("analyze_shader", {"shader": "shaders/Kept", "compare_to": reply.value["before_snapshot"]}, timeout=600)
+    if seen.value.get("status") != "running":
+        ed.check_eq((len(seen.images), seen.text[:5]), (1, "keep:"), "with a picture of the worst view")
+        width, _, pixels = pngdiff.decode(seen.images[0][0])
+        ed.check_eq(len({bytes(pixels[(40 * width + x) * 4:][:3]) for x in range(4, 44, 4)}), 1, "the whole shape: what is around it has no stripes")
+
+
+async def test_compare_in_a_scene(ed: Editor):
+    await ed.call("write_file", path="shaders/Seen.vert", content=VERT, timeout=300)
+    await written(ed, "Seen", stripes(LONG_WAVE))
+    scene = (await ed.call("create_scene", name="Seen", type="3D"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[0, 0, 5], select=False)
+    cube = (await ed.call("create_entity", scene=scene, type="cube", name="Cube", select=False))["entity_id"]
+    await ed.call("set_properties", scene=scene, entity=cube, values={"mesh": {"customShader": "shaders/Seen"}})
+    snapshot = (await ed.call("analyze_shader", scene=scene, entity=cube))["shaders"][0]["snapshot"]
+    await written(ed, "Seen", stripes(WAVE))
+    kept = await compare(ed, scene=scene, entity=cube, compare_to=snapshot, view="scene")
+    ed.check_eq((kept["verdict"], kept["images"]["compared"]), ("keep", 1), f"through the Game camera: {kept}")
+    await written(ed, "Seen", stripes("vec3(0.4, 0.5 + 0.5 * sin(x), 0.2)"))
+    hue = await compare(ed, scene=scene, entity=cube, compare_to=snapshot, view="scene")
+    ed.check_eq(("looks_different" in why(hue), hue["images"]["failed"]), (True, 1), f"another hue there: {hue}")
+    # nothing to see is no proof of anything
+    await ed.call("set_properties", scene=scene, entity=cube, values={"transform": {"position": [0, 0, 5000]}})
+    await ed.check_error("analyze_shader", {"scene": scene, "entity": cube, "compare_to": snapshot, "view": "scene"}, contains="shows nothing", timeout=600)

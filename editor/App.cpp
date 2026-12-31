@@ -12,7 +12,6 @@
 #include "terrainworld/TerrainWorldPanel.h"
 #endif
 #include "pixelart/ScreenTransition.h"
-#include "render/GameViewLayers.h"
 #include "render/ViewCameraMirror.h"
 #include "component/Transform.h"
 #include "component/UIDocumentComponent.h"
@@ -21,6 +20,7 @@
 #include "pool/TextureDataPool.h"
 #include "texture/Framebuffer.h"
 #include "util/ProjectFileWrites.h"
+#include "render/OffscreenDraw.h"
 #include "render/SceneRender.h"
 #include "spritenormals/SpriteNormalsWatcher.h"
 #include "pixelart/PixelArtMode.h"
@@ -192,6 +192,7 @@
 #include "model/ModelCookQueue.h"
 #include "model/FbxImportQueue.h"
 #include "pixelart/aseprite/AsepriteEditorHooks.h"
+#include "shadercost/ShaderCompare.h"
 #include "shadercost/ShaderCostService.h"
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "pixelart/cleanup/CleanupSession.h"
@@ -3034,6 +3035,7 @@ void editor::App::setup() {
     PoseRender::setFrameRequester([this]() { requestRedraw(); });
     ParticleEffectPreview::setFrameRequester([this]() { requestRedraw(); });
     pixelart::fx::EffectCapture::setFrameRequester([this]() { requestRedraw(); });
+    shadercost::ShaderComparison::setFrameRequester([this]() { requestRedraw(); });
     procmat::ProceduralRun::setFrameRequester([this]() { requestRedraw(); });
     ProceduralMaterialWindow::setFrameRequester([this]() { requestRedraw(); });
     // the Visual Effect preview renderer: runVfxCheck's source, and the frames its stages and renders need.
@@ -5269,6 +5271,8 @@ void editor::App::engineRender(){
     // contact sheet captures (capture_contact_sheet, the Contact Sheet dialog): their scratch scenes
     // step and draw here too
     pixelart::fx::EffectCapture::processFrame();
+    // two versions of a shader drawn alike (analyze_shader compare_to): private scenes, and the Game camera's view
+    shadercost::ShaderComparison::processFrame();
     // Procedural Material evaluations and their lit balls (preview_procedural_material, bake_procedural_material):
     // the evaluator draws its own passes here, outside any render pass
     procmat::ProceduralRun::processFrame();
@@ -5597,16 +5601,8 @@ void editor::App::renderGameViewSecondary(SceneProject& sceneProject) {
         target->create();
     }
 
-    for (SceneProject* childScene : gameViewChildScenes(project, sceneProject)) {
-        // an inline child was updated and drawn this frame as a layer of the Scene view
-        if (!childScene->expandedInline) {
-            childScene->scene->getSystem<MeshSystem>()->update(0);
-            childScene->scene->getSystem<UISystem>()->update(0);
-            childScene->scene->getSystem<UIDocumentSystem>()->update(0);
-            childScene->scene->getSystem<RenderSystem>()->update(0);
-        }
-    }
-    const std::vector<Engine::ViewLayer> layers = gameViewLayers(project, sceneProject, width, height, gameWindow->getSettings().atmosphereQuality);
+    std::vector<Engine::ViewLayer> layers = gameViewLayers(project, sceneProject, width, height);
+    layers.front().atmosphereQuality = gameWindow->getSettings().atmosphereQuality;
 
     // (the Game view's transition preview draws inside it: ScreenTransition::setViewDrawId)
     Engine::drawView(GAME_VIEW_ID, target, layers);
@@ -6302,6 +6298,7 @@ void editor::App::shutdownBackgroundWork() {
     PoseRender::setFrameRequester(nullptr);
     ParticleEffectPreview::setFrameRequester(nullptr);
     pixelart::fx::EffectCapture::setFrameRequester(nullptr);
+    shadercost::ShaderComparison::setFrameRequester(nullptr);
     procmat::ProceduralRun::setFrameRequester(nullptr);
     ProceduralMaterialWindow::setFrameRequester(nullptr);
     vfxedit::uninstallVfxPreviews();
@@ -6322,6 +6319,7 @@ void editor::App::engineViewDestroyed(){
     vfxedit::releaseVfxPreviewGpu();
     ParticleEffectPreview::releaseGpu();
     pixelart::fx::EffectCapture::releaseGpu();
+    shadercost::ShaderComparison::releaseGpu();
     procmat::ProceduralRun::releaseGpu();
     ProceduralMaterialWindow::releaseGpu();
     // Closing during project loading can leave uploads committed before any scene frame
@@ -6448,6 +6446,7 @@ void editor::App::prepareForProjectSwitch() {
     editor::texsynth::projectSwitching();
     // a Procedural Material preview or bake stops: its result belongs to the project it began in
     procmat::ProceduralRun::projectSwitching();
+    shadercost::ShaderComparison::projectSwitching();
     // physics gestures are cancelled, the sessions and the decomposition cache dropped
     physicsPlacementWindow->resetForProjectSwitch();
     projectWindow->cancelThumbnailWork();

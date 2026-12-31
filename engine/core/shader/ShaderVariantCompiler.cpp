@@ -976,6 +976,15 @@ void retainCompilerProcess() {
     (void)retained;
 }
 
+bool filterStages(std::vector<shadercompiler::spirv_t>& stages, const std::vector<shadercompiler::input_t>& inputs,
+                  const ShaderVariantCompiler::SpirvFilterFn& filter, std::string& error) {
+    for (size_t i = 0; filter && i < stages.size(); i++) {
+        if (!filter(mapStageType(inputs[i].stage_type), stages[i].bytecode, error))
+            return false;
+    }
+    return true;
+}
+
 #endif // JASPERENGINE_RUNTIME_SHADERS
 
 } // namespace
@@ -1855,7 +1864,7 @@ std::string ShaderVariantCompiler::normalizePreprocessed(const std::string& sour
 }
 
 bool ShaderVariantCompiler::compileSources(const std::string& vertexSource, const std::string& fragmentSource, ShaderBackend backend,
-                                           ShaderData& out, std::string* error, std::string* log){
+                                           ShaderData& out, std::string* error, std::string* log, const SpirvFilterFn& filter){
     auto fail = [&](const std::string& message) {
         if (error)
             *error = message;
@@ -1884,6 +1893,9 @@ bool ShaderVariantCompiler::compileSources(const std::string& vertexSource, cons
     std::vector<shadercompiler::spirv_t> spirvvec(inputs.size());
     if (!shadercompiler::compile_to_spirv(spirvvec, inputs, args))
         return failWithLog("Error compiling to SPIRV");
+    std::string filterError;
+    if (!filterStages(spirvvec, inputs, filter, filterError))
+        return failWithLog(filterError);
     std::vector<shadercompiler::spirvcross_t> spirvcrossvec(inputs.size());
     bool crossCompiled = false;
     try {
@@ -1899,7 +1911,7 @@ bool ShaderVariantCompiler::compileSources(const std::string& vertexSource, cons
         *log = compileLog;
     return true;
 #else
-    (void)vertexSource; (void)fragmentSource; (void)backend; (void)out; (void)log;
+    (void)vertexSource; (void)fragmentSource; (void)backend; (void)out; (void)log; (void)filter;
     return fail("This build has no runtime shader compiler (JASPERENGINE_RUNTIME_SHADERS is off)");
 #endif
 }
@@ -1944,7 +1956,9 @@ namespace {
 // compileCounting's edit of a fragment stage: before each return of main, 1 goes into every colour
 // it writes. On the SPIR-V, so it needs no name, no entry point's text and no preprocessor state of
 // the source. False with an error when it writes no float colour.
-bool writeOnesInstead(std::vector<uint32_t>& spirv, std::string& error){
+bool writeOnesInstead(ShaderStageType stage, std::vector<uint32_t>& spirv, std::string& error){
+    if (stage != ShaderStageType::FRAGMENT)
+        return true;
     constexpr size_t HEADER = 5;
     constexpr uint32_t OP_ENTRY_POINT = 15, OP_TYPE_FLOAT = 22, OP_TYPE_VECTOR = 23, OP_TYPE_POINTER = 32, OP_CONSTANT = 43,
                        OP_CONSTANT_COMPOSITE = 44, OP_FUNCTION = 54, OP_FUNCTION_END = 56, OP_VARIABLE = 59, OP_STORE = 62,
@@ -2035,7 +2049,7 @@ bool writeOnesInstead(std::vector<uint32_t>& spirv, std::string& error){
 bool ShaderVariantCompiler::compileCounting(ShaderKey key, ShaderBackend backend, const CustomShaderSources* customSources,
                                             ShaderData& out, std::string* error, std::string* log){
 #if defined(JASPERENGINE_RUNTIME_SHADERS) && defined(JE_VIEW_DRAW_MODES)
-    return compileVariant(key, backend, customSources, out, error, log, {}, {}, writeOnesInstead);
+    return compile(key, backend, customSources, out, error, log, {}, {}, writeOnesInstead);
 #else
     (void)key; (void)backend; (void)customSources; (void)out; (void)log;
     if (error)
@@ -2046,13 +2060,8 @@ bool ShaderVariantCompiler::compileCounting(ShaderKey key, ShaderBackend backend
 
 bool ShaderVariantCompiler::compile(ShaderKey key, ShaderBackend backend, const CustomShaderSources* customSources,
                                     ShaderData& out, std::string* error, std::string* log,
-                                    const ProgressFn& progress, const std::function<bool()>& cancelled){
-    return compileVariant(key, backend, customSources, out, error, log, progress, cancelled, nullptr);
-}
-
-bool ShaderVariantCompiler::compileVariant(ShaderKey key, ShaderBackend backend, const CustomShaderSources* customSources,
-                                           ShaderData& out, std::string* error, std::string* log,
-                                           const ProgressFn& progress, const std::function<bool()>& cancelled, FragmentEdit editFragment){
+                                    const ProgressFn& progress, const std::function<bool()>& cancelled,
+                                    const SpirvFilterFn& filter){
     auto fail = [&](const std::string& message) {
         if (error)
             *error = message;
@@ -2131,13 +2140,9 @@ bool ShaderVariantCompiler::compileVariant(ShaderKey key, ShaderBackend backend,
         spirvvec.resize(inputs.size());
         if (!shadercompiler::compile_to_spirv(spirvvec, inputs, args))
             return "Error compiling to SPIRV";
-        if (editFragment){
-            for (size_t i = 0; i < inputs.size(); i++){
-                std::string problem;
-                if (inputs[i].stage_type == shadercompiler::STAGE_FRAGMENT && !editFragment(spirvvec[i].bytecode, problem))
-                    return "The fragment stage cannot be edited: " + problem;
-            }
-        }
+        std::string filterError;
+        if (!filterStages(spirvvec, inputs, filter, filterError))
+            return filterError;
 
         if (stopped())
             return "Cancelled";
@@ -2281,8 +2286,8 @@ bool ShaderVariantCompiler::compileVariant(ShaderKey key, ShaderBackend backend,
     report(1.0f);
     return true;
 #else
-    (void)key; (void)backend; (void)customSources; (void)out; (void)log; (void)editFragment;
-    (void)report; (void)stopped;
+    (void)key; (void)backend; (void)customSources; (void)out; (void)log;
+    (void)report; (void)stopped; (void)filter;
     return fail("This build has no runtime shader compiler (JASPERENGINE_RUNTIME_SHADERS is off)");
 #endif
 }

@@ -10,8 +10,8 @@
 #include "pool/ShaderPool.h"
 #include "project/ProjectSettings.h"
 #include "render/DrawCoverage.h"
-#include "render/GameViewLayers.h"
 #include "render/ObjectRender.h"
+#include "render/OffscreenDraw.h"
 #include "render/RenderUtil.h"
 #include "render/ShaderRender.h"
 #include "render/SystemRender.h"
@@ -36,19 +36,15 @@ namespace {
         return scene.playState == ScenePlayState::STOPPED;
     }
 
-    // the scenes of the frame, the asked one first
-    std::vector<SceneProject*> frameScenes(Project* project, SceneProject* scene) {
-        std::vector<SceneProject*> scenes{scene};
-        const std::vector<SceneProject*> over = stopped(*scene) ? gameViewChildScenes(*project, *scene)
-                                                                : project->getRunningRuntimeLayerScenes(project->getPlaySessionSceneId());
-        for (SceneProject* layer : over)
-            if (layer != scene) scenes.push_back(layer);
-        return scenes;
-    }
-
     // a scene that plays draws through the camera the game set; the others as the Game view previews them
-    std::vector<Engine::ViewLayer> frameLayers(Project* project, SceneProject* scene, const std::vector<SceneProject*>& scenes, int width, int height) {
-        if (stopped(*scene)) return gameViewLayers(*project, *scene, width, height);
+    std::vector<Engine::ViewLayer> frameLayers(Project* project, SceneProject* scene, int width, int height) {
+        if (stopped(*scene)) {
+            updateForDrawing(scene->scene);
+            return gameViewLayers(*project, *scene, width, height);
+        }
+        std::vector<SceneProject*> scenes{scene};
+        for (SceneProject* layer : project->getRunningRuntimeLayerScenes(project->getPlaySessionSceneId()))
+            if (layer != scene) scenes.push_back(layer);
         std::vector<Engine::ViewLayer> layers;
         Rect rect;
         int canvasWidth = 0, canvasHeight = 0;
@@ -168,19 +164,18 @@ bool ShaderCoverageRun::advance() {
     SceneProject* scene = project->getScene(sceneId);
     if (!scene || !scene->scene) return fail("The scene was closed.");
     if (!Engine::isViewLoaded()) return fail("There is no graphics device.");
-    const std::vector<SceneProject*> scenes = frameScenes(project, scene);
-    counting->scenes.clear();
-    for (const SceneProject* layer : scenes) counting->scenes.push_back(layer->scene);
-
-    const int canvasWidth = static_cast<int>(project->settings().getCanvasWidth());
-    const int canvasHeight = static_cast<int>(project->settings().getCanvasHeight());
-    const int width = std::clamp(canvasWidth, 1, kLargestSide);
-    const int height = std::clamp(canvasHeight, 1, kLargestSide);
-    if (stopped(*scene)) {
-        for (Scene* layer : counting->scenes) updateForDrawing(layer);
-    }
-    const std::vector<Engine::ViewLayer> layers = frameLayers(project, scene, scenes, width, height);
+    const int width = std::clamp(static_cast<int>(project->settings().getCanvasWidth()), 1, kLargestSide);
+    const int height = std::clamp(static_cast<int>(project->settings().getCanvasHeight()), 1, kLargestSide);
+    const std::vector<Engine::ViewLayer> layers = frameLayers(project, scene, width, height);
     if (layers.empty()) return fail("The scene has no camera.");
+    std::vector<SceneProject*> scenes{scene};
+    counting->scenes = {scene->scene};
+    for (const Engine::ViewLayer& layer : layers) {
+        SceneProject* drawn = layer.scene != scene->scene ? project->findSceneProjectOfAddress(layer.scene) : nullptr;
+        if (!drawn) continue;
+        scenes.push_back(drawn);
+        counting->scenes.push_back(layer.scene);
+    }
 
     const bool loaded = std::all_of(layers.begin(), layers.end(), [](const Engine::ViewLayer& layer) { return sceneLoaded(layer.scene); });
     if (!loaded && seconds < kLoadSeconds) return false;

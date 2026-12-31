@@ -97,7 +97,8 @@ std::string costNext(const CostedShader& shader) {
     }
     const std::vector<CostFinding> findings = costFindings(*shader.fragment);
     const std::string change = findings.empty() ? "Do less work per pixel." : findings.front().change;
-    if (!shader.file.empty()) return "In " + shader.file + ", one change at a time: " + change + " Then call analyze_shader again with shader \"" + shader.name + "\".";
+    if (!shader.file.empty()) return "In " + shader.file + ", one change at a time: " + change + " Then call analyze_shader with shader \"" + shader.name + "\"" +
+                                      (shader.snapshot.empty() ? "." : " and compare_to \"" + shader.snapshot + "\": it says keep or undo.");
     if (!shader.fork.empty()) return "Turn off the features it does not need, else copy it with fork_shader " + shader.fork + " and change the copy: " + change;
     return shader.name + " is an engine pass with no fork: lower the quality of the effect that draws it, or turn the effect off.";
 }
@@ -109,8 +110,8 @@ std::string optimizePrompt(const std::string& target) {
         "1. tool_groups {\"enable\": [\"profiling\"]}, then analyze_shader. If the Mali Offline Compiler is missing, ask me about "
         "Arm's licence and wait for my answer before you install anything.\n"
         "2. Take the first shader of its list and the next step it gives. Stop if it says the shader is not the problem.\n"
-        "3. Fork it if it is the engine's, change one thing, check_shader, and analyze_shader again. Keep the change only if the cycles "
-        "fell on the main GPU, no other GPU got worse and a screenshot looks the same; else put it back.\n"
+        "3. Fork it if it is the engine's, analyze it, change one thing, and analyze_shader with compare_to its snapshot. Do what its "
+        "next says: keep the change, or put it back.\n"
         "4. Stop after three changes without a gain.\n"
         "5. Report the cycles before and after per GPU, what you changed, and that cycles are an estimate, not a frame time.";
 }
