@@ -324,9 +324,9 @@ struct sigaction oldAction{};
 bool signalInstalled = false;
 void onCapture(int, siginfo_t*, void*) {
     if (!pthread_equal(pthread_self(), mainThread)) return;
-    signalsHandled.fetch_add(1, std::memory_order_acq_rel);
+    signalsHandled.fetch_add(1, std::memory_order_seq_cst);
     int expected = 1;
-    if (!requestState.compare_exchange_strong(expected, 2, std::memory_order_acq_rel)) return;
+    if (!requestState.compare_exchange_strong(expected, 2, std::memory_order_seq_cst)) return;
     frameCount = je_crash_posix::capture(frames, maxFrames);
     requestState.store(3, std::memory_order_release);
 }
@@ -602,8 +602,8 @@ size_t captureMainThreadStack(char* out, size_t capacity, const char** why, bool
             if (why) *why = "capture busy (the last capture's handler has not returned)";
             return 0;
         }
-        requestState.store(1, std::memory_order_release);
-        if (signalsHandled.load(std::memory_order_acquire) == signalsSent.load(std::memory_order_acquire)) {
+        requestState.store(1, std::memory_order_seq_cst);
+        if (signalsHandled.load(std::memory_order_seq_cst) == signalsSent.load(std::memory_order_seq_cst)) {
             if (pthread_kill(mainThread, captureSignal) != 0) { requestState.store(0); return 0; }
             signalsSent.fetch_add(1, std::memory_order_acq_rel);
         }
