@@ -1097,8 +1097,6 @@ void buildProjectTool(const CallPtr& call) {
 
     ExportConfig config;
     config.mode = mode;
-    config.assetsDir = project->getAssetsPath();
-    config.luaDir = project->getLuaPath();
     config.packNativeResources = project->settings().shouldPackNativeResources();
     config.allowMissingAssets = args.value("allow_missing_assets", false);
     std::string error;
@@ -1201,12 +1199,7 @@ void buildProjectTool(const CallPtr& call) {
     } else if (mode == ExportMode::Player) {
         config.platform = platform;
         const std::vector<std::string> backends = jasperengine::editor::platformBackends(platform);
-        std::string backend;
-        if (platform == hostBuildPlatform()) {
-            // this computer's player remembers its API as the Desktop build did
-            const auto& settings = project->settings().getDesktopExportSettings();
-            if (settings.graphicBackendConfigured) backend = normalizeBackend(Exporter::getCMakeGraphicBackend(settings.graphicBackend));
-        }
+        std::string backend = projectPlayerBackend(*project, platform);
         if (args.contains("graphics_api") && args["graphics_api"].is_string()) {
             backend = normalizeBackend(args["graphics_api"].get<std::string>());
             if (backend.empty() || std::find(backends.begin(), backends.end(), backend) == backends.end()) {
@@ -1277,7 +1270,6 @@ void buildProjectTool(const CallPtr& call) {
     }
 
     // ---- toolchain
-    const fs::path projectFile = project->getProjectPath() / "project.yaml";
     if (mode != ExportMode::SourceCode) {
         const std::string buildType = args.value("build_type", "Release");
         static const std::set<std::string> buildTypes = {"Release", "Debug", "RelWithDebInfo", "MinSizeRel"};
@@ -1288,12 +1280,6 @@ void buildProjectTool(const CallPtr& call) {
         config.buildType = buildType;
     }
     if (mode == ExportMode::Player) {
-        const LocalBuildSettings build = AppSettings::getBuildSettings(projectFile);
-        config.cmakeCCompiler = build.cCompiler;
-        config.cmakeCxxCompiler = build.cxxCompiler;
-        config.cmakeGenerator = build.generator;
-        config.buildJobs = build.buildJobs;
-        config.emsdkPath = AppSettings::getEmsdkPath();
         // Android signing: the environment's (never stored, never an argument)
         if (const char* value = std::getenv("JASPER_ANDROID_KS_PASS")) config.keystorePassword = value;
         if (const char* value = std::getenv("JASPER_ANDROID_KEY_PASS")) config.keyPassword = value;
@@ -1304,14 +1290,8 @@ void buildProjectTool(const CallPtr& call) {
                        "Install them, or export mode source and build it elsewhere.");
             return;
         }
-        const LocalBuildSettings build = AppSettings::getBuildSettings(projectFile);
-        config.cmakeCCompiler = build.cCompiler;
-        config.cmakeCxxCompiler = build.cxxCompiler;
-        config.cmakeGenerator = build.generator;
-        config.buildJobs = build.buildJobs;
     } else if (mode == ExportMode::Web) {
-        config.emsdkPath = AppSettings::getEmsdkPath();
-        const EmsdkInfo emsdk = Exporter::detectEmsdk(config.emsdkPath);
+        const EmsdkInfo emsdk = Exporter::detectEmsdk(AppSettings::getEmsdkPath());
         if (!emsdk.found) {
             call->fail("Emscripten SDK not found: the user sets it in Edit > Preferences > External Tools (preferences.emsdk_path "
                        "is read-only over MCP), or sets EMSDK / puts emcc on PATH before starting the editor. Or export mode source.");
@@ -1327,19 +1307,15 @@ void buildProjectTool(const CallPtr& call) {
     }
 
     // ---- build jobs, for every mode that compiles (player, desktop and web are all Player builds):
-    // the argument, else the preference read above (0: automatic)
-    if (mode != ExportMode::SourceCode) {
-        if (args.contains("build_jobs") && args["build_jobs"].is_number_integer()) {
-            const long long jobs = args["build_jobs"].get<long long>();
-            if (jobs < 0 || jobs > 1024) {
-                call->fail("build_jobs must be 0 (automatic) to 1024.");
-                return;
-            }
-            config.buildJobs = static_cast<unsigned int>(jobs);
+    // the argument, else the preference (applyProjectBuildSettings; 0: automatic)
+    std::optional<unsigned int> buildJobs;
+    if (mode != ExportMode::SourceCode && args.contains("build_jobs") && args["build_jobs"].is_number_integer()) {
+        const long long jobs = args["build_jobs"].get<long long>();
+        if (jobs < 0 || jobs > 1024) {
+            call->fail("build_jobs must be 0 (automatic) to 1024.");
+            return;
         }
-        const std::string jobsText = config.buildJobs ? std::to_string(config.buildJobs)
-                                   : "automatic (" + std::to_string(Generator::getAutomaticParallelBuildJobs()) + ")";
-        Out::info("MCP: build jobs %s", jobsText.c_str());
+        buildJobs = static_cast<unsigned int>(jobs);
     }
 
     // ---- shaders: Build Settings > Shaders, one project undo step (ShaderOverridesCmd, saves project.yaml)
@@ -1351,16 +1327,19 @@ void buildProjectTool(const CallPtr& call) {
             return;
         }
     }
-    const ShaderOverrides& overrides = project->shaders().getShaderOverrides();
-    config.shaderAdditions = overrides.additions;
-    config.shaderExclusions = overrides.exclusions;
+    applyProjectBuildSettings(*project, config);
+    if (mode != ExportMode::SourceCode) {
+        if (buildJobs) config.buildJobs = *buildJobs;
+        const std::string jobsText = config.buildJobs ? std::to_string(config.buildJobs)
+                                   : "automatic (" + std::to_string(Generator::getAutomaticParallelBuildJobs()) + ")";
+        Out::info("MCP: build jobs %s", jobsText.c_str());
+    }
 
     if (projectDirty && !project->saveProjectFile()) {
         call->fail("Could not write the project file (see the console).");
         return;
     }
     // (an agent's output folder is not saved as the project's export folder: only the user picks that)
-    (void)projectFile;
 
     // ---- start
     if (const std::string escape = buildFoldersEscape(project, {config.targetDir, config.destinationDir}); !escape.empty()) {

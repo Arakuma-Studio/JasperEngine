@@ -193,6 +193,16 @@ namespace jasperengine::editor {
     // reason when it does not exist, cannot be read or does not validate.
     bool applyBuildProfile(Project& project, const std::string& profileName, ExportConfig& config, std::string& error);
 
+    // What a build takes from the project and from this computer's preferences without being asked, one
+    // place for build_project and the command line's build and export: the content roots not given, Build
+    // Settings > Shaders (an explicit shaderKeysOverride is the whole set) and, where the export compiles,
+    // the compiler kit, the generator, the build jobs and the Emscripten SDK
+    void applyProjectBuildSettings(Project& project, ExportConfig& config);
+
+    // the Graphics API Build Settings remembers for a player of this computer's platform; "" for another
+    // platform or when none was chosen: the platform's first
+    std::string projectPlayerBackend(Project& project, BuildPlatform platform);
+
     // Why a project needs the Compile method (R5); empty: a prebuilt player can build it
     struct BuildMethodChoice {
         BuildMethod method = BuildMethod::Prebuilt;

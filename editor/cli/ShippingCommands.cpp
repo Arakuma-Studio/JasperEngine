@@ -138,7 +138,8 @@ namespace {
             "Builds a game: with a prebuilt player when the project needs no native code, else from source (S30).\n"
             "  --profile name           a Build Profile (EditorSettings/BuildProfiles): its platform, backend,\n"
             "                           flavour and Output Folder; a --platform that differs exits 2\n"
-            "  --backend b              glcore, gles3, vulkan, d3d11 or metal (default: the platform's first)\n"
+            "  --backend b              glcore, gles3, vulkan, d3d11 or metal (default: Build Settings' for this\n"
+            "                           computer's platform, else the platform's first)\n"
             "  --method m               auto (default: the project's), prebuilt or compile\n"
             "  --engine-library e       a compiled build's engine: auto (default: the project's), prebuilt (fail\n"
             "                           listing why it cannot be used) or local (compile the engine)\n"
@@ -180,6 +181,40 @@ namespace {
 }
 
 // ---------------------------------------------------------------- build
+
+int ShippingCommands::resolveBuildConfig(Project& project, const BuildCommandOptions& options, ExportConfig& config, std::string& error) {
+    config.startSceneId = sceneIdOf(project, options.startScene);
+    // no --android-format: the project's (Project Settings > Android > Package Format)
+    if (options.androidFormat.empty()) parseAndroidFormat(project.settings().getAndroidProjectSettings().packageFormat, config.androidFormat);
+    // a Build Profile supplies the platform, backend, flavour and folder; an explicit one that differs is refused
+    const BuildPlatform asked = config.platform;
+    const std::string askedBackend = normalizeBackend(config.graphicBackend);
+    if (!options.profileName.empty()) {
+        if (!applyBuildProfile(project, options.profileName, config, error)) return 2;
+        if (!options.platformName.empty() && asked != config.platform) {
+            error = "--platform " + options.platformName + " differs from Build Profile '" + config.buildProfile + "', which builds for " +
+                    buildPlatformName(config.platform);
+            return 2;
+        }
+        if (!options.backend.empty() && askedBackend != normalizeBackend(config.graphicBackend)) {
+            error = "--backend " + options.backend + " differs from Build Profile '" + config.buildProfile + "' (" + config.graphicBackend + ")";
+            return 2;
+        }
+        if (!options.out.empty()) config.destinationDir = options.out;
+        if (config.destinationDir.empty()) {
+            error = "--out is needed: Build Profile '" + config.buildProfile + "' has no Output Folder";
+            return 2;
+        }
+    } else if (config.graphicBackend.empty()) {
+        config.graphicBackend = projectPlayerBackend(project, config.platform);
+    }
+    applyProjectBuildSettings(project, config);
+    if (!options.startScene.empty() && config.startSceneId == 0) {
+        error = "--start-scene " + options.startScene + ": no scene of that id or name";
+        return 1;
+    }
+    return 0;
+}
 
 int ShippingCommands::runBuild(int argc, char** argv, const char* executableName) {
     attachConsole();
@@ -347,39 +382,9 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         if (!project.loadProject(projectPath, false)) {
             error = "cannot load the project " + projectPath.string();
         } else {
-            config.assetsDir = project.settings().getAssetsDir();
-            config.luaDir = project.settings().getLuaDir();
-            config.startSceneId = sceneIdOf(project, startScene);
-            // no --android-format: the project's (Project Settings > Android > Package Format)
-            if (androidFormat.empty()) parseAndroidFormat(project.settings().getAndroidProjectSettings().packageFormat, config.androidFormat);
-            // a Build Profile supplies the platform, backend, flavour and folder; an explicit one that differs is refused
-            const BuildPlatform asked = config.platform;
-            const std::string askedBackend = normalizeBackend(config.graphicBackend);
-            bool profileOk = true;
-            if (!profileName.empty()) {
-                if (!applyBuildProfile(project, profileName, config, error)) {
-                    profileOk = false;
-                } else if (!platformName.empty() && asked != config.platform) {
-                    error = "--platform " + platformName + " differs from Build Profile '" + config.buildProfile + "', which builds for " +
-                            buildPlatformName(config.platform);
-                    profileOk = false;
-                } else if (!backend.empty() && askedBackend != normalizeBackend(config.graphicBackend)) {
-                    error = "--backend " + backend + " differs from Build Profile '" + config.buildProfile + "' (" + config.graphicBackend + ")";
-                    profileOk = false;
-                } else {
-                    if (!out.empty()) config.destinationDir = out;
-                    if (config.destinationDir.empty()) {
-                        error = "--out is needed: Build Profile '" + config.buildProfile + "' has no Output Folder";
-                        profileOk = false;
-                    }
-                }
-                if (!profileOk) exitCode = 2;
-            }
-            if (!profileOk) {
-                // the reason is in error, the exit code 2
-            } else if (!startScene.empty() && config.startSceneId == 0) {
-                error = "--start-scene " + startScene + ": no scene of that id or name";
-            } else {
+            exitCode = resolveBuildConfig(project, {platformName, backend, androidFormat, startScene, profileName, out}, config, error);
+            if (exitCode == 0) {
+                exitCode = 1;
                 // --run-device: the device first (its ABI, patch or full install), then the build
                 if (!runDevice.empty()) {
                     std::string pickError;

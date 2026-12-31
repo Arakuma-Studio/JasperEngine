@@ -1090,6 +1090,31 @@ bool editor::applyBuildProfile(Project& project, const std::string& profileName,
     return true;
 }
 
+void editor::applyProjectBuildSettings(Project& project, ExportConfig& config) {
+    if (config.assetsDir.empty()) config.assetsDir = project.settings().getAssetsDir();
+    if (config.luaDir.empty()) config.luaDir = project.settings().getLuaDir();
+    if (config.shaderKeysOverride.empty()) {
+        const ShaderOverrides& overrides = project.shaders().getShaderOverrides();
+        config.shaderAdditions = overrides.additions;
+        config.shaderExclusions = overrides.exclusions;
+    }
+    if (config.mode == ExportMode::SourceCode) return;
+    const LocalBuildSettings build = AppSettings::getBuildSettings(project.getProjectPath() / "project.yaml");
+    config.cmakeCCompiler = build.cCompiler;
+    config.cmakeCxxCompiler = build.cxxCompiler;
+    config.cmakeGenerator = build.generator;
+    config.buildJobs = build.buildJobs;
+    config.emsdkPath = AppSettings::getEmsdkPath();
+}
+
+std::string editor::projectPlayerBackend(Project& project, BuildPlatform platform) {
+    const DesktopExportSettings& settings = project.settings().getDesktopExportSettings();
+    if (platform != hostBuildPlatform() || !settings.graphicBackendConfigured) return std::string();
+    const std::string backend = normalizeBackend(Exporter::getCMakeGraphicBackend(settings.graphicBackend));
+    const std::vector<std::string> backends = platformBackends(platform);
+    return std::find(backends.begin(), backends.end(), backend) != backends.end() ? backend : std::string();
+}
+
 std::string editor::Exporter::outputFolderRefusal(const Project* project, const fs::path& dir) {
     if (dir.empty()) return std::string();
     // CMake reads ';' as a list separator: the exported build would take the path apart

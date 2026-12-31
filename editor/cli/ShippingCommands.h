@@ -12,10 +12,29 @@
 //   reflect  --emit-runtime-fields <file>
 //   bundle   info <file> | check <file>... | create-key   (content bundles; `build --bundle` exports them)
 
+#include <filesystem>
+#include <string>
+
 namespace jasperengine::editor {
+
+    class Project;
+    struct ExportConfig;
+
+    // what `build` was given that takes the loaded project to resolve ("" not given)
+    struct BuildCommandOptions {
+        std::string platformName;
+        std::string backend;
+        std::string androidFormat;
+        std::string startScene;
+        std::string profileName;
+        std::filesystem::path out;
+    };
 
     class ShippingCommands {
     public:
+        // Completes the config of `build` with what the project, its Build Profile and this computer's
+        // preferences say, as Build Settings > Build does. 0, or the exit code with the reason in `error`
+        static int resolveBuildConfig(Project& project, const BuildCommandOptions& options, ExportConfig& config, std::string& error);
         // argv[0] is the subcommand itself
         static int runBuild(int argc, char** argv, const char* executableName);
         static int runBundle(int argc, char** argv, const char* executableName);
