@@ -262,7 +262,7 @@ Improve on: they have only wall-clock time, no repeat, no game time and no pause
   - Work scheduled during `process()` runs no earlier than the next `process()` of that domain.
   - Ordering is by `(due, seq)`, so equal due times run FIFO.
   - Cancelling from any thread before a task starts guarantees it never runs. Cancelling the task that is running is a no-op for that run and stops further repeats.
-  - A repeating timer fires at most once per `process()` by default. The next due time keeps its phase (`due += k·period` past now), so a stall does not produce a burst. `every(..., catchUp = true)` fires up to 8 missed periods.
+  - A repeating timer runs each period that ended in a frame (up to 8), so its rate does not follow the frame rate; a period under 1/60 s runs as often as 60 frames a second would. The next due time keeps its phase (`due += k·period` past now). A stall (over 0.25 s) does not produce a burst: one run. `every(..., catchUp = true)` fires up to 8 missed periods after a stall too; `catchUp = false` at most one per `process()`.
 - **R25 Process points** in `Engine::systemDraw` (`engine/core/Engine.cpp:1219`):
   - `post` inbox and `Real`: at frame start, always;
   - `FixedSteps`: after each `onFixedUpdate` + scene `fixedUpdate` iteration;

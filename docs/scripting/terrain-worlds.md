@@ -13,13 +13,18 @@ start answers as one with nothing loaded (`isReady()` false, every tile `"absent
 
 ## Where a world runs
 
-A world's Tile Size is set when it is made (Create Terrain World, Convert to Terrain World), and a
-game refuses to start one with larger tiles than its platform takes: no ground and no collision.
+Tiles of every size, 64 to 1024 quads, work on every platform. For phones and the web 512 or less is the better
+choice: the world uses less memory, and each tile that comes in takes less time from a frame.
 
-A phone's or the web's limit can be lower than the desktop's. Both dialogs show them all and name the
-project's Target Platforms a size leaves out. A build for a platform that cannot run a world one of its
-scenes or prefabs uses fails, naming the world. A world nothing in the build uses, and a source export,
-give the warning `W-TERRAIN-WORLD-TILE-SIZE`.
+A phone and the web give a world less memory than a desktop. When its tiles need more, it gets room for 16 of
+them. With nine painted layers and holes that is about 24 MiB on the GPU and 27 MiB in memory for tiles of 512
+quads, and 96 MiB of each for 1024.
+
+When the system warns that memory is low, a world frees the tiles it kept for a way back. The ground on screen
+does not change, and the limits stay: it keeps tiles again from then on.
+
+On the web, a world works best with up to 96 MiB of compressed tiles and up to 128 tiles a side. The prebuilt web
+build warns past that (`W-TERRAIN-WORLD-WEB-LIMIT`) and goes on. The compiled web build refuses it.
 
 ## Focuses
 

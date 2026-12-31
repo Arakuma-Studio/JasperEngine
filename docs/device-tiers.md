@@ -2,9 +2,11 @@
 
 A game runs on everything from a five-year-old phone to a desktop GPU. JasperEngine identifies the
 GPU at startup, gives the device a **Device Tier** (Low, Medium, High or Ultra) and applies that
-tier's overrides of the project's quality settings. While the game runs it reacts to the platform's
-thermal state and memory warnings, and it spreads texture and buffer uploads from loading threads
-over several frames. Spec: `docs/specs/S56-device-tiers.md`. Agent guide: `jasper://docs/device`.
+tier's overrides of the project's quality settings. By default no tier overrides anything: what weak
+devices give up is the project's choice (one button writes the usual cuts:
+[Recommended](#the-recommended-preset)). While the game runs it reports the platform's thermal state,
+reacts to memory warnings, and it spreads texture and buffer uploads from loading threads over several
+frames. Spec: `docs/specs/S56-device-tiers.md`. Agent guide: `jasper://docs/device`.
 
 ## How a device gets its tier
 
@@ -90,9 +92,21 @@ Settings window focused, MCP `undo` scope `project`).
 | Spring Bones | Off | Spring Bones hold: hair, tails and cloth chains show the animation alone |
 | Max Decals | decals 1..4096 | runtime decals alive in a scene at most (caps Project Settings > Graphics > Decals > Max Decals) |
 
-The defaults:
+Every cell is empty by default, on every platform.
 
-| Tier | Overrides |
+A few automatic choices follow the device's tier themselves, not this table: the lighting's
+(Light Mode Automatic, contact shadows, the filtering of baked shadows), a Visual Effect whose Render
+Mode is Auto (its bake on Low, when it has one) and Title Art's automatic quality.
+
+### The Recommended preset
+
+**Preset > Recommended**, above the table, writes the usual cuts for weak devices as the project's own,
+in one undo step. It fills the empty cells of every platform family, turns **Thermal Response** on for
+Mobile and sets **Lower Textures on Low Memory** to Half Size; a cell the project already set stays.
+**Off** empties every cell and turns the thermal responses and the texture drop off. Agents: `quality.device_preset` `recommended` or `off` (it reads `custom` for a table of
+the project's own).
+
+| Tier | Recommended overrides |
 |---|---|
 | Low | Render Scale 0.5, Shadow Quality Low, LOD Bias 0.5, no Volumetrics, no SSAO, CORTAO Quality Low, Cavity Samples 4, Simulation Distance 0.6, Max Decals 64 |
 | Medium | Render Scale 0.85, CORTAO Quality Medium, Cavity Samples 8, Simulation Distance 0.8 |
@@ -102,10 +116,21 @@ The defaults:
 cell to inherit the scene setting. Leave **CORTAO Quality** at Low for an 8-sample cap.
 The tier leaves baked AO visible even with SSAO off.
 
-A project saved before device tiers existed has these defaults, and they never change a High or
-Ultra device's look: a desktop with a known GPU renders exactly as before. The table, the LOD
-biases, the thermal response and the upload budget are saved in `project.yaml`'s `device` block,
-only where they differ from the defaults.
+The table, the LOD biases, the thermal response and the upload budget are saved in `project.yaml`'s
+`device` block, only where they differ from the defaults.
+
+### Projects saved before the cuts were off by default
+
+Until project format 3 the Recommended values were the defaults, Thermal Response was on for Mobile and
+a memory warning dropped a mip. A project was saved without the cells it left at those defaults, a value
+typed equal to one included, so **an existing game loses these cuts when it is built with this engine**:
+more GPU and CPU work on Low and Medium devices, no frame cap on hot phones, and more texture memory
+after a warning. The editor says so under the menu bar until somebody answers: **Use Recommended** brings
+back what the project had, in one undo step, for everyone who works on it; **Dismiss** hides the notice
+for you alone. Saving the project answers nothing: the open notice stays in `project.yaml` (`notices`),
+with what the project had. A command-line build prints it and goes on. What the project did write keeps
+its meaning: its own values, a cell it emptied, a Thermal Response it turned off. A game already exported
+does not change.
 
 The row above the table shows the tier this machine detects (its reason in the tooltip).
 
@@ -113,8 +138,7 @@ Next to the table:
 
 - **LOD Bias** and **Shadow LOD Bias** (`quality.lod_bias`, `quality.shadow_lod_bias`, default 1):
   the project-wide LOD multipliers, Unity's `QualitySettings.lodBias`.
-- **Thermal Response** per platform family (`quality.thermal_response.<family>`): on for Mobile,
-  off for Desktop and Web.
+- **Thermal Response** per platform family (`quality.thermal_response.<family>`): off by default.
 - **Forced Tier** per platform family (`quality.forced_tier.<family>`: `detect`, `low`, `medium`,
   `high` or `ultra`; default `detect`): a game that ships one tier makes every player of that
   family use it from `Device::configure` on, before any system starts, whatever its GPU. Detection
@@ -155,7 +179,8 @@ The thermal state comes from the platform:
 Android's statuses map to Nominal (none), Fair (light), Serious (moderate) and Critical (severe and
 above).
 
-With the family's Thermal Response on:
+The state is always known to the game (`Device.thermalState`); by default nothing acts on it. With the
+family's Thermal Response on:
 
 - **Serious**: the render scale (dynamic resolution's maximum) drops by 20%, and the frame rate is
   capped at 30 when the target is above 30 (or the platform's default).
@@ -175,10 +200,14 @@ backgrounded app but UI_HIDDEN), iOS's `didReceiveMemoryWarning`, or on the web 
 heuristic: the wasm heap above 90% of its maximum, or Chromium's `performance.memory` above 90% of
 its limit. At the next frame the engine:
 
-- keeps one more mip off streamed textures (for the rest of the run),
 - clears the pools' unused entries: the model and texture CPU copies that can be loaded again,
   unused shaders, sounds and fonts (`Engine::clearUnusedPools`),
 - fires `Device.onLowMemory` (and `Engine.onLowMemory`, as before).
+
+Textures do not change by default. **Lower Textures on Low Memory** (Project Settings > Quality,
+`quality.low_memory_mips`: Off, Half Size or Quarter Size) lets each warning keep one more mip off
+streamed textures, up to that size, for the rest of the run: they look softer, their memory falls to a
+quarter, and the system is less likely to close the game.
 
 ## Upload pacing
 

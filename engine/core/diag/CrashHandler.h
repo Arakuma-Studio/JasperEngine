@@ -87,11 +87,12 @@ namespace jasperengine::diag::crash {
         std::string category;                      // a user report's category ("other", "gameplay" ...)
     };
 
-    // Once, on the main thread, as early as possible. Allocates the ring and prepares the
-    // session paths before arming the native fatal handlers (or the browser hooks on web).
+    // Once per engine run, on the main thread, as early as possible. Allocates the ring and prepares
+    // the session paths before arming the native fatal handlers (or the browser hooks on web). A run
+    // after a shutdown() in the same process goes on with the same handlers and session.
     JASPERENGINE_API bool install(const Config& config);
     JASPERENGINE_API bool isInstalled();
-    // A clean exit: the session marker goes (an unclean one leaves it for the next start)
+    // A run's clean end: the session marker goes (an unclean one leaves it for the next start)
     JASPERENGINE_API void shutdown();
 
     // The calling thread gets an alternate signal stack (POSIX) or a stack guarantee (Windows),
@@ -111,6 +112,12 @@ namespace jasperengine::diag::crash {
 
     // A key: value line of crash.txt (16 slots of 128 bytes; an empty value removes it)
     JASPERENGINE_API void setTag(std::string_view key, std::string_view value);
+
+    // What an Android crash's headline says of the renderer (docs/crash-diagnostics.md, "Android's
+    // headline"); not in crash.txt. The GPU and its driver when the renderer starts, the shaders being
+    // made and made each frame (two relaxed stores)
+    JASPERENGINE_API void setGpu(std::string_view name, std::string_view driver);
+    JASPERENGINE_API void setShaderCounts(size_t pending, uint64_t ready);
 
     // Where reports go: <root>/reports (empty before install)
     JASPERENGINE_API std::filesystem::path reportsDirectory();

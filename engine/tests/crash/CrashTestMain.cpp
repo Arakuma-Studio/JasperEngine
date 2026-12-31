@@ -24,12 +24,19 @@
 //   threads  (Linux) parks five threads: "Park A", "Park B" and "Park C" (thread::spawnNamed) in
 //            crashTestParkedA/B/C, "Foreign park" (a raw pthread: no alternate stack, as Mesa's) in
 //            crashTestParkedForeign, "Blocked park" with every signal blocked; then segfaults
+//   headline_fault  (POSIX) segfaults, and again as the headline is logged
 //   heap_smash  (Linux, glibc's allocator) parks "Park A", overwrites a freed chunk's free-list links
 //            and allocates: glibc aborts inside malloc ("corrupted ... list") or faults following
 //            the smashed link, with its arena locked either way
 //
+// Where there is no Android log, the crash modes write the headline an Android crash logs first
+// (CrashState.h, formatHeadline) to DIR/headline.txt.
+//
 // --journal configures a 16 KiB Gameplay Journal before the install and logs three entries
 // (test.one, test.two, test.three) before the mode runs.
+//
+// --runs N runs the mode as the Nth engine run of the process, as on Android when the activity is
+// made again: N - 1 runs that end cleanly, then the mode, each on a thread of its own.
 
 #include "diag/CrashHandler.h"
 #include "diag/detail/CrashState.h"
@@ -45,6 +52,7 @@
 #include "util/CrashGuard.h"
 #include "thread/ThreadUtil.h"
 
+#include <algorithm>
 #include <chrono>
 #include <csignal>
 #include <atomic>
@@ -59,6 +67,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 #if defined(_WIN32)
 #include <windows.h>
 #else
@@ -98,6 +107,21 @@ namespace je_crash_test {
     }
 
 #if !defined(_WIN32)
+    char headlinePath[1024]{};
+    void keepHeadline(const char* line) {
+        // async-signal-safe calls only; appending shows a second line
+        const int fd = open(headlinePath, O_CREAT | O_WRONLY | O_APPEND, 0600);
+        if (fd < 0) return;
+        const ssize_t ignored = write(fd, line, std::strlen(line));
+        const ssize_t end = write(fd, "\n", 1);
+        (void)ignored; (void)end; close(fd);
+    }
+
+    // an Android log call that faults: the memory it needs is what the crash damaged
+    void faultingHeadline(const char*) {
+        raise(SIGSEGV);
+    }
+
     char sentinelPath[1024]{};
     bool previousReturns = false;
     void previousHandler(int sig, siginfo_t*, void*) {
@@ -195,7 +219,7 @@ namespace je_crash_test {
 
 using namespace je_crash_test;
 
-int main(int argc, char** argv) {
+static int run(int argc, char** argv) {
     const char* mode = argument(argc, argv, "--mode");
     const char* out = argument(argc, argv, "--out");
     if (!mode || !out) {
@@ -295,6 +319,16 @@ int main(int argc, char** argv) {
     diag::crash::install(config);
     // as Engine::systemDraw reports each drawn frame: crash.txt's "frame:" says this one
     diag::watchdog::setFrameInfo(1234, 16.0f);
+#if !defined(_WIN32)
+    {
+        const std::string file = (root / "headline.txt").string();
+        std::memcpy(headlinePath, file.c_str(), std::min(file.size() + 1, sizeof(headlinePath) - 1));
+        diag::crash::detail::state().headlineForTesting = &keepHeadline;
+        // as Engine::systemViewLoaded and ShaderPool::updateCreationProgress do
+        diag::crash::setGpu("Test GPU 650", "OpenGL ES 3.2 driver 1.0");
+        diag::crash::setShaderCounts(3, 57);
+    }
+#endif
     log(std::string("crash test mode ") + mode);
     if (withJournal) {
         const diag::journal::Field one[] = {{"n", int64_t(1)}};
@@ -310,6 +344,12 @@ int main(int argc, char** argv) {
     if (name == "bus") {
         log("last line before the crash");
         raise(SIGBUS);
+        return 1;
+    }
+    if (name == "headline_fault") {
+        log("last line before the crash");
+        diag::crash::detail::state().headlineForTesting = &faultingHeadline;
+        diag::crash::debugCrash("segv");
         return 1;
     }
     if (name == "chain_after_return") {
@@ -509,4 +549,21 @@ int main(int argc, char** argv) {
     diag::crash::shutdown();
     Logger::shutdown();
     return 0;
+}
+
+int main(int argc, char** argv) {
+    const char* runs = argument(argc, argv, "--runs");
+    if (!runs) return run(argc, argv);
+    const char* out = argument(argc, argv, "--out");
+    std::vector<std::string> clean = {argv[0], "--mode", "session", "--out", out ? out : ""};
+    if (flag(argc, argv, "--journal")) clean.push_back("--journal");
+    std::vector<char*> cleanArgv;
+    for (std::string& arg : clean) cleanArgv.push_back(arg.data());
+    int result = 0;
+    for (int i = 1; i < std::atoi(runs); i++) {
+        std::thread([&] { result = run(static_cast<int>(cleanArgv.size()), cleanArgv.data()); }).join();
+        if (result != 0) return result;
+    }
+    std::thread([&] { result = run(argc, argv); }).join();
+    return result;
 }

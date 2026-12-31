@@ -35,6 +35,7 @@
 namespace jasperengine{
 
     class EntityRegistry;
+    enum class Platform;
     struct TerrainSurfaceLayer;
 
     // The tier decides what a volume costs (R51). Stored in MeshComponent::voxelTier.
@@ -58,11 +59,15 @@ namespace jasperengine{
 
     // R7: per target, Project Settings > Voxels can lower them
     struct VoxelLimits{
+        // the same on every platform: what the volume weighs is what a platform may not hold
         int maxDimension = 1024;
         int64_t cpuBudget = 256 * 1024 * 1024;
         int64_t meshBudget = 128 * 1024 * 1024;
         VoxelTier autoTier = VoxelTier::High;
     };
+    // iOS has a row of its own, today the desktop's numbers: iOS games have always run with them
+    JASPERENGINE_API VoxelLimits voxelPlatformLimits(Platform platform);
+    // of the platform whose quality is in effect (Device::getQualityPlatform)
     JASPERENGINE_API VoxelLimits voxelPlatformLimits();
     JASPERENGINE_API void setVoxelLimitsOverride(const VoxelLimits& limits);
     JASPERENGINE_API VoxelLimits voxelActiveLimits();

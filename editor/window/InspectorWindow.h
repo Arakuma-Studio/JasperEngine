@@ -81,6 +81,7 @@ namespace jasperengine::editor{
     class CommandHistory;
     struct PostProcessingPreset;
     class ForkShaderCmd;
+    class InspectorShaderCost;
     class MultiPropertyCmd;
     class AnimationClipDocument;
     class AnimatorAssetDocument;
@@ -680,6 +681,7 @@ namespace jasperengine::editor{
         std::vector<ScriptCandidate> addScriptCandidates;
         char addScriptSearch[128] = {};
         ShaderForkDialog shaderForkDialog;
+        std::shared_ptr<InspectorShaderCost> shaderCost;   // shared: only its owner's source needs the type
         ComponentAddDialog componentAddDialog;
         // the rotation fields' Euler angles as last edited (#108)
         RotationHints rotationHints;

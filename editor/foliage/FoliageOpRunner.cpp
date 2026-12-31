@@ -10,7 +10,6 @@
 #include "command/type/TerrainMapDeltaCmd.h"
 #include "command/type/TreeEditCmd.h"
 #include "component/InstancedMeshComponent.h"
-#include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
 #include "component/SplineComponent.h"
 #include "component/TerrainComponent.h"

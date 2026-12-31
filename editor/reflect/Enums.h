@@ -20,6 +20,7 @@ namespace jasperengine::editor::reflect::enums {
     extern const EnumDesc kBodyType;
     extern const EnumDesc kCameraType;
     extern const EnumDesc kCameraUpdateMode;
+    extern const EnumDesc kFieldOfViewAxis;
     extern const EnumDesc kCascadeSplitMode;
     extern const EnumDesc kCloudsPreset;
     extern const EnumDesc kCloudsRendering;

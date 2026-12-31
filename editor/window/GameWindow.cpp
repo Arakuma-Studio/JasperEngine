@@ -79,6 +79,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <cmath>
 #include <string>
 
@@ -115,7 +117,8 @@ namespace {
         float height;
     };
 
-    // Index 1 is the project's canvas resolution, filled in at runtime
+    // Index 1 is the project's canvas resolution, filled in at runtime. The settings save the
+    // index: a new shape goes at the end, and ASPECT_ORDER says where the menu shows it
     const AspectPreset ASPECT_PRESETS[] = {
         { "Free Aspect", 0.0f, 0.0f },
         { nullptr, 0.0f, 0.0f },
@@ -123,8 +126,13 @@ namespace {
         { "16:10", 16.0f, 10.0f },
         { "4:3", 4.0f, 3.0f },
         { "9:16 Portrait", 9.0f, 16.0f },
+        { "20:9", 20.0f, 9.0f },
+        { "21:9", 21.0f, 9.0f },
+        { "9:20 Portrait", 9.0f, 20.0f },
     };
     constexpr int ASPECT_COUNT = IM_ARRAYSIZE(ASPECT_PRESETS);
+    constexpr int ASPECT_ORDER[] = {0, 1, 7, 6, 2, 3, 4, 5, 8};
+    static_assert(IM_ARRAYSIZE(ASPECT_ORDER) == ASPECT_COUNT);
     constexpr int ASPECT_PROJECT = 1;
 
     constexpr float MIN_SCALE = 1.0f;
@@ -640,6 +648,17 @@ bool editor::GameWindow::isMaximizeOnPlay() {
     return settings.maximizeOnPlay;
 }
 
+void editor::GameWindow::startNewProject() {
+    // the MCP harness's created projects keep the panel's own size (as their flat layout, Project.cpp)
+    const char* flat = std::getenv("JASPER_TEST_FLAT_NEW_PROJECT");
+    if (flat && std::strcmp(flat, "1") == 0) return;
+    loadSettings();
+    if (settings.aspectChosen || settings.aspect != 0) return;
+    settings.aspect = ASPECT_PROJECT;
+    editPassDirty = true;
+    saveSettings();
+}
+
 int editor::GameWindow::getAspectCount() {
     return ASPECT_COUNT;
 }
@@ -799,6 +818,30 @@ namespace {
 
 }
 
+// what the system does to a running game: the same states as send_input {type: "app"}
+void editor::GameWindow::drawAppStateItems() {
+    const bool inBackground = Engine::isPausedByApp();
+    if (ImGui::MenuItem("Lose Focus", nullptr, !Engine::isFocused() && !inBackground, !inBackground)) Platform::simulateFocus(!Engine::isFocused());
+    ImGui::SetItemTooltip("Another window or a system dialog has the focus: onFocus(false). With Project Settings > Player > Run In "
+                          "Background off, a desktop game pauses until it is back");
+    if (ImGui::MenuItem("Send to Background", nullptr, inBackground, !Platform::isViewLostSimulated())) {
+        if (inBackground) {
+            Engine::systemResume();
+            Platform::simulateFocus(true);
+        } else {
+            Engine::systemPause();
+        }
+    }
+    ImGui::SetItemTooltip("The player switches to another app or tab, as on phones and the web: onFocus(false), onPause, and the game "
+                          "stands still. Choose it again to come back: onResume, onFocus(true)");
+    if (ImGui::MenuItem("Hide Window", nullptr, Platform::isGameHiddenSimulated())) Platform::setGameHiddenSimulated(!Platform::isGameHiddenSimulated());
+    ImGui::SetItemTooltip("A minimized desktop window: onVisibilityChanged(false), the game updates without drawing (with Run In Background "
+                          "off it pauses)");
+    ImGui::Separator();
+    if (ImGui::MenuItem("Low Memory Warning")) Engine::systemLowMemory();
+    ImGui::SetItemTooltip("Engine.onLowMemory, then Device.onLowMemory after the engine cleared its caches");
+}
+
 void editor::GameWindow::drawTransitionItems() {
     using namespace jasperengine::pixelart;
     const TransitionDefaults& defaults = ScreenTransition::getDefaults();
@@ -908,9 +951,10 @@ std::string editor::GameWindow::aspectName(int index) const {
 
 void editor::GameWindow::drawAspectItems() {
     ImGui::SeparatorText("Aspect");
-    for (int i = 0; i < ASPECT_COUNT; i++) {
+    for (const int i : ASPECT_ORDER) {
         if (ImGui::Selectable(aspectName(i).c_str(), settings.resolution.empty() && settings.aspect == i)) {
             settings.aspect = i;
+            settings.aspectChosen = true;
             setResolution("");
             editPassDirty = true;
             saveSettings();
@@ -1111,7 +1155,7 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
         add(width, priority, [id, shown, width, comboFrame, enabled, tooltip, items] {
             ImGui::SetNextItemWidth(width);
             ImGui::BeginDisabled(!enabled);
-            if (ImGui::BeginCombo(id, textfit::line(shown, width - comboFrame).c_str(), ImGuiComboFlags_HeightLarge)) {
+            if (ImGui::BeginCombo(id, textfit::line(shown, width - comboFrame).c_str(), ImGuiComboFlags_HeightLargest)) {
                 items();
                 ImGui::EndCombo();
             }
@@ -1312,6 +1356,16 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
              "tier in the editor; this machine detects " + (detection.detected ? detection.reason : std::string("nothing yet")) + ".",
              [this] { drawDeviceTierItems(); });
 
+    // the game's window without the focus, in the background or hidden
+    {
+        const bool playing = project->isPlaySessionActive();
+        const bool away = playing && (!Engine::isFocused() || Engine::isPaused() || Platform::isGameHiddenSimulated());
+        addMenu(ICON_FA_WINDOW_RESTORE "##GameAppState", "##GameAppStateMenu", "App State", away,
+                playing ? "App State: take the focus from the running game, send it to the background or hide its window"
+                        : "App State: take the focus from the running game, send it to the background or hide its window (in Play)",
+                away ? 62 : 29, playing, [this] { drawAppStateItems(); });
+    }
+
     // S48 R40: a screen transition played over the view
     addMenu(ICON_FA_CIRCLE_HALF_STROKE "##GameTransition", "##GameTransitionMenu", "Transition", jasperengine::pixelart::ScreenTransition::isActive(),
             "Transition: play a screen transition (cover, hold, reveal) over the Game view, in edit mode or Play", 30, true, [this] { drawTransitionItems(); });
@@ -1488,6 +1542,14 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
               "(green with hits, red without), in the Game and Scene views", 27, true, [this] {
         settings.physicsQueries = !Physics::isDebugDrawQueries();
         Physics::setDebugDrawQueries(settings.physicsQueries);
+        saveSettings();
+    });
+
+    addToggle(settings.playAsRelease || named ? "Release##GameAsRelease" : ICON_FA_BOX_ARCHIVE "##GameAsRelease", "Play as Release", settings.playAsRelease,
+              "Play as Release: the next Play is no development build, as the game players get. Engine.isDevelopmentBuild is false; the debug "
+              "overlay, console commands and Debug Draw are off unless Project Settings > Debug turns them on for all builds. Breakpoints still pause.",
+              settings.playAsRelease ? 90 : 28, true, [this] {
+        settings.playAsRelease = !settings.playAsRelease;
         saveSettings();
     });
 

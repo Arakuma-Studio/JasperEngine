@@ -9,10 +9,13 @@
 // loaded again from its file, and the page still shows 7.
 //   ANDROID_PROJECT=app-lifecycle tools/build.sh android
 //   tools/android-emulator-test.sh build/android-app-lifecycle/app-debug.apk --view-loss --ordered \
-//       --expect-file tools/test-projects/app-lifecycle/android-expect.txt --once 'SVG plugin initialised'
+//       --expect-file tools/test-projects/app-lifecycle/android-expect.txt --once 'SVG plugin initialised' \
+//       --forbid '[android] onStart waited' --forbid '[android] onResume waited'
 //   WEB_PROJECT=app-lifecycle tools/build.sh web, tools/web/serve.py --root build/web-app-lifecycle, then
 //   in the page's console: c = document.querySelector('#canvas'); x = c.getContext('webgl2')
 //   .getExtension('WEBGL_lose_context'); x.loseContext(); and once it is reported lost, x.restoreContext()
+// On Android init takes 3 s, as a heavy first scene does: the UI thread must not wait for it in onStart
+// (the engine logs a wait over 1 s; an ANR comes after 5 s).
 // (not a web gate: the gate's chrome-headless-shell stops answering after any WebGL context loss of
 // this page, even with the engine's handler reduced to setting a flag)
 
@@ -20,11 +23,19 @@
 #include "component/ScriptComponent.h"
 #include "script/LuaBinding.h"
 
+#ifdef __ANDROID__
+    #include <chrono>
+    #include <thread>
+#endif
+
 using namespace jasperengine;
 
 Scene scene;
 
 JASPERENGINE_INIT void init(){
+#ifdef __ANDROID__
+    std::this_thread::sleep_for(std::chrono::seconds(3));
+#endif
     Engine::setCanvasSize(1280, 720);
     Engine::setScene(&scene);
     scene.setBackgroundColor(0.1f, 0.1f, 0.12f);

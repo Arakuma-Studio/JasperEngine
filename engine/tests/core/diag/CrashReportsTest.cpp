@@ -225,6 +225,30 @@ TEST(CrashSession, AbandonedSessionIsAbnormalExit) {
     EXPECT_FALSE(dir.exists("sessions/" + id.substr(id.find('-') + 1) + ".json")) << "the stale marker is consumed";
 }
 
+// Android runs the engine again in the same process when the activity is made again. A kill in a later
+// run is one report to the next start, and none to the start after it
+TEST(CrashSession, AnAbandonedLaterRunIsOneAbnormalExit) {
+    for (const char* runs : {"2", "3"}) {
+        SCOPED_TRACE(runs);
+        TempDir dir;
+        ASSERT_EQ(runCrashTest({"--mode", "session", "--runs", runs, "--abandon", "--out", dir.str()}), 3);
+        ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+        const std::vector<std::string> report = lines(dir.read("reports.txt"));
+        ASSERT_EQ(report.size(), 3u) << dir.read("reports.txt");
+        EXPECT_EQ(report[0], "abnormal 1");
+        EXPECT_EQ(report[2], report[1].substr(5) + " abnormal_exit 0");
+        ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+        EXPECT_EQ(lines(dir.read("reports.txt")), (std::vector<std::string>{"abnormal 0", "last -", report[2]}));
+    }
+}
+
+TEST(CrashSession, CleanLaterRunsLeaveNothing) {
+    TempDir dir;
+    ASSERT_EQ(runCrashTest({"--mode", "session", "--runs", "3", "--out", dir.str()}), 0);
+    ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+    EXPECT_EQ(lines(dir.read("reports.txt")), (std::vector<std::string>{"abnormal 0", "last -"}));
+}
+
 TEST(CrashSession, RelativeRootBecomesAbsolute) {
     TempDir dir;
     // the child runs in this process's working directory: name the root relative to it
@@ -245,6 +269,15 @@ TEST(CrashRing, LogTailKeepsTheLastLines) {
     EXPECT_NE(ring.find("ring line 300\n"), std::string::npos);
     EXPECT_NE(ring.find("crash test mode ring"), std::string::npos);
     EXPECT_NE(ring.find("INFO "), std::string::npos) << "each line carries its level";
+}
+
+TEST(CrashRing, LogTailHasALaterRunsLines) {
+    TempDir dir;
+    ASSERT_EQ(runCrashTest({"--mode", "ring", "--runs", "3", "--out", dir.str()}), 0);
+    const std::string ring = dir.read("ring.txt");
+    EXPECT_NE(ring.find("crash test mode ring"), std::string::npos) << ring;
+    EXPECT_NE(ring.find("ring line 300\n"), std::string::npos) << ring;
+    EXPECT_EQ(ring.find("ring line 300\n"), ring.rfind("ring line 300\n")) << "each line once";
 }
 
 TEST(CrashHang, WatchdogWritesAHangReportIntoTheSession) {
@@ -535,6 +568,57 @@ TEST(CrashReportTime, UtcIsFormattedByHand) {
         const size_t n = crash::detail::appendUtcMillis(text, sizeof(text), 0, ms);
         EXPECT_EQ(std::string(text, n), expected) << ms;
     }
+}
+
+// The line an Android crash logs first (its abort message, Play Console's headline). That the fatal
+// path writes it, once and with a fault's address, is engine/tests/crash/test_crash.py
+TEST(CrashHeadline, SaysTheCrashInOneLine) {
+    const auto format = [](const crash::detail::HeadlineFacts& facts, size_t capacity = crash::detail::kHeadlineBytes) {
+        std::string text(capacity, '\0');
+        text.resize(crash::detail::formatHeadline(text.data(), capacity, facts));
+        return text;
+    };
+    crash::detail::HeadlineFacts facts;
+    facts.reason = "SIGSEGV (invalid memory access)";
+    facts.hasAddress = true;
+    facts.address = 0x10;
+    facts.thread = "Render";
+    facts.uptimeMs = 12345;
+    facts.frame = 345;
+    facts.gpu = "Example GPU 1, OpenGL ES 3.2 driver 1.0";
+    facts.shadersPending = 3;
+    facts.shadersReady = 57;
+    EXPECT_EQ(format(facts), "SIGSEGV (invalid memory access) at 0x10, thread Render, up 12.3 s, frame 345, "
+                             "shaders 3 pending 57 ready, Example GPU 1, OpenGL ES 3.2 driver 1.0");
+
+    // a start that never got a renderer; an unnamed thread; abort() has no address
+    crash::detail::HeadlineFacts early;
+    early.reason = "SIGABRT (abort)";
+    EXPECT_EQ(format(early), "SIGABRT (abort), thread unknown, up 0.0 s, frame 0, renderer not started");
+
+    // an exception's text: one line, and the facts after it stay
+    const std::string what = "unhandled exception: one\ntwo" + std::string(2000, 'x');
+    facts.reason = what.c_str();
+    facts.hasAddress = false;
+    const std::string longLine = format(facts);
+    EXPECT_EQ(longLine.find("unhandled exception: one twoxxx"), 0u);
+    EXPECT_EQ(longLine.find('\n'), std::string::npos);
+    EXPECT_NE(longLine.find("xxx, thread Render, up 12.3 s, frame 345, shaders 3 pending"), std::string::npos) << longLine;
+
+    // never past its buffer
+    EXPECT_EQ(format(facts, 16), "unhandled excep");
+}
+
+TEST(CrashHeadline, KeepsTheGpuNameWhenTheDriverIsLong) {
+    crash::detail::CrashState& s = crash::detail::state();
+    crash::setGpu("Example GPU 2", "OpenGL ES 3.2 driver 2.0." + std::string(300, 'f'));
+    const std::string text = s.gpu.value;
+    EXPECT_EQ(text.find("Example GPU 2, OpenGL ES 3.2 driver 2.0.fff"), 0u) << text;
+    EXPECT_EQ(text.size(), sizeof(s.gpu.value) - 1);
+    crash::setGpu(std::string(300, 'n'), "driver");
+    EXPECT_EQ(std::string(s.gpu.value), std::string(56, 'n') + ", driver");
+    crash::setGpu("", "");
+    EXPECT_STREQ(s.gpu.value, "");
 }
 
 TEST(CrashReportTime, TheNormalContextLinesCarryTheFrame) {

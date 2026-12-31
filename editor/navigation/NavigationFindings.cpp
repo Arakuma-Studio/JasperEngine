@@ -89,14 +89,12 @@ std::string editor::navFindingText(const nav::NavFinding& finding) {
     return text;
 }
 
-void editor::logNavigationPreflight(Project* project) {
+std::vector<std::string> editor::navigationPreflight(Project* project) {
+    std::vector<std::string> lines;
     for (const ProjectNavFinding& item : collectProjectFindings(project)) {
         if (item.finding.severity == nav::FindingSeverity::Info)
             continue;
-        const std::string line = item.finding.message + " (scene " + item.sceneName + "). Window > AI > Navigation shows the problems.";
-        if (item.finding.severity == nav::FindingSeverity::Error)
-            Out::error("%s", line.c_str());
-        else
-            Out::warning("%s", line.c_str());
+        lines.push_back(item.finding.message + " (scene " + item.sceneName + "). Window > AI > Navigation shows the problems.");
     }
+    return lines;
 }

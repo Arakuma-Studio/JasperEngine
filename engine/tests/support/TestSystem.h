@@ -50,6 +50,12 @@ namespace jasperengine { namespace test {
             return preferredLocales.empty() ? System::getPreferredLocales() : preferredLocales;
         }
         float getScreenDpi() override { return screenDpi; }
+        // how often the engine asked for the screen's highest rate
+        int maxRefreshRateReads = 0;
+        float getMaxRefreshRate() override {
+            maxRefreshRateReads++;
+            return System::getMaxRefreshRate();
+        }
         // the keyboard layout; empty: the base's, which knows none
         std::function<std::string(int)> keyLabel;
         std::string getKeyLabel(int key) override { return keyLabel ? keyLabel(key) : System::getKeyLabel(key); }

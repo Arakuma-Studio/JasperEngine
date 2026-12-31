@@ -147,6 +147,7 @@ namespace jasperengine::editor::mcp {
     // set_properties (camera.type) give it.
     std::string depthTest2DNext(SceneProject* scene, Entity camera);
     void registerProfilerTools(McpRegistry& registry);
+    void registerShaderCostTools(McpRegistry& registry);   // S108: analyze_shader
     // docs/specs/scene-rendering-controls.md R45: edit_decals (DecalTools.cpp, group rendering_fx)
     void registerDecalTools(McpRegistry& registry);
     // S54: capture_model_lods (group meshes, shared with S53's model import tools)

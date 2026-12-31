@@ -50,8 +50,9 @@ simulates another language; `"system"` is the host's.
 | `Engine.vSyncCount` | project VSync (1 or 0) | present every Nth vblank, 0..4 |
 
 - Android / iOS: the game runs at `targetFrameRate` (Android frame pacing, iOS
-  `preferredFramesPerSecond`), capped by the display; `vSyncCount` is ignored. 120 fps on iPhone
-  needs Player > iOS > High Refresh Rate.
+  `preferredFramesPerSecond`), capped by the fastest rate the display can change to; `vSyncCount` is
+  ignored. 120 fps on iPhone needs Player > iOS > High Refresh Rate. The log says the rate in use on
+  Android ("Frame rate: 120 fps on a 120 Hz screen"): the battery saver keeps a screen at 60 Hz.
 - Desktops and editor Play: with `vSyncCount > 0` `targetFrameRate` is ignored (as Unity); with
   `vSyncCount = 0` frames are capped at `targetFrameRate`.
 - Web: `targetFrameRate` skips animation frames; `vSyncCount` is ignored.
@@ -124,8 +125,8 @@ Order, on every platform: leaving, `onFocus(false)` then `onPause`; coming back,
 `onFocus(true)`; a focus gained while paused (Android: the notification shade going away after a tap
 on another app's notification) resumes nothing and comes after `onResume`. Pause and resume are
 idempotent (no second event, no second audio pause). A game
-covered by a dialog keeps rendering on Android (as Unity); desktops never pause (they keep running
-in the background) but report focus. Web: hiding the tab pauses, `focus`/`blur` of the window is
+covered by a dialog keeps rendering on Android (as Unity); desktops keep running in the background
+and report the focus, unless Run In Background is off (below). Web: hiding the tab pauses, `focus`/`blur` of the window is
 focus; CrazyGames ads and a lost WebGL context pause too (resumed once none of them holds).
 A focus loss or a pause releases every held key and button (`Input.getKeyUp` / `getButtonUp` in
 the next frame, as the input guide says) and a pause saves `PlayerPrefs`.
@@ -135,6 +136,19 @@ function Music:init() RegisterEngineEvent(self, "onFocus") end
 function Music:onFocus(hasFocus) self.sound.volume = hasFocus and 1 or 0 end
 ```
 
+### Run In Background
+
+Project Settings > Player > Run In Background (`player.run_in_background`, on by default; Unity's
+`Application.runInBackground`) is about Windows, Linux and macOS. On, a game out of focus or hidden
+keeps running: enemies attack while the player reads another window. Off, it pauses there as on
+phones and the web, sound included: `onFocus(false)`, `onPause`, then `onResume`, `onFocus(true)`
+when the window has the focus and is visible again. `Engine.runInBackground` changes it for the
+running game. Keep it on for a multiplayer game: a paused one stops answering the others. Phones and
+browsers always pause and ignore it.
+
+In Play, try it with `send_input {type: "app", action: "focus_lost"}` (then `focus_gained`), `hide`
+(then `show`), or the Game view's App State menu. The editor window's own focus never pauses the game.
+
 ## Hidden windows
 
 | Lua | Meaning |
@@ -142,7 +156,8 @@ function Music:onFocus(hasFocus) self.sound.volume = hasFocus and 1 or 0 end
 | `Engine.isVisible` | `false` while the game's window can't be seen; `true` at start (always on Android and iOS, whose pause is the signal) |
 | `Engine.onVisibilityChanged` `(visible)` | the window was hidden or shown again |
 
-A desktop game whose window can't be seen keeps running its logic **without drawing**: Windows when
+A desktop game whose window can't be seen keeps running its logic **without drawing** (Run In
+Background off: it pauses): Windows when
 minimized; Linux when unmapped or minimized by a window manager that keeps it mapped
 (`_NET_WM_STATE_HIDDEN`, GNOME's mutter); macOS when its window is not visible at all (minimized,
 on another Space, the app hidden, or fully covered by other windows). It then updates at the game's

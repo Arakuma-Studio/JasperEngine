@@ -85,7 +85,11 @@ Two warnings come from the bake's own checks:
 
 `NavMeshSurface:bakeAsync()` rebakes from what the scene holds now, and `updateTiles(aabb)`
 rebuilds only the tiles touching a box (procedural levels). Agents keep moving on the previous
-navmesh until the new tiles land; `onBakeCompleted` fires then. On a surface with Runtime
+navmesh until the new tiles land; `onBakeCompleted` fires then. Called while a bake of that surface
+runs, `updateTiles` returns true and its tiles are rebuilt in one more bake after it, together with
+those of other such calls. `onBakeCompleted` fires once for the bake and once for the updates that
+waited, so a script that waits for its own change looks at `isBaking`, which stays true until both are
+done. A cancel drops the waiting updates too. On a surface with Runtime
 Carving the new tiles are built within the carving budget (below): the surface keeps its current
 navmesh in service until every tile of the new one is built, so a full rebake of 400 tiles lands
 about 100 fixed ticks (1.7 s at 4 tiles a tick) after its jobs finish. `isBaking` stays true and
@@ -97,11 +101,22 @@ A surface bakes a Terrain World from its tiles, one height lattice per tile at t
 spacing (coarser when the voxels are larger), with each tile's holes left out. Tiles that are not in
 memory are loaded by the World's streamer while the bake shows Baking. A surface without a Volume is
 refused on a World of more than 64 tiles: set **Collect Objects** to Volume, or turn on **Follow
-Terrain World Focus**. With Follow on, the surface bakes the tiles within **Radius** (128 m by
-default) of the World's focus (its Focus GameObject, else its camera) and, in play, rebakes with
+Terrain World Focus**. A surface added in the editor to a scene with a Terrain World starts with it on
+(one a script makes starts with it off). With Follow on, the surface bakes the tiles within **Radius** (80 m on a
+surface added in the editor or by an agent, 128 m on one a script makes unless it sets `followRadius`) of the World's focus (its Focus GameObject, else its camera) and, in play, rebakes with
 `updateTiles` once the focus has moved a quarter of a tile, dropping tiles beyond Radius plus half a
-tile; agents keep walking meanwhile. A single-threaded web build follows only when a script sets
-`NavMeshSurface.followTerrainWorldFocus`.
+tile; agents keep walking meanwhile.
+
+One navmesh cannot always hold whole World tiles: tiles of 512 m at the default voxel size are too
+large. The surface then bakes only the navmesh tiles within Radius and a margin, and brings the next
+ones in each time the focus has moved a quarter of the Radius; tiles that stay are not baked again.
+The settings alone decide this (Radius, Voxel Size, Tile Size and the World's tile size), so it is the
+same on every platform and never changes during a walk; the Inspector says when it applies. A Radius
+too large even for that is refused, with the largest Radius and the smallest Voxel Size that fit.
+
+A web build without threads bakes them on the main thread, a slice a frame within the **Web Bake
+Budget**, so there the new tiles take longer to arrive. Keep Tile Size at 64 or less for it: a larger
+tile can take longer than the budget, and the game hitches (the Inspector warns).
 
 ### Runtime carving
 
