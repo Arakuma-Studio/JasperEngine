@@ -27,6 +27,7 @@
 #include "window/widget/FitTable.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <algorithm>
 #include <cstdio>
