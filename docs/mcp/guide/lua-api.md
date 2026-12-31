@@ -4079,7 +4079,8 @@ previews), `randomStart` (each new run starts at a random point of one cycle, ov
 `startOffset`: copies of a looping tween or Animation stop moving in lockstep; the same every
 playthrough), `weight`; `setTarget(gameObjectOrEntity)`. A child of an Animation keeps its own
 offset across the Animation's loops; a Particle System's controller ignores both (its Start Delay
-and Prewarm do that).
+and Prewarm do that). A Sprite Animation with Loop off plays once in an Animation, and once in each
+turn of a looping one, then holds its last frame.
 `stop()` also cancels a `start()` asked for earlier in the same frame.
 
 Tween (Action): rw `duration`, `loop`, `pingPong` (forward and then back, in twice the
