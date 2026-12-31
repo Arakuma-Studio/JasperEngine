@@ -474,6 +474,8 @@ namespace SoLoud
 		void mapResampleBuffers_internal();
 		// JasperEngine local patch: the voices this mix does not read keep their time
 		void advanceHeldVoices_internal(unsigned int aSamples);
+		// JasperEngine local patch: a bus, or one above it, is paused or gone
+		bool busStands_internal(unsigned int aBusHandle);
 		// JasperEngine local patch: a voice with a tail that ended goes on under a new handle
 		void startTail_internal(unsigned int aVoice);
 		// Perform mixing for a specific bus

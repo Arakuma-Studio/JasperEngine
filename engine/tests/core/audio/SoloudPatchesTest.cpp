@@ -985,6 +985,37 @@ namespace {
 
 }
 
+// Under a paused bus, its own or one above, a voice is not read: its position stands with it. Upstream moved
+// the position on (red: 0.5 s ahead of the sound after a pause of 0.5 s). A voice on no paused bus goes on
+TEST(SoloudVirtualVoices, ThePositionStandsWhileABusAboveIsPaused) {
+    std::vector<unsigned char> bytes = heldLevelBytes(kPatchRate * 2, 0.1f);
+    SoLoud::Wav clip, other;
+    ASSERT_EQ(clip.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    ASSERT_EQ(other.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    NullSoloud mixer;
+    SoLoud::Bus master, group;
+    master.setAutoStop(false);
+    group.setAutoStop(false);
+    const SoLoud::handle masterVoice = mixer.soloud.play(master);
+    const SoLoud::handle groupVoice = master.play(group);
+    mixer.track(clip);
+    const SoLoud::handle voice = group.play(clip);
+    const SoLoud::handle direct = mixer.play(other);
+    mixer.mix(kPatchRate / 2);
+    ASSERT_NEAR(mixer.soloud.getStreamPosition(voice), 0.5, 1e-3);
+    double expected = 0.5;
+    for (SoLoud::handle paused : {masterVoice, groupVoice}) {
+        mixer.soloud.setPause(paused, true);
+        mixer.mix(kPatchRate / 2);
+        EXPECT_NEAR(mixer.soloud.getStreamPosition(voice), expected, 1e-3) << (paused == masterVoice ? "the bus above" : "its own bus");
+        mixer.soloud.setPause(paused, false);
+        mixer.mix(kPatchRate / 4);
+        expected += 0.25;
+        EXPECT_NEAR(mixer.soloud.getStreamPosition(voice), expected, 1e-3) << "it goes on";
+    }
+    EXPECT_FALSE(mixer.soloud.isValidVoiceHandle(direct)) << "on no paused bus: 2 s are over";
+}
+
 // Past the voices mixed at once a one-shot is silent and ends on time; upstream held it still and
 // played it when a voice freed (red: two of the six were still waiting at 0.15 s)
 TEST(SoloudVirtualVoices, AOneShotPastTheMixedVoicesEndsOnTime) {

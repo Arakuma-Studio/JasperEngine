@@ -489,7 +489,8 @@ namespace {
     // holds. The callbacks of the sections and beats it starts, in order, up to `limit` (an outgoing
     // track's switch frame). Returns the output frames of it this mix plays.
     int64_t advanceTrack(Track& track, int64_t outputFrames, uint64_t limit){
-        const bool held = soloud().getPause(track.handle);
+        // (AudioSystem.pauseAll and the app's pause hold the Master bus, not the voice)
+        const bool held = soloud().getPause(track.handle) || AudioMixer::isMasterPaused() || AudioMixer::isPlatformPaused();
         if (held || outputFrames <= 0) return 0;
         int64_t audible = outputFrames;
         if (track.delayLeft >= outputFrames) {

@@ -241,7 +241,8 @@ lowpass:setParameter("cutoff", 525, 0.9)
   Master bus: the sources keep their own pause, so a source the game paused stays paused after the
   app returns. `AudioSystem.pauseAll()` / `resumeAll()` hold and release the Master bus for the
   game, apart from the app's pause: returning from the background keeps a `pauseAll`, and
-  `resumeAll` in the background waits for the app to return.
+  `resumeAll` in the background waits for the app to return. Each of these holds `getPlaybackTime()`, a handle's
+  `time`, the music's position and its beats with the sound.
 - **Events** (`getAudioSourceComponent().onStart / onPause / onStop`): onStart when it starts
   playing (play, play on awake, a resume), onPause on pause, onStop on `stop()`, `fadeOut`, the end
   of a non-looping clip, or a voice stolen by the budget. On the main thread, after the audio update.
