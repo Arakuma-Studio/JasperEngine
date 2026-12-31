@@ -17,6 +17,8 @@
 #include "util/DoubleClicks.h"
 #include "util/PointerGestures.h"
 #include "Log.h"
+#include "jobs/JobSystem.h"
+#include "memory/HeapTrim.h"
 #include "Platform.h"
 
 #include "window/EditorModal.h"
@@ -310,6 +312,10 @@ bool EditorFrame::run(EditorFrameState& state){
         loadtiming::onFramePresented();
     }
     renderer->purgeTextures();
+#if defined(__linux__) && defined(__GLIBC__)
+    if (jobs::hasSystem() && idleHeapTrim.update(idleFrame && !activity, jobs::system().getGate().taken() > 0, memory::heapTrimCount()))
+        memory::requestHeapTrim();
+#endif
     phase.reset();
     // a frame that drew (the editor window, or only its views: headless, minimized)
     if (frameReady || renderRequested){

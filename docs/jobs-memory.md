@@ -169,7 +169,9 @@ A mesh without a skin has no bone palette. The Systems window and `get_ecs_stats
 After a scene load, a Play Stop and a scene close, the engine gives the heap's free pages back to the
 system (`memory::requestHeapTrim`: one Background-lane job; glibc Linux `malloc_trim`, macOS and
 iOS `malloc_zone_pressure_relief`, Android 9+ `mallopt(M_PURGE)`; nothing on the web, where linear
-memory cannot shrink, nor on Windows).
+memory cannot shrink, nor on Windows). The Linux editor also does it once each time it goes idle after
+background jobs (imports, thumbnails), and maps every block of 1 MB or more alone, so a freed texture
+or model buffer goes back at once (`editor/util/EditorHeap.h`).
 
 ## Tools
 

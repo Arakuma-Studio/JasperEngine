@@ -5,6 +5,7 @@
 
 #include "App.h"
 #include "renderer/Renderer.h"
+#include "util/EditorHeap.h"
 #include "util/FrameLimiter.h"
 
 #include <string>
@@ -33,6 +34,8 @@ namespace jasperengine::editor{
             double frameDeadline = 0.0;
             // Engine.targetFrameRate while a game plays without vsync
             FrameLimiter playLimiter;
+            // what the background jobs freed goes back to the system once the editor is idle (Linux)
+            IdleHeapTrim idleHeapTrim;
 
             bool detectActivity(bool& redrawRequested);
 
