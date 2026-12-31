@@ -179,6 +179,33 @@ TEST_F(TextureModeTest, AListenerOfTheScreenDocumentUnloadsTheTextureOne){
     EXPECT_EQ(system().getTextureContext(texture.getEntity()), nullptr);
 }
 
+// (fork patch FX-EVENT) what a listener destroys lives until its event is over, but not longer than its context (a texture
+// document has one of its own): it goes before the render manager then
+TEST_F(TextureModeTest, AListenerOfAScriptsEventDestroysItsTextureDocument){
+    Primitive& surface = wall(0, 0, 0);
+    UIDocument texture = textureDocument("p1/shared_shadow.rml", surface.getEntity(), 256, 256, 1.0f);
+    const Entity entity = texture.getEntity();
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    GpuEnvironment::drawFrames(2);
+    UIElement box = texture.getElementById("box");
+    Rml::ObserverPtr<Rml::Element> removed = element(entity, "box")->GetObserverPtr();
+
+    int calls = 0;
+    bool aliveAfterItsContext = true;
+    box.addEventListener("done", [&](UIEvent& event){
+        calls++;
+        scene().destroyEntity(entity);
+        EXPECT_EQ(system().getTextureContext(entity), nullptr);
+        aliveAfterItsContext = (bool)removed;
+        EXPECT_FALSE(event.getTarget().isValid());
+    });
+    box.addEventListener("done", [&](UIEvent&){ calls++; });
+    box.dispatchEvent("done");
+    EXPECT_EQ(calls, 1);
+    EXPECT_FALSE(aliveAfterItsContext);
+    GpuEnvironment::drawFrames(2);
+}
+
 TEST_F(TextureModeTest, RaycastPlaneCenterAndCorners){
     // the horizontal plane primitive, seen from above
     Primitive& plane = fixture->add<Primitive>();

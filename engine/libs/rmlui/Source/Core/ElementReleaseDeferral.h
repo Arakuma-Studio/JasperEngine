@@ -30,6 +30,12 @@ public:
 	/// @return False when it is not: the caller releases the element now.
 	static bool Defer(Element* element, uint32_t id);
 
+	/// Destroys what the context's deferral keeps and ends it: the context goes.
+	static void ReleaseAll(const Context* context);
+
+	/// True when the element, or an ancestor it went with, is released and only kept by a deferral.
+	static bool IsReleased(const Element* element);
+
 private:
 	Context* context;
 	uint32_t id = 0; // 0: not the outermost one

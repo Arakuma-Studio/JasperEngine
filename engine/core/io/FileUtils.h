@@ -51,11 +51,6 @@ namespace jasperengine {
         // `systemPath` as writeText does (missing parent folders made), without the
         // syncFileSystem
         static bool writeFileAtomic(const std::string& systemPath, const std::string& bytes, std::string& error);
-        // Desktop exports (System::getUserDataPath with JASPERENGINE_APP_IDENTIFIER): makes the
-        // per-user data folder and, when it has no UserSettings.xml yet, copies the one an older
-        // build kept in the working directory (logged). False (logged) when the folder can't be
-        // made.
-        static bool prepareUserDataFolder(const std::string& systemDir);
         // Linux: the per-user folder of a desktop export with that identifier,
         // $XDG_DATA_HOME/<identifier>, by default ~/.local/share/<identifier>; "" without a home
         // folder, and on other platforms. SystemLinux::getUserDataPath and the editor's run_build

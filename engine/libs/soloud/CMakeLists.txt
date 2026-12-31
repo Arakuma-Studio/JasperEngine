@@ -33,6 +33,10 @@
 # and Soloud::mBackendLatencyFrames holds the miniaudio device's period x periods (include/soloud.h,
 # src/core/soloud.cpp postinit_internal and mix_internal, src/backend/miniaudio/soloud_miniaudio.cpp):
 # AudioSystem::getDspTime and getOutputLatency, a rhythm game's clock.
+# miniaudio_playback_measured_latency (include/soloud.h, src/backend/miniaudio/soloud_miniaudio.cpp): on Android
+# the output's whole delay from AAudio's stream timestamps, read in the data callback four times a second from the
+# first call on until the device closes, for AudioSystem::getSystemLatency; miniaudio_timestamp_latency is its
+# arithmetic and miniaudio_latency_after drops a figure no timestamp confirmed for a second.
 # The mix reads its global state (mFlags, the post-clip scaler, the global volume and its fader, the stream
 # time) under the audio mutex it already takes, and clips with that snapshot after the unlock; setGlobalVolume
 # and setPostClipScaler take the mutex (src/core/soloud.cpp mix_internal and clip_internal, include/soloud.h,
@@ -51,7 +55,10 @@
 # when mixed again): upstream left it where it was, so a one-shot past Max Real Voices played late and a
 # far 3D sound went on from where it went silent. Its start delay counts down, a loop wraps at its loop
 # point, one that does not loop ends at its end (stopVoice_internal, as a natural end), and under a paused
-# bus it stands still.
+# bus it stands still (busStands_internal).
+# The position of a voice under a paused bus stands still (src/core/soloud.cpp mix_internal, the mStreamPosition line,
+# with busStands_internal): upstream moved it on, so after a pause of the app getStreamPosition was ahead of what is heard
+# by as long as the pause, and the music's beats with it.
 # Effect tails (S97 REQ-47): after a natural end a voice with mTailSeconds > 0 plays its filters on silence for
 # that long (an Audio Source's own echo or reverb rings out) under a new play index, so the handle the engine
 # holds is invalid at the dry end as upstream (include/soloud_audiosource.h mTailSeconds, mTailOf, mTailFrames,

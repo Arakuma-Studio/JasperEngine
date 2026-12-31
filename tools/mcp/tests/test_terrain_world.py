@@ -6,7 +6,7 @@ Each test makes its own small world (64-quad tiles of 1 m, so 64 m a tile) in a 
 import hashlib
 from pathlib import Path
 
-from harness import Editor
+from harness import Editor, RawEditor
 from job_result import job_reply
 
 HOLD = ".job-hold"
@@ -59,6 +59,20 @@ async def test_create_and_sample(ed: Editor):
     points = (await ed.call("sample_terrain", scene=sid, entity=world, points=[[10, 10], [1000, 1000]]))["samples"]
     ed.check(points[0]["state"] in ("overview", "full"), f"a point on a tile: {points[0]}")
     ed.check_eq(points[1]["state"], "absent", "a point off the grid")
+
+
+async def test_create_as_the_first_call_of_a_new_project():
+    """Sent with the handshake, so the editor runs it in its first frame, before it has drawn one."""
+    async with RawEditor(create=True, name="Terrain World First Call") as raw:
+        raw.send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "first-call", "version": "1"}}})
+        raw.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        raw.send({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                  "params": {"name": "edit_terrain_world", "arguments": {"create": {"name": "First", **SMALL}}}})
+        reply = await raw.response(2)
+        result = reply.get("result", {})
+        if "error" in reply or result.get("isError") or result.get("structuredContent", {}).get("tile_count") != 4:
+            raw.fail(f"the first call makes the world: {reply}")
 
 
 async def test_plain_terrain_world_key_names_create(ed: Editor):

@@ -11,6 +11,7 @@
 #include "TestTempDir.h"
 
 #include "Scene.h"
+#include "component/CameraComponent.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
@@ -252,9 +253,11 @@ namespace foliagebench {
         // R44's path: 5 units a second, turning 30 degrees a second
         void setPose(int index) {
             const double seconds = index * FRAME_SECONDS;
-            const float yaw = static_cast<float>(seconds * 30.0 * 3.14159265358979 / 180.0);
+            place(Vector3(static_cast<float>(seconds * 5.0), 40.0f, 0.0f), static_cast<float>(seconds * 30.0 * 3.14159265358979 / 180.0));
+        }
+
+        void place(const Vector3& eye, float yaw) {
             Transform& transform = scene->getComponent<Transform>(camera->getEntity());
-            const Vector3 eye(static_cast<float>(seconds * 5.0), 40.0f, 0.0f);
             transform.worldPosition = eye;
             forward = Vector3(std::sin(yaw), -0.1f, std::cos(yaw));
             camera->setPosition(eye.x, eye.y, eye.z);
@@ -290,6 +293,9 @@ namespace foliagebench {
             request.farClip = 1200.0f;
             request.eye = eye;
             request.main = true;
+            // what a drawn frame leaves in the camera: near and far first
+            Plane* drawn = scene->getComponent<CameraComponent>(camera->getEntity()).frustumPlanes;
+            for (int i = 0; i < 6; i++) drawn[i] = planes[(i + 4) % 6];
             return request;
         }
     };
