@@ -709,4 +709,30 @@ TEST(TextLayoutTest, ACharacterTheFontLacksIsWarnedOnce){
     STBText::resetWarnings();
 }
 
+// A game in a language its font lacks brings new characters with nearly every text: four lines per
+// font, then one that says there are more
+TEST(TextLayoutTest, MissingCharactersOfAFontHaveFewLines){
+    using jasperengine::test::LogCapture;
+    STBText::resetWarnings();
+    LogCapture log;
+    TextLayoutScene japanese(CameraType::CAMERA_UI, "");
+    for (int i = 0; i < 12; i++){
+        // U+65E5 and on, one new character each time
+        japanese.text->setText(std::string("\xE6\x97") + (char)(0xA5 + i));
+        japanese.scene.getSystem<UISystem>()->update(0);
+    }
+    EXPECT_EQ(log.count(D_LOG_WARN, " is not in the engine font"), 4u);
+    EXPECT_EQ(log.count(D_LOG_WARN, "More characters are not in the engine font"), 1u);
+
+    // another font has its own, and an HTML document's font-family too
+    STBText::logMissingGlyphs("font-family 'a'", "[HTML UI] line");
+    EXPECT_EQ(log.count(D_LOG_WARN, "[HTML UI] line"), 1u);
+
+    STBText::resetWarnings();
+    japanese.text->setText("\xE6\x97\xA5");
+    japanese.scene.getSystem<UISystem>()->update(0);
+    EXPECT_EQ(log.count(D_LOG_WARN, " is not in the engine font"), 5u) << "Play's start counts anew";
+    STBText::resetWarnings();
+}
+
 }  // namespace subsystem_TextLayoutTest_cpp

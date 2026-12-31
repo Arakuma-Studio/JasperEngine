@@ -7,6 +7,7 @@
 
 #include "NativeEngine.h"
 #include "AndroidTextInput.h"
+#include "GamepadSlots.h"
 #include "LifecycleWaits.h"
 #include "HttpBackendAndroid.h"
 #include "MicrophoneAndroid.h"
@@ -389,6 +390,31 @@ static jasperengine::android::ComponentTextInput componentTextInput;
 // Set on the UI thread by MainActivity's back callback; Android 16 no longer sends Back as a key
 static std::atomic<bool> backPressed(false);
 
+// JasperGamepads posts to it from the UI thread, from before this thread has a NativeEngine
+static jasperengine::android::GamepadSlots gamepads;
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_jaspergameengine_jasperengine_JasperGamepads_inputDevicesNative(JNIEnv* env, jclass, jintArray ids, jobjectArray names,
+                                                                          jbooleanArray controllers) {
+    std::vector<jasperengine::android::InputDeviceInfo> devices(env->GetArrayLength(ids));
+    for (jsize i = 0; i < static_cast<jsize>(devices.size()); i++) {
+        jasperengine::android::InputDeviceInfo& device = devices[i];
+        env->GetIntArrayRegion(ids, i, 1, &device.id);
+        jboolean controller = JNI_FALSE;
+        env->GetBooleanArrayRegion(controllers, i, 1, &controller);
+        device.controller = controller == JNI_TRUE;
+        auto name = static_cast<jstring>(env->GetObjectArrayElement(names, i));
+        std::u16string units(env->GetStringLength(name), u'\0');
+        env->GetStringRegion(name, 0, static_cast<jsize>(units.size()), reinterpret_cast<jchar*>(units.data()));
+        std::u32string text;
+        std::vector<size_t> unitToCodepoint;
+        utf16ToCodepoints(units, text, unitToCodepoint);
+        device.name = codepointsToUtf8(text, 0, text.size());
+        env->DeleteLocalRef(name);
+    }
+    gamepads.post(std::move(devices));
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_jaspergameengine_jasperengine_MainActivity_onBackPressedNative(JNIEnv* env, jobject obj) {
     backPressed = true;
@@ -557,6 +583,8 @@ NativeEngine::~NativeEngine() {
     // the window is gone by now: what the shutdown releases needs the context current again
     makeContextCurrent();
     jasperengine::Engine::systemShutdown();
+    // a relaunch in the same process connects them again
+    gamepads.clear();
 
     SwappyGL_destroy();
 
@@ -1402,37 +1430,15 @@ bool NativeEngine::isAnimating() {
     return mIsVisible && mHasWindow;
 }
 
-// Gamepads are registered lazily on their first event; Android has no NDK-side
-// disconnect notification, so slots stay allocated until the app restarts.
-int NativeEngine::getGamepadSlot(int32_t deviceId){
-    for (int i = 0; i < MAX_GAMEPADS; i++){
-        if (mGamepads[i].deviceId == deviceId)
-            return i;
-    }
-    for (int i = 0; i < MAX_GAMEPADS; i++){
-        if (mGamepads[i].deviceId == -1){
-            mGamepads[i] = GamepadDevice();
-            mGamepads[i].deviceId = deviceId;
-            // triggers rest at -1; seed so the first stick-only motion event
-            // doesn't emit spurious trigger axis moves from 0 to -1
-            mGamepads[i].axes[D_GAMEPAD_AXIS_LEFT_TRIGGER] = -1.0f;
-            mGamepads[i].axes[D_GAMEPAD_AXIS_RIGHT_TRIGGER] = -1.0f;
-            jasperengine::Engine::systemGamepadConnect(i, "Gamepad");
-            return i;
-        }
-    }
-    return -1;
-}
-
 void NativeEngine::handleGamepadMotion(GameActivityMotionEvent* motionEvent){
     if (motionEvent->pointerCount < 1)
         return;
 
-    int slot = getGamepadSlot(motionEvent->deviceId);
+    int slot = gamepads.slotOf(motionEvent->deviceId);
     if (slot < 0)
         return;
 
-    GamepadDevice& pad = mGamepads[slot];
+    jasperengine::android::GamepadSlots::Pad& pad = gamepads.pad(slot);
     GameActivityPointerAxes* pointer = &motionEvent->pointers[0];
 
     auto forwardAxis = [&](int axis, float value){
@@ -1487,6 +1493,10 @@ void NativeEngine::handleGameActivityInput(){
     if (backPressed.exchange(false))
         jasperengine::Engine::systemBack(jasperengine::BackSource::BackButton);
 
+    // once the game's scripts are there to hear of a controller that was plugged in before the start
+    if (jasperengine::Engine::isViewLoaded())
+        gamepads.update();
+
     android_input_buffer* inputBuffer = android_app_swap_input_buffers(mApp);
 
     if (inputBuffer == nullptr) return;
@@ -1498,7 +1508,7 @@ void NativeEngine::handleGameActivityInput(){
             if ((keyEvent->source & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD) {
                 int gamepadButton = getJasperEngineGamepadButton(keyEvent->keyCode);
                 if (gamepadButton >= 0) {
-                    int slot = getGamepadSlot(keyEvent->deviceId);
+                    int slot = gamepads.slotOf(keyEvent->deviceId);
                     if (slot >= 0) {
                         if (keyEvent->action == AKEY_EVENT_ACTION_DOWN && keyEvent->repeatCount == 0) {
                             jasperengine::Engine::systemGamepadButtonDown(slot, gamepadButton);

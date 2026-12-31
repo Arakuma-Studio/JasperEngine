@@ -8885,6 +8885,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
                 // a tap that trembles stays a tap on every screen (a project.yaml without the key
                 // measures in UI units)
                 dragThreshold = ProjectSettings::newProjectDragThreshold;
+                // and shows the whole canvas on every screen
+                facade().settings().setScalingMode(ProjectSettings::newProjectScalingMode);
             }
             facade().refreshTrustedRoots();   // the folder exists now
 

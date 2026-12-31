@@ -2150,7 +2150,8 @@ The page is the canvas, so responsiveness is about the canvas size:
 | `graphics.scaling_mode` | Canvas (= `100vw` x `100vh`) when the window changes |
 |---|---|
 | `letterbox`, `crop`, `stretch` | fixed at `graphics.canvas_width` x `graphics.canvas_height`: the layout never changes, the result is scaled |
-| `fit_width` (default) | width fixed, height follows the window's aspect ratio |
+| `expand` (new projects) | never smaller than the canvas: a wider window adds width, a taller one height |
+| `fit_width` (projects without the setting) | width fixed, height follows the window's aspect ratio |
 | `fit_height` | height fixed, width follows the window's aspect ratio |
 | `native` | the window in screen pixels |
 
@@ -2164,6 +2165,7 @@ The page is the canvas, so responsiveness is about the canvas size:
   [1920, 1080], [1024, 768], [720, 1280]]}` runs every check at each size, and
   `inspect_ui {"viewport": [720, 1280]}` returns the tree laid out at that size (both restore
   the real size). For a screenshot at another aspect, `configure_game_view {"aspect": "9:16"}`.
+  `check_level {"rules": ["screen_shapes"]}` lists what a 20:9, 16:9 or 4:3 screen cuts.
 
 ### UI scaling (Canvas Scaler)
 
