@@ -167,6 +167,7 @@ async def test_play_loads_as_the_exported_game(ed: Editor):
     ed.check_eq(settings["player.async_loading"], True, "a new project loads in the background")
     probe = ("local a = AudioSource(Engine.scene); a:loadSound('%s'); "
              "return Engine.asyncLoading, a.loadState == AudioLoadState.Loaded")
+    (ed.project / "assets").mkdir(exist_ok=True)
     for on in (False, True):
         # a file each: the second Play finds the first one's sound loaded
         write_tone(ed.project / f"assets/tone-{on}.wav")
