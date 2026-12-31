@@ -8,6 +8,7 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "device/Device.h"
 #include "object/Camera.h"
 #include "object/CapsuleShadowCaster.h"
 #include "object/Light.h"
@@ -16,6 +17,7 @@
 #include "render/LightingTiers.h"
 #include "render/OrderIndependentTransparency.h"
 #include "render/SystemRender.h"
+#include "render/shadow/ShadowTiers.h"
 #include "shader/RuntimeShaderCompiler.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/MaterialPbr.h"
@@ -153,6 +155,42 @@ namespace {
         }
     }
 
+}
+
+// The lights that do not fit the platform's shadow memory are named in the log once, also when they come later
+TEST_F(LightingGpu, ShadowMemoryIsWarnedAboutOnce){
+    JASPER_REQUIRE_GPU();
+    struct Memory{
+        int platform = static_cast<int>(Device::getQualityPlatform());
+        int before = ShadowTiers::getPlatformMemoryMiB(platform);
+        explicit Memory(int mib){ ShadowTiers::setPlatformMemoryMiB(platform, mib); }
+        ~Memory(){ ShadowTiers::setPlatformMemoryMiB(platform, before); }
+    } memory(4);
+    Primitive plane(&scene);
+    plane.createPlane(8.0f, 8.0f);
+    std::vector<std::unique_ptr<Light>> lights;
+    const auto addSpot = [&](){
+        lights.push_back(std::make_unique<Light>(&scene));
+        Light& light = *lights.back();
+        light.setType(LightType::SPOT);
+        light.setPosition(-2.0f + (float)lights.size(), 3.0f, 0.0f);
+        light.setDirection(0.0f, -1.0f, 0.1f);
+        light.setRange(8.0f);
+        light.setIntensity(4.0f);
+        light.setShadows(true);
+        light.setShadowMapSize(1024);
+    };
+    const auto warnings = [](){ return LogCapture::sinceTestStart().count(D_LOG_WARN, "The shadow maps of this scene need"); };
+    addSpot();
+    ASSERT_TRUE(render());
+    EXPECT_EQ(warnings(), 0u) << "one map of 1024 is 4 MiB";
+    for (int i = 0; i < 3; i++)
+        addSpot();
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(5);
+    EXPECT_EQ(warnings(), 1u);
+    EXPECT_FALSE(renderSystem().getShadowMemoryReport(memory.platform).fit.fits());
+    EXPECT_NO_ENGINE_ERRORS();
 }
 
 // AC1: 64 lights on one plane, every one in view drawn by its tile; Per Object (8 a mesh) drops most

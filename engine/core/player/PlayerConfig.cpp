@@ -201,6 +201,7 @@ json PlayerConfig::toJson() const {
     json tiers = json::array();
     for (ShadowTier tier : shadowTiers) tiers.push_back(nameOf(kShadowTier, tier));
     out["shadowTiers"] = tiers;
+    if (shadowMemoryMiB != decltype(shadowMemoryMiB){}) out["shadowMemoryMiB"] = shadowMemoryMiB;
     if (highShadowFilters) out["highShadowFilters"] = true;
     out["device"] = json::parse(device.toJson());
     out["terrainQualityTiers"] = terrainQualityTiers;
@@ -497,6 +498,9 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         if (const auto tiers = in.find("shadowTiers"); tiers != in.end() && tiers->is_array()) {
             for (size_t i = 0; i < config.shadowTiers.size() && i < tiers->size(); i++)
                 valueOf(kShadowTier, (*tiers)[i].get<std::string>(), config.shadowTiers[i]);
+        }
+        if (const auto memory = in.find("shadowMemoryMiB"); memory != in.end() && memory->is_array()) {
+            for (size_t i = 0; i < config.shadowMemoryMiB.size() && i < memory->size(); i++) config.shadowMemoryMiB[i] = (*memory)[i].get<int>();
         }
         config.highShadowFilters = in.value("highShadowFilters", false);
         if (const auto device = in.find("device"); device != in.end()) {

@@ -50,6 +50,7 @@ namespace {
     // whether the rows are still right (latestDeviceDifferences)
     struct DeviceRowSettings {
         std::array<ShadowTier, 6> shadowTier;                       // by Platform
+        std::array<int, 6> shadowMemoryMiB;                         // by Platform, 0 the tier's
         std::array<terraincore::TerrainQuality, 6> terrainQuality;  // by Platform
         std::array<FoliageQuality, 3> foliageQuality;               // by DevicePlatformGroup
         std::array<float, 3> foliageDistanceScale;
@@ -76,6 +77,7 @@ namespace {
             targetFrameRate(s.getPresentationSettings().targetFrameRate), vSync(s.isVSyncEnabled()) {
             for (int platform = 0; platform < 6; platform++) {
                 shadowTier[(size_t)platform] = s.getShadowTier(platform);
+                shadowMemoryMiB[(size_t)platform] = s.getShadowMemoryMiB(platform);
                 terrainQuality[(size_t)platform] = s.getTerrainQualityTier(platform);
             }
         }
@@ -300,6 +302,13 @@ namespace {
              [](const DeviceRowContext& c) { return std::string(c.settings.textures.lowMemoryFallback[c.groupIndex()] ? "On" : "Off"); },
              [](const DeviceRowContext& c) { return groupKey("texture.low_memory_fallback.", c); }, "Only such a GPU uses it"},
             // ---- memory
+            {"shadow_memory", "Shadow Memory", "When a scene's lights need more, the least important ones cast blockier shadows, then none", Kind::Memory,
+             [](const DeviceRowContext& c) {
+                 const int mib = c.settings.shadowMemoryMiB[(size_t)c.platform];
+                 const ShadowTier tier = QualityResolver::shadowTier(c.settings.shadowTier[(size_t)c.platform]);
+                 return deviceMiB(mib > 0 ? (uint64_t)mib << 20 : ShadowTiers::getSettings(tier).memoryBytes);
+             },
+             [](const DeviceRowContext& c) { return platformKey("graphics.shadow_memory.", c); }, ""},
             {"texture_memory", "Texture Memory", "When a scene's textures need more, the largest lose sharpness", Kind::Memory,
              [](const DeviceRowContext& c) {
                  const int mb = c.settings.textures.memoryBudgetMB[c.groupIndex()];

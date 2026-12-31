@@ -131,6 +131,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.lightMode = settings.settings().getLightMode();
     game.transitions = settings.settings().getTransitionDefaults();
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) game.shadowTiers[platform] = settings.settings().getShadowTier(platform);
+    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) game.shadowMemoryMiB[platform] = settings.settings().getShadowMemoryMiB(platform);
     game.device = settings.settings().getDeviceSettings();
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++)
         game.terrainQualityTiers[platform] = static_cast<int>(settings.settings().getTerrainQualityTier(platform));

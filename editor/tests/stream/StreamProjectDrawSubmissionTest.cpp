@@ -15,6 +15,7 @@
 
 #include "TempDir.h"
 #include "project/ProjectSettings.h"
+#include "render/shadow/ShadowTiers.h"
 
 #include <gtest/gtest.h>
 
@@ -76,6 +77,30 @@ TEST(StreamProjectDrawSubmission, CommandIsUndoable) {
     command.undo();
     EXPECT_TRUE(project.settings().getDrawSubmissionSettings() == before);
     EXPECT_TRUE(Engine::isGpuInstancingEnabled());
+}
+
+// graphics.shadowMemoryMiB.<platform>: an older project takes each tier's and writes no key
+TEST(StreamProjectShadowMemory, RoundTripsPerPlatform) {
+    struct Restore {
+        ~Restore(){
+            for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) ShadowTiers::setPlatformMemoryMiB(platform, 0);
+        }
+    } restore;
+    Project project;
+    project.settings().setShadowMemoryMiB(3, 40);
+    Stream::decodeProject(&project, YAML::Load("vsync: true\ngraphics:\n  shadowTier:\n    web: low\n"), Workspace());
+    EXPECT_EQ(project.settings().getShadowMemoryMiB(3), 0);
+    EXPECT_FALSE(Stream::encodeProject(&project)["graphics"]["shadowMemoryMiB"]);
+
+    project.settings().setShadowMemoryMiB(3, 40);
+    EXPECT_EQ(ShadowTiers::getPlatformMemoryMiB(3), 40) << "the editor's scenes use it";
+    const YAML::Node encoded = YAML::Load(YAML::Dump(Stream::encodeProject(&project)));
+    EXPECT_EQ(encoded["graphics"]["shadowMemoryMiB"].size(), 1u);
+    EXPECT_EQ(encoded["graphics"]["shadowMemoryMiB"]["android"].as<int>(), 40);
+    Project loaded;
+    Stream::decodeProject(&loaded, encoded, Workspace());
+    EXPECT_EQ(loaded.settings().getShadowMemoryMiB(3), 40);
+    EXPECT_EQ(loaded.settings().getShadowMemoryMiB(1), 0);
 }
 
 }  // namespace StreamProjectDrawSubmissionTest_cpp
