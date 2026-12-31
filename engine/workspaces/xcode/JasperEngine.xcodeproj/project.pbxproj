@@ -260,6 +260,7 @@
 		434F4D50BF25EC1914E550C7 /* CharacterController.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D50924F742EE4F8B55A /* CharacterController.cpp */; };
 		7105CAB32AD61CB6007C91BA /* Joint3D.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 7105CAAE2AD61CB5007C91BA /* Joint3D.cpp */; };
 		434F4D5046B9730AFC8EFC15 /* NavMeshObstacle.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D50D52832ED7428CA1D /* NavMeshObstacle.cpp */; };
+		4A534E4706AA8FE3D3BC8CAD /* DrawCoverage.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47E006A0C516776F51 /* DrawCoverage.h */; };
 		434F4D50895FB6E5F8E43F44 /* NavMeshModifier.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D505B6C8B7FA266F3B8 /* NavMeshModifier.cpp */; };
 		434F4D50161D473EF65A0DFD /* NavMeshLink.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D50D9EC5A64ED87454F /* NavMeshLink.cpp */; };
 		434F4D50E92031866FE7B9A2 /* NavAreaOverride.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 434F4D501BF6EE6EB9C0BB04 /* NavAreaOverride.cpp */; };
@@ -8400,6 +8401,7 @@
 		524D4C55509E6D68603EFF2C /* GlyphFilters.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = GlyphFilters.cpp; sourceTree = "<group>"; };
 		524D4C55BEB7B48B2B1B00F3 /* ContextPointer.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ContextPointer.cpp; sourceTree = "<group>"; };
 		524D4C55D59A80B61DED31AC /* LineClampEllipsis.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = LineClampEllipsis.cpp; sourceTree = "<group>"; };
+		4A534E47E006A0C516776F51 /* DrawCoverage.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = DrawCoverage.h; sourceTree = "<group>"; };
 		524D4C557D0A034BDBCAD8B7 /* TextJustification.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = TextJustification.cpp; sourceTree = "<group>"; };
 		524D4C559EFCFA10D282503B /* PropertyIdSet.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = PropertyIdSet.cpp; sourceTree = "<group>"; };
 		524D4C55BB63A5202A5B3A36 /* ElementStyleRegistered.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = ElementStyleRegistered.cpp; sourceTree = "<group>"; };
@@ -13357,6 +13359,7 @@
 				4A534E47E3EE06EED87CE187 /* sprite */,
 				4A534E4740AB62A2850A6B9F /* FoliageQuality.h */,
 				4A534E47CA217A0C9E227F5F /* TerrainNodes.h */,
+				4A534E47E006A0C516776F51 /* DrawCoverage.h */,
 				4A534E47C32AD1D967C89E5D /* AreaLightMath.cpp */,
 				4A534E477112FA3A0A05F6D9 /* IesProfile.cpp */,
 				4A534E4719A299540F80DF8D /* AmbientGradient.h */,
@@ -17923,6 +17926,7 @@
 				53504C4EAF31C899D0C8FC77 /* SplineAnimateComponent.h in Headers */,
 				53504C4E782FAB56E1C84DFD /* SplineInstantiateComponent.h in Headers */,
 				53504C4E9ADEE1AC24CEC7C2 /* SplineExtrudeComponent.h in Headers */,
+				4A534E4706AA8FE3D3BC8CAD /* DrawCoverage.h in Headers */,
 				53504C4EDF9E8180439C2184 /* SplineComponent.h in Headers */,
 				53504C4EC7FF51492947A50D /* SplineVertex.h in Headers */,
 				53504C4E54F8E5B4EDC42011 /* SplineUtility.h in Headers */,
