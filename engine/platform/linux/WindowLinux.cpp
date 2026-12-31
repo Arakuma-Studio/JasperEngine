@@ -3,13 +3,19 @@
 
 #include "WindowLinux.h"
 
+#include "player/StartError.h"
+
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
 #include <X11/cursorfont.h>
 
+#include <dlfcn.h>
+
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <time.h>
+#include <vector>
 
 using namespace jasperengine;
 
@@ -110,6 +116,59 @@ namespace {
         XFlush(gDisplay);
     }
 
+    // the first `most` values of a CARDINAL property of the root window
+    std::vector<long> rootCardinals(const char* name, long most) {
+        std::vector<long> values;
+        const Atom property = XInternAtom(gDisplay, name, True);
+        if (property == None) return values;
+        Atom actualType = None;
+        int format = 0;
+        unsigned long items = 0;
+        unsigned long remaining = 0;
+        unsigned char* data = nullptr;
+        const int status = XGetWindowProperty(gDisplay, gRoot, property, 0, most, False, XA_CARDINAL,
+                                              &actualType, &format, &items, &remaining, &data);
+        if (status == Success && data && format == 32)
+            values.assign(reinterpret_cast<const long*>(data), reinterpret_cast<const long*>(data) + items);
+        if (data) XFree(data);
+        return values;
+    }
+
+    // The primary monitor (the first when none is), left alone without XRandR 1.5. Loaded when there and
+    // never unloaded, as in HostServices::refreshRate
+    void primaryMonitor(XRectangle& area) {
+        // <X11/extensions/Xrandr.h>'s XRRMonitorInfo
+        struct MonitorInfo {
+            Atom name;
+            Bool primary;
+            Bool automatic;
+            int outputCount;
+            int x, y, width, height, widthMM, heightMM;
+            XID* outputs;
+        };
+        static void* library = dlopen("libXrandr.so.2", RTLD_LAZY | RTLD_LOCAL);
+        if (!library) return;
+        auto queryVersion = reinterpret_cast<Status (*)(Display*, int*, int*)>(dlsym(library, "XRRQueryVersion"));
+        auto getMonitors = reinterpret_cast<MonitorInfo* (*)(Display*, Window, Bool, int*)>(dlsym(library, "XRRGetMonitors"));
+        auto freeMonitors = reinterpret_cast<void (*)(MonitorInfo*)>(dlsym(library, "XRRFreeMonitors"));
+        if (!queryVersion || !getMonitors || !freeMonitors) return;
+        // (an older server answers the request with an error, which ends the program)
+        int major = 0;
+        int minor = 0;
+        if (!queryVersion(gDisplay, &major, &minor) || major < 1 || (major == 1 && minor < 5)) return;
+        int count = 0;
+        MonitorInfo* monitors = getMonitors(gDisplay, gRoot, True, &count);
+        if (!monitors) return;
+        if (count > 0) {
+            const MonitorInfo* found = std::find_if(monitors, monitors + count, [](const MonitorInfo& monitor) { return monitor.primary; });
+            if (found == monitors + count) found = monitors;
+            if (found->width > 0 && found->height > 0)
+                area = {static_cast<short>(found->x), static_cast<short>(found->y),
+                        static_cast<unsigned short>(found->width), static_cast<unsigned short>(found->height)};
+        }
+        freeMonitors(monitors);
+    }
+
     void applySizeHints(int width, int height) {
         XSizeHints* hints = XAllocSizeHints();
         if (!hints) return;
@@ -194,7 +253,7 @@ bool WindowLinux::create(const WindowLinuxConfig& config) {
         config.depth, InputOutput, config.visual,
         CWColormap | CWBackPixmap | CWBorderPixel | CWEventMask, &attributes);
     if (!gWindow) {
-        std::fprintf(stderr, "Error: Could not create the X window.\n");
+        player::StartError::addf("Error: Could not create the X window.");
         return false;
     }
     gOwnsWindow = true;
@@ -260,6 +319,36 @@ void WindowLinux::destroy() {
     gFullscreen = false;
     gOwnsClipboard = false;
     gClipboardText.clear();
+}
+
+void WindowLinux::availableArea(int& width, int& height) {
+    width = height = 0;
+    if (!gDisplay) return;
+    // DisplayWidth is every monitor together
+    XRectangle area{0, 0, static_cast<unsigned short>(DisplayWidth(gDisplay, gScreen)),
+                    static_cast<unsigned short>(DisplayHeight(gDisplay, gScreen))};
+    primaryMonitor(area);
+
+    // four values per virtual desktop
+    const std::vector<long> desktop = rootCardinals("_NET_CURRENT_DESKTOP", 1);
+    const std::vector<long> areas = rootCardinals("_NET_WORKAREA", 4 * 64);
+    size_t first = desktop.empty() || desktop[0] < 0 ? 0 : static_cast<size_t>(desktop[0]) * 4;
+    if (first + 4 > areas.size()) first = 0;
+    if (areas.size() >= 4) {
+        const long* work = areas.data() + first;
+        const long left = std::max<long>(area.x, work[0]);
+        const long top = std::max<long>(area.y, work[1]);
+        const long right = std::min<long>(area.x + area.width, work[0] + work[2]);
+        const long bottom = std::min<long>(area.y + area.height, work[1] + work[3]);
+        // (a work area of another monitor alone says nothing about this one)
+        if (right > left && bottom > top) {
+            width = static_cast<int>(right - left);
+            height = static_cast<int>(bottom - top);
+            return;
+        }
+    }
+    width = area.width;
+    height = area.height;
 }
 
 Display* WindowLinux::display() { return gDisplay; }

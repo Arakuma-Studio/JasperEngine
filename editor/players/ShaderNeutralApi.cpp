@@ -100,7 +100,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"AudioSourceComponent", 0x04442df2u},
         {"NavMeshQueryFilter", 0xda689962u},
         {"GridCell", 0xa297eb80u},
-        {"NavigationSystem", 0x0b2f5764u},
+        // (webBakeBudget reviewed: the milliseconds of a frame a bake may take, nothing drawn)
+        {"NavigationSystem", 0xb89d3810u},
         {"NavMeshAgent", 0x882d33eau},
         {"NavMeshSurface", 0x10e29c7fu},
         {"NavAreaOverride", 0x29479b88u},

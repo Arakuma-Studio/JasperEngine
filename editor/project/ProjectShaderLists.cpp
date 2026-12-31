@@ -475,10 +475,11 @@ editor::ShaderListStatus editor::ProjectShaders::refreshClosedSceneShaderKeys(co
 }
 
 void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks,
-                                                    const std::set<uint32_t>* onlyScenes) const {
+                                                    const std::set<uint32_t>* onlyScenes, std::set<ShaderKey>* onlyDrawn) const {
     // the generated main.cpp registers every scene stack, so any of them can be loaded; the
     // prefabs every scene's keys read are gathered once
     std::unique_ptr<Project::ShaderKeyPrefabs, void (*)(Project::ShaderKeyPrefabs*)> prefabs(nullptr, [](Project::ShaderKeyPrefabs*) {});
+    std::set<ShaderKey> drawn;
     for (const SceneProject& sceneProject : impl->scenes) {
         // a scene opened without being listed is in no build (S98 REQ-28)
         if (!sceneProject.inBuild || (onlyScenes && !onlyScenes->count(sceneProject.id))) {
@@ -486,7 +487,8 @@ void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, s
         }
         std::set<ShaderKey> sceneKeys = sceneProject.shaderKeys;
         // stored keys are only as new as the last save of that scene
-        collectSceneShaderKeys(&sceneProject, sceneKeys);
+        std::set<ShaderKey> sceneDrawn;
+        collectSceneShaderKeys(&sceneProject, sceneDrawn);
         if (sceneProject.scene) {
             if (!prefabs) prefabs = gatherShaderKeyPrefabs();
             collectRequiredShaderKeys(&sceneProject, sceneKeys, *prefabs);
@@ -494,12 +496,23 @@ void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, s
         for (ShaderKey key : sceneKeys) {
             keys.insert(ShaderPool::normalizeKey(key));
         }
+        for (ShaderKey key : sceneDrawn) {
+            drawn.insert(ShaderPool::normalizeKey(key));
+        }
     }
+    if (onlyDrawn) {
+        std::set<ShaderKey> given = keys;
+        ShaderVariantCollector::addDirectionalOnlyTwins(given);
+        std::set_difference(drawn.begin(), drawn.end(), given.begin(), given.end(), std::inserter(*onlyDrawn, onlyDrawn->end()));
+        dropDeadForkKeys(*onlyDrawn);
+    }
+    keys.insert(drawn.begin(), drawn.end());
     dropDeadForkKeys(keys, deadForks);
 }
 
 std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set<ShaderKey>& sceneKeys, const std::set<ShaderKey>& additions,
-                                                                  const std::set<ShaderKey>& exclusions, std::set<std::string>* deadForks) const {
+                                                                  const std::set<ShaderKey>& exclusions, std::set<std::string>* deadForks,
+                                                                  std::set<ShaderKey>* onlyPlayed) const {
     std::set<ShaderKey> keys = sceneKeys;
     // what every build ships (the FLATTEN Canvas Group composite), whatever the scenes hold
     std::set<ShaderKey> required;
@@ -510,6 +523,8 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
     for (ShaderKey key : additions) {
         keys.insert(ShaderPool::normalizeKey(key));
     }
+    std::set<ShaderKey> given = keys;
+    ShaderVariantCollector::addDirectionalOnlyTwins(given);
     // the shader warm-up list's variants (spec S32 R11): what Play used ships, even when no scene
     // records it (a material a script swaps in). Whatever Include in Builds says: Stop puts there
     // what it once wrote into the scene files (S98 REQ-27); the setting governs the replay at start
@@ -521,7 +536,9 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
             // one that does not read is warned about where the export writes it
             if (ShaderWarmup::readShaderKeys(text, warmup)) {
                 for (ShaderKey key : warmup) {
-                    keys.insert(ShaderPool::normalizeKey(key));
+                    const ShaderKey normalized = ShaderPool::normalizeKey(key);
+                    keys.insert(normalized);
+                    if (onlyPlayed && !given.count(normalized)) onlyPlayed->insert(normalized);
                 }
             }
         }
@@ -530,8 +547,10 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
     ShaderVariantCollector::addDirectionalOnlyTwins(keys);
     // a deleted fork's variants the additions or the warm-up list still name
     dropDeadForkKeys(keys, deadForks);
+    if (onlyPlayed) dropDeadForkKeys(*onlyPlayed);
     for (ShaderKey key : exclusions) {
         keys.erase(ShaderPool::normalizeKey(key));
+        if (onlyPlayed) onlyPlayed->erase(ShaderPool::normalizeKey(key));
     }
     return keys;
 }
