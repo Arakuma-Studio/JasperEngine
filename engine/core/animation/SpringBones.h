@@ -102,9 +102,9 @@ namespace jasperengine::anim{
         void setAnimated(const SpringBonePose& pose);
         // back to the animated pose, at rest
         void reset();
-        // one frame: dt clamped, fixed sub-steps, the display blend; a teleport or a long frame
-        // resets. `impulse` (m/s) is added to every free particle before the steps. Returns the
-        // steps taken.
+        // one frame: dt clamped, fixed sub-steps, the display blend; a teleport (the root moved
+        // farther than teleportDistance per SPRING_STEP of the frame) or a long frame resets.
+        // `impulse` (m/s) is added to every free particle before the steps. Returns the steps taken.
         int advance(float dt, const SpringSettings& settings, const std::vector<SpringColliderWorld>& colliders, float teleportDistance,
                     const Vector3& impulse);
         void step(const SpringSettings& settings, const std::vector<SpringColliderWorld>& colliders);

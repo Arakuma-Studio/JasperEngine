@@ -286,7 +286,8 @@ std::vector<SceneBackupInfo> SceneBackups::list(const fs::path& projectPath) {
 std::vector<SceneBackupInfo> SceneBackups::orphanedUntitled(const fs::path& projectPath) {
     std::vector<SceneBackupInfo> orphans;
     for (SceneBackupInfo& info : list(projectPath)) {
-        if (info.kind == BackupKind::Untitled && !writerRuns(info))
+        // (the listing asked whether the writer runs; asking again would warn twice)
+        if (info.kind == BackupKind::Untitled && info.status == BackupStatus::Usable && !writtenHere(info))
             orphans.push_back(std::move(info));
     }
     return orphans;

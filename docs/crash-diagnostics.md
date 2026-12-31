@@ -134,10 +134,12 @@ SIGSEGV (invalid memory access) at 0x10, thread Render, up 12.3 s, frame 345, sh
 - `crash.txt` is unchanged, and has the same facts under their keys but the GPU and the shaders.
 
 **Sessions.** Each run writes `sessions/<pid>.json` and removes it on a clean exit. At the next
-start, a marker whose process is gone means that session ended abnormally: with `crash.txt` it
+start, a marker whose process is gone (told by its number and start time: another program can have the
+number by then) means that session ended abnormally: with `crash.txt` it
 crashed, with a hang report but no crash it was killed while not responding, with neither it
 ended without a report (killed, out of memory, power loss); the last kind gets a folder with its
-`session.json`, so it is listed too.
+`session.json`, so it is listed too. The start that finds a session never deletes it, however old
+it is; the next one applies the usual limits.
 The editor (Linux, macOS) takes SIGTERM, SIGINT and SIGHUP as a request for that clean exit:
 nothing is saved, the auto-saved copies of unsaved scenes are kept for the next open, and a second
 signal while the exit runs ends the process at once.

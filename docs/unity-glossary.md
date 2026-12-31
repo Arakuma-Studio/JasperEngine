@@ -241,6 +241,7 @@ New: the engine had none of these. Unity's members became `System`, `Screen`, `E
 | `Screen.orientation`, `Screen.autorotateToPortrait` / `PortraitUpsideDown` / `LandscapeLeft` / `LandscapeRight` | `Screen.orientation`, `Screen.autorotateTo*` (`ScreenOrientation.*`) |
 | `Screen.sleepTimeout`, `SleepTimeout.NeverSleep` / `SystemSetting` | `Screen.sleepTimeout`, `SleepTimeout.*` |
 | `Screen.dpi`, `Screen.currentResolution.refreshRateRatio` | `Screen.dpi`, `Screen.refreshRate` |
+| `Screen.SetResolution(w, h, false)` (the window) | `System.setWindowSize(w, h)`: screen pixels; `System.setWindowSize(w, h, true)`: at 100% display scaling |
 | `Screen.width`, `Screen.height` | `Screen.width`, `Screen.height` (the view's pixels, as `System.getScreenWidth()` / `getScreenHeight()`), or `Engine.canvasWidth` / `canvasHeight` (canvas units) |
 | `Input.deviceOrientation` | `Input.deviceOrientation` (`DeviceOrientation.*`) |
 | `OnApplicationFocus(bool)` | the `onApplicationFocus(focused)` script method, or `RegisterEngineEvent(self, "onFocus")` |

@@ -1885,10 +1885,12 @@ void ProjectSettingsWindow::drawPlayerSettings() {
             }
 
             if (settingsui::beginRow("player.window_width")) {
-                drawIntSetting("Default Screen Width", "##WindowWidth", m_windowWidth, (int)ProjectSettings::defaultWindowWidth);
+                drawIntSetting("Default Screen Width", "##WindowWidth", m_windowWidth, (int)ProjectSettings::defaultWindowWidth, 1,
+                               "The window at 100% display scaling. A player's 150% or 200% enlarges it, on Windows, macOS and Linux.");
             }
             if (settingsui::beginRow("player.window_height")) {
-                drawIntSetting("Default Screen Height", "##WindowHeight", m_windowHeight, (int)ProjectSettings::defaultWindowHeight);
+                drawIntSetting("Default Screen Height", "##WindowHeight", m_windowHeight, (int)ProjectSettings::defaultWindowHeight, 1,
+                               "The window at 100% display scaling. A player's 150% or 200% enlarges it, on Windows, macOS and Linux.");
             }
 
             if (settingsui::beginRow("player.window_resizable")) {

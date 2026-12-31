@@ -9,6 +9,7 @@
 #include "diag/HangWatchdog.h"
 #include "diag/detail/CrashState.h"
 #include "diag/UserReport.h"
+#include "io/AtomicFile.h"
 #include "support/AsyncReceipts.h"
 #include "jobs/JobSystem.h"
 #include "AllocationCounter.h"
@@ -20,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -34,7 +36,6 @@
 #else
     #include <cerrno>
     #include <csignal>
-    #include <future>
     #include <spawn.h>
     #include <sys/wait.h>
     #include <unistd.h>
@@ -250,6 +251,62 @@ TEST(CrashSession, AbandonedSessionIsAbnormalExit) {
     EXPECT_EQ(report[2], id + " abnormal_exit 0");
     EXPECT_TRUE(dir.exists("reports/" + id + "/session.json"));
     EXPECT_FALSE(dir.exists("sessions/" + id.substr(id.find('-') + 1) + ".json")) << "the stale marker is consumed";
+}
+
+TEST(CrashSession, ANumberTakenByAnotherProcessDoesNotHideASession) {
+    TempDir dir;
+    // this process has the number, but did not write the marker; it did write the second one
+    const std::string pid = std::to_string(io::currentProcessId());
+    const std::string marker = "sessions/" + pid + ".json";
+    auto text = [&](const std::string& start) {
+        return "{\"pid\": " + pid + ", \"pid_start\": \"" + start + "\", \"session\": \"" + sessionId(1) + "\"}\n";
+    };
+    dir.write(marker, text("another start"));
+    ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+    std::vector<std::string> report = lines(dir.read("reports.txt"));
+    ASSERT_EQ(report.size(), 3u) << dir.read("reports.txt");
+    EXPECT_EQ(report[0], "abnormal 1");
+    EXPECT_EQ(report[2], sessionId(1) + " abnormal_exit 0");
+    EXPECT_FALSE(dir.exists(marker));
+
+    fs::remove_all(dir.path() / "reports");
+    dir.write(marker, text(io::processStartId(io::currentProcessId())));
+    ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+    report = lines(dir.read("reports.txt"));
+    EXPECT_EQ(report.size(), 2u) << "a running instance has not ended: " << dir.read("reports.txt");
+    EXPECT_TRUE(dir.exists(marker));
+}
+
+TEST(CrashSession, ASessionFoundLateSurvivesTheStartThatFindsIt) {
+    TempDir dir;
+    for (int day = 2; day <= 9; day++) fakeReport(dir, sessionId(day));
+    dir.write("sessions/2147483000.json", "{\"pid\": 2147483000, \"session\": \"" + sessionId(1) + "\"}\n");
+    ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+    EXPECT_TRUE(dir.exists("reports/" + sessionId(1) + "/session.json")) << "its date is old, but nobody has seen it";
+    EXPECT_FALSE(dir.exists("reports/" + sessionId(2))) << "the limit holds for the others";
+    ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+    EXPECT_FALSE(dir.exists("reports/" + sessionId(1)));
+}
+
+// The marker of a later engine run of a process (Android, the activity made again) holds that process's
+// start as the first run's does: another instance that starts meanwhile leaves it alone
+TEST(CrashSession, ALaterRunIsNotTakenForAnotherProcess) {
+    TempDir dir;
+    auto later = std::async(std::launch::async, [&] {
+        return runCrashTest({"--mode", "session", "--runs", "2", "--hold", "--out", dir.str()});
+    });
+    while (!dir.exists("held.txt") && later.wait_for(std::chrono::milliseconds(5)) != std::future_status::ready) {}
+    const std::string pid = dir.read("held.txt");
+    const std::string marker = "sessions/" + pid + ".json";
+    const std::string start = io::processStartId(std::atoll(pid.c_str()));
+    EXPECT_FALSE(start.empty());
+    EXPECT_NE(dir.read(marker).find("\"pid_start\": \"" + start + "\""), std::string::npos) << dir.read(marker);
+    EXPECT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+    EXPECT_EQ(lines(dir.read("reports.txt")), (std::vector<std::string>{"abnormal 0", "last -"}));
+    EXPECT_TRUE(dir.exists(marker));
+    dir.write("release.txt", "");
+    EXPECT_EQ(later.get(), 0);
+    EXPECT_FALSE(dir.exists(marker)) << "the later run ended cleanly";
 }
 
 // Android runs the engine again in the same process when the activity is made again. A kill in a later
