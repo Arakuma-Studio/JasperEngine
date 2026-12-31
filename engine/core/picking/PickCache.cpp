@@ -271,6 +271,9 @@ void PickCache::clearUnused(){
             it = entries.erase(it);
         }
         hasUnused.store(false, std::memory_order_relaxed);
+        // a cache emptied on purpose starts collectDue's once-a-second limit again. It matters to a
+        // simulated clock (the tests): in an editor or a game the clock only runs forward
+        lastCollect = {};
     }
     for (const EntryPtr& entry : pending){
         entry->task.cancel();
