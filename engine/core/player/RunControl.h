@@ -60,6 +60,9 @@ namespace jasperengine::player {
         static void beginAudioCapture();
 
         static bool isHeadless();
+        // nobody sees the frames drawn now and the game stands still: a headless run held until its
+        // ready frame, or while its capture waits (Engine gives them the creation budget of covered frames)
+        static bool isHeldUnseen();
         // a frame option is in use (quit, ready wait, screenshot, error watch)
         static bool isActive();
         // the ready signal must run whatever the environment says (--after-ready, --command)
@@ -83,6 +86,9 @@ namespace jasperengine::player {
         // logged error (--fail-on-error), else 4 for a screenshot asked for and not written
         static int finish();
 
+        // the frames that count have begun: with --after-ready, --input-script or --command not before the ready frame
+        // (and the last command); a run without these options counts from its first
+        static bool countingFrames();
         // frames counted so far (from the ready frame with --after-ready)
         static uint64_t countedFrames();
 

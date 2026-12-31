@@ -245,6 +245,7 @@ std::shared_ptr<ParsedScript> RecordedInput::toScript() const{
             case RecordKind::GamepadConnect:
                 a.type = ActionType::GamepadConnect;
                 a.device = e.device;
+                a.code = e.code;
                 a.string = addString(textAt(e.text));
                 label = "gamepad connect";
                 break;

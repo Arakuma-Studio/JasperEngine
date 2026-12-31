@@ -57,6 +57,7 @@ namespace jasperengine {
 
     class System;
     struct TextEntryTraits;
+    enum class AudioOtherApps : int;
 
     // A System for code that runs before the platform made its own (a prebuilt player reads its
     // content and game.json before the window exists): installed only while none is set, and
@@ -397,6 +398,9 @@ namespace jasperengine {
         // its own interface (1 = 100%)
         virtual float getUIScale();
         virtual float getRefreshRate();
+        // seconds the system says pass between its taking the engine's audio and the speaker
+        // (AudioSystem::getSystemLatency); 0 where it does not say
+        virtual double getAudioOutputLatency();
         // The highest rate it changes to when the game asks for more (phones); else getRefreshRate
         virtual float getMaxRefreshRate();
         // Screen.sleepTimeout's platform part: the screen never dims while keepOn
@@ -458,6 +462,10 @@ namespace jasperengine {
         // *******
         virtual sg_environment getSokolEnvironment();
         virtual sg_swapchain getSokolSwapchain();
+
+        // TakeOver or LowerOthers: ask the OS for the sound (AudioSystem::setFocus hears what is left of
+        // it); any other value gives it back. Android
+        virtual void requestAudioFocus(AudioOtherApps choice);
 
         virtual void setMouseCursor(CursorType type);
         virtual void setMouseMode(MouseMode mode);

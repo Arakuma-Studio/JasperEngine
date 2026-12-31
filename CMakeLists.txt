@@ -959,6 +959,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/cook/BuildReport.cpp
     ${EDITOR_DIR}/cook/BuildReportHistory.cpp
     ${EDITOR_DIR}/cook/Reachability.cpp
+    ${EDITOR_DIR}/cook/SceneMemory.cpp
     ${EDITOR_DIR}/util/ZipArchive.cpp
     ${EDITOR_DIR}/players/ModuleUsage.cpp
     ${EDITOR_DIR}/players/PlayerRuntimes.cpp
@@ -978,16 +979,29 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
+    ${EDITOR_DIR}/shadercost/DeviceCompare.cpp
+    ${EDITOR_DIR}/shadercost/DeviceTiming.cpp
+    ${EDITOR_DIR}/shadercost/HalfPrecision.cpp
+    ${EDITOR_DIR}/shadercost/HalfPrecisionProbe.cpp
+    ${EDITOR_DIR}/shadercost/ImageCompare.cpp
     ${EDITOR_DIR}/shadercost/MaliocLocator.cpp
     ${EDITOR_DIR}/shadercost/MaliocProvider.cpp
     ${EDITOR_DIR}/shadercost/MaliocSetup.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCompare.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostCache.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostService.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostSettings.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostFindings.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCompareChoices.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostFork.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostList.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostRows.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTargets.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTypes.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCoverage.cpp
+    ${EDITOR_DIR}/shadercost/ShaderFrameCost.cpp
+    ${EDITOR_DIR}/shadercost/ShaderPreviewScene.cpp
+    ${EDITOR_DIR}/shadercost/ShaderVersions.cpp
     ${EDITOR_DIR}/toolchains/Toolchains.cpp
     ${EDITOR_DIR}/toolchains/ToolchainsVendor.cpp
     ${EDITOR_DIR}/toolchains/ToolchainArchive.cpp
@@ -1002,6 +1016,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/DeviceList.cpp
     ${EDITOR_DIR}/platform/DeviceCommands.cpp
     ${EDITOR_DIR}/platform/DeviceConsole.cpp
+    ${EDITOR_DIR}/platform/DeviceGpu.cpp
     ${EDITOR_DIR}/platform/DeviceRecords.cpp
     ${EDITOR_DIR}/platform/DeviceLogPump.cpp
     ${EDITOR_DIR}/platform/DeviceRunner.cpp
@@ -1116,6 +1131,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/export/AssetStripping.cpp
     ${EDITOR_DIR}/export/DeviceTextureLimits.cpp
     ${EDITOR_DIR}/export/LeftOutReferences.cpp
+    ${EDITOR_DIR}/export/LuaFileWrites.cpp
     ${EDITOR_DIR}/bundle/BundleClosure.cpp
     ${EDITOR_DIR}/bundle/BundleExport.cpp
     ${EDITOR_DIR}/bundle/BundlePlay.cpp
@@ -1479,6 +1495,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/htmlui/StylesheetImporter.cpp
 
     ${EDITOR_DIR}/shader/ShaderBuilder.cpp
+    ${EDITOR_DIR}/shader/ShaderSourceOverrides.cpp
     ${EDITOR_DIR}/shader/ShaderVariantCollector.cpp
     ${EDITOR_DIR}/shader/ShaderListCache.cpp
     ${EDITOR_DIR}/shader/ShaderLibraryMatrix.cpp
@@ -1509,6 +1526,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/ImporterFields.cpp
     ${EDITOR_DIR}/window/ModelImporterView.cpp
     ${EDITOR_DIR}/window/MeshAuditWindow.cpp
+    ${EDITOR_DIR}/window/ShaderCostWindow.cpp
     ${EDITOR_DIR}/window/BuildReportWindow.cpp
     ${EDITOR_DIR}/window/CrashReportsWindow.cpp
     ${EDITOR_DIR}/model/GltfDocument.cpp
@@ -1596,7 +1614,9 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/ParticleModuleRows.cpp
     ${EDITOR_DIR}/window/PrefabStageBar.cpp
     ${EDITOR_DIR}/window/ExternalChangeBar.cpp
+    ${EDITOR_DIR}/device/DeviceDifferences.cpp
     ${EDITOR_DIR}/window/DeviceProfiles.cpp
+    ${EDITOR_DIR}/window/DevicePreviewWindow.cpp
     ${EDITOR_DIR}/window/CanvasScalerFields.cpp
     ${EDITOR_DIR}/window/GameResolutions.cpp
     ${EDITOR_DIR}/window/GameStats.cpp
@@ -1703,6 +1723,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/dialog/BuildProfilesPane.cpp
     ${EDITOR_DIR}/window/dialog/BundlesPane.cpp
     ${EDITOR_DIR}/window/dialog/EditorSettingsWindow.cpp
+    ${EDITOR_DIR}/window/dialog/ShaderCompareDialog.cpp
     ${EDITOR_DIR}/window/dialog/ShaderCostSetupDialog.cpp
     ${EDITOR_DIR}/window/dialog/ProjectSettingsWindow.cpp
     ${EDITOR_DIR}/window/AudioMixerWindow.cpp
@@ -1908,6 +1929,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/command/type/ThreadingSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/AndroidSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/ShaderCreationSettingsCmd.cpp
+    ${EDITOR_DIR}/command/type/SaveFolderCmd.cpp
     ${EDITOR_DIR}/command/type/SaveGameSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/SaveSlotCmd.cpp
     ${EDITOR_DIR}/command/type/HtmlUiRenderSettingsCmd.cpp

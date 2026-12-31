@@ -96,6 +96,23 @@ void jasperengine::audio::watchOutputInterruptions(){
 bool jasperengine::audio::activateOutputSession(){
     return [[AVAudioSession sharedInstance] setActive:YES error:nil] == YES;
 }
+
+void jasperengine::audio::setOutputSession(const IosSessionPlan& plan){
+    AVAudioSessionCategory category = AVAudioSessionCategoryPlayback;
+    AVAudioSessionCategoryOptions options = 0;
+    if (plan.mixWithOthers) options |= AVAudioSessionCategoryOptionMixWithOthers;
+    if (plan.duckOthers) options |= AVAudioSessionCategoryOptionDuckOthers;
+    if (plan.category == IosAudioSession::Ambient) category = AVAudioSessionCategoryAmbient;
+    else if (plan.category == IosAudioSession::SoloAmbient) category = AVAudioSessionCategorySoloAmbient;
+    else if (plan.category == IosAudioSession::Default){
+        // what miniaudio chooses by itself
+        category = AVAudioSessionCategoryPlayAndRecord;
+        options |= AVAudioSessionCategoryOptionDefaultToSpeaker;
+    }
+    NSError* error = nil;
+    if (![[AVAudioSession sharedInstance] setCategory:category withOptions:options error:&error])
+        jasperengine::Log::warn("Audio: iOS did not change the audio session: %s", appleUtf8String(error.localizedDescription).c_str());
+}
 #endif
 
 JasperEngineApple::JasperEngineApple(){
@@ -833,6 +850,14 @@ float JasperEngineApple::getScreenDpi(){
     CGDisplayModeRelease(mode);
     if (millimeters.width <= 0.0 || pixels == 0) return 0.0f;
     return (float)((double)pixels * 25.4 / millimeters.width);
+#endif
+}
+
+double JasperEngineApple::getAudioOutputLatency(){
+#if TARGET_OS_IPHONE
+    return [AVAudioSession sharedInstance].outputLatency;
+#else
+    return 0.0;
 #endif
 }
 

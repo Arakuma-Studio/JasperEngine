@@ -71,6 +71,7 @@ static int jasperMicrophoneBegin(void) {
         (jasperMicrophoneOptions & AVAudioSessionCategoryOptionMixWithOthers) != 0) {
         options |= AVAudioSessionCategoryOptionMixWithOthers;
     }
+    options |= jasperMicrophoneOptions & AVAudioSessionCategoryOptionDuckOthers;
     NSError* error = nil;
     if (![session setCategory:AVAudioSessionCategoryPlayAndRecord mode:AVAudioSessionModeDefault options:options error:&error]) {
         NSLog(@"JasperEngine: the audio session did not switch to record: %@", error);

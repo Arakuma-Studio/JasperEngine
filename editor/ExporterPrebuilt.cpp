@@ -55,6 +55,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <regex>
 #include <set>
 
 using namespace jasperengine;
@@ -515,11 +516,15 @@ bool editor::Exporter::selectPlayerVariant() {
         setError("the modules the project needs are not known (its scenes did not load)");
         return false;
     }
-    const std::vector<std::string> needed = moduleUsage.list();
+    std::vector<std::string> needed = moduleUsage.list();
     const std::string baseId = playerIdFor(config, config.developmentBuild);
     const std::vector<PlayerInfo> installed = PlayerRuntimes::findVariants(baseId, config.playersDir, config.allowPlayerMismatch,
                                                                            ::jasperengine::cook::buildContentFormatVersion(buildProfile != nullptr), buildProfile != nullptr);
     const PlayerInfo* best = PlayerRuntimes::smallestWith(installed, needed);
+    if (!best && dropShaderCompiler("no installed player has it")) {
+        needed = moduleUsage.list();
+        best = PlayerRuntimes::smallestWith(installed, needed);
+    }
     // (a development build is always the full player: its variants are release ones)
     const PlayerVariant& fitting = config.developmentBuild ? PlayerRuntimes::variants().front() : PlayerRuntimes::variantFor(needed);
     const std::string fittingId = fitting.suffix.empty() ? baseId : baseId + "-" + fitting.suffix;
@@ -535,8 +540,10 @@ bool editor::Exporter::selectPlayerVariant() {
     const size_t bestModules = std::count_if(player::allModules().begin(), player::allModules().end(), [&](const std::string& module) {
         return std::find(best->features.begin(), best->features.end(), module) != best->features.end();
     });
-    const bool fittingInstalled = std::any_of(installed.begin(), installed.end(), [&](const PlayerInfo& info) { return info.id == fittingId; });
-    if (!fittingInstalled && fitting.modules.size() < bestModules && best->shippedBytes > 0) {
+    // (nor for a compiler kept for a doubt alone: a note says that)
+    const bool smallerMissing = shaderCompilerDoubt.empty() && fitting.modules.size() < bestModules && best->shippedBytes > 0 &&
+        std::none_of(installed.begin(), installed.end(), [&](const PlayerInfo& info) { return info.id == fittingId; });
+    if (smallerMissing) {
         warn("W-PLAYER-VARIANT", "the smaller player " + fittingId + " fits this project (modules: " + [&]() {
                  std::string list;
                  for (const std::string& module : fitting.modules) list += (list.empty() ? "" : " ") + module;
@@ -544,6 +551,7 @@ bool editor::Exporter::selectPlayerVariant() {
              }() + ") but is not installed: the build uses " + best->id + ". Install it (Build Settings > Download, `jasperengine-editor players download " +
              fittingId + "`) for a smaller game.");
     }
+    noteShaderCompiler();
     player = std::make_shared<PlayerInfo>(*best);
     // (with --players-dir, find looked nowhere else)
     if (config.playersDir.empty()) {
@@ -551,7 +559,7 @@ bool editor::Exporter::selectPlayerVariant() {
     }
     {
         std::lock_guard<std::mutex> lock(progressMutex);
-        if (!fittingInstalled && fitting.modules.size() < bestModules && best->shippedBytes > 0)
+        if (smallerMissing)
             result.fallbacks.push_back({"player", fittingId, best->id, "the smaller player that fits is not installed"});
         result.playerId = player->id;
     }
@@ -753,11 +761,14 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     };
     if (!loadAndCookAllScenes()) return false;
     if (!checkMissingAssets()) return false;
-    if (selectPlayer && !selectPlayerVariant()) return false;
+    // (the list first: what it cannot be sure of needs a player with the shader compiler)
     resolveShaderKeys();
+    if (selectPlayer && !selectPlayerVariant()) return false;
+    reportUnshippedShaders();
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
     warnAssetNameSpelling();
+    warnIosAudioSession();
     if (cancelled()) return false;
     if (!copyLua()) return false;
     if (!checkHtmlUIReferences()) return false;
@@ -1232,6 +1243,20 @@ bool editor::Exporter::swapStagingIntoPlace() {
 
 // ---------------------------------------------------------------- desktop finalizers (R12)
 
+std::string editor::Exporter::composeDesktopEntry(const std::string& title, const std::string& comment, const std::string& categories,
+                                                  const std::string& app, bool icon) {
+    // one line a key: a line break in the settings' text would start another
+    auto line = [](const char* key, std::string value) {
+        std::replace_if(value.begin(), value.end(), [](char c) { return c == '\n' || c == '\r'; }, ' ');
+        return key + value + "\n";
+    };
+    std::string entry = "[Desktop Entry]\nType=Application\n" + line("Name=", title);
+    if (!comment.empty()) entry += line("Comment=", comment);
+    entry += line("Exec=", app) + line("StartupWMClass=", app);
+    if (icon) entry += "Icon=icon\n";
+    return entry + line("Categories=", categories) + "Terminal=false\n";
+}
+
 bool editor::Exporter::finalizeLinux() {
     setProgressRaw("Finishing the Linux build...", 0.9f);
     const std::string app = getAppName();
@@ -1248,10 +1273,11 @@ bool editor::Exporter::finalizeLinux() {
     }
     fs::permissions(stagingDir / app, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read |
                                           fs::perms::others_exec, fs::perm_options::replace, ec);
-    const std::string title = settings->settings().getWindowSettings().title.empty() ? project->getName() : settings->settings().getWindowSettings().title;
-    std::string desktop = "[Desktop Entry]\nType=Application\nName=" + title + "\nExec=" + app + "\nStartupWMClass=" + app + "\n";
-    if (fs::is_regular_file(stagingDir / "icon.png", ec)) desktop += "Icon=icon\n";
-    desktop += "Categories=Game;\nTerminal=false\n";
+    const LinuxProjectSettings& linuxSettings = settings->settings().getLinuxProjectSettings();
+    std::string title = linuxSettings.applicationName;
+    if (title.empty()) title = settings->settings().getWindowSettings().title;
+    if (title.empty()) title = project->getName();
+    const std::string desktop = composeDesktopEntry(title, linuxSettings.comment, linuxSettings.categories, app, fs::is_regular_file(stagingDir / "icon.png", ec));
     std::string error;
     if (!writeText(stagingDir / (app + ".desktop"), desktop, error)) {
         setError(error);
@@ -1408,7 +1434,7 @@ bool editor::Exporter::finalizeMacOS() {
 
 std::string editor::Exporter::composeWebPage(std::string page, const std::string& title, const std::string& headInclude, bool resize,
                                              bool hideUi, bool favicon, int canvasWidth, int canvasHeight, bool threads,
-                                             const std::string& nativeScripts) {
+                                             const std::string& nativeScripts, bool viewportCover) {
     auto replaceAll = [&page](const std::string& marker, const std::string& value) {
         for (size_t at = page.find(marker); at != std::string::npos; at = page.find(marker, at + value.size())) page.replace(at, marker.size(), value);
     };
@@ -1420,6 +1446,18 @@ std::string editor::Exporter::composeWebPage(std::string page, const std::string
                  "height: 100dvh !important; display: block; border: 0; padding: 0; }</style>\n";
     if (hideUi) extra += "<style>#loading { display: none !important; }</style>\n";
     extra += nativeScripts;
+    if (viewportCover) {
+        // the page covers the notch: env(safe-area-inset-*), and so Screen.safeArea, report it
+        static const std::regex viewportTag(R"(<meta[^>]*name=["']viewport["'][^>]*>)");
+        std::smatch tag;
+        if (!std::regex_search(page, tag, viewportTag)) {
+            extra += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n";
+        } else if (tag.str().find("viewport-fit") == std::string::npos) {
+            static const std::regex content(R"(content=(["']))");
+            const std::string covered = std::regex_replace(tag.str(), content, "content=$1viewport-fit=cover, ");
+            page.replace(static_cast<size_t>(tag.position()), static_cast<size_t>(tag.length()), covered);
+        }
+    }
     if (page.find("{{JASPERENGINE_HEAD_INCLUDE}}") == std::string::npos) {
         const size_t head = page.find("</head>");
         if (head != std::string::npos) page.insert(head, extra);
@@ -1505,7 +1543,8 @@ bool editor::Exporter::finalizeWeb() {
                                                                                          : web.headInclude;
     page = composeWebPage(page, settings->settings().getApplicationName(web.applicationName), headInclude, web.resizeCanvasToWindow,
                           web.hideEmscriptenUI, true,
-                          settings->settings().getCanvasWidth(), settings->settings().getCanvasHeight(), threads, webNativeScripts(web.scriptUrls, nativeFiles));
+                          settings->settings().getCanvasWidth(), settings->settings().getCanvasHeight(), threads, webNativeScripts(web.scriptUrls, nativeFiles),
+                          web.viewportFitCover);
     // content-bundles R50: a protected build's manifest is inside its pack, fetched with it
     if (protection) {
         const std::string attribute = " data-manifest=\"content-manifest.json\"";

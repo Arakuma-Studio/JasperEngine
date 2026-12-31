@@ -17,6 +17,7 @@
 #include "audio/AudioTap.h"
 #include "audio/OutputRecovery.h"
 #include "audio/SourceEffects.h"
+#include "audio/Microphone.h"
 #include "audio/MusicPlayer.h"
 #include "audio/SoundEvent.h"
 #if JASPERENGINE_SOUND_LAYER
@@ -35,6 +36,7 @@
 #include "registry/PhysicsLayers.h"
 #include "subsystem/PhysicsSystem.h"
 #include "Scene.h"
+#include "System.h"
 
 #include "soloud.h"
 #include "soloud_wav.h"
@@ -60,8 +62,16 @@ bool AudioSystem::inited = false;
 bool AudioSystem::outputUnavailable = false;
 
 float AudioSystem::globalVolume = 1.0;
+AudioFocus AudioSystem::focus = AudioFocus::Full;
+bool AudioSystem::platformPaused = false;
+bool AudioSystem::soundWanted = false;
+AudioOtherApps AudioSystem::askedFocus = AudioOtherApps::Mix;
+double AudioSystem::outputOffset = 0.0;
 
 namespace {
+
+    // seconds between two reads of the system's own output latency
+    constexpr double SYSTEM_LATENCY_INTERVAL = 0.25;
 
     // what started every voice the engine holds (sources, one-shots, playClipAtPoint)
     struct VoiceRecord {
@@ -1089,7 +1099,7 @@ bool AudioSystem::init(){
         SoLoud::Soloud& soloud = getSoloud();
         const unsigned int flags = config.outputStage == AudioOutputStage::Linear ? 0 : (unsigned int)SoLoud::Soloud::CLIP_ROUNDOFF;
 #if defined(__APPLE__) && TARGET_OS_IOS
-        soloud.mIosSessionCategory = (unsigned int)config.iosSession;
+        planOutputSession();
 #endif
         const unsigned int rate = config.sampleRate > 0 ? (unsigned int)config.sampleRate : (unsigned int)SoLoud::Soloud::AUTO;
         SoLoud::result result = SoLoud::SO_NO_ERROR + 1;
@@ -1131,10 +1141,14 @@ bool AudioSystem::init(){
             return false;
         }
 
-        soloud.setGlobalVolume(globalVolume);
+        applyVolume();
         applyOutputStage();
 
         inited = true;
+        if (outputAvailable) {
+            soundWanted = true;
+            updateOtherApps(false);
+        }
 
         // the mixer's buses, before any voice
         AudioMixer::onAudioInit();
@@ -1218,6 +1232,36 @@ double AudioSystem::getOutputLatency(){
     if (!inited) return 0.0;
     SoLoud::Soloud& soloud = getSoloud();
     return (double)(soloud.mBackendLatencyFrames + getDeterministicLatency()) / (double)std::max(1u, soloud.getBackendSamplerate());
+}
+
+double AudioSystem::getSystemLatency(){
+    static double latency = 0.0;
+    static double readAt = -1.0;
+    if (!inited || !System::hasInstance()) return 0.0;
+    // the system's call may leave the process (iOS): not for every note of a frame
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (readAt >= 0.0 && now >= readAt && now - readAt < SYSTEM_LATENCY_INTERVAL) return latency;
+    readAt = now;
+    const SoLoud::Soloud& soloud = getSoloud();
+    latency = System::instance().getAudioOutputLatency();
+    // a measure from the device's buffer on: that part is getOutputLatency's
+    const double measured = SoLoud::miniaudio_playback_measured_latency();
+    if (measured > 0.0)
+        latency = measured - (double)soloud.mBackendLatencyFrames / (double)std::max(1u, getSoloud().getBackendSamplerate());
+    if (!std::isfinite(latency) || latency < 0.0) latency = 0.0;
+    return latency;
+}
+
+void AudioSystem::setOutputOffset(double seconds){
+    if (!std::isfinite(seconds)){
+        Log::warn("AudioSystem.outputOffset takes a number of seconds: it stays %g", outputOffset);
+        return;
+    }
+    outputOffset = std::clamp(seconds, -1.0, 1.0);
+}
+
+double AudioSystem::getOutputOffset(){
+    return outputOffset;
 }
 
 uint32_t AudioSystem::getFramesUntilDspTime(double dspTime){
@@ -1820,7 +1864,79 @@ void AudioSystem::resumeAll(){
 }
 
 void AudioSystem::setPlatformPaused(bool paused){
-    AudioMixer::setPlatformPaused(paused);
+    platformPaused = paused;
+    applyFocus();
+    updateOtherApps(false);
+}
+
+// ---------------------------------------------------------------- the sound of other apps
+
+namespace {
+
+    // a game lowered for a navigation voice, as Android itself lowers one it can
+    constexpr float LOWERED_VOLUME = 0.2f;
+
+#if defined(__APPLE__) && TARGET_OS_IOS
+    bool sessionChanged = false;
+#endif
+
+}
+
+#if defined(__APPLE__) && TARGET_OS_IOS
+audio::IosSessionPlan AudioSystem::planOutputSession(){
+    const audio::IosSessionPlan plan = audio::planIosSession(config.iosSession, config.otherApps);
+    // a playback device opened from here on starts with it
+    getSoloud().mIosSessionCategory = (unsigned int)plan.category;
+    getSoloud().mIosSessionOptions = plan.options();
+    return plan;
+}
+#endif
+
+void AudioSystem::setOtherApps(AudioOtherApps choice){
+    if (choice == config.otherApps) return;
+    config.otherApps = choice;
+    updateOtherApps(false);
+#if defined(__APPLE__) && TARGET_OS_IOS
+    sessionChanged = inited && outputAvailable;
+#endif
+}
+
+AudioOtherApps AudioSystem::getOtherApps(){
+    return config.otherApps;
+}
+
+void AudioSystem::updateOtherApps(bool again){
+    const bool asks = soundWanted && !platformPaused &&
+                      (config.otherApps == AudioOtherApps::TakeOver || config.otherApps == AudioOtherApps::LowerOthers);
+    const AudioOtherApps wanted = asks ? config.otherApps : AudioOtherApps::Mix;
+    if (wanted == askedFocus && !(again && asks)) return;
+    askedFocus = wanted;
+    if (System::hasInstance()) System::instance().requestAudioFocus(wanted);
+}
+
+void AudioSystem::setFocus(AudioFocus newFocus){
+    if (newFocus == focus) return;
+    focus = newFocus;
+    Log::print("Audio: %s", focus == AudioFocus::Full ? "the sound is the game's again"
+                          : focus == AudioFocus::Lowered ? "lowered while another app speaks" : "silent while another app has the sound");
+    applyFocus();
+}
+
+AudioFocus AudioSystem::getFocus(){
+    return focus;
+}
+
+void AudioSystem::onWindowFocused(){
+    if (focus == AudioFocus::Lost) updateOtherApps(true);
+}
+
+void AudioSystem::applyFocus(){
+    AudioMixer::setPlatformPaused(platformPaused || focus == AudioFocus::Lost);
+    applyVolume();
+}
+
+void AudioSystem::applyVolume(){
+    getSoloud().setGlobalVolume(globalVolume * (focus == AudioFocus::Lowered ? LOWERED_VOLUME : 1.0f));
 }
 
 namespace {
@@ -1856,9 +1972,20 @@ void AudioSystem::onAppResumed(){
 void AudioSystem::setOutputDevice(const audio::OutputDevice* device){
     testOutput = device;
     outputRecovery.reset();
+    soundWanted = device || (inited && outputAvailable);
+    updateOtherApps(false);
 }
 
 void AudioSystem::updateOutputDevice(){
+#if defined(__APPLE__) && TARGET_OS_IOS
+    // (a recording has the session until it ends, and puts back the one it found)
+    if (sessionChanged && !Microphone::isRecording()) {
+        sessionChanged = false;
+        audio::setOutputSession(planOutputSession());
+        // (a call that holds the output keeps it: its end activates the session)
+        if (!SoLoud::miniaudio_playback_stopped()) audio::activateOutputSession();
+    }
+#endif
     if (!testOutput && (!inited || getSoloud().getBackendId() != SoLoud::Soloud::MINIAUDIO)) return;
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
     switch (outputRecovery.update(now, testOutput ? *testOutput : miniaudioOutput)) {
@@ -1885,7 +2012,7 @@ void AudioSystem::checkActive(){
 // using global volume in a static var to save because init/deinit reset volume value
 void AudioSystem::setGlobalVolume(float volume){
     globalVolume = volume;
-    getSoloud().setGlobalVolume(globalVolume);
+    applyVolume();
 }
 
 float AudioSystem::getGlobalVolume(){

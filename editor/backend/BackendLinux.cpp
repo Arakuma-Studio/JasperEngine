@@ -2149,7 +2149,7 @@ void connectGamepad(int id, const char* path) {
         Log::print("Gamepad '%s' (%s) has no entry in the controller database: its buttons and axes follow the kernel's codes, so some may sit elsewhere",
                    name, guid.empty() ? "no id" : guid.c_str());
 
-    Engine::systemGamepadConnect(id, name);
+    Engine::systemGamepadConnect(id, name, static_cast<int>(gamepad.vendor));
 }
 
 void scanGamepads(double now) {

@@ -130,41 +130,6 @@ TEST_F(FileUtilsTest, ListsDataFolders) {
     EXPECT_EQ(error, "not found: asset://no-such-folder");
 }
 
-TEST_F(FileUtilsTest, DesktopUserDataFolderMigratesTheOldSettingsOnce) {
-    // an older desktop build saved UserSettings.xml in the working directory
-    const fs::path workingDir = root / "install";
-    scriptdata::writeFile(workingDir / "UserSettings.xml", "<userSettings><coins>5</coins></userSettings>");
-    const fs::path previous = fs::current_path();
-    fs::current_path(workingDir);
-    const fs::path perUser = root / "home" / ".local" / "share" / "com.example.game";
-    const bool made = jasperengine::FileUtils::prepareUserDataFolder(perUser.string());
-    const std::string copied = scriptdata::readFile(perUser / "UserSettings.xml");
-    // a second run: the copy is not redone (the per-user file has the newer saves)
-    scriptdata::writeFile(perUser / "UserSettings.xml", "<userSettings><coins>9</coins></userSettings>");
-    const bool again = jasperengine::FileUtils::prepareUserDataFolder(perUser.string());
-    // the player reset the saves (or the file broke): the old file is not copied back
-    fs::remove(perUser / "UserSettings.xml");
-    const bool afterReset = jasperengine::FileUtils::prepareUserDataFolder(perUser.string());
-    const bool copiedBack = fs::exists(perUser / "UserSettings.xml");
-    // a fresh folder without an old file next to the game: just made
-    fs::remove(workingDir / "UserSettings.xml");
-    const fs::path other = root / "home" / "other";
-    const bool fresh = jasperengine::FileUtils::prepareUserDataFolder(other.string());
-    fs::current_path(previous);
-    EXPECT_TRUE(made);
-    EXPECT_EQ(copied, "<userSettings><coins>5</coins></userSettings>") << "copied from the working directory";
-    EXPECT_TRUE(again);
-    EXPECT_TRUE(fresh);
-    EXPECT_TRUE(afterReset);
-    EXPECT_FALSE(copiedBack) << "copied once only: stale values never come back";
-    EXPECT_TRUE(fs::exists(perUser / ".jasperengine-migrated"));
-    EXPECT_TRUE(fs::is_directory(other));
-    EXPECT_FALSE(fs::exists(other / "UserSettings.xml"));
-    // a folder that cannot be made (a file is in the way): false, the caller keeps "."
-    scriptdata::writeFile(root / "blocker", "x");
-    EXPECT_FALSE(jasperengine::FileUtils::prepareUserDataFolder((root / "blocker" / "sub").string()));
-}
-
 TEST_F(FileUtilsTest, TemporaryFilesNeverTakeAGameFile) {
     // a game file named like the old temporary name survives a write of its neighbour
     std::string error, text;

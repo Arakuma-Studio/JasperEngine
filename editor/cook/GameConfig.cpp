@@ -6,6 +6,7 @@
 #include <algorithm>
 
 #include "DebugSettings.h"
+#include "Exporter.h"
 #include "Project.h"
 #include "render/shadow/ShadowTiers.h"
 #include "terrain/TerrainQuality.h"
@@ -76,6 +77,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.title = window.title.empty() ? game.name : window.title;
     game.vsync = settings.settings().isVSyncEnabled();
     game.storageId = toIdentifier(game.name);
+    game.userDataId = Exporter::desktopDataIdentifier(settings, project.getName());
     game.canvasWidth = settings.settings().getCanvasWidth();
     game.canvasHeight = settings.settings().getCanvasHeight();
     game.scaling = settings.settings().getScalingMode();
@@ -129,6 +131,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.lightMode = settings.settings().getLightMode();
     game.transitions = settings.settings().getTransitionDefaults();
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) game.shadowTiers[platform] = settings.settings().getShadowTier(platform);
+    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) game.shadowMemoryMiB[platform] = settings.settings().getShadowMemoryMiB(platform);
     game.device = settings.settings().getDeviceSettings();
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++)
         game.terrainQualityTiers[platform] = static_cast<int>(settings.settings().getTerrainQualityTier(platform));
@@ -219,7 +222,9 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.audioSampleRate = audio.sampleRate;
     game.audioOutputStage = audio.outputStage;
     game.audioIosSession = audio.iosSessionCategory;
+    game.audioOtherApps = audio.otherApps;
     // Player > Microphone Usage Description: set, the game may use the microphone on every platform
     game.audioMicrophone = !settings.settings().getApplicationSettings().microphoneUsageDescription.empty();
+    game.audioMicrophoneProcessing = settings.settings().getApplicationSettings().isMicrophoneVoiceProcessing();
     return game;
 }

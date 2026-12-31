@@ -8,9 +8,12 @@
 #include "RmlSystem.h"
 
 #include <RmlUi/Core.h>
+#include <RmlUi/Core/MeshUtilities.h>
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -35,6 +38,32 @@ namespace {
         Rml::RemoveContext(name);
         return loaded;
     }
+
+    // counts what RmlUi holds of it, filters and shaders too
+    class CountingRenderInterface : public RecordingRenderInterface {
+    public:
+        size_t effects = 0;
+        size_t live() const{ return getLiveGeometryCount() + getLiveTextureCount() + effects; }
+        Rml::CompiledFilterHandle CompileFilter(const Rml::String&, const Rml::Dictionary&) override{ return ++effects, ++lastHandle; }
+        void ReleaseFilter(Rml::CompiledFilterHandle) override{ effects--; }
+        Rml::CompiledShaderHandle CompileShader(const Rml::String&, const Rml::Dictionary&) override{ return ++effects, ++lastHandle; }
+        void ReleaseShader(Rml::CompiledShaderHandle) override{ effects--; }
+    private:
+        uintptr_t lastHandle = 0;
+    };
+
+    // the log lines with a text, while it lives
+    class LogLines {
+    public:
+        explicit LogLines(const std::string& text) : listener(Log::addListener([this, text](const LogEntry& entry){
+            if (entry.message.find(text) != std::string::npos)
+                lines.push_back(entry.message);
+        })){}
+        ~LogLines(){ Log::removeListener(listener); }
+        std::vector<std::string> lines;
+    private:
+        LogListenerId listener;
+    };
 }
 
 
@@ -55,6 +84,112 @@ TEST(HtmlUILifecycleTest, ReinitialiseAfterRelease){
 
     EXPECT_EQ(recording.getLiveGeometryCount(), 0u);
     EXPECT_EQ(recording.getLiveTextureCount(), 0u);
+}
+
+// (fork patch FX-RMOUTLIVED) What is made with a context's render manager and held longer is released into that render manager,
+// however late: after it was destroyed, after its render interface, after RmlUi (ASan: into freed memory before)
+TEST(HtmlUILifecycleTest, ResourcesOutliveTheirRenderManager){
+    for (const bool shutdown : {false, true}){
+        SCOPED_TRACE(shutdown ? "shutdown" : "context removed");
+        ASSERT_TRUE(HtmlUI::acquire());
+        auto recording = std::make_unique<CountingRenderInterface>();
+        Rml::Context* context = Rml::CreateContext("outlived", Rml::Vector2i(320, 200), recording.get());
+        ASSERT_NE(context, nullptr);
+        Rml::RenderManager& manager = context->GetRenderManager();
+        Rml::Mesh mesh;
+        Rml::MeshUtilities::GenerateQuad(mesh, Rml::Vector2f(0, 0), Rml::Vector2f(10, 10), Rml::ColourbPremultiplied(255));
+        Rml::Geometry geometry = manager.MakeGeometry(std::move(mesh));
+        Rml::CallbackTexture texture = manager.MakeCallbackTexture([](const Rml::CallbackTextureInterface& target){
+            const Rml::byte pixel[4] = {255, 255, 255, 255};
+            return target.GenerateTexture(Rml::Span<const Rml::byte>(pixel, 4), Rml::Vector2i(1, 1));
+        });
+        Rml::CompiledFilter filter = manager.CompileFilter("blur", Rml::Dictionary());
+        Rml::CompiledShader shader = manager.CompileShader("linear-gradient", Rml::Dictionary());
+        geometry.Render(Rml::Vector2f(0, 0), texture);
+        ASSERT_EQ(recording->live(), 4u);
+
+        LogLines leaking("Leaking");
+        if (shutdown){
+            HtmlUI::release();
+            ASSERT_FALSE(HtmlUI::isInitialized());
+        }else{
+            ASSERT_TRUE(Rml::RemoveContext("outlived"));
+            Rml::ReleaseRenderManagers();
+        }
+        EXPECT_EQ(leaking.lines.size(), 4u) << "one for each kind";
+        EXPECT_EQ(recording->live(), 0u) << "given back while the render interface is there";
+        EXPECT_EQ(Rml::RenderManager::GetNumOutlived(), 1);
+        recording.reset();
+
+        // its address is not given to the next one
+        RecordingRenderInterface next;
+        if (!shutdown){
+            Rml::Context* other = Rml::CreateContext("next", Rml::Vector2i(320, 200), &next);
+            ASSERT_NE(other, nullptr);
+            EXPECT_NE(&other->GetRenderManager(), &manager);
+        }
+
+        // draws nothing, and no size of a texture
+        geometry.Render(Rml::Vector2f(0, 0), texture);
+        EXPECT_EQ(((Rml::Texture)texture).GetDimensions(), Rml::Vector2i(0, 0));
+
+        LogLines late("released after its render manager was destroyed");
+        EXPECT_EQ(geometry.Release().vertices.size(), 4u);
+        filter.Release();
+        shader.Release();
+        EXPECT_EQ(Rml::RenderManager::GetNumOutlived(), 1);
+        texture.Release();
+        EXPECT_EQ(Rml::RenderManager::GetNumOutlived(), 0) << "goes with the last of its resources";
+        if (!shutdown){
+            // (without RmlUi there is no engine log to write to)
+            ASSERT_EQ(late.lines.size(), 1u) << "once";
+            EXPECT_NE(late.lines[0].find("Geometry"), std::string::npos) << late.lines[0];
+            Rml::RemoveContext("next");
+            HtmlUI::release();
+        }
+        ASSERT_FALSE(HtmlUI::isInitialized());
+    }
+}
+
+// ... and none stays behind: documents loaded and dropped, each time with an element that moved on to another context
+TEST(HtmlUILifecycleTest, OutlivedRenderManagersDoNotPileUp){
+    const char* drawn = "<rml><head></head><body style=\"display: block; width: 100px; height: 50px;\">"
+                        "<div id=\"moved\" style=\"display: block; width: 40px; height: 20px; border: 3px #ff0000; border-radius: 4px; "
+                        "background-color: #00ff00; decorator: linear-gradient(#ffff00, #00ff00); filter: blur(2px);\"></div></body></rml>";
+    ASSERT_TRUE(HtmlUI::acquire());
+    RecordingRenderInterface staysInterface;
+    Rml::Context* stays = Rml::CreateContext("stays", Rml::Vector2i(320, 200), &staysInterface);
+    ASSERT_NE(stays, nullptr);
+    Rml::ElementDocument* host = stays->LoadDocumentFromMemory(emptyDocument, "host.rml");
+    ASSERT_NE(host, nullptr);
+    host->Show();
+    int most = 0;
+    for (int i = 0; i < 1000; i++){
+        CountingRenderInterface recording;
+        Rml::Context* context = Rml::CreateContext("goes", Rml::Vector2i(320, 200), &recording);
+        ASSERT_NE(context, nullptr);
+        Rml::ElementDocument* document = context->LoadDocumentFromMemory(drawn, "goes.rml");
+        ASSERT_NE(document, nullptr);
+        document->Show();
+        context->Update();
+        context->Render();
+        ASSERT_GT(recording.live(), 0u);
+        Rml::Element* moved = document->GetElementById("moved");
+        Rml::Element* child = host->AppendChild(moved->GetParentNode()->RemoveChild(moved));
+        Rml::RemoveContext("goes");
+        Rml::ReleaseRenderManagers();
+        ASSERT_EQ(recording.live(), 0u);
+        most = std::max(most, Rml::RenderManager::GetNumOutlived());
+        ASSERT_LE(Rml::RenderManager::GetNumOutlived(), 1);
+        stays->Update();
+        stays->Render();
+        host->RemoveChild(child);
+        ASSERT_EQ(Rml::RenderManager::GetNumOutlived(), 0) << "visit " << i;
+    }
+    EXPECT_EQ(most, 1) << "the moved element holds nothing of its first context: the test shows nothing";
+    Rml::RemoveContext("stays");
+    HtmlUI::release();
+    ASSERT_FALSE(HtmlUI::isInitialized());
 }
 
 // A build without the video module (docs/specs/S34-player-size.md R1) makes <video> a plain element

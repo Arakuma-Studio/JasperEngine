@@ -49,7 +49,7 @@ namespace jasperengine {
         double getLength();
         double getPlayingTime();
         // where the speaker is in the clip now (a rhythm game's clock): the mixed position, read
-        // live, less its start delay and AudioSystem::getOutputLatency at its pitch
+        // live, less its start delay, AudioSystem::getOutputLatency and getOutputOffset at its pitch
         double getPlaybackTime();
         // the loaded clip's channels as it plays (1 under Force To Mono), 0 with no clip loaded
         int getChannels() const;

@@ -243,6 +243,36 @@ namespace {
         return sizeof(float) * 4;
     }
 
+    // u_vs_terrainParams: the component's floats from eyePos on, as many as the shader declares (a
+    // fork made before heightRead has the first 8)
+    void applyTerrainParams(ObjectRender& render, int slot, TerrainComponent& terrain, ShaderData& shader){
+        constexpr unsigned int size = sizeof(float) * 12;
+        assert(&terrain.heightRead.x - &terrain.eyePos.x == 8 && "one block of floats");
+        unsigned int declared = 0;
+        shader.getUniformBlockMembers("u_vs_terrainParams", declared);
+        render.applyUniformBlock(slot, declared > 0 ? std::min(size, declared) : size, &terrain.eyePos);
+    }
+
+    // The height map in a terrain shader's slot. Where the device cannot filter it, the shader reads
+    // its texels unfiltered: an exact format, and a sampler that asks for no filter (emptyWhite's)
+    // whatever the texture's own is
+    void bindTerrainHeights(ObjectRender& render, std::pair<int, int> slot, TextureRender* heights, TextureRender& nearest){
+        if (SystemRender::getFeatures().unfilteredHeights)
+            render.addTexture(slot, ShaderStageType::VERTEX, heights, &nearest);
+        else
+            render.addTexture(slot, ShaderStageType::VERTEX, heights);
+    }
+
+    void applyTerrainHeightRead(TerrainComponent& terrain){
+        const bool unfiltered = SystemRender::getFeatures().unfilteredHeights;
+        terrain.heightRead.x = unfiltered ? 1.0f : 0.0f;
+        if (!unfiltered || terrain.heightMap.isFramebuffer())
+            return;
+        // (a render target keeps its filter for its other readers; its formats all filter)
+        if (terrain.heightMap.getMinFilter() != TextureFilter::NEAREST) terrain.heightMap.setMinFilter(TextureFilter::NEAREST);
+        if (terrain.heightMap.getMagFilter() != TextureFilter::NEAREST) terrain.heightMap.setMagFilter(TextureFilter::NEAREST);
+    }
+
 #if JASPERENGINE_DRAW_RANGE_CHECK
     // (the draw range diagnostic) the largest joint index a submesh's vertices name, as stored
     // (UBYTE4N or USHORT4N ids times their normAdjust are the stored integers); UNKNOWN_JOINT when
@@ -7025,6 +7055,15 @@ void RenderSystem::setFloatSceneCapture(bool on){
 #endif
 }
 
+void RenderSystem::setFloatViewTargets(bool on){
+#ifdef JE_VIEW_DRAW_MODES
+    // (the Recorder's capture needs them too)
+    SokolObject::setFloatTargets(on || floatSceneCapture);
+#else
+    (void)on;
+#endif
+}
+
 std::string RenderSystem::getFloatSceneRefusal() const{
     const RenderFeatures& features = SystemRender::getFeatures();
     if (!features.renderRGBA16F || !features.blendRGBA16F || !features.filterRGBA16F)
@@ -7862,6 +7901,7 @@ bool RenderSystem::loadTerrainTextures(Entity entity, TerrainComponent& terrain,
     std::pair<int, int> slotTex(-1, -1);
 
     MeshSystem::applyTerrainMapSettings(terrain);
+    applyTerrainHeightRead(terrain);
 
     textureRender = terrain.heightMap.getRender(&emptyWhite);
     slotTex = shaderData.getTextureIndex(TextureShaderType::HEIGHTMAP);
@@ -7869,7 +7909,7 @@ bool RenderSystem::loadTerrainTextures(Entity entity, TerrainComponent& terrain,
         if (!textureRender->isCreated()){
             return false;
         }
-        render.addTexture(slotTex, ShaderStageType::VERTEX, textureRender);
+        bindTerrainHeights(render, slotTex, textureRender, emptyWhite);
     }else{
         render.addTexture(slotTex, ShaderStageType::VERTEX, &emptyWhite);
     }
@@ -7914,12 +7954,13 @@ bool RenderSystem::loadTerrainHeightTexture(TerrainComponent& terrain, ObjectRen
         return true;
     }
 
+    applyTerrainHeightRead(terrain);
     TextureRender* textureRender = terrain.heightMap.getRender(&emptyWhite);
     if (!textureRender || !textureRender->isCreated()){
         return false;
     }
 
-    render.addTexture(slotTex, ShaderStageType::VERTEX, textureRender);
+    bindTerrainHeights(render, slotTex, textureRender, emptyWhite);
     return loadTerrainHoleTexture(terrain, render, shaderData);
 }
 
@@ -13508,7 +13549,7 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
                 terrain->eyePos = terrainNodes->nodesEyePos;
                 // (a World's block is wider and per draw item: drawTerrainWorldItems)
                 if (!terrain->world)
-                    render.applyUniformBlock(mesh.submeshes[i].slotVSTerrain, sizeof(float) * 8, &(terrain->eyePos));
+                    applyTerrainParams(render, mesh.submeshes[i].slotVSTerrain, *terrain, mesh.submeshes[i].shader->shaderData);
                 applyTerrainLayersUniform(render, mesh.submeshes[i].slotFSTerrainLayers, entity, *terrain, mesh.submeshes[i].shader->shaderData);
                 applyTerrainMacroVertexUniform(render, mesh.submeshes[i].slotVSTerrainMacro, *terrain);
             }
@@ -13764,7 +13805,7 @@ bool RenderSystem::drawMeshDepth(Entity entity, MeshComponent& mesh, Transform& 
                 // shadow depth renders the view camera's selection, or the slot's own (from its eye)
                 terrain->eyePos = ownTerrainCut ? passShadowTerrain->eye : terrainNodes->nodesEyePos;
                 if (!terrain->world)
-                    depthRender.applyUniformBlock(mesh.submeshes[i].slotVSDepthTerrain, sizeof(float) * 8, &(terrain->eyePos));
+                    applyTerrainParams(depthRender, mesh.submeshes[i].slotVSDepthTerrain, *terrain, mesh.submeshes[i].depthShader->shaderData);
             }
 
             if (terrain && terrain->world){
@@ -15424,7 +15465,7 @@ void RenderSystem::drawMeshGBuffer(GBufferDraw& record, const float cameraFar, c
         if (terrain){
             terrain->eyePos = terrainNodes->nodesEyePos;
             if (!terrain->world)
-                gbufferRender.applyUniformBlock(mesh.submeshes[i].slotVSGBufferTerrain, sizeof(float) * 8, &(terrain->eyePos));
+                applyTerrainParams(gbufferRender, mesh.submeshes[i].slotVSGBufferTerrain, *terrain, mesh.submeshes[i].gbufferShader->shaderData);
             applyTerrainLayersUniform(gbufferRender, mesh.submeshes[i].slotFSGBufferTerrainLayers, entity, *terrain, mesh.submeshes[i].gbufferShader->shaderData);
             instanceCount = terrainNodes->nodesbuffer[i].getCount();
             gbufferRender.replaceVertexBuffer(terrain->views[0].nodesbuffer[i].getRender(), terrainNodes->nodesbuffer[i].getRender());
@@ -21112,6 +21153,44 @@ bool RenderSystem::isFixedResolutionActive() const{
     return !disableFixedResolution && Engine::getBaseScene() == scene;
 }
 
+// MSAA (phase 4): the sample count the objects' PIP_MSAA pipelines take, as the device has it;
+// another count than they were made with reloads them (getScenePipelines adds the type)
+void RenderSystem::updateMsaaSamples(){
+    msaaRequestedSamples = Engine::isViewLoaded() ? std::max(postTiers.msaaSamples, 1) : 1;
+    int msaa = msaaRequestedSamples > 1 ? FramebufferRender::getMaxMsaaSamples(msaaRequestedSamples) : 1;
+    // Order Independent transparency shares the camera's depth, so its samples: where the device has
+    // its targets but not multisampled, the right order matters more than the smooth edges
+    bool forOit = false;
+    if (msaa > 1 && !OrderIndependentTransparency::isSupported(msaa) && OrderIndependentTransparency::isSupported(1)){
+        const CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getFrameCamera());
+        forOit = camera && camera->transparencyMode == TransparencyMode::ORDER_INDEPENDENT && camera->depthTest && !camera->invertCulling;
+        if (forOit)
+            msaa = 1;
+    }
+    const int pair = msaaRequestedSamples * 16 + msaa;
+    if (msaa < msaaRequestedSamples && pair != msaaWarnedPair){
+        msaaWarnedPair = pair;
+        const std::string used = msaa > 1 ? std::to_string(msaa) + "x" : std::string("none");
+        Log::warn("MSAA %dx was asked for, the scene draws with %s: %s", msaaRequestedSamples, used.c_str(),
+                  forOit ? "this device has no multisampled targets for Order Independent transparency" : "this device has no more samples");
+    }
+    if (msaa == msaaPipelineSamples)
+        return;
+    const bool countChanged = msaa > 1 && msaaPipelineSamples > 1;
+    msaaPipelineSamples = msaa;
+    if (countChanged){
+        needReloadMeshes();
+        needReloadUIs();
+        needReloadPoints();
+        needReloadLines();
+        needReloadSky();
+    }
+}
+
+bool RenderSystem::needsDeeperDepth(const CameraComponent& camera) const{
+    return !SystemRender::hasDeepSwapchain() && camera.depthTest && camera.type != CameraType::CAMERA_UI;
+}
+
 void RenderSystem::updateSwapchainRedirect(){
     // SSR and the post-process chain need the scene in an offscreen color buffer. Without
     // a framebuffer destination (exported builds) the color pass is redirected into it and
@@ -21159,10 +21238,13 @@ void RenderSystem::updateSwapchainRedirect(){
         // and so does a Visual Effect's Impact Frame, whose frame copy is that target's (drawVfxScreen)
         // and so does the volumetric fog, which reads the surfaces it replaces the fog of
         const bool fogReadsTarget = atmosphere.hasVolumetricFog();
+        // and so does a 3D camera on a swapchain with a 16-bit depth buffer
+        const CameraComponent* frameCamera = scene->findComponent<CameraComponent>(scene->getFrameCamera());
+        const bool shallowDepth = frameCamera && needsDeeperDepth(*frameCamera);
 #if JASPERENGINE_VFX_ENABLED
-        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || fogReadsTarget || outlinesNeedStencilTarget() || vfxImpactPossible());
+        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || fogReadsTarget || shallowDepth || outlinesNeedStencilTarget() || vfxImpactPossible());
 #else
-        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || fogReadsTarget || outlinesNeedStencilTarget());
+        sceneColorRedirectAllowed = !redirect && (sceneColorReaders || fogReadsTarget || shallowDepth || outlinesNeedStencilTarget());
 #endif
     }else{
         sceneColorRedirectAllowed = false;
@@ -21253,6 +21335,8 @@ void RenderSystem::updateSceneColorRedirect(CameraComponent& mainCamera){
         seen = true;
     // an Outline's stencil masks, which the swapchain cannot hold (S94 F-PB2)
     if (!seen && outlinesNeedStencilTarget())
+        seen = true;
+    if (!seen && needsDeeperDepth(mainCamera))
         seen = true;
 #if JASPERENGINE_VFX_ENABLED
     // a live Impact Frame reads the finished frame: the blit to the swapchain hands it over
@@ -21938,6 +22022,8 @@ LateTransformResult RenderSystem::updateLateTransforms(){
 
 void RenderSystem::update(double dt){
 #ifdef JASPERENGINE_EDITOR
+    // the editor calls this itself for a view of its own, outside the scene's schedule (Scene.cpp)
+    const ShaderManifests::DrawnScope drawsForks;
     frameDrawn = false;
 #endif
     // the late transform pass waits for this update's gate
@@ -22043,22 +22129,7 @@ void RenderSystem::update(double dt){
         needReloadSky();
     }
 
-    // MSAA (phase 4): the sample count the objects' PIP_MSAA pipelines take, as the device has
-    // it; another count than they were made with reloads them (getScenePipelines adds the type)
-    {
-        const int msaa = (postTiers.msaaSamples > 1 && Engine::isViewLoaded()) ? FramebufferRender::getMaxMsaaSamples(postTiers.msaaSamples) : 1;
-        if (msaa != msaaPipelineSamples){
-            const bool countChanged = msaa > 1 && msaaPipelineSamples > 1;
-            msaaPipelineSamples = msaa;
-            if (countChanged){
-                needReloadMeshes();
-                needReloadUIs();
-                needReloadPoints();
-                needReloadLines();
-                needReloadSky();
-            }
-        }
-    }
+    updateMsaaSamples();
 
     auto transforms = scene->getComponentArray<Transform>();
     auto cameras = scene->getComponentArray<CameraComponent>();
@@ -23119,6 +23190,9 @@ void RenderSystem::render2DShadows(){
 }
 
 void RenderSystem::draw(){
+#ifdef JASPERENGINE_EDITOR
+    const ShaderManifests::DrawnScope drawsForks;   // as update()
+#endif
     undrawnFrames = 0;
     // the main view's next frame: its fades move on, the last frame's detail level stats are done
     advanceLodView(primaryView.lodView, primaryView.lodClock);

@@ -624,6 +624,21 @@ TEST(PlatformRules, FramePacingTable) {
     EXPECT_DOUBLE_EQ(pace(jasperengine::Platform::Web, -1, 1, 60).limiterFps, 0.0);
 }
 
+// A device tier's or the thermal response's cap holds with vsync too, where the game's own target does not:
+// a simulated hot phone in Play runs at its rate
+TEST(PlatformRules, FrameRateCapHoldsWithVSync) {
+    auto capped = [](jasperengine::Platform platform, int target, int vsync, double refresh, int cap) {
+        return PlatformRules::computeFramePacing(platform, target, vsync, refresh, 4, true, cap);
+    };
+    FramePacing p = capped(jasperengine::Platform::Linux, -1, 1, 60, 30);
+    EXPECT_EQ(p.swapInterval, 1);
+    EXPECT_DOUBLE_EQ(p.limiterFps, 30.0);
+    EXPECT_DOUBLE_EQ(capped(jasperengine::Platform::Windows, -1, 0, 60, 30).limiterFps, 30.0);
+    EXPECT_DOUBLE_EQ(capped(jasperengine::Platform::Windows, 24, 0, 60, 30).limiterFps, 24.0) << "a lower target stays";
+    EXPECT_DOUBLE_EQ(capped(jasperengine::Platform::Windows, -1, 2, 60, 45).limiterFps, 0.0) << "every second vblank is slower";
+    EXPECT_DOUBLE_EQ(capped(jasperengine::Platform::Linux, -1, 1, 60, 0).limiterFps, 0.0);
+}
+
 TEST_F(PlatformServicesTest, EngineFrameRateSettersFollowUnity) {
     Engine::setTargetFrameRate(0);
     EXPECT_EQ(Engine::getTargetFrameRate(), -1);
@@ -1261,6 +1276,8 @@ TEST(PlatformRulesTest, AWindowIsEnlargedOnlyAsFarAsItFits) {
         {"higher than the screen at 100%", 800, 1200, 2.0f, 2880, 1000, 800, 1200},
         {"100%", 1920, 1080, 1.0f, 3840, 2160, 1920, 1080},
         {"the screen is unknown", 1920, 1080, 2.0f, 0, 0, 3840, 2160},
+        {"less a taskbar and a window's frame", 1920, 1080, 2.0f, 2850, 1610, 2850, 1603},
+        {"less a frame, the work area unknown", 1920, 1080, 2.0f, -30, -80, 3840, 2160},
     };
     for (const Case& c : cases) {
         const PlatformRules::WindowSize size = PlatformRules::scaledWindowSize(c.width, c.height, c.scale, c.availableWidth, c.availableHeight);

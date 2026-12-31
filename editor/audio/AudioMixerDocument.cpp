@@ -197,6 +197,7 @@ AudioSettings AudioMixerDocument::newProjectAudioSettings() {
     settings.mixer = ProjectSettings::defaultAudioMixerPath;
     settings.outputStage = "linear";
     settings.iosSessionCategory = "ambient";
+    settings.otherApps = "mix";
     return settings;
 }
 
@@ -225,6 +226,7 @@ bool AudioMixerDocument::writeNewProjectAudio(const fs::path& projectDir, std::s
     audio["mixer"] = settings.mixer;
     audio["outputStage"] = settings.outputStage;
     audio["iosSessionCategory"] = settings.iosSessionCategory;
+    audio["otherApps"] = settings.otherApps;
     root["audio"] = audio;
     YAML::Emitter out;
     out << root;

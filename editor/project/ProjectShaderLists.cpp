@@ -16,6 +16,7 @@
 #include "players/ModuleUsage.h"
 #include "players/PlayerRuntimes.h"
 #include "pool/ShaderPool.h"
+#include "project/ProjectCook.h"
 #include "shader/ShaderVariantCollector.h"
 #include "shader/ShaderWarmup.h"
 #include "util/FileUtils.h"
@@ -156,7 +157,7 @@ std::string editor::Project::Impl::shaderListContext() const {
     // or thermal response change, even if neither the scene nor a script was edited.
     text += facade().settings().getDeviceSettings().toJson() + '\n';
     // a terrain's variants are one per tier the build ships: the project's Terrain Quality per
-    // platform, Ship All Tiers, the running export's platforms and the open scenes' terrains
+    // platform, Ship All Tiers, the running export's platforms and the scenes' own terrains
     text += std::to_string(facade().cook().getShippedTerrainTiers()) + '\n';
 
     // the prefabs every scene can spawn start from these (collectAllPrefabs, which reads their files)
@@ -218,7 +219,7 @@ void editor::Project::Impl::setClosedScenePrefabs(SceneProject& sceneProject, co
     }
 }
 
-bool editor::Project::Impl::readClosedSceneShaderKeys(SceneProject& sceneProject, ShaderListCache::Entry& entry, bool& prefabsChanged, std::string& error,
+bool editor::Project::Impl::readClosedSceneShaderKeys(SceneProject& sceneProject, ShaderListCache::Entry& entry, bool& prefabsChanged, bool& tiersChanged, std::string& error,
                                                const ShaderKeyPrefabs* prefabs) {
     fs::path fullPath = sceneProject.filepath;
     if (fullPath.is_relative()) {
@@ -258,6 +259,10 @@ bool editor::Project::Impl::readClosedSceneShaderKeys(SceneProject& sceneProject
         if (prefabsChanged) {
             setClosedScenePrefabs(sceneProject, entry.prefabs);
         }
+        // and every scene's terrains draw in the tiers any scene's own Quality adds
+        entry.terrainTiers = ProjectCook::getTerrainTiersOf(*probe->scene);
+        tiersChanged = sceneProject.terrainTiers != entry.terrainTiers;
+        sceneProject.terrainTiers = entry.terrainTiers;
         // (the prefabs gathered before, when this scene's file lists the ones it was known with)
         facade().shaders().collectSavedShaderKeys(probe.get(), entry.keys, prefabsChanged ? nullptr : prefabs);
         read = true;
@@ -298,6 +303,7 @@ void editor::Project::Impl::rememberSavedShaderKeys(const SceneProject& scenePro
     entry.context = shaderListContext();
     entry.keys = sceneProject.shaderKeys;
     entry.prefabs = listedPrefabPaths(sceneProject);
+    entry.terrainTiers = sceneProject.terrainTiers;
     shaderListCache.store(sceneCacheKey(sceneProject), std::move(entry));
 }
 
@@ -374,6 +380,7 @@ editor::ShaderListStatus editor::ProjectShaders::refreshClosedSceneShaderKeys(co
             if (listedPrefabPaths(sceneProject) != entry->prefabs) {
                 impl->setClosedScenePrefabs(sceneProject, entry->prefabs);
             }
+            sceneProject.terrainTiers = entry->terrainTiers;
         }
         closed.push_back(std::move(item));
     }
@@ -390,8 +397,8 @@ editor::ShaderListStatus editor::ProjectShaders::refreshClosedSceneShaderKeys(co
     std::set<std::string> failed;
     // every scene read here reads the same prefabs: gathered once, again after a scene changes the list
     std::unique_ptr<Project::ShaderKeyPrefabs, void (*)(Project::ShaderKeyPrefabs*)> prefabs(nullptr, [](Project::ShaderKeyPrefabs*) {});
-    // A scene read may list other prefabs than its file did when last known: then what was
-    // checked against the old list is checked again. A scene's list depends only on its file, so this
+    // A scene read may list other prefabs, or ask for other terrain tiers, than its file did when last
+    // known: then what was checked against the old list is checked again. A scene's list depends only on its file, so this
     // ends once every changed one has been read.
     bool checkAgain = true;
     while (checkAgain) {
@@ -413,22 +420,23 @@ editor::ShaderListStatus editor::ProjectShaders::refreshClosedSceneShaderKeys(co
 
             ShaderListCache::Entry fresh;
             bool prefabsChanged = false;
+            bool tiersChanged = false;
             std::string error;
             status.scenesRead++;
             if (!prefabs) prefabs = gatherShaderKeyPrefabs();
             ShaderVariantCollector::takeModelsAwaitingImport();   // (what earlier reads met)
-            if (!impl->readClosedSceneShaderKeys(*item.scene, fresh, prefabsChanged, error, prefabs.get())) {
+            if (!impl->readClosedSceneShaderKeys(*item.scene, fresh, prefabsChanged, tiersChanged, error, prefabs.get())) {
                 impl->shaderListFailures[item.key] = {item.writeTime, item.size, error};
                 failed.insert(item.key);
                 status.unreadableScenes.push_back({item.scene->name, item.key, error});
                 continue;
             }
             impl->shaderListFailures.erase(item.key);
-            if (prefabsChanged) {
+            if (prefabsChanged || tiersChanged) {
                 context = impl->shaderListContext();
                 checkAgain = true;
-                prefabs.reset();
             }
+            if (prefabsChanged) prefabs.reset();
             // a model of it whose first import has not landed (a fresh clone): its variants are not
             // known yet, so the scene is read again once the import is there (the context stamps
             // the imports); one whose import failed is left out, and said so
@@ -475,10 +483,11 @@ editor::ShaderListStatus editor::ProjectShaders::refreshClosedSceneShaderKeys(co
 }
 
 void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks,
-                                                    const std::set<uint32_t>* onlyScenes) const {
+                                                    const std::set<uint32_t>* onlyScenes, std::set<ShaderKey>* onlyDrawn) const {
     // the generated main.cpp registers every scene stack, so any of them can be loaded; the
     // prefabs every scene's keys read are gathered once
     std::unique_ptr<Project::ShaderKeyPrefabs, void (*)(Project::ShaderKeyPrefabs*)> prefabs(nullptr, [](Project::ShaderKeyPrefabs*) {});
+    std::set<ShaderKey> drawn;
     for (const SceneProject& sceneProject : impl->scenes) {
         // a scene opened without being listed is in no build (S98 REQ-28)
         if (!sceneProject.inBuild || (onlyScenes && !onlyScenes->count(sceneProject.id))) {
@@ -486,7 +495,8 @@ void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, s
         }
         std::set<ShaderKey> sceneKeys = sceneProject.shaderKeys;
         // stored keys are only as new as the last save of that scene
-        collectSceneShaderKeys(&sceneProject, sceneKeys);
+        std::set<ShaderKey> sceneDrawn;
+        collectSceneShaderKeys(&sceneProject, sceneDrawn);
         if (sceneProject.scene) {
             if (!prefabs) prefabs = gatherShaderKeyPrefabs();
             collectRequiredShaderKeys(&sceneProject, sceneKeys, *prefabs);
@@ -494,12 +504,23 @@ void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, s
         for (ShaderKey key : sceneKeys) {
             keys.insert(ShaderPool::normalizeKey(key));
         }
+        for (ShaderKey key : sceneDrawn) {
+            drawn.insert(ShaderPool::normalizeKey(key));
+        }
     }
+    if (onlyDrawn) {
+        std::set<ShaderKey> given = keys;
+        ShaderVariantCollector::addDirectionalOnlyTwins(given);
+        std::set_difference(drawn.begin(), drawn.end(), given.begin(), given.end(), std::inserter(*onlyDrawn, onlyDrawn->end()));
+        dropDeadForkKeys(*onlyDrawn);
+    }
+    keys.insert(drawn.begin(), drawn.end());
     dropDeadForkKeys(keys, deadForks);
 }
 
 std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set<ShaderKey>& sceneKeys, const std::set<ShaderKey>& additions,
-                                                                  const std::set<ShaderKey>& exclusions, std::set<std::string>* deadForks) const {
+                                                                  const std::set<ShaderKey>& exclusions, std::set<std::string>* deadForks,
+                                                                  std::set<ShaderKey>* onlyPlayed) const {
     std::set<ShaderKey> keys = sceneKeys;
     // what every build ships (the FLATTEN Canvas Group composite), whatever the scenes hold
     std::set<ShaderKey> required;
@@ -510,6 +531,8 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
     for (ShaderKey key : additions) {
         keys.insert(ShaderPool::normalizeKey(key));
     }
+    std::set<ShaderKey> given = keys;
+    ShaderVariantCollector::addDirectionalOnlyTwins(given);
     // the shader warm-up list's variants (spec S32 R11): what Play used ships, even when no scene
     // records it (a material a script swaps in). Whatever Include in Builds says: Stop puts there
     // what it once wrote into the scene files (S98 REQ-27); the setting governs the replay at start
@@ -521,7 +544,9 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
             // one that does not read is warned about where the export writes it
             if (ShaderWarmup::readShaderKeys(text, warmup)) {
                 for (ShaderKey key : warmup) {
-                    keys.insert(ShaderPool::normalizeKey(key));
+                    const ShaderKey normalized = ShaderPool::normalizeKey(key);
+                    keys.insert(normalized);
+                    if (onlyPlayed && !given.count(normalized)) onlyPlayed->insert(normalized);
                 }
             }
         }
@@ -530,8 +555,10 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
     ShaderVariantCollector::addDirectionalOnlyTwins(keys);
     // a deleted fork's variants the additions or the warm-up list still name
     dropDeadForkKeys(keys, deadForks);
+    if (onlyPlayed) dropDeadForkKeys(*onlyPlayed);
     for (ShaderKey key : exclusions) {
         keys.erase(ShaderPool::normalizeKey(key));
+        if (onlyPlayed) onlyPlayed->erase(ShaderPool::normalizeKey(key));
     }
     return keys;
 }

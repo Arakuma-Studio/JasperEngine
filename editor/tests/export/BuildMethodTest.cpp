@@ -435,6 +435,25 @@ TEST(AndroidPackage, DebuggableOnlyInDevelopmentBuilds) {
     EXPECT_FALSE(platform::androidRuntimeHasDebuggableMarker(dir.path()));
 }
 
+// Project Settings > Audio: an iOS game of a project from before the session settings ignores the silent switch and
+// stops the player's music, and its export says so; either setting chosen ends the message
+TEST(AudioSessionExport, AnOldProjectIsToldAtTheIosExport) {
+    Project project;
+    const std::vector<BuildWarning> warnings = ExporterTestAccess::audioSessionWarnings(&project, BuildPlatform::IOS);
+    ASSERT_EQ(warnings.size(), 1u);
+    EXPECT_EQ(warnings[0].code, "W-IOS-AUDIO-SESSION");
+    EXPECT_TRUE(ExporterTestAccess::audioSessionWarnings(&project, BuildPlatform::Android).empty());
+    AudioSettings audio = project.settings().getAudioSettings();
+    audio.iosSessionCategory = "ambient";
+    project.settings().setAudioSettings(audio);
+    EXPECT_TRUE(ExporterTestAccess::audioSessionWarnings(&project, BuildPlatform::IOS).empty());
+    audio.iosSessionCategory = "default";
+    audio.otherApps = "take_over";
+    project.settings().setAudioSettings(audio);
+    EXPECT_TRUE(ExporterTestAccess::audioSessionWarnings(&project, BuildPlatform::IOS).empty());
+    project.settings().setAudioSettings(AudioSettings());
+}
+
 // A package declares the permissions it is given (Exporter::androidManifestPermissions: the ticked ones and what
 // the code, the settings and a Development Build need, as a Gradle project of the game does: #1133), then the
 // native plugins' extra ones, each once. A Development Build's INTERNET (the remote console's listener,

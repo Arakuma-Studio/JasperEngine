@@ -106,6 +106,12 @@ glTF's external images are cooked by the slots its materials sample them with (n
 metallic-roughness, colour) and the model loads the cooks, so they ship cooked only; images
 embedded in a `.glb` or a data URI stay in the model.
 
+A terrain map the editor paints (`terrain_maps/terrain_edit_*.png`) is loaded in the editor as its file
+holds it, whatever its import settings say: a stroke edits those pixels and they are written back to the
+file. Max Size, the type and the format are for its cook, which a build ships. An edit that would change
+the file's size, or take bits or channels from it, is not written: the Console says why, and the edit
+stays unsaved. A resize, an import and the conversion to 16 bits may.
+
 ## Import settings
 
 | field | values | notes |
@@ -234,7 +240,8 @@ Each platform's packaging carries its family only: native builds drop the other 
 they copy the assets, the web's `--preload-file` excludes them, Android's Gradle project syncs the
 assets without `desktop` and `web`, and the Xcode workspace's targets remove the families their
 platform does not load (`tools/textures/xcode_add_texture_libs.py`). An Android manifest
-declares `GL_KHR_texture_compression_astc_ldr` unless the ETC2 fallback is on.
+declares `GL_KHR_texture_compression_astc_ldr` unless the ETC2 fallback is on. A build without the
+fallback says so in its notes, with how many textures ship in ASTC alone and their size.
 
 ## Measurements
 

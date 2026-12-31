@@ -13,6 +13,7 @@
 
 #include <emscripten/emscripten.h>
 #include <emscripten/heap.h>
+#include <GLES3/gl3.h>
 
 #include "Engine.h"
 #include "device/Device.h"
@@ -149,6 +150,14 @@ extern "C" {
             saves->filesChanged();
         if (JasperEngineWeb::hasProjectStarted())
             jasperengine::Engine::systemUserDataChanged();
+    }
+
+    // a store found a save it cannot keep
+    EMSCRIPTEN_KEEPALIVE
+    void jasper_web_save_refused(const char* path, const char* why) {
+        jasperengine::Log::error("The save %s is not stored: %s", path, why);
+        if (jasperengine::savegame::SaveGameStore* saves = jasperengine::savegame::SaveGameStore::existing())
+            saves->fileRefused(path, why);
     }
 
     EMSCRIPTEN_KEEPALIVE
@@ -625,6 +634,32 @@ bool JasperEngineWeb::isTouchDevice(){
     });
 }
 
+// A game on a page that scrolls: from a press on the canvas until one elsewhere, the keys that scroll and
+// the wheel are the game's and do not move the page too. While something else of the page has the focus (a
+// button reached with Tab, a text field) the keys are its own. Shortcuts (Ctrl, Cmd, Alt, function keys)
+// and Ctrl+wheel stay the browser's. The engine's listeners run first
+EM_JS(void, jasper_page_scroll_guard_install, (), {
+    var canvas = Module.canvas;
+    if (!canvas || canvas.jasperScrollGuard) return;
+    canvas.jasperScrollGuard = true;
+    var playing = false;
+    function press(e) { playing = e.target === canvas; }
+    function mine(e) {
+        var active = document.activeElement;
+        return playing && document.hasFocus() && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing &&
+            (!active || active === canvas || active === document.body || active === document.documentElement);
+    }
+    window.addEventListener('mousedown', press, true);
+    window.addEventListener('touchstart', press, true);
+    window.addEventListener('focusin', function(e) { if (e.target === canvas) playing = true; });
+    // Space scrolls at its keypress, which the engine reads: its keydown stays
+    window.addEventListener('keydown', function(e) {
+        if (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down)|Home|End)$/.test(e.key) && mine(e)) e.preventDefault();
+    });
+    window.addEventListener('keypress', function(e) { if (e.key === ' ' && mine(e)) e.preventDefault(); });
+    canvas.addEventListener('wheel', function(e) { if (playing && document.hasFocus() && !e.ctrlKey) e.preventDefault(); }, { passive: false });
+});
+
 // Browsers start an AudioContext only from a user gesture, and miniaudio resumes its devices on
 // touchend and click only, dropping its listeners after the first even when the resume fails. Every
 // gesture the browser counts (a key too: keyboard-only players, IME keys the key callback leaves to
@@ -650,6 +685,18 @@ EM_JS(void, jasper_audio_unlock_install, (), {
     });
 });
 
+// A page writes its own text (or translation) in window.jasperengine = {noWebGLText: "..."}
+EM_JS(void, jasper_web_no_webgl, (), {
+    if (typeof document == 'undefined' || !document.body) return;
+    var box = document.createElement('div');
+    box.id = 'jasperengine-no-webgl';
+    box.style.cssText = 'position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;' +
+        'padding:24px;box-sizing:border-box;text-align:center;background:#1a1a1a;color:#ccc;font:16px sans-serif';
+    box.textContent = (window.jasperengine || {}).noWebGLText || 'This game needs WebGL 2, which this browser does not offer now. ' +
+        'Update the browser, turn on hardware acceleration in its settings, close other tabs with games, or try another browser.';
+    document.body.appendChild(box);
+});
+
 int JasperEngineWeb::init(int argc, char **argv){
 
     canvas = "#canvas";
@@ -663,6 +710,7 @@ int JasperEngineWeb::init(int argc, char **argv){
     }
 
     jasper_audio_unlock_install();
+    jasper_page_scroll_guard_install();
 
     emscripten_set_keypress_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, 0, true, key_callback);
     emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, 0, true, key_callback);
@@ -738,6 +786,8 @@ int JasperEngineWeb::init(int argc, char **argv){
     EM_ASM({
         Module.jasperengineUserData.restore(UTF8ToString($0), function() {
             ccall('jasper_web_user_data_loaded', null);
+        }, function(path, why) {
+            ccall('jasper_web_save_refused', null, ['string', 'string'], [path, why]);
         }, function(err) {
             ccall('syncfs_enable_callback', null, ['string', 'number'], [err ? (err.message || String(err)) : "", err && err.declined ? 1 : 0]);
         });
@@ -771,12 +821,23 @@ int JasperEngineWeb::init(int argc, char **argv){
     attr.majorVersion = 2;
     attr.minorVersion = 0;
     glContext = emscripten_webgl_create_context(canvas.c_str(), &attr);
+    if (glContext <= 0){
+        // nothing can be drawn, so the game does not start: the player reads why instead of a dark page
+        jasperengine::Log::error("The browser gave no WebGL 2 context: the game cannot start");
+        jasper_web_no_webgl();
+        return 1;
+    }
 
     emscripten_webgl_make_context_current(glContext);
     // stencil is a request: a canvas without it draws what needs it (the Outline) offscreen
     EmscriptenWebGLContextAttributes granted;
     if (emscripten_webgl_get_context_attributes(glContext, &granted) == EMSCRIPTEN_RESULT_SUCCESS)
         jasperengine::SystemRender::setSwapchainStencil(granted.stencil);
+    // a WebGL canvas promises 16 bits of depth
+    GLint depthBits = 0;
+    glGetIntegerv(GL_DEPTH_BITS, &depthBits);
+    if (depthBits > 0)
+        jasperengine::SystemRender::setSwapchainDepthBits(depthBits);
 
     // the view is loaded once the project has started (renderLoop): the order of the other
     // platforms, init -> view loaded -> view changed, so Engine.onViewLoaded reaches the game
@@ -2018,6 +2079,19 @@ float JasperEngineWeb::getScreenDpi(){
 float JasperEngineWeb::getUIScale(){
     // the canvas pixels of a CSS pixel; not devicePixelRatio, which only a pixel art view draws at
     return (float)webCanvasPixelRatio;
+}
+
+// AudioContext.outputLatency of the engine's running device (miniaudio's); 0 in a browser without it
+double JasperEngineWeb::getAudioOutputLatency(){
+    return EM_ASM_DOUBLE({
+        var ma = window.miniaudio;
+        if (!ma || !ma.devices || !ma.device_state) return 0;
+        for (var i = 0; i < ma.devices.length; ++i) {
+            var device = ma.devices[i];
+            if (device && device.webaudio && device.state === ma.device_state.started) return device.webaudio.outputLatency || 0;
+        }
+        return 0;
+    });
 }
 
 float JasperEngineWeb::getRefreshRate(){

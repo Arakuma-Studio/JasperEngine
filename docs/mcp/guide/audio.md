@@ -165,6 +165,19 @@ new Audio Sources get), `audio.unused_clip_cache` (16: MiB of clips nothing play
 near -3.5 dBFS) or `linear` (samples pass unchanged, hard-clipped at 0 dBFS as a last guard: keep a
 limiter on Master). `audio.ios_session_category`: `default` (ignores the
 silent switch and stops the player's music), `ambient`, `solo_ambient`, `playback`; iOS only.
+`audio.other_apps` (Audio With Other Apps, Android and iOS; `mix` in new projects):
+
+| Value | Android | iOS |
+|---|---|---|
+| `mix` | the player's music plays along; nothing is asked for | the same: `ambient`, or `playback` that mixes |
+| `take_over` | the audio focus: the music stops; the game is silent while another app has the sound (a call, a video) and quieter while one speaks (navigation) | `solo_ambient`, or `playback` |
+| `lower_others` | the focus that lowers others: the music plays quieter while the game is on the screen | `playback` that lowers others: the silent switch is ignored |
+| `platform` | as `mix` (a project from before the setting) | what `audio.ios_session_category` says |
+
+With an `ambient` or `solo_ambient` session `mix` and `take_over` respect the silent switch, with the others they ignore
+it. `AudioSystem.otherApps = AudioOtherApps.TakeOver` changes it in a game (a music switch in its options). Android holds
+the focus from the first sound on and gives it back while the app is away. An iOS build of a project with neither set
+warns `W-IOS-AUDIO-SESSION`. Play in the editor and desktop builds change nothing for other apps.
 `audio.loudness_target_lufs` (-18), `audio.loudness_tolerance_lu` (2), `audio.true_peak_ceiling_dbtp`
 (-1) only measure: they change no sample. Reading loudness: `jasper://docs/sound`.
 
@@ -241,7 +254,8 @@ lowpass:setParameter("cutoff", 525, 0.9)
   Master bus: the sources keep their own pause, so a source the game paused stays paused after the
   app returns. `AudioSystem.pauseAll()` / `resumeAll()` hold and release the Master bus for the
   game, apart from the app's pause: returning from the background keeps a `pauseAll`, and
-  `resumeAll` in the background waits for the app to return.
+  `resumeAll` in the background waits for the app to return. Each of these holds `getPlaybackTime()`, a handle's
+  `time`, the music's position and its beats with the sound.
 - **Events** (`getAudioSourceComponent().onStart / onPause / onStop`): onStart when it starts
   playing (play, play on awake, a resume), onPause on pause, onStop on `stop()`, `fadeOut`, the end
   of a non-looping clip, or a voice stolen by the budget. On the main thread, after the audio update.
@@ -250,7 +264,10 @@ lowpass:setParameter("cutoff", 525, 0.9)
   it now (the output latency taken off).
 - **A rhythm game's clock**: `AudioSystem.getDspTime()` (seconds mixed so far) and `AudioSystem.getOutputLatency()`;
   `src:playScheduled(AudioSystem.getDspTime() + 0.1)` on every stem starts them on the same sample, and
-  `src:getPlaybackTime()` is the song position to judge hits against.
+  `src:getPlaybackTime()` is the song position to judge hits against. On a Bluetooth headset the player hears it later:
+  call `AudioSystem.getSystemLatency()` as the scene loads (on Android the first answers are 0), start the song with
+  `AudioSystem.outputOffset = AudioSystem.getSystemLatency()`, let the player correct it in a calibration screen (tap
+  to a click; the mean error is added to the offset) and save it. The system reports it only on some platforms.
 - `AudioSource.playClipAtPoint(scene, path, position [, volume [, group]])` plays a clip at a world
   position (3D against the scene's camera, logarithmic rolloff) without a GameObject; it belongs to
   `scene` and stops with it.
@@ -320,7 +337,8 @@ lowpass:setParameter("cutoff", 525, 0.9)
   (`onStopped("paused")`): start again on resume.
 - Voice activity: compare `Microphone.level` with a threshold each frame (silence reads near 0). Repeat it:
   `Microphone.stop()`, `local clip = Microphone.createClip("take")`, `source:loadSound(clip)`, `source.pitch = 1.5`,
-  `source:play()`.
+  `source:play()`. On the Web, Project Settings > Player > Voice Processing (`player.microphone_voice_processing`) lets
+  the browser remove noise and even the volume, which moves the level: tune a threshold with it off.
 - A Play on the deterministic driver (headless editors, audio captures) never opens a real microphone:
   `audio_session` action `microphone` with `feed = {hz = 440, level = 0.5}` (or `{sound = "audio/voice.ogg"}`) gives
   it a test source, `feed = {permission = "denied"}` (or `"refused_once"`) what its prompt answers; the result reads levels and lengths, never samples.

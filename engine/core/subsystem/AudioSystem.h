@@ -4,6 +4,7 @@
 #ifndef AUDIOSYSTEM_H
 #define AUDIOSYSTEM_H
 
+#include "audio/OtherApps.h"
 #include "SubSystem.h"
 
 #include "component/AudioSourceComponent.h"
@@ -39,9 +40,6 @@ namespace jasperengine{
 	// signal comes out 1.66 dB lower). Linear: samples pass unchanged, hard-clipped at +/-1 only as a
 	// last guard, so that a Master limiter's ceiling and the measured loudness hold at the output.
 	enum class AudioOutputStage { Roundoff, Linear };
-	// The iOS audio session. Default leaves miniaudio's own choice (it ignores the silent switch and
-	// interrupts the player's music); ignored on the other platforms.
-	enum class IosAudioSession { Default, Ambient, SoloAmbient, Playback };
 
 	// Project Settings > Audio (audio-mixer spec A11): the exported init calls configure() before
 	// the first sound
@@ -62,6 +60,8 @@ namespace jasperengine{
 		// the group music plays through when neither the call nor its event names one (Project
 		// Settings audio.music_group, docs/specs/S39-music.md R6); "" = Master
 		std::string musicGroup;
+		// Project Settings audio.other_apps; AudioSystem::setOtherApps changes it while the game runs
+		AudioOtherApps otherApps = AudioOtherApps::PlatformDefault;
 	};
 
 	// One line of what happened to a voice, for AudioSystem::setVoiceObserver: every field is the
@@ -165,6 +165,18 @@ namespace jasperengine{
 		static void applyOutputStage();
 
 		static float globalVolume;
+		static AudioFocus focus;
+		static bool platformPaused;
+		// a sound was wanted since the start: the focus is asked for (it stays past the last voice, or
+		// other apps' sound would come and go with every effect)
+		static bool soundWanted;
+		static AudioOtherApps askedFocus;
+		static void updateOtherApps(bool again);
+		static void applyFocus();
+		// iOS: the session of both settings, which Soloud's next playback device takes too
+		static audio::IosSessionPlan planOutputSession();
+		static void applyVolume();
+		static double outputOffset;
 
 		// where the listener heard from last frame (the camera that heard), and its velocity this frame
 		Vector3 cameraLastPosition;
@@ -363,6 +375,17 @@ namespace jasperengine{
 		// bus, a limiter's lookahead) and the device's buffering as its backend reports it (none
 		// without a device; the OS's own output latency beyond it is not known). 0 before it opens.
 		static double getOutputLatency();
+		// seconds the system adds after getOutputLatency() before the sound is heard, as it reports
+		// them: iOS (AVAudioSession), Android with AAudio (its timestamps), the web
+		// (AudioContext.outputLatency). A Bluetooth headset's 0.1 to 0.3 s are in it. 0 where the
+		// system does not say (desktops, an older browser) and before the output opens. Android starts
+		// to measure at the first call: 0 until then, for less than a second. It changes with the
+		// headset: read again a few times a second at most
+		static double getSystemLatency();
+		// a player's calibration, seconds (0 by default, negative allowed, within one second):
+		// AudioSource::getPlaybackTime takes it off besides the output latency. The game keeps it
+		static void setOutputOffset(double seconds);
+		static double getOutputOffset();
 		// the output frames from the next mix's start to DSP time `dspTime` (0 for a time passed)
 		static uint32_t getFramesUntilDspTime(double dspTime);
 
@@ -503,6 +526,15 @@ namespace jasperengine{
 		static void onAppResumed();
 		// each frame of the game, paused by the game or not
 		static void updateOutputDevice();
+		// Audio With Other Apps: play along with them, stop them or lower them. Android asks for the
+		// audio focus from the first sound on, while the app is on the screen; iOS has the audio session
+		static void setOtherApps(AudioOtherApps choice);
+		static AudioOtherApps getOtherApps();
+		// what the OS left of the focus (platforms, engine thread): Lowered plays quieter, Lost is silent
+		static void setFocus(AudioFocus focus);
+		static AudioFocus getFocus();
+		// the game's window has the player again: a focus another app kept is asked for once more
+		static void onWindowFocused();
 		// a test's output in place of the device's, nothing asked of it yet; nullptr: the device
 		static void setOutputDevice(const audio::OutputDevice* device);
 		static void checkActive();

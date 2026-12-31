@@ -474,6 +474,8 @@ namespace SoLoud
 		void mapResampleBuffers_internal();
 		// JasperEngine local patch: the voices this mix does not read keep their time
 		void advanceHeldVoices_internal(unsigned int aSamples);
+		// JasperEngine local patch: a bus, or one above it, is paused or gone
+		bool busStands_internal(unsigned int aBusHandle);
 		// JasperEngine local patch: a voice with a tail that ended goes on under a new handle
 		void startTail_internal(unsigned int aVoice);
 		// Perform mixing for a specific bus
@@ -548,6 +550,8 @@ namespace SoLoud
 		// JasperEngine patch: the iOS audio session the miniaudio backend asks for: 0 miniaudio's own
 		// default, 1 ambient, 2 solo ambient, 3 playback (set before init; only iOS builds set it)
 		unsigned int mIosSessionCategory = 0;
+		// JasperEngine patch: its AVAudioSessionCategoryOptions (1 mix with others, 2 duck others), with a category
+		unsigned int mIosSessionOptions = 0;
 		// JasperEngine patch: the frames mixed since the backend's init (mix_internal adds them under the
 		// audio mutex: read them under it too), and the frames the backend's device buffers between a
 		// mix and its output as the backend reports them (miniaudio: period x periods; 0 for the others)
@@ -638,6 +642,19 @@ namespace SoLoud
 	int miniaudio_playback_stopped();
 	// starts it again, not from a miniaudio callback; 1 when it runs
 	int miniaudio_playback_start();
+	// seconds from a frame given to the device to the speaker as the system measures them (AAudio's
+	// stream timestamps: a Bluetooth headset's delay is in them), the device's own buffer included;
+	// 0 where the backend does not know. Nothing is measured before the first call, which answers 0;
+	// closing the device ends it until the next call
+	double miniaudio_playback_measured_latency();
+	// that figure from a stream's timestamp: frame aFramePosition is heard at aPresentedNs, and the
+	// next frame written is number aFramesWritten; both times on one clock. 0 for a senseless one
+	double miniaudio_timestamp_latency(long long aFramesWritten, long long aFramePosition, long long aPresentedNs,
+	                                   long long aNowNs, unsigned int aSamplerate);
+	// the figure to report after a measure taken aFrames after the one before: a measure above 0 counts at
+	// once, none keeps aLast until aSilentFrames holds a second (a headset's delay does not outlive it)
+	double miniaudio_latency_after(double aLast, double aMeasured, unsigned int aFrames, unsigned int aSamplerate,
+	                               unsigned int &aSilentFrames);
 	// closes it and opens another in its place, stopped, that the same Soloud mixes for at the same rate
 	// and channels; 1 when it is open. An open capture device is reported lost (it died with the first)
 	int miniaudio_playback_reopen();

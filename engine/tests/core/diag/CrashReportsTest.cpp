@@ -693,6 +693,41 @@ TEST(CrashHeadline, SaysTheCrashInOneLine) {
     EXPECT_EQ(format(facts, 16), "unhandled excep");
 }
 
+TEST(CrashHeadline, NamesAnExceptionsType) {
+    const auto named = [](const char* mangled) {
+        char text[64];
+        text[crash::detail::appendTypeName(text, sizeof(text), 0, mangled)] = 0;
+        return std::string(text);
+    };
+    EXPECT_EQ(named("St13runtime_error"), "std::runtime_error");
+    EXPECT_EQ(named("9SaveError"), "SaveError");
+    EXPECT_EQ(named("N4game9SaveErrorE"), "game::SaveError");
+    EXPECT_EQ(named("NSt6__ndk112system_errorE"), "std::__ndk1::system_error");
+    // what it does not read stays as it is
+    for (const char* other : {"", "i", "PKc", "99Save", "N4game9SaveError", "N4game4SaveIiEE", "4Save4Load", "0"}) {
+        EXPECT_EQ(named(other), other);
+    }
+    EXPECT_EQ(named(("N4game200" + std::string(200, 'x') + "E").c_str()), "game::" + std::string(57, 'x'));
+}
+
+#if !defined(_WIN32)
+// Android's C++ runtime sets an abort message of its own in the handler that ours calls, and the first one stays
+TEST(CrashHeadline, AnUncaughtExceptionHasItsMessageBeforeTheEarlierHandlerRuns) {
+    TempDir dir;
+    EXPECT_NE(runCrashTest({"--mode", "throw", "--out", dir.str()}), 0);
+    const std::vector<std::string> said = lines(dir.read("abort-message.txt"));
+    ASSERT_EQ(said.size(), 2u) << dir.read("abort-message.txt");
+    EXPECT_EQ(said[0].find("uncaught std::runtime_error: disk full, thread Save worker, up "), 0u) << said[0];
+    EXPECT_NE(said[0].find(" s, frame 1234, shaders 3 pending 57 ready, Test GPU 650, OpenGL ES 3.2 driver 1.0"), std::string::npos) << said[0];
+    EXPECT_EQ(said[1], "the game's handler");
+    // the report's reason stays as it was
+    const std::vector<crash::ReportInfo> reports = crash::listReportsIn(dir.path() / "reports");
+    ASSERT_EQ(reports.size(), 1u);
+    EXPECT_EQ(reports[0].kind, "crash");
+    EXPECT_EQ(reports[0].reason, "unhandled exception: disk full");
+}
+#endif
+
 TEST(CrashHeadline, KeepsTheGpuNameWhenTheDriverIsLong) {
     crash::detail::CrashState& s = crash::detail::state();
     crash::setGpu("Example GPU 2", "OpenGL ES 3.2 driver 2.0." + std::string(300, 'f'));

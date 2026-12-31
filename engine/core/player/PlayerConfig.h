@@ -84,6 +84,9 @@ namespace jasperengine::player {
         bool runInBackground = true;
         std::string icon;                  // content-relative PNG ("icon.png"), the window icon
         std::string storageId;
+        // The id its saves carry on desktops, so that a Compile build of the game knows them (its per-user folder
+        // has that name, Exporter::desktopDataIdentifier); "" in a game.json of an older editor
+        std::string userDataId;
 
         // canvas
         unsigned int canvasWidth = 1000;
@@ -152,6 +155,8 @@ namespace jasperengine::player {
         pixelart::TransitionDefaults transitions;
         // per ShadowTiers platform
         std::array<ShadowTier, ShadowTiers::PLATFORM_COUNT> shadowTiers{};
+        // MiB per ShadowTiers platform, 0 the tier's: "shadowMemoryMiB", written when one is set
+        std::array<int, ShadowTiers::PLATFORM_COUNT> shadowMemoryMiB{};
         // the build holds the High shadow filters for every backend it ships
         // (ShadowTiers::setHighFiltersCooked); written only when it does
         bool highShadowFilters = false;
@@ -203,6 +208,8 @@ namespace jasperengine::player {
         int audioSampleRate = 0;
         std::string audioOutputStage = "roundoff";
         std::string audioIosSession = "default";
+        // Audio > Audio With Other Apps (audio::otherAppsFromName)
+        std::string audioOtherApps = "platform";
         // the group music plays through when nothing names one ("" = Master)
         std::string audioMusicGroup;
         // MiB unused clips stay cached (SoundPool::setUnusedBudget)
@@ -210,6 +217,9 @@ namespace jasperengine::player {
         // Project Settings > Player > Microphone Usage Description is set: the game may use the
         // microphone (Microphone::setDeclared); false answers every Microphone call not_declared
         bool audioMicrophone = false;
+        // Player > Voice Processing (Microphone::setVoiceProcessing); a game.json without the key is
+        // an older editor's, whose web games had it
+        bool audioMicrophoneProcessing = true;
 
         // the project's native plugins with code for other platforms only (NativeBridge::
         // setPlatformOnlyPlugins): a call to one fails with "unavailable", and its Lua mock

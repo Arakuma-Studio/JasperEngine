@@ -287,9 +287,9 @@ A frame runs at most as many fixed steps as `Time.maximumDeltaTime` lets a frame
 the cap drops the rest: the Console warns once per Play and `Time.droppedFixedSteps` and
 `editor_status` `physics.dropped_fixed_steps` count them; a higher `Time.maximumDeltaTime` raises the cap.
 
-**Repeatable runs.** The same scene and the same inputs per fixed step give the same simulation, bit
-for bit, on the same build and platform, however many fixed steps a frame runs. Every Play (and
-`record_game` take) starts the scene's 2D and 3D worlds new, as a loaded scene's are. Box2D and Jolt
+**Repeatable runs.** The same scene, fixed timestep and inputs per fixed step give the same simulation,
+bit for bit, on the same build, platform and processor family (x86-64 or ARM), however many fixed steps a
+frame runs. Every Play (and `record_game` take) starts the scene's 2D and 3D worlds new, as a loaded scene's are. Box2D and Jolt
 repeat a run only from the same history. A level rebuilt in place in a running scene (its old
 GameObjects destroyed, the new ones made) therefore calls `scene:rebuildPhysics()` once it is built,
 before its first playable step. The call makes the scene's worlds again from the components, as a Play
@@ -299,6 +299,21 @@ does, so the level runs as its first load in a fresh Play:
 - Rigidbody and Joint handles stay valid, and queries see the new worlds at once.
 
 Called inside the physics step or its contact callbacks, it runs when the step ends and returns false.
+
+**Other devices.** The same scene and inputs can end differently on another processor family, in 2D and
+3D. Against an x86-64 PC, ARM Linux did in both and an Apple Silicon Mac in 3D; expect it of a phone.
+The first steps differ in the last digits, a pile of bodies by 2 m after 5 seconds. A new build can
+change a result too. So:
+- **Replays**: a recording of inputs (`InputRecording.play`, an attract mode) in which bodies matter is
+  for the processor family that made it. For every device, record the poses and play those back.
+- **Ghosts**: save the position and rotation of the car or runner every few fixed steps, not its inputs.
+- **Multiplayer**: no lockstep on physics. One machine simulates and sends poses and velocities.
+- **Leaderboards**: a server that runs a player's inputs again can refuse an honest score.
+- **Levels**: leave a margin where one exact bounce or stack decides, and try them on a phone.
+
+Two things land on steps that depend on the machine's speed, also on one device: colliders whose mesh
+loads in the background, and the collision bodies of Terrain trees (two cells a frame). Start what must
+repeat once they are there.
 
 ## 2D bodies, colliders and materials
 
@@ -579,7 +594,7 @@ or not** (Unity), while the GameObject is active in hierarchy. A collider's `rec
 "Send Callbacks To", `edit_colliders` `receiver`) also gets that collider's callbacks: Unity's child
 colliders with their own scripts. Collisions need a dynamic body on one side (or a kinematic one
 with `collideKinematicVsNonDynamic`); triggers (a 2D collider's `sensor`, a 3D collider's `isTrigger` or body `sensor`) also
-fire with kinematic and static bodies in 3D. One callback per collider pair: a trigger and a
+fire with kinematic and static bodies in 3D, and with a Character Controller. One callback per collider pair: a trigger and a
 solid collider of one body touching the same collider give both.
 
 **The rules.**
@@ -708,6 +723,15 @@ fixed step there), never from a contact callback.
 - After every physics step it rides what it stands on (`movingPlatforms`, turning with it with
   `inheritPlatformYaw`), whether or not a script moved it, and `isGrounded` follows a platform
   that drops away. `move`'s displacement never includes the platform's.
+  Make a lift for characters Kinematic, or Dynamic with Gravity Factor 0. On a Dynamic one with gravity
+  whose script sets an upward velocity, the rider floats a few cm over it, `isGrounded` can stay false,
+  and it can judder at some frame rates. A Kinematic lift, 1 m/s up:
+  ```lua
+  function Lift:onFixedUpdate(dt)
+      local body = Rigidbody(self.scene, self.entity)
+      body:movePosition(body.position + Vector3(0, 1 * dt, 0))
+  end
+  ```
 - A kinematic body moving into it passes through it unless the controller moves (Unity). With
   `pushedByKinematics` on, after every step it is shoved out of the way of kinematic bodies that
   moved into it (a crusher, a door), and what is behind it stops it.
@@ -715,6 +739,9 @@ fixed step there), never from a contact callback.
   a kinematic inner body lets rays (`Physics.raycast` returns the controller), triggers and
   dynamic bodies see it. Its contacts with bodies are not in `onContactAdded3D` (no Rigidbody
   there); a trigger's are, with `Rigidbody.valid` false on the controller's side.
+  A trigger's `onTriggerEnter/Stay/Exit` and the controller's own get each other: there the
+  controller's `other.gameObject` and `other.tag` are set and `other.rigidbody` is nil (check it
+  before use). Solid bodies give no `onCollisionEnter` with it: use `onControllerColliderHit`.
 - Controllers block each other with `characterCollisions` (both on).
 - `onControllerColliderHit(hit)` in its Lua scripts (and `PhysicsSystem.onControllerColliderHit`)
   gets each body or controller a move touched: `hit.entity`, `point`, `normal`, `moveDirection`,

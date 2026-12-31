@@ -14,23 +14,33 @@
 #include "Stream.h"
 #include "component/TerrainComponent.h"
 #include "device/DeviceSettings.h"
+#include "object/Primitive.h"
 #include "object/Terrain.h"
 #include "player/PlayerConfig.h"
+#include "player/PlayerModules.h"
+#include "players/PlayerRuntimes.h"
 #include "pool/ShaderPool.h"
 #include "render/SceneRender.h"
 #include "render/SSAOVariants.h"
+#include "serialization/CookedScene.h"
 #include "shader/ShaderBuildTypes.h"
+#include "shader/ShaderSourceOverrides.h"
 #include "terrain/TerrainQuality.h"
+#include "util/Sha256.h"
 
 #include "support/EditorTestSupport.h"
 #include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
+#include "project/ProjectCook.h"
+#include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectShaders.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <set>
 #include <string>
 
@@ -79,6 +89,39 @@ namespace {
                 if (scene.name == "Closed") return &scene;
             }
             return nullptr;
+        }
+
+        // the closed scene with a terrain of its own Quality; more layers than the cap keeps: High's
+        // key is the one with the layer limit
+        void writeClosedTerrain(TerrainQualitySetting quality) {
+            Scene source;
+            YAML::Node scene = YAML::Load(sceneText(12, "Closed"));
+            scene["sceneType"] = "scene_3d";
+            scene["entities"].push_back(terrainNode(source, quality));
+            projectShaderListWriteText(dir.path() / "Closed.scene", YAML::Dump(scene) + "\n");
+        }
+
+        static YAML::Node terrainNode(Scene& source, TerrainQualitySetting quality) {
+            Terrain terrain(&source);
+            TerrainComponent& component = source.getComponent<TerrainComponent>(terrain.getEntity());
+            component.heightMap.setPath("height.png");
+            component.limitLayersPerPixel = true;
+            component.surfaceLayers.resize(5);
+            component.quality = quality;
+            return Stream::encodeEntity(terrain.getEntity(), &source);
+        }
+
+        // which tiers' terrain programs the closed scene's keys hold
+        std::set<std::string> closedTerrainTiers() {
+            std::set<std::string> found;
+            for (ShaderKey key : closedScene()->shaderKeys) {
+                if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || ShaderPool::getCustomIdFromKey(key) == 0) continue;
+                const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
+                if (name.find("TERRAIN_QUALITY_LOW") != std::string::npos) found.insert("low");
+                if (name.find("TERRAIN_QUALITY_MEDIUM") != std::string::npos) found.insert("medium");
+                if (name.find("TERRAIN_LAYER_LIMIT") != std::string::npos) found.insert("high");
+            }
+            return found;
         }
     };
 
@@ -194,31 +237,7 @@ TEST_F(ProjectShaderListPumped, ASceneAtATimeHashesEachFileOnce) {
 // A terrain's variants are one per tier the build ships (T3 R34): a closed scene's are read again
 // when the project's Terrain Quality or Ship All Tiers changes, not kept from the last read
 TEST_F(ProjectShaderList, AClosedTerrainFollowsTheShippedTiers) {
-    {
-        Scene source;
-        Terrain terrain(&source);
-        TerrainComponent& component = source.getComponent<TerrainComponent>(terrain.getEntity());
-        component.heightMap.setPath("height.png");
-        // more layers than the cap keeps: High's key is the one with the layer limit
-        component.limitLayersPerPixel = true;
-        component.surfaceLayers.resize(5);
-        YAML::Node scene = YAML::Load(sceneText(12, "Closed"));
-        scene["sceneType"] = "scene_3d";
-        scene["entities"].push_back(Stream::encodeEntity(terrain.getEntity(), &source));
-        projectShaderListWriteText(dir.path() / "Closed.scene", YAML::Dump(scene) + "\n");
-    }
-    // which tiers' terrain programs the closed scene's keys hold
-    const auto tiers = [this]() {
-        std::set<std::string> found;
-        for (ShaderKey key : closedScene()->shaderKeys) {
-            if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || ShaderPool::getCustomIdFromKey(key) == 0) continue;
-            const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
-            if (name.find("TERRAIN_QUALITY_LOW") != std::string::npos) found.insert("low");
-            if (name.find("TERRAIN_QUALITY_MEDIUM") != std::string::npos) found.insert("medium");
-            if (name.find("TERRAIN_LAYER_LIMIT") != std::string::npos) found.insert("high");
-        }
-        return found;
-    };
+    writeClosedTerrain(TerrainQualitySetting::AUTO);
     terraincore::TerrainQuality original[terraincore::TerrainQualitySettings::PLATFORM_COUNT];
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         original[platform] = project.settings().getTerrainQualityTier(platform);
@@ -226,24 +245,108 @@ TEST_F(ProjectShaderList, AClosedTerrainFollowsTheShippedTiers) {
     }
 
     ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
-    EXPECT_EQ(tiers(), (std::set<std::string>{"high"})) << "every platform at High";
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high"})) << "every platform at High";
 
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         project.settings().setTerrainQualityTier(platform, terraincore::TerrainQuality::LOW);
     }
     EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u) << "the tiers changed";
-    EXPECT_EQ(tiers(), (std::set<std::string>{"low"})) << "every platform at Low";
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"low"})) << "every platform at Low";
     EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
 
     project.settings().setShipAllTerrainTiers(true);
     EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u) << "Ship All Tiers";
-    EXPECT_EQ(tiers(), (std::set<std::string>{"high", "medium", "low"}));
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high", "medium", "low"}));
 
     project.settings().setShipAllTerrainTiers(false);
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         project.settings().setTerrainQualityTier(platform, original[platform]);
     }
     EXPECT_EQ(closedScene()->scene, nullptr);
+}
+
+// A Terrain's own Quality ships its tier whether its scene is open or closed, and so does that of a
+// prefab a script can spawn: a tier left out is drawn at another one
+TEST_F(ProjectShaderList, AClosedTerrainsOwnQualityShipsItsTier) {
+    using terraincore::TerrainQuality;
+    for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
+        project.settings().setTerrainQualityTier(platform, TerrainQuality::HIGH);
+    }
+    const uint32_t high = terraincore::terrainQualityBit(TerrainQuality::HIGH);
+    const uint32_t medium = terraincore::terrainQualityBit(TerrainQuality::MEDIUM);
+    const uint32_t low = terraincore::terrainQualityBit(TerrainQuality::LOW);
+
+    writeClosedTerrain(TerrainQualitySetting::LOW);
+    ASSERT_TRUE(project.shaders().refreshClosedSceneShaderKeys().unreadableScenes.empty());
+    EXPECT_EQ(project.cook().getShippedTerrainTiers(), high | low);
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high", "low"}));
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u) << "read once";
+
+    writeClosedTerrain(TerrainQualitySetting::AUTO);
+    project.shaders().refreshClosedSceneShaderKeys();
+    EXPECT_EQ(project.cook().getShippedTerrainTiers(), high) << "its file asks for no tier now";
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high"}));
+
+    {
+        Scene source;
+        YAML::Node prefab = YAML::Load("type: Prefab\nversion: 11\nguid: 5f0a6c1e2d3b4a59876e5d4c3b2a1913\nnextEntity: 2002\nroot: 2001\nmembers: []\n");
+        YAML::Node member = terrainNode(source, TerrainQualitySetting::MEDIUM);
+        member["entity"] = 2001;
+        prefab["members"].push_back(member);
+        fs::create_directories(dir.path() / "prefabs");
+        projectShaderListWriteText(dir.path() / "prefabs" / "Land.prefab", YAML::Dump(prefab) + "\n");
+    }
+    project.prefabs().setStandalonePrefabs({"prefabs/Land.prefab"});
+    EXPECT_EQ(project.shaders().prefabTerrainTiers(), medium);
+    project.shaders().refreshClosedSceneShaderKeys();
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high", "medium"}));
+    project.cook().beginTerrainExport({}, project.shaders().prefabTerrainTiers());
+    EXPECT_EQ(project.cook().getGeneratedTerrainTiers(), high | medium) << "what game.json ships";
+    project.cook().endTerrainExport();
+}
+
+// Shader Cost draws an earlier version of a fork in the open scenes for some frames, under the fork's own name. A list
+// made then is the files' all the same: it is cached under the scene's hash, and an export would lack the variants
+TEST_F(ProjectShaderList, AVersionUnderComparisonIsInNoList) {
+    fs::create_directories(dir.path() / "assets" / "shaders");
+    projectShaderListWriteText(dir.path() / "assets" / "shaders" / "Rock.vert", "#version 450\nvoid main() {}\n");
+    projectShaderListWriteText(dir.path() / "assets" / "shaders" / "Rock.frag",
+                               "#version 450\n// @shader mesh\n// @feature RIM \"Rim\" default=on\nvoid main() {}\n");
+    {
+        Scene source;
+        Primitive box(&source);
+        box.createBox(1, 1, 1);
+        box.setCustomShader("shaders/Rock");
+        YAML::Node scene = YAML::Load(sceneText(12, "Closed"));
+        scene["sceneType"] = "scene_3d";
+        scene["entities"].push_back(Stream::encodeEntity(box.getEntity(), &source));
+        projectShaderListWriteText(dir.path() / "Closed.scene", YAML::Dump(scene) + "\n");
+    }
+    auto earlier = std::make_shared<ShaderSourceOverride>();
+    earlier->files = {{"shaders/Rock.vert", "#version 450\nvoid main() {}\n"}, {"shaders/Rock.frag", "#version 450\n// @shader mesh\nvoid main() {}\n"}};
+    ShaderSourceOverrides::set("shaders/Rock", earlier);
+    project.shaders().invalidateCustomShaders();
+    const ShaderListStatus status = project.shaders().refreshClosedSceneShaderKeys();
+    const std::set<ShaderKey> during = closedScene()->shaderKeys;
+    Exporter exporter;
+    const std::set<ShaderKey> exported = ExporterTestAccess::resolveShaderKeys(exporter, &project);
+    ShaderSourceOverrides::set("shaders/Rock", nullptr);
+    project.shaders().invalidateCustomShaders();
+
+    ASSERT_EQ(status.scenesRead, 1u);
+    const auto drawsRim = [](const std::set<ShaderKey>& keys) {
+        for (ShaderKey key : keys) {
+            const uint16_t custom = ShaderPool::getCustomIdFromKey(key);
+            if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && custom != 0 &&
+                    ShaderPool::getCustomShaderName(custom).find("shaders/Rock#") == 0 &&
+                    ShaderPool::getCustomShaderName(custom).find("RIM") != std::string::npos) return true;
+        }
+        return false;
+    };
+    EXPECT_TRUE(drawsRim(during)) << "the variant the files ask for";
+    EXPECT_TRUE(drawsRim(exported)) << "in a build too";
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
+    EXPECT_EQ(closedScene()->shaderKeys, during) << "what is kept is right";
 }
 
 TEST_F(ProjectShaderList, WhatTheKeysAlsoReadCountsAsAChange) {
@@ -521,6 +624,92 @@ TEST_F(ProjectShaderList, AnExportWhereNothingDrawsListsTheOpenSceneAtOnce) {
     std::set<ShaderKey> sceneKeys;
     project.shaders().collectBuildShaderKeys(sceneKeys);
     EXPECT_EQ(keys, project.shaders().finishBuildShaderKeys(sceneKeys, {}, {}));
+}
+
+// A Compile build leaves out the runtime shader compiler when no script can need it. It stays, and a note
+// says so, for what the list cannot be sure of: a variant only Play drew, a mesh no file holds
+TEST_F(ProjectShaderList, ABuildKeepsTheShaderCompilerWhenItsListMayLackSomething) {
+    auto compiler = [&](const char* folder, std::string& note) {
+        Exporter exporter;
+        const std::vector<std::string> modules = ExporterTestAccess::compiledModules(exporter, &project, dir.path() / folder);
+        EXPECT_NE(std::find(modules.begin(), modules.end(), "navigation"), modules.end()) << "the scenes loaded and the modules are known";
+        note.clear();
+        for (const std::string& line : exporter.getResult().notes)
+            if (line.find("runtime shader compiler") != std::string::npos) note += line;
+        return std::find(modules.begin(), modules.end(), "runtimeshaders") != modules.end();
+    };
+    std::string note;
+    EXPECT_FALSE(compiler("plain", note));
+    EXPECT_EQ(note, "");
+
+    // a variant the scenes give, as Play recorded it
+    std::set<ShaderKey> keys;
+    project.shaders().collectBuildShaderKeys(keys);
+    ASSERT_FALSE(keys.empty());
+    auto record = [&](ShaderKey key) {
+        projectShaderListWriteText(project.shaders().getShaderWarmupPath(),
+                                   R"({"version": 1, "family": "gl", "shaders": [{"key": ")" + ShaderPool::getShaderKeyText(ShaderPool::getStorageKey(key)) +
+                                       R"(", "custom": ""}], "pipelines": []})");
+    };
+    record(*keys.begin());
+    EXPECT_FALSE(compiler("listed", note)) << note;
+
+    // and one they do not
+    const ShaderKey played = ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, ShaderPool::getTerrainWorldProperty(ShaderType::MESH)));
+    ASSERT_EQ(keys.count(played), 0u);
+    record(played);
+    EXPECT_TRUE(compiler("played", note));
+    EXPECT_NE(note.find("Twd"), std::string::npos) << note;
+
+    // the user turned the compiler off: it stays out
+    project.shaders().setRuntimeShadersEnabled(false);
+    EXPECT_FALSE(compiler("off", note));
+    EXPECT_EQ(note, "");
+    project.shaders().setRuntimeShadersEnabled(true);
+
+    fs::remove(project.shaders().getShaderWarmupPath());
+    projectShaderListWriteText(dir.path() / "Closed.scene",
+                               sceneText(12, "Closed", "  - type: Entity\n    entity: 1002\n    name: Filled\n    components:\n      transform:\n"
+                                                       "        position: [0, 0, 0]\n        scale: [1, 1, 1]\n        rotation: [1, 0, 0, 0]\n"
+                                                       "      mesh:\n        numSubmeshes: 1\n"));
+    EXPECT_TRUE(compiler("filled", note));
+    EXPECT_NE(note.find("the mesh of Filled"), std::string::npos) << note;
+
+    // a prebuilt build takes a player with the compiler where there is one, else the one it took before:
+    // a doubt stops no build and warns of nothing
+    auto install = [&](const char* suffix, const std::vector<std::string>& modules, size_t bytes) {
+        PlayerInfo player;
+        player.id = std::string("linux-x64-glcore-release") + suffix;
+        player.platform = "linux";
+        player.arch = "x64";
+        player.backend = "glcore";
+        player.flavour = "release";
+        player.engineVersion = PlayerRuntimes::editorVersion();
+        player.contentFormatVersion = ::jasperengine::cook::buildContentFormatVersion(true);
+        player.features = modules;
+        player.executable = "jasperengine-player";
+        const std::string binary(bytes, 'p');
+        player.executables["files/jasperengine-player"] = sha256Hex(binary);
+        jasperengine::test::TestTempDir::write(dir.path() / "players" / player.id / "player-info.json", player.toJson());
+        jasperengine::test::TestTempDir::write(dir.path() / "players" / player.id / "files" / "jasperengine-player", binary);
+    };
+    auto chosen = [&](std::string& notes) {
+        Exporter exporter;
+        const std::string id = ExporterTestAccess::chosenPlayer(exporter, &project, dir.path() / "prebuilt", dir.path() / "players");
+        EXPECT_EQ(exporter.getProgress().errorMessage, "");
+        for (const BuildWarning& warning : exporter.getResult().warnings) EXPECT_NE(warning.code, "W-PLAYER-VARIANT") << warning.message;
+        notes.clear();
+        for (const std::string& line : exporter.getResult().notes) notes += line;
+        return id;
+    };
+    install("-lite3d", {"physics3d", "physics2d", "navigation"}, 10);
+    EXPECT_EQ(chosen(note), "linux-x64-glcore-release-lite3d");
+    EXPECT_NE(note.find("leaves the runtime shader compiler out (no installed player has it)"), std::string::npos) << note;
+    install("", player::allModules(), 20);
+    EXPECT_EQ(chosen(note), "linux-x64-glcore-release");
+    EXPECT_NE(note.find("keeps the runtime shader compiler"), std::string::npos) << note;
+    projectShaderListWriteText(dir.path() / "Closed.scene", sceneText(12, "Closed"));
+    EXPECT_EQ(chosen(note), "linux-x64-glcore-release-lite3d") << "nothing in doubt: the small player as before";
 }
 
 // A fork whose files are gone can't be built: its variants leave the list a build makes, whether a
