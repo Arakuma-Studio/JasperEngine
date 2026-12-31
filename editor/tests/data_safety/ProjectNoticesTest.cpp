@@ -289,6 +289,7 @@ TEST_F(ProjectNoticesTest, WebSettingsNeverChosen) {
     writeProject("formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Web\n");
     const std::vector<std::pair<std::string, std::optional<bool> WebProjectSettings::*>> notices = {
         {"web-canvas-solid", &WebProjectSettings::transparentCanvas},
+        {"web-wheel-strength", &WebProjectSettings::oneStepPerWheelNotch},
     };
     for (const auto& [id, field] : notices) {
         const auto on = [field = field](Project& project) { return (project.settings().getWebProjectSettings().*field).value_or(false); };

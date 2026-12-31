@@ -151,9 +151,10 @@ TEST(ExportTemplate, ASolidWebCanvasIsSaidForSeeThroughScenes) {
 TEST(ExportTemplate, AWebBuildRaisesTheNoticesOfSettingsNeverChosen) {
     using Ids = std::vector<std::string>;
     WebProjectSettings web;
-    EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, true), Ids{"web-canvas-solid"});
-    EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, false), Ids{}) << "opaque scenes look as they did";
+    EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, true), (Ids{"web-canvas-solid", "web-wheel-strength"}));
+    EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, false), Ids{"web-wheel-strength"}) << "opaque scenes look as they did";
     web.transparentCanvas = false;
+    web.oneStepPerWheelNotch = false;
     EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, true), Ids{});
 }
 

@@ -112,9 +112,18 @@ namespace {
         return notice;
     }
 
+    ProjectNotice webWheelStrength() {
+        ProjectNotice notice = webSetting("web-wheel-strength", "web.one_step_per_wheel_notch", &WebProjectSettings::oneStepPerWheelNotch);
+        notice.text = "The mouse wheel is four times stronger in this project's web game than on desktop and in Play. New projects get the same strength everywhere.";
+        notice.details = "Turns on One Step Per Wheel Notch: the wheel scrolls and zooms as far on the web as on desktop. A web game tuned to the old "
+                         "strength then scrolls four times less. One undo step.";
+        notice.button = "Use Desktop Strength";
+        return notice;
+    }
+
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
-        static std::list<ProjectNotice> table = {deviceQualityOff(), webCanvasSolid()};
+        static std::list<ProjectNotice> table = {deviceQualityOff(), webCanvasSolid(), webWheelStrength()};
         return table;
     }
 

@@ -6722,6 +6722,7 @@ std::string editor::Exporter::webSettingsScript(const WebProjectSettings& web) {
 std::vector<std::string> editor::Exporter::webNoticesToRaise(const WebProjectSettings& web, bool seeThroughScenes) {
     std::vector<std::string> ids;
     if (!web.transparentCanvas && seeThroughScenes) ids.push_back("web-canvas-solid");
+    if (!web.oneStepPerWheelNotch) ids.push_back("web-wheel-strength");
     return ids;
 }
 
