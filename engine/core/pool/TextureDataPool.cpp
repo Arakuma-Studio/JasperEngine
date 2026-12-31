@@ -303,6 +303,30 @@ void TextureDataPool::replace(const std::string& id, std::shared_ptr<std::array<
     if (!data){
         return;
     }
+    std::shared_ptr<std::array<TextureData,6>> previous;    // (freed without the locks)
+    // one step for a load on another thread: it takes the finished old pixels before, or meets the new
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    previous = replaceEntry(id, std::move(data));
+    // The loads still running read the file before the change. The first one has nobody to take it
+    // now, and a progressive or budget load would put the old image back. A generator's job reads
+    // no file (dropUnclaimed)
+    auto pending = pendingBuilds.find(id);
+    if (pending != pendingBuilds.end() && !pending->second.generated){
+        stopFileLoad(id, std::move(pending->second));
+        pendingBuilds.erase(pending);
+    }
+    auto background = backgroundBuilds.find(id);
+    if (background != backgroundBuilds.end()){
+        stopFileLoad(id, std::move(background->second));
+        backgroundBuilds.erase(background);
+        // the budget plans its drop again, for the new image
+        poolBudgetDirty = true;
+    }
+    basisJobs.erase(std::remove_if(basisJobs.begin(), basisJobs.end(),
+                                   [&id](const std::shared_ptr<BasisJob>& job){ return job->id == id; }), basisJobs.end());
+}
+
+std::shared_ptr<std::array<TextureData,6>> TextureDataPool::replaceEntry(const std::string& id, std::shared_ptr<std::array<TextureData,6>> data){
     {
         std::lock_guard<std::mutex> lock(entriesMutex());
         getMap()[id].swap(data);
@@ -310,6 +334,16 @@ void TextureDataPool::replace(const std::string& id, std::shared_ptr<std::array<
     }
     replaceEpoch.fetch_add(1, std::memory_order_acq_rel);
     TexturePool::noteReady();
+    return data;
+}
+
+void TextureDataPool::stopFileLoad(const std::string& id, PendingTexture&& pending){
+    // the queued reads go (their decodes with them); a decode running ends, and the job
+    // joining the faces with it. Not the join itself: a decode it would drop keeps its pixels
+    pending.cancel.cancel();
+    if (pending.buildId != 0)
+        ResourceProgress::failBuild(pending.buildId);
+    stoppedBuilds.emplace_back(id, std::move(pending));
 }
 
 uint32_t TextureDataPool::generation(const std::string& id){
@@ -1615,7 +1649,7 @@ void TextureDataPool::adopt(const std::string& id, LoadResult& result, bool repl
         pooled = getMap().count(id) > 0;
     }
     if (replacing || pooled){
-        replace(id, shared);
+        replaceEntry(id, shared);
         TexturePool::invalidate(id);
         noteLoadReplacedImage();
     }else{
@@ -1955,14 +1989,10 @@ size_t TextureDataPool::cancelUnaskedLoads() {
                 it = pendingBuilds.erase(it);
                 continue;
             }
+            stoppedBuilds.emplace_back(it->first, std::move(pending));
         }else{
-            // the queued reads go (their decodes with them); a decode running ends, and the job
-            // joining the faces with it. Not the join itself: a decode it would drop keeps its pixels
-            pending.cancel.cancel();
-            if (pending.buildId != 0)
-                ResourceProgress::failBuild(pending.buildId);
+            stopFileLoad(it->first, std::move(pending));
         }
-        stoppedBuilds.emplace_back(it->first, std::move(pending));
         it = pendingBuilds.erase(it);
     }
     // a first load's main-thread transcode nobody waits for any more (a replacing one belongs to the
