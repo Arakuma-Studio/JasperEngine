@@ -320,8 +320,18 @@ TEST_F(FluidSimulationTest, FallbackObjectShowsWhereFluidsCannotRun){
     EXPECT_TRUE(FluidSimulation::isSupported());
     EXPECT_FALSE(still.isActive()) << "shown on a device that runs the fluid";
 
+    // without a view the device cannot be asked: the last answer stays
+    Engine::systemViewDestroyed();
+    EXPECT_TRUE(FluidSimulation::isSupported()) << "a lost view reads as a device without fluids";
+    Engine::systemViewLoaded();
+    Engine::systemViewChanged();
+
     FluidSimulator::setDisabledFeaturesForTesting(FLUID_TEST_NO_FLOAT_TARGETS);
     EXPECT_FALSE(FluidSimulation::isSupported());
+    Engine::systemViewDestroyed();
+    EXPECT_FALSE(FluidSimulation::isSupported()) << "the device's own answer was forgotten";
+    Engine::systemViewLoaded();
+    Engine::systemViewChanged();
     system->setPaused(true);
     system->update(1.0 / 60.0);
     EXPECT_FALSE(still.isActive()) << "edit mode changed the scene";

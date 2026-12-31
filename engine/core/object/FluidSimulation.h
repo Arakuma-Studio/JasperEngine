@@ -115,7 +115,9 @@ namespace jasperengine{
         void setSunraysWeight(float weight);
         float getSunraysWeight() const;
 
-        // false: this device cannot run fluids (no half-float render targets); nothing is drawn
+        // false: this device cannot run fluids (no half-float render targets); nothing is drawn.
+        // Known once the view is loaded: before (a script's init) true, with a warning; while the
+        // view is lost the last answer
         static bool isSupported();
         // a GameObject activated by the running game where fluids are not supported (NULL_ENTITY: none)
         void setFallbackObject(Entity fallbackObject);

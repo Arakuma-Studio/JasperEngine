@@ -566,7 +566,7 @@ void editor::InspectorWindow::drawFluidSimulationComponent(ComponentType cpType,
         RowSettings fallback;
         fallback.help = "Shown on devices that cannot run the fluid (phones and browsers without half-float render "
                         "targets), where nothing is drawn: leave this GameObject inactive, the game activates it there. "
-                        "Scripts can ask FluidSimulation.isSupported().";
+                        "Scripts can ask FluidSimulation.isSupported(), in start or later.";
         propertyRow(RowPropertyType::LocalEntity, cpType, "fallbackObject", "Fallback Object", sceneProject, entities, fallback);
     }
     endTable();
