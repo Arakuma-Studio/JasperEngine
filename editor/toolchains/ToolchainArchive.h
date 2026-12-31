@@ -20,6 +20,9 @@ namespace jasperengine::editor::toolchains {
 
     struct UnpackOptions {
         std::string strip;                       // the archive's one top folder, left out ("" for none)
+        // Where an entry goes below the destination, or "" to leave it out ("" for none: every entry, where it is).
+        // Asked with names already checked; an entry left out is still refused when its own name leaves the folder.
+        std::function<std::string(const std::string& name)> place;
         const std::atomic<bool>* cancel = nullptr;
         // bytes of the archive read so far, and its size
         std::function<void(uint64_t done, uint64_t total)> progress;

@@ -107,7 +107,9 @@ const std::vector<std::string>& StreamSchema::knownRootKeys(RootKind kind) {
             // S102 R15: Build Settings > Engine Library (build.engineLibrary)
             "build",
             // S103 R21: the drop-in native plugins' per-project values
-            "nativePlugins"}},
+            "nativePlugins",
+            // S108 R15: Project Settings > Quality > Shader Cost
+            "shaderCost"}},
         {RootKind::Material, {}},
         {RootKind::PrefabHeader, {"type", "version", "guid", "formerGuids", "labels", "nextEntity", "root", "members", "stripped", "followMaterialFiles", "placement"}},
     };

@@ -268,6 +268,7 @@ namespace jasperengine::editor{
         std::string bundleApplyUpdates = "next_start";
         std::vector<SizeBudgetRow> sizeBudgets;
         bool sizeBudgetFail = false;
+        std::vector<shadercost::TargetGpu> shaderCostGpus;    // empty: the defaults
         AssetStrippingSettings assetStripping;
         // Project Settings > Preset Manager (scene-check-presets-build-content R10)
         std::vector<DefaultPreset> presetManager;

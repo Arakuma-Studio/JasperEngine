@@ -472,6 +472,7 @@ namespace jasperengine {
         static double fixedTime;
         static double levelLoadGameTime;
         static uint64_t startupTime;
+        static uint64_t lastRealTime;
         static bool inFixedStep;
         static float smoothDeltatime;
         static std::atomic<bool> simulationHeld;
