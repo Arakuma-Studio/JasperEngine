@@ -6,6 +6,8 @@
 #include "EditorHost.h"
 #include "Project.h"
 #include "Scene.h"
+#include "device/DeviceSettings.h"
+#include "device/DeviceTypes.h"
 #include "jobs/JobSystem.h"
 #include "project/ProjectSettings.h"
 #include "shader/ShaderBuilder.h"
@@ -208,6 +210,7 @@ namespace {
             if (measured.empty() || request.scenes.empty()) return;
             // what a file holds now, not what an earlier run read of it
             ShaderBuilder::dropSourceSnapshots();
+            groupByTier();
             for (uint32_t id : request.scenes)
                 if (!scene(id)) return;
             // a scene that is only drawn over others has no frame of its own; that is no answer when no scene has one
@@ -227,6 +230,24 @@ namespace {
         const BudgetRequest& request;
         ShaderCostService& service;
         std::vector<TargetGpu> measured;
+        // GPUs whose phones get one device tier, so the same variants
+        struct TierGpus {
+            DeviceTier tier;
+            std::vector<TargetGpu> gpus;
+        };
+        std::vector<TierGpus> tiers;
+
+        void groupByTier() {
+            onMainThread([&]() {
+                const DeviceSettings& settings = project->settings().getDeviceSettings();
+                for (const TargetGpu& gpu : measured) {
+                    const DeviceTier tier = gpuTier(gpu.core, settings);
+                    auto group = std::find_if(tiers.begin(), tiers.end(), [tier](const TierGpus& other) { return other.tier == tier; });
+                    if (group == tiers.end()) group = tiers.insert(tiers.end(), {tier, {}});
+                    group->gpus.push_back(gpu);
+                }
+            });
+        }
 
         // It starts malioc, which the main thread never does: the command line runs all of this there
         std::shared_ptr<const ShaderCostStatus> look(const ToolSearch& search) {
@@ -257,7 +278,6 @@ namespace {
             budget.sceneId = id;
             bool loaded = false;
             bool there = false;
-            std::string step = "Measuring shaders";
             onMainThread([&]() {
                 SceneProject* found = project->getScene(id);
                 if (!found) return;
@@ -269,8 +289,8 @@ namespace {
                     loaded = found && found->scene;
                 }
                 there = found && found->scene;
+                budget.camera = there && !project->isNoCameraRendering(id);
             });
-            step += budget.name.empty() ? "" : " of " + budget.name;
             if (!there) {
                 budget.problem = "the scene cannot be read";
                 uncheck(measured, budget.problem, budget.checks);
@@ -279,7 +299,13 @@ namespace {
             }
             // whatever ends this, the scene unloads
             try {
-                if (go(step) && measureScene(budget, step)) report.scenes.push_back(std::move(budget));
+                for (const TierGpus& tier : tiers) {
+                    SceneBudget one = budget;
+                    one.tier = DeviceNames::tier(tier.tier);
+                    const std::string step = "Measuring shaders of " + budget.name + (tiers.size() > 1 ? " on " + one.tier + " devices" : "");
+                    if (!go(step) || !measureScene(one, tier, step)) break;
+                    report.scenes.push_back(std::move(one));
+                }
             } catch (...) {
                 if (loaded) onMainThread([&]() { release(id); });
                 throw;
@@ -288,21 +314,28 @@ namespace {
             return !report.cancelled;
         }
 
-        bool measureScene(SceneBudget& budget, const std::string& step) {
+        bool measureScene(SceneBudget& budget, const TierGpus& tier, const std::string& step) {
             const uint32_t id = budget.sceneId;
-            if (std::any_of(measured.begin(), measured.end(), [](const TargetGpu& gpu) { return gpu.maxFrameCycles > 0.0; })) {
-                if (!countFrame(budget)) return false;
+            const std::string& phone = tier.gpus.front().core;   // any of them gives the tier
+            if (std::any_of(tier.gpus.begin(), tier.gpus.end(), [](const TargetGpu& gpu) { return gpu.maxFrameCycles > 0.0; })) {
+                if (!countFrame(budget, phone)) return false;
             } else {
                 onMainThread([&]() {
                     SceneProject* open = project->getScene(id);
-                    if (open && open->scene) budget.targets = sceneShaders(project, open);
+                    if (open && open->scene) budget.targets = sceneShaders(project, open, phone);
                 });
             }
+            // a game that plays with a simulated tier draws that one, whatever was asked for
+            if (budget.targets.tier && budget.targets.tier->tier != tier.tier) {
+                budget.problem = "the game plays as a " + std::string(DeviceNames::tier(budget.targets.tier->tier)) + " device, and phones with this GPU are " + budget.tier +
+                                 " ones: stop it, or simulate their tier";
+                uncheck(tier.gpus, budget.problem, budget.checks);
+                return true;
+            }
             ShaderCostRequest wanted;
-            for (const TargetGpu& gpu : measured) wanted.gpus.push_back(gpu.core);
+            for (const TargetGpu& gpu : tier.gpus) wanted.gpus.push_back(gpu.core);
             std::shared_ptr<ShaderCostJob> job;
             onMainThread([&]() {
-                budget.camera = project->getScene(id) && !project->isNoCameraRendering(id);
                 for (const DrawnShader& drawn : budget.targets.shaders) {
                     wanted.shaders.push_back(drawn.key);
                     BudgetSubject subject;
@@ -322,18 +355,18 @@ namespace {
                 budget.report = job->report();
                 if (!budget.report.ok()) {
                     budget.problem = clause(budget.report.error.message);
-                    uncheck(measured, budget.problem, budget.checks);
+                    uncheck(tier.gpus, budget.problem, budget.checks);
                     return true;
                 }
             }
-            budget.checks = checkBudgets(measured, budget.targets, budget.report);
+            budget.checks = checkBudgets(tier.gpus, budget.targets, budget.report);
             return true;
         }
 
-        bool countFrame(SceneBudget& budget) {
+        bool countFrame(SceneBudget& budget, const std::string& phone) {
             std::shared_ptr<ShaderCoverageRun> count;
             const std::string step = "Counting the pixels of " + budget.name;
-            onMainThread([&]() { count = std::make_shared<ShaderCoverageRun>(project, budget.sceneId); });
+            onMainThread([&]() { count = std::make_shared<ShaderCoverageRun>(project, budget.sceneId, phone); });
             try {
                 for (bool done = false; !done;) {
                     const bool running = go(step);
@@ -398,6 +431,8 @@ std::vector<BudgetCheck> checkBudgets(const std::vector<TargetGpu>& gpus, const 
         if (gpu.maxShaderCycles > 0.0) checks.push_back(checkShaders(gpu, targets, report));
         if (gpu.maxFrameCycles > 0.0) checks.push_back(checkFrame(gpu, targets, report));
     }
+    for (BudgetCheck& check : checks)
+        if (targets.tier) check.tier = DeviceNames::tier(targets.tier->tier);
     return checks;
 }
 
@@ -427,6 +462,8 @@ std::string checkText(const SceneBudget& scene, const BudgetCheck& check) {
         const bool atLeast = over && !check.unknown.empty();
         text = head + (atLeast ? "at least " : "") + cyclesNumber(check.value.value_or(0.0));
         text += over ? " cycles per screen pixel" + overText(*check.value, check.limit) : " of " + limitText(check.limit) + " cycles per screen pixel";
+        // the count is of a full resolution frame: too much, never too little
+        if (scene.targets.renderScale < 1.0f) text += ", at full resolution (a " + check.tier + " device draws its 3D at " + limitText(scene.targets.renderScale) + " of it)";
         std::vector<std::string> totals;
         for (const BudgetShader& shader : check.shaders)
             if (shader.basis == CostBasis::Total) totals.push_back(scene.subjects[shader.shader].name);

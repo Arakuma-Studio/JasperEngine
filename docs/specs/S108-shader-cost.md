@@ -649,6 +649,9 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 - **R43, R44, R45:** the command line's `check` and `build` have no graphics device, so with them
   `max_frame_cycles` cannot be checked, which is an error (`check` names `check_render_budgets`) or the build
   action. `max_shader_cycles` is still checked. An editor's build counts the frame.
+- **R42, R44:** a GPU's limit and its baseline costs are of the variants its phones' Device Tier draws, so a scene is
+  measured once for each tier with a GPU to check. The baseline keeps the tier of each GPU, and a GPU of another tier
+  now is not compared. While Play simulates a tier, a GPU of another one cannot be checked.
 - **R44:** the check is over the scenes of the build, open or not. Its text names the costliest variant of each
   shader once per GPU, whatever the number of scenes that draw it.
 - **R44:** the baseline keeps the longest path and all of the code, so a loop malioc can no longer bound is

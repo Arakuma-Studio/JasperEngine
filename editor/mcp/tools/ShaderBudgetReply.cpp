@@ -31,6 +31,7 @@ namespace {
     Json checkJson(const BudgetCheck& check) {
         Json json = {{"metric", check.metric}, {"gpu", check.gpu}, {"limit", check.limit}, {"value", check.value ? Json(hundredths(*check.value)) : Json()},
                      {"status", budgetStateName(check.state)}};
+        if (!check.tier.empty()) json["device_tier"] = check.tier;
         if (!check.problem.empty()) json["problem"] = check.problem;
         if (!check.unknown.empty()) json["incomplete"] = check.unknown;
         return json;

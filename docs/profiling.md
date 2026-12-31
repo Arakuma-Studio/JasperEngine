@@ -208,6 +208,9 @@ Stay well under it: vertices, memory and heat take their part.
 - **No limit set** is one "skipped" line, and starts nothing.
 - What cannot be counted yet (HTML UI and a few other draws) is said as **incomplete** beside a met limit. When
   the part that is known is over the limit alone, the check fails.
+- Each limit is checked against the shaders a phone with that GPU draws: they depend on its Device Tier (a Mali-G57 is
+  a Low device, an Immortalis-G925 a High one). While Play simulates another tier, the limit cannot be checked.
+- Max Frame counts the pixels of a full resolution frame. The message says when the tier draws its 3D smaller.
 - A scene without a camera draws no world, so Max Frame leaves it out when its frame is empty. When no scene that is
   checked has a camera, Max Frame cannot be checked.
 - **When Over Budget** is Off by default. Warn gives `W-SHADER-BUDGET`; Fail Build stops the build before its
@@ -224,7 +227,8 @@ jasperengine-editor check --project <dir> --shader-cost --max-regression 2
 Commit `shader-cost.baseline.json`: it has the version of the Mali Offline Compiler and, one line per shader
 variant, its cycles on each target GPU. A variant that is not in it is listed and not compared, and so is one
 that nothing draws any more: `--update-baseline` adds and removes them. A baseline written by another version of the
-Mali Offline Compiler is "not comparable", a warning: the versions count differently, so write it again.
+Mali Offline Compiler is "not comparable", a warning: the versions count differently, so write it again. So is a GPU
+whose Device Tier changed since: it draws other variants.
 
 ## In code
 

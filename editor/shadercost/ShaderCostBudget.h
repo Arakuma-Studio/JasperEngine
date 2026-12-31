@@ -42,6 +42,7 @@ namespace jasperengine::editor::shadercost {
     struct BudgetCheck {
         std::string metric;
         std::string gpu;
+        std::string tier;                       // of the phones with it, whose variants were measured: "low"
         double limit = 0.0;
         BudgetState state = BudgetState::Unchecked;
         std::optional<double> value;            // the worst shader's, or the frame's; of what is known
@@ -66,8 +67,10 @@ namespace jasperengine::editor::shadercost {
         uint32_t sceneId = 0;
     };
 
+    // One scene as the phones of one device tier draw it: a scene is there once for each tier with a GPU to measure
     struct SceneBudget {
         uint32_t sceneId = 0;
+        std::string tier;                       // "low", "" when it was not measured
         std::string name;
         std::string path;                       // project-relative, "" when it was never saved
         bool camera = false;                    // without one it draws no frame of its own

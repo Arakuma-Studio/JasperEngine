@@ -117,10 +117,10 @@ namespace {
             std::vector<std::string> failed;
             std::set<std::string> seen;
             for (const SceneBudget& scene : report.scenes) {
-                addToBaseline(now, scene.report);
+                addToBaseline(now, scene.report, scene.tier);
                 if (!scene.problem.empty()) failed.push_back(scene.name + " (" + scene.problem + ")");
                 for (const ShaderCostEntry& entry : scene.report.shaders) {
-                    if (!seen.insert(entry.shader).second) continue;
+                    if (!seen.insert(scene.tier + " " + entry.shader).second) continue;   // of these GPUs
                     std::string why = entry.error.message;
                     for (const ShaderCostEntry::Failure& failure : entry.failures)
                         if (why.empty() && failure.stage == CostStage::Fragment) why = failure.gpu + ": " + failure.error.message;
@@ -154,6 +154,9 @@ namespace {
                               change.percent(), tolerance, change.basis == CostBasis::Total ? ", all of its code" : "");
                 add("error", "shader-cost-regression", change.shader + text, fileOf(report, change.shader), nextFor(report, change.shader));
             }
+            if (!comparison.otherTiers.empty())
+                add("warning", "shader-baseline-not-comparable", "not comparable: a device of another tier draws other variants. Not compared: " +
+                    namesText(comparison.otherTiers), kBaselineFile, rewrite());
             if (!comparison.newGpus.empty())
                 add("info", "shader-baseline-new", "not in the baseline, so nothing was compared on " + namesText(comparison.newGpus), kBaselineFile, rewrite());
             if (!comparison.added.empty())
@@ -164,7 +167,7 @@ namespace {
                 add("info", "shader-baseline-gone", "in the baseline, and no target GPU now, so not compared: " + namesText(comparison.goneGpus), kBaselineFile, rewrite());
             if (!comparison.gone.empty() && failed.empty())
                 add("info", "shader-baseline-gone", "in the baseline, and drawn by no scene of the build now: " + namesText(comparison.gone), kBaselineFile, rewrite());
-            say(std::to_string(now.shaders.size() - comparison.added.size()) + " variants compared with the baseline");
+            say(std::to_string(comparison.compared) + " costs compared with the baseline");
         }
 
         static const BudgetSubject* subjectOf(const BudgetReport& report, const std::string& variant) {

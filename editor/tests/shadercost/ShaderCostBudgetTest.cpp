@@ -10,6 +10,7 @@
 #include "TempDir.h"
 #include "asset/AssetTypes.h"
 #include "command/type/CreateEntityCmd.h"
+#include "device/Device.h"
 #include "jobs/JobSystem.h"
 #include "pool/ShaderPool.h"
 #include "project/ProjectSettings.h"
@@ -166,6 +167,7 @@ TEST(ShaderCostBaseline, RisesOverTheTolerance) {
     const auto baseline = [](double cycles) {
         ShaderCostBaseline made;
         made.toolVersion = "2026.7.0";
+        made.tiers["Mali-G57"] = "low";
         made.shaders["mesh:Ult"]["Mali-G57"] = {cycles, cycles * 2.0};
         return made;
     };
@@ -182,6 +184,12 @@ TEST(ShaderCostBaseline, RisesOverTheTolerance) {
     const BaselineComparison foreign = compareBaseline(before, other, 5.0);
     EXPECT_FALSE(foreign.comparable);
     EXPECT_TRUE(foreign.rises.empty()) << "another malioc counts otherwise";
+    other = baseline(99.0);
+    other.tiers["Mali-G57"] = "medium";
+    const BaselineComparison tier = compareBaseline(before, other, 5.0);
+    EXPECT_TRUE(tier.rises.empty()) << "another tier draws other variants";
+    EXPECT_EQ(tier.compared, 0u);
+    EXPECT_EQ(tier.otherTiers, std::vector<std::string>{"Mali-G57 (medium, low in the baseline)"});
 
     // a loop malioc cannot bound now: all of the code against all of the code, 20 before
     ShaderCostBaseline loop = before;
@@ -195,6 +203,7 @@ TEST(ShaderCostBaseline, RisesOverTheTolerance) {
 
     ShaderCostBaseline renamed;
     renamed.toolVersion = before.toolVersion;
+    renamed.tiers = {{"Mali-G57", "low"}, {"Mali-G52", "low"}};
     renamed.shaders["mesh:Uv1"] = {{"Mali-G57", {90.0, 90.0}}, {"Mali-G52", {1.0, 1.0}}};
     const BaselineComparison changed = compareBaseline(before, renamed, 5.0);
     EXPECT_TRUE(changed.rises.empty());
@@ -213,9 +222,14 @@ TEST(ShaderCostBaseline, RisesOverTheTolerance) {
     partial.shaders["mesh:Ult"]["Mali-G52"] = {1.0, 1.0};
     EXPECT_EQ(compareBaseline(renamed, partial, 5.0).uncompared, std::vector<std::string>());
     partial.shaders["mesh:Uv1"].erase("Mali-G57");
+    partial.tiers.erase("Mali-G57");
     EXPECT_EQ(compareBaseline(renamed, partial, 5.0).goneGpus, std::vector<std::string>{"Mali-G57"});
     partial.shaders["mesh:Ult"]["Mali-G57"] = {1.0, 1.0};
-    EXPECT_EQ(compareBaseline(renamed, partial, 5.0).uncompared, std::vector<std::string>{"mesh:Uv1 on Mali-G57"});
+    partial.tiers["Mali-G57"] = "low";
+    const BaselineComparison some = compareBaseline(renamed, partial, 5.0);
+    EXPECT_EQ(some.gone, std::vector<std::string>{"mesh:Uv1 on Mali-G57"});
+    EXPECT_EQ(some.added, std::vector<std::string>{"mesh:Ult"});
+    EXPECT_EQ(some.compared, 1u) << "mesh:Uv1 on Mali-G52";
 }
 
 TEST(ShaderCostBaseline, TextIsStableAndReadBack) {
@@ -223,19 +237,23 @@ TEST(ShaderCostBaseline, TextIsStableAndReadBack) {
     baseline.tool = "Mali Offline Compiler";
     baseline.toolVersion = "2026.7.0";
     EXPECT_EQ(baselineText(baseline), "{\n  \"version\": 1,\n  \"tool\": \"Mali Offline Compiler\",\n  \"tool_version\": \"2026.7.0\",\n"
-                                      "  \"unit\": \"cycles per pixel, fragment stage\",\n  \"shaders\": {}\n}\n");
+                                      "  \"unit\": \"cycles per pixel, fragment stage\",\n  \"tiers\": {},\n  \"shaders\": {}\n}\n");
+    baseline.tiers = {{"Mali-G57", "low"}, {"Mali-G52", "low"}};
     baseline.shaders["mesh:Uv1"]["Mali-G57"] = {std::nullopt, 2.5};
     baseline.shaders["mesh:Ult"] = {{"Mali-G57", {1.5, 1.75}}, {"Mali-G52", {3.0, 3.0}}};
     const std::string text = baselineText(baseline);
+    EXPECT_TRUE(contains(text, "  \"tiers\": {\"Mali-G52\": \"low\", \"Mali-G57\": \"low\"},\n")) << text;
     EXPECT_TRUE(contains(text, "    \"mesh:Ult\": {\"Mali-G52\": {\"longest\": 3.0, \"total\": 3.0}, \"Mali-G57\": {\"longest\": 1.5, \"total\": 1.75}},\n"
                                "    \"mesh:Uv1\": {\"Mali-G57\": {\"longest\": null, \"total\": 2.5}}\n")) << text;
     ShaderCostBaseline read;
     std::string error;
     ASSERT_TRUE(parseBaseline(text, read, error)) << error;
     EXPECT_EQ(read, baseline);
-    for (const char* damaged : {"", "[]", "{\"version\": 2, \"tool_version\": \"1\", \"shaders\": {}}", "{\"version\": 1, \"shaders\": {}}",
-                                "{\"version\": 1, \"tool_version\": \"1\", \"shaders\": {\"a\": {\"Mali-G57\": {\"longest\": \"3\"}}}}",
-                                "{\"version\": 1, \"tool_version\": \"1\", \"shaders\": {\"a\": {\"Mali-G57\": {}}}}"}) {
+    for (const char* damaged : {"", "[]", "{\"version\": 2, \"tool_version\": \"1\", \"tiers\": {}, \"shaders\": {}}", "{\"version\": 1, \"shaders\": {}}",
+                                "{\"version\": 1, \"tool_version\": \"1\", \"shaders\": {}}",
+                                "{\"version\": 1, \"tool_version\": \"1\", \"tiers\": {}, \"shaders\": {\"a\": {\"Mali-G57\": {\"longest\": 3}}}}",
+                                "{\"version\": 1, \"tool_version\": \"1\", \"tiers\": {\"Mali-G57\": \"low\"}, \"shaders\": {\"a\": {\"Mali-G57\": {\"longest\": \"3\"}}}}",
+                                "{\"version\": 1, \"tool_version\": \"1\", \"tiers\": {\"Mali-G57\": \"low\"}, \"shaders\": {\"a\": {\"Mali-G57\": {}}}}"}) {
         EXPECT_FALSE(parseBaseline(damaged, read, error)) << damaged;
         EXPECT_FALSE(error.empty());
         EXPECT_TRUE(read.shaders.empty()) << "nothing of a damaged file is used";
@@ -271,7 +289,7 @@ namespace {
             return detection;
         }
         bool listGpus(const ToolInstall&, std::vector<std::string>& gpus, CostError&) override {
-            gpus = {"Mali-G52", "Mali-G57"};
+            gpus = {"Mali-G52", "Mali-G57", "Mali-G615"};
             return true;
         }
         bool analyze(const ToolInstall& install, CostStage stage, const std::string& source, const std::string& gpu, const jobs::CancelToken*,
@@ -443,6 +461,44 @@ TEST_F(ShaderCostBudgetRunTest, ClosedScenesAreMeasuredAndUnloaded) {
     EXPECT_TRUE(cancelled.scenes.empty());
 }
 
+// A phone's tier decides which variants it draws: each GPU's limit is held to its own
+TEST_F(ShaderCostBudgetRunTest, EachDeviceTierIsMeasuredForItsGpus) {
+    std::vector<TargetGpu> gpus{{"Mali-G57", true}, {"Mali-G615", false}, {"Mali-G52", false}};
+    for (TargetGpu& gpu : gpus) gpu.maxShaderCycles = 8.0;
+    BudgetRequest request;
+    request.scenes = {scene};
+    request.gpus = gpus;
+    const BudgetReport report = runBudgets(&project, request, *service);
+    ASSERT_EQ(report.scenes.size(), 2u);
+    const std::vector<std::pair<std::string, std::vector<std::string>>> wanted{{"low", {"Mali-G57", "Mali-G52"}}, {"medium", {"Mali-G615"}}};
+    for (size_t i = 0; i < 2; i++) {
+        const SceneBudget& budget = report.scenes[i];
+        EXPECT_EQ(budget.tier, wanted[i].first);
+        ASSERT_TRUE(budget.targets.tier);
+        EXPECT_EQ(DeviceNames::tier(budget.targets.tier->tier), wanted[i].first) << "the variants are of that tier";
+        ASSERT_EQ(budget.checks.size(), wanted[i].second.size());
+        for (size_t c = 0; c < budget.checks.size(); c++) {
+            EXPECT_EQ(budget.checks[c].gpu, wanted[i].second[c]);
+            EXPECT_EQ(budget.checks[c].tier, wanted[i].first);
+            EXPECT_EQ(budget.checks[c].state, BudgetState::Over);
+        }
+    }
+
+    // a game that plays as another device draws that one's variants: no pass for these phones
+    Device::setTier(DeviceTier::High);
+    const BudgetReport playing = runBudgets(&project, request, *service);
+    Device::resetTier();
+    ASSERT_EQ(playing.scenes.size(), 2u);
+    for (const SceneBudget& budget : playing.scenes)
+        for (const BudgetCheck& budgetCheck : budget.checks) {
+            EXPECT_EQ(budgetCheck.state, BudgetState::Unchecked);
+            EXPECT_TRUE(contains(budgetCheck.problem, "as a high device")) << budgetCheck.problem;
+        }
+
+    check(true);
+    EXPECT_TRUE(contains(dir.read(std::string("game/") + kBaselineFile), "\"Mali-G57\": \"low\", \"Mali-G615\": \"medium\"")) << dir.read(std::string("game/") + kBaselineFile);
+}
+
 TEST_F(ShaderCostBudgetRunTest, ASceneWithoutACameraHasNoFrameOfItsOwn) {
     limit("Mali-G57", 0.0, 5.0);
     const auto unchecked = [this]() {
@@ -491,7 +547,7 @@ TEST_F(ShaderCostBudgetRunTest, BaselineInTheProject) {
     EXPECT_EQ(codes(check()), (Codes{"info shader-cost-skipped", "warning shader-baseline-not-comparable"}));
     tool.version = "2026.7.0";
     lookAgain();
-    dir.write(file, "{\"version\": 1, \"tool_version\": \"2026.7.0\", \"shaders\": {\"mesh:Gone\": {\"Mali-G57\": {\"longest\": 1, \"total\": 1}}}}");
+    dir.write(file, "{\"version\": 1, \"tool_version\": \"2026.7.0\", \"tiers\": {\"Mali-G57\": \"low\"}, \"shaders\": {\"mesh:Gone\": {\"Mali-G57\": {\"longest\": 1, \"total\": 1}}}}");
     EXPECT_EQ(codes(check()), (Codes{"info shader-baseline-gone", "info shader-baseline-new", "info shader-cost-skipped"}));
     dir.write(file, "{\"version\": 1");
     EXPECT_EQ(codes(check()), (Codes{"error shader-baseline-invalid", "info shader-cost-skipped"}));

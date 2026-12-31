@@ -36,21 +36,15 @@ namespace {
         return true;
     }
 
-    std::set<std::string> gpusOf(const ShaderCostBaseline& baseline) {
-        std::set<std::string> gpus;
-        for (const auto& [shader, costs] : baseline.shaders)
-            for (const auto& [gpu, cost] : costs) gpus.insert(gpu);
-        return gpus;
-    }
-
 }
 
-void addToBaseline(ShaderCostBaseline& baseline, const ShaderCostReport& report) {
+void addToBaseline(ShaderCostBaseline& baseline, const ShaderCostReport& report, const std::string& tier) {
     if (report.tool) baseline.toolVersion = report.tool->version;
     for (const ShaderCostEntry& entry : report.shaders) {
         for (const ShaderStageCost& cost : entry.costs) {
             if (cost.stage != CostStage::Fragment || !cost.cost()) continue;
             baseline.tool = cost.tool;
+            baseline.tiers[cost.gpu] = tier;
             baseline.shaders[entry.shader][cost.gpu] = {rounded(cost.cost(CostBasis::Longest)), rounded(cost.cost(CostBasis::Total))};
         }
     }
@@ -58,8 +52,14 @@ void addToBaseline(ShaderCostBaseline& baseline, const ShaderCostReport& report)
 
 std::string baselineText(const ShaderCostBaseline& baseline) {
     std::string text = "{\n  \"version\": " + std::to_string(kBaselineVersion) + ",\n  \"tool\": " + json(baseline.tool).dump() +
-                       ",\n  \"tool_version\": " + json(baseline.toolVersion).dump() + ",\n  \"unit\": \"cycles per pixel, fragment stage\",\n  \"shaders\": {";
-    const char* separator = "\n";
+                       ",\n  \"tool_version\": " + json(baseline.toolVersion).dump() + ",\n  \"unit\": \"cycles per pixel, fragment stage\",\n  \"tiers\": {";
+    const char* separator = "";
+    for (const auto& [gpu, tier] : baseline.tiers) {
+        text += separator + json(gpu).dump() + ": " + json(tier).dump();
+        separator = ", ";
+    }
+    text += "},\n  \"shaders\": {";
+    separator = "\n";
     for (const auto& [shader, costs] : baseline.shaders) {
         text += separator + ("    " + json(shader).dump()) + ": {";
         const char* comma = "";
@@ -86,6 +86,11 @@ bool parseBaseline(const std::string& text, ShaderCostBaseline& baseline, std::s
     if (root["version"].get<int64_t>() != kBaselineVersion) return damaged("its version is " + root["version"].dump() + ", this editor reads version " + std::to_string(kBaselineVersion));
     if (!root.contains("tool_version") || !root["tool_version"].is_string() || !root.contains("shaders") || !root["shaders"].is_object())
         return damaged("tool_version or shaders is missing");
+    if (!root.contains("tiers") || !root["tiers"].is_object()) return damaged("tiers is missing");
+    for (const auto& [gpu, tier] : root["tiers"].items()) {
+        if (!tier.is_string()) return damaged("the tier of " + gpu + " is not a name");
+        baseline.tiers[gpu] = tier.get<std::string>();
+    }
     if (root.contains("tool") && root["tool"].is_string()) baseline.tool = root["tool"].get<std::string>();
     baseline.toolVersion = root["tool_version"].get<std::string>();
     for (const auto& [shader, gpus] : root["shaders"].items()) {
@@ -94,6 +99,7 @@ bool parseBaseline(const std::string& text, ShaderCostBaseline& baseline, std::s
             BaselineCost cost;
             if (!costs.is_object() || !readCycles(costs, "longest", cost.longest) || !readCycles(costs, "total", cost.total) || (!cost.longest && !cost.total))
                 return damaged("\"" + shader + "\" on " + gpu + " is not {longest, total} in cycles");
+            if (!baseline.tiers.count(gpu)) return damaged("tiers does not name " + gpu);
             baseline.shaders[shader][gpu] = cost;
         }
     }
@@ -112,24 +118,41 @@ BaselineComparison compareBaseline(const ShaderCostBaseline& before, const Shade
     BaselineComparison comparison;
     comparison.comparable = before.toolVersion == now.toolVersion;
     if (!comparison.comparable) return comparison;
-    const std::set<std::string> knownGpus = gpusOf(before);
-    const std::set<std::string> measuredGpus = gpusOf(now);
-    for (const std::string& gpu : measuredGpus)
-        if (!knownGpus.count(gpu)) comparison.newGpus.push_back(gpu);
-    for (const std::string& gpu : knownGpus)
-        if (!measuredGpus.count(gpu)) comparison.goneGpus.push_back(gpu);
+    std::set<std::string> gpus;   // the ones to compare
+    for (const auto& [gpu, tier] : now.tiers) {
+        const auto known = before.tiers.find(gpu);
+        if (known == before.tiers.end()) comparison.newGpus.push_back(gpu);
+        else if (known->second != tier) comparison.otherTiers.push_back(gpu + " (" + tier + ", " + known->second + " in the baseline)");
+        else gpus.insert(gpu);
+    }
+    for (const auto& [gpu, tier] : before.tiers)
+        if (!now.tiers.count(gpu)) comparison.goneGpus.push_back(gpu);
+
+    // variants only one side has: whole ones by their name, the others with their GPU
+    const auto onlyIn = [&gpus](const ShaderCostBaseline& one, const ShaderCostBaseline& other, std::vector<std::string>& names) {
+        for (const auto& [shader, costs] : one.shaders) {
+            const auto known = other.shaders.find(shader);
+            bool whole = true;
+            std::vector<std::string> missing;
+            for (const auto& [gpu, cost] : costs) {
+                if (!gpus.count(gpu)) continue;
+                if (known != other.shaders.end() && known->second.count(gpu)) whole = false;
+                else missing.push_back(shader + " on " + gpu);
+            }
+            if (missing.empty()) continue;
+            if (whole) names.push_back(shader);
+            else names.insert(names.end(), missing.begin(), missing.end());
+        }
+    };
+    onlyIn(now, before, comparison.added);
+    onlyIn(before, now, comparison.gone);
+
     for (const auto& [shader, costs] : now.shaders) {
         const auto known = before.shaders.find(shader);
-        if (known == before.shaders.end()) {
-            comparison.added.push_back(shader);
-            continue;
-        }
+        if (known == before.shaders.end()) continue;
         for (const auto& [gpu, cost] : costs) {
             const auto old = known->second.find(gpu);
-            if (old == known->second.end()) {
-                if (knownGpus.count(gpu)) comparison.uncompared.push_back(shader + " on " + gpu);
-                continue;
-            }
+            if (!gpus.count(gpu) || old == known->second.end()) continue;
             const bool longest = cost.longest && old->second.longest;
             const std::optional<double>& was = longest ? old->second.longest : old->second.total;
             const std::optional<double>& is = longest ? cost.longest : cost.total;
@@ -137,14 +160,11 @@ BaselineComparison compareBaseline(const ShaderCostBaseline& before, const Shade
                 comparison.uncompared.push_back(shader + " on " + gpu);
                 continue;
             }
+            comparison.compared++;
             if (*is > *was * (1.0 + maxRegression / 100.0) + kSameCycles)
                 comparison.rises.push_back({shader, gpu, *was, *is, longest ? CostBasis::Longest : CostBasis::Total});
         }
-        for (const auto& [gpu, cost] : known->second)
-            if (measuredGpus.count(gpu) && !costs.count(gpu)) comparison.uncompared.push_back(shader + " on " + gpu);
     }
-    for (const auto& [shader, costs] : before.shaders)
-        if (!now.shaders.count(shader)) comparison.gone.push_back(shader);
     std::stable_sort(comparison.rises.begin(), comparison.rises.end(), [](const BaselineChange& a, const BaselineChange& b) { return a.percent() > b.percent(); });
     return comparison;
 }
