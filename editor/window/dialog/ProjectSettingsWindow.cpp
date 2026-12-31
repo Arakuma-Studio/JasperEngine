@@ -688,8 +688,8 @@ static void drawShaderCostGpus(Project* project) {
                       "quality.shader_cost.gpus.max_shader_cycles." + std::to_string(i));
             limitCell("##maxFrame", gpus[i].maxFrameCycles,
                       "The most cycles a frame may cost per screen pixel, every shader it draws added up; 0 is no limit.\n"
-                      "What the GPU has, at best: its clock x its shader cores / (pixels x target FPS). A Mali-G57 MC2 at\n"
-                      "950 MHz drawing 1920 x 1080 at 60 FPS: 950,000,000 x 2 / (2,073,600 x 60) = 15. Stay well under it:\n"
+                      "What the GPU has, at best: its clock x its shader cores / (pixels x target FPS). A Mali-G57 MC2 at "
+                      "950 MHz drawing 1920 x 1080 at 60 FPS: 950,000,000 x 2 / (2,073,600 x 60) = 15. Stay well under it: "
                       "vertices, memory and heat take their part.",
                       "quality.shader_cost.gpus.max_frame_cycles." + std::to_string(i));
             ImGui::TableNextColumn();
