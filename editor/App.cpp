@@ -3105,6 +3105,11 @@ void editor::App::setup() {
     ScriptStatus::get().followBuilds();
     ScriptReloadService::get().attach(&project);
     checkEditorEngineFingerprint();
+#if JASPERENGINE_TERRAIN_WORLD
+    // Terrain Worlds open their asset folder, not a player's cooked world.bin. Before the first frame:
+    // its main-thread tasks may be an agent's call that makes one
+    installTerrainWorldHost(&project);
+#endif
 
     // The window layout is the project's working layout (.jasperengine/user/layout.yaml), or
     // without a saved project editor_layout_v2.ini next to settings.yaml: LayoutManager reads
@@ -5040,14 +5045,7 @@ void editor::App::engineRender(){
     TerrainMapPersistence::get().update();
 #if JASPERENGINE_TERRAIN_WORLD
     // T4: the worlds' pump (an idle editor runs no engine frame) and their tiles' debounce (R31)
-    {
-        static bool hostInstalled = false;
-        if (!hostInstalled) {
-            installTerrainWorldHost(&project);
-            hostInstalled = true;
-        }
-        updateTerrainWorlds(project, TerrainMapPersistence::clockSeconds());
-    }
+    updateTerrainWorlds(project, TerrainMapPersistence::clockSeconds());
 #endif
     // the title says when the scene shown did not load completely (its tab does too)
     {

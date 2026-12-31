@@ -533,7 +533,13 @@ namespace jasperengine::savegame {
             appendString(metadata.platform, platformName());
             if (options.hasMeta && options.meta.size() > MAX_METADATA_BYTES)
                 return makeError(SaveErrorCode::TooLarge, "meta of " + std::to_string(options.meta.size()) + " bytes is above 4 KiB");
+            if (const std::string& game = platformConfig().userDataId; !game.empty()) appendString(metadata.game, game);
             std::string metadataBytes = buildMetadata(metadata);
+            if (metadataBytes.size() > MAX_METADATA_BYTES && !metadata.game.empty()){
+                // the game's own meta comes first
+                metadata.game.clear();
+                metadataBytes = buildMetadata(metadata);
+            }
             if (metadataBytes.size() > MAX_METADATA_BYTES)
                 return makeError(SaveErrorCode::TooLarge, "meta and requires of " + std::to_string(metadataBytes.size()) + " bytes are above 4 KiB");
 
