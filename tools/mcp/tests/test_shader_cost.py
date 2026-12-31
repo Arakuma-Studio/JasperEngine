@@ -17,6 +17,7 @@ import tarfile
 
 import harness
 from harness import Editor, tool_meta
+from PIL import Image
 
 CI = True
 EDITOR = {"create": True, "name": "ShaderCost"}
@@ -275,6 +276,8 @@ async def test_compare_reply_and_committed(ed: Editor):
     seen = await ed.call_raw("analyze_shader", {"shader": "shaders/Kept", "compare_to": reply.value["before_snapshot"]}, timeout=600)
     if seen.value.get("status") != "running":
         ed.check_eq((len(seen.images), seen.text[:5]), (1, "keep:"), "with a picture of the worst view")
+        picture = Image.open(io.BytesIO(seen.images[0][0])).convert("RGB")
+        ed.check_eq(len({picture.getpixel((x, 40)) for x in range(4, 44, 4)}), 1, "the whole shape: what is around it has no stripes")
 
 
 async def test_compare_in_a_scene(ed: Editor):

@@ -24,6 +24,7 @@
 #include "texture/Framebuffer.h"
 #include "texture/TextureData.h"
 #include "texture/TexturePrepare.h"
+#include "util/Angle.h"
 #include "util/CameraTextureLink.h"
 
 #include <algorithm>
@@ -142,7 +143,8 @@ namespace {
             if (normals) mesh.buffer.addVector3(AttributeType::NORMAL, vertex.normal);
             if (tangents) mesh.buffer.addVector4(AttributeType::TANGENT, Vector4(vertex.tangent.x, vertex.tangent.y, vertex.tangent.z, 1.0f));
             // from white to a colour: a tint is a common thing to simplify
-            const Vector3 tint(1.0f - 0.6f * vertex.uv.x, 1.0f - 0.5f * vertex.uv.y, 0.5f + 0.5f * vertex.uv.x);
+            // (u goes to 2 on the sphere, and a negative colour is a NaN once it is encoded)
+            const Vector3 tint(1.0f - 0.3f * vertex.uv.x, 1.0f - 0.5f * vertex.uv.y, 0.4f + 0.3f * vertex.uv.x);
             if (color4) mesh.buffer.addVector4(AttributeType::COLOR, Vector4(tint.x, tint.y, tint.z, 1.0f));
             else if (color3) mesh.buffer.addVector3(AttributeType::COLOR, tint);
         }
@@ -352,7 +354,7 @@ ShaderPreviewScene::ShaderPreviewScene(Project* project, ShaderKey key, const st
     d.camera = std::make_unique<Camera>(d.scene);
     d.camera->setType(CameraType::CAMERA_PERSPECTIVE);
     d.camera->setAutoResize(false);
-    d.camera->setPerspective(0.7853982f, 1.0f, 0.1f, 50.0f);
+    d.camera->setPerspective(Angle::degToDefault(45.0f), 1.0f, 0.1f, 50.0f);
     d.camera->setPosition(0.0f, 0.0f, 3.0f);
     d.camera->setTarget(0.0f, 0.0f, 0.0f);
     d.scene->setCamera(d.camera.get());
