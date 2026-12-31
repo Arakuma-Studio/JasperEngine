@@ -108,6 +108,8 @@ namespace jasperengine { namespace test {
         std::string getLuaPath() override;        // TestPaths::assetDir
         std::string getShaderPath() override;     // <binary>/shaders (empty: runtime compilation)
         bool isUserDataLoaded() override;
+        bool editorPlay = false;                  // what isEditor() answers: the editor's Play
+        bool isEditor() override { return editorPlay; }
 
         void platformLog(const int type, const char* fmt, va_list args) override;
 

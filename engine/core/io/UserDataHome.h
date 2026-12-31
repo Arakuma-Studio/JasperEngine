@@ -1,0 +1,50 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+#pragma once
+
+// Where a compiled desktop game keeps its data:// (docs/saved-data.md, "Platforms and folders"): the per-user
+// folder named after its id. The game's prebuilt builds save in the folder they are started in, always, and ask
+// nothing here. While the per-user folder has no saves/, the slots those builds left are copied to a folder
+// beside it, which one rename then makes saves/: they are all there or none is, and then the next start tries
+// again. The old folder is only read.
+
+#include "Export.h"
+
+#include <filesystem>
+#include <string>
+
+namespace jasperengine::userdata {
+
+    struct Places {
+        // The game's id (PlatformConfig::userDataId), which its slots name
+        std::string id;
+        std::filesystem::path perUser;
+        // The folder the game is started in, and what data:// is called there
+        std::filesystem::path start = ".";
+        // The folder that holds the game (beside a macOS .app): saves there are this game's. In another
+        // start folder (a home folder) only the slots that name this game are
+        std::filesystem::path game;
+    };
+
+    // What data:// is, before anything reads it: the per-user folder (the start folder only when that cannot be
+    // made), with the older slots and settings when they could be copied. Logs nothing: report() does
+    JASPERENGINE_API std::filesystem::path open(const Places& places);
+    // Logs what open() had to say, once the log has its file (System::installLogSinks)
+    JASPERENGINE_API void report();
+    // The platform layers' call in a compiled game: its id, the per-user folder of that name ("" when the user
+    // has none) and Places::game. Returns the path of data://, "." for the start folder. All paths are UTF-8
+    JASPERENGINE_API std::string openForGame(const std::string& id, const std::string& folder, const std::string& gameFolder);
+    // Whether that name directly below data:// is a player's saves or what open() keeps beside them: in a
+    // build's folder, somebody played there (a release leaves it out)
+    JASPERENGINE_API bool isPlayerData(const std::string& name);
+
+    // <per-user folder>/... Notes that nothing but a deletion by hand makes matter:
+    // saves/ was there, so a player who deletes all of it gets no old slots again
+    constexpr const char* SAVES_MARKER = ".jasperengine-saves";
+    // UserSettings.xml was looked for once. Every compiled build makes it, those of older engines too
+    constexpr const char* SETTINGS_MARKER = ".jasperengine-migrated";
+    // Slots on their way to saves/, in a folder of this name and a unique end
+    constexpr const char* INCOMING = ".jasperengine-incoming-";
+
+}

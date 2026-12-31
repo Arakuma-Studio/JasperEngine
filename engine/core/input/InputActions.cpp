@@ -835,18 +835,14 @@ namespace {
     }
 
     // the family the names follow: the map's pad, else the pad last used, else the first connected
-    GamepadFamily padFamily(int id){
-        return InputSchemeTracker::familyOf(Input::getGamepadName(id));
-    }
-
     GamepadFamily displayFamily(int gamepad){
         if (gamepad >= 0 && Input::isGamepadConnected(gamepad))
-            return padFamily(gamepad);
+            return InputSchemeTracker::familyOfPad(gamepad);
         const int last = InputSchemeTracker::getLastGamepad();
         if (last >= 0 && Input::isGamepadConnected(last))
-            return padFamily(last);
+            return InputSchemeTracker::familyOfPad(last);
         if (Input::numGamepads() > 0)
-            return padFamily(Input::getGamepadId(0));
+            return InputSchemeTracker::familyOfPad(Input::getGamepadId(0));
         return GamepadFamily::Generic;
     }
 

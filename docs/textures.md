@@ -238,7 +238,8 @@ Each platform's packaging carries its family only: native builds drop the other 
 they copy the assets, the web's `--preload-file` excludes them, Android's Gradle project syncs the
 assets without `desktop` and `web`, and the Xcode workspace's targets remove the families their
 platform does not load (`tools/textures/xcode_add_texture_libs.py`). An Android manifest
-declares `GL_KHR_texture_compression_astc_ldr` unless the ETC2 fallback is on.
+declares `GL_KHR_texture_compression_astc_ldr` unless the ETC2 fallback is on. A build without the
+fallback says so in its notes, with how many textures ship in ASTC alone and their size.
 
 ## Measurements
 

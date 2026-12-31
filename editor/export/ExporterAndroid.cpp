@@ -345,7 +345,10 @@ bool editor::Exporter::selectAndroidEngineLibraries() {
     setProgress("Choosing the engine libraries...", 0.2f);
     for (const std::string& abi : androidAbis) {
         request.arch = EngineLibrary::androidArch(abi);
-        EngineLibrarySelection selection = EngineLibrary::select(request, environment);
+        const bool doubted = !shaderCompilerDoubt.empty();
+        EngineLibrarySelection selection = selectLibrary(request, environment);
+        // (every ABI has the same modules)
+        if (doubted && shaderCompilerDoubt.empty() && !androidEngineLibraries.empty()) return selectAndroidEngineLibraries();
         AndroidAbiEngineLibrary chosen;
         chosen.abi = abi;
         if (config.engineLibrary == EngineLibraryMode::Prebuilt && selection.use != EngineLibraryUse::Prebuilt) {
@@ -383,6 +386,7 @@ bool editor::Exporter::selectAndroidEngineLibraries() {
                 else error = "installed " + selection.id + ", but this editor does not take it (another version)";
             }
             if (selection.dir.empty()) {
+                if (dropShaderCompiler("the engine library " + selection.id + " could not be installed")) return selectAndroidEngineLibraries();
                 if (config.engineLibrary == EngineLibraryMode::Prebuilt) {
                     setError("the prebuilt engine library " + selection.id + " could not be installed: " + error);
                     return false;
