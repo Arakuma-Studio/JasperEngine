@@ -659,6 +659,21 @@ Rml::Mesh HtmlInputElement::themeRadioMesh(Rml::Vector2f size, float featherUnit
     return mesh;
 }
 
+void HtmlInputElement::OnContextChange(){
+    Rml::ElementFormControlInput::OnContextChange();
+    // everything the old context's render manager made: made again when next drawn
+    themeImage = decorators::Image();
+    themeXml.clear();
+    themeGeometry.Clear();
+    themeTexture = Rml::Texture();
+    themeMesh.Release();
+    image = decorators::Image();
+    imageLoaded = false;
+    imageDirty = true;
+    imageGeometry.Clear();
+    imageTexture = Rml::Texture();
+}
+
 void HtmlInputElement::renderTheme(){
     Rml::RenderManager* renderManager = GetRenderManager();
     const Rml::Box& box = GetBox();
