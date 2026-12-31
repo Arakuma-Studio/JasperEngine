@@ -45,6 +45,10 @@ namespace jasperengine {
         static void adopt(Display* display, int screen, Window window);
         static void destroy();
 
+        // The room a window has on the primary monitor, without the desktop's panels when it tells
+        // them (_NET_WORKAREA), in pixels; 0 x 0 without a display
+        static void availableArea(int& width, int& height);
+
         static Display* display();
         static int screen();
         static Window handle();

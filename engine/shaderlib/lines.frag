@@ -26,6 +26,13 @@ out vec4 g_finalColor;
     uniform sampler u_base_smp;
 #endif
 
+// a textured line whose colour nothing reads while it is linear: the texture is tinted
+// display-encoded, without its decode
+#if defined(HAS_TEXTURE) && !defined(USE_POST_COLOR)
+    #define UNLIT_ENCODED_TINT
+    #include "includes/srgb_tint.glsl"
+#endif
+
 vec4 getLineColor(){
     vec4 color = lineVertexColor();
 
@@ -37,10 +44,16 @@ vec4 getLineColor(){
 }
 
 void main() {
-    vec4 color = getLineColor();
+    #ifdef UNLIT_ENCODED_TINT
+        vec4 color = tintToSRGB(texture(sampler2D(u_baseTexture, u_base_smp), lineUV()), lineVertexColor());
+    #else
+        vec4 color = getLineColor();
+    #endif
 
     #ifdef USE_POST_COLOR
         g_finalColor = postColorEncodeBlended(color);
+    #elif defined(UNLIT_ENCODED_TINT)
+        g_finalColor = color;
     #else
         g_finalColor = (vec4(linearTosRGB(color.rgb), color.a));
     #endif

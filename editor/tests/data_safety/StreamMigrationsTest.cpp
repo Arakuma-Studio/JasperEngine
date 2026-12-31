@@ -12,6 +12,8 @@
 #include "pool/ShaderPool.h"
 #include "support/EditorTestSupport.h"
 #include "component/TextComponent.h"
+#include "device/DeviceSettings.h"
+#include "mcp/McpValues.h"
 #include "model/ModelImportSettings.h"
 #include "reflect/Reflect.h"
 #include "registry/SortingLayers.h"
@@ -467,15 +469,15 @@ TEST(StreamMigrations, ProjectV1KeepsPerspectiveSort){
     YAML::Node root = YAML::LoadFile(jasperengine::editor::test::fixture("migrations/project-v1-sort.yaml").string());
     const MigrationResult result = StreamMigrations::migrate(DocumentKind::Project, root);
     EXPECT_EQ(result.versionRead, 1);
-    EXPECT_EQ(result.versionCurrent, 2);
+    EXPECT_EQ(result.versionCurrent, 3);
     EXPECT_TRUE(result.migrated());
-    EXPECT_EQ(root["formatVersion"].as<int>(), 2);
+    EXPECT_EQ(root["formatVersion"].as<int>(), 3);
     ASSERT_TRUE(root["transparencySortMode"]);
     TransparencySortMode mode = TransparencySortMode::DEFAULT;
     EXPECT_TRUE(SortingLayers::transparencySortModeFromToken(root["transparencySortMode"].as<std::string>(), mode));
     EXPECT_EQ(mode, TransparencySortMode::PERSPECTIVE);
     EXPECT_EQ(root["sortingLayers"].size(), 2u);
-    EXPECT_EQ(result.log.lines.size(), 2u);
+    EXPECT_EQ(result.log.lines.size(), 3u) << "the sort mode, the submesh order and the device tiers";
     ASSERT_TRUE(root["mesh"]["fbxSubmeshOrder"]);
     ModelProjectSettings meshSettings;
     decodeModelProjectSettings(root["mesh"], meshSettings);
@@ -490,12 +492,39 @@ TEST(StreamMigrations, ProjectV1KeepsPerspectiveSort){
     EXPECT_EQ(axis["mesh"]["fbxSubmeshOrder"].as<std::string>(), "used_materials");
 
     YAML::Node current = YAML::Load("{formatVersion: 2, name: B}");
-    EXPECT_FALSE(StreamMigrations::migrate(DocumentKind::Project, current).migrated());
+    StreamMigrations::migrate(DocumentKind::Project, current);
     EXPECT_FALSE(current["transparencySortMode"]);
     EXPECT_FALSE(current["mesh"]);
     decodeModelProjectSettings(current["mesh"], meshSettings);
     EXPECT_EQ(meshSettings.fbxSubmeshOrder, FbxSubmeshOrder::MaterialSlots);
     EXPECT_FALSE(encodeModelProjectSettings(meshSettings)["fbxSubmeshOrder"]) << "the default is not written";
+}
+
+// A project of format 2 was saved while the Low and Medium device tiers and Mobile's thermal response
+// cut quality by default: the cells it wrote, the one it cleared (null) and the response it turned off
+// mean the same, the ones it left out are off now, and the load says so
+TEST(StreamMigrations, ProjectV2KeepsItsOwnDeviceCells){
+    YAML::Node root = YAML::LoadFile(jasperengine::editor::test::fixture("migrations/project-v2-device-tiers.yaml").string());
+    const std::string device = YAML::Dump(root["device"]);
+    const MigrationResult result = StreamMigrations::migrate(DocumentKind::Project, root);
+    EXPECT_EQ(result.versionRead, 2);
+    EXPECT_EQ(root["formatVersion"].as<int>(), 3);
+    EXPECT_EQ(YAML::Dump(root["device"]), device) << "nothing to convert";
+    ASSERT_EQ(result.log.lines.size(), 1u);
+    EXPECT_NE(result.log.lines[0].find("Device Tiers"), std::string::npos) << result.log.lines[0];
+
+    DeviceSettings settings;
+    std::string error;
+    ASSERT_TRUE(DeviceSettings::fromJson(mcp::McpValues::yamlToJson(root["device"]).dump(), settings, error)) << error;
+    const DeviceTierOverrides& low = settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low);
+    EXPECT_EQ(low.get(DeviceOverride::RenderScale), std::optional<float>(0.6f));
+    EXPECT_FALSE(low.get(DeviceOverride::SSAO).has_value());
+    EXPECT_FALSE(low.get(DeviceOverride::ShadowQuality).has_value());
+    EXPECT_TRUE(settings.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).empty());
+    EXPECT_FALSE(settings.thermalResponse[(size_t)DevicePlatformGroup::Mobile]);
+
+    YAML::Node current = YAML::Load("{formatVersion: 3, name: B}");
+    EXPECT_FALSE(StreamMigrations::migrate(DocumentKind::Project, current).migrated());
 }
 
 TEST(StreamMigrations, SceneV9ToV10KeepsTheCameraRenderMode){

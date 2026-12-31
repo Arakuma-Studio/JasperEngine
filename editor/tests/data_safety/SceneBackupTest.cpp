@@ -18,7 +18,15 @@
 
 #include "json.hpp"
 
-#if !defined(_WIN32)
+#include <ctime>
+
+#if defined(_WIN32)
+    #ifndef NOMINMAX
+        #define NOMINMAX
+    #endif
+    #include <windows.h>
+#else
+    #include <signal.h>
     #include <sys/wait.h>
     #include <unistd.h>
 #endif
@@ -44,13 +52,56 @@ namespace {
 #endif
     }
 
-    // A backup as a session with `pid` left it
-    void plantBackup(const fs::path& project, const fs::path& source, const std::string& bytes, const std::string& baseSha1, int64_t pid) {
-        ASSERT_TRUE(SceneBackups::write(project, BackupKind::Scene, source, 0, bytes, baseSha1, 1));
-        const fs::path sidecar = SceneBackups::sidecarPath(SceneBackups::backupPath(project, BackupKind::Scene, source));
-        nlohmann::json json = nlohmann::json::parse(TestTempDir::read(sidecar));
-        json["pid"] = pid;
-        TestTempDir::write(sidecar, json.dump(2));
+    // A process that runs and wrote nothing, until the end of the test
+    class RunningProcess {
+    public:
+        RunningProcess() {
+#if defined(_WIN32)
+            wchar_t self[MAX_PATH] = {};
+            ::GetModuleFileNameW(nullptr, self, MAX_PATH);
+            STARTUPINFOW startup{};
+            startup.cb = sizeof(startup);
+            if (::CreateProcessW(self, nullptr, nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, nullptr, &startup, &process)) pid = process.dwProcessId;
+#else
+            const pid_t child = ::fork();
+            if (child == 0) {
+                for (;;) ::pause();
+            }
+            // (kill(-1) would reach every process of the user)
+            if (child > 0) pid = child;
+#endif
+        }
+        ~RunningProcess() {
+#if defined(_WIN32)
+            if (!process.hProcess) return;
+            ::TerminateProcess(process.hProcess, 0);
+            ::CloseHandle(process.hThread);
+            ::CloseHandle(process.hProcess);
+#else
+            if (pid <= 0) return;
+            ::kill((pid_t)pid, SIGKILL);
+            ::waitpid((pid_t)pid, nullptr, 0);
+#endif
+        }
+        int64_t pid = 0;
+
+    private:
+#if defined(_WIN32)
+        PROCESS_INFORMATION process{};
+#endif
+    };
+
+    // A backup as another session, `pid`, left it (not SceneBackups::write: this run did not write it).
+    // pidStart empty: an older editor's, which has only the number
+    void plantBackup(const fs::path& project, const fs::path& source, const std::string& bytes, const std::string& baseSha1, int64_t pid,
+                     const std::string& pidStart = "a-boot-before-this-one 4711", BackupKind kind = BackupKind::Scene, uint32_t sceneId = 0) {
+        const fs::path backup = SceneBackups::backupPath(project, kind, source, sceneId);
+        nlohmann::json json = {{"source", source.generic_string()}, {"base_sha1", baseSha1}, {"saved_at", "2026-12-30T10:00:00"},
+                               {"saved_at_epoch", (int64_t)std::time(nullptr)}, {"format_version", 1}, {"pid", pid}};
+        if (!pidStart.empty()) json["pid_start"] = pidStart;
+        if (kind == BackupKind::Untitled) json["scene_id"] = sceneId;
+        TestTempDir::write(backup, bytes);
+        TestTempDir::write(SceneBackups::sidecarPath(backup), json.dump(2));
     }
 
 }
@@ -82,7 +133,7 @@ TEST(SceneBackup, ScanUsableStaleNone) {
     EXPECT_EQ(SceneBackups::scan(project, source).status, BackupStatus::Usable);
 
     // its writer still runs (this process): not offered, not touched
-    plantBackup(project, source, edited, base, io::currentProcessId());
+    ASSERT_TRUE(SceneBackups::write(project, BackupKind::Scene, source, 0, edited, base, 1));
     EXPECT_EQ(SceneBackups::scan(project, source).status, BackupStatus::None);
     EXPECT_TRUE(fs::exists(SceneBackups::backupPath(project, BackupKind::Scene, source)));
 
@@ -138,10 +189,60 @@ TEST(SceneBackup, CleanCloseRemovesOwnBackupsOnly) {
     ASSERT_TRUE(SceneBackups::write(project, BackupKind::Untitled, {}, 77, "u\n", "", 1));
     plantBackup(project, "B.scene", "b2\n", DocumentFiles::sha1("b\n"), deadPid());
 
-    EXPECT_EQ(SceneBackups::removeOwnedBy(project, io::currentProcessId()), 2u);
+    EXPECT_EQ(SceneBackups::removeWrittenByThisRun(project), 2u);
     std::vector<SceneBackupInfo> left = SceneBackups::list(project);
     ASSERT_EQ(left.size(), 1u);
     EXPECT_EQ(left[0].source, fs::path("B.scene"));
+}
+
+// The number of an editor that is gone (a power loss, a crash) belongs to another process by now, as
+// numbers start again with the system: its backup is offered all the same
+TEST(SceneBackup, ANumberTakenByAnotherProcessDoesNotHideABackup) {
+    TestTempDir dir("backups");
+    const fs::path project = dir.path();
+    const fs::path source = "Main.scene";
+    TestTempDir::write(project / source, "a: 1\n");
+    const std::string base = DocumentFiles::sha1("a: 1\n");
+    const RunningProcess other;
+    ASSERT_TRUE(io::isProcessRunning(other.pid));
+
+    plantBackup(project, source, "a: 2\n", base, other.pid);
+    EXPECT_EQ(SceneBackups::scan(project, source).status, BackupStatus::Usable);
+    ASSERT_EQ(SceneBackups::list(project).size(), 1u);
+    EXPECT_EQ(SceneBackups::list(project)[0].status, BackupStatus::Usable);
+    plantBackup(project, {}, "name: Untitled\n", "", other.pid, "a-boot-before-this-one 4711", BackupKind::Untitled, 42);
+    EXPECT_EQ(SceneBackups::orphanedUntitled(project).size(), 1u);
+
+    // the editor that wrote it is really open: its unsaved work is not offered
+    const std::string started = io::processStartId(other.pid);
+    ASSERT_FALSE(started.empty());
+    plantBackup(project, source, "a: 2\n", base, other.pid, started);
+    plantBackup(project, {}, "name: Untitled\n", "", other.pid, started, BackupKind::Untitled, 42);
+    EXPECT_EQ(SceneBackups::scan(project, source).status, BackupStatus::None);
+    EXPECT_TRUE(SceneBackups::orphanedUntitled(project).empty());
+    // an older editor's backup says only the number, which runs
+    plantBackup(project, source, "a: 2\n", base, other.pid, "");
+    EXPECT_EQ(SceneBackups::scan(project, source).status, BackupStatus::None);
+    EXPECT_TRUE(fs::exists(SceneBackups::backupPath(project, BackupKind::Scene, source)));
+}
+
+// A crashed editor had the number this one got. Its backup is offered, and a clean close leaves it: only
+// what this run wrote goes
+TEST(SceneBackup, ACleanCloseKeepsACrashedEditorsBackupWithOurNumber) {
+    TestTempDir dir("backups");
+    const fs::path project = dir.path();
+    TestTempDir::write(project / "A.scene", "a\n");
+    TestTempDir::write(project / "B.scene", "b\n");
+    TestTempDir::write(project / "C.scene", "c\n");
+    plantBackup(project, "A.scene", "a2\n", DocumentFiles::sha1("a\n"), io::currentProcessId());
+    plantBackup(project, "B.scene", "b2\n", DocumentFiles::sha1("b\n"), io::currentProcessId(), "");
+    ASSERT_TRUE(SceneBackups::write(project, BackupKind::Scene, "C.scene", 0, "c2\n", DocumentFiles::sha1("c\n"), 1));
+
+    EXPECT_EQ(SceneBackups::scan(project, "A.scene").status, BackupStatus::Usable);
+    EXPECT_EQ(SceneBackups::removeWrittenByThisRun(project), 1u);
+    EXPECT_FALSE(fs::exists(SceneBackups::backupPath(project, BackupKind::Scene, "C.scene")));
+    EXPECT_EQ(SceneBackups::scan(project, "A.scene").status, BackupStatus::Usable);
+    EXPECT_EQ(SceneBackups::scan(project, "B.scene").status, BackupStatus::Usable);
 }
 
 TEST(SceneBackup, UntitledOfDeadSessionsAreOffered) {
