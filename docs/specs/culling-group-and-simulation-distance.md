@@ -160,7 +160,7 @@ All read from the code (not run) unless marked inferred:
 
 - **R10 Component.** `SimulationCullingComponent` (Inspector "Simulation Culling"), fields and defaults:
   `enabled` (true), `simulationDistance` (64 m), `reducedRateDistance` (0 = no reduced band),
-  `reducedUpdateInterval` (4 frames, 2..60), `hysteresis` (2 m), `boundsRadius` (0 = automatic: the radius of
+  `reducedUpdateInterval` (4 frames, 2..60), `reducedUpdateSeconds` (0 = the frames; else seconds of game time, the same rate at any frame rate), `hysteresis` (2 m), `boundsRadius` (0 = automatic: the radius of
   the GameObject's rendered or collider bounds when it starts, else 0.5 m), `simulateWhenVisible` (true),
   `freezeWhenGroundNotLoaded` (true), `cullScripts` (true), `cullAnimator` (true), `cullPhysics` (true).
   Runtime read-only: `state` (Full, Reduced, Culled), `reason` (none, distance, ground_not_loaded),
@@ -194,7 +194,8 @@ All read from the code (not run) unless marked inferred:
     in the broad phase (others collide with it and queries find it); kinematic and static bodies are
     untouched; resuming restores the motion type and the saved velocities and wakes the body.
 - **R15 What Reduced does.** Scripts' `onUpdate` and `onPostUpdate` run on one frame in
-  `reducedUpdateInterval`, on frames where `(frameCount + entity) % interval == 0` (spreading the load);
+  `reducedUpdateInterval`, on frames where `(frameCount + entity) % interval == 0` (spreading the load), or once each
+  `reducedUpdateSeconds` of game time when that is above 0;
   inside them `Engine.deltatime` (and C++ `Engine::getScriptDeltatime`) is the scaled time since that
   GameObject's previous reduced call (hit stop still applies on top); `onFixedUpdate`, the Animator and bodies
   are unchanged. Entering Full or Reduced resets the accumulator.

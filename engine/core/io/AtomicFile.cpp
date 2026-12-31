@@ -910,8 +910,13 @@ bool isProcessRunning(int64_t pid){
 #else
     if (::kill((pid_t)pid, 0) == 0)
         return true;
+#if defined(__ANDROID__)
+    // another app's process: every process that writes this app's files has this app's user
+    return false;
+#else
     // another user's process, or one a sandbox hides: it exists
     return errno == EPERM;
+#endif
 #endif
 }
 

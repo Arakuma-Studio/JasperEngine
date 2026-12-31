@@ -33,6 +33,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <typeinfo>
 
 #if defined(__EMSCRIPTEN__)
     #include <emscripten.h>
@@ -50,6 +51,10 @@
     #include <link.h>
     #include <elf.h>
     #include <csignal>
+#endif
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+    #include <cxxabi.h>
 #endif
 
 using namespace jasperengine;
@@ -91,6 +96,8 @@ namespace je_crash_common {
         std::string buildId;
         bool abnormalPrevious = false;
         std::string previousSession;
+        // the ended sessions this start found: nobody has seen them yet, so its cleanup spares them
+        std::set<std::string> found;
         crash::ReportHook hook;
         bool hookAnr = false;
         std::set<std::string> delivered;
@@ -455,6 +462,7 @@ namespace je_crash_common {
     std::string markerText(const Common& c, std::time_t started) {
         nlohmann::json marker = {
             {"pid", io::currentProcessId()},
+            {"pid_start", io::processStartId(io::currentProcessId())},
             {"started", isoUtc(started)},
             {"version", c.version},
             {"product", c.product},
@@ -512,8 +520,9 @@ namespace je_crash_common {
             }
             const int64_t pid = marker.value("pid", int64_t(0));
             const std::string session = marker.value("session", std::string());
-            // another instance sharing this root is still running (a pid reused by us is not)
-            if (pid != self && io::isProcessRunning(pid)) continue;
+            // another instance sharing this root is still running. Another process with its number is not
+            // it: after a restart of the device many old numbers are taken again
+            if (pid != self && io::writerState(pid, marker.value("pid_start", std::string()), sessionTime(session)) != io::WriterState::Gone) continue;
             if (!session.empty() && session.find_first_of("/\\.") == std::string::npos) {
                 const fs::path folder = c.reportsDir / session;
                 std::error_code folderError;
@@ -523,6 +532,7 @@ namespace je_crash_common {
                     options.durability = io::Durability::Cache;
                     io::writeFileAtomic(folder / "session.json", marker.dump(2) + "\n", options);
                 }
+                c.found.insert(session);
                 if (newest.empty() || session > newest) newest = session;
             }
             std::error_code removeError;
@@ -578,10 +588,24 @@ namespace je_crash_common {
 
     std::terminate_handler previousTerminate = nullptr;
 
+    // "uncaught std::runtime_error: <what>"
+    void nameException(char* out, size_t capacity, const char* type, const char* what) {
+        out[0] = 0;
+        size_t n = crash::detail::appendText(out, capacity, 0, "uncaught ");
+        n = crash::detail::appendTypeName(out, capacity, n, type);
+        if (what[0]) {
+            n = crash::detail::appendText(out, capacity, n, ": ");
+            crash::detail::appendText(out, capacity, n, what);
+        }
+    }
+
     void onTerminate() {
         CrashState& s = crash::detail::state();
         char reason[sizeof(s.pendingReason)];
         std::snprintf(reason, sizeof(reason), "std::terminate with no active exception");
+        // what formatHeadline keeps of a reason: the type and the start of the text
+        char message[200];
+        copyText(message, sizeof(message), reason);
         // Rethrowing is what names the exception. A throw that finds no handler calls terminate
         // before unwinding, so the abort's backtrace still reaches the throw site.
         if (std::exception_ptr active = std::current_exception()) {
@@ -589,13 +613,18 @@ namespace je_crash_common {
                 std::rethrow_exception(active);
             } catch (const std::exception& e) {
                 std::snprintf(reason, sizeof(reason), "unhandled exception: %s", e.what());
+                nameException(message, sizeof(message), typeid(e).name(), e.what());
             } catch (...) {
                 std::snprintf(reason, sizeof(reason), "unhandled exception of unknown type");
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+                if (const std::type_info* type = abi::__cxa_current_exception_type()) nameException(message, sizeof(message), type->name(), "");
+#endif
             }
         }
         if (!s.pendingReasonSet.exchange(true)) {
             copyText(s.pendingReason, sizeof(s.pendingReason), reason);
         }
+        crash::detail::terminateMessage(message);
         // a handler installed before ours (the editor's) still writes its part, then aborts
         if (previousTerminate && previousTerminate != onTerminate) previousTerminate();
         std::abort();
@@ -1369,6 +1398,7 @@ namespace jasperengine::diag::crash {
         std::vector<Folder> folders;
         std::error_code ec;
         const std::string current = je_crash_common::common().session;
+        const std::set<std::string>& found = je_crash_common::common().found;
         for (fs::directory_iterator it(reportsDir, ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code typeError;
             const std::string name = it->path().filename().string();
@@ -1384,7 +1414,7 @@ namespace jasperengine::diag::crash {
         uint64_t total = 0;
         for (size_t i = 0; i < folders.size(); i++) {
             const Folder& folder = folders[i];
-            if (folder.name == current) {
+            if (folder.name == current || found.count(folder.name)) {
                 total += folder.bytes;
                 continue;
             }

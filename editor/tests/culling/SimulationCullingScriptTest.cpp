@@ -164,6 +164,43 @@ TEST_F(SimulationCullingScriptTest, ReducedBandAccumulatesDelta) {
     EXPECT_NE(number("calls[" + std::to_string(a) + "][1][1]") % 4, number("calls[" + std::to_string(b) + "][1][1]") % 4);
 }
 
+// Reduced Update Seconds: as many calls a second at any frame rate, each with the time since the last;
+// a frame longer than it calls once; a GameObject and its neighbours on different frames
+TEST_F(SimulationCullingScriptTest, ReducedSecondsAreTheSameAtAnyFrameRate) {
+    writeScript("Seconds",
+        "local M = {}\n"
+        "function M:init() calls[self.entity] = {n = 0, post = 0, time = 0, frames = {}}\n"
+        "  RegisterEngineEvent(self, 'onUpdate'); RegisterEngineEvent(self, 'onPostUpdate') end\n"
+        "function M:onUpdate() local c = calls[self.entity]; c.n = c.n + 1; c.time = c.time + Engine.deltatime\n"
+        "  c.frames[#c.frames + 1] = Engine.frameCount end\n"
+        "function M:onPostUpdate() local c = calls[self.entity]; c.post = c.post + 1 end\n"
+        "return M\n");
+    const Entity a = culledObject("A", Vector3(0, 0, 50), 100.0f, 20.0f);
+    const Entity b = culledObject("B", Vector3(0, 0, 51), 100.0f, 20.0f);
+    for (Entity e : {a, b}) {
+        culling(e).reducedUpdateSeconds = 0.1f;
+        addScript(scene, e, "Seconds");
+    }
+    lua("calls = {}");
+    start();
+    for (const int fps : {5, 20, 30, 60, 240}) {
+        Engine::setFixedDeltatime(1.0 / fps);
+        frames(2);
+        ASSERT_EQ(culling(a).state, SimulationState::Reduced);
+        lua("for _, c in pairs(calls) do c.n, c.post, c.time, c.frames = 0, 0, 0, {} end");
+        frames(4 * fps);
+        for (Entity e : {a, b}) {
+            const std::string c = "calls[" + std::to_string(e) + "]";
+            EXPECT_NEAR(number(c + ".n"), fps < 10 ? 4 * fps : 40, 1) << fps << " fps";
+            EXPECT_EQ(number(c + ".post"), number(c + ".n")) << "the same frames as onUpdate";
+            EXPECT_NEAR(std::stod(lua("return string.format('%.6f', " + c + ".time)")), 4.0, 0.21) << fps << " fps";
+        }
+        if (fps == 60) {
+            EXPECT_NE(number("calls[" + std::to_string(a) + "].frames[1]"), number("calls[" + std::to_string(b) + "].frames[1]"));
+        }
+    }
+}
+
 // AC12: one message per transition into and out of Culled, none between Reduced and Full,
 // disabled scripts included, in entity order
 TEST_F(SimulationCullingScriptTest, MessagesOncePerTransition) {

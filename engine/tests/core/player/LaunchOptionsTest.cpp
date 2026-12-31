@@ -7,6 +7,7 @@
 #include "player/PlayerLaunch.h"
 #include "player/LaunchOptions.h"
 #include "player/RunControl.h"
+#include "player/StartError.h"
 #include "PlatformConfig.h"
 #include "TempDir.h"
 
@@ -185,6 +186,43 @@ TEST(LaunchOptions, LaunchAppliesThemToThePlatform) {
     EXPECT_TRUE(RunControl::isActive());
     EXPECT_EQ(launch({"--bogus"}, ParseMode::Strict), EXIT_BAD_ARGUMENTS);
     RunControl::reset();
+    platformConfig() = saved;
+}
+
+// What a player who double-clicked the game is told when it cannot start: the reasons under the
+// advice, and nothing in a run nobody watches
+TEST(LaunchOptions, AWatchedStartKeepsItsErrorsForTheMessageBox) {
+    const PlatformConfig saved = platformConfig();
+    const auto missingContent = [](const LaunchOptions&) {
+        for (int i = 1; i <= 7; i++) StartError::addf("Error: file %d is missing", i);
+        StartError::setAdvice("Install it again.");
+        return static_cast<int>(EXIT_CONTENT_MISMATCH);
+    };
+    const auto messageOf = [&](const std::vector<std::string>& args) {
+        StartError::reset();
+        setGameConfigurator(missingContent);
+        EXPECT_EQ(launch(args, ParseMode::Strict), EXIT_CONTENT_MISMATCH);
+        setGameConfigurator(nullptr);
+        RunControl::reset();
+        return StartError::message();
+    };
+    EXPECT_EQ(messageOf({}),
+              "The game could not start. Install it again.\n\nfile 1 is missing\nfile 2 is missing\nfile 3 is missing\nfile 4 is missing\n"
+              "file 5 is missing\n(2 more)");
+    EXPECT_NE(messageOf({"--resolution", "640x360"}), "") << "a player's own launch options";
+    for (const std::vector<std::string>& args : std::vector<std::vector<std::string>>{
+             {"--headless"}, {"--quit-after", "2"}, {"--verify-content"}, {"--input-script", "a.input.json"}, {"--remote-console", "0123456789abcdef"}})
+        EXPECT_EQ(messageOf(args), "") << args[0] << ": a box would stop a run nobody watches";
+
+    // once the game runs, what fails is no start error
+    StartError::reset();
+    StartError::setWatched(true);
+    StartError::add("early");
+    StartError::started();
+    StartError::setWatched(true);
+    StartError::add("late");
+    EXPECT_EQ(StartError::message(), "");
+    StartError::reset();
     platformConfig() = saved;
 }
 
