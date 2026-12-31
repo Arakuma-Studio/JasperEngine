@@ -4,12 +4,12 @@
 #ifndef ANDROID_LIFECYCLE_WAITS_H
 #define ANDROID_LIFECYCLE_WAITS_H
 
-// The waits of Android's UI thread on the game's thread when the game leaves the screen, with a time
-// limit. The glue (android_native_app_glue.c) waits without one in onNativeWindowDestroyed, onStop and
-// onSaveInstanceState, which Android calls one after another in one message of the UI thread. The game
-// reads its commands between two frames, so a long frame held the UI thread for all its length, and Android
-// raises an ANR after 5 s of it (#1365). Templates on the glue's android_app, without Android headers, so the core
-// tests run them on any host.
+// The waits of Android's UI thread on the game's thread when the game leaves the screen or its activity
+// is destroyed, with a time limit. The glue (android_native_app_glue.c) waits without one in
+// onNativeWindowDestroyed, onStop, onSaveInstanceState and onDestroy, which Android calls one after
+// another in one message of the UI thread. The game reads its commands between two frames, so a long
+// frame held the UI thread for all its length, and Android raises an ANR after 5 s of it (#1365).
+// Templates on the glue's android_app, without Android headers, so the core tests run them on any host.
 
 #include <cerrno>
 #include <chrono>
@@ -21,7 +21,7 @@
 
 namespace jasperengine::android {
 
-// Each of the three waits. Together they stay under those 5 s.
+// Each of these waits. Together they stay under those 5 s.
 inline constexpr std::chrono::milliseconds LIFECYCLE_WAIT_LIMIT{1000};
 
 // The glue's mutex, held by the UI thread.
@@ -102,6 +102,23 @@ bool saveState(App* app, int8_t save, std::chrono::milliseconds limit, Give give
         app->savedStateSize = 0;
     }
     return true;
+}
+
+// onDestroy: asks the game's thread to end its run. False when it has not ended in time: the glue's
+// android_app stays its until it has (waitForRunEnd), and only then may the glue free it.
+template <typename App>
+bool endRun(App* app, int8_t destroy, std::chrono::milliseconds limit) {
+    GlueLock<App> lock(app);
+    postCommand(app, destroy);
+    return lock.waitUntil(limit, [app] { return app->destroyed != 0; });
+}
+
+// For any thread but Android's UI thread.
+template <typename App>
+void waitForRunEnd(App* app) {
+    GlueLock<App> lock(app);
+    while (!app->destroyed)
+        pthread_cond_wait(&app->cond, &app->mutex);
 }
 
 // AndroidMain.cpp: the windows endWindow() kept. The game's thread calls it once it has let its window go.

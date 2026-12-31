@@ -56,7 +56,7 @@ public class MainActivity extends GameActivity {
 	//   intent to the running game's plugins, brings the first one's task to the front and finishes in
 	//   onCreate: the running game goes on with its state.
 	// - the first one is finishing: the second WAITS, with no native side either, and recreates itself
-	//   once the first one's run has ended (its onDestroy has returned); its replacement starts the run.
+	//   once the first one's run has ended (runEnded); its replacement starts the run.
 	// Without the overrides below (a games-activity whose native entries differ: nativeFree() is false),
 	// a waiting instance keeps a native side that starts no engine (AndroidMain.cpp's pump) and the
 	// first one is finished. Main thread only.
@@ -70,6 +70,8 @@ public class MainActivity extends GameActivity {
 	private boolean noNativeSide;
 	// it yields to the running instance (finishes in onCreate)
 	private boolean yielding;
+	// its onDestroy did not wait for the end of its engine run (terminateNativeCode)
+	private boolean runEndsLater;
 
 	// The GameActivity native entries a native-free instance must keep from native code, all overridden
 	// below. Checked once a process against GameActivity's declared native methods
@@ -107,6 +109,9 @@ public class MainActivity extends GameActivity {
 	private static native boolean routeFieldKeyNative(View.OnKeyListener field, View view, int keyCode, KeyEvent event,
 			int action, int repeatCount);
 	private static native void imeVisibilityNative(boolean visible);
+	// the end of the engine run, with a time limit and without one (AndroidMain.cpp)
+	private static native boolean endRunNative(long handle);
+	private static native void waitForRunEndNative(long handle);
 	// _exit(0) (AndroidMain.cpp)
 	private static native void endProcessNative();
 
@@ -316,10 +321,14 @@ public class MainActivity extends GameActivity {
 			JasperNative.dispatchDestroy(this);
 			JasperPlatform.onDestroy(this);
 		}
-		// GameActivity's native onDestroy waits until this instance's native thread has returned:
-		// after it, the engine run of the owner has ended (AndroidMain.cpp)
 		super.onDestroy();
 		live.remove(this);
+		if (!runEndsLater) runEnded();
+	}
+
+	// This instance's native thread has returned and its native side is gone: the engine run of the
+	// owner has ended (AndroidMain.cpp)
+	private void runEnded() {
 		final boolean ranEngine = engineOwner == this;
 		if (ranEngine) {
 			engineOwner = null;
@@ -328,7 +337,7 @@ public class MainActivity extends GameActivity {
 		endProcessAfterQuit(ranEngine);
 	}
 
-	// After the engine run (super.onDestroy waited for it) and the plugins' onDestroy. Posted: the
+	// After the engine run (runEnded) and the plugins' onDestroy. Posted: the
 	// system hears of this destroy first, and a start already queued on the main thread (a relaunch
 	// that raced the quit) makes its instance first, which keeps the process
 	private void endProcessAfterQuit(final boolean ranEngine) {
@@ -403,7 +412,29 @@ public class MainActivity extends GameActivity {
 		return super.initializeNativeCode(internalDataDir, obbDir, externalDataDir, assetManager, savedState, config);
 	}
 	@Override protected String getDlError() { return noNativeSide ? "" : super.getDlError(); }
-	@Override protected void terminateNativeCode(long handle) { if (!noNativeSide) super.terminateNativeCode(handle); }
+	// GameActivity.onDestroy calls it, and it waits until this instance's native thread has returned. A game
+	// in its first scene's load reads the end only after it, so the UI thread would stand still for all of
+	// it (an ANR after 5 s). After a time limit onDestroy goes on, and the native side goes once the thread
+	// has returned; until then engineOwner keeps this instance, so no other one starts the engine.
+	@Override protected void terminateNativeCode(final long handle) {
+		if (noNativeSide) return;
+		if (handle == 0 || endRunNative(handle)) {
+			super.terminateNativeCode(handle);
+			return;
+		}
+		runEndsLater = true;
+		new Thread("JasperRunEnd") {
+			@Override public void run() {
+				waitForRunEndNative(handle);
+				new Handler(Looper.getMainLooper()).post(new Runnable() {
+					@Override public void run() {
+						MainActivity.super.terminateNativeCode(handle);
+						runEnded();
+					}
+				});
+			}
+		}.start();
+	}
 	@Override protected void onStartNative(long handle) { if (!noNativeSide) super.onStartNative(handle); }
 	@Override protected void onResumeNative(long handle) { if (!noNativeSide) super.onResumeNative(handle); }
 	@Override protected byte[] onSaveInstanceStateNative(long handle) { return noNativeSide ? null : super.onSaveInstanceStateNative(handle); }
