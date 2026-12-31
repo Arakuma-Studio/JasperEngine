@@ -157,7 +157,8 @@ double AudioSource::getPlaybackTime(){
     if (!soloud.isValidVoiceHandle(audio.handle)) return audio.playingTime;
     // the mixed position now, less its start delay and what the output still holds of it
     const double speed = (double)soloud.getRelativePlaySpeed(audio.handle);
-    double heard = soloud.getStreamPosition(audio.handle) - audio.mainDelayStream - AudioSystem::getOutputLatency() * speed;
+    double heard = soloud.getStreamPosition(audio.handle) - audio.mainDelayStream -
+                   (AudioSystem::getOutputLatency() + AudioSystem::getOutputOffset()) * speed;
     // just past a loop's wrap the speaker still plays the end of the loop
     const double loopPoint = soloud.getLoopPoint(audio.handle);
     if (heard < loopPoint && soloud.getLoopCount(audio.handle) > 0 && audio.length > loopPoint) heard += audio.length - loopPoint;

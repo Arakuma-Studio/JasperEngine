@@ -1518,7 +1518,11 @@ copies nothing holds drop; returns how many; a held clip goes at its release), `
 loadType])` (`AudioLoadState.*` of a clip in the cache: a preload turns Loaded or Failed by itself), `isOutputAvailable()` (false without an audio device: sounds still mix, meters still read),
 `getVoiceCount()`, `getDspTime()` (Unity's `AudioSettings.dspTime`: seconds mixed since the output opened, on every
 driver), `getOutputLatency()` (seconds from a mix to the speaker: the mixer's path to Master and the device's buffer as
-its backend reports it; 0 without a device but that path).
+its backend reports it; 0 without a device but that path), `getSystemLatency()` (seconds the system adds after
+it, a Bluetooth headset's 0.1 to 0.3 included, where the system says: iOS, Android 8.1 and later, most browsers; 0 elsewhere,
+and on Android for up to a second after the first call, which starts the measure),
+`outputOffset` (rw seconds, 0; -1 to 1: a player's calibration, which `AudioSource:getPlaybackTime()` takes off too; the
+game saves it, `PlayerPrefs`).
 
 ```lua run
 assert(AudioSystem.getDspTime() >= 0)
@@ -4991,7 +4995,9 @@ Rigidbody wrappers by index.
 36. **The fixed-step cap follows `Time.maximumDeltaTime`.** A long frame (up to
     `Time.maximumDeltaTime`) at time scale 1 runs all its fixed steps; the old cap of 100 steps a
     frame is now `ceil(maximumDeltaTime / fixedDeltaTime) + 1` (16 at 60 Hz), which a time scale does
-    not raise. A game at a high `Time.timeScale` that drops steps (`Time.droppedFixedSteps`) raises
+    not raise. The fastest time scale that drops no step is `maximumDeltaTime` x the frame rate: 7.5
+    at 30 fps, 15 at 60, so a fast-forward right on a fast device can leave physics behind animations
+    and timers on a slow one. A game that needs more (`Time.droppedFixedSteps` above 0) raises
     `Time.maximumDeltaTime`; `Time.maximumFixedStepsPerFrame` only lowers the cap.
 
 ## 7. Hot reload and editor scripts

@@ -24,7 +24,6 @@
 #include "external/IconsFontAwesome6.h"
 #include "search/SearchScorer.h"
 #include "settings/SettingsRegistry.h"
-#include "settings/SettingsSearch.h"
 #include "shortcuts/CommandCatalog.h"
 #include "util/EntityPath.h"
 #include "util/Responsive.h"
@@ -101,7 +100,7 @@ namespace {
         {"Mesh Optimization Audit", "window.meshAudit"}, {"Build Report", "window.buildReport"}, {"Crash Reports", "window.crashReports"}, {"Animation Statistics", "window.animationStatistics"},
         {"Sprite Preview", "window.spritePreview"}, {"Skinning Editor", "window.skinningEditor"}, {"Palette", "window.palette"}, {"Tile Palette", "window.tilePalette"},
         {"Tileset Editor", "window.tilesetEditor"}, {"Tile Rules", "window.tileRules"}, {"Title Designer", "window.titleDesigner"},
-        {"Localization Tables", "window.localizationTables"}, {"Dialogue", "window.dialogue"}, {"Test Runner", "window.testRunner"}, {"Scene Check", "window.sceneCheck"}, {"Vertex Paint", "window.vertexPaint"},
+        {"Localization Tables", "window.localizationTables"}, {"Dialogue", "window.dialogue"}, {"Test Runner", "window.testRunner"}, {"Scene Check", "window.sceneCheck"}, {"Device Preview", "window.devicePreview"}, {"Vertex Paint", "window.vertexPaint"},
     };
 
     // A label drawn with the matched ranges highlighted
@@ -369,17 +368,7 @@ bool SearchPalette::run(const SearchEntry& entry, bool alternate, CommandSource 
             break;
         }
         case SearchKind::Setting: {
-            const SettingRow* row = SettingsRegistry::get().find(entry.payload);
-            if (!row) return fail("No setting " + entry.payload + ".");
-            // the window at the row's page, scrolled to it, the row flashing
-            settingsui::requestReveal(row->key);
-            if (row->scope == SettingsScope::Project) {
-                app->getProjectSettingsWindow().open(project, row->page.c_str());
-            } else {
-                app->getEditorSettingsWindow().open(project);
-                const SettingsPage* page = SettingsRegistry::get().findPage(row->page);
-                app->getEditorSettingsWindow().showPage(page ? page->displayName() : row->page);
-            }
+            if (!app->showSetting(entry.payload)) return fail("No setting " + entry.payload + ".");
             break;
         }
         case SearchKind::GameObject: {
