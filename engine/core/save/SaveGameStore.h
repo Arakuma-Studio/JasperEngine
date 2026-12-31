@@ -127,9 +127,12 @@ namespace jasperengine::savegame {
         struct Delivery {
             std::vector<WriteCallback> callbacks;
             SaveError error;
+            std::string file;
         };
-        // A write reached the in-memory file system with `result` (ok)
-        void landed(std::vector<WriteCallback> callbacks, const SaveError& result);
+        // A write reached the in-memory file system as `file` with `result` (ok)
+        void landed(std::vector<WriteCallback> callbacks, const SaveError& result, std::string file);
+        // A sync does not keep that file, whoever asked for the sync: its own callbacks get the error
+        void refused(std::string file, std::string_view why);
         // A sync started: it covers every write landed until now
         void started(uint64_t sync);
         // That sync ended: the callbacks it covered, with its result
@@ -140,6 +143,7 @@ namespace jasperengine::savegame {
     private:
         std::vector<Delivery> unsynced;
         std::map<uint64_t, std::vector<Delivery>> syncing;
+        std::map<std::string, std::string> refusals;    // file -> why
     };
 
     // Runs the game's migrations on a slot's namespaces (data.info.version) up to `version`,
@@ -218,6 +222,8 @@ namespace jasperengine::savegame {
         // The web layer: files of the folder were replaced from outside (another tab's saves). Slots
         // are read again, and the next write is numbered after what is there now
         void filesChanged();
+        // The web layer: IndexedDB has another file in the place of this save
+        void fileRefused(std::string_view path, std::string_view why);
         // The web layer: an IndexedDB sync started, and that sync ended
         void fileSystemSyncStarted(uint64_t sync);
         void fileSystemSynced(uint64_t sync, bool ok, std::string_view errorName, std::string_view message);

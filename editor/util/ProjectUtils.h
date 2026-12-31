@@ -259,6 +259,9 @@ public:
                                             ShaderType shaderType,
                                             const std::string& desiredName);
 
+    // The name of the engine's entry files for a type a project can fork ("mesh": mesh.vert, mesh.frag; the vertex one of
+    // "postprocess" is fullscreen.vert); "" for the others
+    static std::string builtInShaderFile(ShaderType shaderType);
     // Plans a built-in shader fork without writing anything. targetDirRel must be a safe
     // project-relative directory and baseName the exact filename stem. Without includes
     // the entry points stay loose in it; with them the fork takes <targetDirRel>/<base>/,

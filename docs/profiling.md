@@ -143,6 +143,17 @@ jasperengine-editor call --project <dir> analyze_shader --entity Player
 jasperengine-editor call --project <dir> analyze_shader --scene scenes/Level.scene --gpus '["Mali-G57"]'
 ```
 
+To make a fork cheaper and know that it still looks the same, analyze it, change one thing, and compare
+with the `snapshot` id of the first answer (or with `engine`, what it was forked from, or `committed`):
+
+```sh
+jasperengine-editor call --project <dir> analyze_shader --shader shaders/water --compare_to <snapshot>
+```
+
+The answer is **keep** (cheaper, and the same picture on every view it drew), **review** (cheaper, but
+worse on another GPU or not fully checked) or **revert**, with the reasons, the cycles before and after,
+and the picture of the view that differs most. `restore_shader` puts a snapshot's files back.
+
 It exits 1 when the program is missing, with the setup steps. Shaders and results stay on the computer.
 
 ## In code
