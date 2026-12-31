@@ -113,8 +113,11 @@ BaselineComparison compareBaseline(const ShaderCostBaseline& before, const Shade
     comparison.comparable = before.toolVersion == now.toolVersion;
     if (!comparison.comparable) return comparison;
     const std::set<std::string> knownGpus = gpusOf(before);
-    for (const std::string& gpu : gpusOf(now))
+    const std::set<std::string> measuredGpus = gpusOf(now);
+    for (const std::string& gpu : measuredGpus)
         if (!knownGpus.count(gpu)) comparison.newGpus.push_back(gpu);
+    for (const std::string& gpu : knownGpus)
+        if (!measuredGpus.count(gpu)) comparison.goneGpus.push_back(gpu);
     for (const auto& [shader, costs] : now.shaders) {
         const auto known = before.shaders.find(shader);
         if (known == before.shaders.end()) {
@@ -123,14 +126,22 @@ BaselineComparison compareBaseline(const ShaderCostBaseline& before, const Shade
         }
         for (const auto& [gpu, cost] : costs) {
             const auto old = known->second.find(gpu);
-            if (old == known->second.end()) continue;
+            if (old == known->second.end()) {
+                if (knownGpus.count(gpu)) comparison.uncompared.push_back(shader + " on " + gpu);
+                continue;
+            }
             const bool longest = cost.longest && old->second.longest;
             const std::optional<double>& was = longest ? old->second.longest : old->second.total;
             const std::optional<double>& is = longest ? cost.longest : cost.total;
-            if (!was || !is) continue;
+            if (!was || !is) {
+                comparison.uncompared.push_back(shader + " on " + gpu);
+                continue;
+            }
             if (*is > *was * (1.0 + maxRegression / 100.0) + kSameCycles)
                 comparison.rises.push_back({shader, gpu, *was, *is, longest ? CostBasis::Longest : CostBasis::Total});
         }
+        for (const auto& [gpu, cost] : known->second)
+            if (measuredGpus.count(gpu) && !costs.count(gpu)) comparison.uncompared.push_back(shader + " on " + gpu);
     }
     for (const auto& [shader, costs] : before.shaders)
         if (!now.shaders.count(shader)) comparison.gone.push_back(shader);

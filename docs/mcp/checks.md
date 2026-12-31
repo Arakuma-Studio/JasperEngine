@@ -295,7 +295,7 @@ The CLI that bakes them is `jasperengine-editor bake-vat` (`--help`; `docs/verte
 | `shader-cost-regression` | error | a shader costs more than in the baseline, over the tolerance; the longest path is compared with the longest path, else all of the code with all of the code |
 | `shader-baseline-missing`, `shader-baseline-invalid` | error | `--max-regression` without a baseline; a damaged one |
 | `shader-baseline-not-comparable` | warning | the baseline is of another version of the Mali Offline Compiler: no shader was compared |
-| `shader-baseline-new`, `shader-baseline-gone` | info | variants with nothing to compare with; variants no scene of the build draws now |
+| `shader-baseline-new`, `shader-baseline-gone` | info | variants and GPUs with nothing to compare with; variants no scene of the build draws now, GPUs that are no target now |
 | `shader-cost-incomplete` | info | what a met limit leaves out |
 | `shader-cost-skipped` | info | no limit is set |
 

@@ -124,6 +124,8 @@ namespace {
                     std::string why = entry.error.message;
                     for (const ShaderCostEntry::Failure& failure : entry.failures)
                         if (why.empty() && failure.stage == CostStage::Fragment) why = failure.gpu + ": " + failure.error.message;
+                    for (const ShaderStageCost& cost : entry.costs)
+                        if (why.empty() && cost.stage == CostStage::Fragment && !cost.cost()) why = cost.gpu + ": malioc gave no cost for it";
                     if (!why.empty()) failed.push_back(entry.shader + " (" + why + ")");
                 }
             }
@@ -156,6 +158,10 @@ namespace {
                 add("info", "shader-baseline-new", "not in the baseline, so nothing was compared on " + namesText(comparison.newGpus), kBaselineFile, rewrite());
             if (!comparison.added.empty())
                 add("info", "shader-baseline-new", "not in the baseline, so not compared: " + namesText(comparison.added), kBaselineFile, rewrite());
+            if (!comparison.uncompared.empty())
+                add("info", "shader-baseline-new", "the baseline has no cost of the same kind, so not compared: " + namesText(comparison.uncompared), kBaselineFile, rewrite());
+            if (!comparison.goneGpus.empty())
+                add("info", "shader-baseline-gone", "in the baseline, and no target GPU now, so not compared: " + namesText(comparison.goneGpus), kBaselineFile, rewrite());
             if (!comparison.gone.empty() && failed.empty())
                 add("info", "shader-baseline-gone", "in the baseline, and drawn by no scene of the build now: " + namesText(comparison.gone), kBaselineFile, rewrite());
             say(std::to_string(now.shaders.size() - comparison.added.size()) + " variants compared with the baseline");

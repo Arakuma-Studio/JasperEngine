@@ -63,6 +63,8 @@ namespace jasperengine::editor::shadercost {
         std::vector<std::string> added;         // variants the baseline does not have: nothing to compare them with
         std::vector<std::string> gone;          // variants it has that nothing draws now
         std::vector<std::string> newGpus;       // measured, not in the baseline
+        std::vector<std::string> goneGpus;      // in the baseline, not measured now
+        std::vector<std::string> uncompared;    // "variant on GPU" that both have, without a cost of the same basis
     };
 
     // `maxRegression` in percent. Longest paths compare with longest paths, else all of the code with all of the code.

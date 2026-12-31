@@ -198,6 +198,21 @@ TEST(ShaderCostBaseline, RisesOverTheTolerance) {
     EXPECT_EQ(changed.added, std::vector<std::string>{"mesh:Uv1"});
     EXPECT_EQ(changed.gone, std::vector<std::string>{"mesh:Ult"});
     EXPECT_EQ(changed.newGpus, std::vector<std::string>{"Mali-G52"});
+    EXPECT_EQ(compareBaseline(renamed, baseline(1.0), 5.0).goneGpus, std::vector<std::string>{"Mali-G52"});
+
+    // no cost of the same kind on both sides: said, never a silent pass
+    ShaderCostBaseline bounded = before;
+    bounded.shaders["mesh:Ult"]["Mali-G57"] = {10.0, std::nullopt};
+    const BaselineComparison unlike = compareBaseline(bounded, loop, 5.0);
+    EXPECT_TRUE(unlike.rises.empty());
+    EXPECT_EQ(unlike.uncompared, std::vector<std::string>{"mesh:Ult on Mali-G57"});
+    ShaderCostBaseline partial = renamed;
+    partial.shaders["mesh:Ult"]["Mali-G52"] = {1.0, 1.0};
+    EXPECT_EQ(compareBaseline(renamed, partial, 5.0).uncompared, std::vector<std::string>());
+    partial.shaders["mesh:Uv1"].erase("Mali-G57");
+    EXPECT_EQ(compareBaseline(renamed, partial, 5.0).goneGpus, std::vector<std::string>{"Mali-G57"});
+    partial.shaders["mesh:Ult"]["Mali-G57"] = {1.0, 1.0};
+    EXPECT_EQ(compareBaseline(renamed, partial, 5.0).uncompared, std::vector<std::string>{"mesh:Uv1 on Mali-G57"});
 }
 
 TEST(ShaderCostBaseline, TextIsStableAndReadBack) {
