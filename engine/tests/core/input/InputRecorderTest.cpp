@@ -807,6 +807,22 @@ TEST_F(InputRecorderTest, SendInputParityEventsGiveTheSameSystemCalls){
     EXPECT_EQ(live, file);
 }
 
+TEST_F(InputRecorderTest, LuaStopSaysThatASessionIsNotKept){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    test::TestSystem::get().userDataKept = false;
+    const int status = luaL_dostring(L, R"(
+        assert(InputRecording.start() == true, "start")
+        local path, err = InputRecording.stop("data://input-recorder-test-not-kept.input.json")
+        assert(path == nil and err:find("is not stored", 1, true), tostring(path) .. " " .. tostring(err))
+        assert(File.exists("data://input-recorder-test-not-kept.input.json") == false, "no file")
+    )");
+    test::TestSystem::get().userDataKept = true;
+    EXPECT_EQ(status, LUA_OK) << (status == LUA_OK ? "" : lua_tostring(L, -1));
+    if (status != LUA_OK) lua_pop(L, 1);
+    EXPECT_FALSE(InputRecorder::isRecording());
+}
+
 // InputRecording.stop returns a path a script reads at once: the file is written before stop returns.
 // The Background lane is held so that no job could write it in between (main wrote it on a job: the
 // read in the same chunk found nothing, and test_lua_input_recording read it 10 frames later)

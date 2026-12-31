@@ -562,6 +562,17 @@ TEST_F(SaveGameStoreTest, DeleteStoresTheFileSystem){
     EXPECT_EQ(test::TestSystem::get().fileSystemSyncs, syncs + 1) << "the web's IndexedDB keeps the slot until a store";
 }
 
+// The web, when the player plays without the saves: the slot goes from the session, the stored one stays
+TEST_F(SaveGameStoreTest, DeleteAndFlushSayThatASessionIsNotKept){
+    ASSERT_TRUE(writeAndFlush("slot1", R"({"i":1})").ok());
+    test::TestSystem::get().userDataKept = false;
+    EXPECT_EQ(store.flush().code, savegame::SaveErrorCode::Unavailable);
+    EXPECT_EQ(store.remove("slot1").code, savegame::SaveErrorCode::Unavailable);
+    test::TestSystem::get().userDataKept = true;
+    EXPECT_FALSE(store.exists("slot1"));
+    EXPECT_TRUE(store.flush().ok());
+}
+
 // A delete never runs beside a write it could not wait for: that write would publish its
 // generation after the files went, and the slot would come back
 TEST_F(SaveGameStoreTest, DeleteWhileAWriteRunsIsRefused){

@@ -102,6 +102,8 @@ namespace jasperengine { namespace test {
         std::string getLuaPath() override;        // TestPaths::assetDir
         std::string getShaderPath() override;     // <binary>/shaders (empty: runtime compilation)
         bool isUserDataLoaded() override;
+        bool userDataKept = true;                 // false: the web, when the player plays without the saves
+        bool isUserDataKept() override { return userDataKept; }
 
         void platformLog(const int type, const char* fmt, va_list args) override;
 

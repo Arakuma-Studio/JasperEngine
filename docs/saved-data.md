@@ -168,7 +168,9 @@ or at once when the browser breaks the loading off (it is tried again every 2 s)
 without saving**, and says that nothing done in that session will be saved. That session stores nothing
 (SaveGame writes complete with `unavailable`) and takes nothing the storage answers later, so the two never
 mix and the saves are there at the next start. `File` and `Json` writes to `data://` return `nil` and why
-there, `System.syncFileSystem()` false; UserSettings can be read and set, and the changes end with the session. A page's own texts, or a translation, replace
+there, `System.syncFileSystem()` false; `SaveGame.delete` and `flush` return `false` with `unavailable`, and
+`InputRecording.stop` returns `nil` and why. UserSettings can be read and set, and downloads to `data://`
+(content bundles too) can be used; both end with the session. A page's own texts, or a translation, replace
 these (Head Include or Custom HTML Shell; the box is `#jasperengine-user-data`):
 `<script>window.jasperengine = {userDataText: {loading: "...", choice: "...", play: "..."}}</script>`.
 

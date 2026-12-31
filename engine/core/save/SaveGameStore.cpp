@@ -826,6 +826,14 @@ void flushForLifecycle(const char* when){
     storeInstance->flush({}, std::chrono::seconds(2), when);
 }
 
+namespace {
+    // the web, when the player plays without the saves: a write tells by its onComplete, a delete and a flush at once
+    SaveError keptError(){
+        if (!System::hasInstance() || System::instance().isUserDataKept()) return {};
+        return makeError(SaveErrorCode::Unavailable, "the player plays this session without the saved files: nothing of it is stored");
+    }
+}
+
 std::string slotFileName(std::string_view slot, uint64_t generation){
     return std::string(slot) + ".g" + std::to_string(generation) + ".jsave";
 }
@@ -1250,7 +1258,7 @@ SaveError SaveGameStore::remove(std::string_view slotName, std::chrono::millisec
     impl->changed();
     // the web: the files leave IndexedDB too, else the slot is back at the next start
     if (System::hasInstance()) System::instance().syncFileSystem();
-    return {};
+    return keptError();
 }
 
 SaveError SaveGameStore::backups(std::string_view slotName, std::vector<BackupInfo>& out){
@@ -1370,7 +1378,7 @@ SaveError SaveGameStore::flush(std::string_view slotName, std::chrono::milliseco
         Log::warn("%s", message.c_str());
         result = makeError(SaveErrorCode::Io, message.substr(10));
     }
-    return result;
+    return result.ok() ? keptError() : result;
 }
 
 void SaveGameStore::unload(std::string_view slotName){

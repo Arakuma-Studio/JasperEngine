@@ -80,7 +80,16 @@
 
   function store(job) {
     job.reading = true;
+    // A database that does not open for 30 s fails the store: whoever waits hears of it, and the next store
+    // asks again. Counted second by second, as the clock goes on while the browser freezes the page
+    var seconds = 0, opening = setInterval(function () {
+      if (++seconds < 30) return;
+      clearInterval(opening);
+      finish(job, new Error("the browser's storage does not open"));
+    }, 1000);
     IDBFS.getDB(ROOT, function (error, db) {
+      clearInterval(opening);
+      if (running !== job) return;
       if (error) return finish(job, error);
       var tx, files, here, stored = {}, written = {}, again = {}, removed = [], dropped = [], loaded = [];
       job.refused = null;

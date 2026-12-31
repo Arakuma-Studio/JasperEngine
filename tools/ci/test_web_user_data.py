@@ -146,7 +146,8 @@ function tab(broadcast = true, game = "game", opening = null) {
       return new Transaction(page);
     } });
     const answer = () => cb(null, IDBFS.dbs[name]);
-    if (opening && !opening.length) opening.push(answer); else answer();
+    if (page.shut) page.shut.push(answer);
+    else if (opening && !opening.length) opening.push(answer); else answer();
   } };
   new Function("Module", "FS", "IDBFS", "BroadcastChannel", "IDBKeyRange", "document", "console", "setInterval", "clearInterval", "window", source)(
     Module, FS, IDBFS, broadcast ? class extends Channel { constructor() { super(); this.page = page; } } : undefined, { only: (v) => v }, page, { warn: (text) => warnings.push(text) },
@@ -159,6 +160,7 @@ function tab(broadcast = true, game = "game", opening = null) {
     open: () => answer((r) => api.restore(game, () => events++, r)),
     openSlowly: (done) => api.restore(game, () => events++, done),
     store: () => answer((r) => api.store(r)),
+    ask: (tell) => api.store((e) => tell(e ? e.message : "stored")),
     hide: () => { page.hidden = true; return answer((r) => api.storeClosing(r)); },
     close: () => { api.storeClosing(() => {}); page.dead = true; return settle(); },
     // a tab with an older build: FS.syncfs makes the database equal to the tab's memory
@@ -605,6 +607,17 @@ const cases = {
     b.write("options.json", "volume"); told.push(await b.store());
     return { told, stored: stored() };
   },
+  // the connection is lost and the database does not open again, until much later
+  async never_opens_again(broadcast) {
+    const [, b] = await pair(broadcast), told = [[], []];
+    b.write(slot(901), "b");
+    const late = b.page.shut = [], seen = [];
+    b.ask((answer) => told[0].push(answer)); b.ask((answer) => told[1].push(answer));
+    for (const ms of [10000, 10000, 20000]) { await pass(ms); seen.push(JSON.stringify(told)); }
+    b.page.shut = null;
+    late.forEach((answer) => answer()); await settle();
+    return { seen, told, stored: stored()[slot(901)], then: await b.store(), after: stored()[slot(901)] };
+  },
   // the browser ends the restore after two files, and once more after one; or never lets it end
   async restore_breaks_off(broadcast) {
     await pair(broadcast);
@@ -864,6 +877,12 @@ class WebUserData(unittest.TestCase):
             self.assertEqual((healed["told"], healed["files"], healed["store"]), ("loaded", OLD, "stored"))
             self.assertEqual((never["told"], never["files"]), ("the player chose to play without the stored files", {}))
             self.assertNotEqual(never["store"], "stored")
+
+    def test_a_database_that_does_not_open_again_is_told(self):
+        for out in self.each("never_opens_again"):
+            error = "the browser's storage does not open"
+            self.assertEqual(out["seen"], ["[[],[]]", json.dumps([[error], []], separators=(",", ":")), json.dumps([[error], [error]], separators=(",", ":"))])
+            self.assertEqual((out["told"], out["then"], out["after"]), ([[error], [error]], "stored", "b"))
 
     def test_the_wait_does_not_follow_the_computers_clock(self):
         for out in self.each("clock_set_during_the_restore"):
