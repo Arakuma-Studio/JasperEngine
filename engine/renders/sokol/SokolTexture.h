@@ -31,10 +31,13 @@ namespace jasperengine{
         bool isCurrent() const;
         // what a create makes is of the current context (the ids of a lost one are let go first)
         void stampContext();
-        // a terrain map's stream image (createDynamicMapTexture): what updateTexture takes
+        // a written texture's stream image (createDynamicMapTexture)
         bool dynamicMap = false;
+        // rectangles of it may be written (createTextureLevels with regionUpdates)
+        bool regionUpdates = false;
         ColorFormat uploadFormat = ColorFormat::RGBA;
-        // sokol takes one update of a stream image a frame (two terrains may share one map)
+        // sokol takes one update of a stream image a frame, and a map's regions go up in one block
+        // a frame (two terrains may share one map)
         uint64_t lastMapUpdateFrame = UINT64_MAX;
         // the frame (SystemRender::getFrameCount) of the last update that went to sokol
         uint64_t lastUpdateFrame = UINT64_MAX;
@@ -77,11 +80,13 @@ namespace jasperengine{
                     TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV);
 
         // the levels as given, level 0 first, each holding every face (or array slice); the
-        // sampler's mip filter applies when there are several
+        // sampler's mip filter applies when there are several. regionUpdates: updateRegions may
+        // write it (one level, 2D, R8, R16 or RGBA8; takesRegions says whether it does)
         bool createTextureLevels(
                     const std::string& label, TextureType type, GpuTextureFormat format,
                     int width, int height, int numFaces, std::span<const TextureLevel> levels,
-                    TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV);
+                    TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV,
+                    bool regionUpdates = false);
 
         // the one sokol format of each cooked format (colour stays UNORM: shaders decode sRGB)
         static sg_pixel_format toSokol(GpuTextureFormat format, bool srgb);
@@ -126,17 +131,19 @@ namespace jasperengine{
         // RGBA8, linear filtering, clamped, rewritten whole by updateTexture at most once a frame
         // (the post-processing colour LUTs)
         bool createDynamicColorTexture(const std::string& label, int width, int height);
-        // T1 DC9: a terrain map edited while it is drawn, rewritten whole by updateTexture at most
-        // once a frame. RED16 heights are R16 where the device filters it, else R32F where that
-        // filters, else R16F; RED is R8, RGBA is RGBA8. Linear and clamped unless told otherwise
-        // (a script's written texture keeps its own sampler), no mipmaps: a mipmap filter samples
-        // level 0 with its base filter. Each update takes width * height texels of
-        // getUploadFormat() (RED16, R32F, R16F, RED or RGBA)
-        bool createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat,
-                                     TextureFilter minFilter = TextureFilter::LINEAR, TextureFilter magFilter = TextureFilter::LINEAR,
-                                     TextureWrap wrapU = TextureWrap::CLAMP_TO_EDGE, TextureWrap wrapV = TextureWrap::CLAMP_TO_EDGE);
+        // A script's written texture: RGBA8, rewritten whole by updateTexture at most once a frame,
+        // with its own sampler. No mipmaps: a mipmap filter samples level 0 with its base filter
+        bool createDynamicMapTexture(const std::string& label, int width, int height,
+                                     TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV);
         bool isDynamicMap() const { return dynamicMap; }
+        // T1 DC9: a map edited while it is drawn takes the rectangles that changed, in one block of
+        // getUploadFormat() texels a frame: what a RED16 map was made as (RED16, or R32F or R16F
+        // where unorm16 does not filter), RED or RGBA
+        bool takesRegions() const { return regionUpdates; }
         ColorFormat getUploadFormat() const { return uploadFormat; }
+        // False when nothing was written (updated this frame already, no staging room, a pass is
+        // open, not such a texture): the caller tries again next frame
+        bool updateRegions(std::span<const TextureRegion> regions, const void* data, size_t size);
         bool updateTexture(const void* data, size_t size);
         bool isUpdatedThisFrame() const;
         // updates of an image in a frame it was updated in already (sokol takes one per image and

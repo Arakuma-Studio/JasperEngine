@@ -73,6 +73,7 @@
 #include "util/StringUtils.h"
 #include "util/Utf16Combiner.h"
 #include "util/PlatformRules.h"
+#include "util/RealClock.h"
 #include "component/ScriptComponent.h"
 #include "component/ButtonComponent.h"
 #include "component/UIComponent.h"
@@ -319,6 +320,7 @@ double Engine::unscaledTime = 0.0;
 double Engine::fixedTime = 0.0;
 double Engine::levelLoadGameTime = 0.0;
 uint64_t Engine::startupTime = 0;
+uint64_t Engine::lastRealTime = 0;
 bool Engine::inFixedStep = false;
 float Engine::smoothDeltatime = 0.0f;
 std::atomic<bool> Engine::simulationHeld = false;
@@ -333,6 +335,9 @@ bool Engine::drawEventsWithoutDraw = false;
 bool Engine::gameTimeHeld = false;
 bool Engine::osPaused = false;
 bool Engine::nativePaused = false;
+bool Engine::backgroundPaused = false;
+bool Engine::runInBackground = true;
+bool Engine::runInBackgroundDefault = true;
 std::atomic<bool> Engine::focused = true;
 bool Engine::dynamicBatching = true;
 bool Engine::dynamicBatchingDefault = true;
@@ -349,6 +354,7 @@ double Engine::orientationPendingSince = 0.0;
 std::atomic<bool> Engine::asyncLoading = false;
 bool Engine::frameRunning = false;
 bool Engine::developmentBuild = false;
+bool Engine::playAsRelease = false;
 
 CursorType Engine::mouseCursorType = CursorType::ARROW;
 MouseMode Engine::mouseMode = MouseMode::NORMAL;
@@ -1567,7 +1573,7 @@ double Engine::getFixedTime(){
 }
 
 double Engine::getRealtimeSinceStartup(){
-    return stm_sec(stm_since(startupTime));
+    return static_cast<double>(RealClock::now() - startupTime) / 1e9;
 }
 
 double Engine::getTimeSinceLevelLoad(){
@@ -1686,6 +1692,15 @@ void Engine::setDevelopmentBuild(bool development){
 
 bool Engine::isDevelopmentBuild(){
     return developmentBuild;
+}
+
+void Engine::setPlayAsRelease(bool release){
+    playAsRelease = release;
+    developmentBuild = !release;
+}
+
+bool Engine::isPlayAsRelease(){
+    return playAsRelease;
 }
 
 double Engine::getGameTime(){
@@ -2273,6 +2288,9 @@ void Engine::computeViewLayout(int screenWidth, int screenHeight, int preferredW
         return;
     }
 
+    if (scalingMode == Scaling::EXPAND)
+        scalingMode = (int64_t)screenWidth * preferredHeight > (int64_t)preferredWidth * screenHeight ? Scaling::FITHEIGHT : Scaling::FITWIDTH;
+
     //When canvas size is changed
     if (screenWidth != 0 && screenHeight != 0){
         if (scalingMode == Scaling::FITWIDTH){
@@ -2548,6 +2566,7 @@ void Engine::systemInit(int argc, char* argv[], System* system, bool startProjec
 #endif
 
     lastTime = 0;
+    lastRealTime = 0;
     updateTimeCount = 0;
     viewLoaded = false;
     // a run before this one in the process (Android: an activity made again) may have ended paused:
@@ -2558,6 +2577,7 @@ void Engine::systemInit(int argc, char* argv[], System* system, bool startProjec
     osPaused = false;
     focusGainWhilePaused = false;
     nativePaused = false;
+    backgroundPaused = false;
     focused = true;
     visible = true;
     lastOrientation = 0;
@@ -2566,7 +2586,7 @@ void Engine::systemInit(int argc, char* argv[], System* system, bool startProjec
     drawSemaphore.release();
 
     stm_setup();
-    startupTime = stm_now();
+    startupTime = RealClock::now();
     
     std::vector<std::string> args(argv, argv + argc);
     System::instance().args = args;
@@ -3038,7 +3058,10 @@ void Engine::runFrame(bool draw){
     // timers: what other threads posted, then the real clock (runs paused or loading too)
     Scheduler& scheduler = Scheduler::game();
     scheduler.processPosted();
-    scheduler.advance(TimeDomain::Real, rawDelta);
+    // (its own clock: the frame's may stop while the device sleeps)
+    const uint64_t realNow = RealClock::now();
+    scheduler.advance(TimeDomain::Real, lastRealTime != 0 ? static_cast<double>(realNow - lastRealTime) / 1e9 : 0.0);
+    lastRealTime = realNow;
     scheduler.process(TimeDomain::Real);
 
     {
@@ -3895,8 +3918,19 @@ void Engine::setNativePause(bool held){
     applyPause();
 }
 
+void Engine::updateBackgroundPause(){
+    const Platform platform = getPlatform();
+    const bool desktop = platform == Platform::Windows || platform == Platform::Linux || platform == Platform::MacOS;
+    const bool held = !runInBackground && desktop && System::hasInstance() && System::instance().isInBackground(focused, visible);
+    if (held == backgroundPaused) return;
+    backgroundPaused = held;
+    applyPause();
+    // nothing moves: a few frames a second keep the window's picture
+    applyFramePacing();
+}
+
 void Engine::applyPause(){
-    const bool want = osPaused || nativePaused;
+    const bool want = osPaused || nativePaused || backgroundPaused;
     if (want == paused) return;
     paused = want;
     // a backgrounded app expects no heartbeat; resume re-arms on the next frame
@@ -3959,6 +3993,9 @@ void Engine::systemFocus(bool hasFocus){
     }
     if (hasFocus)
         PerfSampler::noteResumed();
+    // coming back, onResume goes before onFocus(true)
+    if (hasFocus)
+        updateBackgroundPause();
     // the key and button ups after a focus loss go to another window: the next frame sees them; the
     // UI presses end now (D6, cancelled)
     if (!hasFocus){
@@ -3978,6 +4015,9 @@ void Engine::systemFocus(bool hasFocus){
         focusLossSeen = true;
         requestPause("focus_lost");
     }
+    // leaving, onPause goes after onFocus(false)
+    if (!hasFocus)
+        updateBackgroundPause();
 }
 
 void Engine::systemVisibilityChanged(bool isVisible){
@@ -3990,6 +4030,7 @@ void Engine::systemVisibilityChanged(bool isVisible){
     else
         Log::print("Window hidden: updating at %g Hz without drawing", getHiddenUpdateFps());
     Engine::onVisibilityChanged.call(isVisible);
+    updateBackgroundPause();
 }
 
 void Engine::systemOrientationChanged(){
@@ -4066,6 +4107,8 @@ void Engine::resetApplicationState(){
     osPaused = false;
     focusGainWhilePaused = false;
     nativePaused = false;
+    backgroundPaused = false;
+    runInBackground = runInBackgroundDefault;
     if (paused){
         paused = false;
         AudioSystem::setPlatformPaused(false);
@@ -4110,6 +4153,24 @@ bool Engine::isPaused(){
     return paused;
 }
 
+bool Engine::isPausedByApp(){
+    return osPaused;
+}
+
+void Engine::setRunInBackgroundDefault(bool enabled){
+    runInBackgroundDefault = enabled;
+    setRunInBackground(enabled);
+}
+
+void Engine::setRunInBackground(bool enabled){
+    runInBackground = enabled;
+    updateBackgroundPause();
+}
+
+bool Engine::isRunInBackground(){
+    return runInBackground;
+}
+
 void Engine::setDynamicBatchingDefault(bool enabled){
     dynamicBatchingDefault = enabled;
     dynamicBatching = enabled;
@@ -4133,7 +4194,10 @@ double Engine::getHiddenUpdateFps(){
 }
 
 void Engine::setTargetFrameRate(int fps){
-    targetFrameRate = fps <= 0 ? -1 : std::min(fps, 1000);
+    fps = fps <= 0 ? -1 : std::min(fps, 1000);
+    // (scripts set the same rate every frame, and pacing asks the system for the screen's rates)
+    if (fps == targetFrameRate) return;
+    targetFrameRate = fps;
     applyFramePacing();
 }
 
@@ -4142,7 +4206,9 @@ int Engine::getTargetFrameRate(){
 }
 
 void Engine::setVSyncCount(int count){
-    vSyncCount = std::clamp(count, 0, 4);
+    count = std::clamp(count, 0, 4);
+    if (count == vSyncCount) return;
+    vSyncCount = count;
     applyFramePacing();
 }
 
@@ -4164,13 +4230,29 @@ void Engine::applyQualityChanges(){
     SystemRender::setUploadBudget(QualityResolver::uploadBudgetBytes());
 }
 
+void Engine::systemDisplayRateChanged(){
+    applyFramePacing();
+}
+
 void Engine::applyFramePacing(){
     if (!System::hasInstance()) return;
     System& system = System::instance();
     // the device tier's and the thermal response's cap on the game's rate (QualityResolver)
     framePacing = PlatformRules::computeFramePacing(getPlatform(), QualityResolver::targetFrameRate(targetFrameRate), vSyncCount,
-                                                    system.getRefreshRate(), system.getMaxSwapInterval(),
+                                                    system.getMaxRefreshRate(), system.getMaxSwapInterval(),
                                                     system.canDisableVSync());
+    // (mobileFps: phones only) once for each rate asked for
+    static int toldRate = 0;
+    const int asked = QualityResolver::targetFrameRate(targetFrameRate);
+    if (framePacing.mobileFps > 0 && asked > framePacing.mobileFps && asked != toldRate){
+        toldRate = asked;
+        Log::print("Engine.targetFrameRate: %d fps asked, this screen does at most %d", asked, framePacing.mobileFps);
+    }
+    // Run In Background off, in the background: the picture stands still (the editor's own window
+    // keeps its rate)
+    constexpr double BACKGROUND_PAUSED_FPS = 15.0;
+    if (backgroundPaused && !system.isEditor())
+        framePacing.limiterFps = framePacing.limiterFps > 0.0 ? std::min(framePacing.limiterFps, BACKGROUND_PAUSED_FPS) : BACKGROUND_PAUSED_FPS;
     system.applyFramePacing(framePacing);
 }
 

@@ -24,8 +24,10 @@
 #include "player/PlayerConfig.h"
 #include "registry/PhysicsLayers.h"
 #include "render/LightingTiers.h"
+#include "render/shadow/ShadowTiers.h"
 #include "registry/SortingLayers.h"
 #include "save/SaveGameStore.h"
+#include "shader/ShaderBuildTypes.h"
 #include "subsystem/GamepadCursor.h"
 
 #include <algorithm>
@@ -107,6 +109,7 @@ namespace {
     struct CraftsmanSettingsRestore {
         GamepadCursorSettings cursor = GamepadCursor::getDefaults();
         bool pauseOnFocusLoss = Engine::isPauseOnFocusLoss();
+        bool runInBackground = Engine::isRunInBackground();
         bool hitTriggers3D = Physics::getQueriesHitTriggers();
         bool hitTriggers2D = Physics2D::getQueriesHitTriggers();
         savegame::SaveSettings saveGame = savegame::settings();
@@ -130,6 +133,7 @@ namespace {
             Engine::setDevelopmentBuild(developmentBuild);
             GamepadCursor::setDefaults(cursor);
             Engine::setPauseOnFocusLoss(pauseOnFocusLoss);
+            Engine::setRunInBackgroundDefault(runInBackground);
             Physics::setQueriesHitTriggers(hitTriggers3D);
             Physics2D::setQueriesHitTriggers(hitTriggers2D);
             savegame::configure(saveGame);
@@ -139,6 +143,7 @@ namespace {
         static void reset() {
             GamepadCursor::setDefaults(GamepadCursorSettings());
             Engine::setPauseOnFocusLoss(false);
+            Engine::setRunInBackgroundDefault(true);
             Physics::setQueriesHitTriggers(true);
             Physics2D::setQueriesHitTriggers(true);
             savegame::configure(savegame::SaveSettings());
@@ -153,6 +158,7 @@ namespace {
         game.gamepadCursor.speed = 1500.0f;
         game.gamepadCursor.graphic = "ui/cursor.png";
         game.pauseOnFocusLoss = true;
+        game.runInBackground = false;
         game.queriesHitTriggers3D = false;
         game.queriesHitTriggers2D = false;
         game.saveGame.backups = 5;
@@ -404,6 +410,7 @@ TEST(GameConfig, CarriesTheCraftsmanSettings) {
     cursor.speed = 1500.0f;
     project.settings().setGamepadCursorSettings(cursor);
     project.settings().getPresentationSettings().pauseOnFocusLoss = true;
+    project.settings().getPresentationSettings().runInBackground = false;
     PhysicsQuerySettings queries;
     queries.hitTriggers3D = false;
     project.settings().setPhysicsQuerySettings(queries);
@@ -423,6 +430,7 @@ TEST(GameConfig, CarriesTheCraftsmanSettings) {
     const player::PlayerConfig game = throughJson(editor::cook::makeGameConfig(project, target));
     EXPECT_FLOAT_EQ(game.gamepadCursor.speed, 1500.0f);
     EXPECT_TRUE(game.pauseOnFocusLoss);
+    EXPECT_FALSE(game.runInBackground);
     EXPECT_FALSE(game.queriesHitTriggers3D);
     EXPECT_TRUE(game.queriesHitTriggers2D);
     EXPECT_EQ(game.saveGame.backups, 5);
@@ -447,6 +455,7 @@ TEST(GameConfig, ApplySettingsAppliesTheCraftsmanSettings) {
     EXPECT_FLOAT_EQ(GamepadCursor::getDefaults().speed, 1500.0f);
     EXPECT_EQ(GamepadCursor::getDefaults().graphic, "ui/cursor.png");
     EXPECT_TRUE(Engine::isPauseOnFocusLoss());
+    EXPECT_FALSE(Engine::isRunInBackground());
     EXPECT_FALSE(Physics::getQueriesHitTriggers());
     EXPECT_FALSE(Physics2D::getQueriesHitTriggers());
     EXPECT_EQ(savegame::settings().backups, 5);
@@ -458,6 +467,7 @@ TEST(GameConfig, ApplySettingsAppliesTheCraftsmanSettings) {
     player::applySettings(player::PlayerConfig());
     EXPECT_TRUE(GamepadCursor::getDefaults() == GamepadCursorSettings());
     EXPECT_FALSE(Engine::isPauseOnFocusLoss());
+    EXPECT_TRUE(Engine::isRunInBackground());
     EXPECT_TRUE(Physics::getQueriesHitTriggers());
     EXPECT_EQ(savegame::settings().backups, savegame::SaveSettings().backups);
 }
@@ -492,6 +502,21 @@ TEST(GameConfig, NewSceneSweepsReachTheRuntimeScenes) {
         EXPECT_FALSE(made.isPhysics2DContinuousPairs());
     }
     Physics2D::setNewSceneSweeps(false, false);
+}
+
+// A build that cooked the High shadow filters for every backend: the game may draw them on a platform
+// whose own tier is lower (GLES3's, Android and the web); any other build only where a tier is High
+TEST(GameConfig, ABuildWithTheHighShadowFiltersLetsEveryPlatformUseThem) {
+    const int gles3 = static_cast<int>(ShaderBackend::GLES3);
+    ASSERT_FALSE(ShadowTiers::cooksHighFilters(gles3));
+    player::PlayerConfig game;
+    game.highShadowFilters = true;
+    player::applySettings(throughJson(game));
+    EXPECT_TRUE(ShadowTiers::cooksHighFilters(gles3));
+    EXPECT_EQ(ShadowTiers::getPlatformTier(3), ShadowTier::LOW) << "Quality Auto keeps Android's tier";
+
+    player::applySettings(throughJson(player::PlayerConfig()));
+    EXPECT_FALSE(ShadowTiers::cooksHighFilters(gles3)) << "a game.json without it";
 }
 
 namespace {

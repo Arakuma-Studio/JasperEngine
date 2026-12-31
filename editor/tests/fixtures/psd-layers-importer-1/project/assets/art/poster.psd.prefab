@@ -1,0 +1,132 @@
+type: Prefab
+version: 12
+guid: 92bb08644c544ab9be177a7ee6946afa
+nextEntity: 105
+root: 1
+members:
+  - type: Entity
+    entity: 1
+    name: poster
+    components:
+      transform:
+        position: [0, 0, 0]
+        rotation: {x: 0, y: 0, z: 0, w: 1}
+        scale: [1, 1, 1]
+        visible: true
+        billboardRotation: {x: 0, y: 0, z: 0, w: 1}
+        billboard: false
+        fakeBillboard: false
+        cylindricalBillboard: false
+    children:
+      - type: Entity
+        entity: 104
+        name: Rock
+        components:
+          transform:
+            position: [-40, -440, 0]
+            rotation: {x: 0, y: 0, z: 0, w: 1}
+            scale: [1, 1, 1]
+            visible: true
+            billboardRotation: {x: 0, y: 0, z: 0, w: 1}
+            billboard: false
+            fakeBillboard: false
+            cylindricalBillboard: false
+          mesh:
+            sortingOrder: 3
+            receiveLights: false
+          sprite:
+            enabled: true
+            width: 0
+            height: 0
+            automaticFlipY: true
+            flipY: false
+            textureScaleFactor: 0
+            pivotPreset: frame
+            sheet: art/poster.psd
+            sheetGuid: 5212027ffc82ad0a740f29a3bcba93a5
+            frame: 3
+            frameName: Rock
+      - type: Entity
+        entity: 103
+        name: Tree
+        components:
+          transform:
+            position: [-1000, 450, 0]
+            rotation: {x: 0, y: 0, z: 0, w: 1}
+            scale: [1, 1, 1]
+            visible: true
+            billboardRotation: {x: 0, y: 0, z: 0, w: 1}
+            billboard: false
+            fakeBillboard: false
+            cylindricalBillboard: false
+          mesh:
+            sortingOrder: 2
+            receiveLights: false
+          sprite:
+            enabled: true
+            width: 0
+            height: 0
+            automaticFlipY: true
+            flipY: false
+            textureScaleFactor: 0
+            pivotPreset: frame
+            sheet: art/poster.psd
+            sheetGuid: 5212027ffc82ad0a740f29a3bcba93a5
+            frame: 2
+            frameName: Tree
+      - type: Entity
+        entity: 102
+        name: Hill
+        components:
+          transform:
+            position: [100, -100, 0]
+            rotation: {x: 0, y: 0, z: 0, w: 1}
+            scale: [1, 1, 1]
+            visible: true
+            billboardRotation: {x: 0, y: 0, z: 0, w: 1}
+            billboard: false
+            fakeBillboard: false
+            cylindricalBillboard: false
+          mesh:
+            sortingOrder: 1
+            receiveLights: false
+          sprite:
+            enabled: true
+            width: 0
+            height: 0
+            automaticFlipY: true
+            flipY: false
+            textureScaleFactor: 0
+            pivotPreset: frame
+            sheet: art/poster.psd
+            sheetGuid: 5212027ffc82ad0a740f29a3bcba93a5
+            frame: 1
+            frameName: Hill
+      - type: Entity
+        entity: 101
+        name: Sky
+        components:
+          transform:
+            position: [-100, 100, 0]
+            rotation: {x: 0, y: 0, z: 0, w: 1}
+            scale: [1, 1, 1]
+            visible: true
+            billboardRotation: {x: 0, y: 0, z: 0, w: 1}
+            billboard: false
+            fakeBillboard: false
+            cylindricalBillboard: false
+          mesh:
+            sortingOrder: 0
+            receiveLights: false
+          sprite:
+            enabled: true
+            width: 0
+            height: 0
+            automaticFlipY: true
+            flipY: false
+            textureScaleFactor: 0
+            pivotPreset: frame
+            sheet: art/poster.psd
+            sheetGuid: 5212027ffc82ad0a740f29a3bcba93a5
+            frame: 0
+            frameName: Sky

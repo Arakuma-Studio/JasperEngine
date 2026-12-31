@@ -58,6 +58,9 @@ bool CharacterController2D::isPushBodies() const{ return component().pushBodies;
 void CharacterController2D::setMovingPlatforms(bool moving){ component().movingPlatforms = moving; }
 bool CharacterController2D::isMovingPlatforms() const{ return component().movingPlatforms; }
 
+void CharacterController2D::setInterpolation(RigidbodyInterpolation interpolation){ component().interpolation = interpolation; }
+RigidbodyInterpolation CharacterController2D::getInterpolation() const{ return component().interpolation; }
+
 void CharacterController2D::setBitsFilter(uint16_t categoryBits, uint16_t maskBits){
     CharacterController2DComponent& c = component();
     c.categoryBits = categoryBits;

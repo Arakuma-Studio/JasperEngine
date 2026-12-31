@@ -16,6 +16,7 @@ tool is callable by name without it.
 | `get_cpu_profile` | one frame of a capture (or of the live recording): the scope tree of a thread, flat rows over every thread, or each thread's busy %; rows carry `alloc_bytes`/`alloc_count` (Lua GC Alloc), `sort: alloc` and `frame: worst_alloc` find the garbage |
 | `get_gpu_passes` | the ordered passes of a view's frame: targets, load/store actions, draws, triangles, `cpu_ms`, `gpu_ms`; with `capture_id`, per-label GPU ms over the capture |
 | `capture_pass_output` | an image of what one pass wrote (colour, alpha, depth, one channel) |
+| `analyze_shader` | what a shader costs on phone GPUs: estimated cycles per pixel, the unit that limits it, findings and the next step, by shader, GameObject or scene (needs Arm's Mali Offline Compiler) |
 | `get_vram_report` | the estimated bytes of every GPU image and buffer by category or owner, the largest ones, the peak, the driver's own figure where it reports one |
 
 The view (`view`) is omitted for the engine's frame (the running game while playing, else the
@@ -39,6 +40,10 @@ frame arrive (a few frames late) and lists every pass with `gpu_ms`. Over many f
 `capture_profile frames=300` then `get_gpu_passes capture_id=<id>` gives median/p95/p99/max per
 pass label. A game script that checks its own GPU budget sets `Profiler.gpuTiming = true` and reads
 `Profiler.frameStats().gpuPasses` (`jasper://docs/lua-api`, 2.14).
+
+**Is a shader too heavy for phones?** `analyze_shader` with the `entity`, or a `scene` for all of its
+shaders, most expensive first. It reads the code, not a frame: which pass costs the time of a real
+frame is `get_gpu_passes`. Then `jasper://docs/shaders`, "Optimise a shader".
 
 **Which Lua function makes garbage (GC spikes)?** `capture_profile frames=120 deep_lua=true`, then
 `get_cpu_profile capture_id=<id> frame=worst_alloc view=flat sort=alloc`. Rows count the Lua

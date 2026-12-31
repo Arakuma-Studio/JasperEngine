@@ -601,8 +601,8 @@ print(scene.resolvedPostProcessing.exposure)
   is still the whole vertex and index buffers (`BufferRender::updateBuffer` writes a buffer from its
   start, as sokol's `sg_update_buffer` does), once a frame while one fades. A shader fade was not
   taken: it needs a per-vertex birth stream and a variant of every material a decal uses.
-- **Part D, R36 (pool)**: the pool is per scene (each scene holds up to Max Decals). Low tiers get
-  Max Decals 64 by default (R49's "Low tiers should cap Max Decals"); the key is `max_decals`, the
+- **Part D, R36 (pool)**: the pool is per scene (each scene holds up to Max Decals). The Recommended
+  preset gives Low tiers Max Decals 64 (R49's "Low tiers should cap Max Decals"); the key is `max_decals`, the
   Project Settings key `decals.max_decals`, `project.yaml`'s `maxDecals` and game.json's `maxDecals`
   (written only when not 256).
 - **Part D, R41 (terrain edits)**: an edit's texel rectangle (heights or holes; paint and density

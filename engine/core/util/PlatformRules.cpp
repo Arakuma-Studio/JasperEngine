@@ -613,6 +613,7 @@ const std::vector<PlatformSupport::Entry>& PlatformSupport::entries(){
         {"System.isFullscreen", ON_DESKTOPS | ON_WEB, Kind::Value},
         {"System.quit", static_cast<uint8_t>(ON_DESKTOPS | ON_WEB | bit(Platform::Android)), Kind::Effect},
         {"Engine.setMousePosition", ON_DESKTOPS, Kind::Effect},
+        {"Engine.runInBackground", ON_DESKTOPS, Kind::Extra},
         {"Engine.mouseCursor", ON_DESKTOPS | ON_WEB, Kind::Extra},
         {"Screen.sleepTimeout", static_cast<uint8_t>(0x3F & ~bit(Platform::Linux)), Kind::Effect},
         {"Screen.cutouts", bit(Platform::Android), Kind::Value},

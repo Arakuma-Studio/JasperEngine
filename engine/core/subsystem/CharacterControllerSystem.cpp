@@ -71,6 +71,18 @@ public:
     // the character of moveBy's own Update (not its stair and floor sweeps): on ground it can
     // stand on, the part of its move down does not slide it along the slope
     const JPH::CharacterVirtual* mainMove = nullptr;
+    // the kinematic ground that carries the character of a move, by what each step moved it
+    // (postStep): it stands still for the move. With its velocity a rising lift pushed its rider up
+    // a second time, so it hovered over the lift, and bobbed when it walked
+    JPH::BodyID carryingGround;
+
+    void OnAdjustBodyVelocity(const JPH::CharacterVirtual* character, const JPH::Body& body, JPH::Vec3& linearVelocity,
+                              JPH::Vec3& angularVelocity) override{
+        if (!carryingGround.IsInvalid() && body.GetID() == carryingGround){
+            linearVelocity = JPH::Vec3::sZero();
+            angularVelocity = JPH::Vec3::sZero();
+        }
+    }
 
     const CharacterControllerComponent* controllerOf(const JPH::CharacterVirtual* character) const{
         const Entity entity = CharacterControllerSystem::entityOf(character);
@@ -262,6 +274,7 @@ void CharacterControllerSystem::destroy(CharacterControllerComponent& controller
     if (it == runtimes.end())
         return;
     Runtime& runtime = it->second;
+    restorePose(runtime);
     if (runtime.character){
         if (!runtime.character->GetInnerBodyID().IsInvalid())
             innerBodies.erase(runtime.character->GetInnerBodyID().GetIndexAndSequenceNumber());
@@ -311,9 +324,12 @@ void CharacterControllerSystem::followTransform(Runtime& runtime){
     Transform* transform = scene->findComponent<Transform>(runtime.entity);
     if (!transform)
         return;
+    restorePose(runtime);
     physics->resolveTransformWorldPose(runtime.entity);
     if (transform->worldPosition == runtime.syncedPosition)
         return;
+    if ((transform->worldPosition - runtime.syncedPosition).length() > teleportDistance(runtime))
+        runtime.drawPose.stop();
     // a teleport (a script, an animation, the editor): no Unity "disable it first" trap
     const CharacterControllerComponent* controller = scene->findComponent<CharacterControllerComponent>(runtime.entity);
     const Vector3 scale = runtime.scale;
@@ -332,6 +348,32 @@ void CharacterControllerSystem::writeTransform(Runtime& runtime, const Vector3& 
         worldRotation = Quaternion(Angle::radToDefault(yawDelta), Vector3(0.0f, 1.0f, 0.0f)) * worldRotation;
     physics->writeTransformWorldPose(runtime.entity, worldPosition, worldRotation);
     runtime.syncedPosition = transform->worldPosition;
+    if (yawDelta != 0.0f)
+        runtime.drawPose.add(Vector3(0.0f, 0.0f, 0.0f), yawDelta);
+}
+
+float CharacterControllerSystem::teleportDistance(const Runtime& runtime){
+    return runtime.radius * std::max(runtime.scale.x, runtime.scale.z);
+}
+
+void CharacterControllerSystem::drawPose(Runtime& runtime){
+    const CharacterControllerComponent* controller = scene->findComponent<CharacterControllerComponent>(runtime.entity);
+    if (controller)
+        physics->drawCharacterPose(runtime.entity, runtime.drawPose, controller->interpolation, runtime.syncedPosition, teleportDistance(runtime));
+}
+
+void CharacterControllerSystem::restorePose(Runtime& runtime){
+    physics->restoreCharacterPose(runtime.entity, runtime.drawPose, teleportDistance(runtime));
+}
+
+void CharacterControllerSystem::drawPoses(){
+    for (auto& entry : runtimes)
+        drawPose(entry.second);
+}
+
+void CharacterControllerSystem::restorePoses(){
+    for (auto& entry : runtimes)
+        restorePose(entry.second);
 }
 
 void CharacterControllerSystem::readGroundState(Runtime& runtime, CharacterControllerComponent& controller){
@@ -348,6 +390,26 @@ void CharacterControllerSystem::readGroundState(Runtime& runtime, CharacterContr
         controller.groundVelocity = Vector3(0.0f, 0.0f, 0.0f);
         controller.groundEntity = NULL_ENTITY;
     }
+}
+
+bool CharacterControllerSystem::carriedByKinematic(const Runtime& runtime, const CharacterControllerComponent& controller) const{
+    const JPH::CharacterVirtual& character = *runtime.character;
+    const JPH::BodyID ground = character.GetGroundBodyID();
+    return controller.movingPlatforms && character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround &&
+           !ground.IsInvalid() && physics->getBodyInterface3D().GetMotionType(ground) == JPH::EMotionType::Kinematic;
+}
+
+void CharacterControllerSystem::refreshAtRest(Runtime& runtime, CharacterControllerComponent& controller){
+    // Jolt counts only the contacts a character moves into, and the last move's velocity would
+    // leave out the nosing it stands on while walking off it, and a lift that carried it up
+    JPH::CharacterVirtual& character = *runtime.character;
+    character.SetLinearVelocity(JPH::Vec3::sZero());
+    JPH::DefaultBroadPhaseLayerFilter broadPhaseFilter(*physics->object_vs_broadphase_layer_filter, runtime.objectLayer);
+    JPH::DefaultObjectLayerFilter objectFilter(*physics->object_vs_object_layer_filter, runtime.objectLayer);
+    InnerBodiesFilter bodyFilter(*this);
+    JPH::ShapeFilter shapeFilter;
+    character.RefreshContacts(broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
+    readGroundState(runtime, controller);
 }
 
 int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerComponent& controller, const Vector3& motion, float dt, bool reportHits,
@@ -377,6 +439,8 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
         character.SetMass(mass * share);
         character.SetMaxStrength(strength * share);
     }
+    if (carriedByKinematic(runtime, controller))
+        listener->carryingGround = character.GetGroundBodyID();
     const JPH::Vec3 up = JPH::Vec3::sAxisY();
     const JPH::Vec3 desiredVelocity = toJolt(motion * (1.0f / sweepDt));
     character.SetLinearVelocity(kinematic ? desiredVelocity : character.CancelVelocityTowardsSteepSlopes(desiredVelocity));
@@ -458,6 +522,11 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
         character.SetMass(mass);
         character.SetMaxStrength(strength);
     }
+    if (!listener->carryingGround.IsInvalid()){
+        // groundVelocity is the platform's again
+        listener->carryingGround = JPH::BodyID();
+        character.UpdateGroundVelocity();
+    }
     runtime.supportedByMove = character.IsSupported();
     const JPH::RVec3 after = character.GetPosition();
     // over the caller's delta (a delta that never reaches here, 0 or less: over the sweep's)
@@ -496,6 +565,10 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
     const Vector3 foot = fromJolt(JPH::Vec3(after));
     const Vector3 position = foot - runtime.center * runtime.scale + Vector3(0.0f, scaledHeight * 0.5f, 0.0f);
     writeTransform(runtime, position, 0.0f);
+    if (Input::isFixedPhase())
+        runtime.drawPose.add(fromJolt(JPH::Vec3(after - before)), 0.0f);
+    else if (Engine::isInFixedStep())
+        runtime.drawPose.addAfterStep(fromJolt(JPH::Vec3(after - before)));
     return flags;
 }
 
@@ -597,14 +670,20 @@ int CharacterControllerSystem::moveScripted(Entity entity, const Vector3& motion
         return controller->collisionFlags;
     }
     applySettings(*runtime, *controller);
+    // from a coroutine or onPostUpdate the Transform holds the drawn pose: it moves with the character
+    const bool drawn = runtime->drawPose.drawn;
     followTransform(*runtime);
     // a scripted path goes on in steps of any size
     if (!kinematic && motion.length() < controller->minMoveDistance){
         controller->velocity = Vector3(0.0f, 0.0f, 0.0f);
+        if (drawn)
+            drawPose(*runtime);
         return controller->collisionFlags;
     }
     const float dt = moveDelta();
     const int flags = moveBy(*runtime, *controller, motion, dt, true, kinematic);
+    if (drawn)
+        drawPose(*runtime);
     // the path set where it is: simpleMove's fall starts again from rest
     if (kinematic)
         runtime->verticalSpeed = 0.0f;
@@ -790,22 +869,23 @@ void CharacterControllerSystem::postStep(float dt){
             // only carries: the move's own velocity is not in it
             const Vector3 velocityBefore = controller->velocity;
             const int flagsBefore = controller->collisionFlags;
+            const bool kinematicGround = carriedByKinematic(runtime, *controller);
             moveBy(runtime, *controller, carry * dt, dt, false);
+            if (kinematicGround){
+                // standing on it still, at rest against it: the ride up is no jump off it
+                listener->carryingGround = ground;
+                refreshAtRest(runtime, *controller);
+                listener->carryingGround = JPH::BodyID();
+                character.UpdateGroundVelocity();
+                readGroundState(runtime, *controller);
+            }
             controller->velocity = velocityBefore;
             controller->collisionFlags = flagsBefore;
         }else if (character.IsSupported() && (ground.IsInvalid() || !bodies.IsAdded(ground) ||
                                                 bodies.GetMotionType(ground) != JPH::EMotionType::Static)){
             // the ground under it may have gone (a platform dropping away; a static ground still
-            // in the world is where it was, and with none there is nothing to lose). At rest:
-            // Jolt counts only the contacts a character moves into, and the last move's velocity
-            // would leave out the nosing it stands on while walking off it
-            character.SetLinearVelocity(JPH::Vec3::sZero());
-            JPH::DefaultBroadPhaseLayerFilter broadPhaseFilter(*physics->object_vs_broadphase_layer_filter, runtime.objectLayer);
-            JPH::DefaultObjectLayerFilter objectFilter(*physics->object_vs_object_layer_filter, runtime.objectLayer);
-            InnerBodiesFilter bodyFilter(*this);
-            JPH::ShapeFilter shapeFilter;
-            character.RefreshContacts(broadPhaseFilter, objectFilter, bodyFilter, shapeFilter, *physics->temp_allocator);
-            readGroundState(runtime, *controller);
+            // in the world is where it was, and with none there is nothing to lose)
+            refreshAtRest(runtime, *controller);
         }
         if (yaw != 0.0f){
             Transform* transform = scene->findComponent<Transform>(runtime.entity);
@@ -838,6 +918,9 @@ void CharacterControllerSystem::postStep(float dt){
         controller = external != runtimes.end() ? scene->findComponent<CharacterControllerComponent>(external->second.entity) : nullptr;
         if (controller && (controller->isLaunched || controller->effected || controller->externalVelocity.squaredLength() > 0.0f))
             moveExternal(external->second, *controller, dt);
+        auto stepped = runtimes.find(handle);
+        if (stepped != runtimes.end())
+            stepped->second.drawPose.endStep();
     }
 }
 

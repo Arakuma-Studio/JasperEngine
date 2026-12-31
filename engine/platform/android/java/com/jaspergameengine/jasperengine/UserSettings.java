@@ -6,12 +6,54 @@ import android.content.SharedPreferences;
 
 public class UserSettings {
     private static final String PREFS_FILE_NAME = "UserSettings";
+    // SharedPreferences has no double: setDoubleForKey stores its bits as a long. Beside every long
+    // this entry says which of the two it is ("l5", "d4611686018427387904"); it counts only while it
+    // names the stored long, so a long of a build that did not write it stays "unknown"
+    private static final String LONG_TYPE_PREFIX = "__jasper_type__:";
     private final SharedPreferences sharedPref;
 
     public UserSettings(final Activity activity) {
         sharedPref = activity.getSharedPreferences(PREFS_FILE_NAME, Context.MODE_PRIVATE);
     }
 
+    // The engine's getters: a letter for the stored type and the value (AndroidSettingText.h reads
+    // it), null when the key is not stored. wanted: the letter of the type asked for, tried first
+    // (getAll copies every setting)
+    public String getTextForKey(String key, char wanted) {
+        try {
+            final Object value = storedValue(key, wanted);
+            if (value == null) return null;
+            if (value instanceof String) return "s" + value;
+            if (value instanceof Boolean) return "b" + value;
+            if (value instanceof Integer) return "i" + value;
+            if (value instanceof Float) return "f" + Float.floatToRawIntBits((Float) value);
+            if (value instanceof Long) {
+                final String type = sharedPref.getString(LONG_TYPE_PREFIX + key, "");
+                return type.equals("l" + value) || type.equals("d" + value) ? type : "?" + value;
+            }
+        } catch (Exception ex) {
+            ex.printStackTrace();
+        }
+
+        return null;
+    }
+
+    private Object storedValue(String key, char wanted) {
+        if (!sharedPref.contains(key)) return null;
+        try {
+            switch (wanted) {
+                case 'b': return sharedPref.getBoolean(key, false);
+                case 'i': return sharedPref.getInt(key, 0);
+                case 'l': case 'd': return sharedPref.getLong(key, 0);
+                case 'f': return sharedPref.getFloat(key, 0.0f);
+                default: return sharedPref.getString(key, null);
+            }
+        } catch (ClassCastException ex) {
+            return sharedPref.getAll().get(key);   // stored with another type
+        }
+    }
+
+    // The typed getters are for Java code of the game
     public boolean getBoolForKey(String key, boolean defaultValue) {
         try {
             return sharedPref.getBoolean(key, defaultValue);
@@ -82,7 +124,11 @@ public class UserSettings {
     }
 
     public void setLongForKey(String key, long value) {
-        sharedPref.edit().putLong(key, value).apply();
+        putTypedLong(key, value, "l");
+    }
+
+    private void putTypedLong(String key, long value, String type) {
+        sharedPref.edit().putLong(key, value).putString(LONG_TYPE_PREFIX + key, type + value).apply();
     }
 
     public void setFloatForKey(String key, float value) {
@@ -91,7 +137,7 @@ public class UserSettings {
 
     public void setDoubleForKey(String key, double value) {
         // SharedPreferences doesn't support double, using long to store
-        sharedPref.edit().putLong(key, Double.doubleToRawLongBits(value)).apply();
+        putTypedLong(key, Double.doubleToRawLongBits(value), "d");
     }
 
     public void setStringForKey(String key, String value) {
@@ -99,7 +145,7 @@ public class UserSettings {
     }
 
     public void removeKey(String key) {
-        sharedPref.edit().remove(key).apply();
+        sharedPref.edit().remove(key).remove(LONG_TYPE_PREFIX + key).apply();
     }
 
     public boolean hasKey(String key) {

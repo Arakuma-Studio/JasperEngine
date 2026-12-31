@@ -408,6 +408,7 @@ void jasperengine::noteTerrainMapEdited(const Scene* scene, Entity entity, Terra
         case terraincore::MapKind::Height: {
             if (!terrain.editState) terrain.editState = std::make_shared<TerrainEditState>();
             terrain.editState->refit = unite(terrain.editState->refit, rect);
+            terrain.editState->macroNormal = unite(terrain.editState->macroNormal, rect);
             terrain.editState->surfaceMoved = true;
             terrain.needUpdateTexture = true;
             markCollision(terrain, map, rect);
@@ -431,44 +432,112 @@ void jasperengine::noteTerrainMapEdited(const Scene* scene, Entity entity, Terra
     // DC9: the image follows from MeshSystem's flush, paced; the CPU pixels and the query are
     // current already
     if (!terrain.editState) terrain.editState = std::make_shared<TerrainEditState>();
-    bool queued = false;
-    for (TerrainEditState::Upload& upload : terrain.editState->uploads) {
-        if (upload.map == map) {
-            upload.waiting = true;
-            queued = true;
-        }
-    }
-    for (TerrainEditState::Upload& upload : terrain.editState->uploads) {
-        if (upload.map == map) upload.dirty = unite(upload.dirty, rect);
-    }
-    if (!queued) {
-        TerrainEditState::Upload upload;
-        upload.map = map;
-        upload.waiting = true;
-        upload.dirty = rect;
-        terrain.editState->uploads.push_back(std::move(upload));
+    if (Texture* texture = terrainMapTexture(terrain, map); texture && !texture->empty() && texture->hasData()) {
+        std::vector<TerrainEditState::Upload>& uploads = terrain.editState->uploads;
+        auto upload = std::find_if(uploads.begin(), uploads.end(), [&map](const TerrainEditState::Upload& queued) { return queued.map == map; });
+        if (upload == uploads.end()) upload = uploads.insert(uploads.end(), TerrainEditState::Upload{map, {}});
+        upload->dirty.mark(rect, texture->getData().getWidth(), texture->getData().getHeight());
     }
     TerrainEditEvents::publish(scene, entity, map, rect);
 }
 
-void jasperengine::convertTerrainHeightRect(const uint16_t* source, int width, terraincore::TexelRect rect, TerrainUploadFormat format, uint8_t* shadow) {
-    for (int y = rect.y; y < rect.y + rect.h; y++) {
-        for (int x = rect.x; x < rect.x + rect.w; x++) {
-            const size_t i = static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(x);
-            const float value = static_cast<float>(source[i]) / 65535.0f;
-            if (format == TerrainUploadFormat::Float32) {
-                std::memcpy(shadow + i * 4, &value, 4);
-            } else {
-                const uint16_t half = floatToHalf(value);
-                std::memcpy(shadow + i * 2, &half, 2);
-            }
+void TerrainDirtyBlocks::mark(terraincore::TexelRect rect, int mapWidth, int mapHeight) {
+    if (mapWidth <= 0 || mapHeight <= 0) return;
+    if (mapWidth != width || mapHeight != height) {
+        if (width != 0) rect = terraincore::TexelRect{0, 0, mapWidth, mapHeight};
+        width = mapWidth;
+        height = mapHeight;
+        columns = (width + SIDE - 1) / SIDE;
+        rows = (height + SIDE - 1) / SIDE;
+        blocks.assign(static_cast<size_t>(columns) * static_cast<size_t>(rows), 0);
+        count = 0;
+        next = 0;
+    }
+    rect = terraincore::intersect(rect, terraincore::TexelRect{0, 0, width, height});
+    if (rect.empty()) return;
+    for (int y = rect.y / SIDE; y <= (rect.bottom() - 1) / SIDE; y++) {
+        for (int x = rect.x / SIDE; x <= (rect.right() - 1) / SIDE; x++) {
+            uint8_t& block = blocks[static_cast<size_t>(y) * columns + x];
+            count += block ? 0 : 1;
+            block = 1;
         }
     }
 }
 
-uint64_t jasperengine::terrainUploadInterval(size_t mapBytes, size_t budget) {
-    if (budget == 0 || mapBytes <= budget) return 1;
-    return static_cast<uint64_t>((mapBytes + budget - 1) / budget);
+void TerrainDirtyBlocks::clear() {
+    if (count != 0) std::fill(blocks.begin(), blocks.end(), uint8_t{0});
+    count = 0;
+}
+
+std::vector<terraincore::TexelRect> TerrainDirtyBlocks::take(size_t texelBytes, size_t bytes) {
+    std::vector<terraincore::TexelRect> rects;
+    // (a square at the edge of the map counts whole)
+    const size_t blockBytes = static_cast<size_t>(SIDE) * SIDE * texelBytes;
+    size_t left = std::max<size_t>(blockBytes > 0 ? bytes / blockBytes : 0, 1);
+    for (size_t step = 0; step < blocks.size() && left > 0 && count > 0; step++) {
+        const size_t at = (next + step) % blocks.size();
+        if (!blocks[at]) continue;
+        const int x = static_cast<int>(at % columns);
+        const int y = static_cast<int>(at / columns);
+        int across = 1;
+        while (x + across < columns && static_cast<size_t>(across) < left && blocks[at + across]) across++;
+        int down = 1;
+        const auto wholeRow = [&](int row) {
+            for (int i = 0; i < across; i++) {
+                if (!blocks[static_cast<size_t>(row) * columns + x + i]) return false;
+            }
+            return true;
+        };
+        while (y + down < rows && static_cast<size_t>(across) * (down + 1) <= left && wholeRow(y + down)) down++;
+        for (int row = y; row < y + down; row++) {
+            for (int i = 0; i < across; i++) blocks[static_cast<size_t>(row) * columns + x + i] = 0;
+        }
+        const size_t taken = static_cast<size_t>(across) * down;
+        count -= taken;
+        left -= taken;
+        rects.push_back(terraincore::intersect(terraincore::TexelRect{x * SIDE, y * SIDE, across * SIDE, down * SIDE}, terraincore::TexelRect{0, 0, width, height}));
+        if (left == 0 || count == 0) next = (at + across) % blocks.size();
+    }
+    return rects;
+}
+
+void jasperengine::packTerrainMapRects(const void* source, int width, ColorFormat format, ColorFormat uploadFormat,
+                                       std::span<const terraincore::TexelRect> rects, std::vector<uint8_t>& out, std::vector<TextureRegion>& regions) {
+    const auto bytesOf = [](ColorFormat texel) -> size_t {
+        return texel == ColorFormat::RED ? 1 : texel == ColorFormat::RED16 || texel == ColorFormat::R16F ? 2 : 4;
+    };
+    const size_t sourceTexel = bytesOf(format);
+    const size_t texel = bytesOf(uploadFormat);
+    out.clear();
+    regions.clear();
+    size_t total = 0;
+    for (const terraincore::TexelRect& rect : rects) {
+        regions.push_back(TextureRegion{rect.x, rect.y, rect.w, rect.h, total});
+        total = (total + static_cast<size_t>(rect.w) * static_cast<size_t>(rect.h) * texel + 15) & ~static_cast<size_t>(15);
+    }
+    out.resize(total);
+    for (const TextureRegion& region : regions) {
+        uint8_t* to = out.data() + region.offset;
+        for (int y = region.y; y < region.y + region.height; y++) {
+            const uint8_t* row = static_cast<const uint8_t*>(source) + (static_cast<size_t>(y) * static_cast<size_t>(width) + static_cast<size_t>(region.x)) * sourceTexel;
+            if (uploadFormat == format) {
+                std::memcpy(to, row, static_cast<size_t>(region.width) * texel);
+                to += static_cast<size_t>(region.width) * texel;
+                continue;
+            }
+            for (int x = 0; x < region.width; x++, to += texel) {
+                uint16_t height;
+                std::memcpy(&height, row + static_cast<size_t>(x) * 2, 2);
+                const float value = static_cast<float>(height) / 65535.0f;
+                if (uploadFormat == ColorFormat::R32F) {
+                    std::memcpy(to, &value, 4);
+                } else {
+                    const uint16_t half = floatToHalf(value);
+                    std::memcpy(to, &half, 2);
+                }
+            }
+        }
+    }
 }
 
 TerrainWorldPlacement jasperengine::terrainWorldPlacement(Scene* scene, Entity entity) {
@@ -481,35 +550,6 @@ TerrainWorldPlacement jasperengine::terrainWorldPlacement(Scene* scene, Entity e
     placement.scale = transform->worldScale;
     placement.rotated = transform->worldRotation != Quaternion::IDENTITY;
     return placement;
-}
-
-std::string jasperengine::terrainRuntimeEditRefusal(TerrainComponent& terrain) {
-    Texture& height = terrain.heightMap;
-    if (height.empty() || height.isFramebuffer()) return std::string();
-    if (!height.hasData()) {
-        height.setReleaseDataAfterLoad(false);
-        height.load();
-    }
-    if (!height.hasData()) return std::string();
-    // the 2 MB frame budget is the mobile and web one (Engine::defaultTerrainUploadBytes); an
-    // upload is the whole image, 32-bit floats where 16-bit heights do not filter (GLES3)
-    const GraphicBackend backend = Engine::getGraphicBackend();
-    return terrainRuntimeEditRefusalFor(height.getData().getWidth(), height.getData().getHeight(), Engine::defaultTerrainUploadBytes() < 8 * 1024 * 1024,
-                                        backend == GraphicBackend::VULKAN, backend == GraphicBackend::GLES3 ? 4 : 2,
-                                        Engine::getGpuResourceLimits().streamStagingBytes);
-}
-
-std::string jasperengine::terrainRuntimeEditRefusalFor(int width, int rows, bool smallDevice, bool vulkan, size_t texelBytes, int stagingBytes) {
-    if (smallDevice && std::max(width, rows) > MAX_RUNTIME_EDIT_SIDE_SMALL) {
-        return "the height map is " + std::to_string(width) + " x " + std::to_string(rows) + ", over " +
-               std::to_string(MAX_RUNTIME_EDIT_SIDE_SMALL) + " a side, which mobile and web devices do not edit at runtime";
-    }
-    const size_t bytes = static_cast<size_t>(width) * static_cast<size_t>(rows) * texelBytes;
-    if (vulkan && stagingBytes > 0 && bytes > static_cast<size_t>(stagingBytes)) {
-        return "one upload of the height map takes " + std::to_string(bytes) + " bytes, past the " + std::to_string(stagingBytes) +
-               "-byte stream staging buffer of this device";
-    }
-    return std::string();
 }
 
 bool jasperengine::detachTerrainMapsForRuntime(TerrainComponent& terrain, Entity entity) {
@@ -537,6 +577,9 @@ bool jasperengine::detachTerrainMapsForRuntime(TerrainComponent& terrain, Entity
         std::memcpy(raw, source.getData(), size);
         TextureData copy(source.getWidth(), source.getHeight(), static_cast<unsigned int>(size), source.getColorFormat(), source.getChannels(), raw);
         copy.setDataOwned(false);
+        // the texture made of it takes the rectangles a write changes (DC9). A blend or density map
+        // keeps its mipmaps until the first write
+        copy.setRegionUpdates(map.kind == terraincore::MapKind::Height || map.kind == terraincore::MapKind::Hole);
         const char* kind = map.kind == terraincore::MapKind::Height ? "height" : map.kind == terraincore::MapKind::Hole ? "hole" : map.kind == terraincore::MapKind::Blend ? "blend" : "density";
         texture->setData(prefix + kind + std::to_string(map.index), copy);
         texture->setReleaseDataAfterLoad(false);

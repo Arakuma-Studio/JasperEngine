@@ -344,6 +344,7 @@ const char* jasperengine::editor::pixelart::rules::scalingName(Scaling scaling){
         case Scaling::NATIVE: return "native";
         case Scaling::INTEGER: return "integer";
         case Scaling::INTEGER_EXPAND: return "integer_expand";
+        case Scaling::EXPAND: return "expand";
         case Scaling::FITWIDTH: default: return "fit_width";
     }
 }

@@ -690,6 +690,16 @@ TEST(AtomicFile, ProcessIds){
     EXPECT_TRUE(io::isProcessRunning(io::currentProcessId()));
     EXPECT_FALSE(io::isProcessRunning(0));
     EXPECT_FALSE(io::isProcessRunning(-5));
+
+    const std::string started = io::processStartId(io::currentProcessId());
+    ASSERT_FALSE(started.empty());
+    EXPECT_EQ(started, io::processStartId(io::currentProcessId()));
+    EXPECT_TRUE(io::processStartId(0).empty());
+    EXPECT_EQ(io::writerState(io::currentProcessId(), started), io::WriterState::Running);
+    EXPECT_EQ(io::writerState(io::currentProcessId(), started + "1"), io::WriterState::Gone);
+    // an older version's file has the number alone
+    EXPECT_EQ(io::writerState(io::currentProcessId(), ""), io::WriterState::Running);
+    EXPECT_EQ(io::writerState(0, started), io::WriterState::Gone);
 }
 
 }  // namespace AtomicFileTest_cpp

@@ -1123,7 +1123,8 @@ void buildProjectTool(const CallPtr& call) {
         startScene = scene->id;
     }
     const SceneProject* start = project->getScene(startScene);
-    if (!start || start->filepath.empty() || !start->inBuild) {
+    // (one that could not be read stays the project's choice: the export names the scene the game starts with)
+    if (!project->isStartSceneUnresolved() && (!start || start->filepath.empty() || !start->inBuild)) {
         startScene = NULL_PROJECT_SCENE;
         for (const SceneProject& scene : project->getScenes()) {
             if (!scene.filepath.empty() && scene.inBuild) {

@@ -42,6 +42,7 @@
 #include "physics/PlacementSettings.h"
 #include "Conector.h"
 #include "Generator.h"
+#include "ProjectNotices.h"
 #include "StreamMigrations.h"
 #include "asset/AssetMap.h"
 #include "io/ScopedFileLock.h"
@@ -267,6 +268,7 @@ namespace jasperengine::editor{
         std::string bundleApplyUpdates = "next_start";
         std::vector<SizeBudgetRow> sizeBudgets;
         bool sizeBudgetFail = false;
+        std::vector<shadercost::TargetGpu> shaderCostGpus;    // empty: the defaults
         AssetStrippingSettings assetStripping;
         // Project Settings > Preset Manager (scene-check-presets-build-content R10)
         std::vector<DefaultPreset> presetManager;
@@ -338,6 +340,8 @@ namespace jasperengine::editor{
         bool skipWorkspaceTabs = false;
         // What project.yaml's load could not read: dropped issues gate its saves
         LoadReport projectLoadReport;
+        // What the developer is told once about a project of an older format (App::showProjectNotice)
+        ProjectNotices notices;
         // SHA-1 of project.yaml's text, with \n line endings, as this session last read or wrote it
         // (empty: neither yet)
         std::string projectFileSha1;
@@ -369,6 +373,8 @@ namespace jasperengine::editor{
                 std::mutex mutex;
                 std::string sha1;
                 bool writing = false;
+                // the last write that ended left the scene as it was then in its backup
+                bool stored = false;
             };
             std::shared_ptr<Written> written = std::make_shared<Written>();
             // the store version of each Voxel Volume's last copy (T6 R77)
@@ -400,8 +406,12 @@ namespace jasperengine::editor{
         void offerUntitledBackups();
         // After an explicit save or a Discard: the scene's backup has nothing left to protect
         void deleteSceneBackup(const SceneProject& sceneProject, const std::filesystem::path& previousPath);
-        // The backup of one scene or prefab stage, if due
-        void autosaveDocument(SceneProject& sceneProject, BackupKind kind, const std::filesystem::path& source, float interval);
+        // The backup of one scene or prefab stage. Due: an interval after the last one. Now: due or
+        // not. PlayStart: as Now, for a scene Play has taken and not started yet, still as it was
+        // edited. False when it was not handed to the writer
+        enum class AutosaveWhen { Due, Now, PlayStart };
+        bool autosaveDocument(SceneProject& sceneProject, BackupKind kind, const std::filesystem::path& source, float interval,
+                              AutosaveWhen when = AutosaveWhen::Due);
 
         // True while the model describes what is on disk at projectPath.
         // createTempProject() resets it and then points projectPath at the project it
