@@ -418,6 +418,7 @@ namespace jasperengine::editor {
         std::set<std::string> cookedTextureSources;
         // the textures larger than many phones and browsers take, as warnTexturesOverDeviceLimit() names them
         std::vector<std::string> texturesOverDeviceLimit;
+        std::vector<std::string> heightMapsOverDeviceLimit;     // those of Terrains
         // S87 R25: the Title Art language sets the build leaves out, and the sidecars it rewrites
         TitleLanguageShipping titleLanguages;
         // S53: the same for models (and the .bin files only they read)
