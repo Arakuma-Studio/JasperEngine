@@ -129,7 +129,7 @@ namespace {
             return std::make_unique<ShaderCostService>(std::make_unique<FakeProvider>(tool), fakeSource);
         }
 
-        test::TempDir dir;
+        jasperengine::test::TempDir dir;
         FakeTool tool;
         Project project;
     };
@@ -268,7 +268,7 @@ TEST_F(ShaderCostServiceTest, CancelAndShutdown) {
 }
 
 TEST(ShaderCostCacheTest, LeastRecentlyUsedGoFirst) {
-    test::TempDir dir;
+    jasperengine::test::TempDir dir;
     ShaderCostCache cache;
     ShaderStageCost cost;
     cost.gpu = "Mali-G57";

@@ -397,6 +397,8 @@ namespace jasperengine {
         // its own interface (1 = 100%)
         virtual float getUIScale();
         virtual float getRefreshRate();
+        // The highest rate it changes to when the game asks for more (phones); else getRefreshRate
+        virtual float getMaxRefreshRate();
         // Screen.sleepTimeout's platform part: the screen never dims while keepOn
         virtual void setKeepScreenOn(bool keepOn);
         // Screen.orientation / autorotateTo*: a fixed orientation, or AutoRotation within

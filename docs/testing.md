@@ -461,7 +461,8 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   the run writes use memory), so a run leaves nothing on the host disk but `--out`. A boot takes
   about 40 s; a whole run about 70 s.
 - `EMULATOR_BOOT_TIMEOUT`, `EMULATOR_MEMORY`, `EMULATOR_CORES` and `JASPER_DOCKER_IMAGE` (a
-  prebuilt emulator image) tune it. `EMULATOR_GPU` is passed to `-gpu` (below).
+  prebuilt emulator image) tune it. `EMULATOR_GPU` is passed to `-gpu` (below), `EMULATOR_VSYNC` is the
+  screen's refresh rate (60; 90 or 120 for a fast phone's).
 - `--setprop NAME=VALUE` sets a system property before each launch. VALUE may hold spaces and
   `: , =` (it reaches the device's shell double-quoted; quotes, `$`, backquotes, backslashes and
   `; | & < > ( )` are refused): the player arguments of a Development build go in

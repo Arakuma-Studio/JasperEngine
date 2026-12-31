@@ -1548,8 +1548,9 @@ assert(type(Audio.isCapturing()) == "boolean")
 
 `Microphone` (static, Unity's Microphone; off until Project Settings > Player > Microphone Usage
 Description is set, then on every platform): `Microphone.permission` ("granted", "denied", "undetermined",
-"not_declared", "unavailable"); `Microphone.requestPermission(function(granted, permission) end)` shows the OS
-prompt when undetermined and answers on a later frame; `Microphone.start({device, seconds = 10 (at most
+"not_declared", "unavailable"); `Microphone.needsSettings` (denied, and the system no longer asks: the player
+changes it in its settings); `Microphone.requestPermission(function(granted, permission) end)` shows the OS
+prompt when it still can and answers on a later frame; `Microphone.start({device, seconds = 10 (at most
 `Microphone.maxSeconds`, 60), loop = false, sampleRate = 0 (the output's)})` -> true, or false and the reason;
 `Microphone.stop()`; `isRecording`, `position` (frames), `seconds`, `sampleRate`, `level` and `peak` (0..1, the
 last few milliseconds: a threshold on `level` tells speech from silence), `devices`, `stopReason`;

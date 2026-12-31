@@ -152,8 +152,8 @@ namespace jasperengine {
         JASPERENGINE_API bool iosRequiresFullScreen(ScreenOrientation defaultOrientation, uint8_t allowedMask);
 
         // Unity's frame pacing (Application.targetFrameRate, QualitySettings.vSyncCount):
-        // - Android, iOS: mobileFps = targetFrameRate (default 60), clamped to [1, refreshRate];
-        //   vSyncCount is ignored
+        // - Android, iOS: mobileFps = targetFrameRate (default 60), clamped to [1, refreshRate], the
+        //   fastest rate the screen can change to; vSyncCount is ignored
         // - Web: a limiter at targetFrameRate (none by default); vSyncCount is ignored
         // - desktops and the editor: vSyncCount > 0 presents every vSyncCount-th vblank and ignores
         //   targetFrameRate (past maxSwapInterval: interval 1 and a limiter at refreshRate /

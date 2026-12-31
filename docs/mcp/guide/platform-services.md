@@ -50,8 +50,9 @@ simulates another language; `"system"` is the host's.
 | `Engine.vSyncCount` | project VSync (1 or 0) | present every Nth vblank, 0..4 |
 
 - Android / iOS: the game runs at `targetFrameRate` (Android frame pacing, iOS
-  `preferredFramesPerSecond`), capped by the display; `vSyncCount` is ignored. 120 fps on iPhone
-  needs Player > iOS > High Refresh Rate.
+  `preferredFramesPerSecond`), capped by the fastest rate the display can change to; `vSyncCount` is
+  ignored. 120 fps on iPhone needs Player > iOS > High Refresh Rate. The log says the rate in use on
+  Android ("Frame rate: 120 fps on a 120 Hz screen"): the battery saver keeps a screen at 60 Hz.
 - Desktops and editor Play: with `vSyncCount > 0` `targetFrameRate` is ignored (as Unity); with
   `vSyncCount = 0` frames are capped at `targetFrameRate`.
 - Web: `targetFrameRate` skips animation frames; `vSyncCount` is ignored.
