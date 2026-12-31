@@ -145,7 +145,7 @@ TEST(ExportTemplate, TheProjectTemplatesHaveTheWebSettingsOfANewProject) {
         if (!fs::exists(file)) continue;
         templates++;
         const YAML::Node web = YAML::LoadFile(file.string())["web"];
-        for (const char* key : {"transparentCanvas"}) EXPECT_TRUE(web && web[key]) << file << ": run tools/templates/make_project_templates.py, " << key;
+        for (const char* key : {"transparentCanvas", "oneStepPerWheelNotch"}) EXPECT_TRUE(web && web[key]) << file << ": run tools/templates/make_project_templates.py, " << key;
     }
     EXPECT_GE(templates, 4u);
 }
