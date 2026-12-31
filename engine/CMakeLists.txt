@@ -2311,6 +2311,7 @@ set(JASPERENGINE_SRCS
     core/util/FontFace.cpp
     core/util/FontRegistry.cpp
     core/util/FrameLimiter.cpp
+    core/util/RealClock.cpp
     core/util/CanvasScaler.cpp
     core/util/TextEffects.cpp
     core/util/GlyphAtlas.cpp

@@ -100,7 +100,8 @@ second of processor. It is now the monotonic real time since the process first o
 library, one start for all its Lua states (the clock does not go back when the engine makes a
 new one).
 
-- `loslib.c`: `l_realclock` (`QueryPerformanceCounter`, else `CLOCK_MONOTONIC`) and
+- `loslib.c`: `l_realclock` (`QueryPerformanceCounter`; `CLOCK_BOOTTIME` on Linux and Android,
+  where `CLOCK_MONOTONIC` stops while the device sleeps; else `CLOCK_MONOTONIC`) and
   `l_startclock`, which `luaopen_os` runs once a process; `os_clock` returns `l_realclock`.
 - Test: `LuaOsClock.CountsRealTime` (`engine/tests/core/script/LuaOsClockTest.cpp`).
 
