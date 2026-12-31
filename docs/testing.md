@@ -472,9 +472,11 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
       --setprop "debug.jasperengine.args=--run-tests --test-filter tag:smoke" \
       --expect-file tools/test-projects/game-tests/android-expect.txt
   ```
-- `--gamepad` plugs a controller in, unplugs it with a button held, and does it again (Android's `hid`
-  command, `tools/android-gamepad.sh`): `ANDROID_PROJECT=input`, with `--ordered --expect-file
-  tools/test-projects/input/android-gamepad-expect.txt`.
+- `--gamepad` plugs three controllers in, one after the other, moves each stick, trigger and d-pad
+  direction on its own and unplugs each with a button held (Android's `hid` command,
+  `tools/android-gamepad.sh`): `ANDROID_PROJECT=input`, with `--ordered --expect-file
+  tools/test-projects/input/android-gamepad-expect.txt --forbid 'axis 4 at 0' --forbid 'axis 5 at 0'`
+  (a trigger that says it is half pressed).
 - `--ime TEXT` waits for a logcat line containing TEXT (the game focused a text field), saves
   `dumpsys input_method` as `ime.txt`, types `abcdefgh` and presses Enter; `--ime-editor-info` names
   what `ime.txt` must show. The soft keyboard check of text-entry-gamepad-cursor-back-button AC7:
