@@ -17,6 +17,7 @@
 #include "mcp/McpSchema.h"
 
 #include "App.h"
+#include "EditorHost.h"
 #include "Project.h"
 #include "command/CommandHistory.h"
 #include "command/StepFiles.h"
@@ -24,6 +25,7 @@
 #include "pool/ShaderPool.h"
 #include "project/ProjectShaders.h"
 #include "shader/ShaderManifest.h"
+#include "shadercost/DeviceCompare.h"
 #include "shadercost/ShaderCompare.h"
 #include "shadercost/ShaderCostFindings.h"
 #include "shadercost/ShaderCostFork.h"
@@ -32,6 +34,7 @@
 #include "shadercost/ShaderCoverage.h"
 #include "shadercost/ShaderFrameCost.h"
 #include "shadercost/ShaderVersions.h"
+#include "thread/ThreadUtil.h"
 #include "util/Base64.h"
 #include "util/Util.h"
 
@@ -402,12 +405,11 @@ PoseImage smallPicture(int width, int height, const std::vector<unsigned char>& 
     return small;
 }
 
-// The worst view: before, after and their difference beside each other
-bool comparePicture(const ShaderCompareReport& report, ToolImage& out) {
-    const FloatImage &before = report.beforeImage, &after = report.afterImage;
+// Before, after and their difference beside each other
+bool comparePicture(const FloatImage& before, const FloatImage& after, const std::string& where, std::vector<ToolImage>& images) {
     if (before.empty() || before.width != after.width || before.height != after.height) return false;
-    const std::pair<const char*, std::vector<unsigned char>> pictures[] = {
-        {"before", toRgba8(before)}, {"after", toRgba8(after)}, {"difference x8", differenceRgba8(before, after)}};
+    const std::pair<std::string, std::vector<unsigned char>> pictures[] = {
+        {"before" + where, toRgba8(before)}, {"after", toRgba8(after)}, {"difference x8", differenceRgba8(before, after)}};
     constexpr int kGap = 8, kLabel = PoseImage::GLYPH_HEIGHT + 4;
     PoseImage sheet;
     int x = 0;
@@ -420,7 +422,7 @@ bool comparePicture(const ShaderCompareReport& report, ToolImage& out) {
     }
     std::vector<uint8_t> png;
     if (!sheet.encodePng(png)) return false;
-    out.data = Base64::encode(png.data(), png.size());
+    images.push_back({Base64::encode(png.data(), png.size()), "image/png"});
     return true;
 }
 
@@ -449,6 +451,7 @@ uint64_t undoStepTo(Project* project, const ShaderCompareReport& report) {
 std::string compareNext(Project* project, const ShaderCompareReport& report) {
     switch (report.verdict) {
         case CompareVerdict::Keep:
+            if (report.device) return "Keep it. Report what the phone said and what it did not: a GPU time inside the noise is no gain.";
             return "Keep it. Change one more thing, or stop and report the cycles before and after per GPU: they are an estimate, not a frame time.";
         case CompareVerdict::Review:
             return "Do not call it done: fix what the reasons name, or tell the user and let them decide.";
@@ -476,10 +479,41 @@ void finishCompare(McpJob& job, Project* project, const ShaderCompareReport& rep
     Json data = toJson(report);
     data["unit"] = "estimated cycles per pixel (vertex: per vertex), not time";
     data["next"] = compareNext(project, report);
-    std::vector<ToolImage> images(1);
-    if (comparePicture(report, images.front())) job.setImages(std::move(images));
+    std::vector<ToolImage> images;
+    comparePicture(report.beforeImage, report.afterImage, "", images);
+    if (report.device) comparePicture(report.device->beforeImage, report.device->afterImage, ", phone", images);
+    if (!images.empty()) job.setImages(std::move(images));
     const std::string text = verdictText(report) + "\nEstimated cycles, not time.\n" + data["next"].get<std::string>();
     job.succeed(text, std::move(data));
+}
+
+// R48: then on the phone, with the versions the comparison read. A new version that does not compile has nothing to run.
+void comparePhone(const JobPtr& job, Project* project, const ShaderCompareReport& compared, const std::shared_ptr<const DeviceComparePlan>& plan) {
+    auto report = std::make_shared<ShaderCompareReport>(compared);
+    if (!report->ok() || !report->compileError.empty()) {
+        finishCompare(*job, project, *report);
+        return;
+    }
+    const std::shared_ptr<DeviceComparison> phone = DeviceComparison::start(plan, report->before, report->after, report->tolerance);
+    // not held by the job, which stays in memory once it is done
+    job->setCancelHandler([running = std::weak_ptr<DeviceComparison>(phone)]() {
+        if (const std::shared_ptr<DeviceComparison> held = running.lock()) held->cancel();
+    });
+    jasperengine::thread::spawnNamed("je-phone-wait", [phone, job, project, report]() {
+        while (!phone->done()) {
+            job->setProgress(0.3f + 0.7f * phone->progress(), phone->step());
+            std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        }
+        getEditorHost().enqueueMainThreadTask([phone, job, project, report]() {
+            const DeviceCompareReport& device = phone->report();
+            if (device.cancelled) {
+                job->markCancelled("Shader comparison cancelled." + (device.left.empty() ? std::string() : " " + device.left));
+                return;
+            }
+            addDevice(*report, device);
+            finishCompare(*job, project, *report);
+        });
+    }).detach();
 }
 
 void startCompare(const CallPtr& call, Project* project, const ShaderTargets& targets, uint32_t sceneId) {
@@ -500,13 +534,32 @@ void startCompare(const CallPtr& call, Project* project, const ShaderTargets& ta
     for (const DrawnShader& drawn : targets.shaders)
         if (!anyFork || sourceOf(drawn.key) == ShaderSource::Project) request.shaders.push_back(drawn.key);
 
+    std::shared_ptr<const DeviceComparePlan> plan;
+    if (args.contains("device")) {
+        DeviceCompareRequest wanted;
+        wanted.device = args["device"].get<std::string>();
+        wanted.input = args.value("input_script", std::string());
+        wanted.sceneId = sceneId;
+        std::string error;
+        const ShaderKey key = request.shaders.front();
+        plan = planDeviceCompare(project, shaderBase(key), ShaderPool::getShaderTypeFromKey(key), wanted, error);
+        if (!plan) {
+            call->fail("device: " + error + ".");
+            return;
+        }
+    }
+
     const std::shared_ptr<ShaderComparison> comparison = ShaderComparison::start(project, request);
     if (comparison->done()) {
         call->fail(comparison->report().error);
         return;
     }
     JobPtr job = call->ctx().jobs().create("shader_compare", "Comparing " + comparison->report().shader + " to " + request.compareTo);
-    followComparison(job, comparison, [project](McpJob& finished, const ShaderCompareReport& report) { finishCompare(finished, project, report); });
+    // the phone takes most of the time
+    followComparison(job, comparison, [job, project, plan](McpJob& finished, const ShaderCompareReport& report) {
+        if (plan) comparePhone(job, project, report, plan);
+        else finishCompare(finished, project, report);
+    }, plan ? 0.3f : 1.0f);
     replyWhenJobDone(call, job, true, kCostReplySeconds, [](const McpJob& finished) {
         if (finished.status() != JobStatus::Succeeded) return ToolResult::error(finished.message(), finished.result());
         ToolResult result = ToolResult::success(finished.message(), finished.result());
@@ -562,6 +615,14 @@ void analyzeShaderTool(const CallPtr& call) {
     }
     if (!compare && (args.contains("view") || args.contains("tolerance"))) {
         call->fail("view and tolerance say how compare_to looks at two versions: give compare_to too.");
+        return;
+    }
+    if (!compare && args.contains("device")) {
+        call->fail("device compares two versions on a phone: give compare_to too.");
+        return;
+    }
+    if (args.contains("input_script") && !args.contains("device")) {
+        call->fail("input_script is what the phone replays: give device too.");
         return;
     }
     std::string error;
@@ -640,13 +701,13 @@ void analyzeShaderTool(const CallPtr& call) {
 }
 
 void followComparison(const std::shared_ptr<McpJob>& job, const std::shared_ptr<ShaderComparison>& comparison,
-                      std::function<void(McpJob& job, const ShaderCompareReport& report)> finish) {
+                      std::function<void(McpJob& job, const ShaderCompareReport& report)> finish, float share) {
     const std::weak_ptr<ShaderComparison> running = comparison;
     job->setCancelHandler([running]() {
         if (const std::shared_ptr<ShaderComparison> held = running.lock()) held->cancel();
     });
-    comparison->setOnProgress([job, running]() {
-        if (const std::shared_ptr<ShaderComparison> held = running.lock()) job->setProgress(held->progress(), held->step());
+    comparison->setOnProgress([job, running, share]() {
+        if (const std::shared_ptr<ShaderComparison> held = running.lock()) job->setProgress(held->progress() * share, held->step());
     });
     comparison->setOnFinished([job, running, finish = std::move(finish)]() {
         if (const std::shared_ptr<ShaderComparison> held = running.lock()) finish(*job, held->report());
@@ -672,10 +733,14 @@ void registerShaderCostTools(McpRegistry& registry) {
         {"limit", withDefault(integer("", 1, 100), 10)},
         {"compare_to", string("A snapshot id of an earlier result, engine (what it was forked from) or committed.")},
         {"view", stringEnum("preview: a sphere and a quad; scene: the Game camera.", {"preview", "scene", "none"})},
-        {"tolerance", withDefault(stringEnum("", {"identical", "similar"}), "identical")}
+        {"tolerance", withDefault(stringEnum("", {"identical", "similar"}), "identical")},
+        {"device", string("With compare_to: also run both on this Android phone (or auto): GPU time and look.")},
+        {"input_script", string("With device: the .input.json both replay.")}
     });
     tool.annotations.readOnly = true;
     tool.annotations.idempotent = true;
+    // it runs on the phone what the project's build is not, and gives it back
+    tool.writesFiles = [](const Json& args) { return args.contains("device"); };
     tool.handler = analyzeShaderTool;
     registry.addTool(std::move(tool));
 
