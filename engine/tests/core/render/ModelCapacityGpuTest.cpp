@@ -418,7 +418,6 @@ namespace {
 // without some of its plates), and kept submeshes off screen.
 TEST(ModelCapacityGpu, EverySubmeshIsCulledByItsOwnBounds){
     JASPER_REQUIRE_GPU();
-    ASSERT_TRUE(SystemRender::isDrawBatching()) << "the visible lists cull only with GPU Instancing on";
     TempDir dir;
     const int plates = 24;
     const std::string file = writeObjPlates(dir, plates);
@@ -443,6 +442,8 @@ TEST(ModelCapacityGpu, EverySubmeshIsCulledByItsOwnBounds){
         return current->getSystem<RenderSystem>()->isAllLoaded();
     }));
     GpuEnvironment::drawFrames(3);
+    // (a render update sets it, so it is this scene's own only from here on)
+    ASSERT_TRUE(SystemRender::isDrawBatching()) << "the visible lists cull only with GPU Instancing on";
     const MeshComponent& mesh = scene.getComponent<MeshComponent>(model.getEntity());
     ASSERT_EQ(mesh.numSubmeshes, (unsigned int)plates);
 

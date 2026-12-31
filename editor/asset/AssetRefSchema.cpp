@@ -6,7 +6,6 @@
 
 #include "Engine.h"
 #include "Scene.h"
-#include "component/MeshComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/ScriptComponent.h"
 #include "component/ParticleSystemComponent.h"
