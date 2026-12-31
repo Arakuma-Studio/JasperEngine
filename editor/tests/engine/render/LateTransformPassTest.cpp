@@ -12,9 +12,14 @@
 
 #include "component/CameraComponent.h"
 #include "component/CameraFollowComponent.h"
+#include "component/CharacterControllerComponent.h"
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
+#include "component/RigidbodyComponent.h"
+#include "object/physics/Rigidbody.h"
 #include "subsystem/RenderSystem.h"
+
+#include <cmath>
 
 namespace LateTransformPassTest_cpp {
 
@@ -284,6 +289,69 @@ TEST_F(LateTransformPassTest, AnimatorSkinJointMovedInPostUpdatePosesThisFrame) 
         ASSERT_TRUE(kept.bonesMatrix.validIndex(0));
         EXPECT_NEAR(matrixOrigin(kept.bonesMatrix[0]).x, -7.0f, 1e-4f) << "the Animator's matrix";
     }
+}
+
+// The engine's own frames at 240 fps: a character on a lift is drawn moving on each, still on the lift,
+// and a camera script in onPostUpdate and a Camera Follow stay at their distance; onUpdate reads the
+// character where the last fixed step left it
+TEST_F(LateTransformPassTest, ACharacterOnALiftIsDrawnBetweenTheFixedSteps) {
+    scene = newScene();
+    const Entity lift = entity(scene, "Lift");
+    scene->getComponent<Transform>(lift).position = Vector3(0, 1, 0);
+    RigidbodyComponent rigidbody;
+    rigidbody.type = BodyType::KINEMATIC;
+    rigidbody.colliders.resize(1);
+    rigidbody.colliders[0].type = Collider3DType::BOX;
+    rigidbody.colliders[0].width = 30.0f;
+    rigidbody.colliders[0].height = 0.2f;
+    rigidbody.colliders[0].depth = 30.0f;
+    scene->addComponent<RigidbodyComponent>(lift, rigidbody);
+    const Entity rider = entity(scene, "Rider");
+    scene->getComponent<Transform>(rider).position = Vector3(0, 2.1f, 0);
+    scene->addComponent<CharacterControllerComponent>(rider, {});
+    const Entity follower = entity(scene, "Follower");
+    CameraFollowComponent follow;
+    follow.target = rider;
+    follow.offset = Vector3(0, 2, -6);
+    follow.damping = Vector3(0, 0, 0);
+    follow.lookAt = false;
+    scene->addComponent<CameraFollowComponent>(follower, follow);
+    const Entity scripted = entity(scene, "Scripted");
+    writeScript("Watch", "local M = {}\n"
+        "function M:init() RegisterEngineEvent(self, 'onUpdate'); RegisterEngineEvent(self, 'onPostUpdate') end\n"
+        "function M:onUpdate() read = GameObject(self.scene, RIDER).position.x end\n"
+        "function M:onPostUpdate() self.gameObject.position = GameObject(self.scene, RIDER).position + Vector3(0, 0, 10) end\n"
+        "return M\n");
+    addScript(scene, scripted, "Watch");
+    lua("RIDER = " + std::to_string(rider));
+    Engine::setScene(scene);
+    LuaBinding::initializeLuaScripts(scene);
+    for (int f = 0; f < 20; f++) frame();
+    Rigidbody(scene, lift).setLinearVelocity(Vector3(2, 0, 0));
+
+    Engine::setFixedDeltatime(1.0 / 240.0);
+    for (int f = 0; f < 24; f++) frame();
+    auto x = [&](Entity e) { return scene->getComponent<Transform>(e).position.x; };
+    float previous = x(rider), previousRead = std::stof(lua("return read"));
+    const float offset = x(rider) - x(lift);
+    int readsThatMoved = 0;
+    for (int f = 0; f < 48; f++) {
+        frame();
+        SCOPED_TRACE("frame " + std::to_string(f));
+        EXPECT_NEAR(x(rider) - previous, 2.0f / 240.0f, 1e-3f);
+        EXPECT_NEAR(x(rider) - x(lift), offset, 1e-3f);
+        EXPECT_NEAR(x(follower), x(rider), 1e-4f);
+        EXPECT_NEAR(x(scripted), x(rider), 1e-4f);
+        previous = x(rider);
+        const float read = std::stof(lua("return read"));
+        if (std::fabs(read - previousRead) > 1e-5f) {
+            readsThatMoved++;
+            EXPECT_NEAR(read - previousRead, 2.0f / 60.0f, 1e-3f);
+        }
+        previousRead = read;
+    }
+    EXPECT_NEAR(readsThatMoved, 12, 1) << "one a fixed step";
+    lua("RIDER = nil; read = nil");
 }
 
 // nothing moved after the update: the pass does nothing (one compare)

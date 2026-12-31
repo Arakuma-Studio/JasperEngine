@@ -259,6 +259,10 @@ The first open applies rendering migrations that change how a scene looks, on pu
     range before).
   - A Fog with a preset applied the old way keeps its own values and stays unlinked from any Fog
     Profile; an agent's `apply_atmosphere_preset` now links a profile instead of copying values.
+- **Weak and hot devices**: Device Tiers (spec S56) identify the device a game runs on, but cut no
+  quality until the project says so: no lower resolution, shadows, LODs or effects on Low and Medium
+  devices, and no 30 fps cap on hot phones, as in origin/main. Project Settings > Quality > Device
+  Tiers > Preset > Recommended writes the usual cuts ([device tiers](device-tiers.md)).
 - **Colour LUT strips**: an image strip LUT (`lut_texture` a PNG) is read as sRGB display colour:
   its cell for a colour is looked up at the colour's piecewise sRGB value and converted back.
   Earlier builds looked it up at the engine's display value (linear^(1/2.2)) and used the cell as it

@@ -584,11 +584,10 @@ What the implementation does differently from the text above, and why.
   bake. The `.navmesh` header still records the area-table hash (R39).
 - **Grid memory.** The reachability index (R17) adds 4 bytes per cell on the map, beside the 11
   bytes of solver scratch R29 budgets (`NavGridTest.MemoryPerCell` checks both).
-- **Web runtime tiles.** A web player bakes at runtime (`bakeAsync`, `updateTiles`) in tiles of at
-  most 32 cells, single-threaded or not, so that each Recast pass of a tile fits the main-thread
-  slice of R23; the time-sliced pump also holds back a step its stage's longest so far would push
-  past the budget. Baked assets keep their tile size (an `updateTiles` over a 64-cell asset on the
-  web rebuilds it whole, at 32 cells).
+- **Web runtime tiles.** A web player bakes tiles of the surface's own Tile Size, so its paths are
+  those of every other platform. Each Recast pass of a tile of 64 cells fits the main-thread slice of
+  R23, and the time-sliced pump holds back a step its stage's longest so far would push past the
+  budget. In larger tiles one polygon's detail can take longer than the slice (the Inspector says so).
 - **Grid batch budget (R29).** The 200-path batch measures 4.14 ms on 4 threads on the new timing
   server E (median of 5), against the 4 ms desktop budget: accepted under the documented new-E
   allowance (E is about 10 % slower; its gate is 4.4 ms, `tools/perf/bench-thresholds.json`).
@@ -670,7 +669,8 @@ What the implementation does differently from the text above, and why.
   (`colliders.resize(1)`, `points`); the gate now pins the city navmesh at `29cc665e619ddc8e` (topdown
   unchanged), the hash both the single-threaded and the pthreads Release builds log on the Linux PC. The
   bake changes since the old pin was taken (2026-11-04) were not bisected: what AC20 holds is that both
-  builds agree.
+  builds agree. Both hashes moved again when web players stopped cutting tiles to 32 cells: the pin is of
+  the project's own 64-cell tiles.
 
 ## Progress (implementation notes, keep updated)
 

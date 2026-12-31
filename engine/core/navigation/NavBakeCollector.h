@@ -57,9 +57,6 @@ namespace jasperengine::nav {
         std::vector<std::pair<Entity, std::string>> excludedEntities;
     };
 
-    // the largest tile a web player bakes at runtime (NavBakeCollector::configOf)
-    constexpr int WEB_MAX_TILE_CELLS = 32;
-
     class JASPERENGINE_API NavBakeCollector {
     public:
         // The input of the surface's bake, null (with *error, and *code) when the surface cannot be

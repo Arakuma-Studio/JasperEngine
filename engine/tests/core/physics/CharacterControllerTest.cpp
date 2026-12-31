@@ -9,12 +9,17 @@
 #include "Input.h"
 #include "LogCapture.h"
 #include "Scene.h"
+#include "component/CameraFollowComponent.h"
+#include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
 #include "component/RigidbodyComponent.h"
 #include "component/Transform.h"
 #include "math/Ray.h"
+#include "object/GameObject.h"
 #include "object/physics/CharacterController.h"
 #include "object/physics/Rigidbody.h"
+#include "serialization/RuntimeFields.h"
+#include "subsystem/CameraControlSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "util/Angle.h"
@@ -22,10 +27,13 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -145,6 +153,50 @@ namespace {
         void steps(int count, const std::function<void()>& scripts = nullptr){
             for (int i = 0; i < count; i++)
                 step(scripts);
+        }
+
+        // the scripts of a frame, each where Engine::runFrame calls it
+        struct FrameScripts{
+            std::function<void()> fixedUpdate;
+            std::function<void()> update;
+            std::function<void()> postUpdate;
+            // the frame is drawn
+            std::function<void()> draw;
+        };
+        double frameTimeLeft = 0.0;
+
+        // the frames of a display of `fps`, in Engine::runFrame's order: the fixed steps due, the
+        // drawn poses, onUpdate, the scene's update (the cameras), onPostUpdate, the draw
+        void frames(int count, float fps, const FrameScripts& scripts){
+            CameraControlSystem& cameras = *scene->getSystem<CameraControlSystem>();
+            for (int i = 0; i < count; i++){
+                cameras.preUpdate();
+                frameTimeLeft += 1.0 / fps;
+                while (frameTimeLeft >= CHARACTER_CONTROLLER_DT){
+                    step(scripts.fixedUpdate);
+                    frameTimeLeft -= CHARACTER_CONTROLLER_DT;
+                }
+                physics->interpolate(frameTimeLeft / CHARACTER_CONTROLLER_DT);
+                if (scripts.update)
+                    scripts.update();
+                cameras.update(1.0f / fps);
+                resolveTransforms();
+                if (scripts.postUpdate)
+                    scripts.postUpdate();
+                resolveTransforms();
+                if (scripts.draw)
+                    scripts.draw();
+            }
+        }
+
+        // how far a value drawn every frame strays from moving evenly: the most a frame's change
+        // differs from the mean one
+        static float judder(const std::vector<float>& drawn){
+            const float mean = (drawn.back() - drawn.front()) / (float)(drawn.size() - 1);
+            float worst = 0.0f;
+            for (size_t i = 1; i < drawn.size(); i++)
+                worst = std::max(worst, std::fabs(drawn[i] - drawn[i - 1] - mean));
+            return worst;
         }
 
         Entity floor(float size = 40.0f){
@@ -1113,6 +1165,302 @@ TEST_F(CharacterControllerTest, AMoveAfterMoveKinematicStartsFromItsEnd){
     steps(30, [&](){ cc.simpleMove(Vector3(1.0f, 0.0f, 0.0f)); });
     EXPECT_TRUE(cc.isGrounded());
     EXPECT_NEAR(foot(player), 1.0f, 0.05f) << "on the ledge, not through it";
+}
+
+// What the fixed step moves on a controller (root motion, a platform, a launch) is drawn between its
+// last two steps, as Rigidbodies are: at 120 and 240 fps it moved on 1 frame of 2 and of 4
+TEST_F(CharacterControllerTest, ASceneGoesWhileACharacterIsDrawnBetweenTheSteps){
+    // the pose is not put back then: the RenderSystem may be gone before the PhysicsSystem
+    floor();
+    const Entity walker = controller(Vector3(0.0f, 0.0f, 0.0f));
+    steps(5);
+    physics->setRootMotion(walker, Vector3(5.0f, 0.0f, 0.0f), 0.0f);
+    frames(9, 240.0f, {});
+    const float drawn = position(walker).x;
+    scene->getSystem<CameraControlSystem>()->preUpdate();
+    ASSERT_GT(position(walker).x - drawn, 0.001f) << "it was not drawn between two steps";
+    frames(1, 240.0f, {});
+    scene.reset();
+}
+
+TEST_F(CharacterControllerTest, RootMotionIsDrawnEveryFrame){
+    floor(200.0f);
+    const Entity walker = controller(Vector3(-20.0f, 0.0f, 0.0f));
+    steps(5);
+    physics->setRootMotion(walker, Vector3(5.0f, 0.0f, 0.0f), 0.0f);
+    // a Camera Follow without damping stays at its offset from the character that is drawn
+    const Entity camera = test::makeTransformEntity(*scene);
+    CameraFollowComponent follow;
+    follow.target = walker;
+    follow.offset = Vector3(0.0f, 2.0f, -6.0f);
+    follow.damping = Vector3(0.0f, 0.0f, 0.0f);
+    follow.lookAt = false;
+    scene->addComponent<CameraFollowComponent>(camera, follow);
+    for (float fps : {50.0f, 60.0f, 120.0f, 144.0f, 240.0f}){
+        std::vector<float> drawn;
+        float cameraOff = 0.0f;
+        FrameScripts scripts;
+        scripts.draw = [&](){
+            drawn.push_back(position(walker).x);
+            cameraOff = std::max(cameraOff, std::fabs(position(camera).x - position(walker).x));
+        };
+        frames((int)fps / 2, fps, {});
+        frames((int)fps, fps, scripts);
+        EXPECT_NEAR(drawn.back() - drawn.front(), 5.0f * (fps - 1.0f) / fps, 0.01f) << fps << " fps";
+        EXPECT_LT(judder(drawn), 0.001f) << "of " << 5.0f / fps << " m a frame at " << fps << " fps";
+        EXPECT_LT(cameraOff, 1.0e-4f) << fps << " fps";
+    }
+}
+
+TEST_F(CharacterControllerTest, ARiderIsDrawnStillOnItsPlatform){
+    // a lift going up and sideways, its rider idle or walking on it with a script's move in onUpdate
+    const Entity platform = body(Vector3(0.0f, 1.0f, 0.0f), Vector3(30.0f, 0.2f, 30.0f), BodyType::KINEMATIC);
+    const Entity rider = controller(Vector3(0.0f, 1.1f, 0.0f));
+    CharacterController cc(scene.get(), rider);
+    steps(10);
+    ASSERT_TRUE(component(rider).isGrounded);
+    const float standing = position(rider).y - position(platform).y;
+    struct Ride{ float walk, rise; };
+    for (const Ride& ride : {Ride{0.0f, 1.0f}, Ride{1.5f, 1.0f}, Ride{0.0f, -1.0f}, Ride{1.5f, -1.0f}}){
+        const float walk = ride.walk, rise = ride.rise;
+        Rigidbody(scene.get(), platform).setLinearVelocity(Vector3(2.0f, rise, 0.0f));
+        for (float fps : {60.0f, 120.0f, 144.0f, 240.0f}){
+            std::vector<float> lift, x, y;
+            FrameScripts scripts;
+            scripts.update = [&](){
+                if (walk > 0.0f)
+                    cc.move(Vector3(walk / fps, 0.0f, 0.0f));
+            };
+            frames(20, fps, scripts);
+            scripts.draw = [&](){
+                lift.push_back(position(platform).y);
+                x.push_back(position(rider).x - position(platform).x);
+                y.push_back(position(rider).y - position(platform).y);
+            };
+            frames((int)fps / 2, fps, scripts);
+            EXPECT_LT(judder(lift), 0.0005f) << "the platform itself, at " << fps << " fps";
+            EXPECT_LT(judder(x), 0.001f) << "shakes sideways at " << fps << " fps, walking at " << walk;
+            EXPECT_LT(judder(y), 0.001f) << "shakes up and down at " << fps << " fps, walking at " << walk;
+            EXPECT_NEAR(x.back() - x.front(), walk * (float)(x.size() - 1) / fps, 0.01f);
+            for (const float height : y)
+                ASSERT_NEAR(height, standing, 0.002f) << "off the lift at " << fps << " fps, walking at " << walk << ", rising at " << rise;
+            EXPECT_TRUE(component(rider).isGrounded) << fps << " fps, walking at " << walk << ", rising at " << rise;
+            EXPECT_NEAR(cc.getGroundVelocity().y, rise, 0.01f) << "still told the lift's speed, at " << fps << " fps";
+        }
+    }
+}
+
+TEST_F(CharacterControllerTest, AStepsMoveAndALaunchAreDrawnEveryFrame){
+    // a script's move in onFixedUpdate, a turn by root motion, and the velocity a Launch Pad gives
+    floor(200.0f);
+    const Entity walker = controller(Vector3(-20.0f, 0.0f, 0.0f));
+    CharacterController cc(scene.get(), walker);
+    steps(5);
+    std::vector<float> x, y, yaw;
+    FrameScripts scripts;
+    scripts.fixedUpdate = [&](){ cc.move(Vector3(5.0f, 0.0f, 0.0f) * CHARACTER_CONTROLLER_DT); };
+    frames(20, 240.0f, scripts);
+    scripts.draw = [&](){ x.push_back(position(walker).x); };
+    frames(240, 240.0f, scripts);
+    EXPECT_LT(judder(x), 0.001f);
+
+    physics->setRootMotion(walker, Vector3(0.0f, 0.0f, 0.0f), 1.0f);
+    scripts = {};
+    frames(20, 240.0f, scripts);
+    scripts.draw = [&](){ yaw.push_back(yawDegrees(walker)); };
+    frames(120, 240.0f, scripts);
+    EXPECT_NEAR(yaw.back() - yaw.front(), 57.29578f * 119.0f / 240.0f, 0.1f);
+    EXPECT_LT(judder(yaw), 0.02f);
+    physics->setRootMotion(walker, Vector3(0.0f, 0.0f, 0.0f), 0.0f);
+
+    component(walker).isLaunched = true;
+    component(walker).externalVelocity = Vector3(0.0f, 12.0f, 0.0f);
+    scripts = {};
+    frames(20, 240.0f, scripts);
+    scripts.draw = [&](){ y.push_back(position(walker).y); };
+    // up at about 11 m/s: gravity alone changes a frame's rise by 0.2 mm
+    frames(24, 240.0f, scripts);
+    EXPECT_GT(y.back() - y.front(), 0.8f);
+    for (size_t i = 2; i < y.size(); i++)
+        EXPECT_NEAR(y[i] - y[i - 1], y[i - 1] - y[i - 2], 0.004f) << "frame " << i;
+}
+
+TEST_F(CharacterControllerTest, DrawingBetweenStepsChangesNoPositionAScriptReads){
+    // a platform, root motion and scripts reading and moving: the same bits at 60 steps a second
+    // whatever the frames between them, in onFixedUpdate and in onUpdate
+    auto run = [&](float fps, std::vector<Vector3>& fixedReads, std::vector<Vector3>& updateReads){
+        const Entity platform = body(Vector3(0.0f, 1.0f, 0.0f), Vector3(30.0f, 0.2f, 30.0f), BodyType::KINEMATIC);
+        const Entity rider = controller(Vector3(0.0f, 1.1f, 0.0f));
+        const Entity child = test::makeTransformEntity(*scene, rider);
+        scene->getComponent<Transform>(child).position = Vector3(0.0f, 0.5f, 0.3f);
+        steps(10);
+        Rigidbody(scene.get(), platform).setLinearVelocity(Vector3(2.0f, 1.0f, 0.0f));
+        Rigidbody(scene.get(), platform).setAngularVelocity(Vector3(0.0f, 0.5f, 0.0f));
+        physics->setRootMotion(rider, Vector3(0.0f, 0.0f, 1.0f), 0.3f);
+        frameTimeLeft = 0.0;
+        GameObject hand(scene.get(), child);
+        int lastStep = 0;
+        FrameScripts scripts;
+        scripts.fixedUpdate = [&](){
+            fixedReads.push_back(position(rider));
+            fixedReads.push_back(hand.getWorldPosition());
+        };
+        scripts.update = [&](){
+            // the first frame after each step
+            if ((int)fixedReads.size() != lastStep){
+                updateReads.push_back(position(rider));
+                updateReads.push_back(hand.getWorldPosition());
+            }
+            lastStep = (int)fixedReads.size();
+        };
+        frames((int)fps, fps, scripts);
+        // the next run starts from an empty world
+        TearDown();
+        SetUp();
+    };
+    std::vector<Vector3> fixed60, update60, fixed240, update240;
+    run(60.0f, fixed60, update60);
+    run(240.0f, fixed240, update240);
+    ASSERT_GT(fixed60.size(), 100u);
+    const size_t fixedCount = std::min(fixed60.size(), fixed240.size());
+    const size_t updateCount = std::min(update60.size(), update240.size());
+    ASSERT_GT(updateCount, 100u);
+    for (size_t i = 0; i < fixedCount; i++)
+        ASSERT_EQ(fixed60[i], fixed240[i]) << "onFixedUpdate " << i;
+    for (size_t i = 0; i < updateCount; i++)
+        ASSERT_EQ(update60[i], update240[i]) << "onUpdate " << i;
+}
+
+TEST_F(CharacterControllerTest, ATeleportIsDrawnWhereItGoes){
+    floor(200.0f);
+    const Entity walker = controller(Vector3(-20.0f, 0.0f, 0.0f));
+    steps(5);
+    physics->setRootMotion(walker, Vector3(5.0f, 0.0f, 0.0f), 0.0f);
+    const float standing = position(walker).y;
+    auto teleport = [&](float x){
+        Transform& transform = scene->getComponent<Transform>(walker);
+        transform.position = Vector3(x, standing, 5.0f);
+        transform.needUpdate = true;
+    };
+    float drawnX = 0.0f;
+    FrameScripts scripts;
+    scripts.draw = [&](){ drawnX = position(walker).x; };
+    // from each of a frame's scripts, at every frame of a step
+    for (int phase = 0; phase < 4; phase++){
+        for (int when = 0; when < 3; when++){
+            frames(21 + phase, 240.0f, scripts);
+            const float to = 40.0f - 10.0f * when;
+            bool moved = false;
+            auto once = [&](){
+                if (!moved)
+                    teleport(to);
+                moved = true;
+            };
+            FrameScripts jump = scripts;
+            (when == 0 ? jump.fixedUpdate : when == 1 ? jump.update : jump.postUpdate) = once;
+            while (!moved)
+                frames(1, 240.0f, jump);
+            // where it was put, and the step's own root motion after a jump in onFixedUpdate
+            EXPECT_GE(drawnX, to - 1.0e-4f) << "phase " << phase << ", script " << when;
+            EXPECT_LE(drawnX, to + 5.0f / 60.0f + 1.0e-4f) << "phase " << phase << ", script " << when;
+            float last = drawnX;
+            for (int i = 0; i < 12; i++){
+                frames(1, 240.0f, scripts);
+                EXPECT_GE(drawnX, last - 1.0e-4f);
+                EXPECT_LE(drawnX, last + 5.0f / 60.0f + 1.0e-4f);
+                last = drawnX;
+            }
+            EXPECT_NEAR(drawnX, to + 5.0f * 13.0f / 240.0f, 5.0f / 60.0f + 0.01f);
+        }
+    }
+}
+
+TEST_F(CharacterControllerTest, LateScriptsMoveAndTurnADrawnCharacter){
+    // onPostUpdate and the coroutines run while the drawn pose is in the Transform: a move made
+    // there moves by its motion, a turn stays, and nothing of the steps' motion is lost
+    floor(200.0f);
+    const Entity walker = controller(Vector3(-20.0f, 0.0f, 0.0f));
+    CharacterController cc(scene.get(), walker);
+    steps(5);
+    physics->setRootMotion(walker, Vector3(5.0f, 0.0f, 0.0f), 0.0f);
+    frames(24, 240.0f, {});
+    std::vector<float> x;
+    FrameScripts scripts;
+    scripts.postUpdate = [&](){
+        cc.move(Vector3(1.0f / 240.0f, 0.0f, 0.0f));
+        Transform& transform = scene->getComponent<Transform>(walker);
+        transform.rotation = Quaternion(Angle::degToDefault(30.0f), Vector3(0.0f, 1.0f, 0.0f));
+        transform.needUpdate = true;
+    };
+    scripts.update = [&](){ EXPECT_NEAR(yawDegrees(walker), x.empty() ? 0.0f : 30.0f, 0.01f); };
+    scripts.draw = [&](){ x.push_back(position(walker).x); };
+    frames(240, 240.0f, scripts);
+    EXPECT_NEAR(x.back() - x.front(), 6.0f * 239.0f / 240.0f, 0.03f);
+    EXPECT_LT(judder(x), 0.001f);
+
+    // and one that writes the position a little further each frame
+    x.clear();
+    scripts = {};
+    scripts.postUpdate = [&](){
+        Transform& transform = scene->getComponent<Transform>(walker);
+        transform.position.x += 1.0f / 240.0f;
+        transform.needUpdate = true;
+    };
+    scripts.draw = [&](){ x.push_back(position(walker).x); };
+    frames(240, 240.0f, scripts);
+    EXPECT_NEAR(x.back() - x.front(), 6.0f * 239.0f / 240.0f, 0.03f);
+}
+
+TEST_F(CharacterControllerTest, AControllerCookedBeforeTheSettingIsDrawnOnTheSteps){
+    // an older build's record has no interpolation: its game is drawn as it was
+    for (const char* name : {"CharacterControllerComponent", "CharacterController2DComponent"}){
+        for (const bool older : {true, false}){
+            const cook::ComponentTable* table = cook::findComponentTableByName(name);
+            ASSERT_NE(table, nullptr);
+            std::vector<cook::FieldEntry> fields(table->body->fields, table->body->fields + table->body->count);
+            if (older)
+                std::erase_if(fields, [](const cook::FieldEntry& field){ return std::string_view(field.name) == "interpolation"; });
+            ASSERT_EQ(fields.size(), table->body->count - (older ? 1 : 0));
+            const cook::StructTable body{table->body->name, fields.data(), fields.size()};
+            const CharacterControllerComponent controller3D;
+            const CharacterController2DComponent controller2D;
+            const bool is2D = std::string_view(name) == "CharacterController2DComponent";
+            cook::StringTable strings;
+            cook::Writer writer(strings, [](Entity e){ return static_cast<uint32_t>(e); });
+            writer.u32(table->keyHash);
+            const size_t record = writer.beginLength();
+            cook::writeStruct(writer, body, is2D ? static_cast<const void*>(&controller2D) : &controller3D);
+            writer.endLength(writer.beginLength());
+            writer.endLength(record);
+            cook::Reader reader(std::span<const uint8_t>(writer.data().data(), writer.data().size()), strings.strings(),
+                                [](uint32_t id){ return static_cast<Entity>(id); });
+            const Entity entity = test::makeTransformEntity(*scene);
+            cook::LoadContext context;
+            context.registry = scene.get();
+            context.scene = scene.get();
+            context.entity = entity;
+            ASSERT_TRUE(cook::readComponent(reader, context));
+            const RigidbodyInterpolation read = is2D ? scene->getComponent<CharacterController2DComponent>(entity).interpolation
+                                                     : scene->getComponent<CharacterControllerComponent>(entity).interpolation;
+            EXPECT_EQ(read, older ? RigidbodyInterpolation::NONE : RigidbodyInterpolation::SCENE) << name;
+        }
+    }
+}
+
+TEST_F(CharacterControllerTest, InterpolationOffDrawsTheSteps){
+    floor(200.0f);
+    const Entity walker = controller(Vector3(-20.0f, 0.0f, 0.0f));
+    steps(5);
+    physics->setRootMotion(walker, Vector3(5.0f, 0.0f, 0.0f), 0.0f);
+    physics->setInterpolation(false);
+    std::vector<float> x;
+    FrameScripts scripts;
+    scripts.draw = [&](){ x.push_back(position(walker).x); };
+    frames(240, 240.0f, scripts);
+    int moved = 0;
+    for (size_t i = 1; i < x.size(); i++)
+        moved += x[i] != x[i - 1] ? 1 : 0;
+    EXPECT_NEAR(moved, 60, 1) << "the scene's Interpolate is off: a frame of 4";
 }
 
 }  // namespace CharacterControllerTest_cpp

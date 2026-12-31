@@ -584,7 +584,7 @@ Recorded at implementation (`feature/s42-pixel-art-mode`); the code is what is t
   through `pixelart::registerDrawableCollector` (PixelArtInput.h), called for every scene read, as
   S46's rule comes in through `registerRule`.
 - **R10 `render_scale` (added after S51's deviation 19).** S56's Device Tiers cap the render scale
-  (Low 0.5, Medium 0.85 by default) and the uber pass stretches the frame back with a linear filter,
+  (Low 0.5, Medium 0.85 with the Recommended preset; no cap by default) and the uber pass stretches the frame back with a linear filter,
   so a pixel-art scene without a Pixel Perfect Camera (whose fixed resolution the cap never reaches)
   blurs on those devices. A rule after `anti_aliasing` flags, in a pixel-art project, every Device
   Tier cap below 1 (FAIL when a pixel-art scene has no enabled Pixel Perfect Camera, else WARN) and

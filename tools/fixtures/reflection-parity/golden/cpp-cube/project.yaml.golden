@@ -1,4 +1,4 @@
-formatVersion: 2
+formatVersion: 3
 name: CppCube
 canvasWidth: 1280
 canvasHeight: 720
@@ -10,6 +10,8 @@ foliageQuality:
   mobile: low
   web: low
 htmlUiMsaaSamples: 0
+notices:
+  - id: device-quality-off
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true

@@ -90,9 +90,11 @@ namespace jasperengine {
         std::array<std::array<DeviceTierOverrides, DEVICE_TIER_COUNT>, DEVICE_PLATFORM_GROUP_COUNT> tiers;
         float lodBias = 1.0f;
         float shadowLodBias = 1.0f;
-        // Project Settings > Quality > Thermal Response: on for mobile only (desktop and web have
-        // no thermal signal, macOS reports one without acting on it)
-        std::array<bool, DEVICE_PLATFORM_GROUP_COUNT> thermalResponse = {false, true, false};
+        // Project Settings > Quality > Thermal Response: off, a hot device changes nothing
+        std::array<bool, DEVICE_PLATFORM_GROUP_COUNT> thermalResponse = {false, false, false};
+        // Project Settings > Quality > Lower Textures on Low Memory: the mips streamed textures give up
+        // at most when the system warns that memory is low, one a warning. 0: a warning changes no texture
+        int lowMemoryMips = 0;
         // Project Settings > Graphics > Upload Budget: MB of queued texture and buffer uploads a
         // frame runs (SokolCmdQueue)
         std::array<int, DEVICE_PLATFORM_GROUP_COUNT> uploadBudgetMB = {32, 8, 6};
@@ -101,12 +103,25 @@ namespace jasperengine {
         // still choose another. Empty: the detected tier
         std::array<std::optional<DeviceTier>, DEVICE_PLATFORM_GROUP_COUNT> forcedTier{};
 
-        // the defaults (spec S56 R3): Low halves the render scale, has Low shadows, LOD Bias 0.5,
-        // no volumetrics and no SSAO; Medium renders at 0.85; High and Ultra are the project.
-        // CORTAO is capped at Medium on Medium and Low on Low if SSAO is allowed there.
-        // Cavity's World samples (S100): at most 8 on Medium, 4 on Low. Max Decals 64 on Low
-        // (docs/specs/scene-rendering-controls.md R49)
-        DeviceSettings();
+        // The defaults lower nothing: every cell is empty, the thermal response is off and a memory
+        // warning drops no mip. What cuts quality on a weak, hot or full device is the project's own
+        // choice.
+        // The usual cuts, and nothing else set. Low: half the render scale, Low shadows, LOD Bias 0.5,
+        // no volumetrics or SSAO (CORTAO at Low where SSAO is allowed), 4 Cavity World samples,
+        // Simulation Distance 0.6, 64 decals. Medium: render scale 0.85, CORTAO at Medium, 8 Cavity
+        // samples, Simulation Distance 0.8. High and Ultra: nothing. The thermal response on Mobile,
+        // and one mip on low memory
+        static DeviceSettings recommended();
+        // The cuts of other where this one has none: a cell set here stays
+        void fillQualityCuts(const DeviceSettings& other);
+        // The Recommended preset: the usual cuts as the project's own
+        void applyRecommended(){ fillQualityCuts(recommended()); }
+        // every cell empty, the thermal response off and no mip on low memory; the rest stays
+        void clearQualityCuts();
+        // the tiers, the thermal response and the low memory mips are those of the other settings
+        bool sameQualityCuts(const DeviceSettings& other) const {
+            return tiers == other.tiers && thermalResponse == other.thermalResponse && lowMemoryMips == other.lowMemoryMips;
+        }
 
         DeviceTierOverrides& tier(DevicePlatformGroup group, DeviceTier tier){ return tiers[(size_t)group][(size_t)tier]; }
         const DeviceTierOverrides& tier(DevicePlatformGroup group, DeviceTier tier) const{ return tiers[(size_t)group][(size_t)tier]; }
@@ -114,13 +129,16 @@ namespace jasperengine {
         bool operator==(const DeviceSettings& other) const;
         bool operator!=(const DeviceSettings& other) const { return !(*this == other); }
 
-        // compact JSON of what differs from the defaults ("{}" for a default project); a cleared
-        // default cell is written as null
+        // compact JSON of what differs from the defaults ("{}" for a default project); null reads
+        // as an empty cell (projects saved while the defaults had cells hold it for a cleared one)
         std::string toJson() const;
         static bool fromJson(const std::string& text, DeviceSettings& out, std::string& error);
+        // base: what a key the text leaves out means
+        static bool fromJson(const std::string& text, DeviceSettings& out, std::string& error, const DeviceSettings& base);
 
         static constexpr int MIN_UPLOAD_BUDGET_MB = 1;
         static constexpr int MAX_UPLOAD_BUDGET_MB = 1024;
+        static constexpr int MAX_LOW_MEMORY_MIPS = 2;
     };
 
 }

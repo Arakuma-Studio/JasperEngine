@@ -1,4 +1,4 @@
-formatVersion: 2
+formatVersion: 3
 name: 3D
 canvasWidth: 1280
 canvasHeight: 720
@@ -37,7 +37,7 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 4077262984
+startSceneId: 2006150819
 mesh:
   animationEntities: auto
   preserveHierarchyForNewModels: true
@@ -48,4 +48,4 @@ audio:
   iosSessionCategory: ambient
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 2485a33c460fa9f185c55f65581cf11e
+    filepathGuid: ab0415450b65df396864f755ee596344

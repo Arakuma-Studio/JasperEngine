@@ -1,4 +1,4 @@
-formatVersion: 2
+formatVersion: 3
 name: AtmosphereBench
 canvasWidth: 1280
 canvasHeight: 720
@@ -6,6 +6,8 @@ scalingMode: fitwidth
 textureStrategy: none
 vsync: true
 htmlUiMsaaSamples: 4
+notices:
+  - id: device-quality-off
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true

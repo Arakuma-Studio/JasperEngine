@@ -5,6 +5,7 @@
 #include "physics/PhysicsQueryDebug.h"
 #include "physics/PhysicsVolumes.h"
 #include "physics/PhysicsSurfaces.h"
+#include "component/CharacterCollision.h"
 #include "component/EffectorComponents.h"
 #include "component/LaunchPadComponent.h"
 #include "terrain/TerrainEditModule.h"
@@ -1004,6 +1005,95 @@ void PhysicsSystem::writeTransformWorldPose(Entity entity, const Vector3& positi
     Vector3 worldPosition = position;
     Quaternion worldRotation = rotation;
     setTransformWorldPose(scene, *transform, worldPosition, worldRotation);
+}
+
+void PhysicsSystem::drawCharacterPose(Entity entity, CharacterDrawPose& pose, RigidbodyInterpolation interpolation,
+                                      const Vector3& writtenPosition, float teleportDistance){
+    const RigidbodyInterpolation mode = interpolationOf(interpolation);
+    Transform* transform = scene->findComponent<Transform>(entity);
+    if (!transform || pose.drawn || !pose.moved() || mode == RigidbodyInterpolation::NONE){
+        return;
+    }
+    resolveMovedWorldPose(scene, *transform, entity);
+    if ((transform->worldPosition - writtenPosition).length() > teleportDistance){
+        pose.stop();
+        return;
+    }
+    // back from where the step left it, or on from there: what a script moved since is kept
+    const float part = mode == RigidbodyInterpolation::EXTRAPOLATE ? interpolationAlpha : interpolationAlpha - 1.0f;
+    if (part == 0.0f){
+        return;
+    }
+    pose.steppedPosition = transform->position;
+    pose.steppedRotation = transform->rotation;
+    pose.steppedWorldPosition = transform->worldPosition;
+    Vector3 position = transform->worldPosition + pose.motion * part;
+    Quaternion rotation = transform->worldRotation;
+    if (pose.yaw != 0.0f){
+        rotation = Quaternion(Angle::radToDefault(pose.yaw * part), Vector3(0.0f, 1.0f, 0.0f)) * rotation;
+    }
+    setTransformWorldPose(scene, *transform, position, rotation, false, pose.yaw == 0.0f);
+    pose.drawnPosition = transform->position;
+    pose.drawnRotation = transform->rotation;
+    pose.drawnWorldPosition = transform->worldPosition;
+    pose.drawn = true;
+}
+
+void PhysicsSystem::restoreCharacterPose(Entity entity, CharacterDrawPose& pose, float teleportDistance){
+    // (a scene that is going away draws no more, and its RenderSystem may be gone before this)
+    if (!pose.drawn || scene->isTearingDown()){
+        return;
+    }
+    pose.drawn = false;
+    Transform* transform = scene->findComponent<Transform>(entity);
+    if (!transform){
+        return;
+    }
+    // what a late script (onPostUpdate, a coroutine) wrote over the drawn pose stays: a turn as it
+    // is, a move as far from the real position as it was made from the drawn one, a teleport where
+    // it goes
+    const bool positionKept = transform->position == pose.drawnPosition;
+    if (transform->rotation == pose.drawnRotation){
+        transform->rotation = pose.steppedRotation;
+    }
+    if (positionKept){
+        transform->position = pose.steppedPosition;
+    }
+    transform->needUpdate = true;
+    resolveMovedWorldPose(scene, *transform, entity);
+    if (positionKept){
+        return;
+    }
+    const Vector3 moved = transform->worldPosition - pose.drawnWorldPosition;
+    if (moved.length() > teleportDistance){
+        pose.stop();
+        return;
+    }
+    writeTransformWorldPose(entity, pose.steppedWorldPosition + moved, transform->worldRotation);
+}
+
+void PhysicsSystem::drawCharacters(){
+    if (paused){
+        return;
+    }
+#ifdef JASPERENGINE_PHYSICS_2D
+    characters2D->drawPoses();
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+    characters3D->drawPoses();
+#endif
+}
+
+void PhysicsSystem::restoreCharacters(){
+    if (paused){
+        return;
+    }
+#ifdef JASPERENGINE_PHYSICS_2D
+    characters2D->restorePoses();
+#endif
+#ifdef JASPERENGINE_PHYSICS_3D
+    characters3D->restorePoses();
+#endif
 }
 
 #ifdef JASPERENGINE_PHYSICS_3D
@@ -5200,6 +5290,7 @@ void PhysicsSystem::interpolate(double alpha){
         return;
     }
 
+    interpolationAlpha = (float)alpha;
     // only bodies whose Transform is still where physics left it: one a script, an animation
     // or the editor moved since keeps that pose, the next step puts the body there
 #ifdef JASPERENGINE_PHYSICS_2D
