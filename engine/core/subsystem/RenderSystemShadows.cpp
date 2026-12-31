@@ -316,15 +316,13 @@ void RenderSystem::planShadowSlots(int numLights){
         limits.memoryBytes = memoryOverride;
     shadowPlan = shadowPlanner.plan(shadowRequests, limits, shadowFrame);
     shadowStats.memoryBudgetBytes = limits.memoryBytes;
-    if (shadowPlan.reducedResolution && !shadowMemoryWarned){
-        const ShadowSlotPlanner::MemoryFit fit = ShadowSlotPlanner::memoryFit(shadowRequests, limits);
-        if (!fit.fits()){
-            shadowMemoryWarned = true;
-            Log::warn("The shadow maps of this scene need %.1f MiB and %s has %.1f MiB for them: %s. Let fewer lights cast shadows, "
-                      "set a lower Resolution on them, or raise Shadow Memory for this platform (Project Settings > Graphics > Shadows)",
-                      fit.neededBytes / 1048576.0, shadowPlatformNames[std::clamp(platform, 0, ShadowTiers::PLATFORM_COUNT - 1)],
-                      limits.memoryBytes / 1048576.0, describeShadowMemoryFit(fit).c_str());
-        }
+    if (shadowPlan.shortOfMemory && !shadowMemoryWarned){
+        shadowMemoryWarned = true;
+        const ShadowSlotPlanner::MemoryFit fit = ShadowSlotPlanner::memoryFit(shadowPlan, shadowRequests);
+        Log::warn("The shadow maps of this scene need %.1f MiB and %s has %.1f MiB for them: %s. Let fewer lights cast shadows, "
+                  "set a lower Resolution on them, or raise Shadow Memory for this platform (Project Settings > Graphics > Shadows)",
+                  fit.neededBytes / 1048576.0, shadowPlatformNames[std::clamp(platform, 0, ShadowTiers::PLATFORM_COUNT - 1)],
+                  limits.memoryBytes / 1048576.0, describeShadowMemoryFit(fit).c_str());
     }
 
     for (size_t r = 0; r < shadowRequests.size(); r++){

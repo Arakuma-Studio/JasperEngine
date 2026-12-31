@@ -36,6 +36,7 @@ namespace jasperengine {
         // farthest cascades first)
         unsigned int resolution[SHADOW_LIGHT_MAX_SLOTS] = {};
         bool staticLayer = false;       // its slots have rects in the static cache
+        bool shortOfMemory = false;     // the memory budget made its maps smaller, or left it without a slot
     };
 
     // Where every slot of one atlas is
@@ -56,7 +57,9 @@ namespace jasperengine {
         ShadowAtlasLayout projectiveStatic;          // rects of the static layers of projective slots
         ShadowAtlasLayout pointStatic;
         uint64_t memoryBytes = 0;                    // the four atlases
-        bool reducedResolution = false;              // the memory cap lowered a resolution
+        uint64_t neededBytes = 0;                    // the projective and point atlases without the memory budget
+        bool reducedResolution = false;              // the texture size or the memory budget lowered a resolution
+        bool shortOfMemory = false;                  // the memory budget did, or left a light without a slot
     };
 
     // Gives shadow slots to lights by importance and packs them into atlases (spec S10 R15): a
@@ -79,15 +82,17 @@ namespace jasperengine {
 
         const ShadowPlan& plan(const std::vector<ShadowLightRequest>& requests, const Limits& limits, uint64_t frame);
         const ShadowPlan& getPlan() const { return current; }
-        // what limits.memoryBytes takes from these lights, planned from nothing: the bytes their maps
-        // need without a budget (static layers, which only save time, left out), the ids of the lights that
-        // get a smaller map than that and of those that get none
+        // what the memory budget took from the lights of a plan: the bytes their maps need without one
+        // (static layers, which only save time, left out), the ids of the lights that get a smaller map
+        // for it and of those that get none
         struct MemoryFit {
             uint64_t neededBytes = 0;
             std::vector<uint32_t> reduced;
             std::vector<uint32_t> dropped;
             bool fits() const { return reduced.empty() && dropped.empty(); }
         };
+        static MemoryFit memoryFit(const ShadowPlan& plan, const std::vector<ShadowLightRequest>& requests);
+        // the same for lights planned from nothing
         static MemoryFit memoryFit(std::vector<ShadowLightRequest> requests, const Limits& limits);
         void reset();
 

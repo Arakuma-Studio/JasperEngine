@@ -170,33 +170,21 @@ namespace {
     }
 }
 
+ShadowSlotPlanner::MemoryFit ShadowSlotPlanner::memoryFit(const ShadowPlan& plan, const std::vector<ShadowLightRequest>& requests){
+    MemoryFit fit;
+    fit.neededBytes = plan.neededBytes;
+    for (size_t i = 0; i < requests.size() && i < plan.lights.size(); i++){
+        if (plan.lights[i].shortOfMemory)
+            (plan.lights[i].firstSlot < 0 ? fit.dropped : fit.reduced).push_back(requests[i].id);
+    }
+    return fit;
+}
+
 ShadowSlotPlanner::MemoryFit ShadowSlotPlanner::memoryFit(std::vector<ShadowLightRequest> requests, const Limits& limits){
     for (ShadowLightRequest& request : requests)
         request.wantsStatic = false;
-    Limits unlimited = limits;
-    unlimited.memoryBytes = 0;
-    ShadowSlotPlanner whole, budgeted;
-    const ShadowPlan& wanted = whole.plan(requests, unlimited, 0);
-    MemoryFit fit;
-    fit.neededBytes = wanted.memoryBytes;
-    if (limits.memoryBytes == 0 || wanted.memoryBytes <= limits.memoryBytes)
-        return fit;
-    const ShadowPlan& got = budgeted.plan(requests, limits, 0);
-    for (size_t i = 0; i < requests.size(); i++){
-        if (wanted.lights[i].firstSlot < 0)
-            continue;   // no slot left for it: memory changes nothing
-        if (got.lights[i].firstSlot < 0){
-            fit.dropped.push_back(requests[i].id);
-            continue;
-        }
-        for (unsigned int s = 0; s < SHADOW_LIGHT_MAX_SLOTS; s++){
-            if (got.lights[i].resolution[s] < wanted.lights[i].resolution[s]){
-                fit.reduced.push_back(requests[i].id);
-                break;
-            }
-        }
-    }
-    return fit;
+    ShadowSlotPlanner planner;
+    return memoryFit(planner.plan(requests, limits, 0), requests);
 }
 
 const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>& requests, const Limits& limits, uint64_t frame){
@@ -395,16 +383,24 @@ const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>&
         if (slot >= 0)
             light.resolution[slot] /= 2;
     };
+    // the maps fit the texture size: what is lowered from there on is lowered for the memory budget
+    bool packed = false;
     while (true){
         fillSizes();
         const bool fits = pack(projectiveSizes, limits.maxTextureSize, next.projective) &&
                           pack(pointSizes, limits.maxTextureSize, next.point);
         const uint64_t bytes = next.projective.bytes() + next.point.bytes();
+        if (fits && !packed){
+            packed = true;
+            next.neededBytes = bytes;
+        }
         if (fits && (limits.memoryBytes == 0 || bytes <= limits.memoryBytes))
             break;
+        next.shortOfMemory = packed;
         int light = weakest(false);
         if (light >= 0){
             halve(light);
+            next.lights[light].shortOfMemory = packed;
             next.reducedResolution = true;
             continue;
         }
@@ -412,6 +408,7 @@ const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>&
         if (light < 0)
             break;
         next.lights[light] = ShadowLightAssignment();
+        next.lights[light].shortOfMemory = packed;
         next.reducedResolution = true;
         holders.erase(std::remove_if(holders.begin(), holders.end(), [&](const Holder& h){
             return h.id == requests[light].id && h.kind == requests[light].kind;

@@ -223,6 +223,32 @@ TEST(ShadowSlotPlanner, MemoryFitTellsWhatTheBudgetTakes){
     EXPECT_TRUE(ShadowSlotPlanner::memoryFit(requests, limits).fits());
 }
 
+// a GPU with small textures lowers maps whose memory is there: nothing for the project to raise
+TEST(ShadowSlotPlanner, ASmallTextureLimitIsNotShortOfMemory){
+    ShadowSlotPlanner planner;
+    ShadowSlotPlanner::Limits limits;
+    limits.maxTextureSize = 1024;
+    limits.memoryBytes = 2ull * 1024 * 1024;
+    std::vector<ShadowLightRequest> requests;
+    for (uint32_t i = 0; i < 3; i++)
+        requests.push_back(shadowSlotPlannerLight(1 + i, ShadowLightKind::SPOT, 9.0f - (float)i, 1024));
+    for (uint64_t update = 0; update < 5; update++){
+        const ShadowPlan& plan = planner.plan(requests, limits, update);
+        EXPECT_TRUE(plan.reducedResolution);
+        EXPECT_FALSE(plan.shortOfMemory) << "update " << update;
+        EXPECT_TRUE(ShadowSlotPlanner::memoryFit(plan, requests).fits());
+    }
+
+    // a point light's six maps, the smallest there are, no longer fit beside the spots'
+    requests.push_back(shadowSlotPlannerLight(7, ShadowLightKind::POINT, 1.0f, 1024));
+    const ShadowPlan& plan = planner.plan(requests, limits, 5);
+    EXPECT_TRUE(plan.shortOfMemory);
+    const ShadowSlotPlanner::MemoryFit fit = ShadowSlotPlanner::memoryFit(plan, requests);
+    EXPECT_GT(fit.neededBytes, limits.memoryBytes);
+    EXPECT_LE(plan.memoryBytes, limits.memoryBytes);
+    EXPECT_EQ(fit.dropped, std::vector<uint32_t>{7});
+}
+
 TEST(ShadowTiers, APlatformsShadowMemoryReplacesItsTiers){
     struct Restore {
         int before = ShadowTiers::getPlatformMemoryMiB(3);
