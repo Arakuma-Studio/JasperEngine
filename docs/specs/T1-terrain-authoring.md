@@ -801,7 +801,7 @@ here win where theirs were assumptions (each of them says so).
   (`engine/libs/sokol/PATCHES.md`, "Region updates") writes rectangles of an immutable one:
   - An edit marks the 64 x 64 squares of the map it touches (`TerrainDirtyBlocks`). In
     `MeshSystem::update`, before any pass of the frame, the marked squares go up in one block a map: the
-    height map as R16 where it filters, else R32F or R16F (the existing rule).
+    height map as R16 where it filters, else R32F (R45).
   - The texture is made from the pixels with `TextureData::setRegionUpdates`: one GPU copy, no mipmaps, its
     own sampler. A map edited without Allow Runtime Edits (the editor's brushes) is made again once, by its
     first edit.
