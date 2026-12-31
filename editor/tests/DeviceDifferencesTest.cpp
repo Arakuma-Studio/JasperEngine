@@ -72,6 +72,7 @@ TEST_F(DeviceDifferences, EveryPlatformListsItsOwnValues) {
     };
     const std::vector<Case> cases = {
         {"voxel_memory", {{Target::Web, "32 MiB"}, {Target::Android, "64 MiB"}, {Target::iOS, "256 MiB"}}},
+        {"shadow_memory", {{Target::Web, "48 MiB"}, {Target::Android, "16 MiB"}, {Target::Linux, "192 MiB"}}},
         {"particle_budget", {{Target::Web, "131,072"}, {Target::Android, "65,536"}, {Target::iOS, "65,536"}, {Target::Linux, "262,144"}}},
         {"world_collision", {{Target::Web, "64 m"}, {Target::Android, "96 m"}, {Target::iOS, "128 m"}}},
         {"carved_tiles", {{Target::Web, "2"}, {Target::Windows, "4"}}},

@@ -99,10 +99,15 @@ something missing.
   only when its scenes, Build Settings > Shaders or the warm-up list name it, else the game logs
   "Missing shader" and does not draw it. Turn the setting on, add the variant under Shaders, or play
   the scene that makes it and stop. The build cannot tell which variant a script makes, so the warning
-  stays while such scripts ship with the setting off. A prebuilt build keeps the compiler for them. In the editor a build first waits, up to 60 s, for the scenes it
-  draws to load (their objects name the variants they load with), then warns naming what is still
-  loading. The command line's `build` and `export` draw nothing and do not wait: an open scene's
-  variants come from its content, as a closed scene's do, which names the same set.
+  stays while such scripts ship with the setting off. A prebuilt build keeps the compiler for them.
+  With the compiler in the game, the result's notes list what the player's device has to compile while
+  the game runs, such an object missing until its shader is ready: those places, and the variants the
+  build would ship that Build Settings > Shaders excludes. A game without the compiler (the setting off,
+  or Strip Engine Code on and no script that needs it) never makes the excluded ones, and the build warns
+  `W-SHADER-EXCLUDED` naming them; remove the exclusion to ship them. In the editor a build
+  first waits, up to 60 s, for the scenes it draws to load (their objects name the variants they load
+  with), then warns naming what is still loading. The command line's `build` and `export` draw nothing
+  and do not wait: an open scene's variants come from its content, as a closed scene's do, which names the same set.
 - **A scene never saved**, or one with unsaved changes, ships as the editor holds it (`W-SCENE-UNSAVED`;
   Build Settings lists a never-saved one with a **Save...** button). A never-saved scene that is not
   open fails the build.
@@ -368,6 +373,18 @@ packing (not the APK's or a web server's compression). It holds:
   Profile's Exclude Paths is the place to drop what you are sure no script loads. When the index
   is still building, the report has no Referenced By data (`W-BUILD-REPORT-INDEX`): export again.
 - **Budgets**: each size budget the build met.
+- **Device** (not for a source export): what the game does differently on the build's platform than on
+  the computer that built it (the rows of [Device Preview](device-tiers.md)), and **Scene Memory**: what
+  each shipped scene needs of the platform's limits for textures, Terrain Worlds and voxels, the nearest
+  its limit first. From 80% of a limit the export has one note for each kind, naming the scene nearest it,
+  the sizes, the largest asset and how many other scenes are near or over. When that scene is over the
+  limit it is a warning instead: `W-TEXTURE-MEMORY` (the game shows some textures less sharp; those
+  with no mip maps, with Read/Write on or Streamable off keep their size, so a pixel art game goes over
+  the limit instead), `W-TERRAIN-WORLD-MEMORY` (some near tiles keep the far ground),
+  `W-VOXEL-EDIT-MEMORY` (digging and building are refused; a volume the game does not load at all has
+  `W-VOXEL-MEMORY` and is not counted). A scene counts with its child scenes and
+  what it references; what a script loads by a name it builds is not seen, nor the images HTML UI reads
+  and a terrain's layers, which the texture limit does not count.
 
 **Window > Analysis > Build Report** opens the last export's report (after a restart, the newest of
 the history). **Report** picks another from the history (same platform first); **Compare With...**
@@ -376,7 +393,7 @@ or **Browse...** for any `build-report.json`; **Clear Comparison** ends it. Comp
 After and Delta to the categories (green smaller, orange larger). The tabs are **Files** (search,
 category filter, sortable columns, Delta when comparing), **Changes** (Added, Removed, Grown,
 Shrunk; a cooked file is matched by its source asset, so a model whose cooked name changed is one
-Grown row), **Unreferenced**, **Left Out** and **Budgets**. Selecting a file shows its **Referenced
+Grown row), **Unreferenced**, **Left Out**, **Budgets** and **Device**. Selecting a file shows its **Referenced
 By** chain; click a step to select that asset. A report from an older editor lists its 25 largest
 files only: its comparison is partial, and its Referenced By answers from the project as it is now.
 
@@ -901,6 +918,12 @@ payload check and `publish prepare`. Patch And Run is not offered, and Build And
 full, when the player binary changed, no install of this project is recorded on the device, or
 the Android runtime predates Patch And Run. A game's debug overlay can show the patch:
 `System.getBuildInfo().contentPatch` (0 for packaged content) and `contentPatched`.
+
+**Launch options on Android** travel in a system property, which holds 91 bytes and splits at blanks.
+Longer ones, or one with a blank in it (`--scene "Boss Fight"`), go in a file of the app that only the
+app can read; the game takes it once, at the start the editor makes. That needs a Development Build:
+with a release build such options fail the run with an error (before, Android dropped them
+silently), and a release player never looks for the file.
 
 From the command line, `jasperengine-editor build ... --run-device <id|auto|web>` builds and runs
 (Patch And Run for a Development Build when it can; `--no-patch` installs in full) and prints

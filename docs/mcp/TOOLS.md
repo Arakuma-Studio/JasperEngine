@@ -4763,8 +4763,10 @@ What shaders cost on phone GPUs: estimated cycles per pixel, the limiting unit a
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `compare_to` | string |  | A snapshot id of an earlier result, engine (what it was forked from) or committed. |
+| `device` | string |  | With compare_to: also run both on this Android phone (or auto): GPU time and look. |
 | `entity` | integer or string |  |  |
 | `gpus` | array of string |  | Default: the project's. E.g. Mali-G57. |
+| `input_script` | string |  | With device: the .input.json both replay. |
 | `limit` | integer (1..100) |  | Default: `10`. |
 | `scene` | integer or string |  |  |
 | `shader` | string |  | Fork path, library:<name> or built-in spec (mesh:Ult,Uv1). |
@@ -4891,7 +4893,7 @@ Read a mesh's vertex colors: stats per channel, palette, points (values at world
 
 Group: `device` (listed once `tool_groups` enables it, callable either way). Hints: read-only, idempotent
 
-The GPU, driver, GPU quirks, its detected Device Tier and why, the tier in effect (simulated, set, detected; none in the editor until simulated), thermal and memory state, the overrides in effect and the upload queue. Tier table: quality.device_tiers.* in set_project_settings. jasper://docs/device
+GPU, driver, quirks, detected Device Tier and why, tier in effect (in the editor only if simulated), thermal, memory, overrides, upload queue; with a platform or tier simulated, what differs in the game and its settings. Tier table: quality.device_tiers.* in set_project_settings. jasper://docs/device
 
 No parameters.
 

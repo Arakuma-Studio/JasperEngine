@@ -28,6 +28,9 @@ namespace {
     // the project's tiers by Engine::Platform, -1 for the default
     int platformTiers[ShadowTiers::PLATFORM_COUNT] = {-1, -1, -1, -1, -1, -1};
 
+    // the project's shadow memory by Engine::Platform (MiB), 0 for the tier's
+    int platformMemory[ShadowTiers::PLATFORM_COUNT] = {};
+
     bool highFiltersCooked = false;
 }
 
@@ -72,6 +75,20 @@ ShadowTier ShadowTiers::getPlatformTier(int platform){
     if (platform >= 0 && platform < PLATFORM_COUNT && platformTiers[platform] >= 0)
         return static_cast<ShadowTier>(platformTiers[platform]);
     return defaultTier(platform);
+}
+
+void ShadowTiers::setPlatformMemoryMiB(int platform, int mib){
+    if (platform >= 0 && platform < PLATFORM_COUNT)
+        platformMemory[platform] = std::clamp(mib, 0, MAX_MEMORY_MIB);
+}
+
+int ShadowTiers::getPlatformMemoryMiB(int platform){
+    return (platform >= 0 && platform < PLATFORM_COUNT) ? platformMemory[platform] : 0;
+}
+
+uint64_t ShadowTiers::memoryBytes(ShadowTier tier, int platform){
+    const int mib = getPlatformMemoryMiB(platform);
+    return mib > 0 ? (uint64_t)mib * MB : getSettings(tier).memoryBytes;
 }
 
 bool ShadowTiers::usesHighFilters(ShadowTier tier){

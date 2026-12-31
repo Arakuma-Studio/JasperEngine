@@ -94,6 +94,7 @@
 #include "subsystem/RenderSystem.h"
 #include "subsystem/SplineSystem.h"
 #include "subsystem/UISystem.h"
+#include "subsystem/VoxelSystem.h"
 #include "component/SplineComponent.h"
 #include "render/SceneRender.h"
 #include "shader/ShaderManifest.h"
@@ -114,6 +115,9 @@
 #include "export/DeviceTextureLimits.h"
 #include "export/EngineLibrary.h"
 #include "cook/Reachability.h"
+#include "device/DeviceDifferences.h"
+#include "device/QualityResolver.h"
+#include "subsystem/TerrainWorldRuntime.h"
 #include "export/SizeBudget.h"
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "sprite/SpriteAtlasBuilder.h"
@@ -1662,18 +1666,19 @@ void editor::Exporter::runExport() {
         if (!prepared) return;
     }
     if (!loadAndCookAllScenes()) return;
-    warnScriptShaderVariants();
     if (!checkMissingAssets()) return;
     resolveShaderKeys();
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!planAssetStripping()) return;
     warnAssetNameSpelling();
+    warnIosAudioSession();
     if (isCancelled()) { setError("Build cancelled"); return; }
     // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
     // shared key holds the modules (D7)
     if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) return;
     noteShaderCompiler();
     warnSwitchedOffModules();
+    reportUnshippedShaders();
     if (buildMode && !prepareCacheTarget()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyGenerated()) return;
@@ -1935,6 +1940,7 @@ void editor::Exporter::resolveShaderKeys() {
     }
 
     std::set<ShaderKey> keys;
+    excludedShaderKeys.clear();
     // forks whose files are gone: their saved, added or recorded variants can't be built
     std::set<std::string> deadForks;
     if (config.shaderKeysOverride.empty()) {
@@ -1964,6 +1970,11 @@ void editor::Exporter::resolveShaderKeys() {
                 ShaderVariantCollector::addDirectionalOnlyTwins(keys);
                 for (ShaderKey key : config.shaderExclusions) keys.erase(ShaderPool::normalizeKey(key));
             } else {
+                if (!config.shaderExclusions.empty()) {
+                    const std::set<ShaderKey> wanted = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, {});
+                    for (ShaderKey key : config.shaderExclusions)
+                        if (wanted.count(ShaderPool::normalizeKey(key))) excludedShaderKeys.insert(ShaderPool::normalizeKey(key));
+                }
                 keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks,
                                                                 config.shaderKeysOverride.empty() ? &onlySeen : nullptr);
             }
@@ -3243,8 +3254,6 @@ bool editor::Exporter::loadAndCookAllScenes() {
 
     editor::getEditorHost().enqueueMainThreadTask([this, &savePromise, &importError]() {
         try {
-            // this export's terrain tiers (T3 R34), which game.json ships, not the last export's
-            project->cook().beginTerrainExport(terrainExportPlatforms());
             std::vector<uint32_t> temporarilyLoaded;
             auto& scenes = project->getScenes();
 
@@ -3268,6 +3277,9 @@ bool editor::Exporter::loadAndCookAllScenes() {
 
             // Every FBX model needs its current import before the cook describes it
             imported = imported && project->models().prepareFbxModelsForExport(importError);
+
+            // this export's terrain tiers (T3 R34), which game.json ships, not the last export's
+            project->cook().beginTerrainExport(terrainExportPlatforms(), project->shaders().prefabTerrainTiers());
 
             // The build is what the editor shows (S98 D2): nothing is saved. A scene or a Prefab
             // Mode stage with unsaved changes ships as it is, and says so
@@ -3300,6 +3312,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 project->shaders().dropDeadForkKeys(shaderKeys);
                 sceneProject.shaderKeys = std::move(shaderKeys);
                 sceneProject.shadowQuality = sceneProject.scene->getShadowQuality();
+                sceneProject.terrainTiers = ProjectCook::getTerrainTiersOf(*sceneProject.scene);
             }
             for (size_t i = 0; imported && i < project->prefabs().getPrefabStageCount(); i++) {
                 PrefabStage* stage = project->prefabs().getPrefabStageAt(i);
@@ -3556,6 +3569,17 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 if (config.mode != ExportMode::SourceCode) {
                     moduleUsage = ModuleUsageDetector::analyze(shipped);
                     moduleUsageKnown = true;
+                }
+                // what the scripts can ask for besides what the build cooks: not drawn without the
+                // runtime compiler, compiled on the device with it (reportUnshippedShaders). Strip Engine
+                // Code off keeps every module without reading the scripts, so they are read for this alone
+                if (moduleUsageKnown && shipped.stripEngineCode) {
+                    scriptShaderNeeds = moduleUsage.evidenceOf("runtimeshaders");
+                } else {
+                    shipped.stripEngineCode = true;
+                    scriptShaderNeeds = ModuleUsageDetector::analyze(shipped).evidenceOf("runtimeshaders");
+                }
+                if (moduleUsageKnown) {
                     for (const ModuleContent& content : shipped.contents) {
                         ShaderVariantContent drawn;
                         drawn.registry = content.registry;
@@ -3564,17 +3588,6 @@ bool editor::Exporter::loadAndCookAllScenes() {
                         if (mesh.empty()) continue;
                         keepShaderCompiler(content.label, "the mesh of " + mesh + ", which no file holds");
                         break;
-                    }
-                }
-                // Runtime Shader Compilation off: what the scripts can ask for besides what the build
-                // cooks (W-SCRIPT-SHADER-VARIANTS). Strip Engine Code off keeps every module without
-                // reading the scripts, so they are read for this alone
-                if (!settings->shaders().isRuntimeShadersEnabled()) {
-                    if (moduleUsageKnown && shipped.stripEngineCode) {
-                        scriptShaderNeeds = moduleUsage.evidenceOf("runtimeshaders");
-                    } else {
-                        shipped.stripEngineCode = true;
-                        scriptShaderNeeds = ModuleUsageDetector::analyze(shipped).evidenceOf("runtimeshaders");
                     }
                 }
             }
@@ -4415,6 +4428,8 @@ bool editor::Exporter::cookTextures() {
     if (!gatherImportedAssets()) return false;
     setProgress("Cooking textures...", 0.33f);
     cookedTextureSources.clear();
+    assetMemory.textures.clear();
+    cookedTextureEdges.clear();
 
     // Windows/Linux/macOS -> desktop, iOS and Android -> mobile (+ android_etc2), Web -> web;
     // a source export builds for every platform, so it carries every family (R9)
@@ -4459,6 +4474,8 @@ bool editor::Exporter::cookTextures() {
         const std::shared_ptr<const sprite::AtlasBuildResult>& atlas = entry->build;
         for (size_t p = 0; p < atlas->pages.size(); p++) {
             TextureCookInputs in = sprite::atlasPageCookInputs(*atlas, p);
+            // a sprite loads its atlas's pages, not its own file
+            for (const std::string& member : atlas->members) cookedTextureEdges.push_back({member, in.assetPath, "", "atlas_page", ""});
             inputs[in.assetPath] = std::move(in);
         }
     }
@@ -4479,6 +4496,7 @@ bool editor::Exporter::cookTextures() {
             in.hasSettings = true;
             in.inference.type = TextureImportType::Sprite;
             in.inference.reason = record->assetPath;
+            cookedTextureEdges.push_back({record->assetPath, in.assetPath, "", "import_page", ""});
             inputs[in.assetPath] = std::move(in);
         }
     }
@@ -4496,6 +4514,16 @@ bool editor::Exporter::cookTextures() {
         if (result.error != "cancelled") setError("Texture cook failed: " + result.error);
         else setError("Build cancelled");
         return false;
+    }
+    const DevicePlatformGroup group = QualityResolver::platformGroupOf(static_cast<int>(*deviceTargetOf(targetPlatform()).platform));
+    const TextureFamily shown = group == DevicePlatformGroup::Mobile ? TextureFamily::Mobile
+                              : group == DevicePlatformGroup::Web ? TextureFamily::Web : TextureFamily::Desktop;
+    const int quality = settings->settings().getTextureSettings().textureQuality[static_cast<size_t>(group)];
+    for (const TextureReportRow& row : result.rows) {
+        // one that ships as its file is read by HTML UI or a terrain's layers, which the limit does not count
+        const auto state = row.families.find(shown);
+        if (state != row.families.end() && state->second.status == TextureCookStatus::Cooked)
+            assetMemory.textures[row.asset] += textureMemoryOf(state->second.record, quality);
     }
     // the export log keeps the report
     for (const std::string& line : StringUtils::split(TextureCookReport::toText(result.rows), '\n')) {
@@ -4914,6 +4942,30 @@ std::string editor::Exporter::buildReportPlatform() const {
          : config.mode == ExportMode::Web ? "web" : config.mode == ExportMode::Desktop ? "desktop" : "source";
 }
 
+editor::BuildPlatform editor::Exporter::targetPlatform() const {
+    return config.mode == ExportMode::Player ? config.platform : config.mode == ExportMode::Web ? BuildPlatform::Web : hostBuildPlatform();
+}
+
+void editor::Exporter::reportTargetLimits(const std::vector<ReachEdge>& edges, const std::string& assetsPrefix) {
+    const DeviceTarget target = deviceTargetOf(targetPlatform());
+    const DevicePlatformGroup group = QualityResolver::platformGroupOf(static_cast<int>(*target.platform));
+    AssetMemoryLimits limits;
+    limits.textures = static_cast<uint64_t>(settings->settings().getTextureSettings().memoryBudgetMB[static_cast<size_t>(group)]) << 20;
+    limits.voxels = static_cast<uint64_t>(lowerVoxelLimits(voxelTargetLimits(targetPlatform()), settings->settings().getVoxelSettings()).cpuBudget);
+
+    std::vector<ReachEdge> all = edges;
+    for (const ReachEdge& edge : cookedTextureEdges)
+        all.push_back({reachAssetKey(edge.from, assetsPrefix), edge.to, edge.field, edge.kind, edge.object});
+    std::vector<std::string> scenes;
+    for (const BuildReportFile& file : buildReport.files)
+        if (file.path.rfind("scenes/", 0) == 0 && !file.asset.empty()) scenes.push_back(file.asset);
+    buildReport.sceneMemory = sceneMemoryRows(all, scenes, assetMemory, limits);
+    for (const SceneMemoryNotice& notice : sceneMemoryNotices(buildReport.sceneMemory, DeviceNames::platformLabel(*target.platform))) {
+        if (notice.code.empty()) note(notice.text);
+        else warn(notice.code, notice.text);
+    }
+}
+
 void editor::Exporter::mapBuildReportAssets() {
     const fs::path projectPath = project->getProjectPath();
     const fs::path assetsSrc = getAssetsSourceDir();
@@ -4963,6 +5015,13 @@ void editor::Exporter::mapBuildReportAssets() {
             }
             if (file.asset.empty()) file.origin = file.category == "engine" ? "engine" : "generated";
         }
+        buildReport.deviceDifferences.clear();
+        if (config.mode != ExportMode::SourceCode) {
+            for (const DeviceDifference& row : compareDevice(*settings, deviceTargetOf(targetPlatform()))) {
+                if (row.isDifferent())
+                    buildReport.deviceDifferences.push_back({row.id, row.label, row.what, deviceDifferenceKindName(row.kind), row.here, row.there, row.setting});
+            }
+        }
 
         // R4: the index builds in the background; a build does not wait for it past 30 s
         AssetIndex& index = project->getAssetIndex();
@@ -4987,6 +5046,7 @@ void editor::Exporter::mapBuildReportAssets() {
         if (!file.asset.empty() && file.category == "scripts") roots.push_back(file.asset);
     std::sort(roots.begin(), roots.end());
     roots.erase(std::unique(roots.begin(), roots.end()), roots.end());
+    if (config.mode != ExportMode::SourceCode) reportTargetLimits(edges, assetsPrefix);
     roots.insert(roots.begin(), assetKey("project.yaml"));
     buildReport.reachability = computeReachability(edges, roots);
 }
@@ -5068,6 +5128,8 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
         result.buildCategories = buildReport.categories;
         result.buildReportId = buildReport.id;
         result.sizeBudgets = buildReport.budgets;
+        result.sceneMemory = buildReport.sceneMemory;
+        result.deviceDifferences = buildReport.deviceDifferences;
         result.largestFiles = buildReport.largest;
         result.downloadBytesGzip = buildReport.downloadBytesGzip;
         result.downloadBudgetBytes = budget;
@@ -5205,6 +5267,8 @@ bool editor::Exporter::copyAssets() {
     leftOutSources.clear();
     lightsWithoutBakedData.clear();
     cookedLightBakeSizes.clear();
+    assetMemory.voxels.clear();
+    assetMemory.worlds.clear();
     auto leaveOut = [this](const fs::directory_entry& entry, const fs::path& relPath, bool isDirectory, const char* reason) {
         std::error_code ec;
         if (!isDirectory) {
@@ -5384,6 +5448,10 @@ bool editor::Exporter::copyAssets() {
             for (const std::string& warning : report.warnings) warn("W-TERRAIN-WORLD", relPath.generic_string() + ": " + warning);
             for (const std::string& limit : report.webLimits)
                 warn("W-TERRAIN-WORLD-WEB-LIMIT", relPath.generic_string() + ": " + limit + ". This build goes on; the compiled web build refuses such a world.");
+            terraincore::WorldPlatformBudget budget = terrainWorldPlatformBudget(*deviceTargetOf(targetPlatform()).platform);
+            terraincore::fitWorldBudget(budget, report.lattice, report.maps);
+            assetMemory.worlds[relPath.generic_string()] = {
+                terraincore::worldTilePageBytes(report.lattice, report.maps) * static_cast<uint64_t>(std::min(report.tiles, budget.nearTiles)), budget.gpuCapBytes};
             return TreeStep::Skip;
         }
 
@@ -5480,14 +5548,16 @@ bool editor::Exporter::copyAssets() {
             if (terrainBase != voxelTerrainBases.end()) voxelOptions.terrainBase = terrainBase->second;
             voxelOptions.settings = settings->settings().getVoxelSettings();
             voxelOptions.hasTarget = config.mode != ExportMode::SourceCode;
-            voxelOptions.target = config.mode == ExportMode::Player ? config.platform
-                                : config.mode == ExportMode::Web ? BuildPlatform::Web : hostBuildPlatform();
+            voxelOptions.target = targetPlatform();
             std::string voxelError, voxelWarning;
-            if (!cook::cookVoxelVolumeFile(entry.path(), destPath, relPath.generic_string(), voxelOptions, voxelError, &voxelWarning)) {
+            uint64_t voxelBytes = 0;
+            if (!cook::cookVoxelVolumeFile(entry.path(), destPath, relPath.generic_string(), voxelOptions, voxelError, &voxelWarning, &voxelBytes)) {
                 setError(voxelError);
                 return stop();
             }
-            if (!voxelWarning.empty()) warn("W-VOXEL-MEMORY", voxelWarning);
+            // one the game does not load takes no memory there
+            if (voxelWarning.empty()) assetMemory.voxels[relPath.generic_string()] = voxelBytes;
+            else warn("W-VOXEL-MEMORY", voxelWarning);
             return TreeStep::Skip;
         }
 
@@ -5761,25 +5831,52 @@ bool editor::Exporter::cookDialogue(const fs::path& source, const fs::path& dest
     return true;
 }
 
-void editor::Exporter::warnScriptShaderVariants() {
-    // (a prebuilt player keeps the compiler when scripts can need it: it never comes here)
-    if (scriptShaderNeeds.empty()) return;
-    // once a build, whichever of its steps cooked the scenes again
-    {
-        std::lock_guard<std::mutex> lock(progressMutex);
-        for (const BuildWarning& warning : result.warnings)
-            if (warning.code == "W-SCRIPT-SHADER-VARIANTS") return;
+void editor::Exporter::reportUnshippedShaders() {
+    // a bundle cooked alone holds no game (the build it ships in says it for base and its bundles together)
+    if (bundleCook && bundleCook->bundleOnly) return;
+    // what ships decides, not Runtime Shader Compilation: a prebuilt player or engine library can hold the
+    // compiler with the setting off, and Strip Engine Code leaves it out of a game no script of which needs it
+    const std::vector<std::string> modules = player ? player->features : compiledModules();
+    const bool compiler = std::find(modules.begin(), modules.end(), "runtimeshaders") != modules.end();
+
+    std::string excluded;
+    size_t shown = 0;
+    for (ShaderKey key : excludedShaderKeys) {
+        if (shown == 5) break;
+        excluded += (shown++ ? "; " : "") + getShaderDisplayName(ShaderPool::getShaderTypeFromKey(key), ShaderPool::getPropertiesFromKey(key),
+                                                                 ShaderPool::getCustomIdFromKey(key));
     }
-    std::string where;
+    if (excludedShaderKeys.size() > shown) excluded += "; +" + std::to_string(excludedShaderKeys.size() - shown) + " more";
+    std::string places;
     for (size_t i = 0; i < scriptShaderNeeds.size() && i < 3; i++)
-        where += (where.empty() ? "" : "; ") + scriptShaderNeeds[i].where + ": " + scriptShaderNeeds[i].what;
-    if (scriptShaderNeeds.size() > 3) where += "; +" + std::to_string(scriptShaderNeeds.size() - 3) + " more";
-    warn("W-SCRIPT-SHADER-VARIANTS",
-         "Runtime Shader Compilation is off and scripts can make objects whose shader variants this build may not carry (" + where +
-         "): such an object is not drawn and the game logs \"Missing shader\". The build carries only the variants its scenes, "
-         "Build Settings > Shaders and the warm-up list (ShaderWarmup.json) name. Turn on Project Settings > Graphics > Runtime "
-         "Shader Compilation, add the variants under Shaders in Build Settings, or play the scenes that make them in the editor "
-         "and stop (Stop records them in the warm-up list).");
+        places += (places.empty() ? "" : "; ") + scriptShaderNeeds[i].where + ": " + scriptShaderNeeds[i].what;
+    if (scriptShaderNeeds.size() > 3) places += "; +" + std::to_string(scriptShaderNeeds.size() - 3) + " more";
+
+    if (!compiler) {
+        if (!excluded.empty())
+            warn("W-SHADER-EXCLUDED",
+                 "Build Settings > Shaders excludes " + std::to_string(excludedShaderKeys.size()) + " variant(s) this build would ship (" + excluded +
+                 "), and the game has no runtime shader compiler to make them: what uses one is drawn with a similar variant that lacks some "
+                 "of its effects, or not at all. Remove the exclusion to ship them.");
+        if (!places.empty())
+            warn("W-SCRIPT-SHADER-VARIANTS",
+                 "Runtime Shader Compilation is off and scripts can make objects whose shader variants this build may not carry (" + places +
+                 "): such an object is not drawn and the game logs \"Missing shader\". The build carries only the variants its scenes, "
+                 "Build Settings > Shaders and the warm-up list (ShaderWarmup.json) name. Turn on Project Settings > Graphics > Runtime "
+                 "Shader Compilation, add the variants under Shaders in Build Settings, or play the scenes that make them in the editor "
+                 "and stop (Stop records them in the warm-up list).");
+        return;
+    }
+    if (excluded.empty() && places.empty()) return;
+    std::string text = "Shaders the player's device compiles while the game runs (an object is missing until its shader is ready).";
+    if (!excluded.empty())
+        text += " " + std::to_string(excludedShaderKeys.size()) + " variant(s) the build would ship, but Build Settings > Shaders excludes (" + excluded +
+                "): remove the exclusion to ship them.";
+    if (!places.empty())
+        text += " What scripts make or change with a variant that no scene, Build Settings > Shaders or the warm-up list names (" + places +
+                "): play those scenes in the editor and stop, and the build ships what Stop records in the warm-up list.";
+    text.pop_back();   // what shows a note ends it
+    note(text);
 }
 
 void editor::Exporter::warnSwitchedOffModules() {
@@ -9902,6 +9999,15 @@ void editor::Exporter::warnUndeclaredRecordAudio() {
     warn("W-MICROPHONE-UNDECLARED", "Project Settings > Android lists RECORD_AUDIO but Player > Microphone Usage Description is "
                                     "empty: the package asks for the permission, and Microphone answers not_declared. Set the "
                                     "description to use the microphone, or remove record_audio");
+}
+
+void editor::Exporter::warnIosAudioSession() {
+    if (config.mode != ExportMode::Player || config.platform != BuildPlatform::IOS || !settings) return;
+    const AudioSettings& audio = settings->settings().getAudioSettings();
+    if (audio.iosSessionCategory != "default" || audio.otherApps != "platform") return;
+    warn("W-IOS-AUDIO-SESSION", "the game sounds with the iPhone's silent switch on, and stops the player's music when it starts: "
+                                "Project Settings > Audio > iOS Audio Session is Default. New projects use Ambient (it respects the switch "
+                                "and the music plays on) and Audio With Other Apps: Mix; Playback keeps the sound as it is, without this message");
 }
 
 namespace {

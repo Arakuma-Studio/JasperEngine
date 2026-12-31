@@ -1575,6 +1575,7 @@ set(JASPERENGINE_SRCS
     core/player/ContentManifest.cpp
     core/player/DevelopmentContent.cpp
     core/player/Launch.cpp
+    core/player/LaunchArgsFile.cpp
     core/player/LaunchOptions.cpp
     core/player/StartError.cpp
     core/player/GameRunner.cpp

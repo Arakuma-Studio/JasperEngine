@@ -180,10 +180,9 @@ void ExportWindow::drawRunDeviceRow() {
     auto choose = [&](int chosen) {
         if (chosen < 0 || chosen >= static_cast<int>(m_runDevices.size())) return;
         m_selectedDevices[buildPlatformName(platform)] = m_runDevices[static_cast<size_t>(chosen)].id;
-        platform::DeviceRecords records = platform::DeviceRecords::load(m_project->getProjectInternalPath());
-        records.selected = m_selectedDevices;
         std::string error;
-        if (!records.save(m_project->getProjectInternalPath(), error)) Out::warning("%s", error.c_str());
+        if (!platform::DeviceRecords::update(m_project->getProjectInternalPath(),
+                                             [&](platform::DeviceRecords& records) { records.selected = m_selectedDevices; }, error)) Out::warning("%s", error.c_str());
         m_patchStateDirty = true;
     };
     int agentIndex = index;

@@ -270,4 +270,25 @@ TEST(ExportTemplate, AndroidCompileIndexesTheShadersOfItsEmbeddedBundles) {
     }
 }
 
+// Web > Viewport Fit Cover and the Linux launcher settings reach a prebuilt build as they reach a
+// compiled one (red before: the page had no viewport-fit, the entry the window title and "Game")
+TEST(ExportTemplate, PrebuiltPagesAndLaunchersUseTheProjectsSettings) {
+    auto page = [](const std::string& source, bool cover) {
+        return editor::Exporter::composeWebPage(source, "Game", "", true, false, true, 960, 540, false, "", cover);
+    };
+    const std::string player = repoText("engine/platform/emscripten/web/player.html");
+    EXPECT_NE(page(player, true).find("<meta name=\"viewport\" content=\"viewport-fit=cover, width=device-width, initial-scale=1\">"), std::string::npos);
+    EXPECT_EQ(page(player, false).find("viewport-fit"), std::string::npos);
+    // a custom shell's own value stays; one without the tag gets it
+    const std::string own = "<head><meta name='viewport' content='viewport-fit=contain'></head>";
+    EXPECT_NE(page(own, true).find("<meta name='viewport' content='viewport-fit=contain'>"), std::string::npos);
+    EXPECT_NE(page("<head></head>", true).find("viewport-fit=cover\">\n</head>"), std::string::npos);
+
+    EXPECT_EQ(editor::Exporter::composeDesktopEntry("My Game", "Dig\nand build", "Game;Simulation;", "My_Game", true),
+              "[Desktop Entry]\nType=Application\nName=My Game\nComment=Dig and build\nExec=My_Game\nStartupWMClass=My_Game\n"
+              "Icon=icon\nCategories=Game;Simulation;\nTerminal=false\n");
+    EXPECT_EQ(editor::Exporter::composeDesktopEntry("My Game", "", "Game;", "My_Game", false),
+              "[Desktop Entry]\nType=Application\nName=My Game\nExec=My_Game\nStartupWMClass=My_Game\nCategories=Game;\nTerminal=false\n");
+}
+
 }  // namespace ExportTemplateTest_cpp
