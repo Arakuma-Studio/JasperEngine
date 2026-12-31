@@ -324,8 +324,7 @@ per pixel on the project's Mali GPUs, from Arm's Mali Offline Compiler. Cycles a
 milliseconds: say so when you report them.
 
 The variants are the ones a phone with the main GPU draws, by its `device_tier`: the first of `gpus`
-when you give it, or the tier Play simulates. The other GPUs are measured on the same variants:
-for what a phone of `other_device_tiers` draws, call again with its GPU first in `gpus`.
+when you give it, or the tier Play simulates. The other GPUs are measured on the same variants.
 A stopped scene lists its own GameObjects; what scripts create and child scenes that are not open are listed in Play.
 
 1. **Rank.** `analyze_shader` with a `scene` (or no arguments: the selected one) lists every shader of

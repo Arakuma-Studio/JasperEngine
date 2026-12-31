@@ -280,8 +280,9 @@ The final code measures [V] (limiting unit's cycles, "total"):
 
   - The variants are those a phone of the main GPU's device tier draws, never the ones of this computer's
     tier: the engine's own rules run for Android at the tier `gpu_tiers.json` and the project's settings give that
-    GPU. A tier simulated in Play wins. The answer and the Inspector's tooltip say the tier, and name the
-    other GPUs that have another.
+    GPU. A tier simulated in Play wins. The answer and the Inspector's tooltip say the tier; the tooltip
+    and the Shader Cost window also name the other GPUs that have another. The answer does not: agents measured
+    those GPUs on their own from `device_tier` alone.
   - The text gives the main GPU's cost, the limiting unit and the biggest finding.
     `structuredContent` has the numbers of R9 and a `snapshot` id (R27).
   - `next` names the single best step: fork a built-in, fix the limiting unit, or stop because the
