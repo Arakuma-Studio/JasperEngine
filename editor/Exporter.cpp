@@ -5092,7 +5092,7 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
     }
     if (const std::string over = buildReport.overBudgetMessage(budget); !over.empty()) warn("W-BUILD-OVER-BUDGET", over);
     // a release build of a prebuilt engine library: what it costs and the smaller build (a note, not a warning:
-    // the default route must not fail a project that fails on warnings)
+    // the default route must not stop a build script that stops on a warning)
     if (getResult().engineLibrary == "prebuilt" && !config.developmentBuild && config.buildType != "Debug") {
         const std::string note = EngineLibrary::prebuiltCostNote(getResult().engineLibraryId, prebuiltModules, neededModules());
         Out::info("%s", note.c_str());
