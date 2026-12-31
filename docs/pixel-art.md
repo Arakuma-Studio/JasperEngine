@@ -132,7 +132,7 @@ The design and its acceptance record are in `docs/specs/S42-pixel-art-mode.md`.
 
 **Apply Pixel Art Preset...** previews every change that converts a project (base resolution,
 integer scaling, Pixels Per Unit, Point filtering, a window at 4x the base, every Device Tier's
-Render Scale at 1 so low-end devices do not draw the art smaller and stretch it back blurry, a
+Render Scale that is below 1 back to 1 so low-end devices do not draw the art smaller and stretch it back blurry, a
 Pixel Perfect Camera on each 2D scene, lossless pixel-art textures and point-filtered references) with its current and
 new value, and applies them as one undo step.
 

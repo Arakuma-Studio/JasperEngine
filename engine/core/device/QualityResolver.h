@@ -70,10 +70,10 @@ namespace jasperengine {
         static constexpr float THERMAL_SCALE = 0.8f;
         static constexpr int THERMAL_FRAME_CAP = 30;
 
-        // a memory warning: texture streaming keeps one more mip off (at most MAX_MEMORY_DROP)
+        // a memory warning: texture streaming keeps one more mip off, up to the project's
+        // DeviceSettings::lowMemoryMips (0, the default: none)
         static void addMemoryPressure();
         static int getMemoryDrop();
-        static constexpr int MAX_MEMORY_DROP = 1;
 
         // the thermal and memory response back to rest (Play stop, a test)
         static void resetResponse();
@@ -125,6 +125,7 @@ namespace jasperengine {
         static std::atomic<uint32_t> revision;
         static void changed();
         static void rebuild();
+        static void thermalChanged();
     };
 
 }
