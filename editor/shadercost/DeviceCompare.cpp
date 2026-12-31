@@ -354,7 +354,7 @@ std::shared_ptr<const DeviceComparePlan> planDeviceCompare(Project* project, con
         const uint16_t custom = ShaderPool::getCustomIdFromKey(key);
         if (custom == 0 || ShaderPool::getShaderTypeFromKey(key) != type || ShaderReference::getBase(ShaderPool::getCustomShaderName(custom)) != shader) continue;
         plan->basename = ShaderPool::getCustomShaderBasename(ShaderPool::registerCustomShader(shader));
-        const std::string file = "assets/shaders/" + ShaderPool::getShaderStr(type, ShaderPool::getPropertiesFromKey(key), custom) + "_" +
+        const std::string file = "assets/shaders/" + ShaderPool::getShaderFileStr(ShaderPool::getShaderStr(type, ShaderPool::getPropertiesFromKey(key), custom)) + "_" +
                                  ShaderPool::getShaderLangStr(plan->backend) + ".sdat";
         if (plan->manifest.files.count(file)) plan->files[file] = key;
     }

@@ -9529,7 +9529,7 @@ bool editor::Exporter::buildAndSaveShaders() {
                     d3d11Source = true;
                 }
 
-                std::string basename = shaderStr + "_" + fmtStr;
+                std::string basename = ShaderPool::getShaderFileStr(shaderStr) + "_" + fmtStr;
                 std::string err;
 
                 // Persist with the storage key (customId stripped): the runtime assigns

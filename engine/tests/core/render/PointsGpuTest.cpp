@@ -11,6 +11,10 @@
 #include "component/PointsComponent.h"
 #include "object/Camera.h"
 #include "object/Points.h"
+#include "pool/ShaderPool.h"
+#include "shader/RuntimeShaderCompiler.h"
+#include "shader/ShaderDataSerializer.h"
+#include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/TextureData.h"
 
@@ -18,12 +22,16 @@
 #include "ImageCompare.h"
 #include "LogCapture.h"
 #include "Readback.h"
+#include "TestPack.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace PointsGpuTest_cpp {
@@ -171,6 +179,80 @@ TEST_F(PointsGpu, ABigPointWithItsCentreOutsideTheView){
     JASPER_REQUIRE_GPU();
     points.addPoint(Vector3(528.3f, 64.2f, 0.0f), Vector4(1.0f, 1.0f, 1.0f, 1.0f), 1200.0f);
     expectPicture("points-big");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A player without the runtime compiler, and what the build and its content bundles ship of a points
+// shader, a project's own too: the shader from before the quads alone draws point primitives as it
+// did, the new one draws quads, also with the old one beside it. Nothing is reported missing. The old
+// shader here swaps red and green, so the picture tells which one drew.
+TEST_F(PointsGpu, AnOldExportDrawsPointsAndItsNewBundleQuads){
+    JASPER_REQUIRE_GPU();
+    // the fixture's own points, before the compiler goes
+    points.addPoint(Vector3(-50.0f, -50.0f, 0.0f), Vector4(1.0f, 1.0f, 1.0f, 1.0f), 2.0f);
+    image();
+
+    const uint64_t properties = ShaderPool::getPointsProperties(false, false, true, false);
+    std::string error;
+    ShaderData made, old;
+    ASSERT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::POINTS, properties), ShaderPool::getShaderBackend(), nullptr, made, &error)) << error;
+    ASSERT_TRUE(ShaderVariantCompiler::compileSources(
+        "#version 450\nuniform u_vs_pointsParams {\n    mat4 mvpMatrix;\n    float pointScale;\n} pointsParams;\n"
+        "in vec3 a_position;\nin float a_pointsize;\nin vec4 a_color;\nout vec4 v_color;\n"
+        "void main(){\n    v_color = a_color.grba;\n    gl_Position = pointsParams.mvpMatrix * vec4(a_position, 1.0);\n"
+        "    gl_PointSize = max(a_pointsize * pointsParams.pointScale / gl_Position.w, 1.0);\n}\n",
+        "#version 450\nin vec4 v_color;\nout vec4 g_finalColor;\nvoid main(){ g_finalColor = v_color; }\n",
+        ShaderPool::getShaderBackend(), old, &error)) << error;
+    const auto bytes = [&](ShaderData& data){
+        std::vector<unsigned char> out;
+        EXPECT_TRUE(ShaderDataSerializer::writeToBytes(out, ShaderPool::getStorageKey(ShaderPool::getShaderKey(ShaderType::POINTS, properties)), data, &error)) << error;
+        return std::string(out.begin(), out.end());
+    };
+    const std::string madeBytes = bytes(made), oldBytes = bytes(old);
+
+    struct CompilerOff {
+        CompilerOff(){ RuntimeShaderCompiler::setEnabled(false); }
+        ~CompilerOff(){ RuntimeShaderCompiler::setEnabled(true); }
+    } compilerOff;
+    const LogCapture log;
+    for (const std::string& fork : {std::string(), std::string("shaders/points_gpu_dots")}){
+        const uint16_t customId = ShaderPool::registerCustomShader(fork);
+        const std::string variant = (fork.empty() ? "" : "_shaders_points_gpu_dots") + std::string("_Vc4_") + ShaderPool::getShaderLangStr() + ".sdat";
+        const std::pair<std::string, std::string> before{"assets/shaders/points" + variant, oldBytes}, now{"assets/shaders/pointquads" + variant, madeBytes};
+        struct Shipped { const char* what; testsupport::ScopedContentPack::Files files; bool quads; };
+        for (const Shipped& shipped : {Shipped{"an old export", {before}, false}, Shipped{"an old export and a new bundle", {before, now}, true},
+                                       Shipped{"a new export", {now}, true}}){
+            SCOPED_TRACE(std::string(shipped.what) + ", " + (fork.empty() ? "the built-in shader" : fork));
+            ShaderPool::remove(ShaderType::POINTS, properties, customId);
+            testsupport::ScopedContentPack pack(shipped.files);
+            {
+                Points dots(&scene);
+                if (!fork.empty())
+                    dots.setCustomShader(fork);
+                dots.addPoint(Vector3(64.3f, 64.2f, 0.0f), Vector4(1.0f, 0.0f, 0.0f, 1.0f), 20.0f);
+                const std::vector<uint8_t> drawn = image();
+                const PointsComponent& component = scene.getComponent<PointsComponent>(dots.getEntity());
+                EXPECT_EQ(component.shaderProperties, properties);
+                EXPECT_EQ(component.customShaderId, customId);
+                EXPECT_EQ(component.slotVSQuadParams != -1, shipped.quads);
+                size_t red = 0, green = 0;
+                for (size_t i = 0; i < drawn.size(); i += 4){
+                    red += drawn[i] > 250 && drawn[i + 1] < 5 ? 1 : 0;
+                    green += drawn[i + 1] > 250 && drawn[i] < 5 ? 1 : 0;
+                }
+                EXPECT_EQ(red, shipped.quads ? 400u : 0u);
+                EXPECT_EQ(green, shipped.quads ? 0u : 400u);
+                if (fork.empty()){
+                    const std::vector<ShaderKey> listed = ShaderPool::getPrecompiledShaderKeys();
+                    EXPECT_NE(std::find(listed.begin(), listed.end(), ShaderPool::getShaderKey(ShaderType::POINTS, properties)), listed.end())
+                        << "the warm-up of all shaders does not see it";
+                }
+            }
+            GpuEnvironment::drawFrames(3);
+        }
+        ShaderPool::remove(ShaderType::POINTS, properties, customId);
+    }
+    EXPECT_TRUE(log.warnings().empty()) << log.warnings()[0].message;
     EXPECT_NO_ENGINE_ERRORS();
 }
 
