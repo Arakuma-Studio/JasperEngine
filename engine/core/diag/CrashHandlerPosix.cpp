@@ -31,6 +31,7 @@
 #include <cstring>
 #if defined(__ANDROID__)
 #include <android/log.h>
+#include <android/set_abort_message.h>
 #include <unwind.h>
 #elif defined(__GLIBC__) || defined(__APPLE__)
 #include <execinfo.h>
@@ -116,14 +117,8 @@ const char* reason(int sig) {
         default: return "fatal signal";
     }
 }
-// The first FATAL line of the process. Android keeps it as the abort message (liblog gives a FATAL
-// line to android_set_abort_message, which keeps the first): the tombstone's and Play Console's
-// headline. One set before, by a CHECK or by the allocator, therefore stays.
-void headline(int sig, const siginfo_t* info, const char* why) {
+void headlineText(char* out, size_t capacity, int sig, const siginfo_t* info, const char* why) {
     auto& s = jasperengine::diag::crash::detail::state();
-#if !defined(__ANDROID__)
-    if (!s.headlineForTesting) return;
-#endif
     jasperengine::diag::crash::detail::HeadlineFacts facts;
     facts.reason = why;
     // si_code > 0: the kernel's own fault. Under abort() and raise() the field holds the sender instead,
@@ -147,8 +142,18 @@ void headline(int sig, const siginfo_t* info, const char* why) {
     facts.gpu = gpu;
     facts.shadersPending = s.shadersPending.load(std::memory_order_relaxed);
     facts.shadersReady = s.shadersReady.load(std::memory_order_relaxed);
+    jasperengine::diag::crash::detail::formatHeadline(out, capacity, facts);
+}
+// The first FATAL line of the process. Android keeps it as the abort message (liblog gives a FATAL
+// line to android_set_abort_message, which keeps the first): the tombstone's and Play Console's
+// headline. One set before, by a CHECK, the allocator or terminateMessage, therefore stays.
+void headline(int sig, const siginfo_t* info, const char* why) {
+#if !defined(__ANDROID__)
+    auto& s = jasperengine::diag::crash::detail::state();
+    if (!s.headlineForTesting) return;
+#endif
     char text[jasperengine::diag::crash::detail::kHeadlineBytes];
-    jasperengine::diag::crash::detail::formatHeadline(text, sizeof(text), facts);
+    headlineText(text, sizeof(text), sig, info, why);
 #if defined(__ANDROID__)
     __android_log_write(ANDROID_LOG_FATAL, "JasperEngine", text);
 #else
@@ -813,5 +818,18 @@ bool installPlatform(const Config&) {
     return true;
 }
 bool platformDebugCrash(std::string_view) { return false; }
+void terminateMessage(const char* why) {
+#if !defined(__ANDROID__)
+    if (!state().abortMessageForTesting) return;
+#endif
+    char text[kHeadlineBytes];
+    je_crash_posix::headlineText(text, sizeof(text), SIGABRT, nullptr, why);
+#if defined(__ANDROID__)
+    // the call the C++ runtime's handler makes next, and no log line: what hangs or faults here would there
+    android_set_abort_message(text);
+#else
+    state().abortMessageForTesting(text);
+#endif
+}
 }
 #endif

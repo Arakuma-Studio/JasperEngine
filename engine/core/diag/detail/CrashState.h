@@ -94,6 +94,8 @@ namespace jasperengine::diag::crash::detail {
         // Internal subprocess-test seam, as beforeReportForTesting: gets the headline where there is
         // no Android log
         void (*headlineForTesting)(const char* line) = nullptr;
+        // likewise for terminateMessage
+        void (*abortMessageForTesting)(const char* line) = nullptr;
     };
 
     JASPERENGINE_INTERNAL CrashState& state();
@@ -103,6 +105,9 @@ namespace jasperengine::diag::crash::detail {
     JASPERENGINE_INTERNAL void prepareThreadPlatform();
     // A deliberate crash the platform does its own way (pure_call on Windows): false elsewhere
     JASPERENGINE_INTERNAL bool platformDebugCrash(std::string_view mode);
+    // std::terminate, before the handler installed before ours: `why` is the headline's reason. Android's
+    // C++ runtime is such a handler and sets an abort message of its own; the first one set stays
+    JASPERENGINE_INTERNAL void terminateMessage(const char* why);
 
     // Small formatters with no locale, no allocation and no libc beyond memcpy/strlen: the
     // signal path's only way to print numbers
@@ -283,6 +288,33 @@ namespace jasperengine::diag::crash::detail {
         for (size_t i = 0; i < n; i++) {
             if (static_cast<unsigned char>(out[i]) < 0x20) out[i] = ' ';
         }
+        return n;
+    }
+
+    // A class's name as its typeid gives it (Itanium C++ ABI): "St13runtime_error" is
+    // "std::runtime_error", "N4game9SaveErrorE" is "game::SaveError". Any other form (a template, a
+    // built-in type) stays as it is. abi::__cxa_demangle would allocate
+    inline size_t appendTypeName(char* out, size_t capacity, size_t length, const char* mangled) {
+        const char* at = mangled;
+        const bool nested = *at == 'N';
+        if (nested) at++;
+        size_t n = length;
+        size_t parts = 0;
+        if (at[0] == 'S' && at[1] == 't') {
+            n = appendText(out, capacity, n, "std");
+            at += 2;
+            parts++;
+        }
+        while (*at >= '1' && *at <= '9') {
+            size_t bytes = 0;
+            while (*at >= '0' && *at <= '9' && bytes < 1000) bytes = bytes * 10 + static_cast<size_t>(*at++ - '0');
+            if (bytes > textLength(at)) return appendText(out, capacity, length, mangled);
+            if (parts++) n = appendText(out, capacity, n, "::");
+            n = appendText(out, capacity, n, at, bytes);
+            at += bytes;
+            if (!nested) break;
+        }
+        if (parts == 0 || (nested ? at[0] != 'E' || at[1] : at[0] != 0)) return appendText(out, capacity, length, mangled);
         return n;
     }
 
