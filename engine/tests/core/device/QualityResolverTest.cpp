@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 // QualityResolver (spec S56 R3, R6, R7, R13, AC2, AC6): a tier's cells cap the project's values
-// and empty ones inherit, the defaults leave High and Ultra alone, the thermal response steps up
+// and empty ones inherit, the defaults cut nothing, the Recommended preset does, the thermal response steps up
 // at once and recovers one state per 30 s of a simulated clock, memory pressure drops a mip, and
 // the platform layers' entry points (Device::reportThermalState / reportLowMemory, what the JNI,
 // NSProcessInfo and web glue call) reach it through Device::update on the main thread.
@@ -39,9 +39,9 @@ namespace {
             QualityResolver::reset();
         }
 
-        static DeviceSettings mobileOnly(){
+        static DeviceSettings recommended(){
             DeviceSettings settings;
-            settings.thermalResponse = {true, true, true};
+            settings.applyRecommended();
             return settings;
         }
     };
@@ -65,10 +65,108 @@ TEST_F(QualityResolverTest, NoTierChangesNothing){
     EXPECT_EQ(QualityResolver::cavityWorldSamples(16), 16);
 }
 
-// R3's defaults: Low halves, Low shadows, LOD Bias 0.5, no volumetrics or SSAO; Medium 0.85;
-// High and Ultra are the project's values
-TEST_F(QualityResolverTest, DefaultTiers){
+// The defaults cut nothing: every tier of every family draws the project's values, hot or not, and a
+// thermal state asks no consumer to resolve again. Detection, the tier and the platform's state stay
+TEST_F(QualityResolverTest, DefaultsCutNothing){
     QualityResolver::setSettings(DeviceSettings());
+    for (DevicePlatformGroup group : {DevicePlatformGroup::Desktop, DevicePlatformGroup::Mobile, DevicePlatformGroup::Web}){
+        for (DeviceTier tier : {DeviceTier::Low, DeviceTier::Medium, DeviceTier::High, DeviceTier::Ultra}){
+            QualityResolver::reset();
+            QualityResolver::setPlatformGroup(group);
+            QualityResolver::setTier(tier);
+            const uint32_t revision = QualityResolver::getRevision();
+            for (ThermalState state : {ThermalState::Nominal, ThermalState::Serious, ThermalState::Critical}){
+                SCOPED_TRACE(std::string(DeviceNames::group(group)) + " " + DeviceNames::tier(tier) + " " + DeviceNames::thermal(state));
+                QualityResolver::setThermalState(state);
+                EXPECT_EQ(QualityResolver::getReportedThermalState(), state);
+                EXPECT_EQ(QualityResolver::getThermalResponse(), ThermalState::Nominal);
+                EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), 1.0f);
+                EXPECT_EQ(QualityResolver::msaaSamples(4), 4);
+                EXPECT_EQ(QualityResolver::shadowTier(ShadowTier::ULTRA), ShadowTier::ULTRA);
+                EXPECT_FLOAT_EQ(QualityResolver::shadowDistance(150.0f), 150.0f);
+                EXPECT_FLOAT_EQ(QualityResolver::lodBias(), 1.0f);
+                EXPECT_FLOAT_EQ(QualityResolver::shadowLodBias(), 1.0f);
+                EXPECT_EQ(QualityResolver::litQuality(LitQuality::HIGH), LitQuality::HIGH);
+                EXPECT_EQ(QualityResolver::textureQuality(0), 0);
+                EXPECT_TRUE(QualityResolver::bloom(true));
+                EXPECT_TRUE(QualityResolver::ssao(true));
+                EXPECT_EQ(QualityResolver::ssaoQuality(2), 2);
+                EXPECT_EQ(QualityResolver::cavityWorldSamples(16), 16);
+                EXPECT_EQ(QualityResolver::volumetrics(AtmosphereQuality::HIGH), AtmosphereQuality::HIGH);
+                EXPECT_EQ(QualityResolver::targetFrameRate(-1), -1);
+                EXPECT_EQ(QualityResolver::targetFrameRate(120), 120);
+                EXPECT_EQ(QualityResolver::maxPixelLights(8), 8);
+                EXPECT_EQ(QualityResolver::particleBudget(1000u), 1000u);
+                EXPECT_EQ(QualityResolver::maxDecals(256u), 256u);
+                EXPECT_FLOAT_EQ(QualityResolver::simulationDistanceScale(), 1.0f);
+                EXPECT_TRUE(QualityResolver::springBones());
+                EXPECT_TRUE(QualityResolver::getAppliedOverrides().empty());
+                QualityResolver::addMemoryPressure();
+            }
+            EXPECT_EQ(QualityResolver::getTier(), tier);
+            EXPECT_EQ(QualityResolver::getRevision(), revision) << "heat nothing acts on resolves nothing again";
+        }
+    }
+}
+
+// The Recommended preset fills the empty cells with the usual cuts and turns Mobile's thermal response
+// on; what the project set stays, and clearing the cuts keeps the rest of the settings
+TEST_F(QualityResolverTest, RecommendedFillsTheEmptyCells){
+    DeviceSettings settings;
+    settings.lodBias = 0.75f;
+    settings.forcedTier[(size_t)DevicePlatformGroup::Web] = DeviceTier::Medium;
+    settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).set(DeviceOverride::RenderScale, 1.0f);
+    settings.tier(DevicePlatformGroup::Mobile, DeviceTier::High).set(DeviceOverride::TargetFrameRate, 60.0f);
+    settings.applyRecommended();
+    const DeviceTierOverrides& low = settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low);
+    EXPECT_EQ(low.get(DeviceOverride::RenderScale), std::optional<float>(1.0f)) << "the project's own cell stays";
+    EXPECT_EQ(low.get(DeviceOverride::LodBias), std::optional<float>(0.5f));
+    EXPECT_EQ(settings.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).get(DeviceOverride::RenderScale), std::optional<float>(0.5f));
+    EXPECT_EQ(settings.tier(DevicePlatformGroup::Mobile, DeviceTier::High).get(DeviceOverride::TargetFrameRate), std::optional<float>(60.0f));
+    EXPECT_EQ(settings.thermalResponse, (std::array<bool, DEVICE_PLATFORM_GROUP_COUNT>{false, true, false}));
+    EXPECT_EQ(settings.lowMemoryMips, 1);
+    EXPECT_FLOAT_EQ(settings.lodBias, 0.75f);
+    EXPECT_FALSE(settings.sameQualityCuts(recommended()));
+    DeviceSettings twice = settings;
+    twice.applyRecommended();
+    EXPECT_EQ(twice, settings);
+
+    // it is the project's own from then on: written and read back
+    DeviceSettings back;
+    std::string error;
+    ASSERT_TRUE(DeviceSettings::fromJson(settings.toJson(), back, error)) << error;
+    EXPECT_EQ(back, settings);
+    settings.clearQualityCuts();
+    EXPECT_TRUE(settings.sameQualityCuts(DeviceSettings()));
+    EXPECT_FLOAT_EQ(settings.lodBias, 0.75f);
+    EXPECT_EQ(settings.forcedTier[(size_t)DevicePlatformGroup::Web], std::optional<DeviceTier>(DeviceTier::Medium));
+}
+
+// A project saved while the defaults cut quality: a cell it cleared (null) and a thermal response it
+// turned off stay off, a value it wrote stays, and what it left out is off now
+TEST_F(QualityResolverTest, SettingsOfAnOlderProject){
+    DeviceSettings old;
+    std::string error;
+    ASSERT_TRUE(DeviceSettings::fromJson(R"({"tiers":{"mobile":{"low":{"ssao":null,"render_scale":0.6},"medium":{"render_scale":0.85}}},
+                                             "thermal_response":{"mobile":false,"desktop":true}})", old, error)) << error;
+    const DeviceTierOverrides& low = old.tier(DevicePlatformGroup::Mobile, DeviceTier::Low);
+    EXPECT_FALSE(low.get(DeviceOverride::SSAO).has_value()) << "cleared on purpose";
+    EXPECT_EQ(low.get(DeviceOverride::RenderScale), std::optional<float>(0.6f));
+    EXPECT_FALSE(low.get(DeviceOverride::ShadowQuality).has_value()) << "an old default it never wrote";
+    EXPECT_EQ(old.tier(DevicePlatformGroup::Mobile, DeviceTier::Medium).get(DeviceOverride::RenderScale), std::optional<float>(0.85f))
+        << "a value that was the default, written by hand";
+    EXPECT_FALSE(old.thermalResponse[(size_t)DevicePlatformGroup::Mobile]);
+    EXPECT_TRUE(old.thermalResponse[(size_t)DevicePlatformGroup::Desktop]);
+    EXPECT_EQ(old.lowMemoryMips, 0);
+    DeviceSettings back;
+    ASSERT_TRUE(DeviceSettings::fromJson(old.toJson(), back, error)) << error;
+    EXPECT_EQ(back, old);
+}
+
+// The Recommended tiers (R3): Low halves, Low shadows, LOD Bias 0.5, no volumetrics or SSAO; Medium
+// 0.85; High and Ultra are the project's values
+TEST_F(QualityResolverTest, RecommendedTiers){
+    QualityResolver::setSettings(recommended());
     QualityResolver::setPlatformGroup(DevicePlatformGroup::Mobile);
 
     QualityResolver::setTier(DeviceTier::Low);
@@ -93,6 +191,40 @@ TEST_F(QualityResolverTest, DefaultTiers){
         EXPECT_TRUE(QualityResolver::ssao(true));
         EXPECT_FLOAT_EQ(QualityResolver::lodBias(), 1.0f);
         EXPECT_TRUE(QualityResolver::getAppliedOverrides().empty());
+    }
+}
+
+// What Recommended writes, and the defaults were before format 3, only lowers: a project without it
+// draws no value worse than it did, on any tier, family or thermal state
+TEST_F(QualityResolverTest, RecommendedRaisesNothing){
+    const auto values = [](){
+        return std::vector<float>{
+            QualityResolver::renderScale(1.0f), QualityResolver::renderScale(0.6f), (float)QualityResolver::msaaSamples(4),
+            (float)(int)QualityResolver::shadowTier(ShadowTier::ULTRA), (float)(int)QualityResolver::shadowTier(ShadowTier::LOW),
+            QualityResolver::shadowDistance(500.0f), QualityResolver::lodBias(), QualityResolver::shadowLodBias(),
+            (float)(int)QualityResolver::litQuality(LitQuality::HIGH), -(float)QualityResolver::textureQuality(0),
+            QualityResolver::springBones() ? 1.0f : 0.0f, QualityResolver::bloom(true) ? 1.0f : 0.0f,
+            QualityResolver::ssao(true) ? 1.0f : 0.0f, (float)QualityResolver::ssaoQuality(2), (float)QualityResolver::ssaoQuality(0),
+            (float)QualityResolver::cavityWorldSamples(16), (float)QualityResolver::cavityWorldSamples(4),
+            (float)(int)QualityResolver::volumetrics(AtmosphereQuality::HIGH), (float)QualityResolver::targetFrameRate(120),
+            (float)QualityResolver::maxPixelLights(16), (float)QualityResolver::particleBudget(100000u),
+            (float)QualityResolver::maxDecals(1024u), QualityResolver::simulationDistanceScale()};
+    };
+    for (DevicePlatformGroup group : {DevicePlatformGroup::Desktop, DevicePlatformGroup::Mobile, DevicePlatformGroup::Web}){
+        for (DeviceTier tier : {DeviceTier::Low, DeviceTier::Medium, DeviceTier::High, DeviceTier::Ultra}){
+            for (ThermalState state : {ThermalState::Nominal, ThermalState::Serious, ThermalState::Critical}){
+                QualityResolver::reset();
+                QualityResolver::setPlatformGroup(group);
+                QualityResolver::setTier(tier);
+                QualityResolver::forceThermalResponse(state);
+                const std::vector<float> without = values();
+                QualityResolver::setSettings(recommended());
+                const std::vector<float> with = values();
+                for (size_t i = 0; i < with.size(); i++)
+                    EXPECT_LE(with[i], without[i]) << "value " << i << ", " << DeviceNames::group(group) << " " << DeviceNames::tier(tier)
+                                                   << " " << DeviceNames::thermal(state);
+            }
+        }
     }
 }
 
@@ -147,12 +279,17 @@ TEST_F(QualityResolverTest, RevisionGoesUpOnChangesOnly){
     EXPECT_EQ(QualityResolver::getRevision(), start) << "nothing changed";
     QualityResolver::setTier(DeviceTier::Low);
     EXPECT_GT(QualityResolver::getRevision(), start);
+    QualityResolver::setSettings(recommended());
+    QualityResolver::setPlatformGroup(DevicePlatformGroup::Mobile);
+    const uint32_t cool = QualityResolver::getRevision();
+    QualityResolver::setThermalState(ThermalState::Serious);
+    EXPECT_GT(QualityResolver::getRevision(), cool) << "a response that is on";
 }
 
 // R6 and AC2: Serious lowers the scale by 20 % and caps at 30 fps, Critical adds the tier below's
 // shadows and post-processing, recovery after 30 s per state (hysteresis), on a simulated clock
 TEST_F(QualityResolverTest, ThermalStepsAndRecovery){
-    QualityResolver::setSettings(mobileOnly());
+    QualityResolver::setSettings(recommended());
     QualityResolver::setPlatformGroup(DevicePlatformGroup::Mobile);
     QualityResolver::setTier(DeviceTier::Medium);
 
@@ -201,23 +338,39 @@ TEST_F(QualityResolverTest, ThermalStepsAndRecovery){
 }
 
 TEST_F(QualityResolverTest, ThermalResponseFollowsTheGroupsSetting){
-    QualityResolver::setSettings(DeviceSettings());
+    QualityResolver::setSettings(recommended());
     QualityResolver::setPlatformGroup(DevicePlatformGroup::Desktop);
     QualityResolver::setThermalState(ThermalState::Serious);
     EXPECT_EQ(QualityResolver::getReportedThermalState(), ThermalState::Serious);
-    EXPECT_EQ(QualityResolver::getThermalResponse(), ThermalState::Nominal) << "desktop: off by default";
+    EXPECT_EQ(QualityResolver::getThermalResponse(), ThermalState::Nominal) << "desktop: off";
     EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), 1.0f);
     QualityResolver::setPlatformGroup(DevicePlatformGroup::Mobile);
-    EXPECT_EQ(QualityResolver::getThermalResponse(), ThermalState::Serious) << "mobile: on by default";
+    EXPECT_EQ(QualityResolver::getThermalResponse(), ThermalState::Serious) << "mobile: on, whatever was reported before";
     EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), 0.8f);
 }
 
-TEST_F(QualityResolverTest, MemoryPressureDropsAMip){
+TEST_F(QualityResolverTest, MemoryPressureDropsTheProjectsMips){
+    const uint32_t revision = QualityResolver::getRevision();
+    QualityResolver::addMemoryPressure();
+    EXPECT_EQ(QualityResolver::textureQuality(0), 0) << "off by default";
+    EXPECT_EQ(QualityResolver::getRevision(), revision);
+
+    QualityResolver::setSettings(recommended());
     QualityResolver::addMemoryPressure();
     EXPECT_EQ(QualityResolver::textureQuality(0), 1);
     EXPECT_EQ(QualityResolver::textureQuality(3), 3);
     QualityResolver::addMemoryPressure();
-    EXPECT_EQ(QualityResolver::getMemoryDrop(), QualityResolver::MAX_MEMORY_DROP);
+    EXPECT_EQ(QualityResolver::getMemoryDrop(), 1) << "at most the project's";
+
+    DeviceSettings two = recommended();
+    two.lowMemoryMips = 2;
+    QualityResolver::setSettings(two);
+    QualityResolver::addMemoryPressure();
+    EXPECT_EQ(QualityResolver::textureQuality(0), 2);
+    QualityResolver::setSettings(DeviceSettings());
+    EXPECT_EQ(QualityResolver::textureQuality(0), 0) << "turned off, the textures come back";
+    QualityResolver::setSettings(two);
+    QualityResolver::addMemoryPressure();
     QualityResolver::resetResponse();
     EXPECT_EQ(QualityResolver::textureQuality(0), 0);
 }
@@ -225,7 +378,7 @@ TEST_F(QualityResolverTest, MemoryPressureDropsAMip){
 // AC6: the platform glue's entry points, from another thread, reach the response and the events
 // on the next Device::update (the main thread's frame)
 TEST_F(QualityResolverTest, PlatformSignalsReachTheResponse){
-    QualityResolver::setSettings(mobileOnly());
+    QualityResolver::setSettings(recommended());
     QualityResolver::setPlatformGroup(DevicePlatformGroup::Mobile);
     std::vector<int> states;
     int lowMemory = 0;
@@ -283,11 +436,11 @@ TEST_F(QualityResolverTest, SimulationAndSetTier){
 }
 
 // R13 and the codec of main.cpp and game.json: only what differs is written, a missing key keeps
-// its default, a cleared default cell stays cleared
+// its default
 TEST_F(QualityResolverTest, SettingsJsonRoundTrip){
     EXPECT_EQ(DeviceSettings().toJson(), "{}");
     DeviceSettings settings;
-    settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).set(DeviceOverride::RenderScale, std::nullopt);
+    settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).set(DeviceOverride::RenderScale, 0.5f);
     settings.tier(DevicePlatformGroup::Web, DeviceTier::High).set(DeviceOverride::TargetFrameRate, 30.0f);
     settings.lodBias = 0.75f;
     settings.thermalResponse[0] = true;
@@ -296,8 +449,8 @@ TEST_F(QualityResolverTest, SettingsJsonRoundTrip){
     std::string error;
     ASSERT_TRUE(DeviceSettings::fromJson(settings.toJson(), back, error)) << error;
     EXPECT_EQ(back, settings);
-    EXPECT_FALSE(back.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).get(DeviceOverride::RenderScale).has_value());
-    EXPECT_TRUE(back.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).get(DeviceOverride::RenderScale).has_value());
+    EXPECT_TRUE(back.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).get(DeviceOverride::RenderScale).has_value());
+    EXPECT_FALSE(back.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).get(DeviceOverride::RenderScale).has_value());
 
     EXPECT_FALSE(DeviceSettings::fromJson("{\"tiers\": {\"mobile\": {\"low\": {\"render_scale\": 3}}}}", back, error));
     EXPECT_FALSE(DeviceSettings::fromJson("{\"tiers\": {\"mobile\": {\"low\": {\"ssao\": true}}}}", back, error));
@@ -335,10 +488,10 @@ TEST_F(QualityResolverTest, ForcedTier){
     EXPECT_EQ(Device::pickTier(none, none, false, DeviceTier::Low, detection), none) << "the editor applies no tier by itself";
 }
 
-// culling-group-and-simulation-distance R16: Low 0.6, Medium 0.8, High and Ultra inherit 1; a
+// culling-group-and-simulation-distance R16: recommended Low 0.6, Medium 0.8, High and Ultra 1; a
 // project cell wins and is kept in 0.25..1; never a thermal step's
 TEST_F(QualityResolverTest, SimulationDistanceCell){
-    QualityResolver::setSettings(DeviceSettings());
+    QualityResolver::setSettings(recommended());
     QualityResolver::setPlatformGroup(DevicePlatformGroup::Mobile);
     EXPECT_FLOAT_EQ(QualityResolver::simulationDistanceScale(), 1.0f) << "no tier applied";
     QualityResolver::setTier(DeviceTier::Low);
@@ -368,13 +521,13 @@ TEST_F(QualityResolverTest, SimulationDistanceCell){
     EXPECT_STREQ(DeviceOverrides::info(DeviceOverride::SimulationDistance).label, "Simulation Distance");
 }
 
-// R37: a tier JSON written before the cell existed loads its defaults; the defaults write nothing
+// R37: a tier JSON written before the cell existed loads without it; the defaults write nothing
 TEST_F(QualityResolverTest, OldTierJsonLoads){
     DeviceSettings back;
     std::string error;
     ASSERT_TRUE(DeviceSettings::fromJson("{\"tiers\": {\"mobile\": {\"low\": {\"render_scale\": 0.6}}}}", back, error)) << error;
-    EXPECT_FLOAT_EQ(*back.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).get(DeviceOverride::SimulationDistance), 0.6f);
-    EXPECT_FLOAT_EQ(*back.tier(DevicePlatformGroup::Desktop, DeviceTier::Medium).get(DeviceOverride::SimulationDistance), 0.8f);
+    EXPECT_FALSE(back.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).get(DeviceOverride::SimulationDistance).has_value());
+    EXPECT_FALSE(back.tier(DevicePlatformGroup::Desktop, DeviceTier::Medium).get(DeviceOverride::SimulationDistance).has_value());
     EXPECT_FALSE(back.tier(DevicePlatformGroup::Web, DeviceTier::High).get(DeviceOverride::SimulationDistance).has_value());
     EXPECT_EQ(DeviceSettings().toJson().find("simulation_distance"), std::string::npos);
     DeviceSettings changed;
@@ -385,6 +538,7 @@ TEST_F(QualityResolverTest, OldTierJsonLoads){
 TEST_F(QualityResolverTest, CortaoQualityCappedIndependentlyOfSsaoSwitch){
     EXPECT_EQ(QualityResolver::ssaoQuality(-1), 0);
     EXPECT_EQ(QualityResolver::ssaoQuality(3), 2);
+    QualityResolver::setSettings(recommended());
     for (DevicePlatformGroup group : {DevicePlatformGroup::Desktop, DevicePlatformGroup::Mobile, DevicePlatformGroup::Web}){
         QualityResolver::setPlatformGroup(group);
         QualityResolver::setTier(DeviceTier::Low);
@@ -409,7 +563,7 @@ TEST_F(QualityResolverTest, CortaoQualityCappedIndependentlyOfSsaoSwitch){
     EXPECT_EQ(QualityResolver::ssaoQuality(2), 1) << "Critical applies Medium's cap";
     QualityResolver::setTier(DeviceTier::Medium);
     EXPECT_FALSE(QualityResolver::ssao(true)) << "Critical applies Low's SSAO Off";
-    DeviceSettings settings;
+    DeviceSettings settings = recommended();
     settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).set(DeviceOverride::SSAO, std::nullopt);
     QualityResolver::setSettings(settings);
     EXPECT_TRUE(QualityResolver::ssao(true));
@@ -418,15 +572,12 @@ TEST_F(QualityResolverTest, CortaoQualityCappedIndependentlyOfSsaoSwitch){
     EXPECT_EQ(QualityResolver::ssaoQuality(2), 1);
 }
 
-TEST_F(QualityResolverTest, CortaoQualityCellRoundTripsAndOldProjectsInheritDefaults){
-    DeviceSettings settings;
+TEST_F(QualityResolverTest, CortaoQualityCellRoundTrips){
+    DeviceSettings settings = recommended();
     std::string error;
-    ASSERT_TRUE(DeviceSettings::fromJson(R"({"tiers":{"mobile":{"low":{"ssao":null}}}})", settings, error)) << error;
     DeviceTierOverrides& low = settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low);
-    EXPECT_FALSE(low.get(DeviceOverride::SSAO).has_value());
     EXPECT_EQ(low.get(DeviceOverride::SSAOQuality), std::optional<float>(0.0f));
     EXPECT_EQ(settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Medium).get(DeviceOverride::SSAOQuality), std::optional<float>(1.0f));
-    EXPECT_EQ(settings.toJson().find("ssao_quality"), std::string::npos);
     low.set(DeviceOverride::SSAOQuality, std::nullopt);
     settings.tier(DevicePlatformGroup::Web, DeviceTier::High).set(DeviceOverride::SSAOQuality, 1.0f);
     DeviceSettings back;
@@ -443,11 +594,11 @@ TEST_F(QualityResolverTest, CortaoQualityCellRoundTripsAndOldProjectsInheritDefa
     EXPECT_FALSE(DeviceSettings::fromJson(R"({"tiers":{"mobile":{"high":{"ssao_quality":1.5}}}})", back, error));
 }
 
-// S100: Cavity's World samples are as authored on High and Ultra, at most 8 on Medium and 4 on Low
-// (a cap: never raised, never off); a Critical thermal step takes the tier below's cap; the cell
-// is 4, 8 or 16, and a project saved before it gets the defaults
+// S100: Cavity's World samples are as authored on High and Ultra, recommended at most 8 on Medium and
+// 4 on Low (a cap: never raised, never off); a Critical thermal step takes the tier below's cap; the
+// cell is 4, 8 or 16, and a project saved before it has none
 TEST_F(QualityResolverTest, CavitySamplesCappedByTier){
-    QualityResolver::setSettings(mobileOnly());
+    QualityResolver::setSettings(recommended());
     QualityResolver::setPlatformGroup(DevicePlatformGroup::Mobile);
 
     QualityResolver::setTier(DeviceTier::Low);
@@ -479,20 +630,12 @@ TEST_F(QualityResolverTest, CavitySamplesCappedByTier){
     ASSERT_TRUE(DeviceOverrides::fromKey("cavity_samples", field));
     EXPECT_EQ(field, DeviceOverride::Cavity);
 
-    // the defaults are not written; an older project's table (no cavity_samples) gets them
+    // the defaults are not written; an older project's table (no cavity_samples) has no cap
     EXPECT_EQ(DeviceSettings().toJson(), "{}");
     DeviceSettings old;
     ASSERT_TRUE(DeviceSettings::fromJson("{\"tiers\": {\"mobile\": {\"low\": {\"render_scale\": 0.6}}}}", old, error)) << error;
-    EXPECT_EQ(old.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).get(DeviceOverride::Cavity), std::optional<float>(4.0f));
-    EXPECT_EQ(old.tier(DevicePlatformGroup::Mobile, DeviceTier::Medium).get(DeviceOverride::Cavity), std::optional<float>(8.0f));
-    EXPECT_FALSE(old.tier(DevicePlatformGroup::Mobile, DeviceTier::High).get(DeviceOverride::Cavity).has_value());
+    EXPECT_FALSE(old.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).get(DeviceOverride::Cavity).has_value());
     EXPECT_FALSE(DeviceSettings::fromJson("{\"tiers\": {\"web\": {\"high\": {\"cavity_samples\": 12}}}}", old, error));
-    // a cleared default stays cleared
-    DeviceSettings cleared;
-    cleared.tier(DevicePlatformGroup::Web, DeviceTier::Low).set(DeviceOverride::Cavity, std::nullopt);
-    DeviceSettings back;
-    ASSERT_TRUE(DeviceSettings::fromJson(cleared.toJson(), back, error)) << error;
-    EXPECT_EQ(back, cleared);
 }
 
 }  // namespace QualityResolverTest_cpp

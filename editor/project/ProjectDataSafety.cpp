@@ -660,7 +660,7 @@ void editor::Project::Impl::finishProjectSession(bool keepBackups, bool quick) {
         for (int i = 0; i < 200 && autosaveWritesInFlight->load() > 0; i++) {
             std::this_thread::sleep_for(std::chrono::milliseconds(10));
         }
-        SceneBackups::removeOwnedBy(projectPath, io::currentProcessId());
+        SceneBackups::removeWrittenByThisRun(projectPath);
     }
     autosaveScenes.clear();
 }

@@ -43,6 +43,7 @@ namespace jasperengine::editor{
     class MissingAssetTracker;
     class Organisation;
     class ProjectFileList;      // editor/project/ProjectFileList.h
+    class ProjectNotices;       // editor/ProjectNotices.h
     class SceneRender;
     struct AssetChange;         // editor/util/AssetDatabase.h
     struct AssetResolution;     // editor/util/AssetDatabase.h
@@ -495,6 +496,8 @@ namespace jasperengine::editor{
         bool restoreUntitledBackup(const SceneBackupInfo& backup);
         // What project.yaml's load could not read
         const LoadReport& getProjectLoadReport() const;
+        // What this project's developer is told once after an older format was opened
+        ProjectNotices& getNotices();
         // R30: Play and Export build from the live scene, without the components only its file
         // holds; one warning names how many (false when there are none)
         bool warnPreservedNotInBuild(const SceneProject& sceneProject) const;
