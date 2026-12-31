@@ -35,7 +35,6 @@
 #include "component/TilemapLayerComponent.h"
 #include "cook/RuntimeFieldsEmitter.h"
 #include "cook/SceneCooker.h"
-#include "cook/TextureBorderCheck.h"
 #include "cook/TileRulesCook.h"
 #include "players/ModuleUsage.h"
 #include "subsystem/TilemapSystem.h"

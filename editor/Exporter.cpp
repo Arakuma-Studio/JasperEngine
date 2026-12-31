@@ -24,7 +24,6 @@
 #include "titleart/three_d/Title3DExport.h"
 #include "titleart/runtime/TitleArtRuntimeExport.h"
 #include "titleart/runtime/TitleArtRuntimeFonts.h"
-#include "cook/TextureBorderCheck.h"
 #include "cook/TileRulesCook.h"
 #include "cook/VoxelVolumeCook.h"
 #include "vertexcolor/VertexColorProject.h"
