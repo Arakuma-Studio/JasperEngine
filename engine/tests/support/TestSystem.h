@@ -110,6 +110,8 @@ namespace jasperengine { namespace test {
         bool isUserDataLoaded() override;
         bool editorPlay = false;                  // what isEditor() answers: the editor's Play
         bool isEditor() override { return editorPlay; }
+        bool userDataKept = true;                 // false: the web, when the player plays without the saves
+        bool isUserDataKept() override { return userDataKept; }
 
         void platformLog(const int type, const char* fmt, va_list args) override;
 
