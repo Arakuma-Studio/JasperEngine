@@ -243,6 +243,13 @@ async def test_render_budgets(ed: Editor):
         ed.check_in(part, over.text, "the error's text")
     ed.check(not (await ed.call_raw("check_render_budgets", {"scene": "Level", "platform": "mobile"})).value["ok"], "mobile has the same limits")
 
+    # a limit of another GPU, whose devices have another tier: the next call shows the numbers that are over
+    await ed.call("set_project_settings", values={"quality.shader_cost.gpus": [{"core": "Mali-G57", "main": True}, {"core": "Mali-G615", "max_shader_cycles": 0.1}]})
+    other = (await ed.call_raw("check_render_budgets", {"scene": "Level", "platform": "mobile"})).value["offenders"][0]
+    seen = await ed.call("analyze_shader", **other["next"]["arguments"])
+    ed.check_eq((other["gpu"], seen["main_gpu"], seen["device_tier"]), ("Mali-G615", "Mali-G615", "medium"), "whose numbers they are")
+    ed.check(any(abs(shader["cycles"] - other["cycles"]) < 0.011 for shader in seen["shaders"]), f"{other} is in {seen['shaders']}")
+
     await set_limits(ed, max_shader_cycles=round(worst["cycles"] * 1.2, 2), max_frame_cycles=round(frame * 1.5, 2))
     met = await ed.call_raw("check_render_budgets", {"scene": "Level", "platform": "mobile"})
     ed.check(not met.is_error, f"met: {met.text}")

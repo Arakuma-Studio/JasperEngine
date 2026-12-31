@@ -90,7 +90,7 @@ namespace {
                 switch (finding.kind) {
                     case BudgetFinding::Kind::Over:
                         add("error", "shader-over-budget", finding.text, finding.file,
-                            "analyze_shader " + (finding.shader.empty() ? nlohmann::json{{"scene", finding.scene}} : nlohmann::json{{"shader", finding.shader}}).dump());
+                            "analyze_shader " + analyzeArguments(report, finding.shader.empty() ? nlohmann::json{{"scene", finding.scene}} : nlohmann::json{{"shader", finding.shader}}, finding.gpu).dump());
                         break;
                     case BudgetFinding::Kind::Unchecked: add("error", "shader-cost-unchecked", finding.text, finding.file, uncheckedFix(report, finding)); break;
                     case BudgetFinding::Kind::Incomplete: add("info", "shader-cost-incomplete", finding.text, finding.file); break;
@@ -152,7 +152,7 @@ namespace {
                 char text[160];
                 std::snprintf(text, sizeof(text), " on %s: %.2f cycles a pixel, %.2f in the baseline (+%.1f%%, over %.6g%%)%s", change.gpu.c_str(), change.now, change.before,
                               change.percent(), tolerance, change.basis == CostBasis::Total ? ", all of its code" : "");
-                add("error", "shader-cost-regression", change.shader + text, fileOf(report, change.shader), nextFor(report, change.shader));
+                add("error", "shader-cost-regression", change.shader + text, fileOf(report, change.shader), nextFor(report, change.shader, change.gpu));
             }
             if (!comparison.otherTiers.empty())
                 add("warning", "shader-baseline-not-comparable", "not comparable: a device of another tier draws other variants. Not compared: " +
@@ -182,9 +182,9 @@ namespace {
             return subject ? subject->file : "";
         }
 
-        static std::string nextFor(const BudgetReport& report, const std::string& variant) {
+        static std::string nextFor(const BudgetReport& report, const std::string& variant, const std::string& gpu) {
             const BudgetSubject* subject = subjectOf(report, variant);
-            return "analyze_shader " + nlohmann::json{{"shader", subject ? subject->name : variant}}.dump();
+            return "analyze_shader " + analyzeArguments(report, {{"shader", subject ? subject->name : variant}}, gpu).dump();
         }
     };
 

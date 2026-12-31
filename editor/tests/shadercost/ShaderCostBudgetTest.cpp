@@ -499,6 +499,14 @@ TEST_F(ShaderCostBudgetRunTest, EachDeviceTierIsMeasuredForItsGpus) {
             EXPECT_TRUE(contains(budgetCheck.problem, "as a high device")) << budgetCheck.problem;
         }
 
+    // what to call next measures the GPU whose limit it is: alone, analyze_shader shows the main one's variants
+    project.settings().setShaderCostGpus({{"Mali-G57", true}, {"Mali-G615", false, 8.0}});
+    const ShaderCostCheckRun other = check();
+    ASSERT_FALSE(other.findings.empty());
+    for (const ProjectChecks::Finding& finding : other.findings)
+        EXPECT_TRUE(contains(finding.suggestion, "analyze_shader {\"gpus\":[\"Mali-G615\"],\"shader\":")) << finding.suggestion;
+    project.settings().setShaderCostGpus(gpus);
+
     check(true);
     EXPECT_TRUE(contains(dir.read(std::string("game/") + kBaselineFile), "\"Mali-G57\": \"low\", \"Mali-G615\": \"medium\"")) << dir.read(std::string("game/") + kBaselineFile);
 }

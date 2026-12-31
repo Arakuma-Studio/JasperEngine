@@ -87,6 +87,7 @@ namespace jasperengine::editor::shadercost {
         CostError error;                        // nothing was measured: malioc is missing or turned off
         SetupInfo setup;                        // with it: how to get malioc
         std::optional<ToolInstall> tool;
+        std::string mainGpu;                    // the project's
         std::vector<BudgetCheck> general;       // Unchecked for every scene, once each: no malioc, a GPU it dropped
         std::vector<SceneBudget> scenes;
     };
@@ -121,6 +122,10 @@ namespace jasperengine::editor::shadercost {
     // Over first, then what cannot be checked, then what a met limit leaves out, then the met limits. A shader over its
     // limit in several scenes is said once per GPU, and so is one reason for several scenes.
     std::vector<BudgetFinding> budgetFindings(const BudgetReport& report);
+
+    // The analyze_shader call about `subject` ({"shader": ...} or {"scene": ...}) that shows the numbers of `gpu`: by itself
+    // the tool measures what the main GPU's tier draws
+    nlohmann::json analyzeArguments(const BudgetReport& report, nlohmann::json subject, const std::string& gpu);
 
     // "a, b", "a, b and 3 more"
     std::string namesText(const std::vector<std::string>& items, const char* separator = ", ");

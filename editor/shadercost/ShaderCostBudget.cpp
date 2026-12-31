@@ -188,7 +188,9 @@ namespace {
             std::vector<TargetGpu> gpus = request.gpus;
             ToolSearch search;
             onMainThread([&]() {
-                if (gpus.empty()) gpus = effectiveTargetGpus(project->settings().getShaderCostGpus());
+                const std::vector<TargetGpu>& targets = effectiveTargetGpus(project->settings().getShaderCostGpus());
+                report.mainGpu = mainGpu(targets);
+                if (gpus.empty()) gpus = targets;
                 search = ShaderCostService::searchFor(project);
             });
             report.limits = hasLimits(gpus);
@@ -451,6 +453,11 @@ std::vector<uint32_t> buildScenes(Project* project) {
     for (const SceneProject& scene : project->getScenes())
         if (scene.inBuild && !scene.filepath.empty()) ids.push_back(scene.id);
     return ids;
+}
+
+nlohmann::json analyzeArguments(const BudgetReport& report, nlohmann::json subject, const std::string& gpu) {
+    if (gpu != report.mainGpu) subject["gpus"] = nlohmann::json::array({gpu});
+    return subject;
 }
 
 std::string checkText(const SceneBudget& scene, const BudgetCheck& check) {
