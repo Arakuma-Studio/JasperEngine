@@ -48,9 +48,9 @@
             "spec": "S06 (3 tools), S07 (4), S09 (4) and S28 (5) share it; 6500 chars: 6003 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
         },
         "profiling": {
-            "chars": 5300,
-            "tools": 7,
-            "spec": "S15, profiler-attribution.md and cortao.md share seven tools. The profiler guard cases and ssao_inspect_game_visibility use 5277 characters after trimming the pass capture descriptions."
+            "chars": 6100,
+            "tools": 8,
+            "spec": "S15, profiler-attribution.md and cortao.md share seven tools, S108 adds analyze_shader (R22: up to 8 tools and 6800 characters). The profiler guard cases, ssao_inspect_game_visibility and the S108 cases use 6084 characters."
         },
         "voxels": {
             "chars": 3500,

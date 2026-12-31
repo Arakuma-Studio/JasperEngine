@@ -4447,6 +4447,10 @@ void editor::Project::setStartSceneId(uint32_t sceneId){
     impl->startSceneId = sceneId;
 }
 
+bool editor::Project::isStartSceneUnresolved() const{
+    return impl->startSceneId != NULL_PROJECT_SCENE && !impl->unresolvedScenes.empty() && !getScene(impl->startSceneId);
+}
+
 editor::LoadingSettings& editor::ProjectSettings::getLoadingSettings(){
     return impl->loadingSettings;
 }
@@ -13669,6 +13673,15 @@ editor::Project::Impl::PlayStartupPrepared editor::Project::Impl::preparePlaySta
         }
     }
 
+    // Auto Save does not run in Play: what Play leaves unsaved is backed up as it was edited, for an
+    // editor that ends before Stop (whatever ends it)
+    if (!facade().isEditorTempProject()) {
+        for (SceneProject& unsaved : scenes) {
+            if (unsaved.opened && unsaved.scene && unsaved.isModified)
+                autosaveDocument(unsaved, unsaved.filepath.empty() ? BackupKind::Untitled : BackupKind::Scene, unsaved.filepath,
+                                 facade().getAutosaveInterval(unsaved.id), AutosaveWhen::PlayStart);
+        }
+    }
 
     // in the exported game's order (game.json's involved list, GameRunner's setupStack): the played
     // scene first, then its child scenes depth-first, whatever the project's scene list order

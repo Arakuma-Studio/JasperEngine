@@ -28,6 +28,10 @@ namespace jasperengine::editor {
         // The main loop is over (App::shutdownBackgroundWork) / the engine is down (engineShutdown)
         static void beginShutdown();
         static void end();
+        // The editor ends by itself for a reason that is not its own ("the graphics device was
+        // reset"): the session's report says it, and the session counts as not closed normally, so the
+        // next start's notice does too. Returns the report's file (empty: none could be written)
+        static std::filesystem::path endedBecause(const std::string& reason);
 
         // SIGTERM, SIGINT and SIGHUP (POSIX) ask for the clean exit instead of ending the process
         // with its session marker left behind; a second one while that exit runs ends it at once.

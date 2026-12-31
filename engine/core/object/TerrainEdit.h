@@ -17,6 +17,8 @@
 #include "terrain/RawMapStore.h"
 #include "terrain/TerrainMapStore.h"
 #include "terrain/TerrainSurface.h"
+#include "render/Render.h"
+#include "texture/TextureFormat.h"
 #include "util/Signal.h"
 
 #include <cstdint>
@@ -116,17 +118,39 @@ namespace jasperengine {
         static void forgetScene(const Scene* scene);
     };
 
+    // DC9: the squares of a map whose texels wait for the GPU. An edit marks the squares it touched;
+    // each frame takes as many as its budget holds, going round the map so that none waits for ever
+    class JASPERENGINE_API TerrainDirtyBlocks {
+    public:
+        static constexpr int SIDE = 64;
+
+        // the squares of a width x height map under rect; all of them when the map had another size
+        void mark(terraincore::TexelRect rect, int width, int height);
+        void clear();
+        bool empty() const { return count == 0; }
+        // Rectangles of dirty squares, joined where they touch, unmarked: of at most `bytes` at
+        // texelBytes a texel, and never fewer than one square
+        std::vector<terraincore::TexelRect> take(size_t texelBytes, size_t bytes);
+
+    private:
+        std::vector<uint8_t> blocks;
+        int width = 0, height = 0, columns = 0, rows = 0;
+        size_t count = 0;
+        size_t next = 0;
+    };
+
     // R23, DC10: what a terrain's edits leave for the next MeshSystem::update. Made by the first edit:
     // a terrain never edited has only a null pointer (R53). The rest of T1 keeps its stream images here.
-    // R46: the largest height map side mobile and web devices edit at runtime
-    inline constexpr int MAX_RUNTIME_EDIT_SIDE_SMALL = 2049;
-
     struct TerrainEditState {
         // R23: during a stroke the surface revision advances at most this often
         static constexpr double REVISION_SECONDS = 0.25;
 
         // height texels whose nodes wait for new ranges
         terraincore::TexelRect refit;
+        // those whose nodes were only widened, while the GPU still draws some of the old heights
+        terraincore::TexelRect settle;
+        // T3 R14: the height texels the terrain-wide normal map has yet to take
+        terraincore::TexelRect macroNormal;
         // a height changed since the last revision
         bool surfaceMoved = false;
         double lastRevisionAt = -REVISION_SECONDS;
@@ -142,18 +166,11 @@ namespace jasperengine {
         // steps spent waiting for the blend maps' pixels
         int materialsWaitSteps = 0;
 
-        // DC9: an image goes up at most once a frame, and a map bigger than the frame's budget at
-        // most every ceil(bytes / budget) frames; the last edit always goes
+        // DC9: the maps with texels to upload: what changed, at most once a frame each, all of them
+        // within the frame's budget
         struct Upload {
             terraincore::MapId map;
-            uint64_t lastFrame = 0;
-            bool waiting = false;
-            // the texels changed since the last upload, and the float copy of a height map where
-            // 16-bit heights do not filter (R45: only the changed rows are converted)
-            terraincore::TexelRect dirty;
-            std::vector<uint8_t> shadow;
-            // the last upload was refused (R46: the frame's stream staging budget): next frame
-            bool retry = false;
+            TerrainDirtyBlocks dirty;
         };
         std::vector<Upload> uploads;
         uint64_t frame = 0;
@@ -164,21 +181,11 @@ namespace jasperengine {
         bool runtimeDetached = false;
     };
 
-    // R45: heights as a stream image that cannot filter 16-bit texels takes them
-    enum class TerrainUploadFormat { Float32, Half };
-    // The rows of rect of a width-wide R16 height map into shadow (width * height texels of format)
-    JASPERENGINE_API void convertTerrainHeightRect(const uint16_t* source, int width, terraincore::TexelRect rect, TerrainUploadFormat format, uint8_t* shadow);
-
-    // DC9: the frames between two uploads of a map of this many bytes
-    JASPERENGINE_API uint64_t terrainUploadInterval(size_t mapBytes, size_t budget);
-
-    // R46: why this device refuses runtime edits of the terrain's height map ("" when it takes
-    // them): one upload past the Vulkan stream staging budget, or a map over 2049 a side on mobile
-    // and web
-    JASPERENGINE_API std::string terrainRuntimeEditRefusal(TerrainComponent& terrain);
-    // The rule itself, for a map of width x height: texelBytes per uploaded texel, the Vulkan
-    // stream staging budget when vulkan
-    JASPERENGINE_API std::string terrainRuntimeEditRefusalFor(int width, int height, bool smallDevice, bool vulkan, size_t texelBytes, int stagingBytes);
+    // DC9, R45: the rectangles of a width-wide map of RED16, RED or RGBA texels as an upload takes
+    // them: rows packed, in uploadFormat (R32F or R16F heights where 16-bit texels do not filter),
+    // each rectangle at the next multiple of 16
+    JASPERENGINE_API void packTerrainMapRects(const void* source, int width, ColorFormat format, ColorFormat uploadFormat,
+                                              std::span<const terraincore::TexelRect> rects, std::vector<uint8_t>& out, std::vector<TextureRegion>& regions);
 
     // R78: before a game's first write, every map of the terrain moves under a private id
     // (__terrain_runtime_<n>_<entity>_<map>), so the authored files and another terrain sharing
