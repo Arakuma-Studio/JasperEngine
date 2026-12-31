@@ -102,6 +102,7 @@ public:
     static bool isEnabledIDB() { return enabledIDB; }
     static bool hasProjectStarted() { return projectStarted; }
     static void storeClosing();
+    static bool hasUnstoredFiles();
 
     static int init(int argc, char **argv);
     static void changeCanvasSize(int width, int height);

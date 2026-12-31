@@ -35,7 +35,7 @@ const failure = (name) => Object.assign(new Error(name), { name });
 
 // one database: path -> entry; one readwrite transaction at a time, requests answered in later ticks
 const database = new Map(), order = [], unreadable = new Set();
-let quota = Infinity, connection = 1;
+let quota = Infinity, connection = 1, begun = 0;
 let committed = () => {}, reads = () => {};      // a test looks, or does something, at that moment
 // the player clears the site's data: the browser closes the open connections, and as Chrome can do, says
 // nothing to a transaction that had just begun
@@ -47,7 +47,7 @@ const clearSite = () => {
   setImmediate(() => closed.forEach((db) => db.onclose && db.onclose()));
 };
 class Transaction {
-  constructor(page) { this.page = page; this.work = new Map(); this.queue = []; order.push(this); setImmediate(() => pump()); }
+  constructor(page) { begun++; this.page = page; this.work = new Map(); this.queue = []; order.push(this); setImmediate(() => pump()); }
   // a page that is gone gets no answers
   tell(handler, event) { if (handler && !this.page.dead) handler(event); }
   objectStore() {
@@ -169,6 +169,9 @@ function tab(broadcast = true, game = "game", opening = null) {
     store: () => answer((r) => api.store(r)),
     confirmed: (name, how = "store") => answer((r) => api[how](r)).then(confirm(name)),
     ask: (tell) => api.store((e) => tell(e ? e.message : "stored")),
+    // the answer, and whether the store before it failed too (nobody logs that again)
+    storeTold: () => new Promise((r) => api.store((e, told) => r([e ? e.name : "stored", told]))),
+    pending: () => api.pending(),
     hide: () => { page.hidden = true; return answer((r) => api.storeClosing(r)); },
     close: () => { api.storeClosing(() => {}); page.dead = true; return settle(); },
     // a tab with an older build: FS.syncfs makes the database equal to the tab's memory
@@ -483,6 +486,72 @@ const cases = {
       out.push({ told, then, again: await t.store(), stored: stored() });
     }
     return out;
+  },
+  // a store fails, then the storage has room again: nothing is written and nobody asks
+  async tried_again(broadcast) {
+    const [a] = await pair(broadcast), out = [];
+    for (const n of [902, 903]) {                 // the second time as the first
+      quota = 20;
+      a.write(slot(n), "x".repeat(50));
+      const told = await a.storeTold(), pending = a.pending();
+      quota = Infinity;
+      await pass(500); await settle();
+      const early = slot(n) in stored();
+      await pass(1000); await settle();
+      out.push({ told, pending, early, then: slot(n) in stored(), after: a.pending() });
+    }
+    return out;
+  },
+  // the storage stays full for ten minutes, and the game saves once more
+  async tried_again_in_vain(broadcast) {
+    const [a] = await pair(broadcast), tries = [];
+    quota = 20;
+    a.write(slot(902), "x".repeat(50));
+    const first = await a.storeTold(), from = running;
+    for (let last = begun; running < from + 600000; last = begun) { await pass(500); await settle(); if (begun > last) tries.push(...Array(begun - last).fill((running - from) / 1000)); }
+    a.write("options.json", "volume");
+    const second = await a.storeTold();
+    quota = Infinity;
+    await pass(60500); await settle();
+    return { first, tries, second, then: Object.keys(stored()) };
+  },
+  // the first store that fails is one that nobody waits for: another tab's word began it
+  async fails_unasked() {
+    const [a, b] = await pair(true);
+    b.write("large.json", "x".repeat(50));
+    quota = 40; a.write("options.json", "volume"); await a.store(); await settle();
+    return { pending: b.pending(), told: [await b.storeTold(), await b.storeTold()] };
+  },
+  // a store failed, then the page is hidden: `room` by then or still not, until it is shown again
+  async hidden_after_a_failure(broadcast) {
+    const out = [];
+    for (const room of [true, false]) {
+      const [a] = await pair(broadcast);
+      quota = 20;
+      a.write(slot(902), "x".repeat(50));
+      await a.store();
+      if (room) quota = Infinity;
+      const told = await a.hide(), hidden = slot(902) in stored(), before = begun;
+      await settle(); await pass(300000); await settle();
+      const tries = begun - before;
+      quota = Infinity; a.page.hidden = false;
+      await pass(1000); await settle();
+      out.push({ told, hidden, tries, shown: slot(902) in stored(), pending: a.pending() });
+      await settle(); forget();
+    }
+    return out;
+  },
+  // a save under another tab's name in a store that fails for something else: refused once, not at each try
+  async refused_in_a_store_that_fails(broadcast) {
+    const [a, b] = await pair(broadcast);
+    let times = 0;
+    a.write(slot(901), "a"); await a.store(); await settle();
+    b.write(slot(901), "b"); b.write("large.json", "x".repeat(50));
+    quota = 40;
+    Object.defineProperty(b.refused, slot(901), { set: () => { times++; }, configurable: true });
+    const told = await b.store();
+    for (let n = 0; n < 40; n++) { await pass(500); await settle(); }
+    return { told, times };
   },
   // the storage is full: three saves that prune, or New Game, fail in one tab; then the other stores a small file
   async full_beside_another_tab() {
@@ -812,6 +881,31 @@ class WebUserData(unittest.TestCase):
                 self.assertEqual([one["first"], one["told"], one["then"]], ["stored", "refused: another tab stored another save under this name", "stored"])
                 self.assertEqual(one["stored"], {**OLD, slot(901): "from a", slot(905): "from b, later", "progress.json": "from b"})
                 self.assertEqual(one["b"], one["stored"])
+
+    def test_a_store_that_failed_is_tried_again_without_a_write(self):
+        for out in self.each("tried_again"):
+            self.assertEqual(out, [{"told": ["QuotaExceededError", False], "pending": True, "early": False, "then": True, "after": False}] * 2)
+
+    def test_a_store_that_keeps_failing_is_tried_less_and_less_and_told_once(self):
+        for out in self.each("tried_again_in_vain"):
+            self.assertEqual((out["first"], out["second"]), (["QuotaExceededError", False], ["QuotaExceededError", True]))
+            waits = [b - a for a, b in zip([0] + out["tries"], out["tries"])]
+            self.assertEqual(waits[:7], [1, 2, 4, 8, 16, 32, 60])
+            self.assertEqual(set(waits[7:]), {60})
+            self.assertEqual(len(waits), 14)
+            self.assertLessEqual({slot(902), "options.json"}, set(out["then"]))
+
+    def test_a_failure_nobody_waited_for_is_told_with_the_next(self):
+        self.assertEqual(run("fails_unasked", True), {"pending": True, "told": [["QuotaExceededError", False], ["QuotaExceededError", True]]})
+
+    def test_a_page_hidden_after_a_failure_tries_once_more(self):
+        for room, full in self.each("hidden_after_a_failure"):
+            self.assertEqual(room, {"told": "stored", "hidden": True, "tries": 0, "shown": True, "pending": False})
+            self.assertEqual(full, {"told": "QuotaExceededError", "hidden": False, "tries": 0, "shown": True, "pending": False})
+
+    def test_a_save_refused_in_a_store_that_fails_is_told_once(self):
+        for out in self.each("refused_in_a_store_that_fails"):
+            self.assertEqual(out, {"told": "QuotaExceededError", "times": 1})
 
     def test_a_full_storage_is_an_error_and_a_later_store_retries(self):
         for out in self.each("full"):
