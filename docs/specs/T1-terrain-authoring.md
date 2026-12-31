@@ -45,7 +45,7 @@ build on the seams defined here.
   T4 implements.
 - Partial foliage refill, placement on jobs, `scatter_by_rules`: T5. T1 keeps the existing
   whole-layer refill and publishes dirty rectangles for T5 to narrow.
-- A sokol region-update patch (see DC9, D12). Compute, SSBOs, GPU-side editing: never (`CLAUDE.md`).
+- Compute, SSBOs, GPU-side editing: never (`CLAUDE.md`).
 - Do-not-copy: no CBT terrain, no GPU grass, no GPU-driven culling (`docs/specs/README.md:23-25`).
   Terrain3D is MIT and only its ideas are taken (D14): no Godot code is lifted.
 
@@ -319,8 +319,10 @@ Our own precedents, in preference to anything else: `edit_graph` (ops, `dry_run`
   kernels call `noise::compat` if T2 has landed; whichever of T1 and T2 lands second deletes the
   header (T2 R36, N13). No `TODO`, no dead path.
 - **R23** A map edit does not rebuild the terrain. Height edits refit the node ranges overlapping the
-  dirty rectangle and their ancestors (`MeshSystemTerrainEdit.cpp`), keep `heightMapLoaded` true, and
-  bump a new `TerrainComponent::surfaceRevision`. `SplineSystem.cpp:713`, `MeshTriangles.cpp:162` and
+  dirty rectangle and their ancestors (`MeshSystemTerrainEdit.cpp`), keep `heightMapLoaded` true,
+  have the main camera select its nodes again (`needUpdateNodes`: a still camera culled them at their
+  old heights; `TerrainEditGpu.GroundRaisedIntoAStillViewIsDrawn`), and bump a new
+  `TerrainComponent::surfaceRevision`. `SplineSystem.cpp:713`, `MeshTriangles.cpp:162` and
   foliage read the revision. During a stroke the revision advances at most 4 times a second, and
   always at the end. `set_terrain_maps`, property changes and structural changes keep the full
   rebuild.
@@ -415,19 +417,19 @@ Our own precedents, in preference to anything else: `edit_graph` (ops, `dry_run`
 ### Platform and backends
 
 - **R43** The engine, query and runtime edits work on all five backends and six export targets, with
-  no compute, SSBO or render-to-height. Runtime uploads use only stream images
-  (`createDynamicHeightTexture`, DC9). The editor overlays use existing transparent meshes and lines,
+  no compute, SSBO or render-to-height. Runtime uploads write the changed squares of an immutable
+  image (`TextureRender::updateRegions`, DC9). The editor overlays use existing transparent meshes and lines,
   with no terrain shader change (DC8; T3 owns those shaders).
 - **R44** Single-thread web: `parallelFor` runs inline, ops never wait on a job, and `applyOps` works
   on the `st` player.
-- **R45** On GLES3 and WebGL2, the upload path converts only the dirty rectangle into a float shadow
-  copy, then uploads the shadow (trap 3 of `engine-constraints.md`). The heights are exact on
-  every device: where R32F does not filter, the terrain's vertex shader interpolates the texels itself
+- **R45** On GLES3 and WebGL2, the upload path converts only the changed squares to floats
+  (`packTerrainMapRects`, trap 3 of `engine-constraints.md`); there is no float copy of the map. The heights are
+  exact on every device: where R32F does not filter, the terrain's vertex shader interpolates the texels itself
   (`RenderFeatures::unfilteredHeights`).
-- **R46** A Vulkan upload refused for the frame's staging budget retries next frame; `updateTexture`'s
-  return is checked (`TextureRender.h:71-73`). A heightmap whose single upload exceeds the platform's
-  `defaultStreamStagingBytes()` on Vulkan, or larger than 2049² on any mobile or web build, is refused
-  for runtime edits with the `runtime_edit_map_too_large` issue.
+- **R46** An upload refused for the frame's Vulkan staging budget retries next frame (`updateRegions`
+  returns false and the squares stay marked), as does one asked for on a loading thread. No size of height map is refused for runtime edits on any
+  platform: an edit costs what it touches, and the GPU holds the map once, as it does without Allow Runtime
+  Edits.
 
 ### Performance
 
@@ -490,8 +492,8 @@ New editor code goes in `editor/terrain/` (D2), listed by `editor/terrain/Terrai
   `:612`). Fields: Name, Preset, Terrain Size, Terrain Height, Heightmap Resolution, Control Texture
   Resolution, Detail Resolution, Mesh Resolution, Root Grid Size, Levels, Start Shape (Flat, Flat at
   Middle, Rolling Hills, Island, Import Raw...), Seed, Base Height, Base Layer (a texture), Add
-  Terrain Collider (on). A live line states the CPU and GPU memory of the maps and warns per platform
-  (over 2049 on mobile and web, over 1025 for one-to-one collision). **Create** makes one undo step
+  Terrain Collider (on). A live line states the CPU and GPU memory of the maps and warns when the
+  collision samples fewer points than the map has (over 1025). **Create** makes one undo step
   "Create Terrain (Name)". The bare "+" for the heightmap goes. Presets are §6 Table 6, shared with
   `edit_terrain`'s `create`. `create_entity type=terrain` still makes an empty terrain for agents and
   scripts, and both routes call one `applyNewTerrainDefaults` (R91).
@@ -527,7 +529,7 @@ New editor code goes in `editor/terrain/` (D2), listed by `editor/terrain/Terrai
   without editing the terrain. `I` arms the Height one; Esc disarms. Alt+click with no drag (R56) picks
   without arming: Layer on Paint Texture, otherwise Height.
 - **R64** **Upload pacing during strokes** matches runtime pacing (DC9), with an 8 MB per frame editor
-  budget: on a 4096² map the drawn surface may lag up to 5 frames while CPU queries, Info panel and
+  budget: of an edit of a whole 4096² map the drawn surface may lag up to 5 frames while CPU queries, Info panel and
   decal are current, and the final state is always uploaded on the frame after the stroke ends.
 - **R65** **Overlays.** Scene view: a Terrain section in the view settings popup (precedent
   `SceneWindow.cpp:2439-2446`), an Overlay combo in the Terrain window, keys `1`-`4` and `0`: Height
@@ -623,7 +625,8 @@ New editor code goes in `editor/terrain/` (D2), listed by `editor/terrain/Terrai
 ### Runtime edits
 
 - **R77** `allowRuntimeEdits` (Inspector and Terrain Settings: **Allow Runtime Edits**, default off)
-  is the single switch. When on, at load: the height map (and each blend map) uses a stream image; the
+  is the single switch. When on, at load: the height and hole maps are made to take region updates (DC9), a
+  blend map with its first edit; the
   terrain gets an edit state; blend and density stay CPU readable (S14's R3 slot rule extended, since
   blend maps can otherwise cook compressed, `S14:123`, `S14:559`); the heightfield is built with
   `mMinHeightValue = 0` and `mMaxHeightValue = maxHeight` so later edits are not clamped. Off: none of
@@ -794,22 +797,21 @@ here win where theirs were assumptions (each of them says so).
     keeps it readable, the same technique as spline overlays (`SceneRender.h:305`). This trades
     pixel-exact alignment for zero render-path cost and zero variants.
   - Contours bake into the texture.
-- **DC9 Partial upload, honestly.** Sokol takes the whole image, so T1's GPU upload is whole-image:
-  - The CPU side is partial: dirty rectangles update the map, and on GLES3 and WebGL2 only the float
-    shadow's rectangle. Drivers then copy the whole image.
-  - A new `TextureRender::createDynamicHeightTexture(label, w, h, bits)` makes a stream image of R16
-    where it filters, else R32F or R16F (the existing rule), with no mipmaps, linear, clamped.
-    `Texture::adoptStreamRender` makes `getRender` return it. The first update happens before the
-    first draw, since sokol forbids initial data.
-  - Pacing: an upload at most once a frame per image, at most every `ceil(mapBytes / budget)` frames
-    when the map is bigger than the frame's budget (default 2 MB on mobile and web, 8 MB on desktop,
-    `Terrain:setRuntimeUploadBudget`). CPU query and collision are current at once; the drawn surface
-    lags by at most that many frames, and the last edit always uploads.
-  - No sokol patch here (D12). Region updates would need a new image usage on GL (single slot), D3D11
-    (DEFAULT plus `UpdateSubresource`), Metal and Vulkan, and only GL and Vulkan can be tested on this
-    host. `je-bench-terrain` records upload time per size on llvmpipe and lavapipe, and
-    `docs/perf/terrain.md` holds the numbers on which T4 revisits this; T4's per-tile textures make
-    the unit of upload a tile, which is the real partial upload.
+- **DC9 Partial upload.** `sg_update_image` takes the whole image, so a sokol patch
+  (`engine/libs/sokol/PATCHES.md`, "Region updates") writes rectangles of an immutable one:
+  - An edit marks the 64 x 64 squares of the map it touches (`TerrainDirtyBlocks`). In
+    `MeshSystem::update`, before any pass of the frame, the marked squares go up in one block a map: the
+    height map as R16 where it filters, else R32F or R16F (the existing rule).
+  - The texture is made from the pixels with `TextureData::setRegionUpdates`: one GPU copy, no mipmaps, its
+    own sampler. A map edited without Allow Runtime Edits (the editor's brushes) is made again once, by its
+    first edit.
+  - Pacing: at most once a frame per map, within the frame's budget (default 2 MB on mobile and web, 8 MB on
+    desktop, `Terrain:setRuntimeUploadBudget`), which the terrain's maps share in turn. Squares are taken
+    round the map, so none waits for ever. CPU query and collision are current at once.
+  - Every level of detail, normal, shadow and hole reads that one texture, so an edit split over frames
+    shows no crack. Until its height squares are all there, node ranges hold the old heights and the new
+    ones; the terrain-wide normal map (T3 R14) bakes the rows an edit reaches.
+  - After a lost view or device the texture is made again from the CPU pixels, edits included.
 - **DC10 No new system.** Edits flush from hooks guarded by `terrain.editState`: the existing terrain
   loop (`MeshSystem.cpp:7225-7233`), `updateTerrainRenderTextures` (`RenderSystem.cpp:5855`), the
   physics pre-step. Bodies in new files (`MeshSystemTerrainEdit.cpp`, `RenderSystemTerrainEdit.cpp`,
@@ -873,21 +875,28 @@ Issues (severity): `no_height_map` (error, fix Create Terrain), `size_zero` (err
 `height_map_loading` (info), `mesh_unbuilt` (info), `height_map_8bit` (warning, fix Convert to
 16-bit), `height_clipped_low`, `height_clipped_high` (warning, at least 0.1 % of texels at the rail,
 fix Raise Terrain Height), `collision_resampled` (info, over 1025 samples), `navmesh_stale` (warning),
-`layer_without_texture` (warning), `blend_map_format` (warning), `runtime_edit_map_too_large` (error, R46), `no_scene_camera` (error, replaces
+`layer_without_texture` (warning), `blend_map_format` (warning), `no_scene_camera` (error, replaces
 only-log at `MeshSystem.cpp:7005`).
 
 ### Table 3: cost of a runtime edit (per frame that uploads)
 
-CPU costs are R52. Upload is the whole map; GPU memory is map bytes × 2 on GL and Metal (two slots,
-`sokol_gfx.h:8220`).
+CPU costs are R52. Upload is the squares of 64 x 64 texels an edit touches, whatever the map's size; the GPU
+holds the map once.
 
-| Heightmap | R16 upload (desktop GL, D3D11, Metal, Vulkan) | R32F upload (GLES3, WebGL2) | Frames per upload at 2 MB budget / 8 MB budget |
+| Edit (radius in texels) | Squares at most | R16 upload (desktop GL, D3D11, Metal, Vulkan) | R32F upload (GLES3, WebGL2) |
 |---|---|---|---|
-| 257² | 0.13 MB | 0.26 MB | 1 / 1 |
-| 513² | 0.53 MB | 1.05 MB | 1 / 1 |
-| 1025² | 2.1 MB | 4.2 MB | 2-3 / 1 |
-| 2049² | 8.4 MB | 16.8 MB | 5-9 / 2-3 |
-| 4097² | 33.6 MB | 67 MB, refused on mobile and web (R46) | refused / 5 |
+| 8 | 4 | 32 KB | 64 KB |
+| 32 | 9 | 72 KB | 144 KB |
+| 128 | 36 | 288 KB | 576 KB |
+
+A whole map edited at once, and what the GPU holds:
+
+| Heightmap | R16 | R32F | Frames at the 2 MB budget (R16 / R32F) | Frames at the 8 MB budget (R16) |
+|---|---|---|---|---|
+| 1025² | 2.1 MB | 4.2 MB | 2 / 3 | 1 |
+| 2049² | 8.4 MB | 16.8 MB | 5 / 9 | 2 |
+| 4097² | 33.6 MB | 67.1 MB | 17 / 34 | 5 |
+| 8193² | 134.3 MB | 268.5 MB | 66 / 131 | 17 |
 
 ### Table 4: decal colours (linear RGB)
 
@@ -1273,10 +1282,12 @@ Test homes: `engine/tests/core/terrain/*Test.cpp` (core, CPU, globbed by
   `test_terrain_lua.py::test_ball_falls_into_crater`: a dynamic ball in Play reaches the crater floor.
 - **AC35 (R43, R45, DC9)** `TerrainEditGpu.UploadMatchesFreshLoad`: draw after `setHeights` equals a
   golden of the same map loaded fresh (glcore; Vulkan on lavapipe);
-  `TerrainEditGpu.GlesFloatShadowConverts` under the existing R16 fallback path with sokol's format
-  forced; `TerrainEditGpu.StagingRefusalRetries` with a tiny `GpuResourceLimits::streamStagingBytes`.
-- **AC36 (R64, DC9)** `TerrainEditGpu.PacingUploadsAtLeastTheLast`: at a 1 MB budget a 1025² map
-  uploads every 3rd frame and the final state is drawn within the bound.
+  `TerrainEditGpu.RectanglesOfAMapReadBack`; `TerrainRuntimeEdit.ChangedRectanglesArePacked` for the float
+  formats; `TerrainEditGpu.AnEditedMapIsWholeAfterAViewLoss`.
+- **AC36 (R64, DC9)** `TerrainEditGpu.AnEditOverTheBudgetArrivesWhole`: at a budget of 16 squares a 1025²
+  map edited whole arrives over frames, none over the budget, with another edit in each; the final state is the
+  CPU's. `TerrainEditGpu.ADigUploadsOnlyWhatItTouched`: a dig in a 4097² map takes its squares.
+  `TerrainRuntimeEdit.ChangedSquaresAreTakenWithinTheBudget`: the squares alone.
 - **AC37 (R44, R43)** `GATE=terrain-edit tools/build.sh web-gate` (`st`): hashes match, the crater's
   pixel at the centre changes colour after a C++ `applyOps`; `ANDROID_PROJECT=terrain-edit
   tools/build.sh android` builds. `SANITIZE=address,undefined tools/build.sh unit-tests` with
@@ -1371,9 +1382,8 @@ Test homes: `engine/tests/core/terrain/*Test.cpp` (core, CPU, globbed by
 - **AC64 (R42)** `TerrainEdit.EventsFireOncePerFrameForEveryRoute`: brush, op, Batch, spline bake, Lua
   and undo each publish; `TerrainEdit.ZeroCostWhenUnused` covers no allocation. **Red control:**
   bypass the publish in `applyField`; the test fails.
-- **AC65 (R46)** `TerrainEditGpu.StagingRefusalRetries` (AC35) and
-  `TerrainEdit.TooLargeForRuntimeIsRefused` with a small `GpuResourceLimits::streamStagingBytes`, and
-  the `runtime_edit_map_too_large` issue.
+- **AC65 (R46)** `GATE=terrain-edit tools/build.sh web-gate`: a 4097² map edited at runtime on WebGL2 is
+  drawn with the edit.
 - **AC66 (R76)** `test_terrain_ops.py::test_pain_points`: one assertion per row of the table that an
   MCP call can reach (bounds error, no NaN, `size_clamped`, hash stable over a paint stroke's
   unchanged height map); the rest are named in their own ACs.
@@ -1542,8 +1552,6 @@ migration, delta undo and persistence together with R23; strokes; MCP tools; UI;
   `applyOps` references it; since `applyOps` dispatches `erode`, it counts against R54. If over
   budget, `erode` becomes editor-only by a registered kernel, and R75 already permits refusing it in
   Lua with a clear error.
-- **Memory of a stream height image at 2049² on GL is 16.8 MB, double.** It only exists with Allow
-  Runtime Edits or while editing, as stated in Terrain Settings.
 - **Job snapshots copy whole maps.** Default: one memcpy on the main thread at job start, at most 33
   MB, within a frame's stall tolerance for an agent-initiated call.
 - **Create Terrain changes what the menu row does.** `create_entity` and scripts are unchanged;

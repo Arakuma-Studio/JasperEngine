@@ -197,6 +197,8 @@ namespace jasperengine{
         TerrainWorldRuntime* world = nullptr;
 
         bool needUpdateTerrain = true;
+        // an edit moved the nodes' heights: the main camera selects them again, though nothing moved
+        bool needUpdateNodes = false;
         bool needUpdateTexture = false;
         bool needUpdateFoliage = true;
     };

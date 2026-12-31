@@ -17,6 +17,7 @@
 #include "Engine.h"
 #include "sokol_gfx.h"
 #include "sokol_gpu_timer.h"
+#include "sokol_image_region.h"
 #include "SokolBuffer.h"
 #include "SokolCmdQueue.h"
 #include "SokolObject.h"
@@ -793,6 +794,14 @@ bool SokolSystem::updateImage(sg_image image, const sg_image_data& data){
     }
     sg_update_image(image, data);
     return true;
+}
+
+bool SokolSystem::updateImageRegions(sg_image image, const sgj_image_region* regions, int count, const sg_range& data){
+    SokolDrawBatch::flush();
+    // (as updateBuffer)
+    forgetAppliedBindings();
+    const uint64_t size = data.size;
+    return reserveStreamBytes(&size, 1) && sgj_update_image_regions(image, regions, count, data.ptr, data.size);
 }
 
 bool SokolSystem::reserveDescriptorBytes(bool bindings){
