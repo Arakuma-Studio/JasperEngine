@@ -488,6 +488,7 @@ int JasperEngineLinux::init(int argc, char **argv) {
         frameLimiter.wait(Engine::getFramePacing().limiterFps);
     }
 
+    Engine::systemProcessEnding();
     Engine::systemViewDestroyed();
     Engine::systemShutdown();
 

@@ -276,6 +276,7 @@ namespace {
         // D3D11: more of them, as its compiler is a function of the CPU alone (startExtraWorkers)
         std::vector<std::thread> extraWorkers;
         ShaderStageCompiler stages;
+        bool processEnding = false;
         std::mutex mutex;                   // queue, finished and the worker's job fields
         std::condition_variable wake;
         std::deque<Task> queue;
@@ -560,14 +561,16 @@ namespace {
     }
 
     std::vector<uint8_t> compileStage(const ShaderStageCompiler::Stage& stage){
-        // (the views are of the description's own strings, so they end with a zero)
         sg_shader_function function = {};
         function.source = stage.source.data();
         function.entry = stage.entry.data();
         function.d3d11_target = stage.target.data();
         std::vector<uint8_t> bytes;
         sgj_d3d11_code code = {};
-        if (sgj_d3d11_compile(&function, &code)){
+        const bool compiled = sgj_d3d11_compile(&function, &code);
+        state().stages.returned();
+        sgj_d3d11_code_log(&code);
+        if (compiled){
             const uint8_t* data = static_cast<const uint8_t*>(code.data);
             bytes.assign(data, data + code.size);
         }
@@ -1175,12 +1178,17 @@ void SokolAsyncCreate::setup(){
         Log::verbose("[gpu] a software GL: no worker context, the driver's compile threads or a deferred link status instead");
 }
 
+void SokolAsyncCreate::setProcessEnding(){
+    state().processEnding = true;
+}
+
 void SokolAsyncCreate::shutdown(){
     State& s = state();
     if (!s.setUp)
         return;
 
-    // what has not started is cancelled; what runs ends (a creation cannot be interrupted)
+    // what has not started is cancelled; what runs ends (a creation cannot be interrupted), but the
+    // stages a process on its way out leaves in the compiler
     {
         std::lock_guard<std::mutex> lock(s.mutex);
         for (const Task& task : s.queue){
@@ -1196,10 +1204,16 @@ void SokolAsyncCreate::shutdown(){
     }
     s.wake.notify_all();
     s.firstDrawsDone.notify_all();
-    if (s.worker.joinable())
-        s.worker.join();
+    const std::vector<std::thread::id> left = s.processEnding ? s.stages.abandon() : std::vector<std::thread::id>();
+    const auto finish = [&left](std::thread& worker){
+        if (std::find(left.begin(), left.end(), worker.get_id()) != left.end())
+            worker.detach();
+        else if (worker.joinable())
+            worker.join();
+    };
+    finish(s.worker);
     for (std::thread& worker : s.extraWorkers)
-        worker.join();
+        finish(worker);
     s.extraWorkers.clear();
     s.stages.forget();
     s.workerContext.reset();

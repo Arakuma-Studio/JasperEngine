@@ -284,6 +284,50 @@ TEST(ShaderStageCompiler, AStageSharedByProgramsCompilesOnce){
     EXPECT_EQ(compiles.load(), 3);
 }
 
+// A game that closes while the compiler works (tens of seconds, not to be interrupted): its thread is left
+// behind and never comes back, whoever waits for the same stage does, and nothing of it reaches the cache
+TEST(ShaderStageCompiler, AProcessThatEndsDoesNotWaitForTheCompiler){
+    // never destroyed, as the renderer's: the threads left behind stay in them until the test process ends
+    struct Left {
+        ShaderStageCompiler stages;
+        std::promise<void> release;
+        std::shared_future<void> released = release.get_future().share();
+        std::atomic<int> compiles{0}, saves{0}, back{0}, gone{0};
+        std::atomic<bool> waiterGotCode{true};
+    };
+    Left& left = *new Left;
+    left.stages.start([&left](const ShaderStageCompiler::Stage& stage){
+        left.compiles++;
+        left.released.wait();
+        const std::vector<uint8_t> code(stage.source.begin(), stage.source.end());
+        left.back++;
+        left.stages.returned();
+        left.gone++;
+        return code;
+    }, nullptr, [&left](const ShaderCacheKey&, const ShaderStageCompiler::Bytecode&){ left.saves++; });
+
+    std::thread compiler([&left]{ left.stages.get({"large", "main", "ps_5_0"}); left.gone++; });
+    while (left.compiles.load() < 1)
+        std::this_thread::yield();
+    std::thread waiter([&left]{ left.waiterGotCode = left.stages.get({"large", "main", "ps_5_0"}).code != nullptr; });
+
+    const std::vector<std::thread::id> threads = left.stages.abandon();
+    ASSERT_EQ(threads, std::vector<std::thread::id>{compiler.get_id()}) << "only the thread in the compiler is left behind";
+    compiler.detach();
+    waiter.join();
+    EXPECT_FALSE(left.waiterGotCode.load());
+    EXPECT_FALSE(left.stages.get({"another", "main", "ps_5_0"}).code) << "no compile starts any more";
+    EXPECT_EQ(left.compiles.load(), 1);
+
+    // the compiler comes back after all, before the process is gone
+    left.release.set_value();
+    while (left.back.load() < 1)
+        std::this_thread::yield();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_EQ(left.gone.load(), 0) << "the thread left behind went on";
+    EXPECT_EQ(left.saves.load(), 0);
+}
+
 TEST(ShaderStageCompiler, ALaterRunReadsWhatThisOneCompiled){
     TempDir dir;
     int compiles = 0;

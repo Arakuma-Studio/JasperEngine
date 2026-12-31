@@ -178,6 +178,8 @@ namespace jasperengine{
         // nothing on the other backends, whose releases wait for the GPU themselves
         static void waitGpuIdle();
         static void shutdown();
+        // before the last shutdown of a process: it does not wait for a shader that compiles (D3D11)
+        static void setProcessEnding();
 
         // logs "Frame stats (frame N): ..." with the GPU work of the last committed frame and
         // the live GPU resources, in the render thread's order (JASPERENGINE_FRAME_STATS=1;

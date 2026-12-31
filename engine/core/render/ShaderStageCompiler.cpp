@@ -3,6 +3,8 @@
 
 #include "render/ShaderStageCompiler.h"
 
+#include <chrono>
+#include <string>
 #include <utility>
 
 using namespace jasperengine;
@@ -27,7 +29,7 @@ ShaderStageCompiler::Result ShaderStageCompiler::get(const Stage& stage, bool ag
             slot = std::make_shared<Entry>();
         entry = slot;
         if (!mine){
-            ready.wait(lock, [&entry]{ return entry->done; });
+            ready.wait(lock, [this, &entry]{ return entry->done || abandoned; });
             return entry->result;
         }
     }
@@ -42,7 +44,15 @@ ShaderStageCompiler::Result ShaderStageCompiler::get(const Stage& stage, bool ag
         }
     }
     if (!result.code){
-        std::vector<uint8_t> data = compile(stage);
+        const std::string source(stage.source), entryPoint(stage.entry), target(stage.target);
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            if (abandoned)
+                return {};
+            compiling.insert(std::this_thread::get_id());
+        }
+        std::vector<uint8_t> data = compile({source, entryPoint, target});
+        returned();
         if (!data.empty()){
             result.code = std::make_shared<const std::vector<uint8_t>>(std::move(data));
             if (cache && save)
@@ -56,6 +66,27 @@ ShaderStageCompiler::Result ShaderStageCompiler::get(const Stage& stage, bool ag
     }
     ready.notify_all();
     return result;
+}
+
+void ShaderStageCompiler::returned(){
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (compiling.erase(std::this_thread::get_id()) == 0 || !abandoned)
+            return;
+    }
+    for (;;)
+        std::this_thread::sleep_for(std::chrono::hours(1));
+}
+
+std::vector<std::thread::id> ShaderStageCompiler::abandon(){
+    std::vector<std::thread::id> threads;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        abandoned = true;
+        threads.assign(compiling.begin(), compiling.end());
+    }
+    ready.notify_all();
+    return threads;
 }
 
 void ShaderStageCompiler::forget(){
