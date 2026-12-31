@@ -17,6 +17,7 @@
 #include "Engine.h"
 #include "sokol_gfx.h"
 #include "sokol_gpu_timer.h"
+#include "sokol_image_region.h"
 #include "SokolBuffer.h"
 #include "SokolCmdQueue.h"
 #include "SokolObject.h"
@@ -40,6 +41,7 @@ using namespace jasperengine;
 namespace {
     RenderFeatures features;
     bool featuresQueried = false;
+    bool unfilteredHeightsSimulated = false;
     // JASPERENGINE_FRAME_STATS asked for the per-frame line at setup
     bool frameStatsRequested = false;
 
@@ -794,6 +796,14 @@ bool SokolSystem::updateImage(sg_image image, const sg_image_data& data){
     return true;
 }
 
+bool SokolSystem::updateImageRegions(sg_image image, const sgj_image_region* regions, int count, const sg_range& data){
+    SokolDrawBatch::flush();
+    // (as updateBuffer)
+    forgetAppliedBindings();
+    const uint64_t size = data.size;
+    return reserveStreamBytes(&size, 1) && sgj_update_image_regions(image, regions, count, data.ptr, data.size);
+}
+
 bool SokolSystem::reserveDescriptorBytes(bool bindings){
     if (!descriptorBudget.enforced)
         return true;
@@ -989,6 +999,11 @@ void SokolSystem::shutdown(){
     features = RenderFeatures();
 }
 
+void SokolSystem::simulateUnfilteredHeights(bool simulate){
+    unfilteredHeightsSimulated = simulate;
+    featuresQueried = false;
+}
+
 const RenderFeatures& SokolSystem::getFeatures(){
     if (!featuresQueried && sg_isvalid()){
         const sg_features sgFeatures = sg_query_features();
@@ -1018,6 +1033,7 @@ const RenderFeatures& SokolSystem::getFeatures(){
         features.msaaRGBA16F = rgba16f.msaa;
         features.msaaR16F = r16f.msaa;
         features.maxTextureSize2D = sg_query_limits().max_image_size_2d;
+        features.unfilteredHeights = unfilteredHeightsSimulated || (!r32f.filter && !sg_query_pixelformat(SG_PIXELFORMAT_R16).filter);
         for (size_t f = 0; f < kGpuTextureFormatCount; f++)
             features.textureFormats.set((GpuTextureFormat)f, SokolTexture::isFormatSupported((GpuTextureFormat)f));
         featuresQueried = true;

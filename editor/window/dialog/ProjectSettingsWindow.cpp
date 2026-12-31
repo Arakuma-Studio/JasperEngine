@@ -7,6 +7,7 @@
 #include "util/Responsive.h"
 #include "DialogFrame.h"
 #include "export/SizeBudget.h"
+#include "shadercost/ShaderCostService.h"
 #include "component/TerrainComponent.h"
 #include "ProjectSettingsWindow.h"
 #include "buildprofile/BuildProfile.h"
@@ -113,8 +114,8 @@
 
 namespace jasperengine::editor {
 
-static const char* scalingModeNames[] = { "Fit Width", "Fit Height", "Letterbox", "Crop", "Stretch", "Native", "Integer (Letterbox)", "Integer (Expand)" };
-static const Scaling scalingModeValues[] = { Scaling::FITWIDTH, Scaling::FITHEIGHT, Scaling::LETTERBOX, Scaling::CROP, Scaling::STRETCH, Scaling::NATIVE,
+static const char* scalingModeNames[] = { "Fit Width", "Fit Height", "Expand", "Letterbox", "Crop", "Stretch", "Native", "Integer (Letterbox)", "Integer (Expand)" };
+static const Scaling scalingModeValues[] = { Scaling::FITWIDTH, Scaling::FITHEIGHT, Scaling::EXPAND, Scaling::LETTERBOX, Scaling::CROP, Scaling::STRETCH, Scaling::NATIVE,
                                              Scaling::INTEGER, Scaling::INTEGER_EXPAND };
 static const int scalingModeCount = sizeof(scalingModeValues) / sizeof(scalingModeValues[0]);
 
@@ -619,6 +620,104 @@ static void drawSizeBudgetRows(Project* project) {
                                       removed >= 0 ? "Remove Size Budget" : "Edit Size Budgets");
 }
 
+// Quality > Shader Cost > Target GPUs (S108 R16): every edit is one step of the project history and stores the whole list
+static void drawShaderCostGpus(Project* project) {
+    namespace sc = shadercost;
+    static ImGuiTextFilter filter;
+    const std::vector<sc::TargetGpu>& stored = project->settings().getShaderCostGpus();
+    std::vector<sc::TargetGpu> gpus = sc::effectiveTargetGpus(stored);
+    sc::ShaderCostService& service = sc::ShaderCostService::get();
+    service.look(sc::ShaderCostService::searchFor(project));   // once: its list has the cores newer than this editor
+    const std::shared_ptr<const sc::ShaderCostStatus> status = service.status();
+    const bool installed = status->state == sc::ShaderCostStatus::State::Ready;
+    auto supported = [&](const std::string& core) {
+        return !installed || std::find(status->gpus.begin(), status->gpus.end(), core) != status->gpus.end();
+    };
+    const char* step = nullptr;
+    int removed = -1;
+    if (ImGui::BeginTable("##ShaderCostGpus", 4, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH)) {
+        ImGui::TableSetupColumn("GPU", ImGuiTableColumnFlags_WidthStretch, 1.4f);
+        ImGui::TableSetupColumn("Generation", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("Main", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight() * 1.6f);
+        ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
+        ImGui::TableHeadersRow();
+        for (size_t i = 0; i < gpus.size(); i++) {
+            ImGui::PushID((int)i);
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(gpus[i].core.c_str());
+            if (!supported(gpus[i].core)) {
+                ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::WarningText);
+                ImGui::TextWrapped("not supported by malioc %s", status->detection.install->version.c_str());
+                ImGui::PopStyleColor();
+            }
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(sc::coreGeneration(gpus[i].core).c_str());
+            ImGui::TableNextColumn();
+            if (ImGui::RadioButton("##main", gpus[i].main) && !gpus[i].main) {
+                for (size_t j = 0; j < gpus.size(); j++) gpus[j].main = j == i;
+                step = "Set Main GPU";
+            }
+            ImGui::SetItemTooltip("The GPU that sorts lists and decides which shader is cheaper");
+            UIProbe::item("quality.shader_cost.gpus.main." + std::to_string(i));
+            ImGui::TableNextColumn();
+            ImGui::BeginDisabled(gpus.size() == 1);
+            if (ImGui::SmallButton(ICON_FA_XMARK)) removed = (int)i;
+            ImGui::EndDisabled();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", gpus.size() == 1 ? "At least one GPU" : "Remove this GPU");
+            UIProbe::item("quality.shader_cost.gpus.remove." + std::to_string(i));
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    ImGui::BeginDisabled(gpus.size() >= sc::kMaxTargetGpus);
+    if (ImGui::SmallButton(ICON_FA_PLUS " Add GPU")) {
+        filter.Clear();
+        ImGui::OpenPopup("##AddShaderCostGpu");
+    }
+    ImGui::EndDisabled();
+    if (gpus.size() >= sc::kMaxTargetGpus && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("At most %d GPUs", (int)sc::kMaxTargetGpus);
+    UIProbe::item("quality.shader_cost.gpus.add");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(stored.empty());
+    if (ImGui::SmallButton("Reset to Defaults")) applySizeBudgetValue(project, "quality.shader_cost.gpus", nullptr, "Reset Shader Cost GPUs");
+    ImGui::EndDisabled();
+    UIProbe::item("quality.shader_cost.gpus.reset");
+    if (ImGui::BeginPopup("##AddShaderCostGpu")) {
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        filter.Draw("##search", ImGui::GetFontSize() * 16.0f);
+        if (ImGui::BeginChild("##cores", ImVec2(ImGui::GetFontSize() * 16.0f, ImGui::GetFontSize() * 18.0f))) {
+            const std::vector<std::string> cores = installed ? status->gpus : sc::knownCores({});
+            for (const char* generation : {"Newer", "Arm 5th Generation", "Valhall", "Bifrost"}) {
+                bool titled = false;
+                for (const std::string& core : cores) {
+                    if (sc::coreGeneration(core) != generation || !filter.PassFilter(core.c_str())) continue;
+                    if (std::any_of(gpus.begin(), gpus.end(), [&](const sc::TargetGpu& g) { return g.core == core; })) continue;
+                    if (!titled) ImGui::SeparatorText(generation);
+                    titled = true;
+                    if (ImGui::Selectable(core.c_str())) {
+                        gpus.push_back({core, false});
+                        step = "Add Shader Cost GPU";
+                        ImGui::CloseCurrentPopup();
+                        break;
+                    }
+                }
+                if (step) break;
+            }
+        }
+        ImGui::EndChild();
+        ImGui::EndPopup();
+    }
+    if (removed >= 0) {
+        const bool wasMain = gpus[(size_t)removed].main;
+        gpus.erase(gpus.begin() + removed);
+        if (wasMain) gpus.front().main = true;
+        step = "Remove Shader Cost GPU";
+    }
+    if (step) applySizeBudgetValue(project, "quality.shader_cost.gpus", sc::toJson(gpus), step);
+}
+
 // Always Include Modules: one check per module the export can leave out, an unknown id kept as written
 // until it is unchecked; every toggle one step of the project history. Nothing to choose while Strip
 // Engine Code is off (every module ships then)
@@ -1017,6 +1116,7 @@ static void drawScalingPreview(Scaling mode, int canvasWidth, int canvasHeight) 
         case Scaling::FITHEIGHT:
             scaleX = scaleY = vh / baseH;
             break;
+        case Scaling::EXPAND:
         case Scaling::LETTERBOX: {
             float s = (vw / baseW < vh / baseH) ? vw / baseW : vh / baseH;
             scaleX = scaleY = s;
@@ -1241,6 +1341,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_allowedOrientations = presentation.allowedOrientations;
     m_keepScreenOn = presentation.keepScreenOn;
     m_pauseOnFocusLoss = presentation.pauseOnFocusLoss;
+    m_runInBackground = presentation.runInBackground;
     m_targetFrameRate = presentation.targetFrameRate;
 
     const ApplicationSettings& application = project->settings().getApplicationSettings();
@@ -1782,10 +1883,12 @@ void ProjectSettingsWindow::drawPlayerSettings() {
             }
 
             if (settingsui::beginRow("player.window_width")) {
-                drawIntSetting("Default Screen Width", "##WindowWidth", m_windowWidth, (int)ProjectSettings::defaultWindowWidth);
+                drawIntSetting("Default Screen Width", "##WindowWidth", m_windowWidth, (int)ProjectSettings::defaultWindowWidth, 1,
+                               "The window at 100% display scaling. A player's 150% or 200% enlarges it, on Windows, macOS and Linux.");
             }
             if (settingsui::beginRow("player.window_height")) {
-                drawIntSetting("Default Screen Height", "##WindowHeight", m_windowHeight, (int)ProjectSettings::defaultWindowHeight);
+                drawIntSetting("Default Screen Height", "##WindowHeight", m_windowHeight, (int)ProjectSettings::defaultWindowHeight, 1,
+                               "The window at 100% display scaling. A player's 150% or 200% enlarges it, on Windows, macOS and Linux.");
             }
 
             if (settingsui::beginRow("player.window_resizable")) {
@@ -1936,7 +2039,8 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 }
                 ImGui::Checkbox("##PlayerCrashEnabled", &m_playerCrash.enabled);
                 endSettingsRow("A crash writes a report folder in the game's user data (crash/reports). Nothing is sent "
-                    "anywhere: Lua Crash.setReportHook gets the pending reports at the next start.");
+                    "anywhere: Lua Crash.setReportHook gets the pending reports at the next start. On Android 11 and later "
+                    "also the system's record of an ANR (not responding).");
             }
 
             ImGui::BeginDisabled(!m_playerCrash.enabled);
@@ -2394,6 +2498,16 @@ void ProjectSettingsWindow::drawPresentationSettings() {
             "changes no time scale.");
     }
 
+    if (settingsui::beginRow("player.run_in_background")) {
+        if (projectBeginSettingsRow("Run In Background", m_runInBackground != defaults.runInBackground)) {
+            m_runInBackground = defaults.runInBackground;
+        }
+        ImGui::Checkbox("##RunInBackground", &m_runInBackground);
+        endSettingsRow("Windows, Linux and macOS: the game keeps running while its window is out of focus, minimized or hidden "
+            "(Engine.runInBackground). Off: it pauses there, sound included, as games on phones and the web always do. In Play, "
+            "try it with the Game view's App State menu: the editor's own focus does not pause the game.");
+    }
+
     if (settingsui::beginRow("player.target_frame_rate")) {
         if (projectBeginSettingsRow("Target Frame Rate", m_targetFrameRate != defaults.targetFrameRate)) {
             m_targetFrameRate = defaults.targetFrameRate;
@@ -2420,7 +2534,10 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
         }
 
         if (settingsui::beginRow("graphics.scaling_mode")) {
-            drawComboSetting("Scaling Mode", "##ScalingMode", scalingModeNames, scalingModeCount, m_scalingModeIndex, findScalingIndex(ProjectSettings::defaultScalingMode));
+            drawComboSetting("Scaling Mode", "##ScalingMode", scalingModeNames, scalingModeCount, m_scalingModeIndex, findScalingIndex(ProjectSettings::defaultScalingMode),
+                             "The part of the canvas a screen of another shape shows. Fit Width and Fit Height keep one side: a wider screen cuts a Fit "
+                             "Width canvas. Expand keeps all of it and adds room on the longer side: anchor a button to the "
+                             "screen's edge to keep it there. Letterbox keeps all of it with bars.");
             ImGui::Spacing();
             drawScalingPreview(scalingModeValues[m_scalingModeIndex], m_canvasWidth, m_canvasHeight);
         }
@@ -2698,7 +2815,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                 ImGui::DragInt("##MaxDecals", &m_maxDecals, 1.0f, (int)ProjectSettings::minMaxDecals, (int)ProjectSettings::maxMaxDecals);
                 m_maxDecals = std::clamp(m_maxDecals, (int)ProjectSettings::minMaxDecals, (int)ProjectSettings::maxMaxDecals);
                 endSettingsRow("The most runtime decals (Decals.spawn) alive at once in a scene, 1 to 4096: a spawn into a full pool "
-                               "recycles the oldest one that is not permanent. A Device Tier's Max Decals caps it (64 on Low by default).");
+                               "recycles the oldest one that is not permanent. A Device Tier's Max Decals caps it.");
             }
         }
 
@@ -2975,6 +3092,12 @@ void ProjectSettingsWindow::drawQualitySettings() {
             }
         }
         drawDeviceTierSettings();
+        if (settingsSection("Shader Cost") && settingsui::beginRow("quality.shader_cost.gpus")) {
+            projectBeginSettingsRow("Target GPUs");
+            drawShaderCostGpus(m_project);
+            endSettingsRow("The phone GPUs shader costs are measured for, with Arm's Mali Offline Compiler (Preferences > External Tools). "
+                           "The defaults were chosen by counting phone models: with your players' devices from Play Console, use those.");
+        }
     });
 }
 
@@ -3280,6 +3403,15 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
         d.shadowLodBias = std::clamp(d.shadowLodBias, 0.05f, 8.0f);
         endSettingsRow("Multiplies the LOD bias of what shadow maps draw.");
     }
+    if (settingsui::beginRow("quality.low_memory_mips")) {
+        if (projectBeginSettingsRow("Lower Textures on Low Memory", d.lowMemoryMips != defaults.lowMemoryMips)) d.lowMemoryMips = defaults.lowMemoryMips;
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        ImGui::Combo("##LowMemoryMips", &d.lowMemoryMips, "Off\0Half Size\0Quarter Size\0");
+        endSettingsRow("What streamed textures drop to when the system warns that memory is low. Off (the default): nothing changes, only "
+                       "unused resources are freed and Device.onLowMemory runs. Half Size: the first warning halves their width and "
+                       "height; Quarter Size: a second one halves them again. They look softer, and freeing memory helps the system not "
+                       "close the game.");
+    }
 
     if (settingsSection("Thermal Response")) {
         for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++) {
@@ -3292,7 +3424,7 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             bool on = d.thermalResponse[g];
             ImGui::Checkbox(("##ThermalResponse" + std::to_string(g)).c_str(), &on);
             d.thermalResponse[g] = on;
-            endSettingsRow("When the device reports a Serious thermal state the render scale drops by 20% and the frame rate is "
+            endSettingsRow("Off (the default): a hot device changes nothing. On: at a Serious thermal state the render scale drops by 20% and the frame rate is "
                            "capped at 30; at Critical the tier below's shadows and post-processing apply too. It recovers 30 s "
                            "after the device cools down. Android and iOS report thermal states, macOS too; Windows, Linux and "
                            "the web stay Nominal.");
@@ -3300,6 +3432,24 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
     }
 
     if (!settingsSection("Device Tiers")) return;
+    if (settingsui::beginRow("quality.device_preset")) {
+        DeviceSettings recommended = d;
+        recommended.applyRecommended();
+        projectBeginSettingsRow("Preset");
+        ImGui::BeginDisabled(recommended == d);
+        if (ImGui::Button("Recommended##DevicePreset")) d = recommended;
+        ImGui::EndDisabled();
+        UIProbe::item("quality.device_preset.recommended");
+        settingsui::sameLineFor(ImGui::CalcTextSize("Off").x + ImGui::GetStyle().FramePadding.x * 2.0f);
+        ImGui::BeginDisabled(d.sameQualityCuts(defaults));
+        if (ImGui::Button("Off##DevicePreset")) d.clearQualityCuts();
+        ImGui::EndDisabled();
+        UIProbe::item("quality.device_preset.off");
+        endSettingsRow("Off (the default): the table and the heat of a device lower nothing. Recommended writes the usual cuts for weak "
+                       "devices: Low halves the render scale and has Low shadows, coarser LODs, no SSAO and no volumetrics; Medium "
+                       "renders at 0.85. Thermal Response goes on for Mobile, and Lower Textures on Low Memory "
+                       "to Half Size, which helps the system not close the game. It fills empty cells only, on every platform.");
+    }
     // one platform's table at a time: a search that only another's rows match turns to it
     for (int turn = 0; settingsui::searching() && turn < DEVICE_PLATFORM_GROUP_COUNT; turn++) {
         const std::string name = DeviceNames::group((DevicePlatformGroup)m_deviceTierGroup);
@@ -3347,7 +3497,7 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
                                   state.reason.empty() ? GpuQuirks::description(quirk) : state.reason.c_str());
         }
         endSettingsRow("Each tier caps the project's (and the scene's) values on the devices that get it: a tier never raises "
-                       "quality. Players pick the tier from the GPU (docs/device-tiers.md); --device-tier and Device.setTier "
+                       "quality, and an empty table changes nothing. Players pick the tier from the GPU (docs/device-tiers.md); --device-tier and Device.setTier "
                        "choose one, and the Game view's Device menu simulates one in Play. An empty cell (-) inherits.");
     }
 
@@ -7505,6 +7655,7 @@ bool ProjectSettingsWindow::applySettings() {
     presentation.allowedOrientations = m_allowedOrientations ? m_allowedOrientations : PresentationSettings{}.allowedOrientations;
     presentation.keepScreenOn = m_keepScreenOn;
     presentation.pauseOnFocusLoss = m_pauseOnFocusLoss;
+    presentation.runInBackground = m_runInBackground;
     presentation.targetFrameRate = m_targetFrameRate <= 0 ? -1 : std::min(m_targetFrameRate, 1000);
 
     ApplicationSettings& application = m_project->settings().getApplicationSettings();

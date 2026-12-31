@@ -240,12 +240,13 @@ New: the engine had none of these. Unity's members became `System`, `Screen`, `E
 | `Screen.orientation`, `Screen.autorotateToPortrait` / `PortraitUpsideDown` / `LandscapeLeft` / `LandscapeRight` | `Screen.orientation`, `Screen.autorotateTo*` (`ScreenOrientation.*`) |
 | `Screen.sleepTimeout`, `SleepTimeout.NeverSleep` / `SystemSetting` | `Screen.sleepTimeout`, `SleepTimeout.*` |
 | `Screen.dpi`, `Screen.currentResolution.refreshRateRatio` | `Screen.dpi`, `Screen.refreshRate` |
+| `Screen.SetResolution(w, h, false)` (the window) | `System.setWindowSize(w, h)`: screen pixels; `System.setWindowSize(w, h, true)`: at 100% display scaling |
 | `Screen.width`, `Screen.height` | `Screen.width`, `Screen.height` (the view's pixels, as `System.getScreenWidth()` / `getScreenHeight()`), or `Engine.canvasWidth` / `canvasHeight` (canvas units) |
 | `Input.deviceOrientation` | `Input.deviceOrientation` (`DeviceOrientation.*`) |
 | `OnApplicationFocus(bool)` | the `onApplicationFocus(focused)` script method, or `RegisterEngineEvent(self, "onFocus")` |
 | `OnApplicationPause(true / false)` | the `onApplicationPause(paused)` script method, or `onPause` / `onResume` engine events |
 | `Application.isFocused` | `Engine.isFocused` |
-| `Application.runInBackground` | always on for desktops: an unfocused game keeps running, a minimized or hidden one updates without drawing (`Engine.isVisible`, `Engine.onVisibilityChanged`) |
+| `Application.runInBackground`, Player > Run In Background | `Engine.runInBackground`, Project Settings > Player > Run In Background (`player.run_in_background`), on by default: an unfocused desktop game keeps running, a minimized or hidden one updates without drawing (`Engine.isVisible`, `Engine.onVisibilityChanged`); off, it pauses |
 | `Application.lowMemory` | `Engine.onLowMemory` |
 | `Application.version`, `Application.identifier`, `Application.productName` | `System.getAppVersion()`, `getAppIdentifier()`, `getAppName()` |
 | Android `versionCode`, iOS `CFBundleVersion` | `System.getAppBuild()` (an integer) |

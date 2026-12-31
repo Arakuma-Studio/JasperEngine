@@ -106,6 +106,12 @@ namespace jasperengine::editor::toolchains {
 
     // <user cache>/jasperengine/toolchains, or JASPER_TOOLCHAINS_DIR
     std::filesystem::path toolchainsRoot();
+    // `fill` makes a temporary sibling of `target` whole; then it replaces `target` in one rename. A `fill` that
+    // fails leaves `target` as it was and nothing beside it.
+    bool installDirectory(const std::filesystem::path& target,
+                          const std::function<bool(const std::filesystem::path& temporary, std::string& error)>& fill, std::string& error);
+    // Removes what an install that died left in `dir`: .installing-* and .previous-* of processes that are gone
+    void sweepLeftovers(const std::filesystem::path& dir);
 
     Probe probe(const std::string& tool, const ProbeContext& context = {});
     // every tool of these ids and groups, in install order

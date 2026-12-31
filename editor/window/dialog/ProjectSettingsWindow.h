@@ -91,6 +91,7 @@ namespace jasperengine::editor {
         uint8_t m_allowedOrientations = PresentationSettings{}.allowedOrientations;
         bool m_keepScreenOn = true;
         bool m_pauseOnFocusLoss = false;
+        bool m_runInBackground = true;
         int m_targetFrameRate = -1;
         char m_applicationNameBuffer[256] = {0};
         char m_applicationIdentifierBuffer[256] = {0};

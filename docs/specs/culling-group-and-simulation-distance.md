@@ -200,7 +200,7 @@ All read from the code (not run) unless marked inferred:
   are unchanged. Entering Full or Reduced resets the accumulator.
 - **R16 Device Tier.** `DeviceOverride::SimulationDistance` (cell 14, Multiplier 0.25..1, key
   `simulation_distance`, label "Simulation Distance") multiplies `simulationDistance` and
-  `reducedRateDistance` of every component. Defaults: Low 0.6, Medium 0.8, High and Ultra inherit (1). It is
+  `reducedRateDistance` of every component. Defaults: every tier inherits (1); the Recommended preset has Low 0.6 and Medium 0.8. It is
   not thermal-adjusted. `SimulationCulling.distanceScale` (Lua, runtime, default 1) multiplies on top.
 - **R17 Messages.** After a GameObject's state is applied, its scripts (on the component's GameObject only,
   enabled or not, active in hierarchy) receive `onSimulationCulled(reason)` on Full/Reduced → Culled and

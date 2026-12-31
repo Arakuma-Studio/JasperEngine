@@ -57,6 +57,23 @@ TEST(EngineViewLayoutTest, OtherModesKeepTheirLayout){
     EXPECT_EQ(viewRect.getWidth(), 1366.0f);
 }
 
+// Expand keeps the whole preferred canvas on every screen, without bars: more width on a wider screen, more
+// height on a taller one
+TEST(EngineViewLayoutTest, ExpandKeepsTheWholeCanvas){
+    const struct { int screen[2]; int canvas[2]; } cases[] = {
+        {{1920, 1080}, {1280, 720}}, {{2400, 1080}, {1600, 720}}, {{2048, 1536}, {1280, 960}}, {{1080, 2400}, {1280, 2844}}, {{0, 0}, {1280, 720}}};
+    for (const auto& c : cases){
+        SCOPED_TRACE(::testing::Message() << c.screen[0] << "x" << c.screen[1]);
+        int canvasWidth = 0, canvasHeight = 0;
+        Rect viewRect;
+        Engine::computeViewLayout(c.screen[0], c.screen[1], 1280, 720, Scaling::EXPAND, canvasWidth, canvasHeight, viewRect);
+        EXPECT_EQ(canvasWidth, c.canvas[0]);
+        EXPECT_EQ(canvasHeight, c.canvas[1]);
+        EXPECT_EQ(viewRect.getWidth(), (float)c.screen[0]);
+        EXPECT_EQ(viewRect.getHeight(), (float)c.screen[1]);
+    }
+}
+
 // R3: a Pixel Perfect Camera's view is its main scene's: with the main scene removed, or replaced
 // by none, the Engine lays out without it (a new main scene's own camera sets it on its update)
 TEST(EngineViewLayoutTest, ThePixelPerfectViewGoesWithItsMainScene){

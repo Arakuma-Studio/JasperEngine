@@ -58,12 +58,7 @@ namespace {
             resetDevice(false);
             AudioSystem::setOutputDevice(&fakeDevice);
         }
-        ~FakeOutput() {
-            // nothing asked for is left to the next test
-            AudioSystem::onOutputInterruption(true);
-            AudioSystem::updateOutputDevice();
-            AudioSystem::setOutputDevice(nullptr);
-        }
+        ~FakeOutput() { AudioSystem::setOutputDevice(nullptr); }
     };
 
 }
@@ -180,12 +175,15 @@ TEST(OutputRecovery, ACallAfterALossStartsTheOpenedDeviceAtItsEnd) {
     EXPECT_EQ(deviceReopens, 1);
     EXPECT_EQ(deviceStarts, 2);
 
-    // both told in one frame: opened once as well
+    // the same when no frame runs between the two
     resetDevice(false);
     recovery.lose();
     recovery.hold();
-    EXPECT_EQ(recovery.update(3.0, fakeDevice), Result::Started);
-    EXPECT_EQ(recovery.update(3.1, fakeDevice), Result::Idle);
+    EXPECT_EQ(recovery.update(3.0, fakeDevice), Result::Idle);
+    EXPECT_EQ(deviceReopens, 0);
+    recovery.request();
+    EXPECT_EQ(recovery.update(4.0, fakeDevice), Result::Started);
+    EXPECT_EQ(recovery.update(4.1, fakeDevice), Result::Idle);
     EXPECT_EQ(deviceReopens, 1);
     EXPECT_EQ(deviceStarts, 1);
 }
@@ -201,6 +199,47 @@ TEST(OutputRecovery, ADeviceThatDoesNotOpenIsOpenedAgain) {
     deviceWontOpen = false;
     EXPECT_EQ(recovery.update(1.0, fakeDevice), Result::Started);
     EXPECT_EQ(deviceReopens, 2);
+}
+
+// a game without a sound runs no update: what it was told then, a resume and later an alarm, waits for one
+TEST(OutputRecovery, TheLastThingToldBetweenTwoFramesStands) {
+    OutputRecovery recovery;
+    resetDevice(true);
+    recovery.request();
+    recovery.hold();
+    EXPECT_EQ(recovery.update(0.0, fakeDevice), Result::Idle);
+    EXPECT_EQ(deviceStarts, 0) << "the alarm holds the output";
+    recovery.hold();
+    recovery.request();
+    EXPECT_EQ(recovery.update(1.0, fakeDevice), Result::Started);
+}
+
+// iOS restarted its media services while the game had no sound: the next one opens a device of its own
+TEST(OutputRecovery, ALossBeforeTheOutputOpensIsNotOfItsDevice) {
+    AudioSystem::close();
+    const AudioBackend backend = AudioSystem::getBackend();
+    AudioSystem::setBackend(AudioBackend::Deterministic);
+    FakeOutput output;
+    AudioSystem::onOutputLost();
+    ASSERT_TRUE(AudioSystem::init());
+    AudioSystem::updateOutputDevice();
+    EXPECT_EQ(deviceReopens, 0);
+    deviceStopped = true;
+    AudioSystem::updateOutputDevice();
+    EXPECT_FALSE(deviceStopped) << "a start that iOS refused at the opening is still tried again";
+    AudioSystem::close();
+    AudioSystem::setBackend(backend);
+}
+
+// other tests resume the engine with no output to restart, which asks for one
+TEST(OutputRecovery, ATestsDeviceStartsWithNothingAskedOfIt) {
+    AudioSystem::onAppResumed();
+    AudioSystem::onOutputLost();
+    FakeOutput output;
+    deviceStopped = true;
+    AudioSystem::updateOutputDevice();
+    EXPECT_EQ(deviceStarts, 0);
+    EXPECT_EQ(deviceReopens, 0);
 }
 
 // no end is told of some interruptions (a call answered, then the app opened again)

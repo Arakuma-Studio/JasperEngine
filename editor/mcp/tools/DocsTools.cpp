@@ -819,6 +819,32 @@ void registerDocsTools(McpRegistry& registry) {
 
     {
         PromptDef prompt;
+        prompt.name = "optimize_shader";
+        prompt.title = "Optimize shader";
+        prompt.description = "Make a shader or a scene's shaders cheaper on phone GPUs, one measured change at a time.";
+        prompt.arguments = {{"target", "A shader, a GameObject or a scene (default: the selected scene).", false}};
+        prompt.get = [](const std::map<std::string, std::string>& args) {
+            PromptResult result;
+            const std::string target = args.count("target") && !args.at("target").empty() ? args.at("target") : "the selected scene";
+            result.description = "Make " + target + " cheaper on phones";
+            const std::string text =
+                "Make the shaders of " + target + " cheaper on phone GPUs without changing how they look. Read \"Optimise a shader\" in "
+                "jasper://docs/shaders first.\n"
+                "1. tool_groups {\"enable\": [\"profiling\"]}, then analyze_shader. If the Mali Offline Compiler is missing, ask me about "
+                "Arm's licence and wait for my answer before you install anything.\n"
+                "2. Take the most expensive shader and its next step. Stop if it says the shader is not the problem.\n"
+                "3. Fork it if it is the engine's, change one thing, check_shader, and analyze_shader again. Keep the change only if the cycles "
+                "fell on the main GPU, no other GPU got worse and a screenshot looks the same; else put it back.\n"
+                "4. Stop after three changes without a gain.\n"
+                "5. Report the cycles before and after per GPU, what you changed, and that cycles are an estimate, not a frame time.";
+            result.messages.push_back({{"role", "user"}, {"content", {{"type", "text"}, {"text", text}}}});
+            return result;
+        };
+        registry.addPrompt(std::move(prompt));
+    }
+
+    {
+        PromptDef prompt;
         prompt.name = "fix_script_errors";
         prompt.title = "Fix script errors";
         prompt.description = "Find and fix the errors of the project's scripts and shaders (compile, syntax and runtime).";

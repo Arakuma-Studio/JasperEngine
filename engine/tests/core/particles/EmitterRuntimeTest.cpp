@@ -55,6 +55,36 @@ TEST(EmitterRuntimeTest, BurstAtZeroAfterRestart){
     EXPECT_EQ(sim.count(), 7u) << "the burst at 0 fires again at the first tick after the restart";
 }
 
+// an effect at 60 ticks a second and simulation speed 2 needs 6 ticks a frame at 20 fps and may run 4
+TEST(EmitterRuntimeTest, AFastEffectKeepsItsSpeedAtLowFrameRates){
+    for (const int fps : {12, 15, 20, 30, 60, 144}){
+        ParticleEffectDocument d = singleParticle(Vector3(3.0f, 0.0f, 0.0f));
+        d.simulationSpeed = 2.0f;
+        Sim sim(d);
+        // what is drawn is one tick behind the time, and moves as much every frame
+        auto drawn = [&sim]{
+            const float a = sim.runtime.interpolation();
+            return sim.ch(ChPrevX) + (sim.ch(ChPosX) - sim.ch(ChPrevX)) * a;
+        };
+        float previous = 0.0f;
+        for (int frame = 1; frame <= 2 * fps; frame++){
+            sim.runtime.advance(sim.input, 1.0 / fps);
+            if (frame > fps){
+                EXPECT_NEAR(drawn() - previous, 6.0f / fps, 1e-3f) << fps << " fps, frame " << frame;
+            }
+            if (frame >= fps) previous = drawn();
+        }
+        EXPECT_NEAR(sim.runtime.time(), 4.0, 1.0 / 60.0 + 1e-3) << fps << " fps";
+        EXPECT_NEAR(sim.runtime.droppedTime(), 0.0, 1e-6) << fps << " fps";
+    }
+
+    // the longest step still bounds a frame: 4 of 1/20 s
+    Sim sim(singleParticle(Vector3(0.0f, 0.0f, 0.0f)));
+    sim.runtime.advance(sim.input, 1.0);
+    EXPECT_NEAR(sim.runtime.time(), 0.2, 1e-6);
+    EXPECT_NEAR(sim.runtime.droppedTime(), 0.8, 1e-6);
+}
+
 TEST(EmitterRuntimeTest, LegacyStopResetStartFiresTheBurstAtZero){
     // KFx's order (ARCADE scripts/k/KFx.lua): stop, reset, then start on the next use
     Scene scene;

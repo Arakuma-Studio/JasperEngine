@@ -88,6 +88,10 @@ namespace jasperengine::editor{
         bool scriptsSetLight2D() const;
         // a project script sets the scene's shadow quality
         bool scriptsSetShadowQuality() const;
+        // a scene or a script of the build asks for High or Ultra shadows itself, not through a
+        // platform's tier (Quality Auto): its build carries the High filters for every backend.
+        // During an export, once the scenes have been loaded (Exporter::resolveShaderKeys)
+        bool buildAsksForHighShadows() const;
         // a project script sets the scene's post-processing (both states of its colour variant bit ship)
         bool scriptsSetPostProcessing() const;
         // the PostProcessingSettings switches project scripts name (ShaderVariantCollector::

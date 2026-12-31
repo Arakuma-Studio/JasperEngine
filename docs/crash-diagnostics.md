@@ -65,18 +65,22 @@ reports record the main module UUID; use the matching dSYM and the authoritative
     journal.txt      the Gameplay Journal when the report was made
     log-tail.txt     the last log lines (unless logTail = false)
     screenshot.jpg   the frame Crash.beginReport captured (at most 1280 px wide, 600 KiB)
+<root>/reports/<exit time>-<pid>-anr/         Android: an ANR the system recorded (kind anr, "ANR reports" below)
+    anr.txt          "JasperEngine ANR report v1", key: value lines (written last: without it nothing lists the folder)
+    anr-trace.txt    the system's trace: every thread's stack (when the system still has it)
 <root>/sessions/<pid>.json                    this session is running
+<root>/exit-records.txt                       Android: the system's exit records already read
 ```
 
-Kinds: `crash` (a `crash.txt`), `user` (a `user.txt`), `hang` (a `hang-NNN.txt`), else
-`abnormal_exit`. An editor or engine older than the user reports lists a user folder as an
-abnormal exit.
+Kinds: `crash` (a `crash.txt`), `user` (a `user.txt`), `anr` (an `anr.txt`), `hang` (a
+`hang-NNN.txt`), else `abnormal_exit`. An editor or engine older than a kind lists its folders as
+abnormal exits.
 
 | | Root |
 |---|---|
 | Editor | the folder of `settings.yaml` and `editor.log` (keeps the newest 20 folders, at most 2 GiB; an unhandled folder younger than 7 days is not removed by the size limit alone) |
 | Desktop game | `<user data>/crash` (keeps 5 folders, at most 50 MiB) |
-| Android | the app's internal files directory, `crash/` |
+| Android | the app's internal files directory, `crash/` (the same limits; ANR reports count apart, at most 3). Left out of Auto Backup and device transfer |
 | iOS | `Library/Caches/crash` |
 | Web | none |
 
@@ -107,11 +111,35 @@ names its phases (`Frame Start`, `Scene Views`, `Main-Thread Tasks`, `Editor UI`
 does not answer in 250 ms is withdrawn and tried again on a later report (1, 2, 4 ... 16 reports
 apart while they keep timing out), never turned off for the session.
 
+**Android's headline.** Android keeps the first FATAL log line of a process as its abort message: the
+`Abort message:` of the tombstone and the title Play Console shows for a native crash. The engine's
+handler therefore logs one line that says the crash before the report's own lines:
+
+```text
+SIGSEGV (invalid memory access) at 0x10, thread Render, up 12.3 s, frame 345, shaders 3 pending 57 ready, Example GPU 1, OpenGL ES 3.2 driver 1.0
+```
+
+- The address only for a fault of the hardware: `abort()` and a signal sent by a process have none.
+  `frame 0`: none was drawn. `renderer not started`: it crashed before the GPU was set up.
+- An uncaught C++ exception has another headline, since Android's C++ runtime sets its message first:
+  `terminating due to uncaught exception of type std::runtime_error: <its text>`. That is the text as the
+  code wrote it, so do not put a player's data into an exception.
+- `shaders`: those compiling or being created at the last frame, and those created since the start.
+- The engine puts no scene name, tag or path in it. Those texts are the game's author's or its players',
+  and this line leaves the device with Android's report, whatever the player agreed to. They are in
+  `crash.txt`, which stays.
+- A message set before stays the headline: Android keeps the first, so the allocator's ("Scudo ERROR:
+  corrupted chunk header ...") or a library's failed `CHECK` is not hidden. So does a line the game itself
+  logged at the Fatal level: use Error for what the game survives.
+- `crash.txt` is unchanged, and has the same facts under their keys but the GPU and the shaders.
+
 **Sessions.** Each run writes `sessions/<pid>.json` and removes it on a clean exit. At the next
-start, a marker whose process is gone means that session ended abnormally: with `crash.txt` it
+start, a marker whose process is gone (told by its number and start time: another program can have the
+number by then) means that session ended abnormally: with `crash.txt` it
 crashed, with a hang report but no crash it was killed while not responding, with neither it
 ended without a report (killed, out of memory, power loss); the last kind gets a folder with its
-`session.json`, so it is listed too.
+`session.json`, so it is listed too. The start that finds a session never deletes it, however old
+it is; the next one applies the usual limits.
 The editor (Linux, macOS) takes SIGTERM, SIGINT and SIGHUP as a request for that clean exit:
 nothing is saved, the auto-saved copies of unsaved scenes are kept for the next open, and a second
 signal while the exit runs ends the process at once.
@@ -171,7 +199,7 @@ if Crash.lastSessionEndedAbnormally() then
 end
 Crash.setTag("level", "forest-2")          -- a key: value line of this session's crash.txt
 Crash.setReportHook(function(report)       -- once per pending report, now
-    -- report = {id, kind = "crash"|"hang"|"abnormal_exit", reason, time, version, product, files}
+    -- report = {id, kind = "crash"|"hang"|"abnormal_exit"|"user", reason, time, version, product, files}
     -- ask the player first; then upload report.files with your own code
     return true                            -- true: handled, not offered again
 end)
@@ -185,6 +213,70 @@ the player's consent before your hook sends one anywhere. What a game writes int
 Journal, a user report's note and its fields goes into reports too: keep player names, emails and
 other personal data out of them, or clear the journal (`Journal.clear()`). None of the engine's
 own journal entries name a player.
+
+## ANR reports (Android 11 and later)
+
+When the UI thread does not answer for some seconds, Android shows "isn't responding" and may end the
+game: an ANR. No handler of the game runs then, but from API 30 the system keeps a record of how each
+process of the app ended, with every thread's stack at the ANR. The next start reads those records
+(`ActivityManager.getHistoricalProcessExitReasons`) and stores each new ANR as a report of kind `anr`.
+Below API 30 nothing changes: such a session is listed as before (`abnormal_exit`, or `hang`).
+
+ANR reports are given only to a game that asks for them. They hold more than the others (below), and a
+hook written before them that uploads each report's files must not start sending them by itself:
+
+```lua
+Crash.setReportHook(function(report)
+    if report.kind == "anr" then
+        Log.warn(report.time .. " " .. report.reason)         -- "ANR in onStart: Input dispatching timed out ..."
+        local facts = Crash.readReportFile(report.id, "anr.txt")
+        local trace = Crash.readReportFile(report.id, "anr-trace.txt")   -- nil when the system had none
+        -- ask the player first; then upload them with your own code
+    end
+    return true
+end, {anr = true})                                            -- without it: every kind but anr
+```
+
+`Crash.getPendingReports({anr = true})` lists them too. The records are read on a thread of their own, at
+background priority, after the first frame (or 10 s into a start that draws none), so the start is no
+longer for it: the hook is called for them when they arrive, a moment after `setReportHook`, and
+`getPendingReports` has them from then on. C++: `diag::crash::setReportHook(hook, true)`,
+`pendingReports(true)`.
+
+`anr.txt` has `product, version` (the app's versionName), `build_id, platform, time` (when the process
+ended), `process, pid, exit_reason, importance, description` (how it ended, the system's text), `anr`
+(why it was an ANR: the trace's `Subject:`, when it has one) and `trace` (the file and its
+size, or `none`). The rest is what the game told the system about itself while it ran
+(`ActivityManager.setProcessStateSummary`, 128 bytes), as it was last sent before the end:
+
+| Key | |
+|---|---|
+| `uptime_s`, `frame` | seconds since the start, frames drawn (0: the start drew none) |
+| `last_frame_age_ms` | how long the game's thread had drawn nothing, or `not on screen` |
+| `callback`, `callback_ms` | the activity callback the UI thread was in (`onStart`, `surfaceDestroyed`, `AdActivity.onCreate` ...; `none` outside one), and for how long |
+| `scene` | the current scene's name (the last to fit) |
+
+**An ANR the game recovered from is stored too**, once that process has ended: the system keeps its
+trace with the record, whatever ended the process later. `exit_reason` and `description` then say how
+it ended (`USER_REQUESTED` ...), and `time` when; `anr` says why it had hung, and `callback` with
+`callback_ended: true` where: the longest activity callback of that session that took 5 s or more.
+
+The summary is sent when the scene or the callback changes, when a stall reaches 1, 2, 4 ... 64 s, and once a
+minute, never twice in a second: an age of `4000` means "4 to 8 s". The report of the session itself
+(`abnormal_exit` or `hang`) is a folder of its own.
+
+**Limits.** One folder per record, never a second one, also after it was handled or removed. The 3 newest
+are kept, and never push a crash report out. A trace is cut at 1 MiB. With
+Crash Handling off nothing is stored, and the thread ends with the first frame.
+
+**What a trace holds.** The package name, the device's build fingerprint, memory figures, and for every
+thread of the game (its SDKs' too) the name, state, locks and the Java and native stack, with the
+libraries' paths. No memory contents, no variables, no log lines, no text the player wrote; but thread
+names are free text of whoever starts the thread. Before storing it the engine removes the random parts
+of install paths (`/data/app/~~...==/`), which identify an install, and an Intent's
+data URI (a deep link can carry a token). It stays on the device: no engine code sends a report, and
+Auto Backup and device transfer leave `crash/` out. As with every report, ask the player before you send
+one. A scene's name goes into the system's record: do not build one from personal data.
 
 ## The Gameplay Journal
 
@@ -317,6 +409,7 @@ groups of the same problem. A report's **signature** is:
 | crash | `crash`, the signal or exception (`SIGSEGV`, `EXCEPTION_ACCESS_VIOLATION`, `abort`, `terminate`), and the first 3 frames of the game's executable or `libjasperengine*` (else of any module) |
 | hang | `hang`, the phase, the innermost busy scope, and the stack's first 3 frames as above |
 | user | `user` and the category |
+| anr | `anr` and the callback |
 | abnormal_exit | `abnormal_exit` |
 
 Frames resolved to `abort`, `raise`, `__pthread_kill*`, `std::terminate`, `__cxa_*`,
@@ -328,11 +421,11 @@ symbols. Each group has its count, versions, platforms, first and last seen, and
 
 ```sh
 python3 -I tools/crash/symbolicate.py --group <folder> [--symbols <dir>]... [--binary-dir <dir>]... \
-    [--by version|platform] [--kinds crash,hang,abnormal_exit,user] [--since 2026-11-01] [--json] [--top N]
+    [--by version|platform] [--kinds crash,hang,abnormal_exit,user,anr] [--since 2026-11-01] [--json] [--top N]
 ```
 
 `<folder>` is searched to depth 3 for report folders (a folder holding `crash.txt`, `hang-*.txt`,
-`user.txt` or `session.json`). Each group prints its count, signature, versions, platforms, first
+`user.txt`, `anr.txt` or `session.json`). Each group prints its count, signature, versions, platforms, first
 and last seen, up to 3 example folders and the newest report's top frames; `--by` splits groups by
 version or platform. `--symbols` takes any tree (S28's `<platform>/<build_id>/`, a release's
 `symbols/` from `publish prepare`): its ELF and Mach-O files are indexed by build id, and a frame

@@ -17,6 +17,7 @@ struct sg_image;
 struct sg_range;
 struct sg_image_data;
 struct sg_bindings;
+struct sgj_image_region;
 
 namespace jasperengine{
     struct RenderFeatures;
@@ -68,6 +69,9 @@ namespace jasperengine{
         static bool updateBuffer(sg_buffer buffer, const sg_range& data);
         static int appendBuffer(sg_buffer buffer, const sg_range& data);
         static bool updateImage(sg_image image, const sg_image_data& data);
+        // Rectangles of an image made with usage.region_update (sokol_image_region.h), counted as a
+        // stream upload of the whole block; outside a pass only
+        static bool updateImageRegions(sg_image image, const sgj_image_region* regions, int count, const sg_range& data);
         // The draw about to be drawn (its pipeline applied, its uniforms applied), with its
         // bindings applied too when `bindings` (else they are the ones applied last): false when
         // its descriptor sets do not fit the frame's descriptor buffer (Vulkan; the draw is
@@ -111,6 +115,8 @@ namespace jasperengine{
         // GpuResourceLimits sokol was set up with: sokol's own buffers stay that size)
         static void overrideBudget(int kind, uint64_t limit, bool enforced);
         static void restoreBudgets();
+        // (tests) RenderFeatures::unfilteredHeights as on a device that cannot filter them
+        static void simulateUnfilteredHeights(bool simulate);
         // (tests, Vulkan) sokol's own count of the frame being recorded in a per-frame buffer
         // (0 stream staging, 1 uniforms, 2 descriptors) and its size; false on other backends
         static bool getVulkanFrameBufferUsage(int which, uint64_t& used, uint64_t& size);

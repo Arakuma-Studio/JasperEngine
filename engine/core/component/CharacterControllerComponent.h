@@ -8,6 +8,7 @@
 #include "ecs/Entity.h"
 #include "math/Vector3.h"
 #include "component/CharacterCollision.h"
+#include "component/PhysicsCommon.h"
 #include <cstdint>
 
 namespace jasperengine{
@@ -45,6 +46,10 @@ namespace jasperengine{
         // Area and Surface Effectors push it (docs/specs/physics-gameplay-volumes.md R16, R17);
         // Launch Pads launch it either way
         bool affectedByEffectors = false;
+
+        // how what the fixed steps move on it (root motion, a platform, launches) is drawn between
+        // them, as a Rigidbody's; SCENE: the scene's physics_interpolation
+        RigidbodyInterpolation interpolation = RigidbodyInterpolation::SCENE;
 
         // ---- runtime state (not saved): the last move and the last step
         bool isGrounded = false;                // standing on walkable ground (Jolt OnGround)
