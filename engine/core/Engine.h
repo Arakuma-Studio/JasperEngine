@@ -1341,7 +1341,8 @@ namespace jasperengine {
         // 0.1 s. What a document consumed does not reach onGamepadButtonDown/Up and onGamepadAxisMove
         // while ignoreEventsHandledByUI; an axis the documents take is first reset to its rest value
         // for the game. Input's polling functions always read the device
-        static void systemGamepadConnect(int gamepad, const std::string& name);
+        // vendor: the maker's USB number (0x054c Sony), 0 where the system does not tell it
+        static void systemGamepadConnect(int gamepad, const std::string& name, int vendor = 0);
         static void systemGamepadDisconnect(int gamepad);
         static void systemGamepadButtonDown(int gamepad, int button);
         static void systemGamepadButtonUp(int gamepad, int button);

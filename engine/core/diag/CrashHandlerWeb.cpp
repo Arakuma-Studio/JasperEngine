@@ -37,6 +37,9 @@ namespace jasperengine::diag::crash::detail {
         return false;
     }
 
+    void terminateMessage(const char*) {
+    }
+
 }
 
 #endif

@@ -5,6 +5,7 @@
 
 #include "PlatformConfig.h"
 #include "player/RunControl.h"
+#include "player/StartError.h"
 #include "debug/RemoteConsole.h"
 #include "device/Device.h"
 #include "device/GpuQuirks.h"
@@ -53,6 +54,7 @@ int jasperengine::player::launch(const std::vector<std::string>& args, ParseMode
     unsetenv(console::remote::TOKEN_VARIABLE);
 #endif
     RunControl::configure(options);
+    StartError::setWatched(StartError::isWatched(options));
     // before the render device is set up: quirks resolve once, there
     GpuQuirks::setCommandLineOverrides(options.gpuQuirks);
 

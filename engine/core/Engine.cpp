@@ -97,6 +97,7 @@
 #include "object/DialogueRunner.h"
 #endif
 #include "object/SimulationCulling.h"
+#include "subsystem/NavigationSystem.h"
 #include "device/QualityResolver.h"
 #include "pool/SoundPool.h"
 #include "pool/TextureDataPool.h"
@@ -4147,6 +4148,8 @@ void Engine::resetApplicationState(){
     PerfSampler::resetSession();
     // a Simulation Culling distance scale a script set (the per-scene state goes with the scenes)
     SimulationCulling::resetSession();
+    // and a Web Bake Budget
+    NavigationSystem::resetSession();
     applyFramePacing();
     dynamicBatching = dynamicBatchingDefault;
     // no extra insets, and the next safe area is where the game starts (no event)
@@ -5517,9 +5520,9 @@ void Engine::setTextInputArea(const Rect& canvasRect){
                                         canvasRect.getHeight() * scaleY);
 }
 
-void Engine::systemGamepadConnect(int gamepad, const std::string& name){
-    if (input::InputRecorder::isActive()) input::InputRecorder::record(input::RecordedEvent::of(input::RecordKind::GamepadConnect, 0, (int16_t)gamepad), name);
-    InputSchemeTracker::noteGamepadConnected(gamepad, name);
+void Engine::systemGamepadConnect(int gamepad, const std::string& name, int vendor){
+    if (input::InputRecorder::isActive()) input::InputRecorder::record(input::RecordedEvent::of(input::RecordKind::GamepadConnect, vendor, (int16_t)gamepad), name);
+    InputSchemeTracker::noteGamepadConnected(gamepad, name, vendor);
     Input::addGamepad(gamepad, name);
     Engine::onGamepadConnect.call(gamepad);
 }
