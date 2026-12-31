@@ -2033,7 +2033,7 @@ editor::ProjectChecks::ShaderCheck editor::ProjectChecks::runShaderCheck(Project
             const std::string message = "It compiles for any lights, but not for a scene lit by directional lights alone "
                                         "(DIRECTIONAL_LIGHTS_ONLY): remove its line '#define LIT_DIRECTIONAL_VARIANT', or put its point and "
                                         "spot light code under #ifndef DIRECTIONAL_LIGHTS_ONLY";
-            check.errors.insert(check.errors.begin(), {{"severity", "error"}, {"source", file}, {"line", 0}, {"message", message}});
+            check.errors.insert(check.errors.begin(), Json::object({{"severity", "error"}, {"source", file}, {"line", 0}, {"message", message}}));
             check.log = message + "\n" + check.log;
         }
 

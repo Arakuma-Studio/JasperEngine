@@ -227,10 +227,19 @@ namespace {
 }
 
 TEST_F(DirectionalOnlyForks, AForkOfTodaysLitShipsWhatTheBuiltinLitShips){
-    const std::set<uint64_t> builtin = shipped("", false);
+    // but for Mesh LOD's cross-fade twins: a fork has no detail levels
+    const auto builtinWithoutFade = [](bool pointLight){
+        std::set<uint64_t> kept;
+        for (uint64_t properties : shipped("", pointLight)){
+            if (!(properties & ShaderPool::getLodFadeProperty()))
+                kept.insert(properties);
+        }
+        return kept;
+    };
+    const std::set<uint64_t> builtin = builtinWithoutFade(false);
     ASSERT_GT(std::count_if(builtin.begin(), builtin.end(), [](uint64_t p){ return (p & DIRECTIONAL_ONLY_BIT) != 0; }), 0);
     EXPECT_EQ(shipped("shaders/newLit", false), builtin) << "a fork of today's Lit in a scene with one sun";
-    EXPECT_EQ(shipped("shaders/newLit", true), shipped("", true)) << "and with a point light";
+    EXPECT_EQ(shipped("shaders/newLit", true), builtinWithoutFade(true)) << "and with a point light";
     ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
     for (uint64_t properties : builtin){
         if (properties & DIRECTIONAL_ONLY_BIT){
