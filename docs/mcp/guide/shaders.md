@@ -226,7 +226,7 @@ editable `includes/` folder beside the fork.
   variant too. Remove the line from a fork whose own point or spot light code does not compile
   with `DIRECTIONAL_LIGHTS_ONLY`; to an older fork that leaves lighting to
   `includes/lights.glsl`, add it. Never define `DIRECTIONAL_LIGHTS_ONLY` itself: a point light
-  added later would be drawn as a sun. Library shaders and forks with manifest lines never get it.
+  added later would not be drawn right. Library shaders and forks with manifest lines never get it.
 - A mesh played by a Vertex Animator compiles with `HAS_VAT` (variant bits `Vat`, Bones mode
   `Vab` with `HAS_VAT_BONES`), without skinning or morph targets: `mesh.vert` and `depth.vert`
   call `vatEvaluate()` first and read the rest attributes through `vatPosition(a_position)`,
