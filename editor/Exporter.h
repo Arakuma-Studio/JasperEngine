@@ -441,6 +441,9 @@ namespace jasperengine::editor {
         std::vector<cook::CookedPrefabInfo> cookedPrefabs;
         // the C++ scripts of the build (scene_scripts.cpp), taken while its scenes are loaded
         std::vector<SceneScriptSource> buildCppScripts;
+        // a scene or a script of the build asks for High shadows itself (resolveShaderKeys): the High
+        // filters' variants are cooked for every backend, and game.json says so
+        bool highShadowsAsked = false;
         // content-bundles: what this cook ships when bundles are made (a bundle export, the files of
         // a bundle a player build embeds, the bundles a player build ships): every stage honours it
         // (strippingPlan, shippedScenes, the cooked prefabs, the String Tables, the

@@ -100,6 +100,8 @@ namespace jasperengine::nav {
         // NavBakeInput keeps the GameObject of each triangle, terrain and volume, and
         // NavCollectStats::excludedEntities why each left-out GameObject was (the editor's probe)
         bool recordSources = false;
+        // NavBakeInput::deferHashes (an updateTiles)
+        bool deferHashes = false;
     };
 
     // ---- islands (R7, D2): the connected components of a navmesh's polygons with non-zero
