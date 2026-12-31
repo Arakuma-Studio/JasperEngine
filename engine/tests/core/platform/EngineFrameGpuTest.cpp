@@ -13,8 +13,7 @@
 #include "manager/SceneManager.h"
 #include "render/SystemRender.h"
 #include "sokol/SokolCmdQueue.h"
-
-#include "sokol_time.h"
+#include "support/EngineTestAccess.h"
 
 #include <gtest/gtest.h>
 
@@ -34,14 +33,6 @@ namespace jasperengine {
             auto& permit = SokolCmdQueue::m_render_semaphore;
             std::lock_guard<std::mutex> lock(permit.m_mutex);
             return permit.m_count != 0;
-        }
-    };
-
-    struct EngineTestAccess {
-        // the last frame started `seconds` earlier (not before the clock's start: 1 tick at least)
-        static void rewindFrameClock(double seconds){
-            const uint64_t ticks = (uint64_t)(seconds / stm_sec(1));
-            Engine::lastTime = Engine::lastTime > ticks ? Engine::lastTime - ticks : 1;
         }
     };
 

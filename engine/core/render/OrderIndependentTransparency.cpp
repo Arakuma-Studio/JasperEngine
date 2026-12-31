@@ -10,11 +10,12 @@ using namespace jasperengine;
 namespace {
     // -1: the device's answer
     int supportOverride = -1;
+    int multisampledOverride = -1;
 }
 
 bool OrderIndependentTransparency::isSupported(int samples){
     if (supportOverride >= 0)
-        return supportOverride != 0;
+        return supportOverride != 0 && (samples <= 1 || multisampledOverride != 0);
     const RenderFeatures& features = SystemRender::getFeatures();
     const bool formats = features.renderRGBA16F && features.blendRGBA16F && features.renderR16F && features.blendR16F;
     if (samples > 1)
@@ -22,6 +23,7 @@ bool OrderIndependentTransparency::isSupported(int samples){
     return formats;
 }
 
-void OrderIndependentTransparency::setSupportOverride(const bool* supported){
+void OrderIndependentTransparency::setSupportOverride(const bool* supported, const bool* multisampled){
     supportOverride = supported ? (*supported ? 1 : 0) : -1;
+    multisampledOverride = multisampled ? (*multisampled ? 1 : 0) : -1;
 }

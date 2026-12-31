@@ -187,6 +187,10 @@ the one of the platform. The values come from the functions the engine itself as
 game agree. It cannot show the device's speed, driver differences, or features its GPU lacks: test those
 on the device.
 
+The same rows are in the Build window (**Different on Android**), the Build Report's **Device** tab and
+`get_device_info`. The Build Report adds each scene's memory against the platform's limits:
+a build notes a scene from 80% of one, and warns of a scene over it ([shipping](shipping.md)).
+
 A new per-platform default in the engine needs a row in `editor/device/DeviceDifferences.cpp`; a unit test
 fails for a project setting with a value per platform and no row.
 

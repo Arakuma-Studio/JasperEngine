@@ -124,6 +124,13 @@ async def test_all_or_nothing(ed: Editor):
     ed.check("tile_quads" in message, f"create's fields are checked: {message}")
     ed.check(not list(ed.project.rglob("Bad.terrainworld")), "a refused create writes no folder")
     ed.check_eq(files(folder), before, "nothing changed")
+    # a create whose op fails is written by then: its folder goes too, so the call can be sent again
+    create = {"name": "Again", **SMALL}
+    message = await ed.check_error("edit_terrain_world", scene=sid, create=create, ops=[{"op": "add_tiles", "tiles": [[1, 0]]}, {"op": "remove_tiles", "tiles": [[5, 5]]}])
+    ed.check("ops[1]" in message, f"the op is the reason: {message}")
+    ed.check(not list(ed.project.rglob("Again.terrainworld")), "a create taken back leaves no folder")
+    out = await ed.call("edit_terrain_world", scene=sid, create=create, ops=[{"op": "add_tiles", "tiles": [[1, 0]]}])
+    ed.check_eq(out["tile_count"], 5, "the same create with a good op")
 
 
 async def test_dry_run_writes_nothing(ed: Editor):

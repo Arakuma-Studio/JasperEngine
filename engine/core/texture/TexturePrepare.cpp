@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 
 using namespace jasperengine;
 
@@ -224,7 +225,8 @@ void TexturePrepare::targetSize(int width, int height, const TextureProcessing& 
         w = prepNextPowerOfTwo(w);
         h = prepNextPowerOfTwo(h);
     }
-    const int maxSize = std::max(1, processing.maxSize);
+    // (0: no limit)
+    const int maxSize = processing.maxSize == 0 ? std::numeric_limits<int>::max() : std::max(1, processing.maxSize);
     if (w > maxSize || h > maxSize){
         // the longer side becomes maxSize, the other keeps the aspect (at least 1)
         if (w >= h){
