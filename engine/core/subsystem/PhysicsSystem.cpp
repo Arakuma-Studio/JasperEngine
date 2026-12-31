@@ -5,6 +5,7 @@
 #include "physics/PhysicsQueryDebug.h"
 #include "physics/PhysicsVolumes.h"
 #include "physics/PhysicsSurfaces.h"
+#include "component/CharacterCollision.h"
 #include "component/EffectorComponents.h"
 #include "component/LaunchPadComponent.h"
 #include "terrain/TerrainEditModule.h"
