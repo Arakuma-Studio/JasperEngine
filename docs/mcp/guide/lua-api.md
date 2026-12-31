@@ -994,7 +994,9 @@ The first scene starts once the saved files are restored, however long that take
 reads them. After 3 s the page shows the wait; after 10 s without a file it also offers to play
 without saves: that session stores nothing, its `data://` writes return `nil` and why, and its
 changes to UserSettings end with it. Plain Lua `io` works with `FileData.getSystemPath("data://x")`
-paths, but on Web call `System.syncFileSystem()` after writing.
+paths, but on Web call `System.syncFileSystem()` after writing. `io.open("save.txt", "w")` works in
+Play and on desktop, is gone on the web when the page reloads, and is refused on phones: Play warns
+at the first such write, and a Web, Android or iOS build warns `W-LUA-FILE-LOST` with the script and line.
 
 Data assets (Unity ScriptableObjects) are the `.dataasset` files of 2.4.3; plain data a game only
 reads can also be a JSON file (`Json.readFile("asset://levels/1.json", {allowComments = true})`)
