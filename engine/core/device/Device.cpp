@@ -93,7 +93,7 @@ namespace {
                 const DeviceThermalStep& step = response == ThermalState::Critical ? settings.thermalCritical : settings.thermalSerious;
                 std::string what;
                 if (step.renderScale > 0)
-                    what += ", render scale x" + std::to_string(step.renderScale) + "%";
+                    what += ", render scale " + std::to_string(step.renderScale) + "%";
                 if (step.maxFrameRate > 0)
                     what += ", at most " + std::to_string(step.maxFrameRate) + " fps";
                 if (step.lowerTier)

@@ -441,6 +441,38 @@ TEST_F(QualityResolverTest, TheMipsComeBackAfterTheRecoveryTime){
     EXPECT_EQ(QualityResolver::getRevision(), revision);
 }
 
+// A game that needs the memory gets the next warning when its mip comes back: the mip stays away then, so
+// the textures do not change every Recovery Time for the rest of the run
+TEST_F(QualityResolverTest, AWarningAfterAMipCameBackKeepsItAway){
+    DeviceSettings settings;
+    settings.lowMemoryMips = 2;
+    settings.recoverySeconds = 10.0f;
+    QualityResolver::setSettings(settings);
+    const auto warnAndWait = [](double seconds) {
+        QualityResolver::addMemoryPressure();
+        QualityResolver::update(seconds);
+        return QualityResolver::textureQuality(0);
+    };
+    EXPECT_EQ(warnAndWait(10.0), 0) << "the first warning's mip comes back";
+    EXPECT_EQ(warnAndWait(10.0), 1) << "a warning after that: it stays away";
+    QualityResolver::update(1000.0);
+    EXPECT_EQ(QualityResolver::textureQuality(0), 1);
+    // the second mip has its own try, above the one that stays
+    EXPECT_EQ(warnAndWait(10.0), 1);
+    EXPECT_EQ(warnAndWait(10.0), 2);
+    const uint32_t revision = QualityResolver::getRevision();
+    for (int i = 0; i < 5; i++) EXPECT_EQ(warnAndWait(1000.0), 2);
+    EXPECT_EQ(QualityResolver::getRevision(), revision) << "nothing changes any more";
+    // a lower limit is the project's word; the next run starts afresh, also after a run whose mip had come back
+    settings.lowMemoryMips = 1;
+    QualityResolver::setSettings(settings);
+    EXPECT_EQ(QualityResolver::textureQuality(0), 1);
+    QualityResolver::resetResponse();
+    EXPECT_EQ(warnAndWait(10.0), 0);
+    QualityResolver::resetResponse();
+    EXPECT_EQ(warnAndWait(10.0), 0);
+}
+
 // AC6: the platform glue's entry points, from another thread, reach the response and the events
 // on the next Device::update (the main thread's frame)
 TEST_F(QualityResolverTest, PlatformSignalsReachTheResponse){

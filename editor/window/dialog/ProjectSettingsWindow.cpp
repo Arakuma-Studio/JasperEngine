@@ -3409,7 +3409,8 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
         endSettingsRow("What streamed textures drop to when the system warns that memory is low. Off (the default): nothing changes, only "
                        "unused resources are freed and Device.onLowMemory runs. Half Size: the first warning halves their width and "
                        "height; Quarter Size: a second one halves them again. They look softer, and freeing memory helps the system not "
-                       "close the game. They sharpen again, step by step, after each Recovery Time without another warning.");
+                       "close the game. They sharpen again, step by step, after each Recovery Time without another warning. "
+                       "If a warning comes after they did, that size stays for the rest of the run.");
     }
 
     if (settingsSection("Thermal Response")) {

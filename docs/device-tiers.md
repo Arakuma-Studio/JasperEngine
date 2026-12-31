@@ -212,7 +212,8 @@ its limit. At the next frame the engine:
 Textures do not change by default. **Lower Textures on Low Memory** (Project Settings > Quality,
 `quality.low_memory_mips`: Off, Half Size or Quarter Size) lets each warning keep one more mip off
 streamed textures, up to that size: they look softer, their memory falls to a quarter, and the system is
-less likely to close the game. One mip comes back after each Recovery Time without another warning. In
+less likely to close the game. One mip comes back after each Recovery Time without another warning; if a
+warning comes after one did, the game needs that memory, and the mip stays away for the rest of the run. In
 Play, the Game view's Tier menu has **Send Low Memory Warning**.
 
 ## Upload pacing

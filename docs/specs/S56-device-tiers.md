@@ -207,7 +207,8 @@ Out of scope:
 - **`Device.thermalState` and `onThermalStateChanged` are the platform's state**, so a game can react
   itself; `get_device_info` reports the response's state (`thermal_response`) beside it.
 - **Memory pressure** keeps one more mip off streamed textures, up to the project's `lowMemoryMips`
-  (0, the default, to 2), until a Recovery Time passes without a warning (one mip each), clears the pools' unused entries (`Engine::clearUnusedPools`), and fires
+  (0, the default, to 2), until a Recovery Time passes without a warning (one mip each; a warning after
+  one came back keeps that mip away for the rest of the run), clears the pools' unused entries (`Engine::clearUnusedPools`), and fires
   `Device.onLowMemory` at the next frame (`Engine.onLowMemory` still fires at once, as before).
   Several warnings in one frame are one response. Android counts `onTrimMemory` at RUNNING_LOW and
   above except UI_HIDDEN (not pressure). The web warns when the wasm heap passes 90% of its maximum

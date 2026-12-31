@@ -25,6 +25,10 @@ namespace {
         int memoryDrop = 0;
         // seconds since the last memory warning, or since the last mip came back
         double sinceWarning = 0.0;
+        // the game was given a mip back since the last warning; and the mips that stay away for the rest
+        // of the run, because a warning came after one was given back
+        bool mipReturned = false;
+        int memoryFloor = 0;
 
         // what the getters read, rebuilt on every change
         DeviceTierOverrides effective;
@@ -111,6 +115,7 @@ void QualityResolver::setSettings(const DeviceSettings& settings){
         return;
     s.settings = settings;
     s.memoryDrop = std::min(s.memoryDrop, settings.lowMemoryMips);
+    s.memoryFloor = std::min(s.memoryFloor, settings.lowMemoryMips);
     changed();
 }
 
@@ -190,11 +195,12 @@ void QualityResolver::update(double seconds){
             thermalChanged();
         }
     }
-    if (s.memoryDrop > 0){
+    if (s.memoryDrop > s.memoryFloor){
         s.sinceWarning += seconds;
         if (s.sinceWarning >= s.settings.recoverySeconds){
             // no warning since: a mip comes back, and another wait for the next
             s.memoryDrop--;
+            s.mipReturned = true;
             s.sinceWarning = 0.0;
             changed();
         }
@@ -207,6 +213,10 @@ void QualityResolver::addMemoryPressure(){
     if (s.memoryDrop >= s.settings.lowMemoryMips)
         return;
     s.memoryDrop++;
+    // the game needs what the mip took: giving it back again would only bring the next warning
+    if (s.mipReturned)
+        s.memoryFloor = s.memoryDrop;
+    s.mipReturned = false;
     changed();
 }
 
@@ -216,6 +226,8 @@ int QualityResolver::getMemoryDrop(){
 
 void QualityResolver::resetResponse(){
     QualityResolverState& s = qualityState();
+    s.mipReturned = false;
+    s.memoryFloor = 0;
     if (s.reported == ThermalState::Nominal && s.applied == ThermalState::Nominal && s.memoryDrop == 0)
         return;
     s.reported = ThermalState::Nominal;

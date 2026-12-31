@@ -68,7 +68,7 @@ namespace jasperengine {
 
         // a memory warning: texture streaming keeps one more mip off, up to the project's
         // DeviceSettings::lowMemoryMips (0, the default: none). One comes back per recoverySeconds
-        // without another warning
+        // without another warning; a warning after one came back keeps that mip away until resetResponse
         static void addMemoryPressure();
         static int getMemoryDrop();
 
