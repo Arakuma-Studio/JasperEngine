@@ -763,6 +763,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     // (the list first: what it cannot be sure of needs a player with the shader compiler)
     resolveShaderKeys();
     if (selectPlayer && !selectPlayerVariant()) return false;
+    reportUnshippedShaders();
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
     warnAssetNameSpelling();
