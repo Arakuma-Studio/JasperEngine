@@ -21,6 +21,7 @@ namespace jasperengine{
 
     class Scene;
     class PhysicsSystem;
+    struct Transform;
 
 #ifdef JASPERENGINE_PHYSICS_2D
 
@@ -55,6 +56,10 @@ namespace jasperengine{
             // displacement over the step
             b2Transform groundBefore = b2Transform_identity;
             bool hasGroundBefore = false;
+            // the last step's motion, for the pose drawn between steps, and the world position the
+            // last move put the Transform at
+            CharacterDrawPose drawPose;
+            Vector3 writtenPosition;
         };
 
         // the capsule of a controller in the world, metres
@@ -98,6 +103,10 @@ namespace jasperengine{
         void push(const Capsule& capsule, const CharacterController2DComponent& controller, b2Vec2 direction, float dt,
                   const std::vector<Plane>& touched);
         void writeTransform(Entity entity, const CharacterController2DComponent& controller, b2Vec2 center);
+        // a Transform written further than this from where it was is a teleport, never drawn sliding
+        static float teleportDistance(const CharacterController2DComponent& controller, const Transform& transform);
+        void drawPose(Entity entity, Runtime& runtime);
+        void restorePose(Entity entity, Runtime& runtime);
         bool refused(Entity entity, CharacterController2DComponent& controller);
         bool usable(Entity entity, CharacterController2DComponent& controller);
         // a move by a displacement in metres over dt, `withSteps` for a script's move
@@ -116,6 +125,9 @@ namespace jasperengine{
         void preStep();
         // After each world step: the platforms carry, the ground state follows what moved
         void postStep(float dt);
+        // PhysicsSystem::drawCharacters and restoreCharacters
+        void drawPoses();
+        void restorePoses();
 
         // motion and speed in points (per second for speed)
         int move(Entity entity, const Vector2& motion);

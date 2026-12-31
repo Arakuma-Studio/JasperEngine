@@ -5,13 +5,13 @@
 ---A report an earlier session left: a crash, a hang, or an exit without either
 ---@class CrashReport
 ---@field id string # the report folder's name
----@field kind "crash"|"hang"|"abnormal_exit"|"user"
+---@field kind "crash"|"hang"|"abnormal_exit"|"user"|"anr" # "anr": Android's "app not responding", only with {anr = true}
 ---@field reason string # "SIGSEGV (invalid memory access)", "not responding (Loading)" ...
 ---@field time string # UTC, ISO 8601
 ---@field version string
 ---@field product string
 ---@field handled boolean
----@field files string[] # crash.txt, log-tail.txt, journal.txt, crash.dmp, hang-001.txt, user.txt, screenshot.jpg ... (Crash.readReportFile reads them)
+---@field files string[] # crash.txt, log-tail.txt, journal.txt, crash.dmp, hang-001.txt, user.txt, screenshot.jpg, anr.txt, anr-trace.txt ... (Crash.readReportFile reads them)
 ---@field category? string # a user report's category
 
 ---What Crash.createReport writes
@@ -28,13 +28,20 @@
 ---@class Crash
 Crash = {}
 
----Calls fn once per pending report of an earlier session, now; fn returning true marks it handled
+---Which reports a game asks for
+---@class CrashReportFilter
+---@field anr? boolean # ANR reports too (Android 11 and later); they hold the system's trace of every thread. Default false
+
+---Calls fn once per pending report of an earlier session, now; fn returning true marks it handled. With
+---{anr = true} also for ANR reports, which the engine reads a moment after the start: fn is called then.
 ---@param fn fun(report: CrashReport): boolean
-function Crash.setReportHook(fn) end
+---@param options? CrashReportFilter
+function Crash.setReportHook(fn, options) end
 
 ---The reports of earlier sessions nobody handled yet, newest first
+---@param options? CrashReportFilter
 ---@return CrashReport[]
-function Crash.getPendingReports() end
+function Crash.getPendingReports(options) end
 
 ---Marks a report handled (it is not offered again); false for an unknown id
 ---@param id string

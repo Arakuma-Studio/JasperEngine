@@ -10,6 +10,7 @@
 
 #include "AppSettings.h"
 #include "DebugSettings.h"
+#include "debug/DebugDraw.h"
 #include "log/Logger.h"
 #include "Generator.h"
 #include "Project.h"
@@ -184,6 +185,41 @@ TEST(DebugSettingsTest, PlayApplies) {
     DebugOverlay::shutdown();
     Log::setBufferSize(500);
     EXPECT_FALSE(DebugOverlay::isEnabled());
+}
+
+// Game view > Play as Release: what Project Settings > Debug leaves to development builds is off, what it
+// gives to all builds stays, and a change during Play keeps to it
+TEST(DebugSettingsTest, PlayAsReleaseIsNoDevelopmentBuild) {
+    const GameViewSettings before = AppSettings::getGameViewSettings();
+    GameViewSettings release = before;
+    release.playAsRelease = true;
+    AppSettings::setGameViewSettings(release);
+    Project project;
+    project.applyDebugSettingsForPlay();
+    EXPECT_FALSE(Engine::isDevelopmentBuild());
+    EXPECT_TRUE(Engine::isPlayAsRelease()) << "binary chunks are refused";
+    EXPECT_FALSE(DebugOverlay::isEnabled());
+    EXPECT_FALSE(DebugOverlay::getSettings().allowLua);
+    EXPECT_FALSE(console::commandsEnabled());
+    EXPECT_FALSE(DebugDraw::isActive());
+
+    DebugSettings changed = project.settings().getDebugSettings();
+    changed.openOnError = true;
+    project.settings().setDebugSettings(changed);
+    EXPECT_FALSE(DebugOverlay::isEnabled());
+    changed.overlay = DebugSettings::Mode::AllBuilds;
+    changed.draw = DebugSettings::Mode::AllBuilds;
+    project.settings().setDebugSettings(changed);
+    EXPECT_TRUE(DebugOverlay::isEnabled());
+    EXPECT_TRUE(DebugDraw::isActive());
+    DebugOverlay::shutdown();
+
+    AppSettings::setGameViewSettings(before);
+    project.applyDebugSettingsForPlay();
+    EXPECT_TRUE(Engine::isDevelopmentBuild());
+    EXPECT_FALSE(Engine::isPlayAsRelease());
+    DebugOverlay::shutdown();
+    DebugDraw::setActive(false);
 }
 
 // changed during the editor's Play (the dialog's OK, its undo): the running game takes them at

@@ -40,9 +40,9 @@ std::string JasperEngineWeb::canvas;
 
 double JasperEngineWeb::syncDueTime = 0.0;
 bool JasperEngineWeb::enabledIDB;
+bool JasperEngineWeb::declinedIDB;
 bool JasperEngineWeb::loadedIDB;
 bool JasperEngineWeb::projectStarted = false;
-double JasperEngineWeb::startTime = 0.0;
 
 int JasperEngineWeb::screenWidth;
 int JasperEngineWeb::screenHeight;
@@ -117,12 +117,11 @@ extern "C" {
     }
 
     EMSCRIPTEN_KEEPALIVE 
-    void syncfs_enable_callback(const char* err) {
-        // the game started after the 3 s wait: data:// writes were refused until now (FileUtils),
-        // so the restore replaced nothing the game wrote; what it read before is older
-        if (JasperEngineWeb::hasProjectStarted())
-            jasperengine::Log::warn("user data restored from IndexedDB after the game started; data:// files can be written from now on");
-	    if (!err || err[0]) {
+    void syncfs_enable_callback(const char* err, int declined) {
+        if (declined){
+            jasperengine::Log::warn("the player plays without the saved files the browser did not load: this session stores nothing");
+            JasperEngineWeb::setEnabledIDB(false, true);
+        }else if (!err || err[0]) {
 		    jasperengine::Log::error("Failed to enable IndexedDB: %s", err);
             JasperEngineWeb::setEnabledIDB(false);
 	    }else{
@@ -141,6 +140,20 @@ extern "C" {
 	    }
         if (jasperengine::savegame::SaveGameStore* saves = jasperengine::savegame::SaveGameStore::existing())
             saves->fileSystemSynced(static_cast<uint64_t>(static_cast<uint32_t>(sync)), !failed, errName ? errName : "", err ? err : "");
+    }
+
+    // files another tab of this game stored were loaded
+    EMSCRIPTEN_KEEPALIVE
+    void jasper_web_user_data_loaded() {
+        if (jasperengine::savegame::SaveGameStore* saves = jasperengine::savegame::SaveGameStore::existing())
+            saves->filesChanged();
+        if (JasperEngineWeb::hasProjectStarted())
+            jasperengine::Engine::systemUserDataChanged();
+    }
+
+    EMSCRIPTEN_KEEPALIVE
+    void jasper_web_page_hidden() {
+        JasperEngineWeb::storeClosing();
     }
 
     // ---- SaveGame (engine/core/save/SaveGameStore.cpp)
@@ -578,14 +591,19 @@ JasperEngineWeb::JasperEngineWeb(){
 
 }
 
-void JasperEngineWeb::setEnabledIDB(bool enabledIDB){
+void JasperEngineWeb::setEnabledIDB(bool enabledIDB, bool declined){
     JasperEngineWeb::enabledIDB = enabledIDB;
+    declinedIDB = declined;
     // the restore from IndexedDB is over, whether it worked or not
     JasperEngineWeb::loadedIDB = true;
 }
 
 bool JasperEngineWeb::isUserDataLoaded(){
     return loadedIDB;
+}
+
+bool JasperEngineWeb::isUserDataKept(){
+    return !declinedIDB;
 }
 
 int JasperEngineWeb::getScreenWidth(){
@@ -710,20 +728,27 @@ int JasperEngineWeb::init(int argc, char **argv){
 
     syncDueTime = 0.0;
     enabledIDB = false;
+    declinedIDB = false;
     loadedIDB = false;
     EM_ASM(
 		FS.mkdir('/datafs');
 		FS.mount(IDBFS, {}, '/datafs');
-		FS.syncfs(true, function(err) {
-			ccall('syncfs_enable_callback', null, ['string'], [err ? err.message : ""]);
-		});
 	);
+    // user_data.js restores and stores the folder: tabs of one site keep each other's files
+    EM_ASM({
+        Module.jasperengineUserData.restore(UTF8ToString($0), function() {
+            ccall('jasper_web_user_data_loaded', null);
+        }, function(err) {
+            ccall('syncfs_enable_callback', null, ['string', 'number'], [err ? (err.message || String(err)) : "", err && err.declined ? 1 : 0]);
+        });
+    }, jasperengine::platformConfig().storageId.c_str());
+    // the page closes without another frame: what is not stored yet goes now
+    EM_ASM(window.addEventListener('pagehide', function() { ccall('jasper_web_page_hidden', null); }););
 
     // the project (main.lua, init(): the first scene) starts once the saved files are restored
     // (renderLoop), so its init reads them
     jasperengine::Engine::systemInit(argc, argv, new JasperEngineWeb(), false);
     projectStarted = false;
-    startTime = emscripten_get_now();
 
     jasper_ime_create();
     jasper_safe_area_create();
@@ -844,9 +869,10 @@ EM_BOOL JasperEngineWeb::visibility_callback(int eventType, const EmscriptenVisi
     if (projectStarted && !pageHidden)
         jasperengine::Engine::systemVisibilityChanged(true);
 
-    // A hidden tab may be closed without another frame: files written in the last half second
-    // (and the settings the pause saved) go to IndexedDB now
-    if (pageHidden && syncDueTime > 0.0)
+    // a hidden tab may be closed without another frame; a tab shown again has what others stored
+    if (pageHidden)
+        storeClosing();
+    else if (enabledIDB)
         syncFileSystemNow();
 
     return EM_FALSE;
@@ -985,10 +1011,17 @@ bool JasperEngineWeb::flushFileSystem(){
     if (enabledIDB)
         syncFileSystemNow();
 
-    return true;
+    return !declinedIDB;
 }
 
-void JasperEngineWeb::syncFileSystemNow(){
+// The page is hidden or closing: files written in the last half second (and the settings the pause
+// saved), or a store still on its way, go to IndexedDB without waiting for an answer
+void JasperEngineWeb::storeClosing(){
+    if (enabledIDB && (syncDueTime > 0.0 || EM_ASM_INT({ return Module.jasperengineUserData.busy() ? 1 : 0; })))
+        syncFileSystemNow(true);
+}
+
+void JasperEngineWeb::syncFileSystemNow(bool closing){
     syncDueTime = 0.0;
 
     // each sync numbered: SaveGame confirms a write only by a sync that started after it landed
@@ -999,11 +1032,12 @@ void JasperEngineWeb::syncFileSystemNow(){
 
     EM_ASM({
         var sync = $0;
-        FS.syncfs(function(err) {
+        var userData = Module.jasperengineUserData;
+        ($1 ? userData.storeClosing : userData.store)(function(err) {
             ccall('syncfs_callback', null, ['number', 'string', 'string'],
                   [sync, err ? (err.name || "Error") : "", err ? (err.message || err.name || String(err)) : ""]);
         });
-    }, static_cast<int>(sync));
+    }, static_cast<int>(sync), closing ? 1 : 0);
 }
 
 EM_JS_DEPS(jasper_device, "$stringToNewUTF8,$GL");
@@ -1160,13 +1194,10 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
         return EM_TRUE;
 
     if (!projectStarted){
-        // IndexedDB answers in a few milliseconds; a browser that never does (storage
-        // blocked) must not keep the game from starting
-        const bool timedOut = emscripten_get_now() - startTime >= 3000.0;
-        if (!loadedIDB && !timedOut)
-            return EM_TRUE;
+        // IndexedDB answers in a few milliseconds; however long it takes, a game that started without
+        // the saves would be a new player's. user_data.js shows the wait and lets the player end it
         if (!loadedIDB)
-            jasperengine::Log::warn("user data not restored after 3 s; saves may be missing");
+            return EM_TRUE;
         projectStarted = true;
         // the canvas's size: the scripts' init sees the first frame's layout
         jasperengine::Engine::setStartScreenSize(screenWidth, screenHeight);
@@ -1626,7 +1657,8 @@ int JasperEngineWeb::jasperengine_gamepad_button(int button){
 // into the new one once ("<storageId>/\u0001jasperengine:v2"), so "" is a value like any other.
 // Typed values use System's text format (the getters and setters of the base class).
 // localStorage is synchronous: there is nothing to save. It can throw (storage disabled, quota):
-// a read then gives the default and a failed write is logged once.
+// a read then gives the default and a failed write is logged once. In a session the player chose to
+// play without the saves, the settings are a copy in memory: they are read and set, and nothing is stored.
 
 // the JS library functions the store uses (stringToNewUTF8 brings malloc in)
 EM_JS_DEPS(jasper_user_settings, "$UTF8ToString,$stringToNewUTF8,$lengthBytesUTF8");
@@ -1636,7 +1668,25 @@ EM_JS(void, jasper_settings_install, (), {
     var SOH = String.fromCharCode(1);
     var TOMBSTONE = SOH + "jasperengine:deleted";
     var migrated = {};
-    function storage() { try { return window.localStorage; } catch (e) { return null; } }
+    var session = null;
+    function inMemory(ls) {
+        var values = new Map();
+        for (var i = 0; ls && i < ls.length; i++) values.set(ls.key(i), ls.getItem(ls.key(i)));
+        return {
+            get length() { return values.size; },
+            key: function(i) { return Array.from(values.keys())[i]; },
+            getItem: function(k) { return values.has(k) ? values.get(k) : null; },
+            setItem: function(k, value) { values.set(k, value); },
+            removeItem: function(k) { values.delete(k); }
+        };
+    }
+    function storage() {
+        if (session) return session;
+        var ls = null;
+        try { ls = window.localStorage; } catch (e) {}
+        if (Module.jasperengineUserData.declined()) return session = inMemory(ls);
+        return ls;
+    }
     function marker(id, name) { return id + "/" + SOH + "jasperengine:" + name; }
     function migrate(ls, id) {
         if (migrated[id]) return;
