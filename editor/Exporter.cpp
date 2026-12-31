@@ -5577,7 +5577,8 @@ bool editor::Exporter::cookDialogue(const fs::path& source, const fs::path& dest
 }
 
 void editor::Exporter::reportUnshippedShaders() {
-    if (bundleCook) return;
+    // a bundle cooked alone holds no game (the build it ships in says it for base and its bundles together)
+    if (bundleCook && bundleCook->bundleOnly) return;
     // what ships decides, not Runtime Shader Compilation: a prebuilt player or engine library can hold the
     // compiler with the setting off, and Strip Engine Code leaves it out of a game no script of which needs it
     const std::vector<std::string> modules = player ? player->features : compiledModules();

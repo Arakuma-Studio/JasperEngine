@@ -244,14 +244,21 @@ async def test_script_made_variants_warn_without_runtime_shaders(ed: Editor):
 
     # What the build says follows the compiler in the game, not the setting. With it the player's device compiles
     # what the build lacks (a note, each part with its own way out); without it an excluded variant is never made
-    # (red control: no word on it with the setting off, and the note's promise to a game without the compiler)
+    # (red control: no word on it with the setting off, and the note's promise to a game without the compiler).
+    # With a bundle signing key the base is cooked with its bundles, after each of them alone: still said, once
+    # (red control: nothing said)
     listed = (await ed.call("get_build_info", include_shaders=True))["shaders"]
     excluded = next(s for s in listed if s["from_scenes"] and s["name"].lower().startswith("mesh"))
     await install_stand_in_runtime(ed, "lite3d")
     lite = ed.scratch.root / "player-shaders-lite3d"
     for name, enabled, script, exclude, compiler in (("scripts", True, True, False, True), ("excluded", True, False, True, True),
                                                      ("both", True, True, True, True), ("off", False, False, True, False),
-                                                     ("stripped", True, False, True, False)):
+                                                     ("stripped", True, False, True, False),
+                                                     ("signed", True, True, True, True), ("signed-off", False, True, True, False)):
+        if name == "signed":
+            made = await asyncio.to_thread(subprocess.run, harness.editor_command() + ["bundle", "create-key", "--project", str(ed.project),
+                                           "--secret", str(ed.scratch.root / "bundle.key")], capture_output=True, text=True, timeout=120)
+            ed.check_eq(made.returncode, 0, f"bundle create-key: {made.stderr[-400:]}")
         await ed.call("set_project_settings", values={"graphics.runtime_shaders": enabled})
         await ed.call("write_file", path="Hud.lua", content=HUD if script else "return {}\n")
         await ed.call("edit_build_shaders", **{"exclude" if exclude else "remove": [excluded["key"]]})
@@ -260,14 +267,16 @@ async def test_script_made_variants_warn_without_runtime_shaders(ed: Editor):
         else:
             job = await source_export(ed, ed.scratch.root / f"export-shaders-{name}")
         ed.check_eq(job["status"], "succeeded", f"{name}: {job.get('message')}")
-        note = next((n for n in job["result"].get("notes", []) if "device compiles" in n), "")
-        warned = {w["code"]: w["message"] for w in job["result"]["warnings"]}
+        notes = [n for n in job["result"].get("notes", []) if "device compiles" in n]
+        warned = [w for w in job["result"]["warnings"] if w["code"] in ("W-SHADER-EXCLUDED", code)]
         said = f"{name}: notes {job['result'].get('notes')}, warnings {warned}"
-        ed.check_eq(bool(note), compiler, said)
-        ed.check_eq("Hud.lua" in note and "warm-up list" in note, script, said)
+        ed.check_eq(len(notes), int(compiler), said)
+        ed.check_eq([w["code"] for w in warned], [] if compiler else ["W-SHADER-EXCLUDED"] * exclude + [code] * script, said)
+        note = "".join(notes)
+        ed.check_eq("Hud.lua" in note and "warm-up list" in note, script and compiler, said)
         ed.check_eq(excluded["name"] in note and "remove the exclusion" in note, exclude and compiler, said)
-        ed.check_eq(excluded["name"] in warned.get("W-SHADER-EXCLUDED", ""), not compiler, said)
-        ed.check(code not in warned, said)
+        ed.check(compiler or excluded["name"] in warned[0]["message"], said)
+    (ed.project / "EditorSettings" / "BundleSigning.yaml").unlink()
     await ed.call("edit_build_shaders", remove=[excluded["key"]])
     await ed.call("set_project_settings", values={"graphics.runtime_shaders": False})
     (ed.project / "Hud.lua").unlink()
