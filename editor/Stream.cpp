@@ -3705,8 +3705,13 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         const YAML::Node shaderCreationNode = reflect::encode(reflect::shaderCreationStruct(), &project->shaders().getShaderCreationSettings(), reflect::EncodeContext{});
         if (shaderCreationNode.IsMap() && shaderCreationNode.size()) root["shaderCreation"] = shaderCreationNode;
         // Player > Saved Data: the values away from their defaults, by its reflection table
-        const YAML::Node saveGameNode = reflect::encode(reflect::saveGameSettingsStruct(), &project->settings().getSaveGameSettings(), reflect::EncodeContext{});
+        YAML::Node saveGameNode = reflect::encode(reflect::saveGameSettingsStruct(), &project->settings().getSaveGameSettings(), reflect::EncodeContext{});
         if (saveGameNode.IsMap() && saveGameNode.size()) root["saveGame"] = saveGameNode;
+        // keys of their own at the root, not in saveGame: an editor from before them keeps the root keys it does not
+        // know when it saves (DocumentFiles::overlayUnknownRootKeys), and without the folder's name a renamed game
+        // would lose its players' saves
+        if (!project->settings().getSaveFolderId().empty()) root["saveFolder"] = project->settings().getSaveFolderId();
+        if (project->settings().isSaveFolderFromName()) root["saveFolderFromName"] = true;
     }
 
     {
@@ -5027,6 +5032,13 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         }
         // a project without the node (older ones) gets the defaults
         project->settings().setSaveGameSettings(saveGame);
+        std::string saveFolder = node["saveFolder"] ? node["saveFolder"].as<std::string>("") : std::string();
+        if (!saveFolder.empty() && !isSaveFolderId(saveFolder)) {
+            Out::warning("project.yaml: saveFolder \"%s\" is no folder name (letters, digits, . - _) and is not used: set Project Settings > Player > "
+                         "Saved Data > Save Folder", saveFolder.c_str());
+            saveFolder.clear();
+        }
+        project->settings().setSaveFolderId(saveFolder, node["saveFolderFromName"] && node["saveFolderFromName"].as<bool>(false));
     }
 
     project->settings().setNavigationSettings(decodeNavigationProjectSettings(node["navigation"]));

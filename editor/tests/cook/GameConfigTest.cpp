@@ -9,6 +9,7 @@
 #include <gtest/gtest.h>
 
 #include "Engine.h"
+#include "Exporter.h"
 #include "Scene.h"
 #include "manager/SceneManager.h"
 #include "Project.h"
@@ -260,6 +261,32 @@ TEST(GameConfig, EveryPlayerConfigFieldIsFilledByTheExport) {
     for (const std::string& field : fields)
         EXPECT_TRUE(std::regex_search(exporters, std::regex("\\bgame\\." + field + "(\\.push_back\\(|(\\.\\w+|\\[[^\\]]+\\])*\\s*=[^=])")))
             << "PlayerConfig::" << field << " is filled by neither makeGameConfig nor Exporter::fillGameConfig";
+}
+
+// The per-user data folder of a desktop game has one name whatever built it: game.json carries the one a
+// Compile build has built in, for a prebuilt player to find its saves. The web's saves keep their own name
+TEST(GameConfig, NamesTheDataFolderACompiledBuildUses) {
+    Project project;
+    editor::cook::GameConfigTarget target;
+    target.fallbackName = "game";
+    const auto check = [&](const std::string& id, const std::string& web) {
+        const player::PlayerConfig game = throughJson(editor::cook::makeGameConfig(project, target));
+        EXPECT_EQ(game.userDataId, id);
+        EXPECT_EQ(game.userDataId, editor::Exporter::desktopDataIdentifier(project, project.getName()));
+        EXPECT_EQ(game.storageId, web);
+    };
+    project.setName("My Game");
+    check("My_20Game", "My_Game");
+    project.setName("\xE5\x86\x92\xE9\x99\xBA");
+    check("_E5_86_92_E9_99_BA", "var");
+    project.setName("My Game");
+    project.settings().getApplicationSettings().identifier = "com.studio.my-game";
+    check("com.studio.my-game", "My_Game");
+    // a game.json of an older editor names none
+    player::PlayerConfig older;
+    std::string error;
+    ASSERT_TRUE(player::PlayerConfig::parse(R"({"schemaVersion":2,"name":"My Game"})", older, error)) << error;
+    EXPECT_EQ(older.userDataId, "");
 }
 
 // script-debugging R16 (AC6): Debug Draw and Log Events reach a game; their defaults are not written

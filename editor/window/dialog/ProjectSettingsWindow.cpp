@@ -23,6 +23,7 @@
 #include "settings/SettingsRegistry.h"
 #include "reflect/Reflect.h"
 #include "command/type/ShaderCreationSettingsCmd.h"
+#include "command/type/SaveFolderCmd.h"
 #include "command/type/SaveGameSettingsCmd.h"
 #include "texture/TextureCookReport.h"
 #include "util/FileDialogs.h"
@@ -1439,6 +1440,9 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_threading = project->settings().getThreadingSettings();
     m_shaderCreation = project->shaders().getShaderCreationSettings();
     m_saveGame = project->settings().getSaveGameSettings();
+    m_saveFolderShown = project->settings().getSaveFolderId();
+    m_keepSaveFolder = false;
+    snprintf(m_saveFolderBuffer, sizeof(m_saveFolderBuffer), "%s", m_saveFolderShown.c_str());
     m_htmlUiRender = project->settings().getHtmlUiRenderSettings();
     m_drawSubmission = project->settings().getDrawSubmissionSettings();
     m_transitions = project->settings().getTransitionDefaults();
@@ -2177,6 +2181,22 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 ImGui::InputInt((std::string("##") + field.name).c_str(), &value);
                 value = std::clamp(value, static_cast<int>(field.min), static_cast<int>(field.max));
                 endSettingsRow(field.tooltip ? field.tooltip : "");
+            }
+            if (settingsui::beginRow("player.saved_data.save_folder")) {
+                projectBeginSettingsRow("Save Folder");
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                ImGui::InputTextWithHint("##SaveFolder", Exporter::desktopDataIdentifier(*m_project, m_project->getName()).c_str(),
+                                         m_saveFolderBuffer, sizeof(m_saveFolderBuffer));
+                endSettingsRow("Name of the folder in each player's user data where compiled desktop builds save. The first desktop build stores it, and it stays when the "
+                               "identifier or the name changes. A change after a release leaves the players' saves in the old folder.");
+                if (m_saveFolderBuffer[0] && !isSaveFolderId(m_saveFolderBuffer)) {
+                    textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "Use letters, digits, . - and _ only.");
+                } else if (m_saveFolderShown == m_saveFolderBuffer && !m_keepSaveFolder) {
+                    if (const std::string notice = Exporter::saveFolderNotice(*m_project); !notice.empty()) {
+                        textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), notice.c_str());
+                        if (ImGui::Button("Keep This Folder")) m_keepSaveFolder = true;
+                    }
+                }
             }
             ImGui::EndTable();
         }
@@ -7896,6 +7916,12 @@ bool ProjectSettingsWindow::applySettings() {
     // undoable: the budget and warm draws apply to the editor at once
     if (m_saveGame != m_project->settings().getSaveGameSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new SaveGameSettingsCmd(m_project, m_saveGame));
+    }
+    // (no row edited: one a build stored since the window opened stays)
+    if ((m_keepSaveFolder || m_saveFolderShown != m_saveFolderBuffer) && (!m_saveFolderBuffer[0] || isSaveFolderId(m_saveFolderBuffer))) {
+        m_project->getProjectCommandHistory()->addCommand(new SaveFolderCmd(m_project, m_saveFolderBuffer));
+        m_saveFolderShown = m_saveFolderBuffer;
+        m_keepSaveFolder = false;
     }
     if (m_shaderCreation != m_project->shaders().getShaderCreationSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new ShaderCreationSettingsCmd(m_project, m_shaderCreation));

@@ -6,6 +6,7 @@
 
 #include "Engine.h"
 #include "Log.h"
+#include "PlatformConfig.h"
 #include "io/AssetIOService.h"
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
@@ -417,6 +418,36 @@ TEST_F(SaveGameStoreTest, TooLargeNamesTheNamespaces){
                              "quests 0.3 MiB, inventory 0.2 MiB. Split the data into more slots or save less.");
     store.unload();
     EXPECT_NE(readJson("slot1", "inventory").find("not_found"), std::string::npos) << "nothing of the refused write stays";
+}
+
+// A desktop game's slots carry its folder's id (io/UserDataHome.h), unless the game's own meta needs the room
+TEST_F(SaveGameStoreTest, SlotsNameTheirGame){
+    const std::string idBefore = platformConfig().userDataId;
+    const auto gameOf = [&](const std::string& slot) {
+        const std::string head = TestTempDir::read(dir / "saves" / savegame::slotFileName(slot, 1)).substr(0, savegame::MAX_HEADER_BYTES);
+        savegame::SaveFile file;
+        savegame::SaveError error;
+        savegame::SaveMetadata metadata;
+        std::string game;
+        if (savegame::parseSaveHeader(head, file, error) && savegame::splitMetadata(file.metadata, metadata)) savegame::readString(metadata.game, game);
+        return game;
+    };
+    savegame::WriteOptions full;
+    full.hasMeta = true;
+    size_t length = savegame::MAX_METADATA_BYTES;
+    platformConfig().userDataId.clear();
+    // the longest meta that is taken without an id
+    do {
+        length--;
+        full.meta = storePayload("{\"t\":\"" + std::string(length, 'x') + "\"}");
+    } while (length > 1 && !writeAndFlush("none", "{}", "main", full).ok());
+    platformConfig().userDataId = "com.studio.game";
+    EXPECT_TRUE(writeAndFlush("full", "{}", "main", full).ok());
+    EXPECT_TRUE(writeAndFlush("hero", "{}").ok());
+    platformConfig().userDataId = idBefore;
+    EXPECT_EQ(gameOf("none"), "");
+    EXPECT_EQ(gameOf("full"), "");
+    EXPECT_EQ(gameOf("hero"), "com.studio.game");
 }
 
 TEST_F(SaveGameStoreTest, RestoreWritesAGenerationAsTheNewest){
