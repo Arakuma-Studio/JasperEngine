@@ -563,6 +563,11 @@ void editor::InspectorWindow::drawFluidSimulationComponent(ComponentType cpType,
         floatRow("aspectRatio", "Aspect Ratio",
                  "Width / height of the fluid. Auto (0): the view in Screen, the Sprite or Image size in Material, else 1.",
                  0.0f, 4.0f, 0.0f, 100.0f, "%.2f", false, "Auto");
+        RowSettings fallback;
+        fallback.help = "Shown on devices that cannot run the fluid (phones and browsers without half-float render "
+                        "targets), where nothing is drawn: leave this GameObject inactive, the game activates it there. "
+                        "Scripts can ask FluidSimulation.isSupported().";
+        propertyRow(RowPropertyType::LocalEntity, cpType, "fallbackObject", "Fallback Object", sceneProject, entities, fallback);
     }
     endTable();
 

@@ -115,6 +115,12 @@ namespace jasperengine{
         void setSunraysWeight(float weight);
         float getSunraysWeight() const;
 
+        // false: this device cannot run fluids (no half-float render targets); nothing is drawn
+        static bool isSupported();
+        // a GameObject activated by the running game where fluids are not supported (NULL_ENTITY: none)
+        void setFallbackObject(Entity fallbackObject);
+        Entity getFallbackObject() const;
+
         // a splat at the next step, also while paused (fluid coordinates, Pavel's force, HDR
         // colour; radius 0: the component's splatRadius). A fluid that does not run (disabled,
         // inactive) keeps the latest FLUID_MAX_PENDING_SPLATS (1024), the oldest dropped

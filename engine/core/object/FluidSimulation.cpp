@@ -378,6 +378,18 @@ void FluidSimulation::setBackColor(const float r, const float g, const float b){
     setBackColor(Vector3(r, g, b));
 }
 
+bool FluidSimulation::isSupported(){
+    return FluidSimulator::isSupported();
+}
+
+void FluidSimulation::setFallbackObject(Entity value){
+    getComponent().fallbackObject = value;
+}
+
+Entity FluidSimulation::getFallbackObject() const{
+    return getComponent().fallbackObject;
+}
+
 void FluidSimulation::splat(Vector2 position, Vector2 velocity, Vector3 color, float radius){
     if (!checkFinite("splat position", position) || !checkFinite("splat velocity", velocity)) return;
     if (!checkNonNegative("splat color", color) || !checkNonNegative("splat radius", radius)) return;

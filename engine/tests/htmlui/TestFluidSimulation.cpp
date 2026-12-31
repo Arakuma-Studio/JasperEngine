@@ -307,6 +307,41 @@ TEST_F(FluidSimulationTest, ClonesRemapEveryTextureSlot){
 }
 
 
+// a device without half-float targets runs no fluid: the running game activates the Fallback Object,
+// once; edit mode (the system paused) never does, nor a device that runs fluids
+TEST_F(FluidSimulationTest, FallbackObjectShowsWhereFluidsCannotRun){
+    FluidSimulation fluid(scene.get());
+    GameObject still(scene.get());
+    still.setActive(false);
+    fluid.setFallbackObject(still.getEntity());
+    const std::shared_ptr<FluidSystem> system = scene->getSystem<FluidSystem>();
+
+    system->update(1.0 / 60.0);
+    EXPECT_TRUE(FluidSimulation::isSupported());
+    EXPECT_FALSE(still.isActive()) << "shown on a device that runs the fluid";
+
+    FluidSimulator::setDisabledFeaturesForTesting(FLUID_TEST_NO_FLOAT_TARGETS);
+    EXPECT_FALSE(FluidSimulation::isSupported());
+    system->setPaused(true);
+    system->update(1.0 / 60.0);
+    EXPECT_FALSE(still.isActive()) << "edit mode changed the scene";
+    system->setPaused(false);
+    system->update(1.0 / 60.0);
+    EXPECT_TRUE(still.isActive()) << "nothing is shown in the fluid's place";
+    still.setActive(false);
+    system->update(1.0 / 60.0);
+    EXPECT_FALSE(still.isActive()) << "a script could not hide it";
+    FluidSimulator::setDisabledFeaturesForTesting(0);
+
+    // a copy of both shows the copy's
+    fluid.addChild(&still);
+    std::unordered_map<Entity, Entity> map;
+    std::vector<Entity> copies = EntityCloner::clone(scene.get(), EntityCloner::collectHierarchy(scene.get(), fluid.getEntity()), scene.get(), NULL_ENTITY, &map);
+    EXPECT_EQ(scene->getComponent<FluidSimulationComponent>(map[fluid.getEntity()]).fallbackObject, map[still.getEntity()]);
+    for (auto it = copies.rbegin(); it != copies.rend(); ++it)
+        scene->destroyEntity(*it);
+}
+
 TEST_F(FluidSimulationTest, QueuesAreBounded){
     // a disabled fluid while a script splats every frame keeps the latest splats only
     FluidSimulation fluid(scene.get());

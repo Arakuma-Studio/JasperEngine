@@ -1495,6 +1495,7 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .addProperty("sunrays", &FluidSimulationComponent::sunrays, &FluidSimulationComponent::sunrays)
         .addProperty("sunraysResolution", &FluidSimulationComponent::sunraysResolution, &FluidSimulationComponent::sunraysResolution)
         .addProperty("sunraysWeight", &FluidSimulationComponent::sunraysWeight, &FluidSimulationComponent::sunraysWeight)
+        .addProperty("fallbackObject", &FluidSimulationComponent::fallbackObject, &FluidSimulationComponent::fallbackObject)
         .addProperty("pendingSteps", &FluidSimulationComponent::pendingSteps)
         .addProperty("needReset", &FluidSimulationComponent::needReset, &FluidSimulationComponent::needReset)
         .addProperty("revision", &FluidSimulationComponent::revision)
