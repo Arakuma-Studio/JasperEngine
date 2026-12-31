@@ -892,6 +892,8 @@ namespace jasperengine{
 		void setRootMotion(Entity entity, const Vector3& worldVelocity, float yawRate);
 		// the kinematic body a CharacterController with detectCollisions puts in the world
 		bool isCharacterInnerBody(const JPH::BodyID& body) const;
+		// a contact of a character's inner body with the ground under its feet that carries it
+		bool isCarriedCharacterContact(const JPH::BodyID& inner, const JPH::BodyID& ground, float up) const;
 		// S96 WP-A: the WheelColliders' vehicles
 		VehicleSystem& getVehicles3D() { return *vehicles3D; }
 #endif

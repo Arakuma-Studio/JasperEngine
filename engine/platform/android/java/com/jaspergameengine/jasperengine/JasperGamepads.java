@@ -46,13 +46,15 @@ final class JasperGamepads implements InputManager.InputDeviceListener {
 			int[] ids = new int[devices.size()];
 			String[] names = new String[ids.length];
 			boolean[] controllers = new boolean[ids.length];
+			int[] vendors = new int[ids.length];
 			for (int i = 0; i < ids.length; i++) {
 				InputDevice device = devices.get(i);
 				ids[i] = device.getId();
 				names[i] = device.getName() != null ? device.getName() : "";
 				controllers[i] = isController(device);
+				vendors[i] = device.getVendorId();
 			}
-			inputDevicesNative(ids, names, controllers);
+			inputDevicesNative(ids, names, controllers, vendors);
 		} catch (RuntimeException e) {
 			Log.w(TAG, "the connected controllers could not be read: " + e);
 		}
@@ -65,5 +67,5 @@ final class JasperGamepads implements InputManager.InputDeviceListener {
 				&& device.hasKeys(KeyEvent.KEYCODE_BUTTON_A)[0];
 	}
 
-	private static native void inputDevicesNative(int[] ids, String[] names, boolean[] controllers);
+	private static native void inputDevicesNative(int[] ids, String[] names, boolean[] controllers, int[] vendors);
 }
