@@ -62,6 +62,8 @@ TEST(PlatformSupport, AnswersPerPlatform){
     EXPECT_TRUE(PlatformSupport::supports("System.requestFullscreen", Platform::Web));
     EXPECT_FALSE(PlatformSupport::supports("Screen.sleepTimeout", Platform::Linux));
     EXPECT_TRUE(PlatformSupport::supports("Screen.sleepTimeout", Platform::Web));
+    EXPECT_TRUE(PlatformSupport::supports("Engine.runInBackground", Platform::Linux));
+    EXPECT_FALSE(PlatformSupport::supports("Engine.runInBackground", Platform::Android)) << "a phone always pauses";
     EXPECT_FALSE(PlatformSupport::supports("io.popen", Platform::Android));
     EXPECT_TRUE(PlatformSupport::supports("System.getLocale", Platform::Android)) << "what is not listed works everywhere";
     EXPECT_EQ(PlatformSupport::find("setMousePosition"), nullptr) << "Engine's, so it needs its class";

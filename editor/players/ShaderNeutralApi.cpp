@@ -223,7 +223,7 @@ const std::map<std::string, std::set<std::string>>& ShaderNeutralApi::mixedClass
             "ignoreEventsHandledByUI", "updateTime", "interpolationAlpha", "mouseCursor", "mouseMode",
             "platform", "graphicBackend", "openGL", "framerate", "deltatime", "systemTime", "timeScale",
             "fixedDeltatime", "gameTime", "frameCount", "asyncLoading", "onViewLoaded", "onCanvasChanged",
-            "onViewDestroyed", "onDraw", "onUpdate", "onFixedUpdate", "onPostUpdate", "onPause", "onResume",
+            "onViewDestroyed", "onDraw", "onUpdate", "onFixedUpdate", "onPostUpdate", "onPause", "onResume", "runInBackground",
             "onShutdown", "onSceneLoaded", "onTouchStart", "onTouchEnd", "onTouchMove", "onTouchCancel",
             "onMouseDown", "onMouseUp", "onMouseScroll", "onMouseMove", "onMouseEnter", "onMouseLeave",
             "onKeyDown", "onKeyUp", "onCharInput", "onGamepadConnect", "onGamepadDisconnect",

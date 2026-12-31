@@ -33,6 +33,7 @@
 #include "audio/SoundEventDocument.h"
 #include "dataasset/DataAssets.h"
 #include "util/ProjectChecks.h"
+#include "util/ScreenShapes.h"
 
 #include "audio/AudioCredits.h"
 #include "audio/AudioImport.h"
@@ -49,7 +50,6 @@
 #include "util/ExportFeatureScan.h"
 #include "yaml-cpp/yaml.h"
 #include "cook/TerrainWorldCooker.h"
-#include "terrainworld/TerrainWorldFiles.h"
 #include "util/Util.h"
 #include <regex>
 #include "util/NativeExportAndroid.h"
@@ -1928,6 +1928,11 @@ fs::path editor::Exporter::getAssetsSourceDir() const {
     return fs::weakly_canonical(assetsSrc, ec);
 }
 
+fs::path editor::Exporter::walkedProjectRoot() const {
+    std::error_code ec;
+    return exportfiles::longPath(fs::weakly_canonical(project->getProjectPath(), ec));
+}
+
 std::string editor::Exporter::getAppName() const {
     if (!fixedAppName.empty()) return fixedAppName;   // fixed at the start of the export
     if (!project || project->getName().empty()) {
@@ -3075,6 +3080,24 @@ bool editor::Exporter::waitForAssetIdentities() {
     return true;
 }
 
+void editor::Exporter::warnScreenShapes() {
+    const std::vector<std::string> platforms = exportPlatformNames();
+    const bool phones = std::any_of(platforms.begin(), platforms.end(), [](const std::string& name) { return name == "android" || name == "ios"; });
+    // A phone, a tablet or a browser on one has these shapes: its players meet UI that is off the screen. On a
+    // computer few do, and what a cutout covers is still on the screen: a note
+    const bool handheld = platforms.size() == 1 && (phones || platforms.front() == "web");
+    for (SceneProject& sceneProject : project->getScenes()) {
+        if (!sceneProject.scene || !sceneProject.inBuild || !shipsScene(sceneProject.id)) continue;
+        const std::vector<screenshapes::Problem> problems = screenshapes::check(project, &sceneProject, phones);
+        if (problems.empty()) continue;
+        const std::string text = screenshapes::summary(sceneProject, problems);
+        if (handheld && std::any_of(problems.begin(), problems.end(), [](const screenshapes::Problem& problem) { return problem.outside(); }))
+            warn("W-UI-SCREEN-SHAPES", text);
+        else
+            note(text);
+    }
+}
+
 bool editor::Exporter::loadAndCookAllScenes() {
     setProgress("Cooking scenes...", 0.1f);
     holdForTest();
@@ -3223,6 +3246,9 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     imported = false;
                 }
             }
+            // the UI on other screens than the canvas's shape; after the cook, which reads the layouts it
+            // tries and puts back
+            if (imported) warnScreenShapes();
             // the C++ scripts the build compiles (scene_scripts.cpp)
             buildCppScripts = project->scripts().getBuildCppScripts();
 
@@ -4984,7 +5010,8 @@ bool editor::Exporter::copyAssets() {
         Out::info("The assets folder %s does not exist: the build ships no assets", FileUtils::pathToGenericUtf8(assetsSrc).c_str());
         return copyImportedAssets(assetsDst);
     }
-    const fs::path nativePluginsRoot = NativePlugins::root(project->getProjectPath()).lexically_normal();
+    const fs::path walkedProject = walkedProjectRoot();
+    const fs::path nativePluginsRoot = NativePlugins::root(walkedProject).lexically_normal();
     const std::string filterPrefix = contentFilter.empty() ? std::string() : filterPrefixOf(assetsSrc);
 
     // build-size-tools R2: what is not shipped as itself, with its bytes (a folder: each file in it)
@@ -5148,21 +5175,28 @@ bool editor::Exporter::copyAssets() {
         }
 
         // The native plugins' sources and SDKs go into the platform projects (copyNativePlugins)
-        if (!NativePlugins::platformOf(project->getProjectPath(), entry.path()).empty() ||
+        if (!NativePlugins::platformOf(walkedProject, entry.path()).empty() ||
                 entry.path().lexically_normal() == nativePluginsRoot) {
-            return TreeStep::Skip;
+            // (an export of an older editor on Windows copied them here)
+            removeAllNoFollow(assetsDst / relPath, ec);
+            if (!ec) return TreeStep::Skip;
+            setError("Failed to remove " + FileUtils::pathToGenericUtf8(assetsDst / relPath) + ": " + ec.message());
+            return stop();
         }
 
         // T4 R53: a Terrain World ships cooked (world.bin, overview.jtile, its tiles at level 19)
         if (isDirectory && AssetTypes::isFolderAsset(entry.path().filename().string())) {
-            if (!checkTerrainWorldTileSize(entry.path(), relPath.generic_string())) return stop();
+            const TerrainWorldWebLimits webLimits = config.mode == ExportMode::Web ? TerrainWorldWebLimits::Refuse
+                : config.mode == ExportMode::Player && config.platform == BuildPlatform::Web ? TerrainWorldWebLimits::Warn : TerrainWorldWebLimits::None;
             TerrainWorldCookReport report;
             std::string why;
-            if (!TerrainWorldCooker::cook(entry.path(), assetsDst / relPath, config.mode == ExportMode::Web, report, why)) {
+            if (!TerrainWorldCooker::cook(entry.path(), assetsDst / relPath, webLimits, report, why)) {
                 setError("Cannot export " + relPath.generic_string() + ": " + why);
                 return stop();
             }
             for (const std::string& warning : report.warnings) Out::warning("%s: %s", relPath.generic_string().c_str(), warning.c_str());
+            for (const std::string& limit : report.webLimits)
+                warn("W-TERRAIN-WORLD-WEB-LIMIT", relPath.generic_string() + ": " + limit + ". This build goes on; the compiled web build refuses such a world.");
             return TreeStep::Skip;
         }
 
@@ -5228,7 +5262,7 @@ bool editor::Exporter::copyAssets() {
 
         // Skip Lua sources already shipped in the lua tree, and editor scripts
         if (isLuaSourceFile(entry.path()) && luaCopiedSources.count(real)) return TreeStep::Skip;
-        if (isLuaSourceFile(entry.path()) && EditorScripts::isEditorOnlyScript(entry.path(), project->getProjectPath())) return TreeStep::Skip;
+        if (isLuaSourceFile(entry.path()) && EditorScripts::isEditorOnlyScript(entry.path(), walkedProject)) return removeStale(assetsDst / relPath) ? TreeStep::Skip : stop();
 
         // A different file at a path the lua tree already has: Android merges both trees
         // into one assets root and fails on the duplicate, so only one of them can ship.
@@ -5688,51 +5722,6 @@ void editor::Exporter::warnLeftOutReferences(const fs::path& shippedAssets) {
     for (const std::string& message : references.warnings()) warn("W-LEFT-OUT-REFERENCE", message);
 }
 
-bool editor::Exporter::checkTerrainWorldTileSize(const fs::path& folder, const std::string& assetsRelative) {
-    terraincore::WorldManifest manifest;
-    std::string error;
-    if (!readWorldManifest(folder, manifest, error)) {
-        setError("Cannot export " + assetsRelative + ": " + error);
-        return false;
-    }
-    std::vector<BuildPlatform> targets = {config.mode == ExportMode::Player ? config.platform
-                                        : config.mode == ExportMode::Web ? BuildPlatform::Web : hostBuildPlatform()};
-    // a source project opens on every platform
-    if (config.mode == ExportMode::SourceCode)
-        targets = {BuildPlatform::Windows, BuildPlatform::Linux, BuildPlatform::MacOS, BuildPlatform::Android, BuildPlatform::IOS, BuildPlatform::Web};
-    const std::vector<BuildPlatform> refused = terrainWorldRefusedBy(manifest.lattice.tileQuads, targets);
-    if (refused.empty()) return true;
-    std::string limits;
-    int fits = manifest.lattice.tileQuads;
-    for (BuildPlatform platform : refused) {
-        const int most = terrainWorldMaxTileQuads(platform);
-        fits = std::min(fits, most);
-        limits += (limits.empty() ? "" : ", ") + std::to_string(most) + " on " + buildPlatformName(platform);
-    }
-    const std::string problem = "Terrain World " + assetsRelative + " has tiles of " + std::to_string(manifest.lattice.tileQuads) +
-                                " quads a side, and a game takes at most " + limits + ": there it does not start, with no ground and no collision";
-    const std::string fix = "A world's Tile Size is set when it is made: make it again with " + std::to_string(fits) +
-                            " or less (Create Terrain World, or Convert to Terrain World on its Terrain)";
-    if (config.mode != ExportMode::SourceCode && cookedContentNames(assetsRelative)) {
-        setError("Cannot export: " + problem + ". " + fix + ", or leave the scenes and prefabs that use it out of this build.");
-        return false;
-    }
-    warn("W-TERRAIN-WORLD-TILE-SIZE", problem + (config.mode == ExportMode::SourceCode ? ". " : ". No scene or prefab of this build uses it; a script that loads it there gets no ground. ") + fix + ".");
-    return true;
-}
-
-bool editor::Exporter::cookedContentNames(const std::string& assetsRelative) const {
-    for (const cook::CookedFileBytes& file : cookedFiles) {
-        const bool scene = file.relativePath.rfind("scenes/", 0) == 0;
-        if (!scene && file.relativePath.rfind("prefabs/", 0) != 0) continue;
-        ::jasperengine::cook::CookedFile cooked;
-        std::string error;
-        if (!cooked.parse(file.bytes, scene ? ::jasperengine::cook::SCENE_MAGIC : ::jasperengine::cook::PREFAB_MAGIC, error)) return true;
-        if (std::find(cooked.strings.begin(), cooked.strings.end(), assetsRelative) != cooked.strings.end()) return true;
-    }
-    return false;
-}
-
 void editor::Exporter::warnAssetNameSpelling() {
     std::vector<std::pair<std::string, std::vector<std::string>>> cooked;
     for (const cook::CookedFileBytes& file : cookedFiles) {
@@ -5900,6 +5889,7 @@ bool editor::Exporter::copyLua() {
     // same path; Android merges both trees into one and fails the build on duplicates.
     const bool luaRootIsAssetsRoot = (luaSrc == getAssetsSourceDir());
     const std::string luaRoot = project->getAssetRoots().luaDir;
+    const fs::path walkedProject = walkedProjectRoot();
 
     const std::string filterPrefix = contentFilter.empty() ? std::string() : filterPrefixOf(luaSrc);
     bool failed = false;
@@ -5912,8 +5902,13 @@ bool editor::Exporter::copyLua() {
         if (isDirectory) return TreeStep::Enter;
 
         std::error_code ec;
-        if (!entry.is_regular_file(ec) || !luaTreeTakes(entry.path(), relPath, project->getProjectPath(), luaRootIsProjectRoot, luaRootIsAssetsRoot))
-            return TreeStep::Skip;
+        if (!entry.is_regular_file(ec)) return TreeStep::Skip;
+        if (!luaTreeTakes(entry.path(), relPath, walkedProject, luaRootIsProjectRoot, luaRootIsAssetsRoot)) {
+            // (an editor script that an export of an older editor on Windows copied here)
+            if (!isLuaSourceFile(entry.path()) || removeStale(luaDst / relPath)) return TreeStep::Skip;
+            failed = true;
+            return TreeStep::Stop;
+        }
         // nor a file Exclude From Build names (S98 REQ-8; Asset Stripping keeps every Lua source)
         {
             const std::string projectRelative = luaRoot.empty() ? relPath.generic_string() : luaRoot + "/" + relPath.generic_string();

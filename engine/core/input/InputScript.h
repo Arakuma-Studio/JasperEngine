@@ -251,6 +251,7 @@ namespace jasperengine::input {
         std::function<void(bool injected)> pointerInjected;
         // app hide / show; null: Engine::systemVisibilityChanged
         std::function<std::string(bool hidden)> appHidden;
+        std::function<void(bool focused)> appFocus;
         // app view_lost / view_restored (S95 REQ-18): the running scenes' GPU objects released and
         // rebuilt; null: refused (the editor simulates the loss)
         std::function<std::string(bool lost)> appViewLost;

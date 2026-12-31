@@ -1,9 +1,10 @@
 # S108 — Shader Cost: Mali Offline Compiler in the editor, and the sRGB fix it found
 
-**Status:** Part A is implemented, the rest is a proposal. Owner decisions so far: every phase is in
-this spec, the engine shader fix (Part A) is part of it, the target GPUs have defaults that a developer can
-change (R14-R19), each user installs malioc themselves, and the editor makes that as easy as it can,
-for a person and for an agent (R20, R24, R56-R60). There is no Mali phone to test on (AC24).
+**Status:** Parts A, B and C are implemented (section 10 has what they leave to later PRs), the rest is
+a proposal. Owner decisions so far: every phase is in this spec, the engine shader fix (Part A) is part
+of it, the target GPUs have defaults that a developer can change (R14-R19), each user installs malioc
+themselves, and the editor makes that as easy as it can, for a person and for an agent (R20, R24,
+R56-R60). There is no Mali phone to test on (AC24).
 
 Labels: **[V]** measured or read in the code on 2026-12-30 (`main` at 8b5bb63f8a, malioc 2026.7),
 **[I]** inferred, to confirm while implementing.
@@ -34,9 +35,9 @@ maths they need (Part A).
 | G | Budgets, regression baseline, builds and CI | 3 |
 | H | Real devices: GPU detection, before/after timing | 3 |
 | I | Audit of the engine's other shaders | 3 |
-| J | A second GPU vendor (Adreno) | 4 |
 
 **Out of scope**
+- Adreno and other GPU vendors: Mali only, by the owner's decision.
 - Shipping malioc with the editor, or downloading it for the user (D2).
 - An optimizer inside the engine that rewrites shaders. The agent or the developer rewrites; the
   engine measures and judges.
@@ -211,9 +212,8 @@ The final code measures [V] (limiting unit's cycles, "total"):
   64 MB. An unchanged shader never runs malioc twice.
 - **R12 Jobs.** Keys resolve on the main thread. Compiling and malioc run on the Background lane with
   cancel and progress. The editor never waits for malioc to draw a frame.
-- **R13 Provider interface.** malioc sits behind `ShaderCostProvider` (find, list GPUs, analyze).
-  Every statistic has a name, a unit and a "lower is better" flag, so another vendor adds its own
-  without pretending they are Mali units.
+- **R13 A seam for the tests.** `ShaderCostProvider` (find, list GPUs, analyze) is where a test puts a
+  fake malioc in place of the real one. It is not an abstraction for other vendors.
 
 ### Part C — Target GPUs, configurable (phase 1)
 
@@ -453,14 +453,6 @@ it from Arm; the editor does everything around that.
   starting points: Lit's spill and unbounded path, HTML UI's spill, `mediump` in Lit and particles,
   and `library:sprite`. Each fix is its own PR with a `keep` verdict; none is promised here.
 
-### Part J — Another vendor (phase 4)
-
-- **R51** A time-boxed study decides between Qualcomm's Adreno Offline Compiler (user-installed, needs
-  a Qualcomm account, Windows only) and Mesa's Turnip compiler run without hardware. It answers:
-  licence, platforms, available statistics, and how close they are to a real Adreno.
-- **R52** If one is viable, it becomes a second `ShaderCostProvider`. Its GPUs join the list of R15 and
-  R32 then protects both vendors. If neither is, the result is recorded here and the phase closes.
-
 ### Cross-cutting
 
 - **R53** Editor only. No Lua API, no runtime code, no export change apart from Part A.
@@ -492,7 +484,7 @@ it from Arm; the editor does everything around that.
 ```
 editor/shadercost/
   ShaderCostTypes.h        results, statistics, findings
-  ShaderCostProvider.h     the interface (R13)
+  ShaderCostProvider.h     the seam for a fake malioc (R13)
   MaliocLocator.*          R7, R60
   MaliocSetup.*            steps per system, unpacking, the check (R56-R59)
   MaliocProvider.*         run and parse (R8-R10)
@@ -573,10 +565,6 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   and an emulator, says that no Mali was timed, and leaves the exact command to run on one.
 - **AC25** `docs/perf/shader-cost.md` exists, and the issues of R50 are linked from it.
 
-**Phase 4**
-- **AC26** The study's answer is recorded in this spec; if a provider is added, it passes AC7, AC9 and
-  AC11 with its own saved answers.
-
 ## 8. Delivery, dependencies and conflicts
 
 | PR | Contents | Depends on |
@@ -589,7 +577,6 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 | 6 | Part G: budgets, baseline, builds | 5 |
 | 7 | Part H: devices | 4 |
 | 8 | Part I: audit document and issues | 5 |
-| 9 | Part J: study, then maybe a provider | 4 |
 
 - **Merge hotspots:** `SettingsRows.cpp`, `InspectorShaderLibrary.cpp`, `mesh.frag`,
   `includes/pbr.glsl`, `tools/mcp/budget.json`, `docs/mcp/TOOLS.md`.
@@ -603,7 +590,7 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 | Risk | Default taken |
 |---|---|
 | Static cycles do not match real frame time (memory, overdraw, bandwidth) | Say "estimate" everywhere; R48 for proof |
-| A rewrite helps Mali and hurts Adreno or Apple | Prefer removing work over restructuring; the guide says so; Part J |
+| A rewrite helps Mali and hurts Adreno or Apple | Prefer removing work over restructuring; the guide says so |
 | Phone drivers differ from malioc's | Store malioc's driver version with each result |
 | 16-bit emulation fails on an editor backend (packing functions on GL 4.1, HLSL) [I] | Test first in PR 4; fall back to "unverified", never to "ok" |
 | Emulated rounding differs from a real Mali | `emulated` and `device` stay different words |
@@ -615,3 +602,9 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 
 **Open questions**
 1. Who can run AC24 on a Mali phone (a contributor, or a rented device).
+
+## 10. Deviations
+
+- **R15, R16, R46:** Project Settings has no cycle limits and no "Add From Device" until the PRs that make
+  them work, and the project file has no keys for the limits yet.
+- **R15:** a list set to exactly the defaults is stored as no key, so the project keeps following them.

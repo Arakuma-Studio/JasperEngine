@@ -27,7 +27,8 @@ private:
 
     static std::string canvas;
 
-    static int syncWaitTime;
+    // when the files written since the last store go to IndexedDB (emscripten_get_now; 0: none)
+    static double syncDueTime;
     static bool enabledIDB;
     static bool loadedIDB;
     // the project waits for the IndexedDB restore (at most 3 s from startTime, ms)

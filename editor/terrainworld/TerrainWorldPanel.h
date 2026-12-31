@@ -21,14 +21,6 @@ namespace jasperengine::editor {
     class Project;
     struct SceneProject;
 
-    // What both dialogs say of a Tile Size: the largest per platform, and the Target Platforms
-    // (ProjectSettings::targetPlatformBit) whose builds refuse this one ("" none)
-    struct TerrainWorldTileSizeNote {
-        std::string limits;
-        std::string problem;
-    };
-    TerrainWorldTileSizeNote terrainWorldTileSizeNote(int tileQuads, uint8_t targetPlatforms);
-
     class CreateTerrainWorldDialog {
     public:
         static CreateTerrainWorldDialog& instance();

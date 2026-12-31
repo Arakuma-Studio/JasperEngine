@@ -190,6 +190,7 @@
 #include "model/ModelCookQueue.h"
 #include "model/FbxImportQueue.h"
 #include "pixelart/aseprite/AsepriteEditorHooks.h"
+#include "shadercost/ShaderCostService.h"
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "pixelart/cleanup/CleanupSession.h"
 
@@ -4535,6 +4536,7 @@ void editor::App::updateHubCreation() {
             std::error_code ec;
             if (!done.info.startScene.empty() && std::filesystem::exists(start, ec)) project.openScene(start);
             AppSettings::addToRecentProjects(done.dir, true, done.name);
+            gameWindow->startNewProject();
             projectHub.close();
             hubOverTemp = false;
         });
@@ -4624,6 +4626,7 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
     // --create: File > New Project + Save Project without the dialogs
     if (project.createProjectAt(options.createDir, options.createName, &error)) {
         std::fprintf(stderr, "[mcp] created project %s at %s\n", project.getName().c_str(), options.createDir.string().c_str());
+        gameWindow->startNewProject();
         return true;
     }
     std::fprintf(stderr, "[mcp] project_unavailable: could not create the project at %s: %s\n",
@@ -7784,6 +7787,7 @@ void editor::App::closeWindow(){
 
     project.clearTrash();
 
+    shadercost::ShaderCostService::get().shutdown();   // it builds shaders
     editor::ShaderBuilder::requestShutdown();
     Backend::closeWindow();
 }

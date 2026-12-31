@@ -128,7 +128,7 @@ excluded, values}`).
 ## Scene Check
 
 `check_level` without `entity` checks the whole scene (Window > General > Scene Check for people): dead and unset
-references, missing assets, stacked duplicates (same parent, components, values, children and transform), zero scales;
-`empty_objects` when listed. `fix: ["all"]` previews, `output: true` applies as one undo step. A copy that something
+references, missing assets, stacked duplicates (same parent, components, values, children and transform), zero scales,
+UI that a 20:9, 16:9 or 4:3 screen cuts (`screen_shapes`); `empty_objects` when listed. `fix: ["all"]` previews, `output: true` applies as one undo step. A copy that something
 references, or that sits inside a prefab instance, is reported but not fixed (`cant_fix` says what to do). Rules and the
 tilemap checks: `jasper://docs/tilemaps`.

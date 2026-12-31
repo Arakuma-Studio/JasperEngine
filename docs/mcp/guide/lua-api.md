@@ -593,6 +593,7 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 | `targetFrameRate` | rw | Unity's `Application.targetFrameRate`: -1 (default) = the platform's rate (60 on mobile, every animation frame on the web, vsync-paced on desktops); desktops and the editor ignore it while `vSyncCount > 0`. Kept across scene loads |
 | `vSyncCount` | rw | Unity's `QualitySettings.vSyncCount` 0..4 (present every Nth vblank); starts from the project's VSync; mobile and web ignore it |
 | `dynamicBatching` | rw | Dynamic Batching (Project Settings > Graphics, on by default): consecutive Sprites, small meshes and UI elements that share a material draw as one draw call, the same image. Starts from the project's setting and goes back to it when Play stops (`jasper://docs/profiling`, Dynamic Batching) |
+| `runInBackground` | rw | Unity's `Application.runInBackground`, desktops only: false pauses the game while its window is out of focus or hidden, as phones and the web always do. Starts from Project Settings > Player > Run In Background (on) |
 | `isFocused` | ro | Unity's `Application.isFocused` (true at start) |
 | `isVisible` | ro | false while the window can't be seen: the game updates without drawing (true at start, always on Android and iOS) |
 | `isDevelopmentBuild` | ro | Unity's `Debug.isDebugBuild`: true in the editor's Play and in exports built with the Debug build type |
@@ -872,9 +873,10 @@ setters `setBoolForKey(k, v)`, `setIntegerForKey`, `setLongForKey`, `setFloatFor
 `setDoubleForKey`, `setStringForKey`, `setDataForKey`; `hasKey(k)`, `deleteKey(k)` (=
 `removeKey(k)`), `deleteAll()`, `save()`.
 
-- Read a key with the type you wrote it with (as in Unity): another type gives the default
-  (Android keeps the types, desktop and web store text). Getters never raise: a stored value
-  that does not read as the type asked for gives the default, with a warning once per key.
+- Read a key with the type you wrote it with. Another type converts the same on every system:
+  `true` is 1, a number is true unless it is 0, an integer loses the fraction, a string gets the
+  number's text. Getters never raise: what does not convert gives the default, with a warning
+  once per key.
 - `hasKey` is true for a stored empty string, and `getString` returns that `""`.
 - `setInt` takes an integer within 32 bits (`6 / 2` is fine, `3.5` raises "integer expected";
   larger: `UserSettings.setLongForKey`); `setString` takes a string (`Json.encode` tables).
@@ -1192,7 +1194,7 @@ end
 
 | Works on | Functions and properties |
 |---|---|
-| Windows, Linux, macOS | `System.setWindowSize`, `maximizeWindow`, `restoreWindow`, `isWindowMaximized`, `setWindowResizable`, `isWindowResizable`; `Engine.setMousePosition`; Lua's `io.popen` (an error elsewhere) and `os.execute` |
+| Windows, Linux, macOS | `System.setWindowSize`, `maximizeWindow`, `restoreWindow`, `isWindowMaximized`, `setWindowResizable`, `isWindowResizable`; `Engine.setMousePosition`, `Engine.runInBackground` (phones and the web always pause); Lua's `io.popen` (an error elsewhere) and `os.execute` |
 | those and the web | `System.requestFullscreen`, `exitFullscreen`, `isFullscreen`, `setWindowTitle`; `Engine.mouseCursor` |
 | all but iOS | `System.quit` |
 | all but Linux | `Screen.sleepTimeout` |
@@ -2093,7 +2095,7 @@ them); prefer `Time` in new code.
 | `time` | ro | game seconds since the game started (inside a fixed step, `fixedTime`); in the editor every Play starts it at 0, before the scripts' `init` (Unity) |
 | `fixedTime` | ro | sum of the fixed steps run since the game started (inside a step: the time at its start) |
 | `unscaledTime` | ro | sum of `unscaledDeltaTime` since the game started |
-| `realtimeSinceStartup` | ro | wall clock seconds since the engine started (pauses included) |
+| `realtimeSinceStartup` | ro | real seconds since the engine started, pauses and the time the device slept included (in a browser, sleep only where the browser counts it). It starts again with the game: for a cooldown that goes on while the game is closed, save `os.time()` |
 | `timeSinceLevelLoad` | ro | game seconds since the last `SceneManager.loadScene` (or Play start) |
 | `frameCount` | ro | frames the update loop has run since the game started (0 in a Play's `init`) |
 | `timeScale` | rw | game speed, [0, 100]: scales the frame delta, physics, actions, tweens, animations, particles, `Coroutine.wait` and timers (not `waitRealtime`, unscaled timers, audio, HTML UI) |
@@ -4750,7 +4752,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `AtmosphereQualityOverride` | `PROJECT`, `LOW`, `MEDIUM` |
 | `RotationOrder` | `XYZ`, `XZY`, `YXZ`, `YZX`, `ZXY`, `ZYX` |
 | `RayFilter` | `BODY_2D`, `BODY_3D`, `BOUNDS` |
-| `Scaling` | `FITWIDTH`, `FITHEIGHT`, `LETTERBOX`, `CROP`, `STRETCH`, `NATIVE`, `INTEGER`, `INTEGER_EXPAND` |
+| `Scaling` | `FITWIDTH`, `FITHEIGHT`, `LETTERBOX`, `CROP`, `STRETCH`, `NATIVE`, `INTEGER`, `INTEGER_EXPAND`, `EXPAND` |
 | `PixelUpscaleMode` | `INTEGER`, `INTEGER_EXPAND`, `STRETCH_FILL` |
 | `PixelRotation` | `CAMERA`, `STEPS_90`, `ON_GRID` |
 | `SpriteSortPoint` | `CENTER`, `PIVOT` |

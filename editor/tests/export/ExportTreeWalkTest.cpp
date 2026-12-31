@@ -110,6 +110,41 @@ TEST(ExportTreeWalk, TheAssetsCopyShipsNoAtomicWriteInFlight) {
     EXPECT_FALSE(fs::exists(dir / "export/project/assets/Textures/notes/.data.txt.7850-1782.je-tmp")) << "never shipped";
 }
 
+// The native plugins' sources and the editor-only scripts never ship, whatever form the walk's paths have.
+// Red before on Windows (the walk's long form, \\?\C:\..., is below no plain path) and, for a project opened
+// through a link, everywhere: both were in the build, a plugin's keys file too
+TEST(ExportTreeWalk, NativePluginsAndEditorScriptsStayOutOfTheTrees) {
+    TestTempDir dir("export-tree-walk-plugins");
+    TestTempDir::write(dir / "game/project.yaml", "name: Plugins\nassetsDir: .\nluaDir: .\n");
+    TestTempDir::write(dir / "game/plugins/native/android/Ads.kt", "object Ads");
+    TestTempDir::write(dir / "game/plugins/native/android/google-services.json", "{}");
+    TestTempDir::write(dir / "game/Editor/Menu.lua", "---@menu Tools/Say\nfunction say() end\n");
+    TestTempDir::write(dir / "game/Editor/Runtime.lua", "return 1\n");
+    TestTempDir::write(dir / "game/art/note.txt", "shipped");
+    std::vector<fs::path> opened{dir / "game"};
+    // (Windows makes a link only for a user who may)
+    std::error_code linkError;
+    fs::create_directory_symlink(dir / "game", dir / "linked", linkError);
+    if (!linkError) opened.push_back(dir / "linked");
+    for (const fs::path& path : opened) {
+        const fs::path target = dir / ("export-" + path.filename().string());
+        // what an older editor's export left in the folder goes too
+        TestTempDir::write(target / "project/assets/plugins/native/android/Ads.kt", "object Ads");
+        TestTempDir::write(target / "project/lua/Editor/Menu.lua", "old");
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(path, false)) << path;
+        Exporter exporter;
+        std::string error;
+        EXPECT_TRUE(ExporterTestAccess::copyLuaAndAssets(exporter, &project, target, error)) << error;
+        EXPECT_FALSE(fs::exists(target / "project/assets/plugins/native")) << path;
+        EXPECT_FALSE(fs::exists(target / "project/lua/plugins")) << path;
+        for (const char* tree : {"assets", "lua"}) EXPECT_FALSE(fs::exists(target / "project" / tree / "Editor/Menu.lua")) << path << " " << tree;
+        EXPECT_TRUE(fs::exists(target / "project/lua/Editor/Runtime.lua")) << path;
+        EXPECT_TRUE(fs::exists(target / "project/assets/art/note.txt")) << path;
+    }
+}
+
 // #1138: a build started while a reimported model's reload waits for its model cook waits for that cook
 // before it reloads the scenes' models (flushFbxReloads): its progress says how many, it does not go
 // on while one is pending, and it returns once none is, or when the export is cancelled

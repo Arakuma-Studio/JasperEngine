@@ -7,7 +7,9 @@ Player settings round trip, their rename hints and what Play start applies from 
 simulated accelerometer (send_input accelerometer, Input.acceleration and compensateSensors).
 """
 
-from harness import Editor, over_budget
+import asyncio
+
+from harness import Editor, TestFailure, over_budget
 from htmlui_pixels import decode_png
 
 EDITOR = {"create": True, "name": "Platform Services"}
@@ -109,6 +111,39 @@ async def test_editor_pause_is_not_an_app_pause(ed: Editor):
         ed.check(state["focused"] and not state["paused"], f"still focused and running: {state}")
     finally:
         await ed.call("play", action="stop")
+
+
+async def test_run_in_background_off_pauses_a_game_out_of_focus(ed: Editor):
+    # Project Settings > Player > Run In Background (Unity's Application.runInBackground): off, a
+    # simulated focus loss or a hidden window pauses the game, as phones and the web always do
+    s = await setup(ed)
+    await ed.call("set_project_settings", values={"player.run_in_background": False})
+    try:
+        await ed.call("play", action="start", scene=s["scene"])
+        try:
+            ed.check_eq(await lua(ed, "platformLog = {} return Engine.runInBackground"), [False])
+            for away, back in (("focus_lost", "focus_gained"), ("hide", "show")):
+                await ed.call("send_input", events=[{"type": "app", "action": away}])
+                await wait_paused(ed, True, away)
+                await ed.call("send_input", events=[{"type": "app", "action": back}])
+                await wait_paused(ed, False, back)
+            ed.check_eq(await log_since_start(ed), [
+                "onApplicationFocus false", "onFocus false", "onApplicationPause true", "onPause",
+                "onApplicationPause false", "onResume", "onApplicationFocus true", "onFocus true",
+                "onApplicationPause true", "onPause", "onApplicationPause false", "onResume"])
+        finally:
+            await ed.call("play", action="stop")
+    finally:
+        await ed.call("set_project_settings", values={"player.run_in_background": True})
+
+
+async def wait_paused(ed: Editor, want: bool, action: str) -> None:
+    for _ in range(200):
+        state = (await ed.call("get_play_state"))["platform"]
+        if state["paused"] == want:
+            return
+        await asyncio.sleep(0.02)
+    raise TestFailure(f"paused should be {want} after {action}: {state}")
 
 
 async def test_a_simulated_pause_ends_with_the_play(ed: Editor):

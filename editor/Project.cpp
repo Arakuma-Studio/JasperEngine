@@ -4233,6 +4233,7 @@ editor::PlayerSettings editor::ProjectSettings::getPlayerSettings() const{
     settings.keepScreenOn = impl->presentationSettings.keepScreenOn;
     settings.targetFrameRate = impl->presentationSettings.targetFrameRate;
     settings.pauseOnFocusLoss = impl->presentationSettings.pauseOnFocusLoss;
+    settings.runInBackground = impl->presentationSettings.runInBackground;
     settings.dynamicBatching = impl->dynamicBatching;
     settings.defaultLanguage = impl->localizationSettings.effectiveDefault();
     settings.localization = !l10n::findOwners(facade().getProjectPath()).empty();
@@ -4267,9 +4268,10 @@ void editor::Project::applyDeviceSimulation(const DeviceSimulation& simulation){
 
 void editor::Project::applyPresentationSettings(){
     // what an earlier Play changed (focus, pause, frame rate) does not carry over
+    Engine::setRunInBackgroundDefault(impl->presentationSettings.runInBackground);
     Engine::resetApplicationState();
     // the simulated device from the first script and asset on, not from the first frame: memory
-    // budgets and the largest Terrain World tile are read while the scene loads
+    // budgets are read while the scene loads
     Device::setSimulation(editor::getEditorHost().getDeviceSimulation());
     impl->applyPlatformSettings();
     editor::Platform::resetPlayRecords();
@@ -8879,6 +8881,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
                 // S98 D3: and it ships what its build references (a project.yaml without the key
                 // ships every asset)
                 assetStripping.mode = AssetStrippingMode::ReferencedOnly;
+                // and shows the whole canvas on every screen
+                facade().settings().setScalingMode(ProjectSettings::newProjectScalingMode);
             }
             facade().refreshTrustedRoots();   // the folder exists now
 
