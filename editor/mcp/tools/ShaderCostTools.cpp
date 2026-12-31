@@ -18,7 +18,6 @@
 #include "Project.h"
 #include "command/CommandHistory.h"
 #include "command/StepFiles.h"
-#include "component/MeshComponent.h"
 #include "pose/PoseImage.h"
 #include "pool/ShaderPool.h"
 #include "project/ProjectShaders.h"
@@ -28,7 +27,6 @@
 #include "shadercost/ShaderCostService.h"
 #include "shadercost/ShaderCostTargets.h"
 #include "shadercost/ShaderVersions.h"
-#include "subsystem/RenderSystem.h"
 #include "util/Base64.h"
 #include "util/Util.h"
 
@@ -277,9 +275,7 @@ std::string forkCall(SceneProject* sceneProject, const DrawnShader& drawn, const
     args["entity"] = entity;
     args["scene"] = sceneProject->id;
     args["target"] = "component";
-    const MeshComponent* mesh = sceneProject->scene->findComponent<MeshComponent>(entity);
-    if (type == ShaderType::MESH && source == ShaderSource::Library && mesh && drawn.submesh >= 0 && static_cast<unsigned int>(drawn.submesh) < mesh->numSubmeshes &&
-        ShaderReference::getBase(mesh->submeshes[drawn.submesh].material.shader) == base) {
+    if (source == ShaderSource::Library && drawn.material) {
         args["target"] = "material";
         args["submesh"] = drawn.submesh;
     }
@@ -549,8 +545,7 @@ void analyzeShaderTool(const CallPtr& call) {
             return;
         }
         submesh = args.value("submesh", -1);
-        const MeshComponent* mesh = sceneProject->scene->findComponent<MeshComponent>(entity);
-        const int count = mesh ? static_cast<int>(mesh->numSubmeshes) : 0;
+        const int count = static_cast<int>(submeshCount(sceneProject->scene, entity));
         if (submesh >= count) {
             call->fail(McpRefs::entityPath(sceneProject, entity) + (count ? " has submeshes 0.." + std::to_string(count - 1) + "." : " has no Mesh: leave submesh out."));
             return;
@@ -563,8 +558,7 @@ void analyzeShaderTool(const CallPtr& call) {
     call->waitUntil([project, sceneId]() {
         SceneProject* open = project->getScene(sceneId);
         if (!open || !open->scene) return true;
-        const std::shared_ptr<RenderSystem> renderer = open->scene->getSystem<RenderSystem>();
-        if (!renderer || renderer->isAllLoaded()) return true;
+        if (sceneLoaded(open->scene)) return true;
         open->needUpdateRender = true;
         return false;
     }, kMeshLoadMs, [call, project, sceneId, entity, submesh, compare](bool) {

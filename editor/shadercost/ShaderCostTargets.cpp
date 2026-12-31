@@ -6,11 +6,11 @@
 #include "Project.h"
 #include "component/FluidSimulationComponent.h"
 #include "component/FogComponent.h"
+#include "component/MeshComponent.h"
 #include "component/ParticleSystemComponent.h"
 #include "component/SplineComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/TitleArtRendererComponent.h"
-#include "component/Transform.h"
 #include "component/UIDocumentComponent.h"
 #include "component/VisualEffectComponent.h"
 #include "component/VolumetricCloudsComponent.h"
@@ -30,6 +30,7 @@
 #include "texture/MaterialPbr.h"
 #include "util/FileUtils.h"
 #include "util/ProjectChecks.h"
+#include "util/ProjectUtils.h"
 #include "util/Util.h"
 #include "vfx/VfxInstance.h"
 #include "vfx/VfxRender.h"
@@ -38,6 +39,7 @@
 #include <map>
 #include <set>
 #include <system_error>
+#include <unordered_map>
 
 namespace jasperengine::editor::shadercost {
 
@@ -48,10 +50,10 @@ namespace {
     public:
         explicit TargetList(ShaderTargets& targets): targets(targets) {}
 
-        void add(ShaderKey key, const std::string& pass, Entity entity = NULL_ENTITY, int submesh = -1) {
+        void add(ShaderKey key, const std::string& pass, Entity entity = NULL_ENTITY, int submesh = -1, bool material = false) {
             key = phoneVariant(key);
             const auto [it, inserted] = index.try_emplace(key, targets.shaders.size());
-            if (inserted) targets.shaders.push_back({key, pass, {}, submesh});
+            if (inserted) targets.shaders.push_back({key, pass, {}, submesh, material});
             std::vector<Entity>& entities = targets.shaders[it->second].entities;
             if (entity != NULL_ENTITY && std::find(entities.begin(), entities.end(), entity) == entities.end()) entities.push_back(entity);
         }
@@ -86,8 +88,9 @@ namespace {
             const std::optional<ShaderKey> key = submeshShader(project, scene, mesh, s);
             loaded = loaded && key;
             if (!key) continue;
-            list.add(*key, "color", owner, static_cast<int>(s));
             const Submesh& submesh = mesh.submeshes[s];
+            const std::string base = shaderBase(*key);
+            list.add(*key, "color", owner, static_cast<int>(s), !base.empty() && ShaderReference::getBase(submesh.material.shader) == base);
             if (submesh.extraPass && submesh.extraPass->customShaderId != 0 && RenderSystem::hasExtraPass(submesh, terrain))
                 list.add(ShaderPool::getShaderKey(ShaderType::MESH, submesh.extraPass->shaderProperties, submesh.extraPass->customShaderId),
                          "extra_pass", owner, static_cast<int>(s));
@@ -235,6 +238,16 @@ ShaderSource sourceOf(ShaderKey key) {
                                                                                                                       : ShaderSource::Project;
 }
 
+bool sceneLoaded(Scene* scene) {
+    const std::shared_ptr<RenderSystem> renderer = scene->getSystem<RenderSystem>();
+    return !renderer || renderer->isAllLoaded();
+}
+
+unsigned int submeshCount(Scene* scene, Entity entity) {
+    const MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
+    return mesh ? mesh->numSubmeshes : 0;
+}
+
 std::optional<ShaderKey> submeshShader(Project* project, Scene* scene, const MeshComponent& mesh, unsigned int index) {
     if (!mesh.loaded || mesh.needReload || mesh.needVariantReload || index >= mesh.numSubmeshes) return std::nullopt;
     const Submesh& submesh = mesh.submeshes[index];
@@ -264,11 +277,9 @@ ShaderTargets entityShaders(Project* project, SceneProject* sceneProject, Entity
     addWithGenerated(list, project, scene, entity, submesh);
     if (!targets.shaders.empty() || submesh >= 0) return targets;
     // a model's root, an empty parent: what is below it
-    for (Entity candidate : sceneProject->entities) {
-        const Transform* transform = scene->findComponent<Transform>(candidate);
-        while (transform && transform->parent != NULL_ENTITY && transform->parent != entity) transform = scene->findComponent<Transform>(transform->parent);
-        if (transform && transform->parent == entity) addWithGenerated(list, project, scene, candidate, -1);
-    }
+    const std::unordered_map<Entity, std::vector<Entity>> branch = ProjectUtils::getBranchChildren(scene, entity);
+    for (Entity candidate : sceneProject->entities)
+        if (candidate != entity && branch.count(candidate)) addWithGenerated(list, project, scene, candidate, -1);
     return targets;
 }
 
