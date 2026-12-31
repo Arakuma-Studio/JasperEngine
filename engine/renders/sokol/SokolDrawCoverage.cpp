@@ -648,9 +648,11 @@ namespace {
                 const RecordedDraw& draw = r.draws[d];
                 const PipelineInfo& info = pipelineInfo(r, draw.pipeline);
                 inOrder = inOrder || info.desc.stencil.enabled || (info.blended && info.desc.depth.write_enabled);
-                if (!info.blended && info.writesColor && counts(draw.shader)){
-                    opaque.push_back({d, Mode::Number, (int)draw.shader + 1});
-                    numbers = true;
+                if (!info.blended && info.writesColor){
+                    // one that is not counted takes the pixels off the shader behind it: number 0
+                    const bool counting = counts(draw.shader);
+                    opaque.push_back({d, Mode::Number, counting ? (int)draw.shader + 1 : 0});
+                    numbers = numbers || counting;
                 }else if (!info.blended || info.writesStencil){
                     opaque.push_back({d, Mode::Lay, 0});
                 }
@@ -667,6 +669,8 @@ namespace {
                 if (numbers){
                     std::vector<double> seen(r.result.shaders.size() + 1, 0.0);
                     if (readTarget(opaque, [&seen](const float* texel){
+                            // number 0 is the frame's own shader's colour times 0: not a number where it wrote none
+                            if (!std::isfinite(texel[0]) || !std::isfinite(texel[1])) return;
                             const size_t number = (size_t)(std::lround(texel[0]) + std::lround(texel[1]) * ID_BASE);
                             if (number < seen.size()) seen[number] += 1.0;
                         })){
@@ -675,7 +679,7 @@ namespace {
                     }
                     std::set<uint32_t> done;
                     for (const Step& step : opaque)
-                        if (step.mode == Mode::Number && done.insert(r.draws[step.draw].shader).second) counted[r.draws[step.draw].shader]++;
+                        if (step.number > 0 && done.insert(r.draws[step.draw].shader).second) counted[r.draws[step.draw].shader]++;
                 }
             }
             for (size_t first = 0; first < blended.size(); first += CHANNELS){
