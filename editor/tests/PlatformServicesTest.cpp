@@ -689,11 +689,11 @@ TEST_F(PlatformServicesTest, ASimulatedPlatformLimitsTheFrameRate) {
         if (c.platform || c.frameRate > 0) {
             EXPECT_NE(QualityResolver::getRevision(), revision) << c.name << ": the next frame applies it";
         }
-        Engine::setVSyncCount(c.vsync);
+        Engine::systemDisplayRateChanged();     // the pacing again, as the next frame does
         EXPECT_DOUBLE_EQ(Engine::getFramePacing().limiterFps, c.limiter) << c.name;
         EXPECT_EQ(Engine::getFramePacing().swapInterval, alone.swapInterval) << c.name;
         Device::setSimulation({});
-        Engine::setVSyncCount(c.vsync);
+        Engine::systemDisplayRateChanged();
         EXPECT_EQ(Engine::getFramePacing(), alone) << c.name << ", after it";
     }
 }
