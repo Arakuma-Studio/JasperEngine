@@ -337,6 +337,9 @@ namespace jasperengine::editor{
 
         uint32_t getStartSceneId() const;
         void setStartSceneId(uint32_t sceneId);
+        // its start scene is one this checkout could not load (getUnresolvedScenes): a build starts with
+        // another scene and says so, and the project keeps its choice
+        bool isStartSceneUnresolved() const;
 
         // what the next Play does about its audio capture (audio_session arm); it is used once
         struct AudioCaptureArm {
@@ -495,6 +498,7 @@ namespace jasperengine::editor{
         // R30: Play and Export build from the live scene, without the components only its file
         // holds; one warning names how many (false when there are none)
         bool warnPreservedNotInBuild(const SceneProject& sceneProject) const;
+        std::string preservedNotInBuild(const SceneProject& sceneProject) const;
         // A clean end of the session (a new project, quit; loadProject does the same for the project
         // it leaves): this process's backups are deleted (R16) unless keepBackups (an end that asked nobody,
         // with unsaved changes: the next open offers them), the lock released

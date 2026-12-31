@@ -4447,6 +4447,10 @@ void editor::Project::setStartSceneId(uint32_t sceneId){
     impl->startSceneId = sceneId;
 }
 
+bool editor::Project::isStartSceneUnresolved() const{
+    return impl->startSceneId != NULL_PROJECT_SCENE && !impl->unresolvedScenes.empty() && !getScene(impl->startSceneId);
+}
+
 editor::LoadingSettings& editor::ProjectSettings::getLoadingSettings(){
     return impl->loadingSettings;
 }
