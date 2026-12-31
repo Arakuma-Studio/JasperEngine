@@ -458,6 +458,7 @@ void LuaBinding::registerCullingClasses(lua_State *L){
         .addProperty("reducedRateDistance", &SimulationCulling::getReducedRateDistance, &SimulationCulling::setReducedRateDistance)
         // frames, 2..60
         .addProperty("reducedUpdateInterval", &SimulationCulling::getReducedUpdateInterval, &SimulationCulling::setReducedUpdateInterval)
+        .addProperty("reducedUpdateSeconds", &SimulationCulling::getReducedUpdateSeconds, &SimulationCulling::setReducedUpdateSeconds)
         .addProperty("hysteresis", &SimulationCulling::getHysteresis, &SimulationCulling::setHysteresis)
         // 0: the rendered or collider bounds when it starts, else 0.5
         .addProperty("boundsRadius", &SimulationCulling::getBoundsRadius, &SimulationCulling::setBoundsRadius)

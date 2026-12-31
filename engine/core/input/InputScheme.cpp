@@ -278,9 +278,11 @@ void InputSchemeTracker::noteGamepadAxis(int gamepad, int axis, float previous, 
         noteGamepadButton(gamepad);
 }
 
-void InputSchemeTracker::noteGamepadConnected(int gamepad, const std::string& name){
+void InputSchemeTracker::noteGamepadConnected(int gamepad, const std::string& name, int vendor){
     SchemeState& s = schemeState();
-    const GamepadFamily family = familyOf(name);
+    // many PlayStation pads only call themselves "Wireless Controller"
+    const GamepadFamily maker = familyOfVendor(vendor);
+    const GamepadFamily family = maker != GamepadFamily::Generic ? maker : familyOf(name);
     for (int i = 0; i < s.padCount; i++){
         if (s.pads[i].id == gamepad){
             s.pads[i].family = family;

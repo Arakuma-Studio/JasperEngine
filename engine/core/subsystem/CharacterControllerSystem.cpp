@@ -71,7 +71,7 @@ public:
     // the character of moveBy's own Update (not its stair and floor sweeps): on ground it can
     // stand on, the part of its move down does not slide it along the slope
     const JPH::CharacterVirtual* mainMove = nullptr;
-    // the kinematic ground that carries the character of a move, by what each step moved it
+    // the ground that carries the character of a move, by what each step moved it
     // (postStep): it stands still for the move. With its velocity a rising lift pushed its rider up
     // a second time, so it hovered over the lift, and bobbed when it walked
     JPH::BodyID carryingGround;
@@ -153,6 +153,13 @@ Entity CharacterControllerSystem::entityOf(const JPH::CharacterVirtual* characte
 
 bool CharacterControllerSystem::isInnerBody(const JPH::BodyID& body) const{
     return !innerBodies.empty() && innerBodies.count(body.GetIndexAndSequenceNumber()) > 0;
+}
+
+bool CharacterControllerSystem::isCarriedContact(const JPH::BodyID& inner, const JPH::BodyID& ground, float up) const{
+    if (innerBodies.empty())
+        return false;
+    const auto it = innerBodies.find(inner.GetIndexAndSequenceNumber());
+    return it != innerBodies.end() && it->second.ground == ground && up >= it->second.minUp;
 }
 
 CharacterControllerSystem::Runtime* CharacterControllerSystem::find(Entity entity){
@@ -249,7 +256,7 @@ bool CharacterControllerSystem::create(Entity entity, CharacterControllerCompone
         characterVsCharacter->Add(runtime.character);
     }
     if (!runtime.character->GetInnerBodyID().IsInvalid())
-        innerBodies.insert(runtime.character->GetInnerBodyID().GetIndexAndSequenceNumber());
+        innerBodies[runtime.character->GetInnerBodyID().GetIndexAndSequenceNumber()] = Carrier();
     runtime.syncedPosition = transform->worldPosition;
 
     const uint32_t handle = nextHandle++;
@@ -336,6 +343,10 @@ void CharacterControllerSystem::followTransform(Runtime& runtime){
     const Vector3 foot = transform->worldPosition + runtime.center * scale - Vector3(0.0f, runtime.height * scale.y * 0.5f, 0.0f);
     runtime.character->SetPosition(toJolt(foot));
     runtime.syncedPosition = transform->worldPosition;
+    // it may not stand there on what carried it
+    const auto inner = innerBodies.find(runtime.character->GetInnerBodyID().GetIndexAndSequenceNumber());
+    if (inner != innerBodies.end())
+        inner->second = Carrier();
     (void)controller;
 }
 
@@ -392,11 +403,51 @@ void CharacterControllerSystem::readGroundState(Runtime& runtime, CharacterContr
     }
 }
 
-bool CharacterControllerSystem::carriedByKinematic(const Runtime& runtime, const CharacterControllerComponent& controller) const{
+bool CharacterControllerSystem::carriedByGround(const Runtime& runtime, const CharacterControllerComponent& controller) const{
     const JPH::CharacterVirtual& character = *runtime.character;
     const JPH::BodyID ground = character.GetGroundBodyID();
     return controller.movingPlatforms && character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround &&
-           !ground.IsInvalid() && physics->getBodyInterface3D().GetMotionType(ground) == JPH::EMotionType::Kinematic;
+           !ground.IsInvalid() && physics->getBodyInterface3D().GetMotionType(ground) != JPH::EMotionType::Static;
+}
+
+bool CharacterControllerSystem::groundStandsStill(Runtime& runtime) const{
+    JPH::CharacterVirtual& character = *runtime.character;
+    if (physics->getBodyInterface3D().GetMotionType(character.GetGroundBodyID()) == JPH::EMotionType::Kinematic)
+        return true;
+    // one that gravity acts on is held up by something, water or a spring: it bobs, and feels the
+    // character's weight on its way up too
+    if (physics->getBodyInterface3D().GetGravityFactor(character.GetGroundBodyID()) != 0.0f)
+        return false;
+    // (5 cm/s: under a millimetre a step)
+    character.UpdateGroundVelocity();
+    return character.GetGroundNormal().Dot(character.GetGroundVelocity()) > 0.05f;
+}
+
+bool CharacterControllerSystem::blockedAbove(const Runtime& runtime, float dt) const{
+    const JPH::CharacterVirtual& character = *runtime.character;
+    // (2 cm more: a lift the character stops, driven by a force, has next to no velocity)
+    const float rise = std::max(0.0f, character.GetGroundVelocity().GetY()) * dt + 0.02f;
+    JPH::DefaultBroadPhaseLayerFilter broadPhaseFilter(*physics->object_vs_broadphase_layer_filter, runtime.objectLayer);
+    JPH::DefaultObjectLayerFilter objectFilter(*physics->object_vs_object_layer_filter, runtime.objectLayer);
+    InnerBodiesFilter bodyFilter(*this);
+    JPH::ShapeFilter shapeFilter;
+    JPH::AllHitCollisionCollector<JPH::CollideShapeCollector> hits;
+    const JPH::RVec3 raised = character.GetPosition() + JPH::Vec3(0.0f, rise, 0.0f);
+    character.CheckCollision(raised, character.GetRotation(), JPH::Vec3::sAxisY(), 0.0f, character.GetShape(),
+                             raised, hits, broadPhaseFilter, objectFilter, bodyFilter, shapeFilter);
+    const JPH::BodyLockInterface& locks = physics->world3D.GetBodyLockInterfaceNoLock();
+    for (const JPH::CollideShapeResult& hit : hits.mHits){
+        // its other parts move with it; what is beside the character does not stop it
+        if (hit.mBodyID2 == character.GetGroundBodyID() || hit.mPenetrationAxis.NormalizedOr(JPH::Vec3::sZero()).GetY() < 0.1f)
+            continue;
+        const JPH::Body* body = locks.TryGetBody(hit.mBodyID2);
+        if (!body || body->IsSensor())
+            continue;
+        const JoltSurfaceMaterial* surface = JoltSurfaceMaterial::of(body->GetShape()->GetMaterial(hit.mSubShapeID2));
+        if (!surface || !surface->isTrigger)
+            return true;
+    }
+    return false;
 }
 
 void CharacterControllerSystem::refreshAtRest(Runtime& runtime, CharacterControllerComponent& controller){
@@ -439,8 +490,11 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
         character.SetMass(mass * share);
         character.SetMaxStrength(strength * share);
     }
-    if (carriedByKinematic(runtime, controller))
-        listener->carryingGround = character.GetGroundBodyID();
+    const bool carried = carriedByGround(runtime, controller);
+    const JPH::BodyID ground = character.GetGroundBodyID();
+    const bool offTheGround = character.GetGroundNormal().Dot(toJolt(motion)) > 1.0e-6f;
+    if (carried && groundStandsStill(runtime))
+        listener->carryingGround = ground;
     const JPH::Vec3 up = JPH::Vec3::sAxisY();
     const JPH::Vec3 desiredVelocity = toJolt(motion * (1.0f / sweepDt));
     character.SetLinearVelocity(kinematic ? desiredVelocity : character.CancelVelocityTowardsSteepSlopes(desiredVelocity));
@@ -521,6 +575,13 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
     if (sweepDt != dt){
         character.SetMass(mass);
         character.SetMaxStrength(strength);
+    }
+    if (carried && listener->carryingGround.IsInvalid() && !character.IsSupported() && !offTheGround &&
+            physics->getBodyInterface3D().GetGravityFactor(ground) == 0.0f){
+        // Jolt leaves out ground that goes down faster than the move: it stands on it still. Only on
+        // one no gravity acts on, a lift that is driven down: one that falls freely falls away
+        listener->carryingGround = ground;
+        refreshAtRest(runtime, controller);
     }
     if (!listener->carryingGround.IsInvalid()){
         // groundVelocity is the platform's again
@@ -787,7 +848,7 @@ void CharacterControllerSystem::setRootMotion(Entity entity, const Vector3& worl
     runtime->rootYawRate = yawRate;
 }
 
-void CharacterControllerSystem::preStep(){
+void CharacterControllerSystem::preStep(float dt){
     auto controllers = scene->getComponentArray<CharacterControllerComponent>();
     for (size_t i = 0; i < controllers->size(); i++){
         CharacterControllerComponent& controller = controllers->getComponentFromIndex(i);
@@ -829,6 +890,13 @@ void CharacterControllerSystem::preStep(){
                 Log::warn("CharacterController of entity %u: the new size does not fit there, the old one stays", entity);
         }
         applySettings(*runtime, controller);
+        const auto inner = innerBodies.find(runtime->character->GetInnerBodyID().GetIndexAndSequenceNumber());
+        if (inner != innerBodies.end()){
+            inner->second = Carrier();
+            // (one that cannot go up with a lift stops it, as what stands in its way)
+            if (carriedByGround(*runtime, controller) && groundStandsStill(*runtime) && !blockedAbove(*runtime, dt))
+                inner->second = {runtime->character->GetGroundBodyID(), runtime->character->GetCosMaxSlopeAngle()};
+        }
         followTransform(*runtime);
     }
 }
@@ -869,9 +937,9 @@ void CharacterControllerSystem::postStep(float dt){
             // only carries: the move's own velocity is not in it
             const Vector3 velocityBefore = controller->velocity;
             const int flagsBefore = controller->collisionFlags;
-            const bool kinematicGround = carriedByKinematic(runtime, *controller);
+            const bool still = groundStandsStill(runtime);
             moveBy(runtime, *controller, carry * dt, dt, false);
-            if (kinematicGround){
+            if (still){
                 // standing on it still, at rest against it: the ride up is no jump off it
                 listener->carryingGround = ground;
                 refreshAtRest(runtime, *controller);
