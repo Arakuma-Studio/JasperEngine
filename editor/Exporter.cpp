@@ -1859,6 +1859,7 @@ void editor::Exporter::resolveShaderKeys() {
     auto collectedFuture = collected.get_future();
     editor::getEditorHost().enqueueMainThreadTask([this, &keys, &deadForks, &collected]() {
         try {
+            highShadowsAsked = project->shaders().buildAsksForHighShadows();
             if (!config.shaderKeysOverride.empty()) {
                 // an explicit --shader list is the user's word: a fork that can't build fails it
                 for (ShaderKey key : config.shaderKeysOverride) {
@@ -3173,6 +3174,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 project->shaders().collectSavedShaderKeys(&sceneProject, shaderKeys);
                 project->shaders().dropDeadForkKeys(shaderKeys);
                 sceneProject.shaderKeys = std::move(shaderKeys);
+                sceneProject.shadowQuality = sceneProject.scene->getShadowQuality();
             }
             for (size_t i = 0; imported && i < project->prefabs().getPrefabStageCount(); i++) {
                 PrefabStage* stage = project->prefabs().getPrefabStageAt(i);
@@ -9252,9 +9254,9 @@ bool editor::Exporter::buildAndSaveShaders() {
 
         for (ShaderBackend backend : backends) {
             // a project's export cooks the High shadow filters ('Shq') only for the backends of
-            // platforms with a High tier or above; there the game renders Medium at most
-            // (RenderSystem::updateShadowTier)
-            if (project && type == ShaderType::MESH && (props & ShaderPool::getShadowsHQProperty()) &&
+            // platforms with a High tier or above, unless a scene or a script asks for High itself;
+            // elsewhere the game renders Medium at most (RenderSystem::updateShadowTier)
+            if (project && !highShadowsAsked && type == ShaderType::MESH && (props & ShaderPool::getShadowsHQProperty()) &&
                     !ShadowTiers::cooksHighFilters(static_cast<int>(backend))) {
                 current++;
                 continue;

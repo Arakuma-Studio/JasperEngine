@@ -225,7 +225,6 @@
 #include "pixelart/particles/PixelParticlePresets.h"
 #include "particles/ParticleEffectCodec.h"
 #include "vfx/VfxCodec.h"
-#include "vfx/VfxRender.h"
 #include "sprite/SpriteAtlasBuilder.h"
 #include "component/UIDocumentComponent.h"
 #include "component/VideoPlayerComponent.h"
@@ -4758,9 +4757,9 @@ void editor::ProjectSettings::setDebugSettings(const DebugSettings& settings){
             Log::setBufferSize(impl->debugSettings.logBufferSize);
         if (settings.logStackTraces != before.logStackTraces)
             Log::setStackTraces(impl->debugSettings.logStackTraces);
-        DebugOverlay::updateSettings(impl->debugSettings.toOverlaySettings(true));
+        DebugOverlay::updateSettings(impl->debugSettings.toOverlaySettings(Engine::isDevelopmentBuild()));
         if (settings.draw != before.draw)
-            DebugDraw::setActive(impl->debugSettings.drawEnabled(true));
+            DebugDraw::setActive(impl->debugSettings.drawEnabled(Engine::isDevelopmentBuild()));
         if (settings.logEvents != before.logEvents) {
             EventTrace::setLogging(impl->debugSettings.logEvents);
             impl->eventsTurnedOnForPlay = impl->debugSettings.logEvents;
@@ -4769,14 +4768,17 @@ void editor::ProjectSettings::setDebugSettings(const DebugSettings& settings){
 }
 
 void editor::Project::applyDebugSettingsForPlay() const{
-    // the editor's Play is a development build, as a Debug-type export
-    Engine::setDevelopmentBuild(true);
+    // the editor's Play is a development build, as a Debug-type export, unless the Game view's Play as
+    // Release is on: then what Project Settings > Debug leaves to development builds is off, as in the
+    // game players get. The editor's own tools (breakpoints, Pause) go on
+    Engine::setPlayAsRelease(AppSettings::getGameViewSettings().playAsRelease);
+    const bool development = Engine::isDevelopmentBuild();
     Log::setBufferSize(impl->debugSettings.logBufferSize);
     Log::setStackTraces(impl->debugSettings.logStackTraces);
-    DebugOverlay::configure(impl->debugSettings.toOverlaySettings(true));
+    DebugOverlay::configure(impl->debugSettings.toOverlaySettings(development));
     // script debugging: Debug Draw records, Debug.breakPlay() and breakpoints pause, the events
     // trace from the first frame when Log Events is on (docs/specs/script-debugging.md R7, R16, R21)
-    DebugDraw::setActive(impl->debugSettings.drawEnabled(true));
+    DebugDraw::setActive(impl->debugSettings.drawEnabled(development));
     PlayBreak::setEnabled(true);
     // the hits get_play_state lists are this Play's; breakpoints watch the Lua of the Play only
     LuaBreakpoints::clearHits();
@@ -5761,7 +5763,7 @@ void editor::ProjectShaders::collectRequiredShaderKeys(const SceneProject* scene
     const std::vector<fs::path> effects = impl->findProjectFiles([](const std::string& path) { return fs::path(path).extension() == ".vfx"; });
     if (!effects.empty()) {
         // (with what the scene's Post-processing Volumes turn on, as the renderer's pass set)
-        const bool postColor = RenderSystem::getPostProcessingTiers(PostProcessingScene::passSettings(sceneProject->scene)).tailColor;
+        const PostProcessingSettings settings = PostProcessingScene::passSettings(sceneProject->scene);
         for (const fs::path& effect : effects) {
             std::ifstream file(facade().getProjectPath() / effect, std::ios::binary);
             if (!file) {
@@ -5776,14 +5778,7 @@ void editor::ProjectShaders::collectRequiredShaderKeys(const SceneProject* scene
             // a current bake ships with the effect (R105): Render Mode Baked or Auto may draw its quad (R37)
             const bool currentBake = vfxedit::vfxBakeStatusOnDisk(const_cast<Project*>(&facade()), document, FileUtils::pathToGenericUtf8(effect)) ==
                                      vfxedit::VfxBakeStatus::Current;
-            vfx::collectShaderKeys(document, postColor, keys, currentBake);
-            if (scriptsPost) {
-                vfx::collectShaderKeys(document, !postColor, keys, currentBake);
-            }
-            // its Particles layers draw through the particle programs (not in collectShaderKeys)
-            std::vector<bool> particlePostColor{postColor};
-            if (scriptsPost) particlePostColor.push_back(!postColor);
-            ShaderVariantCollector::addVfxParticleKeys(document, particlePostColor, keys);
+            ShaderVariantCollector::addVfxKeys(document, currentBake, settings, scriptsPost, keys);
         }
     }
 }
@@ -5821,6 +5816,23 @@ bool editor::ProjectShaders::scriptsSetShadowQuality() const {
     // scene.shadowQuality (Lua) or Scene::setShadowQuality (C++): the shadow tier, and with it
     // the High filters' variant bit, can change at runtime
     return scriptsMention("hadowQuality");
+}
+
+bool editor::ProjectShaders::buildAsksForHighShadows() const {
+    if (scriptsSetShadowQuality()) {
+        const auto named = [this](const char* level) {
+            return scriptsMention((std::string("ShadowQuality.") + level).c_str()) || scriptsMention((std::string("ShadowQuality::") + level).c_str());
+        };
+        if (named("HIGH") || named("ULTRA")) return true;
+        // a level that comes from elsewhere (a settings menu, a saved number) can be any
+        if (!named("NONE") && !named("LOW") && !named("MEDIUM") && !named("AUTO")) return true;
+    }
+    for (const SceneProject& sceneProject : impl->scenes) {
+        if (!sceneProject.inBuild) continue;
+        const ShadowQuality quality = sceneProject.scene ? sceneProject.scene->getShadowQuality() : sceneProject.shadowQuality;
+        if (quality == ShadowQuality::HIGH || quality == ShadowQuality::ULTRA) return true;
+    }
+    return false;
 }
 
 bool editor::ProjectShaders::scriptsSetLight2D() const {
@@ -7873,6 +7885,7 @@ void editor::Project::Impl::deleteScenes() {
 void editor::Project::Impl::resetConfigs() {
     projectFileSha1.clear();
     recentProjectPath.clear();
+    notices = ProjectNotices();
     if (projectFileList) projectFileList->setProject({}, {}, {});
     scriptTexts = ScriptTexts();
     prefabRefsCache.clear();
@@ -9513,6 +9526,7 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         projectReportScope.reset();
         impl->projectLoadReport = std::move(projectReport);
         logLoadReport(impl->projectLoadReport);
+        impl->notices.load(*this, projectDocument.migration.versionRead, projectNode);
         setUnresolvedSceneStates(workspace.statesForUnresolvedScenes(this));
 
         // unlike the other settings it applies while editing too, textures are shared with Play
@@ -14766,6 +14780,7 @@ void editor::Project::stop(uint32_t sceneId) {
                 EventTrace::setLogging(false);
             impl->eventsTurnedOnForPlay = false;
             impl->debugSettingsInPlay = false;
+            Engine::setPlayAsRelease(false);
             // HTTP requests of the play end without their callbacks (nothing waits for a
             // transfer); what worker threads posted for the game is dropped
             Network::shutdown();

@@ -1887,7 +1887,7 @@ namespace {
     };
 
     ScriptChunkMode scriptChunkMode(const char* asked){
-        if (Engine::isDevelopmentBuild() || System::instance().isEditor()) return {asked, false};
+        if (Engine::isDevelopmentBuild() || (System::instance().isEditor() && !Engine::isPlayAsRelease())) return {asked, false};
         return {std::strchr(asked, 't') ? "t" : "", std::strchr(asked, 'b') != nullptr};
     }
 
