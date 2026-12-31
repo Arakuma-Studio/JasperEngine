@@ -55,7 +55,7 @@ static void settingsWithoutSaves(){
     UserSettings::setStringForKey("volume", "session");
     UserSettings::removeKey("name");
     const bool works = UserSettings::getStringForKey("volume") == "session" && !UserSettings::hasKey("name");
-    UserSettings::removeAllKeys();
+    UserSettings::deleteAll();
     const bool kept = EM_ASM_INT({ return JSON.stringify(localStorage) === Module.storedSettings ? 1 : 0; });
     if (works && kept && !UserSettings::hasKey("volume")) Log::print("savegame: settings of a session without saves are not stored");
     else Log::print("savegame: settings of a session without saves: read back %d, stored ones kept %d", works, kept);
