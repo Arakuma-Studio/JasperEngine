@@ -2002,14 +2002,17 @@ for _, report in ipairs(Crash.getPendingReports()) do
     Log.print(report.kind .. " " .. report.id .. ": " .. report.reason)
 end
 Crash.setReportHook(function(report)             -- once per pending report, now
-    -- {id, kind = "crash"|"hang"|"abnormal_exit", reason, time, version, product, handled, files}
+    -- {id, kind = "crash"|"hang"|"abnormal_exit"|"user"|"anr", reason, time, version, product, handled, files}
     return true                                  -- true marks it handled: not offered again
-end)
+end, {anr = true})                               -- Android's ANR reports too: only when asked for
 Crash.markHandled("20261026T143200Z-4242")       -- the same by id (false: unknown)
 ```
 
 - The engine never sends a report anywhere: the hook decides. Reports hold file paths and log
   lines; ask the player before sending one. `files` are paths to read with the file API.
+- An ANR report (kind `"anr"`, Android 11 and later) holds `anr.txt` and the system's trace of every
+  thread, `anr-trace.txt`; one the game recovered from is reported too, after that session ended. It is read a moment after the start: the hook is called for it then, and
+  `Crash.getPendingReports({anr = true})` has it from then on.
 - Pending means from an earlier session and not handled yet; the current session's reports
   appear at the next start.
 - Editor Play reads the editor's own reports (docs/crash-diagnostics.md).

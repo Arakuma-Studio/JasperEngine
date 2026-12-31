@@ -596,6 +596,12 @@ The fixture's Lua logs the Gameplay Journal entry `gate.ready` first, so the pul
 also holds `journal.txt` with it (`native-crash-journal` checks the same on the desktop:
 `jasperengine-crash-test --mode segv --journal`).
 
+ANR reports: the same APK with `--expect-anr`. The fixture stalls its thread, and a return from the
+home screen and a key press make Android report the ANR: once the game recovers, once the system ends
+it. Two more launches must find each stored once, with its trace and the callback it hung in, and give
+each to the hook once. The rules (limits, no repeats, the summary) are
+`engine/tests/core/diag/AnrReportTest.cpp`, on any host.
+
 ## Gates: per commit, then CI
 
 - **Per commit of a stream: `tools/check-changed`**. It builds and runs what the change can affect: the Linux editor and the
