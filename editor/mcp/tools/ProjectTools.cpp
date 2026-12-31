@@ -52,6 +52,7 @@
 #include "util/ShellEnv.h"
 #include "window/CodeEditor.h"
 #include "window/ConsoleWindow.h"
+#include "window/GameWindow.h"
 #include "window/ProjectWindow.h"
 #include "util/Prefab.h"
 #include "project/ProjectPrefabs.h"
@@ -662,6 +663,7 @@ void switchProjectTool(const CallPtr& call, bool create) {
         if (!saved.is_null()) data["saved_before_switch"] = saved;
         std::string text = std::string(create ? "Created and opened " : "Opened ") + summaryText(data);
         if (create) {
+            ctx.gameWindow()->startNewProject();
             text += " The new project has one untitled 3D scene: save it with a path (save_project, or the scene tools) "
                     "to put it in the build.";
         }

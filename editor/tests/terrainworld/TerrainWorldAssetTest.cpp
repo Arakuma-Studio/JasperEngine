@@ -14,6 +14,7 @@
 #include "component/TerrainWorldComponent.h"
 #include "component/Transform.h"
 #include "cook/TerrainWorldCooker.h"
+#include "export/ExportFiles.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "terrain/world/TerrainTileFormat.h"
 #include "terrain/world/TerrainWorldData.h"
@@ -223,6 +224,24 @@ TEST(TerrainWorldCook, DeterministicPackAndSeamRepair) {
     // the source folder is untouched: the cook repairs a copy
     EXPECT_GT(TerrainWorldCooker::cook(folder, dir.path / "out3" / "W.terrainworld", TerrainWorldWebLimits::None, second, error), false);
     EXPECT_EQ(second.seamRepairs, 1);
+}
+
+// The export walks the assets in Windows' long form (\\?\C:\...), below which a name with a '/' opens nothing.
+// Red before on Windows: no tile could be read, and a tile's trees counted as none
+TEST(TerrainWorldCook, AFolderInTheLongFormCooksTheSame) {
+    TerrainWorldAssetScratchDir dir;
+    WorldManifest manifest = smallManifest();
+    std::string error;
+    const fs::path folder = dir.path / "W.terrainworld";
+    ASSERT_TRUE(createWorldFolder(folder, manifest, {TileCoord(0, 0)}, error)) << error;
+    ASSERT_TRUE(writeTreeBytes(folder, TileCoord(0, 0), "trees", error)) << error;
+    TerrainWorldCookReport report;
+    ASSERT_TRUE(TerrainWorldCooker::cook(folder, dir.path / "plain", TerrainWorldWebLimits::None, report, error)) << error;
+    ASSERT_TRUE(TerrainWorldCooker::cook(exportfiles::longPath(folder), dir.path / "long", TerrainWorldWebLimits::None, report, error)) << error;
+    for (const char* name : {"world.bin", "overview.jtile", "tiles/0_0.jtile", "tiles/0_0.jetrees"}) {
+        EXPECT_TRUE(fs::exists(dir.path / "long" / name)) << name;
+        EXPECT_EQ(readScratchFile(dir.path / "plain" / name), readScratchFile(dir.path / "long" / name)) << name;
+    }
 }
 
 // R38: a web world past the limits starts, so a prebuilt web build says it and goes on (red before: not a

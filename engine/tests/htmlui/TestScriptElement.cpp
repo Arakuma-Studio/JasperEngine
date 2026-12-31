@@ -441,6 +441,35 @@ TEST_F(ScriptElementTest, MutationAndDetachedPool){
     TestSystem::get().clearLogs();
 }
 
+TEST_F(ScriptElementTest, AnUnloadListenerTakesAnElementOutOfItsDocument){
+    UIElement outer, item;
+    auto listen = [&](){
+        outer = document->getElementById("outer");
+        item = document->getElementById("i1");
+        document->getDocumentElement().addEventListener("unload", [&](UIEvent&){ outer.remove(); });
+    };
+    // a load: the element outlives the document it was in, and forgets it
+    listen();
+    ASSERT_TRUE(document->load(documentFile()));
+    update();
+    ASSERT_TRUE(outer.isValid());
+    EXPECT_EQ(HtmlUIElementRegistry::poolDocument(UIElementAccess::get(outer)), nullptr);
+    item.remove();
+    EXPECT_TRUE(item.isValid());
+    outer = item = UIElement();
+    update();
+    EXPECT_EQ(HtmlUIElementRegistry::poolSize(), 0u);
+
+    // the scene goes with the document still loaded: the element goes too, before the render manager its geometry belongs to
+    listen();
+    GpuEnvironment::drawFrames(3);
+    ASSERT_TRUE(outer.isValid());
+    fixture->getScene().destroy();
+    EXPECT_FALSE(outer.isValid());
+    EXPECT_EQ(HtmlUIElementRegistry::poolSize(), 0u);
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR, "Leaking"), 0u);
+}
+
 TEST_F(ScriptElementTest, DescendantKeepsDetachedTreeAlive){
     UIElement child;
     {

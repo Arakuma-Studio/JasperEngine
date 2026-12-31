@@ -24,6 +24,14 @@ namespace jasperengine::terraincore {
         int width = 0, height = 0, channels = 1, bytesPerChannel = 1;
         float terrainSize = 0.0f;
         float maxHeight = 0.0f;
+        // the map's row that pixels starts at, and the rows there (0: the whole map): a bake of a few
+        // rows reads copies of theirs only (macroNormalSourceRows)
+        int firstRow = 0, rows = 0;
+    };
+
+    struct RowRange {
+        int begin = 0, end = 0;
+        bool empty() const { return end <= begin; }
     };
 
     // The side of the bake's map of one height map axis
@@ -37,12 +45,19 @@ namespace jasperengine::terraincore {
         std::vector<uint8_t> rg;
     };
 
+    // The rows of the bake's map (of `size` rows) that heights in [rowBegin, rowEnd) of the height map
+    // reach, and the height rows a bake of such rows reads
+    JASPERENGINE_API RowRange macroNormalRowsOf(int heightRows, int size, int rowBegin, int rowEnd);
+    JASPERENGINE_API RowRange macroNormalSourceRows(int heightRows, int size, RowRange rows);
+
     // Rows [rowBegin, rowEnd) of the top level, into top (width x height x 2 bytes): central
     // differences of the height at the same texel centres the terrain's vertices read
     JASPERENGINE_API void bakeMacroNormalRows(const MacroNormalSource& source, int width, int height, int rowBegin, int rowEnd, uint8_t* top);
 
-    // The mips below level 0, each normal renormalized
+    // The mips below level 0, each normal renormalized; with rows, of a chain that has them, only what
+    // those rows of level 0 reach
     JASPERENGINE_API void buildMacroNormalMips(std::vector<MacroNormalLevel>& levels);
+    JASPERENGINE_API void buildMacroNormalMips(std::vector<MacroNormalLevel>& levels, RowRange rows);
 
     // The whole chain, for whoever may take the time
     JASPERENGINE_API std::vector<MacroNormalLevel> bakeMacroNormal(const MacroNormalSource& source);

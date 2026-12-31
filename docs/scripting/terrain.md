@@ -65,10 +65,11 @@ What a write does, in order:
 
 ## Upload
 
-The height map goes to the GPU whole, at most once a frame. A map bigger than the frame's budget
-goes every few frames: a 16-bit 1025 x 1025 map (2.1 MB) every second frame at the 2 MB mobile and
-web budget and every frame at the 8 MB desktop one, a 2049 map (8.4 MB) every fifth and every second. The last edit
-always reaches the screen. `terrain:setRuntimeUploadBudget(bytes)` sets the budget for this terrain
+The GPU takes what an edit touched, in squares of 64 x 64 texels, once a frame: 8 KB a square of a
+16-bit map, 16 KB on GLES3 and WebGL2, whatever the size of the map. A dig of 32 texels' radius takes at
+most nine squares. An edit bigger than the frame's budget (2 MB on mobile and web, 8 MB on desktop)
+arrives over several frames; all of it always reaches the screen.
+`terrain:setRuntimeUploadBudget(bytes)` sets the budget for this terrain
 (0: the platform default).
 
 ```lua

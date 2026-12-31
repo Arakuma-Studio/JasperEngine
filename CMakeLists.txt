@@ -939,6 +939,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/cli/CallCommand.cpp
     ${EDITOR_DIR}/cli/ProceduralMaterialCommand.cpp
     ${EDITOR_DIR}/cli/TestCommand.cpp
+    ${EDITOR_DIR}/cli/ShaderCostCommand.cpp
     ${EDITOR_DIR}/cli/ShippingCommands.cpp
     ${EDITOR_DIR}/cli/ToolchainsCommand.cpp
     ${EDITOR_DIR}/cli/TitleArtCli.cpp
@@ -977,6 +978,16 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
+    ${EDITOR_DIR}/shadercost/MaliocLocator.cpp
+    ${EDITOR_DIR}/shadercost/MaliocProvider.cpp
+    ${EDITOR_DIR}/shadercost/MaliocSetup.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostCache.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostService.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostSettings.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostFindings.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostRows.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostTargets.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostTypes.cpp
     ${EDITOR_DIR}/toolchains/Toolchains.cpp
     ${EDITOR_DIR}/toolchains/ToolchainsVendor.cpp
     ${EDITOR_DIR}/toolchains/ToolchainArchive.cpp
@@ -1155,6 +1166,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/ShadowTools.cpp
     ${EDITOR_DIR}/mcp/tools/DecalTools.cpp
     ${EDITOR_DIR}/mcp/tools/ProfilerTools.cpp
+    ${EDITOR_DIR}/mcp/tools/ShaderCostTools.cpp
     ${EDITOR_DIR}/mcp/tools/ProfilingHints.cpp
     ${EDITOR_DIR}/mcp/tools/MeshLodTools.cpp
     ${EDITOR_DIR}/mcp/tools/DeviceTools.cpp
@@ -1534,6 +1546,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/InspectorPhysics2D.cpp
     ${EDITOR_DIR}/window/InspectorWindowSpriteNormals.cpp
     ${EDITOR_DIR}/window/InspectorShaderLibrary.cpp
+    ${EDITOR_DIR}/window/InspectorShaderCost.cpp
     ${EDITOR_DIR}/window/InspectorMaterialPbr.cpp
     ${EDITOR_DIR}/window/InspectorParticles.cpp
     ${EDITOR_DIR}/window/InspectorFogProfiles.cpp
@@ -1688,6 +1701,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/dialog/BuildProfilesPane.cpp
     ${EDITOR_DIR}/window/dialog/BundlesPane.cpp
     ${EDITOR_DIR}/window/dialog/EditorSettingsWindow.cpp
+    ${EDITOR_DIR}/window/dialog/ShaderCostSetupDialog.cpp
     ${EDITOR_DIR}/window/dialog/ProjectSettingsWindow.cpp
     ${EDITOR_DIR}/window/AudioMixerWindow.cpp
     ${EDITOR_DIR}/window/dialog/PrefabsWindow.cpp

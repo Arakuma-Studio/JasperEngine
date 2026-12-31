@@ -1,0 +1,84 @@
+# tools/android-emulator-test.sh --gamepad --ordered --expect-file: a controller connects when it is plugged in,
+# before it sends anything; each stick, trigger and d-pad direction moves on its own (left and up are -1, a
+# trigger rests at -1); unplugged with A held it disconnects and A comes up; the next one takes the same slot
+I/JasperEngine: [gate] pad 0 connected: Test Controller
+I/JasperEngine: [gate] pad 0 axis 0 at -1
+I/JasperEngine: [gate] pad 0 axis 0 at 0
+I/JasperEngine: [gate] pad 0 axis 0 at 1
+I/JasperEngine: [gate] pad 0 axis 0 at 0
+I/JasperEngine: [gate] pad 0 axis 1 at -1
+I/JasperEngine: [gate] pad 0 axis 1 at 0
+I/JasperEngine: [gate] pad 0 axis 1 at 1
+I/JasperEngine: [gate] pad 0 axis 1 at 0
+I/JasperEngine: [gate] pad 0 axis 2 at -1
+I/JasperEngine: [gate] pad 0 axis 2 at 0
+I/JasperEngine: [gate] pad 0 axis 2 at 1
+I/JasperEngine: [gate] pad 0 axis 2 at 0
+I/JasperEngine: [gate] pad 0 axis 3 at -1
+I/JasperEngine: [gate] pad 0 axis 3 at 0
+I/JasperEngine: [gate] pad 0 axis 3 at 1
+I/JasperEngine: [gate] pad 0 axis 3 at 0
+I/JasperEngine: [gate] pad 0 axis 4 at 1
+I/JasperEngine: [gate] pad 0 axis 4 at -1
+I/JasperEngine: [gate] pad 0 axis 5 at 1
+I/JasperEngine: [gate] pad 0 axis 5 at -1
+I/JasperEngine: [gate] pad 0 button 11 down
+I/JasperEngine: [gate] pad 0 button 11 up
+I/JasperEngine: [gate] pad 0 button 12 down
+I/JasperEngine: [gate] pad 0 button 12 up
+I/JasperEngine: [gate] pad 0 button 13 down
+I/JasperEngine: [gate] pad 0 button 13 up
+I/JasperEngine: [gate] pad 0 button 14 down
+I/JasperEngine: [gate] pad 0 button 14 up
+I/JasperEngine: [gate] pad 0 button 0 down
+I/JasperEngine: [gate] pad 0 disconnected, A held false, connected false
+I/JasperEngine: [gate] pad 0 connected: Xbox Layout Controller
+I/JasperEngine: [gate] pad 0 axis 0 at -1
+I/JasperEngine: [gate] pad 0 axis 0 at 0
+I/JasperEngine: [gate] pad 0 axis 0 at 1
+I/JasperEngine: [gate] pad 0 axis 0 at 0
+I/JasperEngine: [gate] pad 0 axis 1 at -1
+I/JasperEngine: [gate] pad 0 axis 1 at 0
+I/JasperEngine: [gate] pad 0 axis 1 at 1
+I/JasperEngine: [gate] pad 0 axis 1 at 0
+I/JasperEngine: [gate] pad 0 axis 2 at -1
+I/JasperEngine: [gate] pad 0 axis 2 at 0
+I/JasperEngine: [gate] pad 0 axis 2 at 1
+I/JasperEngine: [gate] pad 0 axis 2 at 0
+I/JasperEngine: [gate] pad 0 axis 3 at -1
+I/JasperEngine: [gate] pad 0 axis 3 at 0
+I/JasperEngine: [gate] pad 0 axis 3 at 1
+I/JasperEngine: [gate] pad 0 axis 3 at 0
+I/JasperEngine: [gate] pad 0 axis 4 at 1
+I/JasperEngine: [gate] pad 0 axis 4 at -1
+I/JasperEngine: [gate] pad 0 axis 5 at 1
+I/JasperEngine: [gate] pad 0 axis 5 at -1
+I/JasperEngine: [gate] pad 0 button 11 down
+I/JasperEngine: [gate] pad 0 button 11 up
+I/JasperEngine: [gate] pad 0 button 12 down
+I/JasperEngine: [gate] pad 0 button 12 up
+I/JasperEngine: [gate] pad 0 button 13 down
+I/JasperEngine: [gate] pad 0 button 13 up
+I/JasperEngine: [gate] pad 0 button 14 down
+I/JasperEngine: [gate] pad 0 button 14 up
+I/JasperEngine: [gate] pad 0 button 0 down
+I/JasperEngine: [gate] pad 0 disconnected, A held false, connected false
+I/JasperEngine: [gate] pad 0 connected: Sticks Only Controller
+I/JasperEngine: [gate] pad 0 axis 0 at -1
+I/JasperEngine: [gate] pad 0 axis 0 at 0
+I/JasperEngine: [gate] pad 0 axis 0 at 1
+I/JasperEngine: [gate] pad 0 axis 0 at 0
+I/JasperEngine: [gate] pad 0 axis 1 at -1
+I/JasperEngine: [gate] pad 0 axis 1 at 0
+I/JasperEngine: [gate] pad 0 axis 1 at 1
+I/JasperEngine: [gate] pad 0 axis 1 at 0
+I/JasperEngine: [gate] pad 0 axis 2 at -1
+I/JasperEngine: [gate] pad 0 axis 2 at 0
+I/JasperEngine: [gate] pad 0 axis 2 at 1
+I/JasperEngine: [gate] pad 0 axis 2 at 0
+I/JasperEngine: [gate] pad 0 axis 3 at -1
+I/JasperEngine: [gate] pad 0 axis 3 at 0
+I/JasperEngine: [gate] pad 0 axis 3 at 1
+I/JasperEngine: [gate] pad 0 axis 3 at 0
+I/JasperEngine: [gate] pad 0 button 0 down
+I/JasperEngine: [gate] pad 0 disconnected, A held false, connected false

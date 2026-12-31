@@ -86,7 +86,8 @@ pages get their own Han glyphs), and a Text whose Font is empty uses the first. 
 documents loaded after the language is set.
 
 A character no font has draws an empty box. The first time a Text shows one, a warning names it and
-the fonts (one per font and character; HTML UI's is `HTMLUI-FONT-0002`), and an export checks every
+the fonts (one per font and character; HTML UI's is `HTMLUI-FONT-0002`). After four lines about one font
+the log says once that more are missing, until the next Play. An export checks every
 shipped language's texts (`W-L10N-MISSING-GLYPHS`): its Language Fonts, the Default Font, the engine
 font, then the fonts the scenes, documents and scripts name.
 

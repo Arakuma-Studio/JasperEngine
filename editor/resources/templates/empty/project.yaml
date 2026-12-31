@@ -2,7 +2,7 @@ formatVersion: 2
 name: Empty
 canvasWidth: 1280
 canvasHeight: 720
-scalingMode: fitwidth
+scalingMode: expand
 textureStrategy: none
 vsync: true
 foliageQuality:
@@ -36,7 +36,8 @@ physics2DNewScenes:
   continuousPairs: true
 export:
   assetStripping: referencedOnly
-startSceneId: 1944816197
+appleUsesPlayerIdentifier: true
+startSceneId: 3828001187
 mesh:
   animationEntities: auto
   preserveHierarchyForNewModels: true
@@ -47,4 +48,4 @@ audio:
   iosSessionCategory: ambient
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 3ae76966f4a5d80d9bba314e3c9ced0d
+    filepathGuid: 6ec08ffa87dd56f0f6aef4a03f85734f
