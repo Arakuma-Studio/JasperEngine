@@ -218,9 +218,11 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   canvas smaller than the window (`drags`: trusted CDP mouse events): each release reaches the game
   once, clamped to the canvas (S93 R2).
 - `GATE=pixel-perfect` (after
-  `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 2 and checks that
+  `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 3 and checks that
   a Pixel Perfect Camera sizes the canvas backing store at its CSS size times `devicePixelRatio` and
-  draws it pixelated (S41 AC13).
+  draws it pixelated (S41 AC13), that `Screen.uiScale` and `Screen.dpi` count the canvas's own pixels with
+  and without the component, and that a Constant Physical Size element keeps its size in CSS pixels;
+  `GATE=pixel-perfect-ratio-1` checks the same size at a ratio of 1.
 
 ### Compiled and prebuilt game builds (MCP, `JASPER_SLOW_BUILD=1`)
 
