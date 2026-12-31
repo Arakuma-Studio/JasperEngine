@@ -7,7 +7,7 @@ namespace Rml {
 Event::Event() {}
 
 Event::Event(Element* _target_element, EventId id, const String& type, const Dictionary& _parameters, bool interruptible) :
-	parameters(_parameters), target_element(_target_element), type(type), id(id), interruptible(interruptible)
+	parameters(_parameters), target_element(_target_element ? _target_element->GetObserverPtr() : nullptr), type(type), id(id), interruptible(interruptible)
 {
 	const Variant* mouse_x = GetIf(parameters, "mouse_x");
 	const Variant* mouse_y = GetIf(parameters, "mouse_y");
@@ -23,7 +23,7 @@ Event::~Event() {}
 
 void Event::SetCurrentElement(Element* element)
 {
-	current_element = element;
+	current_element = element ? element->GetObserverPtr() : nullptr;
 	if (has_mouse_position)
 	{
 		ProjectMouse(element);
@@ -32,12 +32,12 @@ void Event::SetCurrentElement(Element* element)
 
 Element* Event::GetCurrentElement() const
 {
-	return current_element;
+	return current_element.get();
 }
 
 Element* Event::GetTargetElement() const
 {
-	return target_element;
+	return target_element.get();
 }
 
 const String& Event::GetType() const

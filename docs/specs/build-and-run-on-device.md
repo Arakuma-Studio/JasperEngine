@@ -155,7 +155,9 @@ craftsman-end-motor (a port reconstructed from a retail binary). Nothing here is
   - **Host**: today's `launchBuiltPlayer`, plus R12's log capture.
 - **R4 Game options.** The run's player options (`--fixed-fps`, `--scene`, `--device-tier`, the
   game's own arguments after `--`) reach every target: Android through `debug.jasperengine.args`
-  set right before the launch and cleared once the game logs "Engine ready:" or after 30 s;
+  set right before the launch and cleared once the game logs "Engine ready:" or after 30 s, or,
+  when they exceed the property's 91 bytes or hold a blank, through a file only the app's user can
+  read that a Development Build takes once (`engine/core/player/LaunchArgsFile.h`);
   iOS as process arguments; Web as the URL query; host as arguments.
 - **R5 Install records.** Each install or patch writes the device's record in
   `.jasperengine/user/devices.yaml` (through `io::writeFileAtomic`): device id, package or bundle id,

@@ -1,0 +1,25 @@
+{
+  "description": "tools/test-projects/web-pointer (WEB_PROJECT=web-pointer tools/build.sh web) on a page three windows high with two buttons of its own: after a click on the game the arrow keys, Page Down, Space and End reach it and the page does not scroll. A button that gets the focus then, from a script or with Tab, keeps its keys: Enter and Space press it once each. After another click on the game Space does not scroll.",
+  "project": "web-pointer",
+  "isolated": true,
+  "init_script": "window.presses = {Script: 0, Tab: 0}; document.addEventListener('DOMContentLoaded', () => { document.documentElement.style.height = document.body.style.height = '3000px'; document.documentElement.style.overflow = document.body.style.overflow = 'auto'; for (const name of ['Tab', 'Script']) { const button = document.createElement('button'); button.id = button.textContent = name; button.style.cssText = 'position: fixed; left: 0; top: ' + (name === 'Tab' ? 0 : 30) + 'px'; button.onclick = () => presses[name]++; document.body.append(button); } })",
+  "click": 1,
+  "after_click_seconds": 1,
+  "keys": [
+    {"code": "ArrowDown", "key": "ArrowDown", "key_code": 40},
+    {"code": "PageDown", "key": "PageDown", "key_code": 34},
+    {"code": "Space", "key": " ", "key_code": 32, "text": " "},
+    {"code": "End", "key": "End", "key_code": 35},
+    {"run": "document.getElementById('Script').focus()"},
+    {"code": "Enter", "key": "Enter", "key_code": 13, "text": "\r"},
+    {"code": "Space", "key": " ", "key_code": 32, "text": " "},
+    {"click": true},
+    {"code": "Tab", "key": "Tab", "key_code": 9},
+    {"code": "Enter", "key": "Enter", "key_code": 13, "text": "\r"},
+    {"code": "Space", "key": " ", "key_code": 32, "text": " "},
+    {"click": true},
+    {"code": "Space", "key": " ", "key_code": 32, "text": " "}
+  ],
+  "eval": "(document.documentElement.scrollHeight > innerHeight + 500 ? 'tall page' : 'page fits') + ', scrolled ' + Math.round(scrollY + document.body.scrollTop) + ', presses ' + JSON.stringify(presses)",
+  "eval_expect": ["tall page", "scrolled 0,", "presses {\"Script\":2,\"Tab\":2}"]
+}

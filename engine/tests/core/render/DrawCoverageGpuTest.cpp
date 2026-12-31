@@ -6,7 +6,7 @@
 // depth test, blended ones every layer, whatever the overlap; a discard and a moved vertex count as
 // drawn; a full-screen pass counts its target; what has no counting shader is unknown and still
 // hides what is behind it; a frame with no room for the replay is asked for again, and nothing it
-// counted is lost. glcore and Vulkan.
+// counted is lost; a frame whose buffers grow counts whole. glcore and Vulkan.
 
 #include "Engine.h"
 #include "Scene.h"
@@ -359,6 +359,54 @@ TEST_F(DrawCoverageGpu, AFullUniformBufferIsAskedForAgain){
         expectCount(all, names[i], 100.0 * (i + 1));
     EXPECT_EQ(SystemRender::getUniformSkippedDraws(), skipped);
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The buffers of a frame grow page by page (PATCHES.md, "Per-frame buffers grow"), and the replay takes
+// pages as the frame does: with pages the frame fills alone, ones its replay goes past, also after a
+// readback, and a frame of several pages. One request counts it all, nothing is skipped, and the
+// growth is not logged as the scene's
+TEST_F(DrawCoverageGpu, TheReplayGoesOnInTheNextPage){
+    JASPER_REQUIRE_GPU();
+    const char* names[] = {"Aa", "Ab", "Ac", "Ad", "Ae", "Af", "Ag", "Ah", "Ai", "Aj"};
+    for (int i = 0; i < 10; i++)
+        quad(names[i], 10.0f * (float)(i + 1), 10.0f, (float)i);
+    ASSERT_TRUE(settle());
+    count();
+    GpuEnvironment::drawFrames(1);
+    const uint64_t uniforms = SokolSystem::getBudgetLastFrame(SokolSystem::UNIFORM_BUDGET);
+    const uint64_t descriptors = SystemRender::hasDescriptorBufferLimit() ? SokolSystem::getBudgetLastFrame(SokolSystem::DESCRIPTOR_BUDGET) : 0;
+    ASSERT_GT(uniforms, 0u);
+    // in steps every backend aligns to
+    const auto page = [](uint64_t frame, double part){ return (uint64_t)((double)frame * part + 256.0) / 256 * 256; };
+    for (const double part : {1.0, 1.25, 1.5, 0.6}){
+        SCOPED_TRACE("pages of " + std::to_string(part) + " of the frame");
+        const LogCapture captured;
+        const uint64_t uniformSkipped = SystemRender::getUniformSkippedDraws();
+        const uint64_t descriptorSkipped = SystemRender::getDescriptorSkippedDraws();
+        SokolSystem::overrideBudgetPages(SokolSystem::UNIFORM_BUDGET, page(uniforms, part));
+        if (descriptors > 0)
+            SokolSystem::overrideBudgetPages(SokolSystem::DESCRIPTOR_BUDGET, page(descriptors, part));
+        const DrawCoverageResult result = frame(ready());
+        EXPECT_EQ(result.error, "");
+        EXPECT_FALSE(result.needsRoom());
+        const auto shaders = byName(result);
+        for (int i = 0; i < 10; i++)
+            expectCount(shaders, names[i], 100.0 * (i + 1));
+#if defined(SOKOL_METAL) || defined(SOKOL_VULKAN)
+        EXPECT_GT(SokolSystem::getBudgetPagesAlive(SokolSystem::UNIFORM_BUDGET), 0) << "nothing grew: the case is not tested";
+#endif
+        EXPECT_EQ(SokolSystem::getBudgetLastFrame(SokolSystem::UNIFORM_BUDGET), uniforms) << "the replay is not the frame's";
+        EXPECT_EQ(SystemRender::getUniformSkippedDraws(), uniformSkipped);
+        EXPECT_EQ(SystemRender::getDescriptorSkippedDraws(), descriptorSkipped);
+        // the next frame draws whole: the replay blocked no page of it
+        GpuEnvironment::drawFrames(2);
+        EXPECT_EQ(SystemRender::getUniformSkippedDraws(), uniformSkipped);
+        EXPECT_EQ(SystemRender::getDescriptorSkippedDraws(), descriptorSkipped);
+        const size_t grown = part < 1.0 ? (descriptors > 0 ? 2u : 1u) : 0u;
+        EXPECT_EQ(captured.count(D_LOG_WARN, "it grew for it"), grown) << "only what the frame itself needs is the scene's";
+        EXPECT_NO_ENGINE_ERRORS();
+        SokolSystem::restoreBudgets();
+    }
 }
 
 // Without a request nothing is recorded, and a frame draws as before

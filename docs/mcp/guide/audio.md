@@ -324,7 +324,8 @@ lowpass:setParameter("cutoff", 525, 0.9)
   (`onStopped("paused")`): start again on resume.
 - Voice activity: compare `Microphone.level` with a threshold each frame (silence reads near 0). Repeat it:
   `Microphone.stop()`, `local clip = Microphone.createClip("take")`, `source:loadSound(clip)`, `source.pitch = 1.5`,
-  `source:play()`.
+  `source:play()`. On the Web, Project Settings > Player > Voice Processing (`player.microphone_voice_processing`) lets
+  the browser remove noise and even the volume, which moves the level: tune a threshold with it off.
 - A Play on the deterministic driver (headless editors, audio captures) never opens a real microphone:
   `audio_session` action `microphone` with `feed = {hz = 440, level = 0.5}` (or `{sound = "audio/voice.ogg"}`) gives
   it a test source, `feed = {permission = "denied"}` (or `"refused_once"`) what its prompt answers; the result reads levels and lengths, never samples.
