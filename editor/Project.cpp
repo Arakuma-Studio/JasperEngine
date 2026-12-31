@@ -8899,12 +8899,12 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
                 // S98 D3: and it ships what its build references (a project.yaml without the key
                 // ships every asset)
                 assetStripping.mode = AssetStrippingMode::ReferencedOnly;
-                // a tap that trembles stays a tap on every screen (a project.yaml without the key
-                // measures in UI units)
-                dragThreshold = ProjectSettings::newProjectDragThreshold;
                 // and shows the whole canvas on every screen
                 facade().settings().setScalingMode(ProjectSettings::newProjectScalingMode);
             }
+            // a tap that trembles stays a tap on every screen (a project.yaml without the key measures
+            // in UI units, and is asked: ProjectNotices)
+            dragThreshold = ProjectSettings::newProjectDragThreshold;
             facade().refreshTrustedRoots();   // the folder exists now
 
             // a new project is locked like an opened one (R10); the editor's own temporary
