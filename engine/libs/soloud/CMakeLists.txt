@@ -55,7 +55,10 @@
 # when mixed again): upstream left it where it was, so a one-shot past Max Real Voices played late and a
 # far 3D sound went on from where it went silent. Its start delay counts down, a loop wraps at its loop
 # point, one that does not loop ends at its end (stopVoice_internal, as a natural end), and under a paused
-# bus it stands still.
+# bus it stands still (busStands_internal).
+# The position of a voice under a paused bus stands still (src/core/soloud.cpp mix_internal, the mStreamPosition line,
+# with busStands_internal): upstream moved it on, so after a pause of the app getStreamPosition was ahead of what is heard
+# by as long as the pause, and the music's beats with it.
 # Effect tails (S97 REQ-47): after a natural end a voice with mTailSeconds > 0 plays its filters on silence for
 # that long (an Audio Source's own echo or reverb rings out) under a new play index, so the handle the engine
 # holds is invalid at the dry end as upstream (include/soloud_audiosource.h mTailSeconds, mTailOf, mTailFrames,
