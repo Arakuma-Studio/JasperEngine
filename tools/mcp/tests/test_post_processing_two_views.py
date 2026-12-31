@@ -165,6 +165,38 @@ async def test_two_views_keep_their_targets(ed: Editor):
         await ed.call("play", action="stop")
 
 
+async def test_a_hidden_game_view_keeps_no_shadow_maps(ed: Editor):
+    """The Game view's own shadow maps go behind another tab and are back in the first frame it shows."""
+    scene = (await ed.call("create_scene", name="HiddenShadows", type="3d"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[4, 4, 6], select=False,
+                  values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 50}})
+    await ed.call("create_entity", scene=scene, type="box", name="Ground", position=[0, -1, 0], scale=[8, 1, 8], select=False)
+    await ed.call("create_entity", scene=scene, type="box", name="Caster", position=[0, 1, 0], select=False)
+
+    async def own_maps() -> list[str]:
+        report = await ed.call("get_vram_report", filter="Camera CSM atlas", top=100)
+        return [a["owner"] for a in report["allocations"] if a["owner"] == "Camera CSM atlas"]
+
+    async def until(count: int, what: str) -> None:
+        for _ in range(60):
+            maps = await own_maps()
+            if len(maps) == count:
+                return
+            await ed.call("wait", frames=2)
+        ed.fail(f"{what}: {maps}")
+
+    await ed.call("focus_window", window="scene")
+    await ed.call("focus_window", window="game")
+    await until(1, "the Game view beside the Scene view has shadow maps of its own")
+    before = await ed.screenshot("game")
+    await ed.call("focus_window", window="console")
+    await until(0, "behind the Console the Game view has none")
+    await ed.call("focus_window", window="game")
+    await until(1, "shown again, it has them again")
+    after = await ed.screenshot("game")
+    ed.check(before == after, "the same picture, its shadows included")
+
+
 async def test_ssao_mixed_views_keep_classic_targets(ed: Editor):
     """A Scene view using CORTAO must leave the Game view's Classic fallback alive across redraws."""
     scene = (await ed.call("create_scene", name="MixedAO", type="3d"))["scene"]["id"]

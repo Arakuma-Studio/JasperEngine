@@ -5145,6 +5145,12 @@ void editor::App::engineRender(){
 
         const bool isSelected = (sceneProject.id == selectedSceneId);
 
+        // The Game view's preview keeps shadow maps of its own, fitted to its camera, only while it is
+        // drawn: not behind another tab, in Play or for a scene that is not selected
+        if (!gameWindow->wantsEditPass(sceneProject.id)) {
+            sceneProject.scene->getSystem<RenderSystem>()->releaseViewShadows(GAME_VIEW_ID);
+        }
+
         // The running game renders into the Game view's framebuffer, shown or not, and
         // the Scene view is a second, draw-only view of the same frame
         if (gameWindow->hostsScene(sceneProject.id)) {

@@ -5357,6 +5357,9 @@ namespace jasperengine{
 		unsigned int getViewMeshLod(uint32_t viewId, Entity entity) const;
 		// frees what a view created
 		void releaseView(uint32_t viewId);
+		// frees the shadow maps of a view's own (64 MB for a sun at the default size), for a view that is
+		// not drawn for now. Its next draw makes and fills them first, so no frame of it misses a shadow
+		void releaseViewShadows(uint32_t viewId);
 		// the detail levels an editor view drew in its last frame (its Stats overlay)
 		LodFrameStats getViewLodStats(uint32_t viewId) const;
 #endif
