@@ -125,6 +125,7 @@
 #include "asset/ImportedAssets.h"
 #include "sprite/SpriteSheetPool.h"
 #include "util/StringUtils.h"
+#include "util/YamlNumbers.h"
 #include "resources/icons/jasperengine-logo_png.h"
 
 #include "stb_image.h"
@@ -6716,6 +6717,7 @@ std::string editor::Exporter::webSettingsScript(const WebProjectSettings& web) {
     auto add = [&values](const std::string& value) { values += (values.empty() ? "" : ", ") + value; };
     if (web.transparentCanvas.value_or(false)) add("transparentCanvas: true");
     if (!web.oneStepPerWheelNotch.value_or(false)) add("wheelNotch: 4");
+    if (web.maxPixelRatio.value_or(1.0f) > 1.0f) add("maxPixelRatio: " + YamlNumbers::text(*web.maxPixelRatio));
     return values.empty() ? std::string() : "<script>window.jasperengineWeb = {" + values + "};</script>\n";
 }
 
@@ -6723,6 +6725,7 @@ std::vector<std::string> editor::Exporter::webNoticesToRaise(const WebProjectSet
     std::vector<std::string> ids;
     if (!web.transparentCanvas && seeThroughScenes) ids.push_back("web-canvas-solid");
     if (!web.oneStepPerWheelNotch) ids.push_back("web-wheel-strength");
+    if (!web.maxPixelRatio) ids.push_back("web-pixel-ratio");
     return ids;
 }
 

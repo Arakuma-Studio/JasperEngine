@@ -69,16 +69,16 @@ namespace {
     // Engine.targetFrameRate: animation frames that are not due draw nothing
     jasperengine::FrameLimiter frameLimiter;
 
-    // S41 R16: while a Pixel Perfect Camera or an integer Scaling draws, the canvas backing store
-    // is its CSS size times devicePixelRatio and the browser never resamples it (pixelated): the
-    // integer scale is over physical pixels. Input arrives in CSS pixels and is scaled by it.
+    // The canvas backing store is its CSS size times this: devicePixelRatio up to Project Settings > Web >
+    // Max Pixel Ratio. S41 R16: while a Pixel Perfect Camera or an integer Scaling draws it is all of
+    // devicePixelRatio and the browser never resamples it (pixelated): the integer scale is over physical
+    // pixels. Input arrives in CSS pixels and is scaled by it.
     double webCanvasPixelRatio = 1.0;
     bool webCanvasPixelated = false;
     // a canvas the page does not size (its CSS size follows its width and height attributes, as
     // the player's shell has it) gets its CSS size pinned while the backing store is larger:
     // otherwise every frame would grow it by the ratio again
     bool webCanvasCssPinned = false;
-    double webCanvasPinnedWidth = 0.0, webCanvasPinnedHeight = 0.0;
 
     bool pixelArtView(){
         const jasperengine::Scaling scaling = jasperengine::Engine::getScalingMode();
@@ -113,7 +113,7 @@ extern "C" {
 
     EMSCRIPTEN_KEEPALIVE 
     void changeCanvasSize(int nWidth, int nHeight){
-        JasperEngineWeb::changeCanvasSize(nWidth, nHeight);
+        JasperEngineWeb::resizeFromPage(nWidth, nHeight);
     }
 
     EMSCRIPTEN_KEEPALIVE 
@@ -598,6 +598,12 @@ EM_JS(int, jasper_web_wheel_notch, (), {
     return web && web.wheelNotch > 0 ? web.wheelNotch : 1;
 });
 
+// the most canvas pixels a CSS pixel gets; without a value (a project older than the setting) one
+EM_JS(double, jasper_web_max_pixel_ratio, (), {
+    var web = window.jasperengineWeb;
+    return web && web.maxPixelRatio > 1 ? web.maxPixelRatio : 1;
+});
+
 // The running wheel event's notches, up and left positive: 1 for one notch of a mouse, as on
 // desktop, fractions for a trackpad. Browsers give a notch 100, 120 or 53 pixels but always 120 of the
 // old wheelDelta; for a trackpad that is 3 times its pixels
@@ -944,6 +950,12 @@ void JasperEngineWeb::changeCanvasSize(int width, int height){
         jasperengine::Engine::systemViewChanged();
 }
 
+// The page's size is a CSS size: fitCanvas draws it at its pixel ratio
+void JasperEngineWeb::resizeFromPage(int width, int height){
+    if (webCanvasCssPinned) emscripten_set_element_css_size(canvas.c_str(), width, height);
+    changeCanvasSize(width, height);
+}
+
 bool JasperEngineWeb::isFullscreen(){
     EmscriptenFullscreenChangeEvent fsce;
     emscripten_get_fullscreen_status(&fsce);
@@ -1241,6 +1253,7 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
         // the saves would be a new player's. user_data.js shows the wait and lets the player end it
         if (!loadedIDB)
             return EM_TRUE;
+        fitCanvas();
         projectStarted = true;
         // the canvas's size: the scripts' init sees the first frame's layout
         jasperengine::Engine::setStartScreenSize(screenWidth, screenHeight);
@@ -1275,45 +1288,7 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
     pollGamepads();
     pollMemoryPressure();
 
-    // CSS size is the input coordinate space as well as the visible surface.
-    // Update the framebuffer before drawing; Engine applies the project's
-    // Scaling mode (including intentional stretching) to this actual size.
-    double cssWidth = 0, cssHeight = 0;
-    if (emscripten_get_element_css_size(canvas.c_str(), &cssWidth, &cssHeight) == EMSCRIPTEN_RESULT_SUCCESS) {
-        // pixel art: physical pixels (S41 R16)
-        const bool pixelated = pixelArtView();
-        const double ratio = pixelated ? std::max(1.0, emscripten_get_device_pixel_ratio()) : 1.0;
-        if (pixelated != webCanvasPixelated) {
-            webCanvasPixelated = pixelated;
-            EM_ASM({
-                var element = document.querySelector(UTF8ToString($0));
-                if (element) element.style.imageRendering = $1 ? "pixelated" : "";
-            }, canvas.c_str(), pixelated ? 1 : 0);
-            if (pixelated && (int)round(cssWidth) == screenWidth && (int)round(cssHeight) == screenHeight) {
-                emscripten_set_element_css_size(canvas.c_str(), cssWidth, cssHeight);
-                webCanvasCssPinned = true;
-                webCanvasPinnedWidth = cssWidth;
-                webCanvasPinnedHeight = cssHeight;
-            } else if (!pixelated && webCanvasCssPinned) {
-                // back to a backing store of the CSS size, then the attributes size it again
-                webCanvasCssPinned = false;
-                changeCanvasSize((int)round(webCanvasPinnedWidth), (int)round(webCanvasPinnedHeight));
-                EM_ASM({
-                    var element = document.querySelector(UTF8ToString($0));
-                    if (element) { element.style.width = ""; element.style.height = ""; }
-                }, canvas.c_str());
-                cssWidth = webCanvasPinnedWidth;
-                cssHeight = webCanvasPinnedHeight;
-            }
-        }
-        const int width = (int)round(cssWidth * ratio);
-        const int height = (int)round(cssHeight * ratio);
-        if (width > 0 && height > 0) {
-            webCanvasPixelRatio = cssWidth > 0 ? (double)width / cssWidth : 1.0;
-            if (width != screenWidth || height != screenHeight)
-                changeCanvasSize(width, height);
-        }
-    }
+    fitCanvas();
 
     jasperengine::Engine::systemDraw();
     // the browser presents the canvas when this animation frame returns
@@ -1323,6 +1298,53 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
         syncFileSystemNow();
 
     return EM_TRUE;
+}
+
+// The canvas is drawn at its CSS size times a pixel ratio. CSS size is the input coordinate space as well
+// as the visible surface; Engine applies the project's Scaling mode (including intentional stretching) to
+// the size it has here
+void JasperEngineWeb::fitCanvas(){
+    double cssWidth = 0, cssHeight = 0;
+    if (emscripten_get_element_css_size(canvas.c_str(), &cssWidth, &cssHeight) != EMSCRIPTEN_RESULT_SUCCESS) return;
+
+    // pixel art: physical pixels (S41 R16), whatever the project's maximum
+    static const double maxPixelRatio = jasper_web_max_pixel_ratio();
+    const bool pixelated = pixelArtView();
+    const double screenRatio = std::max(1.0, emscripten_get_device_pixel_ratio());
+    const double ratio = pixelated ? screenRatio : std::min(screenRatio, maxPixelRatio);
+    if (pixelated != webCanvasPixelated) {
+        webCanvasPixelated = pixelated;
+        EM_ASM({
+            var element = document.querySelector(UTF8ToString($0));
+            if (element) element.style.imageRendering = $1 ? "pixelated" : "";
+        }, canvas.c_str(), pixelated ? 1 : 0);
+    }
+    // back to a backing store of the CSS size: the attributes size it again (a fullscreen canvas has the
+    // browser's size, and gets the pinned one back when it ends)
+    if (webCanvasCssPinned && ratio == 1.0 && !isFullscreen()) {
+        webCanvasCssPinned = false;
+        changeCanvasSize((int)round(cssWidth), (int)round(cssHeight));
+        EM_ASM({
+            var element = document.querySelector(UTF8ToString($0));
+            if (element) { element.style.width = ""; element.style.height = ""; }
+        }, canvas.c_str());
+    }
+
+    const int width = (int)round(cssWidth * ratio);
+    const int height = (int)round(cssHeight * ratio);
+    if (width <= 0 || height <= 0) return;
+    webCanvasPixelRatio = (double)width / cssWidth;
+    if (width == screenWidth && height == screenHeight) return;
+    if (ratio != 1.0 && !webCanvasCssPinned) {
+        double shownWidth = 0, shownHeight = 0;
+        emscripten_set_canvas_element_size(canvas.c_str(), width, height);
+        emscripten_get_element_css_size(canvas.c_str(), &shownWidth, &shownHeight);
+        if (std::abs(shownWidth - cssWidth) > 0.5 || std::abs(shownHeight - cssHeight) > 0.5) {
+            emscripten_set_element_css_size(canvas.c_str(), cssWidth, cssHeight);
+            webCanvasCssPinned = true;
+        }
+    }
+    changeCanvasSize(width, height);
 }
 
 EM_BOOL JasperEngineWeb::canvas_resize(int eventType, const void *reserved, void *userData){
@@ -2062,7 +2084,7 @@ float JasperEngineWeb::getScreenDpi(){
 }
 
 float JasperEngineWeb::getUIScale(){
-    // the canvas pixels of a CSS pixel; not devicePixelRatio, which only a pixel art view draws at
+    // the canvas pixels of a CSS pixel; not devicePixelRatio, which may be more than the canvas draws at
     return (float)webCanvasPixelRatio;
 }
 

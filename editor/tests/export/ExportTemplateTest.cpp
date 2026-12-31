@@ -110,6 +110,11 @@ TEST(ExportTemplate, WebSettingsReachThePage) {
     EXPECT_EQ(editor::Exporter::webSettingsScript(web), "") << "a new project: nothing for the page to carry";
     web.transparentCanvas = true;
     EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {transparentCanvas: true};</script>\n");
+    web.transparentCanvas = false;
+    web.maxPixelRatio = 1.0f;
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "") << "the page's pixels, what the engine does by itself";
+    web.maxPixelRatio = 1.5f;
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {maxPixelRatio: 1.5};</script>\n");
 
     TestTempDir dir("web-settings");
     TestTempDir::write(dir / "game/project.yaml", "name: WebSettings\nassetsDir: assets\nluaDir: scripts\nweb:\n  transparentCanvas: true\n");
@@ -128,12 +133,14 @@ TEST(ExportTemplate, WebSettingsReachThePage) {
     ASSERT_TRUE(older.saveProjectFile());
     EXPECT_EQ(TestTempDir::read(dir / "older/project.yaml").find("transparentCanvas"), std::string::npos);
     EXPECT_EQ(TestTempDir::read(dir / "older/project.yaml").find("oneStepPerWheelNotch"), std::string::npos);
+    EXPECT_EQ(TestTempDir::read(dir / "older/project.yaml").find("maxPixelRatio"), std::string::npos);
     Project created;
     created.setSkipProjectLock(true);
     ASSERT_TRUE(created.createProjectAt(dir / "created", "Created"));
     ASSERT_TRUE(created.saveProjectFile());
     EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("transparentCanvas: false"), std::string::npos);
     EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("oneStepPerWheelNotch: true"), std::string::npos);
+    EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("maxPixelRatio: 2"), std::string::npos);
 }
 
 // A web build says that the page no longer shows through a scene made see-through, until the setting is on
@@ -151,10 +158,11 @@ TEST(ExportTemplate, ASolidWebCanvasIsSaidForSeeThroughScenes) {
 TEST(ExportTemplate, AWebBuildRaisesTheNoticesOfSettingsNeverChosen) {
     using Ids = std::vector<std::string>;
     WebProjectSettings web;
-    EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, true), (Ids{"web-canvas-solid", "web-wheel-strength"}));
-    EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, false), Ids{"web-wheel-strength"}) << "opaque scenes look as they did";
+    EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, true), (Ids{"web-canvas-solid", "web-wheel-strength", "web-pixel-ratio"}));
+    EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, false), (Ids{"web-wheel-strength", "web-pixel-ratio"})) << "opaque scenes look as they did";
     web.transparentCanvas = false;
     web.oneStepPerWheelNotch = false;
+    web.maxPixelRatio = 1.0f;
     EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, true), Ids{});
 }
 

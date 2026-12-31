@@ -19,7 +19,6 @@
 #include <algorithm>
 #include <exception>
 #include <list>
-#include <optional>
 #include <system_error>
 
 namespace fs = std::filesystem;
@@ -88,24 +87,26 @@ namespace {
         return notice;
     }
 
-    // The button turns a web setting on that the project never chose (Exporter::webNoticesToRaise)
-    ProjectNotice webSetting(const std::string& id, const std::string& key, std::optional<bool> WebProjectSettings::* field) {
+    // The button gives a web setting the project never chose the value `button`; `asBefore`: it is still what
+    // an older project has without it (Exporter::webNoticesToRaise)
+    ProjectNotice webSetting(const std::string& id, const std::string& key, mcp::Json button, std::function<bool(const WebProjectSettings&)> asBefore) {
         ProjectNotice notice;
         notice.id = id;
         notice.setting = key;
-        notice.pending = [field](const Project& project, const mcp::Json&) {
-            return !(project.settings().getWebProjectSettings().*field).value_or(false);
+        notice.pending = [asBefore](const Project& project, const mcp::Json&) {
+            return asBefore(project.settings().getWebProjectSettings());
         };
-        notice.restore = [key](Project& project, const mcp::Json&) {
+        notice.restore = [key, button](Project& project, const mcp::Json&) {
             const SettingRow* row = SettingsRegistry::get().find(key);
             project.getProjectCommandHistory()->addCommandNoMerge(
-                new ProjectSettingsValuesCmd(&project, {{key, true}}, "Turn On " + (row ? row->label : key)));
+                new ProjectSettingsValuesCmd(&project, {{key, button}}, std::string(button.is_boolean() ? "Turn On " : "Change ") + (row ? row->label : key)));
         };
         return notice;
     }
 
     ProjectNotice webCanvasSolid() {
-        ProjectNotice notice = webSetting("web-canvas-solid", "web.transparent_canvas", &WebProjectSettings::transparentCanvas);
+        ProjectNotice notice = webSetting("web-canvas-solid", "web.transparent_canvas", true,
+                                          [](const WebProjectSettings& web) { return !web.transparentCanvas.value_or(false); });
         notice.text = "The web game is now solid, as in Play: the page no longer shows through where a scene's background colour has an alpha below 1.";
         notice.details = "Turns on Transparent Canvas: the page shows through the background again, as in this project's earlier web builds. One undo step.";
         notice.button = "Show The Page";
@@ -113,7 +114,8 @@ namespace {
     }
 
     ProjectNotice webWheelStrength() {
-        ProjectNotice notice = webSetting("web-wheel-strength", "web.one_step_per_wheel_notch", &WebProjectSettings::oneStepPerWheelNotch);
+        ProjectNotice notice = webSetting("web-wheel-strength", "web.one_step_per_wheel_notch", true,
+                                          [](const WebProjectSettings& web) { return !web.oneStepPerWheelNotch.value_or(false); });
         notice.text = "The mouse wheel is four times stronger in this project's web game than on desktop and in Play. New projects get the same strength everywhere.";
         notice.details = "Turns on One Step Per Wheel Notch: the wheel scrolls and zooms as far on the web as on desktop. A web game tuned to the old "
                          "strength then scrolls four times less. One undo step.";
@@ -121,9 +123,20 @@ namespace {
         return notice;
     }
 
+    ProjectNotice webPixelRatio() {
+        ProjectNotice notice = webSetting("web-pixel-ratio", "web.max_pixel_ratio", WebProjectSettings::NEW_PROJECT_MAX_PIXEL_RATIO,
+                                          [](const WebProjectSettings& web) { return web.maxPixelRatio.value_or(1.0f) == 1.0f; });
+        notice.text = "This project's web game is blurrier than its other builds on phones, Retina Macs and scaled displays: the browser enlarges a "
+                      "smaller picture. New projects draw at up to 2 pixels for one of the page's.";
+        notice.details = "Sets Max Pixel Ratio to 2: the web game is as sharp as the screen, and the GPU draws up to four times the pixels there. "
+                         "Screen.width and UI sized in pixels then count the screen's pixels, as on a phone. One undo step.";
+        notice.button = "Use Sharp Screens";
+        return notice;
+    }
+
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
-        static std::list<ProjectNotice> table = {deviceQualityOff(), webCanvasSolid(), webWheelStrength()};
+        static std::list<ProjectNotice> table = {deviceQualityOff(), webCanvasSolid(), webWheelStrength(), webPixelRatio()};
         return table;
     }
 

@@ -19,6 +19,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -287,12 +288,13 @@ TEST_F(ProjectNoticesTest, RaisedAfterTheLoad) {
 // A web build's notice: its button turns the setting on in one undo step, and an undo brings it back
 TEST_F(ProjectNoticesTest, WebSettingsNeverChosen) {
     writeProject("formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Web\n");
-    const std::vector<std::pair<std::string, std::optional<bool> WebProjectSettings::*>> notices = {
-        {"web-canvas-solid", &WebProjectSettings::transparentCanvas},
-        {"web-wheel-strength", &WebProjectSettings::oneStepPerWheelNotch},
+    const std::vector<std::pair<std::string, std::function<bool(const WebProjectSettings&)>>> notices = {
+        {"web-canvas-solid", [](const WebProjectSettings& web) { return web.transparentCanvas.value_or(false); }},
+        {"web-wheel-strength", [](const WebProjectSettings& web) { return web.oneStepPerWheelNotch.value_or(false); }},
+        {"web-pixel-ratio", [](const WebProjectSettings& web) { return web.maxPixelRatio.value_or(1.0f) == 2.0f; }},
     };
-    for (const auto& [id, field] : notices) {
-        const auto on = [field = field](Project& project) { return (project.settings().getWebProjectSettings().*field).value_or(false); };
+    for (const auto& [id, isOn] : notices) {
+        const auto on = [isOn = isOn](Project& project) { return isOn(project.settings().getWebProjectSettings()); };
         Project project;
         project.setSkipProjectLock(true);
         ASSERT_TRUE(project.loadProject(dir.path(), false));

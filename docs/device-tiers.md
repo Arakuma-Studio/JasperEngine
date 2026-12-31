@@ -162,7 +162,9 @@ state (This Machine, Nominal, Fair, Serious, Critical). In Play the chosen tier'
 the table of the platform's family. With no tier too, Play takes the quality the project gives that
 platform: shadow tier, Light Mode's Automatic, Atmosphere Quality, Foliage Quality and Distance,
 Terrain Quality, Mobile PBR Tier, HTML UI MSAA's Auto and Realtime 3D Quality (`Device::getQualityPlatform`;
-a game always reads its own platform). It is the platform's quality, not its GPU or speed. The Stats
+a game always reads its own platform). It is the platform's quality, not its GPU or speed. A simulated phone whose platform is
+Web also gets the web game's resolution: its screen's pixels up to Project Settings > Player > Web > Max Pixel
+Ratio, which is what a tier's Render Scale then multiplies. The Stats
 overlay shows the tier in effect, the platform and the thermal state. Play's end
 ends the simulation; the toolbar keeps its choice for the next Play.
 

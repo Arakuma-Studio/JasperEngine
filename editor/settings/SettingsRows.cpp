@@ -1821,6 +1821,20 @@ std::vector<Setting> mcpSettingsTable() {
         add(boolSetting("web.one_step_per_wheel_notch", "One notch of the mouse wheel is 1 in web builds, as on desktop; false (older projects): 4.",
                         [](Project& p) { return p.settings().getWebProjectSettings().oneStepPerWheelNotch.value_or(false); },
                         [](Project& p, bool v) { p.settings().getWebProjectSettings().oneStepPerWheelNotch = v; }));
+        {
+            Setting s;
+            s.key = "web.max_pixel_ratio";
+            s.type = "number";
+            s.description = "Web builds draw at the screen's own pixels, up to this many a side per CSS pixel (1-4). 1 (older projects): the browser enlarges the picture on phones and dense screens.";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->settings().getWebProjectSettings().maxPixelRatio.value_or(1.0f)); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                double v;
+                if (!readNumber(value, 1.0, WebProjectSettings::PIXEL_RATIO_LIMIT, v, error)) return false;
+                if (apply) ctx.project()->settings().getWebProjectSettings().maxPixelRatio = static_cast<float>(v);
+                return true;
+            };
+            add(s);
+        }
         add(stringSetting("linux.application_name", "Linux .desktop name override.", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().applicationName; }));
         add(stringSetting("linux.comment", "Linux .desktop comment.", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().comment; }));
         add(stringSetting("linux.categories", "Linux .desktop categories (e.g. Game;).", [](Project& p) -> std::string& { return p.settings().getLinuxProjectSettings().categories; }));
@@ -5471,6 +5485,7 @@ const Placement placements[] = {
     {"web.viewport_fit_cover", "Player", "Web", "Viewport Fit Cover", "web safe area notch viewport-fit env safe-area-inset"},
     {"web.transparent_canvas", "Player", "Web", "Transparent Canvas", "web alpha see-through background page overlay"},
     {"web.one_step_per_wheel_notch", "Player", "Web", "One Step Per Wheel Notch", "web mouse wheel scroll speed zoom"},
+    {"web.max_pixel_ratio", "Player", "Web", "Max Pixel Ratio", "web resolution blurry sharp devicePixelRatio retina phone high dpi"},
     {"linux.application_name", "Player", "Linux", "App Name", "linux desktop"},
     {"linux.comment", "Player", "Linux", "Comment", "linux desktop"},
     {"linux.categories", "Player", "Linux", "Categories", "linux desktop"},

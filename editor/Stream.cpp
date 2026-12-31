@@ -3469,6 +3469,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (web.viewportFitCover != defaultWeb.viewportFitCover) webNode["viewportFitCover"] = web.viewportFitCover;
         if (web.transparentCanvas) webNode["transparentCanvas"] = *web.transparentCanvas;
         if (web.oneStepPerWheelNotch) webNode["oneStepPerWheelNotch"] = *web.oneStepPerWheelNotch;
+        if (web.maxPixelRatio) webNode["maxPixelRatio"] = *web.maxPixelRatio;
         if (webNode.size() != 0) root["web"] = webNode;
     }
 
@@ -4748,6 +4749,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         if (webNode["viewportFitCover"].IsDefined()) web.viewportFitCover = YamlNumbers::as<bool>(webNode["viewportFitCover"]);
         if (webNode["transparentCanvas"].IsDefined()) web.transparentCanvas = YamlNumbers::as<bool>(webNode["transparentCanvas"]);
         if (webNode["oneStepPerWheelNotch"].IsDefined()) web.oneStepPerWheelNotch = YamlNumbers::as<bool>(webNode["oneStepPerWheelNotch"]);
+        if (webNode["maxPixelRatio"].IsDefined())
+            web.maxPixelRatio = std::clamp(YamlNumbers::as<float>(webNode["maxPixelRatio"]), 1.0f, WebProjectSettings::PIXEL_RATIO_LIMIT);
     }
 
     if (node["linux"] && node["linux"].IsMap()) {

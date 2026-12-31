@@ -330,6 +330,10 @@ namespace jasperengine::editor{
         // one notch of the mouse wheel is 1, as on desktop; off: 4. Empty (off): a project made before
         // the setting, whose web game was tuned to 4
         std::optional<bool> oneStepPerWheelNotch;
+        // the game draws at the screen's own pixels, up to this many a side for one of the page's. Empty
+        // (1): a project made before the setting, whose web game the browser enlarges on dense screens
+        static constexpr float NEW_PROJECT_MAX_PIXEL_RATIO = 2.0f, PIXEL_RATIO_LIMIT = 4.0f;
+        std::optional<float> maxPixelRatio;
     };
 
     struct LinuxProjectSettings {

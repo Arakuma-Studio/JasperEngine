@@ -288,6 +288,12 @@ below 1. The canvas is now solid, as in Play and on every other platform. A page
 needs **Project Settings > Player > Web > Transparent Canvas**; a web build warns `W-WEB-CANVAS-SOLID` when a
 shipped scene's background alpha is below 1 and it is off.
 
+### The web game's resolution
+
+An upgraded project's web game draws one pixel for each of the page's, as before, and the browser enlarges it on
+phones and dense screens. A new project draws at up to 2 a side: **Project Settings > Player > Web > Max Pixel
+Ratio**. A web build of an upgraded project offers it once.
+
 ## C++ scripts
 
 A C++ script written against origin/main's API (a `ScriptBase` with `DPROPERTY` fields, a

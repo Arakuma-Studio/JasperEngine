@@ -1363,6 +1363,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_webViewportFitCover = web.viewportFitCover;
     m_webTransparentCanvas = web.transparentCanvas.value_or(false);
     m_webOneStepPerWheelNotch = web.oneStepPerWheelNotch.value_or(false);
+    m_webMaxPixelRatio = web.maxPixelRatio.value_or(1.0f);
 
     const LinuxProjectSettings& linuxSettings = project->settings().getLinuxProjectSettings();
     snprintf(m_linuxApplicationNameBuffer, sizeof(m_linuxApplicationNameBuffer), "%s", linuxSettings.applicationName.c_str());
@@ -5802,6 +5803,18 @@ void ProjectSettingsWindow::drawWebSettings() {
         endSettingsRow("One notch of the mouse wheel scrolls and zooms as far as on desktop and in Play. Off: four times as far, "
                        "what web builds of older projects did. HTML UI scrolls the same either way.");
     }
+
+    if (settingsui::beginRow("web.max_pixel_ratio")) {
+        if (projectBeginSettingsRow("Max Pixel Ratio", m_webMaxPixelRatio != WebProjectSettings::NEW_PROJECT_MAX_PIXEL_RATIO)) {
+            m_webMaxPixelRatio = WebProjectSettings::NEW_PROJECT_MAX_PIXEL_RATIO;
+        }
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        ImGui::SliderFloat("##WebMaxPixelRatio", &m_webMaxPixelRatio, 1.0f, WebProjectSettings::PIXEL_RATIO_LIMIT, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+        endSettingsRow("The game draws at the screen's own pixels, up to this many a side for one of the page's: phones have 2 to 3.5, "
+                       "Retina Macs 2. Each step is sharper and costs the GPU: 2 is up to four times the pixels of 1. At 1, what web builds of older "
+                       "projects did, the browser enlarges the picture. Pixel art always draws at the screen's pixels. The Game view shows it on a "
+                       "device whose platform is Web.");
+    }
 }
 
 void ProjectSettingsWindow::drawLinuxSettings() {
@@ -7767,6 +7780,7 @@ bool ProjectSettingsWindow::applySettings() {
     web.viewportFitCover = m_webViewportFitCover;
     if (m_webTransparentCanvas != web.transparentCanvas.value_or(false)) web.transparentCanvas = m_webTransparentCanvas;
     if (m_webOneStepPerWheelNotch != web.oneStepPerWheelNotch.value_or(false)) web.oneStepPerWheelNotch = m_webOneStepPerWheelNotch;
+    if (m_webMaxPixelRatio != web.maxPixelRatio.value_or(1.0f)) web.maxPixelRatio = m_webMaxPixelRatio;
 
     LinuxProjectSettings& linuxSettings = m_project->settings().getLinuxProjectSettings();
     applyOverride(linuxSettings.applicationName, m_linuxApplicationNameBuffer, inheritedName);
