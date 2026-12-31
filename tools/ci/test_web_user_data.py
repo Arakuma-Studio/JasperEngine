@@ -704,7 +704,8 @@ const cases = {
     quota = Infinity;
     unreadable.clear();
     t.write(slot(900, "played"), "p"); t.remove(slot(900, "played")); await t.store();
-    if (!t.files()["game/.jasperengine-saves"]) t.FS.unlink("/datafs/game/saves"), await t.store();
+    // (a session that kept no save leaves no folder of its own)
+    if (!Object.keys(t.files()).some((path) => path.startsWith("game/"))) t.FS.unlink("/datafs/game/saves"), await t.store();
     t = await next();
     // the player deletes every slot in the game
     t.remove(...Object.keys(t.files()).filter((path) => /^game\/saves\//.test(path)));
