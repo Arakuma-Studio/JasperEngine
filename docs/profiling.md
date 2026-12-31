@@ -160,6 +160,8 @@ view that differs most and their difference x8, the cycles before and after on e
 
 **unknown** is not zero: HTML UI and a few other draws cannot be counted yet, and the line above the
 table says how many are left out of the total. Shadow and depth passes and vertex work are not in it.
+The cycles are the worst case. A shader with a loop that a setting limits (volumetric fog, clouds, the lights
+of Lit) is measured with the loop's highest count, so it can cost far less than its share says.
 The shaders are the ones the editor draws the scene with: the device tier of a phone can turn effects off
 or choose another Light Mode, and then the phone draws others.
 
