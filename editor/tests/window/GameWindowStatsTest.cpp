@@ -54,6 +54,24 @@ TEST(GameWindowStats, EveryLineAtOnceKeepsThemAll) {
     EXPECT_EQ(lines[21], "HIT STOP 0.25 s");
 }
 
+TEST(GameWindowStats, SaysTheMsaaAskedForWhereTheDeviceHasLess) {
+    GameStatsInput in;
+    in.width = 1920;
+    in.height = 1080;
+    const auto screenLine = [&in]() {
+        for (const std::string& line : gameStatsLines(in))
+            if (line.rfind("Screen:", 0) == 0) return line;
+        return std::string();
+    };
+    EXPECT_EQ(screenLine(), "Screen: 1920x1080") << "no MSAA";
+    in.msaaRequested = in.msaaUsed = 4;
+    EXPECT_EQ(screenLine(), "Screen: 1920x1080  MSAA: 4x");
+    in.msaaUsed = 2;
+    EXPECT_EQ(screenLine(), "Screen: 1920x1080  MSAA: 2x (4x asked for)");
+    in.msaaUsed = 1;
+    EXPECT_EQ(screenLine(), "Screen: 1920x1080  MSAA: none (4x asked for)");
+}
+
 TEST(GameWindowStats, APlainFrameSaysNoMoreThanItHas) {
     GameStatsInput in;
     for (const std::string& line : gameStatsLines(in)) {

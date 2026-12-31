@@ -91,7 +91,7 @@ bool editor::cook::isVoxelVolumeFile(const fs::path& path) {
 }
 
 bool editor::cook::cookVoxelVolume(std::span<const uint8_t> source, const std::string& name, const VoxelCookOptions& options,
-                           std::vector<uint8_t>& out, std::string& error, std::string* warning) {
+                           std::vector<uint8_t>& out, std::string& error, std::string* warning, uint64_t* memoryBytes) {
     // no budget here: what binds a file's size is the target's, at its own load
     const voxel::VolumeFileResult info = voxel::readVolumeFileInfo(source);
     if (!info.ok) {
@@ -136,11 +136,12 @@ bool editor::cook::cookVoxelVolume(std::span<const uint8_t> source, const std::s
 
     out = cookedBytes(asset, info.info.generatorJson, options.keepGenerator);
     if (options.hasTarget && warning) *warning = voxelMemoryProblem(name, out, options.target, options.settings);
+    if (memoryBytes) *memoryBytes = static_cast<uint64_t>(asset.store->memory().total());
     return true;
 }
 
 bool editor::cook::cookVoxelVolumeFile(const fs::path& source, const fs::path& destination, const std::string& name,
-                               const VoxelCookOptions& options, std::string& error, std::string* warning) {
+                               const VoxelCookOptions& options, std::string& error, std::string* warning, uint64_t* memoryBytes) {
     std::string text;
     if (!DocumentFiles::readBytes(source, text)) {
         error = "Voxel Volume \"" + name + "\" could not be read.";
@@ -148,7 +149,7 @@ bool editor::cook::cookVoxelVolumeFile(const fs::path& source, const fs::path& d
     }
     const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(text.data()), text.size());
     std::vector<uint8_t> cooked;
-    if (!cookVoxelVolume(bytes, name, options, cooked, error, warning)) return false;
+    if (!cookVoxelVolume(bytes, name, options, cooked, error, warning, memoryBytes)) return false;
     io::AtomicWriteOptions write;
     write.skipIfUnchanged = true;       // a re-export keeps the build cache's file time
     write.durability = io::Durability::Cache;

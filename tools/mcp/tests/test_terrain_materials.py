@@ -144,3 +144,19 @@ async def test_game_json_ships_the_tiers_of_each_export(ed):
     await ed.call("set_project_settings", values={"graphics.terrainQuality.android": "low", "graphics.terrainQuality.web": "medium"})
     third = await source_game_json(ed, "tiers-3")
     assert third["terrainShippedTiers"] == 7, third["terrainShippedTiers"]
+    # every platform at High, the Terrain of a closed scene at Low and one a script can spawn at Medium: a game
+    # draws a tier it does not ship at another one
+    await ed.call("set_project_settings", values={"graphics.terrainQuality.android": "high", "graphics.terrainQuality.web": "high"})
+    scene = (await ed.call("create_scene", name="Own", type="3d", path="scenes/Own", in_build=True))["scene"]["id"]
+    land = (await ed.call("create_entity", scene=scene, type="terrain", name="Land"))["entity_id"]
+    await ed.call("set_properties", scene=scene, entity=land, values={"terrain": {"quality": "MEDIUM"}})
+    await ed.call("create_prefab", scene=scene, entity=land, path="prefabs/Land.prefab")
+    await ed.call("delete_entities", scene=scene, entities=[land])
+    await ed.call("set_standalone_prefab", prefab="prefabs/Land.prefab", standalone=True)
+    land = (await ed.call("create_entity", scene=scene, type="terrain", name="Low"))["entity_id"]
+    await ed.call("set_properties", scene=scene, entity=land, values={"terrain": {"quality": "LOW"}})
+    await ed.call("save_scene", scene=scene)
+    await ed.call("create_scene", name="Blank", type="3d", in_build=False)
+    await ed.call("close_scene", scene=scene)
+    own = await source_game_json(ed, "tiers-4")
+    assert own["terrainShippedTiers"] == 7, own["terrainShippedTiers"]

@@ -43,6 +43,7 @@ namespace {
         entry.keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO, 0x1a)); // C12PyrBnt
         entry.keys.insert(ShaderPool::getShaderKey(ShaderType::SSAO_BLUR, 4)); // Tmp
         entry.prefabs = {"prefabs/A.prefab", "prefabs/B.prefab"};
+        entry.terrainTiers = 5;
         return entry;
     }
 
@@ -81,6 +82,7 @@ TEST(ShaderListCache, KeepsEntriesBetweenSessions) {
     EXPECT_EQ(read->context, entry.context);
     EXPECT_EQ(read->keys, entry.keys);
     EXPECT_EQ(read->prefabs, entry.prefabs);
+    EXPECT_EQ(read->terrainTiers, entry.terrainTiers);
     EXPECT_EQ(next.find("scenes/B.scene"), nullptr);
     fs::remove_all(file.parent_path().parent_path());
 }

@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <vector>
 
 namespace ShadowSlotPlannerTest_cpp {
@@ -187,6 +188,79 @@ TEST(ShadowSlotPlanner, MemoryBudgetDropsStaticLayersThenHalves){
     EXPECT_EQ(plan.lights[0].resolution[0], 1024u);
     EXPECT_LT(plan.lights[1].resolution[0], 1024u);
     EXPECT_TRUE(plan.reducedResolution);
+}
+
+TEST(ShadowSlotPlanner, MemoryFitTellsWhatTheBudgetTakes){
+    // three 1024 spots need 12 MiB
+    std::vector<ShadowLightRequest> requests;
+    for (uint32_t i = 0; i < 3; i++)
+        requests.push_back(shadowSlotPlannerLight(1 + i, ShadowLightKind::SPOT, 3.0f - (float)i, 1024, true));
+    ShadowSlotPlanner::Limits limits;
+    limits.minResolution = 256;
+    const uint64_t MiB = 1024 * 1024;
+
+    // room for the maps but not for the static layers, which only save time: nothing looks worse
+    limits.memoryBytes = 16 * MiB;
+    ShadowSlotPlanner::MemoryFit fit = ShadowSlotPlanner::memoryFit(requests, limits);
+    EXPECT_EQ(fit.neededBytes, 12 * MiB);
+    EXPECT_TRUE(fit.fits());
+
+    limits.memoryBytes = 8 * MiB;
+    fit = ShadowSlotPlanner::memoryFit(requests, limits);
+    EXPECT_EQ(fit.neededBytes, 12 * MiB);
+    ASSERT_FALSE(fit.reduced.empty());
+    EXPECT_EQ(std::count(fit.reduced.begin(), fit.reduced.end(), 3u), 1) << "the least important gives way first";
+    EXPECT_TRUE(fit.dropped.empty());
+
+    // not even the smallest maps of all three
+    limits.memoryBytes = MiB / 2;
+    fit = ShadowSlotPlanner::memoryFit(requests, limits);
+    EXPECT_EQ(std::count(fit.dropped.begin(), fit.dropped.end(), 3u), 1);
+    EXPECT_FALSE(fit.fits());
+
+    // no budget
+    limits.memoryBytes = 0;
+    EXPECT_TRUE(ShadowSlotPlanner::memoryFit(requests, limits).fits());
+}
+
+// a GPU with small textures lowers maps whose memory is there: nothing for the project to raise
+TEST(ShadowSlotPlanner, ASmallTextureLimitIsNotShortOfMemory){
+    ShadowSlotPlanner planner;
+    ShadowSlotPlanner::Limits limits;
+    limits.maxTextureSize = 1024;
+    limits.memoryBytes = 2ull * 1024 * 1024;
+    std::vector<ShadowLightRequest> requests;
+    for (uint32_t i = 0; i < 3; i++)
+        requests.push_back(shadowSlotPlannerLight(1 + i, ShadowLightKind::SPOT, 9.0f - (float)i, 1024));
+    for (uint64_t update = 0; update < 5; update++){
+        const ShadowPlan& plan = planner.plan(requests, limits, update);
+        EXPECT_TRUE(plan.reducedResolution);
+        EXPECT_FALSE(plan.shortOfMemory) << "update " << update;
+        EXPECT_TRUE(ShadowSlotPlanner::memoryFit(plan, requests).fits());
+    }
+
+    // a point light's six maps, the smallest there are, no longer fit beside the spots'
+    requests.push_back(shadowSlotPlannerLight(7, ShadowLightKind::POINT, 1.0f, 1024));
+    const ShadowPlan& plan = planner.plan(requests, limits, 5);
+    EXPECT_TRUE(plan.shortOfMemory);
+    const ShadowSlotPlanner::MemoryFit fit = ShadowSlotPlanner::memoryFit(plan, requests);
+    EXPECT_GT(fit.neededBytes, limits.memoryBytes);
+    EXPECT_LE(plan.memoryBytes, limits.memoryBytes);
+    EXPECT_EQ(fit.dropped, std::vector<uint32_t>{7});
+}
+
+TEST(ShadowTiers, APlatformsShadowMemoryReplacesItsTiers){
+    struct Restore {
+        int before = ShadowTiers::getPlatformMemoryMiB(3);
+        ~Restore(){ ShadowTiers::setPlatformMemoryMiB(3, before); }
+    } restore;
+    ShadowTiers::setPlatformMemoryMiB(3, 0);
+    EXPECT_EQ(ShadowTiers::memoryBytes(ShadowTier::LOW, 3), ShadowTiers::getSettings(ShadowTier::LOW).memoryBytes);
+    ShadowTiers::setPlatformMemoryMiB(3, 40);
+    EXPECT_EQ(ShadowTiers::memoryBytes(ShadowTier::LOW, 3), 40ull * 1024 * 1024);
+    EXPECT_EQ(ShadowTiers::memoryBytes(ShadowTier::LOW, 1), ShadowTiers::getSettings(ShadowTier::LOW).memoryBytes) << "another platform";
+    ShadowTiers::setPlatformMemoryMiB(3, 1 << 20);
+    EXPECT_EQ(ShadowTiers::getPlatformMemoryMiB(3), ShadowTiers::MAX_MEMORY_MIB);
 }
 
 }  // namespace ShadowSlotPlannerTest_cpp
