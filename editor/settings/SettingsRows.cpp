@@ -1008,8 +1008,47 @@ bool mergeDeviceTier(DeviceTierOverrides& tier, const Json& value, std::string& 
     return true;
 }
 
+// what the tiers and the thermal response cut together: nothing, the Recommended preset's, or the project's own
+const char* deviceQualityPreset(const DeviceSettings& settings) {
+    if (settings.sameQualityCuts(DeviceSettings())) return "off";
+    DeviceSettings recommended;
+    recommended.applyRecommended();
+    return settings.sameQualityCuts(recommended) ? "recommended" : "custom";
+}
+
 // Project Settings > Quality > Device Tiers and the rest of the device settings (spec S56)
 void addDeviceSettings(const std::function<void(Setting)>& add) {
+    // (its key sorts before the cells': one call that sets both applies the cells on top)
+    Setting preset = deviceSetting("quality.device_preset", "enum",
+        "Every automatic quality cut at once: off (the default) or recommended (fills the empty cells of the Low and Medium tiers, "
+        "turns on the Mobile thermal response and quality.low_memory_mips 1; cells already set stay). "
+        "Reads custom for other values.",
+        [](const DeviceSettings& d) { return Json(deviceQualityPreset(d)); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            std::string text;
+            if (!readString(v, text, e, 16)) return false;
+            if (text == "off") {
+                d.clearQualityCuts();
+            } else if (text == "recommended") {
+                d.applyRecommended();
+            } else {
+                e = "must be off or recommended";
+                return false;
+            }
+            return true;
+        });
+    preset.values = {"off", "recommended"};
+    add(preset);
+    add(deviceSetting("quality.low_memory_mips", "int",
+        "Mip levels streamed textures give up at most when the system warns that memory is low, one a warning, 0 to 2 (0, the default: "
+        "none). The first quarters their memory, which helps the system not close the game, and they look softer.",
+        [](const DeviceSettings& d) { return Json(d.lowMemoryMips); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            long long mips;
+            if (!readInt(v, 0, DeviceSettings::MAX_LOW_MEMORY_MIPS, mips, e)) return false;
+            d.lowMemoryMips = (int)mips;
+            return true;
+        }));
     for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++) {
         const DevicePlatformGroup group = (DevicePlatformGroup)g;
         for (int t = 0; t < DEVICE_TIER_COUNT; t++) {
@@ -1024,7 +1063,7 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
                 [group, tier](DeviceSettings& d, const Json& v, std::string& e) { return mergeDeviceTier(d.tier(group, tier), v, e); }));
         }
         add(deviceSetting(std::string("quality.thermal_response.") + DeviceNames::group(group), "bool",
-            std::string("On ") + DeviceNames::groupLabel(group) + ", a Serious thermal state lowers the render scale by 20% and caps the "
+            std::string("Off by default. When on, on ") + DeviceNames::groupLabel(group) + ", a Serious thermal state lowers the render scale by 20% and caps the "
             "frame rate at 30; Critical also takes the tier below's shadows and post-processing; recovery after 30 s.",
             [g](const DeviceSettings& d) { return Json((bool)d.thermalResponse[g]); },
             [g](DeviceSettings& d, const Json& v, std::string& e) {
@@ -5603,6 +5642,8 @@ const Placement placements[] = {
     {"quality.shader_cost.gpus", "Quality", "Shader Cost", "Target GPUs", "shader cost gpu mali malioc arm immortalis phone cycles target"},
     {"quality.lod_bias", "Quality", "", "LOD Bias", "lod level of detail bias meshes distance"},
     {"quality.shadow_lod_bias", "Quality", "", "Shadow LOD Bias", "lod level of detail shadows casters bias"},
+    {"quality.low_memory_mips", "Quality", "", "Lower Textures on Low Memory", "memory warning mip streaming texture pressure blurry"},
+    {"quality.device_preset", "Quality", "Device Tiers", "Preset", "device tier recommended off automatic quality thermal low end"},
     {"physics.enabled", "Physics", "", "3D Physics", "jolt rigidbody"},
     {"physics.layer_collision_matrix", "Physics", "Layer Collision Matrix", "Layer Collision Matrix", "layers collide"},
     {"physics.max_bodies", "Physics", "3D World Capacity", "Max Bodies", "jolt capacity limit rigidbodies"},

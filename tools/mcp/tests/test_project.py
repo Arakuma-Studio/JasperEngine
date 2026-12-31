@@ -149,3 +149,50 @@ async def test_a_copy_opened_next_has_no_undo_steps(ed: Editor):
         # a step for the next one to find
         await ed.call("set_transform", scene=sid, entity="Box", position=[7, 0, 0])
         await ed.call("undo", scene=sid)
+
+
+async def test_a_notice_of_an_upgrade_waits_for_an_answer(ed: Editor):
+    """A project of an older format: open_project and editor_status say what changed for it, a save
+    answers nothing, and project_notices.<id> brings back what it had or dismisses it (ProjectNotices.h)"""
+    original = ed.project
+    key = "project_notices.device-quality-off"
+
+    def write_older(name: str) -> Path:
+        project = ed.scratch.root / name
+        project.mkdir()
+        (project / "project.yaml").write_text(
+            "formatVersion: 2\nname: Older\ndevice: {tiers: {mobile: {low: {ssao: null}}}}\n")
+        return project
+
+    restored, dismissed = write_older("older-restored"), write_older("older-dismissed")
+    try:
+        opened = await ed.call("open_project", path=str(restored), unsaved="discard")
+        ed.check_eq([n["id"] for n in opened["notices"]], ["device-quality-off"])
+        ed.check(key in opened["next"] and "restore" in opened["next"], f"how to answer it: {opened['next']}")
+        await ed.call("save_project")
+        ed.check_eq(yaml.safe_load((restored / "project.yaml").read_text())["notices"],
+                    [{"id": "device-quality-off", "before": {"tiers": {"mobile": {"low": {"ssao": None}}}}}])
+        status = await ed.call("editor_status")
+        ed.check_eq([n["id"] for n in status["notices"]], ["device-quality-off"], "a save answers nothing")
+        ed.check(key in status["next"], status["next"])
+
+        await ed.check_error("set_project_settings", values={key: "later"}, contains="restore")
+        await ed.call("set_project_settings", values={key: "restore"})
+        low = (await ed.call("get_project_settings", keys=["quality.device_tiers.mobile.low"]))["settings"]
+        ed.check_eq([low["quality.device_tiers.mobile.low"][cell] for cell in ("render_scale", "ssao")], [0.5, None],
+                    "the old default and the cell the project had cleared")
+        ed.check("notices" not in yaml.safe_load((restored / "project.yaml").read_text()), "answered for everyone")
+        ed.check("notices" not in await ed.call("editor_status"), "answered")
+        await ed.check_error("set_project_settings", values={key: "restore"}, contains="no open notice")
+        await ed.call("undo", scope="project")
+        ed.check_eq((await ed.call("get_project_settings", keys=["quality.device_preset"]))["settings"]["quality.device_preset"],
+                    "off", "one undo step")
+        ed.check_eq([n["id"] for n in (await ed.call("editor_status"))["notices"]], ["device-quality-off"], "undone: not answered")
+
+        await ed.call("open_project", path=str(dismissed), unsaved="discard")
+        await ed.call("set_project_settings", values={key: "dismiss"})
+        await ed.call("save_project")
+        ed.check("notices" not in await ed.call("editor_status"), "dismissed")
+        ed.check("notices" in yaml.safe_load((dismissed / "project.yaml").read_text()), "the others still see it")
+    finally:
+        await ed.call("open_project", path=str(original), unsaved="discard")

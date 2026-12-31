@@ -893,6 +893,8 @@ void editor::Exporter::fillGameConfig(player::PlayerConfig& game) {
     game = cook::makeGameConfig(*project, target);
     // the String Tables writeLocalization shipped (game-ui-localization.md D5)
     game.localization = localizationShipped ? "l10n/manifest.json" : "";
+    // the High shadow filters buildAndSaveShaders cooked for every backend
+    game.highShadowFilters = highShadowsAsked;
     // a shader fork ships at its project-relative path (copyCustomShaderSources): one named relative
     // to the assets directory, as the editor finds it too (ProjectShaders::findShaderFile), is read below it
     const std::string assetsDir = project->getAssetRoots().assetsDir;

@@ -72,8 +72,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"Contact3D", 0x1f37020du},
         {"Manifold2D", 0x44d54ffau},
         {"CollideShapeResult3D", 0x5fa5c569u},
-        {"CharacterController", 0xf75ba330u},
-        {"CharacterController2D", 0xb6eb9cf4u},
+        {"CharacterController", 0x7c53ac20u},
+        {"CharacterController2D", 0xb9cea77cu},
         {"ControllerColliderHit", 0x8de113a0u},
         // S96: what the queries return (a collider's GameObject, body, index, tag and trigger flag)
         {"Collider", 0x0940b3f2u},
