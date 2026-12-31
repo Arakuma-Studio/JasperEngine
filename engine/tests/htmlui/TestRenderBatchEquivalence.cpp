@@ -9,6 +9,7 @@
 
 #include "FixtureRunner.h"
 #include "harness/GpuEnvironment.h"
+#include "harness/UniformAudit.h"
 
 #include "RmlRenderer.h"
 
@@ -98,6 +99,7 @@ TEST(RenderBatch, EquivalenceAllGoldenScenes){
     ASSERT_GT(fixtures.size(), 200u);
     size_t compared = 0;
     std::ostringstream failures;
+    const UniformAudit uniforms;
     for (const BrowserFixture& fixture : fixtures){
         FixtureSidecar sidecar;
         std::string error;
@@ -129,5 +131,7 @@ TEST(RenderBatch, EquivalenceAllGoldenScenes){
     }
     std::printf("[ batching ] %zu captures of %zu fixtures compared batched and unbatched\n", compared, fixtures.size());
     EXPECT_GE(compared, 277u);
+    EXPECT_GT(uniforms.draws(), 0u);
+    EXPECT_EQ(uniforms.incompleteDraws(), 0u) << uniforms.firstIncomplete();
     EXPECT_TRUE(failures.str().empty()) << "batched and unbatched replays differ:" << failures.str();
 }

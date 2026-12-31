@@ -43,4 +43,8 @@ namespace jasperengine::editor::shadercost {
     // the shader is cheap
     std::string costNext(const CostedShader& shader);
 
+    // What to ask an agent to make `target` cheaper: a shader, a GameObject or a scene, as the reader would name it (the
+    // optimize_shader prompt, the Shader Cost window's Copy Agent Prompt)
+    std::string optimizePrompt(const std::string& target);
+
 }
