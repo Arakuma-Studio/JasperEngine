@@ -161,6 +161,18 @@ TEST(PickCache, ADeletedMeshLeavesNoTree){
     EXPECT_FALSE(cache.acquire(hash));
     EXPECT_EQ(cache.stats().unused, 0u);
 
+    // the deletion undone later: the same mesh gets a tree built anew
+    const uint64_t made = cache.stats().builds + cache.stats().diskLoads;
+    ASSERT_TRUE(scene.recreateEntity(entity));
+    addSphere(entity, 1.0f);
+    PickCache::EntryPtr undoneTree = scene.getPickBvh().meshEntry(entity);
+    ASSERT_TRUE(cache.wait(undoneTree));
+    EXPECT_EQ(undoneTree->hash, hash);
+    EXPECT_EQ(cache.stats().builds + cache.stats().diskLoads, made + 1);
+    EXPECT_EQ(cache.stats().entries, before.entries);
+    undoneTree.reset();
+    scene.destroyEntity(entity);
+
     // another mesh under the same id is picked by its own triangles
     ASSERT_TRUE(scene.recreateEntity(entity));
     addSphere(entity, 2.0f);
