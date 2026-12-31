@@ -256,9 +256,10 @@ bool DeviceTierOverrides::empty() const{
 
 // ---------------------------------------------------------------- the settings
 
-DeviceSettings::DeviceSettings(){
-    for (size_t group = 0; group < tiers.size(); group++){
-        DeviceTierOverrides& low = tiers[group][(size_t)DeviceTier::Low];
+DeviceSettings DeviceSettings::recommended(){
+    DeviceSettings settings;
+    for (auto& group : settings.tiers){
+        DeviceTierOverrides& low = group[(size_t)DeviceTier::Low];
         low.set(DeviceOverride::RenderScale, 0.5f);
         low.set(DeviceOverride::ShadowQuality, 0.0f);
         low.set(DeviceOverride::LodBias, 0.5f);
@@ -268,17 +269,44 @@ DeviceSettings::DeviceSettings(){
         low.set(DeviceOverride::Cavity, 4.0f);
         low.set(DeviceOverride::SimulationDistance, 0.6f);
         low.set(DeviceOverride::MaxDecals, 64.0f);
-        DeviceTierOverrides& medium = tiers[group][(size_t)DeviceTier::Medium];
+        DeviceTierOverrides& medium = group[(size_t)DeviceTier::Medium];
         medium.set(DeviceOverride::RenderScale, 0.85f);
         medium.set(DeviceOverride::SSAOQuality, 1.0f);
         medium.set(DeviceOverride::Cavity, 8.0f);
         medium.set(DeviceOverride::SimulationDistance, 0.8f);
     }
+    // desktop and web have no thermal signal, macOS reports one it does not need to act on
+    settings.thermalResponse[(size_t)DevicePlatformGroup::Mobile] = true;
+    settings.lowMemoryMips = 1;
+    return settings;
+}
+
+void DeviceSettings::fillQualityCuts(const DeviceSettings& other){
+    for (size_t group = 0; group < tiers.size(); group++){
+        for (size_t tier = 0; tier < tiers[group].size(); tier++){
+            for (size_t f = 0; f < tiers[group][tier].cells.size(); f++){
+                std::optional<float>& cell = tiers[group][tier].cells[f];
+                if (!cell)
+                    cell = other.tiers[group][tier].cells[f];
+            }
+        }
+        thermalResponse[group] = thermalResponse[group] || other.thermalResponse[group];
+    }
+    if (lowMemoryMips == 0)
+        lowMemoryMips = other.lowMemoryMips;
+}
+
+void DeviceSettings::clearQualityCuts(){
+    for (auto& group : tiers)
+        group.fill(DeviceTierOverrides());
+    thermalResponse.fill(false);
+    lowMemoryMips = 0;
 }
 
 bool DeviceSettings::operator==(const DeviceSettings& other) const{
     return tiers == other.tiers && lodBias == other.lodBias && shadowLodBias == other.shadowLodBias &&
-           thermalResponse == other.thermalResponse && uploadBudgetMB == other.uploadBudgetMB && forcedTier == other.forcedTier;
+           thermalResponse == other.thermalResponse && lowMemoryMips == other.lowMemoryMips && uploadBudgetMB == other.uploadBudgetMB &&
+           forcedTier == other.forcedTier;
 }
 
 std::string DeviceSettings::toJson() const{
@@ -307,6 +335,8 @@ std::string DeviceSettings::toJson() const{
         out["lod_bias"] = lodBias;
     if (shadowLodBias != defaults.shadowLodBias)
         out["shadow_lod_bias"] = shadowLodBias;
+    if (lowMemoryMips != defaults.lowMemoryMips)
+        out["low_memory_mips"] = lowMemoryMips;
     for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++){
         if (thermalResponse[g] != defaults.thermalResponse[g])
             out["thermal_response"][kDeviceGroupNames[g]] = thermalResponse[g];
@@ -319,7 +349,11 @@ std::string DeviceSettings::toJson() const{
 }
 
 bool DeviceSettings::fromJson(const std::string& text, DeviceSettings& out, std::string& error){
-    out = DeviceSettings();
+    return fromJson(text, out, error, DeviceSettings());
+}
+
+bool DeviceSettings::fromJson(const std::string& text, DeviceSettings& out, std::string& error, const DeviceSettings& base){
+    out = base;
     const json parsed = json::parse(text, nullptr, false);
     if (parsed.is_discarded() || !parsed.is_object()){
         error = "the device settings are not a JSON object";
@@ -383,6 +417,13 @@ bool DeviceSettings::fromJson(const std::string& text, DeviceSettings& out, std:
             error = std::string(key) + " must be between 0.05 and 8";
             return false;
         }
+    }
+    if (auto it = parsed.find("low_memory_mips"); it != parsed.end()){
+        if (!it->is_number_integer() || it->get<int>() < 0 || it->get<int>() > MAX_LOW_MEMORY_MIPS){
+            error = "low_memory_mips must be 0, 1 or 2";
+            return false;
+        }
+        out.lowMemoryMips = it->get<int>();
     }
     for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++){
         if (auto it = parsed.find("thermal_response"); it != parsed.end() && it->is_object() && it->contains(kDeviceGroupNames[g])){

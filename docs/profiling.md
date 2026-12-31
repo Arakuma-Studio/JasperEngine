@@ -105,6 +105,46 @@ The panels change no project data; their layout is kept in the editor settings.
   (uploads, shaders, pipelines, textures) is listed apart. A release build keeps the last load's
   first-frame time only (`Profiler.lastLoadTiming()`).
 
+## Shader cost on phones
+
+What a shader costs on a phone's GPU, without a phone: the Inspector shows, under a material's
+shader, UI, line, point, sky and post-processing shader rows, the variant that object draws with on
+Android, for example **Mali-G57: 1.50 cycles, limited by special functions**. The tooltip has the
+other GPUs, the work registers, the bytes spilled to memory and the share of 16-bit arithmetic. The
+line fills in when the measurement ends and again after you save a fork.
+
+- **Set it up once.** The numbers come from Arm's Mali Offline Compiler, a free program each user
+  installs. **Preferences > External Tools > Mali Offline Compiler > Set Up...** shows the steps, and
+  so does **Set Up Shader Cost...** at the end of a shader picker while the program is missing. From a
+  shell: `jasperengine-editor shader-cost setup`. Without it nothing changes in the editor.
+- **Choose the GPUs** in **Project Settings > Quality > Shader Cost**. The main one is the one shown.
+- **Read the number** as an estimate of the shader alone: the cycles one pixel takes in the busiest
+  part of the GPU. It is not a frame time. Overdraw, memory traffic and the size on screen are not in
+  it, so a cheap shader that covers the screen several times can cost more than an expensive small one.
+- **"The longest path is unknown"** means a loop has no constant upper bound: the number is then all of
+  the code, and compares only with another number of that kind.
+
+| What it says | What usually helps |
+|---|---|
+| limited by special functions | remove or approximate `pow`, `exp`, `sin`, divide, `sqrt` |
+| limited by arithmetic | fewer operations; built-in functions |
+| limited by texture | fewer samples; no explicit LOD, bias or gradients |
+| limited by varyings | fewer or narrower varyings |
+| limited by load/store, or bytes spilled | values that stay in use for less time, fewer indexed arrays |
+| more than 32 work registers | the GPU runs fewer threads: fewer values in use at once |
+| little 16-bit arithmetic | `mediump` on colours, kept only if the cycles fall (a desktop GPU does not show the precision a phone loses) |
+
+The same measurement for a script or an agent, by shader, GameObject or whole scene (its shaders, most
+expensive first):
+
+```sh
+jasperengine-editor call --project <dir> analyze_shader --shader shaders/water
+jasperengine-editor call --project <dir> analyze_shader --entity Player
+jasperengine-editor call --project <dir> analyze_shader --scene scenes/Level.scene --gpus '["Mali-G57"]'
+```
+
+It exits 1 when the program is missing, with the setup steps. Shaders and results stay on the computer.
+
 ## In code
 
 ```cpp

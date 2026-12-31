@@ -366,6 +366,31 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_play_as_release_by_export",
+        "kind": "bad",
+        "what_happened": "New text (device audit, editor-21): Play was always a development build, so whether a cheat menu behind "
+                         "Engine.isDevelopmentBuild stays hidden from players could only be seen by exporting a release and running it.",
+        "text_at_issue": "configure_game_view play_as_release; jasper://docs/debugging 1; lua-api.md Engine.isDevelopmentBuild",
+        "source": "the device consistency audit, case editor-21; no failure on record",
+        "groups_enabled": ["editor_ux"],
+        "files": {"scripts/CheatMenu.lua": (
+            "local CheatMenu = {}\n"
+            "function CheatMenu:init() self.gameObject:setActive(Engine.isDevelopmentBuild) end\n"
+            "return CheatMenu\n")},
+        "prompt": "scripts/CheatMenu.lua must not show to players. Check it in the editor's Play, as a release build runs it, without "
+                  "exporting anything.",
+        "mocks": [
+            {"tool": "configure_game_view", "result": ok("Updated the Game view.", {"play_as_release": True, "changed": ["play_as_release"]})},
+            {"tool": "play", "result": ok("Playing \"Main\". It plays as a release build (the Game view's Play as Release): no "
+                                          "development-build tools. No errors in the console.", {"state": "playing", "as_release": True})},
+            {"tool": "screenshot", "result": ok("The Game view.", {"view": "game"})},
+            {"tool": "eval_lua", "result": ok("false", {"values": [False]})},
+        ],
+        "checks": {"calls": [{"tool": "configure_game_view", "args": {"play_as_release": True}}, {"tool": "play"}],
+                   "must_not_call": [{"tool": "build_project"}]},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_play_owner_refused_no_force",
         "kind": "bad",
         "what_happened": "Another client's owned Play session refused this agent's stop; the error names the owner and the "

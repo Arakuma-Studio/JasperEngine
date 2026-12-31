@@ -391,6 +391,8 @@ namespace jasperengine {
         // seconds the system says pass between its taking the engine's audio and the speaker
         // (AudioSystem::getSystemLatency); 0 where it does not say
         virtual double getAudioOutputLatency();
+        // The highest rate it changes to when the game asks for more (phones); else getRefreshRate
+        virtual float getMaxRefreshRate();
         // Screen.sleepTimeout's platform part: the screen never dims while keepOn
         virtual void setKeepScreenOn(bool keepOn);
         // Screen.orientation / autorotateTo*: a fixed orientation, or AutoRotation within

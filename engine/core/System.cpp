@@ -353,6 +353,10 @@ double System::getAudioOutputLatency(){
     return 0.0;
 }
 
+float System::getMaxRefreshRate(){
+    return getRefreshRate();
+}
+
 void System::setKeepScreenOn(bool keepOn){
     if (keepOn) PlatformSupport::noteNoEffect("Screen.sleepTimeout");
 }

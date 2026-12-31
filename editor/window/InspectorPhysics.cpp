@@ -1511,6 +1511,10 @@ void editor::InspectorWindow::drawCharacterController2DComponent(ComponentType c
     RowSettings settingsEffectors2D = settings;
     settingsEffectors2D.help = "Area and Surface Effectors 2D push it: the push moves it after each physics step, beside its own moves";
     propertyRow(RowPropertyType::Bool, cpType, "affectedByEffectors", "Affected By Effectors", sceneProject, entities, settingsEffectors2D);
+    RowSettings settingsDrawn;
+    settingsDrawn.enumEntries = &entriesRigidbodyInterpolation;
+    settingsDrawn.help = "How what the fixed steps move on it (root motion, moving platforms, launches) is drawn between them. Scene: the scene's Interpolate. A camera script that follows it belongs in onPostUpdate";
+    propertyRow(RowPropertyType::Enum, cpType, "interpolation", "Interpolation", sceneProject, entities, settingsDrawn);
     RowSettings settingsMass2D = settings;
     settingsMass2D.help = "kg: an Area Effector 2D's force moves it by force / mass";
     propertyRow(RowPropertyType::FloatPositive, cpType, "mass", "Mass", sceneProject, entities, settingsMass2D);
@@ -1583,6 +1587,10 @@ void editor::InspectorWindow::drawCharacterControllerComponent(ComponentType cpT
     RowSettings settingsEffectors;
     settingsEffectors.help = "Area and Surface Effectors push it: the push moves it after each physics step, beside its own moves";
     propertyRow(RowPropertyType::Bool, cpType, "affectedByEffectors", "Affected By Effectors", sceneProject, entities, settingsEffectors);
+    RowSettings settingsDrawn;
+    settingsDrawn.enumEntries = &entriesRigidbodyInterpolation;
+    settingsDrawn.help = "How what the fixed steps move on it (root motion, moving platforms, launches) is drawn between them. Scene: the scene's Interpolate. A camera script that follows it belongs in onPostUpdate";
+    propertyRow(RowPropertyType::Enum, cpType, "interpolation", "Interpolation", sceneProject, entities, settingsDrawn);
     endTable();
 
     for (Entity entity : entities){

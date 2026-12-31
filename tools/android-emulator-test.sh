@@ -21,9 +21,9 @@
 #   --two-finger-tap    TAP_AFTER seconds (--tap-after, default 10) after the launch, two fingers
 #                       touch the screen together and lift (tools/android-two-finger-tap.sh)
 #   --tap-after SECONDS when --two-finger-tap taps, or --gamepad plugs in
-#   --gamepad           TAP_AFTER seconds after the launch, and not before the ready line, a controller
-#                       is plugged in, presses and is unplugged with a button held, twice
-#                       (tools/android-gamepad.sh)
+#   --gamepad           TAP_AFTER seconds after the launch, and not before the ready line, three controllers
+#                       are plugged in one after the other, each moves every stick, trigger and d-pad
+#                       direction and is unplugged with a button held (tools/android-gamepad.sh)
 #   --relaunch          once the expected lines are in, change the font scale: Android relaunches
 #                       the activity in the same process (the manifest does not handle fontScale),
 #                       and the engine starts again in it. The run then needs a new view (the
@@ -148,7 +148,7 @@
 # The emulator is headless (-no-window) and renders on the CPU: EMULATOR_GPU (default
 # swangle_indirect: ANGLE on SwiftShader Vulkan, GLES 3.1, the goldens' renderer) is passed to
 # -gpu; swiftshader_indirect is the older GLES 3.0 translator (docs/testing.md, "The emulator's
-# GPU"). The AVD starts from a wiped userdata each run and stops at the end. The APK needs the x86_64 ABI (tools/build.sh android builds
+# GPU"). EMULATOR_VSYNC is the screen's refresh rate (default 60 Hz). The AVD starts from a wiped userdata each run and stops at the end. The APK needs the x86_64 ABI (tools/build.sh android builds
 # every ABI; ANDROID_ABIS=x86_64 only that one). The app is launched with its LAUNCHER intent;
 # the package comes from the APK (aapt2).
 #
@@ -413,7 +413,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
     -e ROTATION_CHECK="$ROTATION_CHECK" -e IME_AFTER="$IME_AFTER" -e IME_EDITOR_INFO="$IME_EDITOR_INFO" \
     -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e KILL_AFTER="$KILL_AFTER" -e QUIT_RELAUNCH="$QUIT_RELAUNCH" -e QUIT_AT="$QUIT_AT" -e PROCESS_STAYS="$PROCESS_STAYS" \
     -e SCENES="${SCENES[*]+"${SCENES[*]}"}" -e SETPROPS="$SETPROP_LINES" -e PUSHES="$PUSH_LINES" -e SCREENSHOT_ON_PRESENT="$([[ -n "$GOLDEN" ]] || (( SHADERS_SHIPPED )) && echo 1 || echo 0)" \
-    -e GPU="${EMULATOR_GPU:-swangle_indirect}" \
+    -e GPU="${EMULATOR_GPU:-swangle_indirect}" -e VSYNC="${EMULATOR_VSYNC:-60}" \
     -e BOOT_TIMEOUT="${EMULATOR_BOOT_TIMEOUT:-600}" -e MEMORY="${EMULATOR_MEMORY:-3072}" -e CORES="${EMULATOR_CORES:-4}" \
     --tmpfs "/avd:rw,exec,size=${EMULATOR_TMPFS_GB:-10}g,mode=1777" \
     "$IMAGE_ID" bash -euo pipefail -c '
@@ -426,7 +426,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
         echo no | avdmanager --silent create avd --force -n jasper -k "$IMAGE" -d pixel_6 >/dev/null
         log "booting $IMAGE (-gpu $GPU)"
         emulator -avd jasper -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data \
-            -gpu "$GPU" -accel on -memory "$MEMORY" -cores "$CORES" -no-metrics \
+            -gpu "$GPU" -vsync-rate "$VSYNC" -accel on -memory "$MEMORY" -cores "$CORES" -no-metrics \
             > "$OUT/emulator.log" 2>&1 &
         EMULATOR_PID=$!
         cleanup() {

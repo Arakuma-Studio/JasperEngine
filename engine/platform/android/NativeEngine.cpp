@@ -519,6 +519,11 @@ NativeEngine::NativeEngine(struct android_app *app) {
     GameActivityPointerAxes_enableAxis(AMOTION_EVENT_AXIS_HSCROLL);
     // a stylus's pressure (Input::getPenPressure)
     GameActivityPointerAxes_enableAxis(AMOTION_EVENT_AXIS_PRESSURE);
+    // a controller's right stick, triggers (both names) and d-pad: what handleGamepadMotion reads. No event
+    // comes before this: onStart waits until this thread reads its command, after this constructor.
+    for (int axis : {AMOTION_EVENT_AXIS_Z, AMOTION_EVENT_AXIS_RZ, AMOTION_EVENT_AXIS_LTRIGGER, AMOTION_EVENT_AXIS_RTRIGGER,
+                     AMOTION_EVENT_AXIS_BRAKE, AMOTION_EVENT_AXIS_GAS, AMOTION_EVENT_AXIS_HAT_X, AMOTION_EVENT_AXIS_HAT_Y})
+        GameActivityPointerAxes_enableAxis(axis);
 
     // the IME's settings until a field asks for its own (showSoftInput)
     applyImeEditorInfo(app->activity, mImeEditorInfo, jasperengine::android::editorInfoOf(jasperengine::TextEntryTraits()));
@@ -692,6 +697,14 @@ bool NativeEngine::refreshDisplayRotation(){
         }
     }
     return true;
+}
+
+void NativeEngine::refreshDisplayRate(){
+    if (!mJniData.platformClsRef || !mJniData.platformRefreshRate) return;
+    const float rate = getJniEnv()->GetStaticFloatField(mJniData.platformClsRef, mJniData.platformRefreshRate);
+    if (rate == mRefreshRate) return;
+    mRefreshRate = rate;
+    jasperengine::Engine::systemDisplayRateChanged();
 }
 
 void NativeEngine::updateSafeArea(){
@@ -995,6 +1008,8 @@ void NativeEngine::setupPlatformJNI(JNIEnv* env){
     mJniData.platformHapticFeedback = withActivity("hapticFeedback", "I)Z");
     mJniData.platformGetScreenDpi = withActivity("getScreenDpi", ")I");
     mJniData.platformGetRefreshRate = withActivity("getRefreshRate", ")F");
+    mJniData.platformGetRefreshRates = withActivity("getRefreshRates", ")[F");
+    mJniData.platformSetPreferredRefreshRate = withActivity("setPreferredRefreshRate", "F)V");
     mJniData.platformIsNaturalPortrait = withActivity("isNaturalPortrait", ")Z");
     mJniData.platformSetOrientationPolicy = withActivity("setOrientationPolicy", "I)V");
 
@@ -1027,6 +1042,11 @@ void NativeEngine::setupPlatformJNI(JNIEnv* env){
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         mJniData.platformTrimMemoryCount = NULL;
+    }
+    mJniData.platformRefreshRate = env->GetStaticFieldID(mJniData.platformClsRef, "refreshRate", "F");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        mJniData.platformRefreshRate = NULL;
     }
     mJniData.platformGetThermalState = withActivity("getThermalState", ")I");
 
@@ -1396,6 +1416,8 @@ void NativeEngine::doFrame() {
     // event comes at the start of this frame's update). During a quarter turn that waits for its
     // surface size Screen holds them for that size (Engine::isOrientationPending)
     updateSafeArea();
+
+    refreshDisplayRate();
 
     // the thermal state and memory warnings since the last frame (spec S56)
     updateDeviceSignals();

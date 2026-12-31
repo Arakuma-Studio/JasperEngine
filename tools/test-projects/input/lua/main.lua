@@ -51,6 +51,19 @@ end)
 Engine.onGamepadButtonDown:add("gate", function(pad, button)
     Log.print("[gate] pad " .. pad .. " button " .. button .. " down")
 end)
+Engine.onGamepadButtonUp:add("gate", function(pad, button)
+    Log.print("[gate] pad " .. pad .. " button " .. button .. " up")
+end)
+-- each time an axis gets to an end or the middle: a stick rests at 0, a trigger at -1
+local axisAt = {}
+Engine.onGamepadAxisMove:add("gate", function(pad, axis, value)
+    local at = math.abs(value) < 0.05 and "0" or value > 0.95 and "1" or value < -0.95 and "-1"
+    local key = pad .. " axis " .. axis
+    if at and axisAt[key] ~= at then
+        axisAt[key] = at
+        Log.print("[gate] pad " .. key .. " at " .. at)
+    end
+end)
 
 -- the Replay menu and its input script (lua/replay.lua)
 require("replay")
