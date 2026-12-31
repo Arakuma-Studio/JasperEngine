@@ -4758,7 +4758,7 @@ GPU memory of every image and buffer: estimated bytes (padding not modelled), by
 
 Group: `profiling` (listed once `tool_groups` enables it, callable either way). Hints: read-only, idempotent
 
-What shaders cost on phone GPUs: estimated cycles per pixel, the limiting unit and what to change, from Arm's Mali Offline Compiler. Use it when a material, effect or shader is too slow on phones. By shader, by entity, or (neither) every shader of a scene, by its share of the frame's shading. compare_to: did an edit of a fork make it cheaper with the same look: verdict keep, review or revert. Whether a shader compiles: check_shader. Slow frames: get_frame_times.
+What shaders cost on phone GPUs: estimated cycles per pixel, the limiting unit and what to change, from Arm's Mali Offline Compiler. Use it when a material, effect or shader is too slow on phones. By shader, by entity, or (neither) every shader of a scene, by share of frame shading. compare_to: did an edit of a fork make it cheaper with the same look: verdict keep, review or revert. Whether a shader compiles: check_shader. Slow frames: get_frame_times.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

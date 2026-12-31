@@ -997,7 +997,9 @@ void ElementDocument::ProcessDefaultAction(Event& event)
 		// Process TAB
 		if (key_identifier == Input::KI_TAB)
 		{
-			if (Element* element = FindNextTabElement(event.GetTargetElement(), !event.GetParameter<bool>("shift_key", false)))
+			// Fork (FX-EVENT): from the document when a listener of the key destroyed the target.
+			Element* target = event.GetTargetElement();
+			if (Element* element = FindNextTabElement(target ? target : this, !event.GetParameter<bool>("shift_key", false)))
 			{
 				if (element->Focus(true))
 				{

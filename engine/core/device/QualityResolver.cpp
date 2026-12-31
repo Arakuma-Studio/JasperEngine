@@ -23,6 +23,12 @@ namespace {
         // seconds the reported state has stayed below the applied one
         double below = 0.0;
         int memoryDrop = 0;
+        // seconds since the last memory warning, or since the last mip came back
+        double sinceWarning = 0.0;
+        // the game was given a mip back since the last warning; and the mips that stay away for the rest
+        // of the run, because a warning came after one was given back
+        bool mipReturned = false;
+        int memoryFloor = 0;
 
         // what the getters read, rebuilt on every change
         DeviceTierOverrides effective;
@@ -73,8 +79,12 @@ namespace {
         return qualityState().effective.get(field);
     }
 
-    bool thermalSerious(){
-        return qualityState().response >= ThermalState::Serious;
+    // what the response does at its state; none below Serious
+    const DeviceThermalStep& thermalStep(){
+        static const DeviceThermalStep none;
+        const QualityResolverState& s = qualityState();
+        return s.response == ThermalState::Critical ? s.settings.thermalCritical :
+               s.response == ThermalState::Serious ? s.settings.thermalSerious : none;
     }
 
 }
@@ -96,7 +106,7 @@ void QualityResolver::rebuild(){
     s.response = s.settings.thermalResponse[(size_t)s.group] ? s.applied : ThermalState::Nominal;
     s.effective = s.tier ? s.settings.tier(s.group, *s.tier) : DeviceTierOverrides();
     s.fromThermal.fill(false);
-    if (s.response == ThermalState::Critical){
+    if (thermalStep().lowerTier){
         // the next tier down's shadows and post-processing (the project's values count as Ultra)
         const DeviceTier down = s.tier ? (DeviceTier)std::max((int)*s.tier - 1, 0) : DeviceTier::High;
         const DeviceTierOverrides& lower = s.settings.tier(s.group, down);
@@ -119,6 +129,7 @@ void QualityResolver::setSettings(const DeviceSettings& settings){
         return;
     s.settings = settings;
     s.memoryDrop = std::min(s.memoryDrop, settings.lowMemoryMips);
+    s.memoryFloor = std::min(s.memoryFloor, settings.lowMemoryMips);
     changed();
 }
 
@@ -182,27 +193,44 @@ ThermalState QualityResolver::getThermalResponse(){
 
 double QualityResolver::getRecoverySeconds(){
     const QualityResolverState& s = qualityState();
-    return s.reported < s.applied ? std::max(RECOVERY_SECONDS - s.below, 0.0) : 0.0;
+    return s.reported < s.applied ? std::max((double)s.settings.recoverySeconds - s.below, 0.0) : 0.0;
 }
 
 void QualityResolver::update(double seconds){
     QualityResolverState& s = qualityState();
-    if (s.reported >= s.applied || !(seconds > 0.0))
+    if (!(seconds > 0.0))
         return;
-    s.below += seconds;
-    if (s.below >= RECOVERY_SECONDS){
-        // one state down, and another wait for the next
-        s.applied = (ThermalState)((int)s.applied - 1);
-        s.below = 0.0;
-        thermalChanged();
+    if (s.reported < s.applied){
+        s.below += seconds;
+        if (s.below >= s.settings.recoverySeconds){
+            // one state down, and another wait for the next
+            s.applied = (ThermalState)((int)s.applied - 1);
+            s.below = 0.0;
+            thermalChanged();
+        }
+    }
+    if (s.memoryDrop > s.memoryFloor){
+        s.sinceWarning += seconds;
+        if (s.sinceWarning >= s.settings.recoverySeconds){
+            // no warning since: a mip comes back, and another wait for the next
+            s.memoryDrop--;
+            s.mipReturned = true;
+            s.sinceWarning = 0.0;
+            changed();
+        }
     }
 }
 
 void QualityResolver::addMemoryPressure(){
     QualityResolverState& s = qualityState();
+    s.sinceWarning = 0.0;
     if (s.memoryDrop >= s.settings.lowMemoryMips)
         return;
     s.memoryDrop++;
+    // the game needs what the mip took: giving it back again would only bring the next warning
+    if (s.mipReturned)
+        s.memoryFloor = s.memoryDrop;
+    s.mipReturned = false;
     changed();
 }
 
@@ -212,6 +240,8 @@ int QualityResolver::getMemoryDrop(){
 
 void QualityResolver::resetResponse(){
     QualityResolverState& s = qualityState();
+    s.mipReturned = false;
+    s.memoryFloor = 0;
     if (s.reported == ThermalState::Nominal && s.applied == ThermalState::Nominal && s.memoryDrop == 0)
         return;
     s.reported = ThermalState::Nominal;
@@ -280,8 +310,8 @@ float QualityResolver::renderScale(float sceneScale){
     float scale = sceneScale;
     if (const auto& c = resolvedCell(DeviceOverride::RenderScale))
         scale = std::min(scale, *c);
-    if (thermalSerious())
-        scale *= THERMAL_SCALE;
+    if (thermalStep().renderScale > 0)
+        scale *= (float)thermalStep().renderScale / 100.0f;
     return std::max(scale, 0.5f);
 }
 
@@ -352,14 +382,19 @@ AtmosphereQuality QualityResolver::volumetrics(AtmosphereQuality quality){
 }
 
 int QualityResolver::targetFrameRate(int fps){
-    if (!qualityState().active)
+    const int cap = frameRateCap();
+    if (cap <= 0)
         return fps;
-    int rate = fps <= 0 ? -1 : fps;
+    return fps <= 0 ? cap : std::min(fps, cap);
+}
+
+int QualityResolver::frameRateCap(){
+    if (!qualityState().active)
+        return 0;
+    int cap = thermalStep().maxFrameRate;
     if (const auto& c = resolvedCell(DeviceOverride::TargetFrameRate))
-        rate = rate <= 0 ? (int)*c : std::min(rate, (int)*c);
-    if (thermalSerious() && (rate <= 0 || rate > THERMAL_FRAME_CAP))
-        rate = THERMAL_FRAME_CAP;
-    return rate;
+        cap = cap > 0 ? std::min(cap, (int)*c) : (int)*c;
+    return cap;
 }
 
 int QualityResolver::maxPixelLights(int lights){
@@ -395,9 +430,11 @@ std::vector<AppliedDeviceOverride> QualityResolver::getAppliedOverrides(){
         if (value)
             applied.push_back({(DeviceOverride)f, *value, s.fromThermal[f] ? "thermal" : "tier"});
     }
-    if (s.response >= ThermalState::Serious){
-        applied.push_back({DeviceOverride::RenderScale, THERMAL_SCALE, "thermal"});
-        applied.push_back({DeviceOverride::TargetFrameRate, (float)THERMAL_FRAME_CAP, "thermal"});
+    if (const DeviceThermalStep& step = thermalStep(); step.renderScale > 0 || step.maxFrameRate > 0){
+        if (step.renderScale > 0)
+            applied.push_back({DeviceOverride::RenderScale, (float)step.renderScale / 100.0f, "thermal"});
+        if (step.maxFrameRate > 0)
+            applied.push_back({DeviceOverride::TargetFrameRate, (float)step.maxFrameRate, "thermal"});
     }
     if (s.memoryDrop > 0)
         applied.push_back({DeviceOverride::TextureQuality, (float)s.memoryDrop, "memory"});

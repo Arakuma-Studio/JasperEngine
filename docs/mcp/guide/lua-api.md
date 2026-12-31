@@ -982,11 +982,11 @@ local state = Json.readFile("data://garden.json") or {coins = 0, plots = {}}
 
 Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; a prebuilt
 desktop player its working directory (`run_build`'s: the build's folder); desktop Compile
-builds a per-user folder named after Project Settings `application.identifier` (the project
-name when it is the default): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`), Windows
-`%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (older builds saved in the
-working directory: `UserSettings.xml` is copied over once; other files they wrote there are
-not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
+builds a per-user folder named by Project Settings `player.saved_data.save_folder` (the first
+desktop build stores the identifier, else the project's name): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`), Windows
+`%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
+`UserSettings.xml` of the game's prebuilt builds are copied over once; other files they
+wrote are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
 
 Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.remove` store
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.
@@ -994,7 +994,9 @@ The first scene starts once the saved files are restored, however long that take
 reads them. After 3 s the page shows the wait; after 10 s without a file it also offers to play
 without saves: that session stores nothing, its `data://` writes return `nil` and why, and its
 changes to UserSettings end with it. Plain Lua `io` works with `FileData.getSystemPath("data://x")`
-paths, but on Web call `System.syncFileSystem()` after writing.
+paths, but on Web call `System.syncFileSystem()` after writing. `io.open("save.txt", "w")` works in
+Play and on desktop, is gone on the web when the page reloads, and is refused on phones: Play warns
+at the first such write, and a Web, Android or iOS build warns `W-LUA-FILE-LOST` with the script and line.
 
 Data assets (Unity ScriptableObjects) are the `.dataasset` files of 2.4.3; plain data a game only
 reads can also be a JSON file (`Json.readFile("asset://levels/1.json", {allowComments = true})`)

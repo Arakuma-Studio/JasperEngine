@@ -26,6 +26,7 @@
 #include "util/PlatformRules.h"
 #include "command/CommandHistory.h"
 #include "command/type/ShaderCreationSettingsCmd.h"
+#include "command/type/SaveFolderCmd.h"
 #include "command/type/SaveGameSettingsCmd.h"
 #include "command/type/ShaderGlobalsCmd.h"
 #include "command/type/InputActionsCmd.h"
@@ -1048,6 +1049,47 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
             d.lowMemoryMips = (int)mips;
             return true;
         }));
+    // what a thermal state changes where the family's thermal response is on
+    const struct { const char* name; const char* label; DeviceThermalStep DeviceSettings::*step; } steps[] = {
+        {"serious", "Serious", &DeviceSettings::thermalSerious}, {"critical", "Critical", &DeviceSettings::thermalCritical}};
+    for (const auto& item : steps) {
+        const auto step = item.step;
+        const std::string key = std::string("quality.thermal_") + item.name + ".";
+        const std::string where = std::string(" at a ") + item.label + " thermal state, where quality.thermal_response.<family> is on.";
+        add(deviceSetting(key + "render_scale", "int", "Per cent of the render scale" + where + " 10 to 100; 0: unchanged.",
+            [step](const DeviceSettings& d) { return Json((d.*step).renderScale); },
+            [step](DeviceSettings& d, const Json& v, std::string& e) {
+                long long percent;
+                if (!readInt(v, 0, 100, percent, e)) return false;
+                if (percent != 0 && percent < DeviceSettings::MIN_THERMAL_RENDER_SCALE) {
+                    e = "must be 0 (unchanged) or from 10 to 100";
+                    return false;
+                }
+                (d.*step).renderScale = (int)percent;
+                return true;
+            }));
+        add(deviceSetting(key + "max_frame_rate", "int", "Frames per second at most" + where + " 0: no cap.",
+            [step](const DeviceSettings& d) { return Json((d.*step).maxFrameRate); },
+            [step](DeviceSettings& d, const Json& v, std::string& e) {
+                long long fps;
+                if (!readInt(v, 0, DeviceSettings::MAX_THERMAL_FRAME_RATE, fps, e)) return false;
+                (d.*step).maxFrameRate = (int)fps;
+                return true;
+            }));
+        add(deviceSetting(key + "lower_tier", "bool", "The shadow and post-processing cells of the device tier below apply too" + where,
+            [step](const DeviceSettings& d) { return Json((d.*step).lowerTier); },
+            [step](DeviceSettings& d, const Json& v, std::string& e) { return readBool(v, (d.*step).lowerTier, e); }));
+    }
+    add(deviceSetting("quality.recovery_seconds", "number",
+        "Seconds a device has to stay cooler before the thermal response goes one state back, and without a memory warning before a "
+        "mip of quality.low_memory_mips comes back. 0 to 600.",
+        [](const DeviceSettings& d) { return Json(d.recoverySeconds); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            double seconds;
+            if (!readNumber(v, 0.0, DeviceSettings::MAX_RECOVERY_SECONDS, seconds, e)) return false;
+            d.recoverySeconds = (float)seconds;
+            return true;
+        }));
     for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++) {
         const DevicePlatformGroup group = (DevicePlatformGroup)g;
         for (int t = 0; t < DEVICE_TIER_COUNT; t++) {
@@ -1062,8 +1104,8 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
                 [group, tier](DeviceSettings& d, const Json& v, std::string& e) { return mergeDeviceTier(d.tier(group, tier), v, e); }));
         }
         add(deviceSetting(std::string("quality.thermal_response.") + DeviceNames::group(group), "bool",
-            std::string("Off by default. When on, on ") + DeviceNames::groupLabel(group) + ", a Serious thermal state lowers the render scale by 20% and caps the "
-            "frame rate at 30; Critical also takes the tier below's shadows and post-processing; recovery after 30 s.",
+            std::string("Off by default. When on, on ") + DeviceNames::groupLabel(group) + ", a Serious and a Critical thermal state change what "
+            "quality.thermal_serious.* and quality.thermal_critical.* say, until quality.recovery_seconds after the device cooled.",
             [g](const DeviceSettings& d) { return Json((bool)d.thermalResponse[g]); },
             [g](DeviceSettings& d, const Json& v, std::string& e) {
                 bool on;
@@ -1197,6 +1239,25 @@ void addSaveGameSettings(const std::function<void(Setting)>& add) {
         };
         add(s);
     }
+    Setting s;
+    s.key = "player.saved_data.save_folder";
+    s.type = "string";
+    s.description = "Name of the folder in each player's user data where compiled desktop builds save. \"\": the first desktop build stores the identifier, else the "
+                    "project's name. A change after a release leaves the players' saves in the old folder. Undoable (undo scope project).";
+    s.get = [](SettingsContext& ctx) { return Json(ctx.project()->settings().getSaveFolderId()); };
+    s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+        std::string folder;
+        if (!readString(value, folder, error)) return false;
+        if (!folder.empty() && !isSaveFolderId(folder)) {
+            error = "\"" + folder + "\" is no folder name: use letters, digits, . - and _";
+            return false;
+        }
+        const ProjectSettings& settings = ctx.project()->settings();
+        if (apply && (folder != settings.getSaveFolderId() || settings.isSaveFolderFromName()))
+            ctx.project()->getProjectCommandHistory()->addCommand(new SaveFolderCmd(ctx.project(), folder));
+        return true;
+    };
+    add(s);
 }
 
 const DebugSettingsNames::SettingKey* debugSettingKey(const std::string& key) {
@@ -1393,12 +1454,29 @@ std::vector<Setting> mcpSettingsTable() {
         add(boolField("player.allow_insecure_http", "Plain http:// to hosts other than localhost/127.0.0.1/::1 (Http). Off (default): "
                       "insecure_http on every platform, editor Play included; exports set Android cleartext and iOS/macOS ATS to match.",
                       [](Project& p) -> bool& { return p.settings().getApplicationSettings().allowInsecureHttp; }));
-        add(stringSetting("player.microphone_usage_description",
-                          "Unity's Microphone Usage Description: why the game records the player (the iOS/macOS prompt shows it). "
-                          "Set, the game may use Microphone on every platform: exports add Android's RECORD_AUDIO, the Apple usage "
-                          "string and macOS's audio-input entitlement. \"\" (default): Microphone answers not_declared everywhere, "
-                          "editor Play included, and exports declare nothing.",
-                          [](Project& p) -> std::string& { return p.settings().getApplicationSettings().microphoneUsageDescription; }));
+        {
+            Setting s = stringSetting("player.microphone_usage_description",
+                                      "Unity's Microphone Usage Description: why the game records the player (the iOS/macOS prompt shows it). "
+                                      "Set, the game may use Microphone on every platform: exports add Android's RECORD_AUDIO, the Apple usage "
+                                      "string and macOS's audio-input entitlement. \"\" (default): Microphone answers not_declared everywhere, "
+                                      "editor Play included, and exports declare nothing.",
+                                      [](Project& p) -> std::string& { return p.settings().getApplicationSettings().microphoneUsageDescription; });
+            // a game that starts to use the microphone gets the same sound on every platform; one from before
+            // the setting keeps its own, also when the declaration is cleared and undone
+            s.set = [set = s.set](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                ApplicationSettings& application = ctx.project()->settings().getApplicationSettings();
+                const bool declared = !application.microphoneUsageDescription.empty();
+                if (!set(ctx, value, apply, error)) return false;
+                if (apply && declared == application.microphoneUsageDescription.empty() && !application.microphoneVoiceProcessing)
+                    application.microphoneVoiceProcessing = declared;
+                return true;
+            };
+            add(s);
+        }
+        add(boolSetting("player.microphone_voice_processing", "Web microphone: the browser cancels echo, removes noise and evens the volume, so Microphone.level differs from "
+                        "the other platforms, which never do. Off (new projects): the same unprocessed sound everywhere.",
+                        [](Project& p) { return p.settings().getApplicationSettings().isMicrophoneVoiceProcessing(); },
+                        [](Project& p, bool v) { p.settings().getApplicationSettings().microphoneVoiceProcessing = v; }));
         add(intField("player.build", "Build number (Apple build number, Android version code).", 1, 2100000000,
                      [](Project& p) -> unsigned int& { return p.settings().getApplicationSettings().build; }));
         {
@@ -5398,7 +5476,9 @@ const Placement placements[] = {
     {"player.target_frame_rate", "Player", "Resolution and Presentation", "Target Frame Rate", "fps frame rate"},
     {"player.allow_insecure_http", "Player", "Other Settings", "Allow Insecure HTTP", "http cleartext network"},
     {"player.microphone_usage_description", "Player", "Other Settings", "Microphone Usage Description", "microphone record audio voice permission privacy"},
+    {"player.microphone_voice_processing", "Player", "Other Settings", "Voice Processing", "microphone echo cancellation noise suppression automatic gain level web browser"},
     {"player.saved_data.backups_kept", "Player", "Saved Data", "Backups Kept", "save game slots backups generations recovery"},
+    {"player.saved_data.save_folder", "Player", "Saved Data", "Save Folder", "user data appdata location identifier saves"},
     {"player.saved_data.max_slot_size_mib", "Player", "Saved Data", "Max Slot Size (MiB)", "save game slots size cap too large"},
     {"player.window_icon", "Player", "Icon", "Default Icon", "icon window taskbar"},
     {"player.window_mode", "Player", "Resolution and Presentation", "Fullscreen Mode", "window mode windowed maximized"},
@@ -5627,6 +5707,13 @@ const Placement placements[] = {
     {"quality.lod_bias", "Quality", "", "LOD Bias", "lod level of detail bias meshes distance"},
     {"quality.shadow_lod_bias", "Quality", "", "Shadow LOD Bias", "lod level of detail shadows casters bias"},
     {"quality.low_memory_mips", "Quality", "", "Lower Textures on Low Memory", "memory warning mip streaming texture pressure blurry"},
+    {"quality.thermal_serious.render_scale", "Quality", "Thermal Response", "Render Scale % (Serious)", "thermal heat hot throttling resolution"},
+    {"quality.thermal_serious.max_frame_rate", "Quality", "Thermal Response", "Max Frame Rate (Serious)", "thermal heat hot throttling fps cap limit"},
+    {"quality.thermal_serious.lower_tier", "Quality", "Thermal Response", "Lower Tier Effects (Serious)", "thermal heat hot throttling shadows post-processing"},
+    {"quality.thermal_critical.render_scale", "Quality", "Thermal Response", "Render Scale % (Critical)", "thermal heat hot throttling resolution"},
+    {"quality.thermal_critical.max_frame_rate", "Quality", "Thermal Response", "Max Frame Rate (Critical)", "thermal heat hot throttling fps cap limit"},
+    {"quality.thermal_critical.lower_tier", "Quality", "Thermal Response", "Lower Tier Effects (Critical)", "thermal heat hot throttling shadows post-processing"},
+    {"quality.recovery_seconds", "Quality", "Thermal Response", "Recovery Time (s)", "thermal heat cool down memory warning wait"},
     {"quality.device_preset", "Quality", "Device Tiers", "Preset", "device tier recommended off automatic quality thermal low end"},
     {"physics.enabled", "Physics", "", "3D Physics", "jolt rigidbody"},
     {"physics.layer_collision_matrix", "Physics", "Layer Collision Matrix", "Layer Collision Matrix", "layers collide"},
