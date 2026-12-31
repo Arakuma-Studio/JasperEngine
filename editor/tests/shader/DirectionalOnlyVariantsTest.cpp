@@ -149,17 +149,6 @@ TEST_F(DirectionalOnlyVariantKeys, PointOrSpotLightShipsNone){
     }
 }
 
-TEST_F(DirectionalOnlyVariantKeys, AForkNeverGetsIt){
-    Scene scene;
-    Light sun(&scene);
-    sun.setType(LightType::DIRECTIONAL);
-    Primitive box(&scene);
-    box.createBox(1.0f, 1.0f, 1.0f);
-    box.setCustomShader("shaders/myMesh");
-    const DirectionalOnlyVariantsKeys keys = directionalOnlyVariantsCollect(scene);
-    EXPECT_EQ(keys.directional, 0u) << "a fork of the Lit got 'Dlo':" << keys.names;
-}
-
 namespace {
 
     // shaders/newLit: a fork of today's Lit as fork_shader copies it; shaders/oldLit: the same made

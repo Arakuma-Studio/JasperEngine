@@ -565,7 +565,7 @@ namespace jasperengine{
 		bool contactShadows = false;
 		bool oit = false;
 		// every Light component of the scene is Directional (enabled or not, so a flashlight
-		// switched on keeps the variant): the built-in Lit's 'Dlo' variant
+		// switched on keeps the variant): the 'Dlo' variant of Lit and of the forks that take it
 		bool directionalLightsOnly = false;
 		// S99: the scene has an Area Light / a light with an IES Profile (enabled or not): the
 		// built-in Lit's pixel-lit variants take USE_AREA_LIGHTS / USE_IES (in their builtin:lit

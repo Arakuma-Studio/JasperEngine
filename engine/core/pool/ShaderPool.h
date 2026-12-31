@@ -258,8 +258,9 @@ namespace jasperengine{
         // shadows) and 'Oit' (an alpha-blended submesh's OIT accumulation render)
         enum class LightingFeature { TILED_LIGHTS, CAPSULE_SHADOWS, CONTACT_SHADOWS, OIT };
         static uint64_t getLightingProperty(LightingFeature feature);
-        // MESH's 'Dlo': the built-in Lit of a scene whose lights are all directional
-        // (DIRECTIONAL_LIGHTS_ONLY: no point or spot path, spot mask or point shadow resources)
+        // MESH's 'Dlo': the built-in Lit, or a fork of it that takes it (RenderSystem::supportsDirectionalOnly),
+        // of a scene whose lights are all directional (DIRECTIONAL_LIGHTS_ONLY: no point or spot path,
+        // spot mask or point shadow resources)
         static uint64_t getDirectionalOnlyProperty();
         // MESH's 'Lst': the scene's Light Steps on a 2D-lit variant (LIGHT2D_STEPS, S78 R3; the
         // count is u_fs_lighting2d's atlasInfo.z)
