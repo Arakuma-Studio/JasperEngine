@@ -226,7 +226,8 @@ def render(results: dict) -> str:
                     continue
                 kept = variants.setdefault(row["variant"], {"costs": {}, "seen": {}, "scenes": set(), "share": None, "in": ""})
                 kept["shader"] = row["shader"]
-                kept["costs"] = kept["costs"] or fragment_costs(row)
+                # a scene that spawns and removes objects may show a variant to some GPUs' lists alone
+                kept["costs"] = fragment_costs(row) | kept["costs"]
                 kept["error"] = row.get("error")
                 covered = row.get("screen_percent")
                 kept["seen"].setdefault(tier, set()).add("unknown" if covered is None else "drawn" if covered else "off screen")
@@ -298,7 +299,8 @@ def render(results: dict) -> str:
                 left_out.setdefault("The list is incomplete", set()).add(scene_name(scene))
     for name, kept in variants.items():
         if main not in kept["costs"]:
-            left_out.setdefault(f"No cost: {kept.get('error') or 'no answer from the compiler'}", set()).add(f"`{name}`")
+            why = kept.get("error") or ("its scene stopped drawing it before every GPU was asked" if kept["costs"] else "no answer from the compiler")
+            left_out.setdefault(f"No cost: {why}", set()).add(f"`{name}`")
 
     main_tier = tier_of[main].capitalize()
     parts = [
