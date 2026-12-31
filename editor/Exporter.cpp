@@ -94,6 +94,7 @@
 #include "subsystem/RenderSystem.h"
 #include "subsystem/SplineSystem.h"
 #include "subsystem/UISystem.h"
+#include "subsystem/VoxelSystem.h"
 #include "component/SplineComponent.h"
 #include "render/SceneRender.h"
 #include "shader/ShaderManifest.h"
@@ -114,6 +115,9 @@
 #include "export/DeviceTextureLimits.h"
 #include "export/EngineLibrary.h"
 #include "cook/Reachability.h"
+#include "device/DeviceDifferences.h"
+#include "device/QualityResolver.h"
+#include "subsystem/TerrainWorldRuntime.h"
 #include "export/SizeBudget.h"
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "sprite/SpriteAtlasBuilder.h"
@@ -4421,6 +4425,8 @@ bool editor::Exporter::cookTextures() {
     if (!gatherImportedAssets()) return false;
     setProgress("Cooking textures...", 0.33f);
     cookedTextureSources.clear();
+    assetMemory.textures.clear();
+    cookedTextureEdges.clear();
 
     // Windows/Linux/macOS -> desktop, iOS and Android -> mobile (+ android_etc2), Web -> web;
     // a source export builds for every platform, so it carries every family (R9)
@@ -4465,6 +4471,8 @@ bool editor::Exporter::cookTextures() {
         const std::shared_ptr<const sprite::AtlasBuildResult>& atlas = entry->build;
         for (size_t p = 0; p < atlas->pages.size(); p++) {
             TextureCookInputs in = sprite::atlasPageCookInputs(*atlas, p);
+            // a sprite loads its atlas's pages, not its own file
+            for (const std::string& member : atlas->members) cookedTextureEdges.push_back({member, in.assetPath, "", "atlas_page", ""});
             inputs[in.assetPath] = std::move(in);
         }
     }
@@ -4485,6 +4493,7 @@ bool editor::Exporter::cookTextures() {
             in.hasSettings = true;
             in.inference.type = TextureImportType::Sprite;
             in.inference.reason = record->assetPath;
+            cookedTextureEdges.push_back({record->assetPath, in.assetPath, "", "import_page", ""});
             inputs[in.assetPath] = std::move(in);
         }
     }
@@ -4502,6 +4511,16 @@ bool editor::Exporter::cookTextures() {
         if (result.error != "cancelled") setError("Texture cook failed: " + result.error);
         else setError("Build cancelled");
         return false;
+    }
+    const DevicePlatformGroup group = QualityResolver::platformGroupOf(static_cast<int>(*deviceTargetOf(targetPlatform()).platform));
+    const TextureFamily shown = group == DevicePlatformGroup::Mobile ? TextureFamily::Mobile
+                              : group == DevicePlatformGroup::Web ? TextureFamily::Web : TextureFamily::Desktop;
+    const int quality = settings->settings().getTextureSettings().textureQuality[static_cast<size_t>(group)];
+    for (const TextureReportRow& row : result.rows) {
+        // one that ships as its file is read by HTML UI or a terrain's layers, which the limit does not count
+        const auto state = row.families.find(shown);
+        if (state != row.families.end() && state->second.status == TextureCookStatus::Cooked)
+            assetMemory.textures[row.asset] += textureMemoryOf(state->second.record, quality);
     }
     // the export log keeps the report
     for (const std::string& line : StringUtils::split(TextureCookReport::toText(result.rows), '\n')) {
@@ -4920,6 +4939,30 @@ std::string editor::Exporter::buildReportPlatform() const {
          : config.mode == ExportMode::Web ? "web" : config.mode == ExportMode::Desktop ? "desktop" : "source";
 }
 
+editor::BuildPlatform editor::Exporter::targetPlatform() const {
+    return config.mode == ExportMode::Player ? config.platform : config.mode == ExportMode::Web ? BuildPlatform::Web : hostBuildPlatform();
+}
+
+void editor::Exporter::reportTargetLimits(const std::vector<ReachEdge>& edges, const std::string& assetsPrefix) {
+    const DeviceTarget target = deviceTargetOf(targetPlatform());
+    const DevicePlatformGroup group = QualityResolver::platformGroupOf(static_cast<int>(*target.platform));
+    AssetMemoryLimits limits;
+    limits.textures = static_cast<uint64_t>(settings->settings().getTextureSettings().memoryBudgetMB[static_cast<size_t>(group)]) << 20;
+    limits.voxels = static_cast<uint64_t>(lowerVoxelLimits(voxelTargetLimits(targetPlatform()), settings->settings().getVoxelSettings()).cpuBudget);
+
+    std::vector<ReachEdge> all = edges;
+    for (const ReachEdge& edge : cookedTextureEdges)
+        all.push_back({reachAssetKey(edge.from, assetsPrefix), edge.to, edge.field, edge.kind, edge.object});
+    std::vector<std::string> scenes;
+    for (const BuildReportFile& file : buildReport.files)
+        if (file.path.rfind("scenes/", 0) == 0 && !file.asset.empty()) scenes.push_back(file.asset);
+    buildReport.sceneMemory = sceneMemoryRows(all, scenes, assetMemory, limits);
+    for (const SceneMemoryNotice& notice : sceneMemoryNotices(buildReport.sceneMemory, DeviceNames::platformLabel(*target.platform))) {
+        if (notice.code.empty()) note(notice.text);
+        else warn(notice.code, notice.text);
+    }
+}
+
 void editor::Exporter::mapBuildReportAssets() {
     const fs::path projectPath = project->getProjectPath();
     const fs::path assetsSrc = getAssetsSourceDir();
@@ -4969,6 +5012,13 @@ void editor::Exporter::mapBuildReportAssets() {
             }
             if (file.asset.empty()) file.origin = file.category == "engine" ? "engine" : "generated";
         }
+        buildReport.deviceDifferences.clear();
+        if (config.mode != ExportMode::SourceCode) {
+            for (const DeviceDifference& row : compareDevice(*settings, deviceTargetOf(targetPlatform()))) {
+                if (row.isDifferent())
+                    buildReport.deviceDifferences.push_back({row.id, row.label, row.what, deviceDifferenceKindName(row.kind), row.here, row.there, row.setting});
+            }
+        }
 
         // R4: the index builds in the background; a build does not wait for it past 30 s
         AssetIndex& index = project->getAssetIndex();
@@ -4993,6 +5043,7 @@ void editor::Exporter::mapBuildReportAssets() {
         if (!file.asset.empty() && file.category == "scripts") roots.push_back(file.asset);
     std::sort(roots.begin(), roots.end());
     roots.erase(std::unique(roots.begin(), roots.end()), roots.end());
+    if (config.mode != ExportMode::SourceCode) reportTargetLimits(edges, assetsPrefix);
     roots.insert(roots.begin(), assetKey("project.yaml"));
     buildReport.reachability = computeReachability(edges, roots);
 }
@@ -5074,6 +5125,8 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
         result.buildCategories = buildReport.categories;
         result.buildReportId = buildReport.id;
         result.sizeBudgets = buildReport.budgets;
+        result.sceneMemory = buildReport.sceneMemory;
+        result.deviceDifferences = buildReport.deviceDifferences;
         result.largestFiles = buildReport.largest;
         result.downloadBytesGzip = buildReport.downloadBytesGzip;
         result.downloadBudgetBytes = budget;
@@ -5211,6 +5264,8 @@ bool editor::Exporter::copyAssets() {
     leftOutSources.clear();
     lightsWithoutBakedData.clear();
     cookedLightBakeSizes.clear();
+    assetMemory.voxels.clear();
+    assetMemory.worlds.clear();
     auto leaveOut = [this](const fs::directory_entry& entry, const fs::path& relPath, bool isDirectory, const char* reason) {
         std::error_code ec;
         if (!isDirectory) {
@@ -5390,6 +5445,10 @@ bool editor::Exporter::copyAssets() {
             for (const std::string& warning : report.warnings) warn("W-TERRAIN-WORLD", relPath.generic_string() + ": " + warning);
             for (const std::string& limit : report.webLimits)
                 warn("W-TERRAIN-WORLD-WEB-LIMIT", relPath.generic_string() + ": " + limit + ". This build goes on; the compiled web build refuses such a world.");
+            terraincore::WorldPlatformBudget budget = terrainWorldPlatformBudget(*deviceTargetOf(targetPlatform()).platform);
+            terraincore::fitWorldBudget(budget, report.lattice, report.maps);
+            assetMemory.worlds[relPath.generic_string()] = {
+                terraincore::worldTilePageBytes(report.lattice, report.maps) * static_cast<uint64_t>(std::min(report.tiles, budget.nearTiles)), budget.gpuCapBytes};
             return TreeStep::Skip;
         }
 
@@ -5486,14 +5545,16 @@ bool editor::Exporter::copyAssets() {
             if (terrainBase != voxelTerrainBases.end()) voxelOptions.terrainBase = terrainBase->second;
             voxelOptions.settings = settings->settings().getVoxelSettings();
             voxelOptions.hasTarget = config.mode != ExportMode::SourceCode;
-            voxelOptions.target = config.mode == ExportMode::Player ? config.platform
-                                : config.mode == ExportMode::Web ? BuildPlatform::Web : hostBuildPlatform();
+            voxelOptions.target = targetPlatform();
             std::string voxelError, voxelWarning;
-            if (!cook::cookVoxelVolumeFile(entry.path(), destPath, relPath.generic_string(), voxelOptions, voxelError, &voxelWarning)) {
+            uint64_t voxelBytes = 0;
+            if (!cook::cookVoxelVolumeFile(entry.path(), destPath, relPath.generic_string(), voxelOptions, voxelError, &voxelWarning, &voxelBytes)) {
                 setError(voxelError);
                 return stop();
             }
-            if (!voxelWarning.empty()) warn("W-VOXEL-MEMORY", voxelWarning);
+            // one the game does not load takes no memory there
+            if (voxelWarning.empty()) assetMemory.voxels[relPath.generic_string()] = voxelBytes;
+            else warn("W-VOXEL-MEMORY", voxelWarning);
             return TreeStep::Skip;
         }
 
