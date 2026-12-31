@@ -95,6 +95,8 @@ extern "C" bool jasperengine_sg_gles3_extension_enables_astc(const char* extensi
 // Slots in use and free of a resource pool (by SystemRender's GpuResourceKind: buffer, image,
 // sampler, view, pipeline, shader), for SokolSystem's pool limits and their tests. A pool of
 // size N has N + 1 slots, slot 0 never used.
+extern "C" void jasperengine_sg_wait_gpu_idle(void);
+
 extern "C" void jasperengine_sg_pool_usage(int kind, int* used, int* free){
     const _sg_pool_t* pools[6] = {&_sg.pools.buffer_pool, &_sg.pools.image_pool, &_sg.pools.sampler_pool,
                                   &_sg.pools.view_pool, &_sg.pools.pipeline_pool, &_sg.pools.shader_pool};
@@ -110,8 +112,8 @@ extern "C" void jasperengine_sg_pool_usage(int kind, int* used, int* free){
 
 // Vulkan's per-frame shared buffers, for SokolSystem's budgets (Engine::GpuResourceLimits):
 // 0 the stream staging buffer, 1 the uniform buffer, 2 the descriptor buffer. The bytes the
-// frame being recorded has taken (0 before its first pass or upload), the buffer's size, and
-// whether sokol found it full this frame. False on the other backends (no such buffers).
+// frame being recorded has taken (0 before its first pass or upload; the pages it filled count
+// whole), a page's size, and whether sokol found it full this frame. False on the other backends (no such buffers).
 extern "C" bool jasperengine_sg_vk_frame_buffer_usage(int which, uint32_t* used, uint32_t* size, bool* overflown){
     *used = 0;
     *size = 0;
@@ -123,7 +125,7 @@ extern "C" bool jasperengine_sg_vk_frame_buffer_usage(int which, uint32_t* used,
     const _sg_vk_shared_buffer_t* buffer = buffers[which];
     *size = buffer->size;
     if (buffer->cur_buf){
-        *used = buffer->offset;
+        *used = buffer->cur_page * buffer->size + buffer->offset;
         *overflown = buffer->overflown;
     }
     return true;
@@ -131,6 +133,104 @@ extern "C" bool jasperengine_sg_vk_frame_buffer_usage(int which, uint32_t* used,
     (void)which;
     return false;
 #endif
+}
+
+// The per-frame buffers grow within a frame (PATCHES.md, "Per-frame buffers grow"), `which` as above:
+// how many buffers (pages) of the configured size a frame can fill one after the other
+extern "C" int jasperengine_sg_frame_buffer_pages(void){
+#if defined(SOKOL_WGPU)
+    return 1;
+#else
+    return _SGJ_FRAME_BUFFER_PAGES;
+#endif
+}
+
+// The frame being recorded has pages 0 to `page` from here on: false when one could not be made (no
+// memory). Always true where the buffer does not exist.
+extern "C" bool jasperengine_sg_reserve_frame_page(int which, uint32_t page){
+    if (page == 0)
+        return true;
+#if defined(SOKOL_VULKAN)
+    _sg_vk_shared_buffer_t* buffers[3] = {&_sg.vk.stage.stream, &_sg.vk.uniforms.dbuf, &_sg.vk.bind};
+    return _sg.valid && which >= 0 && which <= 2 && _sgj_vk_shared_buffer_reserve_page(buffers[which], page);
+#elif defined(SOKOL_METAL)
+    return which != 1 || (_sg.valid && _sgj_mtl_reserve_uniform_page((int)page));
+#else
+    (void)which;
+    return true;
+#endif
+}
+
+// Vulkan: the frame's next descriptor sets go to the next page of the descriptor buffer (made where
+// missing), bound now. Binding a descriptor buffer drops the sets in use: the uniforms applied are
+// written again with the next draw, and the caller applies the bindings again. False when there are
+// no more than `pages` pages, or no memory for one.
+extern "C" bool jasperengine_sg_vk_next_descriptor_page(uint32_t pages){
+#if defined(SOKOL_VULKAN)
+    _sg_vk_shared_buffer_t* bind = &_sg.vk.bind;
+    if (!_sg.valid || !bind->cur_buf || bind->overflown || bind->cur_page + 1 >= pages)
+        return false;
+    if (!_sgj_vk_shared_buffer_reserve_page(bind, bind->cur_page + 1) || !_sgj_vk_shared_buffer_next_page(bind))
+        return false;
+    _sgj_vk_bind_descriptor_buffer();
+    const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr_or_null(&_sg.cur_pip);
+    const _sg_shader_t* shd = pip ? _sg_shader_ref_ptr_or_null(&pip->cmn.shader) : nullptr;
+    if (shd && shd->vk.ub_dset_size > 0)
+        _sg.vk.uniforms.dirty = true;
+    return true;
+#else
+    (void)pages;
+    return false;
+#endif
+}
+
+// (tests) the size of a page between frames, the pages made so far released; 0: the configured size.
+// The pages alive in every frame slot.
+extern "C" void jasperengine_sg_set_frame_page_size(int which, uint32_t bytes){
+#if defined(SOKOL_VULKAN)
+    _sg_vk_shared_buffer_t* buffers[3] = {&_sg.vk.stage.stream, &_sg.vk.uniforms.dbuf, &_sg.vk.bind};
+    const int configured[3] = {_sg.desc.vulkan.stream_staging_buffer_size, _sg.desc.uniform_buffer_size, _sg.desc.vulkan.descriptor_buffer_size};
+    if (!_sg.valid || which < 0 || which > 2 || buffers[which]->cur_buf)
+        return;
+    vkDeviceWaitIdle(_sg.vk.dev);
+    for (size_t slot = 0; slot < SG_NUM_INFLIGHT_FRAMES; slot++)
+        _sgj_vk_shared_buffer_drop_pages(buffers[which], slot, 0);
+    const uint32_t full = (uint32_t)configured[which];
+    buffers[which]->size = _sg_roundup_u32(bytes && bytes < full ? bytes : full, buffers[which]->align);
+#elif defined(SOKOL_METAL)
+    if (!_sg.valid || which != 1 || _sg.mtl.cur_ub_base_ptr)
+        return;
+    jasperengine_sg_wait_gpu_idle();
+    for (int slot = 0; slot < SG_NUM_INFLIGHT_FRAMES; slot++)
+        _sgj_mtl_drop_uniform_pages(slot, 0);
+    _sg.mtl.ub_size = bytes && (int)bytes < _sg.desc.uniform_buffer_size ? (int)bytes : _sg.desc.uniform_buffer_size;
+#else
+    (void)which;
+    (void)bytes;
+#endif
+}
+
+extern "C" int jasperengine_sg_frame_pages_alive(int which){
+    int alive = 0;
+#if defined(SOKOL_VULKAN)
+    const _sg_vk_shared_buffer_t* buffers[3] = {&_sg.vk.stage.stream, &_sg.vk.uniforms.dbuf, &_sg.vk.bind};
+    if (!_sg.valid || which < 0 || which > 2)
+        return 0;
+    for (const auto& slot : buffers[which]->slots){
+        for (const _sgj_vk_page_t& page : slot.pages)
+            alive += page.buf ? 1 : 0;
+    }
+#elif defined(SOKOL_METAL)
+    if (!_sg.valid || which != 1)
+        return 0;
+    for (int slot = 0; slot < SG_NUM_INFLIGHT_FRAMES; slot++){
+        for (int page = 0; page < _SGJ_FRAME_BUFFER_PAGES - 1; page++)
+            alive += _sg.mtl.ub_pages[slot][page] != nil ? 1 : 0;
+    }
+#else
+    (void)which;
+#endif
+    return alive;
 }
 
 // Whether the draw being set up is still valid: a failed sg_apply_bindings (a destroyed buffer
@@ -283,8 +383,9 @@ extern "C" bool sgj_update_image_regions(sg_image img_id, const sgj_image_region
 // textures', samplers' and storage buffers' descriptor set when `bindings` (the draw applies
 // them: SokolSystem skips bindings equal to the applied ones), and the uniform blocks' one when
 // uniforms were applied since the last draw, each rounded up to the buffer's alignment as sokol
-// places them), the bytes the frame has taken and the buffer's size; false when they do not fit
-// in it, or in `limit` bytes when that is less (sokol would drop the draw). True with nothing
+// places them), the bytes the frame has taken of the current page and a page's size; false when they
+// do not fit in it, or in `limit` bytes when that is less (jasperengine_sg_vk_next_descriptor_page
+// then goes on in another one; else sokol would drop the draw). True with nothing
 // needed on the other backends and outside a valid pass or pipeline (sokol skips such a draw
 // before it gets there).
 extern "C" bool jasperengine_sg_vk_next_draw_descriptors(uint32_t limit, bool bindings, uint32_t* need, uint32_t* used, uint32_t* size){

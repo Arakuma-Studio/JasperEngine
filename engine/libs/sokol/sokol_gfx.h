@@ -6277,6 +6277,11 @@ typedef struct _sg_view_ref_s {
 } _sg_view_ref_t;
 
 // constants
+// JasperEngine: per-frame buffers grow (PATCHES.md): the buffers a frame slot can fill one after the other
+// (its own and the pages made as a frame needs them), and the frames of a slot an unused page is kept for
+#define _SGJ_FRAME_BUFFER_PAGES (4)
+#define _SGJ_FRAME_PAGES_KEPT (60)
+
 enum {
     _SG_STRING_SIZE = 32,
     _SG_SLOT_SHIFT = 16,
@@ -6926,6 +6931,12 @@ typedef struct {
     bool cmd_buffer_presents;   // JasperEngine: mid-frame flush (PATCHES.md): a swapchain pass presents in cmd_buffer
     bool frame_holds_count;     // JasperEngine: a frame holds an in-flight count (PATCHES.md): a command buffer of this frame took one
     id<MTLBuffer> uniform_buffers[SG_NUM_INFLIGHT_FRAMES];
+    // JasperEngine: per-frame buffers grow (PATCHES.md): the pages after uniform_buffers' of each frame slot,
+    // the page being written (0: uniform_buffers) and the page bound per stage (0: vertex, compute) and slot
+    id<MTLBuffer> ub_pages[SG_NUM_INFLIGHT_FRAMES][_SGJ_FRAME_BUFFER_PAGES - 1];
+    uint32_t ub_pages_idle[SG_NUM_INFLIGHT_FRAMES];
+    int cur_ub_page;
+    uint8_t ub_bound_page[2][SG_MAX_UNIFORMBLOCK_BINDSLOTS];
 } _sg_mtl_backend_t;
 
 #elif defined(SOKOL_WGPU)
@@ -7233,6 +7244,14 @@ typedef struct _sg_view_s {
 } _sg_vk_view_t;
 typedef _sg_vk_view_t _sg_view_t;
 
+// JasperEngine: per-frame buffers grow (PATCHES.md): one more buffer of a frame slot
+typedef struct {
+    VkBuffer buf;
+    VkDeviceMemory mem;
+    VkDeviceAddress dev_addr;
+    void* mem_ptr;
+} _sgj_vk_page_t;
+
 // a double-buffer cpu-write / gpu-read buffer
 #define _SG_VK_SHARED_BUFFER_OVERFLOW_RESULT (0xFFFFFFFF)
 typedef struct {
@@ -7248,7 +7267,13 @@ typedef struct {
         VkDeviceMemory mem;
         VkDeviceAddress dev_addr;   // only valid for some buffer types!
         void* mem_ptr;
+        _sgj_vk_page_t pages[_SGJ_FRAME_BUFFER_PAGES - 1];  // JasperEngine: per-frame buffers grow (PATCHES.md)
+        uint32_t pages_idle;                                // JasperEngine: per-frame buffers grow (PATCHES.md)
     } slots[SG_NUM_INFLIGHT_FRAMES];
+    // JasperEngine: per-frame buffers grow (PATCHES.md): the page being written (0: the slot's own buffer)
+    uint32_t cur_page;
+    VkBufferUsageFlags page_usage;
+    int page_mem_type;  // _sg_vk_memtype_t
 } _sg_vk_shared_buffer_t;
 
 typedef struct {
@@ -15657,6 +15682,43 @@ _SOKOL_PRIVATE void _sg_mtl_setup_backend(const sg_desc* desc) {
     _sg_mtl_init_caps();
 }
 
+// JasperEngine: per-frame buffers grow (PATCHES.md): the uniform buffer's pages of a frame slot. The buffer
+// of a page (0: uniform_buffers), whether the frame has pages 0 to `page` (made where missing, false without
+// memory), and the pages from `first` + 1 on freed
+_SOKOL_PRIVATE id<MTLBuffer> _sgj_mtl_uniform_page(int page) {
+    const uint32_t slot = _sg.mtl.cur_frame_rotate_index;
+    return (page == 0) ? _sg.mtl.uniform_buffers[slot] : _sg.mtl.ub_pages[slot][page - 1];
+}
+
+_SOKOL_PRIVATE bool _sgj_mtl_reserve_uniform_page(int page) {
+    if (page >= _SGJ_FRAME_BUFFER_PAGES) {
+        return false;
+    }
+    const uint32_t slot = _sg.mtl.cur_frame_rotate_index;
+    for (int i = 0; i < page; i++) {
+        if (nil == _sg.mtl.ub_pages[slot][i]) {
+            _sg.mtl.ub_pages[slot][i] = [_sg.mtl.device
+                newBufferWithLength:(NSUInteger)_sg.mtl.ub_size
+                options:MTLResourceCPUCacheModeWriteCombined|MTLResourceStorageModeShared
+            ];
+            if (nil == _sg.mtl.ub_pages[slot][i]) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+_SOKOL_PRIVATE void _sgj_mtl_drop_uniform_pages(int slot, int first) {
+    for (int i = first; i < (_SGJ_FRAME_BUFFER_PAGES - 1); i++) {
+        if (nil != _sg.mtl.ub_pages[slot][i]) {
+            _SG_OBJC_RELEASE(_sg.mtl.ub_pages[slot][i]);
+            _sg.mtl.ub_pages[slot][i] = nil;
+        }
+    }
+    _sg.mtl.ub_pages_idle[slot] = 0;
+}
+
 _SOKOL_PRIVATE void _sg_mtl_discard_backend(void) {
     SOKOL_ASSERT(_sg.mtl.valid);
     // wait for the last frame to finish
@@ -15684,6 +15746,7 @@ _SOKOL_PRIVATE void _sg_mtl_discard_backend(void) {
     _SG_OBJC_RELEASE(_sg.mtl.cmd_queue);
     for (int i = 0; i < SG_NUM_INFLIGHT_FRAMES; i++) {
         _SG_OBJC_RELEASE(_sg.mtl.uniform_buffers[i]);
+        _sgj_mtl_drop_uniform_pages(i, 0);  // JasperEngine: per-frame buffers grow (PATCHES.md)
     }
     // NOTE: MTLCommandBuffer, MTLRenderCommandEncoder and MTLComputeCommandEncoder are auto-released
     _sg.mtl.cmd_buffer = nil;
@@ -16355,11 +16418,14 @@ _SOKOL_PRIVATE void _sg_mtl_bind_uniform_buffers(void) {
     // In the Metal backend, uniform buffer bindings happen once in sg_begin_pass() and
     // remain valid for the entire pass. Only binding offsets will be updated
     // in sg_apply_uniforms()
+    // JasperEngine: per-frame buffers grow (PATCHES.md): the page being written, until a block goes to a later one
+    id<MTLBuffer> buffer = _sgj_mtl_uniform_page(_sg.mtl.cur_ub_page);
+    memset(_sg.mtl.ub_bound_page, _sg.mtl.cur_ub_page, sizeof(_sg.mtl.ub_bound_page));
     if (_sg.cur_pass.is_compute) {
         SOKOL_ASSERT(nil != _sg.mtl.compute_cmd_encoder);
         for (size_t slot = 0; slot < SG_MAX_UNIFORMBLOCK_BINDSLOTS; slot++) {
             [_sg.mtl.compute_cmd_encoder
-                setBuffer:_sg.mtl.uniform_buffers[_sg.mtl.cur_frame_rotate_index]
+                setBuffer:buffer
                 offset:0
                 atIndex:slot];
         }
@@ -16367,11 +16433,11 @@ _SOKOL_PRIVATE void _sg_mtl_bind_uniform_buffers(void) {
         SOKOL_ASSERT(nil != _sg.mtl.render_cmd_encoder);
         for (size_t slot = 0; slot < SG_MAX_UNIFORMBLOCK_BINDSLOTS; slot++) {
             [_sg.mtl.render_cmd_encoder
-                setVertexBuffer:_sg.mtl.uniform_buffers[_sg.mtl.cur_frame_rotate_index]
+                setVertexBuffer:buffer
                 offset:0
                 atIndex:slot];
             [_sg.mtl.render_cmd_encoder
-                setFragmentBuffer:_sg.mtl.uniform_buffers[_sg.mtl.cur_frame_rotate_index]
+                setFragmentBuffer:buffer
                 offset:0
                 atIndex:slot];
         }
@@ -16651,6 +16717,18 @@ _SOKOL_PRIVATE void _sg_mtl_commit(void) {
 
     // garbage-collect resources pending for release
     _sg_mtl_garbage_collect(_sg.frame_index);
+
+    // JasperEngine: per-frame buffers grow (PATCHES.md): pages this slot left unused for
+    // _SGJ_FRAME_PAGES_KEPT of its frames in a row are freed (the GPU was done with them long ago)
+    const int page_slot = (int)_sg.mtl.cur_frame_rotate_index;
+    if ((_sg.mtl.cur_ub_page < (_SGJ_FRAME_BUFFER_PAGES - 1)) && (nil != _sg.mtl.ub_pages[page_slot][_sg.mtl.cur_ub_page])) {
+        if (++_sg.mtl.ub_pages_idle[page_slot] >= _SGJ_FRAME_PAGES_KEPT) {
+            _sgj_mtl_drop_uniform_pages(page_slot, _sg.mtl.cur_ub_page);
+        }
+    } else {
+        _sg.mtl.ub_pages_idle[page_slot] = 0;
+    }
+    _sg.mtl.cur_ub_page = 0;
 
     // rotate uniform buffer slot
     if (++_sg.mtl.cur_frame_rotate_index >= SG_NUM_INFLIGHT_FRAMES) {
@@ -16982,6 +17060,15 @@ _SOKOL_PRIVATE bool _sg_mtl_apply_bindings(_sg_bindings_ptrs_t* bnd) {
 
 _SOKOL_PRIVATE void _sg_mtl_apply_uniforms(int ub_slot, const sg_range* data) {
     SOKOL_ASSERT((ub_slot >= 0) && (ub_slot < SG_MAX_UNIFORMBLOCK_BINDSLOTS));
+    // JasperEngine: per-frame buffers grow (PATCHES.md): on in the next page, when the engine reserved it
+    if (((size_t)_sg.mtl.cur_ub_offset + data->size) > (size_t)_sg.mtl.ub_size) {
+        const int next = _sg.mtl.cur_ub_page + 1;
+        if ((next < _SGJ_FRAME_BUFFER_PAGES) && (data->size <= (size_t)_sg.mtl.ub_size) && (nil != _sgj_mtl_uniform_page(next))) {
+            _sg.mtl.cur_ub_page = next;
+            _sg.mtl.cur_ub_offset = 0;
+            _sg.mtl.cur_ub_base_ptr = (uint8_t*)[_sgj_mtl_uniform_page(next) contents];
+        }
+    }
     SOKOL_ASSERT(((size_t)_sg.mtl.cur_ub_offset + data->size) <= (size_t)_sg.mtl.ub_size);
     SOKOL_ASSERT((_sg.mtl.cur_ub_offset & (_SG_MTL_UB_ALIGN-1)) == 0);
     const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr(&_sg.cur_pip);
@@ -16995,17 +17082,35 @@ _SOKOL_PRIVATE void _sg_mtl_apply_uniforms(int ub_slot, const sg_range* data) {
     // copy to global uniform buffer, record offset into cmd encoder, and advance offset
     uint8_t* dst = &_sg.mtl.cur_ub_base_ptr[_sg.mtl.cur_ub_offset];
     memcpy(dst, data->ptr, data->size);
+    // JasperEngine: per-frame buffers grow (PATCHES.md): a slot bound to an earlier page takes the current one
+    // whole; the slots not applied again keep theirs
+    SOKOL_ASSERT(mtl_slot < SG_MAX_UNIFORMBLOCK_BINDSLOTS);
+    uint8_t* bound_page = &_sg.mtl.ub_bound_page[(stage == SG_SHADERSTAGE_FRAGMENT) ? 1 : 0][mtl_slot];
+    const bool rebind = *bound_page != (uint8_t)_sg.mtl.cur_ub_page;
+    *bound_page = (uint8_t)_sg.mtl.cur_ub_page;
     if (stage == SG_SHADERSTAGE_VERTEX) {
         SOKOL_ASSERT(nil != _sg.mtl.render_cmd_encoder);
-        [_sg.mtl.render_cmd_encoder setVertexBufferOffset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:mtl_slot];
+        if (rebind) {
+            [_sg.mtl.render_cmd_encoder setVertexBuffer:_sgj_mtl_uniform_page(_sg.mtl.cur_ub_page) offset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:mtl_slot];
+        } else {
+            [_sg.mtl.render_cmd_encoder setVertexBufferOffset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:mtl_slot];
+        }
         _sg_stats_inc(metal.uniforms.num_set_vertex_buffer_offset);
     } else if (stage == SG_SHADERSTAGE_FRAGMENT) {
         SOKOL_ASSERT(nil != _sg.mtl.render_cmd_encoder);
-        [_sg.mtl.render_cmd_encoder setFragmentBufferOffset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:mtl_slot];
+        if (rebind) {
+            [_sg.mtl.render_cmd_encoder setFragmentBuffer:_sgj_mtl_uniform_page(_sg.mtl.cur_ub_page) offset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:mtl_slot];
+        } else {
+            [_sg.mtl.render_cmd_encoder setFragmentBufferOffset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:mtl_slot];
+        }
         _sg_stats_inc(metal.uniforms.num_set_fragment_buffer_offset);
     } else if (stage == SG_SHADERSTAGE_COMPUTE) {
         SOKOL_ASSERT(nil != _sg.mtl.compute_cmd_encoder);
-        [_sg.mtl.compute_cmd_encoder setBufferOffset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:mtl_slot];
+        if (rebind) {
+            [_sg.mtl.compute_cmd_encoder setBuffer:_sgj_mtl_uniform_page(_sg.mtl.cur_ub_page) offset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:mtl_slot];
+        } else {
+            [_sg.mtl.compute_cmd_encoder setBufferOffset:(NSUInteger)_sg.mtl.cur_ub_offset atIndex:mtl_slot];
+        }
         _sg_stats_inc(metal.uniforms.num_set_compute_buffer_offset);
     } else {
         SOKOL_UNREACHABLE;
@@ -19858,6 +19963,90 @@ _SOKOL_PRIVATE void _sg_vk_delete_queue_add(_sg_vk_delete_queue_destructor_t des
     _sg_stats_inc(vk.num_delete_queue_added);
 }
 
+// JasperEngine: per-frame buffers grow (PATCHES.md): pages of a shared buffer's frame slot, each of the
+// buffer's size. Making one can fail (no memory): the caller then has no page and nothing is lost but its item
+_SOKOL_PRIVATE void _sgj_vk_page_destroy(_sgj_vk_page_t* page) {
+    if (page->mem_ptr) {
+        vkUnmapMemory(_sg.vk.dev, page->mem);
+    }
+    if (page->mem) {
+        _sg_vk_mem_free_device_memory(page->mem);
+    }
+    if (page->buf) {
+        vkDestroyBuffer(_sg.vk.dev, page->buf, 0);
+    }
+    _sg_clear(page, sizeof(_sgj_vk_page_t));
+}
+
+_SOKOL_PRIVATE bool _sgj_vk_page_create(const _sg_vk_shared_buffer_t* shbuf, _sgj_vk_page_t* page) {
+    SOKOL_ASSERT(0 == page->buf);
+    _SG_STRUCT(VkBufferCreateInfo, buf_create_info);
+    buf_create_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+    buf_create_info.size = shbuf->size;
+    buf_create_info.usage = shbuf->page_usage;
+    buf_create_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (vkCreateBuffer(_sg.vk.dev, &buf_create_info, 0, &page->buf) != VK_SUCCESS) {
+        page->buf = 0;
+        return false;
+    }
+    _SG_STRUCT(VkMemoryRequirements, mem_reqs);
+    vkGetBufferMemoryRequirements(_sg.vk.dev, page->buf, &mem_reqs);
+    page->mem = _sg_vk_mem_alloc_device_memory((_sg_vk_memtype_t)shbuf->page_mem_type, &mem_reqs);
+    if ((0 == page->mem) ||
+        (vkBindBufferMemory(_sg.vk.dev, page->buf, page->mem, 0) != VK_SUCCESS) ||
+        (vkMapMemory(_sg.vk.dev, page->mem, 0, VK_WHOLE_SIZE, 0, &page->mem_ptr) != VK_SUCCESS)) {
+        page->mem_ptr = 0;
+        _sgj_vk_page_destroy(page);
+        return false;
+    }
+    if (shbuf->page_usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) {
+        _SG_STRUCT(VkBufferDeviceAddressInfo, addr_info);
+        addr_info.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+        addr_info.buffer = page->buf;
+        page->dev_addr = vkGetBufferDeviceAddress(_sg.vk.dev, &addr_info);
+    }
+    return true;
+}
+
+// the frame being recorded has pages 0 to `page` (made where missing)
+_SOKOL_PRIVATE bool _sgj_vk_shared_buffer_reserve_page(_sg_vk_shared_buffer_t* shbuf, uint32_t page) {
+    if ((0 == shbuf->cur_buf) || (page >= _SGJ_FRAME_BUFFER_PAGES)) {
+        return false;
+    }
+    for (uint32_t i = 0; i < page; i++) {
+        _sgj_vk_page_t* extra = &shbuf->slots[_sg.vk.frame_slot].pages[i];
+        if ((0 == extra->buf) && !_sgj_vk_page_create(shbuf, extra)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// writes go on in the next page, when the frame has it
+_SOKOL_PRIVATE bool _sgj_vk_shared_buffer_next_page(_sg_vk_shared_buffer_t* shbuf) {
+    if ((shbuf->cur_page + 1) >= _SGJ_FRAME_BUFFER_PAGES) {
+        return false;
+    }
+    const _sgj_vk_page_t* next = &shbuf->slots[_sg.vk.frame_slot].pages[shbuf->cur_page];
+    if (0 == next->buf) {
+        return false;
+    }
+    shbuf->cur_page++;
+    shbuf->offset = 0;
+    shbuf->cur_buf = next->buf;
+    shbuf->cur_mem_ptr = next->mem_ptr;
+    shbuf->cur_dev_addr = next->dev_addr;
+    return true;
+}
+
+// the pages from `first` on of a slot the GPU is done with
+_SOKOL_PRIVATE void _sgj_vk_shared_buffer_drop_pages(_sg_vk_shared_buffer_t* shbuf, size_t slot, uint32_t first) {
+    for (uint32_t i = first; i < (_SGJ_FRAME_BUFFER_PAGES - 1); i++) {
+        _sgj_vk_page_destroy(&shbuf->slots[slot].pages[i]);
+    }
+    shbuf->slots[slot].pages_idle = 0;
+}
+
 // double-buffer system for any non-blocking CPU => GPU data
 _SOKOL_PRIVATE void _sg_vk_shared_buffer_init(_sg_vk_shared_buffer_t* shbuf, uint32_t size, uint32_t align, _sg_vk_memtype_t mem_type, const char* label) {
     SOKOL_ASSERT(_sg.vk.dev);
@@ -19891,6 +20080,8 @@ _SOKOL_PRIVATE void _sg_vk_shared_buffer_init(_sg_vk_shared_buffer_t* shbuf, uin
 
     shbuf->size = _sg_roundup_u32(size, align);
     shbuf->align = align;
+    shbuf->page_usage = vk_usage;   // JasperEngine: per-frame buffers grow (PATCHES.md)
+    shbuf->page_mem_type = (int)mem_type;
     for (size_t i = 0; i < SG_NUM_INFLIGHT_FRAMES; i++) {
         SOKOL_ASSERT(0 == shbuf->slots[i].buf);
         SOKOL_ASSERT(0 == shbuf->slots[i].mem);
@@ -19936,6 +20127,7 @@ _SOKOL_PRIVATE void _sg_vk_shared_buffer_discard(_sg_vk_shared_buffer_t* shbuf) 
     SOKOL_ASSERT(_sg.vk.dev);
     SOKOL_ASSERT(shbuf);
     for (size_t i = 0; i < SG_NUM_INFLIGHT_FRAMES; i++) {
+        _sgj_vk_shared_buffer_drop_pages(shbuf, i, 0);  // JasperEngine: per-frame buffers grow (PATCHES.md)
         SOKOL_ASSERT(shbuf->slots[i].buf);
         SOKOL_ASSERT(shbuf->slots[i].mem);
         SOKOL_ASSERT(shbuf->slots[i].mem_ptr);
@@ -19965,6 +20157,7 @@ _SOKOL_PRIVATE void _sg_vk_shared_buffer_after_acquire(_sg_vk_shared_buffer_t* s
     shbuf->cur_mem_ptr = shbuf->slots[frame_slot].mem_ptr;
     shbuf->cur_dev_addr = shbuf->slots[frame_slot].dev_addr; // NOTE: may be 0
     shbuf->overflown = false;
+    shbuf->cur_page = 0;    // JasperEngine: per-frame buffers grow (PATCHES.md)
     SOKOL_ASSERT(shbuf->cur_buf);
     SOKOL_ASSERT(shbuf->cur_mem_ptr);
 }
@@ -19973,6 +20166,16 @@ _SOKOL_PRIVATE void _sg_vk_shared_buffer_before_submit(_sg_vk_shared_buffer_t* s
     SOKOL_ASSERT(shbuf->cur_buf);
     SOKOL_ASSERT(shbuf->cur_mem_ptr);
     // NOTE: if the buffer wouldn't be cache-coherent, this would be the place to do a flush
+    // JasperEngine: per-frame buffers grow (PATCHES.md): pages this slot left unused for
+    // _SGJ_FRAME_PAGES_KEPT of its frames in a row are freed (the GPU was done with them long ago)
+    const uint32_t frame_slot = _sg.vk.frame_slot;
+    if ((shbuf->cur_page < (_SGJ_FRAME_BUFFER_PAGES - 1)) && shbuf->slots[frame_slot].pages[shbuf->cur_page].buf) {
+        if (++shbuf->slots[frame_slot].pages_idle >= _SGJ_FRAME_PAGES_KEPT) {
+            _sgj_vk_shared_buffer_drop_pages(shbuf, frame_slot, shbuf->cur_page);
+        }
+    } else {
+        shbuf->slots[frame_slot].pages_idle = 0;
+    }
     shbuf->cur_buf = 0;
     shbuf->cur_mem_ptr = 0;
     shbuf->cur_dev_addr = 0;
@@ -19984,8 +20187,13 @@ _SOKOL_PRIVATE VkDeviceSize _sg_vk_shared_buffer_alloc(_sg_vk_shared_buffer_t* s
         return _SG_VK_SHARED_BUFFER_OVERFLOW_RESULT;
     }
     if ((shbuf->offset + num_bytes) > shbuf->size) {
-        shbuf->overflown = true;
-        return _SG_VK_SHARED_BUFFER_OVERFLOW_RESULT;
+        // JasperEngine: per-frame buffers grow (PATCHES.md): on in the next page, when the engine reserved
+        // it. A page of descriptors must be bound first: jasperengine_sg_vk_next_descriptor_page (sokol.cpp)
+        const bool descriptors = shbuf->page_mem_type == (int)_SG_VK_MEMTYPE_DESCRIPTORS;
+        if (descriptors || (num_bytes > shbuf->size) || !_sgj_vk_shared_buffer_next_page(shbuf)) {
+            shbuf->overflown = true;
+            return _SG_VK_SHARED_BUFFER_OVERFLOW_RESULT;
+        }
     }
     SOKOL_ASSERT((shbuf->offset & (shbuf->align - 1)) == 0);
     VkDeviceSize offset = shbuf->offset;
@@ -20323,6 +20531,7 @@ _SOKOL_PRIVATE void _sg_vk_staging_stream_image_data(_sg_image_t* img, const sg_
             _sg_vk_image_barrier(cmd_buf, img, _SG_VK_ACCESS_TEXTURE);
             return;
         }
+        copy_info.srcBuffer = _sg.vk.stage.stream.cur_buf;  // JasperEngine: per-frame buffers grow (PATCHES.md)
         region.bufferOffset = src_offset;
         int mip_width = _sg_miplevel_dim(img->cmn.width, mip_index);
         int mip_height = _sg_miplevel_dim(img->cmn.height, mip_index);
@@ -20409,10 +20618,8 @@ _SOKOL_PRIVATE void _sg_vk_bind_discard(void) {
     _sg_vk_shared_buffer_discard(&_sg.vk.bind);
 }
 
-// called from _sg_vk_acquire_frame_command_buffer()
-_SOKOL_PRIVATE void _sg_vk_bind_after_acquire(void) {
-    _sg_vk_shared_buffer_after_acquire(&_sg.vk.bind);
-
+// JasperEngine: per-frame buffers grow (PATCHES.md): split from _sg_vk_bind_after_acquire, a page is bound too
+_SOKOL_PRIVATE void _sgj_vk_bind_descriptor_buffer(void) {
     // bind the current frame's descriptor buffer
     SOKOL_ASSERT(_sg.vk.frame.cmd_buf);
     SOKOL_ASSERT(_sg.vk.bind.cur_buf);
@@ -20423,6 +20630,12 @@ _SOKOL_PRIVATE void _sg_vk_bind_after_acquire(void) {
     bind_info.usage = VK_BUFFER_USAGE_RESOURCE_DESCRIPTOR_BUFFER_BIT_EXT |
                       VK_BUFFER_USAGE_SAMPLER_DESCRIPTOR_BUFFER_BIT_EXT;
     _sg.vk.ext.cmd_bind_descriptor_buffers(_sg.vk.frame.cmd_buf, 1, &bind_info);
+}
+
+// called from _sg_vk_acquire_frame_command_buffer()
+_SOKOL_PRIVATE void _sg_vk_bind_after_acquire(void) {
+    _sg_vk_shared_buffer_after_acquire(&_sg.vk.bind);
+    _sgj_vk_bind_descriptor_buffer();
 }
 
 // called from _sg_vk_submit_frame_command_buffer()

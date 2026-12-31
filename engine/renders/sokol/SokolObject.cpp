@@ -60,8 +60,9 @@ namespace {
     }
 
     bool bindAndDraw(const sg_bindings& bind, int baseElement, int numElements, int numInstances, uint32_t tagged){
-        const bool rebind = !sokolObjectBindingsEmpty(bind) && !SokolSystem::isBindingsApplied(bind);
-        if (!SokolSystem::reserveDescriptorBytes(rebind))
+        const bool bound = !sokolObjectBindingsEmpty(bind);
+        bool rebind = bound && !SokolSystem::isBindingsApplied(bind);
+        if (!SokolSystem::reserveDescriptorBytes(rebind, bound))
             return false;
         if (rebind)
             SokolSystem::applyBindings(bind);

@@ -31,6 +31,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
@@ -170,6 +171,23 @@ namespace {
             int count = 0;
             for (uint8_t value : bytes) count += value < 128 ? 1 : 0;
             return count;
+        }
+
+        // Steps until a hole is open and a second of game time more, with `check` after each tick.
+        // Returns the tick the hole opened at, -1 when it did not. The meshes and colliders come from
+        // background jobs, which a busy machine starts when it can, while a tick takes microseconds:
+        // no number of ticks bounds that wait, so it is for the hole, and the deadline only ends a hang
+        template<typename Check>
+        int stepUntilHoleOpens(Check&& check) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            int openedAt = -1;
+            for (int tick = 0; openedAt < 0 ? std::chrono::steady_clock::now() < deadline : tick < openedAt + 60; tick++) {
+                steps(1);
+                check(tick);
+                if (HasFatalFailure()) return openedAt;
+                if (openedAt < 0 && holeCount() > 0) openedAt = tick;
+            }
+            return openedAt;
         }
 
         void drain() {
@@ -386,20 +404,16 @@ TEST_F(VoxelTerrain, CollisionHoleAfterCollider) {
     // A dish 1 m deep and about 12 m across under world (64, 64)
     const EditOp dish = digOp(sphereShape(32.0, surface + 19.0, 32.0, 20.0));
     ASSERT_TRUE(system->edit(owner, std::span<const EditOp>(&dish, 1), EditOptions{}).ok);
-    // until the hole opens and a second after it, in game time: the meshes and colliders come from
-    // background jobs, which a busy machine slows
-    int openedAt = -1;
-    for (int tick = 0; tick < 1800 && (openedAt < 0 || tick < openedAt + 60); tick++) {
-        steps(1);
+    const int openedAt = stepUntilHoleOpens([&](int tick) {
         // the terrain, or through its hole the new dish's collider: never nothing, never the seed's
         // old collider under an open hole
         const float ground = groundAt(64.0f, 64.0f);
         const bool onTerrain = std::fabs(ground - surface) < 0.02f;
         const bool onDish = std::fabs(ground - (surface - 1.0f)) < 0.15f;
         ASSERT_TRUE(onTerrain || onDish) << "tick " << tick << ": a ray down the cave mouth meets " << ground << " m, the surface is at " << surface;
-        if (openedAt < 0 && holeCount() > 0) openedAt = tick;
-    }
-    ASSERT_GE(openedAt, 0);
+    });
+    if (HasFatalFailure()) return;
+    ASSERT_GE(openedAt, 0) << "no hole opened in 30 s";
     // Through the terrain's hole, the dish floor
     EXPECT_NEAR(groundAt(64.0f, 64.0f), surface - 1.0f, 0.1f);
 
@@ -446,13 +460,8 @@ TEST_F(VoxelTerrain, RimHasNoStep) {
     const EditOp bowl = digOp(sphereShape(40.0, surface + 2.0, 40.0, 4.0));
     ASSERT_TRUE(system->edit(owner, std::span<const EditOp>(&dish, 1), EditOptions{}).ok);
     ASSERT_TRUE(system->edit(owner, std::span<const EditOp>(&bowl, 1), EditOptions{}).ok);
-    // until the hole opens and a second after it, in game time
-    int openedAt = -1;
-    for (int tick = 0; tick < 1800 && (openedAt < 0 || tick < openedAt + 60); tick++) {
-        steps(1);
-        if (openedAt < 0 && holeCount() > 0) openedAt = tick;
-    }
-    ASSERT_GE(openedAt, 0);
+    const int openedAt = stepUntilHoleOpens([](int) {});
+    ASSERT_GE(openedAt, 0) << "no hole opened in 30 s";
     std::printf("[bench] rim: hole opened after %d ticks, %d texels; ground through the mouth %.3f drawn, %.3f colliding\n", openedAt, holeCount(),
                 voxel::sampleGround(scene.get(), 64.0f, 64.0f, 60.0f).height, groundAt(64.0f, 64.0f));
 
