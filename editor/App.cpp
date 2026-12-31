@@ -46,6 +46,7 @@
 #include "window/PaletteWindow.h"
 #include "window/PixelArtCheckWindow.h"
 #include "window/SceneCheckWindow.h"
+#include "window/DevicePreviewWindow.h"
 #include "export/PlayContentCheck.h"
 #include "io/StrippedAssets.h"
 #include "window/PixelArtCleanupWindow.h"
@@ -377,6 +378,7 @@ editor::App::App(){
     paletteWindow = new PaletteWindow(&project, projectWindow, applyPaletteDialog);
     pixelArtCheckWindow = new PixelArtCheckWindow(&project, projectWindow);
     sceneCheckWindow = new SceneCheckWindow(&project);
+    devicePreviewWindow = new DevicePreviewWindow(&project, gameWindow);
     pixelArtCleanupWindow = new PixelArtCleanupWindow(&project);
     tilePaletteWindow = new tilemap::TilePaletteWindow(&project);
     tilesetEditorWindow = new tilemap::TilesetEditorWindow(&project);
@@ -955,6 +957,7 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
             catalogItem("window.console", windowMenuLabel(ConsoleWindow::WINDOW_NAME)),
             catalogItem("window.bookmarks", windowMenuLabel(BookmarksWindow::WINDOW_NAME)),
             catalogItem("window.sceneCheck", windowMenuLabel(SceneCheckWindow::WINDOW_NAME)),
+            catalogItem("window.devicePreview", windowMenuLabel(DevicePreviewWindow::WINDOW_NAME)),
             catalogItem("window.savedData", windowMenuLabel(SavedDataWindow::WINDOW_NAME)),
             catalogItem("window.undoHistory", windowMenuLabel(UndoHistoryWindow::WINDOW_NAME)),
             catalogItem("window.playModeChanges", windowMenuLabel(PlayModeChangesWindow::WINDOW_NAME)),
@@ -1370,6 +1373,9 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             break;
         case AppMenuCommand::ToggleSceneCheck:
             sceneCheckWindow->open();
+            break;
+        case AppMenuCommand::ToggleDevicePreview:
+            devicePreviewWindow->open();
             break;
         case AppMenuCommand::TogglePixelArtCleanup:
             if (command.payload.empty()) {
@@ -2568,6 +2574,7 @@ namespace {
             {MissingAssetsWindow::WINDOW_NAME, DockHome::Bottom},
             {JobsMemoryWindow::WINDOW_NAME, DockHome::Bottom},
             {SceneCheckWindow::WINDOW_NAME, DockHome::Bottom},
+            {DevicePreviewWindow::WINDOW_NAME, DockHome::Bottom},
             {PixelArtCheckWindow::WINDOW_NAME, DockHome::Bottom},
 
             // Texture Synthesis is mostly a preview: a tab next to the Scene and Game views
@@ -3098,6 +3105,11 @@ void editor::App::setup() {
     ScriptStatus::get().followBuilds();
     ScriptReloadService::get().attach(&project);
     checkEditorEngineFingerprint();
+#if JASPERENGINE_TERRAIN_WORLD
+    // Terrain Worlds open their asset folder, not a player's cooked world.bin. Before the first frame:
+    // its main-thread tasks may be an agent's call that makes one
+    installTerrainWorldHost(&project);
+#endif
 
     // The window layout is the project's working layout (.jasperengine/user/layout.yaml), or
     // without a saved project editor_layout_v2.ini next to settings.yaml: LayoutManager reads
@@ -3643,6 +3655,7 @@ void editor::App::show(){
     paletteWindow->show();
     pixelArtCheckWindow->show();
     sceneCheckWindow->show();
+    devicePreviewWindow->show();
     pixelArtCleanupWindow->show();
     tilePaletteWindow->show();
     // a tile sheet dropped (S106 R94): once the tilemap is made, the palette opens (Paint is armed)
@@ -4693,7 +4706,7 @@ editor::Project::UnsavedWork editor::App::backUpUnsavedWork() {
     // (a project still loading has nothing of the user's yet)
     if (projectLoading) return {};
     Project::UnsavedWork work = project.backUpUnsavedWork();
-    if (codeEditor && codeEditor->hasUnsavedChanges()) work.lost.push_back("the files changed in the Code Editor");
+    if (codeEditor) codeEditor->backUpUnsaved(work.kept, work.lost);
     if (spriteNormalsWindow && spriteNormalsWindow->hasUnsavedPaint()) work.lost.push_back("the Sprite Normal Map window's paint strokes");
     keepSessionBackups = !work.kept.empty() || !work.lost.empty();
     return work;
@@ -5033,14 +5046,7 @@ void editor::App::engineRender(){
     TerrainMapPersistence::get().update();
 #if JASPERENGINE_TERRAIN_WORLD
     // T4: the worlds' pump (an idle editor runs no engine frame) and their tiles' debounce (R31)
-    {
-        static bool hostInstalled = false;
-        if (!hostInstalled) {
-            installTerrainWorldHost(&project);
-            hostInstalled = true;
-        }
-        updateTerrainWorlds(project, TerrainMapPersistence::clockSeconds());
-    }
+    updateTerrainWorlds(project, TerrainMapPersistence::clockSeconds());
 #endif
     // the title says when the scene shown did not load completely (its tab does too)
     {
@@ -7203,7 +7209,11 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      their existing keys. CORTAO's fullscreen passes use new SSAO and SSAO_BLUR properties.
     // v83: the volumetric fog's slices (S12): FOG_SLICES of a mesh shader's reference, PARTICLES 'Fsl' 16 and
     //      UI 'Fsl' 8, and the slices' march under VOLUMETRIC_FOG's existing key.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v83";
+    // v84: S108's encoded tint (includes/srgb_tint.glsl): the textured unlit mesh, UI, lines and points programs
+    //      under their existing keys; an older cache draws the same at twice the cost.
+    // v85: a terrain's vertex, depth and G-buffer programs read its heights unfiltered where the device cannot
+    //      filter them (heightRead in u_vs_terrainParams), under their existing keys.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v85";
 }
 
 void editor::App::pushTabNotificationStyle(){
@@ -7362,6 +7372,20 @@ void editor::App::openBuildReport(const std::filesystem::path& report){
 
 void editor::App::openMeshAudit(){
     showEditorWindow(meshAuditWindow);
+}
+
+bool editor::App::showSetting(const std::string& key){
+    const SettingRow* row = SettingsRegistry::get().find(key);
+    if (!row) return false;
+    settingsui::requestReveal(row->key);
+    if (row->scope == SettingsScope::Project) {
+        projectSettingsWindow.open(&project, row->page.c_str());
+    } else {
+        editorSettingsWindow.open(&project);
+        const SettingsPage* page = SettingsRegistry::get().findPage(row->page);
+        editorSettingsWindow.showPage(page ? page->displayName() : row->page);
+    }
+    return true;
 }
 
 void editor::App::openConsole(){

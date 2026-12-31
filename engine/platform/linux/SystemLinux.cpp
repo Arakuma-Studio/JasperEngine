@@ -211,6 +211,10 @@ float SystemLinux::getScreenDpi() {
     return HostServices::screenDpi();
 }
 
+float SystemLinux::getUIScale() {
+    return HostServices::uiScale();
+}
+
 float SystemLinux::getRefreshRate() {
     return HostServices::refreshRate();
 }

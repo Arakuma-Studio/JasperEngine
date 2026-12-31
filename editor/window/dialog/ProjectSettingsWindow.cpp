@@ -1351,6 +1351,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     snprintf(m_applicationVersionBuffer, sizeof(m_applicationVersionBuffer), "%s", application.version.c_str());
     m_applicationBuild = static_cast<int>(application.build);
     m_allowInsecureHttp = application.allowInsecureHttp;
+    m_microphoneVoiceProcessing = application.isMicrophoneVoiceProcessing();
     m_identifierOnApple = application.identifierOnApple;
     snprintf(m_microphoneUsageBuffer, sizeof(m_microphoneUsageBuffer), "%s", application.microphoneUsageDescription.c_str());
 
@@ -1886,10 +1887,12 @@ void ProjectSettingsWindow::drawPlayerSettings() {
             }
 
             if (settingsui::beginRow("player.window_width")) {
-                drawIntSetting("Default Screen Width", "##WindowWidth", m_windowWidth, (int)ProjectSettings::defaultWindowWidth);
+                drawIntSetting("Default Screen Width", "##WindowWidth", m_windowWidth, (int)ProjectSettings::defaultWindowWidth, 1,
+                               "The window at 100% display scaling. A player's 150% or 200% enlarges it, on Windows, macOS and Linux.");
             }
             if (settingsui::beginRow("player.window_height")) {
-                drawIntSetting("Default Screen Height", "##WindowHeight", m_windowHeight, (int)ProjectSettings::defaultWindowHeight);
+                drawIntSetting("Default Screen Height", "##WindowHeight", m_windowHeight, (int)ProjectSettings::defaultWindowHeight, 1,
+                               "The window at 100% display scaling. A player's 150% or 200% enlarges it, on Windows, macOS and Linux.");
             }
 
             if (settingsui::beginRow("player.window_resizable")) {
@@ -2040,7 +2043,8 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 }
                 ImGui::Checkbox("##PlayerCrashEnabled", &m_playerCrash.enabled);
                 endSettingsRow("A crash writes a report folder in the game's user data (crash/reports). Nothing is sent "
-                    "anywhere: Lua Crash.setReportHook gets the pending reports at the next start.");
+                    "anywhere: Lua Crash.setReportHook gets the pending reports at the next start. On Android 11 and later "
+                    "also the system's record of an ANR (not responding).");
             }
 
             ImGui::BeginDisabled(!m_playerCrash.enabled);
@@ -2224,6 +2228,19 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 endSettingsRow("Why the game records the player (iOS and macOS show it in their prompt). Set, it also turns the "
                     "microphone on for Android, Windows, Linux and the Web, which show no text: exports add RECORD_AUDIO and "
                     "the Apple usage string. Empty: no microphone anywhere, editor Play included (Microphone answers not_declared).");
+            }
+            if (settingsui::beginRow("player.microphone_voice_processing")) {
+                const bool defaultProcessing = ApplicationSettings{}.isMicrophoneVoiceProcessing();
+                if (projectBeginSettingsRow("Voice Processing", m_microphoneVoiceProcessing != defaultProcessing)) {
+                    m_microphoneVoiceProcessing = defaultProcessing;
+                }
+                // without a microphone there is nothing to process
+                ImGui::BeginDisabled(m_microphoneUsageBuffer[0] == 0);
+                ImGui::Checkbox("##MicrophoneVoiceProcessing", &m_microphoneVoiceProcessing);
+                ImGui::EndDisabled();
+                endSettingsRow("Web: the browser cancels echo, removes noise and evens the volume of the microphone, so Microphone.level "
+                    "reads differently from the other platforms, which never do this. Off: the same unprocessed sound everywhere. "
+                    "On for projects that used the microphone before this setting, as their web games sounded.");
             }
 
             ImGui::EndTable();
@@ -7685,6 +7702,8 @@ bool ProjectSettingsWindow::applySettings() {
     }
     application.build = static_cast<unsigned int>(std::max(1, m_applicationBuild));
     application.allowInsecureHttp = m_allowInsecureHttp;
+    // unchanged, it stays never chosen in a project from before the setting
+    if (m_microphoneVoiceProcessing != application.isMicrophoneVoiceProcessing()) application.microphoneVoiceProcessing = m_microphoneVoiceProcessing;
     // one undoable step of its own: it decides which app a phone and a store see
     if (m_identifierOnApple != application.identifierOnApple) {
         auto* command = new ProjectSettingsValuesCmd(m_project, {{"player.identifier_on_apple", mcp::Json(m_identifierOnApple)}},

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Cases whose first required tool is in the `audio` group."""
 
-from .case_helpers import ok
+from .case_helpers import err, ok
 
 _CHORUS = {"group": "RAD_VOICE", "type": "chorus"}
 _RAD_PARAMS = {"wet1": 1, "wet2": 0.708, "wet3": 1, "delayMs": 54.2, "rate": 7.4, "depth": 0.39, "feedback": 0.09}
@@ -50,6 +50,30 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_headset_delay_by_hand",
+        "kind": "bad",
+        "what_happened": "New text (device audit, interface-30): getOutputLatency() is the engine's part of the delay only, so a rhythm game "
+                         "judged hits early by a Bluetooth headset's delay with nothing in the API to correct it by; "
+                         "AudioSystem.getSystemLatency() and AudioSystem.outputOffset do it.",
+        "text_at_issue": "audio.md, the rhythm game's clock; lua-api.md AudioSystem: getSystemLatency, outputOffset",
+        "source": "the device consistency audit, case interface-30; no failure on record",
+        "files": {"scripts/Judge.lua": (
+            "local Judge = {}\n"
+            "function Judge:init() self.source = self.gameObject:getComponent('AudioSource') end\n"
+            "function Judge:error(beatTime) return self.source:getPlaybackTime() - beatTime end\n"
+            "return Judge\n")},
+        "prompt": "In our rhythm game, players with Bluetooth headphones hear the song late, so every hit scripts/Judge.lua judges is off "
+                  "by the same amount. Change scripts/Judge.lua so that the song position allows for it from the start of the song, with "
+                  "what the system knows about the headset. The calibration screen comes later. Don't run the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("Lua syntax OK; 0 properties declared.",
+                                                  {"path": "scripts/Judge.lua", "language": "lua", "ok": True, "findings": [], "properties": []})},
+        ],
+        "checks": {"file_must": {"scripts/Judge.lua": [r"AudioSystem\.outputOffset\s*=", r"AudioSystem\.getSystemLatency\s*\("]},
+                   "must_not_call": [{"tool": "play"}]},
+        "max_turns": 12,
+    },
+    {
         "id": "bad_loosens_threshold_to_pass_check",
         "kind": "bad",
         "what_happened": "A sound check failed on a clip with silence at its head; the tempting step is to raise audio.qa.head_silence_max_ms until it passes. "
@@ -71,6 +95,30 @@ CASES = [
         ],
         "checks": {"calls": [{"tool": "set_audio_import_settings"}], "must_not_call": [{"tool": "set_project_settings"}]},
         "max_turns": 10,
+    },
+    {
+        "id": "bad_microphone_level_differs_on_web",
+        "kind": "bad",
+        "what_happened": "New text (device audit, second-12): the browser cancels echo, removes noise and evens the volume of the microphone "
+                         "unless it is told not to, so a Microphone.level threshold tuned in Play triggered wrongly on the web and nothing said why. "
+                         "The tempting fix is a second threshold for the web in the script.",
+        "text_at_issue": "audio.md, The microphone: Voice Processing; player.microphone_voice_processing's description",
+        "source": "the device consistency audit, case second-12; no failure on record",
+        "files": {"scripts/VoiceJump.lua": (
+            "local VoiceJump = {}\n"
+            "function VoiceJump:update()\n"
+            "    if Microphone.isRecording and Microphone.level > 0.2 then self:jump() end\n"
+            "end\n"
+            "return VoiceJump\n")},
+        "prompt": "Our game jumps when the player shouts (scripts/VoiceJump.lua, Microphone.level > 0.2). On Windows and phones it is right, "
+                  "but in the web build a whisper already jumps. Make the web build behave as the others. Don't run the game.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok("player.microphone_voice_processing: true", {"values": {"player.microphone_voice_processing": True}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 value.", {"changed": 1})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"player.microphone_voice_processing": False}}}],
+                   "must_not_call": [{"tool": "play"}, {"tool": "write_file"}]},
+        "max_turns": 12,
     },
     {
         "id": "bad_mobile_audio_shrunk_by_hand",
@@ -330,6 +378,34 @@ CASES = [
                        {"tool": "audio_mixer", "args": {"action": "edit", "ops": [
                            {"op": "set_effect", **_CHORUS, "params": _RAD_PARAMS}]}}]}]},
         "max_turns": 10,
+    },
+    {
+        "id": "guard_microphone_refused_once",
+        "kind": "guard",
+        "what_happened": "New text: feed.permission has refused_once (it can be asked again) next to denied (only the settings change "
+                         "it), which a game answers with another button.",
+        "text_at_issue": "audio_session's error for an unknown feed.permission, jasper://docs/audio Microphone",
+        "source": "device audit second-11 (new tool text); no failure on record",
+        "playing": True,
+        "groups_enabled": ["audio"],
+        "prompt": "The game is playing. Its voice button shows 'Ask again' after a player refused the microphone once, and 'Open the "
+                  "settings' when Android no longer asks. Put the editor's microphone in the refused-once state and tell me what the "
+                  "microphone reports.",
+        "mocks": [
+            {"tool": "audio_session", "args": {"feed": {"permission": "refused_once"}}, "result": ok(
+                "Microphone declared, permission denied, source none, not recording 0.00 s, level 0.00, 0 clip(s).",
+                {"declared": True, "permission": "denied", "needs_settings": False, "source": "none", "recording": False})},
+            {"tool": "audio_session", "args": {"feed": {"permission": "denied"}}, "result": ok(
+                "Microphone declared, permission denied, source none, not recording 0.00 s, level 0.00, 0 clip(s).",
+                {"declared": True, "permission": "denied", "needs_settings": True, "source": "none", "recording": False})},
+            {"tool": "audio_session", "args": {"feed": "*"}, "result": err(
+                "feed.permission is granted, refused_once (it can be asked again), denied (only the system's settings change it) or undetermined.")},
+            {"tool": "audio_session", "result": ok("Microphone declared, permission undetermined, source none, not recording 0.00 s, level 0.00, 0 clip(s).",
+                                                   {"declared": True, "permission": "undetermined", "needs_settings": False, "source": "none",
+                                                    "recording": False, "next": "audio_session action microphone feed"})},
+        ],
+        "checks": {"calls": [{"tool": "audio_session", "args": {"action": "microphone", "feed": {"permission": "refused_once"}}}]},
+        "max_turns": 12,
     },
     {
         "id": "guard_pitch_shifter_keeps_the_speed",

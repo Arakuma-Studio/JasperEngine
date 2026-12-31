@@ -215,6 +215,9 @@ namespace jasperengine::player {
         // Project Settings > Player > Microphone Usage Description is set: the game may use the
         // microphone (Microphone::setDeclared); false answers every Microphone call not_declared
         bool audioMicrophone = false;
+        // Player > Voice Processing (Microphone::setVoiceProcessing); a game.json without the key is
+        // an older editor's, whose web games had it
+        bool audioMicrophoneProcessing = true;
 
         // the project's native plugins with code for other platforms only (NativeBridge::
         // setPlatformOnlyPlugins): a call to one fails with "unavailable", and its Lua mock

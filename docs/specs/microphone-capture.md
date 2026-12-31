@@ -20,7 +20,7 @@ Microphone Usage Description) and what each export writes for it; a deterministi
 editors without a device; `audio_session`'s `microphone` action.
 
 **Out of scope:** several microphones at once, stereo, echo cancellation or noise suppression
-(voice-processing modes), background recording (no background mode is declared), streaming a
+(voice-processing modes; the browser's own is R24), background recording (no background mode is declared), streaming a
 recording to disk or over the network (a game's own code does that with the file and Http APIs),
 speech recognition.
 
@@ -43,7 +43,9 @@ other engine's code is copied.
 
 Functional
 - **R1** `Microphone.permission`: `granted`, `denied`, `undetermined`, `not_declared`, `unavailable`.
-- **R2** `Microphone.requestPermission(cb)` shows the OS prompt only when undetermined; `cb(granted,
+- **R2** `Microphone.requestPermission(cb)` shows the OS prompt when undetermined, or denied without
+  `Microphone.needsSettings` (Android shows it again after a first refusal); on Android a request always
+  reaches the system, which asks again once its settings say so; `cb(granted,
   permission)` runs on a later frame, also when the answer was known; concurrent requests share one prompt.
 - **R3** `Microphone.start{device, seconds, loop, sampleRate}` returns true or false and the reason; at
   most `MAX_SECONDS` (60) and 8000-48000 Hz (0: the output's); a recording in progress is replaced.
@@ -82,6 +84,13 @@ Agent UX and Lua
   ({hz, level, seconds} or {sound}, and `permission`: what the test source's prompt answers), in Play.
   No field carries samples. The tool stays in the default 1500-character budget: the feed's keys are
   the handler's, said in its error and in the result's `next`.
+- **R24** `application.microphoneVoiceProcessing` (Player > Voice Processing), game.json
+  `audio.microphoneVoiceProcessing`: off asks the browser for `echoCancellation`, `noiseSuppression` and
+  `autoGainControl` off, so the web records what the other platforms do; on leaves them to the browser.
+  Declaring the microphone writes it off. A project.yaml or game.json with a microphone and without the key
+  reads as on, and a save keeps it absent until someone chooses: its web game recorded the processed sound (no
+  version bump). A web build of such a project raises the notice `microphone-voice-processing`
+  (`editor/ProjectNotices.cpp`), whose button chooses off.
 
 Data, exports and privacy
 - **R16** `application.microphoneUsageDescription` in project.yaml, optional, default empty (no

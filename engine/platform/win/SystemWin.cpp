@@ -306,6 +306,10 @@ float SystemWin::getScreenDpi() {
     return HostServices::screenDpi();
 }
 
+float SystemWin::getUIScale() {
+    return HostServices::uiScale();
+}
+
 float SystemWin::getRefreshRate() {
     return HostServices::refreshRate();
 }

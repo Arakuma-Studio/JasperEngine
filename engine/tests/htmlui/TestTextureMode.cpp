@@ -148,6 +148,64 @@ TEST_F(TextureModeTest, SharedSheetDecoratorsPerRenderManager){
     (void)screen;
 }
 
+// (fork patch FX-REMOVE) the elements a listener destroys during an update live until it ends, but not those of another
+// document's context: they go before its render manager (ASan: their geometry and textures are released into it)
+TEST_F(TextureModeTest, AListenerOfTheScreenDocumentUnloadsTheTextureOne){
+    Primitive& surface = wall(0, 0, 0);
+    UIDocument texture = textureDocument("p1/shared_shadow.rml", surface.getEntity(), 256, 256, 1.0f);
+    UIDocument screen = fixture->addDocument("p1/shared_shadow.rml");
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    GpuEnvironment::drawFrames(2);
+    ASSERT_NE(system().getTextureContext(texture.getEntity()), nullptr);
+    Rml::ObserverPtr<Rml::Element> removed = element(texture.getEntity(), "box")->GetObserverPtr();
+
+    int calls = 0;
+    bool aliveAfterItsContext = true;
+    UIElement box = screen.getElementById("box");
+    box.addEventListener("transitionrun", [&](UIEvent&){
+        calls++;
+        // (removing the component would wait for the end of the system's update; a load is done at once)
+        texture.getComponent<UIDocumentComponent>().renderMode = UIDocumentRenderMode::SCREEN;
+        texture.load("p1/shared_shadow.rml");
+        EXPECT_EQ(system().getTextureContext(texture.getEntity()), nullptr);
+        aliveAfterItsContext = (bool)removed;
+    });
+    box.setStyle("transition", "height 1s linear");
+    GpuEnvironment::drawFrames(1);
+    box.setStyle("height", "60px");
+    GpuEnvironment::drawFrames(3);
+    EXPECT_EQ(calls, 1);
+    EXPECT_FALSE(aliveAfterItsContext);
+    EXPECT_EQ(system().getTextureContext(texture.getEntity()), nullptr);
+}
+
+// (fork patch FX-EVENT) what a listener destroys lives until its event is over, but not longer than its context (a texture
+// document has one of its own): it goes before the render manager then
+TEST_F(TextureModeTest, AListenerOfAScriptsEventDestroysItsTextureDocument){
+    Primitive& surface = wall(0, 0, 0);
+    UIDocument texture = textureDocument("p1/shared_shadow.rml", surface.getEntity(), 256, 256, 1.0f);
+    const Entity entity = texture.getEntity();
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    GpuEnvironment::drawFrames(2);
+    UIElement box = texture.getElementById("box");
+    Rml::ObserverPtr<Rml::Element> removed = element(entity, "box")->GetObserverPtr();
+
+    int calls = 0;
+    bool aliveAfterItsContext = true;
+    box.addEventListener("done", [&](UIEvent& event){
+        calls++;
+        scene().destroyEntity(entity);
+        EXPECT_EQ(system().getTextureContext(entity), nullptr);
+        aliveAfterItsContext = (bool)removed;
+        EXPECT_FALSE(event.getTarget().isValid());
+    });
+    box.addEventListener("done", [&](UIEvent&){ calls++; });
+    box.dispatchEvent("done");
+    EXPECT_EQ(calls, 1);
+    EXPECT_FALSE(aliveAfterItsContext);
+    GpuEnvironment::drawFrames(2);
+}
+
 TEST_F(TextureModeTest, RaycastPlaneCenterAndCorners){
     // the horizontal plane primitive, seen from above
     Primitive& plane = fixture->add<Primitive>();

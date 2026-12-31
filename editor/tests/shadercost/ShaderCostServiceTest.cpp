@@ -69,6 +69,10 @@ namespace {
                      const jobs::CancelToken* cancel, ShaderStageCost& cost, CostError& error) override {
             tool.runs++;
             while (tool.hang && !cancel->isCancelled()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (cancel->isCancelled()) {
+                error = {CostErrorKind::Cancelled, "cancelled"};   // as malioc's: no cost, so nothing to cache
+                return false;
+            }
             if (tool.refuse) {
                 error = {CostErrorKind::ToolFailed, "it crashed"};
                 return false;
@@ -129,7 +133,7 @@ namespace {
             return std::make_unique<ShaderCostService>(std::make_unique<FakeProvider>(tool), fakeSource);
         }
 
-        test::TempDir dir;
+        jasperengine::test::TempDir dir;
         FakeTool tool;
         Project project;
     };
@@ -258,7 +262,10 @@ TEST_F(ShaderCostServiceTest, CancelAndShutdown) {
     EXPECT_EQ(job->report().error.kind, CostErrorKind::Cancelled);
     EXPECT_TRUE(job->report().shaders.empty()) << "no half report";
 
+    const int runs = tool.runs;
     const std::shared_ptr<ShaderCostJob> running = measuring->analyze(&project, request);
+    while (tool.runs == runs && !running->done()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_FALSE(running->done());
     measuring->shutdown();
     EXPECT_TRUE(running->done());
     EXPECT_EQ(running->report().error.kind, CostErrorKind::Cancelled);
@@ -268,7 +275,7 @@ TEST_F(ShaderCostServiceTest, CancelAndShutdown) {
 }
 
 TEST(ShaderCostCacheTest, LeastRecentlyUsedGoFirst) {
-    test::TempDir dir;
+    jasperengine::test::TempDir dir;
     ShaderCostCache cache;
     ShaderStageCost cost;
     cost.gpu = "Mali-G57";

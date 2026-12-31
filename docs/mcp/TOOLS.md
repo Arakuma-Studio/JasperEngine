@@ -4464,7 +4464,7 @@ Crash, hang, abnormal_exit and user report folders of this editor, newest first 
 | `folder` | string |  | Absolute path of a reports root. Default: this editor's. |
 | `group` | boolean |  |  |
 | `include_text` | boolean |  |  |
-| `kinds` | array of `"crash"` \| `"hang"` \| `"abnormal_exit"` \| `"user"` |  |  |
+| `kinds` | array of `"crash"` \| `"hang"` \| `"abnormal_exit"` \| `"user"` \| `"anr"` |  |  |
 | `limit` | integer (1..100) |  | Default: `10`. |
 
 
@@ -4886,7 +4886,7 @@ No parameters.
 
 Group: `device` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: none), the platform whose quality defaults and tier table apply (auto: the simulated phone's) and the thermal state (device: the machine's). Applies at once while playing.
+Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: the Forced Tier, else the simulated phone's), the platform whose quality defaults and tier table apply (auto: the phone's) and the thermal state (device: the machine's). Applies at once while playing.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

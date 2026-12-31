@@ -84,7 +84,10 @@ over (`write` fails the same way unless `force = true`), and recovery never skip
 ## Generations and recovery
 
 Every landed write is a new file `<slot>.g<N>.jsave`; then the generations beyond **Backups Kept**
-+ 1 are deleted, oldest first. Each file is written atomically (a temporary sibling, flushed,
++ 1 are deleted, oldest first. `N` counts up from 1. **On the web it is a
+time, not a count** (16 digits: the milliseconds since 1970 and three digits of the tab), so that the saves of
+two browser tabs have different names and the later one is the newest: a game that shows
+`info.generation` as "save number 12" keeps a counter of its own in the slot. Each file is written atomically (a temporary sibling, flushed,
 renamed: `docs/data-safety.md`), so a crash, a power cut or a full disk leaves every earlier
 generation whole and the new one complete or absent.
 
@@ -249,13 +252,38 @@ Nothing else in that folder is touched; a demo and its full game share it on pur
 carries over); prefix slot names to keep them apart. Two copies of a desktop game writing one
 folder at once: the last writer wins per generation.
 
+**Slow browser storage** never makes a returning player a new one: a web game starts once the stored
+files are loaded. After 3 s the page shows "Loading your saved games..."; after 10 s without a new file,
+or at once when the browser breaks the loading off (it is tried again every 2 s), it also offers **Play
+without saving**, and says that nothing done in that session will be saved. That session stores nothing
+(SaveGame writes complete with `unavailable`) and takes nothing the storage answers later, so the two never
+mix and the saves are there at the next start. `File` and `Json` writes to `data://` return `nil` and why
+there, `System.syncFileSystem()` false; UserSettings can be read and set, and the changes end with the session. A page's own texts, or a translation, replace
+these (Head Include or Custom HTML Shell; the box is `#jasperengine-user-data`):
+`<script>window.jasperengine = {userDataText: {loading: "...", choice: "...", play: "..."}}</script>`.
+
+**Several browser tabs** of a web game share the saves. A tab stores only the files it wrote and removes
+only files it had, and loads what the other tabs stored before each store and when it is shown again. A
+save never replaces another tab's, and the later one is the slot's newest. Of any other `data://` file
+both tabs write, the last one stored stays, file by file: keep data that belongs together in one slot, or
+the player ends up with one tab's `world.json` and the other's `player.json`. A deleted file goes from the
+other tabs too; one that only went missing (the site's data was cleared, or a tab with an older build
+stored without it) is stored again by a tab that still has it. `Engine.onUserDataChanged` runs, and the
+Console warns once, when a tab loaded what another tab of the game stored: read a slot again there, every
+namespace of it that the game keeps in memory, before writing over it. A write of one namespace leaves the
+others as the other tab saved them. While the clock was ahead for one of two saves (set wrong once, or set
+back between them) and the second tab saves before it has loaded the first one's, the save with the higher
+time is the newest and the other one a backup (`SaveGame.getBackups`). A player who clears the site's data
+closes the game's tabs first, else an open one stores its files again.
+
 - **Web**: a write lands in memory, then the store asks the browser to store it; `onComplete`
   fires once IndexedDB has it. A full site storage completes it with code `quota` (*free space in
   the browser's site data or save less*); with IndexedDB unavailable (private mode, storage off)
   writes complete with `unavailable` (*saves last until the page closes*) and stay readable for
   the session. The first write asks the browser to keep the site's data
   (`navigator.storage.persist()`); browsers may still evict a site nobody visits (Safari after 7
-  days). `SaveGame.storage()` returns `{used, quota}` from `navigator.storage.estimate()`.
+  days). Save while the game runs, not when it closes: a browser may drop what is written at that very
+  moment (Firefox and WebKit, the engine of Safari, do). `SaveGame.storage()` returns `{used, quota}` from `navigator.storage.estimate()`.
 - **Android, iOS**: the pause flush is synchronous; a write from `onPause` is flushed by the pause
   path. `SaveGame.storage()` returns the volume's free space (`free`) and `quota = -1`.
 

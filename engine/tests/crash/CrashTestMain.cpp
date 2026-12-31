@@ -8,8 +8,10 @@
 //   segv, abort, terminate, stack_overflow, worker_segv, fpe, pure_call
 //            crashes that way (debugCrash), after logging "last line before the crash"
 //   hook     sets a report hook that appends each report's id to DIR/hook-calls.txt and takes
-//            it (--decline: leaves it pending)
+//            it (--decline: leaves it pending; --anr: ANR reports too, and one more that Android's
+//            exit records give once the hook is set)
 //   session  exits cleanly (--abandon: exits without the clean shutdown, as a killed process)
+//            (--hold: first writes its process number to DIR/held.txt and waits for DIR/release.txt)
 //   list     writes DIR/reports.txt: "abnormal <0|1>", "last <id|->", then "<id> <kind> <handled>"
 //   where    writes the reports directory install resolved to DIR/where.txt (DIR may be relative)
 //   ring     logs 300 lines, writes the crash ring to DIR/ring.txt
@@ -25,6 +27,8 @@
 //            crashTestParkedA/B/C, "Foreign park" (a raw pthread: no alternate stack, as Mesa's) in
 //            crashTestParkedForeign, "Blocked park" with every signal blocked; then segfaults
 //   headline_fault  (POSIX) segfaults, and again as the headline is logged
+//   throw    (POSIX) an uncaught std::runtime_error on "Save worker", with a terminate handler installed before
+//            the engine's; the abort message and that handler's line go to DIR/abort-message.txt
 //   heap_smash  (Linux, glibc's allocator) parks "Park A", overwrites a freed chunk's free-list links
 //            and allocates: glibc aborts inside malloc ("corrupted ... list") or faults following
 //            the smashed link, with its arena locked either way
@@ -34,7 +38,11 @@
 //
 // --journal configures a 16 KiB Gameplay Journal before the install and logs three entries
 // (test.one, test.two, test.three) before the mode runs.
+//
+// --runs N runs the mode as the Nth engine run of the process, as on Android when the activity is
+// made again: N - 1 runs that end cleanly, then the mode, each on a thread of its own.
 
+#include "diag/AnrReport.h"
 #include "diag/CrashHandler.h"
 #include "diag/detail/CrashState.h"
 #include "diag/HangWatchdog.h"
@@ -61,9 +69,11 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 #if defined(_WIN32)
 #include <windows.h>
 #else
@@ -116,6 +126,21 @@ namespace je_crash_test {
     // an Android log call that faults: the memory it needs is what the crash damaged
     void faultingHeadline(const char*) {
         raise(SIGSEGV);
+    }
+
+    // what Android's own terminate handler does with the first abort message set: keep it
+    char abortMessagePath[1024]{};
+    void keepAbortMessage(const char* line) {
+        std::FILE* file = std::fopen(abortMessagePath, "a");
+        if (!file) return;
+        std::fprintf(file, "%s\n", line);
+        std::fclose(file);
+    }
+
+    // a terminate handler the game installed before the engine's
+    void gameTerminate() {
+        keepAbortMessage("the game's handler");
+        std::abort();
     }
 
     char sentinelPath[1024]{};
@@ -215,7 +240,7 @@ namespace je_crash_test {
 
 using namespace je_crash_test;
 
-int main(int argc, char** argv) {
+static int run(int argc, char** argv) {
     const char* mode = argument(argc, argv, "--mode");
     const char* out = argument(argc, argv, "--out");
     if (!mode || !out) {
@@ -293,6 +318,13 @@ int main(int argc, char** argv) {
         }
     }
 
+#if !defined(_WIN32)
+    if (std::strcmp(mode, "throw") == 0) {
+        const std::string file = (root / "abort-message.txt").string();
+        std::memcpy(abortMessagePath, file.c_str(), std::min(file.size() + 1, sizeof(abortMessagePath) - 1));
+        std::set_terminate(&gameTerminate);
+    }
+#endif
     diag::crash::Config config;
     config.product = "jasperengine-crash-test";
     config.root = root;
@@ -354,6 +386,12 @@ int main(int argc, char** argv) {
         log("last line before the crash");
         diag::crash::detail::state().headlineForTesting = &faultingHeadline;
         diag::crash::debugCrash("segv");
+        return 1;
+    }
+    if (name == "throw") {
+        diag::crash::detail::state().abortMessageForTesting = &keepAbortMessage;
+        log("last line before the crash");
+        thread::spawnNamed("Save worker", [] { throw std::runtime_error("disk full"); }).join();
         return 1;
     }
     if (name == "chain_after_return") {
@@ -475,8 +513,25 @@ int main(int argc, char** argv) {
         diag::crash::setReportHook([root, decline](const diag::crash::ReportInfo& report) {
             appendLine(root / "hook-calls.txt", report.id + " " + report.kind);
             return !decline;
-        });
+        }, flag(argc, argv, "--anr"));
+        if (flag(argc, argv, "--anr")) {
+            diag::anr::beginCollecting();
+            diag::anr::Collector collector(root, {"jasperengine-crash-test", diag::crash::platformName(), diag::crash::buildId()});
+            diag::anr::ExitRecord record;
+            record.timestampMs = 1798624800000;   // 2026-12-30T10:00:00Z
+            record.pid = 4242;
+            record.reason = diag::anr::kReasonAnr;
+            if (collector.wants(record)) collector.store(record, "----- pid 4242 -----\n");
+            collector.finish();
+            diag::anr::collected();
+        }
     } else if (name == "session") {
+        if (flag(argc, argv, "--hold")) {
+            // (under a name nobody waits for until it is whole)
+            std::ofstream(root / "held.tmp", std::ios::binary) << io::currentProcessId();
+            std::filesystem::rename(root / "held.tmp", root / "held.txt");
+            while (!std::filesystem::exists(root / "release.txt")) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
         if (flag(argc, argv, "--abandon")) {
             Logger::shutdown();
             std::_Exit(3);
@@ -553,4 +608,21 @@ int main(int argc, char** argv) {
     diag::crash::shutdown();
     Logger::shutdown();
     return 0;
+}
+
+int main(int argc, char** argv) {
+    const char* runs = argument(argc, argv, "--runs");
+    if (!runs) return run(argc, argv);
+    const char* out = argument(argc, argv, "--out");
+    std::vector<std::string> clean = {argv[0], "--mode", "session", "--out", out ? out : ""};
+    if (flag(argc, argv, "--journal")) clean.push_back("--journal");
+    std::vector<char*> cleanArgv;
+    for (std::string& arg : clean) cleanArgv.push_back(arg.data());
+    int result = 0;
+    for (int i = 1; i < std::atoi(runs); i++) {
+        std::thread([&] { result = run(static_cast<int>(cleanArgv.size()), cleanArgv.data()); }).join();
+        if (result != 0) return result;
+    }
+    std::thread([&] { result = run(argc, argv); }).join();
+    return result;
 }

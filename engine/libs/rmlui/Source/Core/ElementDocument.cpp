@@ -15,6 +15,7 @@
 #include "Clock.h"
 #include "DocumentHeader.h"
 #include "ElementCascade.h"
+#include "ElementReleaseDeferral.h"
 #include "ElementStyle.h"
 #include "EventDispatcher.h"
 #include "Layout/LayoutDetails.h"
@@ -633,7 +634,11 @@ void ElementDocument::UpdateDocument()
 {
 	const float dp_ratio = (context ? context->GetDensityIndependentPixelRatio() : 1.0f);
 	const Vector2f vp_dimensions = (context ? Vector2f(context->GetDimensions()) : Vector2f(1.0f));
-	Update(dp_ratio, vp_dimensions);
+	{
+		// (as in Context::Update: FX-REMOVE)
+		const ElementReleaseDeferral deferral(context);
+		Update(dp_ratio, vp_dimensions);
+	}
 	UpdateLayout();
 	UpdatePosition();
 }
@@ -992,7 +997,9 @@ void ElementDocument::ProcessDefaultAction(Event& event)
 		// Process TAB
 		if (key_identifier == Input::KI_TAB)
 		{
-			if (Element* element = FindNextTabElement(event.GetTargetElement(), !event.GetParameter<bool>("shift_key", false)))
+			// Fork (FX-EVENT): from the document when a listener of the key destroyed the target.
+			Element* target = event.GetTargetElement();
+			if (Element* element = FindNextTabElement(target ? target : this, !event.GetParameter<bool>("shift_key", false)))
 			{
 				if (element->Focus(true))
 				{
