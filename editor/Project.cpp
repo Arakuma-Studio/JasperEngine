@@ -5822,6 +5822,23 @@ bool editor::ProjectShaders::scriptsSetShadowQuality() const {
     return scriptsMention("hadowQuality");
 }
 
+bool editor::ProjectShaders::buildAsksForHighShadows() const {
+    if (scriptsSetShadowQuality()) {
+        const auto named = [this](const char* level) {
+            return scriptsMention((std::string("ShadowQuality.") + level).c_str()) || scriptsMention((std::string("ShadowQuality::") + level).c_str());
+        };
+        if (named("HIGH") || named("ULTRA")) return true;
+        // a level that comes from elsewhere (a settings menu, a saved number) can be any
+        if (!named("NONE") && !named("LOW") && !named("MEDIUM") && !named("AUTO")) return true;
+    }
+    for (const SceneProject& sceneProject : impl->scenes) {
+        if (!sceneProject.inBuild) continue;
+        const ShadowQuality quality = sceneProject.scene ? sceneProject.scene->getShadowQuality() : sceneProject.shadowQuality;
+        if (quality == ShadowQuality::HIGH || quality == ShadowQuality::ULTRA) return true;
+    }
+    return false;
+}
+
 bool editor::ProjectShaders::scriptsSetLight2D() const {
     // scene.ambientLight2DColor / ambientLight2DIntensity / ambientLight2DWithoutLights /
     // light2DSteps (Lua) or Scene::setAmbientLight2D / setAmbientLight2DWithoutLights /
