@@ -2346,6 +2346,10 @@ void editor::GameWindow::drawStats(ViewOverlays& overlays, const SceneProject* s
                          scene && scene->isMeshLodEnabled());
     in.width = width;
     in.height = height;
+    if (render) {
+        in.msaaRequested = render->getMsaaStats().requested;
+        in.msaaUsed = render->getMsaaStats().used;
+    }
     in.targetFps = Engine::getTargetFrameRate();
     in.vSyncCount = Engine::getVSyncCount();
     const FrameTimeSample frameTime = FrameTimes::latest();
