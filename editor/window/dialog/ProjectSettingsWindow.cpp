@@ -18,6 +18,7 @@
 #include "window/EditorModal.h"
 #include "widget/ColorMath.h"
 #include "window/PlayInput.h"
+#include "Input.h"
 #include "widget/ColorField.h"
 #include "shortcuts/CommandCatalog.h"
 #include "settings/SettingsRegistry.h"
@@ -1298,6 +1299,8 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_inputActionsAsset = project->settings().getInputActionsAsset();
     m_inputDeadzone = project->settings().getInputDeadzone();
     m_simulateTouchFromMouse = project->settings().isSimulateTouchFromMouse();
+    m_dragThreshold.reset();
+    if (project->settings().isDragThresholdChosen()) m_dragThreshold = project->settings().getDragThreshold();
     m_linuxTouch = project->settings().getLinuxTouch();
     m_fixedTimestep = project->settings().getFixedTimestep();
     m_maximumDeltaTime = project->settings().getMaximumDeltaTime();
@@ -2812,7 +2815,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                 ImGui::DragInt("##MaxDecals", &m_maxDecals, 1.0f, (int)ProjectSettings::minMaxDecals, (int)ProjectSettings::maxMaxDecals);
                 m_maxDecals = std::clamp(m_maxDecals, (int)ProjectSettings::minMaxDecals, (int)ProjectSettings::maxMaxDecals);
                 endSettingsRow("The most runtime decals (Decals.spawn) alive at once in a scene, 1 to 4096: a spawn into a full pool "
-                               "recycles the oldest one that is not permanent. A Device Tier's Max Decals caps it (64 on Low by default).");
+                               "recycles the oldest one that is not permanent. A Device Tier's Max Decals caps it.");
             }
         }
 
@@ -3400,6 +3403,15 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
         d.shadowLodBias = std::clamp(d.shadowLodBias, 0.05f, 8.0f);
         endSettingsRow("Multiplies the LOD bias of what shadow maps draw.");
     }
+    if (settingsui::beginRow("quality.low_memory_mips")) {
+        if (projectBeginSettingsRow("Lower Textures on Low Memory", d.lowMemoryMips != defaults.lowMemoryMips)) d.lowMemoryMips = defaults.lowMemoryMips;
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        ImGui::Combo("##LowMemoryMips", &d.lowMemoryMips, "Off\0Half Size\0Quarter Size\0");
+        endSettingsRow("What streamed textures drop to when the system warns that memory is low. Off (the default): nothing changes, only "
+                       "unused resources are freed and Device.onLowMemory runs. Half Size: the first warning halves their width and "
+                       "height; Quarter Size: a second one halves them again. They look softer, and freeing memory helps the system not "
+                       "close the game.");
+    }
 
     if (settingsSection("Thermal Response")) {
         for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++) {
@@ -3412,7 +3424,7 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             bool on = d.thermalResponse[g];
             ImGui::Checkbox(("##ThermalResponse" + std::to_string(g)).c_str(), &on);
             d.thermalResponse[g] = on;
-            endSettingsRow("When the device reports a Serious thermal state the render scale drops by 20% and the frame rate is "
+            endSettingsRow("Off (the default): a hot device changes nothing. On: at a Serious thermal state the render scale drops by 20% and the frame rate is "
                            "capped at 30; at Critical the tier below's shadows and post-processing apply too. It recovers 30 s "
                            "after the device cools down. Android and iOS report thermal states, macOS too; Windows, Linux and "
                            "the web stay Nominal.");
@@ -3420,6 +3432,24 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
     }
 
     if (!settingsSection("Device Tiers")) return;
+    if (settingsui::beginRow("quality.device_preset")) {
+        DeviceSettings recommended = d;
+        recommended.applyRecommended();
+        projectBeginSettingsRow("Preset");
+        ImGui::BeginDisabled(recommended == d);
+        if (ImGui::Button("Recommended##DevicePreset")) d = recommended;
+        ImGui::EndDisabled();
+        UIProbe::item("quality.device_preset.recommended");
+        settingsui::sameLineFor(ImGui::CalcTextSize("Off").x + ImGui::GetStyle().FramePadding.x * 2.0f);
+        ImGui::BeginDisabled(d.sameQualityCuts(defaults));
+        if (ImGui::Button("Off##DevicePreset")) d.clearQualityCuts();
+        ImGui::EndDisabled();
+        UIProbe::item("quality.device_preset.off");
+        endSettingsRow("Off (the default): the table and the heat of a device lower nothing. Recommended writes the usual cuts for weak "
+                       "devices: Low halves the render scale and has Low shadows, coarser LODs, no SSAO and no volumetrics; Medium "
+                       "renders at 0.85. Thermal Response goes on for Mobile, and Lower Textures on Low Memory "
+                       "to Half Size, which helps the system not close the game. It fills empty cells only, on every platform.");
+    }
     // one platform's table at a time: a search that only another's rows match turns to it
     for (int turn = 0; settingsui::searching() && turn < DEVICE_PLATFORM_GROUP_COUNT; turn++) {
         const std::string name = DeviceNames::group((DevicePlatformGroup)m_deviceTierGroup);
@@ -3467,7 +3497,7 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
                                   state.reason.empty() ? GpuQuirks::description(quirk) : state.reason.c_str());
         }
         endSettingsRow("Each tier caps the project's (and the scene's) values on the devices that get it: a tier never raises "
-                       "quality. Players pick the tier from the GPU (docs/device-tiers.md); --device-tier and Device.setTier "
+                       "quality, and an empty table changes nothing. Players pick the tier from the GPU (docs/device-tiers.md); --device-tier and Device.setTier "
                        "choose one, and the Game view's Device menu simulates one in Play. An empty cell (-) inherits.");
     }
 
@@ -4172,6 +4202,18 @@ void ProjectSettingsWindow::drawInputSettings() {
                 endSettingsRow("The mouse also acts as finger 0 (onTouchStart, onTouchMove, onTouchEnd beside the mouse events) "
                     "in Play and in desktop and web builds: a touch game plays with a mouse. The Game view's Simulate Touch "
                     "is a per-user preference for testing.");
+            }
+
+            if (settingsui::beginRow("input.drag_threshold")) {
+                if (projectBeginSettingsRow("Drag Threshold", m_dragThreshold.has_value())) m_dragThreshold.reset();
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                float millimetres = m_dragThreshold.value_or(0.0f);
+                if (ImGui::DragFloat("##DragThreshold", &millimetres, 0.05f, 0.0f, Input::maxDragThreshold,
+                                     millimetres > 0.0f ? "%.1f mm" : "Off", ImGuiSliderFlags_AlwaysClamp))
+                    m_dragThreshold = millimetres;
+                endSettingsRow("How far a finger moves on the glass before the UI drags or scrolls instead of clicking, from the "
+                    "screen's dpi: the same distance on a phone and on a tablet. Off: 4 UI units (3 dp in HTML UI), which on a "
+                    "phone is a fraction of a millimetre. New projects use 1.3 mm. The mouse is not affected.");
             }
 
             if (settingsui::beginRow("input.linux_touch")) {
@@ -7671,6 +7713,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setInputActionsAsset(m_inputActionsAsset);
     m_project->settings().setInputDeadzone(m_inputDeadzone);
     m_project->settings().setSimulateTouchFromMouse(m_simulateTouchFromMouse);
+    m_project->settings().setDragThreshold(m_dragThreshold);
     m_project->settings().setLinuxTouch(m_linuxTouch);
     m_project->settings().setFixedTimestep(m_fixedTimestep);
     m_project->settings().setMaximumDeltaTime(m_maximumDeltaTime);

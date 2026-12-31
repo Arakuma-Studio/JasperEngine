@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -214,6 +215,13 @@ namespace jasperengine::editor{
         float getInputDeadzone() const;
         void setSimulateTouchFromMouse(bool simulate);
         bool isSimulateTouchFromMouse() const;
+        // Input > Drag Threshold, mm: how far a finger moves before the UI starts a drag or a
+        // scroll; 0: the UI's own units. New projects start with newProjectDragThreshold, 8 dp as
+        // Android's own touch slop. Nothing: nobody chose (a project without the key), which acts as 0
+        static constexpr float newProjectDragThreshold = 1.3f;
+        void setDragThreshold(std::optional<float> millimetres);
+        float getDragThreshold() const;
+        bool isDragThresholdChosen() const;
         // Input > Touch Screens on Linux: every finger a touch, or the first one the mouse. New
         // projects start with Touches; a project without the key keeps the mouse, and its Linux
         // export says so (NotChosen)

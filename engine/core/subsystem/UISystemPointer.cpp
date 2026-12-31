@@ -47,7 +47,7 @@ using namespace jasperengine;
 
 const PointerEventData* UISystem::currentLegacyEvent = nullptr;
 
-static constexpr float UI_DRAG_START_DISTANCE = 4.0f;
+static constexpr float UI_DRAG_START_DISTANCE = 4.0f;   // UI units: the mouse, and fingers without a Drag Threshold
 static constexpr double UI_DOUBLE_CLICK_TIME = 0.3;
 
 namespace {
@@ -672,7 +672,7 @@ void UISystem::legacyPointerMove(UIPointerState& state, CursorType& cursor){
     ui->pointerMoved = true;
 
     if (!current->internalGesture){
-        if (!current->legacyDragging && Vector2(x, y).squaredDistance(current->pressPosition) >= UI_DRAG_START_DISTANCE * UI_DRAG_START_DISTANCE){
+        if (!current->legacyDragging && pastDragDistance(*current, Vector2(x, y))){
             current->legacyDragging = true;
             callLegacy(&UIComponent::onDragStart, entity, *current);
             ui = scene->findComponent<UIComponent>(entity);
@@ -1011,6 +1011,17 @@ void UISystem::eventOnPointerDownCovered(int pointerId, int button, bool touch){
     }
 }
 
+bool UISystem::pastDragDistance(const UIPointerState& state, const Vector2& point) const{
+    float distance = UI_DRAG_START_DISTANCE;
+    if (state.touch){
+        float touchDistance = Engine::getTouchDragDistance(), unused = 0.0f;
+        toUISpace(touchDistance, unused);
+        if (touchDistance > 0.0f)
+            distance = touchDistance;
+    }
+    return point.squaredDistance(state.pressPosition) >= distance * distance;
+}
+
 bool UISystem::eventOnPointerDown(int pointerId, int button, float x, float y, bool touch){
     // canvas pixels to UI units (the scene's Canvas Scaler; the same point without one)
     toUISpace(x, y);
@@ -1244,7 +1255,7 @@ bool UISystem::eventOnPointerMove(int pointerId, float x, float y, bool touch, b
         if (state->drag != NULL_ENTITY){
             if (!state->dragging){
                 const bool past = !state->useDragThreshold ||
-                    point.squaredDistance(state->pressPosition) >= UI_DRAG_START_DISTANCE * UI_DRAG_START_DISTANCE;
+                    pastDragDistance(*state, point);
                 if (past){
                     state->dragging = true;
                     state->eligibleForClick = false;

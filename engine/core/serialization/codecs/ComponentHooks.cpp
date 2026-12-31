@@ -8,6 +8,8 @@
 // checks every component of the reflection tables against its scene codec.
 
 #include "serialization/RuntimeFields.h"
+#include "component/CharacterController2DComponent.h"
+#include "component/CharacterControllerComponent.h"
 #include "component/ModelComponent.h"
 #include "model/ModelCpuData.h"
 #include "serialization/codecs/CookTypes.h"
@@ -315,6 +317,12 @@ namespace {
     }
 #endif
 
+    // a controller cooked before the setting is drawn as it was, on the fixed steps
+    template<typename T>
+    void drawnOnTheSteps(void* component) {
+        static_cast<T*>(component)->interpolation = RigidbodyInterpolation::NONE;
+    }
+
     const cook::ComponentHooks kHooks[] = {
         {fnv1a32("mesh"), &writeMesh, &readMesh, nullptr},
         {fnv1a32("model"), &writeModel, &readModel, nullptr},
@@ -323,6 +331,8 @@ namespace {
         {fnv1a32("terrain"), nullptr, nullptr, &afterTerrain},
         {fnv1a32("spline"), nullptr, nullptr, &afterSpline},
         {fnv1a32("voxelvolume"), nullptr, nullptr, &afterVoxelVolume},
+        {fnv1a32("charactercontroller"), nullptr, nullptr, nullptr, &drawnOnTheSteps<CharacterControllerComponent>},
+        {fnv1a32("charactercontroller2d"), nullptr, nullptr, nullptr, &drawnOnTheSteps<CharacterController2DComponent>},
 #ifdef JASPERENGINE_PHYSICS_2D
         {fnv1a32("rigidbody2d"), &writeBody2D, &readBody2D, nullptr},
 #endif

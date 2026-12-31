@@ -120,6 +120,7 @@ namespace jasperengine::player {
         std::string inputActions;
         // Input > Simulate Touch From Mouse (Engine::callTouchInMouseEvent)
         bool simulateTouchFromMouse = false;
+        float dragThreshold = 0.0f;         // Input > Drag Threshold, mm (Input::dragThreshold)
         bool linuxTouch = false;            // Input > Touch Screens on Linux: Touches (PlatformConfig::linuxTouch)
         // Project Settings > Time, seconds: the fixed step and the frame delta cap
         double fixedTimestep = 1.0 / 60.0;
@@ -153,6 +154,9 @@ namespace jasperengine::player {
         pixelart::TransitionDefaults transitions;
         // per ShadowTiers platform
         std::array<ShadowTier, ShadowTiers::PLATFORM_COUNT> shadowTiers{};
+        // the build holds the High shadow filters for every backend it ships
+        // (ShadowTiers::setHighFiltersCooked); written only when it does
+        bool highShadowFilters = false;
         // Project Settings > Quality > Device Tiers, the LOD biases, Thermal Response and the
         // upload budget (spec S56): "device", what differs from the defaults
         DeviceSettings device;

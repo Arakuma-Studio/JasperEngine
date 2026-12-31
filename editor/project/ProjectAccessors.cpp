@@ -4,8 +4,11 @@
 // The one-line accessors of Project and of its topic classes (project/ProjectModels.h and the others), out of the
 // headers: one that shows no body needs none of the private part they read.
 
+#include "Input.h"
 #include "Project.h"
 #include "project/ProjectImpl.h"
+
+#include <algorithm>
 
 namespace jasperengine::editor{
 
@@ -17,6 +20,12 @@ namespace jasperengine::editor{
     const std::filesystem::path& ProjectSettings::getDefaultPalette() const { return impl->defaultPalette; }
     void ProjectSettings::setSimulateTouchFromMouse(bool simulate) { impl->simulateTouchFromMouse = simulate; }
     bool ProjectSettings::isSimulateTouchFromMouse() const { return impl->simulateTouchFromMouse; }
+    void ProjectSettings::setDragThreshold(std::optional<float> millimetres) {
+        impl->dragThreshold = millimetres;
+        if (millimetres) impl->dragThreshold = *millimetres > 0.0f ? std::min(*millimetres, Input::maxDragThreshold) : 0.0f;
+    }
+    float ProjectSettings::getDragThreshold() const { return impl->dragThreshold.value_or(0.0f); }
+    bool ProjectSettings::isDragThresholdChosen() const { return impl->dragThreshold.has_value(); }
     void ProjectSettings::setLinuxTouch(LinuxTouch touch) { impl->linuxTouch = touch; }
     LinuxTouch ProjectSettings::getLinuxTouch() const { return impl->linuxTouch; }
     void ProjectSettings::setFixedTimestep(double seconds) { impl->fixedTimestep = seconds; }
@@ -106,6 +115,7 @@ namespace jasperengine::editor{
     bool Project::takeSkipWorkspaceTabs() { const bool skip = impl->skipWorkspaceTabs; impl->skipWorkspaceTabs = false; return skip; }
     void Project::setReadOnlyAssets(bool readOnly) { impl->readOnlyAssets = readOnly; }
     const LoadReport& Project::getProjectLoadReport() const { return impl->projectLoadReport; }
+    ProjectNotices& Project::getNotices() { return impl->notices; }
     bool ProjectCook::isCookPassActive() const { return impl->cookPass.active; }
     void Project::setWatchFiles(bool watch) { impl->watchFiles = watch; }
     AssetIndex& Project::getAssetIndex() { return impl->assetIndex; }

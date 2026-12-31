@@ -1,4 +1,4 @@
-formatVersion: 2
+formatVersion: 3
 name: pixel-art-bad
 canvasWidth: 320
 canvasHeight: 180
@@ -10,6 +10,9 @@ palettes:
 pixelArt:
   enabled: true
 htmlUiMsaaSamples: 4
+notices:
+  - id: device-quality-off
+  - id: drag-threshold
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true

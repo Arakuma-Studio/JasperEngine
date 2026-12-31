@@ -526,7 +526,7 @@ the pointer, else its first ancestor whose script defines the method (ExecuteHie
 | `onPointerDown(e)` / `onPointerUp(e)` | pressed; released or cancelled (`e.canceled`): the up goes to the GameObject that got the down |
 | `onPointerClick(e)` | released over the pressed GameObject without a drag (`e.clickCount`: 2 for a double click within 0.3 s) |
 | `onInitializePotentialDrag(e)` | on the down, to the drag handler (set `e.useDragThreshold = false` to start the drag at once) |
-| `onBeginDrag(e)`, `onDrag(e)`, `onEndDrag(e)` | past 4 px; each move; the release or cancel |
+| `onBeginDrag(e)`, `onDrag(e)`, `onEndDrag(e)` | past 4 UI units (a finger: past `Input.dragThreshold`); each move; the release or cancel |
 | `onDrop(e)` | released while dragging, to the handler under the pointer (`e.pointerDrag` is what was dragged) |
 | `onScroll(e)` | the wheel over it (`e.scrollDelta`) |
 
@@ -596,7 +596,7 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 | `runInBackground` | rw | Unity's `Application.runInBackground`, desktops only: false pauses the game while its window is out of focus or hidden, as phones and the web always do. Starts from Project Settings > Player > Run In Background (on) |
 | `isFocused` | ro | Unity's `Application.isFocused` (true at start) |
 | `isVisible` | ro | false while the window can't be seen: the game updates without drawing (true at start, always on Android and iOS) |
-| `isDevelopmentBuild` | ro | Unity's `Debug.isDebugBuild`: true in the editor's Play and in exports built with the Debug build type |
+| `isDevelopmentBuild` | ro | Unity's `Debug.isDebugBuild`: true in the editor's Play (the Game view's Play as Release: false) and in exports built with the Debug build type |
 | `systemTime` | ro | |
 | `canvasWidth`, `canvasHeight` | ro | current canvas, never 0: in `init()` the first frame's layout where the screen is known before the view (desktop windows, web, iOS); on Android the project size, and `onCanvasChanged` fires before the first `onUpdate` when the window differs |
 | `preferredCanvasWidth`, `preferredCanvasHeight` | ro | project canvas size |
@@ -680,6 +680,7 @@ Unity-style polling with edges, touches and input actions (details: `jasper://do
 | `Input.getPressedControl()` | string or nil: the first control pressed this frame (`"space"`, `"mouse_left"`, `"gamepad_a"`, `"left_x+"`) |
 | `Input.touchCount`, `Input.touches` (properties), `Input.getTouch(index)` (0-based), `Input.getTouchById(fingerId)` | Unity's touches this frame (ended/cancelled ones included in their last frame): `Touch` or nil |
 | `Input.multiTouchEnabled` (rw, default true), `Input.touchSupported` | false: only the first finger is reported / there is a touch screen (a computer's too, on Linux with `input.linux_touch` = `touches`; `System.isTouchDevice()` is a phone or tablet) |
+| `Input.dragThreshold` (rw) | number, mm: how far a finger moves on the glass before the UI drags or scrolls instead of clicking, from `Screen.dpi`; starts at Project Settings > Input > Drag Threshold (`input.drag_threshold`; new projects 1.3). 0, or a screen of unknown dpi: 4 UI units, 3 dp in HTML UI. The mouse is not affected |
 | `Input.isPointerOverUI([pointerId])` | bool: the pointer (-1 the mouse, a finger's `fingerId`; none: the mouse or any finger) is over UI that takes events (component UI or HTML content) or held by it (1.7) |
 | `Input.getAxis(name)`, `Input.getAxisRaw(name)` | number: the action's smoothed / raw value (-1..1, button 0..1; mouse movement unclamped). `name`: an action of the actions asset's "Input Manager" map, else the first of that name by map priority, or `"Map/Action"` |
 | `Input.getButton(name)`, `getButtonDown(name)`, `getButtonUp(name)` | bool |
@@ -3853,6 +3854,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | `center` | rw `Vector2` | offset from the Transform position |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `pushStrength` | rw number | defaults: height 128, radius 32 (2 m x 0.5 m at 64 points a metre) |
 | `pushBodies`, `movingPlatforms`, `enabled` | rw bool | |
+| `interpolation` | rw `RigidbodyInterpolation.*` | how what the fixed steps move on it is drawn between them; `SCENE` (default), but `NONE` on a GameObject saved before the setting |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 
@@ -3983,6 +3985,7 @@ or `CharacterController(scene, entity)`. World units (metres).
 | `center` | rw `Vector3` | setting `center`, `height`, `radius` goes through `trySetSize` |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `mass`, `pushStrength` | rw number | Unity defaults: 2, 0.5, 45, 0.3, 0.02, 0.001; mass 70, push 100 N |
 | `pushBodies`, `movingPlatforms`, `inheritPlatformYaw`, `pushedByKinematics`, `detectCollisions`, `characterCollisions`, `enhancedEdgeRemoval`, `enabled` | rw bool | |
+| `interpolation` | rw `RigidbodyInterpolation.*` | how what the fixed steps move on it is drawn between them; `SCENE` (default), but `NONE` on a GameObject saved before the setting |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 

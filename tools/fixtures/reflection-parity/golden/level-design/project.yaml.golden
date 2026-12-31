@@ -1,4 +1,4 @@
-formatVersion: 2
+formatVersion: 3
 name: Level Design
 canvasWidth: 640
 canvasHeight: 360
@@ -27,6 +27,9 @@ device:
         render_scale: 1.0
       medium:
         render_scale: 1.0
+notices:
+  - id: device-quality-off
+  - id: drag-threshold
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true

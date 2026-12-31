@@ -42,6 +42,7 @@
 #include "physics/PlacementSettings.h"
 #include "Conector.h"
 #include "Generator.h"
+#include "ProjectNotices.h"
 #include "StreamMigrations.h"
 #include "asset/AssetMap.h"
 #include "io/ScopedFileLock.h"
@@ -155,6 +156,7 @@ namespace jasperengine::editor{
         float inputDeadzone = 0.15f;
         // Input > Simulate Touch From Mouse: Engine::callTouchInMouseEvent at the game's start and Play's
         bool simulateTouchFromMouse = false;
+        std::optional<float> dragThreshold;
         LinuxTouch linuxTouch = LinuxTouch::NotChosen;
         // Time: the fixed step and the frame delta cap, set before init in games and at Play start
         double fixedTimestep = 1.0 / 60.0;
@@ -337,6 +339,8 @@ namespace jasperengine::editor{
         bool skipWorkspaceTabs = false;
         // What project.yaml's load could not read: dropped issues gate its saves
         LoadReport projectLoadReport;
+        // What the developer is told once about a project of an older format (App::showProjectNotice)
+        ProjectNotices notices;
         // SHA-1 of project.yaml's text, with \n line endings, as this session last read or wrote it
         // (empty: neither yet)
         std::string projectFileSha1;

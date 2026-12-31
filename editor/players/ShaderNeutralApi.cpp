@@ -35,7 +35,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"MinMaxGradient", 0xd41b5db4u},
         {"Ease", 0x9897fd4eu},
         {"LayerMask", 0xc0bc567fu},
-        {"Input", 0x26593e02u},
+        // (dragThreshold reviewed: how far a finger moves before the UI drags, nothing drawn)
+        {"Input", 0xb2f0b41bu},
         {"InputActionEvent", 0x0f075b4cu},
         {"InputBinding", 0xca780f92u},
         {"InputAction", 0x82b8c81bu},
@@ -71,8 +72,8 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"Contact3D", 0x1f37020du},
         {"Manifold2D", 0x44d54ffau},
         {"CollideShapeResult3D", 0x5fa5c569u},
-        {"CharacterController", 0xf75ba330u},
-        {"CharacterController2D", 0xb6eb9cf4u},
+        {"CharacterController", 0x7c53ac20u},
+        {"CharacterController2D", 0xb9cea77cu},
         {"ControllerColliderHit", 0x8de113a0u},
         // S96: what the queries return (a collider's GameObject, body, index, tag and trigger flag)
         {"Collider", 0x0940b3f2u},

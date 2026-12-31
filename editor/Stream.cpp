@@ -3,6 +3,7 @@
 
 #include "preset/Preset.h"
 #include "Stream.h"
+#include "ProjectNotices.h"
 #include "audio/AudioCookSettings.h"
 #include "util/BuildGlob.h"
 #include "export/AndroidNativeBuild.h"
@@ -2935,6 +2936,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     // their defaults
     if (project->settings().isSimulateTouchFromMouse())
         root["simulateTouchFromMouse"] = true;
+    if (project->settings().isDragThresholdChosen())
+        root["dragThreshold"] = project->settings().getDragThreshold();
     if (project->settings().getLinuxTouch() != LinuxTouch::NotChosen)
         root["linuxTouch"] = project->settings().getLinuxTouch() == LinuxTouch::Touches ? "touches" : "mouse_click";
     if (project->settings().getFixedTimestep() != ProjectSettings::defaultFixedTimestep || project->settings().getMaximumDeltaTime() != ProjectSettings::defaultMaximumDeltaTime ||
@@ -3013,6 +3016,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (!device.empty())
             root["device"] = mcp::McpValues::jsonToYaml(device);
     }
+    // what an upgrade changed for this project, until somebody answers (ProjectNotices.h)
+    if (const YAML::Node notices = project->getNotices().encode(*project); notices.IsSequence())
+        root["notices"] = notices;
     // written only when the project chose its own: without it the engine's defaults apply
     if (!project->settings().getShaderCostGpus().empty())
         root["shaderCost"] = shadercost::encodeShaderCostSettings(project->settings().getShaderCostGpus());
@@ -3977,6 +3983,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
 
     {
         project->settings().setSimulateTouchFromMouse(node["simulateTouchFromMouse"].IsDefined() && node["simulateTouchFromMouse"].as<bool>(false));
+        project->settings().setDragThreshold(node["dragThreshold"].IsDefined() ? std::optional<float>(decodeFinite(node["dragThreshold"], 0.0f)) : std::nullopt);
         const std::string linuxTouch = node["linuxTouch"].IsDefined() ? node["linuxTouch"].as<std::string>("") : "";
         project->settings().setLinuxTouch(linuxTouch == "touches" ? LinuxTouch::Touches : linuxTouch == "mouse_click" ? LinuxTouch::MouseClick : LinuxTouch::NotChosen);
         const YAML::Node time = node["time"];

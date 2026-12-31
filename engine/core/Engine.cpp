@@ -354,6 +354,7 @@ double Engine::orientationPendingSince = 0.0;
 std::atomic<bool> Engine::asyncLoading = false;
 bool Engine::frameRunning = false;
 bool Engine::developmentBuild = false;
+bool Engine::playAsRelease = false;
 
 CursorType Engine::mouseCursorType = CursorType::ARROW;
 MouseMode Engine::mouseMode = MouseMode::NORMAL;
@@ -1691,6 +1692,15 @@ void Engine::setDevelopmentBuild(bool development){
 
 bool Engine::isDevelopmentBuild(){
     return developmentBuild;
+}
+
+void Engine::setPlayAsRelease(bool release){
+    playAsRelease = release;
+    developmentBuild = !release;
+}
+
+bool Engine::isPlayAsRelease(){
+    return playAsRelease;
 }
 
 double Engine::getGameTime(){
@@ -4281,6 +4291,18 @@ namespace {
         y = std::min(std::max(y, 0.0f), canvas.y);
     }
 
+}
+
+float Engine::getTouchDragDistance(){
+    if (!(Input::dragThreshold > 0.0f) || viewRect.getWidth() <= 0 || viewRect.getHeight() <= 0)
+        return 0.0f;
+    const float dpi = System::instance().getScreenDpi();
+    if (!(dpi > 0.0f) || !std::isfinite(dpi))
+        return 0.0f;
+    const Vector2 canvas = pointerCanvasSize();
+    // a stretched canvas has two scales: the one with more units to the millimetre
+    const float unitsPerPixel = std::max(canvas.x / viewRect.getWidth(), canvas.y / viewRect.getHeight());
+    return Input::dragThreshold / 25.4f * dpi * unitsPerPixel;
 }
 
 bool Engine::transformCoordPos(float& x, float& y){

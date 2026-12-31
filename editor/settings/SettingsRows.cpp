@@ -10,6 +10,7 @@
 #include "preset/Preset.h"
 #include "SettingsRegistry.h"
 #include "player/PlayerModules.h"
+#include "Input.h"
 #include "recorder/RecordInput.h"
 
 #include "App.h"
@@ -1009,8 +1010,47 @@ bool mergeDeviceTier(DeviceTierOverrides& tier, const Json& value, std::string& 
     return true;
 }
 
+// what the tiers and the thermal response cut together: nothing, the Recommended preset's, or the project's own
+const char* deviceQualityPreset(const DeviceSettings& settings) {
+    if (settings.sameQualityCuts(DeviceSettings())) return "off";
+    DeviceSettings recommended;
+    recommended.applyRecommended();
+    return settings.sameQualityCuts(recommended) ? "recommended" : "custom";
+}
+
 // Project Settings > Quality > Device Tiers and the rest of the device settings (spec S56)
 void addDeviceSettings(const std::function<void(Setting)>& add) {
+    // (its key sorts before the cells': one call that sets both applies the cells on top)
+    Setting preset = deviceSetting("quality.device_preset", "enum",
+        "Every automatic quality cut at once: off (the default) or recommended (fills the empty cells of the Low and Medium tiers, "
+        "turns on the Mobile thermal response and quality.low_memory_mips 1; cells already set stay). "
+        "Reads custom for other values.",
+        [](const DeviceSettings& d) { return Json(deviceQualityPreset(d)); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            std::string text;
+            if (!readString(v, text, e, 16)) return false;
+            if (text == "off") {
+                d.clearQualityCuts();
+            } else if (text == "recommended") {
+                d.applyRecommended();
+            } else {
+                e = "must be off or recommended";
+                return false;
+            }
+            return true;
+        });
+    preset.values = {"off", "recommended"};
+    add(preset);
+    add(deviceSetting("quality.low_memory_mips", "int",
+        "Mip levels streamed textures give up at most when the system warns that memory is low, one a warning, 0 to 2 (0, the default: "
+        "none). The first quarters their memory, which helps the system not close the game, and they look softer.",
+        [](const DeviceSettings& d) { return Json(d.lowMemoryMips); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            long long mips;
+            if (!readInt(v, 0, DeviceSettings::MAX_LOW_MEMORY_MIPS, mips, e)) return false;
+            d.lowMemoryMips = (int)mips;
+            return true;
+        }));
     for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++) {
         const DevicePlatformGroup group = (DevicePlatformGroup)g;
         for (int t = 0; t < DEVICE_TIER_COUNT; t++) {
@@ -1025,7 +1065,7 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
                 [group, tier](DeviceSettings& d, const Json& v, std::string& e) { return mergeDeviceTier(d.tier(group, tier), v, e); }));
         }
         add(deviceSetting(std::string("quality.thermal_response.") + DeviceNames::group(group), "bool",
-            std::string("On ") + DeviceNames::groupLabel(group) + ", a Serious thermal state lowers the render scale by 20% and caps the "
+            std::string("Off by default. When on, on ") + DeviceNames::groupLabel(group) + ", a Serious thermal state lowers the render scale by 20% and caps the "
             "frame rate at 30; Critical also takes the tier below's shadows and post-processing; recovery after 30 s.",
             [g](const DeviceSettings& d) { return Json((bool)d.thermalResponse[g]); },
             [g](DeviceSettings& d, const Json& v, std::string& e) {
@@ -3911,6 +3951,21 @@ std::vector<Setting> mcpSettingsTable() {
                         [](Project& p, bool v) { p.settings().setSimulateTouchFromMouse(v); }));
         {
             Setting s;
+            s.key = "input.drag_threshold";
+            s.type = "number";
+            s.description = "How far a finger moves on the glass, in millimetres (0..20), before the UI drags or scrolls instead of "
+                            "clicking. 0: 4 UI units (3 dp in HTML UI), another distance on every screen. The mouse is not affected.";
+            s.get = [](SettingsContext& ctx) { return Json(std::round(ctx.project()->settings().getDragThreshold() * 1000.0) / 1000.0); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                double v;
+                if (!readNumber(value, 0.0, Input::maxDragThreshold, v, error)) return false;
+                if (apply) ctx.project()->settings().setDragThreshold(static_cast<float>(v));
+                return true;
+            };
+            add(std::move(s));
+        }
+        {
+            Setting s;
             s.key = "input.linux_touch";
             s.type = "enum";
             s.values = enumNames(linuxTouches);
@@ -5605,6 +5660,8 @@ const Placement placements[] = {
     {"quality.shader_cost.gpus", "Quality", "Shader Cost", "Target GPUs", "shader cost gpu mali malioc arm immortalis phone cycles target"},
     {"quality.lod_bias", "Quality", "", "LOD Bias", "lod level of detail bias meshes distance"},
     {"quality.shadow_lod_bias", "Quality", "", "Shadow LOD Bias", "lod level of detail shadows casters bias"},
+    {"quality.low_memory_mips", "Quality", "", "Lower Textures on Low Memory", "memory warning mip streaming texture pressure blurry"},
+    {"quality.device_preset", "Quality", "Device Tiers", "Preset", "device tier recommended off automatic quality thermal low end"},
     {"physics.enabled", "Physics", "", "3D Physics", "jolt rigidbody"},
     {"physics.layer_collision_matrix", "Physics", "Layer Collision Matrix", "Layer Collision Matrix", "layers collide"},
     {"physics.max_bodies", "Physics", "3D World Capacity", "Max Bodies", "jolt capacity limit rigidbodies"},
@@ -5629,6 +5686,7 @@ const Placement placements[] = {
     {"input.actions", "Input", "", "Default Actions Asset", "input actions bindings controls keyboard gamepad touch inputactions"},
     {"input.deadzone", "Input", "", "Default Deadzone", "input stick axis analog gamepad dead zone"},
     {"input.simulate_touch_from_mouse", "Input", "", "Simulate Touch From Mouse", "input touch mouse finger emulate simulate mobile"},
+    {"input.drag_threshold", "Input", "", "Drag Threshold", "input touch finger tap drag scroll distance slop millimetres pixeldragthreshold"},
     {"input.linux_touch", "Input", "", "Touch Screens on Linux", "input touch finger mouse click linux touchscreen multitouch steam deck"},
     {"ui.default_font", "UI", "", "Default Font", "font text default typeface ttf otf tmp"},
     {"time.fixed_timestep", "Time", "", "Fixed Timestep", "time fixed step fixeddeltatime physics hz rate onfixedupdate"},
