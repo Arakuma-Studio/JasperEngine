@@ -15,6 +15,9 @@
 #include <RmlUi/Core/Input.h>
 
 #include <functional>
+#include <map>
+#include <string>
+#include <vector>
 
 using namespace jasperengine;
 using namespace jasperengine::test;
@@ -183,6 +186,47 @@ TEST_F(ScriptEventTest, TheTargetIsReadableAfterAListenerDestroyedIt){
                 }
             }
         }
+    }
+}
+
+// ... but it cannot go back into the document: the insertion says so, and names what to do instead
+TEST_F(ScriptEventTest, ADestroyedTargetIsNotInsertedAgain){
+    UIElement list = document->getElementById("list");
+    UIElement outer = document->getElementById("outer");
+    enum Call { Append, InsertBefore, Replace };
+    const char* const names[] = {"appendChild", "insertBefore", "replaceChild"};
+    for (const Call call : {Append, InsertBefore, Replace}){
+        SCOPED_TRACE(names[call]);
+        list.setInnerHTML("<div class=\"item\" id=\"i1\">one</div>");
+        UIElement place = document->createElement("p");
+        outer.appendChild(place);
+        update();
+        int calls = 0;
+        const uint64_t destroys = list.addEventListener("click", [&](UIEvent&){ list.setInnerHTML(""); });
+        const uint64_t inserts = list.addEventListener("click", [&](UIEvent& e){
+            calls++;
+            UIElement target = e.getTarget();
+            ASSERT_TRUE(target.isValid());
+            TestSystem::get().clearLogs();
+            UIElement result = call == Append ? outer.appendChild(target)
+                             : call == InsertBefore ? outer.insertBefore(target, place) : outer.replaceChild(target, place);
+            EXPECT_FALSE(result.isValid());
+            EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR, std::string("UIElement::") + names[call] + ": the new child was destroyed"), 1u);
+            EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 1u);
+            // what the line advises
+            UIElement copy = target.cloneNode(true);
+            EXPECT_TRUE(outer.appendChild(copy).isValid());
+            EXPECT_EQ(copy.getTextContent(), "one");
+            copy.remove();
+        });
+        document->getElementById("i1").click();
+        EXPECT_EQ(calls, 1);
+        EXPECT_TRUE(place.getParentElement() == outer);
+        EXPECT_FALSE(document->getElementById("i1").isValid());
+        list.removeEventListener(destroys);
+        list.removeEventListener(inserts);
+        place.remove();
+        update();
     }
 }
 
@@ -689,6 +733,171 @@ TEST_F(ScriptEventTest, ADragListenerRemovesWhatTheDragEnters){
 }
 
 // ---- fork patch: Event::PreventDefault ----
+
+// (fork patch FX-TEXTHIT) the element a text is in is hit, as in a browser. A text directly in a flex or grid container has a
+// box of its own, which starts at its baseline: the lower half of the line hit the text
+TEST_F(ScriptEventTest, ATextIsNoTargetOfItsOwn){
+    const std::vector<std::string> events = {"mouseover", "mouseout", "mousemove", "mousedown", "mouseup", "click", "wheel",
+                                             "pointerover", "pointerout", "pointermove", "pointerdown", "pointerup"};
+    // (the page's end sends events too)
+    UIElement outer, box;
+    std::map<std::string, int> atBox, atOuter;
+    for (const char* display : {"block", "flex", "inline-flex", "grid"}){
+        SCOPED_TRACE(display);
+        ASSERT_TRUE(document->load(documentFile()));
+        update();
+        outer = document->getElementById("scroller");
+        // the text is in the middle of its 100 x 50 container, with room around it
+        outer.setInnerHTML(std::string("<div id='box' style='display: ") + display +
+                           "; width: 60px; height: 20px; padding: 15px 20px;'>text</div>");
+        GpuEnvironment::drawFrames(2);
+        box = document->getElementById("box");
+        atBox.clear();
+        atOuter.clear();
+        for (const std::string& type : events){
+            box.addEventListener(type, [&, type](UIEvent& event){
+                atBox[type]++;
+                EXPECT_TRUE(event.getTarget() == box) << type << " of " << event.getTarget().getTagName();
+                EXPECT_TRUE(event.getCurrentTarget() == box) << type;
+            });
+            outer.addEventListener(type, [&, type](UIEvent& event){
+                // (it is entered and left itself as well)
+                if (event.getTarget() == outer)
+                    return;
+                atOuter[type]++;
+                EXPECT_TRUE(event.getTarget() == box) << type << " of " << event.getTarget().getTagName();
+                EXPECT_TRUE(event.getCurrentTarget() == outer) << type;
+            });
+        }
+
+        context()->ProcessMouseMove(5, 205, 0);     // the padding
+        context()->ProcessMouseMove(30, 222, 0);    // the text
+        context()->ProcessMouseMove(30, 233, 0);    // its lower part
+        EXPECT_EQ(context()->GetHoverElement()->GetId(), "box");
+        EXPECT_TRUE(box.isPseudoClassSet("hover"));
+        EXPECT_EQ(atBox["mouseover"], 1) << "the text is entered on its own";
+        EXPECT_EQ(atBox["mouseout"], 0);
+        EXPECT_EQ(atBox["mousemove"], 3);
+        context()->ProcessMouseButtonDown(0, 0);
+        EXPECT_TRUE(box.isPseudoClassSet("active"));
+        context()->ProcessMouseButtonUp(0, 0);
+        context()->ProcessMouseWheel(Rml::Vector2f(0.0f, 1.0f), 0);
+        context()->ProcessMouseLeave();
+
+        Rml::PointerInput finger;
+        finger.id = 7;
+        finger.type = Rml::PointerType::Touch;
+        finger.position = {30, 233};
+        context()->ProcessPointerDown(finger);
+        EXPECT_TRUE(box.isPseudoClassSet("active"));
+        context()->ProcessPointerUp(finger);
+        for (const char* type : {"mousedown", "mouseup", "click", "pointerdown", "pointerup"})
+            EXPECT_EQ(atBox[type], 2) << type;
+        EXPECT_EQ(atBox["wheel"], 1);
+        EXPECT_EQ(atBox, atOuter) << "an event did not reach the element above";
+
+        // none of it is hit when its element is not
+        box.setStyle("pointer-events", "none");
+        update();
+        context()->ProcessMouseMove(31, 233, 0);
+        EXPECT_EQ(context()->GetHoverElement()->GetId(), "scroller");
+        context()->ProcessMouseLeave();
+
+        // nor is what is below its container
+        box.setStyle("pointer-events", "auto");
+        box.setStyle("padding", "0px");
+        GpuEnvironment::drawFrames(1);
+        context()->ProcessMouseMove(10, 210, 0);
+        EXPECT_EQ(context()->GetHoverElement()->GetId(), "box");
+        context()->ProcessMouseMove(10, 225, 0);
+        EXPECT_EQ(context()->GetHoverElement()->GetId(), "scroller");
+        context()->ProcessMouseLeave();
+    }
+}
+
+// (FX-TEXTHIT) ... also where the text of a flex or grid container overflows it: hovered, pressed and dropped on where the
+// text is drawn, over what is under it. The overflow of a block's text is not hit, unlike in a browser: what is under it is,
+// as in the games made with that
+TEST_F(ScriptEventTest, AnOverflowingTextHitsItsElement){
+    for (const char* display : {"block", "flex", "inline-flex", "grid"}){
+        SCOPED_TRACE(display);
+        const bool item = std::string(display) != "block";
+        ASSERT_TRUE(document->load(documentFile()));
+        document->getElementById("btn").setStyle("drag", "drag-drop");
+        // the text runs over the upper half of the neighbour
+        document->getElementById("scroller").setInnerHTML(std::string("<div id='under' style='margin-left: 20px; width: 70px; height: 40px;'></div>"
+            "<div style='margin-top: -40px; width: 10px;'><div id='box' style='display: ") + display +
+            "; width: 10px; height: 20px; white-space: nowrap;'>overflowing</div></div>");
+        UIElement box = document->getElementById("box");
+        UIElement under = document->getElementById("under");
+        std::map<std::string, int> atBox, atUnder;
+        for (const std::string& type : std::vector<std::string>{"mousedown", "click", "pointerdown", "dragdrop"}){
+            box.addEventListener(type, [&, type](UIEvent& event){ atBox[type]++; EXPECT_TRUE(event.getTarget() == box); });
+            under.addEventListener(type, [&, type](UIEvent& event){ atUnder[type]++; EXPECT_TRUE(event.getTarget() == under); });
+        }
+        // (a text has the size it was drawn at)
+        GpuEnvironment::drawFrames(2);
+        UIElement hit = item ? box : under, other = item ? under : box;
+
+        for (const int y : {206, 214}){
+            SCOPED_TRACE(y);
+            context()->ProcessMouseMove(50, y, 0);
+            EXPECT_EQ(context()->GetHoverElement()->GetId(), hit.getId());
+            EXPECT_TRUE(hit.isPseudoClassSet("hover"));
+            EXPECT_FALSE(other.isPseudoClassSet("hover"));
+            context()->ProcessMouseButtonDown(0, 0);
+            EXPECT_TRUE(hit.isPseudoClassSet("active"));
+            EXPECT_FALSE(other.isPseudoClassSet("active"));
+            context()->ProcessMouseButtonUp(0, 0);
+            EXPECT_FALSE(hit.isPseudoClassSet("active"));
+        }
+        Rml::PointerInput finger;
+        finger.id = 7;
+        finger.type = Rml::PointerType::Touch;
+        finger.position = {50, 214};
+        context()->ProcessPointerDown(finger);
+        EXPECT_TRUE(hit.isPseudoClassSet("active"));
+        EXPECT_FALSE(other.isPseudoClassSet("active"));
+        context()->ProcessPointerUp(finger);
+
+        // a drag drops on it there
+        context()->ProcessMouseMove(350, 40, 0);
+        context()->ProcessMouseButtonDown(0, 0);
+        context()->ProcessMouseMove(300, 100, 0);
+        context()->ProcessMouseMove(50, 214, 0);
+        context()->ProcessMouseButtonUp(0, 0);
+        std::map<std::string, int>& atHit = item ? atBox : atUnder;
+        EXPECT_EQ(atHit["mousedown"], 3);
+        EXPECT_EQ(atHit["click"], 3);
+        EXPECT_EQ(atHit["dragdrop"], 1);
+        EXPECT_TRUE((item ? atUnder : atBox).empty());
+
+        // just below the text its neighbour is pressed (the box of a flex text reached down there)
+        context()->ProcessMouseMove(50, 226, 0);
+        EXPECT_EQ(context()->GetHoverElement()->GetId(), "under");
+        const int presses = atUnder["mousedown"];
+        context()->ProcessMouseButtonDown(0, 0);
+        EXPECT_TRUE(under.isPseudoClassSet("active"));
+        EXPECT_FALSE(box.isPseudoClassSet("active"));
+        context()->ProcessMouseButtonUp(0, 0);
+        EXPECT_EQ(atUnder["mousedown"], presses + 1);
+
+        // and where the text is clipped, or its element takes no pointer
+        const auto hovered = [&](int x, int y){
+            context()->ProcessMouseMove(x, y, 0);
+            return context()->GetHoverElement()->GetId();
+        };
+        box.setStyle("overflow", "hidden");
+        GpuEnvironment::drawFrames(1);
+        EXPECT_EQ(hovered(50, 214), "under");
+        EXPECT_EQ(hovered(5, 214), "box");
+        box.setStyle("overflow", "visible");
+        box.setStyle("pointer-events", "none");
+        GpuEnvironment::drawFrames(1);
+        EXPECT_EQ(hovered(50, 214), "under");
+        context()->ProcessMouseLeave();
+    }
+}
 
 TEST_F(ScriptEventTest, PreventDefaultKeepsCheckboxUnchecked){
     UIElement check = document->getElementById("check");
