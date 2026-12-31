@@ -49,6 +49,11 @@ void SimulationCulling::setReducedUpdateInterval(int frames){
 }
 int SimulationCulling::getReducedUpdateInterval() const{ return getComponent<SimulationCullingComponent>().reducedUpdateInterval; }
 
+void SimulationCulling::setReducedUpdateSeconds(float seconds){
+    getComponent<SimulationCullingComponent>().reducedUpdateSeconds = std::isfinite(seconds) ? std::clamp(seconds, 0.0f, 10.0f) : 0.0f;
+}
+float SimulationCulling::getReducedUpdateSeconds() const{ return getComponent<SimulationCullingComponent>().reducedUpdateSeconds; }
+
 void SimulationCulling::setHysteresis(float metres){
     getComponent<SimulationCullingComponent>().hysteresis = std::isfinite(metres) ? std::max(0.0f, metres) : 0.0f;
 }

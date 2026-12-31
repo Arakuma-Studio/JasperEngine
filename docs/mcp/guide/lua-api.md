@@ -2176,7 +2176,8 @@ nearest, -1 before the first evaluation). Frustum only: no occlusion.
 | `dispose()`, `isValid()` | made in a script's callback: disposed with the script; at most 256 a scene |
 
 `SimulationCulling(scene, entity)` adds the component when missing: rw `enabled`,
-`simulationDistance`, `reducedRateDistance`, `reducedUpdateInterval`, `hysteresis`, `boundsRadius`,
+`simulationDistance`, `reducedRateDistance`, `reducedUpdateInterval` (frames), `reducedUpdateSeconds`
+(the same rate on every device; 0: the frames), `hysteresis`, `boundsRadius`,
 `simulateWhenVisible`, `freezeWhenGroundNotLoaded`, `cullScripts`, `cullAnimator`, `cullPhysics`;
 ro `state` ("full", "reduced", "culled"), `reason` ("none", "distance", "ground_not_loaded"),
 `focusDistance`. Statics: `addFocus(scene, Vector3 | go)` (id), `setFocus(scene, id, Vector3)`,

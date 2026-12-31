@@ -37,6 +37,9 @@ namespace jasperengine{
         float getReducedRateDistance() const;
         void setReducedUpdateInterval(int frames);
         int getReducedUpdateInterval() const;
+        // the interval in seconds of game time, the same on every device; 0: getReducedUpdateInterval frames
+        void setReducedUpdateSeconds(float seconds);
+        float getReducedUpdateSeconds() const;
         void setHysteresis(float metres);
         float getHysteresis() const;
         void setBoundsRadius(float radius);
