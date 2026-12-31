@@ -349,13 +349,17 @@ TEST_F(SaveFolderId, APrebuiltBuildAfterACompiledOneSaysWhoseSavesItHides) {
     build(ExportMode::Player);
     const std::string both = head + FOLDER_LINE + COMPILED_LINE;
     EXPECT_EQ(text("project.yaml"), both);
-    const auto written = std::filesystem::last_write_time(dir.path() / "project.yaml");
+    // compared as counts: gtest printing a time_point needs std::format, missing at the macOS deployment target
+    const auto writtenAt = [&] {
+        return static_cast<long long>(std::filesystem::last_write_time(dir.path() / "project.yaml").time_since_epoch().count());
+    };
+    const long long written = writtenAt();
     build(ExportMode::Player);
     reload();
     method("prebuilt");
     build(ExportMode::Player);
     EXPECT_NE(reminder.find("compiled builds, which"), std::string::npos) << reminder;
-    EXPECT_EQ(std::filesystem::last_write_time(dir.path() / "project.yaml"), written);
+    EXPECT_EQ(writtenAt(), written);
     // a save of the project keeps it, a copy starts without it
     ASSERT_TRUE(project->saveProjectFile());
     EXPECT_NE(text("project.yaml").find("compiledGameBuilt: true"), std::string::npos);
