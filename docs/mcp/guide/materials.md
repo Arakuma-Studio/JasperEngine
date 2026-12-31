@@ -223,7 +223,7 @@ follow a moving object on a Decal Projector child of it); a terrain edit removes
 edited area, and a Terrain World tile leaving memory those on it. The first decal on a Terrain (not
 a World) keeps its height map's pixels in memory from then on, as a Terrain raycast does (about
 1 MB for a 1025 x 1025 8-bit map). The pool is Project Settings > Graphics > Decals > Max Decals
-(`decals.max_decals`, 256), capped by a Device Tier's `max_decals` (64 on Low): once a new decal's
+(`decals.max_decals`, 256), capped by a Device Tier's `max_decals`: once a new decal's
 clip comes back (the next frame), a full pool recycles the oldest decal not `permanent`, and a
 larger decal of the same material replaces the older smaller ones inside it. `get_render_stats`
 shows `decals` (max, used, recycled) while the scene has any; its `next` says when the pool

@@ -50,7 +50,7 @@ visibility interact. It cannot separate individual casters within a texture.
 | Stage | Contract |
 | --- | --- |
 | [Scene settings](../../engine/core/SceneSettings.h) | Off by default. Classic, Radius 0.5, Intensity 1, Bias 0.025. Method changes preserve hidden controls. |
-| [Device policy](../../engine/core/device/DeviceSettings.cpp) | Low disables both methods by default. The separate quality cap limits CORTAO to Low on the Low tier or Medium on the Medium tier. A cap cannot raise an authored setting. |
+| [Device policy](../../engine/core/device/DeviceSettings.cpp) | The Recommended preset disables both methods on Low. The separate quality cap limits CORTAO to Low on the Low tier or Medium on the Medium tier. A cap cannot raise an authored setting. |
 | [Camera pass](../../engine/core/subsystem/RenderSystem.cpp) | Start with white. Match SSR depth and normals to the camera, viewport and visible geometry, or share an opaque prepass with Cavity. Only the main world camera owns the view's AO history. |
 | [CORTAO](../../engine/core/render/CortaoRenderer.cpp) | Prepare all required programs before drawing. Use the complete result or a fresh Classic fallback. Counters describe the last camera pass including incomplete attempts. |
 | [Lit](../../engine/shaderlib/mesh.frag) | Apply visibility to indirect diffuse, reflections and baked bounce before adding direct lights and emission. Bent directions affect diffuse sky and pure probe irradiance. Mixed probe and folded-light coefficients keep their shading normal. |

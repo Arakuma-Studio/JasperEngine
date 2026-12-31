@@ -7,6 +7,7 @@
 #include "shadercost/MaliocSetup.h"
 
 #include "TempDir.h"
+#include "support/OffMain.h"
 #include "support/TestArchive.h"
 #include "util/FileUtils.h"
 #include "util/Sha256.h"
@@ -92,7 +93,8 @@ namespace {
         options.cancel = cancel;
         options.progress = std::move(progress);
         Attempt attempt;
-        attempt.ok = installMaliocPackage(package, options, attempt.install, attempt.error);
+        // it runs the malioc it unpacked
+        jaspertest::offMain([&]() { attempt.ok = installMaliocPackage(package, options, attempt.install, attempt.error); });
         return attempt;
     }
 

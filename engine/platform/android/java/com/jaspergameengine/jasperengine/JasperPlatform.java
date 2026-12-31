@@ -177,6 +177,7 @@ public final class JasperPlatform {
 		final Listeners own = new Listeners();
 		listeners.put(activity, own);
 		updateDisplayRotation(activity, "create");
+		updateRefreshRate(activity);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
 			try {
 				Thermal.register(activity, own);
@@ -227,6 +228,7 @@ public final class JasperPlatform {
 				@Override public void onDisplayRemoved(int displayId) {}
 				@Override public void onDisplayChanged(int displayId) {
 					updateDisplayRotation(activity, "display change");
+					updateRefreshRate(activity);
 					// The activity's Display reports the rotation "corresponding to the activity"
 					// (Display.getRotation), which can reach the activity after this callback: here it
 					// may still be the previous turn. It is read again in onConfigurationChanged (a
@@ -259,6 +261,7 @@ public final class JasperPlatform {
 
 	public static void onResume(Activity activity) {
 		updateDisplayRotation(activity, "resume");
+		updateRefreshRate(activity);
 		Listeners own = listeners.get(activity);
 		if (own != null && own.orientation != null && own.orientation.canDetectOrientation()) {
 			own.orientation.enable();
@@ -562,6 +565,57 @@ public final class JasperPlatform {
 		} catch (RuntimeException e) {
 			return 60.0f;
 		}
+	}
+
+	// Display.getRefreshRate as the game thread reads it every frame: a phone changes it while the game
+	// runs (adaptive refresh, the battery saver, the rate the game asked for)
+	public static volatile float refreshRate = 0.0f;
+
+	private static void updateRefreshRate(Activity activity) {
+		refreshRate = getRefreshRate(activity);
+	}
+
+	private static ArrayList<Display.Mode> modesAtThisResolution(Display display) {
+		Display.Mode current = display.getMode();
+		ArrayList<Display.Mode> modes = new ArrayList<>();
+		for (Display.Mode mode : display.getSupportedModes()) {
+			if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+					&& mode.getPhysicalHeight() == current.getPhysicalHeight()) modes.add(mode);
+		}
+		return modes;
+	}
+
+	// The rates the screen can change to without another resolution
+	public static float[] getRefreshRates(Activity activity) {
+		try {
+			ArrayList<Display.Mode> modes = modesAtThisResolution(display(activity));
+			float[] rates = new float[modes.size()];
+			for (int i = 0; i < rates.length; i++) rates[i] = modes.get(i).getRefreshRate();
+			return rates;
+		} catch (RuntimeException e) {
+			Log.w(TAG, "the screen's refresh rates: " + e);
+			return new float[0];
+		}
+	}
+
+	// Asks the system for one of getRefreshRates (it may refuse: the battery saver)
+	public static void setPreferredRefreshRate(final Activity activity, final float rate) {
+		activity.runOnUiThread(new Runnable() {
+			@Override public void run() {
+				try {
+					for (Display.Mode mode : modesAtThisResolution(display(activity))) {
+						if (mode.getRefreshRate() != rate) continue;
+						android.view.WindowManager.LayoutParams attributes = activity.getWindow().getAttributes();
+						if (attributes.preferredDisplayModeId == mode.getModeId()) return;
+						attributes.preferredDisplayModeId = mode.getModeId();
+						activity.getWindow().setAttributes(attributes);
+						return;
+					}
+				} catch (RuntimeException e) {
+					Log.w(TAG, "the screen was not asked for " + rate + " Hz: " + e);
+				}
+			}
+		});
 	}
 
 	// whether the device's rotation 0 is a portrait one (phones) rather than a landscape one

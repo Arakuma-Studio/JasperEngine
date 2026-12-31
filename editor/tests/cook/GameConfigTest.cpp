@@ -23,8 +23,10 @@
 #include "player/PlayerConfig.h"
 #include "registry/PhysicsLayers.h"
 #include "render/LightingTiers.h"
+#include "render/shadow/ShadowTiers.h"
 #include "registry/SortingLayers.h"
 #include "save/SaveGameStore.h"
+#include "shader/ShaderBuildTypes.h"
 #include "subsystem/GamepadCursor.h"
 
 #include <algorithm>
@@ -473,6 +475,21 @@ TEST(GameConfig, NewSceneSweepsReachTheRuntimeScenes) {
         EXPECT_FALSE(made.isPhysics2DContinuousPairs());
     }
     Physics2D::setNewSceneSweeps(false, false);
+}
+
+// A build that cooked the High shadow filters for every backend: the game may draw them on a platform
+// whose own tier is lower (GLES3's, Android and the web); any other build only where a tier is High
+TEST(GameConfig, ABuildWithTheHighShadowFiltersLetsEveryPlatformUseThem) {
+    const int gles3 = static_cast<int>(ShaderBackend::GLES3);
+    ASSERT_FALSE(ShadowTiers::cooksHighFilters(gles3));
+    player::PlayerConfig game;
+    game.highShadowFilters = true;
+    player::applySettings(throughJson(game));
+    EXPECT_TRUE(ShadowTiers::cooksHighFilters(gles3));
+    EXPECT_EQ(ShadowTiers::getPlatformTier(3), ShadowTier::LOW) << "Quality Auto keeps Android's tier";
+
+    player::applySettings(throughJson(player::PlayerConfig()));
+    EXPECT_FALSE(ShadowTiers::cooksHighFilters(gles3)) << "a game.json without it";
 }
 
 namespace {
