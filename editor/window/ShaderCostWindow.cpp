@@ -178,11 +178,16 @@ void ShaderCostWindow::drawSummary(){
         text = std::to_string(list.items().size()) + " shaders on " + cost.gpu + ", by cycles per pixel.";
         if (!list.targets().frameError.empty()) text += " Their share of the frame is unknown: " + list.targets().frameError;
     }
+    if (const std::optional<shadercost::CostTier>& tier = list.targets().tier){
+        text += " Measured " + shadercost::tierText(*tier) + ".";
+        for (const std::string& note : {shadercost::otherTiersText(*tier, {cost.gpu}, project->settings().getDeviceSettings()), shadercost::tierFrameText(list.targets())})
+            if (!note.empty()) text += " " + note;
+    }
     for (const std::string& unlisted : list.targets().unlisted) text += " " + unlisted;
     if (list.running()) text += " (" + list.message() + "...)";
     ImGui::TextWrapped("%s", text.c_str());
     ImGui::SetItemTooltip("Estimated GPU cycles from the shaders' code, not time. Vertex shaders, shadows and depth passes are not in it.\n"
-                          "The shaders are the ones the editor draws with: a phone's device tier can choose others.");
+                          "The shaders are the ones a phone with the main GPU draws, by its device tier (Project Settings > Quality).");
 }
 
 void ShaderCostWindow::sortItems(std::vector<const shadercost::ShaderCostItem*>& items) const {

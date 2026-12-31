@@ -10,12 +10,20 @@
 #include "Project.h"
 #include "Scene.h"
 #include "command/type/ForkShaderCmd.h"
+#include "component/FogComponent.h"
+#include "component/LightComponent.h"
 #include "component/MeshComponent.h"
 #include "component/PointsComponent.h"
 #include "component/Transform.h"
+#include "device/Device.h"
+#include "device/DeviceSettings.h"
+#include "device/QualityResolver.h"
 #include "pool/ShaderPool.h"
+#include "project/ProjectSettings.h"
 #include "render/shadow/ShadowTiers.h"
 #include "subsystem/MeshSystem.h"
+#include "subsystem/RenderSystem.h"
+#include "texture/MaterialPbr.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 
@@ -60,6 +68,7 @@ namespace {
         }
 
         void TearDown() override {
+            Device::resetSession();
             editor::test::closeProject(project);
         }
 
@@ -88,6 +97,49 @@ namespace {
             loaded.needReload = false;
             for (size_t i = 0; i < variants.size(); i++) loaded.submeshes[i].shaderProperties = variants[i];
             return entity;
+        }
+
+        // a lit cube as this computer loaded it, under a lamp
+        Entity addLitCube() {
+            const Entity lamp = addObject();
+            LightComponent light;
+            light.type = LightType::POINT;
+            open->scene->addComponent<LightComponent>(lamp, light);
+            open->scene->setLightState(LightState::ON);
+            const Entity cube = addMesh({0});
+            MeshComponent& mesh = open->scene->getComponent<MeshComponent>(cube);
+            open->scene->getSystem<MeshSystem>()->createBox(mesh, 1, 1, 1);
+            const std::shared_ptr<RenderSystem> renderer = open->scene->getSystem<RenderSystem>();
+            renderer->update(0.0);   // it looks for the lights; the cube cannot load without a device
+            mesh.loaded = true;
+            mesh.needReload = mesh.needVariantReload = false;
+            const SubmeshShaderVariant drawn = renderer->getLoadedSubmeshVariant(cube, mesh, 0, renderer->getMeshShaderEnvironment());
+            mesh.submeshes[0].shaderProperties = drawn.properties;
+            mesh.submeshes[0].litDefineBits = MaterialPbr::getDefineBits(drawn.litDefines);
+            return cube;
+        }
+
+        void addVolumetricFog() {
+            FogComponent fog;
+            fog.type = FogType::HEIGHT;
+            fog.volumetric = true;
+            open->scene->addComponent<FogComponent>(addObject(), fog);
+        }
+
+        void useRecommendedCuts() {
+            DeviceSettings settings = project.settings().getDeviceSettings();
+            settings.applyRecommended();
+            project.settings().setDeviceSettings(settings);
+        }
+
+        static std::vector<std::string> passes(const ShaderTargets& targets) {
+            std::vector<std::string> names;
+            for (const DrawnShader& drawn : targets.shaders)
+                if (drawn.entities.empty()) names.push_back(drawn.pass);
+            return names;
+        }
+        static bool has(const std::vector<std::string>& names, const std::string& name) {
+            return std::find(names.begin(), names.end(), name) != names.end();
         }
 
         static const DrawnShader* drawnBy(const ShaderTargets& targets, Entity entity) {
@@ -152,7 +204,7 @@ TEST_F(ShaderCostTargets, MeshStillLoading) {
     MeshComponent& mesh = open->scene->getComponent<MeshComponent>(crate);
     open->scene->getSystem<MeshSystem>()->createBox(mesh, 1, 1, 1);
     mesh.loaded = false;
-    EXPECT_FALSE(submeshShader(&project, open->scene, mesh, 0)) << "the Inspector waits";
+    EXPECT_FALSE(submeshShader(&project, open->scene, crate, 0)) << "the Inspector waits";
     const ShaderTargets targets = entityShaders(&project, open, crate);
     ASSERT_FALSE(targets.shaders.empty());
     for (const DrawnShader& drawn : targets.shaders) EXPECT_EQ(ShaderPool::getShaderTypeFromKey(drawn.key), ShaderType::MESH) << "no depth pass";
@@ -181,8 +233,8 @@ TEST_F(ShaderCostTargets, SceneListsEachVariantOnceWithItsUsers) {
     EXPECT_EQ(sourceOf(fork->key), ShaderSource::Project);
     EXPECT_FALSE(fork->material) << "the mesh names it, for all its submeshes";
     ASSERT_NE(drawnBy(targets, points), nullptr);
-    EXPECT_EQ(componentShader(open->scene, points, ShaderType::POINTS), drawnBy(targets, points)->key);
-    EXPECT_FALSE(componentShader(open->scene, points, ShaderType::UI));
+    EXPECT_EQ(componentShader(&project, open->scene, points, ShaderType::POINTS), drawnBy(targets, points)->key);
+    EXPECT_FALSE(componentShader(&project, open->scene, points, ShaderType::UI));
 
     std::vector<std::string> passes;
     for (const DrawnShader& drawn : targets.shaders)
@@ -233,7 +285,7 @@ TEST_F(ShaderCostTargets, FrameShadersJoinTheScenesList) {
     ShaderKey fading = crate;
     fading.properties |= ShaderPool::getLodFadeProperty();
     const ShaderKey bloom = ShaderPool::getShaderKey(ShaderType::BLOOM, 0);
-    ShaderKey otherPoints = *componentShader(open->scene, points, ShaderType::POINTS);
+    ShaderKey otherPoints = *componentShader(&project, open->scene, points, ShaderType::POINTS);
     otherPoints.properties ^= shaderPropertyBit(0);
 
     std::vector<FrameShader> drawn;
@@ -271,6 +323,114 @@ TEST_F(ShaderCostTargets, FrameShadersJoinTheScenesList) {
     EXPECT_EQ(pass->fragments, 640.0);
     EXPECT_TRUE(pass->entities.empty());
     EXPECT_EQ(targets.shaders.size(), sceneShaders(&project, open).shaders.size() + 1) << "only the pass is new";
+}
+
+// R22: a Low device lights by object lists and a better one by tiles, whatever this computer does
+TEST_F(ShaderCostTargets, VariantsAreOfTheMainGpusTier) {
+    const Entity cube = addLitCube();
+    const uint64_t tiled = ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS);
+    const MeshComponent& mesh = open->scene->getComponent<MeshComponent>(cube);
+    const uint64_t loaded = mesh.submeshes[0].shaderProperties;
+    const uint32_t revision = QualityResolver::getRevision();
+    const auto lit = [&](const std::string& gpu) { return submeshShader(&project, open->scene, cube, 0, gpu).value().properties; };
+    EXPECT_FALSE(lit("Mali-G57") & tiled);
+    EXPECT_TRUE(lit("Mali-G615") & tiled);
+    EXPECT_TRUE(lit("Immortalis-G925") & tiled);
+    EXPECT_EQ(lit(""), lit("Mali-G57")) << "the project's main GPU";
+    for (const char* gpu : {"Mali-G57", "Mali-G615"}) {
+        const ShaderTargets targets = sceneShaders(&project, open, gpu);
+        ASSERT_TRUE(targets.tier);
+        EXPECT_EQ(targets.tier->gpu, gpu);
+        ASSERT_NE(drawnBy(targets, cube), nullptr);
+        EXPECT_EQ(drawnBy(targets, cube)->key.properties, lit(gpu)) << gpu << ": the list and the Inspector agree";
+    }
+    // while it loads too
+    open->scene->getComponent<MeshComponent>(cube).loaded = false;
+    EXPECT_FALSE(drawnBy(entityShaders(&project, open, cube, -1, "Mali-G57"), cube)->key.properties & tiled);
+    EXPECT_TRUE(drawnBy(entityShaders(&project, open, cube, -1, "Mali-G615"), cube)->key.properties & tiled);
+
+    EXPECT_EQ(mesh.submeshes[0].shaderProperties, loaded);
+    EXPECT_FALSE(mesh.needVariantReload);
+    EXPECT_FALSE(open->isModified) << "asking changes nothing";
+    EXPECT_EQ(QualityResolver::getRevision(), revision);
+    EXPECT_FALSE(Device::isTierApplied());
+}
+
+// Play's simulated tier is what is drawn: it wins over the main GPU's
+TEST_F(ShaderCostTargets, ASimulatedTierWins) {
+    const Entity cube = addLitCube();
+    const uint64_t tiled = ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS);
+    DeviceSimulation simulation;
+    simulation.platform = Platform::Android;
+    simulation.tier = DeviceTier::Medium;
+    Device::setSimulation(simulation);
+    const ShaderTargets targets = sceneShaders(&project, open, "Mali-G57");
+    ASSERT_TRUE(targets.tier);
+    EXPECT_EQ(targets.tier->tier, DeviceTier::Medium);
+    EXPECT_EQ(targets.tier->source, CostTier::Source::Simulated);
+    EXPECT_TRUE(drawnBy(targets, cube)->key.properties & tiled);
+}
+
+// The passes follow the tier too, and one it does not draw is named instead of listed
+TEST_F(ShaderCostTargets, PassesTheTierDoesNotDrawAreNamed) {
+    useRecommendedCuts();
+    open->scene->setSSAOEnabled(true);
+    addVolumetricFog();
+    const ShaderTargets low = sceneShaders(&project, open, "Mali-G57");
+    const ShaderTargets high = sceneShaders(&project, open, "Immortalis-G925");
+    for (const char* pass : {"ssao", "volumetricfog"}) {
+        EXPECT_TRUE(has(passes(high), pass)) << pass;
+        EXPECT_FALSE(has(high.skippedPasses, pass)) << pass;
+        EXPECT_FALSE(has(passes(low), pass)) << pass;
+        EXPECT_TRUE(has(low.skippedPasses, pass)) << pass;
+    }
+    EXPECT_FLOAT_EQ(low.renderScale, 0.5f);
+    EXPECT_FLOAT_EQ(high.renderScale, 1.0f);
+}
+
+// A frame is drawn as this computer draws it: its counts land on the phone's variant, a pass only the phone has is
+// unknown, and one only the computer has is not a row
+TEST_F(ShaderCostTargets, FrameCountsReachThePhonesVariant) {
+    useRecommendedCuts();
+    open->scene->setSSAOEnabled(true);   // before the cube: a loaded one loads again for it
+    addVolumetricFog();
+    const Entity cube = addLitCube();
+    std::vector<FrameShader> drawn;
+    const auto draw = [&](ShaderKey key, double fragments, Entity entity) {
+        FrameShader shader;
+        shader.key = key;
+        shader.fragments = fragments;
+        shader.entity = entity;
+        shader.scene = open->scene;
+        shader.fullScreen = entity == NULL_ENTITY;
+        drawn.push_back(shader);
+    };
+    const MeshComponent& mesh = open->scene->getComponent<MeshComponent>(cube);
+    const Submesh& submesh = mesh.submeshes[0];
+    const std::string shader = RenderSystem::getSubmeshShaderReference(mesh, submesh, "", MaterialPbr::getDefinesFromBits(submesh.litDefineBits));
+    const ShaderKey here = ShaderPool::getShaderKey(ShaderType::MESH, submesh.shaderProperties, ShaderPool::registerCustomShader(shader));
+    ShaderKey instanced = here;
+    instanced.properties |= ShaderPool::getAutoInstancingProperty(ShaderType::MESH);
+    draw(here, 100.0, cube);
+    draw(instanced, 20.0, cube);
+    draw(ShaderPool::getShaderKey(ShaderType::SSAO, 0), 640.0, NULL_ENTITY);
+    draw(ShaderPool::getShaderKey(ShaderType::BLIT, 0), 1000.0, NULL_ENTITY);   // the fog's copy of the colour
+
+    const ShaderTargets medium = frameShaders(&project, {open}, drawn, 1000.0, "Mali-G615");
+    ASSERT_NE(drawnBy(medium, cube), nullptr);
+    EXPECT_NE(drawnBy(medium, cube)->key.properties, here.properties) << "tiles here, or on the phone";
+    EXPECT_EQ(drawnBy(medium, cube)->fragments, 120.0);
+
+    const ShaderTargets low = frameShaders(&project, {open}, drawn, 1000.0, "Mali-G57");
+    EXPECT_EQ(drawnBy(low, cube)->fragments, 120.0);
+    EXPECT_FALSE(has(passes(low), "ssao"));
+    EXPECT_TRUE(has(low.skippedPasses, "ssao"));
+    // the render scale's upscale is the phone's alone, and not the copy the fog made here
+    const auto upscale = std::find_if(low.shaders.begin(), low.shaders.end(), [](const DrawnShader& row) { return row.pass == "blit"; });
+    ASSERT_NE(upscale, low.shaders.end());
+    EXPECT_NE(upscale->key.properties, 0u);
+    EXPECT_FALSE(upscale->fragments) << "unknown, never zero";
+    EXPECT_NE(upscale->uncounted.find("only the phone"), std::string::npos) << upscale->uncounted;
 }
 
 // The HUD scene the game draws over the level: its shaders are the frame's, its GameObjects its own

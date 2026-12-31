@@ -268,10 +268,14 @@ A prototype on a copy of the shader library gave these numbers [V] (limiting uni
   | `shader` | Fork path, `library:<name>`, or a built-in spec such as `mesh:Ult,Uv1` |
   | `entity`, `submesh` | The variants this object draws |
   | `scene` | With no shader or entity: every shader the scene uses, most expensive first |
-  | `gpus` | Default: the project's |
+  | `gpus` | Default: the project's. The first decides the device tier |
   | `limit` | Rows returned (default 10) |
   | `compare_to`, `view`, `tolerance` | Phase 2, R28 |
 
+  - The variants are those a phone of the main GPU's device tier draws, never the ones of this computer's
+    tier: the engine's own rules run for Android at the tier `gpu_tiers.json` and the project's settings give that
+    GPU. A tier simulated in Play wins. The answer and the Inspector's tooltip say the tier, and name the
+    other GPUs that have another.
   - The text gives the main GPU's cost, the limiting unit and the biggest finding.
     `structuredContent` has the numbers of R9 and a `snapshot` id (R27).
   - `next` names the single best step: fork a built-in, fix the limiting unit, or stop because the
@@ -620,6 +624,12 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   "Set Up Shader Cost...", that shows only while malioc is missing. Its tooltip says what it enables.
 - **R22:** every analysis is a job from the start. The call answers with its result when it ends within 50
   seconds, else with the job.
+- **R22:** the tier is a phone's by its GPU's name: its memory, which the engine also reads when it does not know a
+  GPU, is unknown, so such a GPU counts as Medium. Voxel chunks, and Visual Effects whose Render Mode is Auto on a
+  Low tier, are listed as this computer makes them, and the answer says so.
+- **R22, R37:** the frame counted is the editor's own, at its resolution and with its passes. Its counts go to the
+  phone's variant of the same submesh, component or pass; they are not scaled by the tier's render scale, which the
+  answer names. A pass only the editor draws is left out and named, one only the phone draws is unknown.
 - **R22, R34:** a tool of its own, `restore_shader`, puts a snapshot back: `analyze_shader` stays read-only, and
   an edit that is no undo step of the editor has no other way back.
 - **R27:** only the project's shaders get a snapshot: `engine` names the others' source. An analysis keeps the
