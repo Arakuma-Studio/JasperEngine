@@ -487,7 +487,7 @@ async def test_build_sizes_and_download_budget(ed: Editor):
         ed.check_in("scene_memory", r.get("next", ""))
         rows = (await ed.call("get_build_report"))["report"]["scene_memory"]
         ed.check_eq([(row["kind"], row["largest"]) for row in rows], [("textures", "textures/quay.png")])
-        # one that fits, near the limit, is a note: a build that stops on warnings goes on
+        # one that fits, near the limit, is a note: a script that stops on a listed warning goes on
         await ed.call("set_project_settings", values={"texture.memory_budget_mb.desktop": -(-rows[0]["bytes"] >> 20)})
         r = await ed.call("build_project", mode="player", platform="linux", output_dir=str(ed.scratch.root / "sized-linux"), timeout_seconds=600)
         ed.check("W-TEXTURE-MEMORY" not in warning_codes(r), f"{r['result']['warnings']}")
