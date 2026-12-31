@@ -62,6 +62,7 @@ void ShaderCostWindow::setOpen(bool open){
         query.gpu = AppSettings::getShaderCostGpu();
     }else{
         list.clear();
+        compareDialog.close();
     }
 }
 
@@ -85,6 +86,20 @@ void ShaderCostWindow::openFiles(const shadercost::ShaderCostItem& item){
     const std::string vert = item.file != base ? project->shaders().resolveCustomShaderFiles(base).vert : std::string();
     if (!vert.empty()) codeEditor->openFile((project->getProjectPath() / FileUtils::pathFromUtf8(vert)).string(), true);
     codeEditor->openFile((project->getProjectPath() / FileUtils::pathFromUtf8(item.file)).string(), true);
+}
+
+void ShaderCostWindow::compare(const shadercost::ShaderCostItem& item){
+    const shadercost::DrawnShader& clicked = list.targets().shaders[item.shader];
+    // every variant of the shader in the list: a change to its files is a change to all of them
+    std::vector<ShaderKey> variants{clicked.key};
+    for (const shadercost::DrawnShader& drawn : list.targets().shaders)
+        if (!(drawn.key == clicked.key) && drawn.key.type == clicked.key.type && shadercost::shaderBase(drawn.key) == item.name) variants.push_back(drawn.key);
+    compareDialog.open(project, item.name, std::move(variants), sceneOf(item));
+}
+
+void ShaderCostWindow::releaseGpu(){
+    compareDialog.close();
+    compareDialog.releaseGpu();
 }
 
 void ShaderCostWindow::fork(const shadercost::ShaderCostItem& item){
@@ -211,6 +226,10 @@ void ShaderCostWindow::drawRowMenu(const shadercost::ShaderCostItem& item){
                                                      : "This engine pass has no copy: change the effect's settings.");
     if (ImGui::MenuItem("Open", nullptr, false, !item.file.empty())) openFiles(item);
     if (item.file.empty() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("The engine's own shader: Fork it to change it.");
+    if (ImGui::MenuItem("Compare With...", nullptr, false, !item.file.empty())) compare(item);
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("%s", item.file.empty() ? "Only the project's own shaders have versions: Fork it first."
+                                                  : "The shader now against an earlier version: its picture, its cost and a verdict.");
     ImGui::Separator();
     if (ImGui::MenuItem("Copy Agent Prompt")){
         const SceneProject* named = list.cost().counted ? project->getScene(query.sceneId) : nullptr;
@@ -286,8 +305,10 @@ void ShaderCostWindow::drawTable(){
 }
 
 void ShaderCostWindow::show(){
-    if (!windowOpen)
+    if (!windowOpen){
+        compareDialog.show();
         return;
+    }
     if (focusRequested){
         ImGui::SetNextWindowFocus();
         focusRequested = false;
@@ -329,6 +350,7 @@ void ShaderCostWindow::show(){
     }
     setup.show();
     forkDialog.show();
+    compareDialog.show();
     ImGui::End();
     if (!windowOpen) list.clear();
 }

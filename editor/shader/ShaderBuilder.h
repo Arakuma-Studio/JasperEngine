@@ -11,12 +11,15 @@
 #include <atomic>
 #include <vector>
 #include <functional>
+#include <memory>
 #include <set>
 #include <unordered_map>
 #include <mutex>
 #include <filesystem>
 
 namespace jasperengine::editor {
+
+    struct ShaderSourceOverride;
 
     // The editor's shader builds: the engine's ShaderVariantCompiler (the same compiler
     // a game uses at runtime) driven for the open project, with forked shaders read
@@ -31,10 +34,13 @@ namespace jasperengine::editor {
 
         // Compiles the key for a backend. For custom shaders, resolves only the exact
         // transitive dependency graph from the fork's .vert/.frag entrypoints.
-        // A cancellable build stops at an editor shutdown. Throws on failure.
-        ShaderData compileShader(ShaderKey shaderKey, Project* project, ShaderBackend backend, bool trackProgress, bool cancellable);
+        // A cancellable build stops at an editor shutdown. Throws on failure. `sources`: what the shader draws with instead
+        // of its files (ShaderSourceOverrides), null for the files.
+        ShaderData compileShader(ShaderKey shaderKey, Project* project, ShaderBackend backend, bool trackProgress, bool cancellable,
+                                 const std::shared_ptr<const ShaderSourceOverride>& sources = nullptr);
 
-        ShaderData buildShaderInternal(ShaderKey shaderKey, Project* project, bool trackProgress);
+        ShaderData buildShaderInternal(ShaderKey shaderKey, Project* project, bool trackProgress,
+                                       const std::shared_ptr<const ShaderSourceOverride>& sources = nullptr);
         std::string getShaderDisplayName(ShaderKey key);
 
         static std::filesystem::path getShaderCachePath(ShaderKey shaderKey);
@@ -46,6 +52,8 @@ namespace jasperengine::editor {
     public:
         ShaderBuildResult buildShader(ShaderKey shaderKey, Project* project);
         ShaderData buildShaderForExport(ShaderKey shaderKey, Project* project, ShaderBackend backend);
+        // The same from `sources` and not the project's files. Throws with the compiler's messages; any thread.
+        ShaderData buildShaderFrom(ShaderKey shaderKey, ShaderBackend backend, const std::shared_ptr<const ShaderSourceOverride>& sources);
 
         // The variant that writes 1 where `shaderKey` writes its colour, for the running backend
         // (ShaderVariantCompiler::compileCounting, the frame coverage of docs/specs/S108-shader-cost.md

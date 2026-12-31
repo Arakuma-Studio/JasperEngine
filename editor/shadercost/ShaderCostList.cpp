@@ -8,6 +8,7 @@
 #include "pool/ShaderPool.h"
 #include "project/ProjectSettings.h"
 #include "shader/ShaderBuilder.h"
+#include "shadercost/ShaderCompareChoices.h"
 #include "shadercost/ShaderCostFindings.h"
 #include "shadercost/ShaderCostSettings.h"
 
@@ -30,6 +31,9 @@ namespace {
         if (scene && drawn.sceneId != 0) text += " (" + scene->name + ")";
         return text;
     }
+
+    // a list never fills the folder: the shaders that weigh less keep the versions they have
+    constexpr size_t kVersionsKept = 8;
 
     // What to ask for: nothing, the project's GPUs, unless the list is by another one, which joins those the tool has
     std::vector<std::string> gpuNames(const std::vector<TargetGpu>& gpus, const std::string& listed, const std::vector<std::string>& known) {
@@ -115,6 +119,14 @@ void ShaderCostList::update(Project* project, const ShaderCostQuery& asked, uint
     fill(project);
     current = State::Ready;
     text.clear();
+    // what was measured can be compared to later. The heaviest last: the folder keeps the latest ones
+    std::vector<const ShaderVersion*> kept;
+    for (const FrameCostRow& row : frame.rows)
+        if (kept.size() < kVersionsKept && row.cycles && versions[row.shader] &&
+            std::none_of(kept.begin(), kept.end(), [&](const ShaderVersion* other) { return other->shader == versions[row.shader]->shader; }))
+            kept.push_back(&*versions[row.shader]);
+    std::string error;
+    for (auto version = kept.rbegin(); version != kept.rend(); ++version) ShaderVersions::save(ShaderVersions::folderOf(project), **version, error);
 }
 
 void ShaderCostList::start(Project* project) {
@@ -156,7 +168,11 @@ void ShaderCostList::measure(Project* project) {
         return;
     }
     ShaderCostRequest request;
-    for (const DrawnShader& drawn : next.shaders) request.shaders.push_back(drawn.key);
+    versions.clear();
+    for (const DrawnShader& drawn : next.shaders) {
+        request.shaders.push_back(drawn.key);
+        versions.push_back(versionToKeep(project, drawn.key));
+    }
     request.gpus = gpuNames(gpus, query.gpu, service.status()->gpus);
     // the files as they are now, not as the last build read them
     ShaderBuilder::dropSourceSnapshots();

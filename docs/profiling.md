@@ -147,9 +147,16 @@ full-screen pass counts the whole screen.
 | Share of Frame | screen times cycles, as a part of all the shading counted |
 
 **Scope** is the scene, the whole project (every open scene and the project's own shaders, by cycles
-alone) or one shader by name; **GPU** is remembered for you, not for the project. A row's menu forks the
-shader for every GameObject of the row, opens its files, or copies a prompt for an AI agent. The list
-measures again when you save a fork; after moving things in the scene, press **Refresh**.
+alone) or one shader by name; **GPU** is remembered for you, not for the project. A row's menu forks
+the shader for every GameObject of the row, opens its files, compares it with an earlier version, or
+copies a prompt for an AI agent. The list measures again when you save a fork; after moving things
+in the scene, press **Refresh**.
+
+**Compare With...**, in the same menu, tells whether a change to one of the project's own shaders was
+worth it. It compares the files as they are now with a version measured before (one is kept each time
+its cost is measured), with the shader it was copied from, or with the last commit: the pictures of the
+view that differs most and their difference x8, the cycles before and after on each GPU, and a verdict.
+**Restore** puts the earlier version back as one undo step.
 
 **unknown** is not zero: HTML UI and a few other draws cannot be counted yet, and the line above the
 table says how many are left out of the total. Shadow and depth passes and vertex work are not in it.
@@ -162,6 +169,17 @@ jasperengine-editor call --project <dir> analyze_shader --shader shaders/water
 jasperengine-editor call --project <dir> analyze_shader --entity Player
 jasperengine-editor call --project <dir> analyze_shader --scene scenes/Level.scene --gpus '["Mali-G57"]'
 ```
+
+To make a fork cheaper and know that it still looks the same, analyze it, change one thing, and compare
+with the `snapshot` id of the first answer (or with `engine`, what it was forked from, or `committed`):
+
+```sh
+jasperengine-editor call --project <dir> analyze_shader --shader shaders/water --compare_to <snapshot>
+```
+
+The answer is **keep** (cheaper, and the same picture on every view it drew), **review** (cheaper, but
+worse on another GPU or not fully checked) or **revert**, with the reasons, the cycles before and after,
+and the picture of the view that differs most. `restore_shader` puts a snapshot's files back.
 
 It exits 1 when the program is missing, with the setup steps. Shaders and results stay on the computer.
 

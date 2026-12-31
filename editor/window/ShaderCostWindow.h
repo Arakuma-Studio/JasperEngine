@@ -4,6 +4,7 @@
 #pragma once
 
 #include "shadercost/ShaderCostList.h"
+#include "window/dialog/ShaderCompareDialog.h"
 #include "window/dialog/ShaderCostSetupDialog.h"
 #include "window/dialog/ShaderForkDialog.h"
 
@@ -16,7 +17,7 @@ namespace jasperengine::editor {
 
     // Window > Analysis > Shader Cost (docs/specs/S108-shader-cost.md R40): what the shaders of the open scene, of the
     // project or one shader cost on a phone GPU and how much of the frame each one is, the most first, with the way to
-    // copy, open and hand over the ones that matter. The list is ShaderCostList's; closed, the window measures nothing.
+    // copy, open, compare and hand over the ones that matter. The list is ShaderCostList's; closed, the window measures nothing.
     class ShaderCostWindow {
     public:
         static constexpr const char* WINDOW_NAME = "Shader Cost";
@@ -25,6 +26,8 @@ namespace jasperengine::editor {
         void show();
         void setOpen(bool open);
         bool isOpen() const { return windowOpen; }
+        // the graphics view goes away
+        void releaseGpu();
 
     private:
         void drawBar();
@@ -35,6 +38,7 @@ namespace jasperengine::editor {
         void selectUser(const shadercost::ShaderCostItem& item);
         void openFiles(const shadercost::ShaderCostItem& item);
         void fork(const shadercost::ShaderCostItem& item);
+        void compare(const shadercost::ShaderCostItem& item);
         uint32_t sceneOf(const shadercost::ShaderCostItem& item) const;
 
         Project* project;
@@ -47,6 +51,7 @@ namespace jasperengine::editor {
         bool sortAscending = false;
         ShaderCostSetupDialog setup;
         ShaderForkDialog forkDialog;
+        ShaderCompareDialog compareDialog;
     };
 
 }
