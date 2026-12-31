@@ -396,11 +396,12 @@ static jasperengine::android::GamepadSlots gamepads;
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_jaspergameengine_jasperengine_JasperGamepads_inputDevicesNative(JNIEnv* env, jclass, jintArray ids, jobjectArray names,
-                                                                          jbooleanArray controllers) {
+                                                                          jbooleanArray controllers, jintArray vendors) {
     std::vector<jasperengine::android::InputDeviceInfo> devices(env->GetArrayLength(ids));
     for (jsize i = 0; i < static_cast<jsize>(devices.size()); i++) {
         jasperengine::android::InputDeviceInfo& device = devices[i];
         env->GetIntArrayRegion(ids, i, 1, &device.id);
+        env->GetIntArrayRegion(vendors, i, 1, &device.vendor);
         jboolean controller = JNI_FALSE;
         env->GetBooleanArrayRegion(controllers, i, 1, &controller);
         device.controller = controller == JNI_TRUE;
