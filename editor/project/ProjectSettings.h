@@ -213,6 +213,11 @@ namespace jasperengine::editor{
         float getInputDeadzone() const;
         void setSimulateTouchFromMouse(bool simulate);
         bool isSimulateTouchFromMouse() const;
+        // Input > Mouse Delta: Raw (Input::setRawMouseDelta) or Canvas Units. declared: the project
+        // file says which; one that does not is older than the setting and keeps Canvas Units
+        void setRawMouseDelta(bool raw, bool declared = true);
+        bool isRawMouseDelta() const;
+        bool isMouseDeltaDeclared() const;
 
         // Project Settings > Time (Unity's Fixed Timestep, Maximum Allowed Timestep), seconds; the
         // defaults are the engine's (Engine::updateTime, maxDeltatime). Play stop gives the editor

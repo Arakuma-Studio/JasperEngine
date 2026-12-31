@@ -108,6 +108,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.vfxReduceFlashing = settings.settings().getVfxReduceFlashing();
     game.gamepadCursor = settings.settings().getGamepadCursorSettings();
     game.simulateTouchFromMouse = settings.settings().isSimulateTouchFromMouse();
+    game.rawMouseDelta = settings.settings().isRawMouseDelta();
     game.fixedTimestep = settings.settings().getFixedTimestep();
     game.maximumDeltaTime = settings.settings().getMaximumDeltaTime();
     game.smoothStartFrames = settings.settings().getSmoothStartFrames();

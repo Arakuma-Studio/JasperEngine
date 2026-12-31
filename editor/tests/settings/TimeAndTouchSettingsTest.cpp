@@ -6,7 +6,7 @@
 // Input > Simulate Touch From Mouse (input.simulate_touch_from_mouse) as rows, in project.yaml
 // (omitted at their defaults, so old projects load as before) and in every build's game.json, which
 // player::runGame applies before the first scene. Scripting > Shared Script Modules (#565) goes the
-// same way.
+// same way, and so does Input > Mouse Delta, whose missing field keeps an old project as it was.
 
 #include "cook/GameConfig.h"
 #include "Project.h"
@@ -139,6 +139,39 @@ TEST(TimeAndTouchSettings, ReachTheGames){
     EXPECT_EQ(read.maximumDeltaTime, 0.1);
     EXPECT_TRUE(read.simulateTouchFromMouse);
     EXPECT_EQ(read.smoothStartFrames, 3);
+}
+
+TEST(TimeAndTouchSettings, MouseDeltaRowFileAndGames){
+    Project project;
+    SettingsContext ctx;
+    ctx.projectPtr = &project;
+    std::string error;
+    const SettingRow* row = SettingsRegistry::get().find("input.mouse_delta");
+    ASSERT_NE(row, nullptr);
+
+    // a file without the field is older than it: Canvas Units, and saving it adds nothing
+    Project old;
+    Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
+    EXPECT_FALSE(old.settings().isRawMouseDelta());
+    EXPECT_FALSE(old.settings().isMouseDeltaDeclared());
+    EXPECT_FALSE(Stream::encodeProject(&old)["mouseDelta"]);
+    editor::cook::GameConfigTarget target;
+    target.fallbackName = "game";
+    EXPECT_FALSE(editor::cook::makeGameConfig(old, target).toJson()["input"].contains("mouseDelta")) << "its games keep their file";
+
+    // both choices are written once made, and reach the games
+    for (const bool raw : {true, false}){
+        ASSERT_TRUE(row->set(ctx, mcp::Json(raw ? "raw" : "canvas"), true, error)) << error;
+        EXPECT_EQ(row->get(ctx), mcp::Json(raw ? "raw" : "canvas"));
+        Project loaded;
+        Stream::decodeProject(&loaded, YAML::Load(YAML::Dump(Stream::encodeProject(&project))), Workspace());
+        EXPECT_EQ(loaded.settings().isRawMouseDelta(), raw);
+        EXPECT_TRUE(loaded.settings().isMouseDeltaDeclared());
+        player::PlayerConfig read;
+        ASSERT_TRUE(player::PlayerConfig::fromJson(editor::cook::makeGameConfig(project, target).toJson(), read, error)) << error;
+        EXPECT_EQ(read.rawMouseDelta, raw);
+    }
+    EXPECT_FALSE(row->set(ctx, mcp::Json("pixels"), true, error));
 }
 
 TEST(TimeAndTouchSettings, SharedScriptModulesRowFileAndGames){

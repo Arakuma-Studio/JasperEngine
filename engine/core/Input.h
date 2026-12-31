@@ -302,6 +302,13 @@ namespace jasperengine {
         static constexpr int GAMEPAD_CONTROL_BASE = MOUSE_CONTROL_BASE + MOUSE_CONTROLS;
         static constexpr int CONTROL_COUNT = GAMEPAD_CONTROL_BASE + D_INPUT_MAX_GAMEPADS * GAMEPAD_BUTTONS;
 
+        // Project Settings > Input > Mouse Delta. Raw: while the mouse is captured, its movement is the
+        // mouse's own, without the window's size and, where the system tells, without its acceleration
+        // (Engine::capturedMouseStep). Off: in canvas units, as the pointer's position. A free pointer
+        // moves in canvas units either way
+        static void setRawMouseDelta(bool raw);
+        static bool isRawMouseDelta();
+
         // ---- device state writers (Engine::system*)
         static void addKeyPressed(int key, bool repeat = false, int mods = 0);
         static void releaseKeyPressed(int key);

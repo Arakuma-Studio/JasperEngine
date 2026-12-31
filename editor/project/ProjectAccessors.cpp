@@ -17,6 +17,9 @@ namespace jasperengine::editor{
     const std::filesystem::path& ProjectSettings::getDefaultPalette() const { return impl->defaultPalette; }
     void ProjectSettings::setSimulateTouchFromMouse(bool simulate) { impl->simulateTouchFromMouse = simulate; }
     bool ProjectSettings::isSimulateTouchFromMouse() const { return impl->simulateTouchFromMouse; }
+    void ProjectSettings::setRawMouseDelta(bool raw, bool declared) { impl->rawMouseDelta = raw; impl->mouseDeltaDeclared = declared; }
+    bool ProjectSettings::isRawMouseDelta() const { return impl->rawMouseDelta; }
+    bool ProjectSettings::isMouseDeltaDeclared() const { return impl->mouseDeltaDeclared; }
     void ProjectSettings::setFixedTimestep(double seconds) { impl->fixedTimestep = seconds; }
     double ProjectSettings::getFixedTimestep() const { return impl->fixedTimestep; }
     void ProjectSettings::setMaximumDeltaTime(double seconds) { impl->maximumDeltaTime = seconds; }

@@ -150,6 +150,8 @@ json PlayerConfig::toJson() const {
     out["input"] = {{"deadzone", inputDeadzone}, {"actions", inputActions}};
     if (simulateTouchFromMouse)
         out["input"]["simulateTouchFromMouse"] = true;
+    if (rawMouseDelta)
+        out["input"]["mouseDelta"] = "raw";
     // (only when set: a game at the defaults keeps its file)
     if (fixedTimestep != PlayerConfig().fixedTimestep || maximumDeltaTime != PlayerConfig().maximumDeltaTime || smoothStartFrames != 0) {
         out["time"] = {{"fixedTimestep", fixedTimestep}, {"maximumDeltaTime", maximumDeltaTime}};
@@ -402,6 +404,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.inputDeadzone = input->value("deadzone", config.inputDeadzone);
             config.inputActions = input->value("actions", "");
             config.simulateTouchFromMouse = input->value("simulateTouchFromMouse", false);
+            config.rawMouseDelta = input->value("mouseDelta", "") == "raw";
             if (const auto cursor = input->find("gamepadCursor"); cursor != input->end() && cursor->is_object()){
                 GamepadCursorSettings& c = config.gamepadCursor;
                 c.speed = cursor->value("speed", c.speed);

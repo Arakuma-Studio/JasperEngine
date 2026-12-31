@@ -36,6 +36,13 @@ namespace jasperengine {
             float rotate = 0.0f;    // degrees counter-clockwise
         };
         static bool takeTouchpadGestures(TouchpadGestures& gestures);
+        // The mouse's own movement, without the server's acceleration (XI_RawMotion), for a captured
+        // pointer (Input::isRawMouseDelta), since the last call. The first call asks the server for it.
+        // False, and dx and dy untouched, while no relative device sent any: without XInput 2, or with a
+        // tablet or a virtual machine's pointer
+        static bool takeRawMotion(float& dx, float& dy);
+        // the pointer is free again: the server sends no more (it is every movement on the desktop)
+        static void stopRawMotion();
         // before XCloseDisplay
         static void stop();
     };

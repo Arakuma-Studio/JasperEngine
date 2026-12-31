@@ -5,8 +5,10 @@
 
 #include "KeyCodesLinux.h"
 #include "WindowLinux.h"
+#include "X11Pen.h"
 
 #include "Engine.h"
+#include "Input.h"
 
 // XLookupKeysym and XLookupString are declared here, not in Xlib.h
 #include <X11/Xutil.h>
@@ -198,8 +200,13 @@ bool LinuxInputRouter::handleEvent(XEvent& event) {
                 const int dx = event.xmotion.x - WindowLinux::lastWarpX();
                 const int dy = event.xmotion.y - WindowLinux::lastWarpY();
                 if (dx == 0 && dy == 0) return true; // our own warp
-                mousePosX += dx;
-                mousePosY += dy;
+                const Vector2 moved(static_cast<float>(dx), static_cast<float>(dy));
+                Vector2 raw = moved;
+                if (Input::isRawMouseDelta()) X11Pen::takeRawMotion(raw.x, raw.y);
+                else X11Pen::stopRawMotion();   // (switched off during a capture)
+                const Vector2 step = Engine::capturedMouseStep(moved, raw);
+                mousePosX += step.x;
+                mousePosY += step.y;
                 WindowLinux::centerPointer();
             } else {
                 mousePosX = event.xmotion.x;

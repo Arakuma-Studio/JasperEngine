@@ -19,7 +19,7 @@ agent drives and checks it with `send_input`, `get_input_state` (group `gameplay
 | `Engine.onCharInput(char)` | one call per typed character, a one-character UTF-8 string (`char32_t` in C++): a character beyond U+FFFF (an emoji) is one call on every platform, although Windows and Android deliver it as two UTF-16 halves |
 | `Input.getKeyLabel(key)` | what the user's keyboard prints on a key ("Z" for `"w"` on a French one): show it in prompts, never the key's name |
 | `Input.getPressedControl()` | the first control pressed this frame by name (`"space"`, `"mouse_left"`, `"gamepad_a"`, `"left_x+"`, `"right_trigger"`), nil when none: "press a key" screens |
-| `Input.getMouseDelta()` (`Input.mouseDelta`) | canvas pixels the pointer moved this frame (raw motion while the pointer is locked; moves outside the canvas count) |
+| `Input.getMouseDelta()` (`Input.mouseDelta`) | canvas pixels the pointer moved this frame (moves outside the canvas count); while the pointer is locked, by Mouse Delta (Pointer lock) |
 | `Input.getMouseScrollDelta()` (`Input.mouseScrollDelta`) | the wheel offsets of this frame (y positive up) |
 | `Input.getTouchCount()` (`Input.touchCount`), `Input.getTouch(i)` (0-based, nil out of range), `Input.touches`, `Input.getTouchById(fingerId)`, `getTouchDown(pointer)`, `getTouchUp(pointer)` | this frame's touches with phases |
 | `Input.getPointerLockState()` | `Input.POINTER_UNLOCKED`, `POINTER_PENDING`, `POINTER_LOCKED` |
@@ -125,6 +125,26 @@ the game's key (`Input.getKeyDown(Input.KEY_ESCAPE)`, a pause menu) and the view
 in Unity. Losing the window focus (or an app pause)
 releases every held key, button and gamepad button (their `getKeyUp` fires), cancels the fingers
 and makes a lock `POINTER_PENDING`.
+
+**Mouse Delta** (Project Settings > Input, `input.mouse_delta`; at run time `Input.rawMouseDelta`)
+is what `getMouseDelta()` gives while the pointer is locked:
+
+- **Raw** (`raw`, new projects): the mouse's own movement, one unit per step it reports, without the
+  window's size or the system's acceleration.
+- **Canvas Units** (`canvas`, projects without the field): canvas pixels. The same hand movement
+  turns a look less in a larger window: at 3 times the canvas, a third.
+
+Changing it changes how fast a look turns: check the game's sensitivity after. Raw is as raw as the
+system gives it:
+
+- Windows: the mouse's own counts.
+- Linux: the mouse's own counts (XInput 2, also under XWayland). Without XInput 2: with the
+  desktop's acceleration.
+- macOS: points, with the system's acceleration.
+- Android: from Android 13 on without acceleration; before, with Android's pointer speed. A locked
+  touchpad gives its finger's movement.
+- Web: Chrome and Edge without acceleration where the system allows it, else with it. The unit
+  differs by browser (CSS or physical pixels): offer a sensitivity setting.
 
 ## Back, menus and the gamepad cursor
 

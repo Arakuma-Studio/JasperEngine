@@ -4,6 +4,7 @@
 #include "GameRunner.h"
 
 #include "Engine.h"
+#include "Input.h"
 #include "Log.h"
 #include "Scene.h"
 #include "Screen.h"
@@ -402,6 +403,7 @@ void applySettings(const PlayerConfig& game) {
     Engine::setMaxDeltatime(static_cast<float>(game.maximumDeltaTime));
     Engine::setSmoothStartFrames(game.smoothStartFrames);
     if (game.simulateTouchFromMouse) Engine::setCallTouchInMouseEvent(true);
+    Input::setRawMouseDelta(game.rawMouseDelta);
     // before the first scene's scripts
     LuaBinding::setSharedScriptModules(game.sharedScriptModules);
     GamepadCursor::setDefaults(game.gamepadCursor);

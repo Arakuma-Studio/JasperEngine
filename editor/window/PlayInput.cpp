@@ -6,6 +6,7 @@
 #include "io/StrippedAssets.h"
 
 #include "Project.h"
+#include "ProjectNotices.h"
 #include "Engine.h"
 #include "Input.h"
 #include "backend/KeyPositions.h"
@@ -68,6 +69,8 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
     // the game's pointer is locked while the Game view has the focus (Input::getPointerLockState)
     if (capturedMouse) {
         Engine::systemPointerLockChanged(focused && !cursorReleased);
+        // a project without the setting: its developer is told once, now that it matters to the game
+        if (!project->settings().isMouseDeltaDeclared()) project->getNotices().raise(*project, "mouse-delta-canvas");
     }
 
     // The pointer belongs to an MCP agent until the real mouse does something here
@@ -116,9 +119,23 @@ bool editor::PlayInput::forward(uint32_t sceneId, ImVec2 canvasMin, ImVec2 scale
         }
     }
 
+    if (!forwardMouse || !capturedMouse || !Input::isRawMouseDelta()) lookKnown = false;
     if (forwardMouse) {
         float x = (io.MousePos.x - canvasMin.x) * scale.x;
         float y = (io.MousePos.y - canvasMin.y) * scale.y;
+        // Project Settings > Input > Mouse Delta: the backends move a captured pointer by the mouse's
+        // own movement, which the game gets as a built one does (Engine::capturedMouseStep)
+        if (capturedMouse && Input::isRawMouseDelta()) {
+            if (lookKnown) {
+                const Vector2 moved(io.MousePos.x - lookMouse.x, io.MousePos.y - lookMouse.y);
+                const Vector2 step = Engine::capturedMouseStep(Vector2(moved.x * scale.x, moved.y * scale.y), moved);
+                x = lookPosition.x + step.x;
+                y = lookPosition.y + step.y;
+            }
+            lookKnown = true;
+            lookMouse = io.MousePos;
+            lookPosition = ImVec2(x, y);
+        }
 
         // Engine::transformCoordPos maps the view rect onto the canvas and drops what
         // falls outside, so a button released out there is still down and needs the

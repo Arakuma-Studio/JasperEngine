@@ -2,7 +2,7 @@
 spec 6.8. Escape in the focused Game view is the game's key, as in Unity (a pause menu reads it), and the
 view keeps the focus: ImGui's keyboard navigation took Escape to leave the view's canvas, so the game
 never saw it and the keys after it went nowhere. The other keys a game uses for menus (Tab, the arrows,
-Space, Enter) reach it the same way.
+Space, Enter) reach it the same way. And the real mouse, captured: Project Settings > Input > Mouse Delta.
 
 A Lua script counts the key downs it reads in onUpdate; Play runs freely (no auto_pause) while the keys
 are pressed.
@@ -13,6 +13,8 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+
+import yaml
 
 import harness
 from harness import Editor
@@ -37,6 +39,24 @@ function KeyCounter:onUpdate()
 end
 
 return KeyCounter
+"""
+
+
+LOOK = """---@class LookCounter : ScriptInstance
+local LookCounter = { properties = {} }
+
+function LookCounter:init()
+    look = { x = 0, y = 0 }
+    Engine.mouseMode = MouseMode.CAPTURED
+    RegisterEngineEvent(self, "onUpdate")
+end
+
+function LookCounter:onUpdate()
+    look.x = look.x + Input.mouseDelta.x
+    look.y = look.y + Input.mouseDelta.y
+end
+
+return LookCounter
 """
 
 
@@ -88,3 +108,65 @@ async def test_escape_in_the_focused_game_view_reaches_the_game(ed: Editor):
         ed.check_eq((await keys(ed))["escape"], 2, "a second Escape reaches it as well")
     finally:
         await ed.call("play", action="stop")
+
+
+async def test_a_captured_mouse_looks_the_same_at_every_size(ed: Editor):
+    """Mouse Delta: 80 of the mouse's units are 80 in Raw whatever the canvas, and follow it in Canvas Units.
+    A project older than the setting keeps Canvas Units, and its developer is told once its game captures the mouse."""
+    made = await ed.call("create_scene", name="Look", type="3D", path="scenes/Look")
+    scene = made["scene"]["id"]
+    ent = await ed.call("create_entity", scene=scene, type="empty", name="Look")
+    await ed.call("create_script", kind="lua", name="LookCounter", content=LOOK, scene=scene, entity=ent["entity_id"])
+    await ed.call("save_scene", scene=scene)
+
+    async def turned(mode: str, width: int, height: int) -> dict:
+        await ed.call("set_project_settings", values={"input.mouse_delta": mode, "graphics.canvas_width": width,
+                                                      "graphics.canvas_height": height})
+        await ed.call("play", action="start", scene=scene)
+        try:
+            await ed.call("focus_window", window="game")
+            ids = xdo(ed, "search", "--onlyvisible", "--name", "JasperEngine").split()
+            xdo(ed, "windowfocus", "--sync", ids[-1])
+            await ed.call("wait", frames=6)
+            # the first move only tells where the pointer is
+            for _ in range(3):
+                xdo(ed, "mousemove_relative", "5", "5")
+                await ed.call("wait", frames=2)
+            await ed.call("eval_lua", code="look.x, look.y = 0, 0")
+            for _ in range(10):
+                xdo(ed, "mousemove_relative", "--", "8", "-3")
+                await ed.call("wait", frames=2)
+            await ed.call("wait", frames=4)
+            return (await ed.call("eval_lua", code="return look"))["values"][0]
+        finally:
+            await ed.call("play", action="stop")
+
+    for width, height in ((1280, 720), (320, 180)):
+        got = await turned("raw", width, height)
+        ed.check(abs(got["x"] - 80) < 0.5 and abs(got["y"] + 30) < 0.5, f"raw, canvas {width}x{height}: {got}")
+    large, small = await turned("canvas", 1280, 720), await turned("canvas", 320, 180)
+    ed.check(abs(large["x"] / small["x"] - 4) < 0.2, f"canvas units follow the canvas: {large}, {small}")
+
+    await ed.call("save_project")
+    original = ed.project.resolve()
+    older = ed.scratch.root / "older-look"
+    shutil.copytree(original, older, ignore=shutil.ignore_patterns(".jasperengine"))
+    settings = yaml.safe_load((older / "project.yaml").read_text())
+    settings.pop("mouseDelta")
+    (older / "project.yaml").write_text(yaml.safe_dump(settings))
+    try:
+        opened = await ed.call("open_project", path=str(older), unsaved="discard")
+        ed.check("notices" not in opened, "nothing to tell before the game captures the mouse")
+        scene = (await ed.call("open_scene", scene="scenes/Look.scene"))["scene"]["id"]
+        await ed.call("play", action="start", scene=scene)
+        try:
+            await ed.call("focus_window", window="game")
+            await ed.call("wait", frames=6)
+        finally:
+            await ed.call("play", action="stop")
+        ed.check_eq([n["id"] for n in (await ed.call("editor_status"))["notices"]], ["mouse-delta-canvas"])
+        await ed.call("set_project_settings", values={"project_notices.mouse-delta-canvas": "restore"})
+        ed.check_eq(yaml.safe_load((older / "project.yaml").read_text())["mouseDelta"], "raw")
+        ed.check("notices" not in await ed.call("editor_status"), "answered")
+    finally:
+        await ed.call("open_project", path=str(original), unsaved="discard")

@@ -4024,6 +4024,24 @@ std::vector<Setting> mcpSettingsTable() {
                         "in Play and in desktop and web builds. The Game view's Simulate Touch preference is per user.",
                         [](Project& p) { return p.settings().isSimulateTouchFromMouse(); },
                         [](Project& p, bool v) { p.settings().setSimulateTouchFromMouse(v); }));
+        {
+            Setting s;
+            s.key = "input.mouse_delta";
+            s.type = "enum";
+            s.values = {"raw", "canvas"};
+            s.description = "Input.getMouseDelta() while the mouse is captured. raw: the mouse's own movement, without the window's size or "
+                            "the system's acceleration. canvas: canvas units, so a larger window turns slower (projects older than this setting).";
+            s.get = [](SettingsContext& ctx) { return Json(ctx.project()->settings().isRawMouseDelta() ? "raw" : "canvas"); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                if (!value.is_string() || (value != "raw" && value != "canvas")) {
+                    error = "must be raw or canvas";
+                    return false;
+                }
+                if (apply) ctx.project()->settings().setRawMouseDelta(value == "raw");
+                return true;
+            };
+            add(std::move(s));
+        }
 
         // ---- UI (#984)
         {
@@ -5743,6 +5761,7 @@ const Placement placements[] = {
     {"input.actions", "Input", "", "Default Actions Asset", "input actions bindings controls keyboard gamepad touch inputactions"},
     {"input.deadzone", "Input", "", "Default Deadzone", "input stick axis analog gamepad dead zone"},
     {"input.simulate_touch_from_mouse", "Input", "", "Simulate Touch From Mouse", "input touch mouse finger emulate simulate mobile"},
+    {"input.mouse_delta", "Input", "", "Mouse Delta", "input mouse look sensitivity raw captured locked acceleration canvas units camera"},
     {"ui.default_font", "UI", "", "Default Font", "font text default typeface ttf otf tmp"},
     {"time.fixed_timestep", "Time", "", "Fixed Timestep", "time fixed step fixeddeltatime physics hz rate onfixedupdate"},
     {"time.maximum_delta_time", "Time", "", "Maximum Allowed Timestep", "time maximum delta frame cap clamp spiral"},

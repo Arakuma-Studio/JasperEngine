@@ -332,6 +332,36 @@ TEST_F(ProjectNoticesTest, AWebBuildTellsOfTheMicrophonesVoiceProcessing) {
     }
 }
 
+// Mouse Delta came without a new format: an older project hears of it when its game captures the mouse
+// in Play, not at every load. A project that has chosen, also Canvas Units, never does
+TEST_F(ProjectNoticesTest, MouseDeltaIsTheUsersChoice) {
+    const std::string id = "mouse-delta-canvas";
+    const std::string older = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Older\n";
+    writeProject(older);
+    {
+        Project project;
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        EXPECT_TRUE(shown(project).empty()) << "a load never raises it";
+        ASSERT_TRUE(project.getNotices().raise(project, id));
+        EXPECT_EQ(shown(project), Ids{id});
+        ASSERT_TRUE(project.getNotices().restore(project, id));
+        EXPECT_TRUE(project.settings().isRawMouseDelta());
+        EXPECT_TRUE(shown(project).empty());
+        EXPECT_EQ(YAML::Load(readProject())["mouseDelta"].as<std::string>(), "raw") << readProject();
+        // undone, the project has not chosen: its file is without the field and the notice is back
+        project.getProjectCommandHistory()->undo();
+        EXPECT_FALSE(project.settings().isRawMouseDelta());
+        EXPECT_FALSE(YAML::Load(readProject())["mouseDelta"].IsDefined()) << readProject();
+        EXPECT_EQ(shown(project), Ids{id});
+        project.settings().setRawMouseDelta(false);
+        EXPECT_TRUE(shown(project).empty()) << "Canvas Units is an answer too";
+    }
+    writeProject(older + "mouseDelta: canvas\n");
+    Project chosen;
+    ASSERT_TRUE(chosen.loadProject(dir.path(), false));
+    EXPECT_FALSE(chosen.getNotices().raise(chosen, id));
+}
+
 // Another feature's notice: its own format, what it stores and its button; one this editor does not know
 // (a newer editor's) is kept as it was
 TEST_F(ProjectNoticesTest, AnotherFeaturesNotice) {

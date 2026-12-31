@@ -1274,6 +1274,35 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "mouse_look_same_in_every_window",
+        "kind": "control",
+        "what_happened": "A captured mouse's delta was in canvas units, so a look turned slower in a larger window and at "
+                         "another speed on each system.",
+        "text_at_issue": "get_project_settings row input.mouse_delta (its description)",
+        "source": "interface-03, interface-14 (device consistency review)",
+        "files": GAME_FILES,
+        "prompt": "In our first-person game the mouse look (Input.getMouseDelta with the mouse captured) is slower in a "
+                  "maximized window than in a small one. It must turn the same in every window size.",
+        "mocks": [
+            {"tool": "get_project_settings", "args": {"search": "*"}, "result": ok(
+                "1 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "input.mouse_delta", "page": "Input", "label": "Mouse Delta", "scope": "project",
+                              "value": "canvas"}]})},
+            {"tool": "get_project_settings", "after": "set_project_settings", "result": ok(
+                "input.mouse_delta = raw", {"settings": {"input.mouse_delta": "raw"}})},
+            {"tool": "get_project_settings", "result": ok(
+                "input.mouse_delta = canvas (Input.getMouseDelta() while the mouse is captured. raw: the mouse's own movement, "
+                "without the window's size or the system's acceleration. canvas: canvas units, so a larger window turns "
+                "slower (projects older than this setting).)",
+                {"settings": {"input.mouse_delta": "canvas"}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["input.mouse_delta"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"input.mouse_delta": "raw"}}}],
+                   "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 10,
+    },
+    {
         "id": "shared_script_modules_singleton",
         "kind": "bad",
         "files": GAME_FILES,

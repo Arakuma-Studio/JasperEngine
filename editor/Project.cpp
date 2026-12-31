@@ -7861,6 +7861,7 @@ void editor::Project::Impl::resetEngineConfigs(bool executeViewChanged) {
     Engine::setMaxDeltatime(static_cast<float>(ProjectSettings::defaultMaximumDeltaTime));
     Engine::setSmoothStartFrames(0);
     Engine::setCallTouchInMouseEvent(false);
+    Input::setRawMouseDelta(false);
     // a game's VisualEffect.reduceFlashing lasts as long as its Play
     VisualEffect::setReduceFlashing(ProjectSettings::defaultVfxReduceFlashing);
     Engine::setSimulationHeld(false);
@@ -7994,6 +7995,8 @@ void editor::Project::Impl::resetConfigs() {
     inputActionsAsset.clear();
     facade().settings().setInputDeadzone(ProjectSettings::defaultInputDeadzone);
     simulateTouchFromMouse = false;
+    rawMouseDelta = false;
+    mouseDeltaDeclared = false;
     fixedTimestep = ProjectSettings::defaultFixedTimestep;
     maximumDeltaTime = ProjectSettings::defaultMaximumDeltaTime;
     smoothStartFrames = 0;
@@ -8876,6 +8879,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         facade().refreshTrustedRoots();
         // T3 R51: a new project starts on the recommended tiers
         facade().settings().applyNewProjectTerrainDefaults();
+        // and with a mouse look that is the same in every window (old files keep Canvas Units)
+        facade().settings().setRawMouseDelta(true);
         // PlayerPrefs are the project's (.jasperengine/user/rundata): read from the new one
         UserSettingsStore::instance().unload();
         // and the SaveGame slots (rundata/saves): the store flushes and opens the new folder
@@ -14058,6 +14063,7 @@ void editor::Project::Impl::runPlayStartup(const std::shared_ptr<PlaySession>& s
                 Engine::setMaxDeltatime(static_cast<float>(maximumDeltaTime));
                 Engine::setSmoothStartFrames(smoothStartFrames);
                 Engine::setCallTouchInMouseEvent(simulateTouchFromMouse);
+                Input::setRawMouseDelta(rawMouseDelta);
                 // Visual Effects > Reduce Flashing, as a game's start sets it (VFX R35)
                 VisualEffect::setReduceFlashing(vfxReduceFlashing);
                 // runtime-made textures of the game start with the Default Filter Mode (S42 R3);

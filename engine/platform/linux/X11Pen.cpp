@@ -28,6 +28,9 @@ namespace {
     constexpr int PEN_XI_BUTTON_RELEASE = 5;
     constexpr int PEN_XI_MOTION = 6;
     constexpr int PEN_XI_HIERARCHY_CHANGED = 11;
+    constexpr int PEN_XI_RAW_MOTION = 17;
+    constexpr int PEN_XI_ALL_MASTER_DEVICES = 1;
+    constexpr int PEN_XI_MODE_ABSOLUTE = 1;
     // XInput 2.1 smooth scrolling, 2.2 touch classes, 2.4 touchpad gestures
     constexpr int PEN_XI_SCROLL_CLASS = 3;
     constexpr int PEN_XI_TOUCH_CLASS = 8;
@@ -140,6 +143,22 @@ namespace {
         PenXIModifierState group;
     };
 
+    struct PenXIRawEvent {
+        int type;
+        unsigned long serial;
+        Bool send_event;
+        Display* display;
+        int extension;
+        int evtype;
+        Time time;
+        int deviceid;
+        int sourceid;
+        int detail;
+        int flags;
+        PenXIValuatorState valuators;
+        double* raw_values;
+    };
+
     struct PenXIDeviceChangedEvent {
         int type;
         unsigned long serial;
@@ -207,6 +226,8 @@ namespace {
                   offsetof(PenXIDeviceEvent, valuators) == offsetof(XIDeviceEvent, valuators), "XIDeviceEvent");
     static_assert(sizeof(PenXIDeviceChangedEvent) == sizeof(XIDeviceChangedEvent) &&
                   offsetof(PenXIDeviceChangedEvent, reason) == offsetof(XIDeviceChangedEvent, reason), "XIDeviceChangedEvent");
+    static_assert(PEN_XI_RAW_MOTION == XI_RawMotion && PEN_XI_ALL_MASTER_DEVICES == XIAllMasterDevices && PEN_XI_MODE_ABSOLUTE == XIModeAbsolute &&
+                  sizeof(PenXIRawEvent) == sizeof(XIRawEvent) && offsetof(PenXIRawEvent, raw_values) == offsetof(XIRawEvent, raw_values), "XIRawEvent");
     static_assert(XI_HierarchyChanged < PEN_XI_MASK_BYTES * 8, "the selected events fit the mask");
     static_assert(PEN_XI_SCROLL_CLASS == XIScrollClass && PEN_XI_TOUCH_CLASS == XITouchClass &&
                   PEN_XI_SCROLL_TYPE_VERTICAL == XIScrollTypeVertical && PEN_XI_SCROLL_TYPE_HORIZONTAL == XIScrollTypeHorizontal &&
@@ -239,6 +260,7 @@ namespace {
         double scrollIncrement[2] = {1.0, 1.0};
         double scrollLast[2] = {0.0, 0.0};
         bool scrollKnown[2] = {false, false};
+        bool absolute = false;      // x and y are places (a tablet, a virtual machine's pointer)
     };
 
     struct PenState {
@@ -247,12 +269,18 @@ namespace {
         PenQueryDevice queryDevice = nullptr;
         PenFreeDeviceInfo freeDeviceInfo = nullptr;
         PenSelectEvents selectEvents = nullptr;
+        PenQueryVersion queryVersion = nullptr;
         std::vector<Window> windows;
         std::vector<PenDevice> devices;     // the slave pointers
         float pressure = -1.0f;
         int minorVersion = 0;               // the XInput 2 minor version the server agreed to
         X11Pen::TouchpadGestures touchpad;
         double pinchScale = 1.0;
+        Display* rawDisplay = nullptr;      // a connection of their own for the raw movements (penSelectRaw)
+        bool rawSelected = false;
+        bool rawSeen = false;               // a relative device sent some since
+        double rawX = 0.0;
+        double rawY = 0.0;
     };
 
     PenState& penState(){
@@ -312,6 +340,7 @@ namespace {
                     device.scrollLast[axis] = valuator->value;
                     device.scrollKnown[axis] = true;
                 }
+                if (valuator->number == 0) device.absolute = valuator->mode == PEN_XI_MODE_ABSOLUTE;
                 if (pressureLabel == None || valuator->label != pressureLabel || valuator->max <= valuator->min) continue;
                 device.valuator = valuator->number;
                 device.min = valuator->min;
@@ -321,6 +350,55 @@ namespace {
             s.devices.push_back(device);
         }
         s.freeDeviceInfo(infos);
+    }
+
+    // A game that captures the mouse holds a pointer grab, and a server of XInput 2.1 or later sends
+    // the connection with the grab every raw event twice: for the grab and for the root window. Any
+    // other connection gets each once, grab or not. An older server sends that one nothing during a
+    // grab: the pointer's own movement is used there
+    void penSelectRaw(PenState& s, bool on){
+        s.rawSelected = on;
+        s.rawSeen = false;
+        s.rawX = s.rawY = 0.0;
+        if (s.rawDisplay) XCloseDisplay(s.rawDisplay);
+        s.rawDisplay = nullptr;
+        if (!on || s.minorVersion < 1) return;
+        s.rawDisplay = XOpenDisplay(DisplayString(s.display));
+        if (!s.rawDisplay) return;
+        int major = 2;
+        int minor = 2;
+        s.queryVersion(s.rawDisplay, &major, &minor);
+        unsigned char bits[PEN_XI_MASK_BYTES] = {};
+        penSetMask(bits, PEN_XI_RAW_MOTION);
+        PenXIEventMask mask{PEN_XI_ALL_MASTER_DEVICES, (int)sizeof(bits), bits};
+        s.selectEvents(s.rawDisplay, DefaultRootWindow(s.rawDisplay), &mask, 1);
+        XFlush(s.rawDisplay);
+    }
+
+    // x is valuator 0 and y valuator 1; raw_values holds only the ones that moved, in order
+    void penRawMotion(PenState& s, const PenXIRawEvent& event){
+        for (const PenDevice& device : s.devices)
+            if (device.id == event.sourceid && device.absolute) return;
+        const double* value = event.raw_values;
+        double moved[2] = {0.0, 0.0};
+        for (int axis = 0; axis < 2 && axis < event.valuators.mask_len * 8; axis++)
+            if (penMaskIsSet(event.valuators.mask, axis)) moved[axis] = *value++;
+        if (moved[0] == 0.0 && moved[1] == 0.0) return;   // (a wheel)
+        s.rawSeen = true;
+        s.rawX += moved[0];
+        s.rawY += moved[1];
+    }
+
+    void penReadRaw(PenState& s){
+        // the movement being handled came on the other connection: its raw event may still be on the way
+        if (!XPending(s.rawDisplay)) XSync(s.rawDisplay, False);
+        while (XPending(s.rawDisplay)){
+            XEvent event;
+            XNextEvent(s.rawDisplay, &event);
+            if (event.type != GenericEvent || event.xcookie.extension != s.opcode || !XGetEventData(s.rawDisplay, &event.xcookie)) continue;
+            if (event.xcookie.evtype == PEN_XI_RAW_MOTION) penRawMotion(s, *static_cast<const PenXIRawEvent*>(event.xcookie.data));
+            XFreeEventData(s.rawDisplay, &event.xcookie);
+        }
     }
 
     void penSelect(PenState& s, const Window* windows, size_t windowCount){
@@ -433,6 +511,7 @@ bool X11Pen::start(Display* display, Window window){
     s.queryDevice = queryDevice;
     s.freeDeviceInfo = freeDeviceInfo;
     s.selectEvents = selectEvents;
+    s.queryVersion = queryVersion;
     s.minorVersion = major > 2 ? 4 : minor;
     s.windows.assign(1, window);
     s.pressure = -1.0f;
@@ -512,8 +591,26 @@ bool X11Pen::takeTouchpadGestures(TouchpadGestures& gestures){
     return gestures.scrollX != 0.0f || gestures.scrollY != 0.0f || gestures.magnify != 1.0f || gestures.rotate != 0.0f;
 }
 
+bool X11Pen::takeRawMotion(float& dx, float& dy){
+    PenState& s = penState();
+    if (!s.display) return false;
+    if (!s.rawSelected) penSelectRaw(s, true);
+    if (s.rawDisplay) penReadRaw(s);
+    if (!s.rawSeen) return false;
+    dx = (float)s.rawX;
+    dy = (float)s.rawY;
+    s.rawX = s.rawY = 0.0;
+    return true;
+}
+
+void X11Pen::stopRawMotion(){
+    PenState& s = penState();
+    if (s.display && s.rawSelected) penSelectRaw(s, false);
+}
+
 void X11Pen::stop(){
     PenState& s = penState();
+    penSelectRaw(s, false);
     s.display = nullptr;
     s.opcode = -1;
     s.windows.clear();

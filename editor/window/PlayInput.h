@@ -34,6 +34,11 @@ namespace jasperengine::editor {
         ImVec2 pinnedPos = ImVec2(0, 0);
         uint32_t mouseSceneId = 0;
         ImVec2 mousePos = ImVec2(0, 0);
+        // Mouse Delta = Raw, while the game holds the cursor: where ImGui's pointer was last frame
+        // and the position the game got for it (unknown on the first frame)
+        bool lookKnown = false;
+        ImVec2 lookMouse = ImVec2(0, 0);
+        ImVec2 lookPosition = ImVec2(0, 0);
 
         // An MCP agent drives the pointer (send_input): the real mouse is not forwarded
         // until it moves, scrolls or clicks, so it can't move the game's pointer back

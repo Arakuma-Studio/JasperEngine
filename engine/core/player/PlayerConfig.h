@@ -123,6 +123,8 @@ namespace jasperengine::player {
         std::string inputActions;
         // Input > Simulate Touch From Mouse (Engine::callTouchInMouseEvent)
         bool simulateTouchFromMouse = false;
+        // Input > Mouse Delta: Raw (Input::setRawMouseDelta)
+        bool rawMouseDelta = false;
         // Project Settings > Time, seconds: the fixed step and the frame delta cap
         double fixedTimestep = 1.0 / 60.0;
         double maximumDeltaTime = 0.25;

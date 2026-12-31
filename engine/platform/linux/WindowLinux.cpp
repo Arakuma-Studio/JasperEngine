@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "WindowLinux.h"
+#include "X11Pen.h"
 
 #include "player/StartError.h"
 
@@ -684,6 +685,7 @@ void WindowLinux::setPointer(bool relative, bool confined, Cursor cursor) {
         gHasSavedPointer = false;
         setMousePosition(static_cast<float>(gSavedPointerX), static_cast<float>(gSavedPointerY));
     }
+    if (!relative) X11Pen::stopRawMotion();
 }
 
 bool WindowLinux::isRelativeMouse() {

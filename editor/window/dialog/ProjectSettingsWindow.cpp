@@ -76,6 +76,7 @@
 #include "command/type/DeviceSettingsCmd.h"
 #include "device/Device.h"
 #include "device/GpuQuirks.h"
+#include "command/type/MouseDeltaCmd.h"
 #include "command/type/ThreadingSettingsCmd.h"
 #include "command/type/AndroidSettingsCmd.h"
 #include "command/type/AssetStrippingSettingsCmd.h"
@@ -1338,6 +1339,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_inputActionsAsset = project->settings().getInputActionsAsset();
     m_inputDeadzone = project->settings().getInputDeadzone();
     m_simulateTouchFromMouse = project->settings().isSimulateTouchFromMouse();
+    m_rawMouseDelta = project->settings().isRawMouseDelta();
     m_fixedTimestep = project->settings().getFixedTimestep();
     m_maximumDeltaTime = project->settings().getMaximumDeltaTime();
     m_smoothStartFrames = project->settings().getSmoothStartFrames();
@@ -4327,6 +4329,19 @@ void ProjectSettingsWindow::drawInputSettings() {
                 endSettingsRow("The mouse also acts as finger 0 (onTouchStart, onTouchMove, onTouchEnd beside the mouse events) "
                     "in Play and in desktop and web builds: a touch game plays with a mouse. The Game view's Simulate Touch "
                     "is a per-user preference for testing.");
+            }
+
+            if (settingsui::beginRow("input.mouse_delta")) {
+                if (projectBeginSettingsRow("Mouse Delta", !m_rawMouseDelta)) m_rawMouseDelta = true;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                if (settingsui::beginCombo("##MouseDelta", m_rawMouseDelta ? "Raw" : "Canvas Units")) {
+                    if (ImGui::Selectable("Raw", m_rawMouseDelta)) m_rawMouseDelta = true;
+                    if (ImGui::Selectable("Canvas Units", !m_rawMouseDelta)) m_rawMouseDelta = false;
+                    ImGui::EndCombo();
+                }
+                endSettingsRow("What Input.getMouseDelta() gives while the mouse is captured. Raw: its own movement, without the "
+                    "window's size or the system's acceleration. Canvas Units: a larger window turns slower; projects "
+                    "made before this setting keep it. A free pointer always moves in canvas units.");
             }
 
             if (settingsui::beginRow("input.rebinding_overrides")) {
@@ -7818,6 +7833,9 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setInputActionsAsset(m_inputActionsAsset);
     m_project->settings().setInputDeadzone(m_inputDeadzone);
     m_project->settings().setSimulateTouchFromMouse(m_simulateTouchFromMouse);
+    // (an older project's file gets the field only when the row changed)
+    if (m_project->settings().isRawMouseDelta() != m_rawMouseDelta)
+        m_project->getProjectCommandHistory()->addCommand(new MouseDeltaCmd(m_project, m_rawMouseDelta));
     m_project->settings().setFixedTimestep(m_fixedTimestep);
     m_project->settings().setMaximumDeltaTime(m_maximumDeltaTime);
     m_project->settings().setSmoothStartFrames(m_smoothStartFrames);

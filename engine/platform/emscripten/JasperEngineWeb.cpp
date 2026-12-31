@@ -1027,8 +1027,26 @@ void JasperEngineWeb::setMouseCursor(jasperengine::CursorType type){
 
 }
 
+// Emscripten asks the canvas for the lock, now or at the next gesture: with Mouse Delta = Raw the request
+// also asks for the movement without the system's acceleration, and again without where that is refused
+EM_JS(void, jasper_pointer_lock_unadjusted, (int raw), {
+    const canvas = Module.canvas;
+    if (!canvas || !canvas.requestPointerLock) return;
+    delete canvas.requestPointerLock;
+    if (!raw) return;
+    const request = canvas.requestPointerLock;
+    canvas.requestPointerLock = function() {
+        const asked = request.call(canvas, { unadjustedMovement: true });
+        if (!asked || !asked.catch) return asked;
+        return asked.catch(function(error) {
+            if (error.name === "NotSupportedError") return request.call(canvas);
+        });
+    };
+});
+
 void JasperEngineWeb::setMouseMode(jasperengine::MouseMode mode){
     if (mode == jasperengine::MouseMode::CAPTURED){
+        jasper_pointer_lock_unadjusted(jasperengine::Input::isRawMouseDelta());
         emscripten_request_pointerlock(canvas.c_str(), 1);
         return;
     }
@@ -1517,8 +1535,10 @@ EM_BOOL JasperEngineWeb::mouse_callback(int eventType, const EmscriptenMouseEven
         mousePosY = targetY;
     }else{
         // movement comes in CSS pixels too (S41 R16)
-        mousePosX += e->movementX * webCanvasPixelRatio;
-        mousePosY += e->movementY * webCanvasPixelRatio;
+        const jasperengine::Vector2 raw((float)e->movementX, (float)e->movementY);
+        const jasperengine::Vector2 step = jasperengine::Engine::capturedMouseStep(raw * (float)webCanvasPixelRatio, raw);
+        mousePosX += step.x;
+        mousePosY += step.y;
     }
 
     const int modifiers = webMouseModifiers(e);

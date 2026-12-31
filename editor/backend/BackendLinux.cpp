@@ -1884,8 +1884,13 @@ void processEvent(XEvent& event) {
                 // zero-delta center events; multiple queued warps may produce more
                 // than one and must not start a warp feedback loop.
                 if (event.xmotion.x == centerX && event.xmotion.y == centerY) break;
-                backend->virtualMouseX += event.xmotion.x - centerX;
-                backend->virtualMouseY += event.xmotion.y - centerY;
+                // (PlayInput turns the movement into the game's)
+                float dx = static_cast<float>(event.xmotion.x - centerX);
+                float dy = static_cast<float>(event.xmotion.y - centerY);
+                if (Input::isRawMouseDelta()) X11Pen::takeRawMotion(dx, dy);
+                else X11Pen::stopRawMotion();
+                backend->virtualMouseX += dx;
+                backend->virtualMouseY += dy;
                 io.AddMousePosEvent(static_cast<float>(backend->virtualMouseX),
                                     static_cast<float>(backend->virtualMouseY));
                 XWarpPointer(backend->display, None, window->handle,
