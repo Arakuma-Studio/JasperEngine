@@ -964,6 +964,12 @@ void editor::Exporter::setError(const std::string& message, bool reported) {
     else Out::error("Build failed: %s", message.c_str());
 }
 
+bool editor::Exporter::toolsFailed() {
+    std::lock_guard<std::mutex> lock(progressMutex);
+    result.toolsFailed = true;
+    return false;
+}
+
 bool editor::Exporter::copyOrFail(const fs::path& from, const fs::path& to) {
     std::string error;
     if (exportfiles::copyFile(from, to, error)) return true;
@@ -1613,7 +1619,7 @@ void editor::Exporter::runExport() {
     if (isCancelled()) { setError("Build cancelled"); return; }
     // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
     // shared key holds the modules (D7)
-    if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) return;
+    if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) { toolsFailed(); return; }
     warnSwitchedOffModules();
     if (buildMode && !prepareCacheTarget()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
@@ -1667,7 +1673,7 @@ void editor::Exporter::runExport() {
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyEngine()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
-    if (!buildAndSaveShaders()) return;
+    if (!buildAndSaveShaders()) { toolsFailed(); return; }
     // The embedded manifests hash the shipped files, including Android's compiled shaders.
     if (!embedded.empty() && !writeEmbeddedBundles(embedded, embeddedStamp)) return;
     if (!writeEffectLicense()) return;
@@ -1707,9 +1713,9 @@ void editor::Exporter::runExport() {
     }
     if (buildMode) {
         if (isCancelled()) { setError("Build cancelled"); return; }
-        if (!configureBuild()) return;
+        if (!configureBuild()) { toolsFailed(); return; }
         if (isCancelled()) { setError("Build cancelled"); return; }
-        if (!runBuild()) return;
+        if (!runBuild()) { toolsFailed(); return; }
         if (isCancelled()) { setError("Build cancelled"); return; }
         // S30 R7, S98 REQ-7: the artifacts go to a staging folder swapped in once complete, so a
         // file this build no longer writes is gone and a failed build leaves the old one as it was

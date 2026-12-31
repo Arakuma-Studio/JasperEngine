@@ -266,6 +266,9 @@ namespace jasperengine::editor {
         // ("2 binaries without symbols", "not checked: Development Build"; "" when it did not run)
         std::string symbolCheck;
         size_t symbolCheckedBinaries = 0;
+        // the build failed for want of a player runtime, or in the compiler, the engine library or the
+        // shaders of its Graphics API: other build settings may do (ShippingCommands::buildWithFallback)
+        bool toolsFailed = false;
         // S103 R15: an Android Compile build's route, its template ("cached <fingerprint>" or
         // "built <fingerprint>", the template route's) and the ABIs it built
         AndroidRoute androidRoute = AndroidRoute::None;
@@ -657,6 +660,8 @@ namespace jasperengine::editor {
         void warn(const std::string& code, const std::string& message);
         // for the build's report and the Console; a build script that stops on warnings does not stop on it
         void note(const std::string& message);
+        // ExportResult::toolsFailed, beside setError; false, for a step to return
+        bool toolsFailed();
         // W-SCRIPT-SHADER-VARIANTS: a compiled game or a source export without the runtime shader
         // compiler, whose scripts can make objects drawn with variants it may not carry
         void warnScriptShaderVariants();

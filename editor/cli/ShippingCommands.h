@@ -13,12 +13,16 @@
 //   bundle   info <file> | check <file>... | create-key   (content bundles; `build --bundle` exports them)
 
 #include <filesystem>
+#include <functional>
 #include <string>
+#include <vector>
 
 namespace jasperengine::editor {
 
     class Project;
+    struct BuildWarning;
     struct ExportConfig;
+    struct ExportResult;
 
     // what `build` was given that takes the loaded project to resolve ("" not given)
     struct BuildCommandOptions {
@@ -35,6 +39,14 @@ namespace jasperengine::editor {
         // Completes the config of `build` with what the project, its Build Profile and this computer's
         // preferences say, as Build Settings > Build does. 0, or the exit code with the reason in `error`
         static int resolveBuildConfig(Project& project, const BuildCommandOptions& options, ExportConfig& config, std::string& error);
+
+        // Runs `build`, and again without the settings nobody named on the command line when this computer's
+        // tools cannot build with them (a Graphics API without its player or SDK, a compiler or an Emscripten
+        // SDK that is gone): a build server's script keeps the build it had. A warning names each; `config`
+        // is left as the last build's
+        static bool buildWithFallback(ExportConfig& config, const BuildCommandOptions& options, ExportResult& result, std::string& error,
+                                      std::vector<BuildWarning>& warnings,
+                                      const std::function<bool(const ExportConfig&, ExportResult&, std::string&)>& build);
         // argv[0] is the subcommand itself
         static int runBuild(int argc, char** argv, const char* executableName);
         static int runBundle(int argc, char** argv, const char* executableName);
