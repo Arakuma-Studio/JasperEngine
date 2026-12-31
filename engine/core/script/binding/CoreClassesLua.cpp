@@ -2820,6 +2820,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addVariable("NATIVE", Scaling::NATIVE)
         .addVariable("INTEGER", Scaling::INTEGER)
         .addVariable("INTEGER_EXPAND", Scaling::INTEGER_EXPAND)
+        .addVariable("EXPAND", Scaling::EXPAND)
         .endNamespace();
 
     // the Pixel Perfect Camera's choices (S41)

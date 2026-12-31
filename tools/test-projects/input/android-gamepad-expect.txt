@@ -1,0 +1,8 @@
+# tools/android-emulator-test.sh --gamepad --ordered --expect-file: a controller connects when it is plugged in,
+# before it sends anything; unplugged with A held it disconnects and A comes up; the next one takes the same slot
+I/JasperEngine: [gate] pad 0 connected: Test Controller
+I/JasperEngine: [gate] pad 0 button 0 down
+I/JasperEngine: [gate] pad 0 disconnected, A held false, connected false
+I/JasperEngine: [gate] pad 0 connected: Test Controller
+I/JasperEngine: [gate] pad 0 button 0 down
+I/JasperEngine: [gate] pad 0 disconnected, A held false, connected false

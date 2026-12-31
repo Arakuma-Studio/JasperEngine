@@ -299,6 +299,7 @@ namespace {
                      {"counts", {{"fail", fails}, {"warn", warns}}},
                      {"rules", rules},
                      {"findings", findings}};
+        if (!result.notRun.empty()) data["not_run"] = result.notRun;
         if (result.findings.size() > kFindingsListed) data["findings_omitted"] = result.findings.size() - kFindingsListed;
         for (auto it = fixData.begin(); fixData.is_object() && it != fixData.end(); ++it) data[it.key()] = it.value();
         if (result.start != NULL_ENTITY) {
@@ -308,7 +309,7 @@ namespace {
 
         const std::string where = options.scope != NULL_ENTITY ? "\"" + McpRefs::entityPath(sceneProject, options.scope) + "\"" : "scene \"" + sceneProject->name + "\"";
         std::string text = "check_level " + where + ":" + fixText + " " + lc::statusName(result.verdict) + ", " + std::to_string(fails) + " FAIL, " +
-                           std::to_string(warns) + " WARN (" + ruleText + ").";
+                           std::to_string(warns) + " WARN (" + ruleText + ")." + (result.notRun.empty() ? "" : " " + result.notRun + ".");
         for (size_t i = 0; i < result.findings.size() && i < kFindingsInText; i++) {
             const lc::Finding& finding = result.findings[i];
             text += std::string("\n- ") + lc::statusName(finding.status) + " " + finding.id + ": " + finding.message;
@@ -354,8 +355,8 @@ void registerLevelCheckTools(McpRegistry& registry) {
     tool.name = "check_level";
     tool.title = "Check Level";
     tool.description =
-        "Scene Check of a scene or entity (Level World, Level, Grid); only: visible or selection. References, missing assets, "
-        "stacked duplicates, zero scale, tilemap rules; empty_objects, reachable when listed. fix [ids, rules, all] previews; "
+        "Scene Check of a scene, entity (Level (World), Grid). References, missing assets, stacked duplicates, "
+        "zero scale, UI cut on other screens, tilemaps; empty_objects, reachable if listed. fix [ids, rules, all] previews; "
         "output:true applies (one undo step). "
         "jasper://docs/tilemaps.";
     tool.inputSchema = object({

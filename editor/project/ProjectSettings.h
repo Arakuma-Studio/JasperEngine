@@ -106,6 +106,8 @@ namespace jasperengine::editor{
         static constexpr unsigned int defaultCanvasWidth = 1280;
         static constexpr unsigned int defaultCanvasHeight = 720;
         static constexpr Scaling defaultScalingMode = Scaling::FITWIDTH;
+        // what a project made now starts with; one without the key keeps the default above
+        static constexpr Scaling newProjectScalingMode = Scaling::EXPAND;
         static constexpr TextureStrategy defaultTextureStrategy = TextureStrategy::NONE;
         static constexpr bool defaultVSyncEnabled = true;
         static constexpr bool defaultDynamicBatching = true;

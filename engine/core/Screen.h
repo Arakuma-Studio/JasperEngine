@@ -193,6 +193,24 @@ namespace jasperengine {
         static void setEditorReference(int canvasWidth, int canvasHeight, int screenWidth, int screenHeight, Scaling scaling);
         static void clearEditorReference();
         static bool hasEditorReference();
+        // The editor's check of a scene's UI on other screens (screenshapes::check): for its
+        // scope the safe area is that of a Play on the screen last shown, no change event fires
+        // and the destructor puts the state back. The revision only goes up, so whatever caches by
+        // it follows both ways.
+        class JASPERENGINE_API ScreenPreview {
+        public:
+            ScreenPreview();
+            ~ScreenPreview();
+            void show(int canvasWidth, int canvasHeight, int screenWidth, int screenHeight, Scaling scaling, const EdgeInsets& insetsPixels);
+            ScreenPreview(const ScreenPreview&) = delete;
+            ScreenPreview& operator=(const ScreenPreview&) = delete;
+        private:
+            EdgeInsets insets, extras;
+            std::vector<Rect> cutouts;
+            int reference[5];
+            SafeAreaResult result;
+            bool computed, eventPending, held;
+        };
         // editor Play start and stop: no extras, no editor reference, the next value a baseline
         static void resetSafeAreaState();
 
