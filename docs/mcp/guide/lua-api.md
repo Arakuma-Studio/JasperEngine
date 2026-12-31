@@ -334,6 +334,7 @@ Engine events (names valid for `RegisterEngineEvent`; handler arguments in order
 | `onOrientationChanged` | `orientation` (`ScreenOrientation`) | the interface rotated, after `onCanvasChanged` |
 | `onSafeAreaChanged` | none | `Screen.safeArea` changed (rotation, platform insets, `Screen.setExtraInsets`), after `onCanvasChanged` / `onOrientationChanged` |
 | `onLowMemory` | none | the system is short of memory (Android, iOS); `Device.onLowMemory` follows at the next frame, after the engine cleared its caches |
+| `onUserDataChanged` | none | web only: another browser tab of the game stored files under `data://` and this tab has loaded them; read a save again before writing over it |
 | `onSceneLoaded` | none | a scene loaded by SceneManager is ready |
 | `onKeyDown`, `onKeyUp` | `key, isRepeat, mods` | key event (`key` is an `Input.KEY_*` value) |
 | `onCharInput` | `char` | a character was typed: a one-character UTF-8 string, one call per character (an emoji is one call on every platform) |
@@ -989,10 +990,10 @@ not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB)
 
 Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.remove` store
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.
-The first scene starts once the saved files are restored (`System.isUserDataLoaded()`; at
-most 3 s), so `init` reads them; if the restore takes longer, `data://` writes return
-`nil, "the saved files are not restored yet ..."` until it is done (the restore would replace
-them). Plain Lua `io` works with `FileData.getSystemPath("data://x")`
+The first scene starts once the saved files are restored, however long that takes, so `init`
+reads them. After 3 s the page shows the wait; after 10 s without a file it also offers to play
+without saves: that session stores nothing, its `data://` writes return `nil` and why, and its
+changes to UserSettings end with it. Plain Lua `io` works with `FileData.getSystemPath("data://x")`
 paths, but on Web call `System.syncFileSystem()` after writing.
 
 Data assets (Unity ScriptableObjects) are the `.dataasset` files of 2.4.3; plain data a game only
@@ -1061,7 +1062,7 @@ damaged file costs at most the last save. Errors are values `{code, message, pat
 | Function | Returns |
 |---|---|
 | `SaveGame.write(slot, value [, opts])` | `true`, or `false, err` (`name`, `encode`, `too_large`, `newer_version`); `opts`: `namespace`, `meta` (save menu data), `requires`, `replaceAll`, `force`, `onComplete(ok, err)`, `owner` |
-| `SaveGame.read(slot [, opts])` | `data, info` (`info.version`, `generation`, `savedAt`, `namespaces`, `meta`, `migratedFrom`, `recoveredFrom`, `problems`), or `nil, err` (`not_found`, `corrupt`, `newer_version`, `migration`) |
+| `SaveGame.read(slot [, opts])` | `data, info` (`info.version`, `generation` (on the web a time, not a count), `savedAt`, `namespaces`, `meta`, `migratedFrom`, `recoveredFrom`, `problems`), or `nil, err` (`not_found`, `corrupt`, `newer_version`, `migration`) |
 | `SaveGame.readAsync(slot, fn [, opts])` | nothing; `fn(data, info)` later on the main thread |
 | `SaveGame.list()`, `SaveGame.info(slot)` | slots newest first: `slot, version, savedAt, size, generations, namespaces, meta, requires, status` |
 | `SaveGame.exists(slot)`, `delete(slot)`, `flush([slot])`, `unload([slot])` | boolean / `true` or `false, err` |
@@ -1092,18 +1093,24 @@ for _, s in ipairs(SaveGame.list()) do Log.print(s.slot .. " " .. s.status) end
 
 `System.getScreenWidth()`, `getScreenHeight()`, `isTouchDevice()`, `isFullscreen()`,
 `requestFullscreen()`, `exitFullscreen()`, `isWindowMaximized()`, `maximizeWindow()`,
-`restoreWindow()`, `setWindowSize(w, h)`, `isWindowResizable()`, `setWindowResizable(b)`,
+`restoreWindow()`, `setWindowSize(w, h [, logical])`, `isWindowResizable()`, `setWindowResizable(b)`,
 `setWindowTitle(s)`, `quit()`, `showVirtualKeyboard(text, options?)` (options
 `{keyboard = "email", enterKey = "send", autocapitalize, autocorrect, secure, multiline, maxLength}`,
 the HTML attribute values), `updateVirtualKeyboardText(text, caret?)`, `hideVirtualKeyboard()`,
 `setClipboardText(s)`, `getClipboardText()` (the system clipboard, UTF-8; on Web the text of
 the last copy or paste), `getDirSeparator()`, `getAssetPath()`, `getUserDataPath()`, `getLuaPath()`,
-`getShaderPath()`, `syncFileSystem()` (Web: stores the `data://` files in IndexedDB now; true),
+`getShaderPath()`, `syncFileSystem()` (Web: stores the `data://` files in IndexedDB now; false when the player chose to play without the saves),
 `isUserDataLoaded()` (Web: the saved files are restored; elsewhere true); web ads:
 `initializeCrazyGamesSDK()`, `showCrazyGamesAd(type)`, `happytimeCrazyGames()`,
 `gameplayStartCrazyGames()`, `gameplayStopCrazyGames()`, `loadingStartCrazyGames()`,
 `loadingStopCrazyGames()`. Ads and purchases on Android and iOS: the native bridge
 ([native-bridge.md](native-bridge.md), section 10).
+
+`setWindowSize(w, h)` takes screen pixels on Windows and Linux (`Screen.width` / `height`'s) and points
+on macOS. A window size menu passes `true` third: the size at 100% display scaling, as Project Settings'
+Default Screen Width and Height, the same apparent size on every desktop. It is not limited to the
+screen: at 200% a large size can be larger than it. To save the window's
+size, keep `Screen.width / Screen.uiScale` and give it back with `true`.
 
 Platform services ([platform-services.md](platform-services.md) has the per-platform details):
 
@@ -1132,7 +1139,8 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw | bools: where `AutoRotation` may turn; applied once at the frame's end (any order); all four off keeps the last set |
 | `Screen.sleepTimeout` | rw | `SleepTimeout.NeverSleep` (-1, keeps the screen on) or `SleepTimeout.SystemSetting` (-2) |
 | `Screen.width`, `Screen.height` | ro | the view's size in pixels (Unity's), read now: they change after a resize or a rotation; 0 before the view exists. Canvas units: `Engine.canvasWidth` / `canvasHeight` |
-| `Screen.dpi`, `Screen.refreshRate` | ro | dots per inch (0 unknown), Hz |
+| `Screen.dpi`, `Screen.refreshRate` | ro | dots per inch (0 unknown; what it measures on each platform: jasper://docs/platform-services), Hz |
+| `Screen.uiScale` | ro | the screen pixels of one logical unit: the display scaling the player set (1 = 100%, 1.5 = 150%), an Android dp, an iOS point, a CSS pixel; in the pixels of `Screen.width` |
 | `Screen.safeArea` | ro `Rect` | the part no notch, rounded corner or home indicator covers: canvas units, top-left origin, extra insets included |
 | `Screen.safeAreaInsets` | ro `EdgeInsets` | canvas units from each canvas edge |
 | `Screen.deviceSafeArea`, `Screen.deviceSafeAreaInsets` | ro | without the extra insets |
@@ -2006,14 +2014,17 @@ for _, report in ipairs(Crash.getPendingReports()) do
     Log.print(report.kind .. " " .. report.id .. ": " .. report.reason)
 end
 Crash.setReportHook(function(report)             -- once per pending report, now
-    -- {id, kind = "crash"|"hang"|"abnormal_exit", reason, time, version, product, handled, files}
+    -- {id, kind = "crash"|"hang"|"abnormal_exit"|"user"|"anr", reason, time, version, product, handled, files}
     return true                                  -- true marks it handled: not offered again
-end)
+end, {anr = true})                               -- Android's ANR reports too: only when asked for
 Crash.markHandled("20261026T143200Z-4242")       -- the same by id (false: unknown)
 ```
 
 - The engine never sends a report anywhere: the hook decides. Reports hold file paths and log
   lines; ask the player before sending one. `files` are paths to read with the file API.
+- An ANR report (kind `"anr"`, Android 11 and later) holds `anr.txt` and the system's trace of every
+  thread, `anr-trace.txt`; one the game recovered from is reported too, after that session ended. It is read a moment after the start: the hook is called for it then, and
+  `Crash.getPendingReports({anr = true})` has it from then on.
 - Pending means from an earlier session and not handled yet; the current session's reports
   appear at the next start.
 - Editor Play reads the editor's own reports (docs/crash-diagnostics.md).

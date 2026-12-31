@@ -1,6 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "HostServices.h"
 #include "JasperEngineLinux.h"
 
 #include "GamepadLinux.h"
@@ -18,6 +19,7 @@
 #include "PlatformConfig.h"
 #include "player/RunControl.h"
 #include "util/FrameLimiter.h"
+#include "util/PlatformRules.h"
 
 #if defined(SOKOL_VULKAN)
 // After WindowLinux.h: the Xlib surface entry points come from <X11/Xlib.h>
@@ -30,6 +32,7 @@
 #include <poll.h>
 #include <time.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -342,20 +345,33 @@ void JasperEngineLinux::applySwapInterval(int interval) {
 
 int JasperEngineLinux::init(int argc, char **argv) {
     const PlatformConfig& platform = platformConfig();
+    // The project size is authored at 100%: the desktop's scaling enlarges it, as on Windows and
+    // macOS, while it fits the screen. A headless run's size is the one asked for
+    const bool displayOpen = WindowLinux::openDisplay();
+    PlatformRules::WindowSize size{platform.width, platform.height};
+    if (const float scale = displayOpen && !platform.headless ? HostServices::uiScale() : 1.0f; scale > 1.0f) {
+        int availableWidth = 0;
+        int availableHeight = 0;
+        WindowLinux::availableArea(availableWidth, availableHeight);
+        // the title bar, whose height a window manager tells only once the window is mapped
+        availableHeight = std::max(availableHeight - static_cast<int>(std::lround(32.0f * scale)), 1);
+        size = PlatformRules::scaledWindowSize(platform.width, platform.height, scale, availableWidth, availableHeight);
+    }
     // the window opens at this size (maximized or fullscreen: known only once it is mapped), so
     // the scripts' init, which runs before it exists, sees the first frame's canvas
     if (platform.windowMode == 0)
-        Engine::setStartScreenSize(platform.width, platform.height);
+        Engine::setStartScreenSize(size.width, size.height);
     Engine::systemInit(argc, argv, new SystemLinux(&inputRouter));
 
     // a quit asked during the start (an --input-script that cannot run, Engine.quit or
     // System.quit in init()) found no window to close: the run ends here with its code
     if (player::RunControl::quitRequested() || WindowLinux::quitPending()) {
         Engine::systemShutdown();
+        WindowLinux::destroy();
         return player::RunControl::finish();
     }
 
-    if (!WindowLinux::openDisplay()) {
+    if (!displayOpen) {
         // a CI machine or a container without a display server (R19)
         std::fprintf(stderr, "No X display (DISPLAY is unset or cannot be reached): run the game under "
                      "xvfb-run (xvfb-run ./game --headless ...) or set DISPLAY.\n");
@@ -366,8 +382,8 @@ int JasperEngineLinux::init(int argc, char **argv) {
     WindowLinuxConfig config;
     config.title = platform.title;
     config.appId = platform.appId;
-    config.width = platform.width;
-    config.height = platform.height;
+    config.width = size.width;
+    config.height = size.height;
     config.resizable = platform.resizable;
 
 #if defined(SOKOL_VULKAN)

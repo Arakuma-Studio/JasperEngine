@@ -227,6 +227,8 @@ public class MainActivity extends GameActivity {
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
 		countOtherActivities(getApplication());
+		// ANR reports (API 30): first, so a start that hangs in what follows is named
+		JasperExitInfo.start(getApplication());
 		// before super.onCreate: GameActivity starts this instance's native thread there
 		final MainActivity owner = engineOwner;
 		final String id = Integer.toHexString(System.identityHashCode(this));
@@ -443,12 +445,26 @@ public class MainActivity extends GameActivity {
 	@Override protected void onConfigurationChangedNative(long handle, Configuration config) { if (!noNativeSide) super.onConfigurationChangedNative(handle, config); }
 	@Override protected void onTrimMemoryNative(long handle, int level) { if (!noNativeSide) super.onTrimMemoryNative(handle, level); }
 	@Override protected void onWindowFocusChangedNative(long handle, boolean focused) { if (!noNativeSide) super.onWindowFocusChangedNative(handle, focused); }
-	@Override protected void onSurfaceCreatedNative(long handle, Surface surface) { if (!noNativeSide) super.onSurfaceCreatedNative(handle, surface); }
+	// (these three wait for the game's thread, and are no activity callback: JasperExitInfo names them)
+	@Override protected void onSurfaceCreatedNative(long handle, Surface surface) {
+		if (noNativeSide) return;
+		JasperExitInfo.enter("surfaceCreated");
+		super.onSurfaceCreatedNative(handle, surface);
+		JasperExitInfo.leave();
+	}
 	@Override protected void onSurfaceChangedNative(long handle, Surface surface, int format, int width, int height) {
-		if (!noNativeSide) super.onSurfaceChangedNative(handle, surface, format, width, height);
+		if (noNativeSide) return;
+		JasperExitInfo.enter("surfaceChanged");
+		super.onSurfaceChangedNative(handle, surface, format, width, height);
+		JasperExitInfo.leave();
 	}
 	@Override protected void onSurfaceRedrawNeededNative(long handle, Surface surface) { if (!noNativeSide) super.onSurfaceRedrawNeededNative(handle, surface); }
-	@Override protected void onSurfaceDestroyedNative(long handle) { if (!noNativeSide) super.onSurfaceDestroyedNative(handle); }
+	@Override protected void onSurfaceDestroyedNative(long handle) {
+		if (noNativeSide) return;
+		JasperExitInfo.enter("surfaceDestroyed");
+		super.onSurfaceDestroyedNative(handle);
+		JasperExitInfo.leave();
+	}
 	@Override protected boolean onTouchEventNative(long handle, MotionEvent event, int pointerCount, int historySize, int deviceId,
 	                                              int source, int action, long eventTime, long downTime, int flags, int metaState,
 	                                              int actionButton, int buttonState, int classification, int edgeFlags, float xPrecision,

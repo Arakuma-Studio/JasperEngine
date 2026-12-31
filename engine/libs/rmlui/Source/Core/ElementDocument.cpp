@@ -15,6 +15,7 @@
 #include "Clock.h"
 #include "DocumentHeader.h"
 #include "ElementCascade.h"
+#include "ElementReleaseDeferral.h"
 #include "ElementStyle.h"
 #include "EventDispatcher.h"
 #include "Layout/LayoutDetails.h"
@@ -633,7 +634,11 @@ void ElementDocument::UpdateDocument()
 {
 	const float dp_ratio = (context ? context->GetDensityIndependentPixelRatio() : 1.0f);
 	const Vector2f vp_dimensions = (context ? Vector2f(context->GetDimensions()) : Vector2f(1.0f));
-	Update(dp_ratio, vp_dimensions);
+	{
+		// (as in Context::Update: FX-REMOVE)
+		const ElementReleaseDeferral deferral(context);
+		Update(dp_ratio, vp_dimensions);
+	}
 	UpdateLayout();
 	UpdatePosition();
 }

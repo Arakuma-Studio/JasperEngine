@@ -80,6 +80,7 @@ public:
     virtual bool vibrate(int milliseconds) override;
     virtual bool hapticFeedback(jasperengine::HapticFeedback type) override;
     virtual float getScreenDpi() override;
+    virtual float getUIScale() override;
     virtual float getRefreshRate() override;
     // iOS: AVAudioSession's outputLatency, the route's (a Bluetooth headset's is large); macOS: 0
     virtual double getAudioOutputLatency() override;

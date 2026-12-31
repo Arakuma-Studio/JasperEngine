@@ -7,6 +7,7 @@
 // handler-side code is CrashHandlerPosix.cpp, CrashHandlerWin.cpp and CrashHandlerWeb.cpp.
 
 #include "CrashHandler.h"
+#include "AnrReport.h"
 #include "Journal.h"
 #include "detail/CrashState.h"
 
@@ -90,7 +91,10 @@ namespace je_crash_common {
         std::string buildId;
         bool abnormalPrevious = false;
         std::string previousSession;
+        // the ended sessions this start found: nobody has seen them yet, so its cleanup spares them
+        std::set<std::string> found;
         crash::ReportHook hook;
+        bool hookAnr = false;
         std::set<std::string> delivered;
         std::string backend;
         // user reports (writeUserReport): their number in this session, the session's id when
@@ -453,6 +457,7 @@ namespace je_crash_common {
     std::string markerText(const Common& c, std::time_t started) {
         nlohmann::json marker = {
             {"pid", io::currentProcessId()},
+            {"pid_start", io::processStartId(io::currentProcessId())},
             {"started", isoUtc(started)},
             {"version", c.version},
             {"product", c.product},
@@ -476,10 +481,14 @@ namespace je_crash_common {
     }
 
     std::string classify(const fs::path& folder) {
+        // by its name too: a start that ended while storing an ANR leaves the trace without anr.txt, and
+        // the trace must not reach a hook that did not ask for ANRs
+        if (anr::isAnrFolder(folder.filename().string())) return "anr";
         std::error_code ec;
         if (fs::exists(folder / "crash.txt", ec)) return "crash";
         // a player's "Report a Problem" (Crash.createReport): its own <session>-user<N> folder
         if (fs::exists(folder / "user.txt", ec)) return "user";
+        if (fs::exists(folder / "anr.txt", ec)) return "anr";
         for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
             const std::string name = it->path().filename().string();
             if (name.rfind("hang-", 0) == 0 && name.size() > 9 && name.compare(name.size() - 4, 4, ".txt") == 0) return "hang";
@@ -506,8 +515,9 @@ namespace je_crash_common {
             }
             const int64_t pid = marker.value("pid", int64_t(0));
             const std::string session = marker.value("session", std::string());
-            // another instance sharing this root is still running (a pid reused by us is not)
-            if (pid != self && io::isProcessRunning(pid)) continue;
+            // another instance sharing this root is still running. Another process with its number is not
+            // it: after a restart of the device many old numbers are taken again
+            if (pid != self && io::writerState(pid, marker.value("pid_start", std::string()), sessionTime(session)) != io::WriterState::Gone) continue;
             if (!session.empty() && session.find_first_of("/\\.") == std::string::npos) {
                 const fs::path folder = c.reportsDir / session;
                 std::error_code folderError;
@@ -517,6 +527,7 @@ namespace je_crash_common {
                     options.durability = io::Durability::Cache;
                     io::writeFileAtomic(folder / "session.json", marker.dump(2) + "\n", options);
                 }
+                c.found.insert(session);
                 if (newest.empty() || session > newest) newest = session;
             }
             std::error_code removeError;
@@ -542,14 +553,16 @@ namespace je_crash_common {
     // the hook and the report readers take it themselves.
     void deliverPending(Common& c) {
         crash::ReportHook hook;
+        bool includeAnr = false;
         {
             std::lock_guard<std::mutex> lock(c.mutex);
             hook = c.hook;
+            includeAnr = c.hookAnr;
         }
         if (!hook) return;
         // The public report APIs lock Common too, and a hook can itself call those APIs.
         // Keep the lock only around the once-per-session delivery bookkeeping.
-        for (const ReportInfo& report : crash::pendingReports()) {
+        for (const ReportInfo& report : crash::pendingReports(includeAnr)) {
             {
                 std::lock_guard<std::mutex> lock(c.mutex);
                 if (!c.delivered.insert(report.id).second) continue;
@@ -904,6 +917,8 @@ namespace jasperengine::diag::crash {
         info.id = folder.filename().string();
         info.folder = folder;
         info.kind = je_crash_common::classify(folder);
+        // anr.txt is written last: without it the report is not whole
+        if (info.kind == "anr" && !fs::exists(folder / "anr.txt", ec)) return std::nullopt;
         info.handled = fs::exists(folder / "handled", ec);
         for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code fileError;
@@ -939,6 +954,17 @@ namespace jasperengine::diag::crash {
             std::string note;
             if (const size_t at = text.find("\nnote:\n"); at != std::string::npos) note = text.substr(at + 7);
             info.reason = je_crash_common::userReason(info.category, note);
+            when = je_crash_common::isoTime(je_crash_common::reportValue(text, "time"));
+        } else if (info.kind == "anr") {
+            const std::string text = je_crash_common::readFile(folder / "anr.txt", 64 << 10);
+            info.product = je_crash_common::reportValue(text, "product");
+            info.version = je_crash_common::reportValue(text, "version");
+            const std::string callback = je_crash_common::reportValue(text, "callback");
+            // why it was an ANR; the description says how the process ended, maybe much later
+            std::string description = je_crash_common::reportValue(text, "anr");
+            if (description.empty()) description = je_crash_common::reportValue(text, "description");
+            info.reason = "ANR" + (callback.empty() || callback == "none" ? std::string() : " in " + callback) +
+                (description.empty() ? std::string() : ": " + description);
             when = je_crash_common::isoTime(je_crash_common::reportValue(text, "time"));
         } else {
             nlohmann::json marker = nlohmann::json::parse(je_crash_common::readFile(folder / "session.json", 64 << 10), nullptr, false);
@@ -977,13 +1003,14 @@ namespace jasperengine::diag::crash {
         return out;
     }
 
-    std::vector<ReportInfo> pendingReports() {
+    std::vector<ReportInfo> pendingReports(bool includeAnr) {
         const std::string current = sessionId();
         // this session's own user reports (<session>-user<N>) wait for the next start, when the
         // game's upload either succeeded (handled) or offers them again
         const std::string ownPrefix = current + "-";
         std::vector<ReportInfo> out;
         for (ReportInfo& info : listReports()) {
+            if (info.kind == "anr" && !includeAnr) continue;
             if (info.handled || info.id == current || (!current.empty() && info.id.rfind(ownPrefix, 0) == 0)) continue;
             out.push_back(std::move(info));
         }
@@ -1036,15 +1063,20 @@ namespace jasperengine::diag::crash {
         return info;
     }
 
-    void setReportHook(ReportHook hook) {
+    void setReportHook(ReportHook hook, bool includeAnr) {
         je_crash_common::Common& c = je_crash_common::common();
         bool installed = false;
         {
             std::lock_guard<std::mutex> lock(c.mutex);
             c.hook = std::move(hook);
+            c.hookAnr = includeAnr;
             installed = c.installed;
         }
         if (installed) je_crash_common::deliverPending(c);
+    }
+
+    void deliverPendingReports() {
+        je_crash_common::deliverPending(je_crash_common::common());
     }
 
     bool isDebugCrashMode(std::string_view mode) {
@@ -1303,6 +1335,10 @@ namespace jasperengine::diag::crash {
         return je_crash_common::common().buildId;
     }
 
+    const std::string& product() {
+        return je_crash_common::common().product;
+    }
+
     const char* platformName() {
         static const std::string name = []() {
 #if defined(__EMSCRIPTEN__)
@@ -1338,10 +1374,13 @@ namespace jasperengine::diag::crash {
         std::vector<Folder> folders;
         std::error_code ec;
         const std::string current = je_crash_common::common().session;
+        const std::set<std::string>& found = je_crash_common::common().found;
         for (fs::directory_iterator it(reportsDir, ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code typeError;
             const std::string name = it->path().filename().string();
             if (!it->is_directory(typeError) || je_crash_common::sessionTime(name) == 0) continue;
+            // apart: an ANR's folder never pushes a crash report out (pruneAnrReports)
+            if (anr::isAnrFolder(name)) continue;
             std::error_code existsError;
             folders.push_back({it->path(), name, je_crash_common::folderBytes(it->path()), fs::exists(it->path() / "handled", existsError), je_crash_common::sessionTime(name)});
         }
@@ -1351,7 +1390,7 @@ namespace jasperengine::diag::crash {
         uint64_t total = 0;
         for (size_t i = 0; i < folders.size(); i++) {
             const Folder& folder = folders[i];
-            if (folder.name == current) {
+            if (folder.name == current || found.count(folder.name)) {
                 total += folder.bytes;
                 continue;
             }
@@ -1367,6 +1406,27 @@ namespace jasperengine::diag::crash {
             } else {
                 total += folder.bytes;
             }
+        }
+    }
+
+    void pruneAnrReports(const fs::path& reportsDir) {
+        std::vector<std::string> names;
+        std::error_code ec;
+        for (fs::directory_iterator it(reportsDir, ec), end; !ec && it != end; it.increment(ec)) {
+            const std::string name = it->path().filename().string();
+            if (anr::isAnrFolder(name) && je_crash_common::sessionTime(name) != 0) names.push_back(name);
+        }
+        // half stored, and the system has no record to store it again from: a trace nobody can list must not stay
+        std::erase_if(names, [&reportsDir](const std::string& name) {
+            std::error_code fileError;
+            if (fs::exists(reportsDir / name / "anr.txt", fileError) || fileError) return false;
+            fs::remove_all(reportsDir / name, fileError);
+            return true;
+        });
+        std::sort(names.rbegin(), names.rend());
+        for (size_t i = anr::kMaxReports; i < names.size(); i++) {
+            std::error_code removeError;
+            fs::remove_all(reportsDir / names[i], removeError);
         }
     }
 

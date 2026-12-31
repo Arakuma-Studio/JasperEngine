@@ -386,6 +386,7 @@ FunctionSubscribe<void(bool)> Engine::onFocus;
 FunctionSubscribe<void(bool)> Engine::onVisibilityChanged;
 FunctionSubscribe<void(int)> Engine::onOrientationChanged;
 FunctionSubscribe<void()> Engine::onLowMemory;
+FunctionSubscribe<void()> Engine::onUserDataChanged;
 FunctionSubscribe<void()> Engine::onSafeAreaChanged;
 FunctionSubscribe<void()> Engine::onSceneLoaded;
 FunctionSubscribe<void(int,float,float)> Engine::onTouchStart;
@@ -2142,6 +2143,7 @@ void Engine::removeSubscriptionsByTag(const std::string& substring) {
     onOrientationChanged.removeByTagSubstring(substring);
     onVisibilityChanged.removeByTagSubstring(substring);
     onLowMemory.removeByTagSubstring(substring);
+    onUserDataChanged.removeByTagSubstring(substring);
     onSafeAreaChanged.removeByTagSubstring(substring);
     onSceneLoaded.removeByTagSubstring(substring);
     onBack.removeByTagSubstring(substring);
@@ -2243,6 +2245,7 @@ void Engine::clearAllSubscriptions(bool includeLifecycle) {
         onOrientationChanged.clear();
         onVisibilityChanged.clear();
         onLowMemory.clear();
+        onUserDataChanged.clear();
         onSafeAreaChanged.clear();
     }
     // the input scripts the game ran (a Lua replay, a test's input) end with it; what they held is
@@ -4087,6 +4090,16 @@ void Engine::systemLowMemory(){
     Engine::onLowMemory.call();
     // the response (caches, texture mips, Device.onLowMemory) runs at the next frame's start
     Device::reportLowMemory();
+}
+
+void Engine::systemUserDataChanged(){
+    static bool warned = false;
+    if (!warned){
+        warned = true;
+        Log::warn("The game is open in another tab too, which stored files under data://: this tab has loaded them "
+                  "(Engine.onUserDataChanged). Of a file both tabs write, the last one stored stays; saves are all kept.");
+    }
+    Engine::onUserDataChanged.call();
 }
 
 void Engine::applySimulatedSafeArea(){

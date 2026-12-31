@@ -216,11 +216,14 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   and Meta, ContextMenu and events without a code reach the game as their engine keys.
 - `GATE=web-pointer` (after `WEB_PROJECT=web-pointer tools/build.sh web`) drags mouse presses off a
   canvas smaller than the window (`drags`: trusted CDP mouse events): each release reaches the game
-  once, clamped to the canvas (S93 R2).
+  once, clamped to the canvas (S93 R2). `GATE=web-no-webgl2` runs the same build in a browser that
+  gives no WebGL 2 context: the page says why the game does not start.
 - `GATE=pixel-perfect` (after
-  `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 2 and checks that
+  `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 3 and checks that
   a Pixel Perfect Camera sizes the canvas backing store at its CSS size times `devicePixelRatio` and
-  draws it pixelated (S41 AC13).
+  draws it pixelated (S41 AC13), that `Screen.uiScale` and `Screen.dpi` count the canvas's own pixels with
+  and without the component, and that a Constant Physical Size element keeps its size in CSS pixels;
+  `GATE=pixel-perfect-ratio-1` checks the same size at a ratio of 1.
 
 ### Compiled and prebuilt game builds (MCP, `JASPER_SLOW_BUILD=1`)
 
@@ -595,6 +598,12 @@ continue to fail on any native crash.
 The fixture's Lua logs the Gameplay Journal entry `gate.ready` first, so the pulled report folder
 also holds `journal.txt` with it (`native-crash-journal` checks the same on the desktop:
 `jasperengine-crash-test --mode segv --journal`).
+
+ANR reports: the same APK with `--expect-anr`. The fixture stalls its thread, and a return from the
+home screen and a key press make Android report the ANR: once the game recovers, once the system ends
+it. Two more launches must find each stored once, with its trace and the callback it hung in, and give
+each to the hook once. The rules (limits, no repeats, the summary) are
+`engine/tests/core/diag/AnrReportTest.cpp`, on any host.
 
 ## Gates: per commit, then CI
 

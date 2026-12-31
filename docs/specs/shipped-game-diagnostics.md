@@ -551,3 +551,9 @@ Unit tests: `engine/tests/core/diag/JournalTest.cpp` (new file, suite `Journal`,
   capture's log line reports a real one; 0.04-0.08 ms beyond an 8-12 ms copy. The encode's downscale
   divided per pixel (66 ms on box A); it now finds its column spans once and divides each mean
   through an exact reciprocal, with the same bytes: 36-40 ms (six runs).
+- **R15, R17, R21: kind `anr`** (Android, docs/crash-diagnostics.md "ANR reports"). A folder holding
+  `anr.txt`. Unlike the other kinds it is pending only for a caller that asks (`{anr = true}`): a
+  shipped game's hook that uploads each report's files must not send a system trace after an engine
+  update. Its signature is `anr | <callback>`. It has its own limit (3), outside the 5 folders.
+- **R27** `crash/` is left out of Android's Auto Backup and device transfer, which uploaded the reports
+  without the game asking the player.
