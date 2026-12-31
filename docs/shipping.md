@@ -811,7 +811,7 @@ Windows, Linux and the Web, which show no text. A build then declares it, and on
 | iOS | `NSMicrophoneUsageDescription`, and the session bridge (`plugins/native/ios/JasperEngineMicrophone.m` in the Xcode project): the player links no microphone API of its own |
 | macOS | `NSMicrophoneUsageDescription`, and `com.apple.security.device.audio-input` in the signature's entitlements (the hardened runtime and the App Sandbox give a notarized app silence without it) |
 | Windows, Linux | nothing (Windows' privacy switch can still deny the device: `permission` turns `denied`) |
-| Web | nothing (the browser asks; it needs https or localhost, and `allow="microphone"` on an iframe) |
+| Web | nothing (the browser asks; it needs https or localhost, and `allow="microphone"` on an iframe). **Voice Processing** (Other Settings) decides whether the browser cancels echo, removes noise and evens the volume; off, the sound is unprocessed as on the other platforms. It is on in projects that used the microphone before the setting existed; the editor says so when it builds them for the web |
 
 Without the description a build adds none of these and `Microphone` answers `not_declared`; an
 Android permission list naming `record_audio` without it warns `W-MICROPHONE-UNDECLARED`. A game

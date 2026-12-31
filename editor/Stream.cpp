@@ -3447,6 +3447,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (application.build != defaultApplication.build) applicationNode["build"] = application.build;
         if (application.allowInsecureHttp != defaultApplication.allowInsecureHttp) applicationNode["allowInsecureHttp"] = application.allowInsecureHttp;
         if (!application.microphoneUsageDescription.empty()) applicationNode["microphoneUsageDescription"] = application.microphoneUsageDescription;
+        // never chosen stays unwritten: the project is one from before the setting
+        if (application.microphoneVoiceProcessing) applicationNode["microphoneVoiceProcessing"] = *application.microphoneVoiceProcessing;
         if (applicationNode.size() != 0) root["application"] = applicationNode;
         // a key of the root: an editor from before it keeps what it does not know there, not what is inside
         // `application`, and without it the project would ship as an older one's app
@@ -4731,6 +4733,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         if (applicationNode["build"]) application.build = std::max(1u, YamlNumbers::as<unsigned int>(applicationNode["build"]));
         if (applicationNode["allowInsecureHttp"].IsDefined()) application.allowInsecureHttp = YamlNumbers::as<bool>(applicationNode["allowInsecureHttp"]);
         if (applicationNode["microphoneUsageDescription"]) application.microphoneUsageDescription = applicationNode["microphoneUsageDescription"].as<std::string>();
+        if (applicationNode["microphoneVoiceProcessing"].IsDefined())
+            application.microphoneVoiceProcessing = YamlNumbers::as<bool>(applicationNode["microphoneVoiceProcessing"]);
     }
 
     if (node["web"] && node["web"].IsMap()) {

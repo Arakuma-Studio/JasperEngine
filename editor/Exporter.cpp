@@ -53,6 +53,7 @@
 #include "util/Util.h"
 #include <regex>
 #include "util/NativeExportAndroid.h"
+#include "ProjectNotices.h"
 #include "platform/AndroidPackager.h"
 #include "platform/AndroidIcons.h"
 #include "util/NativePlugins.h"
@@ -1227,6 +1228,7 @@ bool editor::Exporter::prepareBuildProfile() {
     nativePlugins.reset();
     if (!prepareBuildProfileSettings()) return false;
     if (!prepareNativePlugins()) return false;
+    if (project && nativePluginsPlatform() == "web") project->getNotices().raise(*project, "microphone-voice-processing");
     prepareAndroidMinSdk();
     return true;
 }
