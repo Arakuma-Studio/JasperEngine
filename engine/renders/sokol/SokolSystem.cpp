@@ -156,7 +156,7 @@ namespace {
         void setPages(uint64_t bytes){
             limit = bytes;
             const uint64_t most = (uint64_t)std::max(jasperengine_sg_frame_buffer_pages(), 1);
-            ceiling = bytes * std::max<uint64_t>(std::min(most, bytes ? (1ull << 30) / bytes : 1), 1);
+            ceiling = bytes * std::max<uint64_t>(std::min<uint64_t>(most, bytes ? (1ull << 30) / bytes : 1), 1);
             frameRefused = false;
             growthBlocked = 0;
         }
