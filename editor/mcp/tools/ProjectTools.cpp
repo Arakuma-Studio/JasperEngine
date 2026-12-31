@@ -34,6 +34,7 @@
 #include "Generator.h"
 #include "Out.h"
 #include "Project.h"
+#include "ProjectNotices.h"
 #include "audio/AudioMixer.h"
 #include "command/type/DebugSettingsCmd.h"
 #include "DebugSettings.h"
@@ -165,6 +166,16 @@ bool refuseDuringBuild(const CallPtr& call) {
 
 // ------------------------------------------------------------------ summary
 
+// what the last upgrade changed for the project and nobody answered yet, for the user to hear of
+void addProjectNotices(Project* project, Json& data) {
+    std::string next;
+    for (const ProjectNotice* notice : project->getNotices().unanswered(*project)) {
+        data["notices"].push_back({{"id", notice->id}, {"text", notice->text}});
+        next += std::string(next.empty() ? "" : " ") + ProjectNotices::agentText(*notice);
+    }
+    if (!next.empty()) data["next"] = next;
+}
+
 Json projectSummary(McpContext& ctx) {
     Project* project = ctx.project();
     Json data;
@@ -197,6 +208,7 @@ Json projectSummary(McpContext& ctx) {
     data["engine_version"] = JASPERENGINE_EDITOR_VERSION;
     data["platform"] = hostPlatformName();
     data["playing"] = ctx.isPlaying();
+    addProjectNotices(project, data);
     return data;
 }
 
@@ -960,9 +972,38 @@ Setting nativePluginValueSetting(const std::string& plugin, const std::string& v
     return s;
 }
 
+// project_notices.<id>: answers a notice an upgrade raised (editor/ProjectNotices.h)
+Setting projectNoticeSetting(const std::string& id) {
+    Setting s;
+    s.key = "project_notices." + id;
+    s.mcp = true;
+    s.type = "enum";
+    s.values = {"restore", "dismiss"};
+    s.description = "Answers a notice of an upgrade: restore presses its button (undo scope project), dismiss leaves the project as it is.";
+    s.get = [id](SettingsContext& ctx) { return ctx.project()->getNotices().isOpen(*ctx.project(), id) ? Json("open") : Json(); };
+    s.set = [id](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+        ProjectNotices& notices = ctx.project()->getNotices();
+        if (value != "restore" && value != "dismiss") {
+            error = "must be restore or dismiss";
+            return false;
+        }
+        if (!notices.isOpen(*ctx.project(), id)) {
+            error = "the project has no open notice \"" + id + "\"";
+            return false;
+        }
+        if (!apply) return true;
+        return value == "restore" ? notices.restore(*ctx.project(), id) : notices.dismiss(*ctx.project(), id);
+    };
+    return s;
+}
+
 const Setting* findSetting(const std::string& key) {
     for (const Setting& s : settingsTable()) {
         if (s.key == key) return &s;
+    }
+    if (const std::string notices = "project_notices."; key.rfind(notices, 0) == 0 && ProjectNotices::find(key.substr(notices.size()))) {
+        static std::map<std::string, Setting> perNotice;
+        return &perNotice.try_emplace(key, projectNoticeSetting(key.substr(notices.size()))).first->second;
     }
     // native_plugins.<Name>.<VALUE>: a drop-in plugin's per-project value (S103 R21)
     const std::string native = std::string(kNativePluginsKey) + ".";
