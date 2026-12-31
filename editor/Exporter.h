@@ -356,6 +356,10 @@ namespace jasperengine::editor {
         bool shipsScene(uint32_t sceneId) const { return shippedScenes.empty() || shippedScenes.count(sceneId) > 0; }
         // the profile's start scene, else the first it lists; 0 without a Scene List
         uint32_t profileStartScene() const;
+        // the scene the developer chose to start with (the profile's, the build's, the project's; 0: none), and the
+        // one the game starts with: that one, else the first scene the build ships, as game.json falls back to
+        uint32_t chosenStartScene() const;
+        uint32_t shippedStartScene() const;
         // a path under the project, project-relative and generic ("" outside it), for the content filter
         std::string projectRelativeForFilter(const fs::path& absolute) const;
         // the project-relative prefix of a folder's paths ("assets/", "" for the project root)
@@ -873,6 +877,9 @@ namespace jasperengine::editor {
         // S04: a reference of the build's scenes (and the prefabs and materials they use) that
         // resolves to no asset fails the export, listing each one, unless allowMissingAssets
         bool checkMissingAssets();
+        // W-SCENE-UNREADABLE: the build goes on without the scenes whose files cannot be read. False: one the project
+        // has loaded before cannot be read now, without allowMissingAssets
+        bool leaveOutUnreadableScenes(std::string& error);
         // S04: assetmap.bin at the exported assets root, the runtime's GUID <-> path map
         bool writeAssetMap();
         // S95 REQ-24: je-dataassets.json at the exported assets root (the data classes and their
@@ -1017,7 +1024,8 @@ namespace jasperengine::editor {
         // a .woff / .woff2 written as the sfnt it encodes (titlefonts::decodeWebFont), at the same
         // path: players have no web font decoder. False when it is not a web font, or (warned with
         // the decoder's reason) cannot be decoded or written; the caller then copies it as it is
-        static bool shipWebFontDecoded(const std::filesystem::path& source, const std::filesystem::path& destination);
+        static bool shipWebFontDecoded(const std::filesystem::path& source, const std::filesystem::path& destination,
+                                       std::string* problem = nullptr);
         // dialogue-graphs.md R16: a .dialogue written to `destination` as its compiled program
         // (dialogue::Program::cook), which the game reads at `assetPath` without parsing JSON; false
         // with `error` when it does not compile (the caller ships it as it is: the game logs the same)
@@ -1099,10 +1107,11 @@ namespace jasperengine::editor {
         // Access "require", a Development Build (the remote console), Http in the code that ships or a video
         // URL; VIBRATE and ACCESS_NETWORK_STATE for the scripts' System.vibrate and getInternetReachability.
         // `codeDirs` (below `codeRoot`) hold the Lua, HTML UI documents and C++ scripts the build ships. With
-        // `report`, each addition is logged and native plugins without INTERNET are warned about
+        // `report`, each addition is logged; `undeclaredInternet` takes the warning about native plugins without INTERNET
         static std::vector<std::string> androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
                                                                     bool development, const fs::path& codeRoot,
-                                                                    const std::vector<fs::path>& codeDirs, bool report = true);
+                                                                    const std::vector<fs::path>& codeDirs, bool report = true,
+                                                                    std::string* undeclaredInternet = nullptr);
         // Project Settings > Player > Allow Insecure HTTP (plain http://) as every route of a build declares it to the
         // platform: Android's network security config (localhost always; other hosts only when allowed) and Apple's
         // App Transport Security in an Info.plist (local networking, or arbitrary loads when allowed)

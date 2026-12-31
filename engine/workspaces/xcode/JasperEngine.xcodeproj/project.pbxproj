@@ -9714,6 +9714,7 @@
 		545854529600C460E89ABA9F /* CookedTextures.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = CookedTextures.cpp; sourceTree = "<group>"; };
 		54585452428EB97BEE5ABE7A /* CookedTextures.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = CookedTextures.h; sourceTree = "<group>"; };
 		5458545245EC4E4B78AB2446 /* Ktx2.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = Ktx2.cpp; sourceTree = "<group>"; };
+		4A534E47D0AA14D8A9CAE416 /* sokol_image_region.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = sokol_image_region.h; sourceTree = "<group>"; };
 		5458545232AE562A7DC09DF6 /* Ktx2.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = Ktx2.h; sourceTree = "<group>"; };
 		54585452649E3C76E0AEE624 /* MipChain.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = MipChain.cpp; sourceTree = "<group>"; };
 		5458545236E136CC3FB208F8 /* MipChain.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = MipChain.h; sourceTree = "<group>"; };
@@ -14022,6 +14023,7 @@
 				7162FC9A25962A0E0075B97D /* sokol.cpp */,
 				4A534E4725AD97F25CA4382C /* sokol_async.h */,
 				4A534E4706DABB108B748B45 /* sokol_async_impl.h */,
+				4A534E47D0AA14D8A9CAE416 /* sokol_image_region.h */,
 				4A534E4718E1195664730F1C /* sokol_gpu_timer.h */,
 				4A534E4773258A6672E9EEE2 /* sokol_gpu_timer_impl.h */,
 				4A534E472653CC6B20761400 /* sokol_log.h */,

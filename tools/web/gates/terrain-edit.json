@@ -1,15 +1,29 @@
 {
-  "description": "tools/test-projects/terrain-edit (WEB_PROJECT=terrain-edit tools/build.sh web): T1 AC5, TerrainGolden's op sequences on a fixed seed map, hashed in wasm. The digest below is pinned from the native core suite (TerrainGolden.Hashes checks it matches golden/op_hashes.json), so this gate fails when a kernel's bytes differ from x86-64. The canvas only says the engine ran that far.",
+  "description": "tools/test-projects/terrain-edit (WEB_PROJECT=terrain-edit tools/build.sh web): T1 AC5, TerrainGolden's op sequences on a fixed seed map, hashed in wasm. The digest below is pinned from the native core suite (TerrainGolden.Hashes checks it matches golden/op_hashes.json), so this gate fails when a kernel's bytes differ from x86-64. AC37: the canvas is the terrain's green (its linear 0.157, 0.784, 0.353 as sRGB) once an edit of a 4097 x 4097 height map is drawn, the sky's red when it is not. The player quits 40 frames after ready (the edit has arrived by about the 30th), so the page is still while it is captured: software WebGL takes about a third of a second a frame.",
   "rgb": [
-    40,
-    200,
-    90
+    110,
+    229,
+    160
   ],
   "tolerance": 40,
+  "query": [
+    "quit-after=40",
+    "fixed-fps=60",
+    "after-ready"
+  ],
+  "seconds": 45,
+  "capture_timeout": 300,
+  "expect": [
+    "JasperEngine exit code 0"
+  ],
   "isolated": true,
   "console": [
     {
       "text": "[gate] terrain-edit 7dab692baeaa2627",
+      "level": "log"
+    },
+    {
+      "text": "[gate] the edit has arrived",
       "level": "log"
     }
   ]

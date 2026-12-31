@@ -31,8 +31,9 @@ was authored.
 - The CPU map and every surface query see the edit at once.
 - Colliders take it before the next physics step: the edited block of the heightfield is written in place,
   or the shape is built again when the edit covers most of it or leaves its height range.
-- The drawn image goes up whole, at most once a frame, and a map bigger than the frame's budget (2 MB on
-  mobile and web, 8 MB on desktop) every few frames. The last edit always goes up.
+- The GPU takes the squares of 64 x 64 texels an edit touched, once a frame, within the frame's budget (2 MB
+  on mobile and web, 8 MB on desktop). A larger edit arrives over a few frames, and all of it always arrives.
+  A map of any size is edited alike on every platform.
 - Foliage and conforming splines follow at most four times a second during a stroke or a game's edits.
 - A NavMesh is not baked again: `sample_terrain`'s issues report `navmesh_stale` until the next bake.
 
