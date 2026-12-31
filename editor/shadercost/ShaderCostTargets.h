@@ -4,7 +4,8 @@
 #pragma once
 
 // What to measure (docs/specs/S108-shader-cost.md R21, R22): the shader variants a GameObject, a scene or a shader's
-// name stands for, as an Android phone of the measured Device Tier draws them (ShaderCostTier.h). Main thread, over a loaded scene; nothing here compiles.
+// name stands for, as an Android phone of the measured Device Tier draws them (ShaderCostTier.h). Main thread, over a
+// loaded scene; nothing here compiles.
 
 #include "ecs/ComponentFwd.h"
 #include "ecs/Entity.h"
