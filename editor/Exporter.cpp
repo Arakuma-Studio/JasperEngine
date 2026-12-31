@@ -3248,8 +3248,6 @@ bool editor::Exporter::loadAndCookAllScenes() {
 
     editor::getEditorHost().enqueueMainThreadTask([this, &savePromise, &importError]() {
         try {
-            // this export's terrain tiers (T3 R34), which game.json ships, not the last export's
-            project->cook().beginTerrainExport(terrainExportPlatforms());
             std::vector<uint32_t> temporarilyLoaded;
             auto& scenes = project->getScenes();
 
@@ -3273,6 +3271,9 @@ bool editor::Exporter::loadAndCookAllScenes() {
 
             // Every FBX model needs its current import before the cook describes it
             imported = imported && project->models().prepareFbxModelsForExport(importError);
+
+            // this export's terrain tiers (T3 R34), which game.json ships, not the last export's
+            project->cook().beginTerrainExport(terrainExportPlatforms(), project->shaders().prefabTerrainTiers());
 
             // The build is what the editor shows (S98 D2): nothing is saved. A scene or a Prefab
             // Mode stage with unsaved changes ships as it is, and says so
@@ -3305,6 +3306,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 project->shaders().dropDeadForkKeys(shaderKeys);
                 sceneProject.shaderKeys = std::move(shaderKeys);
                 sceneProject.shadowQuality = sceneProject.scene->getShadowQuality();
+                sceneProject.terrainTiers = ProjectCook::getTerrainTiersOf(*sceneProject.scene);
             }
             for (size_t i = 0; imported && i < project->prefabs().getPrefabStageCount(); i++) {
                 PrefabStage* stage = project->prefabs().getPrefabStageAt(i);

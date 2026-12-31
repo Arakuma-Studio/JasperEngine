@@ -141,6 +141,9 @@ namespace jasperengine::editor{
         // the scene's shadow Quality when an export last had it loaded, as shaderKeys are
         // (ProjectShaders::buildAsksForHighShadows)
         ShadowQuality shadowQuality = ShadowQuality::AUTO;
+        // the tiers its Terrains' own Quality asks for (ProjectCook::getTerrainTiersOf), as its file or
+        // an export last had them: the build ships them with the scene closed too
+        uint32_t terrainTiers = 0;
         std::vector<ChildSceneRef> childScenes;
         // Scene Settings > String Tables (content-bundles R48): the .stringtable assets the scene's
         // texts come from, project-relative; a bundle carries its scenes' tables and no others
