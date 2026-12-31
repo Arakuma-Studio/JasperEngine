@@ -33,6 +33,8 @@ def main():
         modes.append("threads")
         if not args.expect_asan:
             modes.append("heap_smash")
+    # the same in the second engine run of the process (Android, the activity made again), on a new main thread
+    modes.extend(["again_segv", "again_stack_overflow"])
     expected = {"segv": signal.SIGSEGV, "abort": signal.SIGABRT, "terminate": signal.SIGABRT,
                 "stack_overflow": signal.SIGSEGV, "worker_segv": signal.SIGSEGV,
                 "worker_stack_overflow": signal.SIGSEGV, "fpe": signal.SIGFPE,
@@ -40,13 +42,15 @@ def main():
                 "threads": signal.SIGSEGV, "heap_smash": signal.SIGABRT}
     if os.name != "nt":
         expected["bus"] = signal.SIGBUS
-    for mode in args.mode or modes + ["hang"]:
+    for name in args.mode or modes + ["hang", "again_hang"]:
+        mode = name.removeprefix("again_")
+        second_run = ["--runs", "2"] if name != mode else []
         with tempfile.TemporaryDirectory(prefix="je-native-crash-") as root:
             env = dict(os.environ, JASPERENGINE_CRASH_REPORT_DIR=root)
             # Let ASan's previous handler print, then die with the original fatal signal.
             env["ASAN_OPTIONS"] = env.get("ASAN_OPTIONS", "") + ":abort_on_error=0:exitcode=77:disable_coredump=1"
             started = datetime.datetime.now(datetime.timezone.utc)
-            result = subprocess.run([str(args.binary.resolve()), "--mode", mode, "--out", root],
+            result = subprocess.run([str(args.binary.resolve()), "--mode", mode, *second_run, "--out", root],
                                     capture_output=True, text=True, timeout=3 if mode.startswith("recursive") else 12, env=env)
             ended = datetime.datetime.now(datetime.timezone.utc)
             files = list(Path(root).glob("reports/*/" + ("hang-001.txt" if mode == "hang" else "crash.txt")))
@@ -141,7 +145,7 @@ def main():
                     if mode in ("segv", "worker_segv", "guard_worker", "concurrent"):
                         assert sum("=>" in line and "debugSegv(" in line for line in named.stdout.splitlines()) == 1, named.stdout
                     assert "debugSegv" in named.stdout or mode not in ("segv", "worker_segv", "guard_worker"), named.stdout
-            print(f"PASS native crash: {mode}")
+            print(f"PASS native crash: {name}")
     return 0
 
 

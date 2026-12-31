@@ -24,6 +24,7 @@ nlohmann::json editor::microphoneReport(const Microphone::Status& status){
     }
     return {{"declared", status.declared},
             {"permission", Microphone::permissionName(status.permission)},
+            {"needs_settings", status.needsSettings},
             {"source", status.source},
             {"recording", status.recording},
             {"seconds", microphoneRounded(status.seconds)},
