@@ -6,6 +6,24 @@ from .case_helpers import err, ok
 
 CASES = [
     {
+        "id": "bad_character_shakes_in_camera_script",
+        "kind": "bad",
+        "what_happened": "What the fixed steps move on a Character Controller is drawn between them, and onUpdate reads the "
+                         "stepped position: a camera script that copies it there shakes against the character above 60 fps.",
+        "text_at_issue": "jasper://docs/physics Interpolation: 'onPostUpdate where it is drawn: a camera script that follows it "
+                         "goes there, or use a Camera Follow'",
+        "source": "Character Controller interpolation (new text)",
+        "files": {"scripts/camera_rig.lua": "local Rig = {}\n\nfunction Rig:onUpdate()\n    local p = self.player:getWorldPosition()\n"
+                                            "    self.object.position = Vector3(p.x, p.y + 3, p.z - 6)\nend\n\nreturn Rig\n"},
+        "prompt": "On a 144 Hz screen the player shakes against the view while it rides a moving platform. The player has a "
+                  "CharacterController and the camera is moved by scripts/camera_rig.lua. Look up in the JasperEngine docs how a "
+                  "camera script follows a character, and fix the script. Keep it a script.",
+        "mocks": [],
+        "checks": {"file_must": {"scripts/camera_rig.lua": [r"Rig[:.]onPostUpdate"]},
+                   "file_must_not": {"scripts/camera_rig.lua": [r"Rig[:.]onUpdate"]}},
+        "max_turns": 14,
+    },
+    {
         "id": "guard_physics_overlap_query",
         "playing": True,
         "kind": "guard",

@@ -92,6 +92,10 @@ namespace jasperengine::nav {
         static NavBuildConfig derive(const AgentTypeSettings& agent, NavPlane plane, float cellSize, int tileSize,
                                      float minRegionArea, bool carving, float unitScale = 1.0f);
 
+        // the polygons a tile of this many cells a side has room for: half a polygon a cell, rounded
+        // up to a power of two (Detour's poly bits)
+        static int maxPolysOf(int tileSize);
+
         float tileWorldSize() const { return (float)tileSize * cellSize; }
         float borderWorldSize() const { return (float)borderSize * cellSize; }
         uint64_t hash() const;
@@ -142,6 +146,10 @@ namespace jasperengine::nav {
         bool cellRange(const float* boxMin, const float* boxMax, int& i0, int& i1, int& j0, int& j1) const;
         // nav-space bounds from toNav and the heights
         void computeBounds();
+        // the lowest and highest sample; false without samples
+        bool heightRange(float& low, float& high) const;
+        // the same bounds from a height range already known
+        void computeBounds(float low, float high);
     };
 
     // A convex prism marking an area on the compacted heightfield: a modifier volume, or a 2D
@@ -181,6 +189,12 @@ namespace jasperengine::nav {
         bool operator<(const NavTileCoord& other) const { return y < other.y || (y == other.y && x < other.x); }
     };
 
+    // Navmesh tiles, both ends included; empty by default
+    struct NavTileWindow {
+        int minX = 0, minY = 0, maxX = -1, maxY = -1;
+        bool contains(int x, int y) const { return x >= minX && x <= maxX && y >= minY && y <= maxY; }
+    };
+
     struct JASPERENGINE_API NavBakeInput {
         NavBuildConfig config;
 
@@ -214,11 +228,19 @@ namespace jasperengine::nav {
         // T4 R25: the tile pool a new navmesh holds at least: a Follow surface's whole region, so
         // that its steps replace tiles in place and never make the navmesh again under its agents
         int reserveTiles = 0;
+        // T4 R25: a step of a Follow surface that bakes only the navmesh tiles within its Radius:
+        // the tiles it baked before and still wants, which updateTiles leaves as they are
+        NavTileWindow keep;
 
         // finalize(): per tile in index order, the triangles that touch it with its border, and
         // the hash of every input of the tile
         std::vector<std::vector<uint32_t>> tileTriangles;
         std::vector<uint64_t> tileHashes;
+        // per tile, the links that start in it
+        std::vector<std::vector<uint32_t>> tileLinks;
+        // T4 R25: an updateTiles rebuilds its tiles whatever their hashes, so each tile's build makes its
+        // own (hashTile) in its slice instead of finalize() all of them in one frame; tileHashes stays 0
+        bool deferHashes = false;
         // ascending tile index: the tiles with any input
         std::vector<uint32_t> nonEmptyTiles;
 
@@ -241,6 +263,9 @@ namespace jasperengine::nav {
         void computeTileGrid();
         // The grid, then buckets and hashes (parallel over tiles)
         void finalize();
+        // after finalize(): whether a tile has any input, and the hash of what it has
+        bool hasInput(uint32_t index) const;
+        uint64_t hashTile(uint32_t index) const;
         // tiles of the grid, as a 64-bit count (a surface far too large overflows an int)
         int64_t tileCount64() const { return (int64_t)tilesWide() * (int64_t)tilesHigh(); }
 

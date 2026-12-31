@@ -165,6 +165,7 @@ namespace jasperengine{
 		static void applyOutputStage();
 
 		static float globalVolume;
+		static double outputOffset;
 
 		// where the listener heard from last frame (the camera that heard), and its velocity this frame
 		Vector3 cameraLastPosition;
@@ -363,6 +364,17 @@ namespace jasperengine{
 		// bus, a limiter's lookahead) and the device's buffering as its backend reports it (none
 		// without a device; the OS's own output latency beyond it is not known). 0 before it opens.
 		static double getOutputLatency();
+		// seconds the system adds after getOutputLatency() before the sound is heard, as it reports
+		// them: iOS (AVAudioSession), Android with AAudio (its timestamps), the web
+		// (AudioContext.outputLatency). A Bluetooth headset's 0.1 to 0.3 s are in it. 0 where the
+		// system does not say (desktops, an older browser) and before the output opens. Android starts
+		// to measure at the first call: 0 until then, for less than a second. It changes with the
+		// headset: read again a few times a second at most
+		static double getSystemLatency();
+		// a player's calibration, seconds (0 by default, negative allowed, within one second):
+		// AudioSource::getPlaybackTime takes it off besides the output latency. The game keeps it
+		static void setOutputOffset(double seconds);
+		static double getOutputOffset();
 		// the output frames from the next mix's start to DSP time `dspTime` (0 for a time passed)
 		static uint32_t getFramesUntilDspTime(double dspTime);
 
@@ -503,7 +515,7 @@ namespace jasperengine{
 		static void onAppResumed();
 		// each frame of the game, paused by the game or not
 		static void updateOutputDevice();
-		// a test's output in place of the device's; nullptr: the device
+		// a test's output in place of the device's, nothing asked of it yet; nullptr: the device
 		static void setOutputDevice(const audio::OutputDevice* device);
 		static void checkActive();
 

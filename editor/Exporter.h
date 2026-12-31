@@ -356,6 +356,10 @@ namespace jasperengine::editor {
         bool shipsScene(uint32_t sceneId) const { return shippedScenes.empty() || shippedScenes.count(sceneId) > 0; }
         // the profile's start scene, else the first it lists; 0 without a Scene List
         uint32_t profileStartScene() const;
+        // the scene the developer chose to start with (the profile's, the build's, the project's; 0: none), and the
+        // one the game starts with: that one, else the first scene the build ships, as game.json falls back to
+        uint32_t chosenStartScene() const;
+        uint32_t shippedStartScene() const;
         // a path under the project, project-relative and generic ("" outside it), for the content filter
         std::string projectRelativeForFilter(const fs::path& absolute) const;
         // the project-relative prefix of a folder's paths ("assets/", "" for the project root)
@@ -364,6 +368,9 @@ namespace jasperengine::editor {
         // (main thread, the asset index ready); "" when nothing excluded is used
         std::string excludedReference() const;
         void warnExcludedLuaRequires(const fs::path& luaRoot);
+        // the build's note of the plugins/native data files copyLua() left out (below the Lua root), and a
+        // W-NATIVE-PLUGIN-DATA for each that a shipped script names in a string
+        void notePluginData(const std::vector<std::string>& files);
         ExportProgress progress;
         mutable std::mutex progressMutex;
         std::atomic<bool> cancelRequested{false};
@@ -434,6 +441,9 @@ namespace jasperengine::editor {
         std::vector<cook::CookedPrefabInfo> cookedPrefabs;
         // the C++ scripts of the build (scene_scripts.cpp), taken while its scenes are loaded
         std::vector<SceneScriptSource> buildCppScripts;
+        // a scene or a script of the build asks for High shadows itself (resolveShaderKeys): the High
+        // filters' variants are cooked for every backend, and game.json says so
+        bool highShadowsAsked = false;
         // content-bundles: what this cook ships when bundles are made (a bundle export, the files of
         // a bundle a player build embeds, the bundles a player build ships): every stage honours it
         // (strippingPlan, shippedScenes, the cooked prefabs, the String Tables, the
@@ -498,6 +508,16 @@ namespace jasperengine::editor {
         std::vector<ModuleEvidence> scriptShaderNeeds;
         // the scenes and prefabs whose components need a module the project's switches turn off
         std::vector<ModuleEvidence> switchedOffContent;
+        // The build keeps the runtime shader compiler for what its shader list cannot be sure of: `where`
+        // draws `what`. Nothing when Runtime Shader Compilation is off or the build has the compiler anyway
+        void keepShaderCompiler(const std::string& where, const std::string& what);
+        // why keepShaderCompiler alone keeps it, "" when it does not
+        std::string shaderCompilerDoubt;
+        // Leaves out a compiler kept for a doubt alone, when no player or engine library of this build has
+        // it (`why`): a doubt never stops a build. False when it was not kept for one
+        bool dropShaderCompiler(const std::string& why);
+        // the note of a compiler kept for a doubt, once the player or the engine library is chosen
+        void noteShaderCompiler();
         // the prebuilt build's player: the smallest installed variant with every needed module
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
@@ -638,6 +658,8 @@ namespace jasperengine::editor {
         bool swapStagingIntoPlace();
         void discardStaging();
         void warn(const std::string& code, const std::string& message);
+        // for the build's report and the Console; a build script that stops on warnings does not stop on it
+        void note(const std::string& message);
         // W-SCRIPT-SHADER-VARIANTS: a compiled game or a source export without the runtime shader
         // compiler, whose scripts can make objects drawn with variants it may not carry
         void warnScriptShaderVariants();
@@ -671,6 +693,8 @@ namespace jasperengine::editor {
         fs::path getExportProjectRoot() const;
         // Canonical directory copyAssets() reads from
         fs::path getAssetsSourceDir() const;
+        // The project's folder as walkTree()'s entries are below it (links resolved, the long form on Windows)
+        fs::path walkedProjectRoot() const;
         static bool shouldSkipExportSupportFile(const fs::path& relativePath);
         static bool isCppHeaderFile(const fs::path& path);
         static bool isCppSourceFile(const fs::path& path);
@@ -703,6 +727,9 @@ namespace jasperengine::editor {
         // the project); Always Include Modules keeps no other (ModuleUsageDetector::alwaysIncluded)
         static std::vector<std::string> settingsModules(const Project& settings, const Project& project);
     private:
+        // a file of plugins/native that is no Lua script: the platform projects take it, never the game's
+        // content (its Lua mocks ship with the other scripts); absolute and projectRoot in one form
+        static bool isNativePluginData(const fs::path& absolute, const fs::path& projectRoot);
         // the per-file rules of the lua tree's walk (shipsProjectFile asks them too)
         static bool luaTreeTakes(const fs::path& absolute, const fs::path& relPath, const fs::path& projectRoot,
                                  bool luaRootIsProjectRoot, bool luaRootIsAssetsRoot);
@@ -745,6 +772,8 @@ namespace jasperengine::editor {
         fs::path prebuiltEngineDir;
         std::vector<std::string> prebuiltModules;
         bool selectEngineLibrary();
+        // EngineLibrary::select; again without a compiler kept for a doubt alone when none has it (`request` too)
+        EngineLibrarySelection selectLibrary(EngineLibraryRequest& request, const EngineLibraryEnvironment& environment);
         // the selection's archive installed (a libs dir's zip, or downloaded with progress and cancel)
         bool installEngineLibrary(EngineLibrarySelection& selection, const EngineLibraryEnvironment& environment, std::string& error);
         // R9: a source export's iOS Xcode project links the archive when the Xcode rule holds
@@ -764,6 +793,10 @@ namespace jasperengine::editor {
         // Test hook (JASPER_TEST_EXPORT_HOLD=<path>): waits before the scenes are read while <path> exists
         void holdForTest();
         bool loadAndCookAllScenes();
+        // UI that is on the project's canvas and not on a 20:9, 16:9 or 4:3 screen (util/ScreenShapes.h):
+        // one line per scene, W-UI-SCREEN-SHAPES where the target's
+        // players will meet it and a note elsewhere. Main thread, the scenes loaded
+        void warnScreenShapes();
         // its first step: returns once `waiting` (reloads waiting for their model cook) is 0, or on cancel
         void waitForModelCooks(const std::function<int()>& waiting);
         bool waitForAssetIdentities();
@@ -814,7 +847,9 @@ namespace jasperengine::editor {
         using TreeVisitor = std::function<TreeStep(const fs::directory_entry& entry, const fs::path& relPath, bool isDirectory, const fs::path& real)>;
         // A tree as the editor reaches it (S68 R1, R2): each folder listed, a link of any kind entered
         // as a folder under its own name, so relPath (never canonicalized) is the path a scene or
-        // script reads the file by; real is where the entry is on disk. A link to a folder that holds
+        // script reads the file by; real is where the entry is on disk. entry's path is for the file
+        // system: on Windows the long form (exportfiles::longPath), which is below the long form of a
+        // folder only and opens no name with a '/' in it. A link to a folder that holds
         // it (it would hold itself) is left out with a warning. ec: the root could not be listed.
         // A folder that cannot be read for permission is left out with W-UNREADABLE-FOLDER; any other
         // listing error stops the walk, ec set and the folder in treeListFailure.
@@ -834,11 +869,6 @@ namespace jasperengine::editor {
         // S98 REQ-9, REQ-12: the plan on the main thread, then the FBX files it ships imported
         // (their linked textures ship with them); fails naming an FBX that cannot be imported
         bool planAssetStripping();
-        // A Terrain World whose tiles the target's runtime refuses fails the export when a shipped scene
-        // or prefab uses it; one nothing uses, or a source export's, is warned about
-        bool checkTerrainWorldTileSize(const fs::path& folder, const std::string& assetsRelative);
-        // whether a cooked scene or prefab of this build names an asset
-        bool cookedContentNames(const std::string& assetsRelative) const;
         // W-ASSET-NAME-SPELLING: what the cooked scenes, scripts and documents name in the wrong letter case
         void warnAssetNameSpelling();
         // whether the plan leaves a project-relative file out (recorded once, with its bytes)
@@ -846,6 +876,8 @@ namespace jasperengine::editor {
         // W-LEFT-OUT-REFERENCE: what ships under `shippedAssets` or in the cooked scenes and names a file
         // Asset Stripping left out
         void warnLeftOutReferences(const fs::path& shippedAssets);
+        // W-TEXTURE-SIZE for the vertex animations and skins a build for Android or the web ships
+        void warnAnimationTexturesOverDeviceLimit(const fs::path& shippedAssets);
         // .vert and .frag, and .glsl includes when the game compiles shaders at runtime: what
         // copyCustomShaderSources() ships and copyAssets() leaves to it (S98 REQ-11)
         static bool isShippedShaderSource(const fs::path& path, bool runtimeShaders);
@@ -864,6 +896,9 @@ namespace jasperengine::editor {
         // S04: a reference of the build's scenes (and the prefabs and materials they use) that
         // resolves to no asset fails the export, listing each one, unless allowMissingAssets
         bool checkMissingAssets();
+        // W-SCENE-UNREADABLE: the build goes on without the scenes whose files cannot be read. False: one the project
+        // has loaded before cannot be read now, without allowMissingAssets
+        bool leaveOutUnreadableScenes(std::string& error);
         // S04: assetmap.bin at the exported assets root, the runtime's GUID <-> path map
         bool writeAssetMap();
         // S95 REQ-24: je-dataassets.json at the exported assets root (the data classes and their
@@ -1008,7 +1043,8 @@ namespace jasperengine::editor {
         // a .woff / .woff2 written as the sfnt it encodes (titlefonts::decodeWebFont), at the same
         // path: players have no web font decoder. False when it is not a web font, or (warned with
         // the decoder's reason) cannot be decoded or written; the caller then copies it as it is
-        static bool shipWebFontDecoded(const std::filesystem::path& source, const std::filesystem::path& destination);
+        static bool shipWebFontDecoded(const std::filesystem::path& source, const std::filesystem::path& destination,
+                                       std::string* problem = nullptr);
         // dialogue-graphs.md R16: a .dialogue written to `destination` as its compiled program
         // (dialogue::Program::cook), which the game reads at `assetPath` without parsing JSON; false
         // with `error` when it does not compile (the caller ships it as it is: the game logs the same)
@@ -1090,10 +1126,11 @@ namespace jasperengine::editor {
         // Access "require", a Development Build (the remote console), Http in the code that ships or a video
         // URL; VIBRATE and ACCESS_NETWORK_STATE for the scripts' System.vibrate and getInternetReachability.
         // `codeDirs` (below `codeRoot`) hold the Lua, HTML UI documents and C++ scripts the build ships. With
-        // `report`, each addition is logged and native plugins without INTERNET are warned about
+        // `report`, each addition is logged; `undeclaredInternet` takes the warning about native plugins without INTERNET
         static std::vector<std::string> androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
                                                                     bool development, const fs::path& codeRoot,
-                                                                    const std::vector<fs::path>& codeDirs, bool report = true);
+                                                                    const std::vector<fs::path>& codeDirs, bool report = true,
+                                                                    std::string* undeclaredInternet = nullptr);
         // Project Settings > Player > Allow Insecure HTTP (plain http://) as every route of a build declares it to the
         // platform: Android's network security config (localhost always; other hosts only when allowed) and Apple's
         // App Transport Security in an Info.plist (local networking, or arbitrary loads when allowed)

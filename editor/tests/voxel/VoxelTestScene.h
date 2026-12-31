@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace jasperengine::editor::voxeltest {
 
@@ -54,6 +55,29 @@ namespace jasperengine::editor::voxeltest {
         return {op};
     }
 
+    // noise in every block, which no codec makes smaller: 16 KiB each in a file
+    inline void fillWithNoise(voxel::Store& store) {
+        uint32_t random = 1;
+        std::vector<int16_t> sdf(voxel::BLOCK_SAMPLES);
+        std::vector<uint16_t> material(voxel::BLOCK_SAMPLES);
+        const voxel::Int3 size = store.desc().dimensions;
+        for (int z = 0; z < size.z / voxel::BLOCK_SIZE; z++) {
+            for (int y = 0; y < size.y / voxel::BLOCK_SIZE; y++) {
+                for (int x = 0; x < size.x / voxel::BLOCK_SIZE; x++) {
+                    for (int i = 0; i < voxel::BLOCK_SAMPLES; i++) {
+                        random = random * 1664525u + 1013904223u;
+                        sdf[i] = static_cast<int16_t>(random >> 16);
+                        material[i] = static_cast<uint16_t>(random >> 8);
+                    }
+                    voxel::BlockContent content;
+                    content.data = voxel::BlockData::create(sdf.data(), material.data());
+                    store.writeBlock(voxel::BlockKey{0, x, y, z}, content);
+                }
+            }
+        }
+        store.bumpVersion();
+    }
+
     // what the editor's Platform says of a project: relative asset paths are below its assets folder
     class ProjectAssetsSystem : public System {
     public:
@@ -73,7 +97,8 @@ namespace jasperengine::editor::voxeltest {
         std::shared_ptr<VoxelSystem> system;
         std::shared_ptr<VoxelAsset> asset;
         Entity owner = NULL_ENTITY;
-        const std::string assetPath = "voxels/cave.voxelvolume";
+        // the next addVolume's
+        std::string assetPath = "voxels/cave.voxelvolume";
 
         void SetUp() override {
             // a level below the scratch directory: a project directly in the temp directory is the

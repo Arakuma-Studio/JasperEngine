@@ -52,7 +52,8 @@ def runs(result):
 class Rules(unittest.TestCase):
     def test_lint_only_workflows_and_advisory_throttling_and_push_trim(self):
         # Non-ci.yml workflows plan lint alone (not the full .github/ fallback)
-        for wf in (".github/workflows/nightly.yml", ".github/workflows/build-release.yml", ".github/workflows/images.yml"):
+        for wf in (".github/workflows/nightly.yml", ".github/workflows/build-release.yml", ".github/workflows/images.yml",
+                   ".github/workflows/cache-seeds.yml"):
             r = decide("pull_request", plan([wf], builds=()), advisory=ADVISORY)
             self.assertEqual(runs(r), {"changes", "lint"}, wf)
             rq = decide("merge_group", plan([wf], builds=()), advisory=ADVISORY)
@@ -1161,7 +1162,7 @@ class Routing(unittest.TestCase):
         runs_on, notes = route(state())
         self.assertEqual(overflowed(runs_on), {"macos": "je-mac", "ios": "je-mac", "linux": "je-linux",
                                                "windows-engine-d3d11": "je-win"})
-        self.assertEqual((runs_on["windows-editor"], runs_on["mcp-1"]), ("windows-latest", "ubuntu-latest"))
+        self.assertEqual((runs_on["windows-editor"], runs_on["mcp-1"]), ("windows-2022", "ubuntu-latest"))
         # only the saturated OS
         self.assertEqual(overflowed(route(state(saturated=("macos",)))[0]), {"macos": "je-mac", "ios": "je-mac"})
         # the next job of its list when the best one is not planned
@@ -1493,7 +1494,7 @@ class Namespace(unittest.TestCase):
                                                             "linux": {"down": False}})
         runs_on, notes = route(st, namespace="on", jobs=EVERY_JOB)
         self.assertEqual(set(on_namespace(runs_on).values()), {"linux", "macos"})
-        self.assertEqual(runs_on["windows-editor"], "windows-latest")
+        self.assertEqual(runs_on["windows-editor"], "windows-2022")
         # GitHub's, or an overflow runner while those are saturated
         self.assertEqual(runs_on["windows-engine-d3d11"], "je-win")
         self.assertTrue(any("namespace windows: GitHub's runners (a job waited 10 min" in n for n in notes), notes)
@@ -1620,8 +1621,8 @@ class WorkflowRunners(unittest.TestCase):
                 # a release job has no cache volume but its own (RELEASE_OWN_CACHE); a nightly job's is its own
                 # or a CI lane's it never commits
                 tags = [l for l in labels if l.startswith("nscloud-cache-tag-")]
-                if job in pl.NIGHTLY_CI_CACHE:
-                    self.assertEqual(tags, [f"nscloud-cache-tag-jasperengine-{pl.NIGHTLY_CI_CACHE[job]}"], job)
+                if job in pl.NIGHTLY_CI_CACHE or job in pl.SEED_CACHE:
+                    self.assertEqual(tags, [f"nscloud-cache-tag-jasperengine-{(pl.NIGHTLY_CI_CACHE | pl.SEED_CACHE)[job]}"], job)
                     self.assertIn("nscloud-cache-exp-do-not-commit", labels, job)
                 elif job in pl.NIGHTLY_OWN_CACHE + pl.RELEASE_OWN_CACHE:
                     self.assertEqual(tags, [f"nscloud-cache-tag-jasperengine-{job}"], job)
@@ -1642,7 +1643,7 @@ class WorkflowRunners(unittest.TestCase):
         for workflow, (path, producer) in {"nightly": (".github/workflows/nightly.yml", "runners"),
                                            "build-release": (".github/workflows/build-release.yml", "check-inputs")}.items():
             text = (root / path).read_text()
-            read = dict(re.findall(r"fromJSON\(needs\." + producer + r"\.outputs\.runs_on\)\['([a-z0-9-]+)'\] \|\| '([a-z-]+)'", text))
+            read = dict(re.findall(r"fromJSON\(needs\." + producer + r"\.outputs\.runs_on\)\['([a-z0-9-]+)'\] \|\| '([a-z0-9-]+)'", text))
             # a matrix's entries by their own keys
             for name, entries in workflow_jobs(text).items():
                 for entry in entries:
@@ -1681,7 +1682,7 @@ def workflow_jobs(text: str) -> dict[str, list[dict]]:
     starts = [(m.start(), m.group(1)) for m in re.finditer(r"\n  ([A-Za-z0-9_-]+):\n", body)]
     for (start, name), (end, _) in zip(starts, [*starts[1:], (len(body), "")]):
         block = body[start:end]
-        routed = re.search(r"runs-on: \$\{\{ fromJSON\(needs\.[a-z-]+\.outputs\.runs_on\)\[(.+?)\] \|\| '([a-z-]+)' \}\}", block)
+        routed = re.search(r"runs-on: \$\{\{ fromJSON\(needs\.[a-z-]+\.outputs\.runs_on\)\[(.+?)\] \|\| '([a-z0-9-]+)' \}\}", block)
         literal = re.fullmatch(r"'([a-z0-9-]+)'", routed.group(1)) if routed else None
         entries = [{}]
         if routed and not literal:
@@ -1792,6 +1793,57 @@ class NightlyCaches(unittest.TestCase):
                 continue
             self.assertEqual(inputs is not None, routed, (name, entry["key"]))
         self.assertNotIn("ccache", workflow_jobs(self.nightly)["mcp"][0]["block"].replace("no ccache entry", ""))
+
+
+class CacheSeeds(unittest.TestCase):
+    """cache-seeds.yml: the lanes no run on main saves an Actions-cache entry of. A fork's pull request found none
+    and compiled web, android, linux-project, linux-clang, asan and smoke cold (run 52786538108, 2026-12-30)."""
+
+    root = HERE.parent.parent
+    text = (root / ".github/workflows/cache-seeds.yml").read_text()
+    ci = (root / pl.WORKFLOW).read_text()
+
+    def caps(self, name):
+        return json.loads(re.search(name + r": \$\{\{ fromJSON\('(\{.+?\})'\)\[matrix\.lane\]", self.text).group(1))
+
+    def test_each_seed_has_the_key_and_the_caps_of_its_lane(self):
+        lanes = re.search(r"^        lane: \[(.+)\]$", self.text, re.M).group(1).split(", ")
+        self.assertEqual({f"seed-{lane}": lane for lane in lanes}, pl.SEED_CACHE)
+        self.assertEqual(set(self.caps("max-size")), set(lanes))
+        for lane in lanes:
+            part = lane.partition("-")[2]
+            where = {"asan": "asan-${{ matrix.suite }}", "windows": "windows-${{ matrix.part }}"}.get(lane.partition("-")[0], lane)
+            at = self.ci.index(f"          lane: {where}\n")
+            for name in ("max-size", "volume-max-size"):
+                value = re.search(rf"^          {name}: (.+)$", self.ci[at:], re.M).group(1)
+                if lane.startswith("asan-"):
+                    value = re.search(r"'core' && '(.+?)' \|\| '(.+?)'", value).group(1 if part == "core" else 2)
+                elif lane.startswith("windows-"):
+                    value = json.loads(re.search(r"'(\{.+\})'", value).group(1))[part]
+                self.assertEqual(self.caps(name)[lane], value, (lane, name))
+            # the image whose tag the lane's key holds
+            if not lane.startswith("windows-"):
+                target = re.findall(r"^          target: (\S+)$", self.ci[:at], re.M)[-1]
+                self.assertEqual(lane if lane in ("web", "android") else "linux", target, lane)
+
+    def test_a_job_runs_where_the_volume_is(self):
+        self.assertIn("runs-on: ${{ fromJSON(needs.runners.outputs.runs_on)[format('seed-{0}', matrix.lane)] }}", self.text)
+        self.assertIn("          workflow: cache-seeds\n          namespace: ${{ vars.NAMESPACE_RUNNERS }}", self.text)
+
+    def test_windows_objects_are_found_on_githubs_runner(self):
+        # the same Visual C++ as Namespace's (windows-latest: 14.52, no object of a volume), and a compiler check
+        # that is not cl.exe's time, which is the image's own
+        self.assertIn("windows-2022", pl.NAMESPACE_MACHINE["windows"])
+        self.assertEqual(pl.HOSTED["windows"], "windows-2022")
+        restore = (self.root / ".github/actions/ccache-restore/action.yml").read_text()
+        self.assertIn('[[ "$RUNNER_OS" != Windows ]] || echo "CCACHE_COMPILERCHECK=string:$toolchain" >> "$GITHUB_ENV"', restore)
+
+    def test_only_mains_code_and_no_commit(self):
+        self.assertNotIn("pull_request", self.text)
+        self.assertIn("github.ref == 'refs/heads/main'", self.text)
+        for trigger in ("schedule", "workflow_dispatch"):
+            for job, labels in pl.route(pl.WORKFLOW_JOBS["cache-seeds"], state(), NOW, trigger, "", REPO, 1, namespace="on")[0].items():
+                self.assertIn("nscloud-cache-exp-do-not-commit", labels, job)
 
 
 class ReleaseCaches(unittest.TestCase):

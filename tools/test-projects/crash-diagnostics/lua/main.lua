@@ -3,9 +3,9 @@ Log.print("[gate] crash diagnostics: last session abnormal " .. tostring(Crash.l
 Log.print("[gate] crash diagnostics: pending reports " .. #Crash.getPendingReports())
 Crash.setTag("level", "crash-diagnostics")
 Crash.setReportHook(function(report)
-    Log.print("[gate] crash diagnostics: hook got " .. report.kind .. " " .. report.id)
+    Log.print("[gate] crash diagnostics: hook got " .. report.kind .. " " .. report.id .. ": " .. report.reason)
     return true
-end)
+end, {anr = true})   -- Android's ANR reports too
 
 -- the Gameplay Journal lands in the crash report (journal.txt, or the web's report.journal)
 Journal.log("gate.ready", {project = "crash-diagnostics"})

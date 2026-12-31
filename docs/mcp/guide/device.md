@@ -8,7 +8,9 @@ The full reference is `docs/device-tiers.md`. This page is what an agent needs t
   (`engine/core/device/gpu_tiers.json`): PCI ids, then the longest contained name, then a family
   pattern, then a vendor default, else a heuristic from memory and cores. The result is a tier,
   Low, Medium, High or Ultra, and a one-line reason.
-- A player applies that tier's overrides (Project Settings > Quality > Device Tiers).
+- A player applies that tier's overrides (Project Settings > Quality > Device Tiers). By default there
+  are none, and heat changes nothing. For the usual cuts on weak and hot devices set
+  `quality.device_preset` `recommended`, then change the cells that need it.
 - **The editor applies none by itself**: in edit mode and in Play without a simulation, the project's
   values render. `get_device_info` still reports what this machine detects.
 - A tier only lowers quality. Its cells cap the project's or the scene's value; an empty cell
@@ -18,7 +20,7 @@ The full reference is `docs/device-tiers.md`. This page is what an agent needs t
 
 - `get_device_info`: `gpu`, `backend`, `vendor`, `memory_mb`, `cores`, `detected_tier`, `rule`
   (`device`, `name`, `family`, `vendor`, `heuristic`), `reason`, `tier`, `tier_applied`,
-  `tier_source` (`none`, `simulated`, `set`, `detected`), `platform` (the family whose table
+  `tier_source` (`none`, `simulated`, `forced`, `simulated_phone`, `set`, `detected`), `platform` (the family whose table
   applies), `quality_platform` (the platform whose quality defaults apply), `thermal_state`, `thermal_response`, `thermal_response_enabled`, `recovery_seconds`,
   `low_memory_warnings`, `texture_mip_drop`, `applied_overrides` (`{setting, value | factor |
   extra_mips, source: tier | thermal | memory}`), `lod_bias`, `shadow_lod_bias`, `upload_budget_mb`,
@@ -26,7 +28,8 @@ The full reference is `docs/device-tiers.md`. This page is what an agent needs t
   forced_on}`), `quirks_forced_off`. GPU quirks are driver workarounds that change how a frame is made,
   never what it shows; force one with `JASPERENGINE_GPU_QUIRKS=<name>:on|off` (an editor's environment)
   or a player's `--gpu-quirk`.
-- `set_device_simulation`: `tier` (`auto` applies none), `platform` (`windows`, `macos`,
+- `set_device_simulation`: `tier` (`auto`: the project's `quality.forced_tier` of the platform, else the
+  simulated phone's, else none), `platform` (`windows`, `macos`,
   `linux`, `android`, `ios`, `web`; `auto` is the simulated phone's, else this computer's; `desktop` is this
   computer, `mobile` the simulated phone's, else `android`), `thermal_state` (`device` is the machine's). It is
   an editor preference (not undoable), applied in Play. While playing it replies with
@@ -41,20 +44,23 @@ Automatic, fog and clouds, foliage, terrain layers, Mobile PBR Tier, HTML UI MSA
 
 | Key | Value |
 |---|---|
+| `quality.device_preset` | `off` (default: every cell empty, no thermal response, no mip on low memory) or `recommended` (fills the empty cells of Low and Medium on every family, thermal response on for mobile, `quality.low_memory_mips` 1; cells already set stay); reads `custom` otherwise |
 | `quality.device_tiers.<desktop|mobile|web>.<low|medium|high|ultra>` | object of cells, merged in; `null` inherits |
 | `quality.lod_bias`, `quality.shadow_lod_bias` | 0.05..8, default 1 |
-| `quality.thermal_response.<family>` | bool; default on for mobile only |
+| `quality.thermal_response.<family>` | bool; default off |
+| `project_notices.<id>` | answers a notice of an upgrade (`notices` in `editor_status`, `open_project`) once the user chose: `restore` presses its button, `dismiss` leaves the project as it is |
+| `quality.low_memory_mips` | 0..2, default 0: mips streamed textures give up at most after low-memory warnings |
 | `graphics.upload_budget_mb.<family>` | 1..1024 MB; 32 desktop, 8 mobile, 6 web |
 
 Cells: `render_scale` (0.5..1), `msaa_samples` (1, 2, 4), `shadow_quality` (`low`..`ultra`),
 `shadow_distance` (m), `lod_bias`, `shadow_lod_bias` (factors), `lit_quality` (`standard`, `high`),
 `texture_quality` (mips dropped, 0..3), `bloom`, `ssao`, `volumetrics` (`false` turns off; `true` is
 refused), `target_frame_rate`, `max_pixel_lights`, `particle_budget`, `cavity_samples` (4, 8, 16:
-caps Cavity's World samples), `max_decals` (1..4096: caps the runtime decals' pool, 64 on Low).
+caps Cavity's World samples), `max_decals` (1..4096: caps the runtime decals' pool).
 
 For CORTAO, `ssao_quality` caps the scene's request at `low`, `medium` or `high`
-(8, 12 or 16 samples, reported as 0, 1 or 2 in `applied_overrides`). Low defaults to
-`low` and Medium to `medium`. Low also sets `ssao:false`, disabling Classic and CORTAO.
+(8, 12 or 16 samples, reported as 0, 1 or 2 in `applied_overrides`). The preset sets
+`low` on Low and `medium` on Medium. On Low it also sets `ssao:false`, disabling Classic and CORTAO.
 To allow CORTAO at 8 samples on mobile Low, inherit `ssao` and keep that cap.
 
 ```json
@@ -73,10 +79,9 @@ Check what ran with `get_render_stats {view:"game"}` under `ssao` (`jasper://doc
 5. `screenshot {view: "game"}`; change the tier and compare
 6. `play {action: "stop"}` ends the simulation (the toolbar keeps it for the next Play)
 
-Thermal: `set_device_simulation {thermal_state: "serious"}` on mobile lowers the render scale by 20%
+Thermal: with `quality.thermal_response.<family>` on, `set_device_simulation {thermal_state: "serious"}` lowers the render scale by 20%
 and caps the frame rate at 30; `critical` adds the tier below's shadow and post-processing cells.
-Going back to `nominal` recovers one state per 30 s (`recovery_seconds`). On desktop and web the
-response is off unless `quality.thermal_response.<family>` turns it on.
+Going back to `nominal` recovers one state per 30 s (`recovery_seconds`).
 
 ## Lua
 

@@ -7417,6 +7417,23 @@
   {
    "display_name": "Camera",
    "enum_options": {
+    "fovAxis": [
+     [
+      0,
+      "vertical",
+      "Vertical"
+     ],
+     [
+      1,
+      "horizontal",
+      "Horizontal"
+     ],
+     [
+      2,
+      "both",
+      "Both Visible"
+     ]
+    ],
     "framebufferFilter": [
      [
       0,
@@ -7487,6 +7504,7 @@
     "depthTest",
     "enabled",
     "farClip",
+    "fovAxis",
     "framebufferFilter",
     "framebufferHeight",
     "framebufferWidth",
@@ -7542,6 +7560,11 @@
     ],
     "far": [
      2,
+     2,
+     true
+    ],
+    "fovAxis": [
+     13,
      2,
      true
     ],
@@ -7679,6 +7702,11 @@
     ],
     "far": [
      2,
+     2,
+     true
+    ],
+    "fovAxis": [
+     13,
      2,
      true
     ],
@@ -15941,7 +15969,30 @@
   },
   {
    "display_name": "Character Controller 2D",
-   "enum_options": {},
+   "enum_options": {
+    "interpolation": [
+     [
+      0,
+      "scene",
+      "Scene"
+     ],
+     [
+      1,
+      "none",
+      "None"
+     ],
+     [
+      2,
+      "interpolate",
+      "Interpolate"
+     ],
+     [
+      3,
+      "extrapolate",
+      "Extrapolate"
+     ]
+    ]
+   },
    "has_enabled": true,
    "icon": "ef9594",
    "key": "charactercontroller2d",
@@ -15951,6 +16002,7 @@
     "center",
     "enabled",
     "height",
+    "interpolation",
     "maskBits",
     "mass",
     "minMoveDistance",
@@ -15981,6 +16033,11 @@
     ],
     "height": [
      2,
+     0,
+     true
+    ],
+    "interpolation": [
+     13,
      0,
      true
     ],
@@ -16051,6 +16108,11 @@
      0,
      true
     ],
+    "interpolation": [
+     13,
+     0,
+     true
+    ],
     "mass": [
      2,
      0,
@@ -16104,7 +16166,30 @@
   },
   {
    "display_name": "Character Controller",
-   "enum_options": {},
+   "enum_options": {
+    "interpolation": [
+     [
+      0,
+      "scene",
+      "Scene"
+     ],
+     [
+      1,
+      "none",
+      "None"
+     ],
+     [
+      2,
+      "interpolate",
+      "Interpolate"
+     ],
+     [
+      3,
+      "extrapolate",
+      "Extrapolate"
+     ]
+    ]
+   },
    "has_enabled": true,
    "icon": "ef9594",
    "key": "charactercontroller",
@@ -16118,6 +16203,7 @@
     "enhancedEdgeRemoval",
     "height",
     "inheritPlatformYaw",
+    "interpolation",
     "maskBits",
     "mass",
     "minMoveDistance",
@@ -16169,6 +16255,11 @@
     ],
     "inheritPlatformYaw": [
      0,
+     0,
+     true
+    ],
+    "interpolation": [
+     13,
      0,
      true
     ],
@@ -16261,6 +16352,11 @@
     ],
     "inheritPlatformYaw": [
      0,
+     0,
+     true
+    ],
+    "interpolation": [
+     13,
      0,
      true
     ],
@@ -26737,6 +26833,7 @@
     "hysteresis",
     "reducedRateDistance",
     "reducedUpdateInterval",
+    "reducedUpdateSeconds",
     "simulateWhenVisible",
     "simulationDistance"
    ],
@@ -26794,6 +26891,11 @@
     ],
     "reducedUpdateInterval": [
      8,
+     0,
+     true
+    ],
+    "reducedUpdateSeconds": [
+     2,
      0,
      true
     ],
@@ -26866,6 +26968,11 @@
     ],
     "reducedUpdateInterval": [
      8,
+     0,
+     true
+    ],
+    "reducedUpdateSeconds": [
+     2,
      0,
      true
     ],
@@ -30834,6 +30941,11 @@
     2,
     true
    ],
+   "fovAxis": [
+    13,
+    2,
+    true
+   ],
    "framebufferFilter": [
     13,
     0,
@@ -31199,6 +31311,11 @@
     0,
     true
    ],
+   "interpolation": [
+    13,
+    0,
+    true
+   ],
    "mass": [
     2,
     0,
@@ -31283,6 +31400,11 @@
    ],
    "inheritPlatformYaw": [
     0,
+    0,
+    true
+   ],
+   "interpolation": [
+    13,
     0,
     true
    ],
@@ -36986,6 +37108,11 @@
    ],
    "reducedUpdateInterval": [
     8,
+    0,
+    true
+   ],
+   "reducedUpdateSeconds": [
+    2,
     0,
     true
    ],

@@ -11,6 +11,7 @@
 #include "cli/ProceduralMaterialCommand.h"
 #include "cli/TestCommand.h"
 #include "cli/ShippingCommands.h"
+#include "cli/ShaderCostCommand.h"
 #include "cli/ToolchainsCommand.h"
 #include "hub/ProjectHubWindow.h"
 #include "mcp/McpLaunch.h"
@@ -18,6 +19,7 @@
 #include "tilemap/TilesetEdit.h"
 #include "titleart/fonts/WebFontDecode.h"
 #include "titleart/library/TitleLibraryCli.h"
+#include "util/ConsoleLauncher.h"
 #include "util/EditorDiagnostics.h"
 #include "util/ShellEnv.h"
 #include "util/TextEncoding.h"
@@ -125,6 +127,10 @@ int runEditor(int argc, char* argv[]) {
     // S102/S103: the pinned toolchains and the vendor ones native builds need
     if (argc >= 2 && std::strcmp(argv[1], "toolchains") == 0) {
         return editor::ToolchainsCommand::run(argc - 1, argv + 1, argv[0]);
+    }
+    // S108: Arm's Mali Offline Compiler, which the user installs
+    if (argc >= 2 && std::strcmp(argv[1], "shader-cost") == 0) {
+        return editor::ShaderCostCommand::run(argc - 1, argv + 1, argv[0]);
     }
     if (argc >= 2 && std::strcmp(argv[1], "publish") == 0) {
         return editor::ShippingCommands::runPublish(argc - 1, argv + 1, argv[0]);
@@ -304,6 +310,8 @@ bool takeHubFlags(std::vector<char*>& args) {
 }
 
 int main(int argc, char* argv[]) {
+    // before anything is printed or started
+    editor::joinLauncherConsole();
     // Windows before 10 1903 ignores the UTF-8 code page of the manifest: every narrow path would
     // be in the ANSI code page there, so the editor does not start (games still run)
     if (!editor::TextEncoding::checkWindowsCodePage()) {

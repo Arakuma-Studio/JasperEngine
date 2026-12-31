@@ -123,6 +123,14 @@ void editor::Exporter::warn(const std::string& code, const std::string& message)
     Out::warning("%s: %s", code.c_str(), message.c_str());
 }
 
+void editor::Exporter::note(const std::string& message) {
+    {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.notes.push_back(message);
+    }
+    Out::info("%s", message.c_str());
+}
+
 void editor::Exporter::warnPrivacy(const std::string& platform, const std::vector<std::string>& warnings) {
     for (const std::string& warning : warnings) {
         const size_t colon = warning.find(": ");
@@ -507,11 +515,15 @@ bool editor::Exporter::selectPlayerVariant() {
         setError("the modules the project needs are not known (its scenes did not load)");
         return false;
     }
-    const std::vector<std::string> needed = moduleUsage.list();
+    std::vector<std::string> needed = moduleUsage.list();
     const std::string baseId = playerIdFor(config, config.developmentBuild);
     const std::vector<PlayerInfo> installed = PlayerRuntimes::findVariants(baseId, config.playersDir, config.allowPlayerMismatch,
                                                                            ::jasperengine::cook::buildContentFormatVersion(buildProfile != nullptr), buildProfile != nullptr);
     const PlayerInfo* best = PlayerRuntimes::smallestWith(installed, needed);
+    if (!best && dropShaderCompiler("no installed player has it")) {
+        needed = moduleUsage.list();
+        best = PlayerRuntimes::smallestWith(installed, needed);
+    }
     // (a development build is always the full player: its variants are release ones)
     const PlayerVariant& fitting = config.developmentBuild ? PlayerRuntimes::variants().front() : PlayerRuntimes::variantFor(needed);
     const std::string fittingId = fitting.suffix.empty() ? baseId : baseId + "-" + fitting.suffix;
@@ -527,8 +539,10 @@ bool editor::Exporter::selectPlayerVariant() {
     const size_t bestModules = std::count_if(player::allModules().begin(), player::allModules().end(), [&](const std::string& module) {
         return std::find(best->features.begin(), best->features.end(), module) != best->features.end();
     });
-    const bool fittingInstalled = std::any_of(installed.begin(), installed.end(), [&](const PlayerInfo& info) { return info.id == fittingId; });
-    if (!fittingInstalled && fitting.modules.size() < bestModules && best->shippedBytes > 0) {
+    // (nor for a compiler kept for a doubt alone: a note says that)
+    const bool smallerMissing = shaderCompilerDoubt.empty() && fitting.modules.size() < bestModules && best->shippedBytes > 0 &&
+        std::none_of(installed.begin(), installed.end(), [&](const PlayerInfo& info) { return info.id == fittingId; });
+    if (smallerMissing) {
         warn("W-PLAYER-VARIANT", "the smaller player " + fittingId + " fits this project (modules: " + [&]() {
                  std::string list;
                  for (const std::string& module : fitting.modules) list += (list.empty() ? "" : " ") + module;
@@ -536,6 +550,7 @@ bool editor::Exporter::selectPlayerVariant() {
              }() + ") but is not installed: the build uses " + best->id + ". Install it (Build Settings > Download, `jasperengine-editor players download " +
              fittingId + "`) for a smaller game.");
     }
+    noteShaderCompiler();
     player = std::make_shared<PlayerInfo>(*best);
     // (with --players-dir, find looked nowhere else)
     if (config.playersDir.empty()) {
@@ -543,7 +558,7 @@ bool editor::Exporter::selectPlayerVariant() {
     }
     {
         std::lock_guard<std::mutex> lock(progressMutex);
-        if (!fittingInstalled && fitting.modules.size() < bestModules && best->shippedBytes > 0)
+        if (smallerMissing)
             result.fallbacks.push_back({"player", fittingId, best->id, "the smaller player that fits is not installed"});
         result.playerId = player->id;
     }
@@ -672,6 +687,7 @@ bool editor::Exporter::runPrebuilt() {
     buildReport = BuildReport();
     measureBuildContent(contentDir);
     warnLeftOutReferences(contentDir / "assets");
+    warnAnimationTexturesOverDeviceLimit(contentDir / "assets");
     // R13: the content budgets, before the pack
     if (!checkSizeBudgets(true, config.destinationDir, "prebuilt")) return false;
     // R50: a protected build's manifest goes into its pack with everything else
@@ -744,8 +760,9 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     };
     if (!loadAndCookAllScenes()) return false;
     if (!checkMissingAssets()) return false;
-    if (selectPlayer && !selectPlayerVariant()) return false;
+    // (the list first: what it cannot be sure of needs a player with the shader compiler)
     resolveShaderKeys();
+    if (selectPlayer && !selectPlayerVariant()) return false;
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
     warnAssetNameSpelling();
@@ -820,7 +837,7 @@ bool editor::Exporter::cookScenes() {
             setError(error);
             return false;
         }
-        if (!warning.empty()) Out::warning("%s", warning.c_str());
+        if (!warning.empty()) warn("W-TESTS", warning);
     }
     return true;
 }
@@ -833,6 +850,22 @@ uint32_t editor::Exporter::profileStartScene() const {
             if (!scene.filepath.empty() && project->getAssetDatabase().getAssetGuid(scene.filepath) == wanted) return scene.id;
     }
     return profileListedScenes.front();
+}
+
+uint32_t editor::Exporter::chosenStartScene() const {
+    if (const uint32_t start = profileStartScene()) return start;
+    return config.startSceneId != 0 ? config.startSceneId : project->getStartSceneId();
+}
+
+uint32_t editor::Exporter::shippedStartScene() const {
+    const uint32_t chosen = chosenStartScene();
+    uint32_t first = 0;
+    for (const SceneProject& scene : project->getScenes()) {
+        if (!scene.inBuild || !shipsScene(scene.id)) continue;
+        if (scene.id == chosen) return chosen;
+        if (first == 0) first = scene.id;
+    }
+    return first != 0 ? first : chosen;
 }
 
 bool editor::Exporter::writeGameConfig() {
@@ -869,6 +902,8 @@ void editor::Exporter::fillGameConfig(player::PlayerConfig& game) {
     game = cook::makeGameConfig(*project, target);
     // the String Tables writeLocalization shipped (game-ui-localization.md D5)
     game.localization = localizationShipped ? "l10n/manifest.json" : "";
+    // the High shadow filters buildAndSaveShaders cooked for every backend
+    game.highShadowFilters = highShadowsAsked;
     // a shader fork ships at its project-relative path (copyCustomShaderSources): one named relative
     // to the assets directory, as the editor finds it too (ProjectShaders::findShaderFile), is read below it
     const std::string assetsDir = project->getAssetRoots().assetsDir;
@@ -1097,16 +1132,8 @@ bool editor::Exporter::writeContentManifest(bool prebuilt, float progress) {
     manifest.method = prebuilt ? "prebuilt" : "compile";
     manifest.backend = config.graphicBackend.empty() ? getCMakeGraphicBackend(*config.selectedBackends.begin()) : normalizeBackend(config.graphicBackend);
     manifest.allowPlayerMismatch = config.allowPlayerMismatch;
-    // the start scene game.json names (writeGameConfig): the first scene when the project's start
-    // scene is none of its scenes (a project.yaml without startScene)
-    manifest.startScene = config.startSceneId != 0 ? config.startSceneId : project->getStartSceneId();
-    {
-        const std::vector<SceneProject>& scenes = project->getScenes();
-        const bool known = std::any_of(scenes.begin(), scenes.end(), [&](const SceneProject& scene) { return scene.id == manifest.startScene && scene.inBuild; });
-        const auto first = std::find_if(scenes.begin(), scenes.end(), [](const SceneProject& scene) { return scene.inBuild; });
-        if (!known && first != scenes.end()) manifest.startScene = first->id;
-    }
-    if (const uint32_t start = profileStartScene()) manifest.startScene = start;
+    // the start scene game.json names (writeGameConfig)
+    manifest.startScene = shippedStartScene();
     if (buildProfile) manifest.buildProfile = buildProfile->name;
     // the modules the content needs (S34 R3): a player without one of them refuses to start
     manifest.modules = prebuilt ? moduleUsage.list() : compiledModules();
@@ -1565,8 +1592,10 @@ bool editor::Exporter::finalizeAndroid() {
     // what a Gradle project of the game declares (#1133): the code the build ships is in the export
     // folder (cookContent copied it there)
     const fs::path exportRoot = getExportProjectRoot();
+    std::string undeclaredInternet;
     package.permissions = androidManifestPermissions(*project, android, package.debug, exportRoot,
-                                                     {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"});
+                                                     {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"}, true, &undeclaredInternet);
+    if (!undeclaredInternet.empty()) warn("W-ANDROID-INTERNET", undeclaredInternet);
     package.keystore = android.keystorePath.empty() || android.keystorePath.is_absolute() ? android.keystorePath
                                                                                          : project->getProjectPath() / android.keystorePath;
     package.keystoreAlias = android.keystoreAlias;
@@ -1672,7 +1701,7 @@ bool editor::Exporter::finalizeIOS() {
         Out::info("%s", note.c_str());
     }
     std::lock_guard<std::mutex> lock(progressMutex);
-    result.notes = notes;
+    result.notes.insert(result.notes.end(), notes.begin(), notes.end());
     result.artifacts = artifacts;
     result.executable = artifacts.empty() ? xcode.projectDir : artifacts.front();
     return true;

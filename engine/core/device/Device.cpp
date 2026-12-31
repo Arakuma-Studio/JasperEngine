@@ -289,8 +289,9 @@ void Device::update(double seconds){
         QualityResolver::addMemoryPressure();
         // the CPU copies the pools can load again, and the pools' unused entries
         Engine::clearUnusedPools();
-        Log::warn("Low memory (warning %d): cleared the unused pool entries; streamed textures keep %d more mip(s) off",
-                  s.lowMemoryCount, QualityResolver::getMemoryDrop());
+        const int mips = QualityResolver::getMemoryDrop();
+        Log::warn("Low memory (warning %d): cleared the unused pool entries%s", s.lowMemoryCount,
+                  mips > 0 ? ("; streamed textures keep " + std::to_string(mips) + " more mip(s) off").c_str() : "");
         diag::journal::logEngine("engine.low_memory");
         onLowMemory.call();
     }
@@ -319,6 +320,19 @@ const DeviceSimulation& Device::getSimulation(){
 Platform Device::getQualityPlatform(){
     const std::optional<Platform>& simulated = deviceRunState().simulation.platform;
     return simulated ? *simulated : Engine::getPlatform();
+}
+
+DeviceQualityScope::DeviceQualityScope(const DeviceSimulation& simulation):
+    previous(deviceRunState().simulation), revision(QualityResolver::getRevision()){
+    QualityResolver::pushState();
+    deviceRunState().simulation = simulation;
+    Device::applyTier();
+}
+
+DeviceQualityScope::~DeviceQualityScope(){
+    deviceRunState().simulation = previous;
+    QualityResolver::popState();
+    QualityResolver::revision.store(revision, std::memory_order_release);
 }
 
 void Device::resetSession(){

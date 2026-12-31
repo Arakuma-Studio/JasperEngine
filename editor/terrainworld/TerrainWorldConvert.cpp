@@ -380,11 +380,10 @@ bool jasperengine::editor::planTerrainConversion(Scene* scene, Entity source, co
     // the heightmap's sample density: the largest power of two at or under a texel
     const float texel = terrain->terrainSize / static_cast<float>(std::max(height.bounds.w, height.bounds.h));
     world.spacing = options.spacing > 0.0f ? options.spacing : std::ldexp(1.0f, std::clamp(static_cast<int>(std::floor(std::log2(texel))), -2, 3));
-    // the largest tile the platform takes, down to the half of the source a tile of a 2 x 2 grid covers
-    const int maxQuads = terrainWorldPlatformBudget().maxTileQuads;
+    // the largest tile there is, down to the half of the source a tile of a 2 x 2 grid covers
     const float need = terrain->terrainSize * 0.5f / world.spacing;
     int quads = 64;
-    while (quads < maxQuads && static_cast<float>(quads) < need) quads *= 2;
+    while (quads < terraincore::WORLD_TILE_QUADS_MAX && static_cast<float>(quads) < need) quads *= 2;
     world.tileQuads = options.tileQuads > 0 ? options.tileQuads : quads;
     const float tileSize = static_cast<float>(world.tileQuads) * world.spacing;
     // the tiles under the Terrain's square, centred on its origin as the Terrain is

@@ -50,8 +50,9 @@ simulates another language; `"system"` is the host's.
 | `Engine.vSyncCount` | project VSync (1 or 0) | present every Nth vblank, 0..4 |
 
 - Android / iOS: the game runs at `targetFrameRate` (Android frame pacing, iOS
-  `preferredFramesPerSecond`), capped by the display; `vSyncCount` is ignored. 120 fps on iPhone
-  needs Player > iOS > High Refresh Rate.
+  `preferredFramesPerSecond`), capped by the fastest rate the display can change to; `vSyncCount` is
+  ignored. 120 fps on iPhone needs Player > iOS > High Refresh Rate. The log says the rate in use on
+  Android ("Frame rate: 120 fps on a 120 Hz screen"): the battery saver keeps a screen at 60 Hz.
 - Desktops and editor Play: with `vSyncCount > 0` `targetFrameRate` is ignored (as Unity); with
   `vSyncCount = 0` frames are capped at `targetFrameRate`.
 - Web: `targetFrameRate` skips animation frames; `vSyncCount` is ignored.
@@ -124,8 +125,8 @@ Order, on every platform: leaving, `onFocus(false)` then `onPause`; coming back,
 `onFocus(true)`; a focus gained while paused (Android: the notification shade going away after a tap
 on another app's notification) resumes nothing and comes after `onResume`. Pause and resume are
 idempotent (no second event, no second audio pause). A game
-covered by a dialog keeps rendering on Android (as Unity); desktops never pause (they keep running
-in the background) but report focus. Web: hiding the tab pauses, `focus`/`blur` of the window is
+covered by a dialog keeps rendering on Android (as Unity); desktops keep running in the background
+and report the focus, unless Run In Background is off (below). Web: hiding the tab pauses, `focus`/`blur` of the window is
 focus; CrazyGames ads and a lost WebGL context pause too (resumed once none of them holds).
 A focus loss or a pause releases every held key and button (`Input.getKeyUp` / `getButtonUp` in
 the next frame, as the input guide says) and a pause saves `PlayerPrefs`.
@@ -135,6 +136,19 @@ function Music:init() RegisterEngineEvent(self, "onFocus") end
 function Music:onFocus(hasFocus) self.sound.volume = hasFocus and 1 or 0 end
 ```
 
+### Run In Background
+
+Project Settings > Player > Run In Background (`player.run_in_background`, on by default; Unity's
+`Application.runInBackground`) is about Windows, Linux and macOS. On, a game out of focus or hidden
+keeps running: enemies attack while the player reads another window. Off, it pauses there as on
+phones and the web, sound included: `onFocus(false)`, `onPause`, then `onResume`, `onFocus(true)`
+when the window has the focus and is visible again. `Engine.runInBackground` changes it for the
+running game. Keep it on for a multiplayer game: a paused one stops answering the others. Phones and
+browsers always pause and ignore it.
+
+In Play, try it with `send_input {type: "app", action: "focus_lost"}` (then `focus_gained`), `hide`
+(then `show`), or the Game view's App State menu. The editor window's own focus never pauses the game.
+
 ## Hidden windows
 
 | Lua | Meaning |
@@ -142,7 +156,8 @@ function Music:onFocus(hasFocus) self.sound.volume = hasFocus and 1 or 0 end
 | `Engine.isVisible` | `false` while the game's window can't be seen; `true` at start (always on Android and iOS, whose pause is the signal) |
 | `Engine.onVisibilityChanged` `(visible)` | the window was hidden or shown again |
 
-A desktop game whose window can't be seen keeps running its logic **without drawing**: Windows when
+A desktop game whose window can't be seen keeps running its logic **without drawing** (Run In
+Background off: it pauses): Windows when
 minimized; Linux when unmapped or minimized by a window manager that keeps it mapped
 (`_NET_WM_STATE_HIDDEN`, GNOME's mutter); macOS when its window is not visible at all (minimized,
 on another Space, the app hidden, or fully covered by other windows). It then updates at the game's
@@ -195,7 +210,18 @@ function Music:onVisibilityChanged(visible) self.sound.volume = visible and 1 or
 | `System.getInternetReachability()` | `Application.internetReachability` | says a network is there, not that a server answers. Android adds `ACCESS_NETWORK_STATE` to the export when a script calls it |
 | `System.vibrate([ms])` | `Handheld.Vibrate` | 400 ms by default; iOS ignores the length; `false` without a vibrator. Android adds `VIBRATE` to the export when a script calls it |
 | `System.hapticFeedback(HapticFeedback.X)` | (iOS feedback generators) | `Light`, `Medium`, `Heavy`, `Selection`, `Success`, `Warning`, `Error`; Android haptic constants, web vibration patterns, Force Touch trackpads |
-| `Screen.dpi`, `Screen.refreshRate` | `Screen.dpi`, `Screen.currentResolution.refreshRateRatio` | 0 = unknown dpi. iOS dpi is an approximation (163 / 132 points per inch); the web measures the refresh rate over its first frames |
+| `Screen.dpi` | `Screen.dpi` | dots per inch, 0 = unknown; not a measurement everywhere (below) |
+| `Screen.uiScale` | (none) | the screen pixels of one logical unit: the desktop's display scaling (1.5 = 150%), Android dp, iOS points, on the web the canvas pixels of one CSS pixel (1, or `devicePixelRatio` while pixel art draws at device pixels); always in the pixels of `Screen.width` |
+| `Screen.refreshRate` | `Screen.currentResolution.refreshRateRatio` | Hz; the web measures it over its first frames |
+
+What `Screen.dpi` tells: Android the density class of the screen, near its real dpi; iOS an estimate, as the
+system tells no dpi: 163 per point times the scale (132 on an iPad that is no mini), within some 6% of the
+real one; macOS the monitor's measured dpi; Windows the display
+scaling (96 at 100%, 192 at 200%), whatever the monitor's size; Linux the desktop's font dpi (`Xft.dpi`: 96 at
+100%), else the measured one; the web 96 to the CSS pixel, in the pixels of `Screen.width`, no measurement
+either. So a physical size (Constant Physical Size) is about a real length on phones and Macs, and on
+Windows, Linux and the web the size the player chose for the whole desktop. A script that sizes UI itself
+uses `Screen.uiScale` (points, dp, CSS pixels), not `Screen.dpi`.
 
 Device information is read once and cached; `getInternetReachability` is asked every time (cheap,
 but not for every frame). The pixel size is `Screen.width` / `Screen.height` (as `System.getScreenWidth()/getScreenHeight()`).

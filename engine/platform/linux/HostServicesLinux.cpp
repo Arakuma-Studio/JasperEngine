@@ -171,24 +171,36 @@ NetworkReachability HostServices::internetReachability(){
     return reachable ? NetworkReachability::ReachableViaLocalAreaNetwork : NetworkReachability::NotReachable;
 }
 
+namespace {
+    // Xft.dpi, the font dpi GNOME, KDE and xrdb set for the display's scaling; 0 when unset
+    float readFontDpi(Display* display){
+        XrmInitialize();
+        const char* resources = XResourceManagerString(display);
+        XrmDatabase database = resources ? XrmGetStringDatabase(resources) : nullptr;
+        if (!database) return 0.0f;
+        char* type = nullptr;
+        XrmValue value{};
+        float dpi = 0.0f;
+        if (XrmGetResource(database, "Xft.dpi", "Xft.Dpi", &type, &value) && value.addr){
+            dpi = (float)std::atof(value.addr);
+        }
+        XrmDestroyDatabase(database);
+        return dpi > 0.0f ? dpi : 0.0f;
+    }
+
+    // read once: Xlib keeps the resources it got when the display was opened, and a script may ask
+    // every frame
+    float desktopFontDpi(Display* display){
+        static const float dpi = readFontDpi(display);
+        return dpi;
+    }
+}
+
 float HostServices::screenDpi(){
     Display* display = WindowLinux::display();
     if (!display) return 96.0f;
-    // the desktop's font dpi (what GNOME, KDE and xrdb set) is what users scale by
-    XrmInitialize();
-    if (const char* resources = XResourceManagerString(display)){
-        XrmDatabase database = XrmGetStringDatabase(resources);
-        if (database){
-            char* type = nullptr;
-            XrmValue value{};
-            float dpi = 0.0f;
-            if (XrmGetResource(database, "Xft.dpi", "Xft.Dpi", &type, &value) && value.addr){
-                dpi = (float)std::atof(value.addr);
-            }
-            XrmDestroyDatabase(database);
-            if (dpi > 0.0f) return dpi;
-        }
-    }
+    // what users scale by
+    if (const float dpi = desktopFontDpi(display); dpi > 0.0f) return dpi;
     const int screen = DefaultScreen(display);
     const int widthMM = DisplayWidthMM(display, screen);
     if (widthMM > 0){
@@ -196,6 +208,14 @@ float HostServices::screenDpi(){
         if (dpi > 20.0f) return dpi;
     }
     return 96.0f;
+}
+
+float HostServices::uiScale(){
+    Display* display = WindowLinux::display();
+    const float dpi = display ? desktopFontDpi(display) : 0.0f;
+    if (dpi <= 0.0f) return 1.0f;
+    // in quarters, as Windows offers it: a font dpi of 100 is not a scaled display
+    return std::clamp(std::round(dpi / 96.0f * 4.0f) / 4.0f, 1.0f, 8.0f);
 }
 
 float HostServices::refreshRate(){

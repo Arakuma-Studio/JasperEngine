@@ -58,14 +58,17 @@ namespace jasperengine::editor{
         // What the scenes need, normalized: each one's keys, and what an open one has loaded and
         // needs now. Any thread an export runs on. Keys of project forks whose sources are gone
         // are left out (the build could only fail on them), their names added to deadForks.
-        // `onlyScenes`: those scenes alone (a content bundle's, content-bundles.md R4)
+        // `onlyScenes`: those scenes alone (a content bundle's, content-bundles.md R4).
+        // `onlyDrawn`: takes the variants an open scene drew that its content does not give: the
+        // list lacks them once the scene is closed
         void collectBuildShaderKeys(std::set<ShaderKey>& keys, std::set<std::string>* deadForks = nullptr,
-                                    const std::set<uint32_t>* onlyScenes = nullptr) const;
+                                    const std::set<uint32_t>* onlyScenes = nullptr, std::set<ShaderKey>* onlyDrawn = nullptr) const;
         // The list of a build from what the scenes need: what every build ships, the additions and
-        // the warm-up list in (a deleted fork's left out, named in deadForks), the exclusions out
+        // the warm-up list in (a deleted fork's left out, named in deadForks), the exclusions out.
+        // `onlyPlayed`: takes the warm-up list's variants nothing else gives
         std::set<ShaderKey> finishBuildShaderKeys(const std::set<ShaderKey>& sceneKeys, const std::set<ShaderKey>& additions,
                                                   const std::set<ShaderKey>& exclusions,
-                                                  std::set<std::string>* deadForks = nullptr) const;
+                                                  std::set<std::string>* deadForks = nullptr, std::set<ShaderKey>* onlyPlayed = nullptr) const;
 
         // The standalone build reads shaders from the editor cache (JASPERENGINE_SHADER_PATH)
         // and cannot compile, so a variant the editor never draws with is missing there. The
@@ -88,6 +91,10 @@ namespace jasperengine::editor{
         bool scriptsSetLight2D() const;
         // a project script sets the scene's shadow quality
         bool scriptsSetShadowQuality() const;
+        // a scene or a script of the build asks for High or Ultra shadows itself, not through a
+        // platform's tier (Quality Auto): its build carries the High filters for every backend.
+        // During an export, once the scenes have been loaded (Exporter::resolveShaderKeys)
+        bool buildAsksForHighShadows() const;
         // a project script sets the scene's post-processing (both states of its colour variant bit ship)
         bool scriptsSetPostProcessing() const;
         // the PostProcessingSettings switches project scripts name (ShaderVariantCollector::

@@ -59,6 +59,8 @@ async def check(ed: Editor, **args) -> dict:
 
 
 async def test_group_is_hidden_until_enabled(ed: Editor):
+    # the fixture's Device Tiers cut nothing by default: render_scale checks the cuts a project turned on
+    await ed.call("set_project_settings", values={"quality.device_preset": "recommended"})
     listed = {t.name for t in await ed.tools(groups=None)}
     ed.check("check_pixel_art" not in listed, "a new session does not list check_pixel_art")
     # callable by name before the group is enabled (hiding is only about context)
@@ -105,7 +107,7 @@ async def test_seeded_findings(ed: Editor):
     ed.check(aa and aa[0]["measured"]["fxaa"] is True, f"anti_aliasing FXAA: {aa}")
     rs = [x for x in by_rule(result).get("render_scale", []) if x["target"]["kind"] == "project"]
     ed.check(rs and rs[0]["status"] == "FAIL" and rs[0]["measured"]["device_tiers"].get("desktop.low") == 0.5,
-             f"render_scale: the default Device Tiers blur the scene without a Pixel Perfect Camera: {rs}")
+             f"render_scale: the Recommended Device Tiers blur the scene without a Pixel Perfect Camera: {rs}")
     scale = [x for x in by_rule(result).get("integer_scale", []) if x["target"].get("path", "").endswith("Fixed.scene")]
     ed.check(scale and scale[0]["status"] == "FAIL", f"integer_scale on the fixed-resolution scene: {scale}")
     laptop = scale and scale[0]["measured"]["screens"]["1366x768"]

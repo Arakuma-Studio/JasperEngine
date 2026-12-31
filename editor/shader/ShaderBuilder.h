@@ -68,6 +68,8 @@ namespace jasperengine::editor {
         // Only the forks `which` names (by custom shader name): a hot reload recompiles the
         // forks whose files changed and leaves the others bound (S05 R11)
         static void invalidateCustomShaders(const std::function<bool(const std::string& fork)>& which);
+        // Moves on with every invalidateCustomShaders: what was measured or derived from a fork's source is old
+        static uint32_t getCustomSourceRevision();
         // A build made ahead (a hot reload compiles before it swaps) for the next buildShader
         static void primeCache(ShaderKey shaderKey, const ShaderData& data);
         // The next build of `fork` reads its files again

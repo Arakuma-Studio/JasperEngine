@@ -32,6 +32,9 @@ namespace jasperengine::editor {
 
     class GameWindow {
     private:
+        void drawDeviceTierItems();
+        // a choice of the simulated device
+        void simulationItem(const char* name, int& field, int value);
         // the frame rate the game last ran at (statsFrameRate)
         float playedFrameRate = 0.0f;
         std::string inputBlockedReason;
@@ -138,7 +141,6 @@ namespace jasperengine::editor {
         // the Device menu's Custom..., Tilt... and language popups
         void drawDevicePopups();
         // Tier: Auto | Low | Medium | High | Ultra, its platform family and thermal state (S56)
-        void drawDeviceTierItems();
         std::string aspectName(int index) const;
         void drawAspectItems();
         void drawScaleSlider(const char* label, bool pixelPerfect);
@@ -146,6 +148,7 @@ namespace jasperengine::editor {
         float addTools(responsive::OverflowBar& bar, bool named, UIDocumentSystem* playedDocuments, uint32_t playedSceneId, float room);
         // Transition ▾ (S48 R40): plays a screen transition over the view, edit mode or Play
         void drawTransitionItems();
+        void drawAppStateItems();
         void drawContent(uint32_t sceneId);
         void createMainCamera(const SceneProject& sceneProject);
         void drawStats(ViewOverlays& overlays, const SceneProject* sceneProject);
@@ -230,6 +233,9 @@ namespace jasperengine::editor {
         // sets them as if picked there (MCP configure_game_view)
         const GameViewSettings& getSettings();
         void applySettings(const GameViewSettings& newSettings);
+        // A project was just made: the view shows its canvas's shape instead of the panel's (Free
+        // Aspect), unless the user chose an aspect before
+        void startNewProject();
         // Maximize On Play (F11, Edit > Maximize On Play, the toolbar): the saved setting, acting
         // at once during Play
         void toggleMaximizeOnPlay();
@@ -237,9 +243,11 @@ namespace jasperengine::editor {
         // the Game view fills the editor now (maximized in the last show())
         bool isMaximizedNow() const { return maximizedShown; }
         // what Play simulates of the device (Device::setSimulation, applied each frame of Play):
-        // the toolbar's Device Tier, platform (Auto: the simulated phone's, else none) and
-        // thermal state
+        // the toolbar's Device Tier, platform and thermal state (gameViewSimulation)
         DeviceSimulation getDeviceSimulation() const;
+        // the rows of the Tier menu's two choices, for the Device Preview window's menus too
+        void drawDeviceTierChoices();
+        void drawDevicePlatformItems();
         // the toolbar's Input Scheme menu: "auto", "keyboard_mouse", "gamepad" or "touch" kept in
         // the workspace and forced at Play start (at once during Play); false for another name
         static bool chooseInputScheme(Project* project, const std::string& scheme);

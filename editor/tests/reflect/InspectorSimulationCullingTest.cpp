@@ -42,7 +42,8 @@ using namespace jasperengine::editor::test;
         // the rows in order, with their labels and foldout
         const std::vector<std::pair<std::string, std::string>> rows = {
             {"simulationDistance", "Simulation Distance"}, {"reducedRateDistance", "Reduced Rate Distance"},
-            {"reducedUpdateInterval", "Reduced Update Interval"}, {"hysteresis", "Hysteresis"}, {"boundsRadius", "Bounds Radius"},
+            {"reducedUpdateInterval", "Reduced Update Interval"}, {"reducedUpdateSeconds", "Reduced Update Seconds"},
+            {"hysteresis", "Hysteresis"}, {"boundsRadius", "Bounds Radius"},
             {"simulateWhenVisible", "Simulate When Visible"}, {"freezeWhenGroundNotLoaded", "Freeze When Ground Not Loaded"},
             {"cullScripts", "Scripts"}, {"cullAnimator", "Animator"}, {"cullPhysics", "Physics"}};
         for (const auto& [name, label] : rows) {
@@ -144,7 +145,7 @@ using namespace jasperengine::editor::test;
         DeviceSettings settings;
         const DeviceSettings defaults;
         DeviceTierOverrides& low = settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low);
-        ASSERT_TRUE(low.get(DeviceOverride::SimulationDistance).has_value());
+        ASSERT_FALSE(low.get(DeviceOverride::SimulationDistance).has_value());
         std::string error;
         float value = 0.0f;
         ASSERT_TRUE(DeviceOverrides::parse(DeviceOverride::SimulationDistance, "0.5", value, error)) << error;

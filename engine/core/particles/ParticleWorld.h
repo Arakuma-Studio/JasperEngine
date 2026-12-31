@@ -16,12 +16,18 @@
 #include <cstdint>
 #include <vector>
 
+namespace jasperengine {
+    enum class Platform;
+}
+
 namespace jasperengine { namespace particles {
 
     // world particle budgets (R15), the project setting's defaults
     inline constexpr uint32_t kBudgetDesktop = 262144;
     inline constexpr uint32_t kBudgetMobile = 65536;
     inline constexpr uint32_t kBudgetWeb = 131072;
+    JASPERENGINE_API uint32_t defaultWorldBudget(Platform platform);
+    // the platform's whose quality is in effect (Device::getQualityPlatform)
     JASPERENGINE_API uint32_t defaultWorldBudget();
 
     // what culling leaves an emitter to simulate this frame (R15): Pause stops it off screen,

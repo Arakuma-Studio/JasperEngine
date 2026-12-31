@@ -3,9 +3,13 @@
 
 #include "VoxelProjectSettings.h"
 
+#include "Engine.h"
+#include "cook/VoxelVolumeCook.h"
+#include "device/Device.h"
 #include "subsystem/VoxelSystem.h"
 
 #include <algorithm>
+#include <optional>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -47,32 +51,32 @@ VoxelProjectSettings editor::decodeVoxelProjectSettings(const YAML::Node& node) 
     return settings;
 }
 
-VoxelLimits editor::voxelTargetLimits(BuildPlatform target) {
-    VoxelLimits limits;
-    switch (target) {
-        case BuildPlatform::Windows:
-        case BuildPlatform::Linux:
-        case BuildPlatform::MacOS:
-            limits.maxDimension = 1024;
-            limits.cpuBudget = 256 * kMiB;
-            limits.meshBudget = 128 * kMiB;
-            limits.autoTier = VoxelTier::High;
-            break;
-        case BuildPlatform::Android:
-        case BuildPlatform::IOS:
-            limits.maxDimension = 512;
-            limits.cpuBudget = 64 * kMiB;
-            limits.meshBudget = 32 * kMiB;
-            limits.autoTier = VoxelTier::Low;
-            break;
-        case BuildPlatform::Web:
-            limits.maxDimension = 256;
-            limits.cpuBudget = 32 * kMiB;
-            limits.meshBudget = 24 * kMiB;
-            limits.autoTier = VoxelTier::Low;
-            break;
+namespace {
+
+    BuildPlatform voxelTargetOf(jasperengine::Platform platform) {
+        switch (platform) {
+            case jasperengine::Platform::Windows: return BuildPlatform::Windows;
+            case jasperengine::Platform::MacOS: return BuildPlatform::MacOS;
+            case jasperengine::Platform::iOS: return BuildPlatform::IOS;
+            case jasperengine::Platform::Android: return BuildPlatform::Android;
+            case jasperengine::Platform::Web: return BuildPlatform::Web;
+            case jasperengine::Platform::Linux: break;
+        }
+        return BuildPlatform::Linux;
     }
-    return limits;
+
+}
+
+VoxelLimits editor::voxelTargetLimits(BuildPlatform target) {
+    switch (target) {
+        case BuildPlatform::Windows: return voxelPlatformLimits(jasperengine::Platform::Windows);
+        case BuildPlatform::Linux: return voxelPlatformLimits(jasperengine::Platform::Linux);
+        case BuildPlatform::MacOS: return voxelPlatformLimits(jasperengine::Platform::MacOS);
+        case BuildPlatform::IOS: return voxelPlatformLimits(jasperengine::Platform::iOS);
+        case BuildPlatform::Android: return voxelPlatformLimits(jasperengine::Platform::Android);
+        case BuildPlatform::Web: return voxelPlatformLimits(jasperengine::Platform::Web);
+    }
+    return VoxelLimits();
 }
 
 VoxelLimits editor::lowerVoxelLimits(const VoxelLimits& base, const VoxelProjectSettings& settings) {
@@ -85,6 +89,16 @@ VoxelLimits editor::lowerVoxelLimits(const VoxelLimits& base, const VoxelProject
 
 void editor::applyVoxelProjectSettings(const VoxelProjectSettings& settings) {
     setVoxelLimitsOverride(lowerVoxelLimits(voxelPlatformLimits(), settings));
+    // what the simulated platform's game does not load for its memory, Play does not show either: a volume
+    // the open scene holds is loaded already, and its file here is not the one of the build
+    const std::optional<jasperengine::Platform> simulated = Device::getSimulation().platform;
+    if (!simulated) {
+        VoxelAssets::setPlayCheck(nullptr);
+        return;
+    }
+    VoxelAssets::setPlayCheck([target = voxelTargetOf(*simulated), settings](const VoxelAsset& asset, bool runtimeGeneration) {
+        return cook::voxelMemoryProblem(asset, runtimeGeneration, target, settings);
+    });
 }
 
 std::string editor::voxelDimensionProblem(const std::string& volumeName, const voxel::Int3& dimensions, BuildPlatform target,

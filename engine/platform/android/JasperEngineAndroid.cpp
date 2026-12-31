@@ -12,8 +12,12 @@
 #include <vector>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <set>
+#include "DisplayRate.h"
 #include "NativeEngine.h"
 #include "Log.h"
+#include "io/AndroidSettingText.h"
 #include "util/PlatformRules.h"
 #include "util/StringUtils.h"
 
@@ -254,8 +258,7 @@ FILE* JasperEngineAndroid::platformFopen(const char* fname, const char* mode) {
     return funopen(asset, android_read, android_write, android_seek, android_close);
 }
 
-// ---- UserSettings: SharedPreferences through UserSettings.java (it catches its own
-// exceptions: a key read with another type than it was written with gives the default).
+// ---- UserSettings: SharedPreferences through UserSettings.java (it catches its own exceptions).
 // Strings cross as UTF-16 (newJavaString / javaStringToUtf8): NewStringUTF and
 // GetStringUTFChars use modified UTF-8, which differs outside the BMP.
 
@@ -290,49 +293,21 @@ namespace {
 
 }
 
-bool JasperEngineAndroid::getBoolForKey(const char *key, bool defaultValue){
+bool JasperEngineAndroid::getStoredText(const char *key, SettingType wanted, std::string& text){
+    if (!key) return false;
     UserSettingsCall call(key);
-    const bool value = call.env->CallBooleanMethod(call.jniData.userSettingsObjRef, call.jniData.getBoolForKeyRef, call.key, defaultValue);
-    return call.done("UserSettings.getBoolForKey") ? value : defaultValue;
-}
-
-int JasperEngineAndroid::getIntegerForKey(const char *key, int defaultValue){
-    UserSettingsCall call(key);
-    const int value = call.env->CallIntMethod(call.jniData.userSettingsObjRef, call.jniData.getIntegerForKeyRef, call.key, defaultValue);
-    return call.done("UserSettings.getIntegerForKey") ? value : defaultValue;
-}
-
-long JasperEngineAndroid::getLongForKey(const char *key, long defaultValue){
-    UserSettingsCall call(key);
-    const long value = static_cast<long>(call.env->CallLongMethod(call.jniData.userSettingsObjRef, call.jniData.getLongForKeyRef, call.key,
-                                                                  static_cast<jlong>(defaultValue)));
-    return call.done("UserSettings.getLongForKey") ? value : defaultValue;
-}
-
-float JasperEngineAndroid::getFloatForKey(const char *key, float defaultValue){
-    UserSettingsCall call(key);
-    const float value = call.env->CallFloatMethod(call.jniData.userSettingsObjRef, call.jniData.getFloatForKeyRef, call.key, defaultValue);
-    return call.done("UserSettings.getFloatForKey") ? value : defaultValue;
-}
-
-double JasperEngineAndroid::getDoubleForKey(const char *key, double defaultValue){
-    UserSettingsCall call(key);
-    const double value = call.env->CallDoubleMethod(call.jniData.userSettingsObjRef, call.jniData.getDoubleForKeyRef, call.key, defaultValue);
-    return call.done("UserSettings.getDoubleForKey") ? value : defaultValue;
+    jstring stored = (jstring)call.env->CallObjectMethod(call.jniData.userSettingsObjRef, call.jniData.getTextForKeyRef, call.key,
+                                                               static_cast<jchar>(jasperengine::androidSettingLetter(wanted)));
+    const bool found = call.done("UserSettings.getTextForKey") && stored &&
+                       jasperengine::androidSettingText(javaStringToUtf8(call.env, stored), wanted, text);
+    if (stored)
+        call.env->DeleteLocalRef(stored);
+    return found;
 }
 
 std::string JasperEngineAndroid::getStringForKey(const char *key, const std::string& defaultValue){
-    UserSettingsCall call(key);
-    jstring strDefaultValue = newJavaString(call.env, defaultValue);
-    jstring rv = (jstring)call.env->CallObjectMethod(call.jniData.userSettingsObjRef, call.jniData.getStringForKeyRef, call.key, strDefaultValue);
-    std::string value = defaultValue;
-    if (call.done("UserSettings.getStringForKey") && rv)
-        value = javaStringToUtf8(call.env, rv);
-    if (strDefaultValue)
-        call.env->DeleteLocalRef(strDefaultValue);
-    if (rv)
-        call.env->DeleteLocalRef(rv);
-    return value;
+    std::string text;
+    return getStoredText(key, SettingType::STRING, text) ? text : defaultValue;
 }
 
 void JasperEngineAndroid::setBoolForKey(const char *key, bool value){
@@ -347,7 +322,7 @@ void JasperEngineAndroid::setIntegerForKey(const char *key, int value){
     call.done("UserSettings.setIntegerForKey");
 }
 
-void JasperEngineAndroid::setLongForKey(const char *key, long value){
+void JasperEngineAndroid::setLongForKey(const char *key, int64_t value){
     UserSettingsCall call(key);
     call.env->CallVoidMethod(call.jniData.userSettingsObjRef, call.jniData.setLongForKeyRef, call.key, static_cast<jlong>(value));
     call.done("UserSettings.setLongForKey");
@@ -667,6 +642,12 @@ float JasperEngineAndroid::getScreenDpi(){
     return (float)callPlatformInt(NativeEngine::getInstance()->getJniData().platformGetScreenDpi, true, 0);
 }
 
+float JasperEngineAndroid::getUIScale(){
+    // the pixels of one dp
+    const float dpi = getScreenDpi();
+    return dpi > 0.0f ? dpi / 160.0f : 1.0f;
+}
+
 float JasperEngineAndroid::getRefreshRate(){
     JniData& jniData = NativeEngine::getInstance()->getJniData();
     JNIEnv* env = platformEnv(jniData.platformGetRefreshRate);
@@ -674,6 +655,35 @@ float JasperEngineAndroid::getRefreshRate(){
     const jfloat rate = env->CallStaticFloatMethod(jniData.platformClsRef, jniData.platformGetRefreshRate, jniData.gameActivityObjRef);
     if (clearJavaException(env, "getRefreshRate") || rate <= 1.0f) return 60.0f;
     return (float)rate;
+}
+
+static std::vector<double> getRefreshRates(){
+    std::vector<double> rates;
+    JniData& jniData = NativeEngine::getInstance()->getJniData();
+    JNIEnv* env = platformEnv(jniData.platformGetRefreshRates);
+    if (!env) return rates;
+    auto values = static_cast<jfloatArray>(env->CallStaticObjectMethod(jniData.platformClsRef, jniData.platformGetRefreshRates,
+                                                                       jniData.gameActivityObjRef));
+    if (clearJavaException(env, "getRefreshRates") || !values) return rates;
+    std::vector<jfloat> read(env->GetArrayLength(values));
+    env->GetFloatArrayRegion(values, 0, static_cast<jsize>(read.size()), read.data());
+    env->DeleteLocalRef(values);
+    rates.assign(read.begin(), read.end());
+    return rates;
+}
+
+static void setPreferredRefreshRate(float rate){
+    JniData& jniData = NativeEngine::getInstance()->getJniData();
+    JNIEnv* env = platformEnv(jniData.platformSetPreferredRefreshRate);
+    if (!env) return;
+    env->CallStaticVoidMethod(jniData.platformClsRef, jniData.platformSetPreferredRefreshRate, jniData.gameActivityObjRef, (jfloat)rate);
+    clearJavaException(env, "setPreferredRefreshRate");
+}
+
+float JasperEngineAndroid::getMaxRefreshRate(){
+    float highest = getRefreshRate();
+    for (double rate : getRefreshRates()) highest = std::max(highest, (float)rate);
+    return highest;
 }
 
 void JasperEngineAndroid::setKeepScreenOn(bool keepOn){
@@ -717,17 +727,28 @@ jasperengine::DeviceOrientation JasperEngineAndroid::getDeviceOrientation(){
 
 void JasperEngineAndroid::applyFramePacing(const jasperengine::FramePacing& pacing){
     const int fps = pacing.mobileFps > 0 ? pacing.mobileFps : 60;
-    if (SwappyGL_isEnabled()){
-        // Swappy picks the nearest multiple of the display period
+    const double refresh = getRefreshRate();
+    const bool swappy = SwappyGL_isEnabled();
+    if (swappy){
+        // Swappy picks the nearest multiple of the display period, and asks the screen for the rate
         SwappyGL_setSwapIntervalNS((uint64_t)(1000000000.0 / (double)fps));
         NativeEngine::getInstance()->setFallbackPacing(1, 0.0);
-        return;
+    }else{
+        // devices Swappy refuses: a new rate of the screen paces again (refreshDisplayRate). The swap
+        // interval needs the context: systemViewLoaded applies the pacing again once it exists.
+        const std::vector<double> rates = getRefreshRates();
+        static double askedRate = 0.0;
+        const double wanted = jasperengine::android::displayRateFor(fps, refresh, rates, refresh == askedRate);
+        if (wanted != refresh){
+            askedRate = wanted;
+            setPreferredRefreshRate((float)wanted);
+        }
+        const jasperengine::android::FallbackPacing fallback = jasperengine::android::fallbackPacing(fps, refresh);
+        NativeEngine::getInstance()->setFallbackPacing(fallback.swapInterval, fallback.limiterFps);
     }
-    // without Swappy (devices it refuses): the swap interval nearest the rate, and the frame
-    // limiter for what an interval cannot give (45 fps at 60 Hz). The swap interval needs the
-    // context: systemViewLoaded applies the pacing again once it exists.
-    const double refresh = getRefreshRate();
-    const int interval = std::max(1, (int)std::lround(refresh / (double)fps));
-    const double intervalFps = refresh / (double)interval;
-    NativeEngine::getInstance()->setFallbackPacing(interval, std::fabs(intervalFps - (double)fps) > 1.0 ? (double)fps : 0.0);
+    // once each: a screen with adaptive refresh goes back and forth
+    static std::set<std::string> logged;
+    char line[96];
+    snprintf(line, sizeof(line), "Frame rate: %d fps on a %.4g Hz screen%s", fps, refresh, swappy ? "" : ", without Swappy");
+    if (logged.insert(line).second) jasperengine::Log::print("%s", line);
 }

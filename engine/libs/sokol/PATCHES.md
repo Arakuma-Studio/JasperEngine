@@ -290,6 +290,39 @@ Marked `JasperEngine: a frame holds an in-flight count (PATCHES.md)`.
 Status: local; upstream may want it (any sokol user that commits a frame without a pass on Metal).
 Every sokol update re-applies it.
 
+## Per-frame buffers grow
+
+Upstream gives a frame one uniform buffer of a fixed size (`sg_desc.uniform_buffer_size`) on Metal and Vulkan, and on
+Vulkan one stream staging and one descriptor buffer. A frame that needs more loses draws or uploads there and nowhere
+else: GL and D3D11 have no such buffer, so a very heavy scene drew whole on one device and with holes on another.
+
+The patch:
+
+- A frame that fills one of these buffers goes on in another of the same size, a page. A frame slot has its own buffer
+  and up to `_SGJ_FRAME_BUFFER_PAGES - 1` pages.
+- sokol makes no page by itself. The engine reserves it before the block that needs it
+  (`jasperengine_sg_reserve_frame_page`, `sokol.cpp`; `FrameBudget`, `SokolSystem.cpp`), so running out of memory is a
+  refusal it can count and log, not a panic. Without a reserved page sokol behaves as upstream.
+- A page is kept for `_SGJ_FRAME_PAGES_KEPT` frames of its slot after the last one that used it, then freed. The slot's
+  fence (Vulkan) or its count of the in-flight semaphore (Metal) came back many times since.
+- Vulkan, `_sg_vk_shared_buffer_t`: `cur_page` and each slot's `pages`. `_sg_vk_shared_buffer_alloc` moves on to a
+  reserved page. Uniforms are bound by address and staging copies name their buffer, so nothing else changes for them
+  (`_sg_vk_staging_stream_image_data` names it per mip level).
+- Vulkan, descriptors: binding a descriptor buffer drops the sets in use, so `_sg_vk_shared_buffer_alloc` never moves
+  this one. The engine moves it before a draw (`jasperengine_sg_vk_next_descriptor_page`): the new page is bound, the
+  uniform set is written again from `dset_cache`, and the engine applies the bindings again.
+- Metal, `_sg_mtl_backend_t`: `ub_pages`, `cur_ub_page` and `ub_bound_page`. `_sg_mtl_apply_uniforms` moves on to a
+  reserved page and binds it whole (`setVertexBuffer`, `setFragmentBuffer`) for a slot that is bound to another one,
+  where it otherwise sets the offset only. A slot not applied again stays bound to the page its block is in.
+  `_sg_mtl_bind_uniform_buffers` binds the current page at the start of a pass.
+- WebGPU is unchanged (`jasperengine_sg_frame_buffer_pages` is 1 there).
+
+Cost: nothing for a frame that fits, but one comparison a uniform block on Metal.
+
+Marked `JasperEngine: per-frame buffers grow (PATCHES.md)`.
+
+Status: local; upstream may want it. Every sokol update re-applies it.
+
 ## An exit without sg_shutdown on Metal
 
 The hazard:
@@ -361,3 +394,29 @@ unit job only; no lane of a pull request builds Vulkan.
 Marked `JasperEngine: discard whole images only (PATCHES.md)`.
 
 Status: local; upstream may want it. Every sokol update re-applies it.
+
+## Region updates
+
+`sg_update_image` takes every texel of an image, once a frame, and gives a dynamic image two GPU copies (one on
+Vulkan and D3D11). A 4097 x 4097 height map that a game digs in while it is drawn would upload 33 to 67 MB for each
+change. Upstream has no call for a part of an image.
+
+- `sg_image_usage` gains `region_update`. The image stays immutable (one GPU copy, made from initial data); on D3D11
+  `_sg_d3d11_image_usage` gives it `D3D11_USAGE_DEFAULT`, which `UpdateSubresource` needs.
+- `sokol_image_region.h` declares `sgj_update_image_regions`, implemented in `sokol.cpp`. It writes rectangles of such
+  an image (2D, one level, no block format) from one block of data, outside a pass only: it asserts that, and refuses
+  in a release build.
+- GL: `glTexSubImage2D`. D3D11: `UpdateSubresource` with a box.
+- Metal: a blit from a new shared buffer, in a command buffer of its own that is committed at once. The queue runs it
+  after the frames already committed, so none of them sees a half-written map. The command buffer retains the
+  staging buffer until it has run.
+- Vulkan: `vkCmdCopyBufferToImage2` from the frame's stream staging buffer, in the frame's stream command buffer. The
+  slot's fence keeps the bytes until that frame is done, and a barrier on each side orders the copies with the
+  frames before and the passes after. False when the staging buffer has no room
+  and no page could be reserved ("Per-frame buffers grow").
+- WebGPU: not written (always false); the engine has no WebGPU backend.
+
+Marked `JasperEngine: region updates (PATCHES.md)`.
+
+Status: local; upstream may want a call for a part of an image. Every sokol update re-applies the two marked lines and
+checks `sgj_update_image_regions` against the backends' internals.

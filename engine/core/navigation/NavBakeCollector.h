@@ -34,6 +34,7 @@ namespace jasperengine {
 
 namespace jasperengine::nav {
 
+    struct NavFollowPlan;
     struct NavWorldContext;
 
     struct NavCollectStats {
@@ -56,9 +57,6 @@ namespace jasperengine::nav {
         std::vector<std::pair<Entity, std::string>> excludedEntities;
     };
 
-    // the largest tile a web player bakes at runtime (NavBakeCollector::configOf)
-    constexpr int WEB_MAX_TILE_CELLS = 32;
-
     class JASPERENGINE_API NavBakeCollector {
     public:
         // The input of the surface's bake, null (with *error, and *code) when the surface cannot be
@@ -74,6 +72,10 @@ namespace jasperengine::nav {
         // its Recast configuration from the project's agent type and its overrides; 2D surfaces
         // are in scene points (pointsToMeterScale2D)
         static NavBuildConfig configOf(Scene* scene, const NavMeshSurfaceComponent& surface);
+        // T4 R25: how a Follow surface bakes a Terrain World of this tile size
+        static NavFollowPlan followPlanOf(Scene* scene, const NavMeshSurfaceComponent& surface, float worldTileSize);
+        // the same for the World it follows; false when it follows none
+        static bool followPlanOf(Scene* scene, const NavMeshSurfaceComponent& surface, NavFollowPlan& plan);
         // scene points per metre of a 2D surface (1 for 3D)
         static float unitScaleOf(Scene* scene, const NavMeshSurfaceComponent& surface);
 

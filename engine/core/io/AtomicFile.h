@@ -168,9 +168,24 @@ namespace jasperengine::io {
     JASPERENGINE_API const char* writeErrorName(WriteError error);
 
     JASPERENGINE_API int64_t currentProcessId();
-    // False for a process that has exited. Single-process platforms (the browser) know only
-    // themselves: every other pid counts as gone.
+    // Whether a process that can have written this app's files runs: false for one that has exited, and
+    // on Android for another app's. Single-process platforms (the browser) know only themselves: every
+    // other pid counts as gone.
     JASPERENGINE_API bool isProcessRunning(int64_t pid);
+    // What tells a process from a later one that got the same number: the boot and the start time.
+    // Empty when the system does not tell (another user's process, the browser)
+    JASPERENGINE_API std::string processStartId(int64_t pid);
+
+    enum class WriterState {
+        Gone,
+        Running,
+        // a process has the number, and the system does not say whether it is the writer
+        Unknown
+    };
+    // Whether the process that left its number and processStartId() in a file still runs. A file
+    // without the second (an older version's) goes by the number alone. `wroteAt` is when it was
+    // written (seconds since the epoch, 0: not known): nothing written before the last boot runs
+    JASPERENGINE_API WriterState writerState(int64_t pid, const std::string& startId, int64_t wroteAt = 0);
 
     struct OrphanSweep {
         // Where each non-empty orphan was moved

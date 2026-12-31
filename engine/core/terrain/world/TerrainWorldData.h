@@ -88,7 +88,6 @@ namespace jasperengine::terraincore {
 
     // R34's defaults by platform
     struct WorldPlatformBudget {
-        int maxTileQuads = 1024;
         int poolSize = 64;
         uint64_t gpuCapBytes = 128ull << 20;
         uint64_t cpuCapBytes = 96ull << 20;
@@ -100,8 +99,14 @@ namespace jasperengine::terraincore {
         int overviewMaxSide = WORLD_OVERVIEW_MAX_DESKTOP;
         int maxBoxTiles = WORLD_MAX_BOX_DESKTOP;
     };
-    enum class WorldPlatform : uint8_t { Desktop, Mobile, Web, WebSingleThread };
+    // IOS has a row of its own, today the desktop's numbers: iOS games have always run with them
+    enum class WorldPlatform : uint8_t { Desktop, Mobile, IOS, Web, WebSingleThread };
     JASPERENGINE_API WorldPlatformBudget worldPlatformBudget(WorldPlatform platform);
+    // A tile's page on the GPU, as TileStreamer counts it
+    JASPERENGINE_API uint64_t worldTilePageBytes(const WorldLattice& lattice, const WorldMaps& maps);
+    // R34: raises the memory caps to the pages a moving camera wants when the world's tiles are too large
+    // for the platform's, up to the desktop's. A cap below them reads and uploads the same tiles forever.
+    JASPERENGINE_API void fitWorldBudget(WorldPlatformBudget& budget, const WorldLattice& lattice, const WorldMaps& maps);
 
 }
 
