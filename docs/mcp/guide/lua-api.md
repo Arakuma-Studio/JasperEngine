@@ -4995,7 +4995,9 @@ Rigidbody wrappers by index.
 36. **The fixed-step cap follows `Time.maximumDeltaTime`.** A long frame (up to
     `Time.maximumDeltaTime`) at time scale 1 runs all its fixed steps; the old cap of 100 steps a
     frame is now `ceil(maximumDeltaTime / fixedDeltaTime) + 1` (16 at 60 Hz), which a time scale does
-    not raise. A game at a high `Time.timeScale` that drops steps (`Time.droppedFixedSteps`) raises
+    not raise. The fastest time scale that drops no step is `maximumDeltaTime` x the frame rate: 7.5
+    at 30 fps, 15 at 60, so a fast-forward right on a fast device can leave physics behind animations
+    and timers on a slow one. A game that needs more (`Time.droppedFixedSteps` above 0) raises
     `Time.maximumDeltaTime`; `Time.maximumFixedStepsPerFrame` only lowers the cap.
 
 ## 7. Hot reload and editor scripts
