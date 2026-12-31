@@ -15,6 +15,7 @@
 #include "System.h"
 #include "ecs/SystemScheduler.h"
 #include "jobs/JobSystem.h"
+#include "player/RunControl.h"
 #include "pool/AnimationClipPool.h"
 #include "registry/PhysicsLayers.h"
 #include "render/SystemRender.h"
@@ -168,6 +169,7 @@ namespace {
         static MonitorHandle m26 = nullptr;
         static MonitorHandle m27 = nullptr;
         static MonitorHandle m28 = nullptr;
+        static MonitorHandle m29 = nullptr;
         const FrameTimeSample frame = FrameTimes::latest();
         counter(handle(m0, "FPS", MonitorUnit::Quantity), frame.fps);
         counter(handle(m1, "CPU frame ms", MonitorUnit::TimeMs), frame.cpuMs);
@@ -211,6 +213,16 @@ namespace {
                 }
             }
         }
+        // the lowest one of the frame, while Dynamic Resolution changes it: GPU times at two scales do not compare
+        float renderScale = 0.0f;
+        for (Scene* scene : Engine::getSceneLayers()){
+            const auto render = scene->getSystem<RenderSystem>();
+            if (!render || !render->isDynamicResolutionRunning()) continue;
+            const float scale = render->getDynamicResolutionStatus().scale;
+            renderScale = renderScale > 0.0f ? std::min(renderScale, scale) : scale;
+        }
+        if (renderScale > 0.0f)
+            counter(handle(m29, "Render scale", MonitorUnit::Quantity), renderScale);
         counter(handle(m12, "Batches", MonitorUnit::Quantity), batches);
         counter(handle(m13, "Saved by batching", MonitorUnit::Quantity), savedByBatching);
         counter(handle(m14, "Animators", MonitorUnit::Quantity), (double)animation.animators);
@@ -370,7 +382,8 @@ void engineFrameEnd(bool scenesLoaded){
     if (commandLine.capturePath.empty() || cliCaptureDone)
         return;
     if (!cliCapture){
-        if (!scenesLoaded)
+        // with --input-script or --after-ready, the frames of the replay and not the ones it waited
+        if (!scenesLoaded || !player::RunControl::countingFrames())
             return;
         cliCapture = startCapture(commandLine.captureFrames);
         if (cliCapture){

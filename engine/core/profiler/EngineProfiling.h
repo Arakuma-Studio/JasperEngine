@@ -33,7 +33,8 @@ namespace jasperengine::profiler {
     // Engine::systemInit: the job hooks, and the options of the command line
     JASPERENGINE_API void engineInit(const std::vector<std::string>& args);
     // Engine::systemDraw, after the commit: the built-in monitors; with --profile-capture, the
-    // capture starts once every scene is loaded and is written when its frames are in
+    // capture starts once every scene is loaded (and, with --input-script or --after-ready, with the replay's
+    // first frame: RunControl::countingFrames) and is written when its frames are in
     // ("Profiler capture written: <path>")
     JASPERENGINE_API void engineFrameEnd(bool scenesLoaded);
     JASPERENGINE_API void engineShutdown();
