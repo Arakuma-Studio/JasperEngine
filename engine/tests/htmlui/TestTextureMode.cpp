@@ -9,6 +9,7 @@
 #include "TestCameraImageCommon.h"
 #include "component/CameraComponent.h"
 
+#include "diag/detail/CrashState.h"
 #include "HtmlUIClock.h"
 #include "HtmlUIContext.h"
 #include "RmlRenderer.h"
@@ -37,6 +38,9 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/EventListener.h>
+#include <RmlUi/Core/Geometry.h>
+#include <RmlUi/Core/MeshUtilities.h>
+#include <RmlUi/Core/RenderManager.h>
 
 #include <algorithm>
 #include <cmath>
@@ -250,6 +254,38 @@ TEST_F(TextureModeTest, AMovedElementOutlivesTheContextThatDrewIt){
     EXPECT_TRUE(after.rgba == before.rgba) << "the screen document draws as before";
     // (each render manager that goes with resources left is an error in the log)
     EXPECT_GT(TestSystem::get().countLogs(D_LOG_ERROR, "Leaking"), 0u) << "nothing outlived its context: the test shows nothing";
+    TestSystem::get().clearLogs();
+}
+
+// ... and crash.txt has how often that happened, as the crash it may lead to shows later and somewhere else
+TEST_F(TextureModeTest, TheCrashReportCountsOutlivedRenderManagers){
+    auto reported = []() -> std::string {
+        for (const auto& tag : diag::crash::detail::state().tags){
+            if (std::string(tag.key) == "ui_managers_outlived")
+                return tag.value;
+        }
+        return "";
+    };
+    const std::string before = reported();   // (of an earlier test of this process)
+    Primitive& surface = wall(0, 0, 0);
+    for (const bool held : {false, true}){
+        SCOPED_TRACE(held ? "held" : "nothing held");
+        UIDocument document = textureDocument("p1/shared_shadow.rml", surface.getEntity(), 256, 256, 1.0f);
+        ASSERT_TRUE(fixture->waitUntilLoaded());
+        GpuEnvironment::drawFrames(2);
+        HtmlUIContext* context = system().getTextureContext(document.getEntity());
+        ASSERT_NE(context, nullptr);
+        Rml::Geometry geometry;
+        if (held){
+            Rml::Mesh mesh;
+            Rml::MeshUtilities::GenerateQuad(mesh, Rml::Vector2f(0, 0), Rml::Vector2f(10, 10), Rml::ColourbPremultiplied(255));
+            geometry = context->getRmlContext()->GetRenderManager().MakeGeometry(std::move(mesh));
+        }
+        document.removeComponent<UIDocumentComponent>();
+        ASSERT_EQ(system().getTextureContext(document.getEntity()), nullptr);
+        EXPECT_EQ(reported(), held ? std::to_string((before.empty() ? 0 : std::stoi(before)) + 1) : before);
+    }
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR, "Leaking Geometry"), 1u);
     TestSystem::get().clearLogs();
 }
 
