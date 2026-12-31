@@ -7129,7 +7129,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      their existing keys. CORTAO's fullscreen passes use new SSAO and SSAO_BLUR properties.
     // v83: the volumetric fog's slices (S12): FOG_SLICES of a mesh shader's reference, PARTICLES 'Fsl' 16 and
     //      UI 'Fsl' 8, and the slices' march under VOLUMETRIC_FOG's existing key.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v83";
+    // v84: a terrain's vertex, depth and G-buffer programs read its heights unfiltered where the device cannot
+    //      filter them (heightRead in u_vs_terrainParams), under their existing keys.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v84";
 }
 
 void editor::App::pushTabNotificationStyle(){
