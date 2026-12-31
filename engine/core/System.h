@@ -463,6 +463,9 @@ namespace jasperengine {
         // The user data directory holds what earlier runs saved there. The web build
         // restores it from IndexedDB after it starts; what is written before that is lost.
         virtual bool isUserDataLoaded();
+        // False: what this session writes to the user data is lost at its end. The web, when the player
+        // chose to play without the saves the browser did not load; data:// writes then fail and say so
+        virtual bool isUserDataKept();
         // A folder of user data the game can download again (data://bundles/) is kept out of the
         // platform's backups: iOS and macOS mark it excluded (Apple's storage guidelines; creating
         // it, so what is written into it later is excluded with it). Elsewhere nothing: Android

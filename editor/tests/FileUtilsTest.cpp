@@ -7,6 +7,8 @@
 #include "ScriptDataTestSupport.h"
 
 #include "io/FileUtils.h"
+#include "io/UserSettings.h"
+#include "io/UserSettingsStore.h"
 
 #include <gtest/gtest.h>
 
@@ -192,6 +194,27 @@ TEST_F(FileUtilsTest, WritesWaitForTheRestoredUserData) {
     EXPECT_FALSE(fs::exists(root / "data" / "new.json"));
     system.userDataLoaded = true;
     EXPECT_TRUE(jasperengine::FileUtils::writeText("data://new.json", "2", error)) << error;
+}
+
+TEST_F(FileUtilsTest, WritesOfASessionThatIsNotKeptSaySo) {
+    std::string error, text;
+    ASSERT_TRUE(jasperengine::FileUtils::writeText("data://kept.json", "1", error));
+    system.userDataKept = false;
+    EXPECT_FALSE(jasperengine::FileUtils::writeText("data://new.json", "2", error));
+    EXPECT_NE(error.find("not stored: the player plays this session without the saved files: data://new.json"), std::string::npos) << error;
+    EXPECT_FALSE(jasperengine::FileUtils::appendText("data://kept.json", "x", error));
+    EXPECT_FALSE(jasperengine::FileUtils::remove("data://kept.json", error));
+    EXPECT_EQ(eval("local ok, e = File.writeText('data://s.txt', 's') return tostring(ok) .. (e and ' why' or '')"), "nil why");
+    EXPECT_NE(eval("local ok, e = Json.writeFile('data://s.json', {}) return e").find("not stored"), std::string::npos);
+    EXPECT_TRUE(jasperengine::FileUtils::readText("data://kept.json", text, error)) << error;
+    EXPECT_EQ(text, "1");
+    // the settings work in memory and stay unsaved
+    jasperengine::UserSettings::setIntegerForKey("score", 1);
+    EXPECT_FALSE(jasperengine::UserSettingsStore::instance().save());
+    EXPECT_EQ(jasperengine::UserSettings::getIntegerForKey("score"), 1);
+    EXPECT_FALSE(fs::exists(root / "data" / "UserSettings.xml"));
+    system.userDataKept = true;
+    EXPECT_TRUE(jasperengine::UserSettingsStore::instance().save());
 }
 
 TEST_F(FileUtilsTest, LuaFileFunctions) {
