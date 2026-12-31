@@ -252,7 +252,6 @@
 #include "players/ModuleUsage.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderBuilder.h"
-#include "shader/ShaderSourceOverrides.h"
 #include "shader/ShaderVariantCollector.h"
 #include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
@@ -461,7 +460,7 @@ static const editor::Project* shaderForkReaderProject = nullptr;
 static void installShaderForkReader(const editor::Project* project){
     shaderForkReaderProject = project;
     ShaderManifests::setForkReader([project](const std::string& relativePath, std::string& content) {
-        return editor::ShaderSourceOverrides::readFile(relativePath, content) || project->shaders().readShaderFile(relativePath, content);
+        return project->shaders().readShaderFile(relativePath, content);
     });
 }
 
@@ -5821,6 +5820,23 @@ bool editor::ProjectShaders::scriptsSetShadowQuality() const {
     // scene.shadowQuality (Lua) or Scene::setShadowQuality (C++): the shadow tier, and with it
     // the High filters' variant bit, can change at runtime
     return scriptsMention("hadowQuality");
+}
+
+bool editor::ProjectShaders::buildAsksForHighShadows() const {
+    if (scriptsSetShadowQuality()) {
+        const auto named = [this](const char* level) {
+            return scriptsMention((std::string("ShadowQuality.") + level).c_str()) || scriptsMention((std::string("ShadowQuality::") + level).c_str());
+        };
+        if (named("HIGH") || named("ULTRA")) return true;
+        // a level that comes from elsewhere (a settings menu, a saved number) can be any
+        if (!named("NONE") && !named("LOW") && !named("MEDIUM") && !named("AUTO")) return true;
+    }
+    for (const SceneProject& sceneProject : impl->scenes) {
+        if (!sceneProject.inBuild) continue;
+        const ShadowQuality quality = sceneProject.scene ? sceneProject.scene->getShadowQuality() : sceneProject.shadowQuality;
+        if (quality == ShadowQuality::HIGH || quality == ShadowQuality::ULTRA) return true;
+    }
+    return false;
 }
 
 bool editor::ProjectShaders::scriptsSetLight2D() const {

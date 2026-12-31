@@ -137,6 +137,11 @@ namespace {
         return requester;
     }
 
+    std::function<bool(bool)>& comparisonThumbnailHold() {
+        static std::function<bool(bool)> hold;
+        return hold;
+    }
+
     void addReason(std::vector<CompareReason>& reasons, const char* code, std::string message) {
         reasons.push_back({code, std::move(message)});
     }
@@ -421,6 +426,8 @@ struct ShaderComparison::Impl {
     bool warmed = false;
     int framesSinceSwap = 0;
     bool sceneOverridden = false;
+    bool thumbnailsHeld = false;
+    std::optional<double> pinnedBefore;   // while the open scenes stand still for their pictures
 
     struct Compared {
         std::vector<CompareImage> images;
@@ -517,7 +524,7 @@ struct ShaderComparison::Impl {
         slot = 0;
         images.clear();
         scenes.clear();
-        if (stage == Stage::Scene) swapScene();
+        if (sceneOverridden) swapScene();
         return true;
     }
 
@@ -543,6 +550,9 @@ struct ShaderComparison::Impl {
         if (floatTargets) setOffscreenFloatTargets(false);
         floatTargets = false;
         for (const std::string& name : std::vector<std::string>(overridden)) give(name, nullptr);
+        unpinTime();
+        if (thumbnailsHeld && comparisonThumbnailHold()) comparisonThumbnailHold()(false);
+        thumbnailsHeld = false;
     }
 
     void finish() {
@@ -876,6 +886,14 @@ struct ShaderComparison::Impl {
         give(result.shader, sourcesOf(order[std::min(slot, order.size() - 1)], result.shader));
         sceneOverridden = true;
         framesSinceSwap = 0;
+        // over the scene's own frames: they latch the time the view then draws with
+        if (!pinnedBefore) pinnedBefore = Engine::hasPinnedShaderTime() ? Engine::getPinnedShaderTime() : -1.0;
+        Engine::setPinnedShaderTime(kSceneTime);
+    }
+
+    void unpinTime() {
+        if (pinnedBefore) Engine::setPinnedShaderTime(*pinnedBefore);
+        pinnedBefore.reset();
     }
 
     bool advanceScene() {
@@ -898,7 +916,15 @@ struct ShaderComparison::Impl {
             fail("The game is playing: pause or stop it, so both versions are drawn in the same state.");
             return false;
         }
-        if (!sceneOverridden) swapScene();
+        if (!sceneOverridden) {
+            thumbnailsHeld = true;
+            if (comparisonThumbnailHold() && !comparisonThumbnailHold()(true)) {
+                open->needUpdateRender = true;   // they draw in the scene's frames
+                waitingFor = "the Project window's thumbnails";
+                return false;
+            }
+            swapScene();
+        }
         // the scene's own draw loads what the swap dropped
         open->needUpdateRender = true;
         waitingFor = "the scene's shaders";
@@ -933,11 +959,8 @@ struct ShaderComparison::Impl {
             target->setHeight(height);
             target->create();
         }
-        const double pinned = Engine::hasPinnedShaderTime() ? Engine::getPinnedShaderTime() : -1.0;
-        Engine::setPinnedShaderTime(kSceneTime);
         std::vector<uint8_t> bytes;
         const OffscreenDraw drawn = drawOffscreen(SHADER_COMPARE_VIEW_ID, *target, layers, warmed, bytes, waitingFor);
-        Engine::setPinnedShaderTime(pinned);
         if (drawn == OffscreenDraw::Wait) return false;
         lastMove = compareNow();
         FloatImage& image = images[now];
@@ -950,6 +973,7 @@ struct ShaderComparison::Impl {
             swapScene();
         } else {
             give(result.shader, nullptr);
+            unpinTime();
             compare("Game camera of " + open->name);
         }
         return true;
@@ -1095,6 +1119,10 @@ bool ShaderComparison::processFrame() {
 
 void ShaderComparison::setFrameRequester(std::function<void()> requester) {
     comparisonFrameRequester() = std::move(requester);
+}
+
+void ShaderComparison::setThumbnailHold(std::function<bool(bool hold)> hold) {
+    comparisonThumbnailHold() = std::move(hold);
 }
 
 namespace {

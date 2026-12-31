@@ -80,8 +80,9 @@ namespace jasperengine::editor::shadercost {
         static std::string idOf(const ShaderVersion& version);
         static std::filesystem::path folderOf(const Project* project);
 
-        // Writes the version's files back as one undo step of the project. False when nothing was written. Main thread.
-        static bool restore(Project* project, const ShaderVersion& version, std::string& error);
+        // Writes the version's files back as one undo step of the project; files that are so already make none, and `changed`
+        // is false. False when it failed. Main thread.
+        static bool restore(Project* project, const ShaderVersion& version, std::string& error, bool* changed = nullptr);
     };
 
 }
