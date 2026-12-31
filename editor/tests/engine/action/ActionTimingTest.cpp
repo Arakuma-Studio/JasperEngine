@@ -5,6 +5,7 @@
 // the speed, durations are not divided by it again), a negative speed holds at the start, sprite
 // animations stop on their last frame after its time (also a single frame one) and zero time
 // frames cannot hang an update, sprite animations play their speed at every frame rate, a
+// tween, track or nested clip calls its listeners once in each turn of a clip, a
 // one-shot sprite animation plays once in a clip and holds its last frame, a one-shot particle
 // system too, a
 // non-looping Animation ends on its last keys, its tweens' and its nested clips' end,
@@ -681,6 +682,144 @@ TEST(SpriteAnimationStop, LastFrameKeepsItsTime) {
 
     step(scene, 0.05, 4);
     EXPECT_EQ(spriteanim.frameIndex, 2);
+}
+
+// ---- the listeners of a clip's actions
+
+namespace {
+
+    // A clip of `duration` with one action of 0.3 s that moves its target to x = 10; "+" and "-": the
+    // action's onStart and onStop, "S" and "E": the clip's
+    struct ListenedClip {
+        Scene scene;
+        Animation clip{&scene};
+        TranslateTracks track{&scene, {0.0f, 0.3f}, {Vector3(0, 0, 0), Vector3(10, 0, 0)}};
+        PositionTween tween{&scene};
+        Animation nested{&scene};
+        TranslateTracks filler{&scene};
+        Entity target = createTransformTarget(scene);
+        std::string calls;
+
+        // kind: 0 a track, 1 a tween, 2 a nested clip that ends before its track does
+        ListenedClip(int kind, float duration, bool loop = false, float start = 0.0f) {
+            tween.setAction(Vector3(0, 0, 0), Vector3(10, 0, 0), 0.3f);
+            Entity child = kind == 1 ? tween.getEntity() : track.getEntity();
+            if (kind == 2) {
+                track.setTimes({0.0f, 0.3f, 3.0f});
+                track.setValues({Vector3(0, 0, 0), Vector3(10, 0, 0), Vector3(10, 0, 0)});
+                nested.setDuration(0.3f);
+                nested.addActionFrame(0.0f, child, target);
+                child = nested.getEntity();
+                listen(track.getEntity(), "(", ")");
+            }
+            listen(child, "+", "-");
+            listen(clip.getEntity(), "S", "E");
+            if (kind == 2) clip.addActionFrame(start, child);
+            else clip.addActionFrame(start, child, target);
+            filler.setTimes({0.0f, duration});
+            filler.setValues({Vector3(0, 0, 0), Vector3(1, 0, 0)});
+            clip.addActionFrame(0.0f, filler.getEntity(), createTransformTarget(scene));
+            clip.setDuration(duration);
+            clip.setLoop(loop);
+        }
+
+        void listen(Entity action, const char* start, const char* stop) {
+            scene.getComponent<ActionComponent>(action).onStart.add("test", std::function<void()>([this, start]() { calls += start; }));
+            scene.getComponent<ActionComponent>(action).onStop.add("test", std::function<void()>([this, stop]() { calls += stop; }));
+        }
+
+        // the calls of the next updates
+        std::string go(int updates, double dt = 0.05, bool preview = false) {
+            calls.clear();
+            for (int i = 0; i < updates; i++) {
+                if (preview) scene.getSystem<ActionSystem>()->updateAnimationPreview(dt, clip.getEntity());
+                else step(scene, dt);
+            }
+            return calls;
+        }
+
+        float x() { return scene.getComponent<Transform>(target).position.x; }
+        float& time() { return scene.getComponent<ActionComponent>(clip.getEntity()).timecount; }
+    };
+
+    const char* const kListenedKinds[] = {"track", "tween", "nested clip"};
+}
+
+// an action shorter than its clip calls onStart and onStop once and holds its end value (the clip
+// started it again on every update to hold it, listeners included)
+TEST(ActionListenersInClip, OnceInAClipThatLastsLonger) {
+    for (int kind = 0; kind < 3; kind++) {
+        for (double dt : {0.05, 0.1, 0.07, 1.0 / 60.0, 1.0 / 144.0}) {
+            for (bool preview : {false, true}) {
+                SCOPED_TRACE(std::string(kListenedKinds[kind]) + (preview ? ", preview" : ", Play") + ", updates of " + std::to_string(dt) + " s");
+                ListenedClip once(kind, 1.0f);
+                once.clip.start();
+                const std::string first = once.go((int)(0.5 / dt), dt, preview);
+                EXPECT_EQ(first, kind == 2 ? "S+(-)" : "S+-");
+                for (int i = 0; i < (int)(0.4 / dt); i++) {
+                    EXPECT_EQ(once.go(1, dt, preview), "");
+                    EXPECT_FLOAT_EQ(once.x(), 10.0f) << "held";
+                }
+                EXPECT_EQ(once.go((int)(0.3 / dt) + 2, dt, preview), "E");
+                EXPECT_FLOAT_EQ(once.x(), 10.0f);
+            }
+        }
+    }
+}
+
+// once in each turn of a looping clip, also when the turn ends before the action does
+TEST(ActionListenersInClip, OnceInEachTurnOfALoopingClip) {
+    for (int kind = 0; kind < 3; kind++) {
+        for (float duration : {1.0f, 0.3f, 0.2f}) {
+            SCOPED_TRACE(std::string(kListenedKinds[kind]) + ", turns of " + std::to_string(duration) + " s");
+            ListenedClip turns(kind, duration, true);
+            turns.clip.start();
+            // into the fourth turn
+            std::string calls = turns.go((int)std::lround(duration * 3.5 / 0.05));
+            turns.clip.stop();
+            calls += turns.go(1);
+            std::string own;
+            for (char c : calls) if (c == '+' || c == '-') own += c;
+            EXPECT_EQ(own, "+-+-+-+-") << calls;
+            EXPECT_EQ(std::count(calls.begin(), calls.end(), '('), std::count(calls.begin(), calls.end(), ')'));
+            if (kind == 2) {
+                EXPECT_EQ(std::count(calls.begin(), calls.end(), '('), 4) << calls;
+            }
+        }
+    }
+}
+
+// a clip that starts again, or whose time a script sets back, calls them again
+TEST(ActionListenersInClip, AgainAfterARestartOrATimeSetBack) {
+    for (int kind = 0; kind < 3; kind++) {
+        SCOPED_TRACE(kListenedKinds[kind]);
+        const std::string once = kind == 2 ? "+(-)" : "+-";
+        ListenedClip again(kind, 2.0f);
+        again.clip.start();
+        EXPECT_EQ(again.go(20), "S" + once);
+        again.clip.restart();
+        EXPECT_EQ(again.go(20), "ES" + once) << "started again";
+        again.time() = 0.0f;
+        EXPECT_EQ(again.go(20), once) << "set back to its start";
+        again.time() = 0.6f;
+        EXPECT_EQ(again.go(10), "") << "set back to after its end";
+        EXPECT_FLOAT_EQ(again.x(), 10.0f);
+
+        ListenedClip later(kind, 2.0f, false, 0.25f);
+        later.clip.start();
+        EXPECT_EQ(later.go(20), "S" + once);
+        later.time() = 0.0f;
+        EXPECT_EQ(later.go(20), once) << "set back to before its Start Time";
+    }
+}
+
+// one that is held is not one that ended when it is played on its own afterwards
+TEST(ActionListenersInClip, OnItsOwnAfterTheClip) {
+    ListenedClip alone(1, 0.6f);
+    alone.clip.start();
+    EXPECT_EQ(alone.go(20), "S+-E");
+    alone.tween.start();
+    EXPECT_EQ(alone.go(20), "+-");
 }
 
 // ---- sprite animations in a clip

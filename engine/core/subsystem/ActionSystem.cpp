@@ -54,6 +54,7 @@ ActionSystem::ActionSystem(Scene* scene): SubSystem(scene){
 
 void ActionSystem::actionStart(Entity entity, bool newRun){
     ActionComponent& action = scene->getComponent<ActionComponent>(entity);
+    action.ended = action.ended && holding;
     Signature signature = scene->getSignature(entity);
     const ActionState before = action.state;
 
@@ -157,6 +158,9 @@ void ActionSystem::actionComponentStart(ActionComponent& action){
 
     action.state = ActionState::Running;
     action.startTrigger = false;
+    if (action.ended){
+        return;
+    }
 
     // what the Lua callbacks destroy goes when they are done (StructuralDeferScope)
     StructuralDeferScope deferScope(*scene);
@@ -225,6 +229,9 @@ void ActionSystem::actionComponentStop(ActionComponent& action){
     action.state = ActionState::Stopped;
     action.stopTrigger = false;
     action.timecount = 0;
+    if (action.ended){
+        return;
+    }
 
     // not from a copy, which would still call the scripts unsubscribed meanwhile: call()
     // keeps its subscriber list even when a callback destroys the component
@@ -266,6 +273,9 @@ void ActionSystem::actionPause(Entity entity){
 void ActionSystem::actionComponentPause(ActionComponent& action){
     action.state = ActionState::Paused;
     action.pauseTrigger = false;
+    if (action.ended){
+        return;
+    }
 
     StructuralDeferScope deferScope(*scene);
     action.onPause.call();
@@ -405,7 +415,32 @@ void ActionSystem::actionUpdate(double dt, ActionComponent& action){
     }
 
     StructuralDeferScope deferScope(*scene);
-    action.onStep.call();
+    if (!action.ended){
+        action.onStep.call();
+    }
+}
+
+void ActionSystem::actionHold(Entity entity){
+    scene->getComponent<ActionComponent>(entity).ended = true;
+    holding = true;
+    actionStart(entity, false);
+    holding = false;
+}
+
+void ActionSystem::actionEnd(Entity entity){
+    actionStop(entity);
+    ActionComponent* action = scene->isEntityCreated(entity) ? scene->findComponent<ActionComponent>(entity) : nullptr;
+    // onStop may have started it again
+    if (action && action->state == ActionState::Stopped){
+        action->ended = true;
+    }
+}
+
+bool ActionSystem::endsInAnimation(Entity entity){
+    if (const TweenComponent* tween = scene->findComponent<TweenComponent>(entity)) return !tween->loop;
+    if (const KeyframeTracksComponent* tracks = scene->findComponent<KeyframeTracksComponent>(entity)) return !tracks->loop;
+    const AnimationComponent* nested = scene->findComponent<AnimationComponent>(entity);
+    return nested && !nested->loop;
 }
 
 bool ActionSystem::isOneShotAction(Entity entity){
@@ -478,18 +513,23 @@ void ActionSystem::animationUpdate(double dt, Entity entity, ActionComponent& ac
     ActionComponent* parent = &action;
     AnimationComponent* anim = &animcomp;
 
-    // a script set the time back within the pass: the one-shot actions that had not ended at that
-    // time play again
+    // a script set the time back within the pass: the actions that had not ended at that time play again
     const bool setBack = parent->speed >= 0 && parent->timecount + kLoopEndTolerance < anim->lastTime;
     anim->lastTime = parent->timecount;
     for (size_t i = 0; setBack && i < anim->actions.size(); i++){
         ActionFrame& frame = anim->actions[i];
-        if (frame.action == NULL_ENTITY || !scene->isEntityCreated(frame.action)) continue;
+        if (frame.action == NULL_ENTITY || !scene->isEntityCreated(frame.action) || isTimelineAudioAction(frame.action)) continue;
+        ActionComponent* child = scene->findComponent<ActionComponent>(frame.action);
+        if (!child) continue;
         const float timeDiff = parent->timecount - frame.startTime;
+        const bool again = child->phase + timeDiff * child->speed < getDuration(frame.action);
+        if (again && child->ended){
+            child->state = ActionState::Stopped;
+            child->ended = false;
+        }
         AnimationComponent* nested = scene->findComponent<AnimationComponent>(frame.action);
         if (nested && timeDiff >= 0) nested->lastTime = FLT_MAX;
-        else if (nested || (isOneShotAction(frame.action) &&
-                            timeDiff * scene->getComponent<ActionComponent>(frame.action).speed < getDuration(frame.action))) frame.startedPass = anim->pass - 1;
+        else if (timeDiff < 0 || (again && isOneShotAction(frame.action))) frame.startedPass = anim->pass - 1;
     }
 
     // audio and snapshot frames start once per pass, placed inside the frame (S40 R20)
@@ -521,18 +561,35 @@ void ActionSystem::animationUpdate(double dt, Entity entity, ActionComponent& ac
                 // new run (a relative track keeps the pose it started from)
                 bool newRun = !anim->actions[i].started;
                 anim->actions[i].started = true;
+                const bool newPass = newRun || anim->actions[i].startedPass != anim->pass;
+                // (animationStartOneShots keeps those of the one-shot actions)
+                if (!isOneShotAction(child)) anim->actions[i].startedPass = anim->pass;
                 if (AnimationComponent* nested = scene->findComponent<AnimationComponent>(child)) {
                     // this animation's new pass is one for a nested animation's frames too
-                    if (!newRun && anim->actions[i].startedPass != anim->pass) nested->pass++;
-                    anim->actions[i].startedPass = anim->pass;
+                    if (!newRun && newPass) nested->pass++;
                     // its time is this animation's: only a time set back here is one there
                     if (!setBack) nested->lastTime = 0;
                 }
-                const ActionState state = scene->getComponent<ActionComponent>(child).state;
+                ActionComponent* childAction = scene->findComponent<ActionComponent>(child);
+                if (childAction->state == ActionState::Running && newPass && (childAction->ended || (!newRun && endsInAnimation(child)))) {
+                    // one still running from the pass before stops, then starts with this one
+                    actionComponentStop(*childAction);
+                    parent = scene->isEntityCreated(entity) ? scene->findComponent<ActionComponent>(entity) : nullptr;
+                    anim = parent ? scene->findComponent<AnimationComponent>(entity) : nullptr;
+                    if (!anim || i >= anim->actions.size()){
+                        return;
+                    }
+                    childAction = scene->isEntityCreated(child) ? scene->findComponent<ActionComponent>(child) : nullptr;
+                    if (!childAction){
+                        continue;
+                    }
+                }
                 // a one-shot sprite animation that ended holds its last frame as it is, a one-shot
                 // particle system is over: a start would play them again
-                if (state != ActionState::Running && !(state == ActionState::Stopped && isOneShotAction(child))) {
-                    actionStart(child, newRun);
+                if (childAction->state != ActionState::Running && !(childAction->state == ActionState::Stopped && isOneShotAction(child))) {
+                    // what this animation holds, itself held by its parent, holds too
+                    if (parent->ended || (!newPass && childAction->ended)) actionHold(child);
+                    else actionStart(child, newRun);
 
                     parent = scene->isEntityCreated(entity) ? scene->findComponent<ActionComponent>(entity) : nullptr;
                     anim = parent ? scene->findComponent<AnimationComponent>(entity) : nullptr;
@@ -577,7 +634,7 @@ void ActionSystem::animationUpdate(double dt, Entity entity, ActionComponent& ac
         if (!anim->loop) {
             animationApplyEnd(*anim, parent->timecount);
             animationEndingNaturally = true;
-            actionStop(entity);
+            actionEnd(entity);
             animationEndingNaturally = false;
         }else{
             float loopDuration = durationPassed ? anim->duration : actionsEnd;
@@ -1722,7 +1779,7 @@ void ActionSystem::processRunningAction(double dt, Entity entity, ActionComponen
 
         // Stop after applying final values
         if (!keyframe.times.empty() && action.timecount >= keyframe.times.back()) {
-            actionStop(entity);
+            actionEnd(entity);
             return;
         }
     }
@@ -1805,7 +1862,7 @@ void ActionSystem::processRunningAction(double dt, Entity entity, ActionComponen
 
         // Stop after applying the final values
         if (finished){
-            actionStop(entity);
+            actionEnd(entity);
             return;
         }
     }
