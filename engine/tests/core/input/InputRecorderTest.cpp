@@ -810,6 +810,9 @@ TEST_F(InputRecorderTest, SendInputParityEventsGiveTheSameSystemCalls){
 TEST_F(InputRecorderTest, LuaStopSaysThatASessionIsNotKept){
     lua_State* L = LuaBinding::getLuaState();
     ASSERT_NE(L, nullptr);
+    // (a run without the fix leaves it)
+    std::error_code ec;
+    std::filesystem::remove(FileData::getSystemPath("data://input-recorder-test-not-kept.input.json"), ec);
     test::TestSystem::get().userDataKept = false;
     const int status = luaL_dostring(L, R"(
         assert(InputRecording.start() == true, "start")
