@@ -221,14 +221,23 @@ int ShippingCommands::resolveBuildConfig(Project& project, const BuildCommandOpt
 bool ShippingCommands::buildWithFallback(ExportConfig& config, const BuildCommandOptions& options, ExportResult& result, std::string& error,
                                          std::vector<BuildWarning>& warnings,
                                          const std::function<bool(const ExportConfig&, ExportResult&, std::string&)>& build) {
+    const std::string first = platformBackends(config.platform).front();
     for (;;) {
         Out::info("Graphics API: %s", config.graphicBackend.c_str());
         error.clear();
-        if (build(config, result, error)) return true;
+        const bool fromSettings = options.backend.empty() && options.profileName.empty() && config.graphicBackend != first;
+        if (build(config, result, error)) {
+            // a released game's next build, or bundles made for it, may need the API it was built with
+            if (fromSettings) {
+                result.notes.push_back("built with the Graphics API of Build Settings, " + config.graphicBackend + "; earlier versions of this command used " +
+                                       first + ": pass --backend " + first + " to keep it" +
+                                       (config.bundle.empty() ? "" : ". Bundles load only in a game built with the same Graphics API"));
+            }
+            return true;
+        }
         if (!result.toolsFailed) return false;
         std::vector<std::string> dropped;
-        const std::string first = platformBackends(config.platform).front();
-        if (options.backend.empty() && options.profileName.empty() && config.graphicBackend != first) {
+        if (fromSettings) {
             dropped.push_back("the Graphics API of Build Settings (" + config.graphicBackend + "; now " + first + ", --backend names one)");
             config.graphicBackend = first;
         }

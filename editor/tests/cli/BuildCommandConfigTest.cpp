@@ -148,6 +148,27 @@ TEST(BuildCommandConfig, AGraphicsApiThisComputerCannotBuildFallsBackWithAWarnin
     EXPECT_EQ(computer.warnings[0].code, "W-BUILD-SETTINGS");
     for (const char* part : {"Build Settings (vulkan", "now glcore", "--backend", "no tool for it"})
         EXPECT_NE(computer.warnings[0].message.find(part), std::string::npos) << computer.warnings[0].message;
+    EXPECT_TRUE(computer.result.notes.empty()) << "it built with the API earlier versions used";
+}
+
+TEST(BuildCommandConfig, AGraphicsApiOfBuildSettingsIsNoted) {
+    FakeComputer computer{[](const ExportConfig&) { return true; }};
+    ExportConfig config = playerConfig(BuildPlatform::Linux);
+    config.graphicBackend = "vulkan";
+    EXPECT_TRUE(computer.run(config));
+    ASSERT_EQ(computer.result.notes.size(), 1u);
+    for (const char* part : {"Build Settings, vulkan", "used glcore", "--backend glcore"})
+        EXPECT_NE(computer.result.notes[0].find(part), std::string::npos) << computer.result.notes[0];
+    EXPECT_EQ(computer.result.notes[0].find("Bundles"), std::string::npos) << computer.result.notes[0];
+    EXPECT_TRUE(computer.warnings.empty());
+
+    config.bundle = "all";
+    EXPECT_TRUE(computer.run(config));
+    ASSERT_EQ(computer.result.notes.size(), 1u);
+    EXPECT_NE(computer.result.notes[0].find("only in a game built with the same Graphics API"), std::string::npos) << computer.result.notes[0];
+
+    EXPECT_TRUE(computer.run(config, {.backend = "vulkan"}));
+    EXPECT_TRUE(computer.result.notes.empty()) << "--backend named it";
 }
 
 TEST(BuildCommandConfig, ANamedGraphicsApiIsNeverReplaced) {

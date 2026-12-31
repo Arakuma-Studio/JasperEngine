@@ -469,7 +469,7 @@ namespace jasperengine::editor {
         bool cookContent(bool selectPlayer);
         // a bundle cooked alone into the build cache, with what its manifest needs but the files
         bool cookBundle(const BundlePlan& plan, const std::string& name, uint64_t stamp, CookedBundle& out);
-        bool exportBundle(const BundlePlan& plan, const std::string& name, uint64_t stamp, const BundleSigningKey& key);
+        bool exportBundle(CookedBundle& cooked, uint64_t stamp, const BundleSigningKey& key);
         // R11: base and the Include In Build bundles a player build ships, each cooked alone for its
         // manifest, then the build's cook restricted to their union
         bool prepareEmbeddedBundles(std::vector<CookedBundle>& embedded, uint64_t& stamp);
