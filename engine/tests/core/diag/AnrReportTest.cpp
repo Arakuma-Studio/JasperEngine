@@ -299,6 +299,23 @@ TEST(AnrReport, AStartThatEndedBeforeRememberingStoresItOnceToo) {
     EXPECT_TRUE(dir.exists("reports/" + folders(dir).at(0) + "/handled"));
 }
 
+TEST(AnrReport, AHalfStoredReportIsMadeWholeOrRemoved) {
+    TempDir dir;
+    const std::string id = "20261230T100000Z-4242-anr";
+    dir.write("reports/" + id + "/anr-trace.txt", "half");
+    // the system forgot this one's record
+    dir.write("reports/20261229T100000Z-9-anr/anr-trace.txt", "half");
+    EXPECT_EQ(collect(dir, {anrRecord()}), 1u);
+    EXPECT_EQ(folders(dir), std::vector<std::string>{id});
+    EXPECT_EQ(dir.read("reports/" + id + "/anr-trace.txt"), TRACE);
+    EXPECT_TRUE(dir.exists("reports/" + id + "/anr.txt"));
+
+    TempDir none;
+    none.write("reports/" + id + "/anr-trace.txt", "half");
+    EXPECT_EQ(collect(none, {}), 0u);
+    EXPECT_TRUE(folders(none).empty()) << "a trace nobody can list does not stay on the device";
+}
+
 TEST(AnrReport, KeepsOtherExitsOut) {
     TempDir dir;
     anr::ExitRecord killed = anrRecord(EXIT_MS, 1);

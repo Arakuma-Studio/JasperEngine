@@ -66,7 +66,7 @@ reports record the main module UUID; use the matching dSYM and the authoritative
     log-tail.txt     the last log lines (unless logTail = false)
     screenshot.jpg   the frame Crash.beginReport captured (at most 1280 px wide, 600 KiB)
 <root>/reports/<exit time>-<pid>-anr/         Android: an ANR the system recorded (kind anr, "ANR reports" below)
-    anr.txt          "JasperEngine ANR report v1", key: value lines
+    anr.txt          "JasperEngine ANR report v1", key: value lines (written last: without it nothing lists the folder)
     anr-trace.txt    the system's trace: every thread's stack (when the system still has it)
 <root>/sessions/<pid>.json                    this session is running
 <root>/exit-records.txt                       Android: the system's exit records already read

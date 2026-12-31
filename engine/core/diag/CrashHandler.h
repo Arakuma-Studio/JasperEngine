@@ -202,7 +202,8 @@ namespace jasperengine::diag::crash {
     // session folder, the marker scan of a root without installing
     JASPERENGINE_API void pruneReports(const std::filesystem::path& reportsDir, size_t keep, uint64_t maxBytes,
                                        int keepUnhandledDays);
-    // The ANR reports past the newest anr::kMaxReports go; pruneReports counts only the others
+    // The ANR reports without their anr.txt and those past the newest anr::kMaxReports go; pruneReports
+    // counts only the others. Not while one is being stored
     JASPERENGINE_API void pruneAnrReports(const std::filesystem::path& reportsDir);
     JASPERENGINE_API std::optional<ReportInfo> readReport(const std::filesystem::path& folder);
 

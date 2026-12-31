@@ -175,9 +175,14 @@ final class JasperExitInfo {
 					// newest first
 					final List<ApplicationExitInfo> records = manager.getHistoricalProcessExitReasons(null, 0, 0);
 					for (ApplicationExitInfo record : records) {
-						if (!wantsNative(record.getTimestamp(), record.getPid(), record.getReason())) continue;
-						storeNative(record.getTimestamp(), record.getPid(), record.getReason(), record.getImportance(),
-								utf8(record.getProcessName()), utf8(record.getDescription()), record.getProcessStateSummary(), trace(record));
+						// each on its own: one the system cannot give must not keep the older ones out
+						try {
+							if (!wantsNative(record.getTimestamp(), record.getPid(), record.getReason())) continue;
+							storeNative(record.getTimestamp(), record.getPid(), record.getReason(), record.getImportance(),
+									utf8(record.getProcessName()), utf8(record.getDescription()), record.getProcessStateSummary(), trace(record));
+						} catch (RuntimeException e) {
+							Log.w(TAG, "a process exit record could not be read: " + e);
+						}
 					}
 				}
 			} catch (RuntimeException e) {
@@ -198,7 +203,7 @@ final class JasperExitInfo {
 					out.write(buffer, 0, count);
 				}
 				return out.toByteArray();
-			} catch (IOException e) {
+			} catch (IOException | RuntimeException e) {
 				Log.w(TAG, "the trace of a process exit record could not be read: " + e);
 				return null;
 			}

@@ -369,7 +369,7 @@ namespace jasperengine::diag::anr {
             options.durability = io::Durability::Cache;
             seenChanged = !io::writeFileAtomic(root / "exit-records.txt", text, options).ok();
         }
-        if (stored > 0) crash::pruneAnrReports(root / "reports");
+        crash::pruneAnrReports(root / "reports");
         return stored;
     }
 

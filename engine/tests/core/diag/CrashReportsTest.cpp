@@ -216,6 +216,17 @@ TEST(CrashHook, AnrReportsOnlyWhenAskedFor) {
     EXPECT_EQ(lines(dir.read("hook-calls.txt")), (std::vector<std::string>{id + " anr", "20261230T100000Z-4242-anr anr"}));
 }
 
+// The trace is written before anr.txt: a start that ended between the two leaves this folder
+TEST(CrashHook, AHalfStoredAnrReportIsNotOffered) {
+    TempDir dir;
+    const std::string id = sessionId(1) + "-anr";
+    fakeReport(dir, id, "anr-trace.txt");
+    ASSERT_EQ(runCrashTest({"--mode", "hook", "--out", dir.str()}), 0);
+    EXPECT_FALSE(dir.exists("hook-calls.txt")) << dir.read("hook-calls.txt");
+    EXPECT_TRUE(crash::listReportsIn(dir.path() / "reports").empty());
+    EXPECT_FALSE(crash::readReport(dir.path() / "reports" / id));
+}
+
 TEST(CrashSession, CleanExitLeavesNothing) {
     TempDir dir;
     ASSERT_EQ(runCrashTest({"--mode", "session", "--out", dir.str()}), 0);

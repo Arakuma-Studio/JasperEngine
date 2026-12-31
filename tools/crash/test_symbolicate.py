@@ -87,6 +87,10 @@ def check_group_fixtures(root: Path, failures: list) -> None:
     """AC17: the shared fixtures give expected.json's groups and short names"""
     reports = root / "group"
     expected = fixture_copy(reports)
+    # an ANR report whose storing was cut off (anr.txt is written last) is none
+    half = reports / "20261110T100000Z-9002-anr"
+    half.mkdir()
+    (half / "anr-trace.txt").write_text("----- pid 9002 -----\n")
     code, out, error = group_json("--group", str(reports))
     if code != 0 or out is None:
         failures.append(f"--group over the fixtures: exit {code}, {error}")

@@ -463,6 +463,9 @@ namespace je_crash_common {
     }
 
     std::string classify(const fs::path& folder) {
+        // by its name too: a start that ended while storing an ANR leaves the trace without anr.txt, and
+        // the trace must not reach a hook that did not ask for ANRs
+        if (anr::isAnrFolder(folder.filename().string())) return "anr";
         std::error_code ec;
         if (fs::exists(folder / "crash.txt", ec)) return "crash";
         // a player's "Report a Problem" (Crash.createReport): its own <session>-user<N> folder
@@ -888,6 +891,8 @@ namespace jasperengine::diag::crash {
         info.id = folder.filename().string();
         info.folder = folder;
         info.kind = je_crash_common::classify(folder);
+        // anr.txt is written last: without it the report is not whole
+        if (info.kind == "anr" && !fs::exists(folder / "anr.txt", ec)) return std::nullopt;
         info.handled = fs::exists(folder / "handled", ec);
         for (fs::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
             std::error_code fileError;
@@ -1384,6 +1389,13 @@ namespace jasperengine::diag::crash {
             const std::string name = it->path().filename().string();
             if (anr::isAnrFolder(name) && je_crash_common::sessionTime(name) != 0) names.push_back(name);
         }
+        // half stored, and the system has no record to store it again from: a trace nobody can list must not stay
+        std::erase_if(names, [&reportsDir](const std::string& name) {
+            std::error_code fileError;
+            if (fs::exists(reportsDir / name / "anr.txt", fileError) || fileError) return false;
+            fs::remove_all(reportsDir / name, fileError);
+            return true;
+        });
         std::sort(names.rbegin(), names.rend());
         for (size_t i = anr::kMaxReports; i < names.size(); i++) {
             std::error_code removeError;
