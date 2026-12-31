@@ -221,6 +221,7 @@ def without_malioc(ed: Editor):
 async def test_render_budgets(ed: Editor):
     """AC21 in check_render_budgets, on the scene test_by_entity_and_scene made."""
     await ed.call("save_project", untitled_scene_dir="scenes")
+    await ed.call("edit_build_scenes", action="add", scene="Level")   # what the two tests after this one check
     unset = await ed.call_raw("check_render_budgets", {"scene": "Level", "platform": "mobile"})
     ed.check(not unset.is_error and "Shader cost skipped" in unset.text, f"no limit: {unset.text}")
     ed.check_eq(unset.value["shader_cost"]["status"], "skipped", "and it says so")
@@ -270,7 +271,7 @@ async def test_check_command(ed: Editor):
     code, report = await check_json(ed, "--update-baseline")
     ed.check_eq((code, report["findings"]), (0, []), "written, and within the limit")
     written_first = baseline.read_text()
-    ed.check("shaders/Flat" in written_first and str(ed.scratch.root) not in written_first, f"the build's variants, no path: {written_first[:500]}")
+    ed.check("mesh_shaders_Flat_" in written_first and str(ed.scratch.root) not in written_first, f"the build's variants, no path: {written_first[:500]}")
     flat = ed.project / "shaders" / "Flat.frag"
     before = flat.read_text()
     flat.write_text(before.replace("sin(gl_FragCoord.x)", " + ".join(f"sin(gl_FragCoord.x * {i}.5)" for i in range(1, 40))))

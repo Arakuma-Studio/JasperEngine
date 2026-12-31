@@ -34,7 +34,7 @@ namespace jasperengine::editor::shadercost {
     struct ShaderCostBaseline {
         std::string tool;
         std::string toolVersion;
-        // variant ("mesh:Ult,Uv1", "mesh:custom=shaders/Rock,Ult") -> GPU -> cost
+        // ShaderCostEntry::shader ("mesh:Ult,Uv1", "mesh_shaders_Rock_40b02e3b_Ult") -> GPU -> cost
         std::map<std::string, std::map<std::string, BaselineCost>> shaders;
 
         bool operator==(const ShaderCostBaseline&) const = default;

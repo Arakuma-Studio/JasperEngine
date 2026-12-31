@@ -642,8 +642,8 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   frame's pixels.
 - **R40:** the project scope lists every open scene's shaders and the project's own, by cycles: scenes that
   are not open are not loaded for it.
-- **R42:** a scene without a camera has no frame of its own (a UI scene the game draws over another one), so
-  only `max_shader_cycles` holds for it. When no scene checked has a camera, `max_frame_cycles` cannot be checked.
+- **R42:** a scene without a camera draws no world. When its frame has nothing to count, only
+  `max_shader_cycles` holds for it, unless no scene checked has a camera: then `max_frame_cycles` cannot be checked.
 - **R42:** what the frame cannot count and the shaders no list has are said as incomplete beside a met limit,
   and do not fail it. A shader that could not be measured does: its limit cannot be checked.
 - **R43, R44, R45:** the command line's `check` and `build` have no graphics device, so with them

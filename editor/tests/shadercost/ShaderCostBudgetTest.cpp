@@ -9,6 +9,7 @@
 #include "Project.h"
 #include "TempDir.h"
 #include "asset/AssetTypes.h"
+#include "command/type/CreateEntityCmd.h"
 #include "jobs/JobSystem.h"
 #include "pool/ShaderPool.h"
 #include "project/ProjectSettings.h"
@@ -440,6 +441,26 @@ TEST_F(ShaderCostBudgetRunTest, ClosedScenesAreMeasuredAndUnloaded) {
     const BudgetReport cancelled = runBudgets(&project, request, *service);
     EXPECT_TRUE(cancelled.cancelled);
     EXPECT_TRUE(cancelled.scenes.empty());
+}
+
+TEST_F(ShaderCostBudgetRunTest, ASceneWithoutACameraHasNoFrameOfItsOwn) {
+    limit("Mali-G57", 0.0, 5.0);
+    const auto unchecked = [this]() {
+        std::vector<std::string> texts;
+        for (const ProjectChecks::Finding& finding : check().findings)
+            if (finding.code == "shader-cost-unchecked") texts.push_back(finding.message);
+        return texts;
+    };
+    const std::vector<std::string> alone = unchecked();
+    ASSERT_EQ(alone.size(), 1u) << "no scene has a frame: that is no pass";
+    EXPECT_TRUE(contains(alone[0], "The scene has no camera, in Level")) << alone[0];
+
+    const uint32_t second = project.createSceneNow("Second", SceneType::SCENE_3D, "Second.scene", true, UnsavedChoice::Discard);
+    ASSERT_TRUE(CreateEntityCmd(&project, second, "Eye", EntityCreationType::CAMERA).execute());
+    const std::vector<std::string> beside = unchecked();
+    ASSERT_EQ(beside.size(), 1u);
+    EXPECT_TRUE(contains(beside[0], ", in Second")) << beside[0];
+    EXPECT_FALSE(contains(beside[0], "Level")) << beside[0];
 }
 
 // AC22

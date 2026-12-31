@@ -213,8 +213,12 @@ namespace {
             // a scene that is only drawn over others has no frame of its own; that is no answer when no scene has one
             const bool anyCamera = std::any_of(report.scenes.begin(), report.scenes.end(), [](const SceneBudget& scene) { return scene.camera; });
             for (SceneBudget& scene : report.scenes) {
-                if (scene.camera || !anyCamera) continue;
-                scene.checks.erase(std::remove_if(scene.checks.begin(), scene.checks.end(), [](const BudgetCheck& check) { return check.metric == kFrameCyclesMetric; }), scene.checks.end());
+                // a frame of its UI alone was counted, and stays
+                if (scene.camera || scene.targets.framePixels > 0.0) continue;
+                const auto ownFrame = [](const BudgetCheck& check) { return check.metric == kFrameCyclesMetric; };
+                if (anyCamera) scene.checks.erase(std::remove_if(scene.checks.begin(), scene.checks.end(), ownFrame), scene.checks.end());
+                else for (BudgetCheck& check : scene.checks)
+                    if (ownFrame(check)) check.problem += ". The scene has no camera";
             }
         }
 
@@ -298,7 +302,7 @@ namespace {
             for (const TargetGpu& gpu : measured) wanted.gpus.push_back(gpu.core);
             std::shared_ptr<ShaderCostJob> job;
             onMainThread([&]() {
-                budget.camera = project->getScene(id) && project->getGameCamera(id) != NULL_ENTITY;
+                budget.camera = project->getScene(id) && !project->isNoCameraRendering(id);
                 for (const DrawnShader& drawn : budget.targets.shaders) {
                     wanted.shaders.push_back(drawn.key);
                     BudgetSubject subject;
@@ -493,13 +497,13 @@ std::vector<BudgetFinding> budgetFindings(const BudgetReport& report) {
     }
 
     // one reason, however many scenes it stops
-    const auto addOnce = [&findings](BudgetFinding finding) {
-        for (BudgetFinding& said : findings) {
-            if (said.kind != finding.kind || said.text != finding.text) continue;
-            if (said.scene != finding.scene) said.scene = said.file = "";
-            return;
-        }
-        findings.push_back(std::move(finding));
+    std::map<size_t, std::vector<std::string>> stopped;   // finding -> the scenes' names
+    const auto addOnce = [&findings, &stopped](BudgetFinding finding, const std::string& scene = {}) {
+        size_t at = 0;
+        while (at < findings.size() && (findings[at].kind != finding.kind || findings[at].text != finding.text)) at++;
+        if (at == findings.size()) findings.push_back(std::move(finding));
+        else if (findings[at].scene != finding.scene) findings[at].scene = findings[at].file = "";
+        if (!scene.empty()) stopped[at].push_back(scene);
     };
     for (const BudgetCheck& check : report.general) {
         BudgetFinding finding = findingOf(SceneBudget(), check, Kind::Unchecked);
@@ -511,9 +515,10 @@ std::vector<BudgetFinding> budgetFindings(const BudgetReport& report) {
             if (check.state != BudgetState::Unchecked) continue;
             BudgetFinding finding = findingOf(scene, check, Kind::Unchecked);
             finding.text = uncheckedText(check);
-            addOnce(std::move(finding));
+            addOnce(std::move(finding), scene.name);
         }
     }
+    for (const auto& [at, scenes] : stopped) findings[at].text += ", in " + namesText(scenes);
     for (const SceneBudget& scene : report.scenes) {
         for (const BudgetCheck& check : scene.checks) {
             if (check.unknown.empty() || (check.state == BudgetState::Over && check.metric == kFrameCyclesMetric) || check.state == BudgetState::Unchecked) continue;

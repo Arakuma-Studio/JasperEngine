@@ -208,7 +208,8 @@ Stay well under it: vertices, memory and heat take their part.
 - **No limit set** is one "skipped" line, and starts nothing.
 - What cannot be counted yet (HTML UI and a few other draws) is said as **incomplete** beside a met limit. When
   the part that is known is over the limit alone, the check fails.
-- A scene without a camera, which the game only draws over another one, has no frame of its own to check.
+- A scene without a camera draws no world, so Max Frame leaves it out when its frame is empty. When no scene that is
+  checked has a camera, Max Frame cannot be checked.
 - **When Over Budget** is Off by default. Warn gives `W-SHADER-BUDGET`; Fail Build stops the build before its
   long steps. A Build Profile may override both settings.
 
