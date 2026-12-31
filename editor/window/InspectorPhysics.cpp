@@ -1557,6 +1557,8 @@ void editor::InspectorWindow::drawCharacterControllerComponent(ComponentType cpT
     RowSettings settingsPush = settings;
     settingsPush.help = "The most force (N) it pushes dynamic bodies with";
     RowSettings settingsFlag;
+    RowSettings settingsPlatforms;
+    settingsPlatforms.help = "Carried by the kinematic or dynamic body it stands on. Make a lift Kinematic, or give it Gravity Factor 0";
     RowSettings settingsDetect;
     settingsDetect.help = "A kinematic inner body: rays, triggers and dynamic bodies see it";
     RowSettings settingsCharacters;
@@ -1577,7 +1579,7 @@ void editor::InspectorWindow::drawCharacterControllerComponent(ComponentType cpT
     propertyRow(RowPropertyType::FloatPositive, cpType, "mass", "Mass", sceneProject, entities, settings);
     propertyRow(RowPropertyType::FloatPositive, cpType, "pushStrength", "Push Strength", sceneProject, entities, settingsPush);
     propertyRow(RowPropertyType::Bool, cpType, "pushBodies", "Push Bodies", sceneProject, entities, settingsFlag);
-    propertyRow(RowPropertyType::Bool, cpType, "movingPlatforms", "Moving Platforms", sceneProject, entities, settingsFlag);
+    propertyRow(RowPropertyType::Bool, cpType, "movingPlatforms", "Moving Platforms", sceneProject, entities, settingsPlatforms);
     propertyRow(RowPropertyType::Bool, cpType, "inheritPlatformYaw", "Inherit Platform Yaw", sceneProject, entities, settingsFlag);
     propertyRow(RowPropertyType::Bool, cpType, "pushedByKinematics", "Pushed By Kinematics", sceneProject, entities, settingsKinematics);
     propertyRow(RowPropertyType::Bool, cpType, "detectCollisions", "Detect Collisions", sceneProject, entities, settingsDetect);

@@ -20,8 +20,8 @@
 
 #include "Engine.h"
 #include "util/FrameLimiter.h"
+#include "util/PlatformRules.h"
 
-#include <cmath>
 #include <cstdio>
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
@@ -429,8 +429,14 @@ int JasperEngineWin::init(int argc, char **argv) {
     const float sizeScale = platform.headless ? 1.0f : uiScale;
     WindowWinConfig config;
     config.title = platform.title;
-    config.width = static_cast<int>(std::lround(platform.width * sizeScale));
-    config.height = static_cast<int>(std::lround(platform.height * sizeScale));
+    // enlarged only as far as it fits the screen, and never below the project's own size
+    int availableWidth = 0;
+    int availableHeight = 0;
+    WindowWin::availableClientArea(platform.resizable, availableWidth, availableHeight);
+    const PlatformRules::WindowSize size = PlatformRules::scaledWindowSize(
+        platform.width, platform.height, sizeScale, availableWidth, availableHeight);
+    config.width = size.width;
+    config.height = size.height;
     // the client area opens at this size (maximized or fullscreen: known only once it is shown),
     // so the scripts' init, which runs before the window exists, sees the first frame's canvas
     if (platform.windowMode == 0)
