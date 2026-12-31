@@ -52,7 +52,23 @@ namespace jasperengine::player {
     inline constexpr bool LAUNCH_ARGS_FILE_READ = false;
 #endif
 
+    // What Engine::systemInit gets as its command line: the launch arguments the engine reads by itself (--profile,
+    // --profile-capture, --log-level), after a program's name as on a desktop. An app has no command line, so a release
+    // player gets an empty one. Called before the remote console's token joins the launch arguments.
+    template <bool Development>
+    std::vector<std::string> engineArgsFor(const std::vector<std::string>& launchArgs) {
+        std::vector<std::string> args;
+        if constexpr (Development) {
+            args.emplace_back("game");
+            args.insert(args.end(), launchArgs.begin(), launchArgs.end());
+        } else {
+            (void)launchArgs;
+        }
+        return args;
+    }
+
     // what a player calls at start
+    inline std::vector<std::string> engineArgs(const std::vector<std::string>& launchArgs) { return engineArgsFor<LAUNCH_ARGS_FILE_READ>(launchArgs); }
     inline bool takeLaunchArgs(const std::string& path, std::vector<std::string>& args, std::string& problem) {
         return takeLaunchArgsFor<LAUNCH_ARGS_FILE_READ>(path, args, problem);
     }

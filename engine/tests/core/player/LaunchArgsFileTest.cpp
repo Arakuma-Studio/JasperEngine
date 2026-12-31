@@ -7,12 +7,14 @@
 #include "player/LaunchArgsFile.h"
 
 #include "TempDir.h"
+#include "profiler/EngineProfiling.h"
 
 #include <gtest/gtest.h>
 
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -20,6 +22,23 @@ namespace LaunchArgsFileTest_cpp {
 
 using namespace jasperengine::player;
 namespace fs = std::filesystem;
+
+// The engine reads some options by itself (the profiler's, --log-level): on Android it started without any, so
+// --profile-capture recorded nothing there
+TEST(LaunchArgsFile, TheEngineGetsItsOwnOptionsInADevelopmentPlayer) {
+    const std::vector<std::string> launched = {"--scene", "Boss Fight", "--profile-capture", "/data/data/com.example.game/files/run.json", "--profile-frames", "120"};
+    const jasperengine::profiler::CommandLineOptions options = jasperengine::profiler::parseCommandLine(engineArgsFor<true>(launched));
+    EXPECT_EQ(options.capturePath, launched[3]);
+    EXPECT_EQ(options.captureFrames, 120u);
+    EXPECT_TRUE(engineArgsFor<false>(launched).empty()) << "a release player starts as it always did";
+
+    // no test runs Android's own start: at least its source hands them over
+    std::ifstream file(JASPER_TEST_SOURCE_DIR "/../../platform/android/NativeEngine.cpp", std::ios::binary);
+    const std::string source((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    ASSERT_FALSE(source.empty());
+    EXPECT_NE(source.find("player::engineArgs(launchArgs)"), std::string::npos);
+    EXPECT_NE(source.find("Engine::systemInit((int)engineArgv.size(), engineArgv.data()"), std::string::npos);
+}
 
 #if !defined(_WIN32)
 
