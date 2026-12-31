@@ -146,6 +146,8 @@ namespace jasperengine{
         // device creation, or what setTextureFormatSupportOverride says (spec S14 R15)
         static bool isTextureFormatSupported(GpuTextureFormat format);
         static TextureFormatSupport getTextureFormatSupport();
+        // false while no format reads as supported because the view does not exist yet
+        static bool areTextureFormatsKnown();
         // tests fake a device ("no BPTC"), the editor's Game view simulates a platform; null
         // returns to the device's answer
         static void setTextureFormatSupportOverride(const TextureFormatSupport* support);
