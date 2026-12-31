@@ -20,6 +20,7 @@
 #include "compat/Diagnostics.h"
 #include "compat/DocumentLoader.h"
 #include "object/ui/HtmlUIEventListener.h"
+#include "object/ui/HtmlUIScriptInternal.h"
 
 #include "Engine.h"
 #include "subsystem/UIDocumentSystem.h"
@@ -338,6 +339,8 @@ void HtmlUIContext::destroy(){
             HtmlUI::setDebuggerContext(nullptr, false);
         }
         context->UnloadAllDocuments();
+        // what an unload listener took out of its document goes with the context: it draws with this render manager
+        HtmlUIElementRegistry::freeContext(context);
     }
     activeElement.reset();
     touches.clear();

@@ -56,6 +56,18 @@ namespace {
 
 }
 
+std::string jasperengine::editor::navTileBudgetWarning(int64_t tiles, bool follows) {
+    if (tiles <= 512) return {};
+    return std::to_string(tiles) + " tiles is above the mobile/web budget (512): " +
+           (follows ? "lower the Radius or raise the Voxel Size." : "raise the Tile Size or the Voxel Size, or bake a Volume.");
+}
+
+std::string jasperengine::editor::navWebTileWarning(int tileSize, bool follows) {
+    if (tileSize <= 64) return {};
+    return std::string(follows ? "Tiles over 64 voxels" : "If the game bakes this surface while it plays, tiles over 64 voxels") +
+           " take longer than the Web Bake Budget: a web build without threads hitches while it bakes them. Lower the Tile Size to 64.";
+}
+
 NavigationEditor& NavigationEditor::get() {
     static NavigationEditor instance;
     return instance;

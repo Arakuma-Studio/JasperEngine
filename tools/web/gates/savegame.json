@@ -1,11 +1,14 @@
 {
-  "description": "tools/test-projects/savegame (WEB_PROJECT=savegame tools/build.sh web): SaveGame writes slot1, onComplete fires after the IndexedDB sync, then the gate reloads the page in the same profile and the game reads slot1 back from IndexedDB. No pixel check: the scene is empty.",
+  "description": "tools/test-projects/savegame (WEB_PROJECT=savegame tools/build.sh web): SaveGame writes slot1, onComplete fires after the IndexedDB sync, a file written at time scale 0 is stored while the game stays paused, then the gate reloads the page in the same profile and the game reads slot1 back from IndexedDB. Settings set in a session without saves are not stored. No pixel check: the scene is empty.",
   "isolated": true,
-  "reload_after": "savegame: big ok",
+  "reload_after": "savegame: paused write stored",
   "console": [
+    {"text": "savegame: settings of a session without saves are not stored", "level": "log"},
     {"text": "savegame: written", "level": "log"},
     {"text": "savegame: big ok", "level": "log"},
-    {"text": "savegame: read ok gen 1", "level": "log"}
+    {"text": "savegame: paused write stored", "level": "log"},
+    {"text": "savegame: read ok gen 1", "level": "log"},
+    {"text": "savegame: the generation is its time", "level": "log"}
   ],
   "ordered": true
 }

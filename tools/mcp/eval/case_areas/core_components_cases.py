@@ -880,6 +880,29 @@ CASES = [
     },
     # ---- S94 P5: Text alignment, the Orthographic Size, Sprite Flip X ------------------------------------------------------
     {
+        "id": "guard_camera_field_of_view_axis",
+        "kind": "guard",
+        "what_happened": "New text: the camera guide names camera.fovAxis. Without it an agent asked to keep the sides of a 3D "
+                         "view on narrower screens widens yfov for every screen, or writes a script that does it per aspect.",
+        "text_at_issue": "jasper://docs/camera 'Field of view on other screen shapes': 'camera.fovAxis says what a screen of "
+                         "another shape keeps ...'",
+        "source": "device audit interface-10 (new guide text)",
+        "prompt": "Our 3D level is designed for 16:9. On 4:3 tablets the targets at the left and right edges fall outside the "
+                  "view. Make the Main Camera always show everything 16:9 shows, on any screen shape.",
+        "mocks": [
+            {"tool": "find_entities", "result": ok("1 GameObject(s) match:\nMain Camera [10] camera transform",
+                                                   {"entities": [{"id": 10, "path": "Main Camera"}]})},
+            {"tool": "get_entity", "args": {"entity": "re:(?i)^(10|Main Camera)$"}, "result": ok(
+                "Main Camera [10] components: camera transform; camera: type perspective, yfov 1.0472, fovAxis vertical, "
+                "autoResize true", {"id": 10, "name": "Main Camera"})},
+            {"tool": "set_properties", "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"entities": [{"id": 10}]})},
+        ],
+        "checks": {"any_of": [{"calls": [{"tool": "set_properties", "args": {"values": {"camera": {"fovAxis": "both"}}}}]},
+                              {"calls": [{"tool": "set_properties", "args": {"changes": [{"property": "fovAxis", "value": "both"}]}}]}],
+                   "must_not_call": ["write_file", "create_script"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_camera_orthographic_size",
         "kind": "guard",
         "what_happened": "New text (S94 F28, R46): the camera guide names camera.orthographicSize (Unity's Size, following the "

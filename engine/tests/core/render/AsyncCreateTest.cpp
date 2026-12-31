@@ -8,6 +8,7 @@
 
 #include "Engine.h"
 #include "device/GpuQuirks.h"
+#include "diag/detail/CrashState.h"
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "jobs/Primitives.h"
@@ -669,6 +670,8 @@ TEST_F(AsyncCreateGpu, ASlowCreationLogsItsProgressAndReadyOnce){
         if (pending == 3){
             // GL's deferred mode, Metal: pending until a frame publishes them
             EXPECT_TRUE(ShaderPool::isShaderCreationRunning());
+            // a crash now says so (its Android headline)
+            EXPECT_EQ(diag::crash::detail::state().shadersPending.load(), 3u);
             EXPECT_EQ(ShaderPool::getCreatedShaderCount(), 0u);
             EXPECT_EQ(ShaderPool::getShaderCreationTotal(), 3u);
             EXPECT_EQ(luaShaderCreationCounts(), "0 of 3");

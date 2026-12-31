@@ -15,6 +15,7 @@
 #include "imgui.h"
 #include "project/ProjectSettings.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
@@ -55,6 +56,7 @@ int editor::Platform::vibrationCount = 0;
 int editor::Platform::hapticCount = 0;
 bool editor::Platform::hostFocused = true;
 bool editor::Platform::hostFocusKnown = false;
+bool editor::Platform::focusLossFromHost = false;
 bool editor::Platform::gameHiddenSimulated = false;
 bool editor::Platform::viewLostSimulated = false;
 bool editor::Platform::viewLossPaused = false;
@@ -218,6 +220,7 @@ void editor::Platform::resetPlayRecords(){
     warnedUnsupportedOrientation = false;
     // Play starts focused: only later changes of the window's focus count
     hostFocusKnown = false;
+    focusLossFromHost = false;
     gameHiddenSimulated = false;
     viewLostSimulated = false;
     viewLossPaused = false;
@@ -230,6 +233,7 @@ void editor::Platform::endPlaySimulation(){
     allowedMask = PlatformRules::ALL_ORIENTATIONS;
     simulation.orientation = settingsOrientation;
     hostFocusKnown = false;
+    focusLossFromHost = false;
     gameHiddenSimulated = false;
     viewLostSimulated = false;
     viewLossPaused = false;
@@ -263,7 +267,17 @@ void editor::Platform::forwardHostFocus(bool focused, bool playSessionActive){
     }
     if (focused == hostFocused) return;
     hostFocused = focused;
+    // a loss simulated before stays the simulated one
+    if (Engine::isFocused()) focusLossFromHost = !focused;
     Engine::systemFocus(focused);
+}
+
+void editor::Platform::simulateFocus(bool focused){
+    focusLossFromHost = false;
+    Engine::systemFocusChanged(focused);
+    Engine::systemFocus(focused);
+    // the editor window's own loss came first: the game heard of it, Run In Background now applies
+    Engine::updateBackgroundPause();
 }
 
 void editor::Platform::forwardHostVisibility(bool windowVisible, bool playSessionActive){
@@ -401,6 +415,10 @@ bool editor::Platform::isEditor(){
     return true;
 }
 
+bool editor::Platform::isInBackground(bool focused, bool){
+    return (!focused && !focusLossFromHost) || gameHiddenSimulated;
+}
+
 NetworkReachability editor::Platform::getInternetReachability(){
     return HostServices::internetReachability();
 }
@@ -419,6 +437,13 @@ float editor::Platform::getScreenDpi(){
     if (simulation.device && simulation.device->dpi > 0.0f) return simulation.device->dpi;
     if (simulation.dpi > 0.0f) return simulation.dpi;
     return HostServices::screenDpi();
+}
+
+float editor::Platform::getUIScale(){
+    if (simulation.device && simulation.device->scale > 0.0f) return simulation.device->scale;
+    // a resolution with its own dpi is a phone's or a tablet's: the pixels of one dp
+    if (simulation.dpi > 0.0f) return std::max(1.0f, simulation.dpi / 160.0f);
+    return HostServices::uiScale();
 }
 
 std::string editor::Platform::getKeyLabel(int key){

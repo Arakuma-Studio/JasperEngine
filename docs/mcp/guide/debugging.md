@@ -20,6 +20,11 @@ Project Settings > Debug > **Overlay** (`debug.overlay`):
 | `always` | in every build |
 | `never` | never, unless a script turns it on |
 
+Play is a development build, so a cheat menu behind `Engine.isDevelopmentBuild` always shows in it. To see what players
+get without exporting, turn on the Game view's **Play as Release** (`configure_game_view {play_as_release: true}`) and
+play again: `Engine.isDevelopmentBuild` and `System.getBuildInfo().development` are false, everything a Debug setting
+leaves to `development` is off, and `load` refuses binary chunks. It stays on until turned off; breakpoints still pause.
+
 At runtime `DebugOverlay.enabled = true` (or `false`) overrides the setting in any build, like the
 `ShowDebugConsole` switch of a remote config:
 

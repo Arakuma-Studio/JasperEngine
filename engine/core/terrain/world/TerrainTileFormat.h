@@ -18,6 +18,7 @@
 #include <functional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace jasperengine::terraincore {
@@ -163,6 +164,23 @@ namespace jasperengine::terraincore {
     // Header, every section and migrations. sectionMask: decode only these ids (0: all), D8's
     // overview-only read.
     JASPERENGINE_API TileError decodeTile(std::span<const uint8_t> file, const TileCodec& codec, WorldTile& data, std::span<const uint32_t> only = {});
+    // decodeTile a section at a time, for a main thread with no workers (the web without threads): a whole
+    // tile is several frames of its work. The file and data outlive it.
+    class JASPERENGINE_API TileDecoder {
+    public:
+        TileDecoder(std::span<const uint8_t> file, TileCodec codec, WorldTile& data): file(file), codec(std::move(codec)), data(data) {}
+        // The next section, or the header first; the last step runs the migrations
+        TileError step(std::span<const uint32_t> only = {});
+        bool done() const { return finished; }
+
+    private:
+        std::span<const uint8_t> file;
+        TileCodec codec;
+        WorldTile& data;
+        TileHeader header;
+        size_t next = 0;
+        bool started = false, finished = false;
+    };
     JASPERENGINE_API bool encodeTile(const WorldTile& data, const TileCodec& codec, const TileEncodeOptions& options, std::vector<uint8_t>& out,
                                      std::string* error = nullptr);
 

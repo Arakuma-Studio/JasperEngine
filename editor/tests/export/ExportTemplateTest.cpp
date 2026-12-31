@@ -147,6 +147,16 @@ TEST(ExportTemplate, ASolidWebCanvasIsSaidForSeeThroughScenes) {
     EXPECT_EQ(editor::Exporter::webSolidCanvasNotice(web, {"Menu"}), "");
 }
 
+// A web build tells a project older than a web setting once what it changes; one that chose, either way, hears nothing
+TEST(ExportTemplate, AWebBuildRaisesTheNoticesOfSettingsNeverChosen) {
+    using Ids = std::vector<std::string>;
+    WebProjectSettings web;
+    EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, true), Ids{"web-canvas-solid"});
+    EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, false), Ids{}) << "opaque scenes look as they did";
+    web.transparentCanvas = false;
+    EXPECT_EQ(editor::Exporter::webNoticesToRaise(web, true), Ids{});
+}
+
 // An Android Compile build ships its shaders as the prebuilt player's .sdat files, at the assets'
 // shaders/ (shader://), and its library embeds none (a library's read-only data is stored
 // uncompressed in the package, once per ABI). The tree holds one export's shaders whichever came

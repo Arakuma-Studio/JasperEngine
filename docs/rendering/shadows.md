@@ -93,10 +93,14 @@ effective tier crosses into or out of High, every lit mesh switches variant (eac
 its old one until the new one is built). Scenes of Quality Auto, and scenes whose scripts set
 `shadowQuality`, ship both; an export then cooks the `Shq` variants only for the shader backends of
 platforms whose tier is High or above (GLES3 ships to Android and the web, Vulkan to Android,
-Linux and Windows, OpenGL to the desktops, Metal and Direct3D to theirs). A game without the
-runtime shader compiler that is asked for a High tier its backend was not cooked for renders
-Medium and logs one warning; with the runtime compiler (Project Settings > Player, on by default)
-it compiles the variants it lacks.
+Linux and Windows, OpenGL to the desktops, Metal and Direct3D to theirs). A build where a scene's
+Quality is High or Ultra, or a script can set either, asks for them itself, so its export cooks
+them for every backend and the game draws them on every platform. A script asks when it names
+`ShadowQuality.HIGH` or `ULTRA`, or sets `shadowQuality` and the project's scripts name no level
+(the value comes from a settings menu, say). To keep a platform lower, use Quality Auto and that
+platform's tier, or cap Shadow Quality in Project Settings > Quality's Device Tiers. A game without the runtime shader compiler that is asked for a
+High tier its backend was not cooked for renders Medium and logs one warning; with the runtime
+compiler (Project Settings > Player, on by default) it compiles the variants it lacks.
 
 ## How it works
 

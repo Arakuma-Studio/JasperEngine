@@ -8,6 +8,7 @@
 #include "Scene.h"
 #include "component/TerrainComponent.h"
 #include "component/TerrainWorldComponent.h"
+#include "device/Device.h"
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Terrain.h"
@@ -389,6 +390,57 @@ TEST_F(TerrainWorldGpu, DrawsPagesUploadedWithNoPumpBetweenFrames) {
     EXPECT_GT(differing(before, pumped), 200) << "the pages draw apart from the overview";
     EXPECT_EQ(differing(held, pumped), 0) << "the frames after the uploads drew the pages with no pump";
     EXPECT_EQ(magentaPixels(), 0);
+}
+
+// A low-memory warning frees tiles kept for a way back and changes no pixel, not even where the camera is no
+// focus. Red before: a Terrain World kept them all
+TEST_F(TerrainWorldGpu, ALowMemoryWarningChangesNoPixel) {
+    // at the start too: the count below is this test's own
+    struct Reset {
+        Reset() { Device::resetSession(); }
+        ~Reset() { Device::resetSession(); }
+    } reset;
+    // a red overview shows any tile that lost its page
+    makeWorld(-6, 5, 0, false, WorldColour{0.9f, 0.1f, 0.1f, 1.0f});
+    // few tiles a place, so the pool holds all three places; the focus moves apart from the camera, and with
+    // no speed: what a speed asks for ahead can stay in memory with no page, and settle waits for none
+    TerrainWorldComponent& world = scene.getComponent<TerrainWorldComponent>(terrain->getEntity());
+    world.lodDistance = 0.5f;
+    world.useCameraFocus = false;
+    lookDown(224.0f, 224.0f, 50.0f);
+    TerrainWorldRuntime* streaming = scene.getSystem<TerrainWorldSystem>()->ensureRuntime(terrain->getEntity());
+    ASSERT_NE(streaming, nullptr);
+    const int focus = streaming->addFocus(0.0f, 0.0f);
+    ASSERT_GT(focus, 0);
+    ASSERT_TRUE(settle(true));
+    // the world hears of a moved focus at its next pump: until then settle finds the last place settled
+    const auto moveFocus = [&](float x, float z) {
+        const TileCoord own(tileOfLocal(x, TILE_QUADS), tileOfLocal(z, TILE_QUADS));
+        return streaming->setFocus(focus, x, z) &&
+               jasperengine::test::GpuEnvironment::runFrames([&]() { return streaming->tiles().state(own) == TileState::Resident; }, 900) && settle(true);
+    };
+    ASSERT_TRUE(moveFocus(224.0f, 224.0f));
+    // the camera draws on where it is, and only another corner is wanted
+    ASSERT_TRUE(moveFocus(224.0f, -224.0f));
+    ASSERT_EQ(runtime()->tiles().state(TileCoord(3, 3)), TileState::Resident);
+    ASSERT_FALSE(runtime()->tiles().wanted(TileCoord(3, 3)));
+    ASSERT_EQ(runtime()->tiles().state(TileCoord(0, 0)), TileState::Resident);
+    const int pages = runtime()->tiles().stats().residentPages;
+    const uint64_t cap = runtime()->tiles().budgets().gpuCapBytes;
+    const std::vector<uint8_t> before = pixels();
+    ASSERT_FALSE(before.empty());
+
+    Device::reportLowMemory();
+    jasperengine::test::GpuEnvironment::drawFrames(1);
+    ASSERT_EQ(Device::getLowMemoryCount(), 1);
+    // the engine's own pump skips frames less than 1 ms apart, and these can be
+    scene.getSystem<TerrainWorldSystem>()->pump(Engine::getRealtimeSinceStartup());
+    jasperengine::test::GpuEnvironment::drawFrames(3);
+    EXPECT_LT(runtime()->tiles().stats().residentPages, pages);
+    EXPECT_EQ(runtime()->tiles().state(TileCoord(0, 0)), TileState::Cold) << "kept for a way back";
+    EXPECT_EQ(runtime()->tiles().state(TileCoord(3, 3)), TileState::Resident) << "drawn, though no focus wants it";
+    EXPECT_EQ(pixels(), before);
+    EXPECT_EQ(runtime()->tiles().budgets().gpuCapBytes, cap);
 }
 
 }  // namespace TerrainWorldGpuTest_cpp
