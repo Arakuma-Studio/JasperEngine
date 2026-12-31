@@ -161,6 +161,8 @@ namespace jasperengine::editor {
         float truePeakCeilingDbtp = -1.0f;
         std::string outputStage = "roundoff";        // roundoff | linear
         std::string iosSessionCategory = "default";  // default (miniaudio's) | ambient | solo_ambient | playback
+        // Audio With Other Apps: platform (a project from before it: each OS as it did) | mix | take_over | lower_others
+        std::string otherApps = "platform";
         // Import Defaults: how exports cook a clip that does not say, per platform (AudioCookSettings.h)
         std::array<AudioCookValues, kAudioPlatformCount> importDefaults{};
 
@@ -169,7 +171,7 @@ namespace jasperengine::editor {
                    sampleRate == other.sampleRate && defaultOutputGroup == other.defaultOutputGroup && musicGroup == other.musicGroup &&
                    loudnessTargetLufs == other.loudnessTargetLufs && loudnessToleranceLu == other.loudnessToleranceLu &&
                    truePeakCeilingDbtp == other.truePeakCeilingDbtp && outputStage == other.outputStage &&
-                   iosSessionCategory == other.iosSessionCategory && seed == other.seed && creditsFile == other.creditsFile &&
+                   iosSessionCategory == other.iosSessionCategory && otherApps == other.otherApps && seed == other.seed && creditsFile == other.creditsFile &&
                    unusedClipCacheMb == other.unusedClipCacheMb &&
                    captureMaxSeconds == other.captureMaxSeconds && captureKeep == other.captureKeep && captureStems == other.captureStems && qa == other.qa &&
                    importDefaults == other.importDefaults;

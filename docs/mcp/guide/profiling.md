@@ -16,7 +16,8 @@ tool is callable by name without it.
 | `get_cpu_profile` | one frame of a capture (or of the live recording): the scope tree of a thread, flat rows over every thread, or each thread's busy %; rows carry `alloc_bytes`/`alloc_count` (Lua GC Alloc), `sort: alloc` and `frame: worst_alloc` find the garbage |
 | `get_gpu_passes` | the ordered passes of a view's frame: targets, load/store actions, draws, triangles, `cpu_ms`, `gpu_ms`; with `capture_id`, per-label GPU ms over the capture |
 | `capture_pass_output` | an image of what one pass wrote (colour, alpha, depth, one channel) |
-| `analyze_shader` | what a shader costs on phone GPUs: estimated cycles per pixel, the unit that limits it, findings and the next step, by shader, GameObject or scene (needs Arm's Mali Offline Compiler) |
+| `analyze_shader` | what a shader costs on phone GPUs: estimated cycles per pixel, the unit that limits it, findings and the next step, by shader, GameObject or scene (needs Arm's Mali Offline Compiler); `compare_to`: whether an edit of a fork made it cheaper and left it looking the same; with `device` also on a connected Android phone: GPU time and picture |
+| `restore_shader` | puts a fork's files back as an `analyze_shader` snapshot has them |
 | `get_vram_report` | the estimated bytes of every GPU image and buffer by category or owner, the largest ones, the peak, the driver's own figure where it reports one |
 
 The view (`view`) is omitted for the engine's frame (the running game while playing, else the

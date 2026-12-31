@@ -4,6 +4,8 @@
 #include "FramebufferRender.h"
 #include "Engine.h"
 
+#include <algorithm>
+
 using namespace jasperengine;
 
 FramebufferRender::FramebufferRender(){ }
@@ -44,8 +46,18 @@ int FramebufferRender::getMsaaSamples() const{
     return backend.getMsaaSamples();
 }
 
+namespace {
+    int msaaLimitForTesting = 0;
+}
+
 int FramebufferRender::getMaxMsaaSamples(int requested){
+    if (msaaLimitForTesting > 0)
+        requested = std::min(requested, msaaLimitForTesting);
     return SokolFramebuffer::getMaxMsaaSamples(requested);
+}
+
+void FramebufferRender::setMsaaLimitForTesting(int samples){
+    msaaLimitForTesting = samples;
 }
 
 bool FramebufferRender::createDepthOnlyFramebuffer(int width, int height, TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV, bool shadowMap){

@@ -177,7 +177,7 @@ namespace SoLoud
     static ma_context gContext;
     static bool gContextInited = false;
 
-    static ma_context *soloud_miniaudio_context(unsigned int aCategory)
+    static ma_context *soloud_miniaudio_context(unsigned int aCategory, unsigned int aOptions)
     {
         if (aCategory == 0)
             return NULL;
@@ -185,6 +185,7 @@ namespace SoLoud
         config.coreaudio.sessionCategory = aCategory == 1 ? ma_ios_session_category_ambient
                                          : aCategory == 2 ? ma_ios_session_category_solo_ambient
                                                           : ma_ios_session_category_playback;
+        config.coreaudio.sessionCategoryOptions = aOptions;
         if (ma_context_init(NULL, 0, &config, &gContext) != MA_SUCCESS)
             return NULL;
         gContextInited = true;
@@ -200,7 +201,7 @@ namespace SoLoud
         }
     }
 #else
-    static ma_context *soloud_miniaudio_context(unsigned int) { return NULL; }
+    static ma_context *soloud_miniaudio_context(unsigned int, unsigned int) { return NULL; }
     static void soloud_miniaudio_uninit_context() {}
 #endif
 
@@ -222,7 +223,7 @@ namespace SoLoud
         config.pUserData          = (void *)aSoloud;
 
         // JasperEngine patch: a context when the session category asks for one
-        if (ma_device_init(soloud_miniaudio_context(aSoloud->mIosSessionCategory), &config, &gDevice) != MA_SUCCESS)
+        if (ma_device_init(soloud_miniaudio_context(aSoloud->mIosSessionCategory, aSoloud->mIosSessionOptions), &config, &gDevice) != MA_SUCCESS)
         {
             soloud_miniaudio_uninit_context(); // JasperEngine patch
             return UNKNOWN_ERROR;
@@ -336,7 +337,7 @@ namespace SoLoud
         SoLoud::Soloud *soloud = (SoLoud::Soloud *)gPlaybackConfig.pUserData;
         // no callback runs after this: the mixer's state stays as it is
         soloud_miniaudio_deinit(soloud);
-        if (ma_device_init(soloud_miniaudio_context(soloud->mIosSessionCategory), &gPlaybackConfig, &gDevice) != MA_SUCCESS)
+        if (ma_device_init(soloud_miniaudio_context(soloud->mIosSessionCategory, soloud->mIosSessionOptions), &gPlaybackConfig, &gDevice) != MA_SUCCESS)
         {
             soloud_miniaudio_uninit_context();
             return 0;

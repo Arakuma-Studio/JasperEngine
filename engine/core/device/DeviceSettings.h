@@ -80,6 +80,17 @@ namespace jasperengine {
         bool operator!=(const DeviceTierOverrides& other) const { return !(*this == other); }
     };
 
+    // What the thermal response does at one thermal state (Project Settings > Quality > Thermal Response)
+    struct DeviceThermalStep {
+        int renderScale = 0;      // per cent of the render scale; 0: unchanged
+        int maxFrameRate = 0;     // frames per second at most; 0: no cap
+        bool lowerTier = false;   // the shadow and post-processing cells of the tier below
+        bool operator==(const DeviceThermalStep& other) const {
+            return renderScale == other.renderScale && maxFrameRate == other.maxFrameRate && lowerTier == other.lowerTier;
+        }
+        bool operator!=(const DeviceThermalStep& other) const { return !(*this == other); }
+    };
+
     // Everything the project says about devices: the tier table per platform group, the LOD
     // biases (contract C4: quality.lod_bias, quality.shadow_lod_bias), the thermal response and
     // the upload budget. One codec for the generated main.cpp and game.json (toJson / fromJson):
@@ -92,6 +103,11 @@ namespace jasperengine {
         float shadowLodBias = 1.0f;
         // Project Settings > Quality > Thermal Response: off, a hot device changes nothing
         std::array<bool, DEVICE_PLATFORM_GROUP_COUNT> thermalResponse = {false, false, false};
+        // What it does where it is on, at Serious and at Critical, and the seconds a device has to stay
+        // cooler before it goes one state back (and, after a memory warning, before a mip comes back)
+        DeviceThermalStep thermalSerious = {80, 30, false};
+        DeviceThermalStep thermalCritical = {80, 30, true};
+        float recoverySeconds = 30.0f;
         // Project Settings > Quality > Lower Textures on Low Memory: the mips streamed textures give up
         // at most when the system warns that memory is low, one a warning. 0: a warning changes no texture
         int lowMemoryMips = 0;
@@ -139,6 +155,9 @@ namespace jasperengine {
         static constexpr int MIN_UPLOAD_BUDGET_MB = 1;
         static constexpr int MAX_UPLOAD_BUDGET_MB = 1024;
         static constexpr int MAX_LOW_MEMORY_MIPS = 2;
+        static constexpr int MIN_THERMAL_RENDER_SCALE = 10;
+        static constexpr int MAX_THERMAL_FRAME_RATE = 1000;
+        static constexpr float MAX_RECOVERY_SECONDS = 600.0f;
     };
 
 }

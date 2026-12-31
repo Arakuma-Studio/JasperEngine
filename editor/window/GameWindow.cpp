@@ -955,6 +955,12 @@ void editor::GameWindow::drawDeviceTierItems() {
     simulationItem("This Machine##thermal", settings.deviceThermal, -1);
     for (int t = 0; t < THERMAL_STATE_COUNT; t++)
         simulationItem((std::string(DeviceNames::thermalLabel((ThermalState)t)) + "##thermal").c_str(), settings.deviceThermal, t);
+    ImGui::Separator();
+    // Unity's Device Simulator: an event, not a state
+    if (ImGui::MenuItem("Send Low Memory Warning", nullptr, false, project->isAnyScenePlaying()))
+        Device::reportLowMemory();
+    ImGui::SetItemTooltip("In Play: the game gets the system's low memory warning (Device.onLowMemory; Project Settings > Quality > Lower Textures "
+                          "on Low Memory)");
 }
 
 std::string editor::GameWindow::aspectName(int index) const {
@@ -2364,6 +2370,10 @@ void editor::GameWindow::drawStats(ViewOverlays& overlays, const SceneProject* s
                          scene && scene->isMeshLodEnabled());
     in.width = width;
     in.height = height;
+    if (render) {
+        in.msaaRequested = render->getMsaaStats().requested;
+        in.msaaUsed = render->getMsaaStats().used;
+    }
     in.targetFps = Engine::getTargetFrameRate();
     in.vSyncCount = Engine::getVSyncCount();
     const FrameTimeSample frameTime = FrameTimes::latest();

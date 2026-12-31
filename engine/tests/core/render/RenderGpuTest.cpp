@@ -11,6 +11,7 @@
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Primitive.h"
+#include "render/SystemRender.h"
 #include "subsystem/RenderSystem.h"
 
 #include "GpuEnvironment.h"
@@ -128,6 +129,46 @@ TEST_F(RenderGpu, AnInvalidSwapchainSkipsItsPasses){
     TestSystem::get().swapchainInvalid = true;
     Engine::setFramebuffer(nullptr);
     GpuEnvironment::drawFrames(3);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A window with a 16-bit depth buffer (an EGL config without 24, a WebGL canvas): the 3D camera draws
+// into an offscreen target, whose depth has 24 bits, and that is copied to the window. With 24 bits it
+// draws into the window as ever, and a UI camera (a 2D scene has no far surfaces) does with any
+TEST_F(RenderGpu, AShallowWindowDepthDrawsThe3DCameraOffscreen){
+    JASPER_REQUIRE_GPU();
+    Primitive plane(&scene);
+    plane.createPlane(4.0f, 4.0f);
+    ASSERT_TRUE(render()) << "the scene never finished loading";
+    struct RestoreWindow {
+        Framebuffer* target;
+        ~RestoreWindow() {
+            SystemRender::setSwapchainDepthBits(24);
+            Engine::setFramebuffer(target);
+        }
+    } restore{Engine::getFramebuffer()};
+    Engine::setFramebuffer(nullptr);
+    // the passes of the camera's own draws: into the window, or not
+    const auto cameraPasses = [this](bool window){
+        EXPECT_TRUE(render());
+        GpuEnvironment::drawFrames(40);     // past the frames a redirect is kept
+        int passes = 0;
+        for (const PassRecord& pass : SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false).passes)
+            passes += std::string(pass.label) == "camera" && pass.swapchain == window ? 1 : 0;
+        return passes;
+    };
+    EXPECT_EQ(cameraPasses(true), 1);
+    EXPECT_EQ(cameraPasses(false), 0) << "a target a normal window does not need";
+
+    SystemRender::setSwapchainDepthBits(16);
+    EXPECT_EQ(cameraPasses(false), 1) << "drawn with 16 bits of depth";
+    EXPECT_EQ(cameraPasses(true), 0);
+    SystemRender::setSwapchainDepthBits(16);
+    EXPECT_EQ(LogCapture::sinceTestStart().count(D_LOG_WARN, "The window has a 16-bit depth buffer"), 1u);
+
+    camera.setType(CameraType::CAMERA_UI);
+    EXPECT_EQ(cameraPasses(true), 1) << "a UI camera pays for a target it does not need";
+    EXPECT_EQ(cameraPasses(false), 0);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

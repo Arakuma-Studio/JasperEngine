@@ -192,6 +192,8 @@ void Shutdown()
 
 	font_interface->Shutdown();
 
+	for (auto& render_manager : core_data->render_managers)
+		RenderManagerAccess::Destroy(std::move(render_manager.second));
 	core_data->render_managers.clear();
 
 	Detail::ShutdownObserverPtrPool();
@@ -463,6 +465,7 @@ void ReleaseRenderManagers()
 		if (num_contexts_using_manager == 0)
 		{
 			ReleaseRenderManagerResources(render_manager);
+			RenderManagerAccess::Destroy(std::move(it->second));
 			it = render_managers.erase(it);
 		}
 		else
