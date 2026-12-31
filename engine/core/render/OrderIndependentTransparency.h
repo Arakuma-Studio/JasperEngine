@@ -22,9 +22,8 @@ namespace jasperengine {
         // camera drawing with MSAA): without them a camera asking for it draws Sorted
         static bool isSupported(int samples);
         // tests and the editor's device simulation: an answer in place of the device's (null:
-        // the device's again)
-        static void setSupportOverride(const bool* supported);
-
+        // the device's again), and one for its multisampled targets (null: the same)
+        static void setSupportOverride(const bool* supported, const bool* multisampled = nullptr);
     };
 
 }

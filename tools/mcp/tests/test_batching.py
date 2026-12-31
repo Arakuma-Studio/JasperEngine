@@ -75,6 +75,7 @@ async def batched_frame(ed: Editor):
     breaks = batching.get("batch_breaks", [])
     ed.check(breaks and breaks[0]["reason"] == "texture" and breaks[0]["entity_name"].startswith("Blue")
              and breaks[0].get("previous_name", "").startswith("Red"), f"the first break: {breaks}")
+    ed.check_eq(got.get("msaa"), {"requested": 1, "used": 1}, "a scene without MSAA")
     S["on"] = pngdiff.decode(await ed.screenshot(view="game", max_width=320))
 
     passes = await ed.call("get_gpu_passes", view="game", include_draws=True, max_draws=500)

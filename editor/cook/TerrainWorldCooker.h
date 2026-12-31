@@ -8,6 +8,8 @@
 // at level 19 with editor-only sections left out, its seams repaired on the copy (the lower (x, z)
 // wins) and each repair reported. Same input, same bytes.
 
+#include "terrain/world/TerrainWorldData.h"
+
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -19,6 +21,9 @@ namespace jasperengine::editor {
         int tiles = 0;
         int seamRepairs = 0;
         uint64_t compressedBytes = 0;
+        // what its memory on a device follows from (worldTilePageBytes, fitWorldBudget)
+        terraincore::WorldLattice lattice;
+        terraincore::WorldMaps maps;
         std::vector<std::string> warnings;
         // the web's limits it passes (TerrainWorldWebLimits::Warn)
         std::vector<std::string> webLimits;

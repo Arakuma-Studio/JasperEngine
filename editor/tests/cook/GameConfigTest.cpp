@@ -96,7 +96,9 @@ namespace {
         bool dynamicBatching = Engine::isDynamicBatching();
         bool insecureHttp = Http::isInsecureHttpAllowed();
         int targetFrameRate = Engine::getTargetFrameRate();
+        int androidShadowMemory = ShadowTiers::getPlatformMemoryMiB(3);
         ~GameSettingsRestore() {
+            ShadowTiers::setPlatformMemoryMiB(3, androidShadowMemory);
             LightingTiers::setLightMode(lightMode);
             Engine::setGpuInstancingEnabled(gpuInstancing);
             Engine::setDynamicBatchingDefault(dynamicBatching);
@@ -180,6 +182,7 @@ TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     project.settings().setDrawSubmissionSettings(draw);
     project.settings().setLightMode(LightMode::TILED);
     project.settings().setDynamicBatching(false);
+    project.settings().setShadowMemoryMiB(3, 40);
     HtmlUiRenderSettings htmlUi;
     htmlUi.glyphAtlasMiB = 24;
     htmlUi.sdfPrimitives = false;
@@ -218,6 +221,7 @@ TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     EXPECT_FALSE(game.gpuInstancing);
     EXPECT_EQ(game.lightMode, LightMode::TILED);
     EXPECT_FALSE(game.dynamicBatching);
+    EXPECT_EQ(game.shadowMemoryMiB, (std::array<int, ShadowTiers::PLATFORM_COUNT>{0, 0, 0, 40, 0, 0})) << "Android's";
     EXPECT_EQ(game.glyphAtlasMiB, 24);
     EXPECT_FALSE(game.sdfPrimitives);
     EXPECT_EQ(game.imageCacheMiB, 16);
@@ -351,7 +355,7 @@ TEST(GameConfig, AnOlderGameJsonKeepsTheEngineDefaults) {
     EXPECT_TRUE(read.shaderCreation == ShaderCreationSettings());
     // the defaults are not written: a game without them keeps its file
     const nlohmann::json plain = player::PlayerConfig().toJson();
-    for (const char* key : {"player", "debug", "physics3D", "gpuInstancing", "shaderCreation", "shaderGlobals", "nativePlatformOnlyByTarget"})
+    for (const char* key : {"player", "debug", "physics3D", "gpuInstancing", "shaderCreation", "shaderGlobals", "nativePlatformOnlyByTarget", "shadowMemoryMiB"})
         EXPECT_FALSE(plain.contains(key)) << key;
     EXPECT_FALSE(plain["canvas"].contains("scaler"));
     // S93's image cache budget: written only away from the platform's default (-1), and read back as it
@@ -564,12 +568,15 @@ TEST(GameConfig, ABuildWithTheHighShadowFiltersLetsEveryPlatformUseThem) {
     ASSERT_FALSE(ShadowTiers::cooksHighFilters(gles3));
     player::PlayerConfig game;
     game.highShadowFilters = true;
+    game.shadowMemoryMiB[3] = 40;
     player::applySettings(throughJson(game));
+    EXPECT_EQ(ShadowTiers::getPlatformMemoryMiB(3), 40);
     EXPECT_TRUE(ShadowTiers::cooksHighFilters(gles3));
     EXPECT_EQ(ShadowTiers::getPlatformTier(3), ShadowTier::LOW) << "Quality Auto keeps Android's tier";
 
     player::applySettings(throughJson(player::PlayerConfig()));
     EXPECT_FALSE(ShadowTiers::cooksHighFilters(gles3)) << "a game.json without it";
+    EXPECT_EQ(ShadowTiers::getPlatformMemoryMiB(3), 0) << "the tier's";
 }
 
 namespace {

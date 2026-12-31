@@ -216,6 +216,7 @@ TEST(TerrainWorldCook, DeterministicPackAndSeamRepair) {
     WorldManifest shipped;
     ASSERT_TRUE(cooked.manifest(shipped, error)) << error;
     EXPECT_EQ(shipped.tiles.size(), 4u);
+    EXPECT_EQ(worldTilePageBytes(first.lattice, first.maps), worldTilePageBytes(shipped.lattice, shipped.maps)) << "the build report's Scene Memory";
     const std::string tileBytes = readScratchFile(dir.path / "out1" / "W.terrainworld" / "tiles" / "1_0.jtile");
     WorldTile repaired;
     ASSERT_EQ(decodeTile(std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(tileBytes.data()), tileBytes.size()), terrainWorldDecodeCodec(), repaired),
