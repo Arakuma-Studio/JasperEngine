@@ -106,7 +106,9 @@ placed model, which ships so; the scene's file still has them: tell the user bef
 only a phone's camera cutout covers, in `notes`:
 `check_level {rules: ["screen_shapes"]}` on that scene lists each element and its fix), `W-SHADER-FORK-MISSING` (variants of a deleted
 fork left out), `W-UNREADABLE-FOLDER`, `W-SCRIPT-SHADER-VARIANTS` (`graphics.runtime_shaders` off and
-a script can make objects whose shader variants the build may lack: `next` names the three fixes); a note when D3D11 shaders ship as HLSL source (built off
+a script can make objects whose shader variants the build may lack: `next` names the three fixes),
+`W-SCENE-UNREADABLE` (built without a scene whose file cannot be read; a file damaged since the project opened fails the build without `allow_missing_assets`),
+and one code for each other thing left out or shipped as it is; a note when D3D11 shaders ship as HLSL source (built off
 Windows). A failed build's message names what failed: the file a copy or write could not make, or
 the first compiler error (`errors[]` lists them with file and line). `output_dir` inside the
 project (or its assets or Lua folder) is refused, except below a hidden folder or `build/`. A web

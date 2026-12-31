@@ -176,7 +176,6 @@ std::string editor::CreateTerrainDialog::memoryLine(const Settings& s){
     std::snprintf(text, sizeof(text), "Height map %.1f MB on the CPU and the GPU; each painted blend map %.1f MB.",
                   height / (1024.0 * 1024.0), control / (1024.0 * 1024.0));
     std::string line = text;
-    if (s.heightmap > 2049) line += " Over 2049: too big for mobile and web.";
     if (s.heightmap > static_cast<int>(JoltShapeBuilder::MAX_HEIGHTFIELD_SAMPLES)) {
         line += " Collision samples " + std::to_string(JoltShapeBuilder::MAX_HEIGHTFIELD_SAMPLES) + ", not one per texel.";
     }

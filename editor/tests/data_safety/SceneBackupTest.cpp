@@ -6,8 +6,12 @@
 // test_data_safety.py::test_crash_recovery.
 
 #include "SceneBackup.h"
+#include "AppSettings.h"
 #include "DocumentFile.h"
+#include "Project.h"
+#include "Scene.h"
 #include "io/AtomicFile.h"
+#include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
@@ -155,6 +159,73 @@ TEST(SceneBackup, UntitledOfDeadSessionsAreOffered) {
     ASSERT_EQ(orphans.size(), 1u);
     EXPECT_EQ(orphans[0].kind, BackupKind::Untitled);
     EXPECT_EQ(orphans[0].sceneId, 42u);
+}
+
+// The editor ends without a question (its graphics device was reset): what is not saved goes to the
+// Auto Save backups at once, not an interval later, and nothing else is written
+TEST(SceneBackup, UnsavedWorkIsBackedUpAtOnce) {
+    TestTempDir dir("backups");
+    // (a project right in the temporary folder is the editor's own and has no backups)
+    const fs::path game = dir.path() / "Game";
+    const fs::path source = "Main Scene.scene";
+    fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/prefab-runtime", game, fs::copy_options::recursive);
+    Project project;
+    ASSERT_TRUE(project.loadProject(game, false));
+    SceneProject* sceneProject = project.getScene(project.findSceneByPath(game / source));
+    if (!sceneProject || !sceneProject->scene) {
+        ASSERT_TRUE(project.loadScene(game / source, true, false, true));
+        sceneProject = project.getScene(project.findSceneByPath(game / source));
+    }
+    ASSERT_NE(sceneProject, nullptr);
+    const std::string saved = TestTempDir::read(game / source);
+    const fs::path backup = SceneBackups::backupPath(project.getProjectPath(), BackupKind::Scene, source);
+
+    sceneProject->isModified = false;
+    Project::UnsavedWork work = project.backUpUnsavedWork();
+    EXPECT_TRUE(work.kept.empty() && work.lost.empty()) << "nothing was changed";
+    EXPECT_FALSE(fs::exists(backup));
+
+    const bool autosave = AppSettings::isAutosaveEnabled();
+    AppSettings::setAutosaveEnabled(false);
+    ASSERT_FALSE(sceneProject->entities.empty());
+    sceneProject->scene->setEntityName(sceneProject->entities.front(), "Survivor");
+    sceneProject->isModified = true;
+    work = project.backUpUnsavedWork();
+    EXPECT_EQ(work.kept, std::vector<std::string>{"Main Scene.scene"});
+    EXPECT_TRUE(work.lost.empty());
+    const std::string first = TestTempDir::read(backup);
+    EXPECT_NE(first.find("Survivor"), std::string::npos);
+    EXPECT_EQ(TestTempDir::read(game / source), saved) << "the user's file";
+
+    AppSettings::setAutosaveEnabled(autosave);
+
+    // the session that ends keeps it for the next start
+    project.endProjectSession(true, true);
+    EXPECT_EQ(TestTempDir::read(backup), first);
+
+    // in Play what is in memory is the game's: the backup made when Play started counts, untouched
+    ASSERT_EQ(project.backUpUnsavedWork().kept.size(), 1u);
+    sceneProject->playState = ScenePlayState::PLAYING;
+    sceneProject->playStateSnapshot["scene"] = "as edited";
+    sceneProject->playStateModified = true;
+    sceneProject->scene->setEntityName(sceneProject->entities.front(), "Made By The Game");
+    work = project.backUpUnsavedWork();
+    EXPECT_EQ(work.kept, std::vector<std::string>{"Main Scene.scene"});
+    EXPECT_EQ(TestTempDir::read(backup), first);
+    sceneProject->playStateModified = false;
+    work = project.backUpUnsavedWork();
+    EXPECT_TRUE(work.kept.empty() && work.lost.empty()) << "saved before Play: only the game changed it";
+    sceneProject->playState = ScenePlayState::STOPPED;
+    sceneProject->playStateSnapshot = YAML::Node();
+
+    // one that cannot be written (a folder is where it goes) is said to be lost
+    fs::remove(backup);
+    fs::create_directories(backup / "in the way");
+    work = project.backUpUnsavedWork();
+    EXPECT_TRUE(work.kept.empty());
+    EXPECT_EQ(work.lost, std::vector<std::string>{"Main Scene.scene"});
+    sceneProject->isModified = false;
+    editor::test::closeProject(project);
 }
 
 }  // namespace SceneBackupTest_cpp

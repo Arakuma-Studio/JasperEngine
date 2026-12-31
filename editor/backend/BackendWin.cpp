@@ -470,6 +470,10 @@ LRESULT CALLBACK windowProc(HWND window, UINT message, WPARAM wParam, LPARAM lPa
                 editor::Backend::getApp().exit();
                 backend->redrawRequested = true;
                 return 0;
+            case WM_ENDSESSION:
+                // log off, shut down or restart: the process ends as soon as this returns
+                if (wParam) editor::Backend::getApp().systemSessionEnds();
+                return 0;
             case WM_JASPERENGINE_WAKE:
                 backend->redrawRequested = true;
                 return 0;

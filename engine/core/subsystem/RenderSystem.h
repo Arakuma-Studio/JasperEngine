@@ -3329,6 +3329,8 @@ namespace jasperengine{
 			std::vector<terraincore::MacroNormalLevel> levels;
 			std::atomic<bool> done{false};
 			bool threaded = false;
+			// the rows of the map it bakes, and the next of them
+			terraincore::RowRange rows;
 			int nextRow = 0;
 			uint64_t revision = 0;
 			jobs::Task<void> task;
@@ -3336,6 +3338,8 @@ namespace jasperengine{
 		struct TerrainMacroNormalMap{
 			TextureRender render;
 			std::shared_ptr<TerrainMacroNormalWork> work;
+			// the last bake, kept for a terrain with an edit state: an edit bakes its rows into it
+			std::vector<terraincore::MacroNormalLevel> levels;
 			uint64_t bakedRevision = 0;
 			double lastUpload = -1000.0;
 		};
@@ -3345,6 +3349,7 @@ namespace jasperengine{
 	public:
 		// T3 R43: what a terrain's detail array came to; false when it has none
 		bool getTerrainDetailInfo(Entity entity, GpuTextureFormat& format, int& slices, uint64_t& bytes) const;
+		// its terrain-wide normal map is there, with every edit so far
 		bool isTerrainMacroNormalReady(Entity entity);
 	private:
 		// the Holes view's classes (T3 R30), one per hole map (its pixels' address), made when the view is on
