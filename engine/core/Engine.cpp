@@ -4207,7 +4207,10 @@ double Engine::getHiddenUpdateFps(){
 }
 
 void Engine::setTargetFrameRate(int fps){
-    targetFrameRate = fps <= 0 ? -1 : std::min(fps, 1000);
+    fps = fps <= 0 ? -1 : std::min(fps, 1000);
+    // (scripts set the same rate every frame, and pacing asks the system for the screen's rates)
+    if (fps == targetFrameRate) return;
+    targetFrameRate = fps;
     applyFramePacing();
 }
 
@@ -4216,7 +4219,9 @@ int Engine::getTargetFrameRate(){
 }
 
 void Engine::setVSyncCount(int count){
-    vSyncCount = std::clamp(count, 0, 4);
+    count = std::clamp(count, 0, 4);
+    if (count == vSyncCount) return;
+    vSyncCount = count;
     applyFramePacing();
 }
 
@@ -4238,13 +4243,24 @@ void Engine::applyQualityChanges(){
     SystemRender::setUploadBudget(QualityResolver::uploadBudgetBytes());
 }
 
+void Engine::systemDisplayRateChanged(){
+    applyFramePacing();
+}
+
 void Engine::applyFramePacing(){
     if (!System::hasInstance()) return;
     System& system = System::instance();
     // the device tier's and the thermal response's cap on the game's rate (QualityResolver)
     framePacing = PlatformRules::computeFramePacing(getPlatform(), QualityResolver::targetFrameRate(targetFrameRate), vSyncCount,
-                                                    system.getRefreshRate(), system.getMaxSwapInterval(),
+                                                    system.getMaxRefreshRate(), system.getMaxSwapInterval(),
                                                     system.canDisableVSync());
+    // (mobileFps: phones only) once for each rate asked for
+    static int toldRate = 0;
+    const int asked = QualityResolver::targetFrameRate(targetFrameRate);
+    if (framePacing.mobileFps > 0 && asked > framePacing.mobileFps && asked != toldRate){
+        toldRate = asked;
+        Log::print("Engine.targetFrameRate: %d fps asked, this screen does at most %d", asked, framePacing.mobileFps);
+    }
     // Run In Background off, in the background: the picture stands still (the editor's own window
     // keeps its rate)
     constexpr double BACKGROUND_PAUSED_FPS = 15.0;
