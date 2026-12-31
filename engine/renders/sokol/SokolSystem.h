@@ -115,6 +115,8 @@ namespace jasperengine{
         // GpuResourceLimits sokol was set up with: sokol's own buffers stay that size)
         static void overrideBudget(int kind, uint64_t limit, bool enforced);
         static void restoreBudgets();
+        // (tests) RenderFeatures::unfilteredHeights as on a device that cannot filter them
+        static void simulateUnfilteredHeights(bool simulate);
         // (tests, Vulkan) sokol's own count of the frame being recorded in a per-frame buffer
         // (0 stream staging, 1 uniforms, 2 descriptors) and its size; false on other backends
         static bool getVulkanFrameBufferUsage(int which, uint64_t& used, uint64_t& size);

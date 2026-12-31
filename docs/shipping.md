@@ -210,6 +210,10 @@ the installed ones, with Remove and Install from file.
 | iOS | metal | arm64 | the Xcode project; on a Mac with Xcode the `.ipa` (or a simulator `.app`) |
 | Web | gles3 (WebGL 2), single-thread and pthreads | wasm32 | `index.html`, the two players, `content.jpak`, `coi-serviceworker.js` |
 
+A web game needs WebGL 2. In a browser that does not offer it the game does not start, and the page says so.
+The page can give its own text or a translation (Project Settings > Player > Web, Head Include):
+`<script>window.jasperengine = {noWebGLText: "..."}</script>`.
+
 From the command line:
 
 ```
