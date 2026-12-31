@@ -11,7 +11,7 @@ ready yet draws a stand-in or waits.
 | GL 3.3 core, GLES3 (desktop, Android) | compile and link (and, when turned on, a *warm draw* of each new program and state), on a GL context in the render context's share group | `worker` |
 | WebGL2 (and GL without a worker context) | the driver's compile threads with `KHR_parallel_shader_compile`, else the status is read two frames after compiling | `parallel`, `deferred` |
 | Vulkan | `vkCreateGraphicsPipelines`, through a pipeline cache saved per device in the user cache directory (`pipelinecache/`) | `thread` |
-| D3D11 | `D3DCompile` and the shader objects | `thread` |
+| D3D11 | `D3DCompile` and the shader objects, on half the computer's threads (four at most) | `thread` |
 | Metal | libraries and render pipeline states, through their completion handlers | `metal` |
 
 On a **software GL** (llvmpipe, softpipe, SwiftShader) there is no worker context: the mode is
@@ -169,7 +169,8 @@ compiling (spec S32 deviation 10). Nothing ships: each device builds its own.
 |---|---|
 | GL 4.1, GLES3 | the program binary (`glProgramBinary`), in the worker, parallel and deferred modes |
 | Vulkan | the pipeline cache (`VkPipelineCache`) |
-| D3D11, Metal | not yet: the setup line says `off (not implemented on this backend yet)` |
+| D3D11 | the bytecode of each shader stage (`D3DCompile`'s DXBC); any GPU takes it |
+| Metal | not yet: the setup line says `off (not implemented on this backend yet)` |
 | WebGL2 | nothing: no program-binary API (the browser caches compiled programs itself) |
 
 - Where a driver keeps its own disk cache (real Android phones, Mesa) a second launch is already
@@ -178,6 +179,11 @@ compiling (spec S32 deviation 10). Nothing ships: each device builds its own.
   entries go first when the cache reaches 64 MB. A driver or cache format change starts a new folder
   and removes the old one. A damaged entry or one the driver refuses is compiled again. The first
   driver refusal is logged.
+- D3D11 stores one file per stage, which programs share, under a key of the HLSL, the version of
+  `d3dcompiler_47.dll` and the compile flags. A Windows export made on Windows ships the bytecode, so
+  only the variants it makes at runtime come here; one made elsewhere compiles everything at its first
+  start. The compile threads run below the game's own priority; `JASPER_GPU_COMPILE_THREADS=<n>`
+  sets their number (measurements).
 - Off (or the GPU quirk `gl_no_program_binary`, or a driver without binary formats): every program
   is compiled as before, and nothing is read or written.
 - The log: `[gpu] compiled-shader cache: on (<folder>)` or `off (<reason>)` at start, then

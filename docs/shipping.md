@@ -138,8 +138,11 @@ something missing.
   deleted after the project opened, the build fails and names it, unless Allow Missing Assets is on.
 
 **D3D11 shaders** ship as bytecode when the build runs on Windows (the game skips compiling them);
-a Windows build made on Linux or macOS ships their HLSL source, which the game compiles when first
-used (the result's note says so).
+a Windows build made on Linux or macOS ships their HLSL source and warns `W-D3D11-SOURCE`. The first
+start on each PC then compiles them, on several threads while the game runs: what uses them appears
+as they are ready, which can take a minute or more in a scene with lights and shadows. A loading
+scene that waits for them covers it (`docs/rendering/async-shaders.md`). Later starts load the
+result from the game's compiled-shader cache.
 
 ## Building an exported source project
 
