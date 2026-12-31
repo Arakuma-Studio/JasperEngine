@@ -40,8 +40,11 @@ namespace jasperengine {
         static bool isDeclared();
 
         static MicrophonePermission getPermission();
-        // the OS prompt when the permission is undetermined; callback(granted, permission) on a
-        // later frame, also when the answer was known already
+        // The permission is denied and the system shows no question for it: the player changes it in the
+        // system's settings (else a denied one is asked for again)
+        static bool needsSettings();
+        // the OS prompt when it can still be shown; callback(granted, permission) on a later frame,
+        // also when the answer was known already
         using PermissionCallback = std::function<void(bool granted, MicrophonePermission permission)>;
         static void requestPermission(PermissionCallback callback);
         // the microphones' names, the default first (empty when undeclared or not granted)
@@ -88,6 +91,7 @@ namespace jasperengine {
         struct Status {
             bool declared = false;
             MicrophonePermission permission = MicrophonePermission::NotDeclared;
+            bool needsSettings = false;
             const char* source = "none";   // none, device, test
             bool recording = false;
             double seconds = 0.0;
@@ -123,7 +127,8 @@ namespace jasperengine {
             uint32_t samplesRate = 0;
         };
         static void feedTestSource(const TestFeed& feed);
-        static void setTestPermission(MicrophonePermission permission);
+        // refusedOnce: denied, and its prompt can be shown again (Android's first refusal)
+        static void setTestPermission(MicrophonePermission permission, bool refusedOnce = false);
         static bool isTestSource();
 #endif
     };

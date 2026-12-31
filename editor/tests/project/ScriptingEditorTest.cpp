@@ -21,9 +21,11 @@
 #include "support/TwoPartGltf.h"
 
 #include "AppSettings.h"
+#include "DocumentFile.h"
 #include "EditorHost.h"
 #include "Engine.h"
 #include "Project.h"
+#include "SceneBackup.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
 #include "command/type/ModelLoadCmd.h"
@@ -34,6 +36,7 @@
 #include "dataasset/DataAssets.h"
 #include "mcp/McpValues.h"
 #include "script/ScriptPropertyAttributes.h"
+#include "io/AtomicFile.h"
 #include "util/ProjectUtils.h"
 #include "util/ScriptAttach.h"
 #include "util/ScriptFieldInfo.h"
@@ -328,6 +331,49 @@ TEST_F(ScriptingEditor, ASaveOverAnotherProgramsChangeAsks) {
     code.onFilesChanged({file}, reloaded, conflicts);
     EXPECT_EQ(reloaded, std::vector<std::string>{path});
     EXPECT_EQ(code.bufferText(path), "theirs: 3\n");
+}
+
+// The editor ends without a question: the buffer goes to a copy beside the scenes' backups, which the
+// next session gets back as an unsaved edit, and which is not offered over a version it was not made from
+TEST_F(ScriptingEditor, AnUnsavedFileIsBackedUpAndRestored) {
+    const fs::path root = scriptingProject()->getProjectPath();
+    const std::string path = "scripts/hero.json";
+    scriptingWriteFile(root / path, "{\"saved\": 1}\r\n");
+    const std::string saved = DocumentFiles::fileSha1(root / path);
+    CodeEditor code(scriptingProject());
+    CodeEditorTestAccess::open(code, path);
+    std::vector<std::string> kept, lost;
+    code.backUpUnsaved(kept, lost);
+    EXPECT_TRUE(kept.empty() && lost.empty()) << "nothing was changed";
+    CodeEditorTestAccess::edit(code, path, "{\"edited\": 2}\n");
+    code.backUpUnsaved(kept, lost);
+    EXPECT_EQ(kept, std::vector<std::string>{"hero.json"});
+    EXPECT_TRUE(lost.empty());
+    EXPECT_EQ(DocumentFiles::fileSha1(root / path), saved) << "the user's file";
+
+    const std::vector<SceneBackupInfo> listed = SceneBackups::list(root);
+    const auto backup = std::find_if(listed.begin(), listed.end(), [](const SceneBackupInfo& info) { return info.kind == BackupKind::Code; });
+    ASSERT_NE(backup, listed.end());
+    EXPECT_EQ(backup->source.generic_string(), path);
+    EXPECT_EQ(backup->status, BackupStatus::Usable);
+
+    CodeEditor next(scriptingProject());
+    CustomTextEditor& text = CodeEditorTestAccess::open(next, path);
+    ASSERT_TRUE(next.restoreBackup(*backup));
+    EXPECT_EQ(text.GetText(), "{\"edited\": 2}\n");
+    EXPECT_TRUE(next.hasUnsavedChanges());
+    text.Undo();
+    EXPECT_EQ(text.GetText(), "{\"saved\": 1}\n");
+    text.Redo();
+    ASSERT_TRUE(next.saveFile(path));
+    EXPECT_FALSE(fs::exists(backup->backup)) << "saved: nothing left to offer";
+
+    // the file changed under the buffer: its copy is kept, never offered over the other version
+    CodeEditorTestAccess::edit(next, path, "{\"edited\": 3}\n");
+    scriptingWriteFile(root / path, "{\"theirs\": 1}\n");
+    next.backUpUnsaved(kept, lost);
+    EXPECT_EQ(SceneBackups::list(root).back().status, BackupStatus::Stale);
+    EXPECT_EQ(SceneBackups::removeWrittenByThisRun(root), 1u);
 }
 
 // The watcher's report opens the prompt, which an agent does not see: its first save says so

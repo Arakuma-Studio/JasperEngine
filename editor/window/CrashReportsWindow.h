@@ -51,7 +51,7 @@ namespace jasperengine::editor {
         std::filesystem::path symbols;      // Copy Symbolicate Command's --symbols
         std::filesystem::path shownFolder;  // what was read
         bool groupSimilar = false;
-        bool kindShown[4] = {true, true, true, true};
+        bool kindShown[5] = {true, true, true, true, true};
         char search[128] = {};
         std::string error;
         std::vector<diag::crash::ReportInfo> reports;

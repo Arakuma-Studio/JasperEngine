@@ -334,6 +334,7 @@ Engine events (names valid for `RegisterEngineEvent`; handler arguments in order
 | `onOrientationChanged` | `orientation` (`ScreenOrientation`) | the interface rotated, after `onCanvasChanged` |
 | `onSafeAreaChanged` | none | `Screen.safeArea` changed (rotation, platform insets, `Screen.setExtraInsets`), after `onCanvasChanged` / `onOrientationChanged` |
 | `onLowMemory` | none | the system is short of memory (Android, iOS); `Device.onLowMemory` follows at the next frame, after the engine cleared its caches |
+| `onUserDataChanged` | none | web only: another browser tab of the game stored files under `data://` and this tab has loaded them; read a save again before writing over it |
 | `onSceneLoaded` | none | a scene loaded by SceneManager is ready |
 | `onKeyDown`, `onKeyUp` | `key, isRepeat, mods` | key event (`key` is an `Input.KEY_*` value) |
 | `onCharInput` | `char` | a character was typed: a one-character UTF-8 string, one call per character (an emoji is one call on every platform) |
@@ -596,7 +597,7 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 | `runInBackground` | rw | Unity's `Application.runInBackground`, desktops only: false pauses the game while its window is out of focus or hidden, as phones and the web always do. Starts from Project Settings > Player > Run In Background (on) |
 | `isFocused` | ro | Unity's `Application.isFocused` (true at start) |
 | `isVisible` | ro | false while the window can't be seen: the game updates without drawing (true at start, always on Android and iOS) |
-| `isDevelopmentBuild` | ro | Unity's `Debug.isDebugBuild`: true in the editor's Play and in exports built with the Debug build type |
+| `isDevelopmentBuild` | ro | Unity's `Debug.isDebugBuild`: true in the editor's Play (the Game view's Play as Release: false) and in exports built with the Debug build type |
 | `systemTime` | ro | |
 | `canvasWidth`, `canvasHeight` | ro | current canvas, never 0: in `init()` the first frame's layout where the screen is known before the view (desktop windows, web, iOS); on Android the project size, and `onCanvasChanged` fires before the first `onUpdate` when the window differs |
 | `preferredCanvasWidth`, `preferredCanvasHeight` | ro | project canvas size |
@@ -989,10 +990,10 @@ not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB)
 
 Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.remove` store
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.
-The first scene starts once the saved files are restored (`System.isUserDataLoaded()`; at
-most 3 s), so `init` reads them; if the restore takes longer, `data://` writes return
-`nil, "the saved files are not restored yet ..."` until it is done (the restore would replace
-them). Plain Lua `io` works with `FileData.getSystemPath("data://x")`
+The first scene starts once the saved files are restored, however long that takes, so `init`
+reads them. After 3 s the page shows the wait; after 10 s without a file it also offers to play
+without saves: that session stores nothing, its `data://` writes return `nil` and why, and its
+changes to UserSettings end with it. Plain Lua `io` works with `FileData.getSystemPath("data://x")`
 paths, but on Web call `System.syncFileSystem()` after writing.
 
 Data assets (Unity ScriptableObjects) are the `.dataasset` files of 2.4.3; plain data a game only
@@ -1061,7 +1062,7 @@ damaged file costs at most the last save. Errors are values `{code, message, pat
 | Function | Returns |
 |---|---|
 | `SaveGame.write(slot, value [, opts])` | `true`, or `false, err` (`name`, `encode`, `too_large`, `newer_version`); `opts`: `namespace`, `meta` (save menu data), `requires`, `replaceAll`, `force`, `onComplete(ok, err)`, `owner` |
-| `SaveGame.read(slot [, opts])` | `data, info` (`info.version`, `generation`, `savedAt`, `namespaces`, `meta`, `migratedFrom`, `recoveredFrom`, `problems`), or `nil, err` (`not_found`, `corrupt`, `newer_version`, `migration`) |
+| `SaveGame.read(slot [, opts])` | `data, info` (`info.version`, `generation` (on the web a time, not a count), `savedAt`, `namespaces`, `meta`, `migratedFrom`, `recoveredFrom`, `problems`), or `nil, err` (`not_found`, `corrupt`, `newer_version`, `migration`) |
 | `SaveGame.readAsync(slot, fn [, opts])` | nothing; `fn(data, info)` later on the main thread |
 | `SaveGame.list()`, `SaveGame.info(slot)` | slots newest first: `slot, version, savedAt, size, generations, namespaces, meta, requires, status` |
 | `SaveGame.exists(slot)`, `delete(slot)`, `flush([slot])`, `unload([slot])` | boolean / `true` or `false, err` |
@@ -1098,7 +1099,7 @@ for _, s in ipairs(SaveGame.list()) do Log.print(s.slot .. " " .. s.status) end
 the HTML attribute values), `updateVirtualKeyboardText(text, caret?)`, `hideVirtualKeyboard()`,
 `setClipboardText(s)`, `getClipboardText()` (the system clipboard, UTF-8; on Web the text of
 the last copy or paste), `getDirSeparator()`, `getAssetPath()`, `getUserDataPath()`, `getLuaPath()`,
-`getShaderPath()`, `syncFileSystem()` (Web: stores the `data://` files in IndexedDB now; true),
+`getShaderPath()`, `syncFileSystem()` (Web: stores the `data://` files in IndexedDB now; false when the player chose to play without the saves),
 `isUserDataLoaded()` (Web: the saved files are restored; elsewhere true); web ads:
 `initializeCrazyGamesSDK()`, `showCrazyGamesAd(type)`, `happytimeCrazyGames()`,
 `gameplayStartCrazyGames()`, `gameplayStopCrazyGames()`, `loadingStartCrazyGames()`,
@@ -1548,8 +1549,9 @@ assert(type(Audio.isCapturing()) == "boolean")
 
 `Microphone` (static, Unity's Microphone; off until Project Settings > Player > Microphone Usage
 Description is set, then on every platform): `Microphone.permission` ("granted", "denied", "undetermined",
-"not_declared", "unavailable"); `Microphone.requestPermission(function(granted, permission) end)` shows the OS
-prompt when undetermined and answers on a later frame; `Microphone.start({device, seconds = 10 (at most
+"not_declared", "unavailable"); `Microphone.needsSettings` (denied, and the system no longer asks: the player
+changes it in its settings); `Microphone.requestPermission(function(granted, permission) end)` shows the OS
+prompt when it still can and answers on a later frame; `Microphone.start({device, seconds = 10 (at most
 `Microphone.maxSeconds`, 60), loop = false, sampleRate = 0 (the output's)})` -> true, or false and the reason;
 `Microphone.stop()`; `isRecording`, `position` (frames), `seconds`, `sampleRate`, `level` and `peak` (0..1, the
 last few milliseconds: a threshold on `level` tells speech from silence), `devices`, `stopReason`;
@@ -2008,14 +2010,17 @@ for _, report in ipairs(Crash.getPendingReports()) do
     Log.print(report.kind .. " " .. report.id .. ": " .. report.reason)
 end
 Crash.setReportHook(function(report)             -- once per pending report, now
-    -- {id, kind = "crash"|"hang"|"abnormal_exit", reason, time, version, product, handled, files}
+    -- {id, kind = "crash"|"hang"|"abnormal_exit"|"user"|"anr", reason, time, version, product, handled, files}
     return true                                  -- true marks it handled: not offered again
-end)
+end, {anr = true})                               -- Android's ANR reports too: only when asked for
 Crash.markHandled("20261026T143200Z-4242")       -- the same by id (false: unknown)
 ```
 
 - The engine never sends a report anywhere: the hook decides. Reports hold file paths and log
   lines; ask the player before sending one. `files` are paths to read with the file API.
+- An ANR report (kind `"anr"`, Android 11 and later) holds `anr.txt` and the system's trace of every
+  thread, `anr-trace.txt`; one the game recovered from is reported too, after that session ended. It is read a moment after the start: the hook is called for it then, and
+  `Crash.getPendingReports({anr = true})` has it from then on.
 - Pending means from an earlier session and not handled yet; the current session's reports
   appear at the next start.
 - Editor Play reads the editor's own reports (docs/crash-diagnostics.md).
@@ -3860,6 +3865,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | `center` | rw `Vector2` | offset from the Transform position |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `pushStrength` | rw number | defaults: height 128, radius 32 (2 m x 0.5 m at 64 points a metre) |
 | `pushBodies`, `movingPlatforms`, `enabled` | rw bool | |
+| `interpolation` | rw `RigidbodyInterpolation.*` | how what the fixed steps move on it is drawn between them; `SCENE` (default), but `NONE` on a GameObject saved before the setting |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 
@@ -3990,6 +3996,7 @@ or `CharacterController(scene, entity)`. World units (metres).
 | `center` | rw `Vector3` | setting `center`, `height`, `radius` goes through `trySetSize` |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `mass`, `pushStrength` | rw number | Unity defaults: 2, 0.5, 45, 0.3, 0.02, 0.001; mass 70, push 100 N |
 | `pushBodies`, `movingPlatforms`, `inheritPlatformYaw`, `pushedByKinematics`, `detectCollisions`, `characterCollisions`, `enhancedEdgeRemoval`, `enabled` | rw bool | |
+| `interpolation` | rw `RigidbodyInterpolation.*` | how what the fixed steps move on it is drawn between them; `SCENE` (default), but `NONE` on a GameObject saved before the setting |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 

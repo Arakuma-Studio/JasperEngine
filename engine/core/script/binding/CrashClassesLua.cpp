@@ -12,6 +12,7 @@
 #include "lua.hpp"
 
 #include "Log.h"
+#include "diag/AnrReport.h"
 #include "diag/CrashHandler.h"
 #include "diag/Journal.h"
 #include "diag/UserReport.h"
@@ -57,11 +58,19 @@ namespace {
         lua_setfield(L, -2, "files");
     }
 
-    // Crash.setReportHook(fn): fn(report) for each pending report, now; true marks it handled
-    int luaSetReportHook(lua_State* L) {
-        luaL_checktype(L, 1, LUA_TFUNCTION);
-        lua_pushvalue(L, 1);
-        const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+    // {anr = true}: ANR reports too (CrashHandler.h pendingReports says why they are asked for)
+    bool wantsAnr(lua_State* L, int index) {
+        if (lua_isnoneornil(L, index)) return false;
+        luaL_checktype(L, index, LUA_TTABLE);
+        lua_getfield(L, index, "anr");
+        const bool wanted = lua_toboolean(L, -1) != 0;
+        lua_pop(L, 1);
+        return wanted;
+    }
+
+    // Offers the pending reports not offered yet to the function at ref; the C++ hook keeps no Lua
+    // reference past this call
+    void offerReports(lua_State* L, int ref, bool includeAnr) {
         diag::crash::setReportHook([L, ref](const diag::crash::ReportInfo& report) {
             lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
             pushReport(L, report);
@@ -73,15 +82,33 @@ namespace {
             const bool handled = lua_toboolean(L, -1) != 0;
             lua_pop(L, 1);
             return handled;
-        });
-        // every pending report was offered: the hook keeps no Lua reference past this call
+        }, includeAnr);
         diag::crash::setReportHook(nullptr);
-        luaL_unref(L, LUA_REGISTRYINDEX, ref);
+    }
+
+    // Crash.setReportHook(fn [, {anr}]): fn(report) for each pending report, now; true marks it
+    // handled. With anr, once more when the system's records of this start were read (Android)
+    int luaSetReportHook(lua_State* L) {
+        luaL_checktype(L, 1, LUA_TFUNCTION);
+        const bool includeAnr = wantsAnr(L, 2);
+        lua_pushvalue(L, 1);
+        const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
+        offerReports(L, ref, includeAnr);
+        if (includeAnr && diag::anr::collecting()) {
+            // dropped with the callbacks when the state goes (LuaBinding::cleanup)
+            diag::anr::whenCollected([L, ref]() {
+                offerReports(L, ref, true);
+                luaL_unref(L, LUA_REGISTRYINDEX, ref);
+            });
+        } else {
+            luaL_unref(L, LUA_REGISTRYINDEX, ref);
+        }
         return 0;
     }
 
+    // Crash.getPendingReports([{anr}])
     int luaGetPendingReports(lua_State* L) {
-        const std::vector<diag::crash::ReportInfo> reports = diag::crash::pendingReports();
+        const std::vector<diag::crash::ReportInfo> reports = diag::crash::pendingReports(wantsAnr(L, 1));
         lua_createtable(L, static_cast<int>(reports.size()), 0);
         for (size_t i = 0; i < reports.size(); i++) {
             pushReport(L, reports[i]);

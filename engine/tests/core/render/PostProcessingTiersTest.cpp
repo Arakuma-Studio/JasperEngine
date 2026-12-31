@@ -150,12 +150,14 @@ TEST(PostProcessingTiers, DynamicResolutionKeepsUber){
     EXPECT_EQ(featuresOf(s), UBER_VIGNETTE);
 }
 
-// S51 R8 / AC22: a Low device tier halves the render scale (QualityResolver), which the uber pass
+// S51 R8 / AC22: a Low device tier that halves the render scale (QualityResolver) is one the uber pass
 // upscales through a linear filter; a UI camera's image (its text and images) keeps the scale its
 // settings give, so an exported UI draws as the editor does
 TEST(PostProcessingTiers, AUiImageKeepsItsScaleOnALowTier){
     QualityResolver::reset();
-    QualityResolver::setSettings(DeviceSettings());
+    DeviceSettings halved;
+    halved.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).set(DeviceOverride::RenderScale, 0.5f);
+    QualityResolver::setSettings(halved);
     QualityResolver::setPlatformGroup(DevicePlatformGroup::Desktop);
     QualityResolver::setTier(DeviceTier::Low);
     const PostProcessingSettings settings;
