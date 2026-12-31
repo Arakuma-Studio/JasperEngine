@@ -4893,7 +4893,7 @@ Read a mesh's vertex colors: stats per channel, palette, points (values at world
 
 Group: `device` (listed once `tool_groups` enables it, callable either way). Hints: read-only, idempotent
 
-The GPU, driver, GPU quirks, its detected Device Tier and why, the tier in effect (simulated, set, detected; none in the editor until simulated), thermal and memory state, the overrides in effect and the upload queue. Tier table: quality.device_tiers.* in set_project_settings. jasper://docs/device
+GPU, driver, quirks, detected Device Tier and why, tier in effect (in the editor only if simulated), thermal, memory, overrides, upload queue; with a platform or tier simulated, what differs in the game and its settings. Tier table: quality.device_tiers.* in set_project_settings. jasper://docs/device
 
 No parameters.
 

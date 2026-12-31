@@ -19,7 +19,8 @@
 namespace jasperengine::editor {
 
     struct TextureReportRow {
-        std::string path;                   // asset-relative
+        std::string path;                   // project-relative, as shown
+        std::string asset;                  // the image's path the game loads it by (an export's rows)
         TextureImportType type = TextureImportType::Default;
         std::string inferredFrom;
         std::map<TextureFamily, TextureCookState> families;

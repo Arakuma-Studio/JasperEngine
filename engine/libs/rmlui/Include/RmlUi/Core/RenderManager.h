@@ -200,6 +200,8 @@ public:
 	/// render interface, which may go then, and stays as a shell that draws nothing until its last resource is released:
 	/// they are released into it, not into freed memory or into the next render manager at its address.
 	static int GetNumOutlived();
+	/// Those of the whole run, also the ones that are gone since.
+	static int GetTotalOutlived();
 
 private:
 	void ApplyClipMask(const ClipMaskGeometryList& clip_elements);
