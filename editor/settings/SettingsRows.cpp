@@ -1202,7 +1202,7 @@ void addSaveGameSettings(const std::function<void(Setting)>& add) {
     s.key = "player.saved_data.save_folder";
     s.type = "string";
     s.description = "Name of the folder in each player's user data where compiled desktop builds save. \"\": the first desktop build stores the identifier, else the "
-                    "project's name. A change after a release leaves the players' saves in the old folder. Undoable (undo scope project).";
+                    "project's name. A change after a release leaves the players' saves in the old folder. Web saves do not use it (project.yaml webSaveFolder). Undoable (undo scope project).";
     s.get = [](SettingsContext& ctx) { return Json(ctx.project()->settings().getSaveFolderId()); };
     s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
         std::string folder;

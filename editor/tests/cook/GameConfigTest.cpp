@@ -281,6 +281,11 @@ TEST(GameConfig, NamesTheDataFolderACompiledBuildUses) {
     project.setName("My Game");
     project.settings().getApplicationSettings().identifier = "com.studio.my-game";
     check("com.studio.my-game", "My_Game");
+    // a web build also knows the name a compiled one had, which nobody else reads
+    target.platform = BuildPlatform::Web;
+    EXPECT_EQ(throughJson(editor::cook::makeGameConfig(project, target)).olderStorageIds, "com.studio.my-game");
+    target.platform = BuildPlatform::Linux;
+    EXPECT_EQ(throughJson(editor::cook::makeGameConfig(project, target)).olderStorageIds, "");
     // a game.json of an older editor names none
     player::PlayerConfig older;
     std::string error;

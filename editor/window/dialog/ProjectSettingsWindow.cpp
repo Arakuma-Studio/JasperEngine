@@ -2187,7 +2187,8 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 ImGui::InputTextWithHint("##SaveFolder", Exporter::desktopDataIdentifier(*m_project, m_project->getName()).c_str(),
                                          m_saveFolderBuffer, sizeof(m_saveFolderBuffer));
                 endSettingsRow("Name of the folder in each player's user data where compiled desktop builds save. The first desktop build stores it, and it stays when the "
-                               "identifier or the name changes. A change after a release leaves the players' saves in the old folder.");
+                               "identifier or the name changes. A change after a release leaves the players' saves in the old folder. Web games do not use it: their first web build stores a "
+                               "name of its own, webSaveFolder in project.yaml.");
                 if (m_saveFolderBuffer[0] && !isSaveFolderId(m_saveFolderBuffer)) {
                     textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "Use letters, digits, . - and _ only.");
                 } else if (m_saveFolderShown == m_saveFolderBuffer && !m_keepSaveFolder) {

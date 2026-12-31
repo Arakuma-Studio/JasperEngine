@@ -430,6 +430,8 @@ namespace jasperengine::editor{
         // Stores the game's save folder (ProjectSettings::getSaveFolderId) in project.yaml, that one value
         // alone: a build writes none of the project's unsaved changes. False: the file stays as it was (said in the log)
         bool storeSaveFolderId(const std::string& id, bool fromName);
+        // The same for the name its web builds save under (ProjectSettings::getWebSaveFolder)
+        bool storeWebSaveFolder(const std::string& id, const std::string& before);
         // Per-user editor state (.jasperengine/user/workspace.yaml), never project.yaml
         bool saveWorkspaceFile();
         // The next load opens the project without the scenes its workspace had open (the

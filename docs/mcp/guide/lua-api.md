@@ -896,7 +896,7 @@ the last second on desktop):
 | Desktop exports | `UserSettings.xml` in the user data folder (`data://`, below) | a second after a change, on `save()`, app pause, quit |
 | Android | SharedPreferences `UserSettings` | at once in the background; `save()` waits for it |
 | iOS / macOS app | NSUserDefaults | by the system; `save()` synchronizes |
-| Web | localStorage, keys `<identifier>/<key>` | at once |
+| Web | localStorage, keys `<webSaveFolder of project.yaml>/<key>` | at once |
 
 ### 2.4.1 Json (static)
 

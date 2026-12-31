@@ -479,7 +479,7 @@ TEST(ProjectTemplates, CatalogAndSaveAsTemplate) {
         fs::create_directories((project / file).parent_path());
         std::ofstream(project / file) << file;
     }
-    std::ofstream(project / "project.yaml") << "name: Game\nsaveGame:\n  backups: 3\nsaveFolder: com.studio.game\nsaveFolderFromName: true\nscenes: []\n";
+    std::ofstream(project / "project.yaml") << "name: Game\nsaveGame:\n  backups: 3\nsaveFolder: com.studio.game\nsaveFolderFromName: true\nwebSaveFolder: Game\nwebSaveFolderBefore: Crates\nscenes: []\n";
     const fs::path user = templates::userDirectory(dir.path() / "settings");
     std::string id;
     ASSERT_TRUE(templates::saveProjectAsTemplate(project, user, "My Shooter", "Twin-stick", "Main", {0x89, 'P', 'N', 'G'}, id, error)) << error;

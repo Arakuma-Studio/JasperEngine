@@ -4710,6 +4710,19 @@ void editor::ProjectSettings::setSaveFolderId(const std::string& id, bool fromNa
     impl->saveFolderFromName = fromName && !id.empty();
 }
 
+const std::string& editor::ProjectSettings::getWebSaveFolder() const{
+    return impl->webSaveFolder;
+}
+
+const std::string& editor::ProjectSettings::getWebSaveFolderBefore() const{
+    return impl->webSaveFolderBefore;
+}
+
+void editor::ProjectSettings::setWebSaveFolder(const std::string& id, const std::string& before){
+    impl->webSaveFolder = id;
+    impl->webSaveFolderBefore = id.empty() ? std::string() : before;
+}
+
 const editor::ShaderCreationProjectSettings& editor::ProjectShaders::getShaderCreationSettings() const{
     return impl->shaderCreationSettings;
 }
@@ -8029,6 +8042,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().shaders().setShaderCreationSettings(ShaderCreationProjectSettings());
     facade().settings().setSaveGameSettings(SaveGameSettings());
     facade().settings().setSaveFolderId("");
+    facade().settings().setWebSaveFolder("");
     windowMode = ProjectSettings::defaultWindowMode;
     windowWidth = ProjectSettings::defaultWindowWidth;
     windowHeight = ProjectSettings::defaultWindowHeight;
@@ -9074,18 +9088,29 @@ namespace {
 
 bool editor::Project::storeSaveFolderId(const std::string& id, bool fromName) {
     settings().setSaveFolderId(id, fromName);
-    if (impl->projectPath.empty() || impl->settingsSnapshot) return false;
-    const fs::path file = impl->projectPath / "project.yaml";
-    const std::string kept = "The save folder \"" + id + "\" is not in project.yaml yet, so a later change of the identifier or the name "
+    std::vector<std::pair<std::string, std::string>> added = {{"saveFolder", "\"" + id + "\""}};
+    if (fromName) added.emplace_back("saveFolderFromName", "true");
+    return impl->storeRootKeys(added, "The save folder \"" + id + "\"");
+}
+
+bool editor::Project::storeWebSaveFolder(const std::string& id, const std::string& before) {
+    settings().setWebSaveFolder(id, before);
+    std::vector<std::pair<std::string, std::string>> added = {{"webSaveFolder", "\"" + id + "\""}};
+    if (!before.empty()) added.emplace_back("webSaveFolderBefore", "\"" + before + "\"");
+    return impl->storeRootKeys(added, "The name \"" + id + "\" of the web game's saves");
+}
+
+bool editor::Project::Impl::storeRootKeys(const std::vector<std::pair<std::string, std::string>>& added, const std::string& what) {
+    if (projectPath.empty() || settingsSnapshot) return false;
+    const fs::path file = projectPath / "project.yaml";
+    const std::string kept = what + " is not in project.yaml yet, so a later change of the identifier or the name "
                              "would give the game another one: save the project (File > Save Project). ";
     std::string text;
-    if (isProjectFileReplaced() || !DocumentFiles::readBytes(file, text)) {
+    if (facade().isProjectFileReplaced() || !DocumentFiles::readBytes(file, text)) {
         Out::warning("%s", (kept + "Another program changed the file, or it cannot be read.").c_str());
         return false;
     }
     text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
-    std::vector<std::pair<std::string, std::string>> added = {{"saveFolder", "\"" + id + "\""}};
-    if (fromName) added.emplace_back("saveFolderFromName", "true");
     text = withRootKeys(text, added);
     if (text.empty()) {
         Out::warning("%s", (kept + "No line can be added to it.").c_str());
@@ -9098,7 +9123,7 @@ bool editor::Project::storeSaveFolderId(const std::string& id, bool fromName) {
         Out::warning("%s", (kept + written.message).c_str());
         return false;
     }
-    impl->projectFileSha1 = projectYamlSha1(text);
+    projectFileSha1 = projectYamlSha1(text);
     return true;
 }
 
@@ -9430,6 +9455,11 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
             settings().setSaveFolderId("");
             Out::info("The copy has no Save Folder yet: its first desktop build names one. If it is still the same game, set Project Settings > "
                       "Player > Saved Data > Save Folder to \"%s\", where its players' saves are.", folder.c_str());
+        }
+        if (const std::string name = settings().getWebSaveFolder(); !name.empty()) {
+            settings().setWebSaveFolder("");
+            Out::info("The copy's first web build names the place of its players' saves anew. If it is still the same game, add the line "
+                      "webSaveFolder: \"%s\" to its project.yaml.", name.c_str());
         }
         // the copy's project.yaml, which this session has not read
         impl->projectFileSha1.clear();

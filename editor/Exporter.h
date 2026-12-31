@@ -347,6 +347,8 @@ namespace jasperengine::editor {
         // The first desktop build stores the name its players' data folder has, the one this build ships
         void keepSaveFolder();
         bool savesInDesktopFolder() const;
+        // The same for the name a web game saves under
+        void keepWebSaveFolder();
         // S103 R22: the drop-in native plugins merged into `settings` (made by prepareBuildProfile on
         // the main thread): what the plugin folders contribute, their Gradle modules and config files
         std::shared_ptr<const NativePluginMerge::Effective> nativePlugins;
@@ -717,13 +719,28 @@ namespace jasperengine::editor {
         };
         static AppleIdentifiers appleIdentifiersOf(const Project& project, BuildPlatform platform, const std::string& appName);
         // What a Compile build names its per-user data folder after (JASPERENGINE_APP_IDENTIFIER,
-        // System::getUserDataPath; the web's storage prefix): the folder the project stored
+        // System::getUserDataPath): the folder the project stored
         // (ProjectSettings::getSaveFolderId), before its first desktop build the build settings' Application
         // Identifier, else the project's name when the identifier is the default every project shares
         static std::string desktopDataIdentifier(const Project& settings, const std::string& projectName);
         // What to know before a release, when the stored folder came from the project's name and the game has an
         // identifier since: another game of that name shares it. Empty: nothing
         static std::string saveFolderNotice(const Project& settings);
+        // What a web game's slots and settings are named by in the storage of its site: what its first web build
+        // had (ProjectSettings::getWebSaveFolder), whatever the names, the build method or the desktop Save Folder
+        // become. A Build Profile that changes the name its build method uses is another game, as before
+        struct WebSaveNames {
+            std::string id;
+            // The other names earlier builds of this game may have saved under, with commas: the other build
+            // method's, and the desktop folder's. The game copies what it finds there (user_data.js)
+            std::string older;
+            // Such a name that many games have (isCommonSaveName): another game of the site may be behind it
+            std::string leftOut;
+        };
+        // `project`: the open one; `settings`: the build's, a Build Profile's snapshot
+        static WebSaveNames webSaveNames(const Project& project, const Project& settings, bool compiled);
+        // A default name, a template's or one of a single character
+        static bool isCommonSaveName(const std::string& id);
         // Whether a project file (project-relative) ships in the lua or the assets tree, by the rules
         // copyLua and copyAssets walk with: below the Lua root or the assets root, outside their
         // non-asset top-level folders and the test root, never an editor-only script nor a match of

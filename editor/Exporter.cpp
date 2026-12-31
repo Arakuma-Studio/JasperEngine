@@ -382,6 +382,13 @@ namespace {
         return toStorageId(hasOwnIdentifier(settings) ? settings.settings().getApplicationIdentifier() : projectName);
     }
 
+    // What a web build saved under before the project stored a name: the project's name as a prebuilt player had it,
+    // or what a compiled one was built with
+    std::string webFolderOfNames(const editor::Project& settings, const std::string& projectName, bool compiled) {
+        if (compiled) return saveFolderOfNames(settings, projectName);
+        return editor::toIdentifier(projectName.empty() ? "jasperengine-project" : projectName);
+    }
+
     std::string escapeXmlAttribute(const std::string& value) {
         std::string out;
         out.reserve(value.size());
@@ -1249,8 +1256,33 @@ void editor::Exporter::keepSaveFolder() {
                   "project.yaml keeps it (Project Settings > Player > Saved Data > Save Folder). Commit the file.", id.c_str());
 }
 
+void editor::Exporter::keepWebSaveFolder() {
+    if (!project || project->isTempProject()) return;
+    const bool web = config.mode == ExportMode::Web || (config.mode == ExportMode::Player && config.platform == BuildPlatform::Web) ||
+                     (config.mode == ExportMode::SourceCode && (config.selectedBackends.empty() || config.selectedBackends.count(ShaderBackend::GLES3)));
+    if (!web) return;
+    const bool compiled = config.mode != ExportMode::Player;
+    if (const std::string& stored = project->settings().getWebSaveFolder(); !stored.empty()) {
+        const std::string prebuiltName = webFolderOfNames(*project, project->getName(), false), compiledName = webFolderOfNames(*project, project->getName(), true);
+        if (stored != prebuiltName && stored != compiledName)
+            Out::info("Web builds keep the players' saves under \"%s\" (webSaveFolder in project.yaml), though the project's names say \"%s\" now. If this project "
+                      "began as a copy of another game's folder, delete the lines webSaveFolder and webSaveFolderBefore before you release it.",
+                      stored.c_str(), (compiled ? compiledName : prebuiltName).c_str());
+        return;
+    }
+    const WebSaveNames names = webSaveNames(*project, *project, compiled);
+    if (!isSaveFolderId(names.id) || !project->storeWebSaveFolder(names.id, names.older)) return;
+    Out::info("Web builds keep the players' saves under \"%s\" from now on, whatever the names, the build method or the Save Folder become: project.yaml keeps it "
+              "(webSaveFolder). Commit the file.%s", names.id.c_str(),
+              names.older.empty() ? "" : (" Saves that an earlier build kept under \"" + names.older + "\" are copied at the game's start.").c_str());
+    if (!names.leftOut.empty())
+        Out::info("Saves under \"%s\", where an earlier web build of this game may have kept them, are not looked for: many games have that name, and "
+                  "one of them may share the site.", names.leftOut.c_str());
+}
+
 bool editor::Exporter::prepareBuildProfile() {
     keepSaveFolder();
+    keepWebSaveFolder();
     // the build reads the project's shaders from the disk as they are now: a file changed a moment ago
     // (or with Auto Refresh off) has not been reloaded
     ShaderManifests::clearForks();
@@ -1336,6 +1368,55 @@ bool editor::Exporter::prepareNativePlugins() {
 std::string editor::Exporter::desktopDataIdentifier(const Project& settings, const std::string& projectName) {
     const std::string& stored = settings.settings().getSaveFolderId();
     return stored.empty() ? saveFolderOfNames(settings, projectName) : stored;
+}
+
+editor::Exporter::WebSaveNames editor::Exporter::webSaveNames(const Project& project, const Project& settings, bool compiled) {
+    const std::string own = webFolderOfNames(settings, project.getName(), compiled);
+    const bool profiles = own != webFolderOfNames(project, project.getName(), compiled);
+    WebSaveNames out;
+    std::vector<std::string> older, main;
+    if (const std::string& stored = project.settings().getWebSaveFolder(); !profiles && !stored.empty()) {
+        out.id = stored;
+        std::stringstream before(project.settings().getWebSaveFolderBefore());
+        for (std::string name; std::getline(before, name, ',');) older.push_back(name);
+    } else if (!profiles) {
+        out.id = compiled ? desktopDataIdentifier(project, project.getName()) : own;
+        older = {webFolderOfNames(project, project.getName(), !compiled), project.settings().getSaveFolderId(), webFolderOfNames(project, project.getName(), compiled)};
+    } else {
+        out.id = own;
+        older = {webFolderOfNames(settings, project.getName(), !compiled)};
+        // the main game's saves are not the profile's
+        for (const bool method : {false, true}) main.push_back(webFolderOfNames(project, project.getName(), method));
+        main.push_back(project.settings().getWebSaveFolder());
+    }
+    std::set<std::string> seen(main.begin(), main.end());
+    seen.insert(out.id);
+    for (const std::string& name : older) {
+        if (!isSaveFolderId(name) || !seen.insert(name).second) continue;
+        std::string& list = isCommonSaveName(name) ? out.leftOut : out.older;
+        list += (list.empty() ? "" : ",") + name;
+    }
+    return out;
+}
+
+bool editor::Exporter::isCommonSaveName(const std::string& id) {
+    // its letters and digits alone, whichever way the name was encoded (toStorageId writes other bytes as _XX)
+    std::string name;
+    for (size_t i = 0; i < id.size(); i++) {
+        const auto hex = [&](size_t at) { return at < id.size() && ((id[at] >= '0' && id[at] <= '9') || (id[at] >= 'A' && id[at] <= 'F')); };
+        unsigned char c = static_cast<unsigned char>(id[i]);
+        if (c == '_' && hex(i + 1) && hex(i + 2)) {
+            c = static_cast<unsigned char>(std::stoi(id.substr(i + 1, 2), nullptr, 16));
+            i += 2;
+        }
+        if (c >= 0x80 || std::isalnum(c)) name += static_cast<char>(c < 0x80 ? std::tolower(c) : c);
+    }
+    static const std::set<std::string> common = {
+        // the editor's own defaults, the templates, and what a name without a Latin letter becomes (toIdentifier)
+        "newproject", "jasperengine", "jasperengineproject", "comyourcompanyproject", "2d", "2dpixelart", "3d", "empty", "ui", "var",
+        "copy", "demo", "example", "game", "main", "mygame", "myproject", "newgame", "project", "prototype", "sample", "template", "test", "testgame", "testproject", "untitled", "web",
+    };
+    return name.size() < 2 || common.count(name) > 0;
 }
 
 std::string editor::Exporter::saveFolderNotice(const Project& settings) {
@@ -6710,11 +6791,12 @@ bool editor::Exporter::copyEngine() {
         projectSettings += indent + "set(JASPERENGINE_WINDOW_MODE " + std::to_string(static_cast<int>(window.mode)) + ")";
         projectSettings += indent + std::string("set(JASPERENGINE_WINDOW_RESIZABLE ") + (window.resizable ? "ON" : "OFF") + ")";
         projectSettings += indent + "set(JASPERENGINE_WINDOW_TITLE \"" + cmakeTitle + "\")";
-        // Web saves use the identifier, unless it is the default every project shares; desktop
-        // saves (data://) go to a per-user folder named after it (System::getUserDataPath)
-        const std::string storageId = desktopDataIdentifier(*settings, project->getName());
-        projectSettings += indent + "set(JASPERENGINE_STORAGE_ID \"" + storageId + "\")";
-        projectSettings += indent + "set(JASPERENGINE_APP_IDENTIFIER \"" + storageId + "\")";
+        // Desktop saves (data://) go to a per-user folder of that name (System::getUserDataPath), web saves
+        // have a name of their own
+        const WebSaveNames webNames = webSaveNames(*project, *settings, true);
+        projectSettings += indent + "set(JASPERENGINE_STORAGE_ID \"" + webNames.id + "\")";
+        if (!webNames.older.empty()) projectSettings += indent + "set(JASPERENGINE_OLDER_STORAGE_IDS \"" + webNames.older + "\")";
+        projectSettings += indent + "set(JASPERENGINE_APP_IDENTIFIER \"" + desktopDataIdentifier(*settings, project->getName()) + "\")";
         if (iconGenerated) {
             projectSettings += indent + "set(JASPERENGINE_WINDOW_ICON ON)";
         }

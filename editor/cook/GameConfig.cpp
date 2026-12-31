@@ -1,7 +1,6 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-#include "util/CppIdentifier.h"
 #include "GameConfig.h"
 #include <algorithm>
 
@@ -76,7 +75,9 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.resizable = window.resizable;
     game.title = window.title.empty() ? game.name : window.title;
     game.vsync = settings.settings().isVSyncEnabled();
-    game.storageId = toIdentifier(game.name);
+    const Exporter::WebSaveNames webNames = Exporter::webSaveNames(project, settings, false);
+    game.storageId = webNames.id;
+    if (!target.platform || *target.platform == BuildPlatform::Web) game.olderStorageIds = webNames.older;
     game.userDataId = Exporter::desktopDataIdentifier(settings, project.getName());
     game.canvasWidth = settings.settings().getCanvasWidth();
     game.canvasHeight = settings.settings().getCanvasHeight();
