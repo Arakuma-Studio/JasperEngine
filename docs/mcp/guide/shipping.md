@@ -160,7 +160,8 @@ The loop on an Android device or emulator, an iOS Simulator (a Mac with Xcode) o
 3. `read_console categories:["device"]` reads the game's log (`[<device>] <line>`).
 4. `run_build device:"<id>"` runs the recorded build on the device for `seconds` with `args`,
    `fixed_fps`, `quit_after`, `after_ready`, and returns `log`, `errors`, `crashed`, `fatal_lines`
-   and the device's screenshot; `keep_running` leaves it running. `input` is desktop-only: drive a
+   the phone's `gpu` (`core` is its malioc name, `null` for no Mali) and its screenshot;
+   `keep_running` leaves it running. `input` is desktop-only: drive a
    device's game from Lua or its arguments.
 5. A game left running (`keep_running: true`, or Build And Run) takes console lines:
    `eval_lua {command: "differences", device: "<id>"}` returns the device's result (a development

@@ -1008,6 +1008,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/DeviceList.cpp
     ${EDITOR_DIR}/platform/DeviceCommands.cpp
     ${EDITOR_DIR}/platform/DeviceConsole.cpp
+    ${EDITOR_DIR}/platform/DeviceGpu.cpp
     ${EDITOR_DIR}/platform/DeviceRecords.cpp
     ${EDITOR_DIR}/platform/DeviceLogPump.cpp
     ${EDITOR_DIR}/platform/DeviceRunner.cpp

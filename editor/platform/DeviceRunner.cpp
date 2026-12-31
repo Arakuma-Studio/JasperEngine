@@ -87,6 +87,14 @@ namespace {
         return true;
     }
 
+    // where a patch's file is: the overlay's wins
+    fs::path deviceContentFile(const DeviceRunRequest& request, const std::string& file) {
+        std::error_code ec;
+        const fs::path name = FileUtils::pathFromUtf8(file);
+        if (!request.overlayDir.empty() && fs::is_regular_file(request.overlayDir / name, ec)) return request.overlayDir / name;
+        return request.contentDir / name;
+    }
+
     // what the device must run: the cooked content's manifest
     bool deviceContentManifest(const fs::path& contentDir, player::ContentManifest& manifest, std::string& error) {
         std::string text;
@@ -181,10 +189,15 @@ namespace {
         std::string consoleProblem;
         std::condition_variable consoleWake;
 
-        // a launch: the new run's token; the port comes with its log
-        void consoleRun(const std::string& token) {
+        std::function<void(const DeviceGpu&)> gpuKnown;
+        std::function<void(const std::string&)> onLine;
+
+        // a launch: the new run's token and its listener; the port and the GPU come with its log
+        void beginRun(const DeviceRunRequest& request) {
             std::lock_guard<std::mutex> lock(stateMutex);
-            consoleToken = token;
+            gpuKnown = request.gpuKnown;
+            onLine = request.onLine;
+            consoleToken = request.consoleToken;
             consolePort.reset();
             consoleRelease = false;
             consoleProblem.clear();
@@ -200,6 +213,9 @@ namespace {
 
         // a line the run read from the device
         void line(LogLevel level, const std::string& text) {
+            std::function<void(const DeviceGpu&)> tellGpu;
+            std::function<void(const std::string&)> tellLine;
+            DeviceGpu gpu;
             {
                 std::lock_guard<std::mutex> lock(stateMutex);
                 runState.logLines++;
@@ -215,8 +231,12 @@ namespace {
                     runState.crashed = true;
                     if (runState.fatalLines.size() < 30) runState.fatalLines.push_back(text);
                 }
+                tellLine = onLine;
+                runState.gpu.read(text);
                 if (!runState.ready && text.find("Engine ready:") != std::string::npos) {
                     runState.ready = true;
+                    if (!runState.gpu.name().empty()) tellGpu = gpuKnown;
+                    gpu = runState.gpu;
                     onReady();
                 }
                 if (!consolePort && !consoleRelease && consoleProblem.empty()) {
@@ -232,6 +252,8 @@ namespace {
                     }
                 }
             }
+            if (tellLine) tellLine(text);
+            if (tellGpu) tellGpu(gpu);
             pump.push(level, prefix + text);
         }
 
@@ -320,14 +342,14 @@ namespace {
             for (const std::string& file : plan.push) {
                 const fs::path target = staging / "files" / FileUtils::pathFromUtf8(file);
                 fs::create_directories(target.parent_path(), ec);
-                fs::copy_file(request.contentDir / FileUtils::pathFromUtf8(file), target, ec);
+                fs::copy_file(deviceContentFile(request, file), target, ec);
                 if (ec) {
                     error = "cannot stage " + file + " for the patch: " + ec.message();
                     return false;
                 }
             }
             std::string manifestText;
-            if (!patchedManifest(request.contentDir, patchNumber, manifestText, error)) return false;
+            if (!patchedManifest(deviceContentFile(request, "content-manifest.json").parent_path(), patchNumber, manifestText, error)) return false;
             if (!io::writeFileAtomic(staging / "content-manifest.json", manifestText).ok()) {
                 error = "cannot stage content-manifest.json for the patch";
                 return false;
@@ -357,7 +379,7 @@ namespace {
         bool launch(const DeviceRunRequest& request, std::string& error) override {
             halt();
             appId = request.appId;
-            consoleRun(request.consoleToken);
+            beginRun(request);
             std::string output;
             adb({"shell", "am force-stop " + devicecmd::shellQuote(appId)}, output);
             // the options through the system property NativeEngine reads, cleared once the game is
@@ -457,6 +479,36 @@ namespace {
             }
             png.assign(bytes.begin(), bytes.end());
             return true;
+        }
+
+        bool fetch(const std::string& app, const std::string& name, const fs::path& to, std::string& error) override {
+            // the app's user reads its file, and the device's shell, which runs run-as, writes it where adb pull reaches it
+            const std::string remote = devicecmd::remoteRoot(app) + "/fetched-" + deviceconsole::makeToken().substr(0, 16);
+            std::string output;
+            const bool copied = adbRun(devicecmd::adb(adbPath, device.id,
+                                                      {"shell", "run-as " + devicecmd::shellQuote(app) + " cat " + devicecmd::shellQuote("files/" + name) +
+                                                                    " > " + devicecmd::shellQuote(remote)}),
+                                       output) == 0 &&
+                                adb({"pull", remote, to.string()}, output, DEVICE_INSTALL_TIMEOUT_MS) == 0;
+            if (!copied) error = "cannot read " + name + " of the game on " + device.name + ": " + deviceLastLine(output);
+            std::string ignored;
+            adb({"shell", "rm -f " + devicecmd::shellQuote(remote)}, ignored);
+            return copied;
+        }
+
+        bool discard(const std::string& app, const std::vector<std::string>& names, std::string& error) override {
+            std::string script = "rm -f", output;
+            for (const std::string& name : names) script += " " + devicecmd::shellQuote("files/" + name);
+            if (adbRun(devicecmd::runAs(adbPath, device.id, app, script), output) == 0) return true;
+            error = "cannot delete the run's files on " + device.name + ": " + deviceLastLine(output);
+            return false;
+        }
+
+        bool clearContent(const std::string& app, std::string& error) override {
+            std::string output;
+            if (adbRun(devicecmd::runAs(adbPath, device.id, app, devicecmd::clearScript()), output) == 0) return true;
+            error = "cannot empty the development content on " + device.name + ": " + deviceLastLine(output);
+            return false;
         }
 
         bool installed(const std::string& id) override {
@@ -735,7 +787,7 @@ namespace {
             args.insert(args.end(), request.playerArgs.begin(), request.playerArgs.end());
             // the remote console's token through the app's environment (SIMCTL_CHILD_*), never its
             // arguments, which other processes of this Mac can read
-            consoleRun(request.consoleToken);
+            beginRun(request);
             CommandRunner::Environment launchEnv = withEnv ? env : CommandRunner::currentEnvironment();
             if (!request.consoleToken.empty())
                 CommandRunner::setVariable(launchEnv, std::string("SIMCTL_CHILD_") + console::remote::TOKEN_VARIABLE, request.consoleToken);
@@ -911,7 +963,7 @@ namespace {
             // the page's posts carry the token; the server refuses any without it (R19). The URL (a
             // browser's command line, the run's result) carries only the one-shot code the page trades
             // for it
-            consoleRun(request.consoleToken);
+            beginRun(request);
             const std::string launchCode = WebServe::get().beginRun(request.consoleToken);
             if (!launchCode.empty()) url += "&editor-launch=" + launchCode;
             const std::string query = devicecmd::queryFromArgs(request.playerArgs);
@@ -1007,7 +1059,7 @@ namespace {
 #endif
             argv.push_back(executable.string());
             argv.insert(argv.end(), request.playerArgs.begin(), request.playerArgs.end());
-            consoleRun(request.consoleToken);
+            beginRun(request);
             started();
             pump.start();
             const fs::path workDir = executable.parent_path();
@@ -1114,6 +1166,21 @@ PatchDecision decidePatch(const DeviceRecord* record, const RunDevice& device, b
     return decision;
 }
 
+bool DeviceRunner::fetch(const std::string&, const std::string&, const fs::path&, std::string& error) {
+    error = "only an Android device gives a game's files back";
+    return false;
+}
+
+bool DeviceRunner::discard(const std::string&, const std::vector<std::string>&, std::string& error) {
+    error = "only an Android device gives a game's files back";
+    return false;
+}
+
+bool DeviceRunner::clearContent(const std::string&, std::string& error) {
+    error = "only an Android device's development content is emptied";
+    return false;
+}
+
 DeviceRuns& DeviceRuns::get() {
     static DeviceRuns* instance = new DeviceRuns();
     return *instance;
@@ -1164,8 +1231,14 @@ DeployResult DeviceRuns::deploy(const DeployRequest& request, const std::functio
     std::string warning;
     DeviceRecords records = mobile ? DeviceRecords::load(request.internalDir, &warning) : DeviceRecords();
     if (!warning.empty()) Out::warning("%s", warning.c_str());
+    if (mobile)
+        run.gpuKnown = [internalDir = request.internalDir, name = device.name](const DeviceGpu& gpu) {
+            std::string error;
+            if (!DeviceRecords::update(internalDir, [&](DeviceRecords& r) { r.lastGpu = {name, gpu.name(), gpu.tier()}; }, error))
+                Out::warning("%s", error.c_str());
+        };
     player::ContentManifest manifest;
-    if (mobile && !request.launchOnly && !deviceContentManifest(run.contentDir, manifest, result.error)) return result;
+    if (mobile && !request.launchOnly && !deviceContentManifest(deviceContentFile(run, "content-manifest.json").parent_path(), manifest, result.error)) return result;
 
     if (request.launchOnly) {
         result.installed = "current";
@@ -1176,9 +1249,8 @@ DeployResult DeviceRuns::deploy(const DeployRequest& request, const std::functio
             return result;
         }
         if (!runner.installed(run.appId)) {
-            records.devices.erase(recorded);
             std::string ignored;
-            records.save(request.internalDir, ignored);
+            DeviceRecords::update(request.internalDir, [&](DeviceRecords& r) { r.devices.erase(device.id); }, ignored);
             result.error = run.appId + " is no longer installed on " + device.name + ": Build And Run without patch for a full install";
             return result;
         }
@@ -1191,7 +1263,8 @@ DeployResult DeviceRuns::deploy(const DeployRequest& request, const std::functio
         recorded->second.patch = number;
         recorded->second.content = manifest.files;
         std::string error;
-        if (!records.save(request.internalDir, error)) Out::warning("%s", error.c_str());
+        if (!DeviceRecords::update(request.internalDir, [&](DeviceRecords& r) { r.devices[device.id] = recorded->second; }, error))
+            Out::warning("%s", error.c_str());
         result.installed = "patched";
         result.pushedFiles = stats.files;
         result.pushedBytes = stats.bytes;
@@ -1213,9 +1286,9 @@ DeployResult DeviceRuns::deploy(const DeployRequest& request, const std::functio
             record.debuggable = request.debuggable;
             record.patch = 0;
             record.content = manifest.files;
-            records.devices[device.id] = record;
             std::string error;
-            if (!records.save(request.internalDir, error)) Out::warning("%s", error.c_str());
+            if (!DeviceRecords::update(request.internalDir, [&](DeviceRecords& r) { r.devices[device.id] = record; }, error))
+                Out::warning("%s", error.c_str());
         }
     }
 
@@ -1226,6 +1299,28 @@ DeployResult DeviceRuns::deploy(const DeployRequest& request, const std::functio
     result.url = runner.state().url;
     result.ok = true;
     return result;
+}
+
+bool DeviceRuns::putBack(const DeviceRunRequest& run, const fs::path& internalDir, const DeviceRecord& original, const std::vector<std::string>& changed,
+                         std::string& error) {
+    stop(run.device.id);
+    const std::unique_ptr<DeviceRunner> runner = makeRunner(run.device);
+    DeviceRecord restored = original;
+    if (original.patch == 0) {
+        if (!runner->clearContent(run.appId, error)) return false;
+    } else {
+        const DeviceRecords records = DeviceRecords::load(internalDir);
+        const DeviceRecord* now = records.find(run.device.id);
+        std::map<std::string, player::ManifestFile> content = now ? now->content : original.content;
+        for (const std::string& file : changed) content[file] = {};   // like no other: pushed again, or deleted
+        const devicecmd::PatchPlan plan = devicecmd::planPatch(content, original.content, !now);
+        DeviceRunRequest patch = run;
+        patch.overlayDir.clear();
+        restored.patch = (now ? now->patch : original.patch) + 1;
+        PatchStats stats;
+        if (!runner->patch(patch, plan, restored.patch, stats, error)) return false;
+    }
+    return DeviceRecords::update(internalDir, [&](DeviceRecords& r) { r.devices[run.device.id] = restored; }, error);
 }
 
 std::vector<DeviceRuns::Run> DeviceRuns::runs() const {
@@ -1288,6 +1383,20 @@ bool DeviceRuns::console(const std::string& deviceId, const nlohmann::json& requ
         entry = it->second;
     }
     return entry->runner->console(request, answer, timeoutMs, error);
+}
+
+bool DeviceRuns::fetch(const std::string& deviceId, const std::string& appId, const std::string& name, const fs::path& to, std::string& error) {
+    std::shared_ptr<Entry> entry;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        auto it = entries.find(deviceId);
+        if (it == entries.end()) {
+            error = "nothing ran on " + deviceId;
+            return false;
+        }
+        entry = it->second;
+    }
+    return entry->runner->fetch(appId, name, to, error);
 }
 
 bool DeviceRuns::saveScreenshot(const std::string& deviceId, fs::path& saved, std::string& error) {
