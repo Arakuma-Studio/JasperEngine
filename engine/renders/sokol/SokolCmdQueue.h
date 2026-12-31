@@ -250,7 +250,7 @@ namespace jasperengine {
 		// large images comes that many frames later. Far below the 5 s Android gives a game to answer.
 		// The longest upload of the frame does not count: where the driver waits for the GPU's last
 		// frame in it, the swap would have waited as long, and to stop there gives the rest that wait too
-		static constexpr double FIRST_UI_UPLOAD_MS = 250.0;
+		static constexpr double FIRST_UI_UPLOAD_MS = 200.0;
 		static void set_first_ui_uploads(bool on) { m_first_ui_uploads = on; }
 		static bool is_first_ui_uploads() { return m_first_ui_uploads; }
 		// (the tests: a slower device)
