@@ -522,6 +522,7 @@ namespace jasperengine {
         static std::atomic<bool> asyncLoading;
         static bool frameRunning;
         static bool developmentBuild;
+        static bool playAsRelease;
 
         static CursorType mouseCursorType;
         static MouseMode mouseMode;
@@ -1000,6 +1001,10 @@ namespace jasperengine {
         // The debug overlay's "development" mode follows it
         static void setDevelopmentBuild(bool development);
         static bool isDevelopmentBuild();
+        // The editor's Play is no development build either (Game view > Play as Release), and what the
+        // editor allows its own Lua beside a development build (binary chunks) is refused as in one
+        static void setPlayAsRelease(bool release);
+        static bool isPlayAsRelease();
         // Scaled seconds and frames the update loop has run (since the game started: the process,
         // or the editor's Play; not while paused or held)
         static double getGameTime();

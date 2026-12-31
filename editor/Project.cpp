@@ -4757,9 +4757,9 @@ void editor::ProjectSettings::setDebugSettings(const DebugSettings& settings){
             Log::setBufferSize(impl->debugSettings.logBufferSize);
         if (settings.logStackTraces != before.logStackTraces)
             Log::setStackTraces(impl->debugSettings.logStackTraces);
-        DebugOverlay::updateSettings(impl->debugSettings.toOverlaySettings(true));
+        DebugOverlay::updateSettings(impl->debugSettings.toOverlaySettings(Engine::isDevelopmentBuild()));
         if (settings.draw != before.draw)
-            DebugDraw::setActive(impl->debugSettings.drawEnabled(true));
+            DebugDraw::setActive(impl->debugSettings.drawEnabled(Engine::isDevelopmentBuild()));
         if (settings.logEvents != before.logEvents) {
             EventTrace::setLogging(impl->debugSettings.logEvents);
             impl->eventsTurnedOnForPlay = impl->debugSettings.logEvents;
@@ -4768,14 +4768,17 @@ void editor::ProjectSettings::setDebugSettings(const DebugSettings& settings){
 }
 
 void editor::Project::applyDebugSettingsForPlay() const{
-    // the editor's Play is a development build, as a Debug-type export
-    Engine::setDevelopmentBuild(true);
+    // the editor's Play is a development build, as a Debug-type export, unless the Game view's Play as
+    // Release is on: then what Project Settings > Debug leaves to development builds is off, as in the
+    // game players get. The editor's own tools (breakpoints, Pause) go on
+    Engine::setPlayAsRelease(AppSettings::getGameViewSettings().playAsRelease);
+    const bool development = Engine::isDevelopmentBuild();
     Log::setBufferSize(impl->debugSettings.logBufferSize);
     Log::setStackTraces(impl->debugSettings.logStackTraces);
-    DebugOverlay::configure(impl->debugSettings.toOverlaySettings(true));
+    DebugOverlay::configure(impl->debugSettings.toOverlaySettings(development));
     // script debugging: Debug Draw records, Debug.breakPlay() and breakpoints pause, the events
     // trace from the first frame when Log Events is on (docs/specs/script-debugging.md R7, R16, R21)
-    DebugDraw::setActive(impl->debugSettings.drawEnabled(true));
+    DebugDraw::setActive(impl->debugSettings.drawEnabled(development));
     PlayBreak::setEnabled(true);
     // the hits get_play_state lists are this Play's; breakpoints watch the Lua of the Play only
     LuaBreakpoints::clearHits();
@@ -14782,6 +14785,7 @@ void editor::Project::stop(uint32_t sceneId) {
                 EventTrace::setLogging(false);
             impl->eventsTurnedOnForPlay = false;
             impl->debugSettingsInPlay = false;
+            Engine::setPlayAsRelease(false);
             // HTTP requests of the play end without their callbacks (nothing waits for a
             // transfer); what worker threads posted for the game is dropped
             Network::shutdown();
