@@ -15,6 +15,7 @@
 
 #include "mcp/McpCall.h"
 #include "mcp/McpContext.h"
+#include "mcp/McpRefs.h"
 #include "mcp/McpRegistry.h"
 #include "mcp/McpSchema.h"
 
@@ -1420,6 +1421,12 @@ void replyPasses(const CallPtr& call, uint32_t tag, const std::string& viewName,
                     entry["batch_items"] = draw.batchItems;
                     if (draw.batchBreak != 0)
                         entry["batch_break"] = getBatchBreakName((BatchBreak)draw.batchBreak);
+                }
+                // a batch's first; none for a full-screen pass and the editor's own draws
+                DrawSourceInfo source;
+                if (resolveDrawSource(call->ctx().project(), draw.scene, draw.entity, source)){
+                    entry["entity"] = McpRefs::entityJson(source.sceneProject, draw.entity);
+                    entry["scene"] = source.sceneProject->id;
                 }
                 draws.push_back(entry);
             }

@@ -623,7 +623,6 @@ static void drawSizeBudgetRows(Project* project) {
                                       removed >= 0 ? "Remove Size Budget" : "Edit Size Budgets");
 }
 
-// Quality > Shader Cost > Target GPUs (S108 R16): every edit is one step of the project history and stores the whole list
 // the GPU of the last phone a game ran on, from devices.yaml: looked at once a second while the row shows
 static const platform::DeviceRecords::LastGpu& lastPhoneGpu(Project* project) {
     static platform::DeviceRecords::LastGpu gpu;
@@ -642,6 +641,7 @@ static const platform::DeviceRecords::LastGpu& lastPhoneGpu(Project* project) {
     return gpu;
 }
 
+// Quality > Shader Cost > Target GPUs (S108 R16): every edit is one step of the project history and stores the whole list
 static void drawShaderCostGpus(Project* project) {
     namespace sc = shadercost;
     static ImGuiTextFilter filter;
