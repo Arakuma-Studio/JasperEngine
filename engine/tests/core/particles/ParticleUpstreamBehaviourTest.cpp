@@ -642,12 +642,13 @@ namespace {
     };
 
     // a burst of 4 at 0.1 s in a 0.5 s effect; `settings`: more of its document ("\"key\": value, ")
-    std::string endingEffect(bool analytic, const std::string& settings = "", float lifetime = 0.2f, float burst = 0.1f){
+    std::string endingEffect(bool analytic, const std::string& settings = "", float lifetime = 0.2f, float burst = 0.1f,
+                             const std::string& module = ""){
         return R"({"version": 1, "duration": 0.5, "looping": false, "seed": 3, "maxParticles": 100, )" + settings +
                (analytic ? R"("simulationMode": "analytic", )" : "") +
                R"("modules": [{"type": "main", "startSpeed": 0, "startLifetime": )" + std::to_string(lifetime) +
                R"(}, {"type": "emission", "rateOverTime": 0, "bursts": [{"time": )" + std::to_string(burst) +
-               R"(, "count": 4}]}, {"type": "shape", "enabled": false}]})";
+               R"(, "count": 4}]}, )" + module + R"({"type": "shape", "enabled": false}]})";
     }
 
     // the frame an effect stopped playing in, -1: it still plays
@@ -683,6 +684,8 @@ TEST(ParticleUpstreamScene, AnAnalyticEffectEndsAsASimulatedOne){
         ASSERT_GT(simulated, 0);
         EXPECT_NEAR(endOf(endingEffect(true, c.settings, c.lifetime, c.burst)), simulated, 2);
     }
+    // Hold Frames shows a particle until the step after its death: 0.9 s is held until 1 s
+    EXPECT_NEAR(endOf(endingEffect(true, "", 0.5f, 0.4f, R"({"type": "pixelArt", "holdFrameRate": 4}, )")), 60, 2);
     // a looping one ends when it is stopped, its living particles first
     for (bool analytic : {false, true}){
         SCOPED_TRACE(analytic ? "analytic" : "simulated");

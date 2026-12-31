@@ -153,6 +153,8 @@ namespace jasperengine{
             bool started = false;            // Play On Awake ran (or a script played it)
             // it was playing (or paused) after the last frame: its stop action runs when it is not
             bool running = false;
+            // an Analytic effect to play again once its last particle has died (restartEmission)
+            bool replay = false;
             uint32_t seed = 1;               // the seed of this play
             CullState cull;
             uint64_t visibleFrame = 0;       // the last frame a camera saw its bounds

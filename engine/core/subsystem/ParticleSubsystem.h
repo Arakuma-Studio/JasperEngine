@@ -94,8 +94,9 @@ namespace jasperengine{
         // Unity's Clear: the particles go, it plays on (or stays stopped, or paused)
         void clear(Entity entity);
         void restart(Entity entity);
-        // the emission begins again, the living particles stay (EmitterRuntime::restartEmission)
-        bool restartEmission(Entity entity);
+        // the emission begins again, the living particles stay (EmitterRuntime::restartEmission); an
+        // Analytic effect plays again once the last of them has died
+        void restartEmission(Entity entity);
         // every system back to not started, without particles: Play begins as a load does
         // (Play On Awake plays them; a Scene view preview's play or stop does not carry over)
         void resetForPlay();
@@ -211,6 +212,7 @@ namespace jasperengine{
         std::vector<Entity> stopActions;
         void queueStopAction(Entity entity, particles::ParticleSystemState& state);
         void checkStopActions();
+        void replayEnded(Entity entity, particles::ParticleSystemState& state);
         void runStopActions();
         std::vector<particles::EmitterTask> tasks;
         std::vector<Entity> taskEntities;

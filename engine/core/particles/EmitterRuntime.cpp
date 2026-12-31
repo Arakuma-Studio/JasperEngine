@@ -224,6 +224,7 @@ bool EmitterRuntime::rebind(std::shared_ptr<const CompiledEffect> effect){
     }
     compiled = std::move(effect);
     prog = &compiled->program;
+    analyticDone = -1.0;
     return true;
 }
 
@@ -352,6 +353,7 @@ void EmitterRuntime::reset(uint32_t newSeed){
         if (children[i]) children[i]->reset(childSeed(newSeed, (uint32_t)i));
     }
     analyticEnd = 1.0e30;
+    analyticDone = -1.0;
     if (prog && prog->analytic && analyticProgram){
         // the program of this seed (the effect validated it when it compiled), on the bound path
         std::vector<Diagnostic> diagnostics;
@@ -427,6 +429,19 @@ void EmitterRuntime::analyticUpdate(const EmitterInput& input){
     AnalyticParticles::setTime(*analyticProgram, cycleTime, analyticEnd);
 }
 
+void EmitterRuntime::analyticFinish(){
+    if (emitting)
+        return;
+    // (Hold Frames: what is born in the last step shows, and counts, from the next one)
+    const double now = AnalyticParticles::heldTime(*analyticProgram, cycleTime);
+    if (now < std::min(analyticEnd, prog->looping ? 1.0e30 : (double)prog->duration))
+        return;
+    if (analyticDone < 0.0)
+        analyticDone = std::max(0.0, now + AnalyticParticles::remainingLife(*analyticProgram));
+    if (now >= analyticDone)
+        playState = PlayState::Stopped;
+}
+
 double EmitterRuntime::pickStartDelay() const{
     ScalarDriver d;
     d.seed = seed;
@@ -466,8 +481,10 @@ void EmitterRuntime::pause(){
 }
 
 void EmitterRuntime::stop(bool clear){
-    if (emitting && isAnalytic())
+    if (emitting && isAnalytic()){
         analyticEnd = std::min(analyticEnd, cycleTime);
+        analyticDone = -1.0;
+    }
     emitting = false;
     if (clear){
         reset(seed);
@@ -494,15 +511,9 @@ void EmitterRuntime::restart(){
     play();
 }
 
-bool EmitterRuntime::restartEmission(){
-    if (!prog || playState == PlayState::Stopped)
-        return true;
-    if (isAnalytic()){
-        if (isAlive())
-            return false;
-        stop(true);
-        return true;
-    }
+void EmitterRuntime::restartEmission(){
+    if (!prog || playState == PlayState::Stopped || isAnalytic())
+        return;
     cycleTime = -pickStartDelay();
     burstCheckedTo = -1.0;
     loopIndex++;
@@ -510,7 +521,6 @@ bool EmitterRuntime::restartEmission(){
     distanceAccumulator = 0.0;
     emitting = true;
     playState = PlayState::Playing;
-    return true;
 }
 
 bool EmitterRuntime::isEmitting() const{
@@ -695,6 +705,7 @@ uint32_t EmitterRuntime::planFrame(const EmitterInput& input, double dt, uint32_
                 emitting = false;
         }
         analyticUpdate(input);
+        analyticFinish();
         std::memcpy(prevFrame, curFrame, sizeof(prevFrame));
         return 0;
     }
@@ -2106,6 +2117,7 @@ void EmitterRuntime::beginSeek(const EmitterInput& input, double time, SeekState
         if (!prog->looping && cycleTime >= prog->duration)
             emitting = false;
         analyticUpdate(input);
+        analyticFinish();
         return;
     }
     if (!(time > 0.0))

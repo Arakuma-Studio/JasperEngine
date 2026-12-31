@@ -1119,6 +1119,7 @@ namespace {
         TranslateTracks track{&scene};
         Animation clip{&scene};
         std::vector<unsigned int> counts; // the living particles after each update
+        std::vector<double> times;        // the system's time after each update
 
         explicit BurstClip(float duration, float lifetime = 0.1f, const std::string& settings = R"("looping": false)") {
             system.setPlayOnAwake(false);
@@ -1144,6 +1145,7 @@ namespace {
                     scene.getSystem<ParticleSubsystem>()->update(1.0 / 60.0);
                 }
                 counts.push_back(system.getParticleCount());
+                times.push_back(system.getTime());
                 if (counts.back() > before) bursts.push_back(i);
             }
             return bursts;
@@ -1215,9 +1217,12 @@ TEST(ParticleSystemInClip, AnalyticStartsAgainAfterItsLastParticle) {
         BurstClip shorter(0.5f, 0.7f, analytic);
         shorter.clip.setLoop(true);
         shorter.clip.start();
-        // 0.2 s and 0.7 s
-        expectBurstsAt(shorter.play(110, preview), {0, 54, 108});
-        for (int i = 2; i < 40; i++) EXPECT_EQ(shorter.counts[i], 4u) << "nothing vanishes at the turn, update " << i;
+        shorter.play(110, preview);
+        // it starts in the update the last particle dies in: its time begins again, the count never drops
+        std::vector<int> starts;
+        for (int i = 1; i < 110; i++) if (shorter.times[i] < shorter.times[i - 1]) starts.push_back(i);
+        expectBurstsAt(starts, {42, 84});
+        for (int i = 2; i < 110; i++) EXPECT_EQ(shorter.counts[i], 4u) << "update " << i;
     }
 }
 

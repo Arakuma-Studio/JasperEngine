@@ -180,9 +180,9 @@ namespace jasperengine { namespace particles {
         void stop(bool clear);
         void restart();
         // The emission begins again, Start Delay and bursts included, as at a looping effect's next
-        // cycle; the living particles stay. A stopped system waits for its play. false: an Analytic
-        // effect with living particles cannot (one clock places them all)
-        bool restartEmission();
+        // cycle; the living particles stay. A stopped system waits for its play; an Analytic one
+        // cannot (one clock places all its particles: ParticleSubsystem::restartEmission)
+        void restartEmission();
         // removes the particles and trails (its children's too), the clocks and the emission
         // going on as they were (Unity's Clear)
         void clear();
@@ -462,6 +462,10 @@ namespace jasperengine { namespace particles {
         // Analytic: the program of this seed, the emitter time emission stopped at (1e30: on)
         std::unique_ptr<AnalyticProgram> analyticProgram;
         double analyticEnd = 1.0e30;
+        // the emitter time its last particle dies at, worked out once when the emission ends (-1: not yet)
+        double analyticDone = -1.0;
+        // stops a system whose emission ended and whose particles have all died, as the ticks do
+        void analyticFinish();
         bool analyticMovedWarned = false;
         bool analyticHasTransform = false;
         float analyticLastTransform[16] = {};
