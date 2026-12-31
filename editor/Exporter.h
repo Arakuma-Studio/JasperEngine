@@ -368,6 +368,9 @@ namespace jasperengine::editor {
         // (main thread, the asset index ready); "" when nothing excluded is used
         std::string excludedReference() const;
         void warnExcludedLuaRequires(const fs::path& luaRoot);
+        // the build's note of the plugins/native data files copyLua() left out (below the Lua root), and a
+        // W-NATIVE-PLUGIN-DATA for each that a shipped script names in a string
+        void notePluginData(const std::vector<std::string>& files);
         ExportProgress progress;
         mutable std::mutex progressMutex;
         std::atomic<bool> cancelRequested{false};
@@ -438,6 +441,9 @@ namespace jasperengine::editor {
         std::vector<cook::CookedPrefabInfo> cookedPrefabs;
         // the C++ scripts of the build (scene_scripts.cpp), taken while its scenes are loaded
         std::vector<SceneScriptSource> buildCppScripts;
+        // a scene or a script of the build asks for High shadows itself (resolveShaderKeys): the High
+        // filters' variants are cooked for every backend, and game.json says so
+        bool highShadowsAsked = false;
         // content-bundles: what this cook ships when bundles are made (a bundle export, the files of
         // a bundle a player build embeds, the bundles a player build ships): every stage honours it
         // (strippingPlan, shippedScenes, the cooked prefabs, the String Tables, the
@@ -504,6 +510,16 @@ namespace jasperengine::editor {
         std::vector<ModuleEvidence> switchedOffContent;
         // the variants the build would ship if Build Settings > Shaders did not exclude them
         std::set<ShaderKey> excludedShaderKeys;
+        // The build keeps the runtime shader compiler for what its shader list cannot be sure of: `where`
+        // draws `what`. Nothing when Runtime Shader Compilation is off or the build has the compiler anyway
+        void keepShaderCompiler(const std::string& where, const std::string& what);
+        // why keepShaderCompiler alone keeps it, "" when it does not
+        std::string shaderCompilerDoubt;
+        // Leaves out a compiler kept for a doubt alone, when no player or engine library of this build has
+        // it (`why`): a doubt never stops a build. False when it was not kept for one
+        bool dropShaderCompiler(const std::string& why);
+        // the note of a compiler kept for a doubt, once the player or the engine library is chosen
+        void noteShaderCompiler();
         // the prebuilt build's player: the smallest installed variant with every needed module
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
@@ -715,6 +731,9 @@ namespace jasperengine::editor {
         // the project); Always Include Modules keeps no other (ModuleUsageDetector::alwaysIncluded)
         static std::vector<std::string> settingsModules(const Project& settings, const Project& project);
     private:
+        // a file of plugins/native that is no Lua script: the platform projects take it, never the game's
+        // content (its Lua mocks ship with the other scripts); absolute and projectRoot in one form
+        static bool isNativePluginData(const fs::path& absolute, const fs::path& projectRoot);
         // the per-file rules of the lua tree's walk (shipsProjectFile asks them too)
         static bool luaTreeTakes(const fs::path& absolute, const fs::path& relPath, const fs::path& projectRoot,
                                  bool luaRootIsProjectRoot, bool luaRootIsAssetsRoot);
@@ -757,6 +776,8 @@ namespace jasperengine::editor {
         fs::path prebuiltEngineDir;
         std::vector<std::string> prebuiltModules;
         bool selectEngineLibrary();
+        // EngineLibrary::select; again without a compiler kept for a doubt alone when none has it (`request` too)
+        EngineLibrarySelection selectLibrary(EngineLibraryRequest& request, const EngineLibraryEnvironment& environment);
         // the selection's archive installed (a libs dir's zip, or downloaded with progress and cancel)
         bool installEngineLibrary(EngineLibrarySelection& selection, const EngineLibraryEnvironment& environment, std::string& error);
         // R9: a source export's iOS Xcode project links the archive when the Xcode rule holds
@@ -859,6 +880,8 @@ namespace jasperengine::editor {
         // W-LEFT-OUT-REFERENCE: what ships under `shippedAssets` or in the cooked scenes and names a file
         // Asset Stripping left out
         void warnLeftOutReferences(const fs::path& shippedAssets);
+        // W-TEXTURE-SIZE for the vertex animations and skins a build for Android or the web ships
+        void warnAnimationTexturesOverDeviceLimit(const fs::path& shippedAssets);
         // .vert and .frag, and .glsl includes when the game compiles shaders at runtime: what
         // copyCustomShaderSources() ships and copyAssets() leaves to it (S98 REQ-11)
         static bool isShippedShaderSource(const fs::path& path, bool runtimeShaders);

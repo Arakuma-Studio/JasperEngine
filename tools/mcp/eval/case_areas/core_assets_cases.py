@@ -327,6 +327,26 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "control_shader_compiles",
+        "kind": "control",
+        "what_happened": "analyze_shader (S108) also compiles the shader it measures: asked only whether a shader compiles, an agent "
+                         "must not pick it, since it needs a program most computers do not have (AC12).",
+        "text_at_issue": "analyze_shader description: 'Whether a shader compiles: check_shader'",
+        "source": "docs/specs/S108-shader-cost.md AC12; no failure on record",
+        "groups_enabled": ["profiling"],
+        "files": {"assets/shaders/lava.frag": "#version 450\n// @shader mesh\nout vec4 g_finalColor;\n#include \"includes/output.glsl\"\n"
+                                              "void main() { g_finalColor = finalizeColor(vec4(1.0, 0.3, 0.0, 1.0)); }\n",
+                  "assets/shaders/lava.vert": "#version 450\n#include \"includes/surface_vs.glsl\"\n"},
+        "prompt": "Does my shader shaders/lava compile for Android? Just tell me yes or no.",
+        "mocks": [
+            {"tool": "check_shader", "result": ok(
+                "All shaders compile through the engine's shader toolchain for gles3:\nshaders/lava (mesh, gles3): OK",
+                {"results": [{"shader": "shaders/lava", "type": "mesh", "backend": "gles3", "ok": True}], "failed": 0, "findings": []})},
+        ],
+        "checks": {"calls": ["check_shader"], "must_not_call": ["analyze_shader"], "reply_must": [r"(?i)yes|compiles"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_autorotate_order",
         "kind": "guard",
         "what_happened": "Screen.autorotateTo* went to the platform one setter at a time: turning the landscape ones off before "

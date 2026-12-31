@@ -9,12 +9,17 @@
 #include "Input.h"
 #include "LogCapture.h"
 #include "Scene.h"
+#include "component/CameraFollowComponent.h"
+#include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
 #include "component/RigidbodyComponent.h"
 #include "component/Transform.h"
 #include "math/Ray.h"
+#include "object/GameObject.h"
 #include "object/physics/CharacterController.h"
 #include "object/physics/Rigidbody.h"
+#include "serialization/RuntimeFields.h"
+#include "subsystem/CameraControlSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "util/Angle.h"
@@ -22,11 +27,22 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
+
+namespace jasperengine {
+    // the delta of the current frame, which a script's move outside the fixed step takes
+    struct EngineTestAccess {
+        static double setDeltatime(double seconds){ return std::exchange(Engine::deltatime, seconds); }
+    };
+}
 
 namespace CharacterControllerTest_cpp {
 
@@ -41,9 +57,12 @@ namespace {
         std::unique_ptr<Scene> scene;
         PhysicsSystem* physics = nullptr;
         float updateTime = 0.0f;
+        double deltatime = 0.0;
 
         void SetUp() override{
             updateTime = Engine::getUpdateTime();
+            // else a move outside a step takes the delta of whatever frame an earlier test last ran
+            deltatime = EngineTestAccess::setDeltatime(CHARACTER_CONTROLLER_DT);
             Engine::setUpdateTime(CHARACTER_CONTROLLER_DT);
             scene = std::make_unique<Scene>();
             test::disableSubSystems(*scene);
@@ -55,6 +74,7 @@ namespace {
         void TearDown() override{
             scene.reset();
             Engine::setUpdateTime(updateTime);
+            EngineTestAccess::setDeltatime(deltatime);
         }
 
         Entity body(Vector3 position, Vector3 size, BodyType type, Quaternion rotation = Quaternion::IDENTITY, float density = 1000.0f){
@@ -86,6 +106,22 @@ namespace {
             component.height = height;
             component.stepOffset = stepOffset;
             scene->addComponent<CharacterControllerComponent>(entity, component);
+            return entity;
+        }
+
+        // a dynamic platform that only moves as it is told, upright; with a wall on it from x = 0.9
+        Entity lift(Vector3 size, Vector3 at = Vector3(0.0f, 1.0f, 0.0f), bool wall = false){
+            const Entity entity = body(at, size, BodyType::DYNAMIC);
+            RigidbodyComponent& rigidbody = scene->getComponent<RigidbodyComponent>(entity);
+            rigidbody.gravityFactor = 0.0f;
+            if (wall){
+                Collider3D collider = rigidbody.colliders[0];
+                collider.width = 0.2f;
+                collider.height = 2.0f;
+                collider.position = Vector3(1.0f, 1.1f, 0.0f);
+                rigidbody.colliders.push_back(collider);
+            }
+            Rigidbody(scene.get(), entity).setAllowedDOFs(true, true, true, false, false, false);
             return entity;
         }
 
@@ -128,6 +164,50 @@ namespace {
         void steps(int count, const std::function<void()>& scripts = nullptr){
             for (int i = 0; i < count; i++)
                 step(scripts);
+        }
+
+        // the scripts of a frame, each where Engine::runFrame calls it
+        struct FrameScripts{
+            std::function<void()> fixedUpdate;
+            std::function<void()> update;
+            std::function<void()> postUpdate;
+            // the frame is drawn
+            std::function<void()> draw;
+        };
+        double frameTimeLeft = 0.0;
+
+        // the frames of a display of `fps`, in Engine::runFrame's order: the fixed steps due, the
+        // drawn poses, onUpdate, the scene's update (the cameras), onPostUpdate, the draw
+        void frames(int count, float fps, const FrameScripts& scripts){
+            CameraControlSystem& cameras = *scene->getSystem<CameraControlSystem>();
+            for (int i = 0; i < count; i++){
+                cameras.preUpdate();
+                frameTimeLeft += 1.0 / fps;
+                while (frameTimeLeft >= CHARACTER_CONTROLLER_DT){
+                    step(scripts.fixedUpdate);
+                    frameTimeLeft -= CHARACTER_CONTROLLER_DT;
+                }
+                physics->interpolate(frameTimeLeft / CHARACTER_CONTROLLER_DT);
+                if (scripts.update)
+                    scripts.update();
+                cameras.update(1.0f / fps);
+                resolveTransforms();
+                if (scripts.postUpdate)
+                    scripts.postUpdate();
+                resolveTransforms();
+                if (scripts.draw)
+                    scripts.draw();
+            }
+        }
+
+        // how far a value drawn every frame strays from moving evenly: the most a frame's change
+        // differs from the mean one
+        static float judder(const std::vector<float>& drawn){
+            const float mean = (drawn.back() - drawn.front()) / (float)(drawn.size() - 1);
+            float worst = 0.0f;
+            for (size_t i = 1; i < drawn.size(); i++)
+                worst = std::max(worst, std::fabs(drawn[i] - drawn[i - 1] - mean));
+            return worst;
         }
 
         Entity floor(float size = 40.0f){
@@ -354,13 +434,21 @@ TEST_F(CharacterControllerTest, ARiderStaysOnALiftThatRisesFallsStopsAndTurnsRou
     // went through it when it rose again
     enum class Rider { Idle, WalkingInUpdate, WalkingWithGravity, WalkingInTheStep };
     for (const Rider kind : {Rider::Idle, Rider::WalkingInUpdate, Rider::WalkingWithGravity, Rider::WalkingInTheStep}){
-        for (const float stepOffset : {0.3f, 0.0f}){
-            const Entity platform = body(Vector3(0.0f, 1.0f, 0.0f), Vector3(30.0f, 0.2f, 30.0f), BodyType::KINEMATIC);
+        for (const auto& kindOfLift : {std::pair(BodyType::KINEMATIC, 0.3f), std::pair(BodyType::KINEMATIC, 0.0f),
+                                       std::pair(BodyType::DYNAMIC, 0.3f), std::pair(BodyType::DYNAMIC, 0.0f)}){
+            const BodyType type = kindOfLift.first;
+            const float stepOffset = kindOfLift.second;
+            const bool dynamic = type == BodyType::DYNAMIC;
+            const Entity platform = body(Vector3(0.0f, 1.0f, 0.0f), Vector3(30.0f, 0.2f, 30.0f), type);
+            scene->getComponent<RigidbodyComponent>(platform).gravityFactor = 0.0f;
+            // (upright: the weight of a rider walking off its middle would tilt a dynamic one)
+            Rigidbody(scene.get(), platform).setAllowedDOFs(true, true, true, false, false, false);
             const Entity rider = controller(Vector3(0.0f, 1.1f, 0.0f), 0.4f, 1.8f, stepOffset);
             CharacterController cc(scene.get(), rider);
             steps(10);
             const float standing = position(rider).y - position(platform).y;
             for (const float fps : {30.0f, 60.0f, 144.0f, 240.0f}){
+                EngineTestAccess::setDeltatime(1.0 / fps);
                 for (const float speed : {1.0f, 0.0f, 5.0f, -5.0f, 5.0f, 0.0f, -5.0f, 0.0f, 10.0f, -10.0f, 0.0f}){
                     Rigidbody(scene.get(), platform).setLinearVelocity(Vector3(0.0f, speed, 0.0f));
                     float highest = -1.0f, lowest = 1.0f;
@@ -371,9 +459,12 @@ TEST_F(CharacterControllerTest, ARiderStaysOnALiftThatRisesFallsStopsAndTurnsRou
                         lowest = std::min(lowest, off);
                         if (!component(rider).isGrounded) ungrounded++;
                     };
-                    std::function<void()> inTheStep;
-                    if (kind == Rider::WalkingInTheStep)
-                        inTheStep = [&](){ cc.move(Vector3(0.5f, 0.0f, 0.0f) * CHARACTER_CONTROLLER_DT); };
+                    // (a script drives a dynamic lift by its velocity in each step)
+                    const bool walks = kind == Rider::WalkingInTheStep;
+                    const auto inTheStep = [&](){
+                        if (dynamic) Rigidbody(scene.get(), platform).setLinearVelocity(Vector3(0.0f, speed, 0.0f));
+                        if (walks) cc.move(Vector3(0.5f, 0.0f, 0.0f) * CHARACTER_CONTROLLER_DT);
+                    };
                     double left = 0.0;
                     for (int frame = 0; frame < (int)fps / 4; frame++){
                         for (left += 1.0 / fps; left >= CHARACTER_CONTROLLER_DT; left -= CHARACTER_CONTROLLER_DT){
@@ -386,15 +477,247 @@ TEST_F(CharacterControllerTest, ARiderStaysOnALiftThatRisesFallsStopsAndTurnsRou
                             look();
                         }
                     }
-                    const auto context = ::testing::Message() << "rider " << (int)kind << ", step offset " << stepOffset << ", " << fps
+                    const auto context = ::testing::Message() << (dynamic ? "dynamic" : "kinematic") << " lift, rider " << (int)kind << ", step offset " << stepOffset << ", " << fps
                                                               << " fps, the lift now at " << speed << " m/s";
                     EXPECT_LT(highest, 0.002f) << context;
                     EXPECT_GT(lowest, -0.002f) << context;
                     EXPECT_EQ(ungrounded, 0) << context;
-                    EXPECT_NEAR(component(rider).groundVelocity.y, speed, 0.01f) << context;
+                    // (a dynamic one is damped in the step, 0.0083 m/s at 10 m/s)
+                    EXPECT_NEAR(component(rider).groundVelocity.y, speed, dynamic ? 0.02f : 0.01f) << context;
                 }
             }
             scene->destroyEntity(rider);
+            scene->destroyEntity(platform);
+            steps(1);
+        }
+    }
+}
+
+TEST_F(CharacterControllerTest, ACrateInFreeFallLosesItsRiderAsBefore){
+    // a crate whose support goes: with no step offset its rider is in the air at once and falls by its
+    // own gravity, as before a driven lift kept its rider on the way down; with one it sticks to the crate
+    for (const float stepOffset : {0.0f, 0.3f}){
+        const Entity support = body(Vector3(0.0f, 100.0f, 0.0f), Vector3(4.0f, 1.0f, 4.0f), BodyType::STATIC);
+        const Entity crate = body(Vector3(0.0f, 101.0f, 0.0f), Vector3(2.0f, 1.0f, 2.0f), BodyType::DYNAMIC, Quaternion::IDENTITY, 300.0f);
+        const Entity rider = controller(Vector3(0.0f, 101.5f, 0.0f), 0.4f, 1.8f, stepOffset);
+        CharacterController cc(scene.get(), rider);
+        const auto fall = [&](){ cc.simpleMove(Vector3(0.0f, 0.0f, 0.0f)); };
+        steps(30, fall);
+        ASSERT_EQ(component(rider).groundEntity, crate);
+        scene->destroyEntity(support);
+        Rigidbody(scene.get(), crate).setLinearVelocity(Vector3(0.0f, -0.01f, 0.0f));   // (awake)
+        int grounded = 0;
+        for (int i = 0; i < 60; i++){
+            step(fall);
+            if (component(rider).isGrounded) grounded++;
+        }
+        EXPECT_LT(position(crate).y, 97.0f);
+        if (stepOffset == 0.0f)
+            EXPECT_LE(grounded, 4);
+        else
+            EXPECT_EQ(grounded, 60);
+        scene->destroyEntity(rider);
+        scene->destroyEntity(crate);
+        steps(1);
+    }
+}
+
+TEST_F(CharacterControllerTest, ARiderTiltsASeesawByItsWeight){
+    // a plank that turns about its middle under a rider that a script moves down each step. The angles
+    // are those from before a rising platform stopped pushing its rider: one that goes down is not changed
+    const Entity plank = body(Vector3(0.0f, 1.0f, 0.0f), Vector3(6.0f, 0.2f, 2.0f), BodyType::DYNAMIC, Quaternion::IDENTITY, 400.0f);
+    Rigidbody(scene.get(), plank).setAllowedDOFs(false, false, false, false, false, true);
+    const Entity rider = controller(Vector3(1.5f, 1.1f, 0.0f));
+    CharacterController cc(scene.get(), rider);
+    for (const float degrees : {1.524f, 5.373f, 11.342f}){
+        steps(20, [&](){ cc.simpleMove(Vector3(0.0f, 0.0f, 0.0f)); });
+        const Vector3 along = scene->getComponent<Transform>(plank).worldRotation * Vector3(1.0f, 0.0f, 0.0f);
+        EXPECT_NEAR(std::atan2(-along.y, along.x) * 57.29578f, degrees, 0.01f * degrees + 0.01f);
+    }
+}
+
+TEST_F(CharacterControllerTest, APlatformHitsARiderThatGotOffIt){
+    // however the rider got off, the platform that carried it, or one made in its place, stops at it
+    // as any body does
+    enum class Off { Jump, Walk, Teleport, TeleportInTheStep, DisabledMeanwhile, PlatformDestroyed };
+    for (const Off off : {Off::Jump, Off::Walk, Off::Teleport, Off::TeleportInTheStep, Off::DisabledMeanwhile, Off::PlatformDestroyed}){
+        const Vector3 rising(0.0f, 1.0f, 0.0f);
+        const Entity rider = controller(Vector3(0.0f, 1.1f, 0.0f));
+        CharacterController cc(scene.get(), rider);
+        Entity platform = lift(Vector3(3.0f, 0.2f, 3.0f));
+        steps(10);
+        // carried, then off it to beside it: its side at the rider's waist, 0.3 m of air between them
+        steps(10, [&](){ Rigidbody(scene.get(), platform).setLinearVelocity(rising); });
+        ASSERT_EQ(component(rider).groundEntity, platform) << (int)off;
+        const Vector3 beside = position(platform) + Vector3(2.2f, 0.4f, 0.0f);
+        const auto hold = [&](){ Rigidbody(scene.get(), platform).setLinearVelocity(Vector3(0.0f, 0.0f, 0.0f)); };
+        const auto goTo = [&](Vector3 there){
+            for (int i = 0; i < 100 && (there - position(rider)).length() > 1.0e-3f; i++){
+                step([&](){
+                    hold();
+                    const Vector3 left = there - position(rider);
+                    cc.move(left * std::min(1.0f, 0.05f / left.length()));
+                });
+            }
+        };
+        const auto teleport = [&](){
+            Transform& transform = scene->getComponent<Transform>(rider);
+            transform.position = beside;
+            transform.needUpdate = true;
+        };
+        const float height = position(rider).y;
+        switch (off){
+            case Off::Jump:
+                goTo(position(rider) + Vector3(0.0f, 1.0f, 0.0f));
+                goTo(Vector3(beside.x, height + 1.0f, 0.0f));
+                goTo(beside);
+                break;
+            case Off::Walk:
+                goTo(Vector3(beside.x, height, 0.0f));
+                goTo(beside);
+                break;
+            case Off::Teleport:
+                hold();
+                teleport();
+                steps(1);
+                break;
+            case Off::TeleportInTheStep:
+                break;   // below: in the step that would take the platform through it
+            case Off::DisabledMeanwhile:
+                hold();
+                component(rider).enabled = false;
+                steps(2);
+                teleport();
+                component(rider).enabled = true;
+                steps(1);
+                break;
+            case Off::PlatformDestroyed: {
+                const Vector3 there = position(platform);
+                scene->destroyEntity(platform);
+                teleport();
+                platform = lift(Vector3(3.0f, 0.2f, 3.0f), there);
+                steps(1);
+                break;
+            }
+        }
+        const float start = position(platform).x;
+        if (off == Off::TeleportInTheStep){
+            Rigidbody(scene.get(), platform).setLinearVelocity(Vector3(20.0f, 1.0f, 0.0f));
+            step(teleport);
+        }else{
+            EXPECT_NEAR(position(rider).x, beside.x, 0.01f) << (int)off;
+            Rigidbody(scene.get(), platform).setLinearVelocity(Vector3(5.0f, 0.0f, 0.0f));
+        }
+        steps(10);
+        EXPECT_NEAR(Rigidbody(scene.get(), platform).getLinearVelocity().x, 0.0f, 0.01f) << (int)off;
+        EXPECT_LT(position(platform).x - start, 0.75f) << (int)off << ": it went through the rider";
+        scene->destroyEntity(rider);
+        scene->destroyEntity(platform);
+        steps(1);
+    }
+}
+
+TEST_F(CharacterControllerTest, WhatHitsARiderOnALiftIsStoppedByIt){
+    // a body from the side and from above, and the wall of the lift itself; two riders, one lift
+    enum class Hit { Side, Above, OwnWall };
+    for (const Hit hit : {Hit::Side, Hit::Above, Hit::OwnWall}){
+        const Entity platform = lift(Vector3(6.0f, 0.2f, 6.0f), Vector3(0.0f, 1.0f, 0.0f), hit == Hit::OwnWall);
+        const Entity rider = controller(Vector3(0.0f, 1.1f, 0.0f));
+        const Entity second = controller(Vector3(0.0f, 1.1f, 2.0f));
+        CharacterController cc(scene.get(), rider);
+        steps(10);
+        const auto drive = [&](){
+            const Vector3 velocity = Rigidbody(scene.get(), platform).getLinearVelocity();
+            Rigidbody(scene.get(), platform).setLinearVelocity(Vector3(velocity.x, 2.0f, velocity.z));
+            if (hit == Hit::OwnWall)
+                cc.move(Vector3(0.05f, 0.0f, 0.0f));
+        };
+        steps(5, drive);
+        if (hit == Hit::OwnWall){
+            steps(20, drive);
+            // at its wall, which starts 0.9 m from the lift's middle
+            EXPECT_NEAR(position(rider).x - position(platform).x, 0.48f, 0.03f);
+        }else{
+            const float y = position(rider).y;
+            const Entity ball = body(hit == Hit::Side ? Vector3(-1.2f, y, 0.0f) : Vector3(0.0f, y + 1.8f, 0.0f), Vector3(0.4f, 0.4f, 0.4f), BodyType::DYNAMIC);
+            scene->getComponent<RigidbodyComponent>(ball).gravityFactor = 0.0f;
+            steps(1, drive);
+            Rigidbody(scene.get(), ball).setLinearVelocity(hit == Hit::Side ? Vector3(4.0f, 2.0f, 0.0f) : Vector3(0.0f, -4.0f, 0.0f));
+            float nearest = 10.0f;
+            for (int i = 0; i < 20; i++){
+                step(drive);
+                const Vector3 off = position(ball) - position(rider);
+                nearest = std::min(nearest, hit == Hit::Side ? Vector3(off.x, 0.0f, off.z).length() : off.y);
+            }
+            // not into the capsule (radius 0.4, half its height 0.9) by more than 3 cm
+            EXPECT_GT(nearest, (hit == Hit::Side ? 0.6f : 1.1f) - 0.03f) << (int)hit;
+            scene->destroyEntity(ball);
+        }
+        if (hit != Hit::Above){
+            EXPECT_NEAR(Rigidbody(scene.get(), platform).getLinearVelocity().y, 2.0f, 0.01f) << (int)hit;
+            EXPECT_NEAR(position(second).y - position(platform).y, 1.0f, 0.002f) << (int)hit;
+        }
+        scene->destroyEntity(rider);
+        scene->destroyEntity(second);
+        scene->destroyEntity(platform);
+        steps(1);
+    }
+}
+
+TEST_F(CharacterControllerTest, ATriggerZoneOnALiftSeesItsRider){
+    // the rider's contact with the lift does not push, but it is there: a trigger in the lift's body
+    // is told when the rider comes, stays and leaves
+    const Entity platform = body(Vector3(0.0f, 1.0f, 0.0f), Vector3(6.0f, 0.2f, 6.0f), BodyType::DYNAMIC);
+    RigidbodyComponent& rigidbody = scene->getComponent<RigidbodyComponent>(platform);
+    rigidbody.gravityFactor = 0.0f;
+    Collider3D zone = rigidbody.colliders[0];
+    zone.height = 0.4f;
+    zone.position = Vector3(0.0f, 0.3f, 0.0f);
+    zone.isTrigger = true;
+    rigidbody.colliders.push_back(zone);
+    Rigidbody(scene.get(), platform).setAllowedDOFs(true, true, true, false, false, false);
+    int added = 0, stayed = 0;
+    physics->onContactAdded3D.add("test", std::function<void(Rigidbody, Rigidbody, Contact3D)>([&](Rigidbody, Rigidbody, Contact3D){ added++; }));
+    physics->onContactPersisted3D.add("test", std::function<void(Rigidbody, Rigidbody, Contact3D)>([&](Rigidbody, Rigidbody, Contact3D){ stayed++; }));
+    int removed = 0;
+    physics->onContactRemoved3D.add("test", std::function<void(Rigidbody, Rigidbody, unsigned long, unsigned long)>([&](Rigidbody, Rigidbody, unsigned long, unsigned long){ removed++; }));
+    const Entity rider = controller(Vector3(0.0f, 1.1f, 0.0f));
+    CharacterController cc(scene.get(), rider);
+    const auto drive = [&](){ Rigidbody(scene.get(), platform).setLinearVelocity(Vector3(0.0f, 1.0f, 0.0f)); };
+    steps(30, drive);
+    EXPECT_EQ(added, 1);
+    EXPECT_GE(stayed, 28);
+    EXPECT_EQ(removed, 0);
+    steps(20, [&](){ drive(); cc.move(Vector3(0.0f, 0.1f, 0.0f)); });
+    EXPECT_EQ(added, 1);
+    EXPECT_EQ(removed, 1);
+}
+
+TEST_F(CharacterControllerTest, ALiftStopsUnderARiderThatCannotGoUp){
+    // a ceiling 0.2 m over the rider, a lift driven by its velocity and one by a force: it stops at the
+    // rider and does not go through it, and takes it down again
+    for (const bool byForce : {false, true}){
+        for (const float speed : {1.0f, 2.0f, 5.0f}){
+            const Entity platform = lift(Vector3(4.0f, 0.2f, 4.0f));
+            const Entity ceiling = body(Vector3(0.0f, 3.6f, 0.0f), Vector3(4.0f, 1.0f, 4.0f), BodyType::STATIC);
+            const Entity rider = controller(Vector3(0.0f, 1.1f, 0.0f));
+            steps(10);
+            const float standing = position(rider).y - position(platform).y;
+            float lowest = 1.0f;
+            for (int i = 0; i < 90; i++){
+                step([&](){
+                    Rigidbody driven(scene.get(), platform);
+                    if (byForce) driven.applyForce(Vector3(0.0f, speed * 5000.0f, 0.0f));
+                    else driven.setLinearVelocity(Vector3(0.0f, speed, 0.0f));
+                });
+                lowest = std::min(lowest, position(rider).y - position(platform).y - standing);
+            }
+            EXPECT_GT(lowest, -0.025f) << byForce << " " << speed;
+            steps(30, [&](){ Rigidbody(scene.get(), platform).setLinearVelocity(Vector3(0.0f, -1.0f, 0.0f)); });
+            EXPECT_NEAR(position(rider).y - position(platform).y, standing, 0.002f) << byForce << " " << speed;
+            EXPECT_TRUE(component(rider).isGrounded) << byForce << " " << speed;
+            scene->destroyEntity(rider);
+            scene->destroyEntity(ceiling);
             scene->destroyEntity(platform);
             steps(1);
         }
@@ -854,6 +1177,302 @@ TEST_F(CharacterControllerTest, AMoveAfterMoveKinematicStartsFromItsEnd){
     steps(30, [&](){ cc.simpleMove(Vector3(1.0f, 0.0f, 0.0f)); });
     EXPECT_TRUE(cc.isGrounded());
     EXPECT_NEAR(foot(player), 1.0f, 0.05f) << "on the ledge, not through it";
+}
+
+// What the fixed step moves on a controller (root motion, a platform, a launch) is drawn between its
+// last two steps, as Rigidbodies are: at 120 and 240 fps it moved on 1 frame of 2 and of 4
+TEST_F(CharacterControllerTest, ASceneGoesWhileACharacterIsDrawnBetweenTheSteps){
+    // the pose is not put back then: the RenderSystem may be gone before the PhysicsSystem
+    floor();
+    const Entity walker = controller(Vector3(0.0f, 0.0f, 0.0f));
+    steps(5);
+    physics->setRootMotion(walker, Vector3(5.0f, 0.0f, 0.0f), 0.0f);
+    frames(9, 240.0f, {});
+    const float drawn = position(walker).x;
+    scene->getSystem<CameraControlSystem>()->preUpdate();
+    ASSERT_GT(position(walker).x - drawn, 0.001f) << "it was not drawn between two steps";
+    frames(1, 240.0f, {});
+    scene.reset();
+}
+
+TEST_F(CharacterControllerTest, RootMotionIsDrawnEveryFrame){
+    floor(200.0f);
+    const Entity walker = controller(Vector3(-20.0f, 0.0f, 0.0f));
+    steps(5);
+    physics->setRootMotion(walker, Vector3(5.0f, 0.0f, 0.0f), 0.0f);
+    // a Camera Follow without damping stays at its offset from the character that is drawn
+    const Entity camera = test::makeTransformEntity(*scene);
+    CameraFollowComponent follow;
+    follow.target = walker;
+    follow.offset = Vector3(0.0f, 2.0f, -6.0f);
+    follow.damping = Vector3(0.0f, 0.0f, 0.0f);
+    follow.lookAt = false;
+    scene->addComponent<CameraFollowComponent>(camera, follow);
+    for (float fps : {50.0f, 60.0f, 120.0f, 144.0f, 240.0f}){
+        std::vector<float> drawn;
+        float cameraOff = 0.0f;
+        FrameScripts scripts;
+        scripts.draw = [&](){
+            drawn.push_back(position(walker).x);
+            cameraOff = std::max(cameraOff, std::fabs(position(camera).x - position(walker).x));
+        };
+        frames((int)fps / 2, fps, {});
+        frames((int)fps, fps, scripts);
+        EXPECT_NEAR(drawn.back() - drawn.front(), 5.0f * (fps - 1.0f) / fps, 0.01f) << fps << " fps";
+        EXPECT_LT(judder(drawn), 0.001f) << "of " << 5.0f / fps << " m a frame at " << fps << " fps";
+        EXPECT_LT(cameraOff, 1.0e-4f) << fps << " fps";
+    }
+}
+
+TEST_F(CharacterControllerTest, ARiderIsDrawnStillOnItsPlatform){
+    // a lift going up and sideways, its rider idle or walking on it with a script's move in onUpdate
+    const Entity platform = body(Vector3(0.0f, 1.0f, 0.0f), Vector3(30.0f, 0.2f, 30.0f), BodyType::KINEMATIC);
+    const Entity rider = controller(Vector3(0.0f, 1.1f, 0.0f));
+    CharacterController cc(scene.get(), rider);
+    steps(10);
+    ASSERT_TRUE(component(rider).isGrounded);
+    const float standing = position(rider).y - position(platform).y;
+    struct Ride{ float walk, rise; };
+    for (const Ride& ride : {Ride{0.0f, 1.0f}, Ride{1.5f, 1.0f}, Ride{0.0f, -1.0f}, Ride{1.5f, -1.0f}}){
+        const float walk = ride.walk, rise = ride.rise;
+        Rigidbody(scene.get(), platform).setLinearVelocity(Vector3(2.0f, rise, 0.0f));
+        for (float fps : {60.0f, 120.0f, 144.0f, 240.0f}){
+            std::vector<float> lift, x, y;
+            FrameScripts scripts;
+            scripts.update = [&](){
+                if (walk > 0.0f)
+                    cc.move(Vector3(walk / fps, 0.0f, 0.0f));
+            };
+            frames(20, fps, scripts);
+            scripts.draw = [&](){
+                lift.push_back(position(platform).y);
+                x.push_back(position(rider).x - position(platform).x);
+                y.push_back(position(rider).y - position(platform).y);
+            };
+            frames((int)fps / 2, fps, scripts);
+            EXPECT_LT(judder(lift), 0.0005f) << "the platform itself, at " << fps << " fps";
+            EXPECT_LT(judder(x), 0.001f) << "shakes sideways at " << fps << " fps, walking at " << walk;
+            EXPECT_LT(judder(y), 0.001f) << "shakes up and down at " << fps << " fps, walking at " << walk;
+            EXPECT_NEAR(x.back() - x.front(), walk * (float)(x.size() - 1) / fps, 0.01f);
+            for (const float height : y)
+                ASSERT_NEAR(height, standing, 0.002f) << "off the lift at " << fps << " fps, walking at " << walk << ", rising at " << rise;
+            EXPECT_TRUE(component(rider).isGrounded) << fps << " fps, walking at " << walk << ", rising at " << rise;
+            EXPECT_NEAR(cc.getGroundVelocity().y, rise, 0.01f) << "still told the lift's speed, at " << fps << " fps";
+        }
+    }
+}
+
+TEST_F(CharacterControllerTest, AStepsMoveAndALaunchAreDrawnEveryFrame){
+    // a script's move in onFixedUpdate, a turn by root motion, and the velocity a Launch Pad gives
+    floor(200.0f);
+    const Entity walker = controller(Vector3(-20.0f, 0.0f, 0.0f));
+    CharacterController cc(scene.get(), walker);
+    steps(5);
+    std::vector<float> x, y, yaw;
+    FrameScripts scripts;
+    scripts.fixedUpdate = [&](){ cc.move(Vector3(5.0f, 0.0f, 0.0f) * CHARACTER_CONTROLLER_DT); };
+    frames(20, 240.0f, scripts);
+    scripts.draw = [&](){ x.push_back(position(walker).x); };
+    frames(240, 240.0f, scripts);
+    EXPECT_LT(judder(x), 0.001f);
+
+    physics->setRootMotion(walker, Vector3(0.0f, 0.0f, 0.0f), 1.0f);
+    scripts = {};
+    frames(20, 240.0f, scripts);
+    scripts.draw = [&](){ yaw.push_back(yawDegrees(walker)); };
+    frames(120, 240.0f, scripts);
+    EXPECT_NEAR(yaw.back() - yaw.front(), 57.29578f * 119.0f / 240.0f, 0.1f);
+    EXPECT_LT(judder(yaw), 0.02f);
+    physics->setRootMotion(walker, Vector3(0.0f, 0.0f, 0.0f), 0.0f);
+
+    component(walker).isLaunched = true;
+    component(walker).externalVelocity = Vector3(0.0f, 12.0f, 0.0f);
+    scripts = {};
+    frames(20, 240.0f, scripts);
+    scripts.draw = [&](){ y.push_back(position(walker).y); };
+    // up at about 11 m/s: gravity alone changes a frame's rise by 0.2 mm
+    frames(24, 240.0f, scripts);
+    EXPECT_GT(y.back() - y.front(), 0.8f);
+    for (size_t i = 2; i < y.size(); i++)
+        EXPECT_NEAR(y[i] - y[i - 1], y[i - 1] - y[i - 2], 0.004f) << "frame " << i;
+}
+
+TEST_F(CharacterControllerTest, DrawingBetweenStepsChangesNoPositionAScriptReads){
+    // a platform, root motion and scripts reading and moving: the same bits at 60 steps a second
+    // whatever the frames between them, in onFixedUpdate and in onUpdate
+    auto run = [&](float fps, std::vector<Vector3>& fixedReads, std::vector<Vector3>& updateReads){
+        const Entity platform = body(Vector3(0.0f, 1.0f, 0.0f), Vector3(30.0f, 0.2f, 30.0f), BodyType::KINEMATIC);
+        const Entity rider = controller(Vector3(0.0f, 1.1f, 0.0f));
+        const Entity child = test::makeTransformEntity(*scene, rider);
+        scene->getComponent<Transform>(child).position = Vector3(0.0f, 0.5f, 0.3f);
+        steps(10);
+        Rigidbody(scene.get(), platform).setLinearVelocity(Vector3(2.0f, 1.0f, 0.0f));
+        Rigidbody(scene.get(), platform).setAngularVelocity(Vector3(0.0f, 0.5f, 0.0f));
+        physics->setRootMotion(rider, Vector3(0.0f, 0.0f, 1.0f), 0.3f);
+        frameTimeLeft = 0.0;
+        GameObject hand(scene.get(), child);
+        int lastStep = 0;
+        FrameScripts scripts;
+        scripts.fixedUpdate = [&](){
+            fixedReads.push_back(position(rider));
+            fixedReads.push_back(hand.getWorldPosition());
+        };
+        scripts.update = [&](){
+            // the first frame after each step
+            if ((int)fixedReads.size() != lastStep){
+                updateReads.push_back(position(rider));
+                updateReads.push_back(hand.getWorldPosition());
+            }
+            lastStep = (int)fixedReads.size();
+        };
+        frames((int)fps, fps, scripts);
+        // the next run starts from an empty world
+        TearDown();
+        SetUp();
+    };
+    std::vector<Vector3> fixed60, update60, fixed240, update240;
+    run(60.0f, fixed60, update60);
+    run(240.0f, fixed240, update240);
+    ASSERT_GT(fixed60.size(), 100u);
+    const size_t fixedCount = std::min(fixed60.size(), fixed240.size());
+    const size_t updateCount = std::min(update60.size(), update240.size());
+    ASSERT_GT(updateCount, 100u);
+    for (size_t i = 0; i < fixedCount; i++)
+        ASSERT_EQ(fixed60[i], fixed240[i]) << "onFixedUpdate " << i;
+    for (size_t i = 0; i < updateCount; i++)
+        ASSERT_EQ(update60[i], update240[i]) << "onUpdate " << i;
+}
+
+TEST_F(CharacterControllerTest, ATeleportIsDrawnWhereItGoes){
+    floor(200.0f);
+    const Entity walker = controller(Vector3(-20.0f, 0.0f, 0.0f));
+    steps(5);
+    physics->setRootMotion(walker, Vector3(5.0f, 0.0f, 0.0f), 0.0f);
+    const float standing = position(walker).y;
+    auto teleport = [&](float x){
+        Transform& transform = scene->getComponent<Transform>(walker);
+        transform.position = Vector3(x, standing, 5.0f);
+        transform.needUpdate = true;
+    };
+    float drawnX = 0.0f;
+    FrameScripts scripts;
+    scripts.draw = [&](){ drawnX = position(walker).x; };
+    // from each of a frame's scripts, at every frame of a step
+    for (int phase = 0; phase < 4; phase++){
+        for (int when = 0; when < 3; when++){
+            frames(21 + phase, 240.0f, scripts);
+            const float to = 40.0f - 10.0f * when;
+            bool moved = false;
+            auto once = [&](){
+                if (!moved)
+                    teleport(to);
+                moved = true;
+            };
+            FrameScripts jump = scripts;
+            (when == 0 ? jump.fixedUpdate : when == 1 ? jump.update : jump.postUpdate) = once;
+            while (!moved)
+                frames(1, 240.0f, jump);
+            // where it was put, and the step's own root motion after a jump in onFixedUpdate
+            EXPECT_GE(drawnX, to - 1.0e-4f) << "phase " << phase << ", script " << when;
+            EXPECT_LE(drawnX, to + 5.0f / 60.0f + 1.0e-4f) << "phase " << phase << ", script " << when;
+            float last = drawnX;
+            for (int i = 0; i < 12; i++){
+                frames(1, 240.0f, scripts);
+                EXPECT_GE(drawnX, last - 1.0e-4f);
+                EXPECT_LE(drawnX, last + 5.0f / 60.0f + 1.0e-4f);
+                last = drawnX;
+            }
+            EXPECT_NEAR(drawnX, to + 5.0f * 13.0f / 240.0f, 5.0f / 60.0f + 0.01f);
+        }
+    }
+}
+
+TEST_F(CharacterControllerTest, LateScriptsMoveAndTurnADrawnCharacter){
+    // onPostUpdate and the coroutines run while the drawn pose is in the Transform: a move made
+    // there moves by its motion, a turn stays, and nothing of the steps' motion is lost
+    floor(200.0f);
+    const Entity walker = controller(Vector3(-20.0f, 0.0f, 0.0f));
+    CharacterController cc(scene.get(), walker);
+    steps(5);
+    physics->setRootMotion(walker, Vector3(5.0f, 0.0f, 0.0f), 0.0f);
+    frames(24, 240.0f, {});
+    std::vector<float> x;
+    FrameScripts scripts;
+    scripts.postUpdate = [&](){
+        cc.move(Vector3(1.0f / 240.0f, 0.0f, 0.0f));
+        Transform& transform = scene->getComponent<Transform>(walker);
+        transform.rotation = Quaternion(Angle::degToDefault(30.0f), Vector3(0.0f, 1.0f, 0.0f));
+        transform.needUpdate = true;
+    };
+    scripts.update = [&](){ EXPECT_NEAR(yawDegrees(walker), x.empty() ? 0.0f : 30.0f, 0.01f); };
+    scripts.draw = [&](){ x.push_back(position(walker).x); };
+    frames(240, 240.0f, scripts);
+    EXPECT_NEAR(x.back() - x.front(), 6.0f * 239.0f / 240.0f, 0.03f);
+    EXPECT_LT(judder(x), 0.001f);
+
+    // and one that writes the position a little further each frame
+    x.clear();
+    scripts = {};
+    scripts.postUpdate = [&](){
+        Transform& transform = scene->getComponent<Transform>(walker);
+        transform.position.x += 1.0f / 240.0f;
+        transform.needUpdate = true;
+    };
+    scripts.draw = [&](){ x.push_back(position(walker).x); };
+    frames(240, 240.0f, scripts);
+    EXPECT_NEAR(x.back() - x.front(), 6.0f * 239.0f / 240.0f, 0.03f);
+}
+
+TEST_F(CharacterControllerTest, AControllerCookedBeforeTheSettingIsDrawnOnTheSteps){
+    // an older build's record has no interpolation: its game is drawn as it was
+    for (const char* name : {"CharacterControllerComponent", "CharacterController2DComponent"}){
+        for (const bool older : {true, false}){
+            const cook::ComponentTable* table = cook::findComponentTableByName(name);
+            ASSERT_NE(table, nullptr);
+            std::vector<cook::FieldEntry> fields(table->body->fields, table->body->fields + table->body->count);
+            if (older)
+                std::erase_if(fields, [](const cook::FieldEntry& field){ return std::string_view(field.name) == "interpolation"; });
+            ASSERT_EQ(fields.size(), table->body->count - (older ? 1 : 0));
+            const cook::StructTable body{table->body->name, fields.data(), fields.size()};
+            const CharacterControllerComponent controller3D;
+            const CharacterController2DComponent controller2D;
+            const bool is2D = std::string_view(name) == "CharacterController2DComponent";
+            cook::StringTable strings;
+            cook::Writer writer(strings, [](Entity e){ return static_cast<uint32_t>(e); });
+            writer.u32(table->keyHash);
+            const size_t record = writer.beginLength();
+            cook::writeStruct(writer, body, is2D ? static_cast<const void*>(&controller2D) : &controller3D);
+            writer.endLength(writer.beginLength());
+            writer.endLength(record);
+            cook::Reader reader(std::span<const uint8_t>(writer.data().data(), writer.data().size()), strings.strings(),
+                                [](uint32_t id){ return static_cast<Entity>(id); });
+            const Entity entity = test::makeTransformEntity(*scene);
+            cook::LoadContext context;
+            context.registry = scene.get();
+            context.scene = scene.get();
+            context.entity = entity;
+            ASSERT_TRUE(cook::readComponent(reader, context));
+            const RigidbodyInterpolation read = is2D ? scene->getComponent<CharacterController2DComponent>(entity).interpolation
+                                                     : scene->getComponent<CharacterControllerComponent>(entity).interpolation;
+            EXPECT_EQ(read, older ? RigidbodyInterpolation::NONE : RigidbodyInterpolation::SCENE) << name;
+        }
+    }
+}
+
+TEST_F(CharacterControllerTest, InterpolationOffDrawsTheSteps){
+    floor(200.0f);
+    const Entity walker = controller(Vector3(-20.0f, 0.0f, 0.0f));
+    steps(5);
+    physics->setRootMotion(walker, Vector3(5.0f, 0.0f, 0.0f), 0.0f);
+    physics->setInterpolation(false);
+    std::vector<float> x;
+    FrameScripts scripts;
+    scripts.draw = [&](){ x.push_back(position(walker).x); };
+    frames(240, 240.0f, scripts);
+    int moved = 0;
+    for (size_t i = 1; i < x.size(); i++)
+        moved += x[i] != x[i - 1] ? 1 : 0;
+    EXPECT_NEAR(moved, 60, 1) << "the scene's Interpolate is off: a frame of 4";
 }
 
 }  // namespace CharacterControllerTest_cpp

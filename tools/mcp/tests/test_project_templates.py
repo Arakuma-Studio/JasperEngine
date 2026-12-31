@@ -69,6 +69,8 @@ async def test_pixel_art_template_is_clean_and_pixel_exact(ed: Editor):
 
 
 SWEEPS = ["physics_2d_continuous_chains", "physics_2d_continuous_pairs"]
+DEVICE_TIERS = [f"quality.device_tiers.{family}.{tier}" for family in ("desktop", "mobile", "web") for tier in ("low", "medium", "high", "ultra")]
+QUALITY_CUTS = DEVICE_TIERS + [f"quality.thermal_response.{family}" for family in ("desktop", "mobile", "web")] + ["quality.low_memory_mips"]
 NEW_SCENES = ["physics2d.new_scene_continuous_chains", "physics2d.new_scene_continuous_pairs"]
 
 
@@ -87,6 +89,15 @@ async def sweeps(ed: Editor, scene=None) -> list:
 
 
 async def check_project(ed: Editor, what: str, on: bool) -> None:
+    if on:  # what an upgrade changed is for projects from before it: a template is regenerated with the format
+        status = await ed.call("editor_status")
+        ed.check("notices" not in status, f"{what}: a new project has nothing to be told, got {status.get('notices')}")
+        # nothing lowers a new project's quality by itself (Pixel Art Mode holds the render scale at 1)
+        cuts = (await ed.call("get_project_settings", keys=QUALITY_CUTS))["settings"]
+        cells = {f"{key}.{cell}": value for key in DEVICE_TIERS for cell, value in cuts[key].items()
+                 if value is not None and (cell, value) != ("render_scale", 1.0)}
+        ed.check_eq(cells, {}, f"{what}: Device Tiers")
+        ed.check_eq([cuts[key] for key in QUALITY_CUTS[len(DEVICE_TIERS):]], [False] * 3 + [0], f"{what}: heat and low memory")
     project = (await ed.call("get_project_settings", keys=NEW_SCENES))["settings"]
     ed.check_eq([project[k] for k in NEW_SCENES], [on, on], f"{what}: Project Settings > Physics 2D > New Scenes")
     ed.check_eq(await sweeps(ed), [on, on], f"{what}: the scene it opens with")
@@ -118,6 +129,9 @@ async def runtime_scene_sweeps(ed: Editor) -> list:
 # scene it starts with and in every scene made in it; an old project (a committed fixture, no
 # physics2DNewScenes) keeps them off in its scenes and in the scenes made in it. Red: main before it
 async def test_new_projects_start_their_scenes_with_both_sweeps(ed: Editor):
+    # the test before leaves its template's project open
+    await ed.call("open_project", path=str(ed.project), unsaved="discard")
+    await open_at(ed, ed.project)
     await check_project(ed, "mcp --create", True)
     ed.check_eq(await runtime_scene_sweeps(ed), [True, True], "mcp --create: a scene a script makes in Play")
     templates = [t["id"] for t in (await ed.call("list_project_templates"))["templates"] if t.get("category") == "Core"]

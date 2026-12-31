@@ -148,7 +148,8 @@ local culling = SimulationCulling(self.scene, self.entity)   -- adds one if miss
 print(culling.state, culling.reason, culling.focusDistance)  -- "culled", "ground_not_loaded", 12.5
 culling.simulationDistance = 80
 culling.reducedRateDistance = 30
-culling.reducedUpdateInterval = 4
+culling.reducedUpdateInterval = 4        -- frames: 15 times a second at 60 fps, 5 at 20
+culling.reducedUpdateSeconds = 0.1       -- or seconds: 10 times a second on every device
 ```
 
 ### The reduced band and Engine.deltatime
@@ -157,7 +158,8 @@ Inside a Reduced GameObject's `onUpdate` and `onPostUpdate`, `Engine.deltatime` 
 `Time.deltaTime`, C++ `Engine::getScriptDeltatime`) is the scaled time since its previous reduced
 call: movement code written with `deltatime` covers the same distance at the reduced rate. Hit
 Stop still applies on top. The frames are spread: a GameObject updates on frames where
-`(Engine.frameCount + entity) % interval == 0`.
+`(Engine.frameCount + entity) % interval == 0`. With Reduced Update Seconds above 0 it updates once
+each time that much game time has passed (never more than once a frame), spread the same way.
 
 ### Focuses and multiplayer
 
@@ -196,7 +198,7 @@ The check is called only for GameObjects within simulation distance, at most 256
 ### Device Tiers and the global scale
 
 Project Settings > Quality > Device Tiers > **Simulation Distance** multiplies every component's
-distances (Low 0.6, Medium 0.8, High and Ultra 1): weak devices simulate a smaller radius.
+distances (1 by default; the Recommended preset has Low 0.6 and Medium 0.8): weak devices simulate a smaller radius.
 `SimulationCulling.distanceScale` multiplies on top (a settings menu's "simulation range").
 
 ## Debugging

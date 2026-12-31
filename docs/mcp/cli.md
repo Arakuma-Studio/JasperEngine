@@ -52,8 +52,12 @@ Options go **before** the tool name; everything after it belongs to the tool (ex
 
 1. `--url`, else `--port` (127.0.0.1), else `JASPER_MCP_URL`.
 2. `--project DIR`: the running editor whose project is DIR (paths compared canonically).
-   If none has it open, the CLI starts one (below). It never attaches to an editor of another
-   project when `--project` is given.
+   If none has it open, the CLI starts one (below). Every call names DIR, and an editor that has
+   another project open by then runs nothing (`structured.code: "other_project"`): the CLI goes
+   on as if no editor had DIR open. With `--url`, `--port` or `JASPER_MCP_URL` it fails instead
+   (exit 1). `get_editor_health` answers without that check: a stuck editor can't tell.
+   After a call that opens another project (`open_project`, `create_project`, `import_project`,
+   `save_project` with a path) the command's next calls name that one.
 3. No target: the only running editor. None: exit 3 ("pass --project to start one"). More
    than one: exit 2, listing them.
 

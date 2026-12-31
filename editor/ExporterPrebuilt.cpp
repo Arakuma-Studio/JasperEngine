@@ -515,11 +515,15 @@ bool editor::Exporter::selectPlayerVariant() {
         setError("the modules the project needs are not known (its scenes did not load)");
         return false;
     }
-    const std::vector<std::string> needed = moduleUsage.list();
+    std::vector<std::string> needed = moduleUsage.list();
     const std::string baseId = playerIdFor(config, config.developmentBuild);
     const std::vector<PlayerInfo> installed = PlayerRuntimes::findVariants(baseId, config.playersDir, config.allowPlayerMismatch,
                                                                            ::jasperengine::cook::buildContentFormatVersion(buildProfile != nullptr), buildProfile != nullptr);
     const PlayerInfo* best = PlayerRuntimes::smallestWith(installed, needed);
+    if (!best && dropShaderCompiler("no installed player has it")) {
+        needed = moduleUsage.list();
+        best = PlayerRuntimes::smallestWith(installed, needed);
+    }
     // (a development build is always the full player: its variants are release ones)
     const PlayerVariant& fitting = config.developmentBuild ? PlayerRuntimes::variants().front() : PlayerRuntimes::variantFor(needed);
     const std::string fittingId = fitting.suffix.empty() ? baseId : baseId + "-" + fitting.suffix;
@@ -535,8 +539,10 @@ bool editor::Exporter::selectPlayerVariant() {
     const size_t bestModules = std::count_if(player::allModules().begin(), player::allModules().end(), [&](const std::string& module) {
         return std::find(best->features.begin(), best->features.end(), module) != best->features.end();
     });
-    const bool fittingInstalled = std::any_of(installed.begin(), installed.end(), [&](const PlayerInfo& info) { return info.id == fittingId; });
-    if (!fittingInstalled && fitting.modules.size() < bestModules && best->shippedBytes > 0) {
+    // (nor for a compiler kept for a doubt alone: a note says that)
+    const bool smallerMissing = shaderCompilerDoubt.empty() && fitting.modules.size() < bestModules && best->shippedBytes > 0 &&
+        std::none_of(installed.begin(), installed.end(), [&](const PlayerInfo& info) { return info.id == fittingId; });
+    if (smallerMissing) {
         warn("W-PLAYER-VARIANT", "the smaller player " + fittingId + " fits this project (modules: " + [&]() {
                  std::string list;
                  for (const std::string& module : fitting.modules) list += (list.empty() ? "" : " ") + module;
@@ -544,6 +550,7 @@ bool editor::Exporter::selectPlayerVariant() {
              }() + ") but is not installed: the build uses " + best->id + ". Install it (Build Settings > Download, `jasperengine-editor players download " +
              fittingId + "`) for a smaller game.");
     }
+    noteShaderCompiler();
     player = std::make_shared<PlayerInfo>(*best);
     // (with --players-dir, find looked nowhere else)
     if (config.playersDir.empty()) {
@@ -551,7 +558,7 @@ bool editor::Exporter::selectPlayerVariant() {
     }
     {
         std::lock_guard<std::mutex> lock(progressMutex);
-        if (!fittingInstalled && fitting.modules.size() < bestModules && best->shippedBytes > 0)
+        if (smallerMissing)
             result.fallbacks.push_back({"player", fittingId, best->id, "the smaller player that fits is not installed"});
         result.playerId = player->id;
     }
@@ -680,6 +687,7 @@ bool editor::Exporter::runPrebuilt() {
     buildReport = BuildReport();
     measureBuildContent(contentDir);
     warnLeftOutReferences(contentDir / "assets");
+    warnAnimationTexturesOverDeviceLimit(contentDir / "assets");
     // R13: the content budgets, before the pack
     if (!checkSizeBudgets(true, config.destinationDir, "prebuilt")) return false;
     // R50: a protected build's manifest goes into its pack with everything else
@@ -752,8 +760,9 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     };
     if (!loadAndCookAllScenes()) return false;
     if (!checkMissingAssets()) return false;
-    if (selectPlayer && !selectPlayerVariant()) return false;
+    // (the list first: what it cannot be sure of needs a player with the shader compiler)
     resolveShaderKeys();
+    if (selectPlayer && !selectPlayerVariant()) return false;
     reportUnshippedShaders();
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
@@ -894,6 +903,8 @@ void editor::Exporter::fillGameConfig(player::PlayerConfig& game) {
     game = cook::makeGameConfig(*project, target);
     // the String Tables writeLocalization shipped (game-ui-localization.md D5)
     game.localization = localizationShipped ? "l10n/manifest.json" : "";
+    // the High shadow filters buildAndSaveShaders cooked for every backend
+    game.highShadowFilters = highShadowsAsked;
     // a shader fork ships at its project-relative path (copyCustomShaderSources): one named relative
     // to the assets directory, as the editor finds it too (ProjectShaders::findShaderFile), is read below it
     const std::string assetsDir = project->getAssetRoots().assetsDir;

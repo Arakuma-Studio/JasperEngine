@@ -1,0 +1,13 @@
+{
+  "description": "tools/test-projects/web-pointer (WEB_PROJECT=web-pointer tools/build.sh web) in a browser that gives no WebGL 2 context: the page says so and the game does not start. No ready line: the engine never draws.",
+  "project": "web-pointer",
+  "isolated": true,
+  "no_ready": true,
+  "seconds": 5,
+  "init_script": "(() => { const get = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (type) { return type === 'webgl2' ? null : get.apply(this, arguments); }; })()",
+  "console": [
+    {"text": "The browser gave no WebGL 2 context", "level": "error"}
+  ],
+  "eval": "(document.getElementById('jasperengine-no-webgl') || {}).textContent",
+  "eval_expect": ["needs WebGL 2"]
+}

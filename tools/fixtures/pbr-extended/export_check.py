@@ -56,7 +56,7 @@ async def main() -> int:
             headers = [p for p in out.rglob("glsl300es.h")]
             text = "\n".join(h.read_text(errors="ignore") for h in headers)
             # (the High shadow filters' 'Shq' variants are not cooked for GLES3: the web and Android
-            # shadow tiers never use them, ShadowTiers::cooksHighFilters, S10)
+            # shadow tiers never use them, ShadowTiers::cooksHighFilters, and its scenes are Quality Auto, S10)
             missing = [n for n in names if n not in text and "Shq" not in n]
             ok = headers and not missing
             failed |= not ok

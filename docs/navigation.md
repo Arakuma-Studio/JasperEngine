@@ -95,6 +95,34 @@ navmesh in service until every tile of the new one is built, so a full rebake of
 about 100 fixed ticks (1.7 s at 4 tiles a tick) after its jobs finish. `isBaking` stays true and
 `onBakeCompleted` waits until then.
 
+A web build without threads gives a bake the **Web Bake Budget** of each frame. A loading screen can
+give it more, since nothing else needs the frame: `NavigationSystem.webBakeBudget` (Lua, milliseconds,
+0.5 to 50, for every scene) replaces the project's value until a script sets another or Play stops. It
+changes nothing where bakes run on worker threads: desktop, phones and a web build with threads.
+
+```lua
+-- on the NavMesh Surface's GameObject
+function LoadingScreen:init()
+    self.surface = NavMeshSurface(self.scene, self.entity)
+    if self.surface:bakeAsync() then                       -- isBaking is true from here on
+        self.projectBudget = NavigationSystem.webBakeBudget
+        NavigationSystem.webBakeBudget = 30
+    end
+    RegisterEngineEvent(self, "onUpdate")
+end
+
+function LoadingScreen:onUpdate()
+    if self.projectBudget and not self.surface.isBaking then
+        NavigationSystem.webBakeBudget = self.projectBudget
+        self.projectBudget = nil
+    end
+end
+```
+
+Raise it when the bake is asked for, not before: `isBaking` is false until then. A surface with Follow
+Terrain World Focus asks for its first bake itself, once its Terrain World runs, which can be frames
+after the scene started: for it, set the value back when `isBaking` has been true and is false again.
+
 ### Terrain Worlds
 
 A surface bakes a Terrain World from its tiles, one height lattice per tile at the tile's sample
@@ -114,8 +142,10 @@ The settings alone decide this (Radius, Voxel Size, Tile Size and the World's ti
 same on every platform and never changes during a walk; the Inspector says when it applies. A Radius
 too large even for that is refused, with the largest Radius and the smallest Voxel Size that fit.
 
-A single-threaded web build follows only when a script sets
-`NavMeshSurface.followTerrainWorldFocus`.
+A web build without threads bakes them on the main thread, a slice a frame within the **Web Bake
+Budget**, so there the new tiles take longer to arrive. Keep Tile Size at 64 or less for it, on any
+surface the game bakes while it plays: a larger tile takes longer than the budget, and the game
+hitches (the Inspector warns).
 
 ### Runtime carving
 

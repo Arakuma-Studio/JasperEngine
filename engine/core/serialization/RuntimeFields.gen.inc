@@ -2376,6 +2376,7 @@ const FieldEntry kBody_CharacterController2DComponent_fields[] = {
     JE_RF(CharacterController2DComponent, movingPlatforms, 0xfc368e42u, Bool),
     JE_RF(CharacterController2DComponent, affectedByEffectors, 0x88e18242u, Bool),
     JE_RF(CharacterController2DComponent, mass, 0xcca07450u, Float),
+    JE_RF(CharacterController2DComponent, interpolation, 0xbd2d9516u, Enum),
     JE_RF(CharacterController2DComponent, categoryBits, 0xc3d03950u, UInt),
     JE_RF(CharacterController2DComponent, maskBits, 0x5ad77850u, UInt),
 };
@@ -2402,6 +2403,7 @@ const FieldEntry kBody_CharacterControllerComponent_fields[] = {
     JE_RF(CharacterControllerComponent, characterCollisions, 0x3f2d6684u, Bool),
     JE_RF(CharacterControllerComponent, enhancedEdgeRemoval, 0xd94665e7u, Bool),
     JE_RF(CharacterControllerComponent, affectedByEffectors, 0xd74e39d8u, Bool),
+    JE_RF(CharacterControllerComponent, interpolation, 0xa36d3370u, Enum),
     JE_RF(CharacterControllerComponent, categoryBits, 0xdf551822u, UInt),
     JE_RF(CharacterControllerComponent, maskBits, 0x6f17bff2u, UInt),
 };
@@ -3152,6 +3154,7 @@ const FieldEntry kBody_SimulationCullingComponent_fields[] = {
     JE_RF(SimulationCullingComponent, simulationDistance, 0x7be7276cu, Float),
     JE_RF(SimulationCullingComponent, reducedRateDistance, 0x61257efbu, Float),
     JE_RF(SimulationCullingComponent, reducedUpdateInterval, 0xa69dd5a2u, Int),
+    JE_RF(SimulationCullingComponent, reducedUpdateSeconds, 0x298035e0u, Float),
     JE_RF(SimulationCullingComponent, hysteresis, 0x067c857bu, Float),
     JE_RF(SimulationCullingComponent, boundsRadius, 0xf1a54d53u, Float),
     JE_RF(SimulationCullingComponent, simulateWhenVisible, 0x1130f258u, Bool),
