@@ -1258,6 +1258,8 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
         // the saves would be a new player's. user_data.js shows the wait and lets the player end it
         if (!loadedIDB)
             return EM_TRUE;
+        // a canvas the page does not size has the project's size, then its pixels follow
+        changeCanvasSize(screenWidth, screenHeight);
         fitCanvas();
         projectStarted = true;
         // the canvas's size: the scripts' init sees the first frame's layout
