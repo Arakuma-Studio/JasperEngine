@@ -3,15 +3,20 @@
 
 // audio/OutputRecovery.h and its callers: the output an OS interruption stopped (a call, an alarm,
 // Siri on iOS) starts again when it ends and when the app resumes, on a device of the test's own.
-// The iOS notifications themselves need an audio session: not run here.
+// The iOS notifications themselves need an audio session: not run here. And Audio With Other Apps
+// (audio/OtherApps.h): when the OS's focus is asked for, and what its loss does.
 
 #include "Engine.h"
+#include "audio/AudioMixer.h"
 #include "audio/OutputRecovery.h"
 #include "subsystem/AudioSystem.h"
+#include "TestSystem.h"
+#include "soloud.h"
 
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <vector>
 
 namespace OutputRecoveryTest_cpp {
 
@@ -255,6 +260,74 @@ TEST(OutputRecovery, TheEngineRestartsItWhenTheAppResumes) {
     AudioSystem::updateOutputDevice();
     EXPECT_FALSE(deviceStopped);
     Engine::systemFocus(true);
+}
+
+// Audio With Other Apps: Android's focus is asked for with the first sound, given back while the app is away, and
+// asked for again when the player comes back to a game another app silenced
+TEST(OtherApps, TheFocusIsHeldWhileTheGameIsOnTheScreen) {
+    std::vector<AudioOtherApps>& requests = test::TestSystem::get().focusRequests;
+    requests.clear();
+    using Requests = std::vector<AudioOtherApps>;
+    {
+        AudioSystem::setOtherApps(AudioOtherApps::TakeOver);
+        EXPECT_TRUE(requests.empty()) << "no sound yet";
+        FakeOutput output;
+        EXPECT_EQ(requests, Requests({AudioOtherApps::TakeOver}));
+        Engine::systemPause();
+        EXPECT_EQ(requests, Requests({AudioOtherApps::TakeOver, AudioOtherApps::Mix}));
+        Engine::systemResume();
+        Engine::systemFocus(true);
+        ASSERT_EQ(requests.size(), 3u);
+        EXPECT_EQ(requests.back(), AudioOtherApps::TakeOver);
+
+        AudioSystem::setFocus(AudioFocus::Lost);
+        Engine::systemFocus(false);
+        Engine::systemFocus(true);
+        EXPECT_EQ(requests.size(), 4u) << "asked again";
+        AudioSystem::setFocus(AudioFocus::Full);
+        Engine::systemFocus(false);
+        Engine::systemFocus(true);
+        EXPECT_EQ(requests.size(), 4u) << "it has the focus";
+
+        AudioSystem::setOtherApps(AudioOtherApps::Mix);
+        EXPECT_EQ(requests.back(), AudioOtherApps::Mix);
+    }
+    AudioSystem::setOtherApps(AudioOtherApps::PlatformDefault);
+    EXPECT_EQ(requests.size(), 5u) << "Android mixes by default: nothing to give back twice";
+}
+
+// A lost focus silences the game and a lowered one plays quieter, without touching the volume a script reads
+TEST(OtherApps, AnotherAppsSoundLowersOrSilencesTheGame) {
+    AudioSystem::setGlobalVolume(0.5f);
+    AudioSystem::setFocus(AudioFocus::Lowered);
+    EXPECT_FALSE(AudioMixer::isPlatformPaused());
+    EXPECT_FLOAT_EQ(AudioSystem::getGlobalVolume(), 0.5f);
+    EXPECT_LT(AudioSystem::getSoloud().getGlobalVolume(), 0.25f);
+    AudioSystem::setFocus(AudioFocus::Lost);
+    EXPECT_TRUE(AudioMixer::isPlatformPaused());
+    // the app away and back does not bring the sound another app has
+    AudioSystem::setPlatformPaused(true);
+    AudioSystem::setPlatformPaused(false);
+    EXPECT_TRUE(AudioMixer::isPlatformPaused());
+    AudioSystem::setFocus(AudioFocus::Full);
+    EXPECT_FALSE(AudioMixer::isPlatformPaused());
+    EXPECT_FLOAT_EQ(AudioSystem::getSoloud().getGlobalVolume(), 0.5f);
+    AudioSystem::setGlobalVolume(1.0f);
+}
+
+TEST(OtherApps, TheIosSessionFollowsBothSettings) {
+    using enum AudioOtherApps;
+    using Session = IosAudioSession;
+    using Plan = audio::IosSessionPlan;
+    for (const Session session : {Session::Default, Session::Ambient, Session::SoloAmbient, Session::Playback})
+        EXPECT_EQ(audio::planIosSession(session, PlatformDefault), (Plan{session, false, false})) << "as before the setting";
+    EXPECT_EQ(audio::planIosSession(Session::SoloAmbient, Mix), (Plan{Session::Ambient, false, false}));
+    EXPECT_EQ(audio::planIosSession(Session::Playback, Mix), (Plan{Session::Playback, true, false}));
+    EXPECT_EQ(audio::planIosSession(Session::Ambient, TakeOver), (Plan{Session::SoloAmbient, false, false}));
+    EXPECT_EQ(audio::planIosSession(Session::Default, TakeOver), (Plan{Session::Playback, false, false}));
+    // lowering is not allowed on a session that respects the silent switch
+    EXPECT_EQ(audio::planIosSession(Session::Ambient, LowerOthers), (Plan{Session::Playback, true, true}));
+    EXPECT_EQ(audio::planIosSession(Session::Ambient, LowerOthers).options(), 3u);
 }
 
 }  // namespace OutputRecoveryTest_cpp

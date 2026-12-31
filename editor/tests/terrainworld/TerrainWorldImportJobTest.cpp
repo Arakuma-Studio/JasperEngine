@@ -53,6 +53,34 @@ namespace {
         return out;
     }
 
+    // A create that fails once its folder is written: the history refuses the step after it, one time
+    class CreateThatFails {
+    public:
+        explicit CreateThatFails(fs::path folder, std::function<void()> meanwhile = {}): previous(CommandHistory::beforeMutation) {
+            CommandHistory::beforeMutation = [this, folder = std::move(folder), meanwhile = std::move(meanwhile)](std::string& why) {
+                if (refused || !fs::exists(folder / "manifest.yaml")) return true;
+                refused = true;
+                if (meanwhile) meanwhile();
+                why = "the test refuses this step";
+                return false;
+            };
+        }
+        ~CreateThatFails() { CommandHistory::beforeMutation = previous; }
+
+        bool refused = false;
+
+    private:
+        std::function<bool(std::string&)> previous;
+    };
+
+    TerrainWorldSettings failingCreateSettings() {
+        TerrainWorldSettings settings;
+        settings.name = "Failing";
+        settings.assetPath = "Worlds/Failing.terrainworld";
+        settings.tileQuads = 64;
+        return settings;
+    }
+
     class TerrainWorldImportJobTest : public TerrainProjectFixture {
     protected:
         jasperengine::editor::test::QueuedEditorHost host;
@@ -1040,6 +1068,74 @@ TEST_F(TerrainWorldImportJobTest, AStepThatOnlyMadeATileWaitsWhileTheWorldIsOff)
     ASSERT_TRUE(history()->undo());
     ASSERT_NE(live = runtime(), nullptr);
     EXPECT_FALSE(live->store().tiles().present(TileCoord(1, 0)));
+}
+
+TEST_F(TerrainWorldImportJobTest, AFailedCreateLeavesNothingAndTheSameOneWorksAfterIt) {
+    const fs::path assets = project->getAssetsPath(), made = assets / "Worlds" / "Failing.terrainworld";
+    const std::map<std::string, std::string> before = importFolderFiles(assets);
+    const size_t steps = history()->position();
+    std::string error;
+    {
+        CreateThatFails failing(made);
+        EXPECT_EQ(createTerrainWorld(project.get(), scene->id, NULL_ENTITY, failingCreateSettings(), error), NULL_ENTITY);
+        ASSERT_TRUE(failing.refused) << "the create did not reach the step after its folder";
+    }
+    EXPECT_NE(error.find("could not be added"), std::string::npos) << error;
+    EXPECT_EQ(error.find("before you try again"), std::string::npos) << "nothing is left to do by hand: " << error;
+    EXPECT_FALSE(fs::exists(made));
+    EXPECT_FALSE(fs::exists(made.parent_path())) << "the folder above it was the create's too";
+    EXPECT_EQ(importFolderFiles(assets), before);
+    EXPECT_EQ(history()->position(), steps);
+    EXPECT_FALSE(history()->canRedo()) << "a redo would bring back a world without its files";
+
+    const Entity entity = createTerrainWorld(project.get(), scene->id, NULL_ENTITY, failingCreateSettings(), error);
+    ASSERT_NE(entity, NULL_ENTITY) << error;
+    EXPECT_NE(terrainWorldRuntimeOf(scene->scene, entity, error), nullptr) << error;
+}
+
+TEST_F(TerrainWorldImportJobTest, AFailedCreateLeavesWhatItDidNotMake) {
+    const fs::path assets = project->getAssetsPath(), made = assets / "Worlds" / "Failing.terrainworld";
+    using Files = std::map<std::string, std::string>;
+    const auto write = [](const fs::path& path, const char* text) {
+        fs::create_directories(path.parent_path());
+        std::ofstream(path, std::ios::binary) << text;
+    };
+    std::string error;
+    // a folder that was there: not touched at all
+    write(made / "notes.txt", "mine");
+    EXPECT_EQ(createTerrainWorld(project.get(), scene->id, NULL_ENTITY, failingCreateSettings(), error), NULL_ENTITY);
+    EXPECT_NE(error.find("already at " + made.string()), std::string::npos) << error;
+    EXPECT_EQ(importFolderFiles(made), (Files{{"notes.txt", "mine"}}));
+    fs::remove_all(made);
+
+    // another program's file that came while it ran: the create's own files go, that one and its folder stay
+    {
+        CreateThatFails failing(made, [&]() { write(made / "tiles" / "notes.txt", "theirs"); });
+        EXPECT_EQ(createTerrainWorld(project.get(), scene->id, NULL_ENTITY, failingCreateSettings(), error), NULL_ENTITY);
+        ASSERT_TRUE(failing.refused);
+    }
+    EXPECT_NE(error.find(made.string() + " holds files this did not make"), std::string::npos) << error;
+    EXPECT_NE(error.find("delete it before you try again"), std::string::npos) << error;
+    EXPECT_EQ(importFolderFiles(made), (Files{{"tiles/notes.txt", "theirs"}}));
+    fs::remove_all(made);
+
+    // one of its files that cannot be removed (a folder is in its place): the error names what to delete
+    const fs::path tile = made / "tiles" / "0_0.jtile";
+    {
+        CreateThatFails failing(made, [&]() {
+            fs::remove(tile);
+            write(tile / "stuck.txt", "stuck");
+        });
+        EXPECT_EQ(createTerrainWorld(project.get(), scene->id, NULL_ENTITY, failingCreateSettings(), error), NULL_ENTITY);
+        ASSERT_TRUE(failing.refused);
+    }
+    EXPECT_NE(error.find(made.string() + " could not be removed"), std::string::npos) << error;
+    EXPECT_EQ(importFolderFiles(made), (Files{{"tiles/0_0.jtile/stuck.txt", "stuck"}}));
+    EXPECT_TRUE(fs::exists(made.parent_path())) << "the folder above it was there before";
+
+    // done as the error says, the same create works
+    fs::remove_all(made);
+    EXPECT_NE(createTerrainWorld(project.get(), scene->id, NULL_ENTITY, failingCreateSettings(), error), NULL_ENTITY) << error;
 }
 
 }  // namespace TerrainWorldImportJobTest_cpp

@@ -94,12 +94,13 @@ void RenderSystem::updateLightingFeatures(){
         if (camera.transparencyMode == TransparencyMode::ORDER_INDEPENDENT)
             oitRequested = true;
     }
-    const bool oitSupported = OrderIndependentTransparency::isSupported(msaaPipelineSamples);
+    // (a device without its multisampled targets drops the camera's MSAA: updateMsaaSamples)
+    const bool oitSupported = OrderIndependentTransparency::isSupported(1);
     lighting.oitFallback = oitRequested && !oitSupported;
     if (lighting.oitFallback && !lighting.oitFallbackWarned){
         lighting.oitFallbackWarned = true;
-        Log::warn("Transparency Mode Order Independent needs renderable and blendable RGBA16F and R16F targets%s, which this device "
-                  "does not have: its cameras draw Sorted", msaaPipelineSamples > 1 ? " with MSAA" : "");
+        Log::warn("Transparency Mode Order Independent needs renderable and blendable RGBA16F and R16F targets, which this device "
+                  "does not have: its cameras draw Sorted");
     }
     const bool oit = oitRequested && oitSupported;
 

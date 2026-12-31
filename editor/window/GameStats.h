@@ -29,6 +29,9 @@ namespace jasperengine::editor {
         std::vector<std::string> meshLines;
         int width = 0;
         int height = 0;
+        // the scene's MSAA: asked for and drawn with (1: none)
+        int msaaRequested = 1;
+        int msaaUsed = 1;
         int targetFps = -1;
         int vSyncCount = 0;
         // < 0: not measured

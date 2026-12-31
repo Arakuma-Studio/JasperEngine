@@ -92,11 +92,11 @@ extern "C" bool jasperengine_sg_gles3_extension_enables_astc(const char* extensi
 }
 #endif
 
+extern "C" void jasperengine_sg_wait_gpu_idle(void);
+
 // Slots in use and free of a resource pool (by SystemRender's GpuResourceKind: buffer, image,
 // sampler, view, pipeline, shader), for SokolSystem's pool limits and their tests. A pool of
 // size N has N + 1 slots, slot 0 never used.
-extern "C" void jasperengine_sg_wait_gpu_idle(void);
-
 extern "C" void jasperengine_sg_pool_usage(int kind, int* used, int* free){
     const _sg_pool_t* pools[6] = {&_sg.pools.buffer_pool, &_sg.pools.image_pool, &_sg.pools.sampler_pool,
                                   &_sg.pools.view_pool, &_sg.pools.pipeline_pool, &_sg.pools.shader_pool};
@@ -152,7 +152,12 @@ extern "C" bool jasperengine_sg_reserve_frame_page(int which, uint32_t page){
         return true;
 #if defined(SOKOL_VULKAN)
     _sg_vk_shared_buffer_t* buffers[3] = {&_sg.vk.stage.stream, &_sg.vk.uniforms.dbuf, &_sg.vk.bind};
-    return _sg.valid && which >= 0 && which <= 2 && _sgj_vk_shared_buffer_reserve_page(buffers[which], page);
+    if (!_sg.valid || which < 0 || which > 2)
+        return false;
+    // after a flush in the middle of the frame (sg_flush) it has no slot until its next pass or upload:
+    // that one's page is made in the slot it takes
+    _sg_vk_acquire_frame_command_buffers();
+    return _sgj_vk_shared_buffer_reserve_page(buffers[which], page);
 #elif defined(SOKOL_METAL)
     return which != 1 || (_sg.valid && _sgj_mtl_reserve_uniform_page((int)page));
 #else
