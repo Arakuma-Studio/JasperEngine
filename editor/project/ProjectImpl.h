@@ -197,6 +197,7 @@ namespace jasperengine::editor{
         // the platforms the running export collects terrain tiers for (empty: all of them; none: no
         // export runs), read on the main thread and the export's (beginTerrainExport)
         std::optional<std::vector<int>> terrainExportPlatforms;
+        uint32_t terrainExportPrefabTiers = 0;
         mutable std::mutex terrainExportMutex;
         WindowMode windowMode;
         unsigned int windowWidth;
@@ -1250,9 +1251,9 @@ namespace jasperengine::editor{
         void writeShaderListCache();
         std::filesystem::path shaderListCachePath() const;
         // What a closed scene needs, computed from its file: its keys (the file's, what its content
-        // needs) and the prefabs it lists, which become sceneProject's. False with error when
-        // the file cannot be read as a scene.
-        bool readClosedSceneShaderKeys(SceneProject& sceneProject, ShaderListCache::Entry& entry, bool& prefabsChanged, std::string& error,
+        // needs), the prefabs it lists and the terrain tiers it asks for, which become sceneProject's.
+        // False with error when the file cannot be read as a scene.
+        bool readClosedSceneShaderKeys(SceneProject& sceneProject, ShaderListCache::Entry& entry, bool& prefabsChanged, bool& tiersChanged, std::string& error,
                                        const ShaderKeyPrefabs* prefabs = nullptr);
         // After a save: the file holds these keys, so closing it reads nothing
         void rememberSavedShaderKeys(const SceneProject& sceneProject, const std::string& sha1);
