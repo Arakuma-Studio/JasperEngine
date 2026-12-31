@@ -3448,6 +3448,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (application.build != defaultApplication.build) applicationNode["build"] = application.build;
         if (application.allowInsecureHttp != defaultApplication.allowInsecureHttp) applicationNode["allowInsecureHttp"] = application.allowInsecureHttp;
         if (!application.microphoneUsageDescription.empty()) applicationNode["microphoneUsageDescription"] = application.microphoneUsageDescription;
+        // never chosen stays unwritten: the project is one from before the setting
+        if (application.microphoneVoiceProcessing) applicationNode["microphoneVoiceProcessing"] = *application.microphoneVoiceProcessing;
         if (applicationNode.size() != 0) root["application"] = applicationNode;
         // a key of the root: an editor from before it keeps what it does not know there, not what is inside
         // `application`, and without it the project would ship as an older one's app
@@ -3704,8 +3706,13 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         const YAML::Node shaderCreationNode = reflect::encode(reflect::shaderCreationStruct(), &project->shaders().getShaderCreationSettings(), reflect::EncodeContext{});
         if (shaderCreationNode.IsMap() && shaderCreationNode.size()) root["shaderCreation"] = shaderCreationNode;
         // Player > Saved Data: the values away from their defaults, by its reflection table
-        const YAML::Node saveGameNode = reflect::encode(reflect::saveGameSettingsStruct(), &project->settings().getSaveGameSettings(), reflect::EncodeContext{});
+        YAML::Node saveGameNode = reflect::encode(reflect::saveGameSettingsStruct(), &project->settings().getSaveGameSettings(), reflect::EncodeContext{});
         if (saveGameNode.IsMap() && saveGameNode.size()) root["saveGame"] = saveGameNode;
+        // keys of their own at the root, not in saveGame: an editor from before them keeps the root keys it does not
+        // know when it saves (DocumentFiles::overlayUnknownRootKeys), and without the folder's name a renamed game
+        // would lose its players' saves
+        if (!project->settings().getSaveFolderId().empty()) root["saveFolder"] = project->settings().getSaveFolderId();
+        if (project->settings().isSaveFolderFromName()) root["saveFolderFromName"] = true;
     }
 
     {
@@ -4733,6 +4740,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         if (applicationNode["build"]) application.build = std::max(1u, YamlNumbers::as<unsigned int>(applicationNode["build"]));
         if (applicationNode["allowInsecureHttp"].IsDefined()) application.allowInsecureHttp = YamlNumbers::as<bool>(applicationNode["allowInsecureHttp"]);
         if (applicationNode["microphoneUsageDescription"]) application.microphoneUsageDescription = applicationNode["microphoneUsageDescription"].as<std::string>();
+        if (applicationNode["microphoneVoiceProcessing"].IsDefined())
+            application.microphoneVoiceProcessing = YamlNumbers::as<bool>(applicationNode["microphoneVoiceProcessing"]);
     }
 
     if (node["web"] && node["web"].IsMap()) {
@@ -5025,6 +5034,13 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         }
         // a project without the node (older ones) gets the defaults
         project->settings().setSaveGameSettings(saveGame);
+        std::string saveFolder = node["saveFolder"] ? node["saveFolder"].as<std::string>("") : std::string();
+        if (!saveFolder.empty() && !isSaveFolderId(saveFolder)) {
+            Out::warning("project.yaml: saveFolder \"%s\" is no folder name (letters, digits, . - _) and is not used: set Project Settings > Player > "
+                         "Saved Data > Save Folder", saveFolder.c_str());
+            saveFolder.clear();
+        }
+        project->settings().setSaveFolderId(saveFolder, node["saveFolderFromName"] && node["saveFolderFromName"].as<bool>(false));
     }
 
     project->settings().setNavigationSettings(decodeNavigationProjectSettings(node["navigation"]));

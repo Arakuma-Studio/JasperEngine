@@ -305,7 +305,9 @@ void DeviceSettings::clearQualityCuts(){
 
 bool DeviceSettings::operator==(const DeviceSettings& other) const{
     return tiers == other.tiers && lodBias == other.lodBias && shadowLodBias == other.shadowLodBias &&
-           thermalResponse == other.thermalResponse && lowMemoryMips == other.lowMemoryMips && uploadBudgetMB == other.uploadBudgetMB &&
+           thermalResponse == other.thermalResponse && thermalSerious == other.thermalSerious &&
+           thermalCritical == other.thermalCritical && recoverySeconds == other.recoverySeconds &&
+           lowMemoryMips == other.lowMemoryMips && uploadBudgetMB == other.uploadBudgetMB &&
            forcedTier == other.forcedTier;
 }
 
@@ -337,6 +339,18 @@ std::string DeviceSettings::toJson() const{
         out["shadow_lod_bias"] = shadowLodBias;
     if (lowMemoryMips != defaults.lowMemoryMips)
         out["low_memory_mips"] = lowMemoryMips;
+    if (recoverySeconds != defaults.recoverySeconds)
+        out["recovery_seconds"] = recoverySeconds;
+    const auto writeStep = [&out](const char* key, const DeviceThermalStep& step, const DeviceThermalStep& usual){
+        if (step.renderScale != usual.renderScale)
+            out[key]["render_scale"] = step.renderScale;
+        if (step.maxFrameRate != usual.maxFrameRate)
+            out[key]["max_frame_rate"] = step.maxFrameRate;
+        if (step.lowerTier != usual.lowerTier)
+            out[key]["lower_tier"] = step.lowerTier;
+    };
+    writeStep("thermal_serious", thermalSerious, defaults.thermalSerious);
+    writeStep("thermal_critical", thermalCritical, defaults.thermalCritical);
     for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++){
         if (thermalResponse[g] != defaults.thermalResponse[g])
             out["thermal_response"][kDeviceGroupNames[g]] = thermalResponse[g];
@@ -425,6 +439,48 @@ bool DeviceSettings::fromJson(const std::string& text, DeviceSettings& out, std:
         }
         out.lowMemoryMips = it->get<int>();
     }
+    if (auto it = parsed.find("recovery_seconds"); it != parsed.end()){
+        if (!number(*it, "recovery_seconds", out.recoverySeconds))
+            return false;
+        if (!(out.recoverySeconds >= 0.0f && out.recoverySeconds <= MAX_RECOVERY_SECONDS)){
+            error = "recovery_seconds must be between 0 and 600";
+            return false;
+        }
+    }
+    const auto readStep = [&](const char* key, DeviceThermalStep& step) -> bool {
+        auto it = parsed.find(key);
+        if (it == parsed.end())
+            return true;
+        if (!it->is_object()){
+            error = std::string(key) + " must be an object";
+            return false;
+        }
+        if (auto value = it->find("render_scale"); value != it->end()){
+            const int percent = value->is_number_integer() ? value->get<int>() : -1;
+            if (percent != 0 && (percent < MIN_THERMAL_RENDER_SCALE || percent > 100)){
+                error = std::string(key) + ".render_scale must be 0 (unchanged) or a whole per cent from 10 to 100";
+                return false;
+            }
+            step.renderScale = percent;
+        }
+        if (auto value = it->find("max_frame_rate"); value != it->end()){
+            if (!value->is_number_integer() || value->get<int>() < 0 || value->get<int>() > MAX_THERMAL_FRAME_RATE){
+                error = std::string(key) + ".max_frame_rate must be 0 (no cap) or a whole number up to 1000";
+                return false;
+            }
+            step.maxFrameRate = value->get<int>();
+        }
+        if (auto value = it->find("lower_tier"); value != it->end()){
+            if (!value->is_boolean()){
+                error = std::string(key) + ".lower_tier must be true or false";
+                return false;
+            }
+            step.lowerTier = value->get<bool>();
+        }
+        return true;
+    };
+    if (!readStep("thermal_serious", out.thermalSerious) || !readStep("thermal_critical", out.thermalCritical))
+        return false;
     for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++){
         if (auto it = parsed.find("thermal_response"); it != parsed.end() && it->is_object() && it->contains(kDeviceGroupNames[g])){
             const json& value = (*it)[kDeviceGroupNames[g]];

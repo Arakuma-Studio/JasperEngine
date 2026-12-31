@@ -398,7 +398,12 @@ void openSceneTool(const CallPtr& call) {
                 const char* diskChange = nullptr;
                 const std::vector<fs::path> prefabs = project->prefabs().getReplacedPrefabs(knownId);
                 const std::set<fs::path> assetFiles = EditedAssetFiles::get().waiting(*project, *known);
-                if ((HotReloadService::get().hasExternalChange(knownId) || !prefabs.empty() || !assetFiles.empty()) && !project->prefabs().isPrefabStage(knownId)) {
+                // the file itself too: without a watcher, or before the poll that stands in for it, nothing has reported it
+                std::error_code ec;
+                const bool replaced = HotReloadService::get().hasExternalChange(knownId) ||
+                    (!known->filepath.empty() && !known->diskSha1.empty() && fs::is_regular_file(project->getProjectPath() / known->filepath, ec) &&
+                     !project->isSceneFileAsRead(*known));
+                if ((replaced || !prefabs.empty() || !assetFiles.empty()) && !project->prefabs().isPrefabStage(knownId)) {
                     const bool unsavedEdits = project->hasSceneUnsavedChanges(knownId);
                     if (unsavedEdits && unsaved == UnsavedChoice::Cancel) {
                         call->fail("\"" + known->name + "\"" + (!prefabs.empty() ? " or a prefab it uses" : !assetFiles.empty() ? " or a file with its edits" : "") + " changed on disk and its open copy has unsaved changes: pass unsaved: "

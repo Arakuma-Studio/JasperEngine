@@ -588,6 +588,15 @@ namespace jasperengine::editor{
         // write (savegame::configure), exports bake them in
         const SaveGameSettings& getSaveGameSettings() const;
         void setSaveGameSettings(const SaveGameSettings& settings);
+        // The name of the game's per-user data folder, kept from its first desktop build on
+        // (Exporter::desktopDataIdentifier): a later change of the identifier or the name does not leave the
+        // players' saves behind. "" until then, and in the settings of a Build Profile with an Identifier of its
+        // own, whose game keeps a folder of its own. No part of SaveGameSettings: an undo of those must not lose it
+        const std::string& getSaveFolderId() const;
+        // A build took it from the project's name, as there was no identifier, and nobody chose it since: another
+        // game of that name has the same folder (Exporter::saveFolderNotice)
+        bool isSaveFolderFromName() const;
+        void setSaveFolderId(const std::string& id, bool fromName = false);
 
         const LoadingSettings& getLoadingSettings() const;
 

@@ -142,11 +142,73 @@ written before the app paused (2 s)*).
 | Where | Folder |
 |---|---|
 | Editor (Play) | `<project>/.jasperengine/user/rundata/saves/` |
-| Desktop, Compile builds | `saves/` in the user data folder (`data://`: `%APPDATA%\<id>`, `$XDG_DATA_HOME/<id>` or `~/.local/share/<id>`, `~/Library/Application Support/<id>`; `<id>` is the Application Identifier, else the project's name) |
-| Desktop, prebuilt players | `saves/` in the working directory the player is started in (`data://` is `.`: the runtime is the same for every game, so it has no identifier to name a folder after). Explorer, `run_build` and Build And Run start it in the build's folder; macOS's Finder starts a bare executable in the home folder |
+| Desktop, Compile builds | `saves/` in the user data folder (`data://`: `%APPDATA%\<id>`, `$XDG_DATA_HOME/<id>` or `~/.local/share/<id>`, `~/Library/Application Support/<id>`; `<id>` is below) |
+| Desktop, prebuilt players | `saves/` in the working directory the player is started in (`data://` is `.`). Explorer, `run_build` and Build And Run start it in the build's folder; macOS's Finder starts a bare executable in the home folder |
 | Android | the app's internal files, `saves/` |
 | iOS | Documents/`saves/` (backed up by iOS) |
 | Web | `/datafs/<storageId>/saves/` in IndexedDB, so two games of one site never see each other's slots |
+
+### The name of a desktop game's folder
+
+The first desktop build stores the folder's name in `project.yaml` (`saveFolder`), and every later build
+uses it: a new Application Identifier, bundle identifier, Product Name or project name never moves the players'
+saves. Commit the file. An older editor that saves the project keeps the name. The stored name is the one builds
+had until then, the Application Identifier, else the project's name (other characters than letters, digits, `.`
+and `-` as `_XX`), so a released game keeps its folder.
+
+- **Project Settings > Player > Saved Data > Save Folder** (`player.saved_data.save_folder`) shows and changes
+  it. After a release a change leaves the players' saves in the old folder.
+- **An identifier set later does not change it.** A test build before you set one stores the project's name, and
+  another game with that name would share the folder. Every desktop build then warns `W-SAVE-FOLDER-NAME` with
+  the folder's name, until you choose: keep it when players have the game, prebuilt or compiled (**Keep This
+  Folder**, or set the same name), or compiled builds may not find their saves; else set the identifier. A
+  project set to fail its build on warnings stops there.
+- The build writes that value alone, none of the project's unsaved changes. When it cannot (another program
+  changed the file), it warns, and the next save of the project stores it.
+- A Build Profile with an Identifier of its own (a demo) is another game: its folder has that identifier's name,
+  or the Save Folder the profile overrides.
+- **A project saved with Save Project As, or made from a template of yours, starts without one**; the log of
+  Save Project As names the folder, for a copy that is still the same game. A folder copied by hand keeps it:
+  for another game, clear Save Folder before its first release.
+
+### A desktop game that gets its first C++ script
+
+The first C++ script turns a prebuilt build into a compiled one. A prebuilt player saves in the folder it is
+started in, always; a compiled build in the user data folder. A compiled build copies the players' `SaveGame`
+slots and `UserSettings.xml` there. It only reads the old folder, and replaces and deletes nothing a player has.
+
+- **The slots** are copied when the user data folder has no `saves/`: those of the folder the game is started
+  in, else of the game's own folder. They appear together or not at all. While `saves/` is there, in any form,
+  none are copied, so a player who deletes every save in the game does not get the old ones back.
+- **Deleting by hand:** when a compiled build of this version has seen `saves/`, deleting that folder does not
+  bring the old slots back either (a small file, `.jasperengine-saves`, says so). Without that file they are
+  copied again: after deleting the whole user data folder, when only older compiled builds had run, or when
+  `saves/` was made since the last start.
+- **`UserSettings.xml`** is copied once, from the folder the game is started in, when the user data folder has
+  none. When that fails it is not tried again, as in older engines.
+- **Files the game writes itself stay where they are** (`data://save.json`, `data://saves/slot1.json`), as do
+  logs, caches and downloaded bundles. A compiled build does not see them: a game that keeps its progress in
+  such files, not in SaveGame slots or UserSettings, starts without it after the change. They are in the folder
+  the prebuilt build was started in.
+- **When the slots cannot be copied**, none are: on a full disk, when one slot file cannot be read, or when
+  every slot file is damaged. The game starts without them in the user data folder, the log says why, and the
+  next start tries again. A save made meanwhile gives that folder its `saves/`: the old slots then stay in the
+  old folder.
+- Each slot names its game since this version. Slots of another game are never copied; slots without a name
+  are, but only from the game's own folder, as a home folder can hold those of other games.
+- **A game folder that came with the developer's saves** gives them to a new player: a compiled build copies
+  them as it would the player's own. `publish prepare` leaves them out (`W-PLAYER-DATA`). When you zip or upload
+  the folder yourself, build again first, or delete `saves/`, `UserSettings.xml` and `.jasperengine-*` from it.
+
+**Going back to a prebuilt build brings nothing back.** The prebuilt player shows what is in its own folder, and
+the progress made in compiled builds stays in the user data folder. Once players have a compiled build, set
+**Build Method** to Compile for every later release. In these cases too the last progress is on the disk, but
+not the one shown:
+
+| What happened | What is shown | Where the rest is |
+|---|---|---|
+| A compiled build, then a prebuilt one | the prebuilt build's folder | the user data folder |
+| Both have saves (older engines' builds of both methods, or a prebuilt release that ran after the copy), then a compiled build | the user data folder | the prebuilt build's folder |
 
 Downloaded [content bundles](content-bundles.md) go to `data://bundles/` of the same folder
 ([specs/content-bundles.md](specs/content-bundles.md) R15): on Android the app's internal files
@@ -168,9 +230,12 @@ or at once when the browser breaks the loading off (it is tried again every 2 s)
 without saving**, and says that nothing done in that session will be saved. That session stores nothing
 (SaveGame writes complete with `unavailable`) and takes nothing the storage answers later, so the two never
 mix and the saves are there at the next start. `File` and `Json` writes to `data://` return `nil` and why
-there, `System.syncFileSystem()` false; UserSettings can be read and set, and the changes end with the session. A page's own texts, or a translation, replace
+there, `System.syncFileSystem()` false; `SaveGame.delete` and `flush` return `false` with `unavailable`, and
+`InputRecording.stop` returns `nil` and why. UserSettings can be read and set, and downloads to `data://`
+(content bundles too) can be used; both end with the session. A page's own texts, or a translation, replace
 these (Head Include or Custom HTML Shell; the box is `#jasperengine-user-data`):
-`<script>window.jasperengine = {userDataText: {loading: "...", choice: "...", play: "..."}}</script>`.
+`<script>window.jasperengine = Object.assign(window.jasperengine || {}, {userDataText: {loading: "...", choice: "...", play: "..."}})</script>`
+(written so, it keeps the page's other texts, `noWebGLText` of docs/shipping.md).
 
 **Several browser tabs** of a web game share the saves. A tab stores only the files it wrote and removes
 only files it had, and loads what the other tabs stored before each store and when it is shown again. A

@@ -75,9 +75,9 @@ namespace {
 }
 
 std::string buildMetadata(const SaveMetadata& metadata){
-    // the keys in byte order: engine, meta, platform, requires
+    // the keys in byte order: engine, game, meta, platform, requires
     const std::pair<const char*, const std::string*> fields[] = {
-        {"engine", &metadata.engine}, {"meta", &metadata.meta}, {"platform", &metadata.platform}, {"requires", &metadata.requirements}};
+        {"engine", &metadata.engine}, {"game", &metadata.game}, {"meta", &metadata.meta}, {"platform", &metadata.platform}, {"requires", &metadata.requirements}};
     uint64_t count = 0;
     for (const auto& field : fields) if (!field.second->empty()) count++;
     std::string out;
@@ -99,6 +99,7 @@ bool splitMetadata(std::string_view bytes, SaveMetadata& out){
     if (findField(bytes, "requires", value)) out.requirements.assign(value.data(), value.size());
     if (findField(bytes, "engine", value)) out.engine.assign(value.data(), value.size());
     if (findField(bytes, "platform", value)) out.platform.assign(value.data(), value.size());
+    if (findField(bytes, "game", value)) out.game.assign(value.data(), value.size());
     return true;
 }
 
