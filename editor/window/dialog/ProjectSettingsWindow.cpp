@@ -7,7 +7,9 @@
 #include "util/Responsive.h"
 #include "DialogFrame.h"
 #include "export/SizeBudget.h"
+#include "platform/DeviceRecords.h"
 #include "shadercost/ShaderCostService.h"
+#include "shadercost/ShaderCostSettings.h"
 #include "component/TerrainComponent.h"
 #include "ProjectSettingsWindow.h"
 #include "buildprofile/BuildProfile.h"
@@ -622,6 +624,24 @@ static void drawSizeBudgetRows(Project* project) {
 }
 
 // Quality > Shader Cost > Target GPUs (S108 R16): every edit is one step of the project history and stores the whole list
+// the GPU of the last phone a game ran on, from devices.yaml: looked at once a second while the row shows
+static const platform::DeviceRecords::LastGpu& lastPhoneGpu(Project* project) {
+    static platform::DeviceRecords::LastGpu gpu;
+    static std::filesystem::path folder;
+    static std::filesystem::file_time_type read;
+    static double nextLook = 0.0;
+    const std::filesystem::path internal = project->getProjectInternalPath();
+    if (internal == folder && ImGui::GetTime() < nextLook) return gpu;
+    nextLook = ImGui::GetTime() + 1.0;
+    std::error_code ec;
+    const std::filesystem::file_time_type written = std::filesystem::last_write_time(platform::DeviceRecords::file(internal), ec);
+    if (internal == folder && !ec && written == read) return gpu;
+    folder = internal;
+    read = written;
+    gpu = ec ? platform::DeviceRecords::LastGpu() : platform::DeviceRecords::load(internal).lastGpu;
+    return gpu;
+}
+
 static void drawShaderCostGpus(Project* project) {
     namespace sc = shadercost;
     static ImGuiTextFilter filter;
@@ -680,6 +700,25 @@ static void drawShaderCostGpus(Project* project) {
     ImGui::EndDisabled();
     if (gpus.size() >= sc::kMaxTargetGpus && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("At most %d GPUs", (int)sc::kMaxTargetGpus);
     UIProbe::item("quality.shader_cost.gpus.add");
+    ImGui::SameLine();
+    {
+        const platform::DeviceRecords::LastGpu& phone = lastPhoneGpu(project);
+        const std::string label = phone.device.empty() ? phone.name : phone.device + " has a " + phone.name;
+        std::string why = "Build And Run on a phone first: this adds its GPU";
+        std::optional<std::vector<sc::TargetGpu>> added;
+        if (!phone.name.empty()) {
+            added = sc::addPhoneGpu(phone.name, sc::knownCores(status->gpus), gpus, why);
+            why = label + (added ? "" : ": " + why);
+        }
+        ImGui::BeginDisabled(!added);
+        if (ImGui::SmallButton(ICON_FA_MOBILE_SCREEN " Add From Device")) {
+            gpus = *added;
+            step = "Add Shader Cost GPU";
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", why.c_str());
+        UIProbe::item("quality.shader_cost.gpus.add_from_device");
+    }
     ImGui::SameLine();
     ImGui::BeginDisabled(stored.empty());
     if (ImGui::SmallButton("Reset to Defaults")) applySizeBudgetValue(project, "quality.shader_cost.gpus", nullptr, "Reset Shader Cost GPUs");

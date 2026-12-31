@@ -48,9 +48,9 @@
             "spec": "S06 (3 tools), S07 (4), S09 (4) and S28 (5) share it; 6500 chars: 6003 measured on main 50a86847a4, up to the next 500 (the ratchet after the trains and #163's trims)"
         },
         "profiling": {
-            "chars": 6750,
+            "chars": 6950,
             "tools": 9,
-            "spec": "S15, profiler-attribution.md and cortao.md share seven tools, S108 adds analyze_shader and restore_shader (R22: 6800 characters). restore_shader is a tool of its own so that analyze_shader stays read-only. The profiler guard cases, ssao_inspect_game_visibility and the S108 cases use 6725 characters."
+            "spec": "S15, profiler-attribution.md and cortao.md share seven tools, S108 adds analyze_shader and restore_shader (R22: 6800 characters; R48's device and input_script add 192). restore_shader is a tool of its own so that analyze_shader stays read-only. The profiler guard cases, ssao_inspect_game_visibility and the S108 cases use 6942 characters."
         },
         "voxels": {
             "chars": 3500,
