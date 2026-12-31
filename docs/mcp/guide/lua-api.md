@@ -1093,7 +1093,7 @@ for _, s in ipairs(SaveGame.list()) do Log.print(s.slot .. " " .. s.status) end
 
 `System.getScreenWidth()`, `getScreenHeight()`, `isTouchDevice()`, `isFullscreen()`,
 `requestFullscreen()`, `exitFullscreen()`, `isWindowMaximized()`, `maximizeWindow()`,
-`restoreWindow()`, `setWindowSize(w, h)`, `isWindowResizable()`, `setWindowResizable(b)`,
+`restoreWindow()`, `setWindowSize(w, h [, logical])`, `isWindowResizable()`, `setWindowResizable(b)`,
 `setWindowTitle(s)`, `quit()`, `showVirtualKeyboard(text, options?)` (options
 `{keyboard = "email", enterKey = "send", autocapitalize, autocorrect, secure, multiline, maxLength}`,
 the HTML attribute values), `updateVirtualKeyboardText(text, caret?)`, `hideVirtualKeyboard()`,
@@ -1105,6 +1105,12 @@ the last copy or paste), `getDirSeparator()`, `getAssetPath()`, `getUserDataPath
 `gameplayStartCrazyGames()`, `gameplayStopCrazyGames()`, `loadingStartCrazyGames()`,
 `loadingStopCrazyGames()`. Ads and purchases on Android and iOS: the native bridge
 ([native-bridge.md](native-bridge.md), section 10).
+
+`setWindowSize(w, h)` takes screen pixels on Windows and Linux (`Screen.width` / `height`'s) and points
+on macOS. A window size menu passes `true` third: the size at 100% display scaling, as Project Settings'
+Default Screen Width and Height, the same apparent size on every desktop. It is not limited to the
+screen: at 200% a large size can be larger than it. To save the window's
+size, keep `Screen.width / Screen.uiScale` and give it back with `true`.
 
 Platform services ([platform-services.md](platform-services.md) has the per-platform details):
 
@@ -1133,7 +1139,8 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw | bools: where `AutoRotation` may turn; applied once at the frame's end (any order); all four off keeps the last set |
 | `Screen.sleepTimeout` | rw | `SleepTimeout.NeverSleep` (-1, keeps the screen on) or `SleepTimeout.SystemSetting` (-2) |
 | `Screen.width`, `Screen.height` | ro | the view's size in pixels (Unity's), read now: they change after a resize or a rotation; 0 before the view exists. Canvas units: `Engine.canvasWidth` / `canvasHeight` |
-| `Screen.dpi`, `Screen.refreshRate` | ro | dots per inch (0 unknown), Hz |
+| `Screen.dpi`, `Screen.refreshRate` | ro | dots per inch (0 unknown; what it measures on each platform: jasper://docs/platform-services), Hz |
+| `Screen.uiScale` | ro | the screen pixels of one logical unit: the display scaling the player set (1 = 100%, 1.5 = 150%), an Android dp, an iOS point, a CSS pixel; in the pixels of `Screen.width` |
 | `Screen.safeArea` | ro `Rect` | the part no notch, rounded corner or home indicator covers: canvas units, top-left origin, extra insets included |
 | `Screen.safeAreaInsets` | ro `EdgeInsets` | canvas units from each canvas edge |
 | `Screen.deviceSafeArea`, `Screen.deviceSafeAreaInsets` | ro | without the extra insets |
@@ -2169,7 +2176,8 @@ nearest, -1 before the first evaluation). Frustum only: no occlusion.
 | `dispose()`, `isValid()` | made in a script's callback: disposed with the script; at most 256 a scene |
 
 `SimulationCulling(scene, entity)` adds the component when missing: rw `enabled`,
-`simulationDistance`, `reducedRateDistance`, `reducedUpdateInterval`, `hysteresis`, `boundsRadius`,
+`simulationDistance`, `reducedRateDistance`, `reducedUpdateInterval` (frames), `reducedUpdateSeconds`
+(the same rate on every device; 0: the frames), `hysteresis`, `boundsRadius`,
 `simulateWhenVisible`, `freezeWhenGroundNotLoaded`, `cullScripts`, `cullAnimator`, `cullPhysics`;
 ro `state` ("full", "reduced", "culled"), `reason` ("none", "distance", "ground_not_loaded"),
 `focusDistance`. Statics: `addFocus(scene, Vector3 | go)` (id), `setFocus(scene, id, Vector3)`,
@@ -4649,6 +4657,7 @@ local near, edge = nav:findClosestEdge(Vector3(0, 0, 0), nil, 5.0)
 | `randomPoint([filter[, options]])` | options `center` + `radius` (reachable within it, not uniform), `sameIslandAs`, `seed`; none: anywhere, uniform by area |
 | `moveAlongSurface(from, to[, filter])` | one step along the surface: hit `position`, `hit` (a wall stopped it), `distance`, `area` |
 | `randomSeed` | rw: restarts the stream (a scene starts at 0x5EED) |
+| `NavigationSystem.webBakeBudget` | rw, ms of a frame (0.5-50, every scene) a web build without threads bakes for; no effect where bakes have threads; Stop restores the project's. Loading screen: raise it once `surface:bakeAsync()` returned true, set the old value back when `surface.isBaking` is false |
 | NavMeshQueryFilter `agentType`, `areaMask`, `setAreaCost(area, cost)`, `getAreaCost(area)`, `resetAreaCost(area)` | costs >= 1; the areas it does not set cost the project's |
 | NavMeshAgent `setAreaCost(area, cost)`, `getAreaCost(area)`, `resetAreaCost(area)` | runtime only (gone at Stop) |
 | NavMeshAgent `calculatePath(target)`, `setPath(path)`, `path`, `steeringTarget`, `isPathStale` | `setPath` takes a path of `calculatePath` (false, and no path, when refused); `path` starts at the agent |

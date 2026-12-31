@@ -1009,7 +1009,7 @@ namespace {
     // View pixels per overlay px: text of 13 overlay px stays legible on any screen. Desktop:
     // the shorter side of the view / 720. Touch: 1/160 inch (Android's dp) from the screen's
     // DPI, at most the shorter side / 400 (also when the DPI is unknown or implausible), so a
-    // tablet's larger screen shows more, not larger. The Web's DPI is devicePixelRatio * 96
+    // tablet's larger screen shows more, not larger. The Web's DPI is 96 to the CSS pixel
     // (CSS px, not physical): 1.2 CSS px there.
     float overlayScale(){
         const Rect view = Engine::getViewRect();

@@ -98,6 +98,7 @@
 #include "object/DialogueRunner.h"
 #endif
 #include "object/SimulationCulling.h"
+#include "subsystem/NavigationSystem.h"
 #include "device/QualityResolver.h"
 #include "pool/SoundPool.h"
 #include "pool/TextureDataPool.h"
@@ -4149,6 +4150,8 @@ void Engine::resetApplicationState(){
     PerfSampler::resetSession();
     // a Simulation Culling distance scale a script set (the per-scene state goes with the scenes)
     SimulationCulling::resetSession();
+    // and a Web Bake Budget
+    NavigationSystem::resetSession();
     applyFramePacing();
     dynamicBatching = dynamicBatchingDefault;
     // no extra insets, and the next safe area is where the game starts (no event)

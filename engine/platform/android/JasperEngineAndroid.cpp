@@ -642,6 +642,12 @@ float JasperEngineAndroid::getScreenDpi(){
     return (float)callPlatformInt(NativeEngine::getInstance()->getJniData().platformGetScreenDpi, true, 0);
 }
 
+float JasperEngineAndroid::getUIScale(){
+    // the pixels of one dp
+    const float dpi = getScreenDpi();
+    return dpi > 0.0f ? dpi / 160.0f : 1.0f;
+}
+
 float JasperEngineAndroid::getRefreshRate(){
     JniData& jniData = NativeEngine::getInstance()->getJniData();
     JNIEnv* env = platformEnv(jniData.platformGetRefreshRate);
