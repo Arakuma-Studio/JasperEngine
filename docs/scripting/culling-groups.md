@@ -196,7 +196,7 @@ The check is called only for GameObjects within simulation distance, at most 256
 ### Device Tiers and the global scale
 
 Project Settings > Quality > Device Tiers > **Simulation Distance** multiplies every component's
-distances (Low 0.6, Medium 0.8, High and Ultra 1): weak devices simulate a smaller radius.
+distances (1 by default; the Recommended preset has Low 0.6 and Medium 0.8): weak devices simulate a smaller radius.
 `SimulationCulling.distanceScale` multiplies on top (a settings menu's "simulation range").
 
 ## Debugging

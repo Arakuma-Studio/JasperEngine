@@ -40,7 +40,8 @@ namespace {
 
     struct PoolEntry {
         Rml::ElementPtr root;
-        Rml::ElementDocument* document = nullptr;
+        // observed: an element that an unload listener takes out of the document outlives it
+        Rml::ObserverPtr<Rml::Element> document;
         Rml::Context* context = nullptr;
     };
 
@@ -111,7 +112,7 @@ Rml::Element* HtmlUIElementRegistry::adopt(Rml::ElementPtr root, Rml::ElementDoc
         return nullptr;
     PoolEntry& entry = pool()[element];
     entry.root = std::move(root);
-    entry.document = document;
+    entry.document = document ? document->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
     entry.context = document ? document->GetContext() : nullptr;
     return element;
 }
@@ -133,7 +134,7 @@ Rml::ElementDocument* HtmlUIElementRegistry::poolDocument(Rml::Element* element)
     if (!element)
         return nullptr;
     auto it = pool().find(scriptRootOf(element));
-    return (it != pool().end()) ? it->second.document : nullptr;
+    return (it != pool().end()) ? static_cast<Rml::ElementDocument*>(it->second.document.get()) : nullptr;
 }
 
 void HtmlUIElementRegistry::collect(){
@@ -149,7 +150,7 @@ void HtmlUIElementRegistry::collect(){
 }
 
 void HtmlUIElementRegistry::freeDocument(Rml::ElementDocument* document){
-    erasePoolEntries([document](PoolEntry& entry){ return entry.document == document; });
+    erasePoolEntries([document](PoolEntry& entry){ return entry.document.get() == document; });
 }
 
 void HtmlUIElementRegistry::freeContext(Rml::Context* context){

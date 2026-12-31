@@ -61,16 +61,17 @@ not divide the image, the importer says how many pixels are left over.
 
 ## Photoshop layers (PSD Importer)
 
-A `.psd` or `.psb` imports as one flattened texture. Its importer's **Import Mode** set to
-**Layers (sprites + prefab)** makes each visible pixel layer a sprite: the layers are packed
-(trimmed) into one sheet whose frames are named after them, and `<file>.prefab` beside the document
-(`hero.psd.prefab`) places a Sprite per layer where it is in the document (its centre at the
-prefab's origin), layer groups as parent GameObjects, and the stack order as Order in Layer.
-Hidden layers and their groups are left out; adjustment, fill and text layers without pixels are
-left out with a warning, and blend modes other than Normal draw as Normal. Saving the document
+A `.psd` or `.psb` imports as one flattened texture. Its importer's **Import Mode** set to **Layers
+(sprites + prefab)** makes each visible pixel layer a sprite: the layers are packed (trimmed) into
+one sheet whose frames are named after them, in pages of at most 4096 px a side (a larger one only
+for a layer that is larger itself, which some phones and browsers cannot load), and `<file>.prefab`
+beside the document (`hero.psd.prefab`) places a Sprite per layer where it is in the document (its
+centre at the prefab's origin), layer groups as parent GameObjects, and the stack order as Order in
+Layer. Hidden layers and their groups are left out; adjustment, fill and text layers without pixels
+are left out with a warning, and blend modes other than Normal draw as Normal. Saving the document
 again reimports it: a layer keeps its sprite (key `layer:<id>`, Photoshop's layer id) and its prefab
-GameObject when it is renamed or moved, so prefab instances keep their overrides. **Character
-Rig** adds the layers' skin bones (below) to the prefab as one skeleton of GameObjects, each skinned
+GameObject when it is renamed or moved, so prefab instances keep their overrides. **Character Rig**
+adds the layers' skin bones (below) to the prefab as one skeleton of GameObjects, each skinned
 layer's Sprite Skin bound to it: a rig where each part follows one bone at 100% is a quad per layer
 bound to its bone.
 

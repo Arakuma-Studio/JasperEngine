@@ -18,6 +18,7 @@
 #include "Engine.h"
 #include "Log.h"
 #include "RmlRenderer.h"
+#include "util/STBText.h"
 
 #include <gtest/gtest.h>
 
@@ -172,6 +173,7 @@ namespace jasperengine { namespace test {
         void SetUp() override{
             ASSERT_TRUE(GpuEnvironment::ensure()) << "no headless GPU context";
             GpuEnvironment::setView(640, 360, 640, 360, Scaling::FITWIDTH);
+            STBText::resetWarnings();
             TestSystem::get().clearLogs();
         }
 

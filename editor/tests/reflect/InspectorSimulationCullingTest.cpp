@@ -144,7 +144,7 @@ using namespace jasperengine::editor::test;
         DeviceSettings settings;
         const DeviceSettings defaults;
         DeviceTierOverrides& low = settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low);
-        ASSERT_TRUE(low.get(DeviceOverride::SimulationDistance).has_value());
+        ASSERT_FALSE(low.get(DeviceOverride::SimulationDistance).has_value());
         std::string error;
         float value = 0.0f;
         ASSERT_TRUE(DeviceOverrides::parse(DeviceOverride::SimulationDistance, "0.5", value, error)) << error;

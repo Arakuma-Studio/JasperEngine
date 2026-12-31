@@ -118,6 +118,7 @@
     "player.keepScreenOn",
     "player.targetFrameRate",
     "prefabs",
+    "runInBackground",
     "scenes",
     "scenes[].active",
     "scenes[].file",

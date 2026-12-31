@@ -37,7 +37,7 @@ which can be stale (63 listed instead of 71 in one test). A missing key means a 
   so a Prefab Variant or a prefab with nested instances gave different keys depending on which scenes were open. It
   now makes an instance of it either way, and forgets what it loaded.
 - **`generate_shaders` per backend.** The list is the same; an export still skips the High shadow filters' variants
-  for the backends no platform of which has a High tier (`ShadowTiers::cooksHighFilters`), `generate_shaders` builds
+  for the backends no platform of which has a High tier (`ShadowTiers::cooksHighFilters`) unless a scene or a script asks for High itself, `generate_shaders` builds
   what it is asked to on every backend. AC2 compares OpenGL, where both build them.
 - **Shared with `dc/export-pipeline` (its 6.5.1, F6).** That design makes one `Project::collectBuildShaderKeys` for the
   same four copies. This spec uses that name and shape (`void collectBuildShaderKeys(std::set<ShaderKey>& keys) const`)

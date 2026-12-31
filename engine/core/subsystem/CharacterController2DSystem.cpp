@@ -471,6 +471,34 @@ void CharacterController2DSystem::writeTransform(Entity entity, const CharacterC
     physics->writeTransformWorldPose(entity, Vector3(position.x, position.y, transform->worldPosition.z), transform->worldRotation);
 }
 
+float CharacterController2DSystem::teleportDistance(const CharacterController2DComponent& controller, const Transform& transform){
+    return std::max(0.0f, controller.radius) * std::fabs(transform.worldScale.x);
+}
+
+void CharacterController2DSystem::drawPose(Entity entity, Runtime& runtime){
+    const CharacterController2DComponent* controller = scene->findComponent<CharacterController2DComponent>(entity);
+    const Transform* transform = scene->findComponent<Transform>(entity);
+    if (controller && transform)
+        physics->drawCharacterPose(entity, runtime.drawPose, controller->interpolation, runtime.writtenPosition, teleportDistance(*controller, *transform));
+}
+
+void CharacterController2DSystem::restorePose(Entity entity, Runtime& runtime){
+    const CharacterController2DComponent* controller = scene->findComponent<CharacterController2DComponent>(entity);
+    const Transform* transform = scene->findComponent<Transform>(entity);
+    if (controller && transform)
+        physics->restoreCharacterPose(entity, runtime.drawPose, teleportDistance(*controller, *transform));
+}
+
+void CharacterController2DSystem::drawPoses(){
+    for (auto& [entity, runtime] : runtimes)
+        drawPose(entity, runtime);
+}
+
+void CharacterController2DSystem::restorePoses(){
+    for (auto& [entity, runtime] : runtimes)
+        restorePose(entity, runtime);
+}
+
 bool CharacterController2DSystem::refused(Entity entity, CharacterController2DComponent& controller){
     // a Rigidbody 2D on the same GameObject would fight it (docs/mcp/guide/physics.md)
     if (!scene->findComponent<Rigidbody2DComponent>(entity)){
@@ -497,9 +525,15 @@ float CharacterController2DSystem::moveDelta() const{
 }
 
 int CharacterController2DSystem::moveBy(Entity entity, CharacterController2DComponent& controller, Runtime& runtime, b2Vec2 motion, float dt, bool scripted){
+    // from a coroutine or onPostUpdate the Transform holds the drawn pose: it moves with the character
+    const bool drawn = runtime.drawPose.drawn;
+    restorePose(entity, runtime);
     Capsule capsule;
     if (!makeCapsule(entity, controller, capsule))
         return CharacterCollision_None;
+    const Transform& transform = scene->getComponent<Transform>(entity);
+    if (runtime.drawPose.moved() && (transform.worldPosition - runtime.writtenPosition).length() > teleportDistance(controller, transform))
+        runtime.drawPose.stop();
     const bool wasSupported = controller.isGrounded || controller.isOnSteepSlope;
     const b2Vec2 start = capsule.center;
 
@@ -540,6 +574,14 @@ int CharacterController2DSystem::moveBy(Entity entity, CharacterController2DComp
             push(capsule, controller, mul(1.0f / distance, motion), dt, touchedScratch);
     }
     writeTransform(entity, controller, position);
+    runtime.writtenPosition = transform.worldPosition;
+    const Vector3 moved((position.x - start.x) * s, (position.y - start.y) * s, 0.0f);
+    if (Input::isFixedPhase())
+        runtime.drawPose.add(moved, 0.0f);
+    else if (Engine::isInFixedStep())
+        runtime.drawPose.addAfterStep(moved);
+    if (drawn)
+        drawPose(entity, runtime);
     return controller.collisionFlags;
 }
 
@@ -598,6 +640,7 @@ bool CharacterController2DSystem::simpleMove(Entity entity, const Vector2& speed
 }
 
 void CharacterController2DSystem::preStep(){
+    restorePoses();
     for (auto& [entity, runtime] : runtimes){
         runtime.hasGroundBefore = b2Body_IsValid(runtime.ground) && b2Body_GetType(runtime.ground) != b2_staticBody;
         if (runtime.hasGroundBefore)
@@ -616,12 +659,17 @@ void CharacterController2DSystem::postStep(float dt){
         if (!usable(entity, controller)){
             controller.isGrounded = false;
             controller.isOnSteepSlope = false;
+            // it stands still: nothing of its last step is left to draw
+            if (auto it = runtimes.find(entity); it != runtimes.end())
+                it->second.drawPose.endStep();
             continue;
         }
         Runtime& runtime = runtimes[entity];
         Capsule capsule;
-        if (!makeCapsule(entity, controller, capsule))
+        if (!makeCapsule(entity, controller, capsule)){
+            runtime.drawPose.endStep();
             continue;
+        }
 
         // the platform it stood on moved in the step: the point it stood on carries it as far as
         // that point really went, turn included (a velocity times the step drifts when the
@@ -643,6 +691,7 @@ void CharacterController2DSystem::postStep(float dt){
         // R17: what effectors and launch pads give it, beside the script's moves
         if (controller.isLaunched || controller.effected || controller.externalVelocity.x != 0.0f || controller.externalVelocity.y != 0.0f)
             moveExternal(entity, controller, runtime, dt);
+        runtime.drawPose.endStep();
     }
     (void)s;
 }
@@ -708,7 +757,11 @@ void CharacterController2DSystem::moveExternal(Entity entity, CharacterControlle
 }
 
 void CharacterController2DSystem::remove(Entity entity){
-    runtimes.erase(entity);
+    auto it = runtimes.find(entity);
+    if (it == runtimes.end())
+        return;
+    restorePose(entity, it->second);
+    runtimes.erase(it);
 }
 
 void CharacterController2DSystem::clear(){

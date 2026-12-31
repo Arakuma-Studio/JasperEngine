@@ -7,6 +7,7 @@
 
 #include "NativeEngine.h"
 #include "AndroidTextInput.h"
+#include "GamepadSlots.h"
 #include "LifecycleWaits.h"
 #include "HttpBackendAndroid.h"
 #include "MicrophoneAndroid.h"
@@ -389,6 +390,31 @@ static jasperengine::android::ComponentTextInput componentTextInput;
 // Set on the UI thread by MainActivity's back callback; Android 16 no longer sends Back as a key
 static std::atomic<bool> backPressed(false);
 
+// JasperGamepads posts to it from the UI thread, from before this thread has a NativeEngine
+static jasperengine::android::GamepadSlots gamepads;
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_jaspergameengine_jasperengine_JasperGamepads_inputDevicesNative(JNIEnv* env, jclass, jintArray ids, jobjectArray names,
+                                                                          jbooleanArray controllers) {
+    std::vector<jasperengine::android::InputDeviceInfo> devices(env->GetArrayLength(ids));
+    for (jsize i = 0; i < static_cast<jsize>(devices.size()); i++) {
+        jasperengine::android::InputDeviceInfo& device = devices[i];
+        env->GetIntArrayRegion(ids, i, 1, &device.id);
+        jboolean controller = JNI_FALSE;
+        env->GetBooleanArrayRegion(controllers, i, 1, &controller);
+        device.controller = controller == JNI_TRUE;
+        auto name = static_cast<jstring>(env->GetObjectArrayElement(names, i));
+        std::u16string units(env->GetStringLength(name), u'\0');
+        env->GetStringRegion(name, 0, static_cast<jsize>(units.size()), reinterpret_cast<jchar*>(units.data()));
+        std::u32string text;
+        std::vector<size_t> unitToCodepoint;
+        utf16ToCodepoints(units, text, unitToCodepoint);
+        device.name = codepointsToUtf8(text, 0, text.size());
+        env->DeleteLocalRef(name);
+    }
+    gamepads.post(std::move(devices));
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_com_jaspergameengine_jasperengine_MainActivity_onBackPressedNative(JNIEnv* env, jobject obj) {
     backPressed = true;
@@ -493,6 +519,11 @@ NativeEngine::NativeEngine(struct android_app *app) {
     GameActivityPointerAxes_enableAxis(AMOTION_EVENT_AXIS_HSCROLL);
     // a stylus's pressure (Input::getPenPressure)
     GameActivityPointerAxes_enableAxis(AMOTION_EVENT_AXIS_PRESSURE);
+    // a controller's right stick, triggers (both names) and d-pad: what handleGamepadMotion reads. No event
+    // comes before this: onStart waits until this thread reads its command, after this constructor.
+    for (int axis : {AMOTION_EVENT_AXIS_Z, AMOTION_EVENT_AXIS_RZ, AMOTION_EVENT_AXIS_LTRIGGER, AMOTION_EVENT_AXIS_RTRIGGER,
+                     AMOTION_EVENT_AXIS_BRAKE, AMOTION_EVENT_AXIS_GAS, AMOTION_EVENT_AXIS_HAT_X, AMOTION_EVENT_AXIS_HAT_Y})
+        GameActivityPointerAxes_enableAxis(axis);
 
     // the IME's settings until a field asks for its own (showSoftInput)
     applyImeEditorInfo(app->activity, mImeEditorInfo, jasperengine::android::editorInfoOf(jasperengine::TextEntryTraits()));
@@ -550,13 +581,16 @@ NativeEngine::NativeEngine(struct android_app *app) {
         std::exit(launched);
     }
 
-    jasperengine::Engine::systemInit(0, nullptr, system);
+    // (the project starts in gameLoop, once the UI thread no longer waits for this one)
+    jasperengine::Engine::systemInit(0, nullptr, system, false);
 }
 
 NativeEngine::~NativeEngine() {
     // the window is gone by now: what the shutdown releases needs the context current again
     makeContextCurrent();
     jasperengine::Engine::systemShutdown();
+    // a relaunch in the same process connects them again
+    gamepads.clear();
 
     SwappyGL_destroy();
 
@@ -663,6 +697,14 @@ bool NativeEngine::refreshDisplayRotation(){
         }
     }
     return true;
+}
+
+void NativeEngine::refreshDisplayRate(){
+    if (!mJniData.platformClsRef || !mJniData.platformRefreshRate) return;
+    const float rate = getJniEnv()->GetStaticFloatField(mJniData.platformClsRef, mJniData.platformRefreshRate);
+    if (rate == mRefreshRate) return;
+    mRefreshRate = rate;
+    jasperengine::Engine::systemDisplayRateChanged();
 }
 
 void NativeEngine::updateSafeArea(){
@@ -797,6 +839,16 @@ void NativeEngine::gameLoop() {
             }
         }
 
+        // the commands sent until now are read: the UI thread goes on while the project starts
+        if (!mProjectStart.started()) {
+            if (isAnimating()) {
+                mProjectStart.start([] { jasperengine::Engine::systemStartProject(); },
+                                    [this](int32_t cmd) { handleEngineCommand(cmd); });
+            }
+            // (what came meanwhile is read before the first frame: the window may be gone)
+            continue;
+        }
+
         handleGameActivityInput();
 
         if (mApp->textInputState) {
@@ -855,12 +907,7 @@ void NativeEngine::setupJNI(){
     mJniData.userSettingsObjRef = env->CallObjectMethod(mJniData.gameActivityObjRef, mJniData.getUserSettingsRef);
     mJniData.userSettingsClsRef = env->GetObjectClass(mJniData.userSettingsObjRef);
 
-    mJniData.getBoolForKeyRef = env->GetMethodID(mJniData.userSettingsClsRef, "getBoolForKey", "(Ljava/lang/String;Z)Z");
-    mJniData.getIntegerForKeyRef = env->GetMethodID(mJniData.userSettingsClsRef, "getIntegerForKey", "(Ljava/lang/String;I)I");
-    mJniData.getLongForKeyRef = env->GetMethodID(mJniData.userSettingsClsRef, "getLongForKey", "(Ljava/lang/String;J)J");
-    mJniData.getFloatForKeyRef = env->GetMethodID(mJniData.userSettingsClsRef, "getFloatForKey", "(Ljava/lang/String;F)F");
-    mJniData.getDoubleForKeyRef = env->GetMethodID(mJniData.userSettingsClsRef, "getDoubleForKey", "(Ljava/lang/String;D)D");
-    mJniData.getStringForKeyRef = env->GetMethodID(mJniData.userSettingsClsRef, "getStringForKey", "(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;");
+    mJniData.getTextForKeyRef = env->GetMethodID(mJniData.userSettingsClsRef, "getTextForKey", "(Ljava/lang/String;C)Ljava/lang/String;");
 
     mJniData.setBoolForKeyRef = env->GetMethodID(mJniData.userSettingsClsRef, "setBoolForKey", "(Ljava/lang/String;Z)V");
     mJniData.setIntegerForKeyRef = env->GetMethodID(mJniData.userSettingsClsRef, "setIntegerForKey", "(Ljava/lang/String;I)V");
@@ -961,6 +1008,8 @@ void NativeEngine::setupPlatformJNI(JNIEnv* env){
     mJniData.platformHapticFeedback = withActivity("hapticFeedback", "I)Z");
     mJniData.platformGetScreenDpi = withActivity("getScreenDpi", ")I");
     mJniData.platformGetRefreshRate = withActivity("getRefreshRate", ")F");
+    mJniData.platformGetRefreshRates = withActivity("getRefreshRates", ")[F");
+    mJniData.platformSetPreferredRefreshRate = withActivity("setPreferredRefreshRate", "F)V");
     mJniData.platformIsNaturalPortrait = withActivity("isNaturalPortrait", ")Z");
     mJniData.platformSetOrientationPolicy = withActivity("setOrientationPolicy", "I)V");
 
@@ -993,6 +1042,11 @@ void NativeEngine::setupPlatformJNI(JNIEnv* env){
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         mJniData.platformTrimMemoryCount = NULL;
+    }
+    mJniData.platformRefreshRate = env->GetStaticFieldID(mJniData.platformClsRef, "refreshRate", "F");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        mJniData.platformRefreshRate = NULL;
     }
     mJniData.platformGetThermalState = withActivity("getThermalState", ")I");
 
@@ -1363,6 +1417,8 @@ void NativeEngine::doFrame() {
     // surface size Screen holds them for that size (Engine::isOrientationPending)
     updateSafeArea();
 
+    refreshDisplayRate();
+
     // the thermal state and memory warnings since the last frame (spec S56)
     updateDeviceSignals();
 
@@ -1407,37 +1463,15 @@ bool NativeEngine::isAnimating() {
     return mIsVisible && mHasWindow;
 }
 
-// Gamepads are registered lazily on their first event; Android has no NDK-side
-// disconnect notification, so slots stay allocated until the app restarts.
-int NativeEngine::getGamepadSlot(int32_t deviceId){
-    for (int i = 0; i < MAX_GAMEPADS; i++){
-        if (mGamepads[i].deviceId == deviceId)
-            return i;
-    }
-    for (int i = 0; i < MAX_GAMEPADS; i++){
-        if (mGamepads[i].deviceId == -1){
-            mGamepads[i] = GamepadDevice();
-            mGamepads[i].deviceId = deviceId;
-            // triggers rest at -1; seed so the first stick-only motion event
-            // doesn't emit spurious trigger axis moves from 0 to -1
-            mGamepads[i].axes[D_GAMEPAD_AXIS_LEFT_TRIGGER] = -1.0f;
-            mGamepads[i].axes[D_GAMEPAD_AXIS_RIGHT_TRIGGER] = -1.0f;
-            jasperengine::Engine::systemGamepadConnect(i, "Gamepad");
-            return i;
-        }
-    }
-    return -1;
-}
-
 void NativeEngine::handleGamepadMotion(GameActivityMotionEvent* motionEvent){
     if (motionEvent->pointerCount < 1)
         return;
 
-    int slot = getGamepadSlot(motionEvent->deviceId);
+    int slot = gamepads.slotOf(motionEvent->deviceId);
     if (slot < 0)
         return;
 
-    GamepadDevice& pad = mGamepads[slot];
+    jasperengine::android::GamepadSlots::Pad& pad = gamepads.pad(slot);
     GameActivityPointerAxes* pointer = &motionEvent->pointers[0];
 
     auto forwardAxis = [&](int axis, float value){
@@ -1492,6 +1526,10 @@ void NativeEngine::handleGameActivityInput(){
     if (backPressed.exchange(false))
         jasperengine::Engine::systemBack(jasperengine::BackSource::BackButton);
 
+    // once the game's scripts are there to hear of a controller that was plugged in before the start
+    if (jasperengine::Engine::isViewLoaded())
+        gamepads.update();
+
     android_input_buffer* inputBuffer = android_app_swap_input_buffers(mApp);
 
     if (inputBuffer == nullptr) return;
@@ -1503,7 +1541,7 @@ void NativeEngine::handleGameActivityInput(){
             if ((keyEvent->source & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD) {
                 int gamepadButton = getJasperEngineGamepadButton(keyEvent->keyCode);
                 if (gamepadButton >= 0) {
-                    int slot = getGamepadSlot(keyEvent->deviceId);
+                    int slot = gamepads.slotOf(keyEvent->deviceId);
                     if (slot >= 0) {
                         if (keyEvent->action == AKEY_EVENT_ACTION_DOWN && keyEvent->repeatCount == 0) {
                             jasperengine::Engine::systemGamepadButtonDown(slot, gamepadButton);
@@ -1673,14 +1711,32 @@ void NativeEngine::handleCommand(int32_t cmd) {
             jasperengine::android::releaseKeptWindows();
             break;
         case APP_CMD_GAINED_FOCUS:
-            mHasFocus = true;
+        case APP_CMD_LOST_FOCUS:
+            mHasFocus = cmd == APP_CMD_GAINED_FOCUS;
             mState.mHasFocus = appState.mHasFocus = mHasFocus;
+            break;
+        case APP_CMD_START:
+            // visible again, not resumed: onResume follows
+            mIsVisible = true;
+            break;
+        case APP_CMD_STOP:
+            mIsVisible = false;
+            break;
+        default:
+            break;
+    }
+
+    if (!mProjectStart.hold(cmd))
+        handleEngineCommand(cmd);
+}
+
+void NativeEngine::handleEngineCommand(int32_t cmd) {
+    switch (cmd) {
+        case APP_CMD_GAINED_FOCUS:
             jasperengine::Engine::systemFocusChanged(true);
             jasperengine::Engine::systemFocus(true);
             break;
         case APP_CMD_LOST_FOCUS:
-            mHasFocus = false;
-            mState.mHasFocus = appState.mHasFocus = mHasFocus;
             // the fingers and pressed buttons are let go (a notification shade, a call)
             jasperengine::Engine::systemFocusChanged(false);
             jasperengine::Engine::systemFocus(false);
@@ -1692,14 +1748,9 @@ void NativeEngine::handleCommand(int32_t cmd) {
             jasperengine::Engine::systemResume();
             break;
         case APP_CMD_STOP:
-            mIsVisible = false;
             // a stopped game is paused, whatever came between onPause and here (a pause again is
             // nothing); only APP_CMD_RESUME ends it, never a focus gain (Engine::systemFocus)
             jasperengine::Engine::systemPause();
-            break;
-        case APP_CMD_START:
-            // visible again, not resumed: onResume follows
-            mIsVisible = true;
             break;
         case APP_CMD_WINDOW_INSETS_CHANGED:
             // the display cutout or the system bars changed: read in the next doFrame, after the

@@ -86,7 +86,7 @@ const std::vector<std::string>& StreamSchema::knownRootKeys(RootKind kind) {
             "addedTo", "childIndex", "parentRegistryEntity", "prefabRootRegistryEntity", "prefabPath"}},
         // the editor state an older project.yaml held (Workspace::adoptLegacyProjectState) and
         // its build settings (AppSettings, build.yaml) are read too
-        {RootKind::Project, {"formatVersion", "android", "apple", "appleUsesPlayerIdentifier", "application", "assetLabels", "assetsDir", "atmosphereQuality", "foliageQuality", "canvasHeight", "canvasWidth", "changedPropertyDefaults", "sharedScriptModules", "cxxStandard", "debug", "device", "dynamicBatching", "excludedFolders", "export", "foliageDistanceScale", "graphics", "htmlUiGlyphAtlasMiB", "htmlUiImageCacheMiB", "htmlUiMsaaSamples", "htmlUiSdfPrimitives", "htmlUiTransformAwareText", "ignoredLayerCollisions", "input", "ios", "layers", "linux", "loading", "luaDir", "macos", "mesh", "mobilePbrTier", "name", "navigation", "packNativeResources", "palettes", "physics2D", "physics3D", "pixelArt", "playerLogging", "presetManager", "runtimeShaders", "saveFolder", "saveFolderFromName", "savedSearches", "scalingMode", "scenes", "scriptDirs", "shaderCreation", "standalonePrefabs", "startSceneId", "tags", "texture", "textureStrategy", "threading", "titleArt", "versionControl", "versionControlMetadata", "vsync", "web", "windowHeight", "windowIcon", "windowMode", "windowResizable", "windowTitle", "windowWidth", "windows",
+        {RootKind::Project, {"formatVersion", "android", "apple", "appleUsesPlayerIdentifier", "application", "assetLabels", "assetsDir", "atmosphereQuality", "foliageQuality", "canvasHeight", "canvasWidth", "changedPropertyDefaults", "sharedScriptModules", "cxxStandard", "debug", "device", "dynamicBatching", "excludedFolders", "export", "foliageDistanceScale", "graphics", "htmlUiGlyphAtlasMiB", "htmlUiImageCacheMiB", "htmlUiMsaaSamples", "htmlUiSdfPrimitives", "htmlUiTransformAwareText", "ignoredLayerCollisions", "input", "ios", "layers", "linux", "loading", "luaDir", "macos", "mesh", "mobilePbrTier", "name", "notices", "navigation", "packNativeResources", "palettes", "physics2D", "physics3D", "pixelArt", "playerLogging", "presetManager", "runtimeShaders", "saveFolder", "saveFolderFromName", "savedSearches", "scalingMode", "scenes", "scriptDirs", "shaderCreation", "standalonePrefabs", "startSceneId", "tags", "texture", "textureStrategy", "threading", "titleArt", "versionControl", "versionControlMetadata", "vsync", "web", "windowHeight", "windowIcon", "windowMode", "windowResizable", "windowTitle", "windowWidth", "windows",
             "cmakeBuildJobs", "cmakeCCompiler", "cmakeCxxCompiler", "cmakeGenerator", "selectedScene", "tabs", "terrainEditor",
             // upstream's project.yaml blocks (SYNC#4): the editor writes and reads them
             "audio", "physics3DWorld", "playerCrash", "presentation", "shaderGlobals", "uiScale",
@@ -105,7 +105,9 @@ const std::vector<std::string>& StreamSchema::knownRootKeys(RootKind kind) {
             // S102 R15: Build Settings > Engine Library (build.engineLibrary)
             "build",
             // S103 R21: the drop-in native plugins' per-project values
-            "nativePlugins"}},
+            "nativePlugins",
+            // S108 R15: Project Settings > Quality > Shader Cost
+            "shaderCost"}},
         {RootKind::Material, {}},
         {RootKind::PrefabHeader, {"type", "version", "guid", "formerGuids", "labels", "nextEntity", "root", "members", "stripped", "followMaterialFiles", "placement"}},
     };
@@ -717,6 +719,7 @@ const EnumTable<Scaling>& StreamSchema::scalingMode() {
         {Scaling::NATIVE, "native"},
         {Scaling::INTEGER, "integer"},
         {Scaling::INTEGER_EXPAND, "integer_expand"},
+        {Scaling::EXPAND, "expand"},
     }, Scaling::FITWIDTH);
     return table;
 }

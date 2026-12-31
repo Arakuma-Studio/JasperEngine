@@ -3,6 +3,7 @@
 
 #include "util/CppIdentifier.h"
 #include "GameConfig.h"
+#include <algorithm>
 
 #include "DebugSettings.h"
 #include "Exporter.h"
@@ -59,6 +60,12 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
         item.file = "scenes/" + std::to_string(scene.id) + ".jscn";
         project.cook().collectInvolvedScenesForExport(scene.id, item.involved);
         project.cook().collectStartActiveScenesForExport(scene.id, item.active);
+        // (a scene the build leaves out because it cannot be read is no child of one it ships)
+        if (target.scenes) {
+            auto leftOut = [&target](uint32_t id) { return !target.scenes->count(id); };
+            item.involved.erase(std::remove_if(item.involved.begin(), item.involved.end(), leftOut), item.involved.end());
+            item.active.erase(std::remove_if(item.active.begin(), item.active.end(), leftOut), item.active.end());
+        }
         game.scenes.push_back(std::move(item));
     }
     if (!game.findScene(game.startScene) && !game.scenes.empty()) game.startScene = game.scenes.front().id;
@@ -157,6 +164,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.allowedOrientations = player.allowedOrientations;
     game.keepScreenOn = player.keepScreenOn;
     game.pauseOnFocusLoss = player.pauseOnFocusLoss;
+    game.runInBackground = player.runInBackground;
     // the project has String Tables (an export names what it shipped instead)
     if (player.localization) game.localization = "l10n/manifest.json";
     game.allowInsecureHttp = settings.settings().getApplicationSettings().allowInsecureHttp;

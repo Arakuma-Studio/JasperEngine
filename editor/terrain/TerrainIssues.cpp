@@ -102,12 +102,6 @@ std::vector<editor::TerrainIssue> editor::TerrainIssues::check(TerrainComponent&
         add(issues, "collision_resampled", S::Info, "The collider samples " + std::to_string(JoltShapeBuilder::MAX_HEIGHTFIELD_SAMPLES) +
             " per side, fewer than the height map's " + std::to_string(std::min(width, height)) + ".");
     }
-    if (terrain.allowRuntimeEdits){
-        const std::string refusal = terrainRuntimeEditRefusal(terrain);
-        if (!refusal.empty()){
-            add(issues, "runtime_edit_map_too_large", S::Error, "Allow Runtime Edits is on, but " + refusal + ".");
-        }
-    }
 
     for (size_t i = 0; i < terrain.surfaceLayers.size(); i++){
         if (terrain.surfaceLayers[i].colorTexture.empty()){

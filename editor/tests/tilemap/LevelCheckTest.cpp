@@ -394,7 +394,7 @@ TEST_F(LevelCheck, AnEmptyScenePassesEveryDefaultRule) {
     // the Scene Check's rules run by default too (scene-check-presets-build-content R1); empty_objects
     // and reachable only when named
     EXPECT_EQ(ran, (std::vector<std::string>{"references", "fields", "bounds", "coverage", "collision", "seams", "limits",
-                                             "missing_asset", "stacked_duplicates", "zero_scale"}));
+                                             "missing_asset", "stacked_duplicates", "zero_scale", "screen_shapes"}));
     EXPECT_EQ(result.worst(), nullptr);
 }
 

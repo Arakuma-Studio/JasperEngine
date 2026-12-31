@@ -25,7 +25,7 @@ namespace {
 
     struct CheckedFont {
         std::shared_ptr<FontFace> face;
-        std::shared_ptr<pixelart::BitmapFont> bitmap;
+        std::shared_ptr<jasperengine::pixelart::BitmapFont> bitmap;
 
         bool has(uint32_t c) const { return (face && face->hasCodepoint(c)) || (bitmap && bitmap->hasGlyph(c)); }
     };
@@ -33,7 +33,7 @@ namespace {
     CheckedFont openCheckedFont(const fs::path& file) {
         CheckedFont font;
         const std::string path = FileUtils::pathToGenericUtf8(file);
-        if (pixelart::isBitmapFontPath(path)) font.bitmap = pixelart::BitmapFont::load(path);
+        if (jasperengine::pixelart::isBitmapFontPath(path)) font.bitmap = jasperengine::pixelart::BitmapFont::load(path);
         else font.face = FontFace::loadFile(path, 0, nullptr, FontFaceRasterizer::Optional);
         return font;
     }

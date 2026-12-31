@@ -123,6 +123,14 @@ void editor::Exporter::warn(const std::string& code, const std::string& message)
     Out::warning("%s: %s", code.c_str(), message.c_str());
 }
 
+void editor::Exporter::note(const std::string& message) {
+    {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.notes.push_back(message);
+    }
+    Out::info("%s", message.c_str());
+}
+
 void editor::Exporter::warnPrivacy(const std::string& platform, const std::vector<std::string>& warnings) {
     for (const std::string& warning : warnings) {
         const size_t colon = warning.find(": ");
@@ -820,7 +828,7 @@ bool editor::Exporter::cookScenes() {
             setError(error);
             return false;
         }
-        if (!warning.empty()) Out::warning("%s", warning.c_str());
+        if (!warning.empty()) warn("W-TESTS", warning);
     }
     return true;
 }
@@ -833,6 +841,22 @@ uint32_t editor::Exporter::profileStartScene() const {
             if (!scene.filepath.empty() && project->getAssetDatabase().getAssetGuid(scene.filepath) == wanted) return scene.id;
     }
     return profileListedScenes.front();
+}
+
+uint32_t editor::Exporter::chosenStartScene() const {
+    if (const uint32_t start = profileStartScene()) return start;
+    return config.startSceneId != 0 ? config.startSceneId : project->getStartSceneId();
+}
+
+uint32_t editor::Exporter::shippedStartScene() const {
+    const uint32_t chosen = chosenStartScene();
+    uint32_t first = 0;
+    for (const SceneProject& scene : project->getScenes()) {
+        if (!scene.inBuild || !shipsScene(scene.id)) continue;
+        if (scene.id == chosen) return chosen;
+        if (first == 0) first = scene.id;
+    }
+    return first != 0 ? first : chosen;
 }
 
 bool editor::Exporter::writeGameConfig() {
@@ -869,6 +893,8 @@ void editor::Exporter::fillGameConfig(player::PlayerConfig& game) {
     game = cook::makeGameConfig(*project, target);
     // the String Tables writeLocalization shipped (game-ui-localization.md D5)
     game.localization = localizationShipped ? "l10n/manifest.json" : "";
+    // the High shadow filters buildAndSaveShaders cooked for every backend
+    game.highShadowFilters = highShadowsAsked;
     // a shader fork ships at its project-relative path (copyCustomShaderSources): one named relative
     // to the assets directory, as the editor finds it too (ProjectShaders::findShaderFile), is read below it
     const std::string assetsDir = project->getAssetRoots().assetsDir;
@@ -1097,16 +1123,8 @@ bool editor::Exporter::writeContentManifest(bool prebuilt, float progress) {
     manifest.method = prebuilt ? "prebuilt" : "compile";
     manifest.backend = config.graphicBackend.empty() ? getCMakeGraphicBackend(*config.selectedBackends.begin()) : normalizeBackend(config.graphicBackend);
     manifest.allowPlayerMismatch = config.allowPlayerMismatch;
-    // the start scene game.json names (writeGameConfig): the first scene when the project's start
-    // scene is none of its scenes (a project.yaml without startScene)
-    manifest.startScene = config.startSceneId != 0 ? config.startSceneId : project->getStartSceneId();
-    {
-        const std::vector<SceneProject>& scenes = project->getScenes();
-        const bool known = std::any_of(scenes.begin(), scenes.end(), [&](const SceneProject& scene) { return scene.id == manifest.startScene && scene.inBuild; });
-        const auto first = std::find_if(scenes.begin(), scenes.end(), [](const SceneProject& scene) { return scene.inBuild; });
-        if (!known && first != scenes.end()) manifest.startScene = first->id;
-    }
-    if (const uint32_t start = profileStartScene()) manifest.startScene = start;
+    // the start scene game.json names (writeGameConfig)
+    manifest.startScene = shippedStartScene();
     if (buildProfile) manifest.buildProfile = buildProfile->name;
     // the modules the content needs (S34 R3): a player without one of them refuses to start
     manifest.modules = prebuilt ? moduleUsage.list() : compiledModules();
@@ -1565,8 +1583,10 @@ bool editor::Exporter::finalizeAndroid() {
     // what a Gradle project of the game declares (#1133): the code the build ships is in the export
     // folder (cookContent copied it there)
     const fs::path exportRoot = getExportProjectRoot();
+    std::string undeclaredInternet;
     package.permissions = androidManifestPermissions(*project, android, package.debug, exportRoot,
-                                                     {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"});
+                                                     {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"}, true, &undeclaredInternet);
+    if (!undeclaredInternet.empty()) warn("W-ANDROID-INTERNET", undeclaredInternet);
     package.keystore = android.keystorePath.empty() || android.keystorePath.is_absolute() ? android.keystorePath
                                                                                          : project->getProjectPath() / android.keystorePath;
     package.keystoreAlias = android.keystoreAlias;
@@ -1672,7 +1692,7 @@ bool editor::Exporter::finalizeIOS() {
         Out::info("%s", note.c_str());
     }
     std::lock_guard<std::mutex> lock(progressMutex);
-    result.notes = notes;
+    result.notes.insert(result.notes.end(), notes.begin(), notes.end());
     result.artifacts = artifacts;
     result.executable = artifacts.empty() ? xcode.projectDir : artifacts.front();
     return true;

@@ -57,6 +57,14 @@ namespace jasperengine {
         // Windows: the symbols the capture names frames with load beside the watchdog after its
         // first start (a report before that names modules and offsets); true once they have.
         JASPERENGINE_API bool waitForSymbolsForTest(std::chrono::milliseconds timeout);
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+        // POSIX: the two sides of a stack request without the signal between them, to race them while
+        // no watchdog runs. The state a timed-out request leaves (its signal still pending), the
+        // watchdog's side (true: it would send a signal) and the handler's (true: it took the request)
+        JASPERENGINE_API void leaveCaptureSignalPendingForTest();
+        JASPERENGINE_API bool requestCaptureForTest();
+        JASPERENGINE_API bool takeCaptureRequestForTest();
+#endif
     }
 
     namespace memory {

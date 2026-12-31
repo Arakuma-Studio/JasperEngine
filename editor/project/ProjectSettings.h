@@ -52,6 +52,7 @@ namespace jasperengine::editor{
     struct TextureProjectSettings;
     struct TitleArtProjectSettings;   // editor/titleart/TitleArtSettings.h
     struct VoxelProjectSettings;
+    namespace shadercost { struct TargetGpu; }   // editor/shadercost/TargetGpu.h
     enum class BuildPlatform;   // editor/ShippingTypes.h
     enum class ModelFamily : uint8_t;
     enum class TextureFilterMode : uint8_t;
@@ -106,6 +107,8 @@ namespace jasperengine::editor{
         static constexpr unsigned int defaultCanvasWidth = 1280;
         static constexpr unsigned int defaultCanvasHeight = 720;
         static constexpr Scaling defaultScalingMode = Scaling::FITWIDTH;
+        // what a project made now starts with; one without the key keeps the default above
+        static constexpr Scaling newProjectScalingMode = Scaling::EXPAND;
         static constexpr TextureStrategy defaultTextureStrategy = TextureStrategy::NONE;
         static constexpr bool defaultVSyncEnabled = true;
         static constexpr bool defaultDynamicBatching = true;
@@ -474,6 +477,9 @@ namespace jasperengine::editor{
         void setSizeBudgets(const std::vector<SizeBudgetRow>& rows);
         bool isSizeBudgetFail() const;
         void setSizeBudgetFail(bool fail);
+        // Quality > Shader Cost (S108 R15): empty follows the defaults (shadercost::effectiveTargetGpus)
+        const std::vector<shadercost::TargetGpu>& getShaderCostGpus() const;
+        void setShaderCostGpus(const std::vector<shadercost::TargetGpu>& gpus);
         const AssetStrippingSettings& getAssetStripping() const;
         void setAssetStripping(const AssetStrippingSettings& settings);
         const std::vector<DefaultPreset>& getPresetManager() const;

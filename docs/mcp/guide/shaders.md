@@ -317,6 +317,32 @@ A pass may also be a library post-process shader (`list_shaders` type `postproce
 `textures` {uniform: image} and a `scale` (0.1..1, its resolution), and read
 `u_originalSceneTexture` (the scene before the chain) besides `u_sceneColorTexture`.
 
+## Optimise a shader
+
+A shader's cost on phones is measured with `analyze_shader` (tool group `profiling`): static cycles
+per pixel on the project's Mali GPUs, from Arm's Mali Offline Compiler. Cycles are estimates, not
+milliseconds: say so when you report them.
+
+1. **Rank.** `analyze_shader` with a `scene` (or no arguments: the selected one) lists what it draws
+   with, most expensive first. A cheap shader over the whole screen can still cost more than an
+   expensive one on a small object.
+2. **Measure one**: `entity` (and `submesh`), or `shader`. `findings` starts with what to fix first;
+   `next` is the one step to take, or says to stop because the shader is not the problem.
+3. **Fork** the engine's or a library shader (`next` has the `fork_shader` arguments); first turn off
+   the features and maps the material does not need.
+4. **Change one thing**, then analyze the fork again. Keep the change only if `cycles` on `main_gpu`
+   fell and no other GPU got worse; compare `cycles` only between results with the same `basis`.
+   Look at it too (`screenshot` before and after): a cheaper shader that looks different is not done.
+5. **Stop** after three changes without a gain, and report the cycles before and after per GPU.
+
+- `basis: "total"`: the tool could not bound the longest path (a loop with a variable count), so the
+  number adds up all the code. `null` is unknown, never zero.
+- `mediump` is a gain only when the cycles fall. A desktop GPU runs it at 32 bits, so the editor
+  cannot show the precision a phone loses.
+- **The tool is missing**: each user installs it, under Arm's licence. Ask the user to read and
+  accept the licence, and wait for a yes before you run any of the steps the error lists. Never accept
+  it for them.
+
 ## Parameters: the custom block
 
 The one uniform block a fork may add is its own: `u_vs_customParams` in the .vert and/or
