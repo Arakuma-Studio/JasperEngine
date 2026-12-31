@@ -63,6 +63,11 @@ TEST(TextureTypeInference, ComponentSlots){
     EXPECT_TRUE(inferenceHas(inferenceSlots("entity:2/LightComponent.spotMask"), TextureSlot::CpuReadable));
     EXPECT_TRUE(inferenceHas(inferenceSlots("settings/postProcessing.lutTexture", {}, DepEdgeKind::SceneSettings), TextureSlot::CpuReadable));
     EXPECT_TRUE(inferenceHas(inferenceSlots("entity:2/TerrainComponent.blendMaps[0]"), TextureSlot::LinearData));
+    // a terrain's maps end at their border; its layers tile
+    for (const char* map : {"heightMap", "holeMap", "blendMaps[0]", "foliageLayers[3].densityMap"})
+        EXPECT_TRUE(inferenceHas(inferenceSlots(std::string("entity:2/TerrainComponent.") + map), TextureSlot::Bordered)) << map;
+    EXPECT_FALSE(inferenceHas(inferenceSlots("entity:2/TerrainComponent.surfaceLayers[0].texture"), TextureSlot::Bordered));
+    EXPECT_FALSE(inferenceHas(inferenceSlots("entity:4/MeshComponent.submeshes[0].material.baseColorTexture"), TextureSlot::Bordered));
     // terrain layers are read from their source file
     const std::vector<TextureSlot> layer = inferenceSlots("entity:2/TerrainComponent.surfaceLayers[0].normalTexture");
     EXPECT_TRUE(inferenceHas(layer, TextureSlot::Normal));
@@ -309,6 +314,13 @@ TEST(TextureTypeInference, TypeFromUses){
     r = TextureTypeInference::fromUses({U{TextureSlot::LinearData, "h"}, U{TextureSlot::CpuReadable, "h"}}, "height.png");
     EXPECT_TRUE(r.cpuReadable);
     EXPECT_EQ(r.cpuReason, "h");
+    EXPECT_FALSE(r.clampEdges);
+
+    // a map that ends at its border: how it is filtered is decided at each cook, never stored
+    r = TextureTypeInference::fromUses({U{TextureSlot::LinearData, "h"}, U{TextureSlot::Bordered, "h"}}, "height.png");
+    EXPECT_TRUE(r.clampEdges);
+    EXPECT_EQ(YAML::Dump(TextureTypeInference::inferredSettings(r).serialize()),
+              YAML::Dump(TextureTypeInference::inferredSettings(TextureTypeInference::fromUses({U{TextureSlot::LinearData, "h"}}, "height.png")).serialize()));
 
     r = TextureTypeInference::fromUses({U{TextureSlot::Color, "sky"}, U{TextureSlot::Cube, "sky"}}, "sky.png");
     EXPECT_EQ(r.shape, TextureShape::Cube);
