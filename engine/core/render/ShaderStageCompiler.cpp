@@ -3,11 +3,40 @@
 
 #include "render/ShaderStageCompiler.h"
 
+#include <algorithm>
 #include <chrono>
 #include <string>
 #include <utility>
 
 using namespace jasperengine;
+
+namespace {
+
+    struct Running {
+        std::thread::id thread;
+        std::string program;
+    };
+
+    struct WorkState {
+        std::mutex mutex;
+        std::vector<Running> running;           // the first started first
+        uint64_t finished = 0;
+        uint64_t failed = 0;
+    };
+
+    // (kept past the exit: a worker may still compile)
+    WorkState& workState(){
+        static WorkState* state = new WorkState();
+        return *state;
+    }
+
+}
+
+ShaderStageCompiler::Work ShaderStageCompiler::getWork(){
+    WorkState& state = workState();
+    std::lock_guard<std::mutex> lock(state.mutex);
+    return {state.running.size(), state.finished, state.failed, state.running.empty() ? std::string() : state.running.front().program};
+}
 
 void ShaderStageCompiler::start(Compile compileStage, ShaderBinaryCache* binaryCache, Save saveStage){
     std::lock_guard<std::mutex> lock(mutex);
@@ -44,15 +73,26 @@ ShaderStageCompiler::Result ShaderStageCompiler::get(const Stage& stage, bool ag
         }
     }
     if (!result.code){
-        const std::string source(stage.source), entryPoint(stage.entry), target(stage.target);
+        const std::string source(stage.source), entryPoint(stage.entry), target(stage.target), program(stage.program);
+        const std::thread::id self = std::this_thread::get_id();
+        WorkState& work = workState();
         {
             std::lock_guard<std::mutex> lock(mutex);
             if (abandoned)
                 return {};
-            compiling.insert(std::this_thread::get_id());
+            compiling.insert(self);
+            std::lock_guard<std::mutex> workLock(work.mutex);
+            work.running.push_back({self, program});
         }
-        std::vector<uint8_t> data = compile({source, entryPoint, target});
+        std::vector<uint8_t> data = compile({source, entryPoint, target, program});
         returned();
+        {
+            std::lock_guard<std::mutex> lock(work.mutex);
+            work.running.erase(std::find_if(work.running.begin(), work.running.end(), [self](const Running& one){ return one.thread == self; }));
+            work.finished++;
+            if (data.empty())
+                work.failed++;
+        }
         if (!data.empty()){
             result.code = std::make_shared<const std::vector<uint8_t>>(std::move(data));
             if (cache && save)
@@ -84,6 +124,10 @@ std::vector<std::thread::id> ShaderStageCompiler::abandon(){
         std::lock_guard<std::mutex> lock(mutex);
         abandoned = true;
         threads.assign(compiling.begin(), compiling.end());
+        WorkState& work = workState();
+        std::lock_guard<std::mutex> workLock(work.mutex);
+        work.running.erase(std::remove_if(work.running.begin(), work.running.end(), [this](const Running& one){ return compiling.count(one.thread) > 0; }),
+                           work.running.end());
     }
     ready.notify_all();
     return threads;

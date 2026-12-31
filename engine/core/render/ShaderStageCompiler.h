@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <set>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -31,6 +32,8 @@ namespace jasperengine {
             std::string_view source;
             std::string_view entry;
             std::string_view target;    // (each ends with a zero in the string it is a view of)
+            // the program's, for getWork(); no part of what decides the bytecode
+            std::string_view program = {};
         };
         using Bytecode = std::shared_ptr<const std::vector<uint8_t>>;
         struct Result {
@@ -55,12 +58,22 @@ namespace jasperengine {
 
         // The process ends, and a running compile cannot be interrupted: the threads in the compiler,
         // which are not to be joined. They stay in returned() until the process is gone: they touch this
-        // object (never destroyed) and their own copies of the source. No other compile starts, and who
-        // waits for one gets nothing
+        // object (never destroyed) and their own copies of the source. No other compile starts, who
+        // waits for one gets nothing, and getWork() counts them no more
         std::vector<std::thread::id> abandon();
 
         // drops the bytecode kept for the programs that share it (nothing is being created)
         void forget();
+
+        // What this process's compilers do now (not what the cache gives): a scene's load waits for it
+        // and a player shows it (SceneManager, ShaderLoadingBar.h). Any thread
+        struct Work {
+            size_t running = 0;
+            uint64_t finished = 0;      // since the start, the failed ones included
+            uint64_t failed = 0;
+            std::string longest;        // the program of the one that runs for the longest time
+        };
+        static Work getWork();
 
     private:
         struct Entry {

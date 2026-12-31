@@ -544,7 +544,8 @@ namespace {
                 // (an export made on Windows ships the bytecode)
                 if (!function.source || function.bytecode.ptr)
                     continue;
-                results[i] = s.stages.get({function.source, function.entry ? function.entry : "main", function.d3d11_target ? function.d3d11_target : ""}, again);
+                results[i] = s.stages.get({function.source, function.entry ? function.entry : "main", function.d3d11_target ? function.d3d11_target : "",
+                                           desc.label ? desc.label : ""}, again);
                 if (!results[i].code)
                     return SG_RESOURCESTATE_FAILED;
                 (results[i].cached ? cached : compiled) = true;

@@ -306,6 +306,7 @@ TEST(ShaderStageCompiler, AProcessThatEndsDoesNotWaitForTheCompiler){
         return code;
     }, nullptr, [&left](const ShaderCacheKey&, const ShaderStageCompiler::Bytecode&){ left.saves++; });
 
+    const ShaderStageCompiler::Work before = ShaderStageCompiler::getWork();
     std::thread compiler([&left]{ left.stages.get({"large", "main", "ps_5_0"}); left.gone++; });
     while (left.compiles.load() < 1)
         std::this_thread::yield();
@@ -318,6 +319,7 @@ TEST(ShaderStageCompiler, AProcessThatEndsDoesNotWaitForTheCompiler){
     EXPECT_FALSE(left.waiterGotCode.load());
     EXPECT_FALSE(left.stages.get({"another", "main", "ps_5_0"}).code) << "no compile starts any more";
     EXPECT_EQ(left.compiles.load(), 1);
+    EXPECT_EQ(ShaderStageCompiler::getWork().running, before.running) << "a load would go on waiting for it";
 
     // the compiler comes back after all, before the process is gone
     left.release.set_value();
@@ -326,6 +328,7 @@ TEST(ShaderStageCompiler, AProcessThatEndsDoesNotWaitForTheCompiler){
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
     EXPECT_EQ(left.gone.load(), 0) << "the thread left behind went on";
     EXPECT_EQ(left.saves.load(), 0);
+    EXPECT_EQ(ShaderStageCompiler::getWork().finished, before.finished);
 }
 
 TEST(ShaderStageCompiler, ALaterRunReadsWhatThisOneCompiled){
