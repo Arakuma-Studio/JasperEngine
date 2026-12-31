@@ -70,6 +70,7 @@
 #include "EditorHost.h"
 #include "Generator.h"
 #include "Out.h"
+#include "ProjectNotices.h"
 #include "App.h"
 #include "util/Sha256.h"
 #include "Stream.h"
@@ -3245,7 +3246,8 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 }
             }
             const std::vector<std::string> targets = exportPlatformNames();
-            if (project->settings().getLinuxTouch() == LinuxTouch::NotChosen && std::find(targets.begin(), targets.end(), "linux") != targets.end())
+            // (once per project: from then on its notice stays open, or was answered)
+            if (std::find(targets.begin(), targets.end(), "linux") != targets.end() && project->getNotices().raise(*project, "linux-touch"))
                 note("On a Linux touch screen the first finger is the mouse in this game and the others do nothing: choose Touches (as on "
                      "Windows) or Mouse Click in Project Settings > Input > Touch Screens on Linux (input.linux_touch)");
             // the UI on other screens than the canvas's shape; after the cook, which reads the layouts it

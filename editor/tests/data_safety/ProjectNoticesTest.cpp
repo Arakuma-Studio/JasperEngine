@@ -13,6 +13,7 @@
 #include "command/CommandHistory.h"
 #include "device/DeviceSettings.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectSettingsTypes.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 
@@ -339,6 +340,33 @@ TEST_F(ProjectNoticesTest, DragThresholdUntilSomebodyChooses) {
     Project off;
     ASSERT_TRUE(off.loadProject(dir.path(), false));
     EXPECT_TRUE(shown(off).empty()) << "Off that somebody chose";
+}
+
+// Project Settings > Input > Touch Screens on Linux: an export that serves Linux raises it once
+TEST_F(ProjectNoticesTest, LinuxTouchOnceAndUntilSomebodyChooses) {
+    writeProject("formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Penguin\n" + DRAG_CHOSEN);
+    const Ids touch{"linux-touch"};
+    {
+        Project project;
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        EXPECT_TRUE(shown(project).empty()) << "a load never raises it";
+        EXPECT_TRUE(project.getNotices().raise(project, touch[0]));
+        EXPECT_FALSE(project.getNotices().raise(project, touch[0])) << "the next export says nothing";
+        ASSERT_TRUE(project.saveProjectFile());
+    }
+    Project project;
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
+    EXPECT_EQ(shown(project), touch);
+    EXPECT_FALSE(project.getNotices().raise(project, touch[0])) << "nor after the project was opened again";
+    ASSERT_TRUE(project.getNotices().restore(project, touch[0]));
+    EXPECT_EQ(project.settings().getLinuxTouch(), LinuxTouch::Touches);
+    EXPECT_TRUE(shown(project).empty());
+    project.getProjectCommandHistory()->undo();
+    EXPECT_EQ(project.settings().getLinuxTouch(), LinuxTouch::NotChosen);
+    EXPECT_EQ(shown(project), touch) << "undone: not answered";
+    project.settings().setLinuxTouch(LinuxTouch::MouseClick);
+    EXPECT_TRUE(shown(project).empty()) << "the click that somebody chose is an answer";
+    EXPECT_FALSE(project.getNotices().raise(project, touch[0]));
 }
 
 // Another feature's notice: its own format, what it stores and its button; one this editor does not know

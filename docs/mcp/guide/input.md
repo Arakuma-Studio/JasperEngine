@@ -84,8 +84,8 @@ local held = fingerId and Input.getTouchById(fingerId)   -- never index Input.to
   macOS has no touch screens.
 - Linux builds: Project Settings > Input > Touch Screens on Linux (`input.linux_touch`): `touches` (new
   projects: every finger, as on Windows) or `mouse_click` (the first finger is the mouse, the others
-  nothing, `touchSupported` false). A project that chose neither keeps the mouse click, and its Linux export says so
-  in a note. A game that only listens to the mouse needs `mouse_click`, or
+  nothing, `touchSupported` false). A project that chose neither keeps the mouse click, and its first Linux export says so
+  in a note and opens a notice. A game that only listens to the mouse needs `mouse_click`, or
   `Engine.callMouseInTouchEvent = true` (which serves Windows and phones too).
 
 ## Accelerometer
