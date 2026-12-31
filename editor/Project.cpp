@@ -2655,7 +2655,8 @@ uint32_t editor::ProjectCook::getTerrainTiersOf(const EntityRegistry& registry){
 }
 
 uint32_t editor::ProjectCook::getShippedTerrainTiers() const{
-    if (impl->shipAllTerrainTiers || facade().shaders().scriptsMention("setTerrainQuality") || facade().shaders().scriptsMention("terrainQuality")){
+    // setTerrainQuality and terrainQuality, and TerrainQualitySetting: what a C++ script gives a Terrain's own Quality
+    if (impl->shipAllTerrainTiers || facade().shaders().scriptsMention("errainQuality")){
         return terraincore::TERRAIN_ALL_TIERS;
     }
     std::vector<int> platforms;

@@ -354,7 +354,7 @@ layers stay raw there, TF:577-579). Each costs nothing when off.
   upload uses its reflected size.
 - **R34 No runtime compiler.** The collector reaches every variant a player can ask for:
   - Tiers of an export = the project's tiers of its target platforms, plus any component `quality`, plus all three if a
-    script mentions `setTerrainQuality` or `terrainQuality`, or **Ship All Terrain Tiers** is on.
+    script (Lua or C++) mentions `setTerrainQuality`, `terrainQuality` or `TerrainQualitySetting`, or **Ship All Terrain Tiers** is on.
   - A terrain ships `Thl` when it has a hole map or a Voxel Volume attached to it with `terrainCut = Automatic` (T6 R40). The rule is T3's; if T3
     lands before T6, T6 adds the second clause and AC10's case in this form.
   - `MeshShaderEnvironment` gains `terrainTier`, included in `environmentBits` (`ShaderVariantCollector.cpp:214-218`).
