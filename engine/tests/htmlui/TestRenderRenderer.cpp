@@ -910,7 +910,7 @@ TEST_F(RenderRendererGpu, DocumentsAppearWholeWithTheScenesUI){
         const bool paced = pace != Pace::NO_BUDGET;
         SCOPED_TRACE(!paced ? "no budget" : pace == Pace::ONE_IMAGE_A_FRAME ? "one image a frame" : "the time a scene's first UI has");
         // (a device so slow that one upload takes that time, or one fast enough for all of them)
-        SokolCmdQueue::set_first_ui_upload_ms(pace == Pace::ONE_IMAGE_A_FRAME ? 1e-6 : 1e9);
+        SokolCmdQueue::set_first_ui_upload_ms(pace == Pace::ONE_IMAGE_A_FRAME ? 0.0 : 1e9);
         HtmlUIImageCache::get().clear();
         {
             // the UI programs first, and a frame: the engine's first applies the device tier's budget

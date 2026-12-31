@@ -124,7 +124,7 @@ namespace {
     public:
         SlowUploads(): frameMs(SokolCmdQueue::get_frame_upload_ms()), firstUIMs(SokolCmdQueue::get_first_ui_upload_ms()){
             SokolCmdQueue::set_frame_upload_ms(1e-6);
-            SokolCmdQueue::set_first_ui_upload_ms(1e-6);
+            SokolCmdQueue::set_first_ui_upload_ms(0.0);
         }
         ~SlowUploads(){
             SokolCmdQueue::set_frame_upload_ms(frameMs);
@@ -138,7 +138,7 @@ namespace {
     class FirstUITime {
     public:
         enum class Time { ALL, ONE_IMAGE };
-        explicit FirstUITime(Time time){ SokolCmdQueue::set_first_ui_upload_ms(time == Time::ALL ? 1e9 : 1e-6); }
+        explicit FirstUITime(Time time){ SokolCmdQueue::set_first_ui_upload_ms(time == Time::ALL ? 1e9 : 0.0); }
         ~FirstUITime(){ SokolCmdQueue::set_first_ui_upload_ms(SokolCmdQueue::FIRST_UI_UPLOAD_MS); }
     };
 
@@ -600,6 +600,23 @@ TEST(UploadBudgetGpu, TheUIASceneStartsWithComesInFewerFrames){
         test::GpuEnvironment::drawFrames(1);
     }
     EXPECT_EQ(made, 3);
+}
+
+// A driver may wait for the GPU's last frame in one of a frame's uploads: the frame has that wait anyway, so the first
+// UI's others still go in it. In play such a frame uploads no more
+TEST(UploadBudgetGpu, OneLongUploadDoesNotSpreadTheFirstUI){
+    JASPER_REQUIRE_GPU();
+    for (const bool firstUI : {true, false}){
+        SCOPED_TRACE(firstUI ? "the first UI" : "in play");
+        test::GpuEnvironment::drawFrames(1);
+        const SystemRender::FirstUIUploads scope(firstUI);
+        ASSERT_TRUE(SystemRender::takeFrameUploadBudget(4));
+        SokolCmdQueue::add_frame_upload_ms(SokolCmdQueue::FIRST_UI_UPLOAD_MS * 4.0);
+        EXPECT_EQ(SystemRender::takeFrameUploadBudget(4), firstUI);
+        SokolCmdQueue::add_frame_upload_ms(SokolCmdQueue::FIRST_UI_UPLOAD_MS);
+        EXPECT_FALSE(SystemRender::takeFrameUploadBudget(4)) << "its time has no end";
+    }
+    test::GpuEnvironment::drawFrames(1);
 }
 
 // ...and once it is drawn the budget is the one of every frame again

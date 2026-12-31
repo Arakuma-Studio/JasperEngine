@@ -242,6 +242,8 @@ components (Async Loading off) and HTML UI documents load for up to 250 ms a fra
 bytes, until that UI is drawn; a document also gets the images it was drawn without, because they were
 still being decoded, that way. Nothing else gets more: the rest of the scene keeps to the
 budget, as does all that is shown later, and a pause ends it. Each scene has it for its own UI alone.
+The longest upload of a frame does not count against the 250 ms: some drivers wait in it for what the
+GPU still draws, and the frame has that wait whether it uploads more or not.
 
 A frame can exceed the budget, in bytes and in time, by one upload: the main thread's first of a
 frame always goes, also after the queue used the frame's budget, and an upload or a decode that

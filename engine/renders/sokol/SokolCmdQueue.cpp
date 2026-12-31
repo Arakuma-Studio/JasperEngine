@@ -45,6 +45,7 @@ std::atomic<uint64_t> SokolCmdQueue::m_last_frame_bytes = 0;
 std::atomic<uint64_t> SokolCmdQueue::m_frame_upload_bytes = 0;
 double SokolCmdQueue::m_frame_upload_ms = 0.0;
 double SokolCmdQueue::m_frame_queue_ms = 0.0;
+double SokolCmdQueue::m_frame_longest_ms = 0.0;
 double SokolCmdQueue::m_frame_upload_limit_ms = SokolCmdQueue::FRAME_UPLOAD_MS;
 double SokolCmdQueue::m_first_ui_limit_ms = SokolCmdQueue::FIRST_UI_UPLOAD_MS;
 bool SokolCmdQueue::m_first_ui_uploads = false;
@@ -425,6 +426,7 @@ void SokolCmdQueue::begin_frame_uploads()
 	m_frame_upload_bytes.store(0, std::memory_order_relaxed);
 	m_frame_upload_ms = 0.0;
 	m_frame_queue_ms = 0.0;
+	m_frame_longest_ms = 0.0;
 	m_frame_upload_main = false;
 	m_frame_upload_full = false;
 	m_frame_upload_commit = SystemRender::getFrameCount();
@@ -452,11 +454,13 @@ bool SokolCmdQueue::has_frame_upload_time()
 void SokolCmdQueue::add_frame_upload_ms(double ms)
 {
 	m_frame_upload_ms += ms;
+	m_frame_longest_ms = std::max(m_frame_longest_ms, ms);
 }
 
 bool SokolCmdQueue::frame_upload_time_spent()
 {
-	return m_frame_upload_ms >= (m_first_ui_uploads ? m_first_ui_limit_ms : m_frame_upload_limit_ms) && Engine::getFixedDeltatime() <= 0.0;
+	const bool spent = m_first_ui_uploads ? m_frame_upload_ms - m_frame_longest_ms >= m_first_ui_limit_ms : m_frame_upload_ms >= m_frame_upload_limit_ms;
+	return spent && Engine::getFixedDeltatime() <= 0.0;
 }
 
 SokolRenderCommand& SokolCmdQueue::push_command(SokolRenderCommand::TYPE::ENUM type)

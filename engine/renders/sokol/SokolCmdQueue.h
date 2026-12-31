@@ -247,7 +247,9 @@ namespace jasperengine {
 		static constexpr double FRAME_UPLOAD_MS = 50.0;
 		// ...and here, whatever their bytes, for the UI a scene starts with (SystemRender::FirstUIUploads):
 		// until it is there nothing useful is on screen, and in the budget of a frame of play a menu of
-		// large images comes that many frames later. Far below the 5 s Android gives a game to answer
+		// large images comes that many frames later. Far below the 5 s Android gives a game to answer.
+		// The longest upload of the frame does not count: where the driver waits for the GPU's last
+		// frame in it, the swap would have waited as long, and to stop there gives the rest that wait too
 		static constexpr double FIRST_UI_UPLOAD_MS = 250.0;
 		static void set_first_ui_uploads(bool on) { m_first_ui_uploads = on; }
 		static bool is_first_ui_uploads() { return m_first_ui_uploads; }
@@ -316,6 +318,7 @@ namespace jasperengine {
 		static double m_frame_upload_ms;
 		// the queue's part of it, and whether the main thread made an upload of its own
 		static double m_frame_queue_ms;
+		static double m_frame_longest_ms;
 		static bool m_frame_upload_main;
 		static double m_frame_upload_limit_ms;
 		static double m_first_ui_limit_ms;
