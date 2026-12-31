@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <numeric>
 
@@ -67,6 +68,13 @@ namespace {
         std::string out;
         for (char c : text) out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         return out;
+    }
+
+    // a limit nobody could mean is a typing error
+    constexpr double kMostCycles = 1e6;
+
+    bool validLimit(double cycles) {
+        return std::isfinite(cycles) && cycles >= 0.0 && cycles <= kMostCycles;
     }
 
     size_t editDistance(const std::string& a, const std::string& b) {
@@ -169,11 +177,26 @@ std::string unknownCoreError(const std::string& name, const std::vector<std::str
     return text;
 }
 
+const char* budgetActionName(BudgetAction action) {
+    switch (action) {
+        case BudgetAction::Off: return "off";
+        case BudgetAction::Warn: return "warn";
+        case BudgetAction::Fail: return "fail";
+    }
+    return "off";
+}
+
+BudgetAction budgetActionFromName(const std::string& name) {
+    return name == "warn" ? BudgetAction::Warn : name == "fail" ? BudgetAction::Fail : BudgetAction::Off;
+}
+
 json toJson(const std::vector<TargetGpu>& gpus) {
     json list = json::array();
     for (const TargetGpu& gpu : gpus) {
         json item = {{"core", gpu.core}};
         if (gpu.main) item["main"] = true;
+        if (gpu.maxShaderCycles > 0.0) item["max_shader_cycles"] = gpu.maxShaderCycles;
+        if (gpu.maxFrameCycles > 0.0) item["max_frame_cycles"] = gpu.maxFrameCycles;
         list.push_back(std::move(item));
     }
     return list;
@@ -183,7 +206,7 @@ bool fromJson(const json& value, const std::vector<std::string>& cores, const st
               std::string& error) {
     gpus.clear();
     if (!value.is_array() || value.empty() || value.size() > kMaxTargetGpus) {
-        error = "must be a list of 1 to 8 {core, main}, for example [{\"core\": \"Mali-G57\", \"main\": true}]; null for the defaults";
+        error = "must be a list of 1 to 8 {core, main, max_shader_cycles, max_frame_cycles}, for example [{\"core\": \"Mali-G57\", \"main\": true}]; null for the defaults";
         return false;
     }
     int mains = 0;
@@ -196,8 +219,11 @@ bool fromJson(const json& value, const std::vector<std::string>& cores, const st
             for (const auto& [key, field] : item.items()) {
                 if (key == "core" && field.is_string()) name = field.get<std::string>();
                 else if (key == "main" && field.is_boolean()) gpu.main = field.get<bool>();
+                else if (key == "max_shader_cycles" && field.is_number() && validLimit(field.get<double>())) gpu.maxShaderCycles = field.get<double>();
+                else if (key == "max_frame_cycles" && field.is_number() && validLimit(field.get<double>())) gpu.maxFrameCycles = field.get<double>();
                 else {
-                    error = "\"" + key + "\": an entry is {core: a GPU name, main: true or false}";
+                    error = "\"" + key + "\": an entry is {core: a GPU name, main: true or false, max_shader_cycles and max_frame_cycles: "
+                            "0 (no limit) to 1000000}";
                     return false;
                 }
             }
@@ -230,16 +256,20 @@ bool fromJson(const json& value, const std::vector<std::string>& cores, const st
     return true;
 }
 
-YAML::Node encodeShaderCostSettings(const std::vector<TargetGpu>& gpus) {
+YAML::Node encodeShaderCostSettings(const std::vector<TargetGpu>& gpus, BudgetAction action) {
+    YAML::Node node;
+    if (action != BudgetAction::Off) node["buildAction"] = budgetActionName(action);
+    if (gpus.empty()) return node;
     YAML::Node list(YAML::NodeType::Sequence);
     for (const TargetGpu& gpu : gpus) {
         YAML::Node row(YAML::NodeType::Map);
         row.SetStyle(YAML::EmitterStyle::Flow);
         row["core"] = gpu.core;
         if (gpu.main) row["main"] = true;
+        if (gpu.maxShaderCycles > 0.0) row["maxShaderCycles"] = gpu.maxShaderCycles;
+        if (gpu.maxFrameCycles > 0.0) row["maxFrameCycles"] = gpu.maxFrameCycles;
         list.push_back(row);
     }
-    YAML::Node node(YAML::NodeType::Map);
     node["gpus"] = list;
     return node;
 }
@@ -257,10 +287,19 @@ std::vector<TargetGpu> decodeShaderCostSettings(const YAML::Node& node) {
         if (gpu.core.empty() || std::any_of(gpus.begin(), gpus.end(), [&](const TargetGpu& g) { return g.core == gpu.core; })) continue;
         gpu.main = !hasMain && row["main"] && row["main"].IsScalar() && row["main"].as<bool>(false);
         hasMain = hasMain || gpu.main;
+        for (const auto& [key, limit] : {std::pair<const char*, double*>{"maxShaderCycles", &gpu.maxShaderCycles}, {"maxFrameCycles", &gpu.maxFrameCycles}}) {
+            const double cycles = row[key] && row[key].IsScalar() ? row[key].as<double>(0.0) : 0.0;
+            *limit = validLimit(cycles) ? cycles : 0.0;
+        }
         gpus.push_back(std::move(gpu));
     }
     if (!gpus.empty() && !hasMain) gpus.front().main = true;
     return gpus;
+}
+
+BudgetAction decodeShaderCostBuildAction(const YAML::Node& node) {
+    if (!node || !node.IsMap() || !node["buildAction"] || !node["buildAction"].IsScalar()) return BudgetAction::Off;
+    return budgetActionFromName(node["buildAction"].as<std::string>());
 }
 
 }
