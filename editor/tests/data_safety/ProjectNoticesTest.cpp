@@ -387,7 +387,7 @@ TEST_F(ProjectNoticesTest, ACharacterDrawnOnTheStepsAmongSmoothBodies) {
             << "sceneType: scene_3d\nmainCamera: 0\nentities:\n  - type: Entity\n    entity: 1001\n    name: Player\n    components:\n"
                "      transform:\n        position: [0, 0, 0]\n      charactercontroller:\n        radius: 0.5\n" << controller;
     };
-    const std::string noScene = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Judder\n";
+    const std::string noScene = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Judder\n" + ASYNC_LOADING;
     writeProject(noScene);
     const auto shownWith = [&](const std::string& settings, const std::string& controller) {
         writeScene(settings, controller);
