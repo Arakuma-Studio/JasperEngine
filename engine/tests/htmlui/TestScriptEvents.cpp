@@ -7,6 +7,7 @@
 
 #include "TestScriptCommon.h"
 
+#include "HtmlUIClock.h"
 #include "Input.h"
 
 #include <RmlUi/Core/Context.h>
@@ -73,6 +74,130 @@ TEST_F(ScriptEventTest, EventInvalidAfterDispatch){
     EXPECT_FALSE(kept.getTarget().isValid());
     EXPECT_EQ(kept.getEventPhase(), 0);
     kept.preventDefault();   // harmless
+}
+
+// A listener destroys the target of its event: until the event is over, it and the listeners after it read the target as
+// it was, out of the document. They read freed memory once, or the element that had taken its place; and where nothing
+// else watched the target, its observer block went back to RmlUi's pool twice, so elements made later shared one block.
+TEST_F(ScriptEventTest, TheTargetIsReadableAfterAListenerDestroyedIt){
+    enum class Action { Clear, Rebuild, Load };
+    // (RmlUi keeps plain elements in a pool of its own; an img is on the heap; a text right in a flex container can be hit)
+    const std::string markups[] = {"<div class=\"item\" id=\"i1\">one</div>",
+                                   "<img class=\"item\" id=\"i1\" style=\"display: block; width: 60px;\"/>",
+                                   "<div class=\"item\" id=\"i1\" style=\"display: flex;\">flex text</div>"};
+    const char* const names[] = {"div", "img", "flex"};
+    const UIRect rect = document->getElementById("i1").getBoundingClientRect();
+    const int x = (int)(rect.x + 5), y = (int)(rect.y + rect.height / 2);
+    Rml::PointerInput finger;
+    finger.id = 5;
+    finger.type = Rml::PointerType::Touch;
+    finger.position = Rml::Vector2f((float)x, (float)y);
+
+    for (const std::string event : {"click", "mousedown", "mouseup", "mousemove", "pointerdown", "pointerup", "touch click", "touch pointerdown",
+                                    "touch pointerup", "wheel", "transitionend"}){
+        for (const std::string& markup : markups){
+            const std::string kind = names[&markup - markups];
+            for (const Action action : {Action::Rebuild, Action::Clear, Action::Load}){
+                SCOPED_TRACE(event + " on " + kind + ", action " + std::to_string((int)action));
+                const bool touch = event.rfind("touch ", 0) == 0;
+                const std::string type = touch ? event.substr(6) : event;
+                UIElement list = document->getElementById("list");
+                list.setInnerHTML(markup);
+                context()->ProcessMouseMove(x, y + 100, 0);
+                update();
+
+                int calls = 0, reads = 0;
+                std::string id, tag;
+                UIElement before, kept;
+                const uint64_t destroys = list.addEventListener(type, [&](UIEvent& e){
+                    if (++calls > 1)
+                        return;
+                    before = e.getTarget();
+                    ASSERT_TRUE(before.isValid());
+                    id = before.getId();
+                    tag = before.getTagName();
+                    if (action == Action::Load)
+                        document->load("ecs/basic.rml");
+                    else
+                        list.setInnerHTML(action == Action::Rebuild ? markup : "");
+                    EXPECT_FALSE(before.isValid());
+                });
+                // a second listener of the same element, and one further up
+                auto read = [&](UIEvent& e){
+                    if (calls != 1)
+                        return;
+                    reads++;
+                    kept = e.getTarget();
+                    EXPECT_TRUE(kept.isValid());
+                    EXPECT_EQ(kept.getId(), id);
+                    EXPECT_EQ(kept.getTagName(), tag);
+                    EXPECT_EQ(kept.closest(".item").getId(), "i1");
+                    EXPECT_FALSE(kept.closest("#list").isValid());
+                    EXPECT_FALSE(list.contains(kept));
+                    EXPECT_FALSE(kept == document->getElementById("i1"));
+                    EXPECT_TRUE(e.getCurrentTarget().isValid());
+                };
+                const uint64_t second = list.addEventListener(type, read);
+                const uint64_t above = document->getElementById("outer").addEventListener(type, read);
+
+                if (touch){
+                    context()->ProcessPointerDown(finger);
+                    context()->ProcessPointerUp(finger);
+                }else if (type == "transitionend"){
+                    const double started = HtmlUIClock::now();
+                    document->getElementById("i1").setStyle("transition", "opacity 0.1s linear");
+                    update();
+                    document->getElementById("i1").setStyle("opacity", "0.5");
+                    for (int i = 1; i <= 20 && calls == 0; i++){
+                        HtmlUIClock::setFixedTime(started + 0.05 * i);
+                        update();
+                    }
+                    HtmlUIClock::setFixedTime(std::nullopt);
+                }else{
+                    context()->ProcessMouseMove(x, y, 0);
+                    if (type == "wheel")
+                        context()->ProcessMouseWheel(Rml::Vector2f(0, 1), 0);
+                    context()->ProcessMouseButtonDown(0, 0);
+                    context()->ProcessMouseButtonUp(0, 0);
+                }
+                EXPECT_GE(calls, 1);
+                EXPECT_EQ(reads, action == Action::Load ? 0 : 2);
+                EXPECT_FALSE(kept.isValid());
+
+                // each element has a block of its own
+                std::vector<UIElement> made;
+                for (int i = 0; i < 6; i++){
+                    made.push_back(document->createElement("p"));
+                    made.back().setId("made" + std::to_string(i));
+                }
+                for (int i = 0; i < 6; i++)
+                    EXPECT_EQ(made[i].getId(), "made" + std::to_string(i));
+
+                if (action == Action::Load){
+                    ASSERT_TRUE(document->load(documentFile()));
+                    update();
+                }else{
+                    document->getElementById("outer").removeEventListener(above);
+                    list.removeEventListener(destroys);
+                    list.removeEventListener(second);
+                }
+            }
+        }
+    }
+}
+
+// ... and the wheel has nothing to scroll then
+TEST_F(ScriptEventTest, AWheelListenerDestroysTheHoveredElement){
+    UIElement list = document->getElementById("list");
+    const UIRect rect = document->getElementById("i1").getBoundingClientRect();
+    context()->ProcessMouseMove((int)(rect.x + 5), (int)(rect.y + 5), 0);
+    int calls = 0;
+    list.addEventListener("wheel", [&](UIEvent&){
+        calls++;
+        list.setInnerHTML("");
+    });
+    EXPECT_TRUE(context()->ProcessMouseWheel(Rml::Vector2f(0, 1), 0));
+    EXPECT_EQ(calls, 1);
 }
 
 TEST_F(ScriptEventTest, MouseFields){

@@ -123,6 +123,9 @@ Context::~Context()
 
 	cursor_proxy.reset();
 
+	// Fork (FX-EVENT): a listener destroys the context of its own event: nothing of it may outlive the render manager.
+	ElementReleaseDeferral::ReleaseAll(this);
+
 	instancer = nullptr;
 }
 
@@ -962,6 +965,9 @@ bool Context::ProcessMouseWheel(Vector2f wheel_delta, int key_modifier_state)
 	// Dispatch a mouse scroll event, this gives elements an opportunity to block scrolling from being performed.
 	if (!hover->DispatchEvent(EventId::Mousescroll, scroll_parameters))
 		return false;
+	// Fork (FX-EVENT): a listener destroyed the hovered element, there is nothing to scroll.
+	if (!hover)
+		return true;
 
 	const float unit_scroll_length = UNIT_SCROLL_LENGTH * density_independent_pixel_ratio;
 	const Vector2f scroll_length = wheel_delta * unit_scroll_length;
