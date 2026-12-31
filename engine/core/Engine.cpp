@@ -4258,7 +4258,7 @@ void Engine::applyFramePacing(){
     // the device tier's and the thermal response's cap on the game's rate (QualityResolver)
     framePacing = PlatformRules::computeFramePacing(getPlatform(), QualityResolver::targetFrameRate(targetFrameRate), vSyncCount,
                                                     system.getMaxRefreshRate(), system.getMaxSwapInterval(),
-                                                    system.canDisableVSync());
+                                                    system.canDisableVSync(), QualityResolver::frameRateCap());
     // (mobileFps: phones only) once for each rate asked for
     static int toldRate = 0;
     const int asked = QualityResolver::targetFrameRate(targetFrameRate);

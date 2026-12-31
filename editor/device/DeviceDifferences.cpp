@@ -149,7 +149,8 @@ namespace {
     std::string frameRateText(const DeviceRowContext& c) {
         const int wanted = QualityResolver::targetFrameRate(c.settings.targetFrameRate);
         // a display too fast to be the limit
-        const FramePacing pacing = PlatformRules::computeFramePacing(c.platform, wanted, c.settings.vSync ? 1 : 0, 100000.0, 1, true);
+        const FramePacing pacing = PlatformRules::computeFramePacing(c.platform, wanted, c.settings.vSync ? 1 : 0, 100000.0, 1, true,
+                                                                    QualityResolver::frameRateCap());
         if (c.group == DevicePlatformGroup::Mobile) return "At most " + std::to_string(pacing.mobileFps) + " fps";
         if (pacing.limiterFps > 0.0) return "At most " + std::to_string((int)std::lround(pacing.limiterFps)) + " fps";
         return pacing.swapInterval == 0 ? "No limit" : "The display's";
@@ -322,7 +323,7 @@ namespace {
             {"title_budget", "Title Drawing per Frame", "Animated titles update less often", Kind::Speed,
              [](const DeviceRowContext& c) { return titleGroupText(c.settings.titleBudget, c.group, " ms"); },
              [](const DeviceRowContext&) { return std::string("title_art.frame_budget_ms"); }, ""},
-            {"thermal_response", "Thermal Response", "A hot device renders at a lower resolution and frame rate", Kind::Speed,
+            {"thermal_response", "Thermal Response", "A hot device lowers its resolution, frame rate or effects", Kind::Speed,
              [](const DeviceRowContext& c) { return std::string(QualityResolver::getSettings().thermalResponse[c.groupIndex()] ? "On" : "Off"); },
              [](const DeviceRowContext& c) { return groupKey("quality.thermal_response.", c); }, "Choose a Thermal State in the Game view's Tier menu"},
         };

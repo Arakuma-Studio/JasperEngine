@@ -99,10 +99,15 @@ something missing.
   only when its scenes, Build Settings > Shaders or the warm-up list name it, else the game logs
   "Missing shader" and does not draw it. Turn the setting on, add the variant under Shaders, or play
   the scene that makes it and stop. The build cannot tell which variant a script makes, so the warning
-  stays while such scripts ship with the setting off. A prebuilt build keeps the compiler for them. In the editor a build first waits, up to 60 s, for the scenes it
-  draws to load (their objects name the variants they load with), then warns naming what is still
-  loading. The command line's `build` and `export` draw nothing and do not wait: an open scene's
-  variants come from its content, as a closed scene's do, which names the same set.
+  stays while such scripts ship with the setting off. A prebuilt build keeps the compiler for them.
+  With the compiler in the game, the result's notes list what the player's device has to compile while
+  the game runs, such an object missing until its shader is ready: those places, and the variants the
+  build would ship that Build Settings > Shaders excludes. A game without the compiler (the setting off,
+  or Strip Engine Code on and no script that needs it) never makes the excluded ones, and the build warns
+  `W-SHADER-EXCLUDED` naming them; remove the exclusion to ship them. In the editor a build
+  first waits, up to 60 s, for the scenes it draws to load (their objects name the variants they load
+  with), then warns naming what is still loading. The command line's `build` and `export` draw nothing
+  and do not wait: an open scene's variants come from its content, as a closed scene's do, which names the same set.
 - **A scene never saved**, or one with unsaved changes, ships as the editor holds it (`W-SCENE-UNSAVED`;
   Build Settings lists a never-saved one with a **Save...** button). A never-saved scene that is not
   open fails the build.
