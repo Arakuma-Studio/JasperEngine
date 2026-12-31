@@ -151,6 +151,14 @@ extern "C" {
             jasperengine::Engine::systemUserDataChanged();
     }
 
+    // a store found a save it cannot keep
+    EMSCRIPTEN_KEEPALIVE
+    void jasper_web_save_refused(const char* path, const char* why) {
+        jasperengine::Log::error("The save %s is not stored: %s", path, why);
+        if (jasperengine::savegame::SaveGameStore* saves = jasperengine::savegame::SaveGameStore::existing())
+            saves->fileRefused(path, why);
+    }
+
     EMSCRIPTEN_KEEPALIVE
     void jasper_web_page_hidden() {
         JasperEngineWeb::storeClosing();
@@ -777,6 +785,8 @@ int JasperEngineWeb::init(int argc, char **argv){
     EM_ASM({
         Module.jasperengineUserData.restore(UTF8ToString($0), function() {
             ccall('jasper_web_user_data_loaded', null);
+        }, function(path, why) {
+            ccall('jasper_web_save_refused', null, ['string', 'string'], [path, why]);
         }, function(err) {
             ccall('syncfs_enable_callback', null, ['string', 'number'], [err ? (err.message || String(err)) : "", err && err.declined ? 1 : 0]);
         });

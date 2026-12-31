@@ -274,7 +274,7 @@ namespace {
         manifest.lattice = latticeOf(plan.world);
         manifest.maps = mapsOf(data);
         const fs::path folder = project->resolveAssetPath(FileUtils::pathFromUtf8(plan.world.assetPath));
-        if (!writeWorldFolder(folder, manifest, output.tiles, output.trees, result.error)) return result;
+        if (!writeWorldFolder(folder, manifest, output.tiles, output.trees, result.error, &result.folder)) return result;
         FileUtils::reportWritten(folder);
 
         // copies: the commands below add entities and components, which move the arrays
@@ -287,8 +287,7 @@ namespace {
         CommandHistory* history = CommandHandle::get(sceneId);
         const size_t start = history->mark();
         auto fail = [&](const std::string& why) {
-            while (history->position() > start && history->canUndo() && history->undo()) {}
-            result.error = why;
+            result.error = undoTerrainWorldCreate(*history, start, result.folder, why);
             result.entity = NULL_ENTITY;
             return result;
         };

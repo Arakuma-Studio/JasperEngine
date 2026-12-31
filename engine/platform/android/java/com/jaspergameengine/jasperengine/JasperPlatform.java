@@ -635,6 +635,17 @@ public final class JasperPlatform {
 		}
 	}
 
+	// Audio With Other Apps: what is left of the audio focus (jasperengine::AudioFocus), read every frame
+	public static volatile int audioFocus = 0;
+
+	public static void requestAudioFocus(final Activity activity, final int choice) {
+		activity.runOnUiThread(new Runnable() {
+			@Override public void run() {
+				JasperAudioFocus.ask(activity, choice);
+			}
+		});
+	}
+
 	// Screen.orientation / autorotateTo*: an ActivityInfo.SCREEN_ORIENTATION_* constant
 	public static void setOrientationPolicy(final Activity activity, final int orientation) {
 		activity.runOnUiThread(new Runnable() {

@@ -3997,11 +3997,12 @@ void Engine::systemFocus(bool hasFocus){
         const diag::journal::Field fields[] = {{"focused", hasFocus}};
         diag::journal::logEngine("engine.focus", fields);
     }
-    if (hasFocus)
+    if (hasFocus){
         PerfSampler::noteResumed();
-    // coming back, onResume goes before onFocus(true)
-    if (hasFocus)
+        AudioSystem::onWindowFocused();
+        // coming back, onResume goes before onFocus(true)
         updateBackgroundPause();
+    }
     // the key and button ups after a focus loss go to another window: the next frame sees them; the
     // UI presses end now (D6, cancelled)
     if (!hasFocus){
@@ -4258,7 +4259,7 @@ void Engine::applyFramePacing(){
     // the device tier's and the thermal response's cap on the game's rate (QualityResolver)
     framePacing = PlatformRules::computeFramePacing(getPlatform(), QualityResolver::targetFrameRate(targetFrameRate), vSyncCount,
                                                     system.getMaxRefreshRate(), system.getMaxSwapInterval(),
-                                                    system.canDisableVSync());
+                                                    system.canDisableVSync(), QualityResolver::frameRateCap());
     // (mobileFps: phones only) once for each rate asked for
     static int toldRate = 0;
     const int asked = QualityResolver::targetFrameRate(targetFrameRate);

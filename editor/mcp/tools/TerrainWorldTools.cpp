@@ -727,20 +727,25 @@ void editTerrainWorldTool(const CallPtr& call) {
 
     CommandHistory* history = CommandHandle::get(sceneProject->id);
     const size_t start = history->mark();
-    auto rollback = [history, start]() {
+    // what a create wrote goes with it, so the same call can be sent again
+    NewWorldFolder made;
+    auto rollback = [history, start, creating, &made](std::string message) {
+        if (creating) return undoTerrainWorldCreate(*history, start, made, std::move(message));
         while (history->position() > start && history->canUndo() && history->undo()) {}
+        return message;
     };
 
     Entity entity = NULL_ENTITY;
     if (fromTerrain) {
-        const TerrainConvertResult converted = convertTerrainNow(project, sceneProject->id, source, convert);
+        TerrainConvertResult converted = convertTerrainNow(project, sceneProject->id, source, convert);
         entity = converted.entity;
         if (entity == NULL_ENTITY) {
             call->fail("create.from_terrain: " + converted.error + ". Nothing was changed.");
             return;
         }
+        made = std::move(converted.folder);
     } else if (creating) {
-        entity = createTerrainWorld(project, sceneProject->id, NULL_ENTITY, settings, error);
+        entity = createTerrainWorld(project, sceneProject->id, NULL_ENTITY, settings, error, &made);
         if (entity == NULL_ENTITY) {
             call->fail("create: " + error);
             return;
@@ -759,8 +764,7 @@ void editTerrainWorldTool(const CallPtr& call) {
     Scene* scene = running->scene;
     TerrainWorldRuntime* runtime = terrainWorldRuntimeOf(scene, entity, error);
     if (!runtime) {
-        rollback();
-        call->fail(error);
+        call->fail(rollback(error));
         return;
     }
     const std::string name = scene->getEntityName(entity);
@@ -789,15 +793,13 @@ void editTerrainWorldTool(const CallPtr& call) {
             newFocuses++;
         }
         if (!ok) {
-            rollback();
-            call->fail(error);
+            call->fail(rollback(error));
             return;
         }
     }
     if (runtime->focusCount() + newFocuses > terraincore::WORLD_MAX_FOCUSES) {
-        rollback();
-        call->fail("A Terrain World streams round at most " + std::to_string(terraincore::WORLD_MAX_FOCUSES) + " focuses and this one has " +
-                   std::to_string(runtime->focusCount()) + ": remove_focus frees one. Nothing was changed.");
+        call->fail(rollback("A Terrain World streams round at most " + std::to_string(terraincore::WORLD_MAX_FOCUSES) + " focuses and this one has " +
+                   std::to_string(runtime->focusCount()) + ": remove_focus frees one. Nothing was changed."));
         return;
     }
 
@@ -855,9 +857,9 @@ void editTerrainWorldTool(const CallPtr& call) {
             case WorldOpKind::RemoveTiles: {
                 const bool remove = op.kind == WorldOpKind::RemoveTiles;
                 std::vector<TileCoord> done;
+                if (!remove) for (const TileCoord& tile : changes[i]) made.writes(terrainWorldTileName(tile));
                 if (!editTerrainWorldTiles(project, sceneProject->id, entity, op.tiles, remove, error, &done)) {
-                    rollback();
-                    call->fail(where + error);
+                    call->fail(rollback(where + error));
                     return;
                 }
                 for (const TileCoord& tile : done) {
@@ -880,8 +882,7 @@ void editTerrainWorldTool(const CallPtr& call) {
                 std::vector<TileCoord> found;
                 int samples = 0;
                 if (!repairTerrainWorldSeams(project, sceneProject->id, entity, op.tiles, found, samples, error)) {
-                    rollback();
-                    call->fail(where + error);
+                    call->fail(rollback(where + error));
                     return;
                 }
                 for (const TileCoord& tile : found) repaired.push_back(tileJson(tile));
@@ -907,8 +908,7 @@ void editTerrainWorldTool(const CallPtr& call) {
                     if ((op.poolSize && !addProperty(new PropertyCmd<int>(project, sceneId, entity, type, "poolSize", static_cast<int>(*op.poolSize)))) ||
                         (op.lodDistance && !addProperty(new PropertyCmd<float>(project, sceneId, entity, type, "lodDistance", static_cast<float>(*op.lodDistance)))) ||
                         (op.uploadBudget && !addProperty(new PropertyCmd<float>(project, sceneId, entity, type, "uploadBudget", static_cast<float>(*op.uploadBudget))))) {
-                        rollback();
-                        call->fail(where + "the streaming settings could not be set. Nothing was changed.");
+                        call->fail(rollback(where + "the streaming settings could not be set. Nothing was changed."));
                         return;
                     }
                 }
@@ -930,8 +930,7 @@ void editTerrainWorldTool(const CallPtr& call) {
                     if (op.focusId) warnings.push_back(where + "there was no focus " + std::to_string(*op.focusId) + ": it made focus " + std::to_string(id) + ".");
                 }
                 if (id == 0) {
-                    rollback();
-                    call->fail(where + "the world has " + std::to_string(terraincore::WORLD_MAX_FOCUSES) + " focuses already: remove_focus frees one.");
+                    call->fail(rollback(where + "the world has " + std::to_string(terraincore::WORLD_MAX_FOCUSES) + " focuses already: remove_focus frees one."));
                     return;
                 }
                 focusIds.push_back(id);
@@ -945,8 +944,7 @@ void editTerrainWorldTool(const CallPtr& call) {
                 const ComponentType type = ComponentType::TerrainWorldComponent;
                 if ((op.collisionRadius && !addProperty(new PropertyCmd<float>(project, sceneId, entity, type, "collisionRadius", static_cast<float>(*op.collisionRadius)))) ||
                     (op.chunkQuads && !addProperty(new PropertyCmd<int>(project, sceneId, entity, type, "collisionChunkQuads", static_cast<int>(*op.chunkQuads))))) {
-                    rollback();
-                    call->fail(where + "the collision settings could not be set. Nothing was changed.");
+                    call->fail(rollback(where + "the collision settings could not be set. Nothing was changed."));
                     return;
                 }
                 break;
