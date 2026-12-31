@@ -187,7 +187,7 @@ and `-` as `_XX`), so a released game keeps its folder.
   another game with that name would share the folder. Every desktop build then warns `W-SAVE-FOLDER-NAME` with
   the folder's name, until you choose: keep it when players have the game, prebuilt or compiled (**Keep This
   Folder**, or set the same name), or compiled builds may not find their saves; else set the identifier. A
-  project set to fail its build on warnings stops there.
+  build script that stops when the build lists a warning stops there until then.
 - The build writes that value alone, none of the project's unsaved changes. When it cannot (another program
   changed the file), it warns, and the next save of the project stores it.
 - A Build Profile with an Identifier of its own (a demo) is another game: its folder has that identifier's name,
