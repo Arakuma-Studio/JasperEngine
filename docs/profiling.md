@@ -118,6 +118,9 @@ arithmetic. The line fills in when the measurement ends and again after you save
   so does **Set Up Shader Cost...** at the end of a shader picker while the program is missing. From a
   shell: `jasperengine-editor shader-cost setup`. Without it nothing changes in the editor.
 - **Choose the GPUs** in **Project Settings > Quality > Shader Cost**. The main one is the one shown.
+  **Add From Device** adds the GPU of the last phone a build ran on. A game started with Build And Run or
+  `run_build` names its phone's GPU, and `run_build` returns it as `gpu {name, core, tier}`; `core` is what
+  the compiler calls it, `null` for a GPU that is not a Mali or that it does not measure.
 - **The main GPU decides the device tier**, and the tier what is drawn: a Low device lights by object
   lists, and with the Recommended cuts of **Project Settings > Quality > Device Tiers** it also draws 3D at
   half resolution and has no SSAO or volumetric fog. The tooltip says it: "as an Android Low device draws
@@ -198,6 +201,42 @@ worse on another GPU or not fully checked) or **revert**, with the reasons, the 
 and the picture of the view that differs most. `restore_shader` puts a snapshot's files back.
 
 It exits 1 when the program is missing, with the setup steps. Shaders and results stay on the computer.
+
+### Before and after on a phone
+
+Cycles are an estimate and a desktop GPU shows no 16-bit maths. With an Android phone connected, `device`
+runs both versions on it after the comparison on the computer:
+
+```sh
+# once, and again whenever something other than the shader changed: the Development Build on the phone
+jasperengine-editor call --project <dir> build_project --mode player --platform android --development true --run_device auto
+# the shader before the change: its `snapshot` id is the version to compare with
+jasperengine-editor call --project <dir> analyze_shader --shader shaders/water
+# change assets/shaders/water.frag, then
+jasperengine-editor call --project <dir> analyze_shader --shader shaders/water --compare_to <snapshot> \
+    --device auto --input_script assets/level.input.json
+```
+
+- The game plays the recording five times: before, after, after, before, and once with the shader hidden. Only
+  the shader's compiled files differ between the runs. Without `input_script` it plays by itself for 10 seconds.
+  At most the first 600 frames are timed, and a recording needs 95 or more.
+- **The cycles are of that phone too**: of the variants it draws, at the device tier its last game logged, with its
+  GPU as the main one when it is a Mali the compiler measures and no `gpus` are given. When the phone turns out to
+  be another one, the answer says so and is a **review**: compare again.
+- **GPU time**: the median of the passes the shader draws in, for each version, and the **noise**: how far the
+  runs of one version are from each other. A difference inside the noise, or a phone whose driver gives no GPU
+  times, is reported as **no measurable difference**, never as a gain. A phone raises and lowers its GPU's clock
+  with the load, so a small gain can stay hidden: use a recording where the shader fills the screen.
+- **The picture**: the same frame of each run, compared as `tolerance` says. When a version does not repeat its own
+  picture (random numbers, the real clock) the pictures cannot be compared, and the answer says so.
+- **`precision: "device"`** means a Mali drew both versions the same. It says nothing about time. Another
+  vendor's GPU runs the comparison too and is named, but proves nothing about a Mali's 16-bit maths.
+- The new version falling back to another shader, or not compiling on the phone, is a **revert**. Slower there is
+  a **review**.
+- Afterwards, also when it fails or is cancelled, the phone gets the build's own shader back. If it was
+  unplugged, the answer says what it still has and the command that undoes it.
+- Android only, with a Development Build whose content the project still matches: an old one is refused with the
+  build command.
 
 ### Limits, a baseline and builds
 
@@ -383,6 +422,11 @@ the run. The mesh benchmark gate (spec S55) runs both:
 python3 tools/fixtures/mesh-bench/generate.py /tmp/mesh-bench
 python3 tools/perf/mesh_bench.py --editor <jasperengine-editor> --project /tmp/mesh-bench --json mesh-bench.json --check
 ```
+
+In a Development player, `--profile-capture <file>` with an input script starts with the script's first frame,
+so two runs of one recording capture the same frames; the capture's `Render scale` monitor is there while
+Dynamic Resolution runs. On Android, a Development Build takes `--profile`, `--profile-capture` and `--log-level`
+from its launch options too (`run_build` `args`); write the capture under `/data/data/<package>/files/`.
 
 ## Replaying a recording as a benchmark
 

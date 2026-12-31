@@ -3,6 +3,8 @@
 
 #include "shadercost/ShaderCostSettings.h"
 
+#include "device/GpuTierDatabase.h"
+
 #include "yaml-cpp/yaml.h"
 
 #include <algorithm>
@@ -10,6 +12,7 @@
 #include <cmath>
 #include <cstring>
 #include <numeric>
+#include <sstream>
 
 using nlohmann::json;
 
@@ -153,6 +156,46 @@ std::string coreFromName(const std::string& name, const std::vector<std::string>
         sameNumber = core;
     }
     return sameNumber;
+}
+
+PhoneGpu phoneGpu(const std::string& name, const std::vector<std::string>& cores) {
+    // coreFromName refuses text it does not know: what a person typed is wrong. A driver adds its own (a revision, an
+    // API, a wrapper): only the words that name the core are given to it
+    PhoneGpu gpu;
+    std::istringstream words(GpuTierDatabase::normalize(name));
+    std::string number, immortalis;
+    bool old = false;
+    for (std::string word; words >> word;) {
+        if (word == "mali" || word == "immortalis") gpu.mali = true;
+        if (word == "immortalis") immortalis = " immortalis";
+        if (!gpu.mali || !number.empty() || word.size() < 2) continue;
+        const bool digit = std::isdigit(static_cast<unsigned char>(word[1])) != 0;
+        // Midgard is T604 to T880, Utgard 200 to 470
+        old = (word[0] == 't' && digit) || (digitsOnly(word) && word.size() == 3);
+        if (old || (word[0] == 'g' && digit)) number = word;
+    }
+    if (!gpu.mali) return gpu;
+    if (old) {
+        gpu.why = "malioc measures no Mali older than Bifrost (Mali-G31)";
+        return gpu;
+    }
+    if (!number.empty()) gpu.core = coreFromName("mali " + number + immortalis, cores);
+    if (gpu.core.empty()) gpu.why = "malioc does not list this GPU: a newer malioc may";
+    return gpu;
+}
+
+std::optional<std::vector<TargetGpu>> addPhoneGpu(const std::string& name, const std::vector<std::string>& cores,
+                                                  const std::vector<TargetGpu>& gpus, std::string& error) {
+    const PhoneGpu phone = phoneGpu(name, cores);
+    error.clear();
+    if (!phone.mali) error = "not a Mali, and shader costs are of Mali GPUs";
+    else if (phone.core.empty()) error = phone.why;
+    else if (std::any_of(gpus.begin(), gpus.end(), [&](const TargetGpu& g) { return g.core == phone.core; })) error = phone.core + " is listed already";
+    else if (gpus.size() >= kMaxTargetGpus) error = "at most " + std::to_string(kMaxTargetGpus) + " GPUs";
+    if (!error.empty()) return std::nullopt;
+    std::vector<TargetGpu> added = gpus;
+    added.push_back({phone.core, false});
+    return added;
 }
 
 std::vector<std::string> closestCores(const std::string& name, const std::vector<std::string>& cores, size_t count) {

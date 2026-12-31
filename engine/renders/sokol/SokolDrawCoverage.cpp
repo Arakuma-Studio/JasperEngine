@@ -549,12 +549,6 @@ namespace {
 
         // One pass over the steps; false when the frame has no room for it (its counts mean nothing)
         bool drawPass(const Group& group, const std::vector<Step>& steps, bool clearsDepth, bool keepsDepth){
-            uint64_t uniformBytes = 0;
-            for (const Step& step : steps)
-                for (const Block& block : r.draws[step.draw].blocks)
-                    uniformBytes += SokolSystem::uniformBlockBytes(block.size);
-            if (!SokolSystem::reserveReplayUniforms(uniformBytes))
-                return false;
             if (!target.isCreated() || targetWidth != group.width || targetHeight != group.height){
                 if (target.isCreated())
                     target.destroyFramebuffer();
@@ -585,18 +579,23 @@ namespace {
                 }
                 sg_apply_pipeline(pipeline);
                 applyRects(draw, group);
-                const bool binds = draw.bindings != NONE;
-                if (!SokolSystem::fitsReplayDescriptors(binds)){
-                    room = false;
-                    break;
-                }
-                if (binds)
-                    sg_apply_bindings(&r.bindings[draw.bindings]);
-                for (int slot = 0; slot < SG_MAX_UNIFORMBLOCK_BINDSLOTS; slot++){
+                // Reserved here and not before the pass: reading the last pass back submitted the frame
+                // so far, and only the next pass takes the frame slot whose buffers can grow. The
+                // uniforms go first: their descriptor set is counted once they are applied
+                for (int slot = 0; room && slot < SG_MAX_UNIFORMBLOCK_BINDSLOTS; slot++){
                     const Block& block = draw.blocks[slot];
-                    if (block.size > 0)
+                    if (block.size == 0)
+                        continue;
+                    room = SokolSystem::reserveReplayUniforms(block.size);
+                    if (room)
                         sg_apply_uniforms(slot, {&r.uniforms[block.offset], block.size});
                 }
+                const bool binds = draw.bindings != NONE;
+                room = room && SokolSystem::reserveReplayDescriptors(binds);
+                if (!room)
+                    break;
+                if (binds)
+                    sg_apply_bindings(&r.bindings[draw.bindings]);
                 if (draw.extended) sg_draw_ex(draw.base, draw.elements, draw.instances, draw.baseVertex, draw.baseInstance);
                 else sg_draw(draw.base, draw.elements, draw.instances);
             }

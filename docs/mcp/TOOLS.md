@@ -4763,8 +4763,10 @@ What shaders cost on phone GPUs: estimated cycles per pixel, the limiting unit a
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `compare_to` | string |  | A snapshot id of an earlier result, engine (what it was forked from) or committed. |
+| `device` | string |  | With compare_to: also run both on this Android phone (or auto): GPU time and look. |
 | `entity` | integer or string |  |  |
 | `gpus` | array of string |  | Default: the project's. E.g. Mali-G57. |
+| `input_script` | string |  | With device: the .input.json both replay. |
 | `limit` | integer (1..100) |  | Default: `10`. |
 | `scene` | integer or string |  |  |
 | `shader` | string |  | Fork path, library:<name> or built-in spec (mesh:Ult,Uv1). |

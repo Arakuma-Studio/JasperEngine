@@ -328,6 +328,10 @@ bool RunControl::isActive() {
     return state().active;
 }
 
+bool RunControl::countingFrames() {
+    return !state().active || state().counting;
+}
+
 bool RunControl::wantsReadySignal() {
     return state().options.afterReady || !state().options.commands.empty() || !state().options.perfSummary.empty();
 }

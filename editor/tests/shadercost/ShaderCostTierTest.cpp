@@ -36,6 +36,8 @@ TEST(ShaderCostTier, Text) {
     EXPECT_EQ(tierText({DeviceTier::High, Source::Forced, "Mali-G57"}), "as an Android High device draws it (the project's Forced Tier)");
     EXPECT_EQ(tierText({DeviceTier::Medium, Source::Simulated, "Mali-G57"}), "as an Android Medium device draws it (the tier Play runs at)");
 
+    EXPECT_EQ(tierText({DeviceTier::High, Source::Device, "Immortalis-G925 MC12"}), "as an Android High device draws it (Immortalis-G925 MC12)");
+
     const DeviceSettings settings;
     const CostTier low{DeviceTier::Low, Source::Gpu, "Mali-G57"};
     EXPECT_EQ(otherTiersText(low, {"Mali-G52", "Mali-G57"}, settings), "");
