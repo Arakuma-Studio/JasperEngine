@@ -382,6 +382,8 @@ void NavBakeTest::runtimeUpdateTiles(bool carving){
     ASSERT_NE(nav->getLastBakeResult(surface), nullptr);
     EXPECT_TRUE(nav->getLastBakeResult(surface)->ok);
     EXPECT_GT(nav->getLastBakeResult(surface)->tilesBuilt, 0);
+    // its tiles hold the hashes a bake makes: nothing is left to rebuild
+    EXPECT_EQ(nav->countDirtyTiles(surface), 0);
     // the crate's new place has no walkable polygon now
     EXPECT_FALSE(walkable(Vector3(-5.0f, 0.0f, 4.0f), 0.2f));
     steps(30);

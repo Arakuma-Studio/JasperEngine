@@ -200,6 +200,7 @@ json PlayerConfig::toJson() const {
     json tiers = json::array();
     for (ShadowTier tier : shadowTiers) tiers.push_back(nameOf(kShadowTier, tier));
     out["shadowTiers"] = tiers;
+    if (highShadowFilters) out["highShadowFilters"] = true;
     out["device"] = json::parse(device.toJson());
     out["terrainQualityTiers"] = terrainQualityTiers;
     out["terrainShippedTiers"] = terrainShippedTiers;
@@ -491,6 +492,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             for (size_t i = 0; i < config.shadowTiers.size() && i < tiers->size(); i++)
                 valueOf(kShadowTier, (*tiers)[i].get<std::string>(), config.shadowTiers[i]);
         }
+        config.highShadowFilters = in.value("highShadowFilters", false);
         if (const auto device = in.find("device"); device != in.end()) {
             std::string deviceError;
             if (!DeviceSettings::fromJson(device->dump(), config.device, deviceError)) {

@@ -667,7 +667,9 @@ llvmpipe and Vulkan on lavapipe.
 - **High filters per shader backend (R25).** Exports are per shader backend, not per platform:
   an export cooks the `Shq` variants for a backend when a platform it ships to (GLES3: Android,
   web; Vulkan: Android, Linux, Windows; OpenGL: the desktops; Metal and Direct3D: theirs) has a
-  tier of High or above (`ShadowTiers::cooksHighFilters`). A game without the runtime shader
+  tier of High or above (`ShadowTiers::cooksHighFilters`), and for every backend when a scene or a
+  script of the build asks for High or Ultra itself (`ProjectShaders::buildAsksForHighShadows`;
+  `highShadowFilters` in `game.json` tells the game). A game without the runtime shader
   compiler asked for a higher tier renders Medium and warns once; with the compiler (the
   default) it compiles the variants it lacks. Scenes of Quality Auto, and scenes whose scripts
   set `shadowQuality`, collect both states. The old `Pcf` bit (bit 5) is cleared from scenes'

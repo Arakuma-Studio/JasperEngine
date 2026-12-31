@@ -196,7 +196,8 @@ void NavMeshBuilder::TileJob::State::gather() {
     const NavBakeInput& input = in();
     const NavBuildConfig& config = this->config();
     result.coord = input.tileCoord(index);
-    result.hash = index < input.tileHashes.size() ? input.tileHashes[index] : 0;
+    if (index < input.tileHashes.size())
+        result.hash = input.deferHashes ? input.hashTile(index) : input.tileHashes[index];
 
     float tileMin[3], tileMax[3];
     input.tileBounds(result.coord.x, result.coord.y, tileMin, tileMax);
