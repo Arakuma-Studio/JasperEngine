@@ -14,6 +14,7 @@
 #include "Stream.h"
 #include "component/TerrainComponent.h"
 #include "device/DeviceSettings.h"
+#include "object/Primitive.h"
 #include "object/Terrain.h"
 #include "player/PlayerConfig.h"
 #include "player/PlayerModules.h"
@@ -23,6 +24,7 @@
 #include "render/SSAOVariants.h"
 #include "serialization/CookedScene.h"
 #include "shader/ShaderBuildTypes.h"
+#include "shader/ShaderSourceOverrides.h"
 #include "terrain/TerrainQuality.h"
 #include "util/Sha256.h"
 
@@ -38,6 +40,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <set>
 #include <string>
 
@@ -300,6 +303,50 @@ TEST_F(ProjectShaderList, AClosedTerrainsOwnQualityShipsItsTier) {
     project.cook().beginTerrainExport({}, project.shaders().prefabTerrainTiers());
     EXPECT_EQ(project.cook().getGeneratedTerrainTiers(), high | medium) << "what game.json ships";
     project.cook().endTerrainExport();
+}
+
+// Shader Cost draws an earlier version of a fork in the open scenes for some frames, under the fork's own name. A list
+// made then is the files' all the same: it is cached under the scene's hash, and an export would lack the variants
+TEST_F(ProjectShaderList, AVersionUnderComparisonIsInNoList) {
+    fs::create_directories(dir.path() / "assets" / "shaders");
+    projectShaderListWriteText(dir.path() / "assets" / "shaders" / "Rock.vert", "#version 450\nvoid main() {}\n");
+    projectShaderListWriteText(dir.path() / "assets" / "shaders" / "Rock.frag",
+                               "#version 450\n// @shader mesh\n// @feature RIM \"Rim\" default=on\nvoid main() {}\n");
+    {
+        Scene source;
+        Primitive box(&source);
+        box.createBox(1, 1, 1);
+        box.setCustomShader("shaders/Rock");
+        YAML::Node scene = YAML::Load(sceneText(12, "Closed"));
+        scene["sceneType"] = "scene_3d";
+        scene["entities"].push_back(Stream::encodeEntity(box.getEntity(), &source));
+        projectShaderListWriteText(dir.path() / "Closed.scene", YAML::Dump(scene) + "\n");
+    }
+    auto earlier = std::make_shared<ShaderSourceOverride>();
+    earlier->files = {{"shaders/Rock.vert", "#version 450\nvoid main() {}\n"}, {"shaders/Rock.frag", "#version 450\n// @shader mesh\nvoid main() {}\n"}};
+    ShaderSourceOverrides::set("shaders/Rock", earlier);
+    project.shaders().invalidateCustomShaders();
+    const ShaderListStatus status = project.shaders().refreshClosedSceneShaderKeys();
+    const std::set<ShaderKey> during = closedScene()->shaderKeys;
+    Exporter exporter;
+    const std::set<ShaderKey> exported = ExporterTestAccess::resolveShaderKeys(exporter, &project);
+    ShaderSourceOverrides::set("shaders/Rock", nullptr);
+    project.shaders().invalidateCustomShaders();
+
+    ASSERT_EQ(status.scenesRead, 1u);
+    const auto drawsRim = [](const std::set<ShaderKey>& keys) {
+        for (ShaderKey key : keys) {
+            const uint16_t custom = ShaderPool::getCustomIdFromKey(key);
+            if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && custom != 0 &&
+                    ShaderPool::getCustomShaderName(custom).find("shaders/Rock#") == 0 &&
+                    ShaderPool::getCustomShaderName(custom).find("RIM") != std::string::npos) return true;
+        }
+        return false;
+    };
+    EXPECT_TRUE(drawsRim(during)) << "the variant the files ask for";
+    EXPECT_TRUE(drawsRim(exported)) << "in a build too";
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
+    EXPECT_EQ(closedScene()->shaderKeys, during) << "what is kept is right";
 }
 
 TEST_F(ProjectShaderList, WhatTheKeysAlsoReadCountsAsAChange) {

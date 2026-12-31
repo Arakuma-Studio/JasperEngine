@@ -305,6 +305,10 @@ std::string editor::ProjectUtils::makeUniqueShaderName(const std::filesystem::pa
     return name;
 }
 
+std::string editor::ProjectUtils::builtInShaderFile(ShaderType shaderType) {
+    return shaderTypeFileName(shaderType);
+}
+
 editor::ProjectUtils::ShaderForkPlan editor::ProjectUtils::prepareShaderFork(
         Project* project, ShaderType shaderType, const std::filesystem::path& targetDirRel,
         const std::string& baseName, bool forkIncludes, const std::string& librarySource) {

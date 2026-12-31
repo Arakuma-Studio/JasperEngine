@@ -14,6 +14,7 @@
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
 #include "component/Transform.h"
+#include "device/Device.h"
 #include "io/AssetIOService.h"
 #include "jobs/JobSystem.h"
 #include "subsystem/FoliagePhysics.h"
@@ -75,7 +76,7 @@ namespace {
 
     // R3: in-flight jobs per Terrain
     int foliageJobCap() {
-        const Platform platform = Engine::getPlatform();
+        const Platform platform = Device::getQualityPlatform();
         if (platform == Platform::Web) return 4;
         if (platform == Platform::Android || platform == Platform::iOS) return 8;
         return 32;
@@ -83,7 +84,7 @@ namespace {
 
     // R14: tree cell buffers created or updated per frame
     int foliageBufferCap() {
-        const Platform platform = Engine::getPlatform();
+        const Platform platform = Device::getQualityPlatform();
         return platform == Platform::Web || platform == Platform::Android || platform == Platform::iOS ? 4 : 16;
     }
 
@@ -100,22 +101,92 @@ namespace {
         return static_cast<uint8_t>(std::clamp(std::floor(linear * 255.0f + 0.5f), 0.0f, 255.0f));
     }
 
-    // Offsets of a ring in nearest-first order, the same for every target and camera
-    const std::vector<std::pair<int, int>>& foliageRingOrder(int side) {
-        static std::map<int, std::vector<std::pair<int, int>>> orders;
-        auto it = orders.find(side);
-        if (it != orders.end()) return it->second;
-        std::vector<std::pair<int, int>> offsets;
-        offsets.reserve(static_cast<size_t>(side) * side);
-        const int low = -(side / 2);
-        for (int z = low; z < low + side; z++) {
-            for (int x = low; x < low + side; x++) offsets.emplace_back(x, z);
+    // how far ahead the camera's motion is followed, and how long its speed is averaged over
+    constexpr float FOLIAGE_AHEAD_SECONDS = 1.0f;
+    constexpr float FOLIAGE_MOTION_SECONDS = 0.25f;
+    // a longer step in one update is a cut, not a motion
+    constexpr float FOLIAGE_CUT_DISTANCE = 64.0f;
+
+    // Which missing cell is built first: one the camera sees, then one in reach now or where its motion
+    // takes it, then the rest; the nearest first within each
+    struct FoliageBuildRank {
+        int tier = 0;
+        float distance = 0.0f;
+
+        bool operator<(const FoliageBuildRank& other) const {
+            return tier != other.tier ? tier < other.tier : distance < other.distance;
         }
-        std::stable_sort(offsets.begin(), offsets.end(), [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
-            return a.first * a.first + a.second * a.second < b.first * b.first + b.second * b.second;
-        });
-        return orders.emplace(side, std::move(offsets)).first->second;
-    }
+        bool operator==(const FoliageBuildRank& other) const { return tier == other.tier && distance == other.distance; }
+    };
+
+    // The view cells are ranked for, in terrain-local space
+    struct FoliageBuildView {
+        Vector3 eye;
+        Vector3 motion;     // units a second
+        terraincore::FoliageFrustum frustum;
+
+        FoliageBuildRank rank(const float boxMin[3], const float boxMax[3], float reach, float padding) const {
+            // no farther ahead than half the reach: what is around the camera now still counts
+            const float ahead = motion.length() * FOLIAGE_AHEAD_SECONDS;
+            const float share = ahead > reach * 0.5f ? reach * 0.5f / ahead : 1.0f;
+            const Vector3 next = eye + motion * (FOLIAGE_AHEAD_SECONDS * share);
+            const float eyeArray[3] = {eye.x, eye.y, eye.z};
+            const float nextArray[3] = {next.x, next.y, next.z};
+            float now, then, farthest;
+            terraincore::foliageBoxDistancesXZ(eyeArray, boxMin, boxMax, now, farthest);
+            terraincore::foliageBoxDistancesXZ(nextArray, boxMin, boxMax, then, farthest);
+            FoliageBuildRank rank;
+            rank.distance = std::min(now, then);
+            const bool seen = now < reach && terraincore::classifyFoliageBox(frustum, boxMin, boxMax, padding) != terraincore::FoliageCellVisibility::Outside;
+            rank.tier = seen ? 0 : rank.distance < reach ? 1 : 2;
+            return rank;
+        }
+
+        // moved or turned enough (half a detail cell, 5 degrees) for another order
+        bool differs(const FoliageBuildView& other) const {
+            if ((eye - other.eye).squaredLength() > 16.0f || frustum.count != other.frustum.count) return true;
+            const float* a = frustum.planes[0];
+            const float* b = other.frustum.planes[0];
+            const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+            return x * x + y * y + z * z > 0.0076f;
+        }
+    };
+
+    // Missing cells in the order they are built. Ranked again when the view differs, not every frame:
+    // only the first ones are kept, and the rest wait for the next ranking
+    template<typename Cell>
+    struct FoliageBuildQueue {
+        struct Entry {
+            FoliageBuildRank rank;
+            Cell cell;
+            // ties in one order everywhere
+            bool operator<(const Entry& other) const { return rank == other.rank ? cell < other.cell : rank < other.rank; }
+        };
+        std::vector<Entry> entries;
+        size_t next = 0;
+        FoliageBuildView view;
+
+        bool empty() const { return next >= entries.size(); }
+        void clear() {
+            entries.clear();
+            next = 0;
+        }
+        void sort(size_t keep) {
+            if (entries.size() > keep) {
+                std::nth_element(entries.begin(), entries.begin() + static_cast<std::ptrdiff_t>(keep), entries.end());
+                entries.resize(keep);
+            }
+            std::sort(entries.begin(), entries.end());
+        }
+    };
+
+    struct DetailCellRef {
+        int layer = 0;
+        int x = 0, z = 0;
+        bool operator<(const DetailCellRef& other) const {
+            return layer != other.layer ? layer < other.layer : z != other.z ? z < other.z : x < other.x;
+        }
+    };
 
     inline int64_t foliageTreeCellKey(int x, int z) {
         return (static_cast<int64_t>(x) << 32) ^ static_cast<int64_t>(static_cast<uint32_t>(z));
@@ -218,7 +289,9 @@ namespace {
         std::vector<DetailSlot> ring;
         int side = 0;
         int viewCellX = FOLIAGE_NO_CELL, viewCellZ = FOLIAGE_NO_CELL;
-        bool needScan = true;
+        bool needScan = true;       // cells may be missing that `missing` does not count
+        uint32_t missing = 0;       // cells of the ring with no job yet
+        bool refused = false;       // this update: a cell's texels could not be read
         bool waitingForMap = false;
         // a map found cooked GPU-only: asked to be cooked again CPU-readable, since when, and the
         // error the layer stopped with (it places nothing until the map has CPU pixels)
@@ -290,6 +363,9 @@ namespace {
         std::shared_ptr<terraincore::FoliageRegion> region;
         std::vector<DetailLayerState> layers;
         std::vector<TreePrototypeState> prototypes;
+        FoliageBuildQueue<DetailCellRef> detailQueue;
+        std::vector<int> detailReady;           // this update's layers with a ring to fill
+        std::vector<int> detailQueued;          // the ones the queue was made from
 
         std::shared_ptr<terraincore::TreeStore> store;
         bool storeShared = false;       // a clone's: copied before its first write
@@ -313,6 +389,8 @@ namespace {
         bool residentDirty = true;
         int treeViewCellX = FOLIAGE_NO_CELL, treeViewCellZ = FOLIAGE_NO_CELL;
         float residencyDistance = -1.0f;
+        FoliageBuildQueue<int64_t> treeQueue;
+        uint32_t treeQueued = 0;                // dirty cells the queue was made from and that still wait
 
         TreeRuntimeState runtime;
 
@@ -338,6 +416,8 @@ namespace {
         Matrix4 inverseModel;
         float terrainScale = 1.0f;
         Vector3 viewLocal;
+        Vector3 motion;                         // of the view, units a second
+        bool viewKnown = false;
         float terrainSize = 0.0f;
         float terrainMaxHeight = 0.0f;
         // T4 R27: a world tile's frame is its own (FoliageRegion::frame); 0 for a lone Terrain's map
@@ -967,26 +1047,8 @@ struct FoliageSystem::Impl {
         self->residencyRevision++;
     }
 
-    // Polls and submits within the budget (R3, R5). Returns false when out of budget.
-    bool updateDetailLayer(RegionState& state, DetailLayerState& layerState, int layerIndex, bool preview, double startMs, int& inFlight) {
-        for (size_t i = 0; i < layerState.pending.size();) {
-            DetailSlot& slot = layerState.ring[layerState.pending[i]];
-            if (!slot.job) {
-                layerState.pending[i] = layerState.pending.back();
-                layerState.pending.pop_back();
-                continue;
-            }
-            if (!slot.task.isReady()) {
-                i++;
-                continue;
-            }
-            if (foliageNowMs() - startMs > APPLY_BUDGET_MS) return false;
-            applyJob(state, layerState, slot);
-            layerState.pending[i] = layerState.pending.back();
-            layerState.pending.pop_back();
-        }
-        inFlight += static_cast<int>(layerState.pending.size());
-
+    // The ring's size and centre; what they leave missing is scanned for
+    void placeDetailRing(RegionState& state, DetailLayerState& layerState, bool preview) {
         // R66: the side comes from the draw distance, never the view span, so walking fills only
         // the cells that enter, and a slot outside the span stays as it is
         const float distance = layerState.distance;
@@ -1012,49 +1074,116 @@ struct FoliageSystem::Impl {
             layerState.viewCellZ = viewCellZ;
             layerState.needScan = true;
         }
-        if (!layerState.needScan) return true;
+    }
 
-        const int jobCap = foliageJobCap();
-        const float half = state.terrainSize * 0.5f;
-        const int lastCell = static_cast<int>(std::ceil(half / terraincore::FOLIAGE_DETAIL_CELL_SIZE));
-        bool complete = true;
-        for (const std::pair<int, int>& offset : foliageRingOrder(side)) {
-            const int cellX = viewCellX + offset.first;
-            const int cellZ = viewCellZ + offset.second;
-            if (cellX < -lastCell || cellX >= lastCell || cellZ < -lastCell || cellZ >= lastCell) continue;
-
-            const int index = foliageWrap(cellZ, side) * side + foliageWrap(cellX, side);
-            DetailSlot& slot = layerState.ring[index];
-            if (slot.assigned && slot.x == cellX && slot.z == cellZ) continue;
-
-            if (preview && state.stats.detailResident > static_cast<uint64_t>(MAX_PREVIEW_INSTANCES)) continue;
-            if (inFlight >= jobCap || foliageNowMs() - startMs > APPLY_BUDGET_MS) {
-                complete = false;
-                break;
+    // Applies what jobs finished. Returns false when out of budget (R5).
+    bool applyDetailLayer(RegionState& state, DetailLayerState& layerState, double startMs) {
+        for (size_t i = 0; i < layerState.pending.size();) {
+            DetailSlot& slot = layerState.ring[layerState.pending[i]];
+            if (slot.job) {
+                if (!slot.task.isReady()) {
+                    i++;
+                    continue;
+                }
+                if (foliageNowMs() - startMs > APPLY_BUDGET_MS) return false;
+                applyJob(state, layerState, slot);
             }
+            layerState.pending[i] = layerState.pending.back();
+            layerState.pending.pop_back();
+        }
+        return true;
+    }
 
-            cancelSlot(slot);
+    // Counts and orders the missing cells of every layer together, so one layer's far cells do not go
+    // before another's near ones
+    void rankMissingDetails(RegionState& state, const FoliageBuildView& view, bool preview, size_t keep) {
+        state.detailQueue.clear();
+        state.detailQueue.view = view;
+        state.detailQueued = state.detailReady;
+        const int lastCell = static_cast<int>(std::ceil(state.terrainSize * 0.5f / terraincore::FOLIAGE_DETAIL_CELL_SIZE));
+        for (int l : state.detailReady) {
+            DetailLayerState& layer = state.layers[l];
+            if (!layer.needScan && !layer.missing) continue;
+            layer.needScan = false;
+            layer.missing = 0;
+            const float reach = preview ? std::numeric_limits<float>::max() : layer.distance;
+            const float padding = (layer.radius + layer.center.length()) * std::max(layer.params.maxScale, 0.001f) * std::max(1.0f, layer.params.maxHeightRatio);
+            const int low = -(layer.side / 2);
+            const int firstX = std::max(layer.viewCellX + low, -lastCell), endX = std::min(layer.viewCellX + low + layer.side, lastCell);
+            const int firstZ = std::max(layer.viewCellZ + low, -lastCell), endZ = std::min(layer.viewCellZ + low + layer.side, lastCell);
+            for (int z = firstZ; z < endZ; z++) {
+                const int row = foliageWrap(z, layer.side) * layer.side;
+                for (int x = firstX; x < endX; x++) {
+                    const DetailSlot& slot = layer.ring[row + foliageWrap(x, layer.side)];
+                    if (slot.assigned && slot.x == x && slot.z == z) continue;
+                    layer.missing++;
+                    // (its height is known once it is placed)
+                    const float boxMin[3] = {static_cast<float>(x) * terraincore::FOLIAGE_DETAIL_CELL_SIZE, 0.0f, static_cast<float>(z) * terraincore::FOLIAGE_DETAIL_CELL_SIZE};
+                    const float boxMax[3] = {boxMin[0] + terraincore::FOLIAGE_DETAIL_CELL_SIZE, state.terrainMaxHeight, boxMin[2] + terraincore::FOLIAGE_DETAIL_CELL_SIZE};
+                    state.detailQueue.entries.push_back({view.rank(boxMin, boxMax, reach, padding), DetailCellRef{l, x, z}});
+                }
+            }
+        }
+        state.detailQueue.sort(keep);
+    }
+
+    // Submits missing cells within the job cap and the budget (R3, R5)
+    void submitDetails(RegionState& state, const FoliageBuildView& view, bool preview, double startMs) {
+        size_t inFlight = 0;
+        uint32_t missing = 0;
+        bool scan = state.detailReady != state.detailQueued;
+        for (int l : state.detailReady) {
+            DetailLayerState& layer = state.layers[l];
+            layer.refused = false;
+            inFlight += layer.pending.size();
+            missing += layer.missing;
+            scan = scan || layer.needScan;
+        }
+        if (!scan && !missing) return;
+        if (preview && state.stats.detailResident > static_cast<uint64_t>(MAX_PREVIEW_INSTANCES)) {
+            for (int l : state.detailReady) {
+                state.layers[l].missing = 0;
+                state.layers[l].needScan = false;
+            }
+            return;
+        }
+
+        const size_t jobCap = static_cast<size_t>(foliageJobCap());
+        if (inFlight >= jobCap || foliageNowMs() - startMs > APPLY_BUDGET_MS) return;
+        // an update that ranks submits at least one, however long the ranking took
+        bool first = scan || state.detailQueue.empty() || view.differs(state.detailQueue.view);
+        if (first) rankMissingDetails(state, view, preview, jobCap * 16);
+
+        for (; !state.detailQueue.empty() && inFlight < jobCap; state.detailQueue.next++) {
+            if (!first && foliageNowMs() - startMs > APPLY_BUDGET_MS) return;
+            const DetailCellRef cell = state.detailQueue.entries[state.detailQueue.next].cell;
+            DetailLayerState& layer = state.layers[cell.layer];
+            if (layer.refused) continue;
             auto job = std::make_shared<DetailCellJob>();
-            if (!fillCellInput(state, layerState, layerIndex, cellX, cellZ, *job)) {
-                complete = false;
-                break;
+            if (!fillCellInput(state, layer, cell.layer, cell.x, cell.z, *job)) {
+                layer.refused = true;
+                layer.needScan = true;
+                continue;
             }
-            slot.x = cellX;
-            slot.z = cellZ;
+            first = false;
+            const int index = foliageWrap(cell.z, layer.side) * layer.side + foliageWrap(cell.x, layer.side);
+            DetailSlot& slot = layer.ring[index];
+            cancelSlot(slot);
+            slot.x = cell.x;
+            slot.z = cell.z;
             slot.assigned = true;
             slot.job = job;
+            layer.missing--;
             if (jobs::hasSystem()) {
                 DetailCellJob* raw = job.get();
                 slot.task = jobs::submit([job, raw]() { raw->run(); }, {jobs::Lane::Background, jobs::GateClass::Default, "foliage-detail-cell"});
-                layerState.pending.push_back(index);
+                layer.pending.push_back(index);
                 inFlight++;
             } else {
                 job->run();
-                applyJob(state, layerState, slot);
+                applyJob(state, layer, slot);
             }
         }
-        layerState.needScan = !complete;
-        return complete;
     }
 
     void markDetailRectDirty(DetailLayerState& layer, float minX, float minZ, float maxX, float maxZ) {
@@ -1302,7 +1431,7 @@ struct FoliageSystem::Impl {
     }
 
     // Which cells hold CPU arrays: within Tree Distance plus one cell (R14)
-    void updateTreeResidency(RegionState& state, const TerrainComponent& terrain, double startMs) {
+    void updateTreeResidency(RegionState& state, const TerrainComponent& terrain, const FoliageBuildView& view, double startMs) {
         const float distance = treeDistanceOf(terrain) + terraincore::FOLIAGE_TREE_CELL_SIZE;
         const int viewX = static_cast<int>(std::floor(state.viewLocal.x / terraincore::FOLIAGE_TREE_CELL_SIZE));
         const int viewZ = static_cast<int>(std::floor(state.viewLocal.z / terraincore::FOLIAGE_TREE_CELL_SIZE));
@@ -1347,15 +1476,48 @@ struct FoliageSystem::Impl {
             std::sort(state.residentOrder.begin(), state.residentOrder.end());
         }
 
-        for (int64_t key : state.residentOrder) {
-            TreeCell& cell = state.cells[key];
-            if (!cell.cpuDirty) continue;
-            if (foliageNowMs() - startMs > APPLY_BUDGET_MS) {
-                state.stats.pendingCells++;
-                continue;
+        uint32_t dirty = 0;
+        for (int64_t key : state.residentOrder) dirty += state.cells[key].cpuDirty ? 1 : 0;
+        if (dirty) buildTreeCells(state, terrain, view, dirty, startMs);
+        state.stats.pendingCells += dirty;
+    }
+
+    // How far a tree's mesh reaches out of its cell; its scale is known once a cell with it is built
+    static float treePadding(const RegionState& state) {
+        float padding = 0.0f;
+        for (const TreePrototypeState& prototype : state.prototypes) padding = std::max(padding, prototype.radius + prototype.center.length());
+        return padding * std::max(state.treeScaleMax, 1.0f);
+    }
+
+    // The resident cells with no array yet, within the budget (R5); dirty: how many, less those built
+    void buildTreeCells(RegionState& state, const TerrainComponent& terrain, const FoliageBuildView& view, uint32_t& dirty, double startMs) {
+        FoliageBuildQueue<int64_t>& queue = state.treeQueue;
+        // an update that ranks builds at least one, however long the ranking took
+        bool first = foliageNowMs() - startMs <= APPLY_BUDGET_MS &&
+                     (dirty != state.treeQueued || queue.empty() || view.differs(queue.view));
+        if (first) {
+            queue.clear();
+            queue.view = view;
+            const float reach = treeDistanceOf(terrain);
+            const float padding = treePadding(state);
+            for (int64_t key : state.residentOrder) {
+                const TreeCell& cell = state.cells[key];
+                if (!cell.cpuDirty) continue;
+                const float boxMin[3] = {static_cast<float>(cell.x) * terraincore::FOLIAGE_TREE_CELL_SIZE, 0.0f, static_cast<float>(cell.z) * terraincore::FOLIAGE_TREE_CELL_SIZE};
+                const float boxMax[3] = {boxMin[0] + terraincore::FOLIAGE_TREE_CELL_SIZE, state.terrainMaxHeight, boxMin[2] + terraincore::FOLIAGE_TREE_CELL_SIZE};
+                queue.entries.push_back({view.rank(boxMin, boxMax, reach, padding), key});
             }
-            buildCell(state, cell, terrain);
+            queue.sort(256);
         }
+        for (; !queue.empty(); queue.next++) {
+            if (!first && foliageNowMs() - startMs > APPLY_BUDGET_MS) break;
+            const auto it = state.cells.find(queue.entries[queue.next].cell);
+            if (it == state.cells.end() || !it->second.resident || !it->second.cpuDirty) continue;
+            buildCell(state, it->second, terrain);
+            first = false;
+            dirty--;
+        }
+        state.treeQueued = dirty;
     }
 
     void prepareWritableStore(RegionState& state) {
@@ -1715,6 +1877,28 @@ struct FoliageSystem::Impl {
         self->residencyRevision++;
     }
 
+    static void updateView(RegionState& state, const Vector3& view, float dt) {
+        const Vector3 step = view - state.viewLocal;
+        if (!state.viewKnown || step.length() > FOLIAGE_CUT_DISTANCE) {
+            state.motion = Vector3::ZERO;
+        } else if (dt > 0.0f) {
+            state.motion += (step / dt - state.motion) * std::min(1.0f, dt / FOLIAGE_MOTION_SECONDS);
+        }
+        state.viewLocal = view;
+        state.viewKnown = true;
+    }
+
+    // The main camera's view, its frustum the last one drawn (one never drawn sees everything)
+    FoliageBuildView buildViewOf(const RegionState& state) const {
+        FoliageBuildView view;
+        view.eye = state.viewLocal;
+        view.motion = state.motion;
+        if (const CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getCamera())) {
+            localFrustum(camera->frustumPlanes, camera->farClip, state.model, view.frustum);
+        }
+        return view;
+    }
+
     void updateRegion(RegionState& state, TerrainComponent& terrain, Transform& transform, float dt) {
         const double startMs = foliageNowMs();
         state.stats.applied = 0;
@@ -1756,7 +1940,8 @@ struct FoliageSystem::Impl {
 
         Transform* cameraTransform = scene->findComponent<Transform>(scene->getCamera());
         if (!cameraTransform) return;
-        state.viewLocal = state.inverseModel * cameraTransform->worldPosition;
+        updateView(state, state.inverseModel * cameraTransform->worldPosition, dt);
+        const FoliageBuildView buildView = buildViewOf(state);
 
         const bool preview = state.owner == previewEntity;
         const bool refillAll = state.refill || terrain.needUpdateFoliage;
@@ -1779,8 +1964,7 @@ struct FoliageSystem::Impl {
         const terraincore::FoliageTierLimits limits = foliageTierLimits(foliageTierOf(Engine::getFoliageQuality()));
         const bool uncapped = Engine::isFoliageQualityUncapped();
 
-        int inFlight = 0;
-        bool budgetLeft = true;
+        state.detailReady.clear();
         for (size_t i = 0; i < terrain.foliageLayers.size(); i++) {
             TerrainFoliageLayer& layer = terrain.foliageLayers[i];
             DetailLayerState& layerState = state.layers[i];
@@ -1850,6 +2034,7 @@ struct FoliageSystem::Impl {
                     layerState.ring.clear();
                     layerState.side = 0;
                     layerState.pending.clear();
+                    layerState.missing = 0;
                     layerState.resident = 0;
                     layerState.boundsDirty = true;
                     self->residencyRevision++;
@@ -1886,11 +2071,16 @@ struct FoliageSystem::Impl {
                 layerState.needScan = true;
             }
 
-            if (budgetLeft) {
-                budgetLeft = updateDetailLayer(state, layerState, static_cast<int>(i), preview, startMs, inFlight);
-            }
-            state.stats.pendingCells += static_cast<uint32_t>(layerState.pending.size());
-            if (layerState.needScan) state.stats.pendingCells++;
+            placeDetailRing(state, layerState, preview);
+            state.detailReady.push_back(static_cast<int>(i));
+        }
+
+        bool budgetLeft = true;
+        for (int l : state.detailReady) budgetLeft = budgetLeft && applyDetailLayer(state, state.layers[l], startMs);
+        if (budgetLeft) submitDetails(state, buildView, preview, startMs);
+        for (int l : state.detailReady) {
+            DetailLayerState& layerState = state.layers[l];
+            state.stats.pendingCells += static_cast<uint32_t>(layerState.pending.size()) + layerState.missing + (layerState.needScan ? 1 : 0);
             updateLayerBounds(layerState);
         }
 
@@ -1931,7 +2121,7 @@ struct FoliageSystem::Impl {
             if (state.storeLoading || (state.store && !state.cellsReady)) state.stats.pendingCells++;
 
             if (state.cellsReady) {
-                updateTreeResidency(state, terrain, startMs);
+                updateTreeResidency(state, terrain, buildView, startMs);
             }
         }
 
@@ -2648,7 +2838,7 @@ bool FoliageSystem::hasPendingUpdates() const {
             if (layer.entity == NULL_ENTITY) continue;
             // stopped on a map without CPU pixels: nothing more comes until its pixels do
             if (!layer.cpuReadError.empty()) continue;
-            if (layer.needScan || !layer.pending.empty() || layer.waitingForMap) return true;
+            if (layer.needScan || layer.missing || !layer.pending.empty() || layer.waitingForMap) return true;
             // still waiting for a CPU-readable cook
             if (!layer.cpuReadMap.empty()) return true;
             if (!layer.meshReady && !layer.loadFailed) return true;
@@ -4005,9 +4195,17 @@ void FoliageSystem::setLastUploadBytes(uint64_t bytes) {
 }
 
 void FoliageSystem::uploadTreeBuffers() {
-    int budget = foliageBufferCap();
+    // R14: the cells that wait, of every region together, in the order they are built in
+    struct Upload {
+        FoliageBuildRank rank;
+        RegionState* region;
+        TreeCell* cell;
+    };
+    static thread_local std::vector<Upload> uploads;
+    uploads.clear();
     for (std::unique_ptr<RegionState>& regionPtr : impl->regions) {
         RegionState& region = *regionPtr;
+        const size_t firstUpload = uploads.size();
         uint64_t bufferBytes = 0;
         for (int64_t key : region.residentOrder) {
             const auto it = region.cells.find(key);
@@ -4015,24 +4213,42 @@ void FoliageSystem::uploadTreeBuffers() {
             TreeCell& cell = it->second;
             if (cell.gpu) bufferBytes += cell.gpuCapacity;
             if (!cell.wantsGpu || (!cell.gpuDirty && cell.gpu) || cell.instances.empty()) continue;
-            if (budget <= 0) {
-                region.stats.pendingCells++;
-                continue;
-            }
-            budget--;
-            const size_t bytes = cell.instances.size() * sizeof(terraincore::FoliageInstance);
-            if (!cell.gpu) cell.gpu = std::make_shared<ExternalBuffer>();
-            BufferRender* render = cell.gpu->getRender();
-            if (render->isCreated() && cell.gpuCapacity < bytes) render->destroyBuffer();
-            if (!render->isCreated()) {
-                cell.gpuCapacity = bytes + bytes / 4;
-                render->createBuffer(static_cast<unsigned int>(cell.gpuCapacity), nullptr, BufferType::VERTEX_BUFFER, BufferUsage::DYNAMIC);
-            }
-            render->updateBuffer(static_cast<unsigned int>(bytes), cell.instances.data());
-            cell.gpuDirty = false;
-            residencyRevision++;
+            uploads.push_back(Upload{FoliageBuildRank(), &region, &cell});
         }
         region.stats.bufferBytes = bufferBytes;
-        region.stats.gpuBytes = bufferBytes + region.stats.streamBytes;
+        if (uploads.size() == firstUpload) continue;
+        const FoliageBuildView view = impl->buildViewOf(region);
+        const float padding = Impl::treePadding(region);
+        for (size_t i = firstUpload; i < uploads.size(); i++) {
+            // its box is known, and in Tree Distance: a view asked for it
+            uploads[i].rank = view.rank(uploads[i].cell->boxMin, uploads[i].cell->boxMax, std::numeric_limits<float>::max(), padding);
+        }
     }
+
+    const size_t count = std::min(uploads.size(), static_cast<size_t>(foliageBufferCap()));
+    std::partial_sort(uploads.begin(), uploads.begin() + static_cast<std::ptrdiff_t>(count), uploads.end(), [](const Upload& a, const Upload& b) {
+        if (!(a.rank == b.rank)) return a.rank < b.rank;
+        return a.cell->x != b.cell->x ? a.cell->x < b.cell->x : a.cell->z < b.cell->z;
+    });
+    for (size_t i = 0; i < count; i++) {
+        TreeCell& cell = *uploads[i].cell;
+        const size_t bytes = cell.instances.size() * sizeof(terraincore::FoliageInstance);
+        if (!cell.gpu) cell.gpu = std::make_shared<ExternalBuffer>();
+        BufferRender* render = cell.gpu->getRender();
+        if (render->isCreated() && cell.gpuCapacity < bytes) render->destroyBuffer();
+        if (!render->isCreated()) {
+            cell.gpuCapacity = bytes + bytes / 4;
+            render->createBuffer(static_cast<unsigned int>(cell.gpuCapacity), nullptr, BufferType::VERTEX_BUFFER, BufferUsage::DYNAMIC);
+        }
+        render->updateBuffer(static_cast<unsigned int>(bytes), cell.instances.data());
+        cell.gpuDirty = false;
+        residencyRevision++;
+    }
+    for (size_t i = count; i < uploads.size(); i++) {
+        uploads[i].region->stats.pendingCells++;
+        // a World's are summed before its frame is drawn
+        const auto total = impl->ownerStats.find(uploads[i].region->owner);
+        if (total != impl->ownerStats.end()) total->second.pendingCells++;
+    }
+    for (std::unique_ptr<RegionState>& region : impl->regions) region->stats.gpuBytes = region->stats.bufferBytes + region->stats.streamBytes;
 }
