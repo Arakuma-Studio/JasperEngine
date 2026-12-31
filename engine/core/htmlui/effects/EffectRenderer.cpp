@@ -461,7 +461,6 @@ void EffectRenderer::renderShader(Rml::CompiledShaderHandle handle, Rml::Compile
 }
 
 bool EffectRenderer::brightPass(EffectInstance& instance, RmlFilterContext& context, float threshold){
-    (void)instance;
     const ShaderKey key = EffectRegistry::get().brightPassKey();
     if (!brightShader || !brightShader->isCreated())
         brightShader = ShaderPool::get(ShaderType::UI_EFFECT, ShaderPool::getPropertiesFromKey(key), ShaderPool::getCustomIdFromKey(key));
@@ -474,6 +473,10 @@ bool EffectRenderer::brightPass(EffectInstance& instance, RmlFilterContext& cont
     // the soft knee of the kit's bloomExtractSoftKnee: half the threshold
     BrightBlock block{threshold, threshold * 0.5f + 1e-4f, {0.f, 0.f}};
     context.drawFullscreen(context.secondary(), program->object, context.postState(BlendMode::NONE), [&](ObjectRender& object){
+        // declared by jfx_common.glsl in every form: not set, the draw is invalid (sokol drops it in a
+        // debug build) though this pass reads none of it
+        if (program->frameSlot >= 0)
+            object.applyUniformBlock(program->frameSlot, sizeof(EffectFrameBlock), &instance.frame);
         if (program->params.slot >= 0)
             object.applyUniformBlock(program->params.slot, (unsigned int)std::min<size_t>(sizeof(BrightBlock), program->params.data.size()), &block);
     });
