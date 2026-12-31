@@ -107,6 +107,9 @@ namespace jasperengine::editor {
         ThreadingProjectSettings m_threading;
         ShaderCreationProjectSettings m_shaderCreation;
         SaveGameSettings m_saveGame;
+        char m_saveFolderBuffer[256];
+        std::string m_saveFolderShown;      // the project's when the window read it: a build may store one meanwhile
+        bool m_keepSaveFolder = false;      // Keep This Folder
         HtmlUiRenderSettings m_htmlUiRender;
         DrawSubmissionSettings m_drawSubmission;
         // Graphics > Screen Transitions (S48 R41)
@@ -199,6 +202,7 @@ namespace jasperengine::editor {
         char m_iosTeamIdBuffer[32] = {0};
         int m_iosExportMethodIndex = 0;        // development, ad-hoc, app-store, enterprise
         bool m_allowInsecureHttp = false;
+        bool m_microphoneVoiceProcessing = false;
         bool m_identifierOnApple = false;
         char m_microphoneUsageBuffer[512] = {0};
         bool m_versionControlMetadata = true;
