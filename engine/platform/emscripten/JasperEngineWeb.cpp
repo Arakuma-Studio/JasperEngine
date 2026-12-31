@@ -625,9 +625,10 @@ bool JasperEngineWeb::isTouchDevice(){
     });
 }
 
-// A game on a page that scrolls: from a press on the canvas until one elsewhere, the keys and the
-// wheel are the game's and do not move the page too. Shortcuts (Ctrl, Cmd, Alt, function keys) and
-// Ctrl+wheel stay the browser's, and a text field keeps its own keys. The engine's listeners run first
+// A game on a page that scrolls: from a press on the canvas until one elsewhere, the keys that scroll and
+// the wheel are the game's and do not move the page too. While something else of the page has the focus (a
+// button reached with Tab, a text field) the keys are its own. Shortcuts (Ctrl, Cmd, Alt, function keys)
+// and Ctrl+wheel stay the browser's. The engine's listeners run first
 EM_JS(void, jasper_page_scroll_guard_install, (), {
     var canvas = Module.canvas;
     if (!canvas || canvas.jasperScrollGuard) return;
@@ -637,16 +638,16 @@ EM_JS(void, jasper_page_scroll_guard_install, (), {
     function mine(e) {
         var active = document.activeElement;
         return playing && document.hasFocus() && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing &&
-            !(active && (active.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)));
+            (!active || active === canvas || active === document.body || active === document.documentElement);
     }
     window.addEventListener('mousedown', press, true);
     window.addEventListener('touchstart', press, true);
     window.addEventListener('focusin', function(e) { if (e.target === canvas) playing = true; });
-    // a character's key scrolls at its keypress (Space), which the engine reads: its keydown stays
+    // Space scrolls at its keypress, which the engine reads: its keydown stays
     window.addEventListener('keydown', function(e) {
         if (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down)|Home|End)$/.test(e.key) && mine(e)) e.preventDefault();
     });
-    window.addEventListener('keypress', function(e) { if (mine(e)) e.preventDefault(); });
+    window.addEventListener('keypress', function(e) { if (e.key === ' ' && mine(e)) e.preventDefault(); });
     canvas.addEventListener('wheel', function(e) { if (playing && document.hasFocus() && !e.ctrlKey) e.preventDefault(); }, { passive: false });
 });
 
