@@ -4,11 +4,12 @@
 #ifndef ANDROID_LIFECYCLE_WAITS_H
 #define ANDROID_LIFECYCLE_WAITS_H
 
-// The waits of Android's UI thread on the game's thread when the game leaves the screen or its activity
-// is destroyed, with a time limit. The glue (android_native_app_glue.c) waits without one in
-// onNativeWindowDestroyed, onStop, onSaveInstanceState and onDestroy, which Android calls one after
-// another in one message of the UI thread. The game reads its commands between two frames, so a long
-// frame held the UI thread for all its length, and Android raises an ANR after 5 s of it (#1365).
+// The waits of Android's UI thread on the game's thread when the game leaves the screen, comes back to it
+// or its activity is destroyed, with a time limit. The glue (android_native_app_glue.c) waits without one
+// in onNativeWindowDestroyed, onStop, onSaveInstanceState and onDestroy, and in onStart, onResume and
+// onNativeWindowCreated: Android calls those of a kind one after another. The game reads its commands
+// between two frames, so a long frame held the UI thread for all its length, and Android raises an ANR
+// after 5 s of it (#1365). A command the UI thread did not wait for stays in the pipe, in its order.
 // Templates on the glue's android_app, without Android headers, so the core tests run them on any host.
 
 #include <cerrno>
@@ -17,11 +18,12 @@
 #include <cstdlib>
 #include <ctime>
 #include <pthread.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 namespace jasperengine::android {
 
-// Each of these waits. Together they stay under those 5 s.
+// Each of these waits; a return's three have it together. All of a kind stay under those 5 s.
 inline constexpr std::chrono::milliseconds LIFECYCLE_WAIT_LIMIT{1000};
 
 // The glue's mutex, held by the UI thread.
@@ -77,13 +79,29 @@ bool endWindow(App* app, int8_t termWindow, std::chrono::milliseconds limit, Kee
     return false;
 }
 
-// onStop: when the game reads the stop, it has finished with the pause before it, which writes the
-// saved data.
-template <typename App>
-bool stopActivity(App* app, int8_t stop, std::chrono::milliseconds limit) {
+// onNativeWindowCreated. The game takes the window that is there when it reads the command: one that came
+// and went meanwhile it never sees.
+template <typename App, typename Window>
+bool beginWindow(App* app, int8_t termWindow, int8_t initWindow, Window* window, std::chrono::milliseconds limit) {
     GlueLock<App> lock(app);
-    postCommand(app, stop);
-    return lock.waitUntil(limit, [app, stop] { return app->activityState == stop; });
+    if (app->pendingWindow != nullptr)
+        postCommand(app, termWindow);
+    app->pendingWindow = window;
+    postCommand(app, initWindow);
+    return lock.waitUntil(limit, [app, window] { return app->window == window; });
+}
+
+// onStart, onResume and onStop: when the game reads the stop, it has finished with the pause before it,
+// which writes the saved data. The pipe is empty by then: the state alone could be that of an earlier
+// command the UI thread did not wait for.
+template <typename App>
+bool setActivityState(App* app, int8_t state, std::chrono::milliseconds limit) {
+    GlueLock<App> lock(app);
+    postCommand(app, state);
+    return lock.waitUntil(limit, [app, state] {
+        int unread = 0;
+        return app->activityState == state && ioctl(app->msgread, FIONREAD, &unread) == 0 && unread == 0;
+    });
 }
 
 // onSaveInstanceState: hands the game's state to give(data, size). Without an answer in time there is
@@ -120,6 +138,10 @@ void waitForRunEnd(App* app) {
     while (!app->destroyed)
         pthread_cond_wait(&app->cond, &app->mutex);
 }
+
+// AndroidMain.cpp: the project starts (its init, which makes the first scene) or has started. Until it has,
+// the game reads no command, and has nothing to save: the UI thread does not wait.
+void setProjectStarting(bool starting);
 
 // AndroidMain.cpp: the windows endWindow() kept. The game's thread calls it once it has let its window go.
 void releaseKeptWindows();

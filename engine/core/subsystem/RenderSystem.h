@@ -866,6 +866,7 @@ namespace jasperengine{
 		TextureRender* lentTexture(Entity entity, bool* transparent = nullptr) const;
 		bool hasLentTextures() const;
 
+
 		friend class AtmosphereRenderer;
 		// the submesh caches' tests call updateSubmeshBounds from two threads (ModelCapacityGpuTest)
 		friend struct RenderSystemTestAccess;
