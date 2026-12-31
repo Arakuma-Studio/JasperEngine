@@ -93,6 +93,8 @@ namespace jasperengine::editor {
         void drawUnreferencedTab();
         void drawLeftOutTab();
         void drawBudgetsTab();
+        // what the game does differently on the build's platform, and each scene's memory there
+        void drawDeviceTab();
         void drawDetail();
         void showAsset(const std::string& asset);
         void drawAudioDetail(const std::string& asset);

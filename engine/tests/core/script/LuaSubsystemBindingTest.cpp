@@ -10,6 +10,7 @@
 #include "component/AnimationComponent.h"
 #include "component/Transform.h"
 #include "component/TweenComponent.h"
+#include "subsystem/AudioSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "script/LuaBinding.h"
 #include "../ecs/EcsTestUtil.h"
@@ -142,6 +143,23 @@ TEST(LuaSubsystems, SceneTimeSetAndPause){
         assert(subScene.sceneTime == 12.75, "running again: " .. tostring(subScene.sceneTime))
         subScene = nil
     )"), "");
+}
+
+// Audio With Other Apps from a script: a music switch in a game's options
+TEST(LuaSubsystems, AudioOtherAppsReadsAndSets){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+    const AudioOtherApps before = AudioSystem::getOtherApps();
+    EXPECT_EQ(runSubsystemLua(L, R"(
+        for _, choice in ipairs({ "Mix", "TakeOver", "LowerOthers", "PlatformDefault" }) do
+            AudioSystem.otherApps = AudioOtherApps[choice]
+            assert(AudioSystem.otherApps == AudioOtherApps[choice], choice)
+        end
+        AudioSystem.otherApps = AudioOtherApps.TakeOver
+    )"), "");
+    EXPECT_EQ(AudioSystem::getOtherApps(), AudioOtherApps::TakeOver);
+    AudioSystem::setOtherApps(before);
 }
 
 }  // namespace LuaSubsystemBindingTest_cpp

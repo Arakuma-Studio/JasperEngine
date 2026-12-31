@@ -13,6 +13,7 @@
 
 #include <emscripten/emscripten.h>
 #include <emscripten/heap.h>
+#include <GLES3/gl3.h>
 
 #include "Engine.h"
 #include "device/Device.h"
@@ -149,6 +150,14 @@ extern "C" {
             saves->filesChanged();
         if (JasperEngineWeb::hasProjectStarted())
             jasperengine::Engine::systemUserDataChanged();
+    }
+
+    // a store found a save it cannot keep
+    EMSCRIPTEN_KEEPALIVE
+    void jasper_web_save_refused(const char* path, const char* why) {
+        jasperengine::Log::error("The save %s is not stored: %s", path, why);
+        if (jasperengine::savegame::SaveGameStore* saves = jasperengine::savegame::SaveGameStore::existing())
+            saves->fileRefused(path, why);
     }
 
     EMSCRIPTEN_KEEPALIVE
@@ -777,6 +786,8 @@ int JasperEngineWeb::init(int argc, char **argv){
     EM_ASM({
         Module.jasperengineUserData.restore(UTF8ToString($0), function() {
             ccall('jasper_web_user_data_loaded', null);
+        }, function(path, why) {
+            ccall('jasper_web_save_refused', null, ['string', 'string'], [path, why]);
         }, function(err) {
             ccall('syncfs_enable_callback', null, ['string', 'number'], [err ? (err.message || String(err)) : "", err && err.declined ? 1 : 0]);
         });
@@ -822,6 +833,11 @@ int JasperEngineWeb::init(int argc, char **argv){
     EmscriptenWebGLContextAttributes granted;
     if (emscripten_webgl_get_context_attributes(glContext, &granted) == EMSCRIPTEN_RESULT_SUCCESS)
         jasperengine::SystemRender::setSwapchainStencil(granted.stencil);
+    // a WebGL canvas promises 16 bits of depth
+    GLint depthBits = 0;
+    glGetIntegerv(GL_DEPTH_BITS, &depthBits);
+    if (depthBits > 0)
+        jasperengine::SystemRender::setSwapchainDepthBits(depthBits);
 
     // the view is loaded once the project has started (renderLoop): the order of the other
     // platforms, init -> view loaded -> view changed, so Engine.onViewLoaded reaches the game

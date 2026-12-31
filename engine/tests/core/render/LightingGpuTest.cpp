@@ -8,14 +8,17 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "device/Device.h"
 #include "object/Camera.h"
 #include "object/CapsuleShadowCaster.h"
 #include "object/Light.h"
 #include "object/Primitive.h"
 #include "pool/ShaderPool.h"
+#include "render/FramebufferRender.h"
 #include "render/LightingTiers.h"
 #include "render/OrderIndependentTransparency.h"
 #include "render/SystemRender.h"
+#include "render/shadow/ShadowTiers.h"
 #include "shader/RuntimeShaderCompiler.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/MaterialPbr.h"
@@ -67,6 +70,7 @@ namespace {
             LightingTiers::setLightMode(LightMode::AUTOMATIC);
             LightingTiers::resetTier();
             OrderIndependentTransparency::setSupportOverride(nullptr);
+            FramebufferRender::setMsaaLimitForTesting(0);
         }
 
         bool render(){
@@ -153,6 +157,42 @@ namespace {
         }
     }
 
+}
+
+// The lights that do not fit the platform's shadow memory are named in the log once, also when they come later
+TEST_F(LightingGpu, ShadowMemoryIsWarnedAboutOnce){
+    JASPER_REQUIRE_GPU();
+    struct Memory{
+        int platform = static_cast<int>(Device::getQualityPlatform());
+        int before = ShadowTiers::getPlatformMemoryMiB(platform);
+        explicit Memory(int mib){ ShadowTiers::setPlatformMemoryMiB(platform, mib); }
+        ~Memory(){ ShadowTiers::setPlatformMemoryMiB(platform, before); }
+    } memory(4);
+    Primitive plane(&scene);
+    plane.createPlane(8.0f, 8.0f);
+    std::vector<std::unique_ptr<Light>> lights;
+    const auto addSpot = [&](){
+        lights.push_back(std::make_unique<Light>(&scene));
+        Light& light = *lights.back();
+        light.setType(LightType::SPOT);
+        light.setPosition(-2.0f + (float)lights.size(), 3.0f, 0.0f);
+        light.setDirection(0.0f, -1.0f, 0.1f);
+        light.setRange(8.0f);
+        light.setIntensity(4.0f);
+        light.setShadows(true);
+        light.setShadowMapSize(1024);
+    };
+    const auto warnings = [](){ return LogCapture::sinceTestStart().count(D_LOG_WARN, "The shadow maps of this scene need"); };
+    addSpot();
+    ASSERT_TRUE(render());
+    EXPECT_EQ(warnings(), 0u) << "one map of 1024 is 4 MiB";
+    for (int i = 0; i < 3; i++)
+        addSpot();
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(5);
+    EXPECT_EQ(warnings(), 1u);
+    EXPECT_FALSE(renderSystem().getShadowMemoryReport(memory.platform).fit.fits());
+    EXPECT_NO_ENGINE_ERRORS();
 }
 
 // AC1: 64 lights on one plane, every one in view drawn by its tile; Per Object (8 a mesh) drops most
@@ -556,6 +596,77 @@ TEST_F(LightingGpu, OrderIndependentFallsBackToSorted){
     EXPECT_TRUE(stats.oitFallback);
     EXPECT_FALSE(hasPass(passLabels(), "oit accumulation"));
     EXPECT_LE(lightingDifferenceOf(sorted, readLightingTarget()).maxDiff, 1);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A device with the half-float targets of Order Independent transparency but not multisampled: the
+// camera keeps its transparency and drops its MSAA, whichever is switched on first; Sorted keeps the MSAA
+TEST_F(LightingGpu, OrderIndependentDropsMsaaBeforeTheOrder){
+    JASPER_REQUIRE_GPU();
+    if (FramebufferRender::getMaxMsaaSamples(4) < 4 || !OrderIndependentTransparency::isSupported(1))
+        GTEST_SKIP() << "this device has no MSAA 4x or no OIT to lose";
+    camera.setPosition(0.0f, 1.5f, 5.0f);
+    camera.setTarget(0.0f, 1.0f, 0.0f);
+    std::vector<std::unique_ptr<Primitive>> planes;
+    threePlanes(scene, planes, false);
+    const Entity cameraEntity = camera.getEntity();
+    scene.getComponent<CameraComponent>(cameraEntity).transparencyMode = TransparencyMode::ORDER_INDEPENDENT;
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> independent = readLightingTarget();
+    ASSERT_TRUE(hasPass(passLabels(), "oit accumulation"));
+
+    const bool supported = true;
+    const bool multisampled = false;
+    OrderIndependentTransparency::setSupportOverride(&supported, &multisampled);
+    PostProcessingSettings post = scene.getPostProcessing();
+    post.msaaSamples = 4;
+    scene.setPostProcessing(post);
+    ASSERT_TRUE(render());
+    EXPECT_EQ(renderSystem().getMsaaStats().requested, 4);
+    EXPECT_EQ(renderSystem().getMsaaStats().used, 1);
+    EXPECT_TRUE(renderSystem().getLightingStats().oit);
+    EXPECT_FALSE(renderSystem().getLightingStats().oitFallback);
+    EXPECT_TRUE(hasPass(passLabels(), "oit accumulation")) << "it drew Sorted";
+    EXPECT_LE(lightingDifferenceOf(independent, readLightingTarget()).maxDiff, 2);
+
+    scene.getComponent<CameraComponent>(cameraEntity).transparencyMode = TransparencyMode::SORTED;
+    ASSERT_TRUE(render());
+    EXPECT_EQ(renderSystem().getMsaaStats().used, 4) << "a Sorted camera lost its MSAA";
+    scene.getComponent<CameraComponent>(cameraEntity).transparencyMode = TransparencyMode::ORDER_INDEPENDENT;
+    ASSERT_TRUE(render());
+    EXPECT_EQ(renderSystem().getMsaaStats().used, 1);
+    EXPECT_TRUE(hasPass(passLabels(), "oit accumulation"));
+
+    // a device with everything: both
+    OrderIndependentTransparency::setSupportOverride(nullptr);
+    if (OrderIndependentTransparency::isSupported(4)){
+        ASSERT_TRUE(render());
+        EXPECT_EQ(renderSystem().getMsaaStats().used, 4);
+        EXPECT_TRUE(hasPass(passLabels(), "oit accumulation"));
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// MSAA the device has fewer samples for: the log names both counts once, and the stats keep them
+TEST_F(LightingGpu, FewerMsaaSamplesThanAskedForAreSaid){
+    JASPER_REQUIRE_GPU();
+    if (FramebufferRender::getMaxMsaaSamples(4) < 4)
+        GTEST_SKIP() << "this device has no MSAA 4x to lose";
+    std::vector<std::unique_ptr<Primitive>> planes;
+    threePlanes(scene, planes, false);
+    PostProcessingSettings post = scene.getPostProcessing();
+    post.msaaSamples = 4;
+    scene.setPostProcessing(post);
+    ASSERT_TRUE(render());
+    EXPECT_EQ(renderSystem().getMsaaStats().used, 4);
+    EXPECT_FALSE(LogCapture::sinceTestStart().contains("was asked for")) << "said of a device with every sample";
+
+    FramebufferRender::setMsaaLimitForTesting(1);
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(5);
+    EXPECT_EQ(renderSystem().getMsaaStats().requested, 4);
+    EXPECT_EQ(renderSystem().getMsaaStats().used, 1);
+    EXPECT_EQ(LogCapture::sinceTestStart().count(D_LOG_WARN, "MSAA 4x was asked for, the scene draws with none"), 1u);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

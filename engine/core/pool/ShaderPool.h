@@ -97,6 +97,8 @@ namespace jasperengine{
         // have the precompiled shader. The pool stops re-invoking the (expensive, error-spamming)
         // builder until the failure is cleared by remove()/destroyCustomShaders().
         static bool isShaderBuildFailed(ShaderType shaderType, uint64_t properties, uint16_t customId = 0);
+        // The same of any variant of a custom shader (its name as getCustomShaderName gives it)
+        static bool hasFailedCustomShader(const std::function<bool(const std::string& name)>& which);
         // True when the key draws with another variant's program because the build lacks it
         // (getFallbackProperties: the "is not in this build" warning said it)
         static bool isBuildStandIn(ShaderType shaderType, uint64_t properties, uint16_t customId = 0);

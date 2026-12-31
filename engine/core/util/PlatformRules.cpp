@@ -524,7 +524,7 @@ bool PlatformRules::iosRequiresFullScreen(ScreenOrientation defaultOrientation, 
 }
 
 FramePacing PlatformRules::computeFramePacing(Platform platform, int targetFrameRate, int vSyncCount,
-                                              double refreshRate, int maxSwapInterval, bool canDisableVSync){
+                                              double refreshRate, int maxSwapInterval, bool canDisableVSync, int frameRateCap){
     FramePacing pacing;
     const double refresh = refreshRate > 0.0 ? refreshRate : 60.0;
 
@@ -554,6 +554,13 @@ FramePacing PlatformRules::computeFramePacing(Platform platform, int targetFrame
     }else{
         pacing.swapInterval = canDisableVSync ? 0 : 1;
         pacing.limiterFps = targetFrameRate > 0 ? (double)targetFrameRate : 0.0;
+    }
+    // a device's cap holds with vsync too: it is no choice of the game's between the two
+    if (frameRateCap > 0){
+        const double rate = pacing.limiterFps > 0.0 ? pacing.limiterFps :
+                            pacing.swapInterval > 0 ? refresh / (double)pacing.swapInterval : 0.0;
+        if (rate <= 0.0 || rate > (double)frameRateCap)
+            pacing.limiterFps = (double)frameRateCap;
     }
     return pacing;
 }

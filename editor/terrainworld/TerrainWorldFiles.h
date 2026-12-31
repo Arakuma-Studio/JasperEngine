@@ -18,6 +18,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -46,17 +47,35 @@ namespace jasperengine::editor {
     bool writeTreeBytes(const std::filesystem::path& folder, terraincore::TileCoord tile, const std::string& bytes, std::string& error);
     bool removeTreeFile(const std::filesystem::path& folder, terraincore::TileCoord tile, std::string& error);
 
+    // What a create writes: its files and the folders it makes for them. A create that fails later takes
+    // them back (takeBack), and nothing else: not a folder that was there, not one that holds another's file
+    class NewWorldFolder {
+    public:
+        // Refuses a folder that exists
+        bool begin(const std::filesystem::path& folder, std::string& error);
+        // Before each file is written: its name in the folder
+        void writes(const std::string& name) { files.insert(name); }
+        // Once nothing uses the world. Returns `error`, and with it the folder to delete by hand when it stays
+        std::string takeBack(std::string error);
+
+    private:
+        std::filesystem::path folder;                   // empty: nothing to take back
+        std::vector<std::filesystem::path> parents;     // the folders above it that were missing, innermost first
+        std::set<std::string> files;
+    };
+
     // R40, R43: a new world folder: manifest and every listed tile at the base height, with the
     // macro colour of these layer colours (terrainWorldLayerColours) when given, as the runtime
     // would derive it, so an undo that puts a tile back writes the bytes it had. Refuses a folder
-    // that exists.
+    // that exists. One that fails takes back what it wrote; `made` says what a create that worked wrote.
     bool createWorldFolder(const std::filesystem::path& folder, terraincore::WorldManifest& manifest, const std::vector<terraincore::TileCoord>& tiles,
-                           std::string& error, const std::vector<float>& layerColours = {}, int layerCount = 0);
+                           std::string& error, const std::vector<float>& layerColours = {}, int layerCount = 0, NewWorldFolder* made = nullptr);
     // R33: a new world folder of tiles made elsewhere (a converted Terrain), each with T5's tree file
-    // when it has trees (tiles/x_z.jetrees, R27); the manifest last. Refuses a folder that exists.
+    // when it has trees (tiles/x_z.jetrees, R27); the manifest last. Refuses a folder that exists,
+    // and takes back what it wrote as createWorldFolder does.
     bool writeWorldFolder(const std::filesystem::path& folder, terraincore::WorldManifest& manifest,
                           const std::vector<std::shared_ptr<terraincore::WorldTile>>& tiles,
-                          const std::map<uint32_t, std::vector<uint8_t>>& trees, std::string& error);
+                          const std::map<uint32_t, std::vector<uint8_t>>& trees, std::string& error, NewWorldFolder* made = nullptr);
 
     // R52: the overview cache of a world and the fingerprint (tile names, sizes, times) it was made from
     std::filesystem::path worldOverviewCachePath(const std::filesystem::path& projectInternal, const std::string& guid);

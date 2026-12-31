@@ -579,7 +579,7 @@ or not** (Unity), while the GameObject is active in hierarchy. A collider's `rec
 "Send Callbacks To", `edit_colliders` `receiver`) also gets that collider's callbacks: Unity's child
 colliders with their own scripts. Collisions need a dynamic body on one side (or a kinematic one
 with `collideKinematicVsNonDynamic`); triggers (a 2D collider's `sensor`, a 3D collider's `isTrigger` or body `sensor`) also
-fire with kinematic and static bodies in 3D. One callback per collider pair: a trigger and a
+fire with kinematic and static bodies in 3D, and with a Character Controller. One callback per collider pair: a trigger and a
 solid collider of one body touching the same collider give both.
 
 **The rules.**
@@ -724,6 +724,9 @@ fixed step there), never from a contact callback.
   a kinematic inner body lets rays (`Physics.raycast` returns the controller), triggers and
   dynamic bodies see it. Its contacts with bodies are not in `onContactAdded3D` (no Rigidbody
   there); a trigger's are, with `Rigidbody.valid` false on the controller's side.
+  A trigger's `onTriggerEnter/Stay/Exit` and the controller's own get each other: there the
+  controller's `other.gameObject` and `other.tag` are set and `other.rigidbody` is nil (check it
+  before use). Solid bodies give no `onCollisionEnter` with it: use `onControllerColliderHit`.
 - Controllers block each other with `characterCollisions` (both on).
 - `onControllerColliderHit(hit)` in its Lua scripts (and `PhysicsSystem.onControllerColliderHit`)
   gets each body or controller a move touched: `hit.entity`, `point`, `normal`, `moveDirection`,

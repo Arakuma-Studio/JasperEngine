@@ -8,8 +8,10 @@
 #include "ScriptTestHarness.h"
 #include "support/EditorTestSupport.h"
 
+#include "component/CharacterControllerComponent.h"
 #include "component/Rigidbody2DComponent.h"
 #include "component/RigidbodyComponent.h"
+#include "object/physics/CharacterController.h"
 #include "object/physics/Collision.h"
 #include "object/physics/Collision2D.h"
 #include "object/physics/Rigidbody.h"
@@ -21,6 +23,12 @@
 #include "script/ScriptMessages.h"
 #include "subsystem/PhysicsSystem.h"
 #include "box2d/box2d.h"
+
+#include "Jolt/Jolt.h"
+#include "Jolt/Physics/Body/BodyCreationSettings.h"
+#include "Jolt/Physics/Body/BodyInterface.h"
+#include "Jolt/Physics/Collision/Shape/SphereShape.h"
+#include "Jolt/Physics/PhysicsSystem.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -52,6 +60,21 @@ namespace {
             lastOther = collision.otherCollider.entity;
         }
         Entity lastOther = NULL_ENTITY;
+    };
+
+    class CppTriggerScript : public ScriptBase {
+    public:
+        CppTriggerScript(Scene* scene, Entity entity) : ScriptBase(scene, entity) {}
+        void onTriggerEnter(const ColliderRef& other) override { enters++; keep(other); }
+        void onTriggerStay(const ColliderRef& other) override { stays++; keep(other); }
+        void onTriggerExit(const ColliderRef& other) override { exits++; keep(other); }
+        void keep(const ColliderRef& other) {
+            last = other;
+            hadRigidbody = hadRigidbody || other.hasRigidbody() || other.isValid() || other.getRigidbody().isValid();
+        }
+        ColliderRef last;
+        int enters = 0, stays = 0, exits = 0;
+        bool hadRigidbody = false;
     };
 
     class CppPlainScript : public ScriptBase {
@@ -159,6 +182,24 @@ namespace {
             scene->addComponent<RigidbodyComponent>(e, body);
             if (script) addScript(scene, e, script);
             return e;
+        }
+
+        // a Character Controller, its middle at `position`
+        Entity character(const std::string& name, const Vector3& position, const char* script = nullptr) {
+            const Entity e = entity(scene, name);
+            scene->getComponent<Transform>(e).position = position;
+            CharacterControllerComponent controller;
+            controller.radius = 0.4f;
+            controller.height = 1.8f;
+            scene->addComponent<CharacterControllerComponent>(e, controller);
+            if (script) addScript(scene, e, script);
+            return e;
+        }
+
+        void moveTo(Entity e, const Vector3& position) {
+            Transform& transform = scene->getComponent<Transform>(e);
+            transform.position = position;
+            transform.needUpdate = true;
         }
 
         Entity floor3D(const char* script = nullptr) {
@@ -488,6 +529,190 @@ TEST_F(PhysicsContactsTest, DestroyedInsideTriggerGivesOneExit) {
         // oe-port's systems run their callbacks in a StructuralDeferScope: a destroyImmediate inside
         // the contact dispatch goes when the dispatch is done, so the ball still gets its own Enter
         if (immediate) { EXPECT_EQ(count("Ball", "TE"), 1) << "destroyed when the dispatch is done"; }
+    }
+}
+
+// A Character Controller has no Rigidbody, but triggers see it (docs/specs/S22-gameplay.md R24): the
+// zone's scripts, Lua and C++, and the character's own get Enter once, Stay once a step and Exit
+// once, for a whole-body trigger and for a trigger collider of a solid body. The global events,
+// which always reported it, still do so once
+TEST_F(PhysicsContactsTest, CharacterControllersEnterStayInAndLeaveTriggers) {
+    for (const bool wholeBody : {true, false}) {
+        SCOPED_TRACE(wholeBody ? "a sensor body" : "a trigger collider");
+        clearLog();
+        const std::string zoneName = wholeBody ? "Zone" : "Pillar";
+        Collider3D area = box(2, 2, 2);
+        area.isTrigger = !wholeBody;
+        std::vector<Collider3D> colliders = {area};
+        if (!wholeBody) colliders.push_back(box(0.2f, 0.2f, 0.2f, Vector3(0, 5, 0)));
+        const Entity zone = body3D(zoneName, Vector3(0, 0, 0), BodyType::STATIC, colliders, wholeBody, "Contacts");
+        CppTriggerScript* cpp = addCpp<CppTriggerScript>(zone);
+        const Entity player = character("Player", Vector3(-3, 0, 0), "Contacts");
+        lua("scene3D = testScene:getPhysicsSystem()\n"
+            "added = 0; persisted = 0; removed = 0\n"
+            "scene3D.onContactAdded3D = function() added = added + 1 end\n"
+            "scene3D.onContactPersisted3D = function() persisted = persisted + 1 end\n"
+            "scene3D.onContactRemoved3D = function() removed = removed + 1 end\n");
+        start();
+        run(3);
+        EXPECT_EQ(sequence(zoneName), "") << "outside";
+        for (int i = 0; i < 60; i++) {   // through it and out on the other side
+            CharacterController(scene, player).move(Vector3(0.1f, 0, 0));
+            run(1);
+        }
+        ASSERT_EQ(sequence(zoneName), "TE TX");
+        EXPECT_EQ(sequence("Player"), "TE TX") << "the character's own scripts too";
+        const std::vector<Event> stays = of(zoneName, "TS");
+        ASSERT_GT(stays.size(), 20u);
+        for (size_t i = 0; i < stays.size(); i++) {
+            EXPECT_EQ(stays[i].step, of(zoneName, "TE")[0].step + 1 + (int)i) << "once a step";
+            EXPECT_EQ(stays[i].other, "Player");
+        }
+        EXPECT_EQ(of(zoneName, "TX")[0].step, stays.back().step + 1);
+        EXPECT_EQ(count("Player", "TS"), (int)stays.size());
+        EXPECT_EQ(cpp->enters, 1);
+        EXPECT_EQ(cpp->stays, (int)stays.size());
+        EXPECT_EQ(cpp->exits, 1);
+        EXPECT_FALSE(cpp->hadRigidbody);
+        EXPECT_EQ(cpp->last.entity, player);
+        EXPECT_EQ(lua("return added .. ' ' .. persisted .. ' ' .. removed"), "1 " + std::to_string(stays.size()) + " 1");
+        lua("scene3D = nil");
+        scene->destroyEntity(player);
+        scene->destroyEntity(zone);
+        run(1);
+    }
+}
+
+// A trigger whose own scripts define nothing: the character's script is called alone
+TEST_F(PhysicsContactsTest, ACharactersOwnScriptHearsASilentTrigger) {
+    body3D("Coin", Vector3(0, 0, 0), BodyType::STATIC, {box(2, 2, 2)}, true);
+    const Entity player = character("Player", Vector3(-3, 0, 0));
+    start();
+    run(2);
+    addScript(scene, player, "Contacts");   // a script that comes later is heard too
+    LuaBinding::initializeLuaScripts(scene);
+    moveTo(player, Vector3(0, 0, 0));
+    run(3);
+    moveTo(player, Vector3(3, 0, 0));
+    run(2);
+    ASSERT_EQ(sequence("Player", true), "TE TS TS TX");
+    EXPECT_EQ(of("Player", "TE")[0].other, "Coin");
+}
+
+// Each way a character inside a trigger can go gives the trigger one Exit, and what keeps it there none
+TEST_F(PhysicsContactsTest, ACharacterLeavesATriggerOnceHoweverItGoes) {
+    enum class Way { Teleport, Disabled, Inactive, ComponentRemoved, Destroyed, DestroyedImmediate, DestroyedInTheEnter };
+    for (const Way way : {Way::Teleport, Way::Disabled, Way::Inactive, Way::ComponentRemoved, Way::Destroyed, Way::DestroyedImmediate, Way::DestroyedInTheEnter}) {
+        SCOPED_TRACE((int)way);
+        clearLog();
+        if (way == Way::DestroyedInTheEnter) {
+            writeScript("Destroyer", std::string(LOGGER_LUA) +
+                "local base = M.onTriggerEnter\n"
+                "function M:onTriggerEnter(o) base(self, o) GameObject.destroyImmediate(o.gameObject) end\n"
+                "return M\n");
+        }
+        const Entity zone = body3D("Zone", Vector3(0, 0, 0), BodyType::STATIC, {box(4, 4, 4)}, true,
+                                   way == Way::DestroyedInTheEnter ? "Destroyer" : "Contacts");
+        const Entity player = character("Player", Vector3(0, 0, 0), "Contacts");
+        start();
+        run(5);
+        if (way != Way::DestroyedInTheEnter) {
+            // moved, resized and made again inside: still in it
+            moveTo(player, Vector3(0.5f, 0, 0));
+            run(2);
+            scene->getComponent<CharacterControllerComponent>(player).skinWidth *= 2.0f;
+            run(2);
+            scene->getComponent<CharacterControllerComponent>(player).height = 1.2f;
+            run(2);
+            EXPECT_EQ(sequence("Zone"), "TE");
+            EXPECT_EQ(count("Zone", "TS"), 10);
+        }
+        switch (way) {
+            case Way::Teleport: moveTo(player, Vector3(9, 0, 0)); break;
+            case Way::Disabled: scene->getComponent<CharacterControllerComponent>(player).enabled = false; break;
+            case Way::Inactive: scene->setEntityActive(player, false); break;
+            case Way::ComponentRemoved: scene->removeComponent<CharacterControllerComponent>(player); break;
+            case Way::Destroyed: lua("GameObject.destroy(" + go(player) + ")"); break;
+            case Way::DestroyedImmediate: lua("GameObject.destroyImmediate(" + go(player) + ")"); break;
+            case Way::DestroyedInTheEnter: break;
+        }
+        run(4);
+        EXPECT_EQ(sequence("Zone"), "TE TX");
+        const std::vector<Event> exits = of("Zone", "TX");
+        ASSERT_EQ(exits.size(), 1u);
+        EXPECT_EQ(exits[0].other, "Player") << "it still exists during the call";
+        EXPECT_TRUE(physics()->getContactTracker3D().getPairs().empty());
+        if (way == Way::Disabled || way == Way::Inactive) {
+            scene->getComponent<CharacterControllerComponent>(player).enabled = true;
+            scene->setEntityActive(player, true);
+            run(2);
+            EXPECT_EQ(sequence("Zone"), "TE TX TE") << "back in it";
+        }
+        if (scene->isEntityCreated(player)) scene->destroyEntity(player);
+        scene->destroyEntity(zone);
+        run(1);
+    }
+}
+
+// What a script reads of a character's side: its GameObject and tag, no Rigidbody (nil), no type. One
+// that uses the Rigidbody unchecked gets a Lua error with its line, and the next scripts still run
+TEST_F(PhysicsContactsTest, ACharactersSideOfATriggerHasNoRigidbody) {
+    writeScript("Unchecked", "local M = {}\n"
+        "function M:onTriggerEnter(o)\n"
+        "  seen = {name = o.gameObject.name, body = tostring(o.rigidbody), attached = tostring(o.attachedRigidbody), index = o.index, type = o.type,\n"
+        "          trigger = tostring(o.isTrigger), valid = tostring(o:isValid()), receiver = tostring(o.receiver), tag = tostring(o:compareTag('Untagged'))}\n"
+        "  pcall(function() return Physics.closestPoint(testScene, Vector3(0, 9, 0), o) end)\n"
+        "  o.rigidbody.linearVelocity = Vector3(0, 1, 0)\n"
+        "  reached = true\n"
+        "end\n"
+        "return M\n");
+    const Entity zone = body3D("Zone", Vector3(0, 0, 0), BodyType::STATIC, {box(4, 4, 4)}, true, "Unchecked");
+    addScript(scene, zone, "Contacts");
+    character("Player", Vector3(0, 0, 0));
+    start();
+    system.logLines.clear();
+    run(3);
+    EXPECT_EQ(lua("return seen.name .. ' ' .. seen.body .. ' ' .. seen.attached .. ' ' .. seen.index .. ' ' .. seen.type .. ' ' .. seen.trigger .. ' ' .. seen.valid .. ' ' .. seen.receiver"),
+              "Player nil nil 0 -1 false false nil");
+    EXPECT_EQ(lua("return tostring(reached)"), "nil");
+    ::jasperengine::Logger::flush();
+    std::string logged;
+    for (const std::string& line : system.logLines) logged += line + "\n";
+    EXPECT_NE(logged.find("'rigidbody'"), std::string::npos) << logged;
+    EXPECT_NE(logged.find("Unchecked"), std::string::npos) << logged;
+    EXPECT_EQ(sequence("Zone", true), "TE TS TS") << "the other script still runs";
+    lua("seen = nil; reached = nil");
+}
+
+// Pairs that are not a trigger and a character stay as they were: a character's solid contacts and a
+// body of the world without a Rigidbody component reach no per-object callback
+TEST_F(PhysicsContactsTest, OnlyTriggersAndCharactersPairWithoutARigidbody) {
+    const Entity crate = body3D("Crate", Vector3(0, 3, 0), BodyType::DYNAMIC, {box(1, 1, 1)}, false, "Contacts");
+    character("Player", Vector3(0, 0, 0), "Contacts");
+    body3D("Zone", Vector3(20, 0, 0), BodyType::STATIC, {box(4, 4, 4)}, true, "Contacts");
+    // two bodies made by hand, of a GameObject without a Rigidbody or a controller: in the zone, and
+    // on a trigger of its own
+    const Entity bare = entity(scene, "Bare");
+    addScript(scene, bare, "Contacts");
+    start();
+    run(1);
+    JPH::BodyInterface& bodies = physics()->getWorld3D()->GetBodyInterface();
+    const JPH::ObjectLayer layer = bodies.GetObjectLayer(scene->getComponent<RigidbodyComponent>(crate).body);
+    std::vector<JPH::BodyID> made;
+    for (const bool sensor : {false, true}) {
+        JPH::BodyCreationSettings settings(new JPH::SphereShape(0.5f), JPH::RVec3(20.0f, 0.0f, 0.0f), JPH::Quat::sIdentity(), JPH::EMotionType::Kinematic, layer);
+        settings.mIsSensor = sensor;
+        settings.mAllowSleeping = false;
+        settings.mCollideKinematicVsNonDynamic = true;
+        settings.mUserData = PhysicsCallbacks::packBodyUserData(bare, PhysicsCallbacks::ALL_3D);
+        made.push_back(bodies.CreateAndAddBody(settings, JPH::EActivation::Activate));
+    }
+    run(60);
+    EXPECT_GT(physics()->getContactTracker3D().recordedCount(), 0u) << "the pairs were there";
+    EXPECT_TRUE(events().empty()) << log();
+    for (const JPH::BodyID& id : made) {
+        bodies.RemoveBody(id);
+        bodies.DestroyBody(id);
     }
 }
 
