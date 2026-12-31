@@ -99,6 +99,7 @@ namespace jasperengine{
         bool warnedMoved = false;
         std::string error;
         bool loggedError = false;
+        bool refusedInPlay = false;     // the simulated device's game would not load it (VoxelPlayCheck)
 
         Matrix4 model;
         Matrix4 inverseModel;

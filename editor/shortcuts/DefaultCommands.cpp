@@ -277,6 +277,8 @@ std::vector<CommandDef> jasperengine::editor::defaultCommands() {
     b.menu("window.bookmarks", "Bookmarks", AppMenuCommand::ToggleBookmarks);
     b.menu("window.sceneCheck", "Scene Check", AppMenuCommand::ToggleSceneCheck).description =
         "Check the scene for dead references, missing assets, stacked duplicates and zero scale, and fix them";
+    b.menu("window.devicePreview", "Device Preview", AppMenuCommand::ToggleDevicePreview).description =
+        "What the game does differently on another platform or Device Tier, and the settings that decide it";
     b.menu("window.localizationTables", "Localization Tables", AppMenuCommand::ToggleLocalizationTables).description =
         "String Tables: keys, translations, coverage and this Play's misses";
     b.menu("window.savedData", "Saved Data", AppMenuCommand::ToggleSavedData);
