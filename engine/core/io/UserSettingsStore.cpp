@@ -131,7 +131,7 @@ void UserSettingsStore::load(){
 }
 
 bool UserSettingsStore::writeLocked(){
-    if (filePath.empty() || unreadable){
+    if (filePath.empty() || unreadable || (System::hasInstance() && !System::instance().isUserDataKept())){
         dirtySince = now();   // tick() asks again in a second, not every frame
         return false;
     }

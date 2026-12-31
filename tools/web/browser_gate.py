@@ -521,7 +521,7 @@ def main() -> int:
         isolated = evaluate(cdp, "self.crossOriginIsolated === true")
         canvas = evaluate(cdp, "(() => { const c = document.querySelector('canvas'); if (!c) return null;"
                                " const r = c.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2,"
-                               " r.width, r.height]; })()")
+                               " r.width, r.height, devicePixelRatio]; })()")
 
         png = b""
         capture_problem = ""
@@ -540,7 +540,8 @@ def main() -> int:
             args.screenshot.write_bytes(png)
         width, height = png_size(png)
         if canvas and canvas[2] > 0 and canvas[3] > 0:
-            centre_x, centre_y = int(canvas[0]), int(canvas[1])
+            # (the screenshot has device pixels, the rectangle CSS pixels)
+            centre_x, centre_y = int(canvas[0] * canvas[4]), int(canvas[1] * canvas[4])
         else:
             centre_x, centre_y = width // 2, height // 2
         centre = png_mean(png, centre_x, centre_y, int(baseline.get("rgb_area", 1))) if png else None
