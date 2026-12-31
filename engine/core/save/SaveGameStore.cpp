@@ -720,12 +720,12 @@ namespace jasperengine::savegame {
                     dispatch(slot, next);
                 }
             }
-            completeWrite(std::move(job->callbacks), job->result);
+            completeWrite(std::move(job->callbacks), job->result, job->folder / slotFileName(job->slot, job->file.generation));
             changed();
             trimMemory();
         }
 
-        void completeWrite(std::vector<WriteCallback> callbacks, const SaveError& error){
+        void completeWrite(std::vector<WriteCallback> callbacks, const SaveError& error, [[maybe_unused]] const fs::path& file){
 #if defined(__EMSCRIPTEN__)
             if (error.ok()){
                 if (!jasper_web_idb_enabled()){
@@ -737,7 +737,7 @@ namespace jasperengine::savegame {
                     persistRequested = true;
                     jasper_web_storage_persist();
                 }
-                syncWaiters.landed(std::move(callbacks), error);
+                syncWaiters.landed(std::move(callbacks), error, file.lexically_normal().generic_string());
                 if (System::hasInstance()) System::instance().flushFileSystem();
                 return;
             }
@@ -1503,6 +1503,10 @@ void SaveGameStore::filesChanged(){
     impl->changed();
 }
 
+void SaveGameStore::fileRefused(std::string_view path, std::string_view why){
+    impl->syncWaiters.refused(std::string(path), why);
+}
+
 void SaveGameStore::fileSystemSyncStarted(uint64_t sync){
     impl->syncWaiters.started(sync);
 }
@@ -1521,8 +1525,12 @@ size_t SaveGameStore::fileReads(){
 
 // ================================================================ web syncs
 
-void SyncWaiters::landed(std::vector<WriteCallback> callbacks, const SaveError& result){
-    unsynced.push_back({std::move(callbacks), result});
+void SyncWaiters::landed(std::vector<WriteCallback> callbacks, const SaveError& result, std::string file){
+    unsynced.push_back({std::move(callbacks), result, std::move(file)});
+}
+
+void SyncWaiters::refused(std::string file, std::string_view why){
+    refusals[std::move(file)] = why;
 }
 
 void SyncWaiters::started(uint64_t sync){
@@ -1545,12 +1553,19 @@ std::vector<SyncWaiters::Delivery> SyncWaiters::finished(uint64_t sync, bool ok,
             error = makeError(SaveErrorCode::Io, "the browser could not store the save (" + std::string(errorName) + ": " + std::string(message) + ")");
         for (Delivery& delivery : out) delivery.error = error;
     }
+    for (Delivery& delivery : out){
+        auto refusal = refusals.find(delivery.file);
+        if (refusal == refusals.end()) continue;
+        if (ok) delivery.error = makeError(SaveErrorCode::Io, "the browser did not store the save: " + refusal->second);
+        refusals.erase(refusal);
+    }
     return out;
 }
 
 void SyncWaiters::clear(){
     unsynced.clear();
     syncing.clear();
+    refusals.clear();
 }
 
 size_t SyncWaiters::waiting() const{

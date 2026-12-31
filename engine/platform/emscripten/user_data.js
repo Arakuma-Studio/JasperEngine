@@ -21,10 +21,7 @@
   var news = {};             // files a tab of this game stored meanwhile
   var unusable = {};         // file -> time of the one that could not be loaded or stored: said once
   var unsaved = null;        // why this session stores nothing: the stored files were not loaded, so its own may not replace them
-  // the next store: who waits for its answer (`done`); scan() when the last of them came (`asked`), the saves
-  // the answer is about; the save the store before could not keep (`before`), which may be one of theirs
-  var waiting = { done: [], asked: {}, before: null };
-  var running = null, channel = null, game = "", onLoaded = null;
+  var running = null, waiting = [], channel = null, game = "", onLoaded = null, onRefused = null;
 
   // the time of a file in memory, 0 for a folder
   function modified(path) {
@@ -92,7 +89,6 @@
       if (running !== job) return;
       if (error) return finish(job, error);
       var tx, files, here, stored = {}, written = {}, again = {}, removed = [], dropped = [], loaded = [];
-      job.refused = null;
       try {
         tx = job.tx = db.transaction([FILES], "readwrite");
       } catch (e) {
@@ -164,8 +160,7 @@
         var puts = Object.keys(here).filter(function (path) {
           if (here[path] === 0) return !(path in stored);
           if (isSave(path) && here[path] !== known[path] && path in stored) {
-            if (!isAskedFor(path)) return false;
-            job.refused = refusal(path, "is not stored: another tab stored another save under this name");
+            onRefused(path, "another tab stored another save under this name");
             read(path, function (value) { loaded.push({ path: path, value: value }); });
             return false;
           }
@@ -197,10 +192,6 @@
           done(null);
         };
       }
-      // a save that cannot be stored waits for the store its writer asked for: one that began before it was
-      // written, or that nobody waits for, has nobody to tell
-      function isAskedFor(path) { return job.asked[path] === here[path]; }
-      function refusal(path, what) { return Object.assign(new Error(path + " " + what), { name: "ConstraintError" }); }
       function hasFiles(folder) {
         return Object.keys(stored).some(function (path) { return path.indexOf(folder + "/") === 0; });
       }
@@ -225,10 +216,9 @@
           var clash = parents(path).filter(function (at) { return at in stored && !isStoredFolder(at); })[0];
           if (!clash && here[path] && (isStoredFolder(path) || hasFiles(path))) clash = path;
           if (clash) {
-            if (isSave(path) && !isAskedFor(path)) return;
-            var what = "is not stored: another tab or game of this site has a " + (clash === path ? "folder" : "file") + " data:/" + clash.slice(ROOT.length);
-            if (isSave(path) && unusable[path] !== here[path]) job.refused = refusal(path, what);
-            warn(path, here[path], what);
+            var what = "another tab or game of this site has a " + (clash === path ? "folder" : "file") + " data:/" + clash.slice(ROOT.length);
+            if (isSave(path) && unusable[path] !== here[path]) onRefused(path, what);
+            warn(path, here[path], "is not stored: " + what);
             return;
           }
           var value = entry(path);
@@ -275,13 +265,12 @@
 
   function finish(job, error) {
     running = null;
-    if (waiting.done.length) waiting.before = job.refused;
-    job.done.filter(Boolean).forEach(function (done) { done(error || job.refused || job.before); });
-    if (!running && waiting.done.length) begin();
+    job.done.filter(Boolean).forEach(function (done) { done(error); });
+    if (!running && waiting.length) begin();
   }
   function begin() {
-    running = waiting;
-    waiting = { done: [], asked: {}, before: null };
+    running = { done: waiting };
+    waiting = [];
     store(running);
   }
 
@@ -330,10 +319,12 @@
     // takes. The player sees the wait after 3 s, and after 10 s without a file (at once when the restore broke
     // off, which is tried again) may play without saves: that session stores nothing and an answer that comes
     // later is dropped, so the two never mix. `loaded()` runs whenever a later store loaded files another tab
-    // of this game (gameId) stored
-    restore: function (gameId, loaded, done) {
+    // of this game (gameId) stored, refused(path, why) when a store does not keep a save: before the answer
+    // of the store the save's writer asks for, which has no error of its own
+    restore: function (gameId, loaded, refused, done) {
       game = gameId;
       onLoaded = loaded;
+      onRefused = refused;
       var ready = false, tx = null, count = 0, broken = false, retry = Infinity, began = performance.now(), moved = began, box = waitBox();
       if (typeof BroadcastChannel != "undefined") {
         channel = new BroadcastChannel("jasperengine-user-data");
@@ -392,10 +383,10 @@
       function read() {
         if (!done) return;
         // a database that does not open at all, as in some private windows, is no reason to ask the player
-        function refused(error) { if (broken) again(error); else end(error); }
+        function failed(error) { if (broken) again(error); else end(error); }
         IDBFS.getDB(ROOT, function (error, db) {
           if (!done) return;
-          if (error) return refused(error);
+          if (error) return failed(error);
           try {
             tx = db.transaction([FILES], "readonly");
             var files = tx.objectStore(FILES), isParent = {};
@@ -428,7 +419,7 @@
                 };
               })(0);
             };
-          } catch (e) { refused(e); }
+          } catch (e) { failed(e); }
         });
       }
       read();
@@ -436,8 +427,7 @@
     // This tab's changes into IndexedDB, and other tabs' into memory; done(error), or null
     store: function (done) {
       if (unsaved) return void (done && done(unsaved));
-      if (done) waiting.asked = scan();
-      waiting.done.push(done);
+      waiting.push(done);
       if (!running) begin();
     },
     // The page is being hidden or closed and may not live to see an answer: what surely has a place (a
@@ -450,9 +440,8 @@
           running.again = true;
           try { running.tx.abort(); } catch (e) {}                 // its connection was closed
         }
-        running.done = running.done.concat(waiting.done, done);
-        running.asked = scan();
-        waiting = { done: [], asked: {}, before: null };
+        running.done = running.done.concat(waiting, done);
+        waiting = [];
       } else if (running && running.tx.commit) try { running.tx.commit(); } catch (e) {}
       IDBFS.getDB(ROOT, function (error, db) {
         if (!error) try {
