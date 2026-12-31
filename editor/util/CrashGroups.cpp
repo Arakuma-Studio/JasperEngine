@@ -386,13 +386,15 @@ Signature signatureOf(const diag::crash::ReportInfo& report) {
             parts.push_back(last == std::string::npos ? scopes : scopes.substr(last + 3));
         }
     }
+    // the stack of a stall that ended while it was written may be from after it: it names no cause
+    const bool useStack = headerValue(text, "stall_ended").empty();
     const std::string main = mainModule(text);
     // a frame's name, "" when the report gives none
     std::vector<std::pair<Frame, std::string>> candidates;
     std::vector<std::pair<Frame, std::string>> own;
     forEachLine(text, [&](std::string_view line) {
         // the other threads' stacks after "threads:" are not the crash's (symbolicate.py stops there too)
-        if (startsWith(line, "threads:")) return false;
+        if (!useStack || startsWith(line, "threads:")) return false;
         Frame frame;
         if (!parseFrame(line, frame)) return true;
         const std::string name = frame.symbol.empty() ? std::string() : shortName(frame.symbol);

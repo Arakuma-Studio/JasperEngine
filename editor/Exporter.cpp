@@ -1685,7 +1685,6 @@ void editor::Exporter::runExport() {
         if (!prepared) return;
     }
     if (!loadAndCookAllScenes()) return;
-    warnScriptShaderVariants();
     if (!checkMissingAssets()) return;
     resolveShaderKeys();
     if (isCancelled()) { setError("Build cancelled"); return; }
@@ -1697,6 +1696,7 @@ void editor::Exporter::runExport() {
     if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) return;
     noteShaderCompiler();
     warnSwitchedOffModules();
+    reportUnshippedShaders();
     if (buildMode && !prepareCacheTarget()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyGenerated()) return;
@@ -1958,6 +1958,7 @@ void editor::Exporter::resolveShaderKeys() {
     }
 
     std::set<ShaderKey> keys;
+    excludedShaderKeys.clear();
     // forks whose files are gone: their saved, added or recorded variants can't be built
     std::set<std::string> deadForks;
     if (config.shaderKeysOverride.empty()) {
@@ -1987,6 +1988,11 @@ void editor::Exporter::resolveShaderKeys() {
                 ShaderVariantCollector::addDirectionalOnlyTwins(keys);
                 for (ShaderKey key : config.shaderExclusions) keys.erase(ShaderPool::normalizeKey(key));
             } else {
+                if (!config.shaderExclusions.empty()) {
+                    const std::set<ShaderKey> wanted = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, {});
+                    for (ShaderKey key : config.shaderExclusions)
+                        if (wanted.count(ShaderPool::normalizeKey(key))) excludedShaderKeys.insert(ShaderPool::normalizeKey(key));
+                }
                 keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks,
                                                                 config.shaderKeysOverride.empty() ? &onlySeen : nullptr);
             }
@@ -3578,6 +3584,17 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 if (config.mode != ExportMode::SourceCode) {
                     moduleUsage = ModuleUsageDetector::analyze(shipped);
                     moduleUsageKnown = true;
+                }
+                // what the scripts can ask for besides what the build cooks: not drawn without the
+                // runtime compiler, compiled on the device with it (reportUnshippedShaders). Strip Engine
+                // Code off keeps every module without reading the scripts, so they are read for this alone
+                if (moduleUsageKnown && shipped.stripEngineCode) {
+                    scriptShaderNeeds = moduleUsage.evidenceOf("runtimeshaders");
+                } else {
+                    shipped.stripEngineCode = true;
+                    scriptShaderNeeds = ModuleUsageDetector::analyze(shipped).evidenceOf("runtimeshaders");
+                }
+                if (moduleUsageKnown) {
                     for (const ModuleContent& content : shipped.contents) {
                         ShaderVariantContent drawn;
                         drawn.registry = content.registry;
@@ -3586,17 +3603,6 @@ bool editor::Exporter::loadAndCookAllScenes() {
                         if (mesh.empty()) continue;
                         keepShaderCompiler(content.label, "the mesh of " + mesh + ", which no file holds");
                         break;
-                    }
-                }
-                // Runtime Shader Compilation off: what the scripts can ask for besides what the build
-                // cooks (W-SCRIPT-SHADER-VARIANTS). Strip Engine Code off keeps every module without
-                // reading the scripts, so they are read for this alone
-                if (!settings->shaders().isRuntimeShadersEnabled()) {
-                    if (moduleUsageKnown && shipped.stripEngineCode) {
-                        scriptShaderNeeds = moduleUsage.evidenceOf("runtimeshaders");
-                    } else {
-                        shipped.stripEngineCode = true;
-                        scriptShaderNeeds = ModuleUsageDetector::analyze(shipped).evidenceOf("runtimeshaders");
                     }
                 }
             }
@@ -5783,25 +5789,52 @@ bool editor::Exporter::cookDialogue(const fs::path& source, const fs::path& dest
     return true;
 }
 
-void editor::Exporter::warnScriptShaderVariants() {
-    // (a prebuilt player keeps the compiler when scripts can need it: it never comes here)
-    if (scriptShaderNeeds.empty()) return;
-    // once a build, whichever of its steps cooked the scenes again
-    {
-        std::lock_guard<std::mutex> lock(progressMutex);
-        for (const BuildWarning& warning : result.warnings)
-            if (warning.code == "W-SCRIPT-SHADER-VARIANTS") return;
+void editor::Exporter::reportUnshippedShaders() {
+    // a bundle cooked alone holds no game (the build it ships in says it for base and its bundles together)
+    if (bundleCook && bundleCook->bundleOnly) return;
+    // what ships decides, not Runtime Shader Compilation: a prebuilt player or engine library can hold the
+    // compiler with the setting off, and Strip Engine Code leaves it out of a game no script of which needs it
+    const std::vector<std::string> modules = player ? player->features : compiledModules();
+    const bool compiler = std::find(modules.begin(), modules.end(), "runtimeshaders") != modules.end();
+
+    std::string excluded;
+    size_t shown = 0;
+    for (ShaderKey key : excludedShaderKeys) {
+        if (shown == 5) break;
+        excluded += (shown++ ? "; " : "") + getShaderDisplayName(ShaderPool::getShaderTypeFromKey(key), ShaderPool::getPropertiesFromKey(key),
+                                                                 ShaderPool::getCustomIdFromKey(key));
     }
-    std::string where;
+    if (excludedShaderKeys.size() > shown) excluded += "; +" + std::to_string(excludedShaderKeys.size() - shown) + " more";
+    std::string places;
     for (size_t i = 0; i < scriptShaderNeeds.size() && i < 3; i++)
-        where += (where.empty() ? "" : "; ") + scriptShaderNeeds[i].where + ": " + scriptShaderNeeds[i].what;
-    if (scriptShaderNeeds.size() > 3) where += "; +" + std::to_string(scriptShaderNeeds.size() - 3) + " more";
-    warn("W-SCRIPT-SHADER-VARIANTS",
-         "Runtime Shader Compilation is off and scripts can make objects whose shader variants this build may not carry (" + where +
-         "): such an object is not drawn and the game logs \"Missing shader\". The build carries only the variants its scenes, "
-         "Build Settings > Shaders and the warm-up list (ShaderWarmup.json) name. Turn on Project Settings > Graphics > Runtime "
-         "Shader Compilation, add the variants under Shaders in Build Settings, or play the scenes that make them in the editor "
-         "and stop (Stop records them in the warm-up list).");
+        places += (places.empty() ? "" : "; ") + scriptShaderNeeds[i].where + ": " + scriptShaderNeeds[i].what;
+    if (scriptShaderNeeds.size() > 3) places += "; +" + std::to_string(scriptShaderNeeds.size() - 3) + " more";
+
+    if (!compiler) {
+        if (!excluded.empty())
+            warn("W-SHADER-EXCLUDED",
+                 "Build Settings > Shaders excludes " + std::to_string(excludedShaderKeys.size()) + " variant(s) this build would ship (" + excluded +
+                 "), and the game has no runtime shader compiler to make them: what uses one is drawn with a similar variant that lacks some "
+                 "of its effects, or not at all. Remove the exclusion to ship them.");
+        if (!places.empty())
+            warn("W-SCRIPT-SHADER-VARIANTS",
+                 "Runtime Shader Compilation is off and scripts can make objects whose shader variants this build may not carry (" + places +
+                 "): such an object is not drawn and the game logs \"Missing shader\". The build carries only the variants its scenes, "
+                 "Build Settings > Shaders and the warm-up list (ShaderWarmup.json) name. Turn on Project Settings > Graphics > Runtime "
+                 "Shader Compilation, add the variants under Shaders in Build Settings, or play the scenes that make them in the editor "
+                 "and stop (Stop records them in the warm-up list).");
+        return;
+    }
+    if (excluded.empty() && places.empty()) return;
+    std::string text = "Shaders the player's device compiles while the game runs (an object is missing until its shader is ready).";
+    if (!excluded.empty())
+        text += " " + std::to_string(excludedShaderKeys.size()) + " variant(s) the build would ship, but Build Settings > Shaders excludes (" + excluded +
+                "): remove the exclusion to ship them.";
+    if (!places.empty())
+        text += " What scripts make or change with a variant that no scene, Build Settings > Shaders or the warm-up list names (" + places +
+                "): play those scenes in the editor and stop, and the build ships what Stop records in the warm-up list.";
+    text.pop_back();   // what shows a note ends it
+    note(text);
 }
 
 void editor::Exporter::warnSwitchedOffModules() {

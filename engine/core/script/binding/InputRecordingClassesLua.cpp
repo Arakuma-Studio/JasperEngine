@@ -18,6 +18,7 @@
 
 #include "Engine.h"
 #include "Log.h"
+#include "System.h"
 #include "input/InputScriptSwitch.h"
 #if JASPERENGINE_INPUT_SCRIPTS_ENABLED
 #include "input/InputRecorder.h"
@@ -167,6 +168,10 @@ namespace {
             std::shared_ptr<input::RecordedInput> recorded = input::InputRecorder::end();
             if (!recorded) {
                 error = "no recording runs (InputRecording.start first)";
+                return false;
+            }
+            if (!System::instance().isUserDataKept()) {
+                error = path + " is not stored: the player plays this session without the saved files";
                 return false;
             }
             std::string text, why;

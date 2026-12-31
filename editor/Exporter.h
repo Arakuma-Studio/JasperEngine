@@ -514,11 +514,13 @@ namespace jasperengine::editor {
         // loaded (loadAndCookAllScenes); a source export has no such answer (every module allowed)
         ModuleUsage moduleUsage;
         bool moduleUsageKnown = false;
-        // with Runtime Shader Compilation off, what in the shipped scripts can ask for a shader
-        // variant the export did not cook (ModuleUsage's runtimeshaders evidence); empty with it on
+        // what in the shipped scripts can ask for a shader variant the export did not cook
+        // (ModuleUsage's runtimeshaders evidence)
         std::vector<ModuleEvidence> scriptShaderNeeds;
         // the scenes and prefabs whose components need a module the project's switches turn off
         std::vector<ModuleEvidence> switchedOffContent;
+        // the variants the build would ship if Build Settings > Shaders did not exclude them
+        std::set<ShaderKey> excludedShaderKeys;
         // The build keeps the runtime shader compiler for what its shader list cannot be sure of: `where`
         // draws `what`. Nothing when Runtime Shader Compilation is off or the build has the compiler anyway
         void keepShaderCompiler(const std::string& where, const std::string& what);
@@ -671,9 +673,11 @@ namespace jasperengine::editor {
         void warn(const std::string& code, const std::string& message);
         // for the build's report and the Console; a build script that stops on warnings does not stop on it
         void note(const std::string& message);
-        // W-SCRIPT-SHADER-VARIANTS: a compiled game or a source export without the runtime shader
-        // compiler, whose scripts can make objects drawn with variants it may not carry
-        void warnScriptShaderVariants();
+        // the shader variants a game can ask for and the build does not carry: excluded in Build Settings,
+        // or made by scripts. Without the runtime shader compiler they are the warnings W-SHADER-EXCLUDED and
+        // W-SCRIPT-SHADER-VARIANTS, with it a note, as the player's device compiles them (once the player or
+        // the engine library is chosen)
+        void reportUnshippedShaders();
         // W-MODULE-SWITCHED-OFF: a compiled game or a source export without the physics or the navigation
         // its scenes use, which Play and a prebuilt player have
         void warnSwitchedOffModules();
@@ -1170,7 +1174,10 @@ namespace jasperengine::editor {
         // a prebuilt web page: the markers filled, the head additions of the Compile shell, the loader tag
         static std::string composeWebPage(std::string page, const std::string& title, const std::string& headInclude, bool resize,
                                           bool hideUi, bool favicon, int canvasWidth, int canvasHeight, bool threads,
-                                          const std::string& nativeScripts = "");
+                                          const std::string& nativeScripts = "", bool viewportCover = false);
+        // a prebuilt Linux game's .desktop launcher entry (Project Settings > Linux)
+        static std::string composeDesktopEntry(const std::string& title, const std::string& comment, const std::string& categories,
+                                               const std::string& app, bool icon);
         // Web native plugins, the same for both build methods: the JasperNative stub (first in
         // <head>: scripts may register before the engine starts), the plugins/native/web/*.js
         // file names in name order, and the <script> tags of web.script_urls then of those files

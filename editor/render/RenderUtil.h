@@ -28,6 +28,8 @@ namespace jasperengine::editor{
     constexpr uint32_t TITLE_DESIGNER_VIEW_ID = 7;
     // the Visual Effect previews (VfxPreviewScene: the renderer's, each stage's, a scene of its own)
     constexpr uint32_t VFX_PREVIEW_VIEW_ID = 8;
+    // ShaderComparison's renders of two versions of a shader (S108): private scenes, and the Game camera's view
+    constexpr uint32_t SHADER_COMPARE_VIEW_ID = 9;
 
     // Ray through (x, y), in pixels of a view of viewWidth x viewHeight that viewProjection
     // covers. An orthographic ray spans the whole near-far range.

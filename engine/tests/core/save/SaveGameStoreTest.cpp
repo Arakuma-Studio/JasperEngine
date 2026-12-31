@@ -593,6 +593,17 @@ TEST_F(SaveGameStoreTest, DeleteStoresTheFileSystem){
     EXPECT_EQ(test::TestSystem::get().fileSystemSyncs, syncs + 1) << "the web's IndexedDB keeps the slot until a store";
 }
 
+// The web, when the player plays without the saves: the slot goes from the session, the stored one stays
+TEST_F(SaveGameStoreTest, DeleteAndFlushSayThatASessionIsNotKept){
+    ASSERT_TRUE(writeAndFlush("slot1", R"({"i":1})").ok());
+    test::TestSystem::get().userDataKept = false;
+    EXPECT_EQ(store.flush().code, savegame::SaveErrorCode::Unavailable);
+    EXPECT_EQ(store.remove("slot1").code, savegame::SaveErrorCode::Unavailable);
+    test::TestSystem::get().userDataKept = true;
+    EXPECT_FALSE(store.exists("slot1"));
+    EXPECT_TRUE(store.flush().ok());
+}
+
 // A delete never runs beside a write it could not wait for: that write would publish its
 // generation after the files went, and the slot would come back
 TEST_F(SaveGameStoreTest, DeleteWhileAWriteRunsIsRefused){
@@ -688,9 +699,9 @@ TEST(SaveGameSync, EachSyncConfirmsOnlyTheWritesBeforeIt){
         for (savegame::SyncWaiters::Delivery& delivery : deliveries)
             for (savegame::WriteCallback& done : delivery.callbacks) done(delivery.error);
     };
-    waiters.landed(callback("a"), {});
+    waiters.landed(callback("a"), {}, "a");
     waiters.started(1);
-    waiters.landed(callback("b"), {});
+    waiters.landed(callback("b"), {}, "b");
     waiters.started(2);
     run(waiters.finished(1, true, "", ""));
     EXPECT_EQ(results, (std::vector<std::string>{"a:ok"}));
@@ -698,10 +709,23 @@ TEST(SaveGameSync, EachSyncConfirmsOnlyTheWritesBeforeIt){
     run(waiters.finished(2, false, "QuotaExceededError", "The quota has been exceeded."));
     EXPECT_EQ(results, (std::vector<std::string>{"a:ok", "b:quota"}));
     // a sync this store never saw start confirms nothing
-    waiters.landed(callback("c"), {});
+    waiters.landed(callback("c"), {}, "c");
     run(waiters.finished(3, true, "", ""));
     EXPECT_EQ(results.size(), 2u);
     EXPECT_EQ(waiters.waiting(), 1u);
+    // the browser has another file in the place of "e": its own writer hears so, also when another sync
+    // found it before that writer's began
+    waiters.clear();
+    results.clear();
+    waiters.landed(callback("d"), {}, "d");
+    waiters.started(4);
+    waiters.refused("e", "another tab stored it");
+    run(waiters.finished(4, true, "", ""));
+    waiters.landed(callback("e"), {}, "e");
+    waiters.landed(callback("f"), {}, "f");
+    waiters.started(5);
+    run(waiters.finished(5, true, "", ""));
+    EXPECT_EQ(results, (std::vector<std::string>{"d:ok", "e:io", "f:ok"}));
 }
 
 // Another browser tab saved the slot (the web layer loaded its file): the store reads it again and
