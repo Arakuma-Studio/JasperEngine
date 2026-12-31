@@ -4902,7 +4902,7 @@ No parameters.
 
 Group: `device` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: none), the platform whose quality defaults and tier table apply (auto: the simulated phone's) and the thermal state (device: the machine's). Applies at once while playing.
+Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: the Forced Tier, else the simulated phone's), the platform whose quality defaults and tier table apply (auto: the phone's) and the thermal state (device: the machine's). Applies at once while playing.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

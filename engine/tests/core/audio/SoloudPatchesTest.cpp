@@ -985,6 +985,37 @@ namespace {
 
 }
 
+// Under a paused bus, its own or one above, a voice is not read: its position stands with it. Upstream moved
+// the position on (red: 0.5 s ahead of the sound after a pause of 0.5 s). A voice on no paused bus goes on
+TEST(SoloudVirtualVoices, ThePositionStandsWhileABusAboveIsPaused) {
+    std::vector<unsigned char> bytes = heldLevelBytes(kPatchRate * 3, 0.1f);
+    SoLoud::Wav clip, other;
+    ASSERT_EQ(clip.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    ASSERT_EQ(other.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
+    NullSoloud mixer;
+    SoLoud::Bus master, group;
+    master.setAutoStop(false);
+    group.setAutoStop(false);
+    const SoLoud::handle masterVoice = mixer.soloud.play(master);
+    const SoLoud::handle groupVoice = master.play(group);
+    mixer.track(clip);
+    const SoLoud::handle voice = group.play(clip);
+    const SoLoud::handle direct = mixer.play(other);
+    mixer.mix(kPatchRate / 2);
+    ASSERT_NEAR(mixer.soloud.getStreamPosition(voice), 0.5, 1e-3);
+    double expected = 0.5;
+    for (SoLoud::handle paused : {masterVoice, groupVoice}) {
+        mixer.soloud.setPause(paused, true);
+        mixer.mix(kPatchRate / 2);
+        EXPECT_NEAR(mixer.soloud.getStreamPosition(voice), expected, 1e-3) << (paused == masterVoice ? "the bus above" : "its own bus");
+        mixer.soloud.setPause(paused, false);
+        mixer.mix(kPatchRate / 4);
+        expected += 0.25;
+        EXPECT_NEAR(mixer.soloud.getStreamPosition(voice), expected, 1e-3) << "it goes on";
+    }
+    EXPECT_NEAR(mixer.soloud.getStreamPosition(direct), 2.0, 1e-3) << "on no paused bus: every mix counts";
+}
+
 // Past the voices mixed at once a one-shot is silent and ends on time; upstream held it still and
 // played it when a voice freed (red: two of the six were still waiting at 0.15 s)
 TEST(SoloudVirtualVoices, AOneShotPastTheMixedVoicesEndsOnTime) {
@@ -1331,5 +1362,35 @@ TEST(SoloudOutput, StartingItAgainKeepsNoThreadKeyAndNoFile) {
     EXPECT_EQ(patchOpenFiles(), files);
 }
 #endif
+
+// AAudio's timestamp (AudioSystem::getSystemLatency on Android): how long until the next written
+// frame is heard
+TEST(SoloudPatches, ATimestampGivesTheOutputDelay) {
+    const long long second = 1000000000LL;
+    // frame 48000 was heard 10 ms ago, 57600 are written: 200 ms ahead, less the 10
+    EXPECT_NEAR(SoLoud::miniaudio_timestamp_latency(57600, 48000, 7 * second, 7 * second + 10000000, 48000), 0.19, 1e-9);
+    // a presentation time still to come adds
+    EXPECT_NEAR(SoLoud::miniaudio_timestamp_latency(48480, 48000, 7 * second + 5000000, 7 * second, 48000), 0.015, 1e-9);
+    // senseless ones: more heard than written, a position of another clock, no rate, a delay past 5 s
+    EXPECT_EQ(SoLoud::miniaudio_timestamp_latency(100, 48000, 0, 0, 48000), 0.0);
+    EXPECT_EQ(SoLoud::miniaudio_timestamp_latency(48480, 48000, 0, 7 * second, 48000), 0.0);
+    EXPECT_EQ(SoLoud::miniaudio_timestamp_latency(48480, 48000, 0, 0, 0), 0.0);
+    EXPECT_EQ(SoLoud::miniaudio_timestamp_latency(480000, 0, 0, 0, 48000), 0.0);
+}
+
+// a Bluetooth headset's delay does not stay once the output goes to a route without timestamps
+TEST(SoloudPatches, AMeasuredDelayEndsASecondAfterTheLastTimestamp) {
+    unsigned int silent = 0;
+    double latency = SoLoud::miniaudio_latency_after(0.0, 0.2, 12000, 48000, silent);
+    EXPECT_EQ(latency, 0.2);
+    for (int i = 0; i < 3; i++) latency = SoLoud::miniaudio_latency_after(latency, 0.0, 12000, 48000, silent);
+    EXPECT_EQ(latency, 0.2) << "a few timestamps missing";
+    latency = SoLoud::miniaudio_latency_after(latency, 0.0, 12000, 48000, silent);
+    EXPECT_EQ(latency, 0.0) << "a second without one";
+    latency = SoLoud::miniaudio_latency_after(latency, 0.03, 12000, 48000, silent);
+    EXPECT_EQ(latency, 0.03) << "the new route's own";
+    latency = SoLoud::miniaudio_latency_after(latency, 0.0, 12000, 48000, silent);
+    EXPECT_EQ(latency, 0.03) << "and a second for it again";
+}
 
 }  // namespace SoloudPatchesTest_cpp
