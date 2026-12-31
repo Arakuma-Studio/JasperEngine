@@ -31,6 +31,7 @@ private:
 	static bool ReleaseTexture(RenderManager* render_manager, const String& texture_source);
 	static void ReleaseAllTextures(RenderManager* render_manager);
 	static void ReleaseAllCompiledGeometry(RenderManager* render_manager);
+	static void Destroy(UniquePtr<RenderManager> render_manager);
 
 	friend class CompiledFilter;
 	friend class CompiledShader;
@@ -43,6 +44,7 @@ private:
 	friend void Rml::ReleaseTextures(RenderInterface*);
 	friend void Rml::ReleaseCompiledGeometry(RenderInterface*);
 	friend void Rml::ReleaseRenderManagers();
+	friend void Rml::Shutdown();
 };
 
 } // namespace Rml
