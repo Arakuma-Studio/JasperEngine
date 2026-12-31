@@ -7,6 +7,7 @@
 // exporter's internals
 
 #include "Exporter.h"
+#include "export/EngineLibrary.h"
 #include "platform/IosProject.h"
 #include "platform/WindowsResources.h"
 #include "project/ProjectSettingsTypes.h"
@@ -205,6 +206,41 @@ namespace jasperengine::editor {
             exporter.settings = project;
             exporter.resolveShaderKeys();
             return exporter.config.selectedShaderKeys;
+        }
+
+        // the modules a Compile build of `project` compiles in, its scenes loaded and cooked first; the
+        // notes say why
+        static std::vector<std::string> compiledModules(Exporter& exporter, Project* project, const std::filesystem::path& targetDir) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::Desktop;
+            exporter.config.targetDir = targetDir;
+            exporter.resetResult();
+            if (!exporter.loadAndCookAllScenes()) return {exporter.getProgress().errorMessage};
+            exporter.resolveShaderKeys();
+            exporter.noteShaderCompiler();
+            return exporter.compiledModules();
+        }
+
+        // the player a prebuilt Linux build of `project` takes from playersDir, its scenes loaded and cooked
+        // first; "" and the export's error when none fits
+        static std::string chosenPlayer(Exporter& exporter, Project* project, const std::filesystem::path& targetDir,
+                                        const std::filesystem::path& playersDir) {
+            exporter.config.platform = BuildPlatform::Linux;
+            exporter.config.graphicBackend = "glcore";
+            exporter.config.playersDir = playersDir;
+            compiledModules(exporter, project, targetDir);
+            exporter.result.notes.clear();
+            return exporter.selectPlayerVariant() ? exporter.getResult().playerId : std::string();
+        }
+
+        // the engine library a Compile build takes whose shader compiler is kept for a doubt alone
+        static EngineLibrarySelection selectLibraryInDoubt(Exporter& exporter, EngineLibraryRequest& request, const EngineLibraryEnvironment& environment) {
+            exporter.resetResult();
+            exporter.moduleUsage.modules = {request.modules.begin(), request.modules.end()};
+            exporter.moduleUsageKnown = true;
+            exporter.shaderCompilerDoubt = "scene Main: the mesh of Filled";
+            return exporter.selectLibrary(request, environment);
         }
 
         // the shader files (targetDir/shaders) and the game.json of a prebuilt player's build of `project`, its

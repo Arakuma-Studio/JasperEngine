@@ -10,12 +10,17 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
 from harness import REPO, Editor, over_budget
 from job_result import job_reply, wait_job
 from shader_lists import build_info, check_lists_match, exported, generated, listed
+
+sys.path.insert(0, str(Path(__file__).parent))
+from test_foliage import terrain_scene  # noqa: E402
+from test_terrain_world import SMALL  # noqa: E402
 
 CI = True
 TIMEOUT = 2400
@@ -360,3 +365,47 @@ async def test_an_export_with_its_scenes_closed_ships_what_one_with_them_open_do
             closed, _ = await exported(ed, ed.scratch.root / "closed")
             ed.check_eq(sorted(drawn - closed), [], f"{fixture}: the export with its scenes closed lacks")
             ed.check_eq(sorted(closed - drawn), [], f"{fixture}: the export with its scenes closed adds")
+
+
+async def test_closed_terrains_list_what_they_draw():
+    """The grass, details, trees and impostors of a Terrain, and a Terrain World, are meshes the engine makes as a scene
+    runs, so no file holds them: a game built with the scene closed had none of their variants, and one without the
+    runtime shader compiler did not draw them. What each open scene draws is in the list once every scene is closed."""
+    async with Editor(create=True, name="Terrains", label="terrains") as ed:
+        scenes = []
+        sid, land = await terrain_scene(ed, "Grown", in_build=True)
+        await ed.call("set_properties", scene=sid, entity=land, values={"terrain": {"foliageLayers": [
+            {"density": 1.0, "meshPath": "assets/blade.obj", "drawDistance": 60, "maxSlope": 90},
+            {"density": 1.0, "meshPath": "assets/tree.obj", "drawDistance": 60, "maxSlope": 90, "windBend": 0.5, "castShadows": False}]}})
+        await ed.call("edit_terrain", scene=sid, entity=land, ops=[
+            {"op": "scatter_by_rules", "target": {"detail_layer": layer}, "density": 1.0, "seed": 1} for layer in (0, 1)])
+        await ed.call("edit_terrain", scene=sid, entity=land, space="local", ops=[
+            {"op": "place_trees", "prototype": 0, "points": [[0, 0], [8, 0]]}, {"op": "place_trees", "prototype": 1, "points": [[-8, 0]]}])
+        await ed.call("edit_terrain", scene=sid, entity=land, ops=[
+            {"op": "bake_impostors", "prototypes": [1], "views": 4, "resolution": 128}])
+        scenes.append((sid, land, None))
+        sid = (await ed.call("create_scene", name="Tiled", type="3d", path="scenes/Tiled", in_build=True))["scene"]["id"]
+        world = (await ed.call("edit_terrain_world", scene=sid, create={"name": "Tiled", **SMALL}))["entity"]["id"]
+        await ed.call("set_properties", scene=sid, entity=world, values={"terrain": {"foliageLayers": [
+            {"density": 1.0, "meshPath": "assets/blade.obj", "drawDistance": 60, "maxSlope": 90}]}})
+        await ed.call("edit_terrain", scene=sid, entity=world, ops=[
+            {"op": "scatter_by_rules", "target": {"detail_layer": 0}, "density": 1.0, "seed": 1}])
+        scenes.append((sid, world, {"wait_for": {"x": 0, "z": 0, "radius": 32}}))
+
+        drawn = set()
+        for sid, land, wait in scenes:
+            await entity(ed, sid, "directional_light", "Sun")
+            await ed.call("save_scene", scene=sid)
+            await ed.call("open_scene", scene=sid)
+            if wait:
+                await ed.call("sample_terrain", scene=sid, entity=land, timeout_seconds=60, world=wait)
+            await ed.call("frame_entity", scene=sid, entity=land)
+            await ed.screenshot("scene")
+            drawn |= listed(await build_info(ed))
+        for made in ("Twd", "Cin", "Wnd", "Dth"):
+            ed.check(any(made in name for name in drawn), f"the open scenes draw {made} variants: {sorted(drawn)}")
+
+        await ed.call("create_scene", name="Empty", type="3d", in_build=False)
+        for sid, _, _ in scenes:
+            await ed.call("close_scene", scene=sid, unsaved="discard")
+        ed.check_eq(sorted(drawn - listed(await build_info(ed))), [], "with the scenes closed the list lacks")

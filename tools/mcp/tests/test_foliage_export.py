@@ -1,5 +1,5 @@
-"""T5 AC29, AC39: foliage in a built game. A prebuilt player with no runtime shader compiler draws what
-the export collected, grass and trees, from the cooked scene and its tree file."""
+"""T5 AC29, AC39: foliage in a built game. A prebuilt player draws the grass and trees of a scene
+that was closed when it was exported, from the cooked scene and its tree file, and compiles no shader itself."""
 
 from __future__ import annotations
 
@@ -38,6 +38,8 @@ async def test_prebuilt_lite_player_draws_foliage(ed: Editor):
     await ed.call("set_properties", scene=sid, entity=camera, values={"camera": {"target": [0, 8, 0]}})
     await ed.call("save_scene", scene=sid)
     await ed.call("set_project_settings", values={"graphics.runtime_shaders": False})
+    # the build lists its shaders from the file: an open scene would add what it drew here
+    await ed.call("create_scene", name="Empty", type="3d", in_build=False, close_previous=True)
 
     runtime = await build_cache.player_runtime(ed, "glcore", "release")
     out = ed.scratch.root / "export-foliage"
@@ -47,9 +49,13 @@ async def test_prebuilt_lite_player_draws_foliage(ed: Editor):
     ed.check_eq((job["result"]["method_used"], job["result"]["player_id"]), ("prebuilt", runtime.name), f"{job}")
     ed.check(list(out.rglob("*.jetrees")) or list(out.rglob("*.jpak")), "the tree file ships")
 
-    raw = await ed.call_raw("run_build", {"after_ready": True, "fixed_fps": 60, "quit_after": 120})
+    raw = await ed.call_raw("run_build", {"after_ready": True, "fixed_fps": 60, "quit_after": 120, "args": ["--log-level", "trace"]})
     ed.check(not raw.is_error, raw.text)
     ed.check(not raw.value["crashed"], f"the player crashed: {raw.value}")
+    # (the full player is the one the run builds: it has the compiler, and says what it had to compile)
+    log = Path(raw.value["log_file"]).read_text(errors="replace")
+    ed.check_eq([line for line in log.splitlines() if "compiled at runtime" in line or "Missing shader" in line], [],
+                "the build lacks shaders the game draws with")
     ed.check(raw.images, f"the player's own screenshot: {raw.text[:2000]}")
     import pngdiff
     width, height, rgba = pngdiff.decode(raw.images[0][0])
