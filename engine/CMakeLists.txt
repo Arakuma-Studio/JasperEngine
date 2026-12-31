@@ -496,6 +496,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                 -s EXPORTED_FUNCTIONS=\"['_getScreenWidth','_getScreenHeight','_changeCanvasSize','_main','_malloc','_free']\" \
                 -s EXPORTED_RUNTIME_METHODS=\"['ccall', 'cwrap']\" \
                 --pre-js \"${PLATFORM_ROOT}/crash_pre.js\" \
+                --pre-js \"${PLATFORM_ROOT}/user_data.js\" \
                 --shell-file \"${PLATFORM_ROOT}/web/shell.html\" \
                 ${EM_PRELOAD_FILES} \
                 ${EM_ADDITIONAL_LINK_FLAGS} \
@@ -1575,6 +1576,7 @@ set(JASPERENGINE_SRCS
     core/player/DevelopmentContent.cpp
     core/player/Launch.cpp
     core/player/LaunchOptions.cpp
+    core/player/StartError.cpp
     core/player/GameRunner.cpp
     core/player/PlayerConfig.cpp
     core/player/PlayerModules.cpp
@@ -3374,8 +3376,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     # edited script or asset relinks instead of shipping the previous bundle (appended after
     # PLATFORM_PROPERTIES, whose LINK_DEPENDS of the crash pre-js would replace them)
     if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
-        # the page (--shell-file) is read at link time too
-        set(EM_PRELOAD_DEPENDS ${PLATFORM_ROOT}/web/shell.html)
+        # the page (--shell-file) and the second pre-js are read at link time too
+        set(EM_PRELOAD_DEPENDS ${PLATFORM_ROOT}/web/shell.html ${PLATFORM_ROOT}/user_data.js)
         foreach(preloadDir assets lua content protected)
             if(EXISTS "${PROJECT_ROOT}/${preloadDir}")
                 jasperengine_glob_escape(preloadGlob "${PROJECT_ROOT}/${preloadDir}")

@@ -11,6 +11,7 @@
 //            it (--decline: leaves it pending; --anr: ANR reports too, and one more that Android's
 //            exit records give once the hook is set)
 //   session  exits cleanly (--abandon: exits without the clean shutdown, as a killed process)
+//            (--hold: first writes its process number to DIR/held.txt and waits for DIR/release.txt)
 //   list     writes DIR/reports.txt: "abnormal <0|1>", "last <id|->", then "<id> <kind> <handled>"
 //   where    writes the reports directory install resolved to DIR/where.txt (DIR may be relative)
 //   ring     logs 300 lines, writes the crash ring to DIR/ring.txt
@@ -486,6 +487,12 @@ static int run(int argc, char** argv) {
             diag::anr::collected();
         }
     } else if (name == "session") {
+        if (flag(argc, argv, "--hold")) {
+            // (under a name nobody waits for until it is whole)
+            std::ofstream(root / "held.tmp", std::ios::binary) << io::currentProcessId();
+            std::filesystem::rename(root / "held.tmp", root / "held.txt");
+            while (!std::filesystem::exists(root / "release.txt")) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
         if (flag(argc, argv, "--abandon")) {
             Logger::shutdown();
             std::_Exit(3);
