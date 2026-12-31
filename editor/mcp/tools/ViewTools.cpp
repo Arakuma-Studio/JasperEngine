@@ -2758,6 +2758,10 @@ void configureGameViewTool(const CallPtr& call) {
         EventTrace::setDrawLines(settings.eventLines);
         changed.push_back("event_lines");
     }
+    if (args.contains("play_as_release")) {
+        settings.playAsRelease = args.value("play_as_release", false);
+        changed.push_back("play_as_release");
+    }
     // the Game view's Culling toggle: Simulation Culling and Culling Group spheres, every playing scene
     if (args.contains("culling_debug")) {
         settings.cullingDebug = args.value("culling_debug", false);
@@ -2919,6 +2923,7 @@ void replyGameViewSettings(const CallPtr& call, const std::vector<std::string>& 
         {"pixel_scale", settings.pixelScale},
         {"maximize_on_play", settings.maximizeOnPlay},
         {"maximized", gw->isMaximizedNow()},
+        {"play_as_release", settings.playAsRelease},
         {"show_stats", settings.showStats},
         {"simulate_touch", project->settings().isSimulateTouch()},
         {"input_scheme", project->settings().getInputSchemeOverride()},
@@ -3136,14 +3141,15 @@ void registerViewTools(McpRegistry& registry) {
         tool.name = "configure_game_view";
         tool.title = "Configure Game View";
         tool.description =
-            "Read (no args) or set the Game view toolbar (preferences; no undo): aspect (project = "
-            "the canvas size), resolution (the game and screenshots render at it), a simulated "
-            "device, language (editor only), input scheme forced at Play start. Options: jasper://docs/ui.";
+            "Read (no args) or set the Game view toolbar (no undo): aspect (project = canvas size), resolution "
+            "(game and screenshots use it), simulated device, language (editor only), "
+            "input scheme at Play start. Options: jasper://docs/ui.";
         tool.inputSchema = object({
             {"aspect", stringEnum("", {"free", "project", "21:9", "20:9", "16:9", "16:10", "4:3", "9:16", "9:20"})},
             {"scale", number("", 1, 5)},
             {"pixel_scale", integer("Pixel Perfect scale; 0 auto.", 0, 8)},
             {"maximize_on_play", boolean("")},
+            {"play_as_release", boolean("")},
             {"show_stats", boolean("")},
             {"simulate_touch", boolean("")},
             {"input_scheme", stringEnum("", {"auto", "keyboard_mouse", "gamepad", "touch"})},

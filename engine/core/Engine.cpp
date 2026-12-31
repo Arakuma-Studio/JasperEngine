@@ -354,6 +354,7 @@ double Engine::orientationPendingSince = 0.0;
 std::atomic<bool> Engine::asyncLoading = false;
 bool Engine::frameRunning = false;
 bool Engine::developmentBuild = false;
+bool Engine::playAsRelease = false;
 
 CursorType Engine::mouseCursorType = CursorType::ARROW;
 MouseMode Engine::mouseMode = MouseMode::NORMAL;
@@ -1692,6 +1693,15 @@ void Engine::setDevelopmentBuild(bool development){
 
 bool Engine::isDevelopmentBuild(){
     return developmentBuild;
+}
+
+void Engine::setPlayAsRelease(bool release){
+    playAsRelease = release;
+    developmentBuild = !release;
+}
+
+bool Engine::isPlayAsRelease(){
+    return playAsRelease;
 }
 
 double Engine::getGameTime(){

@@ -597,7 +597,7 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 | `runInBackground` | rw | Unity's `Application.runInBackground`, desktops only: false pauses the game while its window is out of focus or hidden, as phones and the web always do. Starts from Project Settings > Player > Run In Background (on) |
 | `isFocused` | ro | Unity's `Application.isFocused` (true at start) |
 | `isVisible` | ro | false while the window can't be seen: the game updates without drawing (true at start, always on Android and iOS) |
-| `isDevelopmentBuild` | ro | Unity's `Debug.isDebugBuild`: true in the editor's Play and in exports built with the Debug build type |
+| `isDevelopmentBuild` | ro | Unity's `Debug.isDebugBuild`: true in the editor's Play (the Game view's Play as Release: false) and in exports built with the Debug build type |
 | `systemTime` | ro | |
 | `canvasWidth`, `canvasHeight` | ro | current canvas, never 0: in `init()` the first frame's layout where the screen is known before the view (desktop windows, web, iOS); on Android the project size, and `onCanvasChanged` fires before the first `onUpdate` when the window differs |
 | `preferredCanvasWidth`, `preferredCanvasHeight` | ro | project canvas size |
@@ -3854,6 +3854,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | `center` | rw `Vector2` | offset from the Transform position |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `pushStrength` | rw number | defaults: height 128, radius 32 (2 m x 0.5 m at 64 points a metre) |
 | `pushBodies`, `movingPlatforms`, `enabled` | rw bool | |
+| `interpolation` | rw `RigidbodyInterpolation.*` | how what the fixed steps move on it is drawn between them; `SCENE` (default), but `NONE` on a GameObject saved before the setting |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 
@@ -3984,6 +3985,7 @@ or `CharacterController(scene, entity)`. World units (metres).
 | `center` | rw `Vector3` | setting `center`, `height`, `radius` goes through `trySetSize` |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `mass`, `pushStrength` | rw number | Unity defaults: 2, 0.5, 45, 0.3, 0.02, 0.001; mass 70, push 100 N |
 | `pushBodies`, `movingPlatforms`, `inheritPlatformYaw`, `pushedByKinematics`, `detectCollisions`, `characterCollisions`, `enhancedEdgeRemoval`, `enabled` | rw bool | |
+| `interpolation` | rw `RigidbodyInterpolation.*` | how what the fixed steps move on it is drawn between them; `SCENE` (default), but `NONE` on a GameObject saved before the setting |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 

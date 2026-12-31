@@ -94,7 +94,8 @@ namespace jasperengine::editor {
     // scene's shadow Quality: High and Ultra have them, Low, Medium and Hard Only not, Auto
     // (the platform's tier) both, and so does a scene whose scripts set the quality
     // (scriptsSetShadowQuality). An export drops them for the backends no platform of which
-    // has a High tier (ShadowTiers::cooksHighFilters).
+    // has a High tier (ShadowTiers::cooksHighFilters), unless a scene or a script asks for High
+    // itself (ProjectShaders::buildAsksForHighShadows).
     //
     // An Outline's pass (S94 F22) comes with every mesh an Outline covers, in both width units,
     // and with every mesh when the project's scripts mention Outline (scriptsAddOutlines).
