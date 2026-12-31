@@ -17,6 +17,7 @@
 #include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
+#include "yaml-cpp/yaml.h"
 
 #include <filesystem>
 #include <fstream>
@@ -134,6 +135,19 @@ TEST(ExportTemplate, WebSettingsReachThePage) {
     ASSERT_TRUE(created.saveProjectFile());
     EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("transparentCanvas: false"), std::string::npos);
     EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("oneStepPerWheelNotch: true"), std::string::npos);
+}
+
+// A project made from a built-in template is a new one: it has what an older project is asked about
+TEST(ExportTemplate, TheProjectTemplatesHaveTheWebSettingsOfANewProject) {
+    size_t templates = 0;
+    for (const auto& entry : fs::directory_iterator(fs::path(JASPER_TEST_REPO_DIR) / "editor/resources/templates")) {
+        const fs::path file = entry.path() / "project.yaml";
+        if (!fs::exists(file)) continue;
+        templates++;
+        const YAML::Node web = YAML::LoadFile(file.string())["web"];
+        for (const char* key : {"transparentCanvas"}) EXPECT_TRUE(web && web[key]) << file << ": run tools/templates/make_project_templates.py, " << key;
+    }
+    EXPECT_GE(templates, 4u);
 }
 
 // A web build says that the page no longer shows through a scene made see-through, until the setting is on
