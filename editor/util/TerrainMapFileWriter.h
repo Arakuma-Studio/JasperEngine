@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -43,16 +44,24 @@ class TerrainMapFileWriter {
 public:
     static TerrainMapFileWriter& get();
 
+    // What a write may change of the map that is in the file. A write that would change more is refused:
+    // the file stays, the pixels are kept as those of a failed write, and the error names both. More
+    // channels or bits than the file has lose nothing and are never refused
+    enum class Reshape {
+        None,    // an edit: the file's size, and all its bits and channels
+        Format,  // a map converted to the format the tools paint: fewer channels too
+        Any      // a command that sets the map (a resize, an import), its undo, and Keep Mine
+    };
+
     // Queue a full-map write; latest pixels win per path. Takes ownership of pixels.
     // `root`: the write scope's root of the caller ("" none: a plain write); the worker writes
     // beneath it (util/SafeWrite.h: no link on the way followed)
     void enqueue(const std::filesystem::path& path, int width, int height, int channels, int bytesPerChannel, std::vector<unsigned char> pixels,
-                 const std::filesystem::path& root = {});
+                 const std::filesystem::path& root = {}, Reshape reshape = Reshape::None);
 
     // A map as the editor loaded it, kept from its first edit to its first write: until then its
     // file has no known hash, and the file is as read when it still decodes to these pixels
     struct LoadedMap {
-        std::string assetPath;
         int width = 0;
         int height = 0;
         int channels = 0;
@@ -61,8 +70,9 @@ public:
     // Whether a change of the path's file can be told already
     bool knowsFile(const std::string& path);
     void noteLoaded(const std::string& path, LoadedMap map);
-    // The map's edits count as made on these bytes of its file (Keep Mine); a refused write is queued again
-    void noteFile(const std::string& path, std::span<const uint8_t> bytes);
+    // The map's edits count as made on these bytes of its file; a refused write is queued again.
+    // `keepMine`: the user chose them over the file, whatever its size and format are now
+    void noteFile(const std::string& path, std::span<const uint8_t> bytes, bool keepMine = false);
     // The bytes the map's pixels were read from just now, for a map edited right after (a conversion)
     void noteRead(const std::string& path, std::span<const uint8_t> bytes);
     // The map takes its file: what waits to be written goes, with what was known of the file
@@ -109,11 +119,16 @@ private:
         std::vector<unsigned char> pixels;
         // the write scope's root of the thread that queued it ("" none): written beneath it
         std::filesystem::path root;
+        Reshape reshape = Reshape::None;
     };
 
     TerrainMapFileWriter() = default;
 
-    EditedAssetFiles::Written writeJob(const std::string& path, const Job& job);
+    // Why the job may not take the place of the file as it is now ("" it may)
+    std::string reshapeRefusal(const std::string& path, const Job& job);
+
+    // `refusal`: why the write was refused for what it would make of the file
+    EditedAssetFiles::Written writeJob(const std::string& path, const Job& job, std::string* refusal = nullptr);
     void startWorkerLocked();
     void retryFailedLocked(const std::string& path);
     // Writes the queued jobs until none is left, unless another thread is writing them (false)
@@ -132,6 +147,8 @@ private:
     std::map<std::string, uint64_t> fileHashes;
     std::map<std::string, uint64_t> writingHashes;
     std::map<std::string, std::shared_ptr<const LoadedMap>> loadedMaps;
+    // Keep Mine was chosen with no write waiting: the next one may change the file as it likes
+    std::set<std::string> keptOver;
     std::string writingPath;
     // a thread is in drainLocked's loop
     bool draining = false;
