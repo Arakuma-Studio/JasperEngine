@@ -4623,6 +4623,8 @@ void editor::Project::resetPlayAudio(bool starting) const{
     AudioSystem::setGlobalVolume(1.0f);
     // and AudioSystem.outputOffset, a player's calibration
     AudioSystem::setOutputOffset(0.0);
+    // and AudioSystem.otherApps, back to Project Settings > Audio
+    AudioSystem::setOtherApps(::jasperengine::audio::otherAppsFromName(impl->audioSettings.otherApps));
     AudioMixer::setMasterPaused(false);
     AudioMixer::resetRuntime(starting);
     if (starting) AudioMixer::loadRemembered();

@@ -681,7 +681,7 @@ void NativeEngine::updateDeviceSignals(){
     }
     if (mJniData.platformAudioFocus) {
         const int focus = env->GetStaticIntField(mJniData.platformClsRef, mJniData.platformAudioFocus);
-        jasperengine::AudioSystem::setFocus((jasperengine::AudioFocus)std::clamp(focus, 0, (int)jasperengine::AudioFocus::Lost));
+        jasperengine::AudioSystem::setFocus((jasperengine::AudioFocus)std::clamp(focus, 0, (int)jasperengine::AudioFocus::Refused));
     }
 }
 
