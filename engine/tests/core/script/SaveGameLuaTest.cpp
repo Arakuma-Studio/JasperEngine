@@ -130,6 +130,28 @@ TEST_F(SaveGameLua, MigrationsRunInOrder){
     )"), "");
 }
 
+// The web's generation numbers are times: 16 digits, exact in Lua and back
+TEST_F(SaveGameLua, ATimeAsTheGenerationIsExact){
+    savegame::setGenerationClock([]() -> int64_t { return 1767132000123; }, 999);
+    const std::string error = runSaveLua(R"(
+        assert(SaveGame.write("slot1", {v = 1}))
+        assert(SaveGame.flush())
+        assert(SaveGame.write("slot1", {v = 2}))
+        assert(SaveGame.flush())
+        local data, info = SaveGame.read("slot1")
+        assert(math.type(info.generation) == "integer" and tostring(info.generation) == "1767132000124999", tostring(info.generation))
+        local backups = SaveGame.getBackups("slot1")
+        assert(#backups == 2 and backups[1].generation == info.generation and backups[2].generation == 1767132000123999)
+        assert(SaveGame.info("slot1").generations == 2 and SaveGame.list()[1].generations == 2)
+        assert(SaveGame.restoreBackup("slot1", backups[2].generation))
+        assert(SaveGame.flush())
+        data, info = SaveGame.read("slot1")
+        assert(data.v == 1 and tostring(info.generation) == "1767132000125999", tostring(info.generation))
+    )");
+    savegame::setGenerationClock(nullptr, 0);
+    ASSERT_EQ(error, "");
+}
+
 TEST_F(SaveGameLua, MissingMigrationLeavesTheFiles){
     ASSERT_EQ(runSaveLua(R"(
         SaveGame.version = 2

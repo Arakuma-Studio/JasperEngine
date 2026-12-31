@@ -645,6 +645,7 @@ void LuaBinding::registerNavigationClasses(lua_State *L){
             return 1;
         })
         .addFunction("isBaking", &NavigationSystem::isAnyBaking)
+        .addStaticProperty("webBakeBudget", &NavigationSystem::getWebBakeBudget, &NavigationSystem::setWebBakeBudget)
         .addProperty("agentCount", &NavigationSystem::getAgentCount)
         .addProperty("crowdCount", &NavigationSystem::getCrowdCount)
         .endClass();

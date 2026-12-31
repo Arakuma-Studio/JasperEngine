@@ -109,6 +109,7 @@
 #include "players/PlayerRuntimes.h"
 #include "export/AndroidNativeBuild.h"
 #include "export/AssetNameSpelling.h"
+#include "export/DeviceTextureLimits.h"
 #include "export/EngineLibrary.h"
 #include "cook/Reachability.h"
 #include "export/SizeBudget.h"
@@ -1615,6 +1616,7 @@ void editor::Exporter::runExport() {
     buildReport = BuildReport();
     measureBuildContent(getExportProjectRoot());
     warnLeftOutReferences(getExportProjectRoot() / "assets");
+    warnAnimationTexturesOverDeviceLimit(getExportProjectRoot() / "assets");
     // R13: the content budgets before any compile (a source export is never checked)
     if (!checkSizeBudgets(true, buildMode ? config.destinationDir : config.targetDir, buildMode ? "compile" : "source")) return;
     if (!writeAssetMap()) return;
@@ -4366,6 +4368,10 @@ bool editor::Exporter::cookTextures() {
         if (!line.empty()) Out::info("%s", line.c_str());
     }
     Out::info("Textures: %d cooked, %d from the cache", result.cooked, result.cacheHits);
+    if (std::find(platforms.begin(), platforms.end(), "android") != platforms.end() && !settings->settings().getTextureSettings().androidEtc2Fallback) {
+        const std::string text = TextureCookReport::astcOnlyNote(result.rows);
+        if (!text.empty()) note(text);
+    }
     // S99 R14: per family, the textures R6 left uncompressed (the build report's fallbacks)
     for (const TextureFamily family : families) {
         int count = 0;
@@ -5769,6 +5775,27 @@ void editor::Exporter::warnLeftOutReferences(const fs::path& shippedAssets) {
     }
     references.addDocuments(shippedAssets);
     for (const std::string& message : references.warnings()) warn("W-LEFT-OUT-REFERENCE", message);
+}
+
+void editor::Exporter::warnAnimationTexturesOverDeviceLimit(const fs::path& shippedAssets) {
+    const std::vector<std::string> platforms = exportPlatformNames();
+    if (std::none_of(platforms.begin(), platforms.end(), [](const std::string& name) { return name == "android" || name == "web"; })) return;
+    const AnimationTexturesOverLimit over = animationTexturesOverLimit(shippedAssets, kCommonTextureLimit, [this](const std::string& shipped) {
+        const auto cooked = cookedModelSizes.find("assets/" + shipped);
+        return cooked == cookedModelSizes.end() ? std::string() : cooked->second.first;
+    });
+    const auto warnOf = [this](const std::vector<std::string>& assets, const std::string& what, const std::string& fix) {
+        if (assets.empty()) return;
+        constexpr size_t shown = 20;
+        std::string names;
+        for (size_t i = 0; i < assets.size() && i < shown; i++) names += (i ? ", " : "") + assets[i];
+        if (assets.size() > shown) names += " and " + std::to_string(assets.size() - shown) + " more";
+        warn("W-TEXTURE-SIZE", "Many phones and browsers take textures of " + std::to_string(kCommonTextureLimit) + " at most. " + what + names + ". " + fix);
+    };
+    warnOf(over.vertexAnimations, "There the meshes of these Vertex Animations stand still in their rest pose: ",
+           "Bake them again with the Mobile & Web preset, a lower sample rate or fewer clips.");
+    warnOf(over.skins, "There, with OpenGL ES or WebGL, these models do not draw, as each joint of a skin takes a row: ",
+           "Give the skin fewer joints, or split it over several models.");
 }
 
 void editor::Exporter::warnAssetNameSpelling() {

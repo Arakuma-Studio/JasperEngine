@@ -37,6 +37,8 @@ namespace HostServices {
 
     // of the screen the game (or the editor) window is on; 0 / 60 when unknown
     float screenDpi();
+    // Screen.uiScale: the desktop's display scaling (1 = 100%)
+    float uiScale();
     float refreshRate();
 
     // keeps the display from sleeping while on (no-op where the desktop has no such request)

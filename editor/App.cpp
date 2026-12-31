@@ -4692,7 +4692,7 @@ editor::Project::UnsavedWork editor::App::backUpUnsavedWork() {
     // (a project still loading has nothing of the user's yet)
     if (projectLoading) return {};
     Project::UnsavedWork work = project.backUpUnsavedWork();
-    if (codeEditor && codeEditor->hasUnsavedChanges()) work.lost.push_back("the files changed in the Code Editor");
+    if (codeEditor) codeEditor->backUpUnsaved(work.kept, work.lost);
     if (spriteNormalsWindow && spriteNormalsWindow->hasUnsavedPaint()) work.lost.push_back("the Sprite Normal Map window's paint strokes");
     keepSessionBackups = !work.kept.empty() || !work.lost.empty();
     return work;
@@ -7204,7 +7204,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      UI 'Fsl' 8, and the slices' march under VOLUMETRIC_FOG's existing key.
     // v84: S108's encoded tint (includes/srgb_tint.glsl): the textured unlit mesh, UI, lines and points programs
     //      under their existing keys; an older cache draws the same at twice the cost.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v84";
+    // v85: a terrain's vertex, depth and G-buffer programs read its heights unfiltered where the device cannot
+    //      filter them (heightRead in u_vs_terrainParams), under their existing keys.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v85";
 }
 
 void editor::App::pushTabNotificationStyle(){

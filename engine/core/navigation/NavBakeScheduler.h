@@ -21,6 +21,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <map>
 #include <string>
@@ -40,6 +41,8 @@ namespace jasperengine::nav {
         Mode mode = Mode::Auto;
         // null: the process job system
         jobs::JobSystem* system = nullptr;
+        // the milliseconds a time-sliced bake measures its steps with; null: the steady clock (tests set one)
+        std::function<double()> clockMs;
     };
 
     class JASPERENGINE_API NavBake {
@@ -81,6 +84,9 @@ namespace jasperengine::nav {
         double slowestStepMs = 0.0;
         std::string slowestStep;
         std::map<std::string, double> stageMaxMs;
+        // what the next step of each stage is expected to take
+        std::map<std::string, double> stageExpectedMs;
+        std::function<double()> clockMs;
         struct Shared;
         std::shared_ptr<const NavBakeInput> input;
         std::shared_ptr<Shared> shared;
