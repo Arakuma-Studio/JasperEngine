@@ -196,6 +196,7 @@
 
 #include "util/CrashHandler.h"
 #include "util/EditorDiagnostics.h"
+#include "util/TextEncoding.h"
 #include "util/UpdateCheck.h"
 #include "diag/HangWatchdog.h"
 #include "util/FileDialogs.h"
@@ -4634,10 +4635,10 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
     return false;
 }
 
-void editor::App::quitWithoutPrompts(const std::string& reason, bool keepBackupsOfUnsaved) {
+void editor::App::quitWithoutPrompts(const std::string& reason, bool bySignal) {
     // the MCP calls still waiting when the server stops say why (#706)
     mcp::McpServer::get().setShutdownReason(reason);
-    stoppedBySignal = keepBackupsOfUnsaved;
+    stoppedBySignal = bySignal;
     // Nothing is saved for the agent: report what is left unsaved instead
     std::vector<std::string> unsaved;
     for (const SceneProject& sceneProject : project.getScenes()) {
@@ -4651,15 +4652,62 @@ void editor::App::quitWithoutPrompts(const std::string& reason, bool keepBackups
         for (const std::string& item : unsaved) list += (list.empty() ? "" : ", ") + item;
         std::fprintf(stderr, "[mcp] %s: closing with UNSAVED changes (not saved): %s\n", reason.c_str(), list.c_str());
         Out::warning("%s: closing with unsaved changes: %s", reason.c_str(), list.c_str());
-        keepSessionBackups = keepBackupsOfUnsaved;
     } else {
         std::fprintf(stderr, "[mcp] %s: closing the editor\n", reason.c_str());
     }
+    const Project::UnsavedWork work = backUpUnsavedWork();
+    if (!work.kept.empty() || !work.lost.empty()) std::fprintf(stderr, "[mcp] %s\n", unsavedWorkText(work).c_str());
     if (projectLoading) {
         Backend::closeWindow();
         return;
     }
     closeWindow();
+}
+
+editor::Project::UnsavedWork editor::App::backUpUnsavedWork() {
+    // (a project still loading has nothing of the user's yet)
+    if (projectLoading) return {};
+    Project::UnsavedWork work = project.backUpUnsavedWork();
+    if (codeEditor && codeEditor->hasUnsavedChanges()) work.lost.push_back("the files changed in the Code Editor");
+    if (spriteNormalsWindow && spriteNormalsWindow->hasUnsavedPaint()) work.lost.push_back("the Sprite Normal Map window's paint strokes");
+    keepSessionBackups = !work.kept.empty() || !work.lost.empty();
+    return work;
+}
+
+std::string editor::App::unsavedWorkText(const Project::UnsavedWork& work) {
+    const auto list = [](const std::vector<std::string>& names) {
+        std::string text;
+        for (const std::string& name : names) text += (text.empty() ? "" : ", ") + name;
+        return text;
+    };
+    std::string text = work.kept.empty() && work.lost.empty() ? "Everything was saved." : "";
+    if (!work.kept.empty()) text = "Unsaved changes were backed up: " + list(work.kept) + ". Open them again to recover the changes.";
+    if (!work.lost.empty()) text += (text.empty() ? "" : " ") + std::string("The last unsaved changes could not be backed up: ") + list(work.lost) + ".";
+    return text;
+}
+
+void editor::App::graphicsDeviceLost(const std::string& reason) {
+    const std::string saved = unsavedWorkText(backUpUnsavedWork());
+    stoppedBySignal = true;
+    const std::string text = "JasperEngine has to close because " + reason + " (the graphics driver restarted or the graphics card stopped answering).\n\n" + saved;
+    Log::error("%s", text.c_str());
+    std::fprintf(stderr, "[mcp] %s: closing the editor. %s\n", reason.c_str(), saved.c_str());
+    mcp::McpServer::get().setShutdownReason(reason);
+    EditorDiagnostics::endedBecause(reason);
+    Logger::flush();
+    TextEncoding::showErrorWithoutStderr(text);
+}
+
+void editor::App::systemSessionEnds() {
+    const Project::UnsavedWork work = backUpUnsavedWork();
+    if (work.kept.empty() && work.lost.empty()) {
+        // nothing for the next start to tell
+        EditorDiagnostics::end();
+    } else {
+        Log::print("The system session ends. %s", unsavedWorkText(work).c_str());
+        EditorDiagnostics::endedBecause("the system session ended");
+    }
+    Logger::flush();
 }
 
 bool editor::App::getOpenDialog(EditorDialogInfo& out) const {
@@ -4757,7 +4805,7 @@ void editor::App::requestProjectChange(std::function<void()> change) {
 
 void editor::App::beforeFrame() {
     // SIGTERM, SIGINT or SIGHUP: the clean exit, so the next start reports no unexpected close
-    // (#82); unsaved changes are not saved, their auto-saved copies are offered at the next open
+    // (#82); unsaved changes are not saved but backed up, which the next open offers
     if (const int stopSignal = EditorDiagnostics::takeStopSignal()) {
         quitWithoutPrompts(std::string(EditorDiagnostics::stopSignalName(stopSignal)) + " received", true);
         return;

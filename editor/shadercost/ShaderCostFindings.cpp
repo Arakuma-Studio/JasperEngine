@@ -1,0 +1,105 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+#include "shadercost/ShaderCostFindings.h"
+
+#include <cstdio>
+
+namespace jasperengine::editor::shadercost {
+
+namespace {
+
+    std::string wholeNumber(double value) {
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.0f", value);
+        return text;
+    }
+
+    // The unit's finding: its code and what to change
+    CostFinding limitingFinding(const HardwareUnit& unit, const ShaderStageCost& cost) {
+        CostFinding finding;
+        finding.message = "Limited by " + unit.label + ": " + cyclesText(unit.amount(cost.basis())) + ".";
+        if (unit.id == "arith_sfu") {
+            finding.code = "limited_by_special_functions";
+            finding.change = "Remove or approximate pow, exp, log, sin, cos, divide and sqrt.";
+        } else if (unit.id == "texture") {
+            finding.code = "limited_by_texture";
+            finding.change = "Take fewer texture samples; avoid explicit LOD, bias and gradients.";
+        } else if (unit.id == "varying") {
+            finding.code = "limited_by_varyings";
+            finding.change = "Pass fewer or narrower varyings from the vertex stage; mediump where their range allows.";
+        } else if (unit.id == "load_store") {
+            finding.code = "limited_by_load_store";
+            finding.change = "Shorten how long values stay in use and index fewer arrays.";
+        } else {
+            finding.code = "limited_by_arithmetic";
+            finding.change = unit.id == "arith_cvt" ? "Convert less between types (int, float, 16-bit and 32-bit) and use fewer comparisons and bit operations."
+                                                    : "Do fewer operations; use built-in functions such as dot, mix and clamp.";
+        }
+        return finding;
+    }
+
+    bool arithmeticUnit(const HardwareUnit* unit) {
+        return unit && unit->id.rfind("arith", 0) == 0;
+    }
+
+}
+
+std::vector<CostFinding> costFindings(const ShaderStageCost& cost) {
+    std::vector<CostFinding> findings;
+    const HardwareUnit* limiting = cost.limitingUnit();
+    if (limiting) findings.push_back(limitingFinding(*limiting, cost));
+    if (const std::optional<double> spill = cost.statistic(kSpillBytes); spill && *spill > 0.0) {
+        findings.push_back({"spill", "It needs more registers than there are: " + wholeNumber(*spill) + " bytes go through memory.",
+                            "Shorten how long values stay in use and index fewer arrays, until nothing spills."});
+        // the memory traffic is the spill's: fixing it comes first
+        if (findings.front().code == "limited_by_load_store") std::swap(findings.front(), findings.back());
+    }
+    if (const std::optional<double> occupancy = cost.statistic(kThreadOccupancy); occupancy && *occupancy < 100.0) {
+        const std::optional<double> registers = cost.statistic(kWorkRegisters);
+        findings.push_back({"low_thread_occupancy", "The GPU runs " + wholeNumber(*occupancy) + "% of its threads" +
+                                                        (registers ? ": the shader uses " + wholeNumber(*registers) + " work registers." : "."),
+                            "Get to 32 work registers or fewer: fewer values in use at once."});
+    }
+    if (cost.basis() == CostBasis::Total) {
+        findings.push_back({"longest_path_unknown", "The longest path is unknown (a loop whose count is not constant), so the cycles add up all the code.",
+                            "Give every loop a constant upper bound."});
+    }
+    if (cost.stage == CostStage::Fragment) {
+        if (cost.flag(kChangesCoverage).value_or(false)) {
+            findings.push_back({"changes_coverage", "It discards pixels or writes coverage, so hidden pixels are not rejected early.",
+                                "Avoid discard; draw Alpha Clip materials after the opaque ones."});
+        }
+        const std::optional<double> share = cost.statistic(kFp16Share);
+        if (share && *share < 50.0 && arithmeticUnit(limiting)) {
+            findings.push_back({"low_16bit_share", (*share > 0.0 ? "Only " + wholeNumber(*share) + "%" : std::string("None")) + " of its arithmetic is 16-bit.",
+                                "Declare colours and other small values mediump, and measure: it is a gain only if the cycles drop. A desktop GPU "
+                                "runs mediump at 32 bits, so a loss of precision shows only on a phone."});
+        }
+    }
+    if (cost.flag(kUniformComputation).value_or(false)) {
+        findings.push_back({"uniform_computation", "It computes something from uniforms alone, the same for every pixel or vertex.",
+                            "Compute it once on the CPU and pass the result."});
+    }
+    return findings;
+}
+
+nlohmann::json toJson(const CostFinding& finding) {
+    return {{"code", finding.code}, {"message", finding.message}, {"change", finding.change}};
+}
+
+std::string costNext(const CostedShader& shader) {
+    if (!shader.fragment || !shader.fragment->cost()) return "";
+    const double cycles = *shader.fragment->cost();
+    if (cycles <= kCheapFragmentCycles) {
+        return "Stop: " + shader.name + " is cheap (" + cyclesText(cycles) + " per pixel on " + shader.fragment->gpu +
+               "). If the scene is slow, look at how much of the screen is drawn over and over, and at get_gpu_passes.";
+    }
+    const std::vector<CostFinding> findings = costFindings(*shader.fragment);
+    const std::string change = findings.empty() ? "Do less work per pixel." : findings.front().change;
+    if (!shader.file.empty()) return "In " + shader.file + ", one change at a time: " + change + " Then call analyze_shader again with shader \"" + shader.name + "\".";
+    if (!shader.fork.empty()) return "Turn off the features it does not need, else copy it with fork_shader " + shader.fork + " and change the copy: " + change;
+    return shader.name + " is an engine pass with no fork: lower the quality of the effect that draws it, or turn the effect off.";
+}
+
+}
