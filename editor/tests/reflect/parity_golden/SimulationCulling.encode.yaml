@@ -1,10 +1,11 @@
 # Frozen by ReflectParity (editor/tests/reflect/ReflectParityTest.cpp); JASPER_TEST_UPDATE_GOLDEN=1 rewrites it.
-digest 0360e54b18d8a23b
+digest 2f6caa8fa2a2f728
 --- 0
 enabled: false
 simulationDistance: 1e-45
 reducedRateDistance: 0.86358947
 reducedUpdateInterval: -13
+reducedUpdateSeconds: 1987.2654
 hysteresis: -0
 boundsRadius: 46.42857
 simulateWhenVisible: false
@@ -17,6 +18,7 @@ enabled: false
 simulationDistance: 30
 reducedRateDistance: -.inf
 reducedUpdateInterval: -20
+reducedUpdateSeconds: 3790.67
 hysteresis: 61
 boundsRadius: -91
 simulateWhenVisible: false
@@ -29,6 +31,7 @@ enabled: false
 simulationDistance: 5674.2993
 reducedRateDistance: -95
 reducedUpdateInterval: -5
+reducedUpdateSeconds: 2915.4326
 hysteresis: -0.75656986
 boundsRadius: -35
 simulateWhenVisible: false
@@ -41,6 +44,7 @@ enabled: false
 simulationDistance: 63
 reducedRateDistance: -7
 reducedUpdateInterval: 15
+reducedUpdateSeconds: 928.2931
 hysteresis: 24
 boundsRadius: 3711.8262
 simulateWhenVisible: true
@@ -53,6 +57,7 @@ enabled: true
 simulationDistance: -0.68746096
 reducedRateDistance: 0.25415015
 reducedUpdateInterval: 6
+reducedUpdateSeconds: 108
 hysteresis: 4357.6997
 boundsRadius: .inf
 simulateWhenVisible: true
@@ -65,6 +70,7 @@ enabled: false
 simulationDistance: 72
 reducedRateDistance: 6982.388
 reducedUpdateInterval: -12
+reducedUpdateSeconds: 1e-45
 hysteresis: -62.57143
 boundsRadius: 4053.2693
 simulateWhenVisible: true
@@ -77,6 +83,7 @@ enabled: true
 simulationDistance: 9137.063
 reducedRateDistance: 8922.893
 reducedUpdateInterval: -18
+reducedUpdateSeconds: .inf
 hysteresis: 0.87981784
 boundsRadius: -.inf
 simulateWhenVisible: false
@@ -89,6 +96,7 @@ enabled: false
 simulationDistance: 27.857143
 reducedRateDistance: 0.6146364
 reducedUpdateInterval: -20
+reducedUpdateSeconds: -0.7716584
 hysteresis: 1e-45
 boundsRadius: 2588.4102
 simulateWhenVisible: false

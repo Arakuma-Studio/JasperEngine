@@ -215,6 +215,9 @@ namespace jasperengine::savegame {
         StorageInfo storage();
         // The web layer: navigator.storage.estimate()
         void setStorageEstimate(int64_t used, int64_t quota);
+        // The web layer: files of the folder were replaced from outside (another tab's saves). Slots
+        // are read again, and the next write is numbered after what is there now
+        void filesChanged();
         // The web layer: an IndexedDB sync started, and that sync ended
         void fileSystemSyncStarted(uint64_t sync);
         void fileSystemSynced(uint64_t sync, bool ok, std::string_view errorName, std::string_view message);
@@ -240,6 +243,14 @@ namespace jasperengine::savegame {
     };
 
     JASPERENGINE_API std::string slotFileName(std::string_view slot, uint64_t generation);
+    // On the web a generation's number is its time: tabs of one game write the same slot without knowing
+    // of each other, and the later save must be the newest and never have another's name. It is always
+    // above `highest`, the slot's highest known one, whatever the clock says; `tab` (0 to 999) tells
+    // tabs that write in the same millisecond apart
+    JASPERENGINE_API uint64_t nextWebGeneration(uint64_t highest, int64_t nowMs, uint32_t tab);
+    // Generations are numbered so by this clock (milliseconds since 1970); null: they count up from 1.
+    // The web's default is the system clock (tests set another)
+    JASPERENGINE_API void setGenerationClock(int64_t (*nowMs)(), uint32_t tab);
     // "slot1.g12.jsave" -> slot1, 12; ".corrupt" names too (corrupt set)
     JASPERENGINE_API bool parseSlotFileName(std::string_view name, std::string& slot, uint64_t& generation, bool& corrupt);
 

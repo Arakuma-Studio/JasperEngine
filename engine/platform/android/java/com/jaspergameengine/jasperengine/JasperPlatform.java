@@ -410,13 +410,13 @@ public final class JasperPlatform {
 	// ---- application
 
 	@SuppressWarnings("deprecation")
-	private static PackageInfo packageInfo(Activity activity) {
+	static PackageInfo packageInfo(Context context) {
 		try {
-			PackageManager manager = activity.getPackageManager();
+			PackageManager manager = context.getPackageManager();
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-				return manager.getPackageInfo(activity.getPackageName(), PackageManager.PackageInfoFlags.of(0));
+				return manager.getPackageInfo(context.getPackageName(), PackageManager.PackageInfoFlags.of(0));
 			}
-			return manager.getPackageInfo(activity.getPackageName(), 0);
+			return manager.getPackageInfo(context.getPackageName(), 0);
 		} catch (PackageManager.NameNotFoundException e) {
 			return null;
 		}

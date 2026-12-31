@@ -24,7 +24,8 @@ namespace jasperengine::editor {
         Scene,      // backup/scenes/<project-relative path>
         Untitled,   // backup/untitled/<sceneId>.scene
         Prefab,     // backup/prefabs/<project-relative path> (Prefab Mode with Auto Save off)
-        Voxel       // backup/voxels/<project-relative path>: a dirty volume, beside its scene's (T6 R77)
+        Voxel,      // backup/voxels/<project-relative path>: a dirty volume, beside its scene's (T6 R77)
+        Code        // backup/code/<project-relative path>.backup: a file of the Code Editor, when the editor has to end
     };
 
     enum class BackupStatus {
@@ -93,7 +94,7 @@ namespace jasperengine::editor {
         // Stale (moved to backup/stale/, a warning names it) when the file changed since;
         // None otherwise (a backup identical to the file is deleted: it holds nothing)
         static SceneBackupInfo scan(const std::filesystem::path& projectPath, const std::filesystem::path& source, BackupKind kind = BackupKind::Scene);
-        // Every backup under backup/scenes, backup/untitled and backup/prefabs, with its status
+        // Every backup under backup/scenes, backup/untitled, backup/prefabs and backup/code, with its status
         // (nothing is moved: a listing). A volume's copy is not one to offer: it comes with its scene.
         static std::vector<SceneBackupInfo> list(const std::filesystem::path& projectPath);
         // The untitled backups of processes that are gone (offered once at project open)

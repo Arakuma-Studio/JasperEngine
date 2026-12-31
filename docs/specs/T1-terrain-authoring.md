@@ -423,8 +423,9 @@ Our own precedents, in preference to anything else: `edit_graph` (ops, `dry_run`
 - **R44** Single-thread web: `parallelFor` runs inline, ops never wait on a job, and `applyOps` works
   on the `st` player.
 - **R45** On GLES3 and WebGL2, the upload path converts only the changed squares to floats
-  (`packTerrainMapRects`, trap 3 of `engine-constraints.md`); there is no float copy of the map. R16F precision limits are
-  reported by the `height_precision_low` issue and in `docs/scripting/terrain.md`.
+  (`packTerrainMapRects`, trap 3 of `engine-constraints.md`); there is no float copy of the map. The heights are
+  exact on every device: where R32F does not filter, the terrain's vertex shader interpolates the texels itself
+  (`RenderFeatures::unfilteredHeights`).
 - **R46** An upload refused for the frame's Vulkan staging budget retries next frame (`updateRegions`
   returns false and the squares stay marked), as does one asked for on a loading thread. No size of height map is refused for runtime edits on any
   platform: an edit costs what it touches, and the GPU holds the map once, as it does without Allow Runtime
@@ -800,7 +801,7 @@ here win where theirs were assumptions (each of them says so).
   (`engine/libs/sokol/PATCHES.md`, "Region updates") writes rectangles of an immutable one:
   - An edit marks the 64 x 64 squares of the map it touches (`TerrainDirtyBlocks`). In
     `MeshSystem::update`, before any pass of the frame, the marked squares go up in one block a map: the
-    height map as R16 where it filters, else R32F or R16F (the existing rule).
+    height map as R16 where it filters, else R32F (R45).
   - The texture is made from the pixels with `TextureData::setRegionUpdates`: one GPU copy, no mipmaps, its
     own sampler. A map edited without Allow Runtime Edits (the editor's brushes) is made again once, by its
     first edit.
@@ -874,8 +875,7 @@ Issues (severity): `no_height_map` (error, fix Create Terrain), `size_zero` (err
 `height_map_loading` (info), `mesh_unbuilt` (info), `height_map_8bit` (warning, fix Convert to
 16-bit), `height_clipped_low`, `height_clipped_high` (warning, at least 0.1 % of texels at the rail,
 fix Raise Terrain Height), `collision_resampled` (info, over 1025 samples), `navmesh_stale` (warning),
-`layer_without_texture` (warning), `blend_map_format` (warning), `height_precision_low` (warning, R16F
-on this device), `no_scene_camera` (error, replaces
+`layer_without_texture` (warning), `blend_map_format` (warning), `no_scene_camera` (error, replaces
 only-log at `MeshSystem.cpp:7005`).
 
 ### Table 3: cost of a runtime edit (per frame that uploads)

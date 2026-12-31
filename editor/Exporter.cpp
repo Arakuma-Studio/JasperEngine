@@ -110,6 +110,7 @@
 #include "players/PlayerRuntimes.h"
 #include "export/AndroidNativeBuild.h"
 #include "export/AssetNameSpelling.h"
+#include "export/DeviceTextureLimits.h"
 #include "export/EngineLibrary.h"
 #include "cook/Reachability.h"
 #include "export/SizeBudget.h"
@@ -1591,6 +1592,7 @@ void editor::Exporter::runExport() {
     // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
     // shared key holds the modules (D7)
     if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) return;
+    noteShaderCompiler();
     warnSwitchedOffModules();
     if (buildMode && !prepareCacheTarget()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
@@ -1617,6 +1619,7 @@ void editor::Exporter::runExport() {
     buildReport = BuildReport();
     measureBuildContent(getExportProjectRoot());
     warnLeftOutReferences(getExportProjectRoot() / "assets");
+    warnAnimationTexturesOverDeviceLimit(getExportProjectRoot() / "assets");
     // R13: the content budgets before any compile (a source export is never checked)
     if (!checkSizeBudgets(true, buildMode ? config.destinationDir : config.targetDir, buildMode ? "compile" : "source")) return;
     if (!writeAssetMap()) return;
@@ -1857,9 +1860,11 @@ void editor::Exporter::resolveShaderKeys() {
     if (config.shaderKeysOverride.empty()) {
         waitForDrawnScenes();
     }
+    // variants the list has only because an open scene drew them, or Play once did
+    std::set<ShaderKey> onlySeen;
     std::promise<void> collected;
     auto collectedFuture = collected.get_future();
-    editor::getEditorHost().enqueueMainThreadTask([this, &keys, &deadForks, &collected]() {
+    editor::getEditorHost().enqueueMainThreadTask([this, &keys, &deadForks, &onlySeen, &collected]() {
         try {
             highShadowsAsked = project->shaders().buildAsksForHighShadows();
             if (!config.shaderKeysOverride.empty()) {
@@ -1872,14 +1877,15 @@ void editor::Exporter::resolveShaderKeys() {
                 // keys and, where it is loaded, what its objects were loaded with and what its content needs
                 // now (a save writes no loaded state: ProjectShaders::collectSavedShaderKeys); the bundles'
                 // scenes alone when the build makes bundles (content-bundles R4)
-                project->shaders().collectBuildShaderKeys(keys, &deadForks, bundleCook ? &bundleCook->scenes : nullptr);
+                project->shaders().collectBuildShaderKeys(keys, &deadForks, bundleCook ? &bundleCook->scenes : nullptr, &onlySeen);
             }
             if (bundleCook && !bundleCook->base && config.shaderKeysOverride.empty()) {
                 // what every build ships, the additions and the warm-up list are base's (R4)
                 ShaderVariantCollector::addDirectionalOnlyTwins(keys);
                 for (ShaderKey key : config.shaderExclusions) keys.erase(ShaderPool::normalizeKey(key));
             } else {
-                keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
+                keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks,
+                                                                config.shaderKeysOverride.empty() ? &onlySeen : nullptr);
             }
             collected.set_value();
         } catch (...) {
@@ -1892,7 +1898,44 @@ void editor::Exporter::resolveShaderKeys() {
              " were left out: its files are gone");
     }
 
+    if (!onlySeen.empty()) {
+        const ShaderKey first = *onlySeen.begin();
+        keepShaderCompiler(std::to_string(onlySeen.size()) + " shader variant(s)",
+                           "drawn in the editor and in no scene's own list, " +
+                               getShaderDisplayName(ShaderPool::getShaderTypeFromKey(first), ShaderPool::getPropertiesFromKey(first),
+                                                    ShaderPool::getCustomIdFromKey(first)) +
+                               " among them");
+    }
+
     config.selectedShaderKeys = std::move(keys);
+}
+
+void editor::Exporter::keepShaderCompiler(const std::string& where, const std::string& what) {
+    // (a content bundle runs in a game built apart: its manifest asks for no compiler)
+    if (!moduleUsageKnown || bundleCook || !settings->shaders().isRuntimeShadersEnabled() || moduleUsage.needs("runtimeshaders")) return;
+    moduleUsage.modules.insert("runtimeshaders");
+    moduleUsage.evidence.push_back({"runtimeshaders", where, what});
+    shaderCompilerDoubt = where + ": " + what + ". The build's shader list may lack what this draws on another device";
+    // (the size it adds must not fail a build that fits)
+    if (settings->settings().isSizeBudgetFail() && !settings->settings().getSizeBudgets().empty())
+        dropShaderCompiler("the build fails over its Size Budgets");
+}
+
+bool editor::Exporter::dropShaderCompiler(const std::string& why) {
+    if (shaderCompilerDoubt.empty()) return false;
+    moduleUsage.modules.erase("runtimeshaders");
+    moduleUsage.evidence.erase(std::remove_if(moduleUsage.evidence.begin(), moduleUsage.evidence.end(),
+                                              [](const ModuleEvidence& evidence) { return evidence.module == "runtimeshaders"; }),
+                               moduleUsage.evidence.end());
+    note(shaderCompilerDoubt + ", and the build leaves the runtime shader compiler out (" + why +
+         "), so the game may not draw it there");
+    shaderCompilerDoubt.clear();
+    return true;
+}
+
+void editor::Exporter::noteShaderCompiler() {
+    if (shaderCompilerDoubt.empty()) return;
+    note(shaderCompilerDoubt + ", so the build keeps the runtime shader compiler, which makes it larger");
 }
 
 // the project's warm-up list without what this export does not build (false: none, or unreadable,
@@ -3357,6 +3400,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             // loaded (a source export keeps every module its settings allow: its user's code may
             // use any)
             moduleUsageKnown = false;
+            shaderCompilerDoubt.clear();
             scriptShaderNeeds.clear();
             switchedOffContent.clear();
             voxelKeptGenerators.clear();
@@ -3431,6 +3475,15 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 if (config.mode != ExportMode::SourceCode) {
                     moduleUsage = ModuleUsageDetector::analyze(shipped);
                     moduleUsageKnown = true;
+                    for (const ModuleContent& content : shipped.contents) {
+                        ShaderVariantContent drawn;
+                        drawn.registry = content.registry;
+                        drawn.entities = content.entities;
+                        const std::string mesh = ShaderVariantCollector::findUnlistedMesh(drawn);
+                        if (mesh.empty()) continue;
+                        keepShaderCompiler(content.label, "the mesh of " + mesh + ", which no file holds");
+                        break;
+                    }
                 }
                 // Runtime Shader Compilation off: what the scripts can ask for besides what the build
                 // cooks (W-SCRIPT-SHADER-VARIANTS). Strip Engine Code off keeps every module without
@@ -4368,6 +4421,10 @@ bool editor::Exporter::cookTextures() {
         if (!line.empty()) Out::info("%s", line.c_str());
     }
     Out::info("Textures: %d cooked, %d from the cache", result.cooked, result.cacheHits);
+    if (std::find(platforms.begin(), platforms.end(), "android") != platforms.end() && !settings->settings().getTextureSettings().androidEtc2Fallback) {
+        const std::string text = TextureCookReport::astcOnlyNote(result.rows);
+        if (!text.empty()) note(text);
+    }
     // S99 R14: per family, the textures R6 left uncompressed (the build report's fallbacks)
     for (const TextureFamily family : families) {
         int count = 0;
@@ -5771,6 +5828,27 @@ void editor::Exporter::warnLeftOutReferences(const fs::path& shippedAssets) {
     }
     references.addDocuments(shippedAssets);
     for (const std::string& message : references.warnings()) warn("W-LEFT-OUT-REFERENCE", message);
+}
+
+void editor::Exporter::warnAnimationTexturesOverDeviceLimit(const fs::path& shippedAssets) {
+    const std::vector<std::string> platforms = exportPlatformNames();
+    if (std::none_of(platforms.begin(), platforms.end(), [](const std::string& name) { return name == "android" || name == "web"; })) return;
+    const AnimationTexturesOverLimit over = animationTexturesOverLimit(shippedAssets, kCommonTextureLimit, [this](const std::string& shipped) {
+        const auto cooked = cookedModelSizes.find("assets/" + shipped);
+        return cooked == cookedModelSizes.end() ? std::string() : cooked->second.first;
+    });
+    const auto warnOf = [this](const std::vector<std::string>& assets, const std::string& what, const std::string& fix) {
+        if (assets.empty()) return;
+        constexpr size_t shown = 20;
+        std::string names;
+        for (size_t i = 0; i < assets.size() && i < shown; i++) names += (i ? ", " : "") + assets[i];
+        if (assets.size() > shown) names += " and " + std::to_string(assets.size() - shown) + " more";
+        warn("W-TEXTURE-SIZE", "Many phones and browsers take textures of " + std::to_string(kCommonTextureLimit) + " at most. " + what + names + ". " + fix);
+    };
+    warnOf(over.vertexAnimations, "There the meshes of these Vertex Animations stand still in their rest pose: ",
+           "Bake them again with the Mobile & Web preset, a lower sample rate or fewer clips.");
+    warnOf(over.skins, "There, with OpenGL ES or WebGL, these models do not draw, as each joint of a skin takes a row: ",
+           "Give the skin fewer joints, or split it over several models.");
 }
 
 void editor::Exporter::warnAssetNameSpelling() {

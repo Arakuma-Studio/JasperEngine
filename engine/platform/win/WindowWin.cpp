@@ -3,6 +3,8 @@
 
 #include "WindowWin.h"
 
+#include "player/StartError.h"
+
 #include <algorithm>
 #include <climits>
 #include <cstdio>
@@ -171,7 +173,7 @@ bool WindowWin::create(const WindowWinConfig& config) {
     windowClass.hbrBackground = nullptr;
     windowClass.lpszClassName = gClassName;
     if (!RegisterClassExW(&windowClass)) {
-        std::fprintf(stderr, "Error: Could not register the window class (%lu).\n",
+        player::StartError::addf("Error: Could not register the window class (%lu).",
                      GetLastError());
         return false;
     }
@@ -204,7 +206,7 @@ bool WindowWin::create(const WindowWinConfig& config) {
         exStyle, gClassName, winUtf8ToWide(config.title).c_str(), style,
         x, y, totalWidth, totalHeight, nullptr, nullptr, gInstance, nullptr);
     if (!gWindow) {
-        std::fprintf(stderr, "Error: Could not create the window (%lu).\n",
+        player::StartError::addf("Error: Could not create the window (%lu).",
                      GetLastError());
         return false;
     }
@@ -267,6 +269,17 @@ float WindowWin::monitorScale(HWND window) {
         ? MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST)
         : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
     return static_cast<float>(monitorDpi(monitor)) / 96.0f;
+}
+
+void WindowWin::availableClientArea(bool resizable, int& width, int& height) {
+    RECT frame{};
+    const HMONITOR monitor = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    adjustWindowRectForDpi(frame, windowStyle(resizable, false, false), FALSE,
+                           WS_EX_APPWINDOW, monitorDpi(monitor));
+    RECT workArea{};
+    SystemParametersInfoW(SPI_GETWORKAREA, 0, &workArea, 0);
+    width = static_cast<int>((workArea.right - workArea.left) - (frame.right - frame.left));
+    height = static_cast<int>((workArea.bottom - workArea.top) - (frame.bottom - frame.top));
 }
 
 void WindowWin::getClientSize(int& width, int& height) {

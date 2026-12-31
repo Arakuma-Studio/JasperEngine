@@ -210,6 +210,10 @@ the installed ones, with Remove and Install from file.
 | iOS | metal | arm64 | the Xcode project; on a Mac with Xcode the `.ipa` (or a simulator `.app`) |
 | Web | gles3 (WebGL 2), single-thread and pthreads | wasm32 | `index.html`, the two players, `content.jpak`, `coi-serviceworker.js` |
 
+A web game needs WebGL 2. In a browser that does not offer it the game does not start, and the page says so.
+The page can give its own text or a translation (Project Settings > Player > Web, Head Include):
+`<script>window.jasperengine = {noWebGLText: "..."}</script>`.
+
 From the command line:
 
 ```
@@ -297,6 +301,11 @@ navigation meshes. The build finds what the project reaches:
   light capacity, shadow and lit quality are all cooked). HTTP requests and downloads, `Bundles`
   and `SaveGame` are neutral; `Http.getTexture` and a response's `textureData` are not (a texture
   put on a material can select another variant);
+  it also stays, and a note of the build says why, when the shaders the build lists from the scene
+  files may not be all the game draws: a mesh no file holds, or a variant only an open scene or Play
+  drew (Play records them in the warm-up list, `ShaderWarmup.json`: delete it when the game no longer
+  draws them). Without an installed player or engine library that has the compiler, the build leaves
+  it out and the note says so;
 - a dynamic access that can reach anything (`_G`, `_ENV`, `load`, `debug`, `package`, a
   `require` of a computed name), or C++ scripts: every module. Such a name as a table key or in
   its declaration (`{ load = true }`, `local debug = ...`) is no access; its later uses are.
@@ -450,6 +459,12 @@ to Always Include, or clear the reference. It does not see:
   it sees one.
 
 Under Exclude From Build nothing warns: leaving the file out was asked for.
+
+**Animation data larger than many phones and browsers take** (textures of 4096) is `W-TEXTURE-SIZE` in a
+build for Android or the web, and in a source export. It names the shipped Vertex Animations whose texture is
+larger, whose meshes stand still in their rest pose there, and the models with a skin of more joints, which do
+not draw there with OpenGL ES or WebGL. Bake the first with the Mobile & Web preset, a lower sample rate or
+fewer clips; give a skin fewer joints or split it over several models.
 
 A path a Lua script builds at runtime names no file the build can follow, so Referenced Only
 keeps every asset it may name (more ships, never less):

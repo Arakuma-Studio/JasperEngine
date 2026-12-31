@@ -71,6 +71,9 @@ namespace scriptdata {
         // the web build's IndexedDB restore pending (false): data:// writes are refused
         bool userDataLoaded = true;
         bool isUserDataLoaded() override { return userDataLoaded; }
+        // the web player chose to play without the saves (false): nothing of the session is stored
+        bool userDataKept = true;
+        bool isUserDataKept() override { return userDataKept; }
     };
 
     // The names of the atomic writes' temporary files left in `dir` (".<name>.<pid>-<n>.tmp")

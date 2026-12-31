@@ -16,6 +16,9 @@
 
 namespace jasperengine::editor {
 
+    // the longest side many phones and browsers take
+    constexpr int kCommonTextureLimit = 4096;
+
     // what the KTX2 holds: a raw GPU payload, or a Basis file transcoded at load (web)
     enum class TextureCodec : uint8_t { Raw, ETC1S, UASTC, UASTC_HDR };
     const char* textureCodecName(TextureCodec codec);

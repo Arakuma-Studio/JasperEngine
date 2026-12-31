@@ -8,8 +8,10 @@
 //   segv, abort, terminate, stack_overflow, worker_segv, fpe, pure_call
 //            crashes that way (debugCrash), after logging "last line before the crash"
 //   hook     sets a report hook that appends each report's id to DIR/hook-calls.txt and takes
-//            it (--decline: leaves it pending)
+//            it (--decline: leaves it pending; --anr: ANR reports too, and one more that Android's
+//            exit records give once the hook is set)
 //   session  exits cleanly (--abandon: exits without the clean shutdown, as a killed process)
+//            (--hold: first writes its process number to DIR/held.txt and waits for DIR/release.txt)
 //   list     writes DIR/reports.txt: "abnormal <0|1>", "last <id|->", then "<id> <kind> <handled>"
 //   where    writes the reports directory install resolved to DIR/where.txt (DIR may be relative)
 //   ring     logs 300 lines, writes the crash ring to DIR/ring.txt
@@ -38,6 +40,7 @@
 // --runs N runs the mode as the Nth engine run of the process, as on Android when the activity is
 // made again: N - 1 runs that end cleanly, then the mode, each on a thread of its own.
 
+#include "diag/AnrReport.h"
 #include "diag/CrashHandler.h"
 #include "diag/detail/CrashState.h"
 #include "diag/HangWatchdog.h"
@@ -471,8 +474,25 @@ static int run(int argc, char** argv) {
         diag::crash::setReportHook([root, decline](const diag::crash::ReportInfo& report) {
             appendLine(root / "hook-calls.txt", report.id + " " + report.kind);
             return !decline;
-        });
+        }, flag(argc, argv, "--anr"));
+        if (flag(argc, argv, "--anr")) {
+            diag::anr::beginCollecting();
+            diag::anr::Collector collector(root, {"jasperengine-crash-test", diag::crash::platformName(), diag::crash::buildId()});
+            diag::anr::ExitRecord record;
+            record.timestampMs = 1798624800000;   // 2026-12-30T10:00:00Z
+            record.pid = 4242;
+            record.reason = diag::anr::kReasonAnr;
+            if (collector.wants(record)) collector.store(record, "----- pid 4242 -----\n");
+            collector.finish();
+            diag::anr::collected();
+        }
     } else if (name == "session") {
+        if (flag(argc, argv, "--hold")) {
+            // (under a name nobody waits for until it is whole)
+            std::ofstream(root / "held.tmp", std::ios::binary) << io::currentProcessId();
+            std::filesystem::rename(root / "held.tmp", root / "held.txt");
+            while (!std::filesystem::exists(root / "release.txt")) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
         if (flag(argc, argv, "--abandon")) {
             Logger::shutdown();
             std::_Exit(3);

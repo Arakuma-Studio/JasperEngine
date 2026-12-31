@@ -13,6 +13,8 @@ uniform u_vs_terrainParams {
     vec4 worldPage;     // x, z of texel 0 (entity-local), texel spacing, 1 for an overview draw
     vec4 worldPageSize; // texels along x and z, skirt depth, tile size
     vec4 worldTile;     // the tile's minimum corner (x, z), its blend quads, 0
+#else
+    vec4 heightRead;    // x: 1 where the device cannot filter the height map's texels (RenderFeatures::unfilteredHeights)
 #endif
 } terrain;
 
@@ -88,7 +90,22 @@ vec2 morphVertex(vec2 gridPos, vec2 worldPos, float morph) {
     #include "includes/terrain_world_vs.glsl"
 #else
 float getHeight(vec3 position) {
-    return texture(sampler2D(u_heightMap, u_heightMap_smp), (position.xz + (terrain.size/2.0)) / terrain.size).r * terrain.maxHeight;
+    vec2 uv = (position.xz + (terrain.size/2.0)) / terrain.size;
+    if (terrain.heightRead.x > 0.0) {
+        // what a linear, clamped sampler does (and MeshSystem::getTerrainHeight on the CPU), by hand
+        ivec2 last = textureSize(sampler2D(u_heightMap, u_heightMap_smp), 0) - 1;
+        vec2 at = uv * vec2(last + 1) - 0.5;
+        vec2 blend = fract(at);
+        ivec2 texel = ivec2(floor(at));
+        ivec2 a = clamp(texel, ivec2(0), last);
+        ivec2 b = clamp(texel + 1, ivec2(0), last);
+        float top = mix(texelFetch(sampler2D(u_heightMap, u_heightMap_smp), a, 0).r,
+                        texelFetch(sampler2D(u_heightMap, u_heightMap_smp), ivec2(b.x, a.y), 0).r, blend.x);
+        float bottom = mix(texelFetch(sampler2D(u_heightMap, u_heightMap_smp), ivec2(a.x, b.y), 0).r,
+                           texelFetch(sampler2D(u_heightMap, u_heightMap_smp), b, 0).r, blend.x);
+        return mix(top, bottom, blend.y) * terrain.maxHeight;
+    }
+    return texture(sampler2D(u_heightMap, u_heightMap_smp), uv).r * terrain.maxHeight;
 }
 #endif
 
