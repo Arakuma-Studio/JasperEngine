@@ -6,6 +6,7 @@
 #include "EditorHost.h"
 #include "Project.h"
 #include "Scene.h"
+#include "jobs/JobSystem.h"
 #include "project/ProjectSettings.h"
 #include "shader/ShaderBuilder.h"
 #include "shadercost/ShaderCoverage.h"
@@ -190,7 +191,7 @@ namespace {
             });
             report.limits = hasLimits(gpus);
             if ((!report.limits && !request.everything) || !go("Looking for the Mali Offline Compiler")) return;
-            const std::shared_ptr<const ShaderCostStatus> tool = service.lookNow(search);
+            const std::shared_ptr<const ShaderCostStatus> tool = look(search);
             if (tool->state != ShaderCostStatus::State::Ready) {
                 report.error = {tool->detection.disabled ? CostErrorKind::ToolDisabled : CostErrorKind::ToolMissing, tool->setup.message};
                 report.setup = tool->setup;
@@ -222,6 +223,12 @@ namespace {
         const BudgetRequest& request;
         ShaderCostService& service;
         std::vector<TargetGpu> measured;
+
+        // It starts malioc, which the main thread never does: the command line runs all of this there
+        std::shared_ptr<const ShaderCostStatus> look(const ToolSearch& search) {
+            if (!jobs::isMainThread()) return service.lookNow(search);
+            return std::async(std::launch::async, [&]() { return service.lookNow(search); }).get();
+        }
 
         bool go(const std::string& step) {
             if (request.progress && !request.progress(step)) report.cancelled = true;

@@ -324,7 +324,7 @@ void editor::ShaderBuilder::requestShutdown() {
 // system is identical for forked shaders); null for a built-in shader. `sources`: what to read instead of
 // the project's files. Throws when they do not resolve
 static std::shared_ptr<const CustomSourceSnapshot> customSourcesOf(ShaderKey shaderKey, editor::Project* project,
-                                                                        const std::shared_ptr<const ShaderSourceOverride>& sources = nullptr){
+                                                                        const std::shared_ptr<const editor::ShaderSourceOverride>& sources = nullptr){
     const uint16_t customId = ShaderPool::getCustomIdFromKey(shaderKey);
     if (customId == 0 || ShaderPool::isLibraryCustomShader(customId))
         return nullptr;

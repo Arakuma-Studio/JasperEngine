@@ -9,6 +9,7 @@
 #include "Project.h"
 #include "TempDir.h"
 #include "asset/AssetTypes.h"
+#include "jobs/JobSystem.h"
 #include "pool/ShaderPool.h"
 #include "project/ProjectSettings.h"
 #include "shadercost/ShaderCostBaseline.h"
@@ -26,6 +27,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace ShaderCostBudgetTest_cpp {
@@ -259,6 +261,8 @@ namespace {
         explicit BudgetProvider(BudgetTool& tool): tool(tool) {}
 
         ToolDetection find(const ToolSearch&) override {
+            // the real one starts malioc
+            EXPECT_FALSE(jobs::isMainThread());
             tool.looks++;
             ToolDetection detection;
             if (tool.installed) detection.install = ToolInstall{tool.program, "path", tool.version, "1"};
@@ -271,6 +275,7 @@ namespace {
         }
         bool analyze(const ToolInstall& install, CostStage stage, const std::string& source, const std::string& gpu, const jobs::CancelToken*,
                      ShaderStageCost& cost, CostError&) override {
+            EXPECT_FALSE(jobs::isMainThread());
             tool.runs++;
             const double cycles = std::stod(source.substr(source.rfind(' ')));
             cost = fragmentCost(gpu, cycles, cycles);
@@ -287,6 +292,7 @@ namespace {
     protected:
         void SetUp() override {
             editor::test::ensureEngine();
+            ASSERT_TRUE(jobs::isMainThread()) << "as the command line is";
             tool.program = dir.write("bin/malioc", "program");
             fs::create_directories(dir.path() / "game" / "assets");
             dir.write("game/project.yaml", "name: budget\nassetsDir: assets\n");
@@ -319,6 +325,10 @@ namespace {
             options.updateBaseline = update;
             options.maxRegression = maxRegression;
             return checkShaderCost(&project, options, *service);
+        }
+
+        void lookAgain() {
+            std::thread([this]() { service->lookNow(ShaderCostService::searchFor(&project), true); }).join();
         }
 
         // "error shader-over-budget", sorted
@@ -456,10 +466,10 @@ TEST_F(ShaderCostBudgetRunTest, BaselineInTheProject) {
     // what cannot be compared: another malioc, a variant it does not have
     tool.version = "2026.8.0";
     dir.write("bin/malioc", "another program");
-    service->lookNow(ShaderCostService::searchFor(&project), true);
+    lookAgain();
     EXPECT_EQ(codes(check()), (Codes{"info shader-cost-skipped", "warning shader-baseline-not-comparable"}));
     tool.version = "2026.7.0";
-    service->lookNow(ShaderCostService::searchFor(&project), true);
+    lookAgain();
     dir.write(file, "{\"version\": 1, \"tool_version\": \"2026.7.0\", \"shaders\": {\"mesh:Gone\": {\"Mali-G57\": {\"longest\": 1, \"total\": 1}}}}");
     EXPECT_EQ(codes(check()), (Codes{"info shader-baseline-gone", "info shader-baseline-new", "info shader-cost-skipped"}));
     dir.write(file, "{\"version\": 1");
