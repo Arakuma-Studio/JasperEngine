@@ -241,7 +241,8 @@ lowpass:setParameter("cutoff", 525, 0.9)
   Master bus: the sources keep their own pause, so a source the game paused stays paused after the
   app returns. `AudioSystem.pauseAll()` / `resumeAll()` hold and release the Master bus for the
   game, apart from the app's pause: returning from the background keeps a `pauseAll`, and
-  `resumeAll` in the background waits for the app to return.
+  `resumeAll` in the background waits for the app to return. Each of these holds `getPlaybackTime()`, a handle's
+  `time`, the music's position and its beats with the sound.
 - **Events** (`getAudioSourceComponent().onStart / onPause / onStop`): onStart when it starts
   playing (play, play on awake, a resume), onPause on pause, onStop on `stop()`, `fadeOut`, the end
   of a non-looping clip, or a voice stolen by the budget. On the main thread, after the audio update.
@@ -250,7 +251,10 @@ lowpass:setParameter("cutoff", 525, 0.9)
   it now (the output latency taken off).
 - **A rhythm game's clock**: `AudioSystem.getDspTime()` (seconds mixed so far) and `AudioSystem.getOutputLatency()`;
   `src:playScheduled(AudioSystem.getDspTime() + 0.1)` on every stem starts them on the same sample, and
-  `src:getPlaybackTime()` is the song position to judge hits against.
+  `src:getPlaybackTime()` is the song position to judge hits against. On a Bluetooth headset the player hears it later:
+  call `AudioSystem.getSystemLatency()` as the scene loads (on Android the first answers are 0), start the song with
+  `AudioSystem.outputOffset = AudioSystem.getSystemLatency()`, let the player correct it in a calibration screen (tap
+  to a click; the mean error is added to the offset) and save it. The system reports it only on some platforms.
 - `AudioSource.playClipAtPoint(scene, path, position [, volume [, group]])` plays a clip at a world
   position (3D against the scene's camera, logarithmic rolloff) without a GameObject; it belongs to
   `scene` and stops with it.

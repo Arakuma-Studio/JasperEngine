@@ -21,6 +21,7 @@
 #include "PostProcessingPresets.h"
 #include "PostProcessingProfileAssets.h"
 #include "Project.h"
+#include "SceneBackup.h"
 #include "StreamMigrations.h"
 #include "StreamPreserved.h"
 #include "command/CommandNames.h"
@@ -39,6 +40,7 @@
 #include "command/type/SetMainCameraCmd.h"
 #include "asset/AssetFileWrite.h"
 #include "asset/EditedAssetFiles.h"
+#include "io/AtomicFile.h"
 #include "lighting/ExtractSun.h"
 #include "pool/ShaderPool.h"
 #include "render/FogResolve.h"
@@ -798,6 +800,20 @@ void discardSceneBackupTool(const CallPtr& call) {
         return;
     }
     const std::string given = args.value("scene", Json()).is_string() ? args["scene"].get<std::string>() : std::string();
+    // the others list_scene_backups names, by source or backup path: what an ended session left of a
+    // script, a prefab or an untitled scene (this session's own go with their scene, which counts on them)
+    for (const SceneBackupInfo& backup : given.empty() ? std::vector<SceneBackupInfo>() : project->listSceneBackups()) {
+        const Json item = backupJson(project, backup);
+        if (backup.kind == BackupKind::Scene || backup.pid == io::currentProcessId() || (item["source"] != given && item["backup"] != given)) continue;
+        if (backup.status == BackupStatus::None) {
+            call->fail("Another editor (pid " + std::to_string(backup.pid) + ") still works with " + given + ": close it first.");
+            return;
+        }
+        const bool removed = SceneBackups::discard(backup.backup);
+        call->ok(removed ? "Deleted the auto-saved backup " + item["backup"].get<std::string>() + "." : "Could not delete " + item["backup"].get<std::string>() + ".",
+                 Json{{"backup", item["backup"]}, {"discarded", removed}});
+        return;
+    }
     if (!given.empty() && Util::isSceneFile(given)) {
         const bool removed = project->discardSceneBackup(fs::path(given));
         call->ok(removed ? "Deleted the auto-saved backup of " + given + "." : given + " has no auto-saved backup.",
