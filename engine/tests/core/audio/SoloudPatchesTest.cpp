@@ -988,7 +988,7 @@ namespace {
 // Under a paused bus, its own or one above, a voice is not read: its position stands with it. Upstream moved
 // the position on (red: 0.5 s ahead of the sound after a pause of 0.5 s). A voice on no paused bus goes on
 TEST(SoloudVirtualVoices, ThePositionStandsWhileABusAboveIsPaused) {
-    std::vector<unsigned char> bytes = heldLevelBytes(kPatchRate * 2, 0.1f);
+    std::vector<unsigned char> bytes = heldLevelBytes(kPatchRate * 3, 0.1f);
     SoLoud::Wav clip, other;
     ASSERT_EQ(clip.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
     ASSERT_EQ(other.loadMem(bytes.data(), (unsigned int)bytes.size(), true, false), SoLoud::SO_NO_ERROR);
@@ -1013,7 +1013,7 @@ TEST(SoloudVirtualVoices, ThePositionStandsWhileABusAboveIsPaused) {
         expected += 0.25;
         EXPECT_NEAR(mixer.soloud.getStreamPosition(voice), expected, 1e-3) << "it goes on";
     }
-    EXPECT_FALSE(mixer.soloud.isValidVoiceHandle(direct)) << "on no paused bus: 2 s are over";
+    EXPECT_NEAR(mixer.soloud.getStreamPosition(direct), 2.0, 1e-3) << "on no paused bus: every mix counts";
 }
 
 // Past the voices mixed at once a one-shot is silent and ends on time; upstream held it still and
