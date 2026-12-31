@@ -10,12 +10,14 @@
 #include "File.h"
 
 #include "ContentReads.h"
+#include "Log.h"
 #include "ResourcePack.h"
 #include "System.h"
 #include "StrippedAssets.h"
 #include "watch/SharedFileReader.h"
 
 #include <algorithm>
+#include <string_view>
 
 using namespace jasperengine;
 
@@ -149,6 +151,11 @@ unsigned int File::openOnDisk(const char *aFilename, bool write){
 #endif
         fileHandle = System::instance().platformFopen(systemPath.c_str(), "rb");
     }else{
+        // as FileUtils: a session the player plays without the saves keeps nothing
+        if (std::string_view(aFilename).starts_with("data://") && !System::instance().isUserDataKept()){
+            Log::warn("%s is not opened for writing: the player plays this session without the saved files", aFilename);
+            return FileErrors::FILE_NOT_FOUND;
+        }
         fileHandle = System::instance().platformFopen(systemPath.c_str(), "w+b");
     }
     if (!fileHandle){

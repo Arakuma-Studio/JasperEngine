@@ -2006,6 +2006,7 @@ namespace jasperengine{
 		ShadowPlan shadowPlan;
 		std::vector<ShadowLightRequest> shadowRequests;
 		std::vector<int> shadowRequestLight;        // scene light index of each request
+		bool shadowMemoryWarned = false;            // the lights did not fit the shadow memory: logged once
 		// the shadow casters and what changed in them this update
 		ShadowCasterRegistry shadowCasters;
 		// the caster changes of the updates since the oldest the frame's atlases have not
@@ -2089,6 +2090,7 @@ namespace jasperengine{
 			unsigned int staticWidth = 0, staticHeight = 0;
 			unsigned int staticPointWidth = 0, staticPointHeight = 0;
 			uint64_t memoryBytes = 0;
+			uint64_t memoryBudgetBytes = 0;
 			uint64_t frame = 0;
 			// draw calls of the frame atlas's passes this update, by slot path (index: ShadowSlotPath)
 			uint32_t drawCalls[5] = {};
@@ -2098,6 +2100,17 @@ namespace jasperengine{
 		void setShadowDebug(const ShadowDebugSettings& settings);
 		const ShadowDebugSettings& getShadowDebug() const{ return shadowDebug; }
 		const ShadowStats& getShadowStats() const{ return shadowStats; }
+
+		// Whether the shadow maps of the lights the last update planned fit a platform's shadow memory
+		// (Engine::Platform as an int), at the tier the scene has there; its Device Tiers left out
+		struct ShadowMemoryReport{
+			ShadowTier tier = ShadowTier::HIGH;
+			uint64_t budgetBytes = 0;
+			ShadowSlotPlanner::MemoryFit fit;
+		};
+		ShadowMemoryReport getShadowMemoryReport(int platform) const;
+		// "smaller maps for 'Lamp', 'Torch' and 3 more; none for 'Candle'"
+		std::string describeShadowMemoryFit(const ShadowSlotPlanner::MemoryFit& fit) const;
 
 		// S57's lighting this update and its last frame (get_render_stats "lighting")
 		struct LightingStats{
@@ -3114,10 +3127,10 @@ namespace jasperengine{
 		Rect getShadowAtlasSlotRect(int slotIndex) const;
 		Rect getShadowPointAtlasSlotRect(int slotIndex) const;
 		// the cascades a directional light draws, its directional shadow distance
-		unsigned int lightShadowCascades(const LightComponent& light, const CameraComponent& camera) const;
+		unsigned int lightShadowCascades(const LightComponent& light, const CameraComponent& camera, const ShadowTierSettings& tier) const;
 		float lightShadowDistance(const LightComponent& light, const CameraComponent& camera) const;
 		// a light's map resolution at mapResolution 0, by type
-		unsigned int lightShadowResolution(const LightComponent& light) const;
+		unsigned int lightShadowResolution(const LightComponent& light, const ShadowTierSettings& tier) const;
 		// the shadow casters of this update (ShadowCasterRegistry), from the meshes
 		void updateShadowCasters();
 		void appendCasterChanges();
@@ -4710,6 +4723,10 @@ namespace jasperengine{
 		// image, clipped, under the overlay documents. Editor only; off, nothing of it is made
 		static void setFloatSceneCapture(bool on);
 		static bool isFloatSceneCapture(){ return floatSceneCapture; }
+		// While on, a view may draw into a half-float (RGBA16F) framebuffer: its values are read
+		// unclipped, and a NaN is seen (Shader Cost's comparisons, S108 R31). Every other view draws
+		// as before. Editor only
+		static void setFloatViewTargets(bool on);
 		// Why this scene cannot be captured so (the device, a fixed resolution or Pixel Perfect
 		// Camera, a main camera that draws into a texture); empty when it can
 		std::string getFloatSceneRefusal() const;

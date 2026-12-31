@@ -959,6 +959,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/cook/BuildReport.cpp
     ${EDITOR_DIR}/cook/BuildReportHistory.cpp
     ${EDITOR_DIR}/cook/Reachability.cpp
+    ${EDITOR_DIR}/cook/SceneMemory.cpp
     ${EDITOR_DIR}/util/ZipArchive.cpp
     ${EDITOR_DIR}/players/ModuleUsage.cpp
     ${EDITOR_DIR}/players/PlayerRuntimes.cpp
@@ -978,9 +979,15 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
+    ${EDITOR_DIR}/shadercost/DeviceCompare.cpp
+    ${EDITOR_DIR}/shadercost/DeviceTiming.cpp
+    ${EDITOR_DIR}/shadercost/HalfPrecision.cpp
+    ${EDITOR_DIR}/shadercost/HalfPrecisionProbe.cpp
+    ${EDITOR_DIR}/shadercost/ImageCompare.cpp
     ${EDITOR_DIR}/shadercost/MaliocLocator.cpp
     ${EDITOR_DIR}/shadercost/MaliocProvider.cpp
     ${EDITOR_DIR}/shadercost/MaliocSetup.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCompare.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostCache.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostService.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostSettings.cpp
@@ -988,6 +995,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/shadercost/ShaderCostRows.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTargets.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTypes.cpp
+    ${EDITOR_DIR}/shadercost/ShaderPreviewScene.cpp
+    ${EDITOR_DIR}/shadercost/ShaderVersions.cpp
     ${EDITOR_DIR}/toolchains/Toolchains.cpp
     ${EDITOR_DIR}/toolchains/ToolchainsVendor.cpp
     ${EDITOR_DIR}/toolchains/ToolchainArchive.cpp
@@ -1002,6 +1011,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/DeviceList.cpp
     ${EDITOR_DIR}/platform/DeviceCommands.cpp
     ${EDITOR_DIR}/platform/DeviceConsole.cpp
+    ${EDITOR_DIR}/platform/DeviceGpu.cpp
     ${EDITOR_DIR}/platform/DeviceRecords.cpp
     ${EDITOR_DIR}/platform/DeviceLogPump.cpp
     ${EDITOR_DIR}/platform/DeviceRunner.cpp
@@ -1480,6 +1490,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/htmlui/StylesheetImporter.cpp
 
     ${EDITOR_DIR}/shader/ShaderBuilder.cpp
+    ${EDITOR_DIR}/shader/ShaderSourceOverrides.cpp
     ${EDITOR_DIR}/shader/ShaderVariantCollector.cpp
     ${EDITOR_DIR}/shader/ShaderListCache.cpp
     ${EDITOR_DIR}/shader/ShaderLibraryMatrix.cpp

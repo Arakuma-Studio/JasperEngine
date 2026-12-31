@@ -96,8 +96,9 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         // fields reviewed: what a voice plays and when, nothing drawn)
         {"AudioSource", 0x574cf163u},
         {"AudioSourceEffect", 0xf5f832f0u},
+        // (otherApps reviewed: how the game's sound goes with other apps', nothing drawn)
         // (getSystemLatency and outputOffset reviewed: seconds, what getPlaybackTime answers, nothing drawn)
-        {"AudioSystem", 0x43d74e8au},
+        {"AudioSystem", 0x99bdb49eu},
         {"AudioSourceComponent", 0x04442df2u},
         {"NavMeshQueryFilter", 0xda689962u},
         {"GridCell", 0xa297eb80u},

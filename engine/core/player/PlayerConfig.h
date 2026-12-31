@@ -155,6 +155,8 @@ namespace jasperengine::player {
         pixelart::TransitionDefaults transitions;
         // per ShadowTiers platform
         std::array<ShadowTier, ShadowTiers::PLATFORM_COUNT> shadowTiers{};
+        // MiB per ShadowTiers platform, 0 the tier's: "shadowMemoryMiB", written when one is set
+        std::array<int, ShadowTiers::PLATFORM_COUNT> shadowMemoryMiB{};
         // the build holds the High shadow filters for every backend it ships
         // (ShadowTiers::setHighFiltersCooked); written only when it does
         bool highShadowFilters = false;
@@ -206,6 +208,8 @@ namespace jasperengine::player {
         int audioSampleRate = 0;
         std::string audioOutputStage = "roundoff";
         std::string audioIosSession = "default";
+        // Audio > Audio With Other Apps (audio::otherAppsFromName)
+        std::string audioOtherApps = "platform";
         // the group music plays through when nothing names one ("" = Master)
         std::string audioMusicGroup;
         // MiB unused clips stay cached (SoundPool::setUnusedBudget)

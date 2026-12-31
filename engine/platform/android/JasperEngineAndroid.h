@@ -23,6 +23,8 @@ public:
     virtual void updateVirtualKeyboardText(const std::wstring& text, int selectionStart, int selectionEnd) override;
     virtual bool keepsVirtualKeyboardText() override;
 
+    virtual void requestAudioFocus(jasperengine::AudioOtherApps choice) override;
+
     virtual void setClipboardText(const std::string& utf8) override;
     virtual std::string getClipboardText() override;
 

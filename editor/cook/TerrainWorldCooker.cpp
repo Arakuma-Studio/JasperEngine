@@ -56,6 +56,9 @@ bool TerrainWorldCooker::cook(const fs::path& source, const fs::path& destinatio
     if (!readWorldManifest(source, manifest, error)) return false;
     const terraincore::WorldLattice& lattice = manifest.lattice;
 
+    report.lattice = lattice;
+    report.maps = manifest.maps;
+
     std::map<uint32_t, bool> present;
     for (const terraincore::WorldTileInfo& info : manifest.tiles) present[info.coord.key()] = true;
     const int n = lattice.tileQuads;

@@ -40,6 +40,9 @@ namespace jasperengine::editor::platform::devicecmd {
     // the ones the new content no longer has deleted, and the manifest copied last, each step only
     // when the one before succeeded
     std::string patchScript(const std::string& pushedDir, const std::vector<std::string>& deleted, bool first);
+    // Whether the launch arguments fit Android's debug.jasperengine.args: 91 bytes (PROP_VALUE_MAX), split at blanks
+    bool fitsLaunchProperty(const std::vector<std::string>& args);
+
     // the script that empties the development folder (a full install)
     std::string clearScript();
 

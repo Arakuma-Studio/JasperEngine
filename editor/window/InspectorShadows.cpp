@@ -24,12 +24,15 @@
 #include "lighting/LightModeRules.h"
 #include "render/shadow/CascadeFit.h"
 #include "render/shadow/ShadowTiers.h"
+#include "subsystem/RenderSystem.h"
 
 #include "imgui.h"
 #include "project/ProjectSettings.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <memory>
 #include <string>
 
 using namespace jasperengine;
@@ -48,6 +51,25 @@ namespace {
         if (!name.empty())
             name[0] = (char)std::toupper((unsigned char)name[0]);
         return name;
+    }
+
+    std::string shadowMemoryNote(Scene& scene){
+        static const char* const platformLabels[ShadowTiers::PLATFORM_COUNT] = {"macOS", "iOS", "Web", "Android", "Linux", "Windows"};
+        std::string platforms;
+        const std::shared_ptr<RenderSystem> render = scene.getSystem<RenderSystem>();
+        for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++){
+            const RenderSystem::ShadowMemoryReport report = render->getShadowMemoryReport(platform);
+            if (report.fit.fits())
+                continue;
+            char line[80];
+            std::snprintf(line, sizeof(line), "\n%s (needs %.1f MiB, has %.1f): ", platformLabels[platform],
+                          report.fit.neededBytes / 1048576.0, report.budgetBytes / 1048576.0);
+            platforms += line + render->describeShadowMemoryFit(report.fit);
+        }
+        if (platforms.empty())
+            return platforms;
+        return "These lights need more shadow memory than some platforms have, so shadows are blockier or missing there:" + platforms +
+               "\nRaise Shadow Memory in Project Settings > Graphics > Shadows, or give fewer lights shadows.";
     }
 
     // the cascade colours of the Cascades debug view (includes/lights.glsl shadowDebugColor)
@@ -406,4 +428,9 @@ void editor::InspectorWindow::drawSceneShadows(SceneProject* sceneProject){
     inspectornotes::dim("%s", tierText.c_str());
 
     inspectorrow::endTable();
+
+    // the platforms whose shadow memory this scene's lights do not fit: their builds draw less than this view
+    const std::string shortage = shadowMemoryNote(*scene);
+    if (!shortage.empty())
+        inspectornotes::warning(shortage);
 }

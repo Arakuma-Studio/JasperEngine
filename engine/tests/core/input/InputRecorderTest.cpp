@@ -21,6 +21,7 @@
 #include "jobs/JobSystem.h"
 #include "script/LuaBinding.h"
 #include "support/AllocationCounter.h"
+#include "support/EngineTestAccess.h"
 
 #include "input/InputActions.h"
 #include "lua.hpp"
@@ -35,15 +36,6 @@
 #include <limits>
 #include <string>
 #include <utility>
-
-namespace jasperengine {
-    // the frame counter Engine::systemDraw advances after the latch
-    struct EngineTestAccess {
-        static void countGameFrame() { Engine::gameFrames++; Engine::totalGameFrames++; Engine::gameFrameCounted = true; }
-        // a frame's start, before its count (the input latch's callbacks run here)
-        static void beginFrame() { Engine::gameFrameCounted = false; }
-    };
-}
 
 namespace InputRecorderTest_cpp {
 
@@ -824,6 +816,25 @@ TEST_F(InputRecorderTest, SendInputParityEventsGiveTheSameSystemCalls){
     const std::string file = trace(*stop());
     EXPECT_GT(live.size(), 1000u);
     EXPECT_EQ(live, file);
+}
+
+TEST_F(InputRecorderTest, LuaStopSaysThatASessionIsNotKept){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    // (a run without the fix leaves it)
+    std::error_code ec;
+    std::filesystem::remove(FileData::getSystemPath("data://input-recorder-test-not-kept.input.json"), ec);
+    test::TestSystem::get().userDataKept = false;
+    const int status = luaL_dostring(L, R"(
+        assert(InputRecording.start() == true, "start")
+        local path, err = InputRecording.stop("data://input-recorder-test-not-kept.input.json")
+        assert(path == nil and err:find("is not stored", 1, true), tostring(path) .. " " .. tostring(err))
+        assert(File.exists("data://input-recorder-test-not-kept.input.json") == false, "no file")
+    )");
+    test::TestSystem::get().userDataKept = true;
+    EXPECT_EQ(status, LUA_OK) << (status == LUA_OK ? "" : lua_tostring(L, -1));
+    if (status != LUA_OK) lua_pop(L, 1);
+    EXPECT_FALSE(InputRecorder::isRecording());
 }
 
 // InputRecording.stop returns a path a script reads at once: the file is written before stop returns.
