@@ -324,6 +324,35 @@ TEST_F(NavBakeTest, ByteIdenticalAcrossThreads){
         EXPECT_EQ(hashes[i], hashes[0]) << "run " << i;
 }
 
+// One step the browser interrupted costs its frame, not the rest of the bake
+TEST_F(NavBakeTest, TimeSlicedRecoversFromOneLongStep){
+    City fixture = city(*scene, 160.0f, 12, 5);
+    auto input = collect(fixture.surface);
+    ASSERT_TRUE(input);
+    ASSERT_GE(input->nonEmptyTiles.size(), 60u);
+    // every look at the clock costs 0.01 ms; the `slow`th look comes 45 ms later
+    const auto framesOf = [&](int slow){
+        int looks = 0;
+        double now = 0.0;
+        nav::NavBakeOptions options;
+        options.mode = nav::NavBakeOptions::Mode::TimeSliced;
+        options.clockMs = [&]{ return now += ++looks == slow ? 45.0 : 0.01; };
+        nav::NavBake bake(input, input->nonEmptyTiles, options);
+        int frames = 0;
+        for (; !bake.isDone() && frames < 10000; frames++)
+            bake.pump(4.0);
+        EXPECT_EQ(bake.getTilesDone(), (int)input->nonEmptyTiles.size());
+        EXPECT_EQ(bake.getSlowestStepMs() > 40.0, slow > 0);
+        return frames;
+    };
+    const int smooth = framesOf(0);
+    ASSERT_GT(smooth, 0);
+    // a frame looks at its start, then four times a step (before, start, end, after): the end of the
+    // second step, the first tile's rasterize
+    const int interrupted = framesOf(1 + 4 + 3);
+    EXPECT_LE(interrupted, smooth + 12) << smooth << " frames without it, " << input->nonEmptyTiles.size() << " tiles";
+}
+
 TEST_F(NavBakeTest, TooLargeRejected){
     // 0.05 m cells over 2 km: 1,600 x 1,600 / 64^2 = 1,563 tiles... the limit is the reference's bits
     plane(*scene, Vector3(), 2000.0f, 2000.0f);
@@ -382,6 +411,8 @@ void NavBakeTest::runtimeUpdateTiles(bool carving){
     ASSERT_NE(nav->getLastBakeResult(surface), nullptr);
     EXPECT_TRUE(nav->getLastBakeResult(surface)->ok);
     EXPECT_GT(nav->getLastBakeResult(surface)->tilesBuilt, 0);
+    // its tiles hold the hashes a bake makes: nothing is left to rebuild
+    EXPECT_EQ(nav->countDirtyTiles(surface), 0);
     // the crate's new place has no walkable polygon now
     EXPECT_FALSE(walkable(Vector3(-5.0f, 0.0f, 4.0f), 0.2f));
     steps(30);

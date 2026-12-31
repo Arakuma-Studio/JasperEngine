@@ -14,6 +14,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <thread>
 #include <vector>
 
@@ -32,6 +33,9 @@
     #include <unistd.h>
     #if defined(__linux__)
         #include <sys/syscall.h>
+    #endif
+    #if defined(__APPLE__)
+        #include <sys/sysctl.h>
     #endif
 #endif
 
@@ -906,9 +910,98 @@ bool isProcessRunning(int64_t pid){
 #else
     if (::kill((pid_t)pid, 0) == 0)
         return true;
+#if defined(__ANDROID__)
+    // another app's process: every process that writes this app's files has this app's user
+    return false;
+#else
     // another user's process, or one a sandbox hides: it exists
     return errno == EPERM;
 #endif
+#endif
+}
+
+namespace {
+
+    // The boot this system runs in, empty where it has no name
+    std::string bootId(){
+#if defined(__linux__)
+        std::ifstream file("/proc/sys/kernel/random/boot_id");
+        std::string id;
+        std::getline(file, id);
+        return id;
+#elif defined(__APPLE__)
+        char id[64] = {};
+        size_t size = sizeof(id) - 1;
+        return ::sysctlbyname("kern.bootsessionuuid", id, &size, nullptr, 0) == 0 ? std::string(id) : std::string();
+#else
+        return {};
+#endif
+    }
+
+}
+
+std::string processStartId(int64_t pid){
+    if (pid <= 0)
+        return {};
+#if defined(__linux__)
+    std::ifstream file("/proc/" + std::to_string(pid) + "/stat");
+    std::string line;
+    if (!std::getline(file, line))
+        return {};
+    // "<pid> (<name>) <state> ...": the name can hold spaces and parentheses. The start time is field 22,
+    // in clock ticks since the boot
+    const size_t name = line.rfind(')');
+    if (name == std::string::npos)
+        return {};
+    std::istringstream fields(line.substr(name + 1));
+    std::string field;
+    for (int i = 3; i <= 22; i++)
+        if (!(fields >> field))
+            return {};
+    const std::string boot = bootId();
+    return boot.empty() ? std::string() : boot + " " + field;
+#elif defined(__APPLE__)
+    int query[4] = {CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid};
+    struct kinfo_proc info {};
+    size_t size = sizeof(info);
+    if (::sysctl(query, 4, &info, &size, nullptr, 0) != 0 || size == 0)
+        return {};
+    const std::string boot = bootId();
+    return boot.empty() ? std::string() : boot + " " + std::to_string((int64_t)info.kp_proc.p_starttime.tv_sec) + "." +
+                                              std::to_string((int64_t)info.kp_proc.p_starttime.tv_usec);
+#elif defined(_WIN32)
+    HANDLE process = ::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid);
+    if (!process)
+        return {};
+    FILETIME created{}, exited{}, kernel{}, user{};
+    const bool known = ::GetProcessTimes(process, &created, &exited, &kernel, &user);
+    ::CloseHandle(process);
+    return known ? std::to_string(((uint64_t)created.dwHighDateTime << 32) | created.dwLowDateTime) : std::string();
+#else
+    return {};
+#endif
+}
+
+WriterState writerState(int64_t pid, const std::string& startId, int64_t wroteAt){
+    if (!isProcessRunning(pid))
+        return WriterState::Gone;
+    if (startId.empty())
+        return WriterState::Running;
+    const std::string now = processStartId(pid);
+    if (!now.empty())
+        return now == startId ? WriterState::Running : WriterState::Gone;
+#if defined(_WIN32)
+    // a service has the number now and tells nothing: after a power loss the boot is the later one
+    const int64_t booted = (int64_t)std::time(nullptr) - (int64_t)(::GetTickCount64() / 1000);
+    if (wroteAt > 0 && booted > wroteAt)
+        return WriterState::Gone;
+#else
+    (void)wroteAt;
+    const std::string boot = bootId();
+    if (!boot.empty() && startId.rfind(boot + " ", 0) != 0)
+        return WriterState::Gone;
+#endif
+    return WriterState::Unknown;
 }
 
 OrphanSweep quarantineOrphanedTemporaryFiles(const std::vector<fs::path>& candidates, const fs::path& quarantineRoot, const fs::path& relativeTo){
