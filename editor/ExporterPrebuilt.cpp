@@ -55,6 +55,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <regex>
 #include <set>
 
 using namespace jasperengine;
@@ -763,6 +764,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     // (the list first: what it cannot be sure of needs a player with the shader compiler)
     resolveShaderKeys();
     if (selectPlayer && !selectPlayerVariant()) return false;
+    reportUnshippedShaders();
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
     warnAssetNameSpelling();
@@ -1242,6 +1244,20 @@ bool editor::Exporter::swapStagingIntoPlace() {
 
 // ---------------------------------------------------------------- desktop finalizers (R12)
 
+std::string editor::Exporter::composeDesktopEntry(const std::string& title, const std::string& comment, const std::string& categories,
+                                                  const std::string& app, bool icon) {
+    // one line a key: a line break in the settings' text would start another
+    auto line = [](const char* key, std::string value) {
+        std::replace_if(value.begin(), value.end(), [](char c) { return c == '\n' || c == '\r'; }, ' ');
+        return key + value + "\n";
+    };
+    std::string entry = "[Desktop Entry]\nType=Application\n" + line("Name=", title);
+    if (!comment.empty()) entry += line("Comment=", comment);
+    entry += line("Exec=", app) + line("StartupWMClass=", app);
+    if (icon) entry += "Icon=icon\n";
+    return entry + line("Categories=", categories) + "Terminal=false\n";
+}
+
 bool editor::Exporter::finalizeLinux() {
     setProgressRaw("Finishing the Linux build...", 0.9f);
     const std::string app = getAppName();
@@ -1258,10 +1274,11 @@ bool editor::Exporter::finalizeLinux() {
     }
     fs::permissions(stagingDir / app, fs::perms::owner_all | fs::perms::group_read | fs::perms::group_exec | fs::perms::others_read |
                                           fs::perms::others_exec, fs::perm_options::replace, ec);
-    const std::string title = settings->settings().getWindowSettings().title.empty() ? project->getName() : settings->settings().getWindowSettings().title;
-    std::string desktop = "[Desktop Entry]\nType=Application\nName=" + title + "\nExec=" + app + "\nStartupWMClass=" + app + "\n";
-    if (fs::is_regular_file(stagingDir / "icon.png", ec)) desktop += "Icon=icon\n";
-    desktop += "Categories=Game;\nTerminal=false\n";
+    const LinuxProjectSettings& linuxSettings = settings->settings().getLinuxProjectSettings();
+    std::string title = linuxSettings.applicationName;
+    if (title.empty()) title = settings->settings().getWindowSettings().title;
+    if (title.empty()) title = project->getName();
+    const std::string desktop = composeDesktopEntry(title, linuxSettings.comment, linuxSettings.categories, app, fs::is_regular_file(stagingDir / "icon.png", ec));
     std::string error;
     if (!writeText(stagingDir / (app + ".desktop"), desktop, error)) {
         setError(error);
@@ -1418,7 +1435,7 @@ bool editor::Exporter::finalizeMacOS() {
 
 std::string editor::Exporter::composeWebPage(std::string page, const std::string& title, const std::string& headInclude, bool resize,
                                              bool hideUi, bool favicon, int canvasWidth, int canvasHeight, bool threads,
-                                             const std::string& nativeScripts) {
+                                             const std::string& nativeScripts, bool viewportCover) {
     auto replaceAll = [&page](const std::string& marker, const std::string& value) {
         for (size_t at = page.find(marker); at != std::string::npos; at = page.find(marker, at + value.size())) page.replace(at, marker.size(), value);
     };
@@ -1430,6 +1447,18 @@ std::string editor::Exporter::composeWebPage(std::string page, const std::string
                  "height: 100dvh !important; display: block; border: 0; padding: 0; }</style>\n";
     if (hideUi) extra += "<style>#loading { display: none !important; }</style>\n";
     extra += nativeScripts;
+    if (viewportCover) {
+        // the page covers the notch: env(safe-area-inset-*), and so Screen.safeArea, report it
+        static const std::regex viewportTag(R"(<meta[^>]*name=["']viewport["'][^>]*>)");
+        std::smatch tag;
+        if (!std::regex_search(page, tag, viewportTag)) {
+            extra += "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, viewport-fit=cover\">\n";
+        } else if (tag.str().find("viewport-fit") == std::string::npos) {
+            static const std::regex content(R"(content=(["']))");
+            const std::string covered = std::regex_replace(tag.str(), content, "content=$1viewport-fit=cover, ");
+            page.replace(static_cast<size_t>(tag.position()), static_cast<size_t>(tag.length()), covered);
+        }
+    }
     if (page.find("{{JASPERENGINE_HEAD_INCLUDE}}") == std::string::npos) {
         const size_t head = page.find("</head>");
         if (head != std::string::npos) page.insert(head, extra);
@@ -1515,7 +1544,8 @@ bool editor::Exporter::finalizeWeb() {
                                                                                          : web.headInclude;
     page = composeWebPage(page, settings->settings().getApplicationName(web.applicationName), headInclude, web.resizeCanvasToWindow,
                           web.hideEmscriptenUI, true,
-                          settings->settings().getCanvasWidth(), settings->settings().getCanvasHeight(), threads, webNativeScripts(web.scriptUrls, nativeFiles));
+                          settings->settings().getCanvasWidth(), settings->settings().getCanvasHeight(), threads, webNativeScripts(web.scriptUrls, nativeFiles),
+                          web.viewportFitCover);
     // content-bundles R50: a protected build's manifest is inside its pack, fetched with it
     if (protection) {
         const std::string attribute = " data-manifest=\"content-manifest.json\"";

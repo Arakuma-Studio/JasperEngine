@@ -65,6 +65,7 @@ struct ShaderCostService::Plan {
     std::vector<std::string> gpus;      // the request's own, as typed
     std::vector<TargetGpu> targets;     // the project's
     CostError error;
+    std::function<ShaderData(ShaderKey key)> build;
 };
 
 struct ShaderCostService::Unit {
@@ -252,6 +253,7 @@ std::shared_ptr<ShaderCostJob> ShaderCostService::analyze(Project* project, cons
     if (request.preferencePath) plan.search.preferencePath = *request.preferencePath;
     plan.project = project;
     plan.gpus = request.gpus;
+    plan.build = request.build;
     plan.targets = effectiveTargetGpus(project ? project->settings().getShaderCostGpus() : std::vector<TargetGpu>());
     if (project && !project->getProjectPath().empty()) plan.cacheFolder = project->getProjectInternalPath() / "cache" / "shadercost" / "v1";
     plan.keys = request.shaders;
@@ -360,7 +362,7 @@ void ShaderCostService::run(const Plan& plan, ShaderCostJob& job) {
         report.shaders[i].key = plan.keys[i];
         report.shaders[i].shader = plan.names[i];
         try {
-            sources[i] = build(plan.keys[i], plan.project);
+            sources[i] = plan.build ? plan.build(plan.keys[i]) : build(plan.keys[i], plan.project);
         } catch (const std::exception& e) {
             report.shaders[i].error = {CostErrorKind::InvalidShader, plan.names[i] + " does not compile to GLSL ES: " + e.what()};
         }

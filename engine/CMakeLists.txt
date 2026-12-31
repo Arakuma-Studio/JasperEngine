@@ -1575,6 +1575,7 @@ set(JASPERENGINE_SRCS
     core/player/ContentManifest.cpp
     core/player/DevelopmentContent.cpp
     core/player/Launch.cpp
+    core/player/LaunchArgsFile.cpp
     core/player/LaunchOptions.cpp
     core/player/StartError.cpp
     core/player/GameRunner.cpp
@@ -1870,6 +1871,7 @@ set(JASPERENGINE_SRCS
     core/io/JPak.cpp
     core/bundle/BundlePack.cpp
     core/io/FileUtils.cpp
+    core/io/UserDataHome.cpp
     core/io/ContentFiles.cpp
     core/io/ResourcePack.cpp
     core/io/StrippedAssets.cpp

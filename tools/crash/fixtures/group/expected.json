@@ -12,6 +12,25 @@
   "mtime_offset_seconds": 30.25,
   "groups": [
     {
+      "signature": "hang | lua | Spawning enemies",
+      "kind": "hang",
+      "count": 2,
+      "versions": {
+        "1.5": 1,
+        "1.6": 1
+      },
+      "platforms": {
+        "windows-x86_64": 2
+      },
+      "first_seen": "2026-11-10T09:00:30Z",
+      "last_seen": "2026-11-11T09:00:30Z",
+      "report_ids": [
+        "20261111T090000Z-1102",
+        "20261110T090000Z-1101"
+      ],
+      "unresolved": false
+    },
+    {
       "signature": "crash | SIGSEGV | forestrun+0x4f2a0 | libjasperengine.so+0x1a000 | forestrun+0x4e100 | build 3f1c9e07b2d84a6c5e91f0a2b7c4d6e8f9a0b1c2",
       "kind": "crash",
       "count": 2,

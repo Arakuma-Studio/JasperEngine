@@ -141,6 +141,8 @@
     "threading.reservedFrameWorkers",
     "threading.webPumpBudgetMs",
     "threading.workers",
+    "userData",
+    "userData.id",
     "version",
     "window",
     "window.height",

@@ -5587,6 +5587,10 @@ void PhysicsSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
 		Joint3DComponent& joint3d = scene->getComponent<Joint3DComponent>(entity);
 		destroyJoint3D(joint3d);
 	} else if (componentId == scene->getComponentId<CharacterControllerComponent>()) {
+		// the triggers it is in get their Exit now (a refused one beside a Rigidbody has no pairs)
+		if (!scene->findComponent<RigidbodyComponent>(entity)) {
+			contactBodyRemoved3D(entity);
+		}
 		characters3D->remove(entity);
 	} else if (componentId == scene->getComponentId<RagdollComponent>()) {
 		releaseRagdoll(scene->getComponent<RagdollComponent>(entity));

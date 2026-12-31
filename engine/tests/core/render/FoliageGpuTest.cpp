@@ -12,6 +12,7 @@
 #include "component/ModelComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
+#include "device/Device.h"
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Terrain.h"
@@ -445,6 +446,39 @@ TEST_F(FoliageGpu, TreesLodBands){
     look(Vector3(0.0f, 8.0f, 110.0f), Vector3(0.0f, 4.0f, 0.0f));
     ASSERT_TRUE(render());
     expectGolden("foliage_trees_lod_bands_far");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// R14: with a browser's four buffers a frame, the nearest cells get theirs first
+TEST_F(FoliageGpu, NearestTreesAreUploadedFirst){
+    addPrototype();
+    look(Vector3(60.0f, 8.0f, 60.0f), Vector3(0.0f, 0.0f, 0.0f));
+    ASSERT_TRUE(render());
+    DeviceSimulation simulation;
+    simulation.platform = Platform::Web;
+    Device::setSimulation(simulation);
+
+    // ten trees in each of the four cells around the camera's corner, one in each of the others
+    std::vector<std::pair<float, float>> trees;
+    for (int z = -2; z < 2; z++){
+        for (int x = -2; x < 2; x++){
+            const int count = x >= 0 && z >= 0 ? 10 : 1;
+            for (int i = 0; i < count; i++) trees.push_back({(static_cast<float>(x) + 0.5f) * FOLIAGE_TREE_CELL_SIZE + static_cast<float>(i), (static_cast<float>(z) + 0.5f) * FOLIAGE_TREE_CELL_SIZE});
+        }
+    }
+    plant(1, trees);
+    uint64_t drawn = 0;
+    for (int i = 0; i < 600 && drawn == 0; i++){
+        GpuEnvironment::drawFrames(1);
+        drawn = stats().meshTrees;
+    }
+    EXPECT_GT(stats().pendingCells, 0u) << "the cells without a buffer are counted";
+    const bool ready = render();
+    Device::setSimulation(DeviceSimulation());
+    ASSERT_TRUE(ready);
+    EXPECT_GT(drawn, 0u);
+    EXPECT_EQ(drawn % 10, 0u) << drawn << " trees: a far cell came before a near one";
+    EXPECT_GT(stats().meshTrees, 40u);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

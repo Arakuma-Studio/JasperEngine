@@ -60,6 +60,8 @@ namespace jasperengine{
             float verticalSpeed = 0.0f;
             // Jolt said supported at the end of the last move (moveBy's stick-to-floor)
             bool supportedByMove = false;
+            // the trigger messages its scripts define, in its inner body's user data
+            uint16_t listenerMask = 0;
             // root motion (setRootMotion), applied in every fixed step until the next publish
             bool hasRootMotion = false;
             Vector3 rootVelocity;
@@ -95,6 +97,7 @@ namespace jasperengine{
         void destroy(CharacterControllerComponent& controller);
         // the settings that need no remaking (slope, mass, strength, edges, layer and bits)
         void applySettings(Runtime& runtime, CharacterControllerComponent& controller);
+        void refreshListenerMask(Runtime& runtime);
         // a Transform moved by something else: the character goes there
         void followTransform(Runtime& runtime);
         // the capsule of a size at a scale; null when the size is not valid
@@ -158,6 +161,8 @@ namespace jasperengine{
 
         // the component went (PhysicsSystem::onComponentRemoved)
         void remove(Entity entity);
+        // scripts that define trigger messages came or went
+        void refreshListenerMasks();
         // its GameObject's layer changed
         void refreshLayer(Entity entity);
         // every character goes (the world is torn down)
