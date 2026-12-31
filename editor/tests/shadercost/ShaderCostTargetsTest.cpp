@@ -277,11 +277,14 @@ TEST_F(ShaderCostTargets, FrameShadersJoinTheScenesList) {
 TEST_F(ShaderCostTargets, FrameShadersOfALayerScene) {
     const uint32_t levelId = open->id;
     addMesh({kTexture});
-    // a new scene takes the place of one that was never saved
-    open->transientId = false;
-    project.createNewScene("Hud", SceneType::SCENE_3D);
-    open = project.getSelectedScene();
-    ASSERT_NE(open->id, levelId);
+    // as a scene opened for its level: the new scene of the menu closes the one before it
+    SceneProject hud;
+    hud.id = levelId + 1;
+    hud.name = "Hud";
+    hud.scene = new Scene();
+    hud.sceneType = SceneType::SCENE_UI;
+    project.getScenes().push_back(hud);
+    open = project.getScene(hud.id);
     const Entity gauge = addMesh({0});
     SceneProject* level = project.getScene(levelId);
     FrameShader shader;
