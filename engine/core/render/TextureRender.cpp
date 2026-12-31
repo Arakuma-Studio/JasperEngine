@@ -8,6 +8,8 @@
 #include "texture/TextureData.h"
 
 #include <algorithm>
+#include <mutex>
+#include <set>
 
 using namespace jasperengine;
 
@@ -39,6 +41,13 @@ size_t TextureRender::levelsOverLimit(int width, int height, int limit){
     return levels;
 }
 
+bool TextureRender::firstOverLimit(const std::string& label, int width, int height, bool refused){
+    static std::mutex mutex;
+    static std::set<std::string> told;
+    std::lock_guard<std::mutex> lock(mutex);
+    return told.insert(label + "|" + std::to_string(width) + "x" + std::to_string(height) + (refused ? "|refused" : "")).second;
+}
+
 bool TextureRender::createTextureLevels(const std::string& label, TextureType type, GpuTextureFormat format,
                                         int width, int height, int numFaces, std::span<const TextureLevel> levels,
                                         TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV,
@@ -50,17 +59,19 @@ bool TextureRender::createTextureLevels(const std::string& label, TextureType ty
     const RenderFeatures& features = SystemRender::getFeatures();
     const int limit = type == TextureType::TEXTURE_CUBE ? features.maxTextureSizeCube : features.maxTextureSize2D;
     if (const size_t dropped = levelsOverLimit(width, height, limit); dropped > 0){
-        if (dropped >= levels.size()){
-            Log::error("Texture '%s': %i x %i is larger than this device's limit of %i and it has no smaller mip to use instead: "
-                       "lower its Max Size or generate its mip maps", label.c_str(), width, height, limit);
+        const bool refused = dropped >= levels.size();
+        const bool tell = firstOverLimit(label, width, height, refused);
+        if (refused){
+            if (tell) Log::error("Texture '%s': %i x %i is larger than this device's limit of %i and it has no smaller mip to use instead: "
+                                 "lower its Max Size or generate its mip maps", label.c_str(), width, height, limit);
             return false;
         }
         const int fullWidth = width, fullHeight = height;
         width = mipDimension(width, (int)dropped);
         height = mipDimension(height, (int)dropped);
         levels = levels.subspan(dropped);
-        Log::warn("Texture '%s': %i x %i is larger than this device's limit of %i, so it is drawn at %i x %i",
-                  label.c_str(), fullWidth, fullHeight, limit, width, height);
+        if (tell) Log::warn("Texture '%s': %i x %i is larger than this device's limit of %i, so it is drawn at %i x %i",
+                            label.c_str(), fullWidth, fullHeight, limit, width, height);
     }
     if (!backend.createTextureLevels(label, type, format, width, height, numFaces, levels, minFilter, magFilter, wrapU, wrapV, regionUpdates))
         return false;

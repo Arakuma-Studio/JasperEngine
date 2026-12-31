@@ -27,6 +27,7 @@
 #include <array>
 #include <memory>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace RenderGpuTest_cpp {
@@ -151,6 +152,9 @@ TEST_F(RenderGpu, ATextureOverTheDevicesLimitStartsAtAMipThatFits){
 
     const int limit = SystemRender::getFeatures().maxTextureSize2D;
     ASSERT_GT(limit, 0);
+    // (a name of its own in a repeated run: each line comes once for a name and size)
+    static int run = 0;
+    const std::string name = "over-the-limit-" + std::to_string(run++), pixelsName = name + "-pixels";
     std::vector<std::vector<uint8_t>> pixels;
     std::vector<TextureLevel> levels;
     for (int level = 0; level < 3; level++){
@@ -163,7 +167,7 @@ TEST_F(RenderGpu, ATextureOverTheDevicesLimitStartsAtAMipThatFits){
         levels.push_back(l);
     }
     auto create = [&](TextureRender& texture, size_t count){
-        return texture.createTextureLevels("over-the-limit", TextureType::TEXTURE_2D, GpuTextureFormat::RGBA8, limit * 2, 8, 1,
+        return texture.createTextureLevels(name, TextureType::TEXTURE_2D, GpuTextureFormat::RGBA8, limit * 2, 8, 1,
                                            std::span<const TextureLevel>(levels).first(count), TextureFilter::NEAREST, TextureFilter::NEAREST,
                                            TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE);
     };
@@ -180,18 +184,23 @@ TEST_F(RenderGpu, ATextureOverTheDevicesLimitStartsAtAMipThatFits){
     LogCapture log;
     TextureRender single;
     EXPECT_FALSE(create(single, 1));
-    EXPECT_TRUE(log.contains("over-the-limit")) << "the error names the texture";
+    EXPECT_FALSE(create(single, 1));
+    EXPECT_EQ(log.count(D_LOG_ERROR, name), 1u) << "the error names the texture, once";
 
     // pixels a game makes (an image it downloaded) have no levels yet: shrunk to the limit
     auto data = std::make_shared<std::array<TextureData, 6>>();
     data->at(0) = TextureData(limit * 2, 2, static_cast<unsigned int>(limit * 2 * 2 * 4), ColorFormat::RGBA, 4, pixels[0].data());
-    const std::shared_ptr<TextureRender> pooled = TexturePool::get("over-the-limit-pixels", TextureType::TEXTURE_2D, data, TextureFilter::NEAREST,
-                                                                   TextureFilter::NEAREST, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE);
-    ASSERT_NE(pooled, nullptr);
-    ASSERT_TRUE(readTexture(*pooled, limit, 1, read));
-    EXPECT_EQ(read.front(), 50);
-    pooled->destroyTexture();
-    TexturePool::remove("over-the-limit-pixels");
+    // (twice: a terrain map a game edits is made again at each edit)
+    for (int made = 0; made < 2; made++){
+        const std::shared_ptr<TextureRender> pooled = TexturePool::get(pixelsName, TextureType::TEXTURE_2D, data, TextureFilter::NEAREST,
+                                                                       TextureFilter::NEAREST, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE);
+        ASSERT_NE(pooled, nullptr);
+        ASSERT_TRUE(readTexture(*pooled, limit, 1, read));
+        EXPECT_EQ(read.front(), 50);
+        pooled->destroyTexture();
+        TexturePool::remove(pixelsName);
+    }
+    EXPECT_EQ(log.count(D_LOG_WARN, pixelsName), 1u) << "said once";
 }
 
 // A window with a 16-bit depth buffer (an EGL config without 24, a WebGL canvas): the 3D camera draws

@@ -178,8 +178,9 @@ std::shared_ptr<TextureRender> TexturePool::get(const std::string& id, TextureTy
 			const RenderFeatures& features = SystemRender::getFeatures();
 			const int limit = numFaces == 6 ? features.maxTextureSizeCube : features.maxTextureSize2D;
 			if (limit > 0 && std::max(first.getWidth(), first.getHeight()) > limit){
-				Log::warn("Texture %s: %i x %i is larger than this device's limit of %i, so it is shrunk to it",
-				          id.c_str(), first.getWidth(), first.getHeight(), limit);
+				if (TextureRender::firstOverLimit(id, first.getWidth(), first.getHeight()))
+					Log::warn("Texture %s: %i x %i is larger than this device's limit of %i, so it is shrunk to it",
+					          id.c_str(), first.getWidth(), first.getHeight(), limit);
 				processing.maxSize = std::min(processing.maxSize, limit);
 			}
 			PreparedTexture prepared;

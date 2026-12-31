@@ -40,6 +40,9 @@ namespace jasperengine {
 
         // how many of the first levels are larger than `limit` on a side (0: no limit known)
         static size_t levelsOverLimit(int width, int height, int limit);
+        // The first time a texture of this name and size is over the limit, and drawn smaller or refused: a
+        // terrain map a game edits is made again at each edit, and its log line comes once
+        static bool firstOverLimit(const std::string& label, int width, int height, bool refused = false);
 
         // a 3D texture: width x height x depth RGBA8 texels (x fastest, then y, then the
         // slices), linear or nearest and repeat or clamp on every axis, no mipmaps
