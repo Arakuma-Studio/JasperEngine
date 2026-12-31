@@ -324,6 +324,12 @@ bool RunControl::isHeadless() {
     return state().options.headless;
 }
 
+bool RunControl::isHeldUnseen() {
+    const State& s = state();
+    // --screenshot-at shows the loading itself, at the pace a player sees it
+    return s.options.headless && (s.heldUntilReady || s.captureHeldGame) && !timedShotPending();
+}
+
 bool RunControl::isActive() {
     return state().active;
 }

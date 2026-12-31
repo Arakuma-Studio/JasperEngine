@@ -27,7 +27,9 @@ The full reference is `docs/device-tiers.md`. This page is what an agent needs t
   `deferred_uploads`, `playing`, `simulation`, `driver`, `quirks` (`{name, reason, source: rule |
   forced_on}`), `quirks_forced_off`. GPU quirks are driver workarounds that change how a frame is made,
   never what it shows; force one with `JASPERENGINE_GPU_QUIRKS=<name>:on|off` (an editor's environment)
-  or a player's `--gpu-quirk`.
+  or a player's `--gpu-quirk`. With a platform or tier simulated, `differences` (`{id, kind: missing |
+  gameplay | look | memory | speed, here, there, setting, not_in_play}`) lists what the game does
+  differently there than on this computer.
 - `set_device_simulation`: `tier` (`auto`: the project's `quality.forced_tier` of the platform, else the
   simulated phone's, else none), `platform` (`windows`, `macos`,
   `linux`, `android`, `ios`, `web`; `auto` is the simulated phone's, else this computer's; `desktop` is this
@@ -48,7 +50,7 @@ Automatic, fog and clouds, foliage, terrain layers, Mobile PBR Tier, HTML UI MSA
 | `quality.device_tiers.<desktop|mobile|web>.<low|medium|high|ultra>` | object of cells, merged in; `null` inherits |
 | `quality.lod_bias`, `quality.shadow_lod_bias` | 0.05..8, default 1 |
 | `quality.thermal_response.<family>` | bool; default off |
-| `project_notices.<id>` | answers a notice of an upgrade (`notices` in `editor_status`, `open_project`) once the user chose: `restore` presses its button, `dismiss` leaves the project as it is |
+| `project_notices.<id>` | answers a notice of an upgrade (`notices` in `editor_status`, `open_project`) once the user chose: `restore` presses its button (if it has one), `dismiss` leaves the project as it is |
 | `quality.low_memory_mips` | 0..2, default 0: mips streamed textures give up at most after low-memory warnings |
 | `graphics.upload_budget_mb.<family>` | 1..1024 MB; 32 desktop, 8 mobile, 6 web |
 

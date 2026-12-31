@@ -2006,6 +2006,7 @@ namespace jasperengine{
 		ShadowPlan shadowPlan;
 		std::vector<ShadowLightRequest> shadowRequests;
 		std::vector<int> shadowRequestLight;        // scene light index of each request
+		bool shadowMemoryWarned = false;            // the lights did not fit the shadow memory: logged once
 		// the shadow casters and what changed in them this update
 		ShadowCasterRegistry shadowCasters;
 		// the caster changes of the updates since the oldest the frame's atlases have not
@@ -2089,6 +2090,7 @@ namespace jasperengine{
 			unsigned int staticWidth = 0, staticHeight = 0;
 			unsigned int staticPointWidth = 0, staticPointHeight = 0;
 			uint64_t memoryBytes = 0;
+			uint64_t memoryBudgetBytes = 0;
 			uint64_t frame = 0;
 			// draw calls of the frame atlas's passes this update, by slot path (index: ShadowSlotPath)
 			uint32_t drawCalls[5] = {};
@@ -2098,6 +2100,17 @@ namespace jasperengine{
 		void setShadowDebug(const ShadowDebugSettings& settings);
 		const ShadowDebugSettings& getShadowDebug() const{ return shadowDebug; }
 		const ShadowStats& getShadowStats() const{ return shadowStats; }
+
+		// Whether the shadow maps of the lights the last update planned fit a platform's shadow memory
+		// (Engine::Platform as an int), at the tier the scene has there; its Device Tiers left out
+		struct ShadowMemoryReport{
+			ShadowTier tier = ShadowTier::HIGH;
+			uint64_t budgetBytes = 0;
+			ShadowSlotPlanner::MemoryFit fit;
+		};
+		ShadowMemoryReport getShadowMemoryReport(int platform) const;
+		// "smaller maps for 'Lamp', 'Torch' and 3 more; none for 'Candle'"
+		std::string describeShadowMemoryFit(const ShadowSlotPlanner::MemoryFit& fit) const;
 
 		// S57's lighting this update and its last frame (get_render_stats "lighting")
 		struct LightingStats{
@@ -2120,6 +2133,13 @@ namespace jasperengine{
 			bool skyIbl = false;     // the Skybox's environment maps light the meshes (made from its faces)
 		};
 		LightingStats getLightingStats() const;
+		// MSAA of the scene's camera: the samples asked for and the samples it draws with (1: none).
+		// Fewer where the device has fewer, or none so that Order Independent transparency can draw
+		struct MsaaStats{
+			int requested = 1;
+			int used = 1;
+		};
+		MsaaStats getMsaaStats() const{ return {msaaRequestedSamples, msaaPipelineSamples}; }
 		// the shadow quality tier the scene renders with
 		ShadowTier getEffectiveShadowTier() const{ return shadowTier; }
 		// the atlases as a colour image (the Atlas debug view): null unless that view is on
@@ -2554,6 +2574,11 @@ namespace jasperengine{
 		// MSAA of the post-processed camera (PostProcessingSettings::msaaSamples, as the device
 		// has it): the sample count the objects' PIP_MSAA pipelines are made with (1: none)
 		int msaaPipelineSamples = 1;
+		// what the settings ask for, after the device tier (1: none)
+		int msaaRequestedSamples = 1;
+		// the last (requested, used) pair the log named
+		int msaaWarnedPair = 0;
+		void updateMsaaSamples();
 		// exported builds drawing to the swapchain: the multisampled scene resolves offscreen
 		// and is blitted (updateSwapchainRedirect)
 		bool msaaRedirect = false;
@@ -3114,10 +3139,10 @@ namespace jasperengine{
 		Rect getShadowAtlasSlotRect(int slotIndex) const;
 		Rect getShadowPointAtlasSlotRect(int slotIndex) const;
 		// the cascades a directional light draws, its directional shadow distance
-		unsigned int lightShadowCascades(const LightComponent& light, const CameraComponent& camera) const;
+		unsigned int lightShadowCascades(const LightComponent& light, const CameraComponent& camera, const ShadowTierSettings& tier) const;
 		float lightShadowDistance(const LightComponent& light, const CameraComponent& camera) const;
 		// a light's map resolution at mapResolution 0, by type
-		unsigned int lightShadowResolution(const LightComponent& light) const;
+		unsigned int lightShadowResolution(const LightComponent& light, const ShadowTierSettings& tier) const;
 		// the shadow casters of this update (ShadowCasterRegistry), from the meshes
 		void updateShadowCasters();
 		void appendCasterChanges();
@@ -3517,6 +3542,9 @@ namespace jasperengine{
 		// the swapchain has no stencil (a WebGL canvas or an EGL config without one) and an
 		// Outline is drawn: the main camera draws offscreen (updateSwapchainRedirect, F-PB2)
 		bool outlinesNeedStencilTarget() const;
+		// the swapchain's depth buffer has fewer bits than a 3D camera needs for far surfaces: it
+		// draws offscreen too (SystemRender::setSwapchainDepthBits)
+		bool needsDeeperDepth(const CameraComponent& camera) const;
 		// the vertex attributes of the submesh (its buffers, its own attributes, the instance
 		// buffer) bound to a render; the index count when indexed, else the mesh's vertex count
 		// The batch variants (spec S55 R1): their shaders asked for with the submesh's others

@@ -11,12 +11,14 @@
 //              thread's context (KHR_parallel_shader_compile, or a deferred status read). Warm
 //              draws compile the program's state variant on the worker context.
 //   D3D11      _sg_d3d11_create_shader on a worker thread (ID3D11Device is free-threaded; the
-//              compiler DLL is loaded here at setup, not lazily on the worker).
+//              compiler DLL is loaded here at setup, not lazily on the worker); the stages' bytecode
+//              may be compiled before it (sgj_d3d11_compile), on several threads.
 //   Vulkan     _sg_vk_create_pipeline on a worker thread, through the device's pipeline cache.
 //   Metal      newLibraryWithSource / newRenderPipelineStateWithDescriptor with completion
 //              handlers; results enter sokol's id pool on the render thread only.
 
 #include <atomic>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -143,6 +145,7 @@ extern "C" void sgj_async_setup(void){
     sgjCaps.shader_on_thread = false;
 #elif defined(SOKOL_D3D11)
     sgjCaps.shader_on_thread = _sg_d3d11_load_d3dcompiler_dll();
+    sgjCaps.stage_bytecode = sgjCaps.shader_on_thread;
 #elif defined(SOKOL_VULKAN)
     sgjCaps.pipeline_on_thread = true;
     sgjCaps.pipeline_compiles = true;
@@ -230,6 +233,61 @@ extern "C" void sgj_pipeline_publish(void* slot, sg_pipeline pip_id, const sg_pi
     _sg_resource_stats_inc(pipelines.inited);
     _SG_TRACE_ARGS(init_pipeline, pip_id, desc);
 }
+
+// ------------------------------------------------------------------ D3D11
+
+#if defined(SOKOL_D3D11)
+
+extern "C" bool sgj_d3d11_compile(const sg_shader_function* function, sgj_d3d11_code* out){
+    ID3DBlob* blob = _sg_d3d11_compile_shader(function);
+    out->blob = blob;
+    out->data = blob ? _sg_d3d11_GetBufferPointer(blob) : nullptr;
+    out->size = blob ? (size_t)_sg_d3d11_GetBufferSize(blob) : 0;
+    return out->size > 0;
+}
+
+extern "C" void sgj_d3d11_code_free(sgj_d3d11_code* code){
+    if (code->blob)
+        _sg_d3d11_Release(static_cast<ID3DBlob*>(code->blob));
+    *code = {};
+}
+
+extern "C" void sgj_d3d11_compiler_name(char* text, size_t capacity){
+    // the version resource of the loaded DLL, found by its signature (GetFileVersionInfo needs one more library)
+    DWORD high = 0, low = 0;
+    HMODULE module = _sg.d3d11.d3dcompiler_dll;
+    HRSRC info = module ? FindResourceA(module, MAKEINTRESOURCEA(1), MAKEINTRESOURCEA(16)) : nullptr;   // VS_VERSION_INFO, RT_VERSION
+    HGLOBAL handle = info ? LoadResource(module, info) : nullptr;
+    const DWORD* words = handle ? static_cast<const DWORD*>(LockResource(handle)) : nullptr;
+    const DWORD count = words ? SizeofResource(module, info) / sizeof(DWORD) : 0;
+    for (DWORD i = 0; i + 3 < count; i++){
+        if (words[i] == 0xFEEF04BD){            // VS_FIXEDFILEINFO: signature, structure version, file version
+            high = words[i + 2];
+            low = words[i + 3];
+            break;
+        }
+    }
+    std::snprintf(text, capacity, "d3dcompiler_47 %u.%u.%u.%u %s", (unsigned)HIWORD(high), (unsigned)LOWORD(high), (unsigned)HIWORD(low),
+                  (unsigned)LOWORD(low), _sg.desc.d3d11.shader_debugging ? "debug" : "O3");
+}
+
+extern "C" bool sgj_d3d11_reset_shader(void* slot){
+    if (FAILED(_sg.d3d11.dev->GetDeviceRemovedReason()))
+        return false;
+    _sg_shader_t* shd = static_cast<_sg_shader_t*>(slot);
+    _sg_d3d11_discard_shader(shd);
+    std::memset(&shd->d3d11, 0, sizeof(shd->d3d11));
+    return true;
+}
+
+#else
+
+extern "C" bool sgj_d3d11_compile(const sg_shader_function*, sgj_d3d11_code* out){ *out = {}; return false; }
+extern "C" void sgj_d3d11_code_free(sgj_d3d11_code*){}
+extern "C" void sgj_d3d11_compiler_name(char* text, size_t capacity){ if (capacity > 0) text[0] = '\0'; }
+extern "C" bool sgj_d3d11_reset_shader(void*){ return false; }
+
+#endif
 
 // ------------------------------------------------------------------ GL family
 

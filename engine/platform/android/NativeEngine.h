@@ -82,6 +82,9 @@ struct JniData{
     jfieldID platformTrimMemoryCount;
     jfieldID platformRefreshRate;
     jmethodID platformGetThermalState;
+    // Audio With Other Apps: what is left of the audio focus
+    jmethodID platformRequestAudioFocus;
+    jfieldID platformAudioFocus;
 };
 
 class NativeEngine {
