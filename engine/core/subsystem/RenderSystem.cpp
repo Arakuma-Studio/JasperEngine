@@ -23131,10 +23131,12 @@ bool RenderSystem::holdsUI(Entity entity, UIFirstDraw& firstDraw, bool loaded){
         return false;
     if (uiDrawSerial == uiStartSerial)
         firstDraw.start = true;
-    if (!loaded)
-        return false;
+    // (loaded or not: an image whose turn at the budget comes frames later, its shader late, showed up
+    // with those that waited from the first)
     if (firstDraw.serial == UIFirstDraw::NONE)
         firstDraw.serial = uiDrawSerial;
+    if (!loaded)
+        return false;
 
     // what began to wait later does not hold back what could draw before it
     if (areUIWaitsCurrent()){

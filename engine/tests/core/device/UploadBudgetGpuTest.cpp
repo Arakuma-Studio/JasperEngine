@@ -18,8 +18,10 @@
 #include "object/Primitive.h"
 #include "object/Sprite.h"
 #include "object/ui/Image.h"
+#include "pool/ShaderPool.h"
 #include "pool/TextureDataPool.h"
 #include "render/SystemRender.h"
+#include "shader/RuntimeShaderCompiler.h"
 #include "sokol/SokolCmdQueue.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/TextureData.h"
@@ -187,12 +189,18 @@ namespace {
     }
 
     // an uncompressed TGA of one colour
-    void writeTga(const std::filesystem::path& path, int side, uint8_t value){
-        std::vector<uint8_t> file(18 + (size_t)side * side * 4, value);
+    void writeTga(const std::filesystem::path& path, int side, const std::array<uint8_t, 4>& bgra){
+        std::vector<uint8_t> file(18 + (size_t)side * side * 4);
+        for (size_t i = 18; i < file.size(); i++)
+            file[i] = bgra[(i - 18) % 4];
         const uint8_t header[18] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, (uint8_t)(side & 0xFF), (uint8_t)(side >> 8),
                                     (uint8_t)(side & 0xFF), (uint8_t)(side >> 8), 32, 0x28};
         std::copy(header, header + 18, file.begin());
         std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(file.data()), (std::streamsize)file.size());
+    }
+
+    void writeTga(const std::filesystem::path& path, int side, uint8_t value){
+        writeTga(path, side, std::array<uint8_t, 4>{value, value, value, value});
     }
 
     // Colours a UI under test shows, one each, over a black background
@@ -468,6 +476,73 @@ TEST(UploadBudgetGpu, AScenesUIAppearsWhole){
         for (const unsigned int shown : stage.play(colors, ui | world))
             EXPECT_EQ(shown & ~0x2u, (ui | world) & ~0x2u);
         Engine::setTimeScale(timeScale);
+    }
+}
+
+// ...also when the shader of its images is not there in the first frame. The images that frame put off, for the time
+// their files took, had waited from then on and the others only from the shader's frame: the menu's first images were
+// drawn a frame or two before the rest. They showed up together, so they appear together
+TEST(UploadBudgetGpu, AUIAppearsWholeWhenItsShaderComesLate){
+    JASPER_REQUIRE_GPU();
+    const std::vector<UIColor> colors{UI_RED, UI_GREEN, UI_BLUE, UI_YELLOW, UI_MAGENTA};
+    for (const bool inPlay : {false, true}){
+        SCOPED_TRACE(inPlay ? "a UI shown in play" : "the UI a scene starts with");
+        { const WarmUIStage warm; }
+        test::TestTempDir dir;
+        UIStage stage;
+        if (inPlay){
+            Engine::setScene(&stage.scene);
+            stage.panel(UI_MAGENTA);
+            stage.play(colors, 0x10u);
+        }
+
+        const ShaderKey late = ShaderPool::getShaderKey(ShaderType::UI, ShaderPool::getUIProperties(true, false, false, true));
+        ShaderPool::remove(ShaderType::UI, late.properties);
+        ASSERT_FALSE(ShaderPool::isShaderReady(ShaderType::UI, late.properties)) << "something still draws with it";
+        bool held = true;
+        ShaderBuildResult built;
+        ShaderPool::setShaderBuilder([&held, &built, late](ShaderKey key){
+            if (!(key == late))
+                return RuntimeShaderCompiler::request(key);
+            if (!built)
+                built = RuntimeShaderCompiler::request(key);
+            return held ? ShaderBuildResult({}, ResourceLoadState::Loading) : built;
+        });
+        struct BuilderReset{ ~BuilderReset(){ ShaderPool::setShaderBuilder(nullptr); } } reset;
+
+        Image* window = inPlay ? &stage.image() : nullptr;
+        if (window)
+            window->setColor(1.0f, 1.0f, 1.0f, 0.0f);
+        std::vector<Image*> images;
+        for (size_t i = 0; i < 4; i++){
+            const std::string path = (std::filesystem::path(dir.path()) / ("late" + std::to_string(inPlay) + std::to_string(i) + ".tga")).string();
+            writeTga(path, kUploadGpuSide, {colors[i][2], colors[i][1], colors[i][0], 255});
+            images.push_back(&stage.image(window));
+            images.back()->setTexture(path);
+        }
+        const auto filesRead = [&](){
+            return std::count_if(images.begin(), images.end(), [&](Image* image){ return stage.scene.getComponent<UIComponent>(image->getEntity()).texture.getWidth() > 0; });
+        };
+        const unsigned int before = inPlay ? 0x10u : 0u;
+        UploadBudgetScope budget(kUploadGpuBytes + kUploadGpuBytes / 2);
+        {
+            // the first frame has the time for some of the files
+            const SlowUploads slow;
+            if (!inPlay)
+                Engine::setScene(&stage.scene);
+            test::GpuEnvironment::drawFrames(1);
+            EXPECT_GT(filesRead(), 0);
+            EXPECT_LT(filesRead(), 4);
+            EXPECT_EQ(shownColors(colors), before);
+        }
+        // the next ones read the others, then the shader comes
+        ASSERT_TRUE(test::GpuEnvironment::runFrames([&](){ return filesRead() == 4 && (bool)built; }));
+        EXPECT_EQ(shownColors(colors), before);
+        held = false;
+        const std::vector<unsigned int> frames = stage.play(colors, before | 0xFu);
+        EXPECT_GE(frames.size(), 4u) << "the images were not spread over frames";
+        for (size_t frame = 0; frame + 1 < frames.size(); frame++)
+            EXPECT_EQ(frames[frame], before) << "frame " << frame;
     }
 }
 

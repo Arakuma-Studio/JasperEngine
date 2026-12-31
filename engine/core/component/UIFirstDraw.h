@@ -12,7 +12,7 @@ namespace jasperengine{
     // frame's upload budget puts them off, so the UI appears whole (RenderSystem::holdsUI). Runtime only
     struct UIFirstDraw{
         static constexpr uint64_t NONE = UINT64_MAX;
-        // RenderSystem's count of draws at the first one it could draw in, or waited for the budget in
+        // RenderSystem's count of draws at the first one that would have shown it, loaded or not
         uint64_t serial = NONE;
         // the scene's first draw had it already: the UI a scene starts with appears together
         bool start = false;
