@@ -359,6 +359,9 @@ namespace jasperengine::editor {
         std::set<uint32_t> shippedScenes;
         bool prepareBuildProfile();
         bool prepareBuildProfileSettings();
+        // The first desktop build stores the name its players' data folder has, the one this build ships
+        void keepSaveFolder();
+        bool savesInDesktopFolder() const;
         // S103 R22: the drop-in native plugins merged into `settings` (made by prepareBuildProfile on
         // the main thread): what the plugin folders contribute, their Gradle modules and config files
         std::shared_ptr<const NativePluginMerge::Effective> nativePlugins;
@@ -383,6 +386,10 @@ namespace jasperengine::editor {
         // (main thread, the asset index ready); "" when nothing excluded is used
         std::string excludedReference() const;
         void warnExcludedLuaRequires(const fs::path& luaRoot);
+        // the export is for the web, Android or iOS, which keep only data:// (a source export: its backends can be)
+        bool shipsWherePlainFilesAreLost() const;
+        // W-LUA-FILE-LOST: the shipped scripts that write a file outside data:// with Lua's io, in such an export
+        void warnLuaFileWrites();
         // the build's note of the plugins/native data files copyLua() left out (below the Lua root), and a
         // W-NATIVE-PLUGIN-DATA for each that a shipped script names in a string
         void notePluginData(const std::vector<std::string>& files);
@@ -737,9 +744,13 @@ namespace jasperengine::editor {
         };
         static AppleIdentifiers appleIdentifiersOf(const Project& project, BuildPlatform platform, const std::string& appName);
         // What a Compile build names its per-user data folder after (JASPERENGINE_APP_IDENTIFIER,
-        // System::getUserDataPath; the web's storage prefix): the build settings' Application
+        // System::getUserDataPath; the web's storage prefix): the folder the project stored
+        // (ProjectSettings::getSaveFolderId), before its first desktop build the build settings' Application
         // Identifier, else the project's name when the identifier is the default every project shares
         static std::string desktopDataIdentifier(const Project& settings, const std::string& projectName);
+        // What to know before a release, when the stored folder came from the project's name and the game has an
+        // identifier since: another game of that name shares it. Empty: nothing
+        static std::string saveFolderNotice(const Project& settings);
         // Whether a project file (project-relative) ships in the lua or the assets tree, by the rules
         // copyLua and copyAssets walk with: below the Lua root or the assets root, outside their
         // non-asset top-level folders and the test root, never an editor-only script nor a match of

@@ -468,6 +468,8 @@ def signature(report: dict) -> tuple[str, bool, list[dict]]:
         parts = ["hang", header_value(text, "phase") or "unknown"]
         if scopes and scopes != "none":
             parts.append(scopes.split(" > ")[-1])
+        if header_value(text, "stall_ended"):   # the stack may be from after the stall: it names no cause
+            return " | ".join(parts), False, []
     main = main_module(text)
 
     def name_of(frame: dict) -> str:

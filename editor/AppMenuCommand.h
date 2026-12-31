@@ -102,6 +102,7 @@ namespace jasperengine::editor {
         Shortcuts,            // Edit > Shortcuts...
         ToggleBookmarks,      // Window > General > Bookmarks
         ToggleSceneCheck,     // Window > General > Scene Check (scene-check-presets-build-content R23)
+        ToggleDevicePreview,  // Window > General > Device Preview (docs/device-tiers.md)
         ToggleLocalizationTables,   // Window > Localization Tables (game-ui-localization.md R28)
         ToggleSavedData,      // Window > General > Saved Data
         ToggleDialogue,             // Window > Dialogue (dialogue-graphs.md R19)

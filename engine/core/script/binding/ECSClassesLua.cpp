@@ -605,6 +605,9 @@ void LuaBinding::registerECSClasses(lua_State *L){
         // a rhythm game's clock: seconds mixed since the output opened, and from a mix to the speaker
         .addStaticFunction("getDspTime", &AudioSystem::getDspTime)
         .addStaticFunction("getOutputLatency", &AudioSystem::getOutputLatency)
+        // what the system adds after it (a Bluetooth headset), and a player's calibration
+        .addStaticFunction("getSystemLatency", &AudioSystem::getSystemLatency)
+        .addStaticProperty("outputOffset", &AudioSystem::getOutputOffset, &AudioSystem::setOutputOffset)
         // the sounds of this system's scene only (stopAll: every scene's)
         .addFunction("stopSceneSounds", &AudioSystem::stopSceneSounds)
         .endClass();
