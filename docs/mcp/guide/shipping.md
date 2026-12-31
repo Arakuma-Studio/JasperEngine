@@ -161,7 +161,7 @@ The loop on an Android device or emulator, an iOS Simulator (a Mac with Xcode) o
    (`device.installed: "patched"`); when it cannot, it installs in full and `next` says why.
 3. `read_console categories:["device"]` reads the game's log (`[<device>] <line>`).
 4. `run_build device:"<id>"` runs the recorded build on the device for `seconds` with `args`,
-   `fixed_fps`, `quit_after`, `after_ready`, and returns `log`, `errors`, `crashed`, `fatal_lines`
+   `fixed_fps`, `quit_after`, `after_ready`, and returns `log`, `errors`, `crashed`, `fatal_lines`,
    the phone's `gpu` (`core` is its malioc name, `null` for no Mali) and its screenshot;
    `keep_running` leaves it running. `input` is desktop-only: drive a
    device's game from Lua or its arguments.

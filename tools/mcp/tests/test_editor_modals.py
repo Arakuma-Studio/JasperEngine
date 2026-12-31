@@ -42,6 +42,7 @@ SITES = {
     ("window/HumanoidConvertDialog.cpp", "Convert to Humanoid Clip###HumanoidConvert"): "not driven: needs a clip of a skinned model; convert_animation_clip does the same for agents",
     ("window/ReduceKeysDialog.cpp", "Reduce Keys###ReduceKeys"): "not driven: test_animation_quality_ui.py drives it (a clip with a rig); optimize_animation does the same for agents",
     ("window/dialog/ShaderForkDialog.cpp", "popupName"): "test_shader_fork",
+    ("window/dialog/ShaderCompareDialog.cpp", "popup"): "not driven: opens from a row of the Shader Cost window, which needs malioc; analyze_shader with compare_to and restore_shader do the same for agents",
     ("window/dialog/ExportWindowShipping.cpp", "Keystore Passwords##ExportKeystore"): "not driven: needs a signing keystore and the Android SDK",
     ("window/dialog/ExportWindowShipping.cpp", "Certificate Password##ExportSigning"): "not driven: needs a Windows player runtime and a code-signing certificate",
     ("window/dialog/ExportWindowShipping.cpp", "Upload to Steam##PublishUpload"): "not driven: needs a release folder and SteamCMD",
@@ -229,8 +230,8 @@ async def test_sites_table_is_complete(ed: Editor):
     # Baked Data? (an ImGui modal before, which the lint refused): 108; the Loading progress, a status bar
     # segment now (owner decision 2026-12-05): 107; Build Settings > Windows > Code Signing's Certificate
     # Password: 108; the Bundles pane's Create Bundle Signing Key (content bundles R27): 109;
-    # S108's Set Up Mali Offline Compiler: 110
-    ed.check_eq(sum(found.values()), 110, "the 110 sites")
+    # S108's Set Up Mali Offline Compiler and Compare Shader: 111
+    ed.check_eq(sum(found.values()), 111, "the 111 sites")
     for site, how in SITES.items():
         if not how.startswith("not driven"):
             for name in how.split(", "):

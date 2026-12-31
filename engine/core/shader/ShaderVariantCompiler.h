@@ -144,6 +144,13 @@ namespace jasperengine {
                             const ProgressFn& progress = {}, const std::function<bool()>& cancelled = {},
                             const SpirvFilterFn& filter = {});
 
+        // The variant as compile() makes it (the same vertex stage, blocks, textures and samplers at the
+        // same slots, the same discards), with 1 in every channel its fragments write: what draws in its
+        // place to count the pixels it shades (render/DrawCoverage.h). False in a build without the
+        // Draw Modes (JE_VIEW_DRAW_MODES).
+        static bool compileCounting(ShaderKey key, ShaderBackend backend, const CustomShaderSources* customSources,
+                                    ShaderData& out, std::string* error = nullptr, std::string* log = nullptr);
+
         // Compiles a vertex and a fragment source that belong to no variant and include nothing
         // (the passes a Procedural Material generates, S90) for a backend. Fails like compile().
         static bool compileSources(const std::string& vertexSource, const std::string& fragmentSource, ShaderBackend backend,

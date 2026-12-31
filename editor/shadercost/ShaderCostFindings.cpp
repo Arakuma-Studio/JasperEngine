@@ -103,4 +103,17 @@ std::string costNext(const CostedShader& shader) {
     return shader.name + " is an engine pass with no fork: lower the quality of the effect that draws it, or turn the effect off.";
 }
 
+std::string optimizePrompt(const std::string& target) {
+    return
+        "Make " + target + " cheaper on phone GPUs without changing how it looks. Read \"Optimise a shader\" in "
+        "jasper://docs/shaders first.\n"
+        "1. tool_groups {\"enable\": [\"profiling\"]}, then analyze_shader. If the Mali Offline Compiler is missing, ask me about "
+        "Arm's licence and wait for my answer before you install anything.\n"
+        "2. Take the first shader of its list and the next step it gives. Stop if it says the shader is not the problem.\n"
+        "3. Fork it if it is the engine's, analyze it, change one thing, and analyze_shader with compare_to its snapshot. Do what its "
+        "next says: keep the change, or put it back.\n"
+        "4. Stop after three changes without a gain.\n"
+        "5. Report the cycles before and after per GPU, what you changed, and that cycles are an estimate, not a frame time.";
+}
+
 }
