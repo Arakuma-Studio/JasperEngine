@@ -110,6 +110,13 @@ namespace {
     std::mutex assetMutex;
     std::map<std::string, std::weak_ptr<VoxelAsset>> assetCache;
     VoxelBaseResolver baseResolver;
+    VoxelPlayCheck playCheck;
+
+    // The copy edit mode holds is not in a game: it takes nothing of the memory Play's volumes may use.
+    // Edit mode counts it again when it takes it back (ensureLoaded)
+    void stopCountingEditedCopy(VoxelAsset& asset){
+        if (asset.store && asset.store->budget()) asset.store->setBudget(nullptr);
+    }
 
     // view: the file's bytes, which `bytes` owns, or a pack in memory does (R54: cold bytes not doubled)
     std::shared_ptr<VoxelAsset> loadAsset(const std::string& path, std::shared_ptr<const std::vector<uint8_t>> bytes, std::span<const uint8_t> view){
@@ -207,6 +214,10 @@ void VoxelAssets::setBaseResolver(VoxelBaseResolver resolver){
     baseResolver = std::move(resolver);
 }
 
+void VoxelAssets::setPlayCheck(VoxelPlayCheck check){
+    playCheck = std::move(check);
+}
+
 void VoxelAssets::resolveBase(VoxelAsset& asset){
     if (!asset.store) return;
     const voxel::GeneratorDesc& generator = asset.generator;
@@ -243,7 +254,12 @@ void VoxelSystem::setPaused(bool value){
     if (paused == value) return;
     paused = value;
     // Play gets a copy of the tables (R6): a shared store is replaced by its clone, or back
-    for (auto& item : states) item.second->store.reset();
+    for (auto& item : states){
+        item.second->store.reset();
+        item.second->refusedInPlay = false;
+        // of every volume at once: the first script to dig may do it before the others are updated
+        if (!paused && item.second->asset) stopCountingEditedCopy(*item.second->asset);
+    }
 }
 
 Entity VoxelSystem::getGeneratedOwner(Entity entity) const{
@@ -458,7 +474,27 @@ bool VoxelSystem::ensureLoaded(Entity owner, VoxelVolumeComponent& component, Vo
         }
         return false;
     }
+    if (state.refusedInPlay) return false;
     if (!state.store){
+        if (!paused) stopCountingEditedCopy(*state.asset);
+        if (!paused && playCheck){
+            if (std::string refusal = playCheck(*state.asset, component.runtimeGeneration); !refusal.empty()){
+                Log::error("%s", refusal.c_str());
+                // the chunks edit mode has up go too
+                const std::string path = state.assetPath;
+                const std::shared_ptr<VoxelAsset> asset = state.asset;
+                removeState(owner);
+                auto& refused = states[owner];
+                refused = std::make_unique<VolumeState>();
+                refused->owner = owner;
+                refused->assetPath = path;
+                refused->asset = asset;
+                refused->error = std::move(refusal);
+                refused->refusedInPlay = true;
+                return false;
+            }
+        }
+        state.error.clear();
         // edit mode edits the asset; Play and players work on a copy (R6)
         if (paused){
             state.store = state.asset->store;
@@ -877,7 +913,10 @@ voxel::EditResult VoxelSystem::edit(Entity owner, std::span<const voxel::EditOp>
     voxel::EditResult result;
     VolumeState* state = stateOf(owner);
     VoxelVolumeComponent* component = scene->findComponent<VoxelVolumeComponent>(owner);
-    if (state && component && !state->store) ensureLoaded(owner, *component, *state);
+    if (state && component && !state->store){
+        ensureLoaded(owner, *component, *state);
+        state = stateOf(owner);     // it may have been replaced
+    }
     if (!state || !component || !state->store){
         result.ok = false;
         result.error = voxel::EditError::NotLoaded;

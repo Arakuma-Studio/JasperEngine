@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include "Exporter.h"
 #include "Project.h"
 #include "ProjectNotices.h"
 #include "StreamMigrations.h"
@@ -19,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -279,6 +281,55 @@ TEST_F(ProjectNoticesTest, RaisedAfterTheLoad) {
     ASSERT_TRUE(open(dismissed));
     EXPECT_FALSE(dismissed.getNotices().raise(dismissed, later[0])) << "dismissed for good";
     EXPECT_TRUE(shown(dismissed).empty());
+}
+
+// Player > Voice Processing, a field that came without a new format: a web build tells the owner of a project
+// that declared the microphone before it, and the button's undo is back at never chosen
+TEST_F(ProjectNoticesTest, AWebBuildTellsOfTheMicrophonesVoiceProcessing) {
+    const Ids processing{"microphone-voice-processing"};
+    const std::string current = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Pet\n";
+    // it has no scene: the build fails after it was prepared
+    const auto build = [](Project& project, BuildPlatform platform) {
+        ExportConfig config;
+        config.mode = ExportMode::Player;
+        config.platform = platform;
+        config.destinationDir = project.getProjectPath() / "out";
+        Exporter exporter;
+        EXPECT_FALSE(exporter.exportProject(&project, config));
+    };
+    const auto chosen = [](Project& project) { return project.settings().getApplicationSettings().microphoneVoiceProcessing; };
+
+    writeProject(current + "application:\n  microphoneUsageDescription: The pet repeats what you say.\n");
+    {
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        build(project, BuildPlatform::Linux);
+        EXPECT_TRUE(shown(project).empty()) << "only the web's microphone has it";
+        build(project, BuildPlatform::Web);
+        ASSERT_EQ(shown(project), processing);
+        ASSERT_TRUE(project.getNotices().restore(project, processing[0]));
+        EXPECT_EQ(chosen(project), std::optional<bool>(false));
+        EXPECT_FALSE(YAML::Load(readProject())["application"]["microphoneVoiceProcessing"].as<bool>()) << readProject();
+        EXPECT_TRUE(shown(project).empty());
+
+        project.getProjectCommandHistory()->undo();
+        EXPECT_FALSE(chosen(project).has_value()) << "one undo step";
+        EXPECT_FALSE(YAML::Load(readProject())["application"]["microphoneVoiceProcessing"].IsDefined()) << readProject();
+        EXPECT_EQ(shown(project), processing);
+        project.getProjectCommandHistory()->redo();
+        build(project, BuildPlatform::Web);
+        EXPECT_TRUE(shown(project).empty()) << "answered";
+    }
+    // chosen on, and no microphone at all: nothing to tell
+    for (const char* application : {"application:\n  microphoneUsageDescription: Talk.\n  microphoneVoiceProcessing: true\n", ""}) {
+        writeProject(current + application);
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        build(project, BuildPlatform::Web);
+        EXPECT_TRUE(shown(project).empty()) << application;
+    }
 }
 
 // Another feature's notice: its own format, what it stores and its button; one this editor does not know
