@@ -10,6 +10,7 @@
 #include "device/GpuTierDatabase.h"
 #include "util/FunctionSubscribe.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -130,7 +131,23 @@ namespace jasperengine {
         static FunctionSubscribe<void()> onLowMemory;
 
     private:
+        friend class DeviceQualityScope;
         static void applyTier();
+    };
+
+    // The quality values another device resolves to, read from the engine's own getters while it lives
+    // (the editor's Device Preview): the simulation as given, then everything as it was, and no consumer
+    // resolves again for it. Main thread, never around a frame or a script.
+    class JASPERENGINE_API DeviceQualityScope {
+    public:
+        explicit DeviceQualityScope(const DeviceSimulation& simulation);
+        ~DeviceQualityScope();
+        DeviceQualityScope(const DeviceQualityScope&) = delete;
+        DeviceQualityScope& operator=(const DeviceQualityScope&) = delete;
+
+    private:
+        DeviceSimulation previous;
+        uint32_t revision;
     };
 
 }

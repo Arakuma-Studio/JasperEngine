@@ -22,6 +22,8 @@ namespace jasperengine{
         // shared by every handle of the element (HtmlUIElementRegistry::token): a detached tree
         // (createElement, removeChild ...) stays alive while a handle of one of its elements does
         std::shared_ptr<int> token;
+        // the target of an event a listener has already destroyed: it can be read until the event is over
+        bool released = false;
     };
 
     struct UIElementAccess{
