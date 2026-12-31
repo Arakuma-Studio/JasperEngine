@@ -405,7 +405,7 @@ groups of the same problem. A report's **signature** is:
 | Kind | Signature |
 |---|---|
 | crash | `crash`, the signal or exception (`SIGSEGV`, `EXCEPTION_ACCESS_VIOLATION`, `abort`, `terminate`), and the first 3 frames of the game's executable or `libjasperengine*` (else of any module) |
-| hang | `hang`, the phase, the innermost busy scope, and the stack's first 3 frames as above |
+| hang | `hang`, the phase, the innermost busy scope, and the stack's first 3 frames as above; without the frames when the report says `stall_ended` (they may be from after the stall) |
 | user | `user` and the category |
 | anr | `anr` and the callback |
 | abnormal_exit | `abnormal_exit` |
