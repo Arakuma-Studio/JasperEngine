@@ -48,7 +48,7 @@ namespace jasperengine::editor {
 
     // the export preflight's lines: warnings and errors (never info), each naming its scene and
     // "Window > AI > Navigation"; it never blocks the export
-    void logNavigationPreflight(Project* project);
+    std::vector<std::string> navigationPreflight(Project* project);
 
 }
 

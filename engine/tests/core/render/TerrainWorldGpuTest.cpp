@@ -395,7 +395,9 @@ TEST_F(TerrainWorldGpu, DrawsPagesUploadedWithNoPumpBetweenFrames) {
 // A low-memory warning frees tiles kept for a way back and changes no pixel, not even where the camera is no
 // focus. Red before: a Terrain World kept them all
 TEST_F(TerrainWorldGpu, ALowMemoryWarningChangesNoPixel) {
+    // at the start too: the count below is this test's own
     struct Reset {
+        Reset() { Device::resetSession(); }
         ~Reset() { Device::resetSession(); }
     } reset;
     // a red overview shows any tile that lost its page

@@ -34,7 +34,8 @@ namespace jasperengine {
         // cooked or uncompressed GPU format: the one upload path of file textures (spec S14 D9)
         bool createTextureLevels(const std::string& label, TextureType type, GpuTextureFormat format,
                                  int width, int height, int numFaces, std::span<const TextureLevel> levels,
-                                 TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV);
+                                 TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV,
+                                 bool regionUpdates = false);
 
         // a 3D texture: width x height x depth RGBA8 texels (x fastest, then y, then the
         // slices), linear or nearest and repeat or clamp on every axis, no mipmaps
@@ -68,14 +69,17 @@ namespace jasperengine {
         // RGBA8, linear, clamped, rewritten whole by updateTexture (width * height * 4 bytes)
         // at most once a frame (the post-processing colour LUTs)
         bool createDynamicColorTexture(const std::string& label, int width, int height);
-        // T1 DC9: a terrain map's stream image (SokolTexture::createDynamicMapTexture), and a
-        // script's written texture with its own sampler (TexturePool::flushPixelUploads); one level
-        bool createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat,
-                                     TextureFilter minFilter = TextureFilter::LINEAR, TextureFilter magFilter = TextureFilter::LINEAR,
-                                     TextureWrap wrapU = TextureWrap::CLAMP_TO_EDGE, TextureWrap wrapV = TextureWrap::CLAMP_TO_EDGE);
+        // a script's written texture with its own sampler (TexturePool::flushPixelUploads): RGBA8,
+        // one level
+        bool createDynamicMapTexture(const std::string& label, int width, int height,
+                                     TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV);
         bool isDynamicMap() const;
-        // what updateTexture takes per texel of a dynamic map: RED16, R32F, R16F, RED or RGBA
+        // T1 DC9: an edited terrain map (createTextureLevels with regionUpdates) takes the
+        // rectangles that changed, once a frame, in texels of getUploadFormat(): RED16, R32F, R16F,
+        // RED or RGBA. False: nothing was written, try again next frame
+        bool takesRegions() const;
         ColorFormat getUploadFormat() const;
+        bool updateRegions(std::span<const TextureRegion> regions, const void* data, size_t size);
         // at most once per frame (sokol); the next draw that samples the texture sees the data
         // false when not uploaded: past the frame's stream staging buffer (try again next
         // frame), a wrong size, no data

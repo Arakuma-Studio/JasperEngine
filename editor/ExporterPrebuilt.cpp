@@ -829,7 +829,7 @@ bool editor::Exporter::cookScenes() {
             setError(error);
             return false;
         }
-        if (!warning.empty()) Out::warning("%s", warning.c_str());
+        if (!warning.empty()) warn("W-TESTS", warning);
     }
     return true;
 }
@@ -842,6 +842,22 @@ uint32_t editor::Exporter::profileStartScene() const {
             if (!scene.filepath.empty() && project->getAssetDatabase().getAssetGuid(scene.filepath) == wanted) return scene.id;
     }
     return profileListedScenes.front();
+}
+
+uint32_t editor::Exporter::chosenStartScene() const {
+    if (const uint32_t start = profileStartScene()) return start;
+    return config.startSceneId != 0 ? config.startSceneId : project->getStartSceneId();
+}
+
+uint32_t editor::Exporter::shippedStartScene() const {
+    const uint32_t chosen = chosenStartScene();
+    uint32_t first = 0;
+    for (const SceneProject& scene : project->getScenes()) {
+        if (!scene.inBuild || !shipsScene(scene.id)) continue;
+        if (scene.id == chosen) return chosen;
+        if (first == 0) first = scene.id;
+    }
+    return first != 0 ? first : chosen;
 }
 
 bool editor::Exporter::writeGameConfig() {
@@ -1106,16 +1122,8 @@ bool editor::Exporter::writeContentManifest(bool prebuilt, float progress) {
     manifest.method = prebuilt ? "prebuilt" : "compile";
     manifest.backend = config.graphicBackend.empty() ? getCMakeGraphicBackend(*config.selectedBackends.begin()) : normalizeBackend(config.graphicBackend);
     manifest.allowPlayerMismatch = config.allowPlayerMismatch;
-    // the start scene game.json names (writeGameConfig): the first scene when the project's start
-    // scene is none of its scenes (a project.yaml without startScene)
-    manifest.startScene = config.startSceneId != 0 ? config.startSceneId : project->getStartSceneId();
-    {
-        const std::vector<SceneProject>& scenes = project->getScenes();
-        const bool known = std::any_of(scenes.begin(), scenes.end(), [&](const SceneProject& scene) { return scene.id == manifest.startScene && scene.inBuild; });
-        const auto first = std::find_if(scenes.begin(), scenes.end(), [](const SceneProject& scene) { return scene.inBuild; });
-        if (!known && first != scenes.end()) manifest.startScene = first->id;
-    }
-    if (const uint32_t start = profileStartScene()) manifest.startScene = start;
+    // the start scene game.json names (writeGameConfig)
+    manifest.startScene = shippedStartScene();
     if (buildProfile) manifest.buildProfile = buildProfile->name;
     // the modules the content needs (S34 R3): a player without one of them refuses to start
     manifest.modules = prebuilt ? moduleUsage.list() : compiledModules();
@@ -1574,8 +1582,10 @@ bool editor::Exporter::finalizeAndroid() {
     // what a Gradle project of the game declares (#1133): the code the build ships is in the export
     // folder (cookContent copied it there)
     const fs::path exportRoot = getExportProjectRoot();
+    std::string undeclaredInternet;
     package.permissions = androidManifestPermissions(*project, android, package.debug, exportRoot,
-                                                     {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"});
+                                                     {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"}, true, &undeclaredInternet);
+    if (!undeclaredInternet.empty()) warn("W-ANDROID-INTERNET", undeclaredInternet);
     package.keystore = android.keystorePath.empty() || android.keystorePath.is_absolute() ? android.keystorePath
                                                                                          : project->getProjectPath() / android.keystorePath;
     package.keystoreAlias = android.keystoreAlias;

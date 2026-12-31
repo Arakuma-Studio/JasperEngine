@@ -17,6 +17,7 @@ struct sg_image;
 struct sg_range;
 struct sg_image_data;
 struct sg_bindings;
+struct sgj_image_region;
 
 namespace jasperengine{
     struct RenderFeatures;
@@ -68,6 +69,9 @@ namespace jasperengine{
         static bool updateBuffer(sg_buffer buffer, const sg_range& data);
         static int appendBuffer(sg_buffer buffer, const sg_range& data);
         static bool updateImage(sg_image image, const sg_image_data& data);
+        // Rectangles of an image made with usage.region_update (sokol_image_region.h), counted as a
+        // stream upload of the whole block; outside a pass only
+        static bool updateImageRegions(sg_image image, const sgj_image_region* regions, int count, const sg_range& data);
         // The draw about to be drawn (its pipeline applied, its uniforms applied), with its
         // bindings applied too when `bindings` (else they are the ones applied last): false when
         // its descriptor sets do not fit the frame's descriptor buffer (Vulkan; the draw is

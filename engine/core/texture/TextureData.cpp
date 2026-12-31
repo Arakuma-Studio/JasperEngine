@@ -156,6 +156,7 @@ TextureData::TextureData() {
     this->droppedLevels = 0;
     this->fullLevelCount = 1;
     this->pixelRevision = 0;
+    this->regionUpdates = false;
 }
 
 TextureData::TextureData(int width, int height, unsigned int size, ColorFormat color_format, int channels, void* data){
@@ -182,6 +183,7 @@ TextureData::TextureData(int width, int height, unsigned int size, ColorFormat c
     this->droppedLevels = 0;
     this->fullLevelCount = 1;
     this->pixelRevision = 0;
+    this->regionUpdates = false;
 }
 
 TextureData::TextureData(const char* filename) : TextureData(){
@@ -881,6 +883,7 @@ void TextureData::copy ( const TextureData& v ){
     this->fullLevelCount = v.fullLevelCount;
     this->cpuCopy = v.cpuCopy;
     this->pixelRevision = v.pixelRevision;
+    this->regionUpdates = v.regionUpdates;
 }
 
 TextureData::~TextureData() {
@@ -1205,6 +1208,14 @@ void TextureData::notePixelsWritten(){
 
 uint32_t TextureData::getPixelRevision() const{
     return pixelRevision;
+}
+
+void TextureData::setRegionUpdates(bool regionUpdates){
+    this->regionUpdates = regionUpdates;
+}
+
+bool TextureData::getRegionUpdates() const{
+    return regionUpdates;
 }
 
 void TextureData::setDataOwned(bool dataOwned){
