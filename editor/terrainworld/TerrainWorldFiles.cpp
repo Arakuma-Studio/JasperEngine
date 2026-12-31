@@ -383,13 +383,58 @@ bool jasperengine::editor::removeTileFile(const fs::path& folder, terraincore::T
     return true;
 }
 
-bool jasperengine::editor::createWorldFolder(const fs::path& folder, terraincore::WorldManifest& manifest, const std::vector<terraincore::TileCoord>& tiles, std::string& error,
-                                             const std::vector<float>& layerColours, int layerCount) {
+bool NewWorldFolder::begin(const fs::path& path, std::string& error) {
+    *this = NewWorldFolder();
     std::error_code ec;
-    if (fs::exists(folder, ec)) {
-        error = "a file or folder is already at " + folder.string();
+    if (fs::exists(path, ec)) {
+        error = "a file or folder is already at " + path.string();
         return false;
     }
+    folder = path;
+    for (fs::path parent = path.parent_path(); parent.has_relative_path() && !fs::exists(parent, ec); parent = parent.parent_path()) parents.push_back(parent);
+    return true;
+}
+
+std::string NewWorldFolder::takeBack(std::string error) {
+    const NewWorldFolder made = std::move(*this);
+    *this = NewWorldFolder();
+    std::error_code ec;
+    if (!made.folder.empty() && fs::exists(made.folder, ec)) {
+        ScopedExpectedWrite expected(made.folder, true);
+        std::string why;
+        std::set<fs::path> folders;
+        // in the names' order the manifest goes first: what stays when a tile cannot be removed is no world
+        for (const std::string& name : made.files) {
+            const fs::path path = worldFilePath(made.folder, name);
+            if (path.parent_path() != made.folder) folders.insert(path.parent_path());
+            if (!fs::exists(path, ec)) continue;
+            if (FileUtils::removePath(path, ec)) expected.reportedRemoved(path);
+            else if (why.empty()) why = ec.message();
+        }
+        // (a folder goes only when it is empty: another's file keeps it)
+        for (const fs::path& path : folders) FileUtils::removePath(path, ec);
+        FileUtils::removePath(made.folder, ec);
+        if (fs::exists(made.folder, ec)) {
+            while (!error.empty() && error.back() == '.') error.pop_back();
+            const std::string path = made.folder.string();
+            return error + (why.empty() ? "; " + path + " holds files this did not make, so it stays: move them out and delete it before you try again"
+                                        : "; " + path + " could not be removed (" + why + "): delete it before you try again");
+        }
+        expected.reportedRemoved(made.folder);
+    }
+    for (const fs::path& parent : made.parents) {
+        if (!fs::exists(parent, ec)) continue;
+        if (!FileUtils::removePath(parent, ec)) break;
+        FileUtils::reportRemoved(parent);
+    }
+    return error;
+}
+
+bool jasperengine::editor::createWorldFolder(const fs::path& folder, terraincore::WorldManifest& manifest, const std::vector<terraincore::TileCoord>& tiles, std::string& error,
+                                             const std::vector<float>& layerColours, int layerCount, NewWorldFolder* made) {
+    NewWorldFolder own;
+    NewWorldFolder& writing = made ? *made : own;
+    if (!writing.begin(folder, error)) return false;
     if (manifest.guid.empty()) manifest.guid = AssetDatabase::generateGuid();
     manifest.tiles.clear();
     // the tiles first and the manifest last: a folder without a manifest is not yet a world
@@ -397,24 +442,33 @@ bool jasperengine::editor::createWorldFolder(const fs::path& folder, terraincore
         terraincore::WorldTile tile;
         initTile(tile, manifest.lattice, coord, manifest.maps.baseHeight);
         if (!layerColours.empty()) buildOverviewColour(tile, manifest.lattice, layerColours, layerCount);
-        if (!writeTileFile(folder, tile, error)) return false;
+        writing.writes(terrainWorldTileName(coord));
+        if (!writeTileFile(folder, tile, error)) {
+            error = writing.takeBack(error);
+            return false;
+        }
         manifest.tiles.push_back(terraincore::WorldTileInfo{coord, manifest.maps.baseHeight, manifest.maps.baseHeight});
     }
-    return writeWorldManifest(folder, manifest, error);
+    writing.writes(WORLD_MANIFEST_NAME);
+    if (writeWorldManifest(folder, manifest, error)) return true;
+    error = writing.takeBack(error);
+    return false;
 }
 
 bool jasperengine::editor::writeWorldFolder(const fs::path& folder, terraincore::WorldManifest& manifest, const std::vector<std::shared_ptr<terraincore::WorldTile>>& tiles,
-                                            const std::map<uint32_t, std::vector<uint8_t>>& trees, std::string& error) {
-    std::error_code ec;
-    if (fs::exists(folder, ec)) {
-        error = "a file or folder is already at " + folder.string();
-        return false;
-    }
+                                            const std::map<uint32_t, std::vector<uint8_t>>& trees, std::string& error, NewWorldFolder* made) {
+    NewWorldFolder own;
+    NewWorldFolder& writing = made ? *made : own;
+    if (!writing.begin(folder, error)) return false;
     if (manifest.guid.empty()) manifest.guid = AssetDatabase::generateGuid();
     manifest.tiles.clear();
     // the tiles first and the manifest last: a folder without a manifest is not yet a world
     for (const std::shared_ptr<terraincore::WorldTile>& tile : tiles) {
-        if (!writeTileFile(folder, *tile, error)) return false;
+        writing.writes(terrainWorldTileName(tile->coord));
+        if (!writeTileFile(folder, *tile, error)) {
+            error = writing.takeBack(error);
+            return false;
+        }
         terraincore::WorldTileInfo info;
         info.coord = tile->coord;
         const terraincore::TileMinMax whole = tileNodeMinMax(*tile, manifest.lattice, manifest.lattice.tileLevel(), 0, 0);
@@ -422,7 +476,9 @@ bool jasperengine::editor::writeWorldFolder(const fs::path& folder, terraincore:
         info.maxHeight = whole.max;
         const auto treeFile = trees.find(tile->coord.key());
         if (treeFile != trees.end()) {
+            writing.writes(terrainWorldTreeName(tile->coord));
             if (!writeAtomic(folder / terrainWorldTreeName(tile->coord), std::string(treeFile->second.begin(), treeFile->second.end()), io::Durability::Document, error)) {
+                error = writing.takeBack(error);
                 return false;
             }
             info.trees = true;
@@ -430,7 +486,10 @@ bool jasperengine::editor::writeWorldFolder(const fs::path& folder, terraincore:
         manifest.skirtDepth = std::max(manifest.skirtDepth, tile->skirtDepth);
         manifest.tiles.push_back(info);
     }
-    return writeWorldManifest(folder, manifest, error);
+    writing.writes(WORLD_MANIFEST_NAME);
+    if (writeWorldManifest(folder, manifest, error)) return true;
+    error = writing.takeBack(error);
+    return false;
 }
 
 fs::path jasperengine::editor::worldOverviewCachePath(const fs::path& projectInternal, const std::string& guid) {
