@@ -172,7 +172,8 @@ there, `System.syncFileSystem()` false; `SaveGame.delete` and `flush` return `fa
 `InputRecording.stop` returns `nil` and why. UserSettings can be read and set, and downloads to `data://`
 (content bundles too) can be used; both end with the session. A page's own texts, or a translation, replace
 these (Head Include or Custom HTML Shell; the box is `#jasperengine-user-data`):
-`<script>window.jasperengine = {userDataText: {loading: "...", choice: "...", play: "..."}}</script>`.
+`<script>window.jasperengine = Object.assign(window.jasperengine || {}, {userDataText: {loading: "...", choice: "...", play: "..."}})</script>`
+(written so, it keeps the page's other texts, `noWebGLText` of docs/shipping.md).
 
 **Several browser tabs** of a web game share the saves. A tab stores only the files it wrote and removes
 only files it had, and loads what the other tabs stored before each store and when it is shown again. A
