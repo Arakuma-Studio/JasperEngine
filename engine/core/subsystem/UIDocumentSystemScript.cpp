@@ -11,6 +11,7 @@
 #include "Engine.h"
 #include "Log.h"
 #include "script/LuaBinding.h"
+#include "htmlui/HtmlUI.h"
 #include "htmlui/HtmlUIContext.h"
 #include "object/ui/HtmlUIEventListener.h"
 #include "object/ui/HtmlUIScriptInternal.h"
@@ -85,7 +86,11 @@ namespace {
                 ++it;
             }
         }
-        doomed.clear();
+        if (doomed.empty())
+            return;
+        // the event RmlUi sends may be one of theirs (a listener loads a document, or destroys its scene)
+        auto trees = std::make_shared<std::vector<Rml::ElementPtr>>(std::move(doomed));
+        HtmlUI::destroyWhenIdle([trees](){ trees->clear(); });
     }
 
 }
@@ -412,6 +417,8 @@ HtmlUIScriptState& UIDocumentSystem::getScriptState(){
 
 void UIDocumentSystem::releaseScriptState(){
     compatScriptsStopped();   // p2-html: document scripts run with the scene's scripts only
+    // (their listeners too: see below)
+    HtmlUI::destroyPending();
     if (!scriptState && documents.empty())
         return;
 
@@ -496,11 +503,13 @@ void UIDocumentSystem::scriptContextDestroying(){
 
     // the models stay (with their values and callbacks) and are bound again in the next context
     if (scriptState){
+        // their RmlUi side goes before the context
         for (auto& pair : scriptState->models){
-            pair.second->detach();
+            pair.second->detach(true);
         }
-        // their RmlUi side goes now, while the context still exists
+        auto removed = std::make_shared<std::vector<std::unique_ptr<HtmlUIDataModelRecord>>>(std::move(scriptState->removedDuringEvents));
         scriptState->removedDuringEvents.clear();
+        HtmlUI::destroyWhenIdle([removed](){ removed->clear(); });
         scriptState->placeholders.clear();
     }
 }
