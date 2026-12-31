@@ -9,6 +9,7 @@
 
 #include "Engine.h"
 #include "Input.h"
+#include "Screen.h"
 #include "htmlui/TextEntryTraits.h"
 #include "htmlui/RmlTextInputHandler.h"
 #include "AllocationCounter.h"
@@ -23,6 +24,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -398,6 +400,43 @@ TEST(TextEntryNames, RoundTripTheHtmlValues){
     EXPECT_FALSE(keyboardTypeFromName("qwerty", keyboard));
     EXPECT_TRUE(keyboardTypeFromName("number", keyboard));
     EXPECT_EQ(keyboard, KeyboardType::Number);
+}
+
+// Keyboard Avoidance: the image moves up until the focused field shows over the keyboard, input maps
+// through the move, and it comes back with the keyboard
+TEST_F(TextEntryTest, TheImageMovesOverTheKeyboard){
+    TestSystem& system = TestSystem::get();
+    load("text-entry/fields.html");
+    focus("search");
+    Rect field, caret;
+    ASSERT_TRUE(Engine::getTextEntryArea(field, caret));
+    ASSERT_GT(field.getHeight(), 0.0f);
+    const float bottom = field.getY() + field.getHeight();
+    // a keyboard whose top is 10 pixels above the field's bottom
+    const float top = std::floor(bottom) - 10.0f;
+    ASSERT_LT(bottom, 360.0f) << "the field is on the screen";
+    Screen::setPlatformKeyboardArea(Rect(0, top, 640, 360 - top));
+
+    Screen::setKeyboardAvoidance(false);
+    for (int i = 0; i < 120; i++) Screen::updateKeyboard(1.0 / 60.0);
+    EXPECT_EQ(Screen::getKeyboardShift(), 0.0f) << "off: the game places its fields itself";
+
+    Screen::setKeyboardAvoidance(true);
+    Screen::updateKeyboard(1.0 / 60.0);
+    const float first = Screen::getKeyboardShift();
+    for (int i = 0; i < 120; i++) Screen::updateKeyboard(1.0 / 60.0);
+    const float shift = Screen::getKeyboardShift();
+    EXPECT_NEAR(shift, bottom + 8.0f - top, 1.0f);
+    EXPECT_LT(first, shift) << "it slides, with the keyboard";
+
+    // the caret's place on the screen moves with the image
+    Engine::setTextInputArea(Rect(20, 100, 1, 10));
+    EXPECT_NEAR(system.textInputArea[1], 100.0f - shift, 0.5f);
+
+    Screen::setPlatformKeyboardArea(Rect(0, 0, 0, 0));
+    for (int i = 0; i < 120; i++) Screen::updateKeyboard(1.0 / 60.0);
+    EXPECT_EQ(Screen::getKeyboardShift(), 0.0f);
+    Screen::setKeyboardAvoidance(false);
 }
 
 // R26: a focused field left idle costs no allocation per frame: the keyboard's per-frame check

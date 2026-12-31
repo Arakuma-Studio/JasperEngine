@@ -391,6 +391,9 @@ namespace jasperengine {
         // without a phone, from JASPERENGINE_SIMULATE_SAFE_AREA="top,right,bottom,left" at start
         // (Engine::systemViewLoaded pushes them). False when unset or malformed (a warning).
         bool getSimulatedSafeArea(EdgeInsets& insets);
+        // The same for the on-screen keyboard: its height (view pixels) from
+        // JASPERENGINE_SIMULATE_KEYBOARD, 0 when unset or not a number (a warning)
+        int getSimulatedKeyboardHeight();
 
         // Display: dots per inch of the screen (0 unknown) and its refresh rate in Hz
         virtual float getScreenDpi();

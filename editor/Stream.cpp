@@ -2895,6 +2895,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     // absent = the engine font (#984)
     if (!project->settings().getUIDefaultFont().empty())
         root["uiDefaultFont"] = project->settings().getUIDefaultFont();
+    // absent = never chosen, off (projects from before Keyboard Avoidance)
+    if (project->settings().isUIKeyboardAvoidanceSet())
+        root["uiKeyboardAvoidance"] = project->settings().isUIKeyboardAvoidance();
     root["textureStrategy"] = textureStrategyToString(project->settings().getTextureStrategy());
     root["vsync"] = project->settings().isVSyncEnabled();
     // absent = on (projects from before Dynamic Batching)
@@ -3940,6 +3943,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
 
     project->settings().setUIScale(decodeCanvasScaler(node["uiScale"]));
     project->settings().setUIDefaultFont(node["uiDefaultFont"] && node["uiDefaultFont"].IsScalar() ? node["uiDefaultFont"].Scalar() : std::string());
+    project->settings().setUIKeyboardAvoidance(node["uiKeyboardAvoidance"].IsDefined()
+        ? std::optional<bool>(node["uiKeyboardAvoidance"].as<bool>(false)) : std::nullopt);
 
     if (node["textureStrategy"]) {
         project->settings().setTextureStrategy(decodeEnum(node, "textureStrategy", StreamSchema::textureStrategy()));

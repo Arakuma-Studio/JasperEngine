@@ -103,6 +103,8 @@ namespace jasperengine::player {
         int bitmapTextCacheMiB = 0;
         // Project Settings > UI > Default Font (#984): assets-relative, "" the engine font
         std::string uiDefaultFont;
+        // Project Settings > UI > Keyboard Avoidance
+        bool uiKeyboardAvoidance = false;
 
         // loading
         uint32_t loadingScene = 0;         // 0: none

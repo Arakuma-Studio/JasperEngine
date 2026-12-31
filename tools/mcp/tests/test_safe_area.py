@@ -513,3 +513,42 @@ async def test_device_safe_area_is_not_stored(ed: Editor):
         await ed.call("delete_entities", scene=s["scene"], entity="Banner")
         await ed.call("delete_entities", scene=s["scene"], entity="BannerCopy")
         await ed.call("save_scene", scene=s["scene"])
+
+
+async def test_on_screen_keyboard_of_the_device(ed: Editor):
+    """The simulated device's on-screen keyboard: open while a text field has the focus, Screen.keyboardArea and
+    onKeyboardAreaChanged say what it covers, and Keyboard Avoidance (on in a new project) draws the game
+    higher, with taps mapped through the move."""
+    settings = await ed.call("get_project_settings", keys=["ui.keyboard_avoidance"])
+    ed.check_eq(settings["settings"]["ui.keyboard_avoidance"], True, "a new project moves the image")
+    await ed.call("set_project_settings", values={"graphics.canvas_width": CANVAS[0], "graphics.canvas_height": CANVAS[1],
+                                                  "graphics.scaling_mode": "fit_width"})
+    made = await ed.call("create_scene", name="KeyboardMain", type="UI", path="scenes/KeyboardMain")
+    sid = made["scene"]["id"]
+    await ed.call("create_ui", scene=sid, root={"type": "input_field", "name": "Chat", "placeholder": "chat",
+                                                "layout": {"anchor": "top_left", "position": [20, 760], "size": [350, 40]}})
+    await ed.call("create_ui", scene=sid, root={"type": "button", "name": "Send", "text": "Send",
+                                                "layout": {"anchor": "top_left", "position": [20, 700], "size": [100, 40]}})
+    await ed.call("save_scene", scene=sid)
+    view = await ed.call("configure_game_view", device="iphone_13", orientation="portrait", on_screen_keyboard=True)
+    await settled_view(ed, view, IPHONE_13["width"] / IPHONE_13["height"])
+    ed.check(await ed.call("play", action="start", scene=sid), "play started")
+    try:
+        await ed.call("wait", frames=3)
+        await lua(ed, """
+            areas, sent = {}, 0
+            Engine.onKeyboardAreaChanged:add("keyboard-probe", function() areas[#areas + 1] = Screen.keyboardArea.height end)
+            object('Send', 'Button').onClick:add("keyboard-probe", function() sent = sent + 1 end)
+            return true""")
+        ed.check("keyboard" not in await ed.call("get_play_state"), "no keyboard before a field has the focus")
+        await ed.call("send_input", events=[{"type": "mouse", "action": "click", "x": 100, "y": 780}], frames_after=60)
+        state = (await ed.call("get_play_state"))["keyboard"]
+        canvas_height = (await lua(ed, "return Engine.canvasHeight"))[0]
+        near(ed, state["area"], [0, canvas_height * 0.6, CANVAS[0], canvas_height * 0.4], "the keyboard on the canvas", 2.0)
+        ed.check(state["image_moved_up_px"] > 0, f"the image moved up: {state}")
+        shot = await ed.call_raw("screenshot", {"view": "game"})
+        ed.check("On-screen keyboard from y=" in shot.text, f"the shot shows it: {shot.text[:300]}")
+        ed.check_eq((await lua(ed, "return #areas"))[0], 1, "one onKeyboardAreaChanged")
+    finally:
+        await ed.call("play", action="stop")
+        await ed.call("configure_game_view", device="none", on_screen_keyboard=False)

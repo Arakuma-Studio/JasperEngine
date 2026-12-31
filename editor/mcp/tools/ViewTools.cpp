@@ -619,7 +619,9 @@ void readGameView(const CaptureJobPtr& job, uint32_t sceneId, bool running) {
             const double scale = (job->req.maxWidth > 0 && fbWidth > job->req.maxWidth) ? double(job->req.maxWidth) / fbWidth : 1.0;
             info["device"] = device->id;
             info["safe_area_in_image"] = rectJson(safe, scale);
-            if (job->req.deviceOverlay && (gw->getSettings().deviceOverlay || gw->getSettings().safeAreaOutline)) {
+            const Rect keyboard = running ? Screen::getKeyboardAreaPixels() : Rect(0, 0, 0, 0);
+            const bool keyboardShown = keyboard.getHeight() > 0.0f;
+            if (job->req.deviceOverlay && (gw->getSettings().deviceOverlay || gw->getSettings().safeAreaOutline || keyboardShown)) {
                 std::vector<uint8_t> rgba;
                 if (!GraphicUtils::readFramebufferRGBA(fb, rgba)) {
                     job->fail("Reading the view's framebuffer back failed.");
@@ -630,6 +632,11 @@ void readGameView(const CaptureJobPtr& job, uint32_t sceneId, bool running) {
                     job->luminance = framechecks::measureLuminance(rgba.data(), fbWidth, fbHeight, 4, (int)std::lround(canvasRect.getX()),
                                                                    (int)std::lround(canvasRect.getY()), (int)std::lround(canvasRect.getWidth()),
                                                                    (int)std::lround(canvasRect.getHeight()));
+                }
+                if (keyboardShown) {
+                    rasterizeKeyboard(rgba.data(), fbWidth, fbHeight, (int)Screen::getKeyboardShift(), (int)std::lround(keyboard.getY()));
+                    info["keyboard_in_image"] = rectJson(keyboard, scale);
+                    info["keyboard_shift"] = std::round(Screen::getKeyboardShift() * scale);
                 }
                 rasterizeDeviceOverlay(rgba.data(), fbWidth, fbHeight, *device, gw->getLayoutOrientation(),
                                        gw->getSettings().safeAreaOutline, &safe, gw->getSettings().deviceOverlay);
@@ -1283,6 +1290,10 @@ void screenshotTool(const CallPtr& call) {
             const Json& r = result.info["safe_area_in_image"];
             text += " Safe area at x=" + r["x"].dump() + " y=" + r["y"].dump() + " w=" + r["width"].dump() + " h=" +
                     r["height"].dump() + " (" + result.info.value("device", std::string()) + ").";
+        }
+        if (result.info.contains("keyboard_in_image")) {
+            text += " On-screen keyboard from y=" + result.info["keyboard_in_image"]["y"].dump() + ", the game drawn " +
+                    result.info["keyboard_shift"].dump() + " px higher for the focused field.";
         }
         if (result.info.contains("saved_to")) text += " Saved to " + result.info["saved_to"].get<std::string>() + ".";
         if (!result.note.empty()) text += " Note: " + result.note;
@@ -2801,6 +2812,10 @@ void configureGameViewTool(const CallPtr& call) {
         settings.safeAreaOutline = args.value("safe_area_outline", false);
         changed.push_back("safe_area_outline");
     }
+    if (args.contains("on_screen_keyboard")) {
+        settings.onScreenKeyboard = args.value("on_screen_keyboard", false);
+        changed.push_back("on_screen_keyboard");
+    }
     if (args.contains("language")) {
         const std::string language = args["language"].is_string() ? args["language"].get<std::string>() : std::string();
         const std::string tag = (language == "system" || language.empty()) ? std::string() : LocaleRules::normalize(language);
@@ -2949,6 +2964,7 @@ void replyGameViewSettings(const CallPtr& call, const std::vector<std::string>& 
         {"language", settings.language.empty() ? std::string("system") : settings.language},
         {"device_overlay", settings.deviceOverlay},
         {"safe_area_outline", settings.safeAreaOutline},
+        {"on_screen_keyboard", settings.onScreenKeyboard},
         // Screen.safeArea (canvas) and Screen.safeAreaPixels (render pixels) as the game sees them now
         {"safe_area", rectArray(Screen::getSafeArea())},
         {"safe_area_pixels", rectArray(Screen::getSafeAreaPixels())},
@@ -3141,9 +3157,9 @@ void registerViewTools(McpRegistry& registry) {
         tool.name = "configure_game_view";
         tool.title = "Configure Game View";
         tool.description =
-            "Read (no args) or set the Game view toolbar (no undo): aspect (project = canvas size), resolution "
-            "(game and screenshots use it), simulated device, language (editor only), "
-            "input scheme at Play start. Options: jasper://docs/ui.";
+            "Read (no args) or set the Game view (no undo): aspect (project: canvas size), resolution "
+            "(game and screenshots use it), device, language, "
+            "input scheme at Play start. See jasper://docs/ui.";
         tool.inputSchema = object({
             {"aspect", stringEnum("", {"free", "project", "21:9", "20:9", "16:9", "16:10", "4:3", "9:16", "9:20"})},
             {"scale", number("", 1, 5)},
@@ -3168,6 +3184,7 @@ void registerViewTools(McpRegistry& registry) {
             {"language", string("en-XA..., or system.")},
             {"device_overlay", boolean("")},
             {"safe_area_outline", boolean("")},
+            {"on_screen_keyboard", boolean("")},
             {"custom_device", anyObject("")},
             {"resolution", any("\"WxH\", \"WxH@dpi\", a name, free, or {width, height, dpi, name}.")}
         });

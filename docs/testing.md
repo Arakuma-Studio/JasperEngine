@@ -228,6 +228,9 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   draws it pixelated (S41 AC13), that `Screen.uiScale` and `Screen.dpi` count the canvas's own pixels with
   and without the component, and that a Constant Physical Size element keeps its size in CSS pixels;
   `GATE=pixel-perfect-ratio-1` checks the same size at a ratio of 1.
+- `GATE=pixel-perfect-keyboard` and `GATE=pixel-perfect-keyboard-ratio-1` run that build at a device
+  scale factor of 3 and 1 with a simulated on-screen keyboard: `Screen.keyboardArea` covers the same
+  share of the canvas in both, with the Pixel Perfect Camera and once it is off.
 
 ### Compiled and prebuilt game builds (MCP, `JASPER_SLOW_BUILD=1`)
 

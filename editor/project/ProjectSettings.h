@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -256,6 +257,11 @@ namespace jasperengine::editor{
         // relative ("" the engine font); applied at once to the open scenes and written into exports
         void setUIDefaultFont(const std::string& path);
         const std::string& getUIDefaultFont() const;
+        // Keyboard Avoidance: Screen::setKeyboardAvoidance in Play and in builds; on in new projects
+        void setUIKeyboardAvoidance(std::optional<bool> enabled);
+        bool isUIKeyboardAvoidance() const;
+        // false: the project never chose (one from before the setting)
+        bool isUIKeyboardAvoidanceSet() const;
 
         // a Default Font as stored: "" stays ""; a TrueType/OpenType file inside the assets folder,
         // given assets- or project-relative or absolute, becomes assets-relative. False (error names

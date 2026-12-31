@@ -12,6 +12,9 @@
 #include "MetalReadback.h"
 #include "util/PlatformRules.h"
 #import "JasperEngineGameController.h"
+#if TARGET_OS_IPHONE
+#import "ios/EngineView.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -100,6 +103,7 @@ static CGSize _screenSize;
 #if TARGET_OS_IPHONE
     // the insets that go with the new size (a rotation), then onCanvasChanged and the rest
     [Renderer safeAreaOfView:view];
+    if ([view isKindOfClass:[EngineView class]]) [(EngineView*)view updateKeyboardArea];
 #endif
     jasperengine::Engine::systemViewChanged();
 }

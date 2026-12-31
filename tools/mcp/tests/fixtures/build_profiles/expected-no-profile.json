@@ -141,6 +141,8 @@
     "threading.reservedFrameWorkers",
     "threading.webPumpBudgetMs",
     "threading.workers",
+    "ui",
+    "ui.keyboardAvoidance",
     "userData",
     "userData.id",
     "userData.location",

@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <unordered_map>
 
@@ -57,6 +58,7 @@ namespace jasperengine::editor {
         int m_pixelsPerUnit = 1;
         int m_bitmapTextCacheMiB = 0;
         std::string m_uiDefaultFont;   // #984, assets-relative
+        std::optional<bool> m_uiKeyboardAvoidance;   // empty: the project never chose
         CanvasScalerSettings m_uiScale;
         int m_textureStrategyIndex = 0;
         bool m_vsyncEnabled = true;

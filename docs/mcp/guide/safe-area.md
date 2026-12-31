@@ -103,6 +103,42 @@ follows). The event fires once per change of the value, at most once per frame, 
 `onCanvasChanged` and `onOrientationChanged` of the same rotation; not while the app is paused
 (one event after `onResume` if the value changed meanwhile).
 
+## The on-screen keyboard
+
+| Lua | Kind | Meaning |
+|---|---|---|
+| `Screen.keyboardArea` | ro `Rect` | what the on-screen keyboard covers: canvas units, top-left origin; `0, 0, 0, 0` when none is open |
+| `Screen.keyboardAvoidance` | rw bool | Project Settings > UI > Keyboard Avoidance (`ui.keyboard_avoidance`) |
+| `Engine.onKeyboardAreaChanged` | event `()` | the keyboard opened, closed or changed its height |
+
+**Keyboard Avoidance** (on in new projects, off in a project from before it): while the keyboard covers
+the focused Input Field or HTML UI text field, the whole image is drawn higher until the field shows, by
+no more than the keyboard's height. A field taller than the room over the keyboard shows from its top,
+or from the caret's line. Layouts, `Screen.safeArea` and `Screen.keyboardArea` do not change with the
+move, and touches map through it. Turn it off when the game places its fields itself:
+
+```lua
+function Chat:init()
+    RegisterEngineEvent(self, "onKeyboardAreaChanged")
+end
+
+function Chat:onKeyboardAreaChanged()
+    local keyboard = Screen.keyboardArea
+    local bottom = keyboard.height > 0 and keyboard.y or Engine.canvasHeight
+    self.bar.position = Vector3(0, bottom - self.barHeight, 0)
+end
+```
+
+Android and iOS report the keyboard. In a browser it is what the visual viewport tells (iOS Safari,
+Chrome on Android); a page in another site's frame gets none, and a browser that shrinks the page
+instead gives the game a smaller canvas. A floating or split keyboard (iPad) covers no area. Desktops
+have none; `JASPERENGINE_SIMULATE_KEYBOARD=<height in pixels>` opens one in a desktop build while a
+text field has the focus, and the Game view's On-screen Keyboard toggle (`configure_game_view
+{on_screen_keyboard: true}`, with a simulated device) does in Play: `get_play_state` then reports
+`keyboard`, and screenshots show it. An Android or iOS build of a project that never chose warns
+`W-KEYBOARD-COVERS-FIELDS` when a phone's keyboard covers a text field of its scenes; it does not see a
+field of an inactive GameObject or one a script makes.
+
 ## HTML/CSS UI
 
 ```css
@@ -186,6 +222,6 @@ Check a HUD on a notch, by agent:
 
 ## Limits
 
-Android rounded-corner insets (API 31), system-gesture and keyboard insets, foldable hinges and iOS
+Android rounded-corner insets (API 31), system-gesture insets, foldable hinges and iOS
 per-device cutout rectangles are not reported (Unity does not either). The simulator draws no
 device frame around the image and does not change `Engine.platform`.
