@@ -41,6 +41,7 @@
 #include "component/TerrainWorldComponent.h"
 #include "window/dialog/RagdollWizardDialog.h"
 #include "InspectorRows.h"
+#include "InspectorShaderCost.h"
 #include "InspectorWindow.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
@@ -493,6 +494,7 @@ editor::InspectorWindow::InspectorWindow(Project* project){
     this->windowOpen = true;
     this->focusRequested = false;
     this->finishProperty = false;
+    this->shaderCost = std::make_shared<InspectorShaderCost>();
 }
 
 void editor::InspectorWindow::setSceneWindow(SceneWindow* sceneWindow){
@@ -7602,6 +7604,7 @@ void editor::InspectorWindow::show(){
 
     scriptCreateDialog.show();
     shaderForkDialog.show();
+    shaderCost->show();
     RagdollWizardDialog::instance().show();
     textureSlicerToolDialog.show();
 

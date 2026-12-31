@@ -218,9 +218,11 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   canvas smaller than the window (`drags`: trusted CDP mouse events): each release reaches the game
   once, clamped to the canvas (S93 R2).
 - `GATE=pixel-perfect` (after
-  `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 2 and checks that
+  `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 3 and checks that
   a Pixel Perfect Camera sizes the canvas backing store at its CSS size times `devicePixelRatio` and
-  draws it pixelated (S41 AC13).
+  draws it pixelated (S41 AC13), that `Screen.uiScale` and `Screen.dpi` count the canvas's own pixels with
+  and without the component, and that a Constant Physical Size element keeps its size in CSS pixels;
+  `GATE=pixel-perfect-ratio-1` checks the same size at a ratio of 1.
 
 ### Compiled and prebuilt game builds (MCP, `JASPER_SLOW_BUILD=1`)
 
@@ -403,7 +405,8 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   again; the run needs a new view and its expectations from both sides of the return. `--once TEXT`
   fails on a second line containing TEXT. `tools/test-projects/app-lifecycle` uses both (S95 AC-17:
   an HTML UI document keeps its DOM through the loss); its `main.cpp` says how to lose and restore
-  the WebGL context of its web build by hand.
+  the WebGL context of its web build by hand. Its init takes 3 s on Android:
+  `--forbid '[android] onStart waited'` checks that the UI thread does not wait for the first scene.
 - `--task-relaunch clear-task|stack|launcher` (repeatable) starts the activity again while it lives:
   `am start -W -f 0x10008000` (NEW_TASK | CLEAR_TASK: the old instance finishes; the new one waits
   with no native side and recreates, so the engine run ends and starts again), `-f 0x18000000 -d
@@ -458,7 +461,8 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   the run writes use memory), so a run leaves nothing on the host disk but `--out`. A boot takes
   about 40 s; a whole run about 70 s.
 - `EMULATOR_BOOT_TIMEOUT`, `EMULATOR_MEMORY`, `EMULATOR_CORES` and `JASPER_DOCKER_IMAGE` (a
-  prebuilt emulator image) tune it. `EMULATOR_GPU` is passed to `-gpu` (below).
+  prebuilt emulator image) tune it. `EMULATOR_GPU` is passed to `-gpu` (below), `EMULATOR_VSYNC` is the
+  screen's refresh rate (60; 90 or 120 for a fast phone's).
 - `--setprop NAME=VALUE` sets a system property before each launch. VALUE may hold spaces and
   `: , =` (it reaches the device's shell double-quoted; quotes, `$`, backquotes, backslashes and
   `; | & < > ( )` are refused): the player arguments of a Development build go in
@@ -471,9 +475,11 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
       --setprop "debug.jasperengine.args=--run-tests --test-filter tag:smoke" \
       --expect-file tools/test-projects/game-tests/android-expect.txt
   ```
-- `--gamepad` plugs a controller in, unplugs it with a button held, and does it again (Android's `hid`
-  command, `tools/android-gamepad.sh`): `ANDROID_PROJECT=input`, with `--ordered --expect-file
-  tools/test-projects/input/android-gamepad-expect.txt`.
+- `--gamepad` plugs three controllers in, one after the other, moves each stick, trigger and d-pad
+  direction on its own and unplugs each with a button held (Android's `hid` command,
+  `tools/android-gamepad.sh`): `ANDROID_PROJECT=input`, with `--ordered --expect-file
+  tools/test-projects/input/android-gamepad-expect.txt --forbid 'axis 4 at 0' --forbid 'axis 5 at 0'`
+  (a trigger that says it is half pressed).
 - `--ime TEXT` waits for a logcat line containing TEXT (the game focused a text field), saves
   `dumpsys input_method` as `ime.txt`, types `abcdefgh` and presses Enter; `--ime-editor-info` names
   what `ime.txt` must show. The soft keyboard check of text-entry-gamepad-cursor-back-button AC7:
@@ -591,6 +597,12 @@ continue to fail on any native crash.
 The fixture's Lua logs the Gameplay Journal entry `gate.ready` first, so the pulled report folder
 also holds `journal.txt` with it (`native-crash-journal` checks the same on the desktop:
 `jasperengine-crash-test --mode segv --journal`).
+
+ANR reports: the same APK with `--expect-anr`. The fixture stalls its thread, and a return from the
+home screen and a key press make Android report the ANR: once the game recovers, once the system ends
+it. Two more launches must find each stored once, with its trace and the callback it hung in, and give
+each to the hook once. The rules (limits, no repeats, the summary) are
+`engine/tests/core/diag/AnrReportTest.cpp`, on any host.
 
 ## Gates: per commit, then CI
 

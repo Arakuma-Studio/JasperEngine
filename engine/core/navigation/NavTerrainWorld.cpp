@@ -49,48 +49,54 @@ namespace {
 
 }
 
-NavFollowPlan nav::planFollow(float radius, float worldTileSize, float cellSize, int tileCells, int bakedTileCells) {
+NavFollowPlan nav::planFollow(float radius, float worldTileSize, float cellSize, int tileCells) {
     NavFollowPlan plan;
+    plan.radius = radius;
+    plan.cellSize = cellSize;
+    plan.tileCells = tileCells;
     // whole World tiles: the pool covers the region wherever it goes, with a navmesh tile to spare a side
     const auto whole = [&](float tileSize) {
         const int64_t side = (int64_t)std::ceil(2.0f * (radius + worldTileSize) / tileSize) + 2;
         return side * side;
     };
     const float tileSize = cellSize * (float)tileCells;
-    const float bakedTileSize = cellSize * (float)bakedTileCells;
-    if (navFollowPoolFits(whole(tileSize), tileCells)) {
-        plan.reserveTiles = whole(bakedTileSize);
+    plan.reserveTiles = whole(tileSize);
+    if (navFollowPoolFits(plan.reserveTiles, tileCells)) {
         return plan;
     }
     plan.nearOnly = true;
     plan.step = navFollowStep(radius, tileSize);
     plan.reach = radius + plan.step;
-    plan.reserveTiles = navFollowTiles(plan.reach, bakedTileSize);
-    if (navFollowFits(radius, cellSize, tileCells))
-        return plan;
+    plan.reserveTiles = navFollowTiles(plan.reach, tileSize);
+    plan.fits = navFollowFits(radius, cellSize, tileCells);
+    return plan;
+}
 
+std::string NavFollowPlan::error() const {
+    if (fits)
+        return std::string();
     // the largest whole-metre Radius at this voxel size, and the smallest voxel at this Radius
     char text[320];
     std::snprintf(text, sizeof(text), "Surface too large: a Radius of %.0f m has too many voxels of %.3f m for one navmesh; set ", radius, cellSize);
-    plan.error = text;
-    int fits = (int)std::ceil(std::min(radius, 1e6f)) - 1;
-    while (fits > 0 && !navFollowFits((float)fits, cellSize, tileCells))
-        fits--;
+    std::string error = text;
+    int metres = (int)std::ceil(std::min(radius, 1e6f)) - 1;
+    while (metres > 0 && !navFollowFits((float)metres, cellSize, tileCells))
+        metres--;
     int centimetres = (int)std::floor(cellSize * 100.0f) + 1;
     while (centimetres < 1000 && !navFollowFits(radius, (float)centimetres * 0.01f, tileCells))
         centimetres++;
-    if (fits > 0) {
-        std::snprintf(text, sizeof(text), "Radius to %d m or less", fits);
-        plan.error += text;
+    if (metres > 0) {
+        std::snprintf(text, sizeof(text), "Radius to %d m or less", metres);
+        error += text;
     }
     if (centimetres < 1000) {
-        std::snprintf(text, sizeof(text), "%sVoxel Size to %.2f m or more", fits > 0 ? ", or " : "", (float)centimetres * 0.01f);
-        plan.error += text;
+        std::snprintf(text, sizeof(text), "%sVoxel Size to %.2f m or more", metres > 0 ? ", or " : "", (float)centimetres * 0.01f);
+        error += text;
     }
     // tiles so large that a navmesh holds only a few of them
-    if (fits <= 0 && centimetres >= 1000)
-        plan.error += "Tile Size to 64";
-    return plan;
+    if (metres <= 0 && centimetres >= 1000)
+        error += "Tile Size to 64";
+    return error;
 }
 
 #if JASPERENGINE_TERRAIN_WORLD

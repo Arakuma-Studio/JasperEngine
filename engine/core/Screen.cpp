@@ -142,6 +142,11 @@ float Screen::getDpi(){
     return System::hasInstance() ? System::instance().getScreenDpi() : 0.0f;
 }
 
+float Screen::getUIScale(){
+    const float scale = System::hasInstance() ? System::instance().getUIScale() : 1.0f;
+    return scale > 0.0f ? scale : 1.0f;
+}
+
 float Screen::getRefreshRate(){
     return System::hasInstance() ? System::instance().getRefreshRate() : 60.0f;
 }

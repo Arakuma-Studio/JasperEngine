@@ -21,7 +21,7 @@ std::vector<ToolGroupInfo> buildGroups() {
         {"data_safety", "Scene load reports and autosave backups."},
         {"diagnostics", "Jobs, memory, ECS, logging and crash/hang diagnostics."},
         {"editor_ux", "Undo history, command palette, layouts, search, bookmarks and Scene view tools."},
-        {"profiling", "GPU/CPU timings, VRAM, frame passes and render statistics."},
+        {"profiling", "GPU/CPU timings, VRAM, frame passes, render statistics, shader cost on phones."},
         {"device", "Device tiers: detected GPU tier and why, thermal and memory state, overrides in effect, Play simulation. "
                    "A build on a phone or emulator: build_project run_device, run_build device (core)."},
         {"rendering_fx", "Shadow statistics and debug views, fog, clouds, post effects beyond the core set, material variants, light units and runtime decals in Play."},

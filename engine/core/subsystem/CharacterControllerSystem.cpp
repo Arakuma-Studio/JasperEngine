@@ -274,6 +274,7 @@ void CharacterControllerSystem::destroy(CharacterControllerComponent& controller
     if (it == runtimes.end())
         return;
     Runtime& runtime = it->second;
+    restorePose(runtime);
     if (runtime.character){
         if (!runtime.character->GetInnerBodyID().IsInvalid())
             innerBodies.erase(runtime.character->GetInnerBodyID().GetIndexAndSequenceNumber());
@@ -323,9 +324,12 @@ void CharacterControllerSystem::followTransform(Runtime& runtime){
     Transform* transform = scene->findComponent<Transform>(runtime.entity);
     if (!transform)
         return;
+    restorePose(runtime);
     physics->resolveTransformWorldPose(runtime.entity);
     if (transform->worldPosition == runtime.syncedPosition)
         return;
+    if ((transform->worldPosition - runtime.syncedPosition).length() > teleportDistance(runtime))
+        runtime.drawPose.stop();
     // a teleport (a script, an animation, the editor): no Unity "disable it first" trap
     const CharacterControllerComponent* controller = scene->findComponent<CharacterControllerComponent>(runtime.entity);
     const Vector3 scale = runtime.scale;
@@ -344,6 +348,32 @@ void CharacterControllerSystem::writeTransform(Runtime& runtime, const Vector3& 
         worldRotation = Quaternion(Angle::radToDefault(yawDelta), Vector3(0.0f, 1.0f, 0.0f)) * worldRotation;
     physics->writeTransformWorldPose(runtime.entity, worldPosition, worldRotation);
     runtime.syncedPosition = transform->worldPosition;
+    if (yawDelta != 0.0f)
+        runtime.drawPose.add(Vector3(0.0f, 0.0f, 0.0f), yawDelta);
+}
+
+float CharacterControllerSystem::teleportDistance(const Runtime& runtime){
+    return runtime.radius * std::max(runtime.scale.x, runtime.scale.z);
+}
+
+void CharacterControllerSystem::drawPose(Runtime& runtime){
+    const CharacterControllerComponent* controller = scene->findComponent<CharacterControllerComponent>(runtime.entity);
+    if (controller)
+        physics->drawCharacterPose(runtime.entity, runtime.drawPose, controller->interpolation, runtime.syncedPosition, teleportDistance(runtime));
+}
+
+void CharacterControllerSystem::restorePose(Runtime& runtime){
+    physics->restoreCharacterPose(runtime.entity, runtime.drawPose, teleportDistance(runtime));
+}
+
+void CharacterControllerSystem::drawPoses(){
+    for (auto& entry : runtimes)
+        drawPose(entry.second);
+}
+
+void CharacterControllerSystem::restorePoses(){
+    for (auto& entry : runtimes)
+        restorePose(entry.second);
 }
 
 void CharacterControllerSystem::readGroundState(Runtime& runtime, CharacterControllerComponent& controller){
@@ -535,6 +565,10 @@ int CharacterControllerSystem::moveBy(Runtime& runtime, CharacterControllerCompo
     const Vector3 foot = fromJolt(JPH::Vec3(after));
     const Vector3 position = foot - runtime.center * runtime.scale + Vector3(0.0f, scaledHeight * 0.5f, 0.0f);
     writeTransform(runtime, position, 0.0f);
+    if (Input::isFixedPhase())
+        runtime.drawPose.add(fromJolt(JPH::Vec3(after - before)), 0.0f);
+    else if (Engine::isInFixedStep())
+        runtime.drawPose.addAfterStep(fromJolt(JPH::Vec3(after - before)));
     return flags;
 }
 
@@ -636,14 +670,20 @@ int CharacterControllerSystem::moveScripted(Entity entity, const Vector3& motion
         return controller->collisionFlags;
     }
     applySettings(*runtime, *controller);
+    // from a coroutine or onPostUpdate the Transform holds the drawn pose: it moves with the character
+    const bool drawn = runtime->drawPose.drawn;
     followTransform(*runtime);
     // a scripted path goes on in steps of any size
     if (!kinematic && motion.length() < controller->minMoveDistance){
         controller->velocity = Vector3(0.0f, 0.0f, 0.0f);
+        if (drawn)
+            drawPose(*runtime);
         return controller->collisionFlags;
     }
     const float dt = moveDelta();
     const int flags = moveBy(*runtime, *controller, motion, dt, true, kinematic);
+    if (drawn)
+        drawPose(*runtime);
     // the path set where it is: simpleMove's fall starts again from rest
     if (kinematic)
         runtime->verticalSpeed = 0.0f;
@@ -878,6 +918,9 @@ void CharacterControllerSystem::postStep(float dt){
         controller = external != runtimes.end() ? scene->findComponent<CharacterControllerComponent>(external->second.entity) : nullptr;
         if (controller && (controller->isLaunched || controller->effected || controller->externalVelocity.squaredLength() > 0.0f))
             moveExternal(external->second, *controller, dt);
+        auto stepped = runtimes.find(handle);
+        if (stepped != runtimes.end())
+            stepped->second.drawPose.endStep();
     }
 }
 

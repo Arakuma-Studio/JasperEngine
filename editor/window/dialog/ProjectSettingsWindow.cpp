@@ -1882,10 +1882,12 @@ void ProjectSettingsWindow::drawPlayerSettings() {
             }
 
             if (settingsui::beginRow("player.window_width")) {
-                drawIntSetting("Default Screen Width", "##WindowWidth", m_windowWidth, (int)ProjectSettings::defaultWindowWidth);
+                drawIntSetting("Default Screen Width", "##WindowWidth", m_windowWidth, (int)ProjectSettings::defaultWindowWidth, 1,
+                               "The window at 100% display scaling. A player's 150% or 200% enlarges it, on Windows, macOS and Linux.");
             }
             if (settingsui::beginRow("player.window_height")) {
-                drawIntSetting("Default Screen Height", "##WindowHeight", m_windowHeight, (int)ProjectSettings::defaultWindowHeight);
+                drawIntSetting("Default Screen Height", "##WindowHeight", m_windowHeight, (int)ProjectSettings::defaultWindowHeight, 1,
+                               "The window at 100% display scaling. A player's 150% or 200% enlarges it, on Windows, macOS and Linux.");
             }
 
             if (settingsui::beginRow("player.window_resizable")) {
@@ -2036,7 +2038,8 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 }
                 ImGui::Checkbox("##PlayerCrashEnabled", &m_playerCrash.enabled);
                 endSettingsRow("A crash writes a report folder in the game's user data (crash/reports). Nothing is sent "
-                    "anywhere: Lua Crash.setReportHook gets the pending reports at the next start.");
+                    "anywhere: Lua Crash.setReportHook gets the pending reports at the next start. On Android 11 and later "
+                    "also the system's record of an ANR (not responding).");
             }
 
             ImGui::BeginDisabled(!m_playerCrash.enabled);
@@ -2811,7 +2814,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                 ImGui::DragInt("##MaxDecals", &m_maxDecals, 1.0f, (int)ProjectSettings::minMaxDecals, (int)ProjectSettings::maxMaxDecals);
                 m_maxDecals = std::clamp(m_maxDecals, (int)ProjectSettings::minMaxDecals, (int)ProjectSettings::maxMaxDecals);
                 endSettingsRow("The most runtime decals (Decals.spawn) alive at once in a scene, 1 to 4096: a spawn into a full pool "
-                               "recycles the oldest one that is not permanent. A Device Tier's Max Decals caps it (64 on Low by default).");
+                               "recycles the oldest one that is not permanent. A Device Tier's Max Decals caps it.");
             }
         }
 
@@ -3399,6 +3402,15 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
         d.shadowLodBias = std::clamp(d.shadowLodBias, 0.05f, 8.0f);
         endSettingsRow("Multiplies the LOD bias of what shadow maps draw.");
     }
+    if (settingsui::beginRow("quality.low_memory_mips")) {
+        if (projectBeginSettingsRow("Lower Textures on Low Memory", d.lowMemoryMips != defaults.lowMemoryMips)) d.lowMemoryMips = defaults.lowMemoryMips;
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        ImGui::Combo("##LowMemoryMips", &d.lowMemoryMips, "Off\0Half Size\0Quarter Size\0");
+        endSettingsRow("What streamed textures drop to when the system warns that memory is low. Off (the default): nothing changes, only "
+                       "unused resources are freed and Device.onLowMemory runs. Half Size: the first warning halves their width and "
+                       "height; Quarter Size: a second one halves them again. They look softer, and freeing memory helps the system not "
+                       "close the game.");
+    }
 
     if (settingsSection("Thermal Response")) {
         for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++) {
@@ -3411,7 +3423,7 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             bool on = d.thermalResponse[g];
             ImGui::Checkbox(("##ThermalResponse" + std::to_string(g)).c_str(), &on);
             d.thermalResponse[g] = on;
-            endSettingsRow("When the device reports a Serious thermal state the render scale drops by 20% and the frame rate is "
+            endSettingsRow("Off (the default): a hot device changes nothing. On: at a Serious thermal state the render scale drops by 20% and the frame rate is "
                            "capped at 30; at Critical the tier below's shadows and post-processing apply too. It recovers 30 s "
                            "after the device cools down. Android and iOS report thermal states, macOS too; Windows, Linux and "
                            "the web stay Nominal.");
@@ -3419,6 +3431,24 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
     }
 
     if (!settingsSection("Device Tiers")) return;
+    if (settingsui::beginRow("quality.device_preset")) {
+        DeviceSettings recommended = d;
+        recommended.applyRecommended();
+        projectBeginSettingsRow("Preset");
+        ImGui::BeginDisabled(recommended == d);
+        if (ImGui::Button("Recommended##DevicePreset")) d = recommended;
+        ImGui::EndDisabled();
+        UIProbe::item("quality.device_preset.recommended");
+        settingsui::sameLineFor(ImGui::CalcTextSize("Off").x + ImGui::GetStyle().FramePadding.x * 2.0f);
+        ImGui::BeginDisabled(d.sameQualityCuts(defaults));
+        if (ImGui::Button("Off##DevicePreset")) d.clearQualityCuts();
+        ImGui::EndDisabled();
+        UIProbe::item("quality.device_preset.off");
+        endSettingsRow("Off (the default): the table and the heat of a device lower nothing. Recommended writes the usual cuts for weak "
+                       "devices: Low halves the render scale and has Low shadows, coarser LODs, no SSAO and no volumetrics; Medium "
+                       "renders at 0.85. Thermal Response goes on for Mobile, and Lower Textures on Low Memory "
+                       "to Half Size, which helps the system not close the game. It fills empty cells only, on every platform.");
+    }
     // one platform's table at a time: a search that only another's rows match turns to it
     for (int turn = 0; settingsui::searching() && turn < DEVICE_PLATFORM_GROUP_COUNT; turn++) {
         const std::string name = DeviceNames::group((DevicePlatformGroup)m_deviceTierGroup);
@@ -3466,7 +3496,7 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
                                   state.reason.empty() ? GpuQuirks::description(quirk) : state.reason.c_str());
         }
         endSettingsRow("Each tier caps the project's (and the scene's) values on the devices that get it: a tier never raises "
-                       "quality. Players pick the tier from the GPU (docs/device-tiers.md); --device-tier and Device.setTier "
+                       "quality, and an empty table changes nothing. Players pick the tier from the GPU (docs/device-tiers.md); --device-tier and Device.setTier "
                        "choose one, and the Game view's Device menu simulates one in Play. An empty cell (-) inherits.");
     }
 

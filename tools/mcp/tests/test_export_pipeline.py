@@ -314,12 +314,16 @@ async def test_what_a_build_leaves_out_is_in_its_warnings(ed: Editor):
     font = ed.project / "ui" / "damaged.woff2"
     font.parent.mkdir(exist_ok=True)
     font.write_bytes(b"wOF2" + bytes(60))
+    crowd = ed.project / "ui" / "crowd.vat"
+    crowd.write_text((harness.REPO / "editor/tests/fixtures/vat/quad.vat").read_text().replace('"height": 4,', '"height": 6000,'))
     out = ed.scratch.root / "export-left-out"
     job = await source_export(ed, out)
     ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
     warned = {w["code"]: w["message"] for w in job["result"]["warnings"]}
     ed.check_in("damaged.woff2", warned.get("W-FONT-UNDECODED", ""), f"the font no player reads: {warned}")
+    ed.check_in("ui/crowd.vat (8 x 6000)", warned.get("W-TEXTURE-SIZE", ""), "a vertex animation phones and browsers show at rest")
     font.unlink()
+    crowd.unlink()
 
     await install_stand_in_runtime(ed)
     await ed.call("edit_build_scenes", action="set_start", scene="scenes/Broken.scene")

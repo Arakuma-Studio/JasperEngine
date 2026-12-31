@@ -109,6 +109,7 @@
 #include "players/PlayerRuntimes.h"
 #include "export/AndroidNativeBuild.h"
 #include "export/AssetNameSpelling.h"
+#include "export/DeviceTextureLimits.h"
 #include "export/EngineLibrary.h"
 #include "cook/Reachability.h"
 #include "export/SizeBudget.h"
@@ -1632,6 +1633,7 @@ void editor::Exporter::runExport() {
     buildReport = BuildReport();
     measureBuildContent(getExportProjectRoot());
     warnLeftOutReferences(getExportProjectRoot() / "assets");
+    warnAnimationTexturesOverDeviceLimit(getExportProjectRoot() / "assets");
     // R13: the content budgets before any compile (a source export is never checked)
     if (!checkSizeBudgets(true, buildMode ? config.destinationDir : config.targetDir, buildMode ? "compile" : "source")) return;
     if (!writeAssetMap()) return;
@@ -1876,6 +1878,7 @@ void editor::Exporter::resolveShaderKeys() {
     auto collectedFuture = collected.get_future();
     editor::getEditorHost().enqueueMainThreadTask([this, &keys, &deadForks, &collected]() {
         try {
+            highShadowsAsked = project->shaders().buildAsksForHighShadows();
             if (!config.shaderKeysOverride.empty()) {
                 // an explicit --shader list is the user's word: a fork that can't build fails it
                 for (ShaderKey key : config.shaderKeysOverride) {
@@ -2128,6 +2131,12 @@ bool editor::Exporter::leavesOutTopLevel(const fs::path& treeRoot, const fs::pat
     return !firstComponent.empty() && (Project::isNonAssetTopLevelDir(firstComponent) || isTestRootDir(testRoot, treeRoot / firstComponent));
 }
 
+bool editor::Exporter::isNativePluginData(const fs::path& absolute, const fs::path& projectRoot) {
+    if (isLuaSourceFile(absolute)) return false;
+    const fs::path rel = absolute.lexically_normal().lexically_relative(NativePlugins::root(projectRoot).lexically_normal());
+    return !rel.empty() && *rel.begin() != "..";
+}
+
 bool editor::Exporter::luaTreeTakes(const fs::path& absolute, const fs::path& relPath, const fs::path& projectRoot,
                                     bool luaRootIsProjectRoot, bool luaRootIsAssetsRoot) {
     // project support files that should not ship in the Lua directory, and metas (S04)
@@ -2159,7 +2168,8 @@ bool editor::Exporter::shipsProjectFile(const Project& project, const fs::path& 
     const fs::path testRoot = gametests::findRoot(projectRoot);
     fs::path rel;
     if (below(project.getLuaPath(), absolute, rel) && !leavesOutTopLevel(project.getLuaPath(), rel, testRoot) &&
-            luaTreeTakes(absolute, rel, projectRoot, canonicalLua == canonicalProject, canonicalLua == canonicalAssets)) {
+            luaTreeTakes(absolute, rel, projectRoot, canonicalLua == canonicalProject, canonicalLua == canonicalAssets) &&
+            !isNativePluginData(absolute, projectRoot)) {
         return true;
     }
     // the assets tree (copyAssets): never plugins/native (the platform projects take it), nor an editor script
@@ -3183,6 +3193,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 project->shaders().collectSavedShaderKeys(&sceneProject, shaderKeys);
                 project->shaders().dropDeadForkKeys(shaderKeys);
                 sceneProject.shaderKeys = std::move(shaderKeys);
+                sceneProject.shadowQuality = sceneProject.scene->getShadowQuality();
             }
             for (size_t i = 0; imported && i < project->prefabs().getPrefabStageCount(); i++) {
                 PrefabStage* stage = project->prefabs().getPrefabStageAt(i);
@@ -5779,6 +5790,27 @@ void editor::Exporter::warnLeftOutReferences(const fs::path& shippedAssets) {
     for (const std::string& message : references.warnings()) warn("W-LEFT-OUT-REFERENCE", message);
 }
 
+void editor::Exporter::warnAnimationTexturesOverDeviceLimit(const fs::path& shippedAssets) {
+    const std::vector<std::string> platforms = exportPlatformNames();
+    if (std::none_of(platforms.begin(), platforms.end(), [](const std::string& name) { return name == "android" || name == "web"; })) return;
+    const AnimationTexturesOverLimit over = animationTexturesOverLimit(shippedAssets, kCommonTextureLimit, [this](const std::string& shipped) {
+        const auto cooked = cookedModelSizes.find("assets/" + shipped);
+        return cooked == cookedModelSizes.end() ? std::string() : cooked->second.first;
+    });
+    const auto warnOf = [this](const std::vector<std::string>& assets, const std::string& what, const std::string& fix) {
+        if (assets.empty()) return;
+        constexpr size_t shown = 20;
+        std::string names;
+        for (size_t i = 0; i < assets.size() && i < shown; i++) names += (i ? ", " : "") + assets[i];
+        if (assets.size() > shown) names += " and " + std::to_string(assets.size() - shown) + " more";
+        warn("W-TEXTURE-SIZE", "Many phones and browsers take textures of " + std::to_string(kCommonTextureLimit) + " at most. " + what + names + ". " + fix);
+    };
+    warnOf(over.vertexAnimations, "There the meshes of these Vertex Animations stand still in their rest pose: ",
+           "Bake them again with the Mobile & Web preset, a lower sample rate or fewer clips.");
+    warnOf(over.skins, "There, with OpenGL ES or WebGL, these models do not draw, as each joint of a skin takes a row: ",
+           "Give the skin fewer joints, or split it over several models.");
+}
+
 void editor::Exporter::warnAssetNameSpelling() {
     std::vector<std::pair<std::string, std::vector<std::string>>> cooked;
     for (const cook::CookedFileBytes& file : cookedFiles) {
@@ -5950,6 +5982,7 @@ bool editor::Exporter::copyLua() {
 
     const std::string filterPrefix = contentFilter.empty() ? std::string() : filterPrefixOf(luaSrc);
     bool failed = false;
+    std::vector<std::string> pluginData;
     const fs::path testRoot = gametests::findRoot(project->getProjectPath());
     walkTree(luaSrc, [&](const fs::directory_entry& entry, const fs::path& relPath, bool isDirectory, const fs::path& real) {
         // Skip hidden directories (starting with '.'), build directories and the test root
@@ -5971,6 +6004,13 @@ bool editor::Exporter::copyLua() {
             const std::string projectRelative = luaRoot.empty() ? relPath.generic_string() : luaRoot + "/" + relPath.generic_string();
             if (leftOutOfBuild(projectRelative, entry.path())) return TreeStep::Skip;
         }
+        if (isNativePluginData(entry.path(), walkedProject)) {
+            pluginData.push_back(FileUtils::pathToGenericUtf8(relPath));
+            // (an older editor's export copied it here)
+            if (removeStale(luaDst / relPath)) return TreeStep::Skip;
+            failed = true;
+            return TreeStep::Stop;
+        }
 
         if (!copyOrFail(entry.path(), luaDst / relPath)) {
             failed = true;
@@ -5986,7 +6026,42 @@ bool editor::Exporter::copyLua() {
         return false;
     }
     warnExcludedLuaRequires(luaSrc);
+    std::sort(pluginData.begin(), pluginData.end());
+    notePluginData(pluginData);
     return true;
+}
+
+void editor::Exporter::notePluginData(const std::vector<std::string>& files) {
+    if (files.empty()) return;
+    constexpr size_t kNamed = 5;
+    std::string names;
+    for (size_t i = 0; i < files.size() && i < kNamed; i++) names += (i ? ", " : "") + files[i];
+    if (files.size() > kNamed) names += ", +" + std::to_string(files.size() - kNamed) + " more";
+    const std::string note = "Data files of plugins/native are left out of the game's Lua folder: " + names +
+                             ". If a script reads one in the game, move it to a folder outside plugins/native";
+    Out::info("%s", note.c_str());
+    {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.notes.push_back(note);
+    }
+    // a script that names one whole in a string (a path put together at run time cannot be seen)
+    constexpr char STRING_ENDS[] = {'"', '\'', ']'};
+    std::set<std::string> unnamed(files.begin(), files.end());
+    for (const fs::path& script : luaExportedPaths) {
+        if (unnamed.empty()) return;
+        std::string text;
+        if (!isLuaSourceFile(script) || !assetio::readFile(getExportProjectRoot() / "lua" / script, text)) continue;
+        for (auto file = unnamed.begin(); file != unnamed.end();) {
+            const bool named = std::any_of(std::begin(STRING_ENDS), std::end(STRING_ENDS), [&](char end) { return text.find(*file + end) != std::string::npos; });
+            if (!named) {
+                ++file;
+                continue;
+            }
+            warn("W-NATIVE-PLUGIN-DATA", FileUtils::pathToGenericUtf8(script) + " names " + *file +
+                                             ", a data file of plugins/native, which is left out of the game: move it to a folder outside plugins/native and name it there");
+            file = unnamed.erase(file);
+        }
+    }
 }
 
 bool editor::Exporter::copyCppScripts() {
@@ -9219,9 +9294,9 @@ bool editor::Exporter::buildAndSaveShaders() {
 
         for (ShaderBackend backend : backends) {
             // a project's export cooks the High shadow filters ('Shq') only for the backends of
-            // platforms with a High tier or above; there the game renders Medium at most
-            // (RenderSystem::updateShadowTier)
-            if (project && type == ShaderType::MESH && (props & ShaderPool::getShadowsHQProperty()) &&
+            // platforms with a High tier or above, unless a scene or a script asks for High itself;
+            // elsewhere the game renders Medium at most (RenderSystem::updateShadowTier)
+            if (project && !highShadowsAsked && type == ShaderType::MESH && (props & ShaderPool::getShadowsHQProperty()) &&
                     !ShadowTiers::cooksHighFilters(static_cast<int>(backend))) {
                 current++;
                 continue;
