@@ -808,9 +808,8 @@ async def test_bundles_export_and_ship(ed: Editor):
 
         # the command line takes the Graphics API of Build Settings (Vulkan here) and builds again with the platform's
         # first one when it cannot, Level1's shader not compiling for Vulkan: nothing of the first attempt stays
-        sprite = "mesh.submeshes[0].material.shader"
         await ed.call("open_scene", scene="Level1")
-        await ed.call("set_properties", scene="Level1", entity="Bundle_level", values={sprite: "library:sprite"})
+        await ed.call("set_properties", scene="Level1", entity="Bundle_level", values={"mesh": {"submeshes[0].material.shader": "library:sprite"}})
         fork = await ed.call("fork_shader", scene="Level1", entity="Bundle_level", source="library:sprite", target="material", name="GlOnly")
         frag = ed.project / fork["frag_path"]
         frag.write_text(frag.read_text().rstrip("\n") + "\n#ifdef IS_VULKAN\nfloat glOnly = notInVulkan;\n#endif\n")
