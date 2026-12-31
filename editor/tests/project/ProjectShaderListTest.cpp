@@ -16,6 +16,7 @@
 #include "device/DeviceSettings.h"
 #include "object/Terrain.h"
 #include "player/PlayerConfig.h"
+#include "player/PlayerModules.h"
 #include "players/PlayerRuntimes.h"
 #include "pool/ShaderPool.h"
 #include "render/SceneRender.h"
