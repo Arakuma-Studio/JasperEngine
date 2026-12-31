@@ -1406,8 +1406,15 @@ void Element::RemoveAttribute(const String& name)
 
 		ElementAttributes changed_attributes;
 		changed_attributes.emplace(name, Variant());
-		OnAttributeChange(changed_attributes);
+		NotifyAttributeChange(changed_attributes);
 	}
+}
+
+void Element::NotifyAttributeChange(const ElementAttributes& changed_attributes)
+{
+	// A new value sends events from inside of a select or a slider, whose listeners may destroy the element.
+	const ElementReleaseDeferral deferral(GetContext());
+	OnAttributeChange(changed_attributes);
 }
 
 Element* Element::GetFocusLeafNode()
@@ -1448,7 +1455,7 @@ void Element::SetAttributes(const ElementAttributes& _attributes)
 	for (auto& pair : _attributes)
 		attributes[pair.first] = pair.second;
 
-	OnAttributeChange(_attributes);
+	NotifyAttributeChange(_attributes);
 }
 
 int Element::GetNumAttributes() const
