@@ -324,7 +324,7 @@ TEST(DeviceCompare, TheLogLinesAgainstAShader) {
 
 TEST(DeviceCompare, AFileNewerThanTheBuildMakesItOld) {
     namespace fs = std::filesystem;
-    test::TempDir dir;
+    jasperengine::test::TempDir dir;
     const auto built = fs::file_time_type::clock::now() - std::chrono::hours(1);
     const auto file = [&dir](const char* name, fs::file_time_type at) {
         dir.write(name, "x");
