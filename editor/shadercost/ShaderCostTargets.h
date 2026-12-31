@@ -76,6 +76,9 @@ namespace jasperengine::editor::shadercost {
     // The project's fragment file, project-relative; "" for an engine or library shader
     std::string shaderFile(Project* project, ShaderKey key);
 
+    // Who draws with it: "Rock and 3 more", "the bloom pass", "Hud (Overlay)" in a layer; `sceneId` is the scene asked for
+    std::string usersText(Project* project, uint32_t sceneId, const DrawnShader& drawn);
+
     // Every mesh and shader the scene asked for is there
     bool sceneLoaded(Scene* scene);
     // The submeshes of a GameObject's mesh, 0 without a mesh
