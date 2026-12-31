@@ -959,6 +959,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/cook/BuildReport.cpp
     ${EDITOR_DIR}/cook/BuildReportHistory.cpp
     ${EDITOR_DIR}/cook/Reachability.cpp
+    ${EDITOR_DIR}/cook/SceneMemory.cpp
     ${EDITOR_DIR}/util/ZipArchive.cpp
     ${EDITOR_DIR}/players/ModuleUsage.cpp
     ${EDITOR_DIR}/players/PlayerRuntimes.cpp
@@ -991,9 +992,14 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/shadercost/ShaderCostService.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostSettings.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostFindings.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCompareChoices.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostFork.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostList.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostRows.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTargets.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTypes.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCoverage.cpp
+    ${EDITOR_DIR}/shadercost/ShaderFrameCost.cpp
     ${EDITOR_DIR}/shadercost/ShaderPreviewScene.cpp
     ${EDITOR_DIR}/shadercost/ShaderVersions.cpp
     ${EDITOR_DIR}/toolchains/Toolchains.cpp
@@ -1520,6 +1526,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/ImporterFields.cpp
     ${EDITOR_DIR}/window/ModelImporterView.cpp
     ${EDITOR_DIR}/window/MeshAuditWindow.cpp
+    ${EDITOR_DIR}/window/ShaderCostWindow.cpp
     ${EDITOR_DIR}/window/BuildReportWindow.cpp
     ${EDITOR_DIR}/window/CrashReportsWindow.cpp
     ${EDITOR_DIR}/model/GltfDocument.cpp
@@ -1716,6 +1723,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/dialog/BuildProfilesPane.cpp
     ${EDITOR_DIR}/window/dialog/BundlesPane.cpp
     ${EDITOR_DIR}/window/dialog/EditorSettingsWindow.cpp
+    ${EDITOR_DIR}/window/dialog/ShaderCompareDialog.cpp
     ${EDITOR_DIR}/window/dialog/ShaderCostSetupDialog.cpp
     ${EDITOR_DIR}/window/dialog/ProjectSettingsWindow.cpp
     ${EDITOR_DIR}/window/AudioMixerWindow.cpp

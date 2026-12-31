@@ -9,6 +9,7 @@
 #include "buildprofile/BuildProfile.h"
 #include "cook/BuildReport.h"
 #include "cook/LightBakeCook.h"
+#include "cook/SceneMemory.h"
 #include "cook/SceneCooker.h"
 #include "players/ModuleUsage.h"
 #include "shader/ShaderBuilder.h"
@@ -234,6 +235,9 @@ namespace jasperengine::editor {
         // build-size-tools: the report's history id and its size budget rows
         std::string buildReportId;
         std::vector<BuildReportBudget> sizeBudgets;
+        // the report's scene memory and device differences (none for a source export)
+        std::vector<BuildReportSceneMemory> sceneMemory;
+        std::vector<BuildReportDeviceDifference> deviceDifferences;
         // the Build Profile the build resolved ("" none)
         std::string buildProfile;
         // Android: the package name; iOS: the bundle identifier ("" elsewhere)
@@ -500,6 +504,9 @@ namespace jasperengine::editor {
         // loaded; what copyAssets() shipped without some lights' data, and each cooked file's source
         std::map<std::string, cook::LightBakeShipment> lightBakePlan;
         std::vector<BuildReportUnbakedLight> lightsWithoutBakedData;
+        // what the cooks measured, and the textures an asset loads as others (an atlas's or an import's pages)
+        AssetMemory assetMemory;
+        std::vector<ReachEdge> cookedTextureEdges;
         std::map<std::string, std::pair<std::string, uint64_t>> cookedLightBakeSizes;
         // S106 R138: assets-relative, the .tilerules a game reads (Values layers with Runtime Rules
         // on); the others ship cooked into the scenes. Unknown (every one ships) until the scan ran
@@ -856,6 +863,10 @@ namespace jasperengine::editor {
         // of the engine and total; false when a fail budget stopped the export (its report written)
         bool checkSizeBudgets(bool content, const fs::path& outputDir, const std::string& method);
         std::string buildReportPlatform() const;
+        // the platform the build runs on (a source export: this computer's, though it runs on any)
+        BuildPlatform targetPlatform() const;
+        // the report's scene memory and device differences, and a warning per kind of memory a scene is near the limit of
+        void reportTargetLimits(const std::vector<ReachEdge>& edges, const std::string& assetsPrefix);
         // each file's asset (main thread) and, with the index ready, why each asset ships
         void mapBuildReportAssets();
         // What walkTree() does after visiting an entry: enter it (a folder; a file goes on to the

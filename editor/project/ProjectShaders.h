@@ -111,6 +111,8 @@ namespace jasperengine::editor{
         // pass over many scenes, and what the gathering loaded goes with it
         std::unique_ptr<Project::ShaderKeyPrefabs, void (*)(Project::ShaderKeyPrefabs*)> gatherShaderKeyPrefabs() const;
         void collectRequiredShaderKeys(const SceneProject* sceneProject, std::set<ShaderKey>& shaderKeys, const Project::ShaderKeyPrefabs& prefabs) const;
+        // the terrain Quality tiers the build's prefabs ask for (ProjectCook::getTerrainTiersOf)
+        uint32_t prefabTerrainTiers() const;
         // The shader keys a save writes into the scene file (shaderKeys): what the content needs
         // (collectRequiredShaderKeys) and the keys it had (its file's), never what
         // has drawn, so the same scene saves the same list whatever rendered before

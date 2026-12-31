@@ -654,17 +654,24 @@ void TextureDataPool::prepareLevels(std::array<TextureData,6>& data, size_t numF
     // import settings that keep the pixels readable (Read/Write, a CPU slot): flagged as a cook of
     // them is (TextureCooker), so the editor's Play and a game agree on what Lua may read and write
     bool cpuReadable = false;
+    bool asInFile = false;
     {
         std::lock_guard<std::mutex> lock(poolProviderMutex);
         TextureProcessing configured;
         if (poolProcessingProvider && poolProcessingProvider(TextureData::parseSvgScalePath(path), configured)){
             configured.alphaIsTransparency = configured.alphaIsTransparency || fixAlphaBorder;
             configured.cube = numFaces == 6;
-            processing = configured;
             cpuReadable = configured.keepSourceChannels;
+            // no size limit: the file's own size, depth and channels (a terrain map being painted, whose
+            // pixels go back to the file)
+            asInFile = configured.maxSize == 0;
+            configured.keepSourceChannels = configured.keepSourceChannels || asInFile;
+            processing = configured;
         }
     }
-    if (Engine::getTextureStrategy() == TextureStrategy::FIT)
+    if (asInFile)
+        processing.strategy = TextureSizeStrategy::None;
+    else if (Engine::getTextureStrategy() == TextureStrategy::FIT)
         processing.strategy = TextureSizeStrategy::Fit;
     else if (Engine::getTextureStrategy() == TextureStrategy::RESIZE)
         processing.strategy = TextureSizeStrategy::Resize;

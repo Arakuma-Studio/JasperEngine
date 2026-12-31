@@ -623,7 +623,6 @@ static void drawSizeBudgetRows(Project* project) {
                                       removed >= 0 ? "Remove Size Budget" : "Edit Size Budgets");
 }
 
-// Quality > Shader Cost > Target GPUs (S108 R16): every edit is one step of the project history and stores the whole list
 // the GPU of the last phone a game ran on, from devices.yaml: looked at once a second while the row shows
 static const platform::DeviceRecords::LastGpu& lastPhoneGpu(Project* project) {
     static platform::DeviceRecords::LastGpu gpu;
@@ -642,6 +641,7 @@ static const platform::DeviceRecords::LastGpu& lastPhoneGpu(Project* project) {
     return gpu;
 }
 
+// Quality > Shader Cost > Target GPUs (S108 R16): every edit is one step of the project history and stores the whole list
 static void drawShaderCostGpus(Project* project) {
     namespace sc = shadercost;
     static ImGuiTextFilter filter;
@@ -1315,6 +1315,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_htmlUiMsaaIndex = findHtmlUiMsaaIndex(project->settings().getHtmlUiMsaaSamples());
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
         m_shadowTiers[platform] = static_cast<int>(project->settings().getShadowTier(platform));
+        m_shadowMemoryMiB[platform] = project->settings().getShadowMemoryMiB(platform);
     }
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         m_terrainTiers[platform] = static_cast<int>(project->settings().getTerrainQualityTier(platform));
@@ -2996,6 +2997,17 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                     "Quality is Auto: cascades, resolution, distance, filter and the memory budget (docs/rendering/shadows.md). "
                     "Ultra adds PCSS contact hardening: two to three times the High filter's shadow lookups per pixel, heavy for phones "
                     "and the web (where a variant with every texture slot used keeps the High filter).");
+            }
+            for (int platform : platformOrder) {
+                const std::string key = std::string("graphics.shadow_memory.") + ProjectSettings::getShadowTierPlatformName(platform);
+                if (!settingsui::beginRow(key.c_str())) continue;
+                const std::string label = std::string(platformLabels[platform]) + " Shadow Memory (MiB)";
+                const std::string id = std::string("##ShadowMemory") + platformLabels[platform];
+                drawIntSetting(label.c_str(), id.c_str(), m_shadowMemoryMiB[platform], 0, 0,
+                    "The graphics memory the shadow maps of this platform's builds may take. 0 takes the shadow tier's: Low 16, "
+                    "Medium 48, High 192, Ultra 576. When a scene's lights need more, the least important ones get smaller maps "
+                    "(blockier shadows), then none: the scene's Shadows settings in the Inspector name the platforms where that happens.");
+                m_shadowMemoryMiB[platform] = std::min(m_shadowMemoryMiB[platform], ShadowTiers::MAX_MEMORY_MIB);
             }
         }
 
@@ -7743,6 +7755,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setHtmlUiMsaaSamples(htmlUiMsaaValues[m_htmlUiMsaaIndex]);
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
         m_project->settings().setShadowTier(platform, static_cast<ShadowTier>(m_shadowTiers[platform]));
+        m_project->settings().setShadowMemoryMiB(platform, m_shadowMemoryMiB[platform]);
     }
     // an old project writes no key until a tier moves from High (T3 R51)
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {

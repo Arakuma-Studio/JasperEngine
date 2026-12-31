@@ -917,6 +917,10 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
 - `PhysicsJobsWait` (installed by `TestMain.cpp`): each test ends with the Jolt job envelopes its 3D
   worlds' steps left queued (`PhysicsSystem::waitForPhysicsJobs`; nothing before a world made the shared
   job system); one left after 10 s fails the test.
+- `OnlyBackgroundSlot` (`BackgroundSlots.h`): holds the shared job system's only Background slot, so
+  that no Background job or asset read starts. It waits for the slot: a worker gives one back only after
+  its job's result is ready, so a job the test waited for can still hold it. A test that takes slots of
+  that gate itself calls `waitForFreeBackgroundSlots` first.
 - `HeapTrimWait` (installed by `TestMain.cpp`): each test ends with the heap trim its scene loads asked
   for (`test::waitForHeapTrim`, unit-test trees); one pending after 10 s fails the test. In the editor
   suite, `editor::test::waitForBackgroundReleases` does the same for what the test handed to
