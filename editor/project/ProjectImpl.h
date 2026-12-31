@@ -42,6 +42,7 @@
 #include "physics/PlacementSettings.h"
 #include "Conector.h"
 #include "Generator.h"
+#include "ProjectNotices.h"
 #include "StreamMigrations.h"
 #include "asset/AssetMap.h"
 #include "io/ScopedFileLock.h"
@@ -336,6 +337,8 @@ namespace jasperengine::editor{
         bool skipWorkspaceTabs = false;
         // What project.yaml's load could not read: dropped issues gate its saves
         LoadReport projectLoadReport;
+        // What the developer is told once about a project of an older format (App::showProjectNotice)
+        ProjectNotices notices;
         // SHA-1 of project.yaml's text, with \n line endings, as this session last read or wrote it
         // (empty: neither yet)
         std::string projectFileSha1;

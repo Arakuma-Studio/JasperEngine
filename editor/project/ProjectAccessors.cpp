@@ -104,6 +104,7 @@ namespace jasperengine::editor{
     bool Project::takeSkipWorkspaceTabs() { const bool skip = impl->skipWorkspaceTabs; impl->skipWorkspaceTabs = false; return skip; }
     void Project::setReadOnlyAssets(bool readOnly) { impl->readOnlyAssets = readOnly; }
     const LoadReport& Project::getProjectLoadReport() const { return impl->projectLoadReport; }
+    ProjectNotices& Project::getNotices() { return impl->notices; }
     bool ProjectCook::isCookPassActive() const { return impl->cookPass.active; }
     void Project::setWatchFiles(bool watch) { impl->watchFiles = watch; }
     AssetIndex& Project::getAssetIndex() { return impl->assetIndex; }
