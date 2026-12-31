@@ -850,6 +850,7 @@ bool NavigationSystem::bake(Entity surface, NavBakeMode mode, std::string& error
     }
     nav::NavBakeOptions options;
     options.lane = bakeInBackground ? jobs::Lane::Background : jobs::Lane::Normal;
+    options.clockMs = bakeClockMs;
     state.bake = std::make_unique<nav::NavBake>(input, tiles, options);
     state.bakeMode = mode;
     state.bakeRemoved = std::move(removed);
@@ -984,6 +985,7 @@ bool NavigationSystem::startUpdate(Entity surface, std::string& error, nav::NavB
     }
     nav::NavBakeOptions options;
     options.lane = bakeInBackground ? jobs::Lane::Background : jobs::Lane::Normal;
+    options.clockMs = bakeClockMs;
     state.bake = std::make_unique<nav::NavBake>(input, tiles, options);
     state.bakeMode = NavBakeMode::DIRTY;
     state.bakeRemoved = std::move(removed);
@@ -1099,6 +1101,30 @@ const NavBakeResult* NavigationSystem::getLastBakeResult(Entity surface) {
             result.islands.resize(16);
     }
     return &result;
+}
+
+namespace {
+    // a script's Web Bake Budget; 0: none
+    float& scriptWebBakeBudget() {
+        static float milliseconds = 0.0f;
+        return milliseconds;
+    }
+}
+
+void NavigationSystem::setWebBakeBudget(float milliseconds) {
+    scriptWebBakeBudget() = std::isfinite(milliseconds) ? std::clamp(milliseconds, 0.5f, 50.0f) : 0.0f;
+}
+
+float NavigationSystem::getWebBakeBudget() {
+    return scriptWebBakeBudget() > 0.0f ? scriptWebBakeBudget() : nav::getSettings().webBakeBudgetMs;
+}
+
+void NavigationSystem::resetSession() {
+    scriptWebBakeBudget() = 0.0f;
+}
+
+void NavigationSystem::setBakeClock(std::function<double()> clockMs) {
+    bakeClockMs = std::move(clockMs);
 }
 
 void NavigationSystem::processBakes(double budgetMs) {
@@ -4731,7 +4757,7 @@ void NavigationSystem::update(double dt) {
         return;
     // time-sliced bakes (web without threads) within the frame budget (spec R23)
     if (isAnyBaking())
-        processBakes(nav::getSettings().webBakeBudgetMs);
+        processBakes(getWebBakeBudget());
     if (paused)
         return;
     // Transform-driven agents are drawn between their last two ticks
