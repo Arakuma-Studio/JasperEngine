@@ -76,8 +76,15 @@ namespace jasperengine{
         uint32_t nextHandle = 1;
         std::unique_ptr<JPH::CharacterVsCharacterCollisionSimple> characterVsCharacter;
         std::unique_ptr<ContactListener> listener;
-        // the inner bodies, read from Jolt's threads during a step (only changed between steps)
-        std::unordered_set<uint32_t> innerBodies;
+        // the ground that carries a character in the coming step, and the least up part of a contact
+        // normal it stands on
+        struct Carrier {
+            JPH::BodyID ground;
+            float minUp = 1.0f;
+        };
+        // the inner bodies, each with what carries its character, read from Jolt's threads during a
+        // step (only changed between steps)
+        std::unordered_map<uint32_t, Carrier> innerBodies;
         std::unordered_set<Entity> refusedWithRigidbody;
         std::vector<ControllerColliderHit> hitScratch;
         std::vector<uint32_t> handleScratch;
@@ -99,8 +106,14 @@ namespace jasperengine{
                    bool kinematic = false);
         int moveScripted(Entity entity, const Vector3& motion, Vector3* remaining, bool kinematic);
         void readGroundState(Runtime& runtime, CharacterControllerComponent& controller);
-        // standing on a kinematic body that takes it along (movingPlatforms)
-        bool carriedByKinematic(const Runtime& runtime, const CharacterControllerComponent& controller) const;
+        // standing on a kinematic or dynamic body that takes it along (movingPlatforms)
+        bool carriedByGround(const Runtime& runtime, const CharacterControllerComponent& controller) const;
+        // that ground stands still for the character's moves, the carry gives the character its
+        // velocity: a kinematic one, and a dynamic one without gravity that rises (a driven lift).
+        // Any other, a raft on waves or a platform on a spring, bears its weight and pushes as any body
+        bool groundStandsStill(Runtime& runtime) const;
+        // something over it that it would come against when its ground takes it up for a step
+        bool blockedAbove(const Runtime& runtime, float dt) const;
         // the contacts and the ground where it is, as a character that does not move
         void refreshAtRest(Runtime& runtime, CharacterControllerComponent& controller);
         // after the step: out of the way of the kinematic bodies that moved into it (pushedByKinematics)
@@ -124,7 +137,8 @@ namespace jasperengine{
 
         // Before each world step: characters made and removed as components come and go, are
         // enabled or disabled and their GameObjects (in)activated, a sharing Rigidbody refused
-        void preStep();
+        // (dt: the fixed step)
+        void preStep(float dt);
         // After each world step: moving platforms carry, the ground state follows what moved,
         // root motion moves (dt: the fixed step)
         void postStep(float dt);
@@ -150,6 +164,10 @@ namespace jasperengine{
         void clear();
 
         bool isInnerBody(const JPH::BodyID& body) const;
+        // a contact under the feet of the character with that inner body, on the ground that carries it
+        // (up: of the normal towards the character). It is reported but does not push: the character
+        // follows the ground after the step, and its inner body held a rising lift back until then
+        bool isCarriedContact(const JPH::BodyID& inner, const JPH::BodyID& ground, float up) const;
         // The colliders the controller's capsule touches or comes within `grow` of, triggers
         // included, as (body GameObject, combined collider index) (docs/specs/physics-gameplay-volumes.md
         // R7, R16); false without a character

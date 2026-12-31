@@ -66,6 +66,7 @@ namespace jasperengine {
         int getSystemMemorySize() override;
         NetworkReachability getInternetReachability() override;
         float getScreenDpi() override;
+        float getUIScale() override;
         float getRefreshRate() override;
         void applyFramePacing(const FramePacing& pacing) override;
         int getMaxSwapInterval() override;
