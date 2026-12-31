@@ -14,6 +14,7 @@
 
 #include "Engine.h"
 #include "Project.h"
+#include "command/type/SetAssetMetaCmd.h"
 #include "io/AssetIOService.h"
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
@@ -1552,6 +1553,39 @@ TEST(TextureCookQueue, ATerrainMapBeingEditedKeepsItsPixels){
     empty.close();
     EXPECT_NE(newer.key, older.key);
     EXPECT_EQ(newer.key, fresh.key);
+
+    // Max Size, the format and the project's Texture Strategy are for the cook: what a stroke edits, and
+    // the editor writes back to the file, is the file's own size, depth and channels
+    std::vector<unsigned char> heights(side * side * 2);
+    for (size_t i = 0; i < heights.size(); i++) heights[i] = static_cast<unsigned char>(i * 37 + i / 251);
+    ASSERT_TRUE(writeGray16Png(file, side, side, heights.data(), heights.size()));
+    const std::string blendPath = "terrain_maps/terrain_edit_1_2_blend_1.png";
+    std::vector<unsigned char> weights(side * side * 4);
+    for (size_t i = 0; i < weights.size(); i++) weights[i] = static_cast<unsigned char>(i * 53 + i / 257);
+    ASSERT_TRUE(writePng(root / "assets" / blendPath, side, side, 4, weights.data(), side * 4));
+    TextureImportSettings small;
+    small.maxSize = 32;
+    small.alphaSource = TextureAlphaSource::None;
+    small.type = TextureImportType::Normal;
+    small.flipGreen = true;
+    const TextureStrategy strategy = Engine::getTextureStrategy();
+    Engine::setTextureStrategy(TextureStrategy::RESIZE);
+    for (const std::string& path : {mapPath, blendPath}){
+        SCOPED_TRACE(path);
+        const std::vector<unsigned char>& stored = path == mapPath ? heights : weights;
+        SetAssetMetaCmd meta(project.get(), "assets/" + path, TextureImportSettings::metaKey, small.serialize());
+        ASSERT_TRUE(meta.execute());
+        paths[0] = path;
+        TextureDataPool::remove(id);
+        ASSERT_EQ(TextureDataPool::loadFromFile(id, paths, 1).state, ResourceLoadState::Finished);
+        TextureData& loaded = TextureDataPool::get(id)->at(0);
+        EXPECT_EQ(loaded.getWidth(), side);
+        EXPECT_EQ(loaded.getHeight(), side);
+        EXPECT_EQ(loaded.getColorFormat(), path == mapPath ? ColorFormat::RED16 : ColorFormat::RGBA);
+        ASSERT_EQ(loaded.getSize(), stored.size());
+        EXPECT_EQ(std::memcmp(loaded.getData(), stored.data(), stored.size()), 0);
+    }
+    Engine::setTextureStrategy(strategy);
 
     queue.attach(nullptr);
     TextureDataPool::remove(id);
