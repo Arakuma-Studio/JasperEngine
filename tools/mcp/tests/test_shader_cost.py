@@ -266,12 +266,10 @@ async def test_compare_reply_and_committed(ed: Editor):
     for args in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "first"]):
         done = await asyncio.to_thread(subprocess.run, git + args, capture_output=True, text=True)
         ed.check_eq(done.returncode, 0, f"git {args}: {done.stderr}")
+    await ed.call("tool_groups", enable=["vcs"])
+    ed.check_eq((await ed.call("get_vcs_status", refresh=True)).get("state"), "active", "after git init")
     await written(ed, "Kept", stripes(WAVE))
-    for _ in range(60):   # version control is looked for in the background
-        reply = await ed.call_raw("analyze_shader", {"shader": "shaders/Kept", "compare_to": "committed", "view": "none"}, timeout=600)
-        if not reply.is_error:
-            break
-        await asyncio.sleep(1.0)
+    reply = await ed.call_raw("analyze_shader", {"shader": "shaders/Kept", "compare_to": "committed", "view": "none"}, timeout=600)
     ed.check(reply.text.startswith("review:") and "view none" in reply.text, f"cheaper than the commit, not looked at: {reply.text[:400]}")
     ed.check("not time" in reply.text and reply.value["next"] in reply.text, "an estimate, and the next step")
     seen = await ed.call_raw("analyze_shader", {"shader": "shaders/Kept", "compare_to": reply.value["before_snapshot"]}, timeout=600)
@@ -283,6 +281,7 @@ async def test_compare_in_a_scene(ed: Editor):
     await ed.call("write_file", path="shaders/Seen.vert", content=VERT, timeout=300)
     await written(ed, "Seen", stripes(LONG_WAVE))
     scene = (await ed.call("create_scene", name="Seen", type="3D"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[0, 0, 5], select=False)
     cube = (await ed.call("create_entity", scene=scene, type="cube", name="Cube", select=False))["entity_id"]
     await ed.call("set_properties", scene=scene, entity=cube, values={"mesh": {"customShader": "shaders/Seen"}})
     snapshot = (await ed.call("analyze_shader", scene=scene, entity=cube))["shaders"][0]["snapshot"]

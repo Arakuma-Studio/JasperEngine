@@ -336,7 +336,7 @@ ShaderData editor::ShaderBuilder::compileShader(ShaderKey shaderKey, Project* pr
     if (customId != 0 && !ShaderPool::isLibraryCustomShader(customId)) {
         std::string setupError;
         const std::string customShader = ShaderPool::getCustomShaderName(customId);
-        if (!project && !ShaderReference::isLibrary(customShader) && !ShaderReference::isBuiltin(customShader)) {
+        if (!project && !sources && !ShaderReference::isLibrary(customShader) && !ShaderReference::isBuiltin(customShader)) {
             setupError = "Custom shader " + customShader + " needs its project: open the project (check_shader compiles its "
                          "shaders for any backend)";
         } else {

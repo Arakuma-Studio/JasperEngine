@@ -928,6 +928,13 @@ std::shared_ptr<ShaderComparison> ShaderComparison::start(Project* project, cons
         return comparison;
     };
     if (request.shaders.empty()) return refuse("There is no shader to compare.");
+    // one asked for by name has no material: it blends as its manifest says, as the preview draws it
+    for (ShaderKey& key : d.request.shaders) {
+        const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
+        const std::vector<std::string> features = ShaderReference::getFeatures(name);
+        if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || sourceOf(key) != ShaderSource::Project || std::any_of(features.begin(), features.end(), ShaderReference::isBlendDefine)) continue;
+        key = ShaderPool::getShaderKey(ShaderType::MESH, ShaderPool::getPropertiesFromKey(key), ShaderPool::registerCustomShader(ShaderReference::getColorVariantReference(name, {}, MaterialBlendMode::AUTO)));
+    }
     const std::string base = shaderBase(request.shaders.front());
     for (ShaderKey key : request.shaders) {
         if (sourceOf(key) != ShaderSource::Project)

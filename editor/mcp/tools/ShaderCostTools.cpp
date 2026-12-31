@@ -446,7 +446,8 @@ void finishCompare(McpJob& job, Project* project, const ShaderCompareReport& rep
     data["next"] = compareNext(project, report);
     std::vector<ToolImage> images(1);
     if (comparePicture(report, images.front())) job.setImages(std::move(images));
-    job.succeed(verdictText(report) + "\nEstimated cycles, not time.\n" + data["next"].get<std::string>(), std::move(data));
+    const std::string text = verdictText(report) + "\nEstimated cycles, not time.\n" + data["next"].get<std::string>();
+    job.succeed(text, std::move(data));
 }
 
 void startCompare(const CallPtr& call, Project* project, const ShaderTargets& targets, uint32_t sceneId) {
