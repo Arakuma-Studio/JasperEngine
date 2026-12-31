@@ -978,6 +978,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
+    ${EDITOR_DIR}/shadercost/DeviceCompare.cpp
+    ${EDITOR_DIR}/shadercost/DeviceTiming.cpp
     ${EDITOR_DIR}/shadercost/HalfPrecision.cpp
     ${EDITOR_DIR}/shadercost/HalfPrecisionProbe.cpp
     ${EDITOR_DIR}/shadercost/ImageCompare.cpp
@@ -1014,6 +1016,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/DeviceList.cpp
     ${EDITOR_DIR}/platform/DeviceCommands.cpp
     ${EDITOR_DIR}/platform/DeviceConsole.cpp
+    ${EDITOR_DIR}/platform/DeviceGpu.cpp
     ${EDITOR_DIR}/platform/DeviceRecords.cpp
     ${EDITOR_DIR}/platform/DeviceLogPump.cpp
     ${EDITOR_DIR}/platform/DeviceRunner.cpp

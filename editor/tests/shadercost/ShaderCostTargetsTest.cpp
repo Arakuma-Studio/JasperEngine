@@ -34,6 +34,7 @@
 #include <fstream>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ShaderCostTargetsTest_cpp {
@@ -525,6 +526,32 @@ TEST_F(ShaderCostTargets, ForkIsOneUndoStep) {
     command->undo();
     for (Entity entity : {first, second}) EXPECT_EQ(open->scene->getComponent<MeshComponent>(entity).customShader, "");
     EXPECT_FALSE(fs::exists(dir.path() / "shaders" / "Crate.frag"));
+}
+
+// A material linked to a .material file is written there by the caller, for every GameObject of the row: by the undo
+// too, which deletes the copy the file would go on naming, and by the redo
+TEST_F(ShaderCostTargets, ForkTellsOfItsMaterialsOnUndoToo) {
+    const Entity water = addMesh({kTexture});
+    const Entity pond = addMesh({kTexture});
+    for (Entity entity : {water, pond}) open->scene->getComponent<MeshComponent>(entity).submeshes[0].material.shader = "library:toon";
+    const ShaderTargets targets = sceneShaders(&project, open);
+    std::vector<std::pair<Entity, std::string>> written;
+    const auto changed = [&](const ForkTarget::Use& use) {
+        written.emplace_back(use.entity, open->scene->getComponent<MeshComponent>(use.entity).submeshes[use.submesh].material.shader);
+    };
+    const auto told = [&written](const std::vector<std::pair<Entity, std::string>>& expected) {
+        std::sort(written.begin(), written.end());
+        EXPECT_EQ(written, expected);
+        written.clear();
+    };
+    std::unique_ptr<ForkShaderCmd> command = forkCommand(&project, open, forkTarget(open, *drawnBy(targets, water)), "shaders", "Ink", false, changed);
+    ASSERT_NE(command, nullptr);
+    ASSERT_TRUE(command->execute());
+    told({{water, "shaders/Ink"}, {pond, "shaders/Ink"}});
+    command->undo();
+    told({{water, "library:toon"}, {pond, "library:toon"}});
+    ASSERT_TRUE(command->execute());
+    told({{water, "shaders/Ink"}, {pond, "shaders/Ink"}});
 }
 
 }

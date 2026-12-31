@@ -12,6 +12,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -46,8 +47,10 @@ namespace jasperengine::editor::shadercost {
     ForkTarget forkTarget(SceneProject* scene, const DrawnShader& drawn);
 
     // Writes the copy into `directory` (project-relative) and points every use at it, as one step. nullptr for None or
-    // without a use. A material linked to a .material file has to be written there by the caller, as the Inspector does.
+    // without a use. `materialChanged`: called for each submesh whose material names another shader now, by the step, its
+    // undo and its redo: a material linked to a .material file has to be written there each time, as the Inspector does.
     std::unique_ptr<ForkShaderCmd> forkCommand(Project* project, SceneProject* scene, const ForkTarget& target, const std::filesystem::path& directory,
-                                               const std::string& name, bool forkIncludes);
+                                               const std::string& name, bool forkIncludes,
+                                               const std::function<void(const ForkTarget::Use&)>& materialChanged = nullptr);
 
 }
