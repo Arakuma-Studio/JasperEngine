@@ -127,6 +127,50 @@ namespace {
 
 }
 
+// A dash of 40 m/s (0.67 m a frame at 60 fps, 1.33 m at 30 fps, over the 1 m of Teleport Distance) swings the
+// chain at every frame rate; 90 m/s resets it at every one.
+TEST(SpringBones, AFastRootSwingsAlikeAtAnyFrameRate){
+    // the tail along +X, dashing along +Z for a second: a whole number of frames at every rate below
+    auto dash = [](float fps, float speed, int& steps){
+        SpringChainSim sim;
+        sim.build(straightParents(4));
+        SpringBonePose pose = straightPose(4);
+        sim.setAnimated(pose);
+        sim.advance(0.0f, loose(), {}, 1.0f, Vector3(0, 0, 0));
+        steps = 0;
+        for (int i = 1; i <= (int)fps; i++){
+            pose.localPosition[0].z = speed * (float)i / fps;
+            sim.setAnimated(pose);
+            steps += sim.advance(1.0f / fps, loose(), {}, 1.0f, Vector3(0, 0, 0));
+        }
+        return maxDeflection(sim);
+    };
+    int steps = 0;
+    const float reference = dash(60.0f, 40.0f, steps);
+    EXPECT_GE(steps, 59);
+    EXPECT_GT(reference, 30.0f) << "the tail trails the dash";
+    for (const float fps : {15.0f, 20.0f, 30.0f, 45.0f, 144.0f}){
+        const float deflection = dash(fps, 40.0f, steps);
+        EXPECT_GE(steps, 55) << fps << " fps: the chain was reset";
+        // (45 and 144 fps show a blend of two steps)
+        EXPECT_NEAR(deflection, reference, 60.0f / fps == std::floor(60.0f / fps) ? 2.0f : 5.0f) << fps << " fps";
+    }
+    for (const float fps : {15.0f, 30.0f, 60.0f}){
+        EXPECT_EQ(dash(fps, 90.0f, steps), 0.0f) << fps << " fps";
+        EXPECT_EQ(steps, 0) << fps << " fps: a jump of 1.5 m in 1/60 s is a teleport";
+    }
+    // a jump is judged as at 60 fps on a faster screen: 0.9 m in one frame is none at 144 fps
+    SpringChainSim sim;
+    sim.build(straightParents(4));
+    SpringBonePose pose = straightPose(4);
+    sim.setAnimated(pose);
+    sim.advance(0.0f, loose(), {}, 1.0f, Vector3(0, 0, 0));
+    pose.localPosition[0].z = 0.9f;
+    sim.setAnimated(pose);
+    sim.advance(1.0f / 144.0f, loose(), {}, 1.0f, Vector3(0, 0, 0));
+    EXPECT_GT(maxDeflection(sim), 1.0f);
+}
+
 TEST(SpringBones, KernelIsDeterministic){
     const float frames[] = {1.0f / 60.0f, 1.0f / 30.0f, 1.0f / 144.0f, 0.05f, 1.0f / 90.0f};
     auto run = [&](){

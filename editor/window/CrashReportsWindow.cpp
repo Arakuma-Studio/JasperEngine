@@ -32,11 +32,11 @@ namespace fs = std::filesystem;
 
 namespace {
 
-    const char* const kCrashReportKinds[] = {"crash", "hang", "abnormal_exit", "user"};
-    const char* const kCrashReportKindLabels[] = {"Crash", "Hang", "Abnormal Exit", "User"};
+    const char* const kCrashReportKinds[] = {"crash", "hang", "abnormal_exit", "user", "anr"};
+    const char* const kCrashReportKindLabels[] = {"Crash", "Hang", "Abnormal Exit", "User", "ANR"};
 
     const char* crashKindLabel(const std::string& kind) {
-        for (size_t i = 0; i < 4; i++) {
+        for (size_t i = 0; i < 5; i++) {
             if (kind == kCrashReportKinds[i]) return kCrashReportKindLabels[i];
         }
         return kind.c_str();
@@ -62,7 +62,7 @@ namespace {
         return lower(text).find(lower(needle)) != std::string::npos;
     }
 
-    // what the Report tab shows: crash.txt, the newest hang report, user.txt, or the session marker
+    // what the Report tab shows: crash.txt, the newest hang report, user.txt, anr.txt, or the session marker
     fs::path crashPrimaryFile(const diag::crash::ReportInfo& report) {
         if (report.kind == "user") return report.folder / "user.txt";
         return EditorDiagnostics::primaryFile(report);
@@ -127,7 +127,7 @@ const diag::crash::ReportInfo* CrashReportsWindow::selectedReport() const {
 std::vector<CrashReportsWindow::Row> CrashReportsWindow::rows() const {
     std::vector<Row> out;
     auto kindShownFor = [&](const std::string& kind) {
-        for (size_t i = 0; i < 4; i++) {
+        for (size_t i = 0; i < 5; i++) {
             if (kind == kCrashReportKinds[i]) return kindShown[i];
         }
         return true;
@@ -274,7 +274,7 @@ void CrashReportsWindow::drawToolbar() {
     if (ImGui::Button(kinds)) ImGui::OpenPopup("##crash_reports_kinds");
     ImGui::SetItemTooltip(someHidden ? "The kinds of report listed: some are left out" : "The kinds of report listed");
     if (ImGui::BeginPopup("##crash_reports_kinds")) {
-        for (size_t i = 0; i < 4; i++) ImGui::Checkbox(kCrashReportKindLabels[i], &kindShown[i]);
+        for (size_t i = 0; i < 5; i++) ImGui::Checkbox(kCrashReportKindLabels[i], &kindShown[i]);
         ImGui::EndPopup();
     }
     const float refreshWidth = textfit::buttonWidth("Refresh") + ImGui::GetStyle().ItemSpacing.x;

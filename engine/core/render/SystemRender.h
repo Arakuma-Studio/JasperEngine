@@ -40,6 +40,9 @@ namespace jasperengine{
         bool msaaRGBA16F = false, msaaR16F = false;
         // the largest side of a 2D texture (0: unknown)
         int maxTextureSize2D = 0;
+        // 16-bit height maps have no format that is both exact and filtered (GLES3 and WebGL2 without
+        // OES_texture_float_linear): a terrain's vertex shader interpolates their texels itself
+        bool unfilteredHeights = false;
     };
 
     // the kinds of GPU objects, each in a pool of its own (Engine::GpuResourceLimits)
