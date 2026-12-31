@@ -330,15 +330,30 @@ milliseconds: say so when you report them.
    `next` is the one step to take, or says to stop because the shader is not the problem.
 3. **Fork** the engine's or a library shader (`next` has the `fork_shader` arguments); first turn off
    the features and maps the material does not need.
-4. **Change one thing**, then analyze the fork again. Keep the change only if `cycles` on `main_gpu`
-   fell and no other GPU got worse; compare `cycles` only between results with the same `basis`.
-   Look at it too (`screenshot` before and after): a cheaper shader that looks different is not done.
-5. **Stop** after three changes without a gain, and report the cycles before and after per GPU.
+   Analyze the fork before you change it: its row has a `snapshot` id, the version to beat.
+4. **Change one thing**, then `analyze_shader` with the fork and `compare_to` that `snapshot`
+   (`engine` is what the fork was copied from, `committed` the version control's version). It measures
+   both, draws both in the same state and returns a `verdict` with `reasons`.
+5. **Keep or undo**, as `next` says: `keep` stays and its `snapshot` is the next one to beat; `revert`
+   goes back with the `undo` or `restore_shader` call in `next`; `review` is for the user to decide.
+6. **Stop** after three changes without a gain. Report the cycles before and after per GPU, the
+   verdict, and that cycles are an estimate.
+
+How `compare_to` looks:
+
+- `view: preview` (the default for a mesh shader): a sphere and a quad under two lightings at three
+  times, with the material's values and with random ones. `view: scene`: the Game camera of the open
+  scene, for UI, points, lines, sky and post-processing shaders, and for what only the scene shows.
+  The worst view decides.
+- `tolerance: identical` (default) allows one step of 255 per channel; `similar` allows a difference
+  nobody sees flipping between the two.
+- `precision: emulated`: the comparison also drew the new version with its `mediump` maths rounded to
+  16 bits. `unverified`: it could not, so the verdict is never `keep`.
 
 - `basis: "total"`: the tool could not bound the longest path (a loop with a variable count), so the
   number adds up all the code. `null` is unknown, never zero.
-- `mediump` is a gain only when the cycles fall. A desktop GPU runs it at 32 bits, so the editor
-  cannot show the precision a phone loses.
+- `mediump` is a gain only when the cycles fall. A desktop GPU runs it at 32 bits, so a screenshot
+  cannot show the precision a phone loses: `compare_to` does.
 - **The tool is missing**: each user installs it, under Arm's licence. Ask the user to read and
   accept the licence, and wait for a yes before you run any of the steps the error lists. Never accept
   it for them.

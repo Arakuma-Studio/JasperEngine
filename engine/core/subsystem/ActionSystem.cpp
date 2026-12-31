@@ -505,7 +505,7 @@ void ActionSystem::animationUpdate(double dt, Entity entity, ActionComponent& ac
 
     if (actionsPassed || durationPassed) {
         if (!anim->loop) {
-            animationApplyEnd(*parent, *anim, durationPassed);
+            animationApplyEnd(*anim, parent->timecount);
             animationEndingNaturally = true;
             actionStop(entity);
             animationEndingNaturally = false;
@@ -539,20 +539,24 @@ void ActionSystem::animationUpdate(double dt, Entity entity, ActionComponent& ac
     }
 }
 
-// A clip that ends in this update stops its tracks before the all-actions pass samples them
-// at the end, so the last keys would be missed by up to a frame (at low frame rates, visibly).
-// Sample every running keyframe track once at the clip's end: the pose blend of this update
-// then writes the final values. A track is sampled at the time animationUpdate gives it on
-// every other frame (an explicit frame duration does not cut it there either), so a frame
-// shorter than its keys does not jump back to its frame's end on the last update.
-void ActionSystem::animationApplyEnd(ActionComponent& action, AnimationComponent& animcomp, bool durationPassed){
-    float endTime = action.timecount;
-    if (durationPassed){
-        // the duration is clip time: timecount already runs at the action's speed
-        endTime = std::min(endTime, animcomp.duration);
+// A clip that ends in this update stops its actions before the all-actions pass samples them at
+// the end, so the last keys would be missed by up to a frame (at low frame rates, visibly), and a
+// Step key there would never show. Sample every running keyframe track, tween and nested clip once
+// at the clip's end: the pose blend of this update then writes the final values.
+// kLoopEndTolerance can end the clip, or count a frame as passed, a hair early: that samples the
+// duration or the frame's end, not the time just before it. Past its frame's end an action is
+// sampled at the time animationUpdate gives it on every other frame (an explicit frame duration
+// does not cut it there either), so a frame shorter than its keys does not jump back to its
+// frame's end on the last update.
+void ActionSystem::animationApplyEnd(const AnimationComponent& animcomp, float time, int depth){
+    if (depth > 8){
+        return; // nested clips can form a cycle (getDuration)
     }
-    // the tracks' onStop callbacks are user code that may edit the frames
-    std::vector<ActionFrame> frames = animcomp.actions;
+    // the duration is clip time: timecount already runs at the action's speed
+    const bool durationPassed = animcomp.duration >= 0 && time + kLoopEndTolerance >= animcomp.duration;
+    const float endTime = durationPassed ? animcomp.duration : time;
+    // the actions' onStop callbacks are user code that may edit the frames
+    const std::vector<ActionFrame> frames = animcomp.actions;
 
     for (const ActionFrame& frame : frames){
         Entity child = frame.action;
@@ -560,15 +564,36 @@ void ActionSystem::animationApplyEnd(ActionComponent& action, AnimationComponent
             continue;
         }
         ActionComponent* childAction = scene->findComponent<ActionComponent>(child);
-        if (!childAction || childAction->state != ActionState::Running || !scene->findComponent<KeyframeTracksComponent>(child)){
+        if (!childAction || childAction->state != ActionState::Running || childAction->speed <= 0){
             continue;
         }
+        const KeyframeTracksComponent* tracks = scene->findComponent<KeyframeTracksComponent>(child);
+        const TweenComponent* tween = scene->findComponent<TweenComponent>(child);
+        const AnimationComponent* nested = scene->findComponent<AnimationComponent>(child);
+        // a loop that ends with the clip would start over: a tween and a nested clip keep the value they have
+        if (!tracks && !(tween && !tween->loop) && !(nested && !nested->loop)){
+            continue;
+        }
+
         float timeDiff = endTime - frame.startTime;
-        if (timeDiff < 0 || childAction->speed <= 0){
+        if (tracks && tracks->loop){
+            // as above: not moved on to the end
+            timeDiff = std::min(time, endTime) - frame.startTime;
+        }else{
+            const float frameDuration = getFrameDuration(frame) / childAction->speed;
+            if (timeDiff > frameDuration - kLoopEndTolerance){
+                timeDiff = std::max(timeDiff, frameDuration);
+            }
+        }
+        if (timeDiff < 0){
             continue;
         }
         childAction->timecount = childAction->phase + timeDiff * childAction->speed;
-        processRunningAction(0, child, *childAction);
+        if (nested){
+            animationApplyEnd(*nested, childAction->timecount, depth + 1);
+        }else{
+            processRunningAction(0, child, *childAction);
+        }
     }
 }
 

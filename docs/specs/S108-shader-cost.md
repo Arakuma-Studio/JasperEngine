@@ -358,14 +358,28 @@ it from Arm; the editor does everything around that.
   - `scene`: the Game camera with the object's real textures, at a paused frame.
   - The worst view decides, never the average. The random seed changes per run and is reported, so a
     rewrite cannot be tuned to known views.
-- **R31 "Looks the same".** Calibrated in phase 2 on engine scenes; starting values:
+- **R31 "Looks the same".** Calibrated on engine scenes (below):
 
   | Tolerance | Passes when |
   |---|---|
   | `identical` | Largest channel difference ≤ 1/255, or ≤ the measured noise |
-  | `similar` | Mean FLIP ≤ max(0.01, 2x noise), with limits on the 99th percentile and the peak |
+  | `similar` | FLIP: mean ≤ 0.05, 99th percentile ≤ 0.10 and peak ≤ 0.20, each or ≤ 2x its noise |
 
   NaN or infinity always fails. A peak limit exists because a mean hides a small broken area.
+
+  How the `similar` limits were set: the default material of five fixture scenes (`lighting/room`,
+  `lighting/bench`, `atmosphere`, `pbr-extended-export` Lobes, `physics-placement` Room) was forked
+  and changed at its output, then compared in `scene` and in `preview` (not every change in every
+  scene). The range over the worst views:
+
+  | Change | Mean | 99th percentile | Peak |
+  |---|---|---|---|
+  | Not seen: 1% darker, gamma 1.01, 7 bits, dither of 1.5/255 | ≤ 0.046 | ≤ 0.080 | ≤ 0.114 |
+  | Seen: 5% darker | ≥ 0.022 | ≥ 0.122 | ≥ 0.140 |
+  | Seen: gamma 1.1, 4 bits per channel | ≥ 0.046 | ≥ 0.130 | ≥ 0.157 |
+  | Seen: a hole in 0.25% of the pixels | ≥ 0.001 | ≥ 0.000 | ≥ 0.840 |
+
+  Which changes a person sees is a judgement, not a study with people. Only the peak finds the hole.
 - **R32 Not worse elsewhere.** Every GPU of the project is measured. Worse means a cost over 1%
   higher, new spill, or lower occupancy.
 - **R33 Precision guard.** A desktop GPU runs `mediump` as 32-bit [I], so a precision cut can look
@@ -610,7 +624,22 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 - **R15:** a list set to exactly the defaults is stored as no key, so the project keeps following them.
 - **R21, R56:** a tooltip cannot be clicked, so the setup opens from an entry of the shader picker's list,
   "Set Up Shader Cost...", that shows only while malioc is missing. Its tooltip says what it enables.
-- **R22:** until the snapshots and comparisons of R27 and R28 exist, `analyze_shader` returns no `snapshot` and
-  has no `compare_to`, `view` or `tolerance`.
 - **R22:** every analysis is a job from the start. The call answers with its result when it ends within 50
   seconds, else with the job.
+- **R22, R34:** a tool of its own, `restore_shader`, puts a snapshot back: `analyze_shader` stays read-only, and
+  an edit that is no undo step of the editor has no other way back.
+- **R27:** only the project's shaders get a snapshot: `engine` names the others' source. An analysis keeps the
+  ones of the shaders it returns. The same sources have one id, and measuring them again makes them the newest.
+- **R28:** `view` defaults to `preview` for a mesh shader and to `scene` for the others, which have no sphere or
+  quad. A UI effect compares with `none` only. A shader drawn as more than 8 variants is compared by GameObject.
+- **R29:** `scene` draws the older version under the shader's own name for some frames. Only drawing sees it
+  (`ShaderManifests::DrawnScope`): shader lists, exports, `check_shader` and the Inspector read the files. The
+  Project window starts no thumbnail meanwhile: it would keep the older version's on disk. Shader time stands still
+  in the whole editor for those frames.
+- **R30:** when the preview draws another variant than the one measured, the verdict is at most `review`. A view
+  that shows nothing of the shader ends the comparison: two empty pictures are always the same.
+- **R31:** `scene` draws into 8 bits, as the game does, so a NaN is seen in `preview` only.
+- **R33:** the rounding is bit maths written into the SPIR-V, not `OpQuantizeToF16`: SPIRV-Cross translates that
+  one to `packHalf2x16`, which GLSL 4.1 does not have, and does not translate it for HLSL. A small draw with a
+  known answer checks it on the editor's own GPU before a comparison believes it. With any reduced precision in
+  the new version both versions are drawn at 16 bits and compared with each other.

@@ -29,11 +29,12 @@
 #   --gamepad           TAP_AFTER seconds after the launch, and not before the ready line, three controllers
 #                       are plugged in one after the other, each moves every stick, trigger and d-pad
 #                       direction and is unplugged with a button held (tools/android-gamepad.sh)
-#   --relaunch          once the expected lines are in, change the font scale: Android relaunches
-#                       the activity in the same process (the manifest does not handle fontScale),
-#                       and the engine starts again in it. The run then needs a new view (the
+#   --relaunch          once the expected lines are in, turn on bold text: Android relaunches
+#                       the activity in the same process (the manifest does not handle
+#                       font_weight_adjustment, it does handle fontScale), and the engine starts
+#                       again in it. The run then needs a new view (the
 #                       engine's 'Graphics:' line), the process still running and no crash; the
-#                       font scale is restored after. The screenshot is the one before it: the
+#                       setting is restored after. The screenshot is the one before it: the
 #                       relaunched scene is still loading after the new view.
 #   --rotation-check    CppCube only: after any task relaunches, turn to both landscapes and
 #                       back to portrait. Each turn needs Android, the engine and the running
@@ -1172,8 +1173,8 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             if [[ "$RELAUNCH" == 1 && -z "$crashes" ]]; then
                 views="$(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true)"
                 pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
-                log "relaunching the activity in the same process (font scale 1.15)"
-                adb shell settings put system font_scale 1.15
+                log "relaunching the activity in the same process (bold text)"
+                adb shell settings put secure font_weight_adjustment 300
                 start=$SECONDS
                 while true; do
                     sleep 2
@@ -1186,7 +1187,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 done
                 # frames of the new instance before the checks
                 [[ -z "$crashes" ]] && sleep 10
-                adb shell settings put system font_scale 1.0
+                adb shell settings put secure font_weight_adjustment 0
                 after="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
                 if (( $(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true) <= views )); then
                     relaunched="MISSING      a new view after the relaunch (I/JasperEngine: Graphics:)"

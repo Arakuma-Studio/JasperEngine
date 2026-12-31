@@ -161,10 +161,13 @@ Inside the repository, follow `SplineSystem` for jobs, `bake_navigation` (`Navig
   (deterministic sine, cosine and arccosine from F2), no `-ffast-math`, `-ffp-contract=off` on the
   file. `std::sqrt` is allowed: IEEE exact.
 - **R3. Jobs.** Each cell that enters the ring is a `jobs::submit` on `Lane::Background`
-  (`"foliage-detail-cell"`). The main thread copies the cell's texels, submits nearest cells first,
-  and polls `Task::isReady`. It does not use `postToMain` (`MainThreadQueue` doesn't drain while
-  paused, `MainThreadQueue.h:16-18`). Without a job system (`!jobs::hasSystem()`) a cell runs inline, as
-  in `SplineSystem`. In-flight jobs per Terrain are capped: 32 desktop, 8 mobile, 4 web.
+  (`"foliage-detail-cell"`). The main thread copies the cell's texels, submits the
+  missing cells of every layer in one order (what the camera sees, then what is in reach now or where
+  its motion takes it in the next second, then the rest; nearest first within each), and polls
+  `Task::isReady`. It does not use `postToMain` (`MainThreadQueue` doesn't drain while paused,
+  `MainThreadQueue.h:16-18`). Without a job system (`!jobs::hasSystem()`) a cell runs inline, as
+  in `SplineSystem`. In-flight jobs per Terrain are capped: 32 desktop, 8 mobile, 4 web,
+  by the platform whose quality is in effect (the Game view's simulated one).
 - **R4. Zero workers.** With 0 workers (`JE_JOB_WORKERS=0`, single-thread web) nothing blocks.
   Placement runs from the pump's Background budget, one cell per job so the pump can stop between
   cells, and completes over later frames. The result equals the threaded result (R2).
@@ -217,8 +220,8 @@ Inside the repository, follow `SplineSystem` for jobs, `bake_navigation` (`Navig
 - **R14. Cells.** Trees are grouped in 32-unit cells of terrain-local space. A cell within Tree Distance
   plus one cell holds a CPU array of `FoliageInstance`, sorted by prototype. A cell whose mesh band is
   in range also has one GPU vertex buffer of that array, with one sub-range per prototype, bound by
-  offset. Creating or updating these buffers is capped per frame (16 desktop, 4 mobile and web). Farther
-  cells cost only their stored records.
+  offset. Arrays and buffers are made in R3's order. Creating or updating these buffers is capped per
+  frame (16 desktop, 4 mobile and web). Farther cells cost only their stored records.
 - **R15. Per-cell culling and LOD.** Each view tests cell AABBs, nearest first. For each visible cell
   and prototype, the system selects bands from the cell's nearest and farthest points: mesh LOD *n*,
   impostor, or both in the fade band. All instances of the cell in that band draw with that LOD. Mesh
@@ -447,8 +450,8 @@ decal apply, and these bindings are what T5 adds for these two tools.
   longer matches the mesh file). It runs as a job with progress; the scene stays usable. Field changes
   are one undo step; the files stay on disk.
 - **R50. Stats.** A Stats foldout on both tools, updated at 2 Hz: instance count (total, resident,
-  visible), draws, cells, estimated memory (CPU and GPU, per the R42 records), pending cells, with an
-  Estimate For combo (Desktop, Mobile, Web) that shows the counts for that tier's scales against R40's
+  visible), draws, cells, estimated memory (CPU and GPU, per the R42 records), pending cells (every
+  one that waits for a job, an array or a buffer), with an Estimate For combo (Desktop, Mobile, Web) that shows the counts for that tier's scales against R40's
   budgets, in warning colours when over.
 - **R51. Scene overlay.** A Show Density toggle draws the selected layer's density as a heat map on the
   terrain, and Paint Trees shows tree density per cell with T1's overlay mechanism. It adds no pass

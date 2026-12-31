@@ -373,6 +373,10 @@ namespace jasperengine::editor {
         // (main thread, the asset index ready); "" when nothing excluded is used
         std::string excludedReference() const;
         void warnExcludedLuaRequires(const fs::path& luaRoot);
+        // the export is for the web, Android or iOS, which keep only data:// (a source export: its backends can be)
+        bool shipsWherePlainFilesAreLost() const;
+        // W-LUA-FILE-LOST: the shipped scripts that write a file outside data:// with Lua's io, in such an export
+        void warnLuaFileWrites();
         // the build's note of the plugins/native data files copyLua() left out (below the Lua root), and a
         // W-NATIVE-PLUGIN-DATA for each that a shipped script names in a string
         void notePluginData(const std::vector<std::string>& files);

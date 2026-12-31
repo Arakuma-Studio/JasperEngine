@@ -53,6 +53,7 @@
 #include "util/Util.h"
 #include <regex>
 #include "util/NativeExportAndroid.h"
+#include "ProjectNotices.h"
 #include "platform/AndroidPackager.h"
 #include "platform/AndroidIcons.h"
 #include "util/NativePlugins.h"
@@ -122,6 +123,7 @@
 #include "sprite/SpriteSheetSources.h"
 #include "asset/DepEdge.h"
 #include "export/LeftOutReferences.h"
+#include "export/LuaFileWrites.h"
 #include "serialization/CookedScene.h"
 #include "asset/ImportedAssets.h"
 #include "sprite/SpriteSheetPool.h"
@@ -1290,6 +1292,7 @@ bool editor::Exporter::prepareBuildProfile() {
     nativePlugins.reset();
     if (!prepareBuildProfileSettings()) return false;
     if (!prepareNativePlugins()) return false;
+    if (project && nativePluginsPlatform() == "web") project->getNotices().raise(*project, "microphone-voice-processing");
     prepareAndroidMinSdk();
     // a build that uses the folder (a profile with an identifier of its own has another)
     if (const std::string notice = saveFolderNotice(*settings); savesInDesktopFolder() && !notice.empty()) {
@@ -1530,6 +1533,35 @@ void editor::Exporter::warnExcludedLuaRequires(const fs::path& luaRoot) {
                                               "), which Build Profile '" + contentFilter.profileName() + "' excludes (" + why + ")");
         }
     }
+}
+
+bool editor::Exporter::shipsWherePlainFilesAreLost() const {
+    const std::vector<std::string> platforms = exportPlatformNames();
+    for (const BuildPlatform platform : {BuildPlatform::Web, BuildPlatform::Android, BuildPlatform::IOS}) {
+        if (std::find(platforms.begin(), platforms.end(), buildPlatformName(platform)) == platforms.end()) continue;
+        if (config.mode != ExportMode::SourceCode || config.selectedBackends.empty()) return true;
+        for (const ShaderBackend backend : sourceExportBackends(platform))
+            if (config.selectedBackends.count(backend)) return true;
+    }
+    return false;
+}
+
+void editor::Exporter::warnLuaFileWrites() {
+    if (!shipsWherePlainFilesAreLost()) return;
+    std::string where;
+    size_t count = 0;
+    for (const fs::path& relative : luaExportedPaths) {
+        std::ifstream file(getExportProjectRoot() / "lua" / relative, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        for (const LuaFileWrite& write : findLuaFileWrites(text))
+            if (++count <= 3)
+                where += (where.empty() ? "" : "; ") + FileUtils::pathToGenericUtf8(relative) + ":" + std::to_string(write.line) + " (\"" + StringUtils::repairUtf8(write.path) + "\")";
+    }
+    if (!count) return;
+    if (count > 3) where += "; +" + std::to_string(count - 3) + " more";
+    warn("W-LUA-FILE-LOST", "Lua's io writes files outside data:// in " + where + ". On the web such a file is gone when the page reloads, "
+                            "and phones refuse it. Use SaveGame for progress, File.writeText(\"data://...\", text), or give io the path "
+                            "FileData.getSystemPath(\"data://...\").");
 }
 
 bool editor::Exporter::generateShaders(const ExportConfig& cfg, Project* sourceProject) {
@@ -6194,6 +6226,7 @@ bool editor::Exporter::copyLua() {
         return false;
     }
     warnExcludedLuaRequires(luaSrc);
+    warnLuaFileWrites();
     std::sort(pluginData.begin(), pluginData.end());
     notePluginData(pluginData);
     return true;

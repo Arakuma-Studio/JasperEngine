@@ -54,7 +54,9 @@ Input.dispatchTouchEvent touchStart, touchEnd), each followed by "after_touch_se
 A baseline's "keys": key presses after the clicks, drags and taps, each a {"code", "key", "key_code", "location"} object
 (every field optional: an event without "code" exercises the legacy keyCode path) sent as a CDP
 Input.dispatchKeyEvent rawKeyDown and keyUp pair (trusted: a key press is a user gesture), each followed
-by "after_key_seconds" (default 0.5). "eval_before_input" with "eval_before_input_expect" is evaluated
+by "after_key_seconds" (default 0.5). A key with "text" prints it: the page gets its keypress too, at which
+Space scrolls and Enter presses a button. Between keys, {"click": true} clicks the canvas centre and
+{"run": "<JavaScript>"} runs in the page. "eval_before_input" with "eval_before_input_expect" is evaluated
 after the run, before the clicks and keys (a state a gesture changes: the audio context). "chrome_flags"
 adds Chrome flags (["--autoplay-policy=user-gesture-required"]: audio waits for a gesture as in a
 desktop browser).
@@ -457,7 +459,7 @@ def main() -> int:
             print(f"browser_gate: eval before input {baseline['eval_before_input']} = {json.dumps(before_input)[:20000]}")
 
         # user gestures the page waits for (pointer lock, audio): trusted clicks at the canvas centre
-        for _ in range(int(baseline.get("click", 0))):
+        def click_canvas() -> None:
             rect = evaluate(cdp, "(() => { const c = document.querySelector('canvas'); if (!c) return null;"
                                  " const r = c.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()")
             x, y = (rect[0], rect[1]) if rect else (640, 360)
@@ -465,6 +467,9 @@ def main() -> int:
                 cdp.send("Input.dispatchMouseEvent", type=kind, x=x, y=y, button="left" if kind != "mouseMoved" else "none",
                          buttons=1 if kind == "mousePressed" else 0, clickCount=1 if kind != "mouseMoved" else 0)
             cdp.pump(float(baseline.get("after_click_seconds", 2.0)))
+
+        for _ in range(int(baseline.get("click", 0))):
+            click_canvas()
 
         # drags: pressed at a point of the canvas, released at another, possibly off the canvas
         for drag in baseline.get("drags", []):
@@ -490,12 +495,19 @@ def main() -> int:
 
         # key presses (trusted, so a gesture: web audio starts on one)
         for key in baseline.get("keys", []):
+            if key.get("click"):
+                click_canvas()
+                continue
+            if key.get("run"):
+                evaluate(cdp, key["run"])
+                continue
             event = {"key": key.get("key", ""), "windowsVirtualKeyCode": int(key.get("key_code", 0)),
                      "nativeVirtualKeyCode": int(key.get("key_code", 0)), "location": int(key.get("location", 0))}
             if key.get("code"):
                 event["code"] = key["code"]
-            for kind in ("rawKeyDown", "keyUp"):
-                cdp.send("Input.dispatchKeyEvent", type=kind, **event)
+            text = {"text": key["text"]} if key.get("text") else {}
+            cdp.send("Input.dispatchKeyEvent", type="keyDown" if text else "rawKeyDown", **event, **text)
+            cdp.send("Input.dispatchKeyEvent", type="keyUp", **event)
             cdp.pump(float(baseline.get("after_key_seconds", 0.5)))
 
         # the transcript first: everything after this needs the page's main thread
