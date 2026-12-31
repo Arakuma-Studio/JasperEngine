@@ -16,6 +16,7 @@
 #include "render/ShaderRender.h"
 #include "render/SystemRender.h"
 #include "shader/ShaderBuilder.h"
+#include "shader/ShaderSourceOverrides.h"
 #include "texture/Framebuffer.h"
 
 #include <algorithm>
@@ -27,8 +28,8 @@ namespace jasperengine::editor::shadercost {
 
 namespace {
 
-    // a scene still loading past this is counted as it is
-    constexpr double kLoadSeconds = 10.0;
+    // a scene still loading past this is counted as it is, and the list says so
+    constexpr double kLoadSeconds = 20.0;
     // builds and draws that never end (a pipeline the device refuses)
     constexpr double kCountSeconds = 120.0;
     constexpr int kLargestSide = 4096;
@@ -165,6 +166,8 @@ bool ShaderCoverageRun::advance() {
     SceneProject* scene = project->getScene(sceneId);
     if (!scene || !scene->scene) return fail("The scene was closed.");
     if (!Engine::isViewLoaded()) return fail("There is no graphics device.");
+    // a comparison draws the scene with another version of a shader: the frame after it is the scene's own
+    if (ShaderSourceOverrides::count() > 0 && seconds < kCountSeconds) return false;
     const int width = std::clamp(static_cast<int>(project->settings().getCanvasWidth()), 1, kLargestSide);
     const int height = std::clamp(static_cast<int>(project->settings().getCanvasHeight()), 1, kLargestSide);
     const std::vector<Engine::ViewLayer> layers = frameLayers(project, scene, width, height);
@@ -245,6 +248,7 @@ bool ShaderCoverageRun::advance() {
         drawn.push_back(std::move(entry));
     }
     result = frameShaders(project, scenes, drawn, static_cast<double>(width) * height, gpu);
+    if (!loaded) countedWhileLoading(result);
     return true;
 }
 

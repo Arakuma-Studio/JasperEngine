@@ -873,6 +873,13 @@ void editor::ProjectWindow::setThumbnailWorkPaused(bool paused){
         notifyThumbnailWork();
 }
 
+bool editor::ProjectWindow::holdThumbnailRenders(bool hold){
+    if (thumbnailRendersHeld.exchange(hold) != hold && !hold)
+        notifyThumbnailWork();
+    std::lock_guard<std::mutex> lock(thumbnailMutex);
+    return !thumbnailWorkerBusy && !hasPendingMaterialRender && !hasPendingModelRender && !hasActivePrefabThumbnail && !poseThumbnailer.busy();
+}
+
 void editor::ProjectWindow::notifyThumbnailWork(){
     thumbnailCondition.notify_all();
     scheduleThumbnailStep();
@@ -1330,7 +1337,7 @@ void editor::ProjectWindow::processPrefabThumbnails() {
         ThumbnailRequest next;
         {
             std::lock_guard<std::mutex> lock(thumbnailMutex);
-            if (thumbnailWorkSuspended || prefabThumbnailQueue.empty()) {
+            if (thumbnailWorkSuspended || thumbnailRendersHeld.load() || prefabThumbnailQueue.empty()) {
                 return;
             }
             next = prefabThumbnailQueue.front();
@@ -4392,7 +4399,7 @@ void editor::ProjectWindow::thumbnailStep() {
         ThumbnailRequest thumbFile;
         {
             std::unique_lock<std::mutex> lock(thumbnailMutex);
-            if (thumbnailWorkSuspended || thumbnailQueue.empty() || hasPendingMaterialRender || hasPendingModelRender) {
+            if (thumbnailWorkSuspended || thumbnailRendersHeld.load() || thumbnailQueue.empty() || hasPendingMaterialRender || hasPendingModelRender) {
                 return;
             }
             thumbFile = thumbnailQueue.front();
@@ -6167,7 +6174,7 @@ void editor::ProjectWindow::processPoseThumbnails() {
     if (thumbnailWorkPaused.load())
         return;
     poseThumbnailer.process();
-    if (poseThumbnailer.busy() || poseThumbnailQueue.empty() || !Engine::isViewLoaded()) {
+    if (thumbnailRendersHeld.load() || poseThumbnailer.busy() || poseThumbnailQueue.empty() || !Engine::isViewLoaded()) {
         return;
     }
     ThumbnailRequest request = poseThumbnailQueue.front();

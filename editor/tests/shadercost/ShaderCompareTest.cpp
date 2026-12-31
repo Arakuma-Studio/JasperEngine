@@ -6,8 +6,12 @@
 
 #include "shadercost/ShaderCompare.h"
 
+#include "mcp/McpJobs.h"
+#include "mcp/tools/ShaderCostTools.h"
 #include "pool/ShaderPool.h"
+#include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
+#include "shadercost/ShaderPreviewScene.h"
 
 #include <gtest/gtest.h>
 
@@ -15,6 +19,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -22,6 +27,7 @@
 namespace ShaderCompareTest_cpp {
 
 using namespace jasperengine;
+using namespace jasperengine::editor;
 using namespace jasperengine::editor::shadercost;
 
 namespace {
@@ -222,6 +228,45 @@ TEST(ShaderCompare, AShaderThatDrawsNothingStillCompiles) {
                                                [](ShaderStageType, std::vector<uint32_t>& spirv, std::string&) { return drawNothing(spirv); })) << error;
     for (const ShaderStage& stage : data.stages)
         EXPECT_EQ(stage.source.find("discard") != std::string::npos, stage.type == ShaderStageType::FRAGMENT);
+}
+
+// The random values of the preview: a version that lacks a property is still given the other one's for the rest
+TEST(ShaderCompare, RandomValuesGoByName) {
+    const auto speedWith = [](const std::string& other) {
+        ShaderManifests::setDrawnFork("shaders/valued", [other](const std::string& path, std::string& content) {
+            content = "#version 450\n// @shader mesh\n" + other + "// @property speed range(0, 1) 0.5 \"Speed\"\nvoid main() {}\n";
+            return path == "shaders/valued.frag";
+        });
+        const ShaderManifests::DrawnScope drawing;
+        Material material;
+        randomizeMaterial(material, "shaders/valued", 7);
+        return ShaderUniforms::get(material.shaderParams, "speed").x;
+    };
+    const float before = speedWith("// @property scale range(0, 1) 0.5 \"Scale\"\n"), after = speedWith("");
+    ShaderManifests::setDrawnFork("shaders/valued", nullptr);
+    EXPECT_NE(before, 0.0f);
+    EXPECT_FLOAT_EQ(before, after);
+}
+
+// The jobs of an editor's last 50 calls stay listed: a comparison holds two pictures of the size of the Game view
+TEST(ShaderCompare, AFinishedJobKeepsNoPictures) {
+    mcp::McpJobs jobs;
+    const mcp::JobPtr job = jobs.create("shader_compare", "Comparing");
+    ShaderCompareRequest request;
+    request.shaders = {ShaderPool::getShaderKey(ShaderType::MESH, 0, ShaderPool::registerCustomShader("shaders/kept"))};
+    request.compareTo = "s000000000000";
+    request.view = CompareView::None;
+    std::shared_ptr<ShaderComparison> comparison = ShaderComparison::start(nullptr, request);
+    ASSERT_FALSE(comparison->done()) << comparison->report().error;
+    mcp::followComparison(job, comparison, [](mcp::McpJob& ended, const ShaderCompareReport& report) { ended.fail(report.error); });
+    const std::weak_ptr<ShaderComparison> alive = comparison;
+    comparison.reset();
+    ASSERT_FALSE(alive.expired()) << "it runs on its own";
+
+    job->requestCancel();
+    EXPECT_TRUE(job->finished());
+    EXPECT_EQ(jobs.list().size(), 1u);
+    EXPECT_TRUE(alive.expired()) << "the listed job keeps it";
 }
 
 }

@@ -21989,6 +21989,8 @@ LateTransformResult RenderSystem::updateLateTransforms(){
 
 void RenderSystem::update(double dt){
 #ifdef JASPERENGINE_EDITOR
+    // the editor calls this itself for a view of its own, outside the scene's schedule (Scene.cpp)
+    const ShaderManifests::DrawnScope drawsForks;
     frameDrawn = false;
 #endif
     // the late transform pass waits for this update's gate
@@ -23170,6 +23172,9 @@ void RenderSystem::render2DShadows(){
 }
 
 void RenderSystem::draw(){
+#ifdef JASPERENGINE_EDITOR
+    const ShaderManifests::DrawnScope drawsForks;   // as update()
+#endif
     undrawnFrames = 0;
     // the main view's next frame: its fades move on, the last frame's detail level stats are done
     advanceLodView(primaryView.lodView, primaryView.lodClock);

@@ -288,6 +288,8 @@ async def test_compare_verdicts(ed: Editor):
     ed.check_in(f'restore_shader {{"snapshot": "{kept["snapshot"]}"}}', outside["next"], "how to put it back")
     await ed.call("restore_shader", snapshot=kept["snapshot"])
     ed.check_eq((ed.project / "shaders" / "Wave.frag").read_text(), stripes(WAVE), "restored")
+    again = await ed.call("restore_shader", snapshot=kept["snapshot"])
+    ed.check_eq((again["changed"], again["files"]), (False, []), f"nothing left to put back: {again}")
 
     # AC14: cheaper here, dearer on another GPU
     await written(ed, "Wave", stripes("vec3(0.5 + 0.5 * sin(x), 0.4, 0.2) + max(atan(x) - 2.0, 0.0)"))
@@ -362,9 +364,60 @@ async def test_compare_in_a_scene(ed: Editor):
     await written(ed, "Seen", stripes(WAVE))
     kept = await compare(ed, scene=scene, entity=cube, compare_to=snapshot, view="scene")
     ed.check_eq((kept["verdict"], kept["images"]["compared"]), ("keep", 1), f"through the Game camera: {kept}")
+    ed.check_eq(kept["images"]["worst"]["noise_255"], 0.0, f"it moves with time, and time stands still: {kept}")
     await written(ed, "Seen", stripes("vec3(0.4, 0.5 + 0.5 * sin(x), 0.2)"))
     hue = await compare(ed, scene=scene, entity=cube, compare_to=snapshot, view="scene")
     ed.check_eq(("looks_different" in why(hue), hue["images"]["failed"]), (True, 1), f"another hue there: {hue}")
+    # the old version has a property the new one lacks: each is drawn with its own
+    old = stripes(WAVE, "gl_FragCoord.x * customParams.scale").replace("\nuniform", "\n// @property scale range(0, 1) 0.05 \"Scale\"\nuniform").replace("float speed;", "float speed; float scale;")
+    await written(ed, "Seen", old)
+    scaled = (await ed.call("analyze_shader", scene=scene, entity=cube))["shaders"][0]["snapshot"]
+    await written(ed, "Seen", stripes(WAVE))
+    baked = await compare(ed, scene=scene, entity=cube, compare_to=scaled, view="scene")
+    ed.check_eq((baked["images"]["failed"], baked["images"]["worst"]["noise_255"]), (0, 0.0), f"a property made a constant: {baked}")
     # nothing to see is no proof of anything
     await ed.call("set_properties", scene=scene, entity=cube, values={"transform": {"position": [0, 0, 5000]}})
     await ed.check_error("analyze_shader", {"scene": scene, "entity": cube, "compare_to": snapshot, "view": "scene"}, contains="shows nothing", timeout=600)
+
+
+async def test_a_thumbnail_never_shows_the_other_version(ed: Editor):
+    """The Project window keeps its thumbnails on disk: one asked for during a comparison is drawn after it."""
+    red, green = ("vec4(1.0, 0.0, 0.0, 1.0)", "vec4(0.0, 1.0, 0.0, 1.0)")
+    await ed.call("write_file", path="shaders/Flag.vert", content=VERT, timeout=300)
+    await written(ed, "Flag", FRAG.replace("vec4(1.0, 0.5, 0.25, 1.0)", red))
+    scene = (await ed.call("create_scene", name="Flag", type="3D"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[0, 0, 5], select=False)
+    cube = (await ed.call("create_entity", scene=scene, type="cube", name="Cube", select=False))["entity_id"]
+    await ed.call("set_properties", scene=scene, entity=cube, values={"mesh": {"customShader": "shaders/Flag"}})
+    snapshot = (await ed.call("analyze_shader", scene=scene, entity=cube))["shaders"][0]["snapshot"]
+    await written(ed, "Flag", FRAG.replace("vec4(1.0, 0.5, 0.25, 1.0)", green))
+    comparing = asyncio.create_task(compare(ed, scene=scene, entity=cube, compare_to=snapshot, view="scene"))
+    asked = []
+
+    async def ask():
+        asked.append(f"assets/materials/Flag{len(asked)}.material")
+        await ed.call("write_file", path=asked[-1], content=f"name: {asked[-1][7:]}\nbaseColorFactor: [1, 1, 1, 1]\nshader: shaders/Flag\n")
+
+    while not comparing.done() and len(asked) < 60:
+        await ask()
+        await asyncio.sleep(0.05)
+    data = await comparing
+    ed.check_in("looks_different", why(data), f"both versions were drawn: {data}")
+    ed.check(len(asked) > 3, f"asked for while it compared: {len(asked)}")
+
+    # cancelled while it draws: the shader is its files' again, and the thumbnails go on
+    stopped = asyncio.create_task(ed.call_raw("analyze_shader", {"scene": scene, "entity": cube, "compare_to": snapshot, "view": "scene"}, timeout=600))
+    cancelled = False
+    while not stopped.done():
+        for job in (await ed.call("get_job"))["jobs"]:
+            if job["kind"] == "shader_compare" and job["status"] == "running" and (job["progress"] or 0) > 0.4:
+                await ask()
+                await ed.call("cancel_job", job_id=job["job_id"])
+                cancelled = True
+    ed.check(cancelled and stopped.result().is_error, f"stopped while it drew: {stopped.result().text[:300]}")
+    for path in asked:
+        seen = await ed.call_raw("view_asset", {"path": path}, timeout=120)
+        ed.check(bool(seen.images), f"{path}: {seen.text[:200]}")
+        width, height, pixels = pngdiff.decode(seen.images[0][0])
+        r, g = pixels[(height // 2 * width + width // 2) * 4:][:2]
+        ed.check(g > 200 and r < 60, f"{path} shows the files' version: {(r, g)}")

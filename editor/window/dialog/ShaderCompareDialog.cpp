@@ -74,6 +74,7 @@ void ShaderCompareDialog::open(Project* target, const std::string& name, std::ve
     choices = shadercost::compareChoices(project, shader, ShaderPool::getShaderTypeFromKey(variants.front()));
     choice = 0;
     problem.clear();
+    note.clear();
     windowOpen = true;
 }
 
@@ -94,6 +95,7 @@ void ShaderCompareDialog::forget() {
     releaseGpu();
     shown = false;
     problem.clear();
+    note.clear();
 }
 
 void ShaderCompareDialog::close() {
@@ -134,9 +136,12 @@ void ShaderCompareDialog::makePictures(const shadercost::ShaderCompareReport& re
 
 bool ShaderCompareDialog::restore() {
     std::string error;
-    if (shadercost::ShaderVersions::restore(project, comparison->report().before, error)) return true;
-    problem = "Nothing was restored: " + error + ".";
-    return false;
+    bool changed = false;
+    problem.clear();
+    note.clear();
+    if (!shadercost::ShaderVersions::restore(project, comparison->report().before, error, &changed)) problem = "Nothing was restored: " + error + ".";
+    else if (!changed) note = "Nothing changed: the files are that version already.";
+    return changed;
 }
 
 void ShaderCompareDialog::drawPictures(const shadercost::ShaderCompareReport& report) {
@@ -270,6 +275,7 @@ void ShaderCompareDialog::show() {
             ImGui::TextWrapped("%s", problem.c_str());
             ImGui::PopStyleColor();
         }
+        if (!note.empty()) ImGui::TextWrapped("%s", note.c_str());
     } else if (comparison) {
         ImGui::Separator();
         ImGui::ProgressBar(comparison->progress(), ImVec2(-1.0f, 0.0f), comparison->step().c_str());

@@ -636,6 +636,10 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   ones of the shaders it returns. The same sources have one id, and measuring them again makes them the newest.
 - **R28:** `view` defaults to `preview` for a mesh shader and to `scene` for the others, which have no sphere or
   quad. A UI effect compares with `none` only. A shader drawn as more than 8 variants is compared by GameObject.
+- **R29:** `scene` draws the older version under the shader's own name for some frames. Only drawing sees it
+  (`ShaderManifests::DrawnScope`): shader lists, exports, `check_shader` and the Inspector read the files. The
+  Project window starts no thumbnail meanwhile: it would keep the older version's on disk. Shader time stands still
+  in the whole editor for those frames.
 - **R30:** when the preview draws another variant than the one measured, the verdict is at most `review`. A view
   that shows nothing of the shader ends the comparison: two empty pictures are always the same.
 - **R31:** `scene` draws into 8 bits, as the game does, so a NaN is seen in `preview` only.
@@ -649,6 +653,8 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   blend 32), read back in passes of four shaders, so no overdraw saturates it.
 - **R37:** a frame takes a few editor frames: its counting variants are compiled first, and shaders that do not
   fit in one frame's uniform buffer are counted in the next.
+- **R38:** a scene that is still loading after 20 seconds is counted as it is: a shader that frame did not draw
+  is unknown, not zero, and the answer says so.
 - **R39:** the cost is the fragment shader's. Vertex work is not in the priority, as its count is not in the
   frame's pixels.
 - **R40:** the project scope lists every open scene's shaders and the project's own, by cycles: scenes that

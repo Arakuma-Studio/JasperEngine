@@ -258,6 +258,9 @@ void ShaderCostWindow::drawTable(){
                                    {"##menu", 2.0f, FitTable::KEEP, ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_NoResize}});
     table.sortedBy(sortColumn, sortAscending);
     if (!table.begin(flags)) return;
+    if (ImGui::TableGetHoveredRow() == 0 && (ImGui::TableGetColumnFlags(COST_SHARE) & ImGuiTableColumnFlags_IsHovered))
+        ImGui::SetTooltip("Its pixels times its cycles, as a part of all the shading counted.\n"
+                          "The cycles are the worst case: a shader with a loop that a setting limits, such as volumetric fog, can cost far less.");
     if (const ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs(); sort && sort->SpecsCount > 0){
         sortColumn = sort->Specs[0].ColumnIndex;
         sortAscending = sort->Specs[0].SortDirection == ImGuiSortDirection_Ascending;
@@ -330,7 +333,8 @@ void ShaderCostWindow::show(){
     if (query.scope == shadercost::CostScope::Shader && query.shader.empty()){
         responsive::emptyState(ICON_FA_MICROCHIP, "No shader chosen", "Type a project shader's path, library:<name> or a built-in one such as mesh:Ult,Uv1.");
     }else{
-        list.update(project, query, ShaderBuilder::getCustomSourceRevision());
+        // a comparison draws the scene with the other version: nothing is counted meanwhile
+        if (!compareDialog.isComparing()) list.update(project, query, ShaderBuilder::getCustomSourceRevision());
         if (list.running()) Backend::getApp().requestContinuousFrames(0.5);
         switch (list.state()){
             case shadercost::ShaderCostList::State::ToolMissing:
