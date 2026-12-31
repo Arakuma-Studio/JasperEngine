@@ -295,7 +295,8 @@ std::vector<ShaderSnapshotInfo> ShaderVersions::list(const fs::path& folder, boo
     return found;
 }
 
-bool ShaderVersions::restore(Project* project, const ShaderVersion& version, std::string& error) {
+bool ShaderVersions::restore(Project* project, const ShaderVersion& version, std::string& error, bool* changed) {
+    if (changed) *changed = false;
     const fs::path projectRoot = project->getProjectPath();
     std::vector<WriteFilesCmd::Item> items;
     for (const auto& [path, content] : version.files) {
@@ -308,11 +309,10 @@ bool ShaderVersions::restore(Project* project, const ShaderVersion& version, std
         if (readVersionFile(file, now) && now == content) continue;
         items.push_back({file, content});
     }
-    if (items.empty()) {
-        error = version.shader + " already has these sources";
-        return false;
-    }
-    return ProjectFileWrites::writeUndoable(project, std::move(items), error, nullptr, nullptr, projectRoot, false, "Restore Shader " + version.shader);
+    if (items.empty()) return true;
+    if (!ProjectFileWrites::writeUndoable(project, std::move(items), error, nullptr, nullptr, projectRoot, false, "Restore Shader " + version.shader)) return false;
+    if (changed) *changed = true;
+    return true;
 }
 
 }

@@ -14,6 +14,7 @@
 #include "component/TextMeshComponent.h"
 #include "component/Transform.h"
 #include "component/UIComponent.h"
+#include "subsystem/PhysicsSystem.h"
 #include "subsystem/UISystem.h"
 #include "subsystem/TransformPropagation.h"
 #include "manager/SceneManager.h"
@@ -89,6 +90,8 @@ void CameraControlSystem::setPaused(bool value){
 }
 
 void CameraControlSystem::update(double dt){
+    // the characters where this frame draws them, for the cameras that follow them
+    scene->getSystem<PhysicsSystem>()->drawCharacters();
     if (paused){
         // edit mode: only the Inspector's preview moves, on the editor's frame time
         updatePreview(std::min(Engine::getUnscaledDeltatime(), 0.1f));
@@ -970,6 +973,8 @@ void CameraControlSystem::onComponentAdded(Entity entity, ComponentId componentI
 }
 
 void CameraControlSystem::preUpdate(){
+    // and the characters' real poses, which the frame before drew between two fixed steps
+    scene->getSystem<PhysicsSystem>()->restoreCharacters();
     if (paused) return;
     // transform mode: the base goes back before this frame's scripts and animations, so what
     // they do (position = position + v * dt included) works on the unshaken pose; update()

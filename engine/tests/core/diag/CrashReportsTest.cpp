@@ -200,6 +200,33 @@ TEST(CrashHook, DeclinedReportStaysPending) {
     EXPECT_FALSE(dir.exists("reports/" + sessionId(1) + "/handled"));
 }
 
+// A hook written before the ANR reports uploads whatever it is given: the system's trace of every
+// thread must not be among it unasked
+TEST(CrashHook, AnrReportsOnlyWhenAskedFor) {
+    TempDir dir;
+    const std::string id = sessionId(1) + "-anr";
+    fakeReport(dir, id, "anr.txt");
+    ASSERT_EQ(runCrashTest({"--mode", "hook", "--out", dir.str()}), 0);
+    EXPECT_FALSE(dir.exists("hook-calls.txt")) << dir.read("hook-calls.txt");
+    EXPECT_FALSE(dir.exists("reports/" + id + "/handled"));
+
+    // asked for: the one there, then the one the system's records give after the start, each once
+    ASSERT_EQ(runCrashTest({"--mode", "hook", "--anr", "--out", dir.str()}), 0);
+    ASSERT_EQ(runCrashTest({"--mode", "hook", "--anr", "--out", dir.str()}), 0);
+    EXPECT_EQ(lines(dir.read("hook-calls.txt")), (std::vector<std::string>{id + " anr", "20261230T100000Z-4242-anr anr"}));
+}
+
+// The trace is written before anr.txt: a start that ended between the two leaves this folder
+TEST(CrashHook, AHalfStoredAnrReportIsNotOffered) {
+    TempDir dir;
+    const std::string id = sessionId(1) + "-anr";
+    fakeReport(dir, id, "anr-trace.txt");
+    ASSERT_EQ(runCrashTest({"--mode", "hook", "--out", dir.str()}), 0);
+    EXPECT_FALSE(dir.exists("hook-calls.txt")) << dir.read("hook-calls.txt");
+    EXPECT_TRUE(crash::listReportsIn(dir.path() / "reports").empty());
+    EXPECT_FALSE(crash::readReport(dir.path() / "reports" / id));
+}
+
 TEST(CrashSession, CleanExitLeavesNothing) {
     TempDir dir;
     ASSERT_EQ(runCrashTest({"--mode", "session", "--out", dir.str()}), 0);
@@ -225,6 +252,30 @@ TEST(CrashSession, AbandonedSessionIsAbnormalExit) {
     EXPECT_FALSE(dir.exists("sessions/" + id.substr(id.find('-') + 1) + ".json")) << "the stale marker is consumed";
 }
 
+// Android runs the engine again in the same process when the activity is made again. A kill in a later
+// run is one report to the next start, and none to the start after it
+TEST(CrashSession, AnAbandonedLaterRunIsOneAbnormalExit) {
+    for (const char* runs : {"2", "3"}) {
+        SCOPED_TRACE(runs);
+        TempDir dir;
+        ASSERT_EQ(runCrashTest({"--mode", "session", "--runs", runs, "--abandon", "--out", dir.str()}), 3);
+        ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+        const std::vector<std::string> report = lines(dir.read("reports.txt"));
+        ASSERT_EQ(report.size(), 3u) << dir.read("reports.txt");
+        EXPECT_EQ(report[0], "abnormal 1");
+        EXPECT_EQ(report[2], report[1].substr(5) + " abnormal_exit 0");
+        ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+        EXPECT_EQ(lines(dir.read("reports.txt")), (std::vector<std::string>{"abnormal 0", "last -", report[2]}));
+    }
+}
+
+TEST(CrashSession, CleanLaterRunsLeaveNothing) {
+    TempDir dir;
+    ASSERT_EQ(runCrashTest({"--mode", "session", "--runs", "3", "--out", dir.str()}), 0);
+    ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+    EXPECT_EQ(lines(dir.read("reports.txt")), (std::vector<std::string>{"abnormal 0", "last -"}));
+}
+
 TEST(CrashSession, RelativeRootBecomesAbsolute) {
     TempDir dir;
     // the child runs in this process's working directory: name the root relative to it
@@ -245,6 +296,15 @@ TEST(CrashRing, LogTailKeepsTheLastLines) {
     EXPECT_NE(ring.find("ring line 300\n"), std::string::npos);
     EXPECT_NE(ring.find("crash test mode ring"), std::string::npos);
     EXPECT_NE(ring.find("INFO "), std::string::npos) << "each line carries its level";
+}
+
+TEST(CrashRing, LogTailHasALaterRunsLines) {
+    TempDir dir;
+    ASSERT_EQ(runCrashTest({"--mode", "ring", "--runs", "3", "--out", dir.str()}), 0);
+    const std::string ring = dir.read("ring.txt");
+    EXPECT_NE(ring.find("crash test mode ring"), std::string::npos) << ring;
+    EXPECT_NE(ring.find("ring line 300\n"), std::string::npos) << ring;
+    EXPECT_EQ(ring.find("ring line 300\n"), ring.rfind("ring line 300\n")) << "each line once";
 }
 
 TEST(CrashHang, WatchdogWritesAHangReportIntoTheSession) {

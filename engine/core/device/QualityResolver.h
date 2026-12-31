@@ -12,11 +12,14 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace jasperengine {
+
+    enum class Platform;
 
     // One override in effect, for get_device_info and the Stats overlay
     struct AppliedDeviceOverride {
@@ -70,10 +73,10 @@ namespace jasperengine {
         static constexpr float THERMAL_SCALE = 0.8f;
         static constexpr int THERMAL_FRAME_CAP = 30;
 
-        // a memory warning: texture streaming keeps one more mip off (at most MAX_MEMORY_DROP)
+        // a memory warning: texture streaming keeps one more mip off, up to the project's
+        // DeviceSettings::lowMemoryMips (0, the default: none)
         static void addMemoryPressure();
         static int getMemoryDrop();
-        static constexpr int MAX_MEMORY_DROP = 1;
 
         // the thermal and memory response back to rest (Play stop, a test)
         static void resetResponse();
@@ -121,9 +124,30 @@ namespace jasperengine {
         static std::vector<AppliedDeviceOverride> getAppliedOverrides();
 
     private:
+        friend class QualityTargetScope;
         static std::atomic<uint32_t> revision;
         static void changed();
         static void rebuild();
+        static void thermalChanged();
+    };
+
+    // The editor asks what a device of `platform` at `tier` would get: until the scope ends, this thread's reads of
+    // QualityResolver and Device::getQualityPlatform answer for it, so every rule built on them (LightingTiers, the
+    // shadow and lobe tiers...) does. The other threads, the revision and everything that draws keep the real state:
+    // no frame may run, and nothing be changed, inside one. The editor and the unit tests alone define it.
+    class JASPERENGINE_API QualityTargetScope {
+    public:
+        // Without `keepResponse` the thermal and memory response is at rest
+        QualityTargetScope(Platform platform, DeviceTier tier, bool keepResponse = false);
+        ~QualityTargetScope();
+        QualityTargetScope(const QualityTargetScope&) = delete;
+        QualityTargetScope& operator=(const QualityTargetScope&) = delete;
+
+        // this thread's scope's platform; none outside one
+        static std::optional<Platform> currentPlatform();
+
+    private:
+        std::shared_ptr<void> target;   // QualityResolver.cpp's
     };
 
 }

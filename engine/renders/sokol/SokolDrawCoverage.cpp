@@ -22,7 +22,6 @@
 #include <map>
 #include <set>
 #include <utility>
-#endif
 
 using namespace jasperengine;
 
@@ -39,8 +38,6 @@ bool DrawCoverageResult::needsRoom() const{
             return true;
     return false;
 }
-
-#ifdef JE_VIEW_DRAW_MODES
 
 namespace {
 
@@ -774,13 +771,5 @@ void DrawCoverage::beforeCommit(){
     r.clearFrame();
     r.request = DrawCoverageRequest();
 }
-
-#else
-
-void DrawCoverage::request(const DrawCoverageRequest&){}
-bool DrawCoverage::isRecording(){ return false; }
-DrawCoverageResult DrawCoverage::takeResult(){ return DrawCoverageResult(); }
-void DrawCoverage::cancel(){}
-void DrawCoverage::beforeCommit(){}
 
 #endif

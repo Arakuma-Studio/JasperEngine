@@ -109,6 +109,7 @@
 #include "players/PlayerRuntimes.h"
 #include "export/AndroidNativeBuild.h"
 #include "export/AssetNameSpelling.h"
+#include "export/DeviceTextureLimits.h"
 #include "export/EngineLibrary.h"
 #include "cook/Reachability.h"
 #include "export/SizeBudget.h"
@@ -1618,6 +1619,7 @@ void editor::Exporter::runExport() {
     buildReport = BuildReport();
     measureBuildContent(getExportProjectRoot());
     warnLeftOutReferences(getExportProjectRoot() / "assets");
+    warnAnimationTexturesOverDeviceLimit(getExportProjectRoot() / "assets");
     // R13: the content budgets before any compile (a source export is never checked)
     if (!checkSizeBudgets(true, buildMode ? config.destinationDir : config.targetDir, buildMode ? "compile" : "source")) return;
     if (!writeAssetMap()) return;
@@ -1862,6 +1864,7 @@ void editor::Exporter::resolveShaderKeys() {
     auto collectedFuture = collected.get_future();
     editor::getEditorHost().enqueueMainThreadTask([this, &keys, &deadForks, &collected]() {
         try {
+            highShadowsAsked = project->shaders().buildAsksForHighShadows();
             if (!config.shaderKeysOverride.empty()) {
                 // an explicit --shader list is the user's word: a fork that can't build fails it
                 for (ShaderKey key : config.shaderKeysOverride) {
@@ -3176,6 +3179,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 project->shaders().collectSavedShaderKeys(&sceneProject, shaderKeys);
                 project->shaders().dropDeadForkKeys(shaderKeys);
                 sceneProject.shaderKeys = std::move(shaderKeys);
+                sceneProject.shadowQuality = sceneProject.scene->getShadowQuality();
             }
             for (size_t i = 0; imported && i < project->prefabs().getPrefabStageCount(); i++) {
                 PrefabStage* stage = project->prefabs().getPrefabStageAt(i);
@@ -5808,6 +5812,27 @@ void editor::Exporter::warnLeftOutReferences(const fs::path& shippedAssets) {
     }
     references.addDocuments(shippedAssets);
     for (const std::string& message : references.warnings()) warn("W-LEFT-OUT-REFERENCE", message);
+}
+
+void editor::Exporter::warnAnimationTexturesOverDeviceLimit(const fs::path& shippedAssets) {
+    const std::vector<std::string> platforms = exportPlatformNames();
+    if (std::none_of(platforms.begin(), platforms.end(), [](const std::string& name) { return name == "android" || name == "web"; })) return;
+    const AnimationTexturesOverLimit over = animationTexturesOverLimit(shippedAssets, kCommonTextureLimit, [this](const std::string& shipped) {
+        const auto cooked = cookedModelSizes.find("assets/" + shipped);
+        return cooked == cookedModelSizes.end() ? std::string() : cooked->second.first;
+    });
+    const auto warnOf = [this](const std::vector<std::string>& assets, const std::string& what, const std::string& fix) {
+        if (assets.empty()) return;
+        constexpr size_t shown = 20;
+        std::string names;
+        for (size_t i = 0; i < assets.size() && i < shown; i++) names += (i ? ", " : "") + assets[i];
+        if (assets.size() > shown) names += " and " + std::to_string(assets.size() - shown) + " more";
+        warn("W-TEXTURE-SIZE", "Many phones and browsers take textures of " + std::to_string(kCommonTextureLimit) + " at most. " + what + names + ". " + fix);
+    };
+    warnOf(over.vertexAnimations, "There the meshes of these Vertex Animations stand still in their rest pose: ",
+           "Bake them again with the Mobile & Web preset, a lower sample rate or fewer clips.");
+    warnOf(over.skins, "There, with OpenGL ES or WebGL, these models do not draw, as each joint of a skin takes a row: ",
+           "Give the skin fewer joints, or split it over several models.");
 }
 
 void editor::Exporter::warnAssetNameSpelling() {
@@ -9293,9 +9318,9 @@ bool editor::Exporter::buildAndSaveShaders() {
 
         for (ShaderBackend backend : backends) {
             // a project's export cooks the High shadow filters ('Shq') only for the backends of
-            // platforms with a High tier or above; there the game renders Medium at most
-            // (RenderSystem::updateShadowTier)
-            if (project && type == ShaderType::MESH && (props & ShaderPool::getShadowsHQProperty()) &&
+            // platforms with a High tier or above, unless a scene or a script asks for High itself;
+            // elsewhere the game renders Medium at most (RenderSystem::updateShadowTier)
+            if (project && !highShadowsAsked && type == ShaderType::MESH && (props & ShaderPool::getShadowsHQProperty()) &&
                     !ShadowTiers::cooksHighFilters(static_cast<int>(backend))) {
                 current++;
                 continue;

@@ -41,6 +41,9 @@ NavBake::NavBake(std::shared_ptr<const NavBakeInput> bakeInput, std::vector<uint
                  (options.mode == NavBakeOptions::Mode::Auto && system.isSingleThreaded());
     if (timeSliced) {
         queue = std::move(tiles);
+        clockMs = options.clockMs;
+        if (!clockMs)
+            clockMs = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
         return;
     }
 
@@ -76,7 +79,7 @@ void NavBake::pump(double budgetMs) {
     if (!timeSliced || shared->cancelled.load(std::memory_order_acquire))
         return;
     JE_PROFILE_SCOPE("Nav.Bake");
-    const auto begin = std::chrono::steady_clock::now();
+    const double begin = clockMs();
     bool ranOne = false;
     do {
         if (!active) {
@@ -87,16 +90,19 @@ void NavBake::pump(double budgetMs) {
         const char* stage = active->stageName();
         // a step expected to overrun what is left of the budget waits for the next frame (one
         // step always runs, so a bake always moves)
-        const double spent = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count();
-        const auto expected = stageMaxMs.find(stage);
-        if (spent > 0.0 && ranOne && expected != stageMaxMs.end() && spent + expected->second > budgetMs)
+        const double spent = clockMs() - begin;
+        double& expected = stageExpectedMs[stage];
+        if (spent > 0.0 && ranOne && spent + expected > budgetMs)
             break;
         ranOne = true;
-        const auto stepStart = std::chrono::steady_clock::now();
+        const double stepStart = clockMs();
         const bool finished = active->step();
-        const double stepMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - stepStart).count();
+        const double stepMs = clockMs() - stepStart;
         double& stageMax = stageMaxMs[stage];
         stageMax = std::max(stageMax, stepMs);
+        // the longest of late, not of the whole bake: one step the browser or the system interrupted
+        // would leave its stage one step a frame from then on
+        expected = std::max(stepMs, expected * 0.75);
         if (stepMs > slowestStepMs) {
             slowestStepMs = stepMs;
             slowestStep = std::string(stage) + ", tile " + std::to_string(queue[next]);
@@ -111,7 +117,7 @@ void NavBake::pump(double budgetMs) {
                 shared->elapsedMs.store(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - shared->started).count(),
                                         std::memory_order_release);
         }
-    } while (std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - begin).count() < budgetMs);
+    } while (clockMs() - begin < budgetMs);
 }
 
 bool NavBake::isDone() const {

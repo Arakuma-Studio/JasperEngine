@@ -315,6 +315,58 @@ async def test_build_action(ed: Editor):
     await ed.call("set_project_settings", values={"quality.shader_cost.build_action": "off", "quality.shader_cost.gpus": None})
 
 
+async def test_the_variants_are_the_phones(ed: Editor):
+    """A stopped scene has the variants Play draws on a device of the first GPU's tier, not this computer's."""
+    scene = (await ed.call("create_scene", name="Tiers", type="3D"))["scene"]["id"]
+    made = {}
+    for kind, name, position, values in (
+            ("cube", "Block", [0, 0, 0], {}), ("sphere", "Ball", [2, 0, 0], {}), ("plane", "Ground", [0, -1, 0], {}),
+            ("directional_light", "Sun", [0, 5, 0], {"light": {"shadows": True, "contactShadows": True}}),
+            ("point_light", "Lamp", [1, 2, 1], {"light": {"range": 10}}),
+            ("fog", "Fog", None, {"fog": {"type": "height", "volumetric": True}}),
+            ("camera", "Main Camera", [0, 2, 8], {"camera": {"target": [0, 0, 0]}})):
+        where = {"position": position} if position else {}
+        made[name] = (await ed.call("create_entity", scene=scene, type=kind, name=name, select=False, values=values, **where))["entity_id"]
+    await ed.call("set_main_camera", scene=scene, entity="Main Camera")
+    await ed.call("set_scene_settings", scene=scene, settings={"ssao_enabled": True, "post_processing.bloom_enabled": True, "post_processing.vignette_enabled": True})
+    await ed.call("set_project_settings", values={"quality.device_preset": "recommended"})
+
+    def variants(data: dict) -> dict:
+        return {row["variant"]: row for row in data["shaders"]}
+    tiers = {"low": "Mali-G57", "medium": "Mali-G615", "high": "Immortalis-G925"}
+    stopped = {}
+    for tier, gpu in tiers.items():
+        data = await ed.call("analyze_shader", scene=scene, gpus=[gpu], limit=100)
+        ed.check("frame_error" not in data, f"{tier}: the frame was counted: {data.get('frame_error')}")
+        ed.check_eq((data["device_tier"], data["device_tier_source"]), (tier, "gpu"), gpu)
+        stopped[tier] = variants(data)
+        lit = [row for row in data["shaders"] if any(user["id"] == made["Block"] for user in row.get("used_by", []))]
+        ed.check(len(lit) == 1 and lit[0]["screen_percent"] > 0, f"{tier}: this computer's pixels are the phone's variant's: {lit}")
+        if tier == "low":
+            ed.check("ssao" in data.get("passes_not_drawn", []) and data.get("render_scale") == 0.5, f"what a Low device does without: {data}")
+    ed.check(set(stopped["low"]) != set(stopped["medium"]), "a Low device has other variants")
+
+    reply = await ed.call_raw("analyze_shader", {"scene": scene, "limit": 1})
+    for part in (f"1 of {len(stopped['low'])} shader(s)", "as an Android Low device draws it (Mali-G57)", "Mali-G615 is a Medium device", "first in gpus",
+                 "does not draw them: ", "Not shown: ", "Raise limit"):
+        ed.check_in(part, reply.text, "the text")
+    ed.check_eq(reply.value["other_device_tiers"], {"Mali-G615": "medium", "Immortalis-G925": "high"}, "whose numbers are not what they draw")
+
+    await ed.call("set_device_simulation", tier="low", platform="android")
+    await ed.call("play", action="start", scene=scene)
+    try:
+        for tier in tiers:
+            await ed.call("set_device_simulation", tier=tier, platform="android")
+            await ed.call("wait", frames=30)
+            data = await ed.call("analyze_shader", scene=scene, gpus=["Mali-G57"], limit=100)
+            ed.check("frame_error" not in data, f"{tier}: Play's frame was counted: {data.get('frame_error')}")
+            ed.check_eq((data["device_tier"], data["device_tier_source"]), (tier, "simulated"), "the simulated tier wins")
+            ed.check_eq(sorted(variants(data)), sorted(stopped[tier]), f"{tier}: what Play draws is what the stopped scene was measured with")
+    finally:
+        await ed.call("play", action="stop")
+        await ed.call("set_device_simulation", tier="auto", platform="auto")
+
+
 async def written(ed: Editor, name: str, content: str):
     return await ed.call("write_file", path=f"shaders/{name}.frag", content=content, timeout=300)
 
@@ -362,6 +414,8 @@ async def test_compare_verdicts(ed: Editor):
     ed.check_in(f'restore_shader {{"snapshot": "{kept["snapshot"]}"}}', outside["next"], "how to put it back")
     await ed.call("restore_shader", snapshot=kept["snapshot"])
     ed.check_eq((ed.project / "shaders" / "Wave.frag").read_text(), stripes(WAVE), "restored")
+    again = await ed.call("restore_shader", snapshot=kept["snapshot"])
+    ed.check_eq((again["changed"], again["files"]), (False, []), f"nothing left to put back: {again}")
 
     # AC14: cheaper here, dearer on another GPU
     await written(ed, "Wave", stripes("vec3(0.5 + 0.5 * sin(x), 0.4, 0.2) + max(atan(x) - 2.0, 0.0)"))
@@ -436,9 +490,60 @@ async def test_compare_in_a_scene(ed: Editor):
     await written(ed, "Seen", stripes(WAVE))
     kept = await compare(ed, scene=scene, entity=cube, compare_to=snapshot, view="scene")
     ed.check_eq((kept["verdict"], kept["images"]["compared"]), ("keep", 1), f"through the Game camera: {kept}")
+    ed.check_eq(kept["images"]["worst"]["noise_255"], 0.0, f"it moves with time, and time stands still: {kept}")
     await written(ed, "Seen", stripes("vec3(0.4, 0.5 + 0.5 * sin(x), 0.2)"))
     hue = await compare(ed, scene=scene, entity=cube, compare_to=snapshot, view="scene")
     ed.check_eq(("looks_different" in why(hue), hue["images"]["failed"]), (True, 1), f"another hue there: {hue}")
+    # the old version has a property the new one lacks: each is drawn with its own
+    old = stripes(WAVE, "gl_FragCoord.x * customParams.scale").replace("\nuniform", "\n// @property scale range(0, 1) 0.05 \"Scale\"\nuniform").replace("float speed;", "float speed; float scale;")
+    await written(ed, "Seen", old)
+    scaled = (await ed.call("analyze_shader", scene=scene, entity=cube))["shaders"][0]["snapshot"]
+    await written(ed, "Seen", stripes(WAVE))
+    baked = await compare(ed, scene=scene, entity=cube, compare_to=scaled, view="scene")
+    ed.check_eq((baked["images"]["failed"], baked["images"]["worst"]["noise_255"]), (0, 0.0), f"a property made a constant: {baked}")
     # nothing to see is no proof of anything
     await ed.call("set_properties", scene=scene, entity=cube, values={"transform": {"position": [0, 0, 5000]}})
     await ed.check_error("analyze_shader", {"scene": scene, "entity": cube, "compare_to": snapshot, "view": "scene"}, contains="shows nothing", timeout=600)
+
+
+async def test_a_thumbnail_never_shows_the_other_version(ed: Editor):
+    """The Project window keeps its thumbnails on disk: one asked for during a comparison is drawn after it."""
+    red, green = ("vec4(1.0, 0.0, 0.0, 1.0)", "vec4(0.0, 1.0, 0.0, 1.0)")
+    await ed.call("write_file", path="shaders/Flag.vert", content=VERT, timeout=300)
+    await written(ed, "Flag", FRAG.replace("vec4(1.0, 0.5, 0.25, 1.0)", red))
+    scene = (await ed.call("create_scene", name="Flag", type="3D"))["scene"]["id"]
+    await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[0, 0, 5], select=False)
+    cube = (await ed.call("create_entity", scene=scene, type="cube", name="Cube", select=False))["entity_id"]
+    await ed.call("set_properties", scene=scene, entity=cube, values={"mesh": {"customShader": "shaders/Flag"}})
+    snapshot = (await ed.call("analyze_shader", scene=scene, entity=cube))["shaders"][0]["snapshot"]
+    await written(ed, "Flag", FRAG.replace("vec4(1.0, 0.5, 0.25, 1.0)", green))
+    comparing = asyncio.create_task(compare(ed, scene=scene, entity=cube, compare_to=snapshot, view="scene"))
+    asked = []
+
+    async def ask():
+        asked.append(f"assets/materials/Flag{len(asked)}.material")
+        await ed.call("write_file", path=asked[-1], content=f"name: {asked[-1][7:]}\nbaseColorFactor: [1, 1, 1, 1]\nshader: shaders/Flag\n")
+
+    while not comparing.done() and len(asked) < 60:
+        await ask()
+        await asyncio.sleep(0.05)
+    data = await comparing
+    ed.check_in("looks_different", why(data), f"both versions were drawn: {data}")
+    ed.check(len(asked) > 3, f"asked for while it compared: {len(asked)}")
+
+    # cancelled while it draws: the shader is its files' again, and the thumbnails go on
+    stopped = asyncio.create_task(ed.call_raw("analyze_shader", {"scene": scene, "entity": cube, "compare_to": snapshot, "view": "scene"}, timeout=600))
+    cancelled = False
+    while not stopped.done():
+        for job in (await ed.call("get_job"))["jobs"]:
+            if job["kind"] == "shader_compare" and job["status"] == "running" and (job["progress"] or 0) > 0.4:
+                await ask()
+                await ed.call("cancel_job", job_id=job["job_id"])
+                cancelled = True
+    ed.check(cancelled and stopped.result().is_error, f"stopped while it drew: {stopped.result().text[:300]}")
+    for path in asked:
+        seen = await ed.call_raw("view_asset", {"path": path}, timeout=120)
+        ed.check(bool(seen.images), f"{path}: {seen.text[:200]}")
+        width, height, pixels = pngdiff.decode(seen.images[0][0])
+        r, g = pixels[(height // 2 * width + width // 2) * 4:][:2]
+        ed.check(g > 200 and r < 60, f"{path} shows the files' version: {(r, g)}")

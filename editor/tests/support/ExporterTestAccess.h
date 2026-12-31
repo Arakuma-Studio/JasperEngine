@@ -207,6 +207,28 @@ namespace jasperengine::editor {
             return exporter.config.selectedShaderKeys;
         }
 
+        // the shader files (targetDir/shaders) and the game.json of a prebuilt player's build of `project`, its
+        // scenes loaded and cooked first; of `keys` instead of what the scenes need. The export's error on failure
+        static bool cookShaders(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, const std::set<ShaderBackend>& backends,
+                                const std::set<ShaderKey>& keys, player::PlayerConfig& game, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::Player;
+            exporter.config.targetDir = targetDir;
+            exporter.config.selectedBackends = backends;
+            exporter.config.shaderOutputFormat = ShaderOutputFormat::Binary;
+            exporter.resetResult();
+            bool ok = exporter.loadAndCookAllScenes();
+            if (ok) {
+                exporter.resolveShaderKeys();
+                exporter.config.selectedShaderKeys = keys;
+                ok = exporter.buildAndSaveShaders();
+                exporter.fillGameConfig(game);
+            }
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // a Desktop export's asset copy into targetDir/project/assets; the export's error on failure
         static bool copyAssets(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error,
                                const std::shared_ptr<const BundleCook>& cook = {}) {
@@ -262,6 +284,19 @@ namespace jasperengine::editor {
             exporter.warnAssetNameSpelling();
             warnings = exporter.getResult().warnings;
             return true;
+        }
+
+        // what a player build for `platform` warns about the animation data of its assets folder
+        static std::vector<BuildWarning> animationTextureWarnings(Project* project, BuildPlatform platform, const std::filesystem::path& shippedAssets,
+                                                                  const std::map<std::string, std::pair<std::string, uint64_t>>& cookedModels) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.config.mode = ExportMode::Player;
+            exporter.config.platform = platform;
+            exporter.cookedModelSizes = cookedModels;
+            exporter.resetResult();
+            exporter.warnAnimationTexturesOverDeviceLimit(shippedAssets);
+            return exporter.getResult().warnings;
         }
 
         // a source export's AppIcon set (appIconSetDir, the template's copy) with the project's icons

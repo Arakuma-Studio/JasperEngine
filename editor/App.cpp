@@ -250,6 +250,9 @@
 #include "unity/UnityParticleImport.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
+#include "ProjectNotices.h"
+#include "settings/SettingsRegistry.h"
+#include "settings/SettingsSearch.h"
 #include "project/ProjectCook.h"
 #include "project/ProjectShaders.h"
 #include "organisation/AssetLabels.h"
@@ -2271,6 +2274,26 @@ void editor::App::showUpdateNotice(){
     });
 }
 
+void editor::App::showProjectNotice(){
+    if (dataSafetyDialogs.isShowing()) return;
+    ProjectNotices& notices = project.getNotices();
+    const std::vector<const ProjectNotice*> unanswered = notices.unanswered(project);
+    if (unanswered.empty()) return;
+    const ProjectNotice& notice = *unanswered.front();
+    // the next one takes its place once it is answered
+    const std::string text = unanswered.size() == 1 ? notice.text : "(1 of " + std::to_string(unanswered.size()) + ") " + notice.text;
+    drawNotice("##ProjectNotice", ImVec4(0.36f, 0.27f, 0.08f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION, Theme::Colors::WarningText, text, {
+        {notice.button.c_str(), notice.details, [this, &notices, &notice]() { notices.restore(project, notice.id); }},
+        {"Show Setting", "", [this, &notice]() {
+            const SettingRow* row = SettingsRegistry::get().find(notice.setting);
+            if (!row) return;
+            projectSettingsWindow.open(&project, row->page.c_str());
+            settingsui::requestReveal(notice.setting);
+        }},
+        {"Dismiss", "Not shown to you again; whoever else works on the project still sees it", [this, &notices, &notice]() { notices.dismiss(project, notice.id); }}
+    });
+}
+
 void editor::App::showHangToast(){
     const std::optional<EditorDiagnostics::Toast> toast = EditorDiagnostics::activeToast();
     if (!toast) return;
@@ -3037,6 +3060,7 @@ void editor::App::setup() {
     ParticleEffectPreview::setFrameRequester([this]() { requestRedraw(); });
     pixelart::fx::EffectCapture::setFrameRequester([this]() { requestRedraw(); });
     shadercost::ShaderComparison::setFrameRequester([this]() { requestRedraw(); });
+    shadercost::ShaderComparison::setThumbnailHold([this](bool hold) { return !projectWindow || projectWindow->holdThumbnailRenders(hold); });
     procmat::ProceduralRun::setFrameRequester([this]() { requestRedraw(); });
     ProceduralMaterialWindow::setFrameRequester([this]() { requestRedraw(); });
     // the Visual Effect preview renderer: runVfxCheck's source, and the frames its stages and renders need.
@@ -3522,6 +3546,7 @@ void editor::App::show(){
         showCrashNotice();
         updates::Checker::get().update();
         showUpdateNotice();
+        showProjectNotice();
         mainToolbar->show();
         showFooter();
         showHangToast();
@@ -4678,7 +4703,7 @@ editor::Project::UnsavedWork editor::App::backUpUnsavedWork() {
     // (a project still loading has nothing of the user's yet)
     if (projectLoading) return {};
     Project::UnsavedWork work = project.backUpUnsavedWork();
-    if (codeEditor && codeEditor->hasUnsavedChanges()) work.lost.push_back("the files changed in the Code Editor");
+    if (codeEditor) codeEditor->backUpUnsaved(work.kept, work.lost);
     if (spriteNormalsWindow && spriteNormalsWindow->hasUnsavedPaint()) work.lost.push_back("the Sprite Normal Map window's paint strokes");
     keepSessionBackups = !work.kept.empty() || !work.lost.empty();
     return work;
@@ -6349,6 +6374,7 @@ void editor::App::shutdownBackgroundWork() {
     ParticleEffectPreview::setFrameRequester(nullptr);
     pixelart::fx::EffectCapture::setFrameRequester(nullptr);
     shadercost::ShaderComparison::setFrameRequester(nullptr);
+    shadercost::ShaderComparison::setThumbnailHold(nullptr);
     procmat::ProceduralRun::setFrameRequester(nullptr);
     ProceduralMaterialWindow::setFrameRequester(nullptr);
     vfxedit::uninstallVfxPreviews();
@@ -7137,7 +7163,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      their existing keys. CORTAO's fullscreen passes use new SSAO and SSAO_BLUR properties.
     // v83: the volumetric fog's slices (S12): FOG_SLICES of a mesh shader's reference, PARTICLES 'Fsl' 16 and
     //      UI 'Fsl' 8, and the slices' march under VOLUMETRIC_FOG's existing key.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v83";
+    // v84: S108's encoded tint (includes/srgb_tint.glsl): the textured unlit mesh, UI, lines and points programs
+    //      under their existing keys; an older cache draws the same at twice the cost.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v84";
 }
 
 void editor::App::pushTabNotificationStyle(){

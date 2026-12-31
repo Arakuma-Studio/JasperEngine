@@ -8,6 +8,7 @@
 
 #include "shader/ShaderBuildTypes.h"
 #include "shadercost/ShaderCostService.h"
+#include "shadercost/ShaderCostTier.h"
 #include "shadercost/TargetGpu.h"
 
 #include <cstdint>
@@ -29,7 +30,8 @@ namespace jasperengine::editor::shadercost {
     };
 
     // A finished report's one shader as a row; nullopt when the tool is missing or the run was cancelled
-    std::optional<ShaderCostRow> costRow(const ShaderCostReport& report);
+    // `tier`: whose variant it is; `settings`: the project's, for the other GPUs' tiers
+    std::optional<ShaderCostRow> costRow(const ShaderCostReport& report, const CostTier& tier, const DeviceSettings& settings);
 
     class ShaderCostRows {
     public:
@@ -50,6 +52,7 @@ namespace jasperengine::editor::shadercost {
             uint32_t revision = 0;
             std::vector<TargetGpu> gpus;
             std::string tool;
+            CostTier tier;
             uint64_t used = 0;
         };
 

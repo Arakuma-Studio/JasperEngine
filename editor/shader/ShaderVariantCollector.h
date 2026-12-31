@@ -84,8 +84,9 @@ namespace jasperengine::editor {
     // (a script sets either) both states of each are collected.
     //
     // The post-processing colour (phase 4, one global variant bit of mesh, points, lines and
-    // sky variants) follows the scene's PostProcessingSettings; with scriptsSetPostProcessing
-    // (a project script mentions postProcessing) both states are collected. The uber pass's
+    // sky variants) follows the scene's PostProcessingSettings, at any render scale; with
+    // scriptsSetPostProcessing (a project script mentions postProcessing) both states are
+    // collected (postColorStates). The uber pass's
     // variants (BLIT features) and the bloom chain's programs: the scene settings', and with
     // scripts setting post-processing the plausible ones (plausibleUberFeatures); any other a
     // script reaches compiles at runtime.
@@ -94,7 +95,8 @@ namespace jasperengine::editor {
     // scene's shadow Quality: High and Ultra have them, Low, Medium and Hard Only not, Auto
     // (the platform's tier) both, and so does a scene whose scripts set the quality
     // (scriptsSetShadowQuality). An export drops them for the backends no platform of which
-    // has a High tier (ShadowTiers::cooksHighFilters).
+    // has a High tier (ShadowTiers::cooksHighFilters), unless a scene or a script asks for High
+    // itself (ProjectShaders::buildAsksForHighShadows).
     //
     // An Outline's pass (S94 F22) comes with every mesh an Outline covers, in both width units,
     // and with every mesh when the project's scripts mention Outline (scriptsAddOutlines).
@@ -125,6 +127,10 @@ namespace jasperengine::editor {
                                  bool scriptsSetLight2D = false, bool scriptsAddOutlines = false,
                                  const ScriptedSSAO& scriptedSSAO = {});
 
+        // The full-screen passes a scene's settings draw at the tier QualityResolver holds now (a QualityTargetScope's,
+        // Shader Cost), without the atmosphere's and those its GameObjects decide
+        static void collectScenePasses(Scene* scene, std::set<ShaderKey>& keys);
+
         // The current tier's AO passes, including Classic fallback and lower quality caps.
         static void addSSAOKeys(const Scene& scene, std::set<ShaderKey>& keys, const ScriptedSSAO& scriptedSSAO = {});
         // the UI effect variants of documents (asset-relative .html/.htm/.rml paths) of a project
@@ -143,6 +149,10 @@ namespace jasperengine::editor {
         // .particles or an inline emitter), with each post colour state given; the effect's own
         // layers are vfx::collectShaderKeys'
         static void addVfxParticleKeys(const vfx::VfxDocument& document, const std::vector<bool>& postColor, std::set<ShaderKey>& keys);
+        // every program of a Visual Effect in a scene of these settings, in each state the scene's
+        // own shaders are collected in (postColorStates)
+        static void addVfxKeys(const vfx::VfxDocument& document, bool currentBake, const PostProcessingSettings& settings,
+                               bool scriptsSetPostProcessing, std::set<ShaderKey>& keys);
 
         // The PostProcessingSettings switches a script may flip (their camelCase names): the
         // effects of the uber pass, the bloom and blur, the grade (monochrome is part of its
@@ -157,8 +167,14 @@ namespace jasperengine::editor {
         // getScriptableEffectFields) (every
         // combination when they name up to 4, else each flipped alone over the scene's), or each
         // switch flipped alone when they name none. Returns non-zero BLIT feature sets.
+        // Each at the settings' render scale and at a lowered one, always: a tier, heat, a script no
+        // scan follows or a native plugin can lower it, and a game without the variant of the uber
+        // pass it then needs shows nothing or loses its grade
         static std::set<uint32_t> plausibleUberFeatures(const PostProcessingSettings& settings, bool scriptsSetPostProcessing,
                                                         const std::vector<std::string>& namedFields);
+        // Whether the scene's shaders apply the post-processing colour: as its settings say, and as
+        // at a lowered render scale, where the uber pass takes the grade; both when scripts set them
+        static std::vector<bool> postColorStates(const PostProcessingSettings& settings, bool scriptsSetPostProcessing);
 
         // The FBX models whose import is not there yet, met by the reads since the last call: each
         // the editor's import gate has queued is pending (its variants are known once it lands: read

@@ -323,6 +323,10 @@ A shader's cost on phones is measured with `analyze_shader` (tool group `profili
 per pixel on the project's Mali GPUs, from Arm's Mali Offline Compiler. Cycles are estimates, not
 milliseconds: say so when you report them.
 
+The variants are the ones a phone with the main GPU draws, by its `device_tier`: the first of `gpus`
+when you give it, or the tier Play simulates. The other GPUs are measured on the same variants:
+for what a phone of `other_device_tiers` draws, call again with its GPU first in `gpus`.
+
 1. **Rank.** `analyze_shader` with a `scene` (or no arguments: the selected one) lists every shader of
    the Game camera's frame by `frame_share_percent`: the pixels it shades times its cycles. Start
    with the first: a cheap shader over the whole screen can weigh more than an expensive one on a small

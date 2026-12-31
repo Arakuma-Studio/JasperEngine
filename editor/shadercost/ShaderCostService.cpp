@@ -215,11 +215,17 @@ std::shared_ptr<const ShaderCostStatus> ShaderCostService::lookNow(const ToolSea
 }
 
 void ShaderCostService::look(const ToolSearch& search, bool again) {
-    if (!again) {
-        const std::shared_ptr<const ShaderCostStatus> known = status();
-        if (known->state != ShaderCostStatus::State::Unknown && sameSearch(known->search, search)) return;
-    }
+    const auto known = [this, &search]() {
+        const std::shared_ptr<const ShaderCostStatus> found = status();
+        return found->state != ShaderCostStatus::State::Unknown && sameSearch(found->search, search);
+    };
+    if (!again && known()) return;
     if (lookingNow.exchange(true)) return;
+    // the look that ran until here has the answer
+    if (!again && known()) {
+        lookingNow = false;
+        return;
+    }
     auto task = std::make_shared<ShaderCostTask>();
     start(task, "shader-cost-look", [this, search]() {
         lookNow(search, true);

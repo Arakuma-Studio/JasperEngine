@@ -34,6 +34,7 @@
 #include "particles/ParticleEffectLibrary.h"
 #include "particles/ParticleEffectCodec.h"
 #include "vfx/VfxCompiled.h"
+#include "vfx/VfxRender.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "render/AtmosphereQuality.h"
 #include "shader/ShaderManifest.h"
@@ -396,13 +397,6 @@ namespace {
     // the states of the post-processing colour bit (RenderSystem::getPostProcessingTiers) the
     // scene's variants can be in: its settings' (with what its Post-processing Volumes turn on),
     // and both when a script changes them
-    std::vector<bool> postColorStates(Scene* scene, bool scriptsSetPostProcessing){
-        const bool own = RenderSystem::getPostProcessingTiers(PostProcessingScene::passSettings(scene)).tailColor;
-        if (scriptsSetPostProcessing)
-            return {own, !own};
-        return {own};
-    }
-
     // The lighting setups a scene can be in: its own content, with any of the build's prefabs
     // spawned in it. A skybox's environment maps light meshes only once they are built, so
     // the setups without them are reachable too (an asynchronous load draws before that).
@@ -1734,13 +1728,28 @@ const std::vector<std::string>& editor::ShaderVariantCollector::getScriptableCav
     return fields;
 }
 
+// The same settings drawn at a render scale below 1
+static PostProcessingSettings atALoweredScale(PostProcessingSettings settings){
+    settings.renderScale = 0.5f;
+    return settings;
+}
+
+std::vector<bool> editor::ShaderVariantCollector::postColorStates(const PostProcessingSettings& settings, bool scriptsSetPostProcessing){
+    const bool own = RenderSystem::getPostProcessingTiers(settings).tailColor;
+    if (scriptsSetPostProcessing || RenderSystem::getPostProcessingTiers(atALoweredScale(settings)).tailColor != own)
+        return {own, !own};
+    return {own};
+}
+
 std::set<uint32_t> editor::ShaderVariantCollector::plausibleUberFeatures(const PostProcessingSettings& settings, bool scriptsSetPostProcessing,
                                                                          const std::vector<std::string>& namedFields){
     std::set<uint32_t> features;
     std::function<void(const PostProcessingSettings&)> add = [&features](const PostProcessingSettings& candidate){
-        const PostProcessingTiers tiers = RenderSystem::getPostProcessingTiers(candidate);
-        if (tiers.uber && tiers.uberFeatures != 0)
-            features.insert(tiers.uberFeatures);
+        for (const PostProcessingSettings& drawn : {candidate, atALoweredScale(candidate)}){
+            const PostProcessingTiers tiers = RenderSystem::getPostProcessingTiers(drawn);
+            if (tiers.uber && tiers.uberFeatures != 0)
+                features.insert(tiers.uberFeatures);
+        }
     };
     add(settings);
     if (!scriptsSetPostProcessing)
@@ -1872,6 +1881,15 @@ void editor::ShaderVariantCollector::addVfxParticleKeys(const vfx::VfxDocument& 
     collector.collectVfxParticles(document);
 }
 
+void editor::ShaderVariantCollector::addVfxKeys(const vfx::VfxDocument& document, bool currentBake, const PostProcessingSettings& settings,
+                                               bool scriptsSetPostProcessing, std::set<ShaderKey>& keys){
+    const std::vector<bool> postColor = postColorStates(settings, scriptsSetPostProcessing);
+    for (const bool state : postColor)
+        vfx::collectShaderKeys(document, state, keys, currentBake);
+    // its Particles layers draw through the particle programs (not in vfx::collectShaderKeys)
+    addVfxParticleKeys(document, postColor, keys);
+}
+
 void editor::ShaderVariantCollector::addFluidKeys(std::set<ShaderKey>& keys){
     // ShaderType::FLUID bits: 'Lok' 1, 'Mfl' 2 (the solver and the look, each with and
     // without linear filtering: the device decides at run time)
@@ -1971,6 +1989,13 @@ void editor::ShaderVariantCollector::collectScene(Scene* scene, const ShaderVari
     addDirectionalOnlyTwins(keys);
 }
 
+void editor::ShaderVariantCollector::collectScenePasses(Scene* scene, std::set<ShaderKey>& keys){
+    ShaderVariantContent nothing;
+    nothing.registry = scene;
+    addSSAOKeys(*scene, keys);
+    collectSceneUnderTier(scene, nothing, {}, keys, {}, false, {}, false, false, false, PbrTier::FULL, terraincore::TERRAIN_ALL_TIERS, false, false, {});
+}
+
 void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const ShaderVariantContent& sceneContent,
                                                            const std::vector<ShaderVariantContent>& prefabContents,
                                                            std::set<ShaderKey>& keys, const fs::path& projectRoot,
@@ -1980,7 +2005,7 @@ void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const S
                                                            bool scriptsSetLitQuality, PbrTier mobilePbrTier, uint32_t terrainTiers,
                                                            bool scriptsSetLight2D, bool scriptsAddOutlines,
                                                            const ScriptedSSAO& scriptedSSAO){
-    const std::vector<bool> postColor = postColorStates(scene, scriptsSetPostProcessing);
+    const std::vector<bool> postColor = postColorStates(PostProcessingScene::passSettings(scene), scriptsSetPostProcessing);
 
     // S105: the scene's bake (its receivers and depth tiles decide variants of their own)
     const std::shared_ptr<const BakedLightingData> bake = sceneBakeData(scene);

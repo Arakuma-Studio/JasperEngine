@@ -22,7 +22,6 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <random>
 #include <string>
 
 namespace jasperengine {
@@ -45,8 +44,8 @@ namespace jasperengine::editor::shadercost {
         std::shared_ptr<const PostProcessingSettings> post; // of the scene it is from
         bool fromScene = false;                             // else made up: test textures and default values
     };
-    // Of the first GameObject of the open scenes that draws `key`; else a made up one
-    PreviewMaterial previewMaterial(Project* project, ShaderKey key);
+    // Of the first GameObject of the open scenes that draws `key` on a phone of `gpu`'s device tier; else a made up one
+    PreviewMaterial previewMaterial(Project* project, ShaderKey key, const std::string& gpu = {});
 
     struct PreviewView {
         enum class Shape { Sphere, Quad };
@@ -68,8 +67,9 @@ namespace jasperengine::editor::shadercost {
 
         // The same `seed` gives every version the same random values. Wait: call again on a later frame.
         OffscreenDraw draw(const PreviewView& view, uint32_t seed, FloatImage& image, std::string& waitingFor);
-        // How the drawn variant differs from the measured one; "" when it is the same. Once it drew.
-        std::string mismatch() const;
+        // How the drawn variant differs from the measured one; "" when it is the same. Once it drew. Both as a phone
+        // of `gpu`'s device tier draws them ("": the project's main one)
+        std::string mismatch(const std::string& gpu = {}) const;
 
     private:
         struct Impl;
@@ -77,6 +77,6 @@ namespace jasperengine::editor::shadercost {
     };
 
     // Random values for a material inside the ranges its shader declares (its colours and factors, for one without a manifest)
-    void randomizeMaterial(Material& material, const std::string& shader, std::mt19937& random);
+    void randomizeMaterial(Material& material, const std::string& shader, uint32_t seed);
 
 }

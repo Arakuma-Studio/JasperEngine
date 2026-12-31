@@ -14,11 +14,14 @@
 #include "Stream.h"
 #include "component/TerrainComponent.h"
 #include "device/DeviceSettings.h"
+#include "object/Primitive.h"
 #include "object/Terrain.h"
+#include "player/PlayerConfig.h"
 #include "pool/ShaderPool.h"
 #include "render/SceneRender.h"
 #include "render/SSAOVariants.h"
 #include "shader/ShaderBuildTypes.h"
+#include "shader/ShaderSourceOverrides.h"
 #include "terrain/TerrainQuality.h"
 
 #include "support/EditorTestSupport.h"
@@ -30,6 +33,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <set>
 #include <string>
 
@@ -245,6 +249,50 @@ TEST_F(ProjectShaderList, AClosedTerrainFollowsTheShippedTiers) {
     EXPECT_EQ(closedScene()->scene, nullptr);
 }
 
+// Shader Cost draws an earlier version of a fork in the open scenes for some frames, under the fork's own name. A list
+// made then is the files' all the same: it is cached under the scene's hash, and an export would lack the variants
+TEST_F(ProjectShaderList, AVersionUnderComparisonIsInNoList) {
+    fs::create_directories(dir.path() / "assets" / "shaders");
+    projectShaderListWriteText(dir.path() / "assets" / "shaders" / "Rock.vert", "#version 450\nvoid main() {}\n");
+    projectShaderListWriteText(dir.path() / "assets" / "shaders" / "Rock.frag",
+                               "#version 450\n// @shader mesh\n// @feature RIM \"Rim\" default=on\nvoid main() {}\n");
+    {
+        Scene source;
+        Primitive box(&source);
+        box.createBox(1, 1, 1);
+        box.setCustomShader("shaders/Rock");
+        YAML::Node scene = YAML::Load(sceneText(12, "Closed"));
+        scene["sceneType"] = "scene_3d";
+        scene["entities"].push_back(Stream::encodeEntity(box.getEntity(), &source));
+        projectShaderListWriteText(dir.path() / "Closed.scene", YAML::Dump(scene) + "\n");
+    }
+    auto earlier = std::make_shared<ShaderSourceOverride>();
+    earlier->files = {{"shaders/Rock.vert", "#version 450\nvoid main() {}\n"}, {"shaders/Rock.frag", "#version 450\n// @shader mesh\nvoid main() {}\n"}};
+    ShaderSourceOverrides::set("shaders/Rock", earlier);
+    project.shaders().invalidateCustomShaders();
+    const ShaderListStatus status = project.shaders().refreshClosedSceneShaderKeys();
+    const std::set<ShaderKey> during = closedScene()->shaderKeys;
+    Exporter exporter;
+    const std::set<ShaderKey> exported = ExporterTestAccess::resolveShaderKeys(exporter, &project);
+    ShaderSourceOverrides::set("shaders/Rock", nullptr);
+    project.shaders().invalidateCustomShaders();
+
+    ASSERT_EQ(status.scenesRead, 1u);
+    const auto drawsRim = [](const std::set<ShaderKey>& keys) {
+        for (ShaderKey key : keys) {
+            const uint16_t custom = ShaderPool::getCustomIdFromKey(key);
+            if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && custom != 0 &&
+                    ShaderPool::getCustomShaderName(custom).find("shaders/Rock#") == 0 &&
+                    ShaderPool::getCustomShaderName(custom).find("RIM") != std::string::npos) return true;
+        }
+        return false;
+    };
+    EXPECT_TRUE(drawsRim(during)) << "the variant the files ask for";
+    EXPECT_TRUE(drawsRim(exported)) << "in a build too";
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
+    EXPECT_EQ(closedScene()->shaderKeys, during) << "what is kept is right";
+}
+
 TEST_F(ProjectShaderList, WhatTheKeysAlsoReadCountsAsAChange) {
     ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
     // a script can reach other variants (ProjectShaders::scriptsMention)
@@ -273,6 +321,54 @@ TEST_F(ProjectShaderList, AScriptNamingATransitionAddsItsProgram) {
     keys.clear();
     project.shaders().collectBuildShaderKeys(keys);
     EXPECT_EQ(project.shaders().finishBuildShaderKeys(keys, {}, {}).count(transition), 1u) << "the script names one: its program ships";
+}
+
+// The High shadow filters ('Shq') of a phone's or the web's build, whose platforms default to Low and
+// Medium: a closed scene of Quality High ships them (red before: they were left out, and a game with
+// no shader compiler drew Medium), and game.json tells the game they are there. Quality Auto, the
+// platform's tier, ships none, as before.
+TEST_F(ProjectShaderList, ASceneOfHighShadowsShipsTheirFiltersForEveryPlatform) {
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(4) | shaderPropertyBit(6);   // Puc, Shw, Nor
+    const std::set<ShaderKey> keys = {ShaderPool::getShaderKey(ShaderType::MESH, lit),
+                                      ShaderPool::getShaderKey(ShaderType::MESH, lit | ShaderPool::getShadowsHQProperty())};
+    const auto shipped = [&](const std::string& quality, player::PlayerConfig& game) {
+        std::string scene = sceneText(12, "Closed");
+        scene.insert(scene.find("entities:"), "  shadowQuality: " + quality + "\n");
+        projectShaderListWriteText(dir.path() / "Closed.scene", scene);
+        Exporter exporter;
+        std::string error;
+        EXPECT_TRUE(ExporterTestAccess::cookShaders(exporter, &project, dir / ("build-" + quality), {ShaderBackend::GLES3}, keys, game, error)) << error;
+        std::set<std::string> names;
+        std::error_code ec;
+        for (const fs::directory_entry& entry : fs::directory_iterator(dir / ("build-" + quality) / "shaders", ec)) {
+            if (entry.path().extension() == ".sdat") names.insert(entry.path().stem().string());
+        }
+        return names;
+    };
+    const std::string plain = "mesh_PucShwNor_glsl300es", filters = "mesh_PucShwNorShq_glsl300es";
+
+    player::PlayerConfig automatic;
+    EXPECT_EQ(shipped("auto", automatic), std::set<std::string>{plain});
+    EXPECT_FALSE(automatic.toJson().contains("highShadowFilters")) << "an Auto project's game.json stays as it was";
+
+    player::PlayerConfig high;
+    EXPECT_EQ(shipped("high", high), (std::set<std::string>{plain, filters}));
+    EXPECT_TRUE(high.highShadowFilters);
+}
+
+// ... and so does a script that names High or Ultra, or sets a level read from elsewhere; one that
+// only names the lower levels does not
+TEST_F(ProjectShaderList, AScriptAsksForHighShadowsWhenItCanSetThem) {
+    const auto asks = [&](const std::string& script) {
+        projectShaderListWriteText(dir.path() / "scripts" / "game.lua", script);
+        project.shaders().refreshClosedSceneShaderKeys();
+        return project.shaders().buildAsksForHighShadows();
+    };
+    EXPECT_FALSE(asks("self.scene.shadowDistance = 30\n"));
+    EXPECT_FALSE(asks("self.scene.shadowQuality = ShadowQuality.LOW\n"));
+    EXPECT_TRUE(asks("self.scene.shadowQuality = phone and ShadowQuality.MEDIUM or ShadowQuality.HIGH\n"));
+    EXPECT_TRUE(asks("self.scene.shadowQuality = ShadowQuality.ULTRA -- a cutscene\n"));
+    EXPECT_TRUE(asks("self.scene.shadowQuality = settings.shadows\n"));
 }
 
 TEST_F(ProjectShaderList, PlayRecordsTheCurrentCortaoPassesWithoutASavedSceneEdit) {

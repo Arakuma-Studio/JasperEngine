@@ -108,16 +108,23 @@ The panels change no project data; their layout is kept in the editor settings.
 ## Shader cost on phones
 
 What a shader costs on a phone's GPU, without a phone: the Inspector shows, under a material's
-shader, UI, line, point, sky and post-processing shader rows, the variant that object draws with on
-Android, for example **Mali-G57: 1.50 cycles, limited by special functions**. The tooltip has the
-other GPUs, the work registers, the bytes spilled to memory and the share of 16-bit arithmetic. The
-line fills in when the measurement ends and again after you save a fork.
+shader, UI, line, point, sky and post-processing shader rows, the variant an Android phone with your
+main GPU draws that object with, for example **Mali-G57: 1.50 cycles, limited by special functions**.
+The tooltip has the other GPUs, the work registers, the bytes spilled to memory and the share of 16-bit
+arithmetic. The line fills in when the measurement ends and again after you save a fork.
 
 - **Set it up once.** The numbers come from Arm's Mali Offline Compiler, a free program each user
   installs. **Preferences > External Tools > Mali Offline Compiler > Set Up...** shows the steps, and
   so does **Set Up Shader Cost...** at the end of a shader picker while the program is missing. From a
   shell: `jasperengine-editor shader-cost setup`. Without it nothing changes in the editor.
 - **Choose the GPUs** in **Project Settings > Quality > Shader Cost**. The main one is the one shown.
+- **The main GPU decides the device tier**, and the tier what is drawn: a Low device lights by object
+  lists, and with the Recommended cuts of **Project Settings > Quality > Device Tiers** it also draws 3D at
+  half resolution and has no SSAO or volumetric fog. The tooltip says it: "as an Android Low device draws
+  it (Mali-G57)". The tier is found by its GPU alone, where a game also looks at the
+  phone's memory if it does not know the GPU; a **Forced Tier** for mobile wins over it, and so does the
+  tier Play simulates. The other GPUs are measured on the same shaders: the tooltip names those of
+  another tier, whose phones may draw others.
 - **Read the number** as an estimate of the shader alone: the cycles one pixel takes in the busiest
   part of the GPU. It is not a frame time, and memory traffic is not in it. A cheap shader that covers
   the screen several times can cost more than an expensive small one: the window below counts that.
@@ -160,6 +167,13 @@ view that differs most and their difference x8, the cycles before and after on e
 
 **unknown** is not zero: HTML UI and a few other draws cannot be counted yet, and the line above the
 table says how many are left out of the total. Shadow and depth passes and vertex work are not in it.
+The cycles are the worst case. A shader with a loop that a setting limits (volumetric fog, clouds, the lights
+of Lit) is measured with the loop's highest count, so it can cost far less than its share says.
+The shaders are the ones the main GPU's device tier draws, and the pixels are those of the editor's own
+frame, which has the Game view's whole resolution. Where the tier draws 3D at a lower render scale the line says it:
+the UI and full-resolution passes then weigh more on the phone than their share says. It also names the
+passes the tier does not draw, which are not in the list; a pass only the phone draws is unknown.
+Voxel chunks and the live layers of Visual Effects are measured as this computer makes them.
 
 The same measurement for a script or an agent, by shader, GameObject or whole scene (its shaders, the
 largest share of the frame first):

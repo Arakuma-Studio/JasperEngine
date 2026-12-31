@@ -1,0 +1,13 @@
+formatVersion: 2
+name: DeviceTiersV2
+canvasWidth: 1280
+canvasHeight: 720
+scalingMode: fitwidth
+device:
+  thermal_response:
+    mobile: false
+  tiers:
+    mobile:
+      low:
+        render_scale: 0.6
+        ssao: ~

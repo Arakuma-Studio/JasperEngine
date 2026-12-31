@@ -32,7 +32,21 @@ namespace {
         bool active = false;
     };
 
+#if defined(JASPERENGINE_EDITOR) || defined(JASPERENGINE_QUALITY_TARGET)
+    struct QualityTarget {
+        Platform platform;
+        QualityResolverState state;
+        QualityTarget* outer;
+    };
+    // of this thread's QualityTargetScope
+    thread_local QualityTarget* qualityTarget = nullptr;
+#endif
+
     QualityResolverState& qualityState(){
+#if defined(JASPERENGINE_EDITOR) || defined(JASPERENGINE_QUALITY_TARGET)
+        if (qualityTarget)
+            return qualityTarget->state;
+#endif
         static QualityResolverState* s = new QualityResolverState();
         return *s;
     }
@@ -70,6 +84,13 @@ void QualityResolver::changed(){
     revision.fetch_add(1, std::memory_order_acq_rel);
 }
 
+void QualityResolver::thermalChanged(){
+    // with the response off a hot device changes no value: nothing has to resolve again
+    const QualityResolverState& s = qualityState();
+    if (s.settings.thermalResponse[(size_t)s.group])
+        changed();
+}
+
 void QualityResolver::rebuild(){
     QualityResolverState& s = qualityState();
     s.response = s.settings.thermalResponse[(size_t)s.group] ? s.applied : ThermalState::Nominal;
@@ -93,9 +114,11 @@ void QualityResolver::rebuild(){
 }
 
 void QualityResolver::setSettings(const DeviceSettings& settings){
-    if (settings == qualityState().settings)
+    QualityResolverState& s = qualityState();
+    if (settings == s.settings)
         return;
-    qualityState().settings = settings;
+    s.settings = settings;
+    s.memoryDrop = std::min(s.memoryDrop, settings.lowMemoryMips);
     changed();
 }
 
@@ -143,7 +166,7 @@ void QualityResolver::setThermalState(ThermalState reported){
     if (reported > s.applied){
         s.applied = reported;
         s.below = 0.0;
-        changed();
+        thermalChanged();
     }else if (reported == s.applied){
         s.below = 0.0;
     }
@@ -171,14 +194,15 @@ void QualityResolver::update(double seconds){
         // one state down, and another wait for the next
         s.applied = (ThermalState)((int)s.applied - 1);
         s.below = 0.0;
-        changed();
+        thermalChanged();
     }
 }
 
 void QualityResolver::addMemoryPressure(){
-    if (qualityState().memoryDrop >= MAX_MEMORY_DROP)
+    QualityResolverState& s = qualityState();
+    if (s.memoryDrop >= s.settings.lowMemoryMips)
         return;
-    qualityState().memoryDrop++;
+    s.memoryDrop++;
     changed();
 }
 
@@ -222,6 +246,31 @@ void QualityResolver::reset(){
     s = QualityResolverState();
     changed();
 }
+
+#if defined(JASPERENGINE_EDITOR) || defined(JASPERENGINE_QUALITY_TARGET)
+// ---------------------------------------------------------------- another device's
+
+QualityTargetScope::QualityTargetScope(Platform platform, DeviceTier tier, bool keepResponse){
+    const auto entered = std::make_shared<QualityTarget>(QualityTarget{platform, qualityState(), qualityTarget});
+    entered->state.group = QualityResolver::platformGroupOf((int)platform);
+    entered->state.tier = tier;
+    if (!keepResponse){
+        entered->state.applied = ThermalState::Nominal;
+        entered->state.memoryDrop = 0;
+    }
+    target = entered;
+    qualityTarget = entered.get();
+    QualityResolver::rebuild();
+}
+
+QualityTargetScope::~QualityTargetScope(){
+    qualityTarget = static_cast<QualityTarget*>(target.get())->outer;
+}
+
+std::optional<Platform> QualityTargetScope::currentPlatform(){
+    return qualityTarget ? std::optional<Platform>(qualityTarget->platform) : std::nullopt;
+}
+#endif
 
 // ---------------------------------------------------------------- the values
 

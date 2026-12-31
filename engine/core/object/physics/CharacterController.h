@@ -76,6 +76,9 @@ namespace jasperengine{
         bool isCharacterCollisions() const;
         void setEnhancedEdgeRemoval(bool enhanced);
         bool isEnhancedEdgeRemoval() const;
+        // between the fixed steps; SCENE: the scene's physics_interpolation (a Rigidbody's too)
+        void setInterpolation(RigidbodyInterpolation interpolation);
+        RigidbodyInterpolation getInterpolation() const;
         void setBitsFilter(uint16_t categoryBits, uint16_t maskBits);
         uint16_t getCategoryBits() const;
         uint16_t getMaskBits() const;

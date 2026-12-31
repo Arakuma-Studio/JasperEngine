@@ -349,6 +349,10 @@ float System::getRefreshRate(){
     return 60.0f;
 }
 
+float System::getMaxRefreshRate(){
+    return getRefreshRate();
+}
+
 void System::setKeepScreenOn(bool keepOn){
     if (keepOn) PlatformSupport::noteNoEffect("Screen.sleepTimeout");
 }
@@ -454,6 +458,10 @@ bool System::flushFileSystem(){
 }
 
 bool System::isUserDataLoaded(){
+    return true;
+}
+
+bool System::isUserDataKept(){
     return true;
 }
 

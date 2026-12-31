@@ -27,6 +27,7 @@
 #include "window/widget/FitTable.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -178,10 +179,16 @@ void ShaderCostWindow::drawSummary(){
         text = std::to_string(list.items().size()) + " shaders on " + cost.gpu + ", by cycles per pixel.";
         if (!list.targets().frameError.empty()) text += " Their share of the frame is unknown: " + list.targets().frameError;
     }
+    if (const std::optional<shadercost::CostTier>& tier = list.targets().tier){
+        text += " Measured " + shadercost::tierText(*tier) + ".";
+        for (const std::string& note : {shadercost::otherTiersText(*tier, {cost.gpu}, project->settings().getDeviceSettings()), shadercost::tierFrameText(list.targets())})
+            if (!note.empty()) text += " " + note;
+    }
     for (const std::string& unlisted : list.targets().unlisted) text += " " + unlisted;
     if (list.running()) text += " (" + list.message() + "...)";
     ImGui::TextWrapped("%s", text.c_str());
-    ImGui::SetItemTooltip("Estimated GPU cycles from the shaders' code, not time. Vertex shaders, shadows and depth passes are not in it.");
+    ImGui::SetItemTooltip("Estimated GPU cycles from the shaders' code, not time. Vertex shaders, shadows and depth passes are not in it.\n"
+                          "The shaders are the ones a phone with the main GPU draws, by its device tier (Project Settings > Quality).");
 }
 
 void ShaderCostWindow::sortItems(std::vector<const shadercost::ShaderCostItem*>& items) const {
@@ -252,6 +259,9 @@ void ShaderCostWindow::drawTable(){
                                    {"##menu", 2.0f, FitTable::KEEP, ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_NoResize}});
     table.sortedBy(sortColumn, sortAscending);
     if (!table.begin(flags)) return;
+    if (ImGui::TableGetHoveredRow() == 0 && (ImGui::TableGetColumnFlags(COST_SHARE) & ImGuiTableColumnFlags_IsHovered))
+        ImGui::SetTooltip("Its pixels times its cycles, as a part of all the shading counted.\n"
+                          "The cycles are the worst case: a shader with a loop that a setting limits, such as volumetric fog, can cost far less.");
     if (const ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs(); sort && sort->SpecsCount > 0){
         sortColumn = sort->Specs[0].ColumnIndex;
         sortAscending = sort->Specs[0].SortDirection == ImGuiSortDirection_Ascending;
@@ -324,7 +334,8 @@ void ShaderCostWindow::show(){
     if (query.scope == shadercost::CostScope::Shader && query.shader.empty()){
         responsive::emptyState(ICON_FA_MICROCHIP, "No shader chosen", "Type a project shader's path, library:<name> or a built-in one such as mesh:Ult,Uv1.");
     }else{
-        list.update(project, query, ShaderBuilder::getCustomSourceRevision());
+        // a comparison draws the scene with the other version: nothing is counted meanwhile
+        if (!compareDialog.isComparing()) list.update(project, query, ShaderBuilder::getCustomSourceRevision());
         if (list.running()) Backend::getApp().requestContinuousFrames(0.5);
         switch (list.state()){
             case shadercost::ShaderCostList::State::ToolMissing:

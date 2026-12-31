@@ -32,6 +32,7 @@ namespace jasperengine::editor {
         // Cancels what it compares
         void close();
         void releaseGpu();
+        bool isComparing() const { return comparison && !comparison->done(); }
 
     private:
         struct Picture {
@@ -48,7 +49,7 @@ namespace jasperengine::editor {
         void drawResult(const shadercost::ShaderCompareReport& report);
         void drawPictures(const shadercost::ShaderCompareReport& report);
         void drawCosts(const shadercost::ShaderCompareReport& report);
-        bool restore();
+        bool restore();   // whether files changed
 
         Project* project = nullptr;
         bool windowOpen = false;
@@ -61,7 +62,8 @@ namespace jasperengine::editor {
         std::shared_ptr<shadercost::ShaderComparison> comparison;
         bool shown = false;                 // the finished comparison has its pictures
         std::array<Picture, 3> pictures;    // before, after, difference
-        std::string problem;                // why Restore did nothing
+        std::string problem;                // why Restore failed
+        std::string note;                   // Restore had nothing to do
     };
 
 }

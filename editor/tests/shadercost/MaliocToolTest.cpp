@@ -10,6 +10,7 @@
 #include "json.hpp"
 #include "shadercost/MaliocProvider.h"
 #include "shadercost/MaliocSetup.h"
+#include "support/OffMain.h"
 #include "support/TestArchive.h"
 #include "vcs/ProcessExec.h"
 
@@ -52,9 +53,7 @@ namespace {
     }
 
     // off the main thread, where processes run
-    template <typename F> void offMain(F body) {
-        std::thread(body).join();
-    }
+    using jaspertest::offMain;
 
     vcs::ProcessResult runEditor(const jasperengine::test::TempDir& dir, const std::vector<std::string>& arguments, const std::string& malioc = "") {
         vcs::ProcessSpec spec;

@@ -26,6 +26,8 @@
 #include "GpuEnvironment.h"
 #include "LogCapture.h"
 
+#include "sokol_gfx.h"
+
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -364,9 +366,28 @@ TEST_F(DrawCoverageGpu, NothingIsRecordedWithoutARequest){
     JASPER_REQUIRE_GPU();
     quad("Under", 300.0f, 200.0f, 0.0f);
     ASSERT_TRUE(settle());
+    // sokol calls no hook of the count: the frame is the one it would draw without this code
+    const auto installed = [](){
+        const sg_trace_hooks none = {};
+        const sg_trace_hooks hooks = sg_install_trace_hooks(&none);
+        sg_install_trace_hooks(&hooks);
+        return hooks;
+    };
+    const sg_trace_hooks before = installed();
     EXPECT_FALSE(DrawCoverage::isRecording());
     const DrawCoverageResult result = DrawCoverage::takeResult();
     EXPECT_TRUE(result.shaders.empty());
+    DrawCoverage::request({});
+    EXPECT_NE(installed().draw, before.draw) << "a request installs them";
+    GpuEnvironment::drawFrames(1);
+    const sg_trace_hooks after = installed();
+    EXPECT_EQ(after.draw, before.draw) << "for one frame";
+    EXPECT_EQ(after.draw_ex, before.draw_ex);
+    EXPECT_EQ(after.apply_uniforms, before.apply_uniforms);
+    EXPECT_EQ(after.apply_bindings, before.apply_bindings);
+    EXPECT_EQ(after.apply_pipeline, before.apply_pipeline);
+    EXPECT_EQ(after.begin_pass, before.begin_pass);
+    EXPECT_EQ(after.end_pass, before.end_pass);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

@@ -997,6 +997,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/shadercost/ShaderCostList.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostRows.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTargets.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostTier.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTypes.cpp
     ${EDITOR_DIR}/shadercost/ShaderCoverage.cpp
     ${EDITOR_DIR}/shadercost/ShaderFrameCost.cpp
@@ -1103,6 +1104,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/StreamPreserved.cpp
     ${EDITOR_DIR}/LoadReport.cpp
     ${EDITOR_DIR}/DocumentFile.cpp
+    ${EDITOR_DIR}/ProjectNotices.cpp
     ${EDITOR_DIR}/SceneBackup.cpp
     ${EDITOR_DIR}/PrefabStage.cpp
     ${EDITOR_DIR}/Workspace.cpp
@@ -1127,6 +1129,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/export/AndroidTemplateRoute.cpp
     ${EDITOR_DIR}/export/AssetNameSpelling.cpp
     ${EDITOR_DIR}/export/AssetStripping.cpp
+    ${EDITOR_DIR}/export/DeviceTextureLimits.cpp
     ${EDITOR_DIR}/export/LeftOutReferences.cpp
     ${EDITOR_DIR}/bundle/BundleClosure.cpp
     ${EDITOR_DIR}/bundle/BundleExport.cpp
