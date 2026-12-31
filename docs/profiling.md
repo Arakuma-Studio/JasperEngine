@@ -220,6 +220,9 @@ jasperengine-editor call --project <dir> analyze_shader --shader shaders/water -
 - The game plays the recording five times: before, after, after, before, and once with the shader hidden. Only
   the shader's compiled files differ between the runs. Without `input_script` it plays by itself for 10 seconds.
   At most the first 600 frames are timed, and a recording needs 95 or more.
+- **The cycles are of that phone too**: of the variants it draws, at the device tier its last game logged, with its
+  GPU as the main one when it is a Mali the compiler measures and no `gpus` are given. When the phone turns out to
+  be another one, the answer says so and is a **review**: compare again.
 - **GPU time**: the median of the passes the shader draws in, for each version, and the **noise**: how far the
   runs of one version are from each other. A difference inside the noise, or a phone whose driver gives no GPU
   times, is reported as **no measurable difference**, never as a gain. A phone raises and lowers its GPU's clock

@@ -347,7 +347,8 @@ A stopped scene lists its own GameObjects; what scripts create and child scenes 
 
 **On a phone.** When an Android phone is connected, or the user asks for proof, add `device: "auto"` to the
 comparison, with `input_script` (a recording that shows the shader) and a Development Build of the project on it
-(`build_project` with `run_device`). It runs both versions there and answers two things apart:
+(`build_project` with `run_device`). The cycles are then of the variants that phone draws; the reason
+`cycles_of_another_phone` means they are not: compare again. It runs both versions there and answers two things apart:
 
 - `device.gpu_time`: report `before_ms`, `after_ms` and `noise_ms` as they are. `no_measurable_difference` is
   not a gain, even when the cycles fell; `measured: false` means no time was measured at all.

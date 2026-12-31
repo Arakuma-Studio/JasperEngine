@@ -338,6 +338,8 @@ TEST_F(ShaderCostTargets, VariantsAreOfTheMainGpusTier) {
     EXPECT_TRUE(lit("Mali-G615") & tiled);
     EXPECT_TRUE(lit("Immortalis-G925") & tiled);
     EXPECT_EQ(lit(""), lit("Mali-G57")) << "the project's main GPU";
+    // R48: a phone a game ran on says its tier itself, and that wins over its GPU's
+    EXPECT_EQ(submeshShader(&project, open->scene, cube, 0, CostDevice("Mali-G57 MC2", DeviceTier::High))->properties, lit("Immortalis-G925"));
     for (const char* gpu : {"Mali-G57", "Mali-G615"}) {
         const ShaderTargets targets = sceneShaders(&project, open, gpu);
         ASSERT_TRUE(targets.tier);

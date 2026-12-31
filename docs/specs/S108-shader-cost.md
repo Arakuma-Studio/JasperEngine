@@ -253,7 +253,7 @@ The final code measures [V] (limiting unit's cycles, "total"):
 - **R18 A core malioc no longer has** stays in the project, marked "not supported by malioc
   <version>", and is reported as skipped. If it is the main one, the call fails and says how to
   change it. Without malioc installed, the list can still be edited.
-- **R19 Overrides that do not touch the project.** `analyze_shader`'s `gpus`, the CLI's `--gpus`, and
+- **R19 Overrides that do not touch the project.** `analyze_shader`'s `gpus` (its first is the main GPU), the CLI's `--gpus`, and
   the GPU selector of the Shader Cost window (remembered per user).
 
 ### Part D — Seeing the cost (phase 1)
@@ -671,6 +671,9 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 - **R46:** a Mali older than Bifrost has `core: null` too, with `why_no_core`: malioc measures none.
 - **R46, R48:** launch options with a blank, or over the 91 bytes of an Android property, reach a Development
   Build in a private file that it reads once (`docs/shipping.md`). Before, they were cut without a word.
+- **R48:** the cycles of a comparison on a phone are of the variants that phone draws, at the GPU and tier its last game
+  logged (R46), before a tier Play simulates; its core is then the main GPU. Not known, or another phone's: the reason
+  `cycles_of_another_phone` and `review`.
 - **R48:** Android only. The iOS Simulator runs on a Mac's GPU, iPhones have no Mali, and a web run has no files to
   change between two runs.
 - **R48:** a fifth run, with the shader hidden, tells whether the compared frame shows it: two pictures without it
