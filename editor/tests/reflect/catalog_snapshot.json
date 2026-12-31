@@ -26833,6 +26833,7 @@
     "hysteresis",
     "reducedRateDistance",
     "reducedUpdateInterval",
+    "reducedUpdateSeconds",
     "simulateWhenVisible",
     "simulationDistance"
    ],
@@ -26890,6 +26891,11 @@
     ],
     "reducedUpdateInterval": [
      8,
+     0,
+     true
+    ],
+    "reducedUpdateSeconds": [
+     2,
      0,
      true
     ],
@@ -26962,6 +26968,11 @@
     ],
     "reducedUpdateInterval": [
      8,
+     0,
+     true
+    ],
+    "reducedUpdateSeconds": [
+     2,
      0,
      true
     ],
@@ -37097,6 +37108,11 @@
    ],
    "reducedUpdateInterval": [
     8,
+    0,
+    true
+   ],
+   "reducedUpdateSeconds": [
+    2,
     0,
     true
    ],

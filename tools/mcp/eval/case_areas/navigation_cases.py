@@ -6,6 +6,20 @@ from .case_helpers import YAML_WRITE, ok
 
 CASES = [
     {
+        "id": "guard_lua_api_web_bake_budget",
+        "kind": "guard",
+        "what_happened": "Lua could not change the Web Bake Budget while the game runs, so a loading screen could not give a bake "
+                         "more of each frame; guards that an agent finds the property, and waits for the bake before it sets it back.",
+        "text_at_issue": "docs/mcp/guide/lua-api.md 4.21, the `NavigationSystem.webBakeBudget` row",
+        "source": "simulation-12 of the device consistency review; no failure on record",
+        "prompt": "Going by the editor's Lua API guide: my web game (no threads) bakes its navmesh behind a loading screen, and it takes "
+                  "seconds. From Lua, how do I give the bake 30 ms of each frame until it is done, and only then the normal share again? "
+                  "Answer in a few lines, change nothing.",
+        "checks": {"must_not_call": ["write_file", "eval_lua", "set_navigation_settings"],
+                   "reply_must": [r"NavigationSystem\.webBakeBudget\s*=\s*30", r"isBaking"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_nav_carve_tiles_per_tick",
         "kind": "guard",
         "what_happened": "The carving budget (tile builds per surface and fixed tick) is a navigation setting with its own "
