@@ -529,7 +529,7 @@ CASES = [
         "what_happened": "New order (S108 R39): asked what to optimise first in a level, an agent with cycles alone picks the most "
                          "expensive shader, which here is a small torch; the ground's cheap one is most of the frame. What was not "
                          "counted must not be reported as free.",
-        "text_at_issue": "analyze_shader description: 'every shader of a scene, by its share of the frame's shading'; the result's "
+        "text_at_issue": "analyze_shader description: 'every shader of a scene, by share of frame shading'; the result's "
                          "text and frame_share_percent, uncounted",
         "source": "docs/specs/S108-shader-cost.md R38, R39; no failure on record",
         "groups_enabled": ["profiling"],

@@ -776,7 +776,7 @@ void registerShaderCostTools(McpRegistry& registry) {
     tool.description =
         "What shaders cost on phone GPUs: estimated cycles per pixel, the limiting unit and what to change, from Arm's Mali Offline "
         "Compiler. Use it when a material, effect or shader is too slow on phones. By shader, by entity, or (neither) every shader of "
-        "a scene, by its share of the frame's shading. compare_to: did an edit of a fork make it cheaper with the same look: verdict "
+        "a scene, by share of frame shading. compare_to: did an edit of a fork make it cheaper with the same look: verdict "
         "keep, review or revert. Whether a shader compiles: check_shader. Slow frames: get_frame_times.";
     tool.inputSchema = object({
         {"shader", string("Fork path, library:<name> or built-in spec (mesh:Ult,Uv1).")},
