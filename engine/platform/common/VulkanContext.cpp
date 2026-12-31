@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "VulkanContext.h"
+#include "player/StartError.h"
 #include "render/SystemRender.h"
 
 #include <cstdio>
@@ -151,7 +152,7 @@ namespace {
 
         const VkResult result = vkCreateInstance(&instanceInfo, nullptr, &gInstance);
         if (result != VK_SUCCESS) {
-            std::fprintf(stderr, "Error: Could not create the Vulkan instance (%d).\n", result);
+            player::StartError::addf("Error: Could not create the Vulkan instance (%d).", result);
             return false;
         }
         return true;
@@ -180,13 +181,13 @@ namespace {
         uint32_t count = 0;
         VkResult result = vkEnumeratePhysicalDevices(gInstance, &count, nullptr);
         if ((result != VK_SUCCESS && result != VK_INCOMPLETE) || count == 0) {
-            std::fprintf(stderr, "Error: No Vulkan device found.\n");
+            player::StartError::addf("Error: No Vulkan device found.");
             return false;
         }
         std::vector<VkPhysicalDevice> devices(count);
         result = vkEnumeratePhysicalDevices(gInstance, &count, devices.data());
         if (result != VK_SUCCESS && result != VK_INCOMPLETE) {
-            std::fprintf(stderr, "Error: Could not enumerate the Vulkan devices (%d).\n", result);
+            player::StartError::addf("Error: Could not enumerate the Vulkan devices (%d).", result);
             return false;
         }
 
@@ -208,11 +209,11 @@ namespace {
         }
 
         if (gPhysicalDevice == VK_NULL_HANDLE) {
-            std::fprintf(stderr,
-                "Error: Vulkan 1.3 with swapchain and descriptor-buffer support is required.\n");
+            player::StartError::addf(
+                "Error: Vulkan 1.3 with swapchain and descriptor-buffer support is required.");
 #if defined(__APPLE__)
-            std::fprintf(stderr,
-                "       MoltenVK has no VK_EXT_descriptor_buffer, so macOS needs the Metal backend.\n");
+            player::StartError::addf(
+                "       MoltenVK has no VK_EXT_descriptor_buffer, so macOS needs the Metal backend.");
 #endif
             return false;
         }
@@ -284,7 +285,7 @@ namespace {
 
         const VkResult result = vkCreateDevice(gPhysicalDevice, &deviceInfo, nullptr, &gDevice);
         if (result != VK_SUCCESS) {
-            std::fprintf(stderr, "Error: Could not create the Vulkan device (%d).\n", result);
+            player::StartError::addf("Error: Could not create the Vulkan device (%d).", result);
             return false;
         }
         vkGetDeviceQueue(gDevice, gQueueFamily, 0, &gQueue);
@@ -364,7 +365,7 @@ namespace {
         imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
         imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         if (vkCreateImage(gDevice, &imageInfo, nullptr, &gDepthImage) != VK_SUCCESS) {
-            std::fprintf(stderr, "Error: Could not create the depth-stencil image.\n");
+            player::StartError::addf("Error: Could not create the depth-stencil image.");
             return false;
         }
 
@@ -384,7 +385,7 @@ namespace {
             }
         }
         if (memoryType == UINT32_MAX) {
-            std::fprintf(stderr, "Error: No device-local memory for the depth-stencil image.\n");
+            player::StartError::addf("Error: No device-local memory for the depth-stencil image.");
             return false;
         }
 
@@ -394,7 +395,7 @@ namespace {
         allocateInfo.memoryTypeIndex = memoryType;
         if (vkAllocateMemory(gDevice, &allocateInfo, nullptr, &gDepthMemory) != VK_SUCCESS ||
             vkBindImageMemory(gDevice, gDepthImage, gDepthMemory, 0) != VK_SUCCESS) {
-            std::fprintf(stderr, "Error: Could not allocate the depth-stencil image memory.\n");
+            player::StartError::addf("Error: Could not allocate the depth-stencil image memory.");
             return false;
         }
 
@@ -408,7 +409,7 @@ namespace {
         viewInfo.subresourceRange.levelCount = 1;
         viewInfo.subresourceRange.layerCount = 1;
         if (vkCreateImageView(gDevice, &viewInfo, nullptr, &gDepthView) != VK_SUCCESS) {
-            std::fprintf(stderr, "Error: Could not create the depth-stencil image view.\n");
+            player::StartError::addf("Error: Could not create the depth-stencil image view.");
             return false;
         }
         return true;
@@ -434,7 +435,7 @@ namespace {
         for (FrameSync& sync : gSync) {
             if (vkCreateSemaphore(gDevice, &semaphoreInfo, nullptr, &sync.presentComplete) != VK_SUCCESS ||
                 vkCreateSemaphore(gDevice, &semaphoreInfo, nullptr, &sync.renderFinished) != VK_SUCCESS) {
-                std::fprintf(stderr, "Error: Could not create the Vulkan frame semaphores.\n");
+                player::StartError::addf("Error: Could not create the Vulkan frame semaphores.");
                 return false;
             }
         }
@@ -460,7 +461,7 @@ namespace {
         VkSurfaceCapabilitiesKHR capabilities{};
         if (vkGetPhysicalDeviceSurfaceCapabilitiesKHR(
                 gPhysicalDevice, gSurface, &capabilities) != VK_SUCCESS) {
-            std::fprintf(stderr, "Error: Could not read the Vulkan surface capabilities.\n");
+            player::StartError::addf("Error: Could not read the Vulkan surface capabilities.");
             return false;
         }
 
@@ -494,7 +495,7 @@ namespace {
         VkSwapchainKHR created = VK_NULL_HANDLE;
         const VkResult result = vkCreateSwapchainKHR(gDevice, &swapchainInfo, nullptr, &created);
         if (result != VK_SUCCESS) {
-            std::fprintf(stderr, "Error: Could not create the Vulkan swapchain (%d).\n", result);
+            player::StartError::addf("Error: Could not create the Vulkan swapchain (%d).", result);
             return false;
         }
 
@@ -503,12 +504,12 @@ namespace {
         gSwapchain = created;
 
         if (vkGetSwapchainImagesKHR(gDevice, gSwapchain, &gImageCount, nullptr) != VK_SUCCESS) {
-            std::fprintf(stderr, "Error: Could not read the Vulkan swapchain images.\n");
+            player::StartError::addf("Error: Could not read the Vulkan swapchain images.");
             return false;
         }
         gImages.resize(gImageCount);
         if (vkGetSwapchainImagesKHR(gDevice, gSwapchain, &gImageCount, gImages.data()) != VK_SUCCESS) {
-            std::fprintf(stderr, "Error: Could not read the Vulkan swapchain images.\n");
+            player::StartError::addf("Error: Could not read the Vulkan swapchain images.");
             return false;
         }
 
@@ -523,7 +524,7 @@ namespace {
             viewInfo.subresourceRange.levelCount = 1;
             viewInfo.subresourceRange.layerCount = 1;
             if (vkCreateImageView(gDevice, &viewInfo, nullptr, &gImageViews[i]) != VK_SUCCESS) {
-                std::fprintf(stderr, "Error: Could not create a swapchain image view.\n");
+                player::StartError::addf("Error: Could not create a swapchain image view.");
                 return false;
             }
         }
@@ -543,7 +544,7 @@ bool VulkanContext::create(const VulkanContextConfig& config) {
     gConfig = config;
     gPendingVsync = -1;
     if (!gConfig.surfaceExtension || !gConfig.createSurface) {
-        std::fprintf(stderr, "Error: The Vulkan backend needs a window surface.\n");
+        player::StartError::addf("Error: The Vulkan backend needs a window surface.");
         return false;
     }
 
@@ -552,7 +553,7 @@ bool VulkanContext::create(const VulkanContextConfig& config) {
 
     const VkResult result = gConfig.createSurface(gInstance, &gSurface);
     if (result != VK_SUCCESS) {
-        std::fprintf(stderr, "Error: Could not create the Vulkan surface (%d).\n", result);
+        player::StartError::addf("Error: Could not create the Vulkan surface (%d).", result);
         return false;
     }
 
