@@ -37,6 +37,13 @@
 #include <utility>
 #include <vector>
 
+namespace jasperengine {
+    // the delta of the current frame, which a script's move outside the fixed step takes
+    struct EngineTestAccess {
+        static double setDeltatime(double seconds){ return std::exchange(Engine::deltatime, seconds); }
+    };
+}
+
 namespace CharacterControllerTest_cpp {
 
 using namespace jasperengine;
@@ -50,9 +57,12 @@ namespace {
         std::unique_ptr<Scene> scene;
         PhysicsSystem* physics = nullptr;
         float updateTime = 0.0f;
+        double deltatime = 0.0;
 
         void SetUp() override{
             updateTime = Engine::getUpdateTime();
+            // else a move outside a step takes the delta of whatever frame an earlier test last ran
+            deltatime = EngineTestAccess::setDeltatime(CHARACTER_CONTROLLER_DT);
             Engine::setUpdateTime(CHARACTER_CONTROLLER_DT);
             scene = std::make_unique<Scene>();
             test::disableSubSystems(*scene);
@@ -64,6 +74,7 @@ namespace {
         void TearDown() override{
             scene.reset();
             Engine::setUpdateTime(updateTime);
+            EngineTestAccess::setDeltatime(deltatime);
         }
 
         Entity body(Vector3 position, Vector3 size, BodyType type, Quaternion rotation = Quaternion::IDENTITY, float density = 1000.0f){
@@ -437,6 +448,7 @@ TEST_F(CharacterControllerTest, ARiderStaysOnALiftThatRisesFallsStopsAndTurnsRou
             steps(10);
             const float standing = position(rider).y - position(platform).y;
             for (const float fps : {30.0f, 60.0f, 144.0f, 240.0f}){
+                EngineTestAccess::setDeltatime(1.0 / fps);
                 for (const float speed : {1.0f, 0.0f, 5.0f, -5.0f, 5.0f, 0.0f, -5.0f, 0.0f, 10.0f, -10.0f, 0.0f}){
                     Rigidbody(scene.get(), platform).setLinearVelocity(Vector3(0.0f, speed, 0.0f));
                     float highest = -1.0f, lowest = 1.0f;
