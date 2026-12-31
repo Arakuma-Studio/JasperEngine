@@ -4621,6 +4621,8 @@ void editor::Project::resetPlayAudio(bool starting) const{
     // AudioListener.volume / AudioSystem.globalVolume: SoLoud's global volume, which the editor's
     // preview and the next Play hear too
     AudioSystem::setGlobalVolume(1.0f);
+    // and AudioSystem.outputOffset, a player's calibration
+    AudioSystem::setOutputOffset(0.0);
     AudioMixer::setMasterPaused(false);
     AudioMixer::resetRuntime(starting);
     if (starting) AudioMixer::loadRemembered();

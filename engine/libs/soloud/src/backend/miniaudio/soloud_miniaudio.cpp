@@ -31,6 +31,32 @@ distribution.
 #include <TargetConditionals.h>
 #endif
 
+// JasperEngine patch: the output delay of a stream timestamp (soloud.h)
+double SoLoud::miniaudio_timestamp_latency(long long aFramesWritten, long long aFramePosition, long long aPresentedNs,
+                                           long long aNowNs, unsigned int aSamplerate)
+{
+    if (aSamplerate == 0 || aFramePosition < 0 || aFramesWritten < aFramePosition)
+        return 0.0;
+    const double ahead = (double)(aFramesWritten - aFramePosition) / (double)aSamplerate;
+    const double latency = ahead - (double)(aNowNs - aPresentedNs) * 1e-9;
+    // a stream that just started or changed its device can report a position of another clock
+    return latency > 0.0 && latency < 5.0 ? latency : 0.0;
+}
+
+// JasperEngine patch: how long a measured delay holds without a new one (soloud.h)
+double SoLoud::miniaudio_latency_after(double aLast, double aMeasured, unsigned int aFrames, unsigned int aSamplerate,
+                                       unsigned int &aSilentFrames)
+{
+    if (aMeasured > 0.0)
+    {
+        aSilentFrames = 0;
+        return aMeasured;
+    }
+    if (aSilentFrames < aSamplerate)
+        aSilentFrames += aFrames;
+    return aSilentFrames < aSamplerate ? aLast : 0.0;
+}
+
 #if !defined(WITH_MINIAUDIO)
 
 namespace SoLoud
@@ -48,6 +74,7 @@ namespace SoLoud
     // JasperEngine patch: the playback device (soloud.h)
     int miniaudio_playback_stopped() { return 0; }
     int miniaudio_playback_start() { return 0; }
+    double miniaudio_playback_measured_latency() { return 0.0; }
     int miniaudio_playback_reopen() { return 0; }
 }
 
@@ -61,6 +88,7 @@ namespace SoLoud
 #define MA_NO_MP3
 #include "miniaudio.h"
 #include <math.h>
+#include <time.h>
 #include <atomic>
 
 namespace SoLoud
@@ -69,8 +97,75 @@ namespace SoLoud
     // JasperEngine patch: what miniaudio_playback_reopen opens it with again
     static ma_device_config gPlaybackConfig;
 
+    // JasperEngine patch: what AAudio measures of the output's delay, in seconds. Read in the data
+    // callback, where the stream is open (a change of device closes it on another thread), a few times
+    // a second, once a game has asked for it.
+    static std::atomic<double> gMeasuredLatency{0.0};
+    static std::atomic<bool> gMeasureLatency{false};
+#if defined(__ANDROID__) && defined(MA_SUPPORT_AAUDIO)
+    // miniaudio does not load these two. They live as long as the device's context, which closes the
+    // library: looked up before the device starts, cleared once it is closed
+    typedef int32_t (*AAudioGetTimestamp)(void *stream, clockid_t clock, int64_t *framePosition, int64_t *timeNanoseconds);
+    typedef int64_t (*AAudioGetFramesWritten)(void *stream);
+    static AAudioGetTimestamp gGetTimestamp = NULL;
+    static AAudioGetFramesWritten gGetFramesWritten = NULL;
+    // the callback's own while the device runs
+    static ma_uint32 gFramesSinceMeasure = 0;
+    static unsigned int gFramesWithoutMeasure = 0;
+
+    static void soloud_miniaudio_latency_opened()
+    {
+        ma_context *context = gDevice.pContext;
+        if (context == NULL || context->backend != ma_backend_aaudio || context->aaudio.hAAudio == NULL)
+            return;
+        gGetTimestamp = (AAudioGetTimestamp)ma_dlsym(ma_context_get_log(context), context->aaudio.hAAudio, "AAudioStream_getTimestamp");
+        gGetFramesWritten = (AAudioGetFramesWritten)ma_dlsym(ma_context_get_log(context), context->aaudio.hAAudio, "AAudioStream_getFramesWritten");
+    }
+
+    static void soloud_miniaudio_latency_closed()
+    {
+        gGetTimestamp = NULL;
+        gGetFramesWritten = NULL;
+        gFramesSinceMeasure = 0;
+        gFramesWithoutMeasure = 0;
+        gMeasureLatency = false;
+        gMeasuredLatency = 0.0;
+    }
+
+    static void soloud_miniaudio_measure_latency(ma_device *pDevice, ma_uint32 frameCount)
+    {
+        const ma_uint32 rate = pDevice->playback.internalSampleRate;
+        gFramesSinceMeasure += frameCount;
+        if (gFramesSinceMeasure < rate / 4 || gGetTimestamp == NULL || gGetFramesWritten == NULL)
+            return;
+        const ma_uint32 frames = gFramesSinceMeasure;
+        gFramesSinceMeasure = 0;
+        void *stream = pDevice->aaudio.pStreamPlayback;
+        int64_t position = 0, presented = 0;
+        struct timespec now;
+        double latency = 0.0;
+        if (stream != NULL && gGetTimestamp(stream, CLOCK_MONOTONIC, &position, &presented) == 0 && clock_gettime(CLOCK_MONOTONIC, &now) == 0)
+            latency = miniaudio_timestamp_latency(gGetFramesWritten(stream), position, presented,
+                                                  (long long)now.tv_sec * 1000000000LL + now.tv_nsec, rate);
+        gMeasuredLatency = miniaudio_latency_after(gMeasuredLatency, latency, frames, rate, gFramesWithoutMeasure);
+    }
+#else
+    static void soloud_miniaudio_latency_opened() {}
+    static void soloud_miniaudio_latency_closed() {}
+#endif
+
+    double miniaudio_playback_measured_latency()
+    {
+        gMeasureLatency = true;
+        return gMeasuredLatency;
+    }
+
     void soloud_miniaudio_audiomixer(ma_device* pDevice, void* pOutput, const void* pInput, ma_uint32 frameCount)
     {
+#if defined(__ANDROID__) && defined(MA_SUPPORT_AAUDIO)
+        if (gMeasureLatency.load(std::memory_order_relaxed)) // JasperEngine patch
+            soloud_miniaudio_measure_latency(pDevice, frameCount);
+#endif
         SoLoud::Soloud *soloud = (SoLoud::Soloud *)pDevice->pUserData;
             soloud->mix((float *)pOutput, frameCount);
     }
@@ -113,6 +208,7 @@ namespace SoLoud
     static void soloud_miniaudio_deinit(SoLoud::Soloud *aSoloud)
     {
         ma_device_uninit(&gDevice);
+        soloud_miniaudio_latency_closed(); // JasperEngine patch
         soloud_miniaudio_uninit_context(); // JasperEngine patch
     }
 
@@ -144,6 +240,7 @@ namespace SoLoud
         gPlaybackConfig.sampleRate = gDevice.sampleRate;
         gPlaybackConfig.playback.channels = gDevice.playback.channels;
 
+        soloud_miniaudio_latency_opened(); // JasperEngine patch
         ma_device_start(&gDevice);
         aSoloud->mBackendString = "MiniAudio";
         return 0;
@@ -246,6 +343,7 @@ namespace SoLoud
             return 0;
         }
         soloud->mBackendLatencyFrames = gDevice.playback.internalPeriodSizeInFrames * gDevice.playback.internalPeriods;
+        soloud_miniaudio_latency_opened();
         return 1;
     }
 

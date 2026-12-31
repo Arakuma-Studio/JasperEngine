@@ -36,6 +36,7 @@
 #include "registry/PhysicsLayers.h"
 #include "subsystem/PhysicsSystem.h"
 #include "Scene.h"
+#include "System.h"
 
 #include "soloud.h"
 #include "soloud_wav.h"
@@ -65,8 +66,12 @@ AudioFocus AudioSystem::focus = AudioFocus::Full;
 bool AudioSystem::platformPaused = false;
 bool AudioSystem::soundWanted = false;
 AudioOtherApps AudioSystem::askedFocus = AudioOtherApps::Mix;
+double AudioSystem::outputOffset = 0.0;
 
 namespace {
+
+    // seconds between two reads of the system's own output latency
+    constexpr double SYSTEM_LATENCY_INTERVAL = 0.25;
 
     // what started every voice the engine holds (sources, one-shots, playClipAtPoint)
     struct VoiceRecord {
@@ -1227,6 +1232,36 @@ double AudioSystem::getOutputLatency(){
     if (!inited) return 0.0;
     SoLoud::Soloud& soloud = getSoloud();
     return (double)(soloud.mBackendLatencyFrames + getDeterministicLatency()) / (double)std::max(1u, soloud.getBackendSamplerate());
+}
+
+double AudioSystem::getSystemLatency(){
+    static double latency = 0.0;
+    static double readAt = -1.0;
+    if (!inited || !System::hasInstance()) return 0.0;
+    // the system's call may leave the process (iOS): not for every note of a frame
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (readAt >= 0.0 && now >= readAt && now - readAt < SYSTEM_LATENCY_INTERVAL) return latency;
+    readAt = now;
+    const SoLoud::Soloud& soloud = getSoloud();
+    latency = System::instance().getAudioOutputLatency();
+    // a measure from the device's buffer on: that part is getOutputLatency's
+    const double measured = SoLoud::miniaudio_playback_measured_latency();
+    if (measured > 0.0)
+        latency = measured - (double)soloud.mBackendLatencyFrames / (double)std::max(1u, getSoloud().getBackendSamplerate());
+    if (!std::isfinite(latency) || latency < 0.0) latency = 0.0;
+    return latency;
+}
+
+void AudioSystem::setOutputOffset(double seconds){
+    if (!std::isfinite(seconds)){
+        Log::warn("AudioSystem.outputOffset takes a number of seconds: it stays %g", outputOffset);
+        return;
+    }
+    outputOffset = std::clamp(seconds, -1.0, 1.0);
+}
+
+double AudioSystem::getOutputOffset(){
+    return outputOffset;
 }
 
 uint32_t AudioSystem::getFramesUntilDspTime(double dspTime){
