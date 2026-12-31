@@ -9,6 +9,7 @@
 #include "TestGoldenCommon.h"
 #include "TestRenderCommon.h"
 #include "TempDir.h"
+#include "JobsTestUtil.h"
 #include "compat/PerfFixtures.h"
 
 #include "HtmlUI.h"
@@ -836,6 +837,11 @@ namespace {
 
         // a decoded image of one colour, larger than half of the budget
         std::string image(const std::string& name, uint8_t r, uint8_t g, uint8_t b){
+            const std::string path = imageFile(name, r, g, b);
+            decode(path);
+            return path;
+        }
+        std::string imageFile(const std::string& name, uint8_t r, uint8_t g, uint8_t b){
             const std::string path = dir.file(name + ".png").generic_string();
             std::vector<uint8_t> rgba((size_t)SIDE * SIDE * 4, 255);
             for (size_t i = 0; i < rgba.size(); i += 4){
@@ -844,7 +850,6 @@ namespace {
                 rgba[i + 2] = b;
             }
             stbi_write_png(path.c_str(), SIDE, SIDE, 4, rgba.data(), SIDE * 4);
-            decode(path);
             return path;
         }
         // one whose file ends in the middle of its pixels
@@ -868,8 +873,6 @@ namespace {
         }
         static constexpr int SIDE = 512;
         static constexpr uint64_t IMAGE_BYTES = (uint64_t)SIDE * SIDE * 4;
-
-    private:
         void decode(const std::string& path){
             HtmlUIImageCache::Request request;
             request.path = path;
@@ -877,6 +880,8 @@ namespace {
             ASSERT_TRUE(decoded.back());
             decoded.back()->finish();
         }
+
+    private:
         test::TempDir dir;
         std::vector<std::shared_ptr<HtmlUIImageCache::Reference>> decoded;
     };
@@ -968,6 +973,50 @@ TEST_F(RenderRendererGpu, DocumentsAppearWholeWithTheScenesUI){
     SokolCmdQueue::set_first_ui_upload_ms(SokolCmdQueue::FIRST_UI_UPLOAD_MS);
     // (the broken image's)
     TestSystem::get().clearLogs();
+}
+
+// #1365: a page is drawn without the images still being decoded. The ones the scene's first page still lacks keep the
+// time of the scene's first UI: decoded together, they come together
+TEST_F(RenderRendererGpu, DocumentsOfTheScenesStartGetLateDecodesAtOnce){
+    JASPER_REQUIRE_GPU();
+    AsyncImageDecodes async;
+    HtmlUIImageCache::get().clear();
+    {
+        SceneFixture warm;
+        warm.addDocument("s93/shared-image.html");
+        ASSERT_TRUE(warm.waitUntilLoaded());
+    }
+    const uint64_t kept = SystemRender::getUploadBudget();
+    SystemRender::setUploadBudget(UploadHoldStage::IMAGE_BYTES * 3 / 2);
+    SokolCmdQueue::set_first_ui_upload_ms(1e9);
+    UploadHoldStage stage;
+    const std::vector<std::string> files{stage.imageFile("a", 220, 30, 30), stage.imageFile("b", 30, 220, 30), stage.imageFile("c", 30, 30, 220)};
+    const std::vector<std::pair<int, int>> points{{30, 30}, {80, 30}, {130, 30}, {180, 30}};
+    Screen screen;
+    unsigned int shown = 0;
+    {
+        // nothing is decoded until the page was drawn
+        testsupport::SingleBackgroundSlot background;
+        jobs::Event entered, release;
+        jobs::Task<void> held = jobs::submit([&](){ entered.set(); release.wait(); },
+                                             jobs::SubmitOptions{jobs::Lane::Background, jobs::GateClass::Heavy, "hold-decodes", jobs::Tag::Asset});
+        entered.wait();
+        stage.page("menu", UploadHoldStage::img(files[0], 10, 10) + UploadHoldStage::img(files[1], 60, 10) + UploadHoldStage::img(files[2], 110, 10) +
+                           "<div style=\"left: 160px; top: 10px; background: #0ff\"></div>");
+        for (int frame = 0; frame < 100 && shown == 0; frame++){
+            GpuEnvironment::drawFrames(1);
+            shown = shownAt(points, screen);
+        }
+        release.set();
+        held.wait();
+    }
+    EXPECT_EQ(shown, 8u) << "the page did not appear without the images being decoded";
+    for (const std::string& file : files)
+        stage.decode(file);
+    GpuEnvironment::drawFrames(1);
+    EXPECT_EQ(shownAt(points, screen), 15u) << "the page's late images were spread over frames";
+    SystemRender::setUploadBudget(kept);
+    SokolCmdQueue::set_first_ui_upload_ms(SokolCmdQueue::FIRST_UI_UPLOAD_MS);
 }
 
 // R19, AC23: one decode for every context that shows a file; released images stay in the LRU

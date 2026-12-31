@@ -257,7 +257,7 @@ void HtmlUIContext::noteStartDocuments(){
 
 bool HtmlUIContext::isFirstUI() const{
     return firstUIUploads && std::any_of(firstDraws.begin(), firstDraws.end(), [](const FirstDraw& entry){
-        return entry.document && entry.state.start && !entry.state.drawn && entry.document->IsVisible();
+        return entry.document && entry.state.start && (!entry.state.drawn || !entry.images.empty()) && entry.document->IsVisible();
     });
 }
 
@@ -268,11 +268,19 @@ void HtmlUIContext::holdFirstDraws(){
     // since which draw something the scene started with waits: its documents, then with its components
     for (size_t i = 0; i < drawings.size(); i++){
         FirstDraw& entry = firstDrawOf(drawings[i].document);
-        if (entry.state.drawn)
+        const std::vector<RmlRenderer::PendingDocumentImage>& pendingImages = renderer->getPendingDocumentImages();
+        if (entry.state.drawn){
+            // drawn while some were still decoding: what is left are those it still shows and lacks
+            entry.images.erase(std::remove_if(entry.images.begin(), entry.images.end(), [&](const auto& image){
+                return std::none_of(pendingImages.begin(), pendingImages.end(), [&](const RmlRenderer::PendingDocumentImage& pending){
+                    return pending.drawing == i && pending.image == image;
+                });
+            }), entry.images.end());
             continue;
+        }
         if (entry.state.serial == UIFirstDraw::NONE){
             entry.state.serial = drawSerial;
-            for (const RmlRenderer::PendingDocumentImage& pending : renderer->getPendingDocumentImages()){
+            for (const RmlRenderer::PendingDocumentImage& pending : pendingImages){
                 if (pending.drawing == i && std::find(entry.images.begin(), entry.images.end(), pending.image) == entry.images.end())
                     entry.images.push_back(pending.image);
             }
@@ -292,7 +300,6 @@ void HtmlUIContext::holdFirstDraws(){
             renderer->dropDrawing(drawings[i].first, drawings[i].end);
         }else{
             entry.state.drawn = true;
-            entry.images.clear();
         }
     }
 }

@@ -133,8 +133,10 @@ namespace jasperengine {
         // frame's upload budget puts them off, then draws whole. It is laid out, hit and scripted as
         // ever. Before render(), the scene's part: RenderSystem's count of its draws, whether this is
         // the scene's first, and since which draw UI components the scene started with wait
-        // (UIFirstDraw::NONE: none do). The documents of that first draw wait for them too; while one of
-        // them is not drawn and the scene lets it (`firstUIUploads`), its images load as SystemRender::FirstUIUploads
+        // (UIFirstDraw::NONE: none do). The documents of that first draw wait for them too; until one of
+        // them has all the images it showed up with, those it was drawn without because they were still
+        // decoding included, and while the scene lets it (`firstUIUploads`), its images load as
+        // SystemRender::FirstUIUploads
         void setFirstDraws(uint64_t drawSerial, bool sceneStarts, uint64_t componentsWaitSince, bool firstUIUploads);
         // the other way round: since which draw documents of the scene's first one wait for their own
         // images (NONE: none do, or this frame did not render)
@@ -186,7 +188,7 @@ namespace jasperengine {
         struct FirstDraw {
             Rml::ObserverPtr<Rml::Element> document;
             UIFirstDraw state;
-            std::vector<std::shared_ptr<HtmlUIImageCache::Reference>> images;   // not drawable at `state.serial`
+            std::vector<std::shared_ptr<HtmlUIImageCache::Reference>> images;   // it showed up without, until it has them
             bool waits = false;
         };
         std::vector<FirstDraw> firstDraws;
