@@ -20,7 +20,6 @@
 namespace jasperengine::editor {
 
     class Project;
-    struct BuildWarning;
     struct ExportConfig;
     struct ExportResult;
 
@@ -42,10 +41,9 @@ namespace jasperengine::editor {
 
         // Runs `build`, and again without the settings nobody named on the command line when this computer's
         // tools cannot build with them (a Graphics API without its player or SDK, a compiler or an Emscripten
-        // SDK that is gone): a build server's script keeps the build it had. A warning names each; `config`
-        // is left as the last build's
+        // SDK that is gone): a build server's script keeps the build it had. A note of the result names each, no
+        // warning: such a script may stop on one. `config` is left as the last build's
         static bool buildWithFallback(ExportConfig& config, const BuildCommandOptions& options, ExportResult& result, std::string& error,
-                                      std::vector<BuildWarning>& warnings,
                                       const std::function<bool(const ExportConfig&, ExportResult&, std::string&)>& build);
         // argv[0] is the subcommand itself
         static int runBuild(int argc, char** argv, const char* executableName);

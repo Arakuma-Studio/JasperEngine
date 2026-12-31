@@ -140,7 +140,7 @@ namespace {
             "                           flavour and Output Folder; a --platform that differs exits 2\n"
             "  --backend b              glcore, gles3, vulkan, d3d11 or metal (default: Build Settings' for this\n"
             "                           computer's platform, else the platform's first; the latter too, with a\n"
-            "                           warning, when this computer cannot build Build Settings')\n"
+            "                           note, when this computer cannot build Build Settings')\n"
             "  --method m               auto (default: the project's), prebuilt or compile\n"
             "  --engine-library e       a compiled build's engine: auto (default: the project's), prebuilt (fail\n"
             "                           listing why it cannot be used) or local (compile the engine)\n"
@@ -211,6 +211,7 @@ int ShippingCommands::resolveBuildConfig(Project& project, const BuildCommandOpt
     }
     if (config.graphicBackend.empty()) config.graphicBackend = platformBackends(config.platform).front();
     applyProjectBuildSettings(project, config);
+    config.leaveOutBrokenAdditions = true;    // a build server's script keeps the build it had
     if (!options.startScene.empty() && config.startSceneId == 0) {
         error = "--start-scene " + options.startScene + ": no scene of that id or name";
         return 1;
@@ -219,9 +220,9 @@ int ShippingCommands::resolveBuildConfig(Project& project, const BuildCommandOpt
 }
 
 bool ShippingCommands::buildWithFallback(ExportConfig& config, const BuildCommandOptions& options, ExportResult& result, std::string& error,
-                                         std::vector<BuildWarning>& warnings,
                                          const std::function<bool(const ExportConfig&, ExportResult&, std::string&)>& build) {
     const std::string first = platformBackends(config.platform).front();
+    std::vector<std::string> fallbacks;
     for (;;) {
         Out::info("Graphics API: %s", config.graphicBackend.c_str());
         error.clear();
@@ -233,8 +234,10 @@ bool ShippingCommands::buildWithFallback(ExportConfig& config, const BuildComman
                                        first + ": pass --backend " + first + " to keep it" +
                                        (config.bundle.empty() ? "" : ". Bundles load only in a game built with the same Graphics API"));
             }
+            result.notes.insert(result.notes.begin(), fallbacks.begin(), fallbacks.end());
             return true;
         }
+        result.notes.insert(result.notes.begin(), fallbacks.begin(), fallbacks.end());
         if (!result.toolsFailed) return false;
         std::vector<std::string> dropped;
         if (fromSettings) {
@@ -260,7 +263,7 @@ bool ShippingCommands::buildWithFallback(ExportConfig& config, const BuildComman
         for (const std::string& name : dropped) names += (names.empty() ? "" : " and ") + name;
         const std::string message = "the build failed (" + error + "): built again without " + names;
         Out::warning("%s", message.c_str());
-        warnings.push_back({"W-BUILD-SETTINGS", message});
+        fallbacks.push_back(message);
     }
 }
 
@@ -449,15 +452,13 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
                     }
                 }
                 if (runDevice.empty() || deploy) {
-                    std::vector<BuildWarning> dropped;
-                    ok = buildWithFallback(config, options, result, error, dropped, [&project](const ExportConfig& attempt, ExportResult& made, std::string& failure) {
+                    ok = buildWithFallback(config, options, result, error, [&project](const ExportConfig& attempt, ExportResult& made, std::string& failure) {
                         Exporter exporter;
                         const bool built = exporter.exportProject(&project, attempt);
                         made = exporter.getResult();
                         if (!built) failure = exporter.getProgress().errorMessage;
                         return built;
                     });
-                    result.warnings.insert(result.warnings.begin(), dropped.begin(), dropped.end());
                 }
                 if (ok && deploy) {
                     ok = mcp::builddevice::deploy(*deploy, project.getProjectPath(), result, config, [](const std::string& step) { Out::info("%s", step.c_str()); });

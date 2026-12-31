@@ -11,10 +11,11 @@ macOS, Android, iOS or the web. The command line builds with the project's Build
 added and excluded under Shaders, and for this computer's platform the Graphics API, unless `--backend`
 names one) and with this computer's compiler kit, build jobs and Emscripten SDK. When this computer's
 tools cannot build with one of them (a Vulkan project without the Vulkan SDK or its player runtime), it
-builds again without: the platform's first Graphics API, the default compiler, and warns
-`W-BUILD-SETTINGS`. A `--backend` you name is never replaced. A note says when the Graphics API of Build
-Settings is not the platform's first one, which earlier versions of the command always used: name that
-one with `--backend` for the bundles of a game already released with it. A build picks one of two methods:
+builds again without: the platform's first Graphics API, the default compiler. An added variant that does
+not build is left out. A note, not a warning, names each. A `--backend` you name is never replaced.
+Another note says when the Graphics API of Build Settings is not the platform's first one, which earlier
+versions of the command always used: name that one with `--backend` for the bundles of a game already
+released with it. A build picks one of two methods:
 
 - **Prebuilt player** (no compiler needed). The editor cooks the project's scenes and prefabs
   into a binary form (`.jscn`, `.jpfb`), writes `game.json` and `content-manifest.json`, and puts

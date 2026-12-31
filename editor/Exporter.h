@@ -102,6 +102,8 @@ namespace jasperengine::editor {
         std::set<ShaderKey> shaderKeysOverride;
         std::set<ShaderKey> shaderAdditions;
         std::set<ShaderKey> shaderExclusions;
+        // One of the additions that does not build is left out with a note, instead of failing the build
+        bool leaveOutBrokenAdditions = false;
         // graphic backends the shaders are compiled for
         std::set<::jasperengine::ShaderBackend> selectedBackends;
         ShaderOutputFormat shaderOutputFormat = ShaderOutputFormat::Header;
@@ -523,6 +525,8 @@ namespace jasperengine::editor {
         std::vector<ModuleEvidence> switchedOffContent;
         // the variants the build would ship if Build Settings > Shaders did not exclude them
         std::set<ShaderKey> excludedShaderKeys;
+        // the variants only the additions ask for, with ExportConfig::leaveOutBrokenAdditions
+        std::set<ShaderKey> optionalShaderKeys;
         // The build keeps the runtime shader compiler for what its shader list cannot be sure of: `where`
         // draws `what`. Nothing when Runtime Shader Compilation is off or the build has the compiler anyway
         void keepShaderCompiler(const std::string& where, const std::string& what);

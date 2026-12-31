@@ -1885,6 +1885,7 @@ void editor::Exporter::resolveShaderKeys() {
 
     std::set<ShaderKey> keys;
     excludedShaderKeys.clear();
+    optionalShaderKeys.clear();
     // forks whose files are gone: their saved, added or recorded variants can't be built
     std::set<std::string> deadForks;
     if (config.shaderKeysOverride.empty()) {
@@ -1919,8 +1920,14 @@ void editor::Exporter::resolveShaderKeys() {
                     for (ShaderKey key : config.shaderExclusions)
                         if (wanted.count(ShaderPool::normalizeKey(key))) excludedShaderKeys.insert(ShaderPool::normalizeKey(key));
                 }
+                std::set<ShaderKey> withoutAdditions;
+                const bool additionsOptional = config.leaveOutBrokenAdditions && !config.shaderAdditions.empty();
+                if (additionsOptional) withoutAdditions = project->shaders().finishBuildShaderKeys(keys, {}, config.shaderExclusions);
                 keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks,
                                                                 config.shaderKeysOverride.empty() ? &onlySeen : nullptr);
+                if (additionsOptional)
+                    std::set_difference(keys.begin(), keys.end(), withoutAdditions.begin(), withoutAdditions.end(),
+                                        std::inserter(optionalShaderKeys, optionalShaderKeys.end()), keys.key_comp());
             }
             collected.set_value();
         } catch (...) {
@@ -9443,7 +9450,11 @@ bool editor::Exporter::buildAndSaveShaders() {
                     }
                 }
             } catch (const std::exception& e) {
-                fail(shaderStr + " (" + fmtStr + ")", e.what());
+                const std::string shader = shaderStr + " (" + fmtStr + ")";
+                if (optionalShaderKeys.count(shaderKey))
+                    note("Build Settings > Shaders adds " + shader + ", which does not build and is left out: " + e.what());
+                else
+                    fail(shader, e.what());
             }
 
             current++;

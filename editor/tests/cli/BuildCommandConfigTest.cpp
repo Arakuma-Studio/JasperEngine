@@ -63,6 +63,7 @@ TEST(BuildCommandConfig, TakesTheShadersBuildSettingsAddsAndExcludes) {
     ASSERT_EQ(ShippingCommands::resolveBuildConfig(*project, {}, config, error), 0) << error;
     EXPECT_EQ(config.shaderAdditions, std::set<ShaderKey>{added});
     EXPECT_EQ(config.shaderExclusions, std::set<ShaderKey>{excluded});
+    EXPECT_TRUE(config.leaveOutBrokenAdditions) << "the command built without them before";
 
     // `export --shader` names the whole set
     ExportConfig named;
@@ -116,10 +117,9 @@ namespace {
         std::vector<ExportConfig> asked = {};
         ExportResult result = {};
         std::string error = {};
-        std::vector<BuildWarning> warnings = {};
 
         bool run(ExportConfig& config, const BuildCommandOptions& options = {}) {
-            return ShippingCommands::buildWithFallback(config, options, result, error, warnings,
+            return ShippingCommands::buildWithFallback(config, options, result, error,
                                                        [this](const ExportConfig& attempt, ExportResult& made, std::string& failure) {
                 asked.push_back(attempt);
                 made = ExportResult();
@@ -134,7 +134,7 @@ namespace {
 
 }
 
-TEST(BuildCommandConfig, AGraphicsApiThisComputerCannotBuildFallsBackWithAWarning) {
+TEST(BuildCommandConfig, AGraphicsApiThisComputerCannotBuildFallsBackWithANote) {
     FakeComputer computer{[](const ExportConfig& config) { return config.graphicBackend == "glcore"; }};
     computer.method = BuildMethod::Prebuilt;    // Vulkan's player is not installed
     ExportConfig config = playerConfig(BuildPlatform::Linux);
@@ -144,11 +144,10 @@ TEST(BuildCommandConfig, AGraphicsApiThisComputerCannotBuildFallsBackWithAWarnin
     EXPECT_EQ(computer.asked.size(), 2u);
     EXPECT_EQ(config.graphicBackend, "glcore");
     EXPECT_EQ(config.cmakeCxxCompiler, "my-cxx") << "no compiler took part";
-    ASSERT_EQ(computer.warnings.size(), 1u);
-    EXPECT_EQ(computer.warnings[0].code, "W-BUILD-SETTINGS");
+    ASSERT_EQ(computer.result.notes.size(), 1u) << "the fallback, and not the API: it built with the one earlier versions used";
+    EXPECT_TRUE(computer.result.warnings.empty()) << "a script that stops on a warning built before";
     for (const char* part : {"Build Settings (vulkan", "now glcore", "--backend", "no tool for it"})
-        EXPECT_NE(computer.warnings[0].message.find(part), std::string::npos) << computer.warnings[0].message;
-    EXPECT_TRUE(computer.result.notes.empty()) << "it built with the API earlier versions used";
+        EXPECT_NE(computer.result.notes[0].find(part), std::string::npos) << computer.result.notes[0];
 }
 
 TEST(BuildCommandConfig, AGraphicsApiOfBuildSettingsIsNoted) {
@@ -160,7 +159,6 @@ TEST(BuildCommandConfig, AGraphicsApiOfBuildSettingsIsNoted) {
     for (const char* part : {"Build Settings, vulkan", "used glcore", "--backend glcore"})
         EXPECT_NE(computer.result.notes[0].find(part), std::string::npos) << computer.result.notes[0];
     EXPECT_EQ(computer.result.notes[0].find("Bundles"), std::string::npos) << computer.result.notes[0];
-    EXPECT_TRUE(computer.warnings.empty());
 
     config.bundle = "all";
     EXPECT_TRUE(computer.run(config));
@@ -179,10 +177,10 @@ TEST(BuildCommandConfig, ANamedGraphicsApiIsNeverReplaced) {
     EXPECT_EQ(computer.asked.size(), 1u);
     EXPECT_EQ(config.graphicBackend, "vulkan");
     EXPECT_EQ(computer.error, "no tool for it");
-    EXPECT_TRUE(computer.warnings.empty());
+    EXPECT_TRUE(computer.result.notes.empty());
 }
 
-TEST(BuildCommandConfig, ACompilerAndAnEmscriptenSdkThatAreGoneFallBackWithAWarning) {
+TEST(BuildCommandConfig, ACompilerAndAnEmscriptenSdkThatAreGoneFallBackWithANote) {
     FakeComputer noKit{[](const ExportConfig& config) {
         return config.cmakeCCompiler.empty() && config.cmakeCxxCompiler.empty() && config.cmakeGenerator.empty();
     }};
@@ -192,17 +190,17 @@ TEST(BuildCommandConfig, ACompilerAndAnEmscriptenSdkThatAreGoneFallBackWithAWarn
     config.cmakeCxxCompiler = "gone-cxx";
     config.cmakeGenerator = "Ninja";
     EXPECT_TRUE(noKit.run(config));
-    ASSERT_EQ(noKit.warnings.size(), 1u);
-    EXPECT_NE(noKit.warnings[0].message.find("External Tools (gone-cc, gone-cxx, Ninja)"), std::string::npos) << noKit.warnings[0].message;
+    ASSERT_EQ(noKit.result.notes.size(), 1u);
+    EXPECT_NE(noKit.result.notes[0].find("External Tools (gone-cc, gone-cxx, Ninja)"), std::string::npos) << noKit.result.notes[0];
 
     FakeComputer noSdk{[](const ExportConfig& attempt) { return attempt.emsdkPath.empty(); }};
     ExportConfig web = playerConfig(BuildPlatform::Web);
     web.graphicBackend = "gles3";
     web.emsdkPath = "/gone/emsdk";
     EXPECT_TRUE(noSdk.run(web));
-    ASSERT_EQ(noSdk.warnings.size(), 1u);
-    EXPECT_NE(noSdk.warnings[0].message.find("Emscripten SDK of Preferences > External Tools (/gone/emsdk)"), std::string::npos)
-        << noSdk.warnings[0].message;
+    ASSERT_EQ(noSdk.result.notes.size(), 1u);
+    EXPECT_NE(noSdk.result.notes[0].find("Emscripten SDK of Preferences > External Tools (/gone/emsdk)"), std::string::npos)
+        << noSdk.result.notes[0];
 }
 
 TEST(BuildCommandConfig, AFailureOfTheProjectIsNotBuiltAgain) {
@@ -212,7 +210,7 @@ TEST(BuildCommandConfig, AFailureOfTheProjectIsNotBuiltAgain) {
     config.graphicBackend = "vulkan";
     EXPECT_FALSE(computer.run(config));
     EXPECT_EQ(computer.asked.size(), 1u);
-    EXPECT_TRUE(computer.warnings.empty());
+    EXPECT_TRUE(computer.result.notes.empty());
 }
 
 }
