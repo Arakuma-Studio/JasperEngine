@@ -212,7 +212,8 @@ the installed ones, with Remove and Install from file.
 
 A web game needs WebGL 2. In a browser that does not offer it the game does not start, and the page says so.
 The page can give its own text or a translation (Project Settings > Player > Web, Head Include):
-`<script>window.jasperengine = {noWebGLText: "..."}</script>`.
+`<script>window.jasperengine = Object.assign(window.jasperengine || {}, {noWebGLText: "..."})</script>`
+(written so, it keeps the page's other texts, `userDataText` of docs/saved-data.md).
 
 From the command line:
 
