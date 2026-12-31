@@ -256,6 +256,16 @@ AtmosphereQuality AtmosphereRenderer::viewQuality() const{
     return QualityResolver::volumetrics(Engine::getAtmosphereQualityDefault());
 }
 
+AtmosphereQuality AtmosphereRenderer::volumetricFogQuality(const FogComponent* fogLook) const{
+    if (!fogLook || fogLook->type != FogType::HEIGHT || !fogLook->volumetric)
+        return AtmosphereQuality::OFF;
+    return AtmosphereTiers::apply(viewQuality(), fogLook->qualityOverride);
+}
+
+bool AtmosphereRenderer::marchesFogSlices(AtmosphereQuality fogQuality){
+    return fogQuality != AtmosphereQuality::OFF && AtmosphereTiers::get(fogQuality).fogSlices > 0;
+}
+
 const char* AtmosphereRenderer::viewQualitySource() const{
     // viewQuality's order
     if (Engine::isAtmosphereQualityOverridden())
@@ -294,9 +304,9 @@ void AtmosphereRenderer::update(double dt, FogComponent* fogLook){
         clouds = &cloudsArray->getComponentFromIndex(0);
 
     depthPrograms = (heightFogActive && fog->volumetric) || clouds;
-    const AtmosphereQuality fogQuality = heightFogActive && fog->volumetric ? AtmosphereTiers::apply(viewQuality(), fog->qualityOverride) : AtmosphereQuality::OFF;
+    const AtmosphereQuality fogQuality = volumetricFogQuality(fog);
     volumetricFogActive = fogQuality != AtmosphereQuality::OFF;
-    fogSlicesActive = volumetricFogActive && AtmosphereTiers::get(fogQuality).fogSlices > 0;
+    fogSlicesActive = marchesFogSlices(fogQuality);
 
     // the Local Volumetric Fog volumes, in world space (only volumetric fog reads them)
     volumes.clear();
@@ -512,7 +522,7 @@ AtmosphereRenderer::PassPlan AtmosphereRenderer::planPass(const CameraComponent&
     const bool skyPass = skyComposite && camera.depthTest;
 
     plan.skyFill = skyPass && fogShown && fog->skyFill && fog->skyFillAngle > 0.0f;
-    if (cloudsShown && quality != AtmosphereQuality::OFF){
+    if (cloudsShown && drawsClouds()){
         const AtmosphereQuality capped = AtmosphereTiers::apply(quality, clouds->qualityOverride);
         const CloudsRendering mode = AtmosphereTiers::resolveClouds(clouds->rendering, capped);
         plan.screenClouds = mainCamera && mode == CloudsRendering::SCREEN;

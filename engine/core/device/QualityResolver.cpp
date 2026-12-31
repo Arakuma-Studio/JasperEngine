@@ -32,7 +32,21 @@ namespace {
         bool active = false;
     };
 
+#if defined(JASPERENGINE_EDITOR) || defined(JASPERENGINE_QUALITY_TARGET)
+    struct QualityTarget {
+        Platform platform;
+        QualityResolverState state;
+        QualityTarget* outer;
+    };
+    // of this thread's QualityTargetScope
+    thread_local QualityTarget* qualityTarget = nullptr;
+#endif
+
     QualityResolverState& qualityState(){
+#if defined(JASPERENGINE_EDITOR) || defined(JASPERENGINE_QUALITY_TARGET)
+        if (qualityTarget)
+            return qualityTarget->state;
+#endif
         static QualityResolverState* s = new QualityResolverState();
         return *s;
     }
@@ -232,6 +246,31 @@ void QualityResolver::reset(){
     s = QualityResolverState();
     changed();
 }
+
+#if defined(JASPERENGINE_EDITOR) || defined(JASPERENGINE_QUALITY_TARGET)
+// ---------------------------------------------------------------- another device's
+
+QualityTargetScope::QualityTargetScope(Platform platform, DeviceTier tier, bool keepResponse){
+    const auto entered = std::make_shared<QualityTarget>(QualityTarget{platform, qualityState(), qualityTarget});
+    entered->state.group = QualityResolver::platformGroupOf((int)platform);
+    entered->state.tier = tier;
+    if (!keepResponse){
+        entered->state.applied = ThermalState::Nominal;
+        entered->state.memoryDrop = 0;
+    }
+    target = entered;
+    qualityTarget = entered.get();
+    QualityResolver::rebuild();
+}
+
+QualityTargetScope::~QualityTargetScope(){
+    qualityTarget = static_cast<QualityTarget*>(target.get())->outer;
+}
+
+std::optional<Platform> QualityTargetScope::currentPlatform(){
+    return qualityTarget ? std::optional<Platform>(qualityTarget->platform) : std::nullopt;
+}
+#endif
 
 // ---------------------------------------------------------------- the values
 

@@ -318,6 +318,10 @@ const DeviceSimulation& Device::getSimulation(){
 }
 
 Platform Device::getQualityPlatform(){
+#if defined(JASPERENGINE_EDITOR) || defined(JASPERENGINE_QUALITY_TARGET)
+    if (const std::optional<Platform> target = QualityTargetScope::currentPlatform())
+        return *target;
+#endif
     const std::optional<Platform>& simulated = deviceRunState().simulation.platform;
     return simulated ? *simulated : Engine::getPlatform();
 }

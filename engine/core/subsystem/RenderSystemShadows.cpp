@@ -104,21 +104,27 @@ namespace {
 
 // ---------------------------------------------------------------- tier
 
-void RenderSystem::updateShadowTier(){
-    const ShadowQuality quality = scene->getShadowQuality();
-    shadowHardOnly = quality == ShadowQuality::NONE;
-    switch (quality){
-        case ShadowQuality::LOW: shadowTier = ShadowTier::LOW; break;
-        case ShadowQuality::MEDIUM: shadowTier = ShadowTier::MEDIUM; break;
-        case ShadowQuality::HIGH: shadowTier = ShadowTier::HIGH; break;
-        case ShadowQuality::ULTRA: shadowTier = ShadowTier::ULTRA; break;
+ShadowTier RenderSystem::resolveShadowTier() const{
+    ShadowTier tier = ShadowTiers::getPlatformTier(static_cast<int>(Device::getQualityPlatform()));
+    switch (scene->getShadowQuality()){
+        case ShadowQuality::LOW: tier = ShadowTier::LOW; break;
+        case ShadowQuality::MEDIUM: tier = ShadowTier::MEDIUM; break;
+        case ShadowQuality::HIGH: tier = ShadowTier::HIGH; break;
+        case ShadowQuality::ULTRA: tier = ShadowTier::ULTRA; break;
         case ShadowQuality::NONE:
-        case ShadowQuality::AUTO:
-            shadowTier = ShadowTiers::getPlatformTier(static_cast<int>(Device::getQualityPlatform()));
-            break;
+        case ShadowQuality::AUTO: break;
     }
     // the device tier's cap (and a Critical thermal step's, the tier below's)
-    shadowTier = QualityResolver::shadowTier(shadowTier);
+    return QualityResolver::shadowTier(tier);
+}
+
+bool RenderSystem::usesHighShadowFilters(ShadowTier tier) const{
+    return ShadowTiers::usesHighFilters(tier) && scene->getShadowQuality() != ShadowQuality::NONE;
+}
+
+void RenderSystem::updateShadowTier(){
+    shadowHardOnly = scene->getShadowQuality() == ShadowQuality::NONE;
+    shadowTier = resolveShadowTier();
 
     // a build with no shader compiler has the High filters only where its export cooked them
     // (spec S10 R25): above that it renders the Medium tier
@@ -136,7 +142,7 @@ void RenderSystem::updateShadowTier(){
 
     // one global variant change when the tier crosses into or out of the High filters; every
     // mesh keeps drawing its variant until its new one is built
-    const bool highFilters = ShadowTiers::usesHighFilters(shadowTier) && !shadowHardOnly;
+    const bool highFilters = usesHighShadowFilters(shadowTier);
     if (highFilters != shadowHQVariants){
         shadowHQVariants = highFilters;
         needReloadMeshVariants();
