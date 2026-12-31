@@ -642,4 +642,23 @@ TEST(UserDataHome, SaveGameFindsANamedSlot){
     test::TestSystem::get().setUserDataPath("");
 }
 
+// A full disk refuses the copy, and then the game's own save as well: the next start, with room, copies
+TEST(UserDataHome, ASaveThatFailsAfterAFailedCopyDoesNotEndTheTries){
+    HomeWorld world;
+    world.play('P', SLOT);
+    savegame::SaveGameStore& store = savegame::SaveGameStore::instance();
+    std::string payload;
+    savegame::SaveError error;
+    ASSERT_TRUE(savegame::fromJson(nlohmann::json{{"gold", 1}}, payload, error));
+    {
+        const Faults faults([](std::string_view step, const fs::path&) { return step == "write"; });
+        store.setFolder(world.folderFor('c') / "saves");
+        EXPECT_TRUE(store.write("hero-1", "main", payload, {}, nullptr).ok());
+        EXPECT_FALSE(store.flush().ok());
+    }
+    store.setFolder({});
+    EXPECT_EQ(world.progressIn(world.user).slot, 0u);
+    EXPECT_EQ(world.progressIn(world.folderFor('c')).slot, 1u);
+}
+
 }  // namespace io_UserDataHomeTest_cpp

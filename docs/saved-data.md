@@ -215,7 +215,10 @@ Folder since, copies the players' `SaveGame` slots and `UserSettings.xml` there.
 - **When the slots cannot be copied**, none are: on a full disk, when one slot file cannot be read, or when
   every slot file is damaged. The game starts without them in the user data folder, the log says why, and the
   next start tries again. A save made meanwhile gives that folder its `saves/`: the old slots then stay in the
-  old folder.
+  old folder. A save that fails too does not: the game removes the `saves/` it made for it. Only when the game is
+  killed during that first save can `saves/` stay without a save, and end the tries.
+  When two copies of the game run at once and both find the disk full, removing that folder can make the other
+  copy's save fail too, with an error; saves that are there are never touched.
 - Each slot names its game since this version. Slots of another game are never copied; slots without a name
   are, but only from the game's own folder, as a home folder can hold those of other games.
 - **A game folder that came with the developer's saves** gives them to a new player: a compiled build copies

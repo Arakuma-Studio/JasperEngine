@@ -610,6 +610,40 @@ TEST_F(SaveGameStoreTest, DeleteWhileAWriteRunsIsRefused){
     EXPECT_EQ(readJson("slot1"), R"({"i":2})");
 }
 
+// An empty saves/ tells the next start that the player deleted every save (io/UserDataHome.h)
+TEST_F(SaveGameStoreTest, AFolderThatGotNoSaveIsRemovedAgain){
+    const fs::path saves = dir.path() / "saves";
+    for (const bool other : {false, true}){
+        SCOPED_TRACE(other ? "the write beside it lands" : "both writes fail");
+        auto hold = std::make_shared<WritePause>();
+        io::setAtomicFileFaultInjector([hold, other](std::string_view step, const fs::path& path) -> std::error_code {
+            // the first stops after it looked for its folder and before it has a file there
+            const bool first = path.string().find("first") != std::string::npos;
+            if (step != (first ? "open" : "write")) return {};
+            if (first) hold->stop();
+            return first || !other ? std::make_error_code(std::errc::no_space_on_device) : std::error_code();
+        });
+        ASSERT_TRUE(store.write("first", "main", storePayload(R"({"i":1})"), {}, nullptr).ok());
+        const bool reached = hold->reached.waitFor(10000.0);
+        // this thread writes the second one while the worker is in the first
+        const bool landed = writeAndFlush("second", R"({"i":2})").ok();
+        const bool there = fs::exists(saves);
+        hold->resume.set();
+        EXPECT_TRUE(reached);
+        EXPECT_EQ(landed, other);
+        EXPECT_TRUE(there) << "the first write still needs it";
+        EXPECT_FALSE(store.flush("first").ok());
+        io::setAtomicFileFaultInjector(nullptr);
+        EXPECT_EQ(fs::exists(saves), other);
+    }
+    // the player deletes the only save: the empty folder stays, whatever fails later
+    ASSERT_TRUE(store.remove("second").ok());
+    ASSERT_TRUE(storeFileNames(saves).empty());
+    io::setAtomicFileFaultInjector([](std::string_view, const fs::path&) { return std::make_error_code(std::errc::no_space_on_device); });
+    EXPECT_FALSE(writeAndFlush("third", R"({"i":3})").ok());
+    EXPECT_TRUE(fs::exists(saves));
+}
+
 // A kill between a write's temporary file and its rename leaves the temporary: opening the folder
 // deletes them, storage() counts one left meanwhile, and deleting the slot takes it too
 TEST_F(SaveGameStoreTest, LeftoverTempFilesAreSwept){
