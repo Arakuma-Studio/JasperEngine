@@ -200,7 +200,7 @@ namespace jasperengine{
         static Rml::ElementPtr release(Rml::Element* root);
         // element is in a pooled detached tree
         static bool isDetachedAlive(Rml::Element* element);
-        // the document a pooled tree was detached from (nullptr if not pooled)
+        // the document a pooled tree was detached from (nullptr if not pooled, or once the document is destroyed)
         static Rml::ElementDocument* poolDocument(Rml::Element* element);
         // destroys the pooled trees no handle reaches (end of UIDocumentSystem::update)
         static void collect();

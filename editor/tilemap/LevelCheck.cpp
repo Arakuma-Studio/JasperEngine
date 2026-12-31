@@ -36,6 +36,7 @@
 #include "tilemap/TileRuleSolver.h"
 #include "tilemap/TileRulesPool.h"
 #include "tilemap/TilesetPool.h"
+#include "util/ScreenShapes.h"
 #include "util/ScriptFieldInfo.h"
 #include "preset/Preset.h"
 #include "util/FileUtils.h"
@@ -1046,6 +1047,31 @@ namespace levelcheckdetail {
         }
     }
 
+    void checkScreenShapes(Ctx& c) {
+        for (const screenshapes::Problem& problem : screenshapes::check(c.project, c.sceneProject, true)) {
+            if (!c.covers(problem.entity)) continue;
+            const bool html = !problem.element.empty();
+            Finding finding;
+            finding.rule = "screen_shapes";
+            finding.kind = problem.outside() ? "outside" : "covered";
+            finding.status = Status::Warn;
+            finding.entity = problem.entity;
+            finding.id = finding.rule + "/" + finding.kind + "/" + c.path(problem.entity) + (html ? "/" + problem.element : "");
+            finding.message = c.name(problem.entity) + (html ? ": " + problem.element + (problem.text.empty() ? "" : " \"" + problem.text + "\"") : "") +
+                              " is " + screenshapes::describe(problem);
+            if (problem.outside()) {
+                finding.fix = html ? "place it from the edge it belongs to (right/bottom, flex) or give it room in a @media (max-aspect-ratio) rule; "
+                                     "Scaling Mode Expand keeps the whole canvas on every screen"
+                                   : "anchor it to the edge or corner it belongs to (set_rect_layout); Scaling Mode Expand keeps the whole canvas "
+                                     "on every screen";
+            } else {
+                finding.fix = html ? "keep it inside env(safe-area-inset-left/right/top/bottom)"
+                                   : "put it under a panel with a Safe Area component";
+            }
+            c.add(std::move(finding));
+        }
+    }
+
     void checkEmptyObjects(Ctx& c, const std::unordered_set<Entity>& parents) {
         // what any component of the scene references (a spawn point, a follow target, a particle
         // collision plane, a script's list of targets) is not empty
@@ -1224,7 +1250,8 @@ const char* statusName(Status status) {
 
 const std::vector<std::string>& ruleIds() {
     static const std::vector<std::string> ids = {"references", "fields", "bounds", "coverage", "collision", "seams", "limits",
-                                                 "missing_asset", "stacked_duplicates", "zero_scale", "empty_objects", "reachable"};
+                                                 "missing_asset", "stacked_duplicates", "zero_scale", "screen_shapes",
+                                                 "empty_objects", "reachable"};
     return ids;
 }
 
@@ -1485,6 +1512,11 @@ Result run(Project* project, uint32_t sceneId, const Options& options) {
             if (!isOptInRule(id)) rules.push_back(id);
         }
     }
+    const auto screenShapes = std::find(rules.begin(), rules.end(), "screen_shapes");
+    if (screenShapes != rules.end() && project->isAnyScenePlaying()) {
+        rules.erase(screenShapes);
+        result.notRun = "screen_shapes did not run: it checks the scenes in Edit mode, stop play first";
+    }
     const auto wants = [&](const char* id) { return std::find(rules.begin(), rules.end(), id) != rules.end(); };
 
     levelcheckdetail::Ctx c;
@@ -1553,6 +1585,7 @@ Result run(Project* project, uint32_t sceneId, const Options& options) {
         else if (rule == "missing_asset") levelcheckdetail::checkMissingAssets(c);
         else if (rule == "stacked_duplicates") levelcheckdetail::checkStackedDuplicates(c);
         else if (rule == "zero_scale") levelcheckdetail::checkZeroScale(c, parents);
+        else if (rule == "screen_shapes") levelcheckdetail::checkScreenShapes(c);
         else if (rule == "empty_objects") levelcheckdetail::checkEmptyObjects(c, parents);
         else if (rule == "reachable" && !levelcheckdetail::checkReachable(c, objects, values, result)) return result;
         RuleSummary summary;
