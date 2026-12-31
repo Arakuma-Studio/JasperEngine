@@ -187,6 +187,10 @@ the one of the platform. The values come from the functions the engine itself as
 game agree. It cannot show the device's speed, driver differences, or features its GPU lacks: test those
 on the device.
 
+Nor does it show one difference of macOS: a game exported with **Graphics API** OpenGL has more saturated
+colours on a wide-gamut screen, because macOS's OpenGL layer cannot be told that the colours are sRGB. Metal,
+the default, shows them right.
+
 The same rows are in the Build window (**Different on Android**), the Build Report's **Device** tab and
 `get_device_info`. The Build Report adds each scene's memory against the platform's limits:
 a build notes a scene from 80% of one, and warns of a scene over it ([shipping](shipping.md)).
