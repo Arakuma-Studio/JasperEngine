@@ -109,8 +109,8 @@ namespace jasperengine{
         // standing on a kinematic or dynamic body that takes it along (movingPlatforms)
         bool carriedByGround(const Runtime& runtime, const CharacterControllerComponent& controller) const;
         // that ground stands still for the character's moves, the carry gives the character its
-        // velocity: a kinematic one, and a dynamic one that rises. One that rests, bobs or goes down
-        // under the character bears its weight and pushes as any body
+        // velocity: a kinematic one, and a dynamic one without gravity that rises (a driven lift).
+        // Any other, a raft on waves or a platform on a spring, bears its weight and pushes as any body
         bool groundStandsStill(Runtime& runtime) const;
         // something over it that it would come against when its ground takes it up for a step
         bool blockedAbove(const Runtime& runtime, float dt) const;

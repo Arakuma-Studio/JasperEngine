@@ -414,6 +414,10 @@ bool CharacterControllerSystem::groundStandsStill(Runtime& runtime) const{
     JPH::CharacterVirtual& character = *runtime.character;
     if (physics->getBodyInterface3D().GetMotionType(character.GetGroundBodyID()) == JPH::EMotionType::Kinematic)
         return true;
+    // one that gravity acts on is held up by something, water or a spring: it bobs, and feels the
+    // character's weight on its way up too
+    if (physics->getBodyInterface3D().GetGravityFactor(character.GetGroundBodyID()) != 0.0f)
+        return false;
     // (5 cm/s: under a millimetre a step)
     character.UpdateGroundVelocity();
     return character.GetGroundNormal().Dot(character.GetGroundVelocity()) > 0.05f;
