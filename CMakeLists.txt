@@ -984,6 +984,9 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/shadercost/ShaderCostCache.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostService.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostSettings.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostFindings.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostRows.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostTargets.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTypes.cpp
     ${EDITOR_DIR}/toolchains/Toolchains.cpp
     ${EDITOR_DIR}/toolchains/ToolchainsVendor.cpp
@@ -1163,6 +1166,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/ShadowTools.cpp
     ${EDITOR_DIR}/mcp/tools/DecalTools.cpp
     ${EDITOR_DIR}/mcp/tools/ProfilerTools.cpp
+    ${EDITOR_DIR}/mcp/tools/ShaderCostTools.cpp
     ${EDITOR_DIR}/mcp/tools/ProfilingHints.cpp
     ${EDITOR_DIR}/mcp/tools/MeshLodTools.cpp
     ${EDITOR_DIR}/mcp/tools/DeviceTools.cpp
@@ -1542,6 +1546,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/InspectorPhysics2D.cpp
     ${EDITOR_DIR}/window/InspectorWindowSpriteNormals.cpp
     ${EDITOR_DIR}/window/InspectorShaderLibrary.cpp
+    ${EDITOR_DIR}/window/InspectorShaderCost.cpp
     ${EDITOR_DIR}/window/InspectorMaterialPbr.cpp
     ${EDITOR_DIR}/window/InspectorParticles.cpp
     ${EDITOR_DIR}/window/InspectorFogProfiles.cpp
