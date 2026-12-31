@@ -159,7 +159,8 @@ macOS or Linux game keeps `data://`: `SaveGame` slots, `UserSettings.xml`, the l
 | **Not Chosen** (`not_chosen`) | projects from before the setting. A prebuilt player: the folder it is started in. A Compile build: the user data folder |
 
 - **A project from before the setting stays as it is until you choose**, and every desktop build reminds you with the
-  warning `W-SAVE-LOCATION`. A project set to fail its build on warnings stops there until you choose User Folder.
+  warning `W-SAVE-LOCATION`. A build script that stops when the build lists a warning stops there until you
+  choose User Folder.
 - **When you choose User Folder for a game players have**, their `SaveGame` slots and `UserSettings.xml` are copied to the
   user data folder once, at the next start of the new build, and the old ones stay where they are. The rules, and
   what is not copied (files the game writes itself), are those of a compiled build, under "A desktop game that gets its first C++ script" below.
