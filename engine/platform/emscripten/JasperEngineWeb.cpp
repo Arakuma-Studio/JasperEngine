@@ -1326,7 +1326,7 @@ void JasperEngineWeb::fitCanvas(){
     }
     // back to a backing store of the CSS size: the attributes size it again (a fullscreen canvas has the
     // browser's size, and gets the pinned one back when it ends)
-    if (webCanvasCssPinned && ratio == 1.0 && !isFullscreen()) {
+    if (webCanvasCssPinned && ratio == 1.0 && !System::instance().isFullscreen()) {
         webCanvasCssPinned = false;
         changeCanvasSize((int)round(cssWidth), (int)round(cssHeight));
         EM_ASM({
