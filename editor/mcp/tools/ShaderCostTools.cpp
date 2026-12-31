@@ -7,6 +7,7 @@
 // of itself, in the editor's frames; restore_shader puts one back.
 
 #include "McpTools.h"
+#include "ShaderCostTools.h"
 
 #include "mcp/McpCall.h"
 #include "mcp/McpContext.h"
@@ -470,13 +471,7 @@ void startCompare(const CallPtr& call, Project* project, const ShaderTargets& ta
         return;
     }
     JobPtr job = call->ctx().jobs().create("shader_compare", "Comparing " + comparison->report().shader + " to " + request.compareTo);
-    job->setCancelHandler([comparison]() { comparison->cancel(); });
-    comparison->setOnProgress([job, running = std::weak_ptr<ShaderComparison>(comparison)]() {
-        if (const std::shared_ptr<ShaderComparison> held = running.lock()) job->setProgress(held->progress(), held->step());
-    });
-    comparison->setOnFinished([job, project, running = std::weak_ptr<ShaderComparison>(comparison)]() {
-        if (const std::shared_ptr<ShaderComparison> held = running.lock()) finishCompare(*job, project, held->report());
-    });
+    followComparison(job, comparison, [project](McpJob& finished, const ShaderCompareReport& report) { finishCompare(finished, project, report); });
     replyWhenJobDone(call, job, true, kCostReplySeconds, [](const McpJob& finished) {
         if (finished.status() != JobStatus::Succeeded) return ToolResult::error(finished.message(), finished.result());
         ToolResult result = ToolResult::success(finished.message(), finished.result());
@@ -489,14 +484,17 @@ void restoreShaderTool(const CallPtr& call) {
     Project* project = call->ctx().project();
     ShaderVersion version;
     std::string error;
+    bool changed = false;
     if (!ShaderVersions::load(ShaderVersions::folderOf(project), call->args()["snapshot"].get<std::string>(), version, error) ||
-        !ShaderVersions::restore(project, version, error)) {
+        !ShaderVersions::restore(project, version, error, &changed)) {
         call->fail("Nothing was restored: " + error + ".");
         return;
     }
     Json files = Json::array();
-    for (const auto& [path, content] : version.files) files.push_back(path);
-    call->ok("Restored " + version.shader + ".", {{"shader", version.shader}, {"files", files}});
+    if (changed)
+        for (const auto& [path, content] : version.files) files.push_back(path);
+    call->ok(changed ? "Restored " + version.shader + "." : version.shader + " already has these sources: nothing changed.",
+             {{"shader", version.shader}, {"changed", changed}, {"files", files}});
 }
 
 void analyzeShaderTool(const CallPtr& call) {
@@ -580,6 +578,20 @@ void analyzeShaderTool(const CallPtr& call) {
     });
 }
 
+}
+
+void followComparison(const std::shared_ptr<McpJob>& job, const std::shared_ptr<ShaderComparison>& comparison,
+                      std::function<void(McpJob& job, const ShaderCompareReport& report)> finish) {
+    const std::weak_ptr<ShaderComparison> running = comparison;
+    job->setCancelHandler([running]() {
+        if (const std::shared_ptr<ShaderComparison> held = running.lock()) held->cancel();
+    });
+    comparison->setOnProgress([job, running]() {
+        if (const std::shared_ptr<ShaderComparison> held = running.lock()) job->setProgress(held->progress(), held->step());
+    });
+    comparison->setOnFinished([job, running, finish = std::move(finish)]() {
+        if (const std::shared_ptr<ShaderComparison> held = running.lock()) finish(*job, held->report());
+    });
 }
 
 void registerShaderCostTools(McpRegistry& registry) {
