@@ -5510,9 +5510,9 @@ void Engine::setTextInputArea(const Rect& canvasRect){
                                         canvasRect.getHeight() * scaleY);
 }
 
-void Engine::systemGamepadConnect(int gamepad, const std::string& name){
-    if (input::InputRecorder::isActive()) input::InputRecorder::record(input::RecordedEvent::of(input::RecordKind::GamepadConnect, 0, (int16_t)gamepad), name);
-    InputSchemeTracker::noteGamepadConnected(gamepad, name);
+void Engine::systemGamepadConnect(int gamepad, const std::string& name, int vendor){
+    if (input::InputRecorder::isActive()) input::InputRecorder::record(input::RecordedEvent::of(input::RecordKind::GamepadConnect, vendor, (int16_t)gamepad), name);
+    InputSchemeTracker::noteGamepadConnected(gamepad, name, vendor);
     Input::addGamepad(gamepad, name);
     Engine::onGamepadConnect.call(gamepad);
 }

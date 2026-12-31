@@ -503,6 +503,17 @@ TEST_F(InputActionsTest, GamepadFamilyAndLabels){
         EXPECT_EQ(InputActions::getControlDisplayName("gamepad/back"), view[i]) << names[i].first;
         Engine::systemGamepadDisconnect(0);
     }
+    // the maker's number comes before the name, and a maker without icons of its own leaves it to the name
+    Engine::systemGamepadConnect(0, "Wireless Controller", 0x054c);
+    EXPECT_EQ(Input::getGamepadName(0), "Wireless Controller");
+    EXPECT_EQ(InputActions::getControlDisplayName("gamepad/a"), "Cross");
+    Input::beginFrame(1.0 / 60.0);
+    EXPECT_EQ(InputActions::getGamepadFamily(), "PlayStation");
+    Input::endFrame();
+    Engine::systemGamepadDisconnect(0);
+    Engine::systemGamepadConnect(0, "Xbox 360 Wired Controller", 0x0738);
+    EXPECT_EQ(InputActions::getControlDisplayName("gamepad/right_trigger"), "RT");
+    Engine::systemGamepadDisconnect(0);
     // Nintendo's labels are by position: its east button reads A
     Engine::systemGamepadConnect(0, "Nintendo Switch Pro Controller");
     EXPECT_EQ(InputActions::getControlDisplayName("gamepad/b"), "A");

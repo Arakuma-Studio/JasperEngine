@@ -12,6 +12,8 @@
 #include "asset/AssetTypes.h"
 #include "asset/EditedAssetFiles.h"
 #include "command/type/VoxelEditCmd.h"
+#include "cook/VoxelVolumeCook.h"
+#include "device/Device.h"
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
 #include "reload/HotReloadService.h"
@@ -27,7 +29,9 @@
 #include "project/ProjectSettings.h"
 
 #include <fstream>
+#include <functional>
 #include <set>
+#include <utility>
 
 #if !defined(_WIN32)
     #include <sys/wait.h>
@@ -183,6 +187,122 @@ TEST_F(VoxelAssetTest, FailedLoadRefusesToOverwrite) {
     EXPECT_NE(error.find(assetPath), std::string::npos) << error;
     saveSceneVoxelAssets(*project, *sceneProject);
     EXPECT_EQ(TestTempDir::read(assetFile()), garbage);
+}
+
+// A volume the open scene holds is loaded already, so Play as another platform asks before it takes its
+// copy: too heavy for that game, it is not shown, with the text of the build's warning
+TEST_F(VoxelAssetTest, PlayAsAPhoneLeavesOutWhatItsGameWould) {
+    addVolume();
+    fillWithNoise(*asset->store);
+    VoxelProjectSettings settings;
+    settings.cpuBudgetMB = 1;
+    project->settings().setVoxelSettings(settings);
+    system->update(0.0);
+    system->finishPendingWork();
+    ASSERT_FALSE(system->getGeneratedEntities(owner).empty());
+
+    // as this computer, Play shows it
+    system->setPaused(false);
+    system->update(0.0);
+    EXPECT_NE(system->getStore(owner), nullptr);
+    EXPECT_EQ(system->getError(owner), "");
+    system->setPaused(true);
+
+    DeviceSimulation android;
+    android.platform = jasperengine::Platform::Android;
+    project->applyDeviceSimulation(android);
+    system->setPaused(false);
+    system->update(0.0);
+    EXPECT_EQ(system->getStore(owner), nullptr);
+    EXPECT_TRUE(system->getGeneratedEntities(owner).empty());
+    EXPECT_FALSE(system->edit(owner, digAt(0), {}).ok);
+    voxel::SaveOptions save;
+    save.slotCount = 1;
+    save.generatorJson = voxel::generatorToJson(asset->generator);
+    cook::VoxelCookOptions options;
+    options.hasTarget = true;
+    options.target = BuildPlatform::Android;
+    options.settings = settings;
+    std::vector<uint8_t> cooked;
+    std::string error, warning;
+    ASSERT_TRUE(cook::cookVoxelVolume(voxel::saveVolumeFile(*asset->store, save), assetPath, options, cooked, error, &warning)) << error;
+    EXPECT_NE(warning, "");
+    EXPECT_EQ(system->getError(owner), warning);
+
+    // Stop: edit mode has it again
+    system->setPaused(true);
+    project->applyDeviceSimulation({});
+    system->update(0.0);
+    EXPECT_EQ(system->getStore(owner), asset->store.get());
+    EXPECT_EQ(system->getError(owner), "");
+
+    // with the memory Android has by itself it is shown there
+    project->settings().setVoxelSettings({});
+    project->applyDeviceSimulation(android);
+    system->setPaused(false);
+    system->update(0.0);
+    EXPECT_NE(system->getStore(owner), nullptr);
+    system->setPaused(true);
+    project->applyDeviceSimulation({});
+}
+
+// The refused volume's state is replaced by an empty one, whoever asks for it first in Play, while the
+// volumes around it go on
+TEST_F(VoxelAssetTest, ARefusedVolumeLeavesItsNeighboursAlone) {
+    std::vector<Entity> owners;
+    for (const bool heavy : {false, true, false}) {
+        assetPath = "voxels/cave" + std::to_string(owners.size()) + ".voxelvolume";
+        addVolume();
+        if (heavy) fillWithNoise(*asset->store);
+        owners.push_back(owner);
+    }
+    VoxelProjectSettings settings;
+    settings.cpuBudgetMB = 1;
+    project->settings().setVoxelSettings(settings);
+    system->finishPendingWork();
+    DeviceSimulation android;
+    android.platform = jasperengine::Platform::Android;
+    // the last: a script's On Edited of the first volume, in the middle of the update of them all
+    bool digsRefused = false;
+    VoxelVolumeComponent& first = sceneProject->scene->getComponent<VoxelVolumeComponent>(owners[0]);
+    first.onEdited.add("test", [&](VoxelEditEvent) {
+        if (!digsRefused) return;
+        EXPECT_FALSE(system->edit(owners[1], digAt(0), {}).ok);
+    });
+    const std::vector<std::pair<const char*, std::function<void()>>> askers = {
+        {"update", [&] { system->update(0.0); }},
+        {"fixedUpdate", [&] { system->fixedUpdate(0.02); }},
+        {"finishPendingWork", [&] { system->finishPendingWork(); }},
+        {"edit", [&] { EXPECT_FALSE(system->edit(owners[1], digAt(0), {}).ok); }},
+        {"onEdited", [&] {
+             digsRefused = true;
+             EXPECT_TRUE(system->edit(owners[0], digAt(1), {}).ok);
+             system->update(0.0);
+         }},
+    };
+    for (const auto& [name, ask] : askers) {
+        SCOPED_TRACE(name);
+        for (Entity volume : owners) ASSERT_FALSE(system->getGeneratedEntities(volume).empty());
+        project->applyDeviceSimulation(android);
+        system->setPaused(false);
+        ask();
+        EXPECT_NE(system->getError(owners[1]), "");
+        system->update(0.0);
+        system->finishPendingWork();
+        EXPECT_NE(system->getStore(owners[0]), nullptr);
+        EXPECT_EQ(system->getStore(owners[1]), nullptr);
+        EXPECT_NE(system->getStore(owners[2]), nullptr);
+        EXPECT_FALSE(system->getGeneratedEntities(owners[0]).empty());
+        EXPECT_TRUE(system->getGeneratedEntities(owners[1]).empty());
+        EXPECT_FALSE(system->getGeneratedEntities(owners[2]).empty());
+        // the memory is the game's: neither the refused volume nor what edit mode holds is in it
+        EXPECT_EQ(VoxelAssets::sharedBudget()->used(), system->getStore(owners[0])->memory().total() + system->getStore(owners[2])->memory().total());
+        system->setPaused(true);
+        project->applyDeviceSimulation({});
+        system->update(0.0);
+        system->finishPendingWork();
+        EXPECT_NE(asset->store->budget(), nullptr);
+    }
 }
 
 TEST_F(VoxelAssetTest, ExternalChangeReloads) {

@@ -47,7 +47,7 @@ namespace jasperengine::input {
         RecordKind kind = RecordKind::KeyDown;
         uint8_t flags = 0;
         int16_t mods = 0;
-        int32_t code = 0;           // key, mouse button, gamepad button / axis, char unit, ime cursor, ActionType
+        int32_t code = 0;           // key, mouse button, gamepad button / axis / vendor, char unit, ime cursor, ActionType
         int16_t device = 0;         // pointer, gamepad
         int16_t extra = 0;          // a forced press's windows
         float x = 0.0f, y = 0.0f;   // point; scroll dx, dy; a forced value

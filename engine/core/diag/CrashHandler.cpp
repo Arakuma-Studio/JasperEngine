@@ -33,6 +33,7 @@
 #include <sstream>
 #include <stdexcept>
 #include <thread>
+#include <typeinfo>
 
 #if defined(__EMSCRIPTEN__)
     #include <emscripten.h>
@@ -50,6 +51,10 @@
     #include <link.h>
     #include <elf.h>
     #include <csignal>
+#endif
+
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+    #include <cxxabi.h>
 #endif
 
 using namespace jasperengine;
@@ -583,10 +588,24 @@ namespace je_crash_common {
 
     std::terminate_handler previousTerminate = nullptr;
 
+    // "uncaught std::runtime_error: <what>"
+    void nameException(char* out, size_t capacity, const char* type, const char* what) {
+        out[0] = 0;
+        size_t n = crash::detail::appendText(out, capacity, 0, "uncaught ");
+        n = crash::detail::appendTypeName(out, capacity, n, type);
+        if (what[0]) {
+            n = crash::detail::appendText(out, capacity, n, ": ");
+            crash::detail::appendText(out, capacity, n, what);
+        }
+    }
+
     void onTerminate() {
         CrashState& s = crash::detail::state();
         char reason[sizeof(s.pendingReason)];
         std::snprintf(reason, sizeof(reason), "std::terminate with no active exception");
+        // what formatHeadline keeps of a reason: the type and the start of the text
+        char message[200];
+        copyText(message, sizeof(message), reason);
         // Rethrowing is what names the exception. A throw that finds no handler calls terminate
         // before unwinding, so the abort's backtrace still reaches the throw site.
         if (std::exception_ptr active = std::current_exception()) {
@@ -594,13 +613,18 @@ namespace je_crash_common {
                 std::rethrow_exception(active);
             } catch (const std::exception& e) {
                 std::snprintf(reason, sizeof(reason), "unhandled exception: %s", e.what());
+                nameException(message, sizeof(message), typeid(e).name(), e.what());
             } catch (...) {
                 std::snprintf(reason, sizeof(reason), "unhandled exception of unknown type");
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+                if (const std::type_info* type = abi::__cxa_current_exception_type()) nameException(message, sizeof(message), type->name(), "");
+#endif
             }
         }
         if (!s.pendingReasonSet.exchange(true)) {
             copyText(s.pendingReason, sizeof(s.pendingReason), reason);
         }
+        crash::detail::terminateMessage(message);
         // a handler installed before ours (the editor's) still writes its part, then aborts
         if (previousTerminate && previousTerminate != onTerminate) previousTerminate();
         std::abort();
