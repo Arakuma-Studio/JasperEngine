@@ -6,7 +6,7 @@
 // What to measure (docs/specs/S108-shader-cost.md R21, R22): the shader variants a GameObject, a scene or a shader's
 // name stands for, as an Android build draws them. Main thread, over a loaded scene; nothing here compiles.
 
-#include "component/MeshComponent.h"
+#include "ecs/ComponentFwd.h"
 #include "ecs/Entity.h"
 #include "render/Render.h"
 #include "shader/ShaderBuildTypes.h"
@@ -37,6 +37,7 @@ namespace jasperengine::editor::shadercost {
         std::string pass = "color";
         std::vector<Entity> entities;   // empty: a full-screen pass, or a shader asked for by name
         int submesh = -1;               // of the first entity, when it draws a mesh
+        bool material = false;          // that submesh's own material names the shader, not its mesh or its scene
     };
 
     struct ShaderTargets {
@@ -51,6 +52,11 @@ namespace jasperengine::editor::shadercost {
     ShaderSource sourceOf(ShaderKey key);
     // The project's or the library's shader without its features, "" for a built-in one
     std::string shaderBase(ShaderKey key);
+
+    // Every mesh and shader the scene asked for is there
+    bool sceneLoaded(Scene* scene);
+    // The submeshes of a GameObject's mesh, 0 without a mesh
+    unsigned int submeshCount(Scene* scene, Entity entity);
 
     // The colour variant submesh `submesh` of a loaded mesh draws with on a phone (the mobile lobes of the built-in
     // Lit); nullopt while the mesh loads

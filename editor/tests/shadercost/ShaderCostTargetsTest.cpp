@@ -127,6 +127,14 @@ TEST_F(ShaderCostTargets, EntityListsWhatItDraws) {
     ASSERT_EQ(targets.shaders.size(), 1u);
     EXPECT_EQ(targets.shaders[0].key, ShaderPool::getShaderKey(ShaderType::MESH, kTexture));
 
+    // where a fork of the shader has to go
+    EXPECT_FALSE(targets.shaders[0].material);
+    open->scene->getComponent<MeshComponent>(crate).submeshes[2].material.shader = "shaders/Rock";
+    targets = entityShaders(&project, open, crate, 2);
+    ASSERT_EQ(targets.shaders.size(), 1u);
+    EXPECT_EQ(shaderBase(targets.shaders[0].key), "shaders/Rock");
+    EXPECT_TRUE(targets.shaders[0].material);
+
     // a parent with nothing of its own stands for what is below it, at any depth
     const Entity model = addObject();
     const Entity wheel = addMesh({kTexture}, addObject(model));
@@ -169,6 +177,7 @@ TEST_F(ShaderCostTargets, SceneListsEachVariantOnceWithItsUsers) {
     EXPECT_NE(fork, shared) << "the same bits in another shader";
     EXPECT_EQ(shaderBase(fork->key), "shaders/Rock");
     EXPECT_EQ(sourceOf(fork->key), ShaderSource::Project);
+    EXPECT_FALSE(fork->material) << "the mesh names it, for all its submeshes";
     ASSERT_NE(drawnBy(targets, points), nullptr);
     EXPECT_EQ(componentShader(open->scene, points, ShaderType::POINTS), drawnBy(targets, points)->key);
     EXPECT_FALSE(componentShader(open->scene, points, ShaderType::UI));
