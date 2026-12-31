@@ -252,7 +252,7 @@ bool ShaderCoverageRun::advance() {
     return true;
 }
 
-void ShaderCoverageRun::stop(const std::string& why) {
+void ShaderCoverageRun::stop(std::string why) {
     if (finished) return;
     end();
     SceneProject* scene = project->getScene(sceneId);

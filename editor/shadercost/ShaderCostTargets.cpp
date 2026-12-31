@@ -414,7 +414,13 @@ ShaderTargets projectShaders(Project* project) {
         addPasses(list, open->scene);
     }
     list.useScene(0);
+    const std::string assets = FileUtils::pathToUtf8(project->settings().getAssetsDir().lexically_normal()) + "/";
     for (ProjectChecks::ShaderUse& use : ProjectChecks::shaderForksInProject(project)) {
+        // by the name a material would give it: a fork nobody uses is named by its path in the project
+        if (use.base.rfind(assets, 0) == 0) {
+            const std::string name = use.base.substr(assets.size());
+            if (project->shaders().resolveCustomShaderFiles(name).frag == project->shaders().resolveCustomShaderFiles(use.base).frag) use.base = name;
+        }
         const bool drawn = std::any_of(targets.shaders.begin(), targets.shaders.end(), [&use](const DrawnShader& shader) {
             return shaderBase(shader.key) == ShaderReference::getBase(use.base);
         });

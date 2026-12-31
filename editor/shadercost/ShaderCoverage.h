@@ -35,7 +35,7 @@ namespace jasperengine::editor::shadercost {
         bool update();
         bool done() const { return finished; }
         // Ends it now, with no counted frame: `why` is the targets' frameError
-        void stop(const std::string& why);
+        void stop(std::string why);
         // "Loading the scene", "Counting pixels"
         const std::string& step() const { return stepText; }
 

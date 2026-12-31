@@ -277,6 +277,8 @@ TEST_F(ShaderCostTargets, FrameShadersJoinTheScenesList) {
 TEST_F(ShaderCostTargets, FrameShadersOfALayerScene) {
     const uint32_t levelId = open->id;
     addMesh({kTexture});
+    // a new scene takes the place of one that was never saved
+    open->transientId = false;
     project.createNewScene("Hud", SceneType::SCENE_3D);
     open = project.getSelectedScene();
     ASSERT_NE(open->id, levelId);
@@ -304,7 +306,7 @@ TEST_F(ShaderCostTargets, ProjectListsShadersNoSceneDraws) {
     const auto rock = std::find_if(targets.shaders.begin(), targets.shaders.end(), [](const DrawnShader& row) { return shaderBase(row.key) == "shaders/Rock"; });
     ASSERT_NE(rock, targets.shaders.end());
     EXPECT_TRUE(rock->entities.empty());
-    EXPECT_EQ(shaderFile(&project, rock->key), "shaders/Rock.frag");
+    EXPECT_EQ(shaderFile(&project, rock->key), "assets/shaders/Rock.frag");
     EXPECT_EQ(shaderFile(&project, drawnBy(targets, crate)->key), "");
     EXPECT_EQ(shaderName(drawnBy(targets, crate)->key), "mesh:Uv1");
 }
