@@ -645,8 +645,9 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   only `max_shader_cycles` holds for it. When no scene checked has a camera, `max_frame_cycles` cannot be checked.
 - **R42:** what the frame cannot count and the shaders no list has are said as incomplete beside a met limit,
   and do not fail it. A shader that could not be measured does: its limit cannot be checked.
-- **R43, R44:** `check` has no graphics device, so with it `max_frame_cycles` cannot be checked and is an error
-  that names `check_render_budgets`. `max_shader_cycles` is still checked.
+- **R43, R44, R45:** the command line's `check` and `build` have no graphics device, so with them
+  `max_frame_cycles` cannot be checked, which is an error (`check` names `check_render_budgets`) or the build
+  action. `max_shader_cycles` is still checked. An editor's build counts the frame.
 - **R44:** the check is over the scenes of the build, open or not. Its text names the costliest variant of each
   shader once per GPU, whatever the number of scenes that draw it.
 - **R44:** the baseline keeps the longest path and all of the code, so a loop malioc can no longer bound is

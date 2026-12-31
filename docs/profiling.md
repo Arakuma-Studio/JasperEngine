@@ -203,7 +203,8 @@ Stay well under it: vertices, memory and heat take their part.
 
 - **A limit that cannot be checked is an error, never a pass**: without the Mali Offline Compiler, for a
   GPU it no longer supports, or for a shader that did not compile. Max Frame needs a graphics device to count
-  pixels, which `check` does not have: use `check_render_budgets` for it.
+  pixels, which `jasperengine-editor check` and `jasperengine-editor build` do not have: use
+  `check_render_budgets`, or build from the editor (Build Settings, `build_project`).
 - **No limit set** is one "skipped" line, and starts nothing.
 - What cannot be counted yet (HTML UI and a few other draws) is said as **incomplete** beside a met limit. When
   the part that is known is over the limit alone, the check fails.

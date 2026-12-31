@@ -7,6 +7,7 @@
 // shader can be compared to. Main thread.
 
 #include "render/Render.h"
+#include "shader/ShaderBuildTypes.h"
 #include "shadercost/ShaderVersions.h"
 
 #include <optional>
