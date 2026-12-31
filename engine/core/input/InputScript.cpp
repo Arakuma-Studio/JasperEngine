@@ -488,6 +488,7 @@ namespace {
                 ScriptAction& a = b.add(ActionType::GamepadConnect, gap);
                 a.device = pad;
                 a.string = b.addString(stringOf(event, "name", "MCP Virtual Gamepad"));
+                a.code = intOf(event, "vendor", 0, 0, 0xffff);
                 return true;
             }
             if (action == "disconnect") {
@@ -1262,7 +1263,10 @@ namespace {
                 putPoint(e, a.point, script);
                 break;
             }
-            case ActionType::GamepadConnect: e = {{"type", "gamepad"}, {"action", "connect"}, {"gamepad", a.device}, {"name", text}}; break;
+            case ActionType::GamepadConnect:
+                e = {{"type", "gamepad"}, {"action", "connect"}, {"gamepad", a.device}, {"name", text}};
+                if (a.code != 0) e["vendor"] = a.code;
+                break;
             case ActionType::GamepadDisconnect: e = {{"type", "gamepad"}, {"action", "disconnect"}, {"gamepad", a.device}}; break;
             case ActionType::GamepadButtonDown:
             case ActionType::GamepadButtonUp:
@@ -1649,9 +1653,9 @@ bool ScriptPlayer::runAction(const ScriptAction& a, std::string& error){
         held.mousePos = p;
         held.mousePosKnown = true;
     };
-    auto connect = [&](int pad, const std::string& name) {
+    auto connect = [&](int pad, const std::string& name, int vendor = 0) {
         if (!held.gamepads.count(pad)) {
-            Engine::systemGamepadConnect(pad, name);
+            Engine::systemGamepadConnect(pad, name, vendor);
             held.gamepads.insert(pad);
         }
     };
@@ -1826,7 +1830,7 @@ bool ScriptPlayer::runAction(const ScriptAction& a, std::string& error){
             held.touches.erase(a.device);
             return true;
         case ActionType::GamepadConnect:
-            connect(a.device, text);
+            connect(a.device, text, a.code);
             return true;
         case ActionType::GamepadDisconnect:
             Engine::systemGamepadDisconnect(a.device);
