@@ -8,6 +8,7 @@
 #include "Workspace.h"
 #include "command/CommandHistory.h"
 #include "command/type/DeviceSettingsCmd.h"
+#include "command/type/DragThresholdSettingsCmd.h"
 #include "device/DeviceSettings.h"
 #include "io/AtomicFile.h"
 #include "mcp/McpValues.h"
@@ -85,9 +86,29 @@ namespace {
         return notice;
     }
 
+    // nothing changed for the project: its fingers drag after today's UI units until somebody chooses
+    ProjectNotice dragThreshold() {
+        ProjectNotice notice;
+        notice.id = "drag-threshold";
+        notice.raisedBy = [](const YAML::Node& root) { return !root["dragThreshold"].IsDefined(); };
+        notice.text = "On phones a finger that trembles while it taps this project's UI drags after a fraction of a millimetre, and the button "
+                      "misses its click. New projects wait for 1.3 mm.";
+        notice.details = "Sets Project Settings > Input > Drag Threshold to 1.3 mm, the same distance on every touch screen. The mouse is not "
+                         "affected. One undo step.";
+        notice.button = "Use 1.3 mm";
+        notice.setting = "input.drag_threshold";
+        notice.pending = [](const Project& project, const mcp::Json&) { return !project.settings().isDragThresholdChosen(); };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new DragThresholdSettingsCmd(&project, ProjectSettings::newProjectDragThreshold);
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
-        static std::list<ProjectNotice> table = {deviceQualityOff()};
+        static std::list<ProjectNotice> table = {deviceQualityOff(), dragThreshold()};
         return table;
     }
 
