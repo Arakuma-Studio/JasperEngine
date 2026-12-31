@@ -9,6 +9,7 @@
 // simulation (DeviceQualityScope), so a row cannot say one thing while the game does another. The Device
 // Preview window and the Game view's label read it. A new per-platform default needs a row here.
 
+#include "ShippingTypes.h"
 #include "device/DeviceTypes.h"
 
 #include <memory>
@@ -34,6 +35,8 @@ namespace jasperengine::editor {
         Speed
     };
     const char* deviceDifferenceKindLabel(DeviceDifferenceKind kind);
+    // "missing", "gameplay", "look", "memory", "speed"
+    const char* deviceDifferenceKindName(DeviceDifferenceKind kind);
 
     // A device to read the values of: a platform (none: this computer) at a Device Tier (none: no
     // tier's overrides)
@@ -42,6 +45,8 @@ namespace jasperengine::editor {
         std::optional<DeviceTier> tier;
         bool isThisComputer() const { return !platform && !tier; }
     };
+    // What a build for the platform runs on; its tier is each device's own
+    DeviceTarget deviceTargetOf(BuildPlatform platform);
 
     struct DeviceDifference {
         std::string id;          // "shadow_quality"

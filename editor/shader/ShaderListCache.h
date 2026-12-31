@@ -28,6 +28,7 @@ namespace jasperengine::editor {
             std::string context;
             std::set<ShaderKey> keys;
             std::vector<std::string> prefabs; // what the scene lists (Project::updateScenePrefabs)
+            std::uint32_t terrainTiers = 0;   // what its Terrains' own Quality asks for (SceneProject::terrainTiers)
         };
 
         const Entry* find(const std::string& scene) const;

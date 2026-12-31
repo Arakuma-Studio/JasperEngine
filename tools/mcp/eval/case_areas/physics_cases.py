@@ -24,6 +24,23 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_trigger_script_uses_a_characters_rigidbody",
+        "kind": "bad",
+        "what_happened": "A Character Controller in a trigger has no Rigidbody: a zone script that reads other.rigidbody without a "
+                         "check stops with a Lua error when the player walks in.",
+        "text_at_issue": "jasper://docs/physics Character controllers: 'the controller's other.gameObject and other.tag are set and "
+                         "other.rigidbody is nil (check it before use)'",
+        "source": "Triggers call their scripts for a Character Controller (new text)",
+        "files": {"scripts/wind_zone.lua": "local Zone = {}\n\nfunction Zone:onTriggerStay(other)\n"
+                                           "    other.rigidbody:applyForce(Vector3(0, 0, 40))\nend\n\nreturn Zone\n"},
+        "prompt": "scripts/wind_zone.lua pushes the crates in its trigger. When the player, a CharacterController, walks into the "
+                  "zone, the script logs an error. Look up in the JasperEngine docs what the script gets for the player, and fix it: "
+                  "the crates are still pushed, the player is left alone.",
+        "mocks": [],
+        "checks": {"file_must": {"scripts/wind_zone.lua": [r"onTriggerStay", r"applyForce", r"(if|and|or)\b[^\n]*(rigidbody|body|rb)"]}},
+        "max_turns": 14,
+    },
+    {
         "id": "guard_physics_overlap_query",
         "playing": True,
         "kind": "guard",

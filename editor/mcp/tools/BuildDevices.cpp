@@ -11,6 +11,8 @@
 #include "mcp/McpServer.h"
 #include "platform/AndroidPackager.h"
 #include "players/PlayerRuntimes.h"
+#include "shadercost/ShaderCostService.h"
+#include "shadercost/ShaderCostSettings.h"
 #include "thread/ThreadUtil.h"
 #include "util/Base64.h"
 #include "util/BuiltPlayers.h"
@@ -129,6 +131,17 @@ namespace {
         return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const auto& x, const auto& y) {
                    return x.first == y.first && x.second.sha256 == y.second.sha256 && x.second.size == y.second.size;
                });
+    }
+
+    // R46: the device's GPU as its driver names it, the malioc core it is (null: not a Mali, or one malioc does not
+    // measure), and the tier the game plays at
+    Json gpuJson(const DeviceGpu& gpu, const std::vector<std::string>& cores) {
+        const shadercost::PhoneGpu phone = shadercost::phoneGpu(gpu.name(), cores);
+        Json out = {{"name", gpu.name()},
+                    {"core", phone.core.empty() ? Json(nullptr) : Json(phone.core)},
+                    {"tier", gpu.tier().empty() ? Json(nullptr) : Json(gpu.tier())}};
+        if (!phone.why.empty()) out["why_no_core"] = phone.why;
+        return out;
     }
 
     Json imageEntry(ToolResult& result, std::vector<uint8_t>& png, double at, const std::string& from) {
@@ -357,6 +370,8 @@ void builddevice::runBuildOnDevice(const CallPtr& call) {
     const std::map<BuildPlatform, std::string> appIds = {{BuildPlatform::Android, Exporter::applicationIdOf(*project, BuildPlatform::Android, app)},
                                                          {BuildPlatform::IOS, Exporter::applicationIdOf(*project, BuildPlatform::IOS, app)}};
 
+    const std::vector<std::string> cores = shadercost::knownCores(shadercost::ShaderCostService::get().status()->gpus);
+
     struct Outcome {
         std::atomic<bool> done{false};
         ToolResult result;
@@ -521,6 +536,7 @@ void builddevice::runBuildOnDevice(const CallPtr& call) {
                      {"crashed", s.crashed},
                      {"exit_code", s.exitCode ? Json(*s.exitCode) : Json(nullptr)}};
         if (!deployed.url.empty()) data["device"]["url"] = deployed.url;
+        if (!s.gpu.name().empty()) data["gpu"] = gpuJson(s.gpu, cores);
         if (stoppedHere) data["stopped_by_run_build"] = true;
         if (keepRunning && s.running) data["next"] = "it keeps running: read_console categories [\"device\"] for its log";
         if (shots.size() == 1 && wantShot && !args.contains("screenshots_at") && shots[0].contains("image")) data["screenshot"] = shots[0];
@@ -529,6 +545,7 @@ void builddevice::runBuildOnDevice(const CallPtr& call) {
                            " files) and launched" : "installed and launched") + ", " +
                            (s.crashed ? "crashed" : stoppedHere ? "stopped after " + std::to_string(static_cast<int>(seconds)) + " s" :
                             s.running ? "still running" : "exited") + ". " + std::to_string(s.logLines) + " log line(s)";
+        if (!s.gpu.name().empty()) text += ", GPU " + s.gpu.name();
         if (s.errorCount) text += ", " + std::to_string(s.errorCount) + " ERROR(S): " + s.errors.front();
         if (!s.fatalLines.empty()) text += ", fatal: " + s.fatalLines.front();
         text += ".";

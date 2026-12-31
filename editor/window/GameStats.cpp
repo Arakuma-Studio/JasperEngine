@@ -36,7 +36,12 @@ std::vector<std::string> editor::gameStatsLines(const GameStatsInput& in) {
     addStatsLine(lines, "Draw calls: %u   SetPass calls: %u   Tris: %llu", in.frame.drawCalls, in.frame.setPassCalls,
                  (unsigned long long)in.frame.triangles);
     lines.insert(lines.end(), in.meshLines.begin(), in.meshLines.end());
-    addStatsLine(lines, "Screen: %dx%d", in.width, in.height);
+    std::string msaa;
+    if (in.msaaRequested > 1) {
+        msaa = "  MSAA: " + (in.msaaUsed > 1 ? std::to_string(in.msaaUsed) + "x" : std::string("none"));
+        if (in.msaaUsed < in.msaaRequested) msaa += " (" + std::to_string(in.msaaRequested) + "x asked for)";
+    }
+    addStatsLine(lines, "Screen: %dx%d%s", in.width, in.height, msaa.c_str());
     // Engine.targetFrameRate / vSyncCount of the playing game (-1: the platform's rate)
     if (in.targetFps > 0) addStatsLine(lines, "Target: %d fps  VSync: %d", in.targetFps, in.vSyncCount);
     else addStatsLine(lines, "Target: default  VSync: %d", in.vSyncCount);

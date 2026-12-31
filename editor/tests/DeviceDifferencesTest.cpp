@@ -72,6 +72,7 @@ TEST_F(DeviceDifferences, EveryPlatformListsItsOwnValues) {
     };
     const std::vector<Case> cases = {
         {"voxel_memory", {{Target::Web, "32 MiB"}, {Target::Android, "64 MiB"}, {Target::iOS, "256 MiB"}}},
+        {"shadow_memory", {{Target::Web, "48 MiB"}, {Target::Android, "16 MiB"}, {Target::Linux, "192 MiB"}}},
         {"particle_budget", {{Target::Web, "131,072"}, {Target::Android, "65,536"}, {Target::iOS, "65,536"}, {Target::Linux, "262,144"}}},
         {"world_collision", {{Target::Web, "64 m"}, {Target::Android, "96 m"}, {Target::iOS, "128 m"}}},
         {"carved_tiles", {{Target::Web, "2"}, {Target::Windows, "4"}}},
@@ -122,6 +123,16 @@ TEST_F(DeviceDifferences, ATierAddsItsOwnCells) {
     EXPECT_EQ(scale->setting, "quality.device_tiers.mobile.low");
     EXPECT_EQ(findRow(rows, "tier_particle_budget"), nullptr) << "the Particle Budget row has it";
     EXPECT_EQ(findRow(rows, "particle_budget")->there, "2,000");
+}
+
+// A tier's cap also holds a desktop with vsync, so the row says it
+TEST_F(DeviceDifferences, ATiersFrameCapShowsWithVSync) {
+    project.settings().setVSyncEnabled(true);
+    EXPECT_EQ(findRow(compareDevice(project, {Target::Windows, DeviceTier::Low}), "frame_rate")->there, "The display's");
+    DeviceSettings settings;
+    settings.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).set(DeviceOverride::TargetFrameRate, 30.0f);
+    QualityResolver::setSettings(settings);
+    EXPECT_EQ(findRow(compareDevice(project, {Target::Windows, DeviceTier::Low}), "frame_rate")->there, "At most 30 fps");
 }
 
 // Every frame of the Game view, the panel and the Build window: read once, and again when it matters

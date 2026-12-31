@@ -6,11 +6,26 @@
 #include "../../Include/RmlUi/Core/RenderInterface.h"
 #include "../../Include/RmlUi/Core/SystemInterface.h"
 #include "TextureDatabase.h"
+#include <algorithm>
 
 namespace Rml {
 
 // Fork (S16-F6): RenderManager::LastPaintShortcuts
 static bool last_paint_shortcuts = false;
+// Fork (FX-RMOUTLIVED): RenderManager::GetNumOutlived
+static int num_outlived = 0;
+static int total_outlived = 0;
+
+// Takes a handle out of a list; the last ones made are the likeliest.
+template <typename Handle>
+static void EraseHandle(Vector<Handle>& handles, Handle handle)
+{
+	const auto it = std::find(handles.rbegin(), handles.rend(), handle);
+	if (it == handles.rend())
+		return;
+	*it = handles.back();
+	handles.pop_back();
+}
 
 
 RenderManager::RenderManager(RenderInterface* render_interface) : render_interface(render_interface), texture_database(MakeUnique<TextureDatabase>())
@@ -23,27 +38,80 @@ RenderManager::RenderManager(RenderInterface* render_interface) : render_interfa
 
 RenderManager::~RenderManager()
 {
+	if (render_interface)
+		ReleaseAllTextures();
+}
+
+bool RenderManager::LogOutstandingResources() const
+{
 	struct ResourceCount {
 		const char* name;
 		int count;
 	};
-	ResourceCount elements[] = {
+	const ResourceCount elements[] = {
 		{"Geometry", (int)geometry_list.size()},
 		{"CompiledFilter", compiled_filter_count},
 		{"CompiledShader", compiled_shader_count},
 		{"CallbackTexture", (int)texture_database->callback_database.size()},
 	};
 
+	bool outstanding = false;
 	for (auto& element : elements)
 	{
 		if (element.count != 0)
 		{
+			outstanding = true;
 			Log::Message(Log::LT_ERROR, "Leaking %s detected (%d). Ensure that all RmlUi resources have been released by the end of Rml::Shutdown.",
 				element.name, element.count);
 		}
 	}
+	return outstanding;
+}
 
-	ReleaseAllTextures();
+void RenderManager::Destroy(UniquePtr<RenderManager> render_manager)
+{
+	if (!render_manager->LogOutstandingResources())
+		return;
+
+	RenderManager* outlived = render_manager.release();
+	outlived->ReleaseAllTextures();
+	outlived->ReleaseAllCompiledGeometry();
+	for (CompiledFilterHandle filter : outlived->compiled_filters)
+		outlived->render_interface->ReleaseFilter(filter);
+	for (CompiledShaderHandle shader : outlived->compiled_shaders)
+		outlived->render_interface->ReleaseShader(shader);
+	outlived->compiled_filters.clear();
+	outlived->compiled_shaders.clear();
+	outlived->render_interface = nullptr;
+	num_outlived += 1;
+	total_outlived += 1;
+}
+
+int RenderManager::GetNumOutlived()
+{
+	return num_outlived;
+}
+
+int RenderManager::GetTotalOutlived()
+{
+	return total_outlived;
+}
+
+void RenderManager::LogLateRelease(const char* resource_name)
+{
+	if (render_interface || late_release_logged)
+		return;
+	late_release_logged = true;
+	Log::Message(Log::LT_ERROR, "%s released after its render manager was destroyed.", resource_name);
+}
+
+void RenderManager::DestroyIfUnused()
+{
+	if (render_interface || !geometry_list.empty() || compiled_filter_count != 0 || compiled_shader_count != 0 ||
+		texture_database->callback_database.size() != 0)
+		return;
+	num_outlived -= 1;
+	delete this;
 }
 
 void RenderManager::PrepareRender(Vector2i dimensions)
@@ -349,6 +417,8 @@ void RenderManager::Render(const Geometry& geometry, Vector2f translation, Textu
 		RMLUI_ERRORMSG("Trying to render geometry with resources constructed in different render managers.");
 		return;
 	}
+	if (!render_interface)
+		return;
 
 	if (CompiledGeometryHandle geometry_handle = GetCompiledGeometryHandle(geometry.resource_handle))
 	{
@@ -404,6 +474,7 @@ CompiledFilter RenderManager::CompileFilter(const String& name, const Dictionary
 	if (CompiledFilterHandle handle = render_interface->CompileFilter(name, parameters))
 	{
 		compiled_filter_count += 1;
+		compiled_filters.push_back(handle);
 		return CompiledFilter(this, handle);
 	}
 
@@ -415,6 +486,7 @@ CompiledShader RenderManager::CompileShader(const String& name, const Dictionary
 	if (CompiledShaderHandle handle = render_interface->CompileShader(name, parameters))
 	{
 		compiled_shader_count += 1;
+		compiled_shaders.push_back(handle);
 		return CompiledShader(this, handle);
 	}
 
@@ -541,6 +613,7 @@ CompiledFilter RenderManager::SaveLayerAsMaskImage()
 	if (CompiledFilterHandle handle = render_interface->SaveLayerAsMaskImage())
 	{
 		compiled_filter_count += 1;
+		compiled_filters.push_back(handle);
 		return CompiledFilter(this, handle);
 	}
 	return CompiledFilter();
@@ -550,7 +623,9 @@ void RenderManager::ReleaseResource(const CallbackTexture& texture)
 {
 	RMLUI_ASSERT(texture.render_manager == this && texture.resource_handle != texture.InvalidHandle());
 
+	LogLateRelease("CallbackTexture");
 	texture_database->callback_database.ReleaseTexture(render_interface, texture.resource_handle);
+	DestroyIfUnused();
 }
 
 Mesh RenderManager::ReleaseResource(const Geometry& geometry)
@@ -558,9 +633,11 @@ Mesh RenderManager::ReleaseResource(const Geometry& geometry)
 	RMLUI_ASSERT(geometry.render_manager == this && geometry.resource_handle != geometry.InvalidHandle());
 	RMLUI_ZoneScopedNC("ReleaseGeometry", 0x1E60D2);
 
+	LogLateRelease("Geometry");
 	GeometryData data = geometry_list.erase(geometry.resource_handle);
 	if (data.handle)
 		render_interface->ReleaseGeometry(data.handle);
+	DestroyIfUnused();
 	return std::move(data.mesh);
 }
 
@@ -568,16 +645,24 @@ void RenderManager::ReleaseResource(const CompiledFilter& filter)
 {
 	RMLUI_ASSERT(filter.render_manager == this && filter.resource_handle != filter.InvalidHandle());
 
-	render_interface->ReleaseFilter(filter.resource_handle);
+	LogLateRelease("CompiledFilter");
+	EraseHandle(compiled_filters, filter.resource_handle);
+	if (render_interface)
+		render_interface->ReleaseFilter(filter.resource_handle);
 	compiled_filter_count -= 1;
+	DestroyIfUnused();
 }
 
 void RenderManager::ReleaseResource(const CompiledShader& shader)
 {
 	RMLUI_ASSERT(shader.render_manager == this && shader.resource_handle != shader.InvalidHandle());
 
-	render_interface->ReleaseShader(shader.resource_handle);
+	LogLateRelease("CompiledShader");
+	EraseHandle(compiled_shaders, shader.resource_handle);
+	if (render_interface)
+		render_interface->ReleaseShader(shader.resource_handle);
 	compiled_shader_count -= 1;
+	DestroyIfUnused();
 }
 
 } // namespace Rml
