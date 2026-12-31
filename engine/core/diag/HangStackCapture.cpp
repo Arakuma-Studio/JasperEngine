@@ -315,18 +315,27 @@ int captureSignal = 0;
 // deadline goes back to 0, so a late handler leaves the frames alone; one it took late (2) keeps
 // them until it stores 3, and the next capture waits for that instead of giving up for the session.
 std::atomic<int> requestState{0};
-// The signals sent to the main thread and the ones its handler ran for: a signal still pending
-// (masked, or the thread held in the kernel) answers the next request when it lands, so no second
-// one is queued behind it
-std::atomic<uint64_t> signalsSent{0};
-std::atomic<uint64_t> signalsHandled{0};
+// A signal was sent and no handler has run since: still pending (masked, or the thread held in the
+// kernel), it answers the next request when it lands, so no second one is queued behind it. A flag, not
+// a count of each: a signal somebody else sent would leave the counts apart for the session
+std::atomic<bool> signalPending{false};
 struct sigaction oldAction{};
 bool signalInstalled = false;
+// The watchdog's side and the handler's each write one variable, then read the one the other writes.
+// seq_cst on all four: with release/acquire the read can pass the write (x86-64 keeps the store in its
+// buffer), so the watchdog counts on a signal whose handler has just found no request (#1761).
+bool requestNeedsSignal() {
+    requestState.store(1, std::memory_order_seq_cst);
+    return !signalPending.load(std::memory_order_seq_cst);
+}
+bool takeRequest() {
+    signalPending.store(false, std::memory_order_seq_cst);
+    int expected = 1;
+    return requestState.compare_exchange_strong(expected, 2, std::memory_order_seq_cst);
+}
 void onCapture(int, siginfo_t*, void*) {
     if (!pthread_equal(pthread_self(), mainThread)) return;
-    signalsHandled.fetch_add(1, std::memory_order_seq_cst);
-    int expected = 1;
-    if (!requestState.compare_exchange_strong(expected, 2, std::memory_order_seq_cst)) return;
+    if (!takeRequest()) return;
     frameCount = je_crash_posix::capture(frames, maxFrames);
     requestState.store(3, std::memory_order_release);
 }
@@ -419,7 +428,7 @@ void initializeMainThreadCapture() {
     mainThreadTid = static_cast<pid_t>(syscall(SYS_gettid));
 #endif
     // a signal still pending on another thread is not this one's to answer
-    signalsSent.store(signalsHandled.load(std::memory_order_acquire), std::memory_order_release);
+    signalPending.store(false);
     void* warm[16];
     je_crash_posix::capture(warm, 16);
     if (!signalInstalled) {
@@ -472,6 +481,14 @@ bool forceWalkerStallForTest(bool enabled) {
     return false;
 #endif
 }
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+void leaveCaptureSignalPendingForTest() {
+    je_hang_capture::requestState.store(0);
+    je_hang_capture::signalPending.store(true);
+}
+bool requestCaptureForTest() { return je_hang_capture::requestNeedsSignal(); }
+bool takeCaptureRequestForTest() { return je_hang_capture::takeRequest(); }
+#endif
 #endif
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
 // module+offset [symbol] (the logger writes module(+offset) symbol)
@@ -602,10 +619,13 @@ size_t captureMainThreadStack(char* out, size_t capacity, const char** why, bool
             if (why) *why = "capture busy (the last capture's handler has not returned)";
             return 0;
         }
-        requestState.store(1, std::memory_order_seq_cst);
-        if (signalsHandled.load(std::memory_order_seq_cst) == signalsSent.load(std::memory_order_seq_cst)) {
-            if (pthread_kill(mainThread, captureSignal) != 0) { requestState.store(0); return 0; }
-            signalsSent.fetch_add(1, std::memory_order_acq_rel);
+        if (requestNeedsSignal()) {
+            signalPending.store(true); // (before the signal: its handler clears it)
+            if (pthread_kill(mainThread, captureSignal) != 0) {
+                signalPending.store(false);
+                requestState.store(0);
+                return 0;
+            }
         }
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
         // Monotonic bounded polling works on Darwin too (unnamed semaphores do not). A
@@ -619,7 +639,7 @@ size_t captureMainThreadStack(char* out, size_t capacity, const char** why, bool
         if (requestState.compare_exchange_strong(expected, 0, std::memory_order_acq_rel) || expected != 3) {
             if (timedOut) *timedOut = true;
             if (why) {
-                *why = signalsHandled.load(std::memory_order_acquire) == signalsSent.load(std::memory_order_acquire)
+                *why = expected == 2
                     ? "capture timed out (the handler is still unwinding)"
                     : "capture timed out (the main thread has not taken the capture signal: see main_thread)";
             }

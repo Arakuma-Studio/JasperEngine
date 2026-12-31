@@ -75,6 +75,7 @@ const ToolModule TOOL_MODULES[] = {
     {registerDecalTools, "Runtime decals", "rendering_fx"},   // scene-rendering-controls.md R45
     {registerLightingTools, "Lighting: light presets, effects and baked lighting", "lighting"},   // S105
     {registerProfilerTools, "Profiling and render diagnostics", "profiling"},   // S15
+    {registerShaderCostTools, "Shader cost on phone GPUs", "profiling"},   // S108
     {registerMeshLodTools, "Meshes: import, cook and detail levels", "meshes"},   // S53, S54
     {registerMeshColorTools, "Meshes: vertex colors", "meshes"},   // V1
     {registerDeviceTools, "Device tiers: GPU, thermal and memory state, simulation", "device"},   // S56
