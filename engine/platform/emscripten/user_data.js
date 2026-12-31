@@ -438,7 +438,9 @@
       // desktops: a player who deletes every slot gets no old ones back). A slot that names another game stays
       function bring(db) {
         var names = M.jasperengineUserData.olderNames, home = ROOT + "/" + game, now = new Date();
-        var said = [], failure = null, taken = null, files = null;
+        var said = [], failure = null, taken = null, files = null, marked = false;
+        // how many starts in a row the browser could not read an older file: {"<name>/saves/<file>": starts}
+        var unreadKey = game + "/" + String.fromCharCode(1) + "jasperengine:unread";
         // most starts find the marker: they read beside each other, and a tab the browser froze holds none back
         tx = db.transaction([FILES], "readonly");
         tx.onabort = broke;
@@ -469,6 +471,7 @@
         function put(path, value) { files.put(value, path); }
         function folder(path) { put(path, { timestamp: now, mode: 16895 }); }
         function mark(from) {
+          marked = true;
           var text = "saves/ was here: older saves are not copied to this folder again\n" + (from ? "from: " + from + "\n" : "");
           put(home + "/.jasperengine-saves", { timestamp: now, mode: 33206, contents: new TextEncoder().encode(text) });
         }
@@ -476,11 +479,27 @@
           failure = why;
           tx.abort();
         }
+        // One failed read can be another time's success, and the file can be the newest save: nothing is copied then.
+        // From the third start in a row on, the browser never reads it, and the others go without it
+        function unreadStarts(missing) {
+          var before = {}, now = {};
+          try { before = JSON.parse(window.localStorage.getItem(unreadKey)) || {}; } catch (e) {}
+          var waits = missing.filter(function (item) {
+            var file = item.at.name + "/saves/" + item.file;
+            now[file] = (+before[file] || 0) + 1;
+            return now[file] < 3;
+          });
+          // (without localStorage every start is the first)
+          if (waits.length) try { window.localStorage.setItem(unreadKey, JSON.stringify(now)); } catch (e) {}
+          return waits;
+        }
+        function unread(item) { refuse("cannot read " + item.file + " of \"" + item.at.name + "\""); }
         function copy() {
           tx = db.transaction([FILES], "readwrite");
           files = tx.objectStore(FILES);
           tx.oncomplete = function () {
             said.forEach(function (line) { console.info(line); });
+            if (marked) try { window.localStorage.removeItem(unreadKey); } catch (e) {}
             if (done) go();
           };
           tx.onabort = broke;
@@ -492,14 +511,14 @@
           // (another tab may have been first)
           if (paths.indexOf(home + "/.jasperengine-saves") >= 0) return;
           if (has(home + "/saves")) return mark();
-          var stock = names.map(function (name) { return { name: name, files: [], slots: {}, newest: -1, others: 0, damaged: [] }; }), all = [];
+          var stock = names.map(function (name) { return { name: name, files: [], slots: {}, newest: -1, others: 0, damaged: [] }; }), all = [], missing = [];
           stock.forEach(function (at) {
             var old = ROOT + "/" + at.name + "/saves/";
             paths.forEach(function (path) { if (path.indexOf(old) === 0 && path.indexOf("/", old.length) < 0) all.push({ at: at, file: path.slice(old.length) }); });
           });
           each(all, function (item, value) {
             if (!value || FS.isDir(value.mode)) return;
-            var time = value.contents ? M.jasperengineUserData.olderSlot(item.file, value.contents) : -3;
+            var time = M.jasperengineUserData.olderSlot(item.file, value.contents || new Uint8Array(0));
             if (time === -2) item.at.others++;
             if (time < 0 && time !== -3) return;
             // it will be damaged at every start: it chooses no name and comes along as it is, so the game says so
@@ -507,7 +526,11 @@
             item.at.files.push(item);
             item.at.slots[item.file.replace(/\.g\d+\.jsave(\.corrupt)?$/, "")] = true;
             item.at.newest = Math.max(item.at.newest, time);
-          }, function () {
+          }, function (item) { missing.push(item); }, function () {
+            var waits = unreadStarts(missing);
+            if (waits.length) return unread(waits[0]);
+            if (missing.length) said.push("Saves: left out, because the browser could not read them at three starts: " +
+              missing.map(function (item) { return item.file + " of \"" + item.at.name + "\""; }).join(", "));
             stock.forEach(function (at) {
               if (at.others) said.push("Saves: " + at.others + " slot files of \"" + at.name + "\" name another game: left alone");
             });
@@ -515,13 +538,15 @@
             var have = stock.filter(function (at) { return at.files.length; });
             if (!have.length) return;
             var from = have.reduce(function (best, at) { return at.newest > best.newest ? at : best; });
+            // no marker: when the developer adds a forgotten name later, its good slots still come
+            if (from.newest < 0) return void said.push("Saves: every slot under \"" + from.name + "\" is damaged, so none is copied: " + from.damaged.join(", "));
             taken = from.name;
             // (a file of the folder's name: another game's data://)
             files.get(home).onsuccess = function (event) {
               var value = event.target.result, count = Object.keys(from.slots).length;
               var left = have.filter(function (at) { return at !== from; }).map(function (at) { return "\"" + at.name + "\""; });
               if (value && !FS.isDir(value.mode)) return refuse("a file has the name \"" + game + "\"");
-              each(from.files, function (item, value) { put(home + "/saves/" + item.file, value); }, function () {
+              each(from.files, function (item, value) { put(home + "/saves/" + item.file, value); }, unread, function () {
                 if (!value) folder(home);
                 folder(home + "/saves");
                 mark(from.name);
@@ -533,15 +558,17 @@
           });
         }
         // the entries one after the other: all at once would hold every file twice
-        function each(items, step, end) {
+        function each(items, step, failed, end) {
           (function next(i) {
             if (!done) return;
             if (i === items.length) return end();
             var item = items[i], request = files.get(ROOT + "/" + item.at.name + "/saves/" + item.file);
             request.onerror = function (event) {
               event.preventDefault();
-              // the browser did not answer, which can be another time: without this one the newest save may be missing
-              if (done && request.error.name !== "AbortError") refuse("cannot read " + item.file + " of \"" + item.at.name + "\"");
+              if (!done || request.error.name === "AbortError") return;
+              moved = performance.now();
+              failed(item);
+              if (!failure) next(i + 1);
             };
             request.onsuccess = function () {
               if (!done) return;

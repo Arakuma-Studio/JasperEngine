@@ -1734,7 +1734,8 @@ EM_JS(void, jasper_settings_install, (const char* olderIds), {
         var keys = [];
         for (var i = 0; i < ls.length; i++) {
             var k = ls.key(i);
-            if (k !== null && k.indexOf(id + "/") === 0) keys.push(k);
+            // (`unread` belongs to the saves: user_data.js)
+            if (k !== null && k.indexOf(id + "/") === 0 && k !== marker(id, "unread")) keys.push(k);
         }
         return keys;
     }
