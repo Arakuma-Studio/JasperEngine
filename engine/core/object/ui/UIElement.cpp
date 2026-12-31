@@ -36,6 +36,8 @@
 #include <RmlUi/Core/Transform.h>
 #include <RmlUi/Core/TransformPrimitive.h>
 
+// what a listener destroyed while its event is sent (private to RmlUi, too)
+#include "../../../libs/rmlui/Source/Core/ElementReleaseDeferral.h"
 // the accumulated transform of an element (RmlUi keeps TransformState private)
 #include "../../../libs/rmlui/Source/Core/TransformState.h"
 
@@ -275,6 +277,7 @@ UIElement UIElement::wrap(Rml::Element* element){
         result.handle = std::make_shared<UIElementHandle>();
         result.handle->element = element->GetObserverPtr();
         result.handle->token = HtmlUIElementRegistry::token(element);
+        result.handle->released = Rml::ElementReleaseDeferral::IsReleased(element);
     }
     return result;
 }
@@ -294,8 +297,9 @@ Rml::Element* UIElement::get() const{
         return element;
     }
 
-    // not in a document: alive while its tree is in the detached pool (createElement, removeChild ...)
-    return HtmlUIElementRegistry::isDetachedAlive(element) ? element : nullptr;
+    // not in a document: alive while its tree is in the detached pool (createElement, removeChild ...). A handle
+    // made before its element was destroyed is invalid at once; one made afterwards, from an event, while that is sent
+    return handle->released || HtmlUIElementRegistry::isDetachedAlive(element) ? element : nullptr;
 }
 
 bool UIElement::isValid() const{
