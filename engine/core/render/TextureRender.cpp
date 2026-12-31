@@ -29,10 +29,11 @@ bool TextureRender::createTexture(
 
 bool TextureRender::createTextureLevels(const std::string& label, TextureType type, GpuTextureFormat format,
                                         int width, int height, int numFaces, std::span<const TextureLevel> levels,
-                                        TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV){
+                                        TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV,
+                                        bool regionUpdates){
     if (!Engine::isViewLoaded() || isCreated())
         return false;
-    if (!backend.createTextureLevels(label, type, format, width, height, numFaces, levels, minFilter, magFilter, wrapU, wrapV))
+    if (!backend.createTextureLevels(label, type, format, width, height, numFaces, levels, minFilter, magFilter, wrapU, wrapV, regionUpdates))
         return false;
     gpuFormat = format;
     levelCount = (int)levels.size();
@@ -84,9 +85,9 @@ bool TextureRender::createDynamicColorTexture(const std::string& label, int widt
         backend.createDynamicColorTexture(label, width, height);
 }
 
-bool TextureRender::createDynamicMapTexture(const std::string& label, int width, int height, ColorFormat colorFormat,
+bool TextureRender::createDynamicMapTexture(const std::string& label, int width, int height,
                                             TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV){
-    if (!Engine::isViewLoaded() || !backend.createDynamicMapTexture(label, width, height, colorFormat, minFilter, magFilter, wrapU, wrapV))
+    if (!Engine::isViewLoaded() || !backend.createDynamicMapTexture(label, width, height, minFilter, magFilter, wrapU, wrapV))
         return false;
     // in place of what was there (a file's mip chain): level 0 only from now on
     levelCount = 1;
@@ -97,8 +98,16 @@ bool TextureRender::isDynamicMap() const{
     return backend.isDynamicMap();
 }
 
+bool TextureRender::takesRegions() const{
+    return backend.takesRegions();
+}
+
 ColorFormat TextureRender::getUploadFormat() const{
     return backend.getUploadFormat();
+}
+
+bool TextureRender::updateRegions(std::span<const TextureRegion> regions, const void* data, size_t size){
+    return backend.updateRegions(regions, data, size);
 }
 
 bool TextureRender::updateTexture(const void* data, size_t size){

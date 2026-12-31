@@ -276,8 +276,8 @@ kbd svg {
 
 .version {
   position: fixed;
-  right: 1.5rem;
-  bottom: 1.25rem;
+  right: max(1.5rem, env(safe-area-inset-right));
+  bottom: max(1.25rem, env(safe-area-inset-bottom));
   font-size: 0.8rem;
   letter-spacing: 0.08em;
   color: rgba(226, 236, 255, 0.4);

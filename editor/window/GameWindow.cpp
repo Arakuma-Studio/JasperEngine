@@ -80,6 +80,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <cmath>
 #include <string>
 
@@ -116,7 +118,8 @@ namespace {
         float height;
     };
 
-    // Index 1 is the project's canvas resolution, filled in at runtime
+    // Index 1 is the project's canvas resolution, filled in at runtime. The settings save the
+    // index: a new shape goes at the end, and ASPECT_ORDER says where the menu shows it
     const AspectPreset ASPECT_PRESETS[] = {
         { "Free Aspect", 0.0f, 0.0f },
         { nullptr, 0.0f, 0.0f },
@@ -124,8 +127,13 @@ namespace {
         { "16:10", 16.0f, 10.0f },
         { "4:3", 4.0f, 3.0f },
         { "9:16 Portrait", 9.0f, 16.0f },
+        { "20:9", 20.0f, 9.0f },
+        { "21:9", 21.0f, 9.0f },
+        { "9:20 Portrait", 9.0f, 20.0f },
     };
     constexpr int ASPECT_COUNT = IM_ARRAYSIZE(ASPECT_PRESETS);
+    constexpr int ASPECT_ORDER[] = {0, 1, 7, 6, 2, 3, 4, 5, 8};
+    static_assert(IM_ARRAYSIZE(ASPECT_ORDER) == ASPECT_COUNT);
     constexpr int ASPECT_PROJECT = 1;
 
     constexpr float MIN_SCALE = 1.0f;
@@ -641,6 +649,17 @@ bool editor::GameWindow::isMaximizeOnPlay() {
     return settings.maximizeOnPlay;
 }
 
+void editor::GameWindow::startNewProject() {
+    // the MCP harness's created projects keep the panel's own size (as their flat layout, Project.cpp)
+    const char* flat = std::getenv("JASPER_TEST_FLAT_NEW_PROJECT");
+    if (flat && std::strcmp(flat, "1") == 0) return;
+    loadSettings();
+    if (settings.aspectChosen || settings.aspect != 0) return;
+    settings.aspect = ASPECT_PROJECT;
+    editPassDirty = true;
+    saveSettings();
+}
+
 int editor::GameWindow::getAspectCount() {
     return ASPECT_COUNT;
 }
@@ -945,9 +964,10 @@ std::string editor::GameWindow::aspectName(int index) const {
 
 void editor::GameWindow::drawAspectItems() {
     ImGui::SeparatorText("Aspect");
-    for (int i = 0; i < ASPECT_COUNT; i++) {
+    for (const int i : ASPECT_ORDER) {
         if (ImGui::Selectable(aspectName(i).c_str(), settings.resolution.empty() && settings.aspect == i)) {
             settings.aspect = i;
+            settings.aspectChosen = true;
             setResolution("");
             editPassDirty = true;
             saveSettings();
@@ -1148,7 +1168,7 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
         add(width, priority, [id, shown, width, comboFrame, enabled, tooltip, items] {
             ImGui::SetNextItemWidth(width);
             ImGui::BeginDisabled(!enabled);
-            if (ImGui::BeginCombo(id, textfit::line(shown, width - comboFrame).c_str(), ImGuiComboFlags_HeightLarge)) {
+            if (ImGui::BeginCombo(id, textfit::line(shown, width - comboFrame).c_str(), ImGuiComboFlags_HeightLargest)) {
                 items();
                 ImGui::EndCombo();
             }

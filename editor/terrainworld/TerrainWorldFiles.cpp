@@ -294,6 +294,10 @@ static bool parseWorldManifest(const std::string& text, terraincore::WorldManife
     return true;
 }
 
+fs::path jasperengine::editor::worldFilePath(const fs::path& folder, const std::string& name) {
+    return (folder / name).make_preferred();
+}
+
 bool jasperengine::editor::readWorldManifest(const fs::path& folder, terraincore::WorldManifest& out, std::string& error, std::string* inFile) {
     std::string text;
     if (!readWorldFile(folder / "manifest.yaml", text)) {
@@ -311,7 +315,7 @@ bool jasperengine::editor::readWorldManifest(const fs::path& folder, terraincore
         info.coord = tile;
         std::string bytes;
         terraincore::WorldTile data;
-        if (readWorldFile(folder / terrainWorldTileName(tile), bytes)) {
+        if (readWorldFile(worldFilePath(folder, terrainWorldTileName(tile)), bytes)) {
             const std::span<const uint8_t> file(reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size());
             if (decodeTile(file, codec, data, only) == terraincore::TileError::None && !data.minMax.empty()) {
                 const terraincore::TileMinMax whole = tileNodeMinMax(data, manifest.lattice, manifest.lattice.tileLevel(), 0, 0);
@@ -322,7 +326,7 @@ bool jasperengine::editor::readWorldManifest(const fs::path& folder, terraincore
             addTileMaps(file, manifest.maps);
         }
         std::error_code ec;
-        info.trees = fs::is_regular_file(folder / terrainWorldTreeName(tile), ec);
+        info.trees = fs::is_regular_file(worldFilePath(folder, terrainWorldTreeName(tile)), ec);
         manifest.tiles.push_back(info);
     }
     out = std::move(manifest);

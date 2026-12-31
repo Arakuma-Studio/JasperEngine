@@ -349,6 +349,7 @@ void SceneCheckWindow::drawFindingBlocks(const std::string& rule, std::string& f
 
 void SceneCheckWindow::drawFindings() {
     if (!hasResult || !current.ok()) return;
+    if (!current.notRun.empty()) textfit::wrappedDisabled("Screen Shapes did not run: it checks the scene in Edit mode");
     if (current.findings.empty() && fixed.empty()) {
         const std::string checked = (scope != NULL_ENTITY ? std::string("Checked one GameObject and its children") : only == lc::Only::Visible ? std::string("Checked what the Scene view shows")
                                      : only == lc::Only::Selection ? std::string("Checked the selected GameObjects") : std::string("Checked the whole scene")) +
