@@ -8882,6 +8882,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
                 // S98 D3: and it ships what its build references (a project.yaml without the key
                 // ships every asset)
                 assetStripping.mode = AssetStrippingMode::ReferencedOnly;
+                // and shows the whole canvas on every screen
+                facade().settings().setScalingMode(ProjectSettings::newProjectScalingMode);
             }
             facade().refreshTrustedRoots();   // the folder exists now
 

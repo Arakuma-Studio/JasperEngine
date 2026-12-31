@@ -348,6 +348,59 @@ TEST_F(CharacterControllerTest, MovingPlatform){
     EXPECT_NEAR(component(rider).groundVelocity.x, 1.0f, 0.05f);
 }
 
+TEST_F(CharacterControllerTest, ARiderStaysOnALiftThatRisesFallsStopsAndTurnsRound){
+    // on its floor and grounded after every step and every move: not over it, not in it, whoever moves
+    // the rider. It stood one step's rise over a rising lift, lost it when it stopped, and the lift
+    // went through it when it rose again
+    enum class Rider { Idle, WalkingInUpdate, WalkingWithGravity, WalkingInTheStep };
+    for (const Rider kind : {Rider::Idle, Rider::WalkingInUpdate, Rider::WalkingWithGravity, Rider::WalkingInTheStep}){
+        for (const float stepOffset : {0.3f, 0.0f}){
+            const Entity platform = body(Vector3(0.0f, 1.0f, 0.0f), Vector3(30.0f, 0.2f, 30.0f), BodyType::KINEMATIC);
+            const Entity rider = controller(Vector3(0.0f, 1.1f, 0.0f), 0.4f, 1.8f, stepOffset);
+            CharacterController cc(scene.get(), rider);
+            steps(10);
+            const float standing = position(rider).y - position(platform).y;
+            for (const float fps : {30.0f, 60.0f, 144.0f, 240.0f}){
+                for (const float speed : {1.0f, 0.0f, 5.0f, -5.0f, 5.0f, 0.0f, -5.0f, 0.0f, 10.0f, -10.0f, 0.0f}){
+                    Rigidbody(scene.get(), platform).setLinearVelocity(Vector3(0.0f, speed, 0.0f));
+                    float highest = -1.0f, lowest = 1.0f;
+                    int ungrounded = 0;
+                    auto look = [&](){
+                        const float off = position(rider).y - position(platform).y - standing;
+                        highest = std::max(highest, off);
+                        lowest = std::min(lowest, off);
+                        if (!component(rider).isGrounded) ungrounded++;
+                    };
+                    std::function<void()> inTheStep;
+                    if (kind == Rider::WalkingInTheStep)
+                        inTheStep = [&](){ cc.move(Vector3(0.5f, 0.0f, 0.0f) * CHARACTER_CONTROLLER_DT); };
+                    double left = 0.0;
+                    for (int frame = 0; frame < (int)fps / 4; frame++){
+                        for (left += 1.0 / fps; left >= CHARACTER_CONTROLLER_DT; left -= CHARACTER_CONTROLLER_DT){
+                            step(inTheStep);
+                            look();
+                        }
+                        if (kind == Rider::WalkingInUpdate || kind == Rider::WalkingWithGravity){
+                            cc.move(Vector3(0.5f / fps, kind == Rider::WalkingWithGravity ? -2.0f / fps : 0.0f, 0.0f));
+                            resolveTransforms();
+                            look();
+                        }
+                    }
+                    const auto context = ::testing::Message() << "rider " << (int)kind << ", step offset " << stepOffset << ", " << fps
+                                                              << " fps, the lift now at " << speed << " m/s";
+                    EXPECT_LT(highest, 0.002f) << context;
+                    EXPECT_GT(lowest, -0.002f) << context;
+                    EXPECT_EQ(ungrounded, 0) << context;
+                    EXPECT_NEAR(component(rider).groundVelocity.y, speed, 0.01f) << context;
+                }
+            }
+            scene->destroyEntity(rider);
+            scene->destroyEntity(platform);
+            steps(1);
+        }
+    }
+}
+
 TEST_F(CharacterControllerTest, RotatingPlatform){
     floor();
     const Entity platform = body(Vector3(0.0f, 1.0f, 0.0f), Vector3(6.0f, 0.2f, 6.0f), BodyType::KINEMATIC);

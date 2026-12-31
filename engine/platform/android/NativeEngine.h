@@ -27,12 +27,7 @@ struct JniData{
     jobject userSettingsObjRef;
     jclass userSettingsClsRef;
 
-    jmethodID getBoolForKeyRef;
-    jmethodID getIntegerForKeyRef;
-    jmethodID getLongForKeyRef;
-    jmethodID getFloatForKeyRef;
-    jmethodID getDoubleForKeyRef;
-    jmethodID getStringForKeyRef;
+    jmethodID getTextForKeyRef;
 
     jmethodID setBoolForKeyRef;
     jmethodID setIntegerForKeyRef;
@@ -87,20 +82,9 @@ struct JniData{
 
 class NativeEngine {
 private:
-    static const int MAX_GAMEPADS = 8;
-
-    struct GamepadDevice {
-        int32_t deviceId = -1;
-        float axes[6] = {0.0f};
-        int hatX = 0;
-        int hatY = 0;
-    };
-
     struct android_app *mApp;
     bool mHasFocus, mIsVisible, mHasWindow;
     bool mHasGLObjects;
-
-    GamepadDevice mGamepads[MAX_GAMEPADS];
 
     EGLDisplay mEglDisplay;
     EGLSurface mEglSurface;
@@ -158,7 +142,6 @@ private:
 
     void killGLObjects();
 
-    int getGamepadSlot(int32_t deviceId);
     void handleGamepadMotion(GameActivityMotionEvent* motionEvent);
     void handleEglError(EGLint error);
 
