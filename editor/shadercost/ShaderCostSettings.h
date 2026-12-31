@@ -17,6 +17,7 @@ namespace YAML { class Node; }
 namespace jasperengine::editor::shadercost {
 
     inline constexpr size_t kMaxTargetGpus = 8;
+    inline constexpr double kMostLimitCycles = 1e6;   // of a limit: more is a typing error
 
     // What a project that sets nothing uses (R14)
     const std::vector<TargetGpu>& defaultTargetGpus();

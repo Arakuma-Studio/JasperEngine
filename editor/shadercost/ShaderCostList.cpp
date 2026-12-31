@@ -19,19 +19,6 @@ namespace jasperengine::editor::shadercost {
 
 namespace {
 
-    std::string usersText(Project* project, const ShaderCostQuery& query, const DrawnShader& drawn) {
-        if (drawn.entities.empty()) {
-            std::string pass = drawn.pass;
-            std::replace(pass.begin(), pass.end(), '_', ' ');
-            return drawn.pass == "color" ? "no open scene" : "the " + pass + " pass";
-        }
-        const SceneProject* scene = project->getScene(drawn.sceneId != 0 ? drawn.sceneId : query.sceneId);
-        std::string text = scene && scene->scene && scene->scene->isEntityCreated(drawn.entities.front()) ? scene->scene->getEntityName(drawn.entities.front()) : "a deleted GameObject";
-        if (drawn.entities.size() > 1) text += " and " + std::to_string(drawn.entities.size() - 1) + " more";
-        if (scene && drawn.sceneId != 0) text += " (" + scene->name + ")";
-        return text;
-    }
-
     // a list never fills the folder: the shaders that weigh less keep the versions they have
     constexpr size_t kVersionsKept = 8;
 
@@ -189,7 +176,7 @@ void ShaderCostList::fill(Project* project) {
         ShaderCostItem item;
         item.shader = row.shader;
         item.name = shaderName(drawn.key);
-        item.users = usersText(project, query, drawn);
+        item.users = usersText(project, query.sceneId, drawn);
         item.file = shaderFile(project, drawn.key);
         if (frame.counted && row.fragments) item.screen = *row.fragments / frame.pixels;
         item.cycles = row.cycles;

@@ -5,9 +5,10 @@
 //   inspect_models             the Audit's numbers and issues per model; with settings, a dry run
 //   set_model_import_settings  one undo step, then a cook job
 //   reimport_models            cooks again, returns inspect_models' records
-//   check_render_budgets       a scene against quality.render_budgets (fails when over)
+//   check_render_budgets       a scene against quality.render_budgets and the shader cycle limits (fails when over)
 
 #include "McpTools.h"
+#include "ShaderBudgetReply.h"
 #include "W4Shared.h"
 
 #include "mcp/McpCall.h"
@@ -33,6 +34,8 @@
 #include "window/ProjectWindow.h"
 #include "asset/AssetIndex.h"
 #include "project/ProjectModels.h"
+#include "project/ProjectSettings.h"
+#include "shadercost/ShaderCostBudget.h"
 
 #include <algorithm>
 #include <cctype>
@@ -736,7 +739,17 @@ void checkRenderBudgetsTool(const CallPtr& call) {
         for (const std::string& path : paths) queue.request(path, family, ModelCookQueue::Selected);
         JobPtr job = call->ctx().jobs().create("render-budget", "Check " + scene->name + " against the " + platformName + " budget");
         const std::string sceneName = scene->name;
-        finishWhenCooked(job, paths, {family}, [project, geometry, paths, family, budget, defaultBudget, sceneName, platformName](const JobPtr& job) {
+        // the cycle limits of the target GPUs, which are phones' (S108 R42); a game that runs is measured as it runs
+        const auto costs = std::make_shared<shadercost::BudgetReport>();
+        shadercost::BudgetRequest limits;
+        limits.gpus = shadercost::effectiveTargetGpus(project->settings().getShaderCostGpus());
+        if (const SceneProject* running = McpRefs::runtimeScene(project, scene)) limits.scenes = {running->id};
+        limits.progress = [job](const std::string& step) {
+            job->setProgress(-1.0, step);
+            return !job->cancelRequested();
+        };
+        const bool phone = family != ModelFamily::Desktop;
+        const auto finish = [project, geometry, paths, family, budget, defaultBudget, sceneName, platformName, costs, phone](const JobPtr& job) {
             using Offender = BudgetOffender;
             std::vector<Offender> offenders;
             uint64_t memory = geometry->otherMeshBytes, download = 0;
@@ -798,15 +811,34 @@ void checkRenderBudgetsTool(const CallPtr& call) {
             char values[240];
             std::snprintf(values, sizeof(values), "triangles %lld, draw_calls %lld (%lld without instancing), mesh memory %.2f MB, download %.2f MB",
                           geometry->triangles, geometry->drawCalls, geometry->drawCallsSeparate, memoryMB, downloadMB);
+            const ShaderBudgetReply shaders = phone ? shaderBudgetReply(project, *costs) : ShaderBudgetReply();
             const std::string source = defaultBudget ? " Budget: the default " + platformName + " one (set quality.render_budgets." + platformName +
                                                        ".* to your own)." : std::string();
-            if (violations.empty()) {
-                job->succeed("OK " + sceneName + " on " + platformName + ": " + values + " (within the budget)." + source, result);
-            } else {
-                result["next"] = {{"tool", "inspect_models"}, {"arguments", {{"scene", sceneName}, {"platform", platformName}, {"sort_by", "triangles"}}}};
-                job->fail("FAIL " + sceneName + " on " + platformName + ": " + over + ". Top: " + top + "." + source, result);
+            const bool geometryOver = !violations.empty();
+            if (phone) {
+                result["shader_cost"] = shaders.cost;
+                for (const Json& violation : shaders.violations) result["violations"].push_back(violation);
+                for (const Json& offender : shaders.offenders) result["offenders"].push_back(offender);
+                if (!shaders.failure.empty()) result["ok"] = false;
+                if (!shaders.next.is_null()) result["next"] = shaders.next;
             }
-        });
+            if (geometryOver)
+                result["next"] = {{"tool", "inspect_models"}, {"arguments", {{"scene", sceneName}, {"platform", platformName}, {"sort_by", "triangles"}}}};
+            const std::string head = sceneName + " on " + platformName + ": ";
+            const std::string passed = shaders.passed.empty() ? std::string() : " " + shaders.passed + ".";
+            const std::string geometryText = geometryOver ? over + ". Top: " + top + "." : std::string(values) + " (within the budget).";
+            if (!shaders.failure.empty()) job->fail("FAIL " + head + shaders.failure + ". " + geometryText + source, result);
+            else if (geometryOver) job->fail("FAIL " + head + geometryText + source + passed, result);
+            else job->succeed("OK " + head + geometryText + source + passed, result);
+        };
+        if (phone && shadercost::hasLimits(limits.gpus)) {
+            std::thread([project, job, paths, family, finish, costs, limits = std::move(limits)]() {
+                *costs = shadercost::runBudgets(project, limits);
+                finishWhenCooked(job, paths, {family}, finish);
+            }).detach();
+        } else {
+            finishWhenCooked(job, paths, {family}, finish);
+        }
         replyWhenJobDone(call, job, true, 300.0, [](const McpJob& finished) {
             return finished.status() == JobStatus::Succeeded ? ToolResult::success(finished.message(), finished.result())
                                                              : ToolResult::error(finished.message(), finished.result());
@@ -897,7 +929,8 @@ void editor::mcp::registerMeshTools(McpRegistry& registry) {
         tool.name = "check_render_budgets";
         tool.title = "Check Render Budgets";
         tool.description = "A scene against quality.render_budgets of a platform (triangles, draw calls, mesh memory, download, from its "
-                           "geometry and cooks; mobile/web without one: a default). Over budget is an error listing the offenders "
+                           "geometry and cooks; mobile/web without one: a default) and, on mobile/web, the cycle limits of "
+                           "quality.shader_cost.gpus. Over budget, or a limit that cannot be checked, is an error listing the offenders "
                            "(exit 1 from jasperengine-editor call).";
         tool.inputSchema = object({
             {"scene", sceneRef()},

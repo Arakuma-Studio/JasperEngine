@@ -279,6 +279,19 @@ std::string shaderFile(Project* project, ShaderKey key) {
     return ShaderPool::getShaderTypeFromKey(key) == ShaderType::UI_EFFECT ? base : project->shaders().resolveCustomShaderFiles(base).frag;
 }
 
+std::string usersText(Project* project, uint32_t sceneId, const DrawnShader& drawn) {
+    if (drawn.entities.empty()) {
+        std::string pass = drawn.pass;
+        std::replace(pass.begin(), pass.end(), '_', ' ');
+        return drawn.pass == "color" ? "no open scene" : "the " + pass + " pass";
+    }
+    const SceneProject* scene = project->getScene(drawn.sceneId != 0 ? drawn.sceneId : sceneId);
+    std::string text = scene && scene->scene && scene->scene->isEntityCreated(drawn.entities.front()) ? scene->scene->getEntityName(drawn.entities.front()) : "a deleted GameObject";
+    if (drawn.entities.size() > 1) text += " and " + std::to_string(drawn.entities.size() - 1) + " more";
+    if (scene && drawn.sceneId != 0) text += " (" + scene->name + ")";
+    return text;
+}
+
 bool sceneLoaded(Scene* scene) {
     const std::shared_ptr<RenderSystem> renderer = scene->getSystem<RenderSystem>();
     return !renderer || renderer->isAllLoaded();

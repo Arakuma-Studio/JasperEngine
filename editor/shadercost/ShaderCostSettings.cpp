@@ -70,11 +70,8 @@ namespace {
         return out;
     }
 
-    // a limit nobody could mean is a typing error
-    constexpr double kMostCycles = 1e6;
-
     bool validLimit(double cycles) {
-        return std::isfinite(cycles) && cycles >= 0.0 && cycles <= kMostCycles;
+        return std::isfinite(cycles) && cycles >= 0.0 && cycles <= kMostLimitCycles;
     }
 
     size_t editDistance(const std::string& a, const std::string& b) {

@@ -183,6 +183,9 @@ Every export writes `build-report.json` and a copy in the project's history (10 
 - Size budgets: `set_project_settings {values: {"player.size_budgets": [{platform, category,
   limit_mb}], "player.size_budget_action": "warn"|"fail"}}`. Over a limit the build warns
   `W-SIZE-BUDGET` (or fails with `fail`); the report's `budgets` has the rows.
+- Shader budgets of Android and web builds: `quality.shader_cost.build_action` `off` (default), `warn`
+  (`W-SHADER-BUDGET`) or `fail`, over the cycle limits of `quality.shader_cost.gpus`. The same check
+  alone: `check_render_budgets` with platform `mobile`.
 
 ## Build Profiles (group `shipping`)
 

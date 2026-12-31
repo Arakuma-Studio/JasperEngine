@@ -744,6 +744,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     };
     if (!loadAndCookAllScenes()) return false;
     if (!checkMissingAssets()) return false;
+    if (!checkShaderBudgets()) return false;
     if (selectPlayer && !selectPlayerVariant()) return false;
     resolveShaderKeys();
     if (cancelled()) return false;

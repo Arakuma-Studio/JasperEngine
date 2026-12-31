@@ -340,6 +340,11 @@ milliseconds: say so when you report them.
 6. **Stop** after three changes without a gain. Report the cycles before and after per GPU, the
    verdict, and that cycles are an estimate.
 
+To keep shaders cheap, set limits per GPU (`max_shader_cycles`, `max_frame_cycles` in
+`quality.shader_cost.gpus`) and check them with `check_render_budgets {platform: "mobile"}`. In a shell or CI,
+`jasperengine-editor check --shader-cost` checks every scene of the build and compares each shader with
+`shader-cost.baseline.json` (`--update-baseline` writes it: only when the user accepts the new costs).
+
 How `compare_to` looks:
 
 - `view: preview` (the default for a mesh shader): a sphere and a quad under two lightings at three

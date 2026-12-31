@@ -612,8 +612,7 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 
 ## 10. Deviations
 
-- **R15, R16, R46:** Project Settings has no cycle limits and no "Add From Device" until the PRs that make
-  them work, and the project file has no keys for the limits yet.
+- **R16, R46:** Project Settings has no "Add From Device" until the PR that makes it work.
 - **R15:** a list set to exactly the defaults is stored as no key, so the project keeps following them.
 - **R21, R56:** a tooltip cannot be clicked, so the setup opens from an entry of the shader picker's list,
   "Set Up Shader Cost...", that shows only while malioc is missing. Its tooltip says what it enables.
@@ -642,6 +641,19 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   frame's pixels.
 - **R40:** the project scope lists every open scene's shaders and the project's own, by cycles: scenes that
   are not open are not loaded for it.
+- **R42:** a scene without a camera has no frame of its own (a UI scene the game draws over another one), so
+  only `max_shader_cycles` holds for it. When no scene checked has a camera, `max_frame_cycles` cannot be checked.
+- **R42:** what the frame cannot count and the shaders no list has are said as incomplete beside a met limit,
+  and do not fail it. A shader that could not be measured does: its limit cannot be checked.
+- **R43, R44:** `check` has no graphics device, so with it `max_frame_cycles` cannot be checked and is an error
+  that names `check_render_budgets`. `max_shader_cycles` is still checked.
+- **R44:** the check is over the scenes of the build, open or not. Its text names the costliest variant of each
+  shader once per GPU, whatever the number of scenes that draw it.
+- **R44:** the baseline keeps the longest path and all of the code, so a loop malioc can no longer bound is
+  compared on the same basis. A variant it does not have, or that nothing draws now, is information, not a
+  failure. `--update-baseline` writes nothing when a shader could not be measured. `--max-regression` with no
+  baseline is an error.
+- **R45:** a build of a content bundle alone is not checked: the game that mounts it is.
 - **R35:** the window keeps a version of each project shader it measures, the eight that weigh most in a
   list, as `analyze_shader` keeps the ones it returns: that is what Compare With... has to offer besides
   the shader's origin and the last commit.

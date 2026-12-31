@@ -371,6 +371,9 @@ with Fail Build it writes the report and its history entry, then fails (the outp
 A content failure stops before the engine is measured, which the message says. Source exports are
 never checked. A Build Profile may override the rows (`player.size_budgets`) for its builds.
 
+An Android or web build can hold its shaders to a limit too: **Project Settings > Quality > Shader Cost >
+When Over Budget** ([profiling.md](profiling.md), "Limits, a baseline and builds").
+
 ```
 jasperengine-editor call get_build_report --compare-to previous
 jasperengine-editor build --project MyGame --platform web --json   # build_report_id, size_budgets
