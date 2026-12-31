@@ -3,6 +3,7 @@
 #include "../../Include/RmlUi/Core/Event.h"
 #include "../../Include/RmlUi/Core/EventListener.h"
 #include "../../Include/RmlUi/Core/Factory.h"
+#include "ElementReleaseDeferral.h"
 #include "EventSpecification.h"
 #include <algorithm>
 #include <limits>
@@ -137,6 +138,10 @@ bool EventDispatcher::DispatchEvent(Element* target_element, const EventId id, c
 	if (listeners.empty() && default_action_elements.empty())
 		return true;
 
+	// Fork (FX-EVENT): what a listener destroys stays in memory, detached, until the outermost event of the context is sent:
+	// the listeners after it can still read the event's target.
+	const ElementReleaseDeferral release_deferral(target_element->GetContext());
+
 	// Use stable_sort so that the order of the listeners in a given element is maintained.
 	std::stable_sort(listeners.begin(), listeners.end());
 
@@ -164,7 +169,7 @@ bool EventDispatcher::DispatchEvent(Element* target_element, const EventId id, c
 		}
 
 		// We only submit the event if both the current element and listener are still alive.
-		if (element && listener)
+		if (element && listener && !ElementReleaseDeferral::IsReleased(element))
 		{
 			listener->ProcessEvent(*event);
 		}
@@ -179,7 +184,8 @@ bool EventDispatcher::DispatchEvent(Element* target_element, const EventId id, c
 		if (!event->IsPropagating() || event->IsDefaultPrevented())
 			break;
 
-		if (Element* element = element_ptr.get())
+		Element* element = element_ptr.get();
+		if (element && !ElementReleaseDeferral::IsReleased(element))
 		{
 			event->SetCurrentElement(element);
 			event->SetPhase(element == target_element ? EventPhase::Target : EventPhase::Bubble);
