@@ -10,6 +10,7 @@
 #include "json.hpp"
 #include "shadercost/MaliocProvider.h"
 #include "shadercost/MaliocSetup.h"
+#include "support/OffMain.h"
 #include "support/TestArchive.h"
 #include "vcs/ProcessExec.h"
 
@@ -27,6 +28,7 @@ namespace MaliocToolTest_cpp {
 using namespace jasperengine;
 using namespace jasperengine::editor;
 using namespace jasperengine::editor::shadercost;
+using jaspertest::offMain;
 namespace fs = std::filesystem;
 using nlohmann::json;
 
@@ -49,11 +51,6 @@ namespace {
     fs::path executable(const fs::path& file) {
         fs::permissions(file, fs::perms::owner_all);
         return file;
-    }
-
-    // off the main thread, where processes run
-    template <typename F> void offMain(F body) {
-        std::thread(body).join();
     }
 
     vcs::ProcessResult runEditor(const test::TempDir& dir, const std::vector<std::string>& arguments, const std::string& malioc = "") {
