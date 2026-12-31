@@ -16,6 +16,7 @@
 #include "debug/DebugDraw.h"
 #include "component/ComponentEvents.h"
 #include "shader/ShaderGlobals.h"
+#include "shader/ShaderManifest.h"
 #include "script/AsyncOwner.h"
 
 #include "object/Camera.h"
@@ -73,6 +74,13 @@
 using namespace jasperengine;
 
 namespace {
+#ifdef JASPERENGINE_EDITOR
+    // a scene's systems draw the version of a fork under comparison (Shader Cost), if there is one
+    using DrawsForks = ShaderManifests::DrawnScope;
+#else
+    struct DrawsForks { DrawsForks(){} };
+#endif
+
     // Every Scene alive, for a view loss (Scene::releaseLiveScenesGpu). A Scene deleted on another
     // thread while a view loss releases them waits for it to end, so the release never reaches a
     // deleted one; one deleted on the releasing thread itself is skipped
@@ -1761,6 +1769,7 @@ void Scene::load(){
         Engine::releaseSceneGpuOfLostContext(this);
 
     for (auto const &pair: systems) {
+        const DrawsForks draws;
         pair.second->load();
     }
     gpuContext.store(context);
@@ -1859,11 +1868,11 @@ void Scene::scheduleSubSystem(const std::string& name, SubSystem* system, const 
     entry.name = name;
 
     entry.phase = SystemPhase::FixedUpdate;
-    scheduler.add(entry, [system](SystemContext& context){ system->fixedUpdate(context.dt); }, system);
+    scheduler.add(entry, [system](SystemContext& context){ const DrawsForks draws; system->fixedUpdate(context.dt); }, system);
     entry.phase = SystemPhase::Update;
-    scheduler.add(entry, [system](SystemContext& context){ system->update(context.dt); }, system);
+    scheduler.add(entry, [system](SystemContext& context){ const DrawsForks draws; system->update(context.dt); }, system);
     entry.phase = SystemPhase::Draw;
-    scheduler.add(entry, [system](SystemContext&){ system->draw(); }, system);
+    scheduler.add(entry, [system](SystemContext&){ const DrawsForks draws; system->draw(); }, system);
 }
 
 ScheduledSystem& Scene::addSystemFunction(SystemDescriptor descriptor, std::function<void(SystemContext&)> function){

@@ -2181,6 +2181,18 @@ bool ShaderPool::isShaderBuildFailed(ShaderType shaderType, uint64_t properties,
     return isFailedShader(getShaderKey(shaderType, properties, customId));
 }
 
+bool ShaderPool::hasFailedCustomShader(const std::function<bool(const std::string& name)>& which){
+    std::vector<ShaderKey> failed;
+    {
+        std::lock_guard<std::mutex> lock(shaderEntriesMutex());
+        failed.assign(failedShaders().begin(), failedShaders().end());
+    }
+    return std::any_of(failed.begin(), failed.end(), [&which](ShaderKey key){
+        const uint16_t customId = getCustomIdFromKey(key);
+        return customId != 0 && which(getCustomShaderName(customId));
+    });
+}
+
 void ShaderPool::remove(ShaderType shaderType, uint64_t properties, uint16_t customId){
     ShaderKey shaderKey = getShaderKey(shaderType, properties, customId);
     bool found = false;

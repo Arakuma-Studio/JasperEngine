@@ -413,6 +413,23 @@ namespace jasperengine::editor {
             return exporter.terrainExportPlatforms();
         }
 
+        // what an export of `mode` for `platform` (a source export: for `backends`) with `script` as its lua/save.lua
+        // warns of the files the script writes; targetDir is the export's
+        static std::vector<BuildWarning> luaFileWriteWarnings(const std::filesystem::path& targetDir, const std::string& script, ExportMode mode,
+                                                              BuildPlatform platform, const std::set<ShaderBackend>& backends = {}) {
+            Exporter exporter;
+            exporter.config.mode = mode;
+            exporter.config.platform = platform;
+            exporter.config.selectedBackends = backends;
+            exporter.config.targetDir = targetDir;
+            exporter.resetResult();
+            std::filesystem::create_directories(exporter.getExportProjectRoot() / "lua");
+            std::ofstream(exporter.getExportProjectRoot() / "lua" / "save.lua", std::ios::binary) << script;
+            exporter.luaExportedPaths = {"save.lua"};
+            exporter.warnLuaFileWrites();
+            return exporter.getResult().warnings;
+        }
+
         // what a Compile build of `project` for `mode` warns of the modules its switches turn off, `scan` being its
         // content and `archiveModules` those of the prebuilt engine library it links (none: it compiles the engine)
         static std::vector<BuildWarning> switchedOffWarnings(Exporter& exporter, Project* project, const ModuleScan& scan, ExportMode mode,

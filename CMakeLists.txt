@@ -978,9 +978,13 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
+    ${EDITOR_DIR}/shadercost/HalfPrecision.cpp
+    ${EDITOR_DIR}/shadercost/HalfPrecisionProbe.cpp
+    ${EDITOR_DIR}/shadercost/ImageCompare.cpp
     ${EDITOR_DIR}/shadercost/MaliocLocator.cpp
     ${EDITOR_DIR}/shadercost/MaliocProvider.cpp
     ${EDITOR_DIR}/shadercost/MaliocSetup.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCompare.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostCache.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostService.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostSettings.cpp
@@ -988,6 +992,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/shadercost/ShaderCostRows.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTargets.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTypes.cpp
+    ${EDITOR_DIR}/shadercost/ShaderPreviewScene.cpp
+    ${EDITOR_DIR}/shadercost/ShaderVersions.cpp
     ${EDITOR_DIR}/toolchains/Toolchains.cpp
     ${EDITOR_DIR}/toolchains/ToolchainsVendor.cpp
     ${EDITOR_DIR}/toolchains/ToolchainArchive.cpp
@@ -1116,6 +1122,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/export/AssetStripping.cpp
     ${EDITOR_DIR}/export/DeviceTextureLimits.cpp
     ${EDITOR_DIR}/export/LeftOutReferences.cpp
+    ${EDITOR_DIR}/export/LuaFileWrites.cpp
     ${EDITOR_DIR}/bundle/BundleClosure.cpp
     ${EDITOR_DIR}/bundle/BundleExport.cpp
     ${EDITOR_DIR}/bundle/BundlePlay.cpp
@@ -1479,6 +1486,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/htmlui/StylesheetImporter.cpp
 
     ${EDITOR_DIR}/shader/ShaderBuilder.cpp
+    ${EDITOR_DIR}/shader/ShaderSourceOverrides.cpp
     ${EDITOR_DIR}/shader/ShaderVariantCollector.cpp
     ${EDITOR_DIR}/shader/ShaderListCache.cpp
     ${EDITOR_DIR}/shader/ShaderLibraryMatrix.cpp
@@ -1596,7 +1604,9 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/ParticleModuleRows.cpp
     ${EDITOR_DIR}/window/PrefabStageBar.cpp
     ${EDITOR_DIR}/window/ExternalChangeBar.cpp
+    ${EDITOR_DIR}/device/DeviceDifferences.cpp
     ${EDITOR_DIR}/window/DeviceProfiles.cpp
+    ${EDITOR_DIR}/window/DevicePreviewWindow.cpp
     ${EDITOR_DIR}/window/CanvasScalerFields.cpp
     ${EDITOR_DIR}/window/GameResolutions.cpp
     ${EDITOR_DIR}/window/GameStats.cpp
@@ -1908,6 +1918,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/command/type/ThreadingSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/AndroidSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/ShaderCreationSettingsCmd.cpp
+    ${EDITOR_DIR}/command/type/SaveFolderCmd.cpp
     ${EDITOR_DIR}/command/type/SaveGameSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/SaveSlotCmd.cpp
     ${EDITOR_DIR}/command/type/HtmlUiRenderSettingsCmd.cpp

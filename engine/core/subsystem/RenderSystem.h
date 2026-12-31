@@ -4710,6 +4710,10 @@ namespace jasperengine{
 		// image, clipped, under the overlay documents. Editor only; off, nothing of it is made
 		static void setFloatSceneCapture(bool on);
 		static bool isFloatSceneCapture(){ return floatSceneCapture; }
+		// While on, a view may draw into a half-float (RGBA16F) framebuffer: its values are read
+		// unclipped, and a NaN is seen (Shader Cost's comparisons, S108 R31). Every other view draws
+		// as before. Editor only
+		static void setFloatViewTargets(bool on);
 		// Why this scene cannot be captured so (the device, a fixed resolution or Pixel Perfect
 		// Camera, a main camera that draws into a texture); empty when it can
 		std::string getFloatSceneRefusal() const;

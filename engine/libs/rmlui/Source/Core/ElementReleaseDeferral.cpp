@@ -50,4 +50,40 @@ bool ElementReleaseDeferral::Defer(Element* element, uint32_t id)
 	return false;
 }
 
+void ElementReleaseDeferral::ReleaseAll(const Context* context)
+{
+	for (ElementReleaseDeferral* deferral : active_deferrals)
+	{
+		if (deferral->context != context)
+			continue;
+		active_deferrals.erase(std::find(active_deferrals.begin(), active_deferrals.end(), deferral));
+		deferral->id = 0;
+		deferral->context = nullptr;
+		deferral->elements.clear();
+		return;
+	}
+}
+
+bool ElementReleaseDeferral::IsReleased(const Element* element)
+{
+	const Element* root = nullptr;
+	for (const ElementReleaseDeferral* deferral : active_deferrals)
+	{
+		if (deferral->elements.empty())
+			continue;
+		if (!root)
+		{
+			root = element;
+			while (const Element* parent = root->GetParentNode())
+				root = parent;
+		}
+		for (const ElementPtr& released : deferral->elements)
+		{
+			if (released.get() == root)
+				return true;
+		}
+	}
+	return false;
+}
+
 } // namespace Rml
