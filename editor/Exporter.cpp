@@ -1924,14 +1924,14 @@ bool editor::Exporter::dropShaderCompiler(const std::string& why) {
                                               [](const ModuleEvidence& evidence) { return evidence.module == "runtimeshaders"; }),
                                moduleUsage.evidence.end());
     note(shaderCompilerDoubt + ", and the build leaves the runtime shader compiler out (" + why +
-         "), so the game may not draw it there.");
+         "), so the game may not draw it there");
     shaderCompilerDoubt.clear();
     return true;
 }
 
 void editor::Exporter::noteShaderCompiler() {
     if (shaderCompilerDoubt.empty()) return;
-    note(shaderCompilerDoubt + ", so the build keeps the runtime shader compiler, which makes it larger.");
+    note(shaderCompilerDoubt + ", so the build keeps the runtime shader compiler, which makes it larger");
 }
 
 // the project's warm-up list without what this export does not build (false: none, or unreadable,
