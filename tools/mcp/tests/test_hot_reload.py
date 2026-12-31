@@ -599,3 +599,37 @@ async def test_polling_backend():
         out = await ed.call("list_assets", pattern="assets/**/added*.png")
         names = [a if isinstance(a, str) else a.get("path") for a in out.get("entries", [])]
         ed.check("assets/hr/added.png" in names, f"added: {out!r}")
+
+
+async def test_open_scene_without_a_watcher():
+    """An open scene whose file another program replaced while no watcher tells the editor (off here; the same when the
+    native one cannot start and the next poll has not come): open_scene takes the file (red before: "is open; selected
+    it" on the old copy, with no hint), and leaves a file that is as the editor wrote it."""
+    async with Editor(create=True, name="No Watcher", extra_args=["--file-watcher=off"]) as ed:
+        level = "scenes/Level.scene"
+        await ed.call("create_scene", name="Level", path=level)
+        await ed.call("create_entity", type="empty", name="Before", select=False)
+        await ed.call("save_scene")
+        fw = watcher(await status(ed))
+        ed.check_eq(fw["state"], "off", f"no watcher: {fw!r}")
+        same = await ed.call("open_scene", scene=level)
+        ed.check("disk_change" not in same, f"the editor's own save is no change: {same!r}")
+
+        async def replace(old, new):
+            written = (ed.project / level).read_bytes()
+            ed.check(old in written, f"the file has {old!r}")
+            safe_save(ed.project / level, written.replace(old, new))
+
+        await replace(b"name: Before", b"name: After")
+        r = await ed.call_raw("open_scene", {"scene": level})
+        ed.check(not r.is_error, r.text)
+        ed.check_eq(r.structured.get("disk_change"), "reloaded", r.text)
+        found = await ed.call("find_entities", name="After")
+        ed.check(bool(find_key(found, "entities")), f"the editor has the new file: {found!r}")
+
+        # with unsaved edits it asks, as it does when the watcher saw the change
+        await ed.call("create_entity", type="empty", name="Mine", select=False)
+        await replace(b"name: After", b"name: Theirs")
+        r = await ed.call_raw("open_scene", {"scene": level})
+        ed.check(r.is_error and "changed on disk" in r.text, f"refused over unsaved edits: {r.text}")
+        ed.check(b"name: Theirs" in (ed.project / level).read_bytes(), "their file is left alone")
