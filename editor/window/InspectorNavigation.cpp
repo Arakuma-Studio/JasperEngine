@@ -332,12 +332,10 @@ void editor::InspectorWindow::drawNavMeshSurfaceComponent(ComponentType cpType, 
                 editor::inspectornotes::warning(text);
                 infoRow("estimateVoxels", text);
             }
-            // (it always bakes in the game, whose web build without threads cuts a tile's slowest pass no finer)
-            if (tileSize > 64 && surface.followTerrainWorldFocus) {
-                const std::string text = "Tiles over 64 voxels take longer than the Web Bake Budget: a web build without threads "
-                                         "hitches while it bakes them. Lower the Tile Size to 64.";
-                editor::inspectornotes::warning(text);
-                infoRow("estimateWebTiles", text);
+            const std::string webTiles = navWebTileWarning(tileSize, surface.followTerrainWorldFocus);
+            if (!webTiles.empty()) {
+                editor::inspectornotes::warning(webTiles);
+                infoRow("estimateWebTiles", webTiles);
             }
             const std::string budget = navTileBudgetWarning(tiles, surface.followTerrainWorldFocus);
             if (!budget.empty()) {

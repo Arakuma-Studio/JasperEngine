@@ -1,6 +1,7 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
+#include "HostServices.h"
 #include "JasperEngineLinux.h"
 
 #include "GamepadLinux.h"
@@ -17,7 +18,9 @@
 #include "Input.h"
 #include "PlatformConfig.h"
 #include "player/RunControl.h"
+#include "player/StartError.h"
 #include "util/FrameLimiter.h"
+#include "util/PlatformRules.h"
 
 #if defined(SOKOL_VULKAN)
 // After WindowLinux.h: the Xlib surface entry points come from <X11/Xlib.h>
@@ -30,6 +33,7 @@
 #include <poll.h>
 #include <time.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -121,7 +125,7 @@ bool selectVisual(XVisualInfo*& info) {
         display, WindowLinux::screen(), attributes, &count);
     if (!configs || count == 0) {
         if (configs) XFree(configs);
-        std::fprintf(stderr, "Error: No GLX framebuffer configuration available.\n");
+        player::StartError::addf("Error: No GLX framebuffer configuration available.");
         return false;
     }
     framebufferConfig = configs[0];
@@ -129,7 +133,7 @@ bool selectVisual(XVisualInfo*& info) {
 
     info = glXGetVisualFromFBConfig(display, framebufferConfig);
     if (!info) {
-        std::fprintf(stderr, "Error: No X visual for the GLX configuration.\n");
+        player::StartError::addf("Error: No X visual for the GLX configuration.");
         return false;
     }
     return true;
@@ -140,13 +144,13 @@ bool createContext() {
     const int screen = WindowLinux::screen();
 
     if (!hasGlxExtension(display, screen, "GLX_ARB_create_context")) {
-        std::fprintf(stderr, "Error: GLX_ARB_create_context is required.\n");
+        player::StartError::addf("Error: GLX_ARB_create_context is required.");
         return false;
     }
     auto createContextAttribs =
         glxProc<CreateContextAttribsProc>("glXCreateContextAttribsARB");
     if (!createContextAttribs) {
-        std::fprintf(stderr, "Error: GLX_ARB_create_context is required.\n");
+        player::StartError::addf("Error: GLX_ARB_create_context is required.");
         return false;
     }
 
@@ -154,7 +158,7 @@ bool createContext() {
     // An OpenGL ES 3.2 context (sokol's GLES3 backend on Linux assumes 3.1+), to run
     // the mobile/web shaders and code paths on a desktop (Mesa provides it)
     if (!hasGlxExtension(display, screen, "GLX_EXT_create_context_es2_profile")) {
-        std::fprintf(stderr, "Error: GLX_EXT_create_context_es2_profile is required.\n");
+        player::StartError::addf("Error: GLX_EXT_create_context_es2_profile is required.");
         return false;
     }
     static const int attributes[] = {
@@ -187,11 +191,11 @@ bool createContext() {
     if (glxContextError || !glContext) {
         if (glContext) glXDestroyContext(display, glContext);
         glContext = nullptr;
-        std::fprintf(stderr, "Error: Could not create an %s context.\n", contextName);
+        player::StartError::addf("Error: Could not create an %s context.", contextName);
         return false;
     }
     if (!glXMakeCurrent(display, WindowLinux::handle(), glContext)) {
-        std::fprintf(stderr, "Error: Could not activate the OpenGL context.\n");
+        player::StartError::addf("Error: Could not activate the OpenGL context.");
         glXDestroyContext(display, glContext);
         glContext = nullptr;
         return false;
@@ -342,20 +346,33 @@ void JasperEngineLinux::applySwapInterval(int interval) {
 
 int JasperEngineLinux::init(int argc, char **argv) {
     const PlatformConfig& platform = platformConfig();
+    // The project size is authored at 100%: the desktop's scaling enlarges it, as on Windows and
+    // macOS, while it fits the screen. A headless run's size is the one asked for
+    const bool displayOpen = WindowLinux::openDisplay();
+    PlatformRules::WindowSize size{platform.width, platform.height};
+    if (const float scale = displayOpen && !platform.headless ? HostServices::uiScale() : 1.0f; scale > 1.0f) {
+        int availableWidth = 0;
+        int availableHeight = 0;
+        WindowLinux::availableArea(availableWidth, availableHeight);
+        // the title bar, whose height a window manager tells only once the window is mapped
+        availableHeight = std::max(availableHeight - static_cast<int>(std::lround(32.0f * scale)), 1);
+        size = PlatformRules::scaledWindowSize(platform.width, platform.height, scale, availableWidth, availableHeight);
+    }
     // the window opens at this size (maximized or fullscreen: known only once it is mapped), so
     // the scripts' init, which runs before it exists, sees the first frame's canvas
     if (platform.windowMode == 0)
-        Engine::setStartScreenSize(platform.width, platform.height);
+        Engine::setStartScreenSize(size.width, size.height);
     Engine::systemInit(argc, argv, new SystemLinux(&inputRouter));
 
     // a quit asked during the start (an --input-script that cannot run, Engine.quit or
     // System.quit in init()) found no window to close: the run ends here with its code
     if (player::RunControl::quitRequested() || WindowLinux::quitPending()) {
         Engine::systemShutdown();
+        WindowLinux::destroy();
         return player::RunControl::finish();
     }
 
-    if (!WindowLinux::openDisplay()) {
+    if (!displayOpen) {
         // a CI machine or a container without a display server (R19)
         std::fprintf(stderr, "No X display (DISPLAY is unset or cannot be reached): run the game under "
                      "xvfb-run (xvfb-run ./game --headless ...) or set DISPLAY.\n");
@@ -366,8 +383,8 @@ int JasperEngineLinux::init(int argc, char **argv) {
     WindowLinuxConfig config;
     config.title = platform.title;
     config.appId = platform.appId;
-    config.width = platform.width;
-    config.height = platform.height;
+    config.width = size.width;
+    config.height = size.height;
     config.resizable = platform.resizable;
 
 #if defined(SOKOL_VULKAN)
@@ -380,6 +397,7 @@ int JasperEngineLinux::init(int argc, char **argv) {
 #else
     XVisualInfo* info = nullptr;
     if (!selectVisual(info)) {
+        player::StartError::setAdvice("Update the driver of the graphics card and try again.");
         WindowLinux::destroy();
         return -1;
     }
@@ -403,10 +421,12 @@ int JasperEngineLinux::init(int argc, char **argv) {
     }
 
     if (!createContext()) {
+        player::StartError::setAdvice("Update the driver of the graphics card and try again.");
         destroyContext();
         WindowLinux::destroy();
         return -1;
     }
+    player::StartError::started();
 
     XWindowAttributes attributes{};
     XGetWindowAttributes(WindowLinux::display(), WindowLinux::handle(), &attributes);

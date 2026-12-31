@@ -112,6 +112,9 @@ namespace jasperengine::diag {
         // Engine::systemDraw: the frame number and the last frame's duration for reports
         JASPERENGINE_API void setFrameInfo(uint64_t frame, float lastFrameMs);
         JASPERENGINE_API void setContext(ContextSlot slot, std::string_view value);
+        // Any thread
+        JASPERENGINE_API std::string context(ContextSlot slot);
+        JASPERENGINE_API uint64_t frame();
         // Stalls that ended since the last call (main thread)
         JASPERENGINE_API std::vector<HangNotice> takeNotices();
 

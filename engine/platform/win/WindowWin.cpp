@@ -3,6 +3,8 @@
 
 #include "WindowWin.h"
 
+#include "player/StartError.h"
+
 #include <algorithm>
 #include <climits>
 #include <cstdio>
@@ -171,7 +173,7 @@ bool WindowWin::create(const WindowWinConfig& config) {
     windowClass.hbrBackground = nullptr;
     windowClass.lpszClassName = gClassName;
     if (!RegisterClassExW(&windowClass)) {
-        std::fprintf(stderr, "Error: Could not register the window class (%lu).\n",
+        player::StartError::addf("Error: Could not register the window class (%lu).",
                      GetLastError());
         return false;
     }
@@ -204,7 +206,7 @@ bool WindowWin::create(const WindowWinConfig& config) {
         exStyle, gClassName, winUtf8ToWide(config.title).c_str(), style,
         x, y, totalWidth, totalHeight, nullptr, nullptr, gInstance, nullptr);
     if (!gWindow) {
-        std::fprintf(stderr, "Error: Could not create the window (%lu).\n",
+        player::StartError::addf("Error: Could not create the window (%lu).",
                      GetLastError());
         return false;
     }

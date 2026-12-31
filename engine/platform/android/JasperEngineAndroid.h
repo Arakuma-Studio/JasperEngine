@@ -67,6 +67,7 @@ public:
     virtual bool vibrate(int milliseconds) override;
     virtual bool hapticFeedback(jasperengine::HapticFeedback type) override;
     virtual float getScreenDpi() override;
+    virtual float getUIScale() override;
     virtual float getRefreshRate() override;
     virtual float getMaxRefreshRate() override;
     virtual void setKeepScreenOn(bool keepOn) override;

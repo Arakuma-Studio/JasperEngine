@@ -27,6 +27,7 @@
 #include "window/widget/FitTable.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -253,6 +254,9 @@ void ShaderCostWindow::drawTable(){
                                    {"##menu", 2.0f, FitTable::KEEP, ImGuiTableColumnFlags_NoSort | ImGuiTableColumnFlags_NoResize}});
     table.sortedBy(sortColumn, sortAscending);
     if (!table.begin(flags)) return;
+    if (ImGui::TableGetHoveredRow() == 0 && (ImGui::TableGetColumnFlags(COST_SHARE) & ImGuiTableColumnFlags_IsHovered))
+        ImGui::SetTooltip("Its pixels times its cycles, as a part of all the shading counted.\n"
+                          "The cycles are the worst case: a shader with a loop that a setting limits, such as volumetric fog, can cost far less.");
     if (const ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs(); sort && sort->SpecsCount > 0){
         sortColumn = sort->Specs[0].ColumnIndex;
         sortAscending = sort->Specs[0].SortDirection == ImGuiSortDirection_Ascending;

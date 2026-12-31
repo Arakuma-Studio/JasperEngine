@@ -9,6 +9,7 @@
 #include "Scene.h"
 #include "Log.h"
 #include "System.h"
+#include "diag/HangWatchdog.h"
 #include "diag/Journal.h"
 #include "profiler/LoadTiming.h"
 #include "profiler/PerfSampler.h"
@@ -90,6 +91,13 @@ bool SceneManager::flushingMoves = false;
 int SceneManager::startingScenes = 0;
 
 namespace {
+
+// the current scene as a hang report and Android's exit record name it (the editor sets its own)
+void nameSceneForReports([[maybe_unused]] uint32_t id) {
+#ifndef JASPERENGINE_EDITOR
+    diag::watchdog::setContext(diag::ContextSlot::Scene, SceneManager::getSceneName(id));
+#endif
+}
 
 // destroyPersistentScene is releasing its scripts: nothing makes a new one meanwhile
 bool destroyingPersistent = false;
@@ -260,6 +268,7 @@ void SceneManager::runFactory(uint32_t id) {
     }
 
     currentId = id;
+    nameSceneForReports(id);
     // Time.timeSinceLevelLoad counts from this load
     Engine::markLevelLoad();
     const bool nested = factoryRunning;
@@ -564,6 +573,7 @@ void SceneManager::setCurrentScene(uint32_t id) {
     loadtiming::setSceneLoadActive(true);
     pendingId.reset();
     currentId = id;
+    nameSceneForReports(id);
     Engine::markLevelLoad();
     loadingState = LoadingState::Loading;
     journalLoadStart = sceneLoadNow();

@@ -922,7 +922,7 @@ namespace jasperengine::editor{
         // The system ends the user's session (Windows: log off, shut down, restart) and the process
         // with it, as soon as this returns: what is not saved is backed up
         void systemSessionEnds();
-        // Project::backUpUnsavedWork, and what has no backup to name; the session's backups stay
+        // Project::backUpUnsavedWork and the Code Editor's files; the session's backups stay
         Project::UnsavedWork backUpUnsavedWork();
         // What to tell the user of it
         static std::string unsavedWorkText(const Project::UnsavedWork& work);

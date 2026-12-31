@@ -1882,10 +1882,12 @@ void ProjectSettingsWindow::drawPlayerSettings() {
             }
 
             if (settingsui::beginRow("player.window_width")) {
-                drawIntSetting("Default Screen Width", "##WindowWidth", m_windowWidth, (int)ProjectSettings::defaultWindowWidth);
+                drawIntSetting("Default Screen Width", "##WindowWidth", m_windowWidth, (int)ProjectSettings::defaultWindowWidth, 1,
+                               "The window at 100% display scaling. A player's 150% or 200% enlarges it, on Windows, macOS and Linux.");
             }
             if (settingsui::beginRow("player.window_height")) {
-                drawIntSetting("Default Screen Height", "##WindowHeight", m_windowHeight, (int)ProjectSettings::defaultWindowHeight);
+                drawIntSetting("Default Screen Height", "##WindowHeight", m_windowHeight, (int)ProjectSettings::defaultWindowHeight, 1,
+                               "The window at 100% display scaling. A player's 150% or 200% enlarges it, on Windows, macOS and Linux.");
             }
 
             if (settingsui::beginRow("player.window_resizable")) {
@@ -2036,7 +2038,8 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 }
                 ImGui::Checkbox("##PlayerCrashEnabled", &m_playerCrash.enabled);
                 endSettingsRow("A crash writes a report folder in the game's user data (crash/reports). Nothing is sent "
-                    "anywhere: Lua Crash.setReportHook gets the pending reports at the next start.");
+                    "anywhere: Lua Crash.setReportHook gets the pending reports at the next start. On Android 11 and later "
+                    "also the system's record of an ANR (not responding).");
             }
 
             ImGui::BeginDisabled(!m_playerCrash.enabled);

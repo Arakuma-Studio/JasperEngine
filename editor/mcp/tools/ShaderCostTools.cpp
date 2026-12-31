@@ -283,7 +283,11 @@ void finishCosts(McpJob& job, const ShaderCostReport& report, const CostAnswer& 
         data["frame_error"] = answer.targets.frameError;
         text += "\nBy cycles alone: the frame's pixels were not counted. " + answer.targets.frameError;
     }
-    job.succeed(text + "\nEstimated cycles per pixel, not time.\n" + next, std::move(data));
+    // malioc takes a loop's constant bound, whatever uniform ends it sooner
+    const std::string limits = frame.counted ? "\nEstimated cycles per pixel, the worst case, not time: a shader with a loop that a setting limits can cost far less.\n"
+                                             : "\nEstimated cycles per pixel, not time.\n";
+    if (frame.counted) data["unit"] = "estimated cycles per pixel, the worst case, not time: a shader with a loop that a setting limits can cost far less";
+    job.succeed(text + limits + next, std::move(data));
 }
 
 // The fork_shader arguments that copy what this row draws with, "" when it has no fork
