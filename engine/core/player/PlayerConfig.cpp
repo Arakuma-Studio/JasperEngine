@@ -29,7 +29,8 @@ namespace {
 
     const EnumNames<Scaling> kScaling[] = {{Scaling::FITWIDTH, "fitwidth"}, {Scaling::FITHEIGHT, "fitheight"},
         {Scaling::LETTERBOX, "letterbox"}, {Scaling::CROP, "crop"}, {Scaling::STRETCH, "stretch"}, {Scaling::NATIVE, "native"},
-        {Scaling::INTEGER, "integer"}, {Scaling::INTEGER_EXPAND, "integer_expand"}};
+        {Scaling::INTEGER, "integer"}, {Scaling::INTEGER_EXPAND, "integer_expand"},
+        {Scaling::EXPAND, "expand"}};
     const EnumNames<TextureStrategy> kTextureStrategy[] = {{TextureStrategy::FIT, "fit"}, {TextureStrategy::RESIZE, "resize"},
         {TextureStrategy::NONE, "none"}};
     const EnumNames<AtmosphereQuality> kAtmosphere[] = {{AtmosphereQuality::OFF, "off"}, {AtmosphereQuality::LOW, "low"},

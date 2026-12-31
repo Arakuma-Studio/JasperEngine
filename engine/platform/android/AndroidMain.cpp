@@ -10,6 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <vector>
@@ -63,12 +64,33 @@ namespace {
     std::mutex keptWindowsMutex;
     std::vector<ANativeWindow*> keptWindows;
 
+    std::chrono::milliseconds waitedSince(std::chrono::steady_clock::time_point start) {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    }
+
     void logLateGame(const char* callback, std::chrono::steady_clock::time_point start) {
-        const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
         __android_log_print(ANDROID_LOG_WARN, "JasperEngine",
                             "[android] %s waited %d ms for the game, which is in a long frame, and went on without it",
-                            callback, static_cast<int>(waited.count()));
+                            callback, static_cast<int>(waitedSince(start).count()));
     }
+
+    // The glue's onStart and onResume: they wait for the game's thread as long as it takes. The same
+    // functions for every activity of the process.
+    using ActivityCallback = void (*)(GameActivity*);
+    std::atomic<ActivityCallback> glueOnStart{nullptr};
+    std::atomic<ActivityCallback> glueOnResume{nullptr};
+
+    void logLongWait(const char* callback, ActivityCallback glueCallback, GameActivity* activity) {
+        const auto start = std::chrono::steady_clock::now();
+        glueCallback(activity);
+        const auto waited = waitedSince(start);
+        if (waited > jasperengine::android::LIFECYCLE_WAIT_LIMIT)
+            __android_log_print(ANDROID_LOG_WARN, "JasperEngine", "[android] %s waited %d ms for the game", callback,
+                                static_cast<int>(waited.count()));
+    }
+
+    void startAndLogALongWait(GameActivity* activity) { logLongWait("onStart", glueOnStart, activity); }
+    void resumeAndLogALongWait(GameActivity* activity) { logLongWait("onResume", glueOnResume, activity); }
 
     // Android has disconnected the window by then: what a late frame draws or swaps on it fails with an
     // EGL error, and the reference kept here holds its memory
@@ -146,6 +168,10 @@ void android_main(struct android_app* app) {
     // before this thread reads APP_CMD_START, which onStart waits for: the callbacks after onStart on
     // the UI thread read what this thread wrote. onStart keeps the glue's wait for that, and so that a
     // return to the game finds the commands of its last exit read.
+    glueOnStart = app->activity->callbacks->onStart;
+    glueOnResume = app->activity->callbacks->onResume;
+    app->activity->callbacks->onStart = startAndLogALongWait;
+    app->activity->callbacks->onResume = resumeAndLogALongWait;
     app->activity->callbacks->onPause = postPauseWithoutWaiting;
     app->activity->callbacks->onNativeWindowDestroyed = endWindowWithLimit;
     app->activity->callbacks->onStop = stopWithLimit;

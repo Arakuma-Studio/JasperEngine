@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: MIT
 
 // Android's UI thread waiting for the game when it leaves the screen
-// (engine/platform/android/LifecycleWaits.h), with a stand-in for the glue's android_app. Plain C++
-// and pthreads, so it runs on any host that has them.
+// (engine/platform/android/LifecycleWaits.h) and when it starts (ProjectStart.h), with a stand-in for
+// the glue's android_app. Plain C++ and pthreads, so it runs on any host that has them.
 
 #ifndef _WIN32
 
 #include "LifecycleWaits.h"
+#include "ProjectStart.h"
 
 #include <gtest/gtest.h>
 
@@ -146,6 +147,25 @@ TEST(AndroidLifecycleWaits, ALateStateIsLeftToTheGlue) {
     app.handleNext();
     EXPECT_EQ(app.stateSaved, 1);
     EXPECT_NE(app.savedState, nullptr) << "android_app_post_exec_cmd frees it at APP_CMD_RESUME";
+}
+
+// The project starts once, with what the engine was told before it handed over in order; later
+// commands are not held
+TEST(AndroidProjectStart, TheProjectHearsWhatCameBeforeItInOrder) {
+    ProjectStart project;
+    std::vector<int> events;
+    const auto start = [&] { events.push_back(0); };
+    const auto handle = [&](int32_t command) {
+        EXPECT_TRUE(project.started());
+        events.push_back(command);
+    };
+    EXPECT_TRUE(project.hold(PAUSE));
+    EXPECT_TRUE(project.hold(STOP));
+    EXPECT_FALSE(project.started());
+    project.start(start, handle);
+    EXPECT_FALSE(project.hold(PAUSE));
+    project.start(start, handle);
+    EXPECT_EQ(events, (std::vector<int>{0, PAUSE, STOP}));
 }
 
 } // namespace AndroidLifecycleWaitsTest_cpp

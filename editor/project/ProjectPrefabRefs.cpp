@@ -5,7 +5,6 @@
 // import, edit and override code share, and external-reference override promotion.
 
 #include "Project.h"
-#include "component/Transform.h"
 #include "ProjectPrefabInternal.h"
 #include "Out.h"
 #include "Stream.h"
@@ -585,7 +584,7 @@ void editor::ProjectPrefabs::stageToPrefabAsset(SceneProject* stage, Prefab& pre
             if (decoded.empty()) {
                 continue;
             }
-            if (registry->findComponent<Transform>(decoded[0])) {
+            if (registry->getSignature(decoded[0]).test(Catalog::getComponentId(registry, ComponentType::Transform))) {
                 ProjectUtils::moveEntityOrderByTransform(registry, prefab.registryEntities, decoded[0], nestedRoot, 0, false);
             }
             std::vector<Entity> source{nestedRoot};

@@ -1,6 +1,6 @@
 formatVersion: 13
-guid: d97115ebd52271dec15eb6565cf87a20
-id: 3702693515
+guid: 2485a33c460fa9f185c55f65581cf11e
+id: 4077262984
 name: Main
 scene:
   backgroundColor: [0.25, 0.45, 0.65, 1]
@@ -146,7 +146,6 @@ entities:
           cubeMode: faces
           source: paths
           paths: ["", "", "", "", "", ""]
-          hasEmptyFaces: true
           minFilter: linear
           magFilter: linear
           wrapU: repeat
@@ -277,7 +276,7 @@ entities:
               emissiveTexCoord: 0
               normalTexCoord: 0
               name: assets/materials/Ground.material
-              nameGuid: 40da35ee70e21642cc17f7eb2ff45d36
+              nameGuid: 6480375d85556df09cf11d650bac8468
             textureRect: [0, 0, 1, 1]
             primitiveType: triangles
             vertexCount: 6
