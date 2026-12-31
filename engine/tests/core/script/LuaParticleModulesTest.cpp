@@ -9,6 +9,7 @@
 #include "object/ParticleSystem.h"
 #include "particles/ParticleEffect.h"
 #include "script/LuaBinding.h"
+#include "subsystem/ParticleSubsystem.h"
 
 #include "lua.hpp"
 #include "LuaBridge.h"
@@ -84,6 +85,29 @@ TEST(LuaParticleModules, MainCullingModeIsTheEffects){
         "assert(ps.main.cullingMode == 'alwaysSimulate')\n"), "");
     EXPECT_EQ(log.count(D_LOG_ERROR), 0u) << log.describeErrors();
     EXPECT_EQ(system.getEffectDocument().cullingMode, particles::CullingMode::AlwaysSimulate);
+}
+
+// the questions a script asks an effect that does not loop: an Analytic one played for ever
+TEST(LuaParticleModules, AnEndedEffectIsNotPlaying){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    for (const char* mode : {"", R"("simulationMode": "analytic", )"}){
+        SCOPED_TRACE(mode);
+        Scene scene;
+        ParticleSystem system(&scene);
+        ASSERT_TRUE(system.setInlineEffect(std::string(R"({"version": 1, "duration": 0.5, "looping": false, "maxParticles": 100, )") + mode +
+            R"("modules": [{"type": "main", "startLifetime": 0.5}, {"type": "emission", "rateOverTime": 0,
+            "bursts": [{"time": 0.25, "count": 4}]}]})"));
+        luabridge::setGlobal(L, &scene, "particleScene");
+        luabridge::setGlobal(L, (unsigned int)system.getEntity(), "particleEntity");
+        auto frames = [&](int n){ for (int i = 0; i < n; i++) scene.getSystem<ParticleSubsystem>()->update(1.0 / 60.0); };
+        frames(36);
+        EXPECT_EQ(runParticleLua(L, "local ps = ParticleSystem(particleScene, particleEntity)\n"
+            "assert(ps.isPlaying and not ps.isEmitting and ps.particleCount == 4)\n"), "");
+        frames(24);
+        EXPECT_EQ(runParticleLua(L, "local ps = ParticleSystem(particleScene, particleEntity)\n"
+            "assert(not ps.isPlaying and not ps.isEmitting and ps.particleCount == 0)\n"), "");
+    }
 }
 
 }  // namespace LuaParticleModulesTest_cpp

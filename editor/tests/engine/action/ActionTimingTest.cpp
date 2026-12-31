@@ -1221,6 +1221,30 @@ TEST(ParticleSystemInClip, AnalyticStartsAgainAfterItsLastParticle) {
     }
 }
 
+// the Stop Action (here Disable) runs when the effect ended, not at a turn its particles outlive
+TEST(ParticleSystemInClip, StopActionInALoopingClip) {
+    for (const char* mode : {"simulated", "analytic"}) {
+        SCOPED_TRACE(mode);
+        const std::string settings = std::string(R"("looping": false, "stopAction": "disable", "simulationMode": ")") + mode + "\"";
+        BurstClip outlived(0.5f, 0.7f, settings);
+        outlived.clip.setLoop(true);
+        outlived.clip.start();
+        outlived.play(110);
+        EXPECT_TRUE(outlived.system.isActive());
+        outlived.clip.stop();
+        outlived.play(60);
+        EXPECT_FALSE(outlived.system.isActive()) << "the clip stopped, then its last particle died";
+
+        BurstClip ended(0.5f, 0.1f, settings);
+        ended.clip.setLoop(true);
+        ended.clip.start();
+        ended.play(10);
+        EXPECT_TRUE(ended.system.isActive());
+        ended.play(15);
+        EXPECT_FALSE(ended.system.isActive());
+    }
+}
+
 // a clip started again while the particles of its last run live emits at once and keeps them, a system
 // that already emits as the clip starts (Play On Awake) goes on, a seek of the preview starts clean
 TEST(ParticleSystemInClip, StartOfTheClip) {
@@ -1256,9 +1280,9 @@ TEST(ParticleSystemInClip, StartOfTheClip) {
 
 // a clip that runs backwards to its start, then forwards, plays it again, unless it still plays
 TEST(ParticleSystemInClip, ClipThatRanBackwardsPlaysItAgain) {
-    for (float lifetime : {0.1f, 1.5f}) {
-        SCOPED_TRACE("particles live " + std::to_string(lifetime) + " s");
-        BurstClip rewound(3.0f, lifetime);
+    for (const char* mode : {"simulated", "analytic"}) for (float lifetime : {0.1f, 1.5f}) {
+        SCOPED_TRACE(std::string(mode) + ", particles live " + std::to_string(lifetime) + " s");
+        BurstClip rewound(3.0f, lifetime, std::string(R"("looping": false, "simulationMode": ")") + mode + "\"");
         rewound.clip.start();
         expectBurstsAt(rewound.play(30), {0});
         rewound.clip.setSpeed(-1);
