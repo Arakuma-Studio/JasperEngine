@@ -8,6 +8,7 @@
 
 #include "Engine.h"
 #include "Input.h"
+#include "input/InputScheme.h"
 
 #include <gtest/gtest.h>
 
@@ -66,6 +67,16 @@ TEST_F(AndroidGamepadSlots, AControllerConnectsWhenItIsPluggedInAndDisconnectsWh
     present({touchscreen});
     EXPECT_EQ(taken(), Events{"disconnect 0"});
     EXPECT_FALSE(Input::isGamepadConnected(0));
+}
+
+// "Wireless Controller" is all that many PlayStation controllers call themselves: the icons follow the
+// maker's number, and the game still gets the plain name
+TEST_F(AndroidGamepadSlots, TheMakerDecidesTheButtonIcons) {
+    present({{7, "Wireless Controller", true, 0x054c}, {8, "", true, 0x045e}, {9, "Wireless Controller", true}});
+    EXPECT_EQ(taken(), (Events{"connect 0 Wireless Controller", "connect 1 Gamepad", "connect 2 Wireless Controller"}));
+    EXPECT_EQ(InputSchemeTracker::familyOfPad(0), GamepadFamily::PlayStation);
+    EXPECT_EQ(InputSchemeTracker::familyOfPad(1), GamepadFamily::Xbox);
+    EXPECT_EQ(InputSchemeTracker::familyOfPad(2), GamepadFamily::Generic) << "Android does not know its maker";
 }
 
 TEST_F(AndroidGamepadSlots, AButtonHeldAsItGoesIsReleased) {

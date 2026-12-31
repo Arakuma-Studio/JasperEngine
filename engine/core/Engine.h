@@ -1208,12 +1208,16 @@ namespace jasperengine {
         // quarter turn reported before the view size flips waits for it (at most
         // ORIENTATION_SIZE_TIMEOUT seconds, checked every frame), a half turn fires at once.
         static void systemOrientationChanged();
+        // The screen's refresh rate changed while the game runs (Android): the frames are paced again
+        static void systemDisplayRateChanged();
         static constexpr double ORIENTATION_SIZE_TIMEOUT = 0.5;
         // a quarter turn is known and waits for its view size (Screen holds the safe-area insets
         // the platform pushes meanwhile: they belong to the new size)
         static bool isOrientationPending();
         // The system is short of memory: onLowMemory, before the platform frees its own caches
         static void systemLowMemory();
+        // Another tab of this web game stored files, now loaded: onUserDataChanged, and one warning
+        static void systemUserDataChanged();
         // Play stop / start in the editor: focused, visible, not paused (neither hold), no orientation
         // seen yet, and the default frame pacing again, without any event (nothing listens any
         // more)
@@ -1334,7 +1338,8 @@ namespace jasperengine {
         // 0.1 s. What a document consumed does not reach onGamepadButtonDown/Up and onGamepadAxisMove
         // while ignoreEventsHandledByUI; an axis the documents take is first reset to its rest value
         // for the game. Input's polling functions always read the device
-        static void systemGamepadConnect(int gamepad, const std::string& name);
+        // vendor: the maker's USB number (0x054c Sony), 0 where the system does not tell it
+        static void systemGamepadConnect(int gamepad, const std::string& name, int vendor = 0);
         static void systemGamepadDisconnect(int gamepad);
         static void systemGamepadButtonDown(int gamepad, int button);
         static void systemGamepadButtonUp(int gamepad, int button);
@@ -1397,6 +1402,8 @@ namespace jasperengine {
         static FunctionSubscribe<void(int)> onOrientationChanged;
         // the system is short of memory (Android, iOS)
         static FunctionSubscribe<void()> onLowMemory;
+        // Another browser tab of this game stored files under data://, and this one has loaded them
+        static FunctionSubscribe<void()> onUserDataChanged;
         // Screen.safeArea changed (a rotation, the platform's insets, Screen.setExtraInsets): once
         // per change, after onCanvasChanged and onOrientationChanged
         static FunctionSubscribe<void()> onSafeAreaChanged;

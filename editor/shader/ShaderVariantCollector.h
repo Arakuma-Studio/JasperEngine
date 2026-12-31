@@ -181,6 +181,11 @@ namespace jasperengine::editor {
         // Whether a loaded scene places an FBX model whose import is still to land (the gate queues it)
         static bool waitsForModelImports(Scene* scene);
 
+        // The first object of `content` with a Mesh whose geometry no file says (an empty mesh a
+        // system or a script fills as the scene runs), so none of its variants is collected: its
+        // name, "" for none
+        static std::string findUnlistedMesh(const ShaderVariantContent& content);
+
     private:
         // collectScene's work under the Device Tier QualityResolver holds now
         static void collectSceneUnderTier(Scene* scene, const ShaderVariantContent& sceneContent,

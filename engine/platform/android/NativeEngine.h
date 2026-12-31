@@ -66,6 +66,8 @@ struct JniData{
     jmethodID platformHapticFeedback;
     jmethodID platformGetScreenDpi;
     jmethodID platformGetRefreshRate;
+    jmethodID platformGetRefreshRates;
+    jmethodID platformSetPreferredRefreshRate;
     jmethodID platformIsNaturalPortrait;
     jmethodID platformSetOrientationPolicy;
     // the volatile fields its listeners keep (display rotation, device orientation degrees)
@@ -78,6 +80,7 @@ struct JniData{
     // count, and the 2 s poll of the status and the headroom forecast
     jfieldID platformThermalState;
     jfieldID platformTrimMemoryCount;
+    jfieldID platformRefreshRate;
     jmethodID platformGetThermalState;
 };
 
@@ -107,6 +110,9 @@ private:
     // the last thermal poll (steady clock seconds) and onTrimMemory count the game thread saw
     double mLastThermalPoll = -1.0e9;
     int mTrimMemoryCount = 0;
+
+    // JasperPlatform.refreshRate as last read
+    float mRefreshRate = 0.0f;
 
     // Screen.safeArea (safe-area spec 6.5): MainActivity.isFullscreenGame() (read once; a
     // windowed game includes the system bars), and what the last push was computed from
@@ -165,6 +171,8 @@ private:
     void setupPlatformJNI(JNIEnv* env);
     // reads JasperPlatform.displayRotation; true when it changed since the last read
     bool refreshDisplayRotation();
+    // paces the game again when the screen's refresh rate changed
+    void refreshDisplayRate();
     // JasperPlatform's thermal state and onTrimMemory count to Device, once a frame
     void updateDeviceSignals();
     // GameActivity's display cutout insets (and the system bars when windowed), relative to the

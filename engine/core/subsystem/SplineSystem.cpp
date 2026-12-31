@@ -2135,7 +2135,7 @@ void SplineSystem::updateAnimate(double dt){
         }
         if (!animate.awoken){
             animate.awoken = true;
-            animate.elapsed = 0.0f;
+            animate.elapsed = 0.0;
             animate.completed = false;
             animate.playing = animate.playOnAwake;
             setFollowerDistance(entity, animate.startOffset * Spline(scene, animate.spline).getLength());
@@ -2149,22 +2149,22 @@ void SplineSystem::updateAnimate(double dt){
         if (length <= 0.0f){
             continue;
         }
-        animate.elapsed += static_cast<float>(dt);
+        animate.elapsed += dt;
         const float total = animate.method == SplineAnimateMethod::Duration ? std::max(animate.duration, 1.0e-4f)
                                                                             : length / std::max(animate.speed, 1.0e-4f);
-        const float raw = animate.elapsed / total + animate.startOffset;
+        const double raw = animate.elapsed / total + animate.startOffset;
         float t = 0.0f;
         bool completedNow = false;
         if (animate.loop == SplineLoop::Once){
-            t = std::min(raw, 1.0f);
+            t = static_cast<float>(std::min(raw, 1.0));
             animate.normalizedTime = t;
             t = easeValue(animate.easing, t);
-            completedNow = raw >= 1.0f;
+            completedNow = raw >= 1.0;
         }else if (animate.loop == SplineLoop::Loop){
-            t = raw - std::floor(raw);
+            t = static_cast<float>(raw - std::floor(raw));
             animate.normalizedTime = t;
         }else{
-            const float p = raw - 2.0f * std::floor(raw * 0.5f);
+            const float p = static_cast<float>(raw - 2.0 * std::floor(raw * 0.5));
             t = p <= 1.0f ? p : 2.0f - p;
             animate.normalizedTime = t;
         }
@@ -2237,7 +2237,7 @@ void SplineSystem::setFollowerDistance(Entity follower, float distance){
 void SplineSystem::play(Entity follower){
     if (SplineAnimateComponent* animate = scene->findComponent<SplineAnimateComponent>(follower)){
         if (animate->completed){
-            animate->elapsed = 0.0f;
+            animate->elapsed = 0.0;
             animate->completed = false;
         }
         animate->awoken = true;
@@ -2253,7 +2253,7 @@ void SplineSystem::pause(Entity follower){
 
 void SplineSystem::restart(Entity follower){
     if (SplineAnimateComponent* animate = scene->findComponent<SplineAnimateComponent>(follower)){
-        animate->elapsed = 0.0f;
+        animate->elapsed = 0.0;
         animate->completed = false;
         animate->normalizedTime = animate->startOffset;
         animate->awoken = true;

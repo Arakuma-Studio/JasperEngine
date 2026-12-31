@@ -372,3 +372,16 @@ async def test_inspector_summary_and_estimate(ed: Editor):
     ed.check("1.2 voxels per agent radius" in rows.get("estimate", ""), f"0.5 / 0.4: {rows.get('estimate')}")
     await ed.screenshot("editor", path=evidence(ed) / "inspector_surface_coarse.png")
     await ed.call("undo", scene=sid)
+
+    # the surface follows no Terrain World: the web build's hitches are for a game that bakes it
+    ed.check("estimateWebTiles" not in rows, "tiles of 64 voxels fit the web's budget")
+    await ed.call("set_properties", scene=sid, entity=floor,
+                  values={"navmeshsurface": {"overrideTileSize": True, "tileSize": 128}})
+    for _ in range(10):
+        await ui.frames(10)
+        rows = await layout_labels(ed, sid, floor)
+        if "estimateWebTiles" in rows:
+            break
+    ed.check(rows.get("estimateWebTiles", "").startswith("If the game bakes this surface while it plays"), f"the web tile warning: {rows}")
+    await ed.screenshot("editor", path=evidence(ed) / "inspector_surface_web_tiles.png")
+    await ed.call("undo", scene=sid)

@@ -586,8 +586,9 @@ What the implementation does differently from the text above, and why.
   bytes of solver scratch R29 budgets (`NavGridTest.MemoryPerCell` checks both).
 - **Web runtime tiles.** A web player bakes tiles of the surface's own Tile Size, so its paths are
   those of every other platform. Each Recast pass of a tile of 64 cells fits the main-thread slice of
-  R23, and the time-sliced pump holds back a step its stage's longest so far would push past the
-  budget. In larger tiles one polygon's detail can take longer than the slice (the Inspector says so).
+  R23, and the time-sliced pump holds back a step its stage's longest of late would push past the
+  budget (of late: the longest of the whole bake let one interrupted step slow all the tiles after it).
+  In larger tiles one polygon's detail can take longer than the slice (the Inspector says so).
 - **Grid batch budget (R29).** The 200-path batch measures 4.14 ms on 4 threads on the new timing
   server E (median of 5), against the 4 ms desktop budget: accepted under the documented new-E
   allowance (E is about 10 % slower; its gate is 4.4 ms, `tools/perf/bench-thresholds.json`).

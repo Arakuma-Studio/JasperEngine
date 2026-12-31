@@ -36,6 +36,12 @@ out vec4 g_finalColor;
 #include "includes/srgb.glsl"
 // the post-processing colour (USE_POST_COLOR)
 #include "includes/post_color.glsl"
+// a textured point whose colour nothing reads while it is linear: the texture is tinted
+// display-encoded, without its decode
+#if defined(HAS_TEXTURE) && !defined(USE_POST_COLOR)
+    #define UNLIT_ENCODED_TINT
+    #include "includes/srgb_tint.glsl"
+#endif
 
 vec4 getVertexColor(){
    vec4 color = vec4(1.0, 1.0, 1.0, 1.0);
@@ -50,6 +56,7 @@ vec4 getVertexColor(){
    return color;
 }
 
+// linear; display-encoded with UNLIT_ENCODED_TINT
 vec4 getBaseColor(){
     vec4 baseColor = vec4(1.0, 1.0, 1.0, 1.0);
     #ifdef HAS_TEXTURE
@@ -65,9 +72,17 @@ vec4 getBaseColor(){
             resultCoord = resultCoord * v_texturerect.zw + v_texturerect.xy;
         #endif
 
-        baseColor *= sRGBToLinear(texture(sampler2D(u_pointsTexture, u_points_smp), resultCoord));
+        #ifdef UNLIT_ENCODED_TINT
+            baseColor = tintToSRGB(texture(sampler2D(u_pointsTexture, u_points_smp), resultCoord), getVertexColor());
+        #else
+            baseColor *= sRGBToLinear(texture(sampler2D(u_pointsTexture, u_points_smp), resultCoord));
+        #endif
     #endif
-    return baseColor * getVertexColor();
+    #ifdef UNLIT_ENCODED_TINT
+        return baseColor;
+    #else
+        return baseColor * getVertexColor();
+    #endif
 }
 
 void main() {  
@@ -75,6 +90,8 @@ void main() {
 
     #ifdef USE_POST_COLOR
         g_finalColor = postColorEncodeBlended(color);
+    #elif defined(UNLIT_ENCODED_TINT)
+        g_finalColor = color;
     #else
         g_finalColor = (vec4(linearTosRGB(color.rgb), color.a));
     #endif
