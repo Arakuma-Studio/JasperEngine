@@ -549,7 +549,8 @@ Set `scene.ssaoDebug` to `true` to preview filtered visibility on Lit surfaces. 
 `Device` is the device the game runs on (`docs/device-tiers.md`):
 
 - the Device Tier it gets: `Device.tier` (a `DeviceTier`), `Device.gpuName`, `Device.tierReason`,
-  `Device.tierApplied` and `Device.tierForced` (the project's Forced Tier);
+  `Device.tierApplied` and `Device.tierForced` (the project's Forced Tier), known in `start` and later, not
+  in the first scene's `init`;
 - a graphics menu's choice: `Device.setTier(DeviceTier.Low)`, then `Device.resetTier()` to go back;
 - the platform's thermal state: `Device.thermalState` (a `ThermalState`) and the event
   `Device.onThermalStateChanged(state)`;
