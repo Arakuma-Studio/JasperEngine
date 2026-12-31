@@ -12,6 +12,8 @@
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Input.h>
 
 #include <functional>
@@ -184,6 +186,80 @@ TEST_F(ScriptEventTest, TheTargetIsReadableAfterAListenerDestroyedIt){
             }
         }
     }
+}
+
+// ... also when a script sets the value, outside of any event (a select and a slider wrote to their freed selves then)
+TEST_F(ScriptEventTest, AChangeListenerDestroysTheControlAScriptSets){
+    const char* const controls[] = {"<select id='c'><option value='1'>one</option><option value='2'>two</option></select>",
+                                    "<input id='c' type='range' min='0' max='10' value='1'/>"};
+    for (const char* control : controls){
+        for (const bool load : {false, true}){
+            SCOPED_TRACE(std::string(control).substr(0, 10) + (load ? ", load" : ", clear"));
+            UIElement list = document->getElementById("list");
+            list.setInnerHTML(control);
+            update();
+            UIElement c = document->getElementById("c");
+            ASSERT_TRUE(c.isValid());
+            int calls = 0;
+            c.addEventListener("change", [&](UIEvent&){
+                if (++calls > 1)
+                    return;
+                if (load) document->load("ecs/basic.rml");
+                else list.setInnerHTML("");
+            });
+            c.setValue("2");
+            EXPECT_EQ(calls, 1);
+            EXPECT_FALSE(c.isValid());
+            update();
+            ASSERT_TRUE(document->load(documentFile()));
+            update();
+        }
+    }
+}
+
+// ... and a select removed with its box open and without the focus (no blur closes it) still listened to the document's scrolling
+TEST_F(ScriptEventTest, AnOpenSelectIsRemoved){
+    for (const bool load : {false, true}){
+        SCOPED_TRACE(load ? "load" : "clear");
+        UIElement list = document->getElementById("list");
+        list.setInnerHTML("<select id='c'><option value='1'>one</option><option value='2'>two</option></select>");
+        update();
+        UIElement c = document->getElementById("c");
+        c.click();
+        update();
+        auto* select = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(context()->GetDocument(0)->GetElementById("c"));
+        ASSERT_NE(select, nullptr);
+        ASSERT_TRUE(select->IsSelectBoxVisible());
+        if (load) document->load("ecs/basic.rml");
+        else list.setInnerHTML("");
+        EXPECT_FALSE(c.isValid());
+        update();
+        if (!load)
+            document->getElementById("scroller").dispatchEvent("scroll");
+        ASSERT_TRUE(document->load(documentFile()));
+        update();
+    }
+}
+
+// ... and the gamepad key that moved the focus kept the element the focus came from
+TEST_F(ScriptEventTest, ABlurListenerOfAGamepadKeyLoadsAnotherDocument){
+    UIElement btn = document->getElementById("btn");
+    btn.setStyle("tab-index", "auto");
+    btn.setStyle("nav-down", "#moved");
+    document->getElementById("moved").setStyle("tab-index", "auto");
+    update();
+    btn.focus();
+    int calls = 0;
+    btn.addEventListener("blur", [&](UIEvent&){
+        if (++calls == 1)
+            document->load("ecs/basic.rml");
+    });
+    UIDocumentSystem& system = *scene().getSystem<UIDocumentSystem>();
+    EXPECT_TRUE(system.eventOnGamepadKeyDown(0, GamepadUIKey::DPAD_DOWN, false));
+    EXPECT_EQ(calls, 1);
+    EXPECT_FALSE(btn.isValid());
+    system.eventOnGamepadKeyUp(0, GamepadUIKey::DPAD_DOWN);
+    update();
 }
 
 // ... and the wheel has nothing to scroll then
