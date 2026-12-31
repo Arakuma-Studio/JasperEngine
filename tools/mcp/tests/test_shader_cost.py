@@ -217,7 +217,7 @@ async def test_the_variants_are_the_phones(ed: Editor):
         lit = [row for row in data["shaders"] if any(user["id"] == made["Block"] for user in row.get("used_by", []))]
         ed.check(len(lit) == 1 and lit[0]["screen_percent"] > 0, f"{tier}: this computer's pixels are the phone's variant's: {lit}")
         if tier == "low":
-            ed.check("ssao" in data["passes_not_drawn"] and data["render_scale"] == 0.5, f"what a Low device does without: {data}")
+            ed.check("ssao" in data.get("passes_not_drawn", []) and data.get("render_scale") == 0.5, f"what a Low device does without: {data}")
     ed.check(set(stopped["low"]) != set(stopped["medium"]), "a Low device has other variants")
 
     reply = await ed.call_raw("analyze_shader", {"scene": scene, "limit": 1})
