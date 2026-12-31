@@ -83,12 +83,13 @@ def play(words):
     if flag("unplug_at") and len(played) == int(open(os.path.join(state, "unplug_at")).read()):
         open(os.path.join(state, "unplugged"), "w").close()
         sys.exit(1)
-    if "--profile-capture" in words:
+    if "--profile-capture" in words and not flag("no_capture"):
         ms = [5.0, 4.0][version]
         frames = [{"index": i, "gpuMs": ms + 1} for i in range(int(option("--profile-frames")))]
         passes = [{"frame": f["index"], "label": "camera", "gpuMs": ms + 0.05 * math.sin(f["index"]), "valid": True} for f in frames]
         name = os.path.basename(option("--profile-capture"))
         json.dump({"traceEvents": [], "jasper": {"version": 1, "frames": frames, "passes": passes}}, open(os.path.join(APP, "files", name), "w"))
+        say("Profiler capture started: %d frames" % len(frames))
         say("Profiler capture written: " + option("--profile-capture"))
     name = os.path.basename(option("--screenshot"))
     shutil.copy(os.path.join(state, "hidden.png" if version == 2 else "shown.png"), os.path.join(APP, "files", name))
@@ -613,6 +614,16 @@ async def test_shader_versions_on_the_phone(ed: Editor):
     ed.check("faster_on_device" in why(kept), f"{kept['reasons']}")
     ed.check_eq(on_the_phone(), built, "the phone has the build's own files again")
     ed.check(not list((ADB_DIR / "app" / "files").glob("je-compare*")) and not (ADB_DIR / "device_args").exists(), "and nothing of the comparison")
+
+    # a player that plays the replay and never records (what a real one did): it says so instead of waiting
+    played.unlink()
+    (ADB_DIR / "no_capture").touch()
+    try:
+        silent = await compare(ed, **asked, view="none")
+    finally:
+        (ADB_DIR / "no_capture").unlink()
+    ed.check_in("did not record its frames", silent["device"]["error"])
+    ed.check_eq((len(json.loads(played.read_text())), on_the_phone()), (1, built), "one run, and the build's own files again")
 
     # the cable comes out in the third run: nothing was compared, and the answer says what the phone has and how to undo it
     unplug = ADB_DIR / "unplug_at"

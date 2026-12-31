@@ -79,7 +79,8 @@ namespace {
 }
 
 json toJson(const DeviceCompareReport& report) {
-    json data = {{"id", report.id}, {"name", report.name}};
+    json data = {{"name", report.name}};
+    if (!report.id.empty()) data["id"] = report.id;   // none: what was asked for is no phone it can use
     if (!report.gpu.empty())
         data["gpu"] = {{"name", report.gpu}, {"core", report.core.empty() ? json(nullptr) : json(report.core)}, {"tier", report.tier.empty() ? json(nullptr) : json(report.tier)}};
     if (!report.left.empty()) data["left_on_device"] = report.left;
@@ -493,7 +494,7 @@ namespace {
             if (!watch->picture || (timed && !watch->captured)) {
                 if (away) error = device.name + " was disconnected";
                 else if (ended) error = "the game was stopped on " + device.name + " before its replay ended";
-                else if (state->ready && !watch->replay) error = "the player on " + device.name + " did not take the replay: its Android player runtime is older than this editor. Update it, then " + plan.buildCall();
+                else if ((state->ready && !watch->replay) || watch->withoutFrames()) error = "the player on " + device.name + (watch->replay ? " did not record its frames" : " did not take the replay") + ": its Android player runtime is older than this editor. Update it, then " + plan.buildCall();
                 else error = "the replay did not end on " + device.name + " in time" + std::string(state->ready ? "" : ": the game never got ready");
                 return false;
             }
@@ -551,7 +552,7 @@ namespace {
             std::mutex mutex;
             std::string basename;
             bool timed = false;
-            bool replay = false, captured = false, picture = false, hot = false;
+            bool replay = false, capturing = false, captured = false, picture = false, hot = false;
             std::string shaderProblem, failed;
 
             void read(const std::string& line) {
@@ -559,6 +560,7 @@ namespace {
                 const auto has = [&line](const char* text) { return line.find(text) != std::string::npos; };
                 if (shaderProblem.empty()) shaderProblem = shadercost::shaderProblem(line, basename);
                 if (has("[input] begin ")) replay = true;
+                else if (has("Profiler capture started: ")) capturing = true;
                 else if (has("Profiler capture written: ")) captured = true;
                 else if (has("Screenshot: ") && has(kPictureOnPhone)) picture = true;
                 else if (has("Thermal response: ") && !has("apply again")) hot = true;
@@ -566,9 +568,11 @@ namespace {
                                             (has("Screenshot ") && has(kPictureOnPhone) && (has(" failed: ") || has(" not taken: ")))))
                     failed = line;
             }
+            // the picture comes after the timed frames: a capture that has not begun by then never will (its mutex held)
+            bool withoutFrames() const { return timed && picture && !capturing && !captured; }
             bool over() {
                 std::lock_guard<std::mutex> lock(mutex);
-                return !shaderProblem.empty() || !failed.empty() || (picture && (captured || !timed));
+                return !shaderProblem.empty() || !failed.empty() || (picture && (captured || !timed)) || withoutFrames();
             }
         };
 
