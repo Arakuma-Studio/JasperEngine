@@ -174,6 +174,8 @@ frame, which has the Game view's whole resolution. Where the tier draws 3D at a 
 the UI and full-resolution passes then weigh more on the phone than their share says. It also names the
 passes the tier does not draw, which are not in the list; a pass only the phone draws is unknown.
 Voxel chunks and the live layers of Visual Effects are measured as this computer makes them.
+A stopped scene has only its own GameObjects: what scripts create and a child scene that is not open, such as
+a HUD, is in the list while Play runs.
 
 The same measurement for a script or an agent, by shader, GameObject or whole scene (its shaders, the
 largest share of the frame first):
