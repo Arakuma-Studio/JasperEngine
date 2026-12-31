@@ -4293,6 +4293,7 @@ MeshShaderEnvironment RenderSystem::getMeshShaderEnvironment() const{
     environment.bakedDepthTiles = bakedRuntime && bakedRuntime->hasDepthTiles();
     environment.shadows = hasShadows;
     environment.shadowsHQ = shadowHQVariants;
+    environment.shadowsLow = shadowLowVariants;
     environment.ibl = hasIBL;
     environment.reflectionProbes = hasReflectionProbes;
     environment.fog = hasFog;
@@ -5432,6 +5433,9 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
     // the High and Ultra shadow filters (S10): only a variant receiving shadows has them
     if (environment.shadowsHQ && p_receiveShadows)
         variant.properties |= ShaderPool::getShadowsHQProperty();
+    // the Low tier's lookup alone, the same picture on that tier
+    else if (environment.shadowsLow && p_receiveShadows)
+        variant.properties |= ShaderPool::getShadowsLowProperty();
     // S57's lighting (the OIT bit is the OIT render's own variant, loadSubmeshOit)
     if (p_tiledLights)
         variant.properties |= ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS);
@@ -12436,7 +12440,7 @@ ShaderRender* RenderSystem::prepareViewVariant(Entity entity, unsigned int subme
     if (!submesh.shader || !submesh.shader->isCreated())
         return nullptr;
     // the variant the submesh draws with, viewed (a fade's dither is no part of the view)
-    const uint64_t properties = (submesh.shaderProperties & ~(ShaderPool::getMaterialChannelViewMask() | ShaderPool::getLodFadeProperty())) |
+    const uint64_t properties = (submesh.shaderProperties & ~(ShaderPool::getEditorViewMask() | ShaderPool::getLodFadeProperty())) |
                                 viewProperties;
     ViewVariant& view = viewVariants[((uint64_t)entity << 8) | submeshIndex];
     // made for another variant (a reload, another mode or channel, an entity id used again): it goes

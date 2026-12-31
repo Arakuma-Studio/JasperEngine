@@ -18,6 +18,7 @@
 #include "export/AssetStripping.h"
 #include "export/ExportFiles.h"
 
+#include <array>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -31,6 +32,7 @@
 #include "jobs/JobSystem.h"
 #include "io/ScopedFileLock.h"
 #include "project/ProjectSettingsTypes.h"
+#include "render/shadow/ShadowTiers.h"
 
 #include <memory>
 
@@ -451,6 +453,8 @@ namespace jasperengine::editor {
         // a scene or a script of the build asks for High shadows itself (resolveShaderKeys): the High
         // filters' variants are cooked for every backend, and game.json says so
         bool highShadowsAsked = false;
+        // the shadow tiers the game can reach on each platform (a bit per ShadowTier; 0: not known)
+        std::array<uint32_t, ShadowTiers::PLATFORM_COUNT> shadowTiersReached{};
         // content-bundles: what this cook ships when bundles are made (a bundle export, the files of
         // a bundle a player build embeds, the bundles a player build ships): every stage honours it
         // (strippingPlan, shippedScenes, the cooked prefabs, the String Tables, the
@@ -701,6 +705,9 @@ namespace jasperengine::editor {
         void waitForDrawnScenes();
         void resolveShaderKeys();
         std::vector<int> terrainExportPlatforms() const;
+        // Whether a shadowed Lit variant is one no platform of the build can draw with on a backend: the
+        // Low tier's ('Lim'), or the general one. listed: the build's list has a variant
+        bool leavesOutShadowVariant(uint64_t properties, ShaderBackend backend, const std::function<bool(uint64_t)>& listed) const;
         bool filteredShaderWarmup(std::string& list);
 
         fs::path getExportProjectRoot() const;

@@ -7168,7 +7168,10 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     // v86: the built-in Lit's programs without the code of the Scene view's shadow debug views and baked
     //      Draw Modes (SHADING_VIEWS, a view variant of their own), under their existing keys; an older cache draws
     //      the same at a higher cost.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v86";
+    // v89: the shadowed Lit programs read the shadows before the material, under their existing keys; the
+    //      editor's views are one number in MESH bits 56-59, and bit 63 is the Low shadow tier ('Lim').
+    //      (v87 and v88 are other changes')
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v89";
 }
 
 void editor::App::pushTabNotificationStyle(){

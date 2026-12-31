@@ -412,6 +412,7 @@ void addMeshPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, con
     // a terrain is never deformed (its variant keeps the bit inert)
     if ((prop & shaderPropertyBit(32)) && !(prop & shaderPropertyBit(17))) defs.push_back({"HAS_LATTICE", "1"}); // 'Ltc'
     if (prop & shaderPropertyBit(33)) defs.push_back({"USE_SHADOWS_HQ", "1"});         // 'Shq' (S10; bit 5 is 'Sto')
+    else if (prop & ShaderPool::getShadowsLowProperty()) defs.push_back({"USE_SHADOWS_LOW", "1"}); // 'Lim'
     // includes/vat.glsl: Bones mode ('Vab') wins when a key has both
     if (vat) defs.push_back({"HAS_VAT", "1"});                                              // 'Vat', 'Vab'
     if (vat && (prop & ShaderPool::getVatProperty(ShaderType::MESH, true))) defs.push_back({"HAS_VAT_BONES", "1"}); // 'Vab'
@@ -439,19 +440,15 @@ void addMeshPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, con
     if (prop & ShaderPool::getSpriteBatchProperty(ShaderType::MESH, ShaderPool::SpriteBatchInput::FRAME_RECT)) defs.push_back({"HAS_FRAME_RECT", "1"}); // 'Sfr'
     if (prop & ShaderPool::getTileClampProperty()) defs.push_back({"TILE_CLAMP_FRAME", "1"}); // 'Tcl'
     if (prop & ShaderPool::getSpriteBatchProperty(ShaderType::MESH, ShaderPool::SpriteBatchInput::SNAP_PIVOT)) defs.push_back({"HAS_SNAP_PIVOT", "1"}); // 'Spv'
-    // V1 R102: the Vertex Color Draw Mode's view of the variant ('Vcv', 'Vcs', 'Vk1', 'Vk2'; its
-    // main is wrapped, prepareVariantArgs): -1 the colour, 0-3 one channel (R, G, B, A). With
-    // 'Mcv' the same bits are the material channel view's
-    if ((prop & ShaderPool::getVertexColorViewProperties(0)) && !(prop & shaderPropertyBit(63))) {
+    // V1 R102: the Vertex Color Draw Mode's view of the variant (its main is wrapped,
+    // prepareVariantArgs): -1 the colour, 0-3 one channel (R, G, B, A)
+    if (const int view = ShaderPool::getVertexColorView(prop); view >= 0) {
         defs.push_back({"VERTEX_COLOR_VIEW", "1"});
-        int channel = -1;
-        if (prop & shaderPropertyBit(57))
-            channel = ((prop & shaderPropertyBit(58)) ? 1 : 0) + ((prop & shaderPropertyBit(59)) ? 2 : 0);
-        defs.push_back({"VERTEX_COLOR_VIEW_CHANNEL", std::to_string(channel)});
+        defs.push_back({"VERTEX_COLOR_VIEW_CHANNEL", std::to_string(view - 1)});
     }
 #ifdef JE_VIEW_DRAW_MODES
-    // scene-rendering-controls R29: the material channel Draw Modes' view ('Mcv', its channel in
-    // 56-59; its main is wrapped, prepareVariantArgs): 0 Unlit .. 8 Validate Albedo
+    // scene-rendering-controls R29: the material channel Draw Modes' view (its main is
+    // wrapped, prepareVariantArgs): 0 Unlit .. 8 Validate Albedo
     if (ShaderPool::getMaterialChannel(prop) >= 0)
         defs.push_back({"MATERIAL_CHANNEL_VIEW", std::to_string(ShaderPool::getMaterialChannel(prop))});
     // the shadow debug views and the baked lighting Draw Modes, of the editor alone
@@ -1683,7 +1680,7 @@ bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShader
     // the fragment stage draws that colour, its own main left behind a test no fragment passes,
     // so the view variant keeps every block, texture and sampler of its base at the same slots
     // (the draw keeps the base's bindings, RenderSystem::sameLodFadeBindings)
-    if (shaderType == ShaderType::MESH && (properties & ShaderPool::getVertexColorViewProperties(0)) && !(properties & shaderPropertyBit(63))){
+    if (shaderType == ShaderType::MESH && ShaderPool::getVertexColorView(properties) >= 0){
         if (properties & ShaderPool::getLightingProperty(ShaderPool::LightingFeature::OIT)){
             error = "The Vertex Color Draw Mode has no Order Independent transparency variant";
             return false;

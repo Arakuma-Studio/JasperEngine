@@ -9,6 +9,7 @@
 
 #include "pool/ShaderPool.h"
 
+#include <algorithm>
 #include <set>
 #include <string>
 #include <vector>
@@ -26,18 +27,22 @@ namespace {
         return mask;
     }
 
-    // MESH: Lpt Bk1 Bk2 (S105: the baked lighting, bound by reflection) Lst (S78: the smooth 2D light
+    // MESH: Lim (the general variant draws the Low shadow tier the same) Lpt Bk1 Bk2 (S105: the baked lighting, bound by reflection) Lst (S78: the smooth 2D light
     // reads the same block) Wwk Wex Dlo (draw-perf: the general Lit draws a directional-only scene the
     // same) Sao Fog S2d Shw Mir Ibl Nmp Tan Uv2 Uv1
-    const uint64_t meshDroppable = shaderFallbackBits({62, 60, 61, 55, 43, 42, 44, 21, 12, 23, 4, 20, 19, 7, 8, 2, 1});
+    const uint64_t meshDroppable = shaderFallbackBits({63, 62, 60, 61, 55, 43, 42, 44, 21, 12, 23, 4, 20, 19, 7, 8, 2, 1});
     // DEPTH: Ams Tex; GBUFFER: Occ Uv2 Mrt Bct
     const uint64_t depthDroppable = shaderFallbackBits({7, 0});
     const uint64_t gbufferDroppable = shaderFallbackBits({16, 17, 8, 0});
 
     // every candidate a subset of properties, the bits outside droppable kept, none repeated,
-    // one per non-empty subset of the droppable bits present
-    void expectWellFormed(ShaderType type, uint64_t properties, uint64_t droppable) {
-        const std::vector<uint64_t> candidates = ShaderPool::getFallbackProperties(type, properties);
+    // one per non-empty subset of the droppable bits present; `low`: with the Low shadow tier's own
+    // variant among them, which alone adds a bit
+    void expectWellFormed(ShaderType type, uint64_t properties, uint64_t droppable, bool low = false) {
+        std::vector<uint64_t> candidates = ShaderPool::getFallbackProperties(type, properties);
+        EXPECT_EQ(std::count(candidates.begin(), candidates.end(), properties | ShaderPool::getShadowsLowProperty()), low ? 1 : 0);
+        if (low)
+            candidates.erase(std::remove(candidates.begin(), candidates.end(), properties | ShaderPool::getShadowsLowProperty()), candidates.end());
         std::set<uint64_t> seen;
         for (uint64_t candidate : candidates) {
             EXPECT_EQ(candidate & ~properties, 0u) << std::hex << candidate;
@@ -70,18 +75,20 @@ TEST(ShaderFallback, NearestFirstInTheGiveUpOrder) {
     // Uv1 Puc Shw Nor Fog Ibl
     const uint64_t properties = shaderFallbackBits({1, 3, 4, 6, 12, 19});
     const std::vector<uint64_t> candidates = ShaderPool::getFallbackProperties(ShaderType::MESH, properties);
-    ASSERT_EQ(candidates.size(), 15u);
+    ASSERT_EQ(candidates.size(), 16u);
+    // nothing given up but the Medium shadow tier's softer edge: the Low tier's own variant
+    EXPECT_EQ(candidates[0], properties | shaderFallbackBits({63}));
     // one feature: Fog, Shw, Ibl, Uv1
-    EXPECT_EQ(candidates[0], properties & ~shaderFallbackBits({12}));
-    EXPECT_EQ(candidates[1], properties & ~shaderFallbackBits({4}));
-    EXPECT_EQ(candidates[2], properties & ~shaderFallbackBits({19}));
-    EXPECT_EQ(candidates[3], properties & ~shaderFallbackBits({1}));
+    EXPECT_EQ(candidates[1], properties & ~shaderFallbackBits({12}));
+    EXPECT_EQ(candidates[2], properties & ~shaderFallbackBits({4}));
+    EXPECT_EQ(candidates[3], properties & ~shaderFallbackBits({19}));
+    EXPECT_EQ(candidates[4], properties & ~shaderFallbackBits({1}));
     // then two, the earlier ones first: Fog+Shw
-    EXPECT_EQ(candidates[4], properties & ~shaderFallbackBits({12, 4}));
+    EXPECT_EQ(candidates[5], properties & ~shaderFallbackBits({12, 4}));
     // and last all of them
     EXPECT_EQ(candidates.back(), shaderFallbackBits({3, 6}));
-    EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::MESH, candidates[0]), "mesh_Uv1PucShwNorIbl");
-    expectWellFormed(ShaderType::MESH, properties, meshDroppable);
+    EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::MESH, candidates[1]), "mesh_Uv1PucShwNorIbl");
+    expectWellFormed(ShaderType::MESH, properties, meshDroppable, true);
 }
 
 TEST(ShaderFallback, LayoutBitsAreNeverDropped) {

@@ -103,14 +103,23 @@ namespace {
 
 // The Scene view's own bits are not what a phone runs
 TEST_F(ShaderCostTargets, PhoneVariant) {
-    ShaderKey key = ShaderPool::getShaderKey(ShaderType::MESH, kTexture | ShaderPool::getVertexColorViewMask() | ShaderPool::getMaterialChannelViewMask() |
+    ShaderKey key = ShaderPool::getShaderKey(ShaderType::MESH, kTexture | ShaderPool::getEditorViewMask() |
                                                                    ShaderPool::getShadowsHQProperty());
     const uint64_t left = ShaderPool::getPropertiesFromKey(phoneVariant(key));
     const bool highFilters = ShadowTiers::cooksHighFilters(static_cast<int>(ShaderBackend::GLES3));
     EXPECT_EQ(left, kTexture | (highFilters ? ShaderPool::getShadowsHQProperty() : 0));
     // the same bits mean something else in another shader
-    key = ShaderPool::getShaderKey(ShaderType::UI, ShaderPool::getVertexColorViewMask());
+    key = ShaderPool::getShaderKey(ShaderType::UI, ShaderPool::getEditorViewMask());
     EXPECT_EQ(phoneVariant(key), key);
+    // (3 'Puc', 4 'Shw', 6 'Nor') an Android phone's shadows are Low by default, with a variant of their own
+    if (!highFilters) {
+        const uint64_t shadowed = kTexture | shaderPropertyBit(3) | shaderPropertyBit(4) | shaderPropertyBit(6);
+        const ShaderKey desktop = ShaderPool::getShaderKey(ShaderType::MESH, shadowed | ShaderPool::getShadowsHQProperty());
+        EXPECT_EQ(ShaderPool::getPropertiesFromKey(phoneVariant(desktop)), shadowed | ShaderPool::getShadowsLowProperty());
+        ShadowTiers::setPlatformTier(static_cast<int>(Platform::Android), ShadowTier::MEDIUM);
+        EXPECT_EQ(ShaderPool::getPropertiesFromKey(phoneVariant(desktop)), shadowed);
+        ShadowTiers::setPlatformTier(static_cast<int>(Platform::Android), ShadowTier::LOW);
+    }
 }
 
 TEST_F(ShaderCostTargets, EntityListsWhatItDraws) {

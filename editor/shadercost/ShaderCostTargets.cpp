@@ -220,8 +220,14 @@ const char* sourceName(ShaderSource source) {
 
 ShaderKey phoneVariant(ShaderKey key) {
     if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH) return key;
-    key.properties &= ~(ShaderPool::getVertexColorViewMask() | ShaderPool::getMaterialChannelViewMask());
+    key.properties &= ~ShaderPool::getEditorViewMask();
     if (!ShadowTiers::cooksHighFilters(static_cast<int>(ShaderBackend::GLES3))) key.properties &= ~ShaderPool::getShadowsHQProperty();
+    // a phone at the Low shadow tier draws with that tier's own variant ('Shw')
+    if (key.properties & shaderPropertyBit(4)) {
+        const uint64_t low = ShaderPool::getShadowsLowProperty();
+        const bool android = ShadowTiers::getPlatformTier(static_cast<int>(Platform::Android)) == ShadowTier::LOW;
+        if (!(key.properties & ShaderPool::getShadowsHQProperty())) key.properties = android ? key.properties | low : key.properties & ~low;
+    }
     return key;
 }
 

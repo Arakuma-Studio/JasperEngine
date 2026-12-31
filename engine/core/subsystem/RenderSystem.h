@@ -519,6 +519,7 @@ namespace jasperengine{
 		int lightCapacity = 8;          // per-object lights tier (RenderSystem::getLightCapacity)
 		bool shadows = false;           // a light casts shadows
 		bool shadowsHQ = false;         // the shadow tier filters with the High filters ('Shq' variants)
+		bool shadowsLow = false;        // the shadow tier is Low ('Lim' variants; never with shadowsHQ)
 		bool ibl = false;               // the skybox's environment maps are ready
 		bool reflectionProbes = false;
 		bool fog = false;
@@ -2035,6 +2036,8 @@ namespace jasperengine{
 		bool shadowHardOnly = false;
 		// the mesh variants receiving shadows have the High filters (MeshShaderEnvironment::shadowsHQ)
 		bool shadowHQVariants = false;
+		// ... or the Low tier's lookup alone (MeshShaderEnvironment::shadowsLow)
+		bool shadowLowVariants = false;
 		// the requested tier was capped by the shaders this build cooked (warned once)
 		bool shadowTierCapWarned = false;
 		// the shadow cache's copy and clear program (and the atlas debug view's)
@@ -3647,8 +3650,8 @@ namespace jasperengine{
 		static bool readSubmeshLodSource(MeshComponent& mesh, unsigned int submeshIndex, MeshLodSource& source);
 	private:
 		void releaseSubmeshLodFade(Submesh& submesh);
-		// a Draw Mode's view variant of a drawn submesh (the Vertex Color mode's MESH 'Vcv', V1 R102,
-		// D8; the material channel modes' 'Mcv', scene-rendering-controls R29), on its properties and
+		// a Draw Mode's view variant of a drawn submesh (the Vertex Color mode's V1 R102,
+		// D8; the material channel modes', scene-rendering-controls R29), on its properties and
 		// shader, made while the mode draws it and checked against its base variant's bindings; null
 		// while it is not ready, or when it cannot be made (the submesh then draws shaded)
 		struct ViewVariant{

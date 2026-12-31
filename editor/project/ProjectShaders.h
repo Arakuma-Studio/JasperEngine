@@ -95,6 +95,8 @@ namespace jasperengine::editor{
         // platform's tier (Quality Auto): its build carries the High filters for every backend.
         // During an export, once the scenes have been loaded (Exporter::resolveShaderKeys)
         bool buildAsksForHighShadows() const;
+        // every shadow quality the build's scenes and scripts can set (a bit per ShadowQuality)
+        uint32_t buildShadowQualities() const;
         // a project script sets the scene's post-processing (both states of its colour variant bit ship)
         bool scriptsSetPostProcessing() const;
         // the PostProcessingSettings switches project scripts name (ShaderVariantCollector::
