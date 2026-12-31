@@ -325,6 +325,7 @@ static void printMainUsage(const std::string& commandName) {
         << "  " << commandName << " players list|install|download|remove  The prebuilt player runtimes.\n"
         << "  " << commandName << " bundle info|check|create-key  Content bundles: a file's contents and signature, what a set resolves to, the key.\n"
         << "  " << commandName << " toolchains list|install|remove  The toolchains native builds need (Android, emsdk, Linux, Visual Studio, Xcode).\n"
+        << "  " << commandName << " shader-cost setup        Whether shader costs work here, and how to install Arm's Mali Offline Compiler.\n"
         << "  " << commandName << " publish <action>         Prepare, verify and ship releases (Steam, Steam Deck).\n"
         << "  " << commandName << " reflect --emit-runtime-fields <file>  The cooked scenes' field tables (engine development).\n"
         << "  " << commandName << " shaders [options]        Generate shaders.\n"
@@ -3439,6 +3440,7 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
         // process or the next script
         const std::vector<std::string> engineGlobals = ProjectChecks::engineLuaGlobals();
         const fs::path luaRoot = ProjectChecks::luaRootFromProjectFile(root);
+        const uint8_t targetPlatforms = ProjectChecks::targetPlatformsFromProjectFile(root);
         size_t count = 0;
         // the scenes and prefabs, as text: an editor script attached to a GameObject is a mistake
         std::vector<std::pair<std::string, std::string>> documents;
@@ -3468,7 +3470,7 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
             // a game test file declares its cases with the Test API run_tests binds (#972)
             const fs::path testRoot = ProjectChecks::gameTestRootOf(root, file);
             const std::string rel = ProjectChecks::projectRelative(root, file);
-            const ProjectChecks::LuaScriptCheck check = testRoot.empty() ? ProjectChecks::checkLuaScript(code, rel, L)
+            const ProjectChecks::LuaScriptCheck check = testRoot.empty() ? ProjectChecks::checkLuaScript(code, rel, L, targetPlatforms)
                                                                          : ProjectChecks::checkGameTestScript(code, rel, L, testRoot);
             ProjectChecks::closeIsolatedLuaState(L);
             run.findings.insert(run.findings.end(), check.findings.begin(), check.findings.end());

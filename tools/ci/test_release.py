@@ -8,6 +8,8 @@ stable and toolchain releases stay, and the version, channel and commit checks.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import shutil
 import subprocess
@@ -115,6 +117,33 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("macos-universal.dmg", p.stderr)
         self.assertNotIn(VERSION, self.releases())
+
+    def test_an_archive_that_is_not_the_recorded_one_publishes_nothing(self):
+        # the editors were built with the recorded hashes, and refuse any other archive
+        player = f"jasperengine-player-linux-x64-glcore-release-{VERSION}.zip"
+        library = f"jasperengine-enginelib-linux-x64-glcore-release-{VERSION}.zip"
+        (self.assets / library).write_text("library")
+        (self.assets / library.replace(".zip", "-symbols.zip")).write_text("not installed, so not recorded")
+
+        def record(kind: str, name: str, text: str) -> dict:
+            return {"file": name, "kind": kind, "id": "linux-x64-glcore-release", "version": VERSION,
+                    "sha256": hashlib.sha256(text.encode()).hexdigest(), "bytes": len(text)}
+
+        good = [record("player", player, "player"), record("enginelib", library, "library")]
+        records = self.tmp / "records"
+        records.mkdir()
+        for archives, said in (([good[0]], f"{library}: its player job recorded no hash"),
+                               ([good[0], record("enginelib", library, "another")], f"{library}: sha256 "),
+                               ([*good, dict(good[0], id="gone", file=f"jasperengine-player-gone-{VERSION}.zip")],
+                                f"jasperengine-player-gone-{VERSION}.zip: recorded, but not among the release's files"),
+                               (None, "recorded no hash"), (good, "")):
+            (records / "linux.json").unlink(missing_ok=True)
+            if archives:
+                (records / "linux.json").write_text(json.dumps({"format": 1, "archives": archives}))
+            p = self.run_script("publish", "nightly", VERSION, COMMIT, str(self.assets), ARCHIVE_RECORDS=str(records))
+            self.assertEqual(p.returncode, 1 if said else 0, p.stdout + p.stderr)
+            self.assertIn(said, p.stderr)
+            self.assertEqual(VERSION in self.releases(), not said)
 
     def test_a_dry_run_leaves_a_draft_of_its_own(self):
         # (its own tag: dry runs of two branches, and that night's nightly, shared nightly-<today>, and the

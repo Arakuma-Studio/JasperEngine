@@ -74,6 +74,41 @@ TEST(TerrainTileFormat, RoundTrip) {
     EXPECT_EQ(overviewOnly.overviewColour, tile->overviewColour);
 }
 
+// With no workers the main thread decodes: no step may be the whole tile
+TEST(TerrainTileFormat, DecodesASectionAtATime) {
+    const WorldLattice lattice = smallLattice(128, 1.0f);
+    const auto tile = fullTile(lattice, TileCoord(2, 5));
+    std::vector<uint8_t> bytes;
+    ASSERT_TRUE(encodeTile(*tile, zstdCodec(), TileEncodeOptions{}, bytes));
+    int unpacked = 0, steps = 0;
+    TileCodec counting = zstdCodec();
+    const auto decompress = counting.decompress;
+    counting.decompress = [&](std::span<const uint8_t> in, std::span<uint8_t> out) { unpacked++; return decompress(in, out); };
+    WorldTile back;
+    TileDecoder decoder(bytes, counting, back);
+    while (!decoder.done()) {
+        const int before = unpacked;
+        ASSERT_EQ(decoder.step(), TileError::None);
+        EXPECT_LE(unpacked - before, 1);
+        ASSERT_LT(++steps, 100);
+    }
+    EXPECT_GT(unpacked, 4);
+    expectSameTile(*tile, back);
+
+    // a damaged section is this step's error, as decodeTile's
+    TileHeader header;
+    ASSERT_EQ(parseTileHeader(bytes, header), TileError::None);
+    bytes[static_cast<size_t>(header.sections.back().offset) + 4] ^= 0xff;
+    WorldTile bad;
+    const TileError whole = decodeTile(bytes, zstdCodec(), bad);
+    ASSERT_NE(whole, TileError::None);
+    WorldTile stepped;
+    TileDecoder again(bytes, zstdCodec(), stepped);
+    TileError error = TileError::None;
+    while (!again.done() && error == TileError::None) error = again.step();
+    EXPECT_EQ(error, whole);
+}
+
 TEST(TerrainTileFormat, DeterministicBytes) {
     const WorldLattice lattice = smallLattice(256, 1.0f);
     std::vector<uint8_t> first, second;

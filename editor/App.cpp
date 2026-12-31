@@ -190,11 +190,13 @@
 #include "model/ModelCookQueue.h"
 #include "model/FbxImportQueue.h"
 #include "pixelart/aseprite/AsepriteEditorHooks.h"
+#include "shadercost/ShaderCostService.h"
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "pixelart/cleanup/CleanupSession.h"
 
 #include "util/CrashHandler.h"
 #include "util/EditorDiagnostics.h"
+#include "util/TextEncoding.h"
 #include "util/UpdateCheck.h"
 #include "diag/HangWatchdog.h"
 #include "util/FileDialogs.h"
@@ -245,6 +247,9 @@
 #include "unity/UnityParticleImport.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
+#include "ProjectNotices.h"
+#include "settings/SettingsRegistry.h"
+#include "settings/SettingsSearch.h"
 #include "project/ProjectCook.h"
 #include "project/ProjectShaders.h"
 #include "organisation/AssetLabels.h"
@@ -2261,6 +2266,26 @@ void editor::App::showUpdateNotice(){
     });
 }
 
+void editor::App::showProjectNotice(){
+    if (dataSafetyDialogs.isShowing()) return;
+    ProjectNotices& notices = project.getNotices();
+    const std::vector<const ProjectNotice*> unanswered = notices.unanswered(project);
+    if (unanswered.empty()) return;
+    const ProjectNotice& notice = *unanswered.front();
+    // the next one takes its place once it is answered
+    const std::string text = unanswered.size() == 1 ? notice.text : "(1 of " + std::to_string(unanswered.size()) + ") " + notice.text;
+    drawNotice("##ProjectNotice", ImVec4(0.36f, 0.27f, 0.08f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION, Theme::Colors::WarningText, text, {
+        {notice.button.c_str(), notice.details, [this, &notices, &notice]() { notices.restore(project, notice.id); }},
+        {"Show Setting", "", [this, &notice]() {
+            const SettingRow* row = SettingsRegistry::get().find(notice.setting);
+            if (!row) return;
+            projectSettingsWindow.open(&project, row->page.c_str());
+            settingsui::requestReveal(notice.setting);
+        }},
+        {"Dismiss", "Not shown to you again; whoever else works on the project still sees it", [this, &notices, &notice]() { notices.dismiss(project, notice.id); }}
+    });
+}
+
 void editor::App::showHangToast(){
     const std::optional<EditorDiagnostics::Toast> toast = EditorDiagnostics::activeToast();
     if (!toast) return;
@@ -3511,6 +3536,7 @@ void editor::App::show(){
         showCrashNotice();
         updates::Checker::get().update();
         showUpdateNotice();
+        showProjectNotice();
         mainToolbar->show();
         showFooter();
         showHangToast();
@@ -4274,6 +4300,10 @@ void editor::App::applyPlayViewSize() {
     Platform::setSizes(gameWindow->getRenderWidth(), gameWindow->getRenderHeight());
 }
 
+DeviceSimulation editor::App::getDeviceSimulation() const {
+    return gameWindow ? gameWindow->getDeviceSimulation() : DeviceSimulation();
+}
+
 void editor::App::setupRecorder() {
     recorder::Host host;
     auto playScene = [this]() -> SceneProject* { return project.getScene(project.getPlaySessionSceneId()); };
@@ -4531,6 +4561,7 @@ void editor::App::updateHubCreation() {
             std::error_code ec;
             if (!done.info.startScene.empty() && std::filesystem::exists(start, ec)) project.openScene(start);
             AppSettings::addToRecentProjects(done.dir, true, done.name);
+            gameWindow->startNewProject();
             projectHub.close();
             hubOverTemp = false;
         });
@@ -4620,6 +4651,7 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
     // --create: File > New Project + Save Project without the dialogs
     if (project.createProjectAt(options.createDir, options.createName, &error)) {
         std::fprintf(stderr, "[mcp] created project %s at %s\n", project.getName().c_str(), options.createDir.string().c_str());
+        gameWindow->startNewProject();
         return true;
     }
     std::fprintf(stderr, "[mcp] project_unavailable: could not create the project at %s: %s\n",
@@ -4627,10 +4659,10 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
     return false;
 }
 
-void editor::App::quitWithoutPrompts(const std::string& reason, bool keepBackupsOfUnsaved) {
+void editor::App::quitWithoutPrompts(const std::string& reason, bool bySignal) {
     // the MCP calls still waiting when the server stops say why (#706)
     mcp::McpServer::get().setShutdownReason(reason);
-    stoppedBySignal = keepBackupsOfUnsaved;
+    stoppedBySignal = bySignal;
     // Nothing is saved for the agent: report what is left unsaved instead
     std::vector<std::string> unsaved;
     for (const SceneProject& sceneProject : project.getScenes()) {
@@ -4644,15 +4676,62 @@ void editor::App::quitWithoutPrompts(const std::string& reason, bool keepBackups
         for (const std::string& item : unsaved) list += (list.empty() ? "" : ", ") + item;
         std::fprintf(stderr, "[mcp] %s: closing with UNSAVED changes (not saved): %s\n", reason.c_str(), list.c_str());
         Out::warning("%s: closing with unsaved changes: %s", reason.c_str(), list.c_str());
-        keepSessionBackups = keepBackupsOfUnsaved;
     } else {
         std::fprintf(stderr, "[mcp] %s: closing the editor\n", reason.c_str());
     }
+    const Project::UnsavedWork work = backUpUnsavedWork();
+    if (!work.kept.empty() || !work.lost.empty()) std::fprintf(stderr, "[mcp] %s\n", unsavedWorkText(work).c_str());
     if (projectLoading) {
         Backend::closeWindow();
         return;
     }
     closeWindow();
+}
+
+editor::Project::UnsavedWork editor::App::backUpUnsavedWork() {
+    // (a project still loading has nothing of the user's yet)
+    if (projectLoading) return {};
+    Project::UnsavedWork work = project.backUpUnsavedWork();
+    if (codeEditor && codeEditor->hasUnsavedChanges()) work.lost.push_back("the files changed in the Code Editor");
+    if (spriteNormalsWindow && spriteNormalsWindow->hasUnsavedPaint()) work.lost.push_back("the Sprite Normal Map window's paint strokes");
+    keepSessionBackups = !work.kept.empty() || !work.lost.empty();
+    return work;
+}
+
+std::string editor::App::unsavedWorkText(const Project::UnsavedWork& work) {
+    const auto list = [](const std::vector<std::string>& names) {
+        std::string text;
+        for (const std::string& name : names) text += (text.empty() ? "" : ", ") + name;
+        return text;
+    };
+    std::string text = work.kept.empty() && work.lost.empty() ? "Everything was saved." : "";
+    if (!work.kept.empty()) text = "Unsaved changes were backed up: " + list(work.kept) + ". Open them again to recover the changes.";
+    if (!work.lost.empty()) text += (text.empty() ? "" : " ") + std::string("The last unsaved changes could not be backed up: ") + list(work.lost) + ".";
+    return text;
+}
+
+void editor::App::graphicsDeviceLost(const std::string& reason) {
+    const std::string saved = unsavedWorkText(backUpUnsavedWork());
+    stoppedBySignal = true;
+    const std::string text = "JasperEngine has to close because " + reason + " (the graphics driver restarted or the graphics card stopped answering).\n\n" + saved;
+    Log::error("%s", text.c_str());
+    std::fprintf(stderr, "[mcp] %s: closing the editor. %s\n", reason.c_str(), saved.c_str());
+    mcp::McpServer::get().setShutdownReason(reason);
+    EditorDiagnostics::endedBecause(reason);
+    Logger::flush();
+    TextEncoding::showErrorWithoutStderr(text);
+}
+
+void editor::App::systemSessionEnds() {
+    const Project::UnsavedWork work = backUpUnsavedWork();
+    if (work.kept.empty() && work.lost.empty()) {
+        // nothing for the next start to tell
+        EditorDiagnostics::end();
+    } else {
+        Log::print("The system session ends. %s", unsavedWorkText(work).c_str());
+        EditorDiagnostics::endedBecause("the system session ended");
+    }
+    Logger::flush();
 }
 
 bool editor::App::getOpenDialog(EditorDialogInfo& out) const {
@@ -4750,7 +4829,7 @@ void editor::App::requestProjectChange(std::function<void()> change) {
 
 void editor::App::beforeFrame() {
     // SIGTERM, SIGINT or SIGHUP: the clean exit, so the next start reports no unexpected close
-    // (#82); unsaved changes are not saved, their auto-saved copies are offered at the next open
+    // (#82); unsaved changes are not saved but backed up, which the next open offers
     if (const int stopSignal = EditorDiagnostics::takeStopSignal()) {
         quitWithoutPrompts(std::string(EditorDiagnostics::stopSignalName(stopSignal)) + " received", true);
         return;
@@ -4868,6 +4947,10 @@ void editor::App::engineRender(){
         SystemRender::executeQueue();
         return;
     }
+
+    // a camera's Field of View Axis: the editor's own canvas is the Scene view's; in Play the game's is
+    const float designWidth = (float)project.settings().getCanvasWidth(), designHeight = (float)project.settings().getCanvasHeight();
+    Engine::setDesignAspect(project.isAnyScenePlaying() || designHeight <= 0.0f ? 0.0f : designWidth / designHeight);
 
     // S27: the game frame the last editor frame drew, read back before this one updates
     recorder::RecorderSession::get().captureFrame();
@@ -5302,7 +5385,7 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
         sceneProject.scene->getSystem<RenderSystem>()->setPreviewAtmosphereQuality(gameWindow->getSettings().atmosphereQuality);
     // and with the Game view's simulated Device Tier, platform family and thermal state (Play
     // stop ends it: Engine::resetApplicationState)
-    Device::setSimulation(gameWindow->getDeviceSimulation());
+    project.applyDeviceSimulation(gameWindow->getDeviceSimulation());
 
     bool viewChanged = activateRunningGame(sceneProject);
 
@@ -7774,6 +7857,7 @@ void editor::App::closeWindow(){
 
     project.clearTrash();
 
+    shadercost::ShaderCostService::get().shutdown();   // it builds shaders
     editor::ShaderBuilder::requestShutdown();
     Backend::closeWindow();
 }

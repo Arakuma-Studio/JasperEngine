@@ -237,6 +237,79 @@ TEST(ActionStartOffset, ResumeAfterPauseKeepsTheTime) {
     EXPECT_FLOAT_EQ(tween.getTimeCount(), 0.25f) << "a restart is a new run: the offset again";
 }
 
+TEST(SpriteAnimationPause, ResumeGoesOnFromTheFrameItHolds) {
+    Scene scene;
+    const Entity target = createSpriteTarget(scene);
+    scene.getComponent<MeshComponent>(target).numSubmeshes = 1;
+    scene.getComponent<SpriteComponent>(target).sheet = AssetRef("hero.sheet");   // its frames are the shown ones
+    SpriteAnimation anim(&scene);
+    anim.setAnimation({4, 5, 6, 7}, {100, 100, 100, 100}, true);
+    anim.setTarget(target);
+    anim.start();
+    step(scene, 0.0);
+    step(scene, 0.25);
+    const SpriteAnimationComponent& spriteanim = scene.getComponent<SpriteAnimationComponent>(anim.getEntity());
+    ASSERT_EQ(spriteanim.frameIndex, 2);
+
+    anim.pause();
+    step(scene, 1.0);
+    EXPECT_EQ(spriteanim.frameIndex, 2);
+    anim.start();
+    step(scene, 0.0);
+    EXPECT_EQ(spriteanim.frameIndex, 2) << "a resume is no new run";
+    EXPECT_FLOAT_EQ(anim.getTimeCount(), 0.25f);
+    step(scene, 0.0625);
+    EXPECT_EQ(spriteanim.frameIndex, 3) << "the 50 ms its third frame had left";
+
+    // other frames given while paused: their first one shows at once
+    anim.pause();
+    step(scene, 0.0);
+    anim.setAnimation({8, 9}, {100, 100}, true);
+    anim.start();
+    step(scene, 0.0);
+    EXPECT_EQ(scene.getComponent<SpriteComponent>(target).frame, 8);
+    step(scene, 0.125);
+    ASSERT_EQ(spriteanim.frameIndex, 1);
+
+    anim.restart();
+    step(scene, 0.0);
+    EXPECT_EQ(spriteanim.frameIndex, 0) << "a restart is a new run";
+    anim.stop();
+    step(scene, 0.0);
+    anim.start();
+    step(scene, 0.0);
+    EXPECT_EQ(spriteanim.frameIndex, 0);
+}
+
+TEST(SpriteAnimationPause, RestartAndStopThenStartBeginAgain) {
+    Scene scene;
+    SpriteAnimation anim(&scene);
+    anim.setAnimation({4, 5, 6, 7}, {100, 100, 100, 100}, true);
+    anim.setTarget(createSpriteTarget(scene));
+    const SpriteAnimationComponent& spriteanim = scene.getComponent<SpriteAnimationComponent>(anim.getEntity());
+    for (const bool restart : {true, false}) {
+        SCOPED_TRACE(restart ? "restart()" : "stop() then start() in one frame");
+        anim.start();
+        step(scene, 0.0);
+        step(scene, 0.25);
+        anim.pause();
+        step(scene, 0.0);
+        ASSERT_EQ(spriteanim.frameIndex, 2);
+        if (restart) {
+            anim.restart();
+        } else {
+            anim.stop();
+            anim.start();
+        }
+        step(scene, 0.0);
+        EXPECT_TRUE(anim.isRunning());
+        EXPECT_EQ(spriteanim.frameIndex, 0);
+        EXPECT_FLOAT_EQ(anim.getTimeCount(), 0.0f);
+        anim.stop();
+        step(scene, 0.0);
+    }
+}
+
 TEST(ActionStartOffset, SpeedDoesNotScaleTheOffset) {
     Scene scene;
     Entity target = createTransformTarget(scene);

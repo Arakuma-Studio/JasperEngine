@@ -21,7 +21,7 @@ The design and acceptance record is `docs/specs/S02-build-ci-tests.md`.
 | Upgrade from origin/main | a game an origin/main editor made (`tools/test-projects/upgrade-from-main`) opened, migrated, played, exported for Linux and the web in this editor, against the old editor's transcripts ([upgrading-from-main.md](upgrading-from-main.md)) | `tools/build.sh linux`, then `tools/ci/upgrade_from_main/check.sh` (the editor part also in the MCP suite: `test_upgrade_from_main.py`) | `build/upgrade-from-main/check/report.md` |
 | Web gate | the web build in headless Chrome (WebGL2 on SwiftShader) | `tools/build.sh web`, then `tools/build.sh web-gate` | `build/test-results/web/` |
 | Android render gate | an APK on the Android emulator: logcat, GLES errors, and the screen against goldens (a lit 3D scene, 2D/UI, HTML UI) | `ANDROID_PROJECT=render-gate ANDROID_ABIS=x86_64 tools/build.sh android`, then `tools/android-emulator-test.sh` (below; KVM servers A and C) | `build/android-emulator/<scene>/` |
-| Crash diagnostics | the crash handler's report folders, sessions, hook and ring, the hang watchdog (`HangWatchdog.*`, `Crash*` in `jasperengine-core-tests`, which start `jasperengine-crash-test`, `engine/tests/crash/CrashTestMain.cpp`), the symbolication tool, the web crash hooks | `tools/build.sh unit-tests`; `UNIT_CTEST=crash UNIT_SUITE=core tools/build.sh unit-tests` (the child-process ctests, below); `WEB_PROJECT=crash-diagnostics tools/build.sh web`, then `GATE=crash-diagnostics tools/build.sh web-gate` | as above |
+| Crash diagnostics | the crash handler's report folders, sessions, hook and ring, the hang watchdog (`HangWatchdog.*`, `Crash*` in `jasperengine-core-tests`, which start `jasperengine-crash-test`, `engine/tests/crash/CrashTestMain.cpp`), the symbolication tool, the web crash hooks | `tools/build.sh unit-tests`; `UNIT_CTEST=crash UNIT_SUITE=core tools/build.sh unit-tests` (the child-process ctests, below); `WEB_PROJECT=crash-diagnostics tools/build.sh web`, then `GATE=crash-diagnostics tools/build.sh web-gate` (an abort), `GATE=crash-trap` (a wasm trap) and `GATE=crash-survived` (errors of the page that are no crash); `tools/ci/test_crash_pre.py` runs the hooks under node | as above |
 | Android Java unit tests | the Java every Android game ships (`engine/platform/android/java-bridge`), on the plain JVM: the native bridge's reflection, the OkHttp 4 class SDKs still call | `tools/build.sh exec android engine/workspaces/androidstudio/gradlew -p engine/workspaces/androidstudio --no-daemon :jasperbridge:testDebugUnitTest` | `engine/workspaces/androidstudio/jasperbridge/build/test-results/` |
 | Android packaging | what Build makes for Android, run for real: APK and App Bundle from the prebuilt player, the bundletool download (real URL), the debug and release keys, wrong passwords, `publish prepare`, then both installed on the emulator and their screens compared with the golden | `tools/ci/android_packaging.sh` (needs `tools/build.sh linux`, the Android player; KVM: server A) | `build/android-packaging/` |
 | iOS packaging | what Build makes for iOS on a Mac: the Xcode project through `xcodebuild`, installed and launched on a simulator device of its own (no window), a device build as far as signing, the IPA path without a developer account, `publish prepare` | `tools/ci/ios_packaging.sh` (needs the editor on a Mac with Xcode, `tools/players/ios_player.sh`; `IOS_PACKAGING_GOLDEN=1` compares the screen with `tools/fixtures/unified-lighting/golden/ios/screen.png`, from an iPhone 17 simulator) | `build/ios-packaging/` |
@@ -207,7 +207,8 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   terrain displaced by a 16-bit heightmap, which WebGL2 and GLES3 cannot sample as R16 (the
   renderer uploads it as R32F or R16F there). `terrain-edit` runs the op sequences of
   `TerrainGolden.*` in WebAssembly and fails when their digest differs from the one the native
-  core suite pins (T1 AC5). `foliage` hashes T5's placement fixture the same way, then fills a new
+  core suite pins (T1 AC5), then raises a hill on a 4097 x 4097 height map as a game does and checks
+  that WebGL2 draws it (AC37). `foliage` hashes T5's placement fixture the same way, then fills a new
   ring after a camera jump with one thread, within 4 ms a frame at the p99 (T5 AC1, AC4).
 - `GATE=web-keys-audio` (after `WEB_PROJECT=web-keys-audio tools/build.sh web`) runs Chrome with the
   desktop autoplay policy (`chrome_flags` in the baseline): the page's audio is suspended until the
@@ -402,7 +403,8 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   again; the run needs a new view and its expectations from both sides of the return. `--once TEXT`
   fails on a second line containing TEXT. `tools/test-projects/app-lifecycle` uses both (S95 AC-17:
   an HTML UI document keeps its DOM through the loss); its `main.cpp` says how to lose and restore
-  the WebGL context of its web build by hand.
+  the WebGL context of its web build by hand. Its init takes 3 s on Android:
+  `--forbid '[android] onStart waited'` checks that the UI thread does not wait for the first scene.
 - `--task-relaunch clear-task|stack|launcher` (repeatable) starts the activity again while it lives:
   `am start -W -f 0x10008000` (NEW_TASK | CLEAR_TASK: the old instance finishes; the new one waits
   with no native side and recreates, so the engine run ends and starts again), `-f 0x18000000 -d
@@ -470,6 +472,11 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
       --setprop "debug.jasperengine.args=--run-tests --test-filter tag:smoke" \
       --expect-file tools/test-projects/game-tests/android-expect.txt
   ```
+- `--gamepad` plugs three controllers in, one after the other, moves each stick, trigger and d-pad
+  direction on its own and unplugs each with a button held (Android's `hid` command,
+  `tools/android-gamepad.sh`): `ANDROID_PROJECT=input`, with `--ordered --expect-file
+  tools/test-projects/input/android-gamepad-expect.txt --forbid 'axis 4 at 0' --forbid 'axis 5 at 0'`
+  (a trigger that says it is half pressed).
 - `--ime TEXT` waits for a logcat line containing TEXT (the game focused a text field), saves
   `dumpsys input_method` as `ime.txt`, types `abcdefgh` and presses Enter; `--ime-editor-info` names
   what `ime.txt` must show. The soft keyboard check of text-entry-gamepad-cursor-back-button AC7:
@@ -1361,8 +1368,8 @@ Jobs of `ci.yml`; a lane's command is also its repro.
 | `mcp` (one job per shard) | `tools/ci/mcp_shard.sh <k> build/ci-plan`: the CI suite's planned files (hybrid pool on PRs/`merge_group`/`full`: shards `1..4` with `-j 2` on Namespace 8x16 + up to 20 overflow shards with `-j 2` on free `ubuntu-latest`; `advisory` up to 20 shards on `ubuntu-latest`), without the fixture project |
 | `smoke` | `SMOKE_METHOD=compile tools/smoke-test.sh tools/fixtures/post-processing`, the prebuilt `tools/fixtures/unified-lighting` and a project from each template |
 | `web` | `tools/build.sh web && tools/build.sh web-gate`; the queue and full runs also the `core-utilities` and `texture-formats` gate projects, which a push builds without their gates; path-gated to `WEB_LANE_INPUTS` |
-| `android` | `tools/build.sh android` (`ANDROID_ABIS=arm64-v8a` on a PR; every ABI on a push, in the queue and full runs), then the Android Java unit tests; path-gated to `ANDROID_LANE_INPUTS` |
-| `windows` (parallel jobs: `windows-editor`, `windows-engine-glcore`, `-d3d11`, `-vulkan`) | `tools/ci/windows.sh <step>` on `windows-latest` with MSVC: the editor with its CPU unit tests (`TEST_SUITES=editor`, `TEST_PARALLEL=4`, reported as `windows-editor-tests`, stopped after `TEST_TIMEOUT`), the call CLI, and the Compile build of `tools/fixtures/post-processing`; the engine on each backend, OpenGL's with the core tests (`TEST_SUITES=core`, `TEST_PARALLEL=4`), each engine leg on a PR and in the queue only for its inputs (below). Each job keeps its own ccache entry |
+| `android` | `tools/build.sh android` (`ANDROID_ABIS=arm64-v8a` on a PR; every ABI on a push, in the queue and full runs), then the Android Java unit tests; path-gated to `ANDROID_LANE_INPUTS`. A build with armeabi-v7a ends with `tools/ci/check_armv7_isa.py`: no instruction beyond ARMv7-A with VFPv3 and NEON (the player and engine library builds run it too) |
+| `windows` (parallel jobs: `windows-editor`, `windows-engine-glcore`, `-d3d11`, `-vulkan`) | `tools/ci/windows.sh <step>` on `windows-2022` (Namespace's Visual C++ too) with MSVC: the editor with its CPU unit tests (`TEST_SUITES=editor`, `TEST_PARALLEL=4`, reported as `windows-editor-tests`, stopped after `TEST_TIMEOUT`), the package zipped and unpacked (its call CLI, and the GUI program's start as far as a runner without an OpenGL driver goes: `check-package`), and the Compile build of `tools/fixtures/post-processing`; the engine on each backend, OpenGL's with the core tests (`TEST_SUITES=core`, `TEST_PARALLEL=4`), each engine leg on a PR and in the queue only for its inputs (below). Each job keeps its own ccache entry |
 | `macos`, `ios` | `tools/ci/macos.sh <step>` on `macos-latest`: the editor (arm64), the engine, the CPU unit tests, a Compile build of a fixture; `XCODE_CAS=build/.cache/xcode-cas tools/ci/macos.sh xcode ios` (and `macos`) for the Xcode project, through Xcode's compilation cache |
 | `linux-clang` | `WERROR=1 tools/ci/linux_clang.sh`: `tools/toolchains/test_linux_toolchain.py` `NinjaRebuildTest` in the image (a second Ninja build of a C and C++ probe with nothing changed does no work, a touched source rebuilds its unit alone; skipped on a host without the toolchain, a failure here), then the Linux players' configuration (the full variant, every module, release) with the pinned Clang toolchain (S102 R18, R20), warnings as errors, and the player's `.comment` must name Clang and LLD; blocking, for an engine or Linux toolchain change (below) |
 | `prebuilt-enginelib-linux` | S102 R16: the Linux full-variant engine library archive (`PLAYER_VARIANTS=full PLAYER_ZIP=1 tools/build.sh players`), its checks (`tools/ci/check_enginelib.py`: R14's size, no per-game unit, its toolchain record), then `tools/ci/enginelib_link.py --platform linux --compare-local` (AC3, AC6) with the `linux` lane's editor; for an archive-path change (below); advisory until it has been green on `main` for a week |
@@ -1757,7 +1764,7 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   | Windows editor | | 0.92 (cold, PR 176's run 45274919394) | 0.95G | 1.4G | |
   | Windows OpenGL | 2,703 | 1.50 (cold, same run) | 1.6G | 2.3G | 100 % (PR 621) |
   | Windows D3D11, Vulkan | | 0.35 each (cold, same run) | 0.4G | 0.55G | |
-  | project-linux (`linux-project`) | 2,300 | not measured (part of linux's before) | 0.4G | 2.0G | |
+  | project-linux (`linux-project`) | 2,300 | 0.78 (its volume, 2026-12-30; 0.4G kept 725 of 2,218 compiles) | 0.9G | 2.0G | |
   | linux-clang | about 2,200 (one player) | not measured (Clang's objects are no GCC lane's) | 0.6G | 1.0G | |
   | prebuilt-enginelib-linux | the player and a game's shared tree | not measured | 0.8G | 1.4G | |
 
@@ -1785,10 +1792,23 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   advisory run on `main` for linux (`advisory-seed`), which a push does not build, refresh that entry from
   the volume when it is missing or a day old (`ccache-save`: one upload a day per lane): the volume's most
   recently used files up to the lane's `max-size` (`seed.py`), as a volume holds several commits' objects.
-  asan and smoke, which a pull request does not run while `PR_ADVISORY_LANES` is off, and web, android, linux-project and the Windows engine
-  legs, which no run on `main` builds regularly, refresh none on Namespace. The lane's older entry goes once
-  the new one is there (`prune.sh`): over the repository's cache budget (reached at 11 GB on 2026-12-27,
-  below `max_cache_size_gb`) GitHub refuses a save with a warning only. The `caches` job deletes the entries
+  The lanes no run on `main` saves one of (linux-clang, linux-project, web, android, asan, smoke), and the
+  Windows editor and OpenGL legs, get theirs from `.github/workflows/cache-seeds.yml`, twice a day and on
+  demand: a job a lane, one at a time
+  (`tools/ci/plan_lanes.py` `SEED_CACHE`), mounts the lane's volume without committing it, compiles nothing and
+  runs `ccache-restore` and `ccache-save` with ci.yml's caps. A fork's run only reads the entries: it never gets a
+  Namespace machine, whose shared cache needs a credential. A seed there is saved only while it fits:
+  the Actions cache must stay within the repository variable `ACTIONS_CACHE_GB` (default 10, what GitHub gives
+  free). Past it GitHub charges the organization's budget, and refuses every save, main's lanes' too, once
+  that is spent (at 11 GB on 2026-12-27, below `max_cache_size_gb`, with a warning only). The lanes a pull
+  request's `Check` waits for come first; a lane without room says `no room` in its log.
+  Windows (the editor and the OpenGL leg) works across the two pools since both run Visual C++ 14.44.35207 in
+  the same folder: GitHub's `windows-2022`, not `windows-latest` (14.52), and `ccache-restore` sets
+  `CCACHE_COMPILERCHECK=string:<toolset version>`, as cl.exe's time, ccache's default, is each image's own
+  (and its servicing build may differ: 19.44.35230 and .35229). A D3D11 build on GitHub's runner from
+  Namespace's objects hit 2,830 of 2,975 compiles, 4 min 36 s (run 52815180182). When either image moves to
+  another toolset, that lane's entry stops matching until both have it. The lane's older entry goes once
+  the new one is there (`prune.sh`). The `caches` job deletes the entries
   no run has read for 7 days. The Namespace Macs' Xcode 26.1.1
   had no entry before (the hosted runners' 26.6 one never matched). What main keeps carries
   `saved-by.txt` (run, commit, time), which `ccache-restore` prints: `restored <size>, saved by run ...`.
@@ -1991,9 +2011,12 @@ it; the next run's `changes` reads it.
   without `/Z7`), checked in its job (`tools/ci/enginelib_check.sh`, AC2) and uploaded apart
   (`enginelib-archives-*`); each job also checks that its release runtimes' binaries have no symbols
   (`tools/ci/check_stripped.py`, content-bundles R60; macOS, not the iOS static libraries), as do the
-  smoke lane for its Linux player and AC7 for the Android packages; `player-hashes` checks that every release player has its archive
-  (`tools/ci/check_enginelib.py`) and hashes both kinds; then the editors embedding their hashes, launch checks,
-  `SHA256SUMS`, and a draft release that is published once every asset is attached.
+  smoke lane for its Linux player and AC7 for the Android packages; each job records its archives'
+  sizes and hashes (`tools/players/write_hashes.py --record`, artifacts `archive-records-*`), and `player-hashes` checks
+  from the records that every release player has its archive (`tools/ci/check_enginelib.py --records`) and writes both
+  kinds' hashes, without downloading the archives' 50 GB; then the editors embedding their hashes, launch checks,
+  `SHA256SUMS`, whose hashes must be the recorded ones (`ARCHIVE_RECORDS`, `tools/ci/release.sh`), and a draft
+  release that is published once every asset is attached.
 - **Signing**: `tools/ci/macos.sh package` signs the macOS editor's `.app` (in the zip and the dmg)
   with Developer ID and the hardened runtime, notarizes and staples the `.app` and the dmg, and
   checks both with `spctl`, when the repository secrets `MACOS_SIGN_P12_BASE64`,

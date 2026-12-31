@@ -1789,6 +1789,7 @@ void editor::Generator::writeAgentsFile(const fs::path& projectPath, const fs::p
                      "errors); as a hook after every edit: `check --project <this directory> --hook`.\n";
     agentsContent += "- Models ship cooked (settings in their `.meta`): `inspect_models` finds costly ones, `check_render_budgets` checks "
                      "`quality.render_budgets` (tool group `meshes`).\n";
+    agentsContent += "- Slow shaders on phones: `analyze_shader` (tool group `profiling`).\n";
     agentsContent += "- An editor key is rebound with `set_shortcut` (tool group `editor_ux`), not in the editor's source.\n\n";
     agentsContent += "## Target platforms\n\n";
     agentsContent += "This game ships on Project Settings > Player > Target Platforms (`player.target_platforms`; `get_build_info` "
@@ -1827,8 +1828,8 @@ void editor::Generator::writeAgentsFile(const fs::path& projectPath, const fs::p
                      "`GameObject.destroy`). A prefab loaded only by path (`PrefabAsset::load`) must be in `standalonePrefabs` "
                      "(Assets > Prefabs) or the build lacks it.\n\n";
     agentsContent += "## Physics backends\n\n";
-    agentsContent += "Project Settings > Physics > 3D Physics and Physics 2D > 2D Physics only change the export, which drops a disabled "
-                     "backend: code that must build either way guards on `JASPERENGINE_PHYSICS_2D` / `JASPERENGINE_PHYSICS_3D`.\n";
+    agentsContent += "Project Settings > Physics > 3D Physics and Physics 2D > 2D Physics only change Compile and source builds, which drop a "
+                     "disabled backend: code that must build either way guards on `JASPERENGINE_PHYSICS_2D` / `JASPERENGINE_PHYSICS_3D`.\n";
 
     FileUtils::writeIfChanged(agentsFile, withAgentsMarker(agentsContent));
     writeClaudeFile(projectPath);

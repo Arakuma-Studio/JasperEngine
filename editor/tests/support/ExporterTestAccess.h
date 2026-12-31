@@ -191,6 +191,28 @@ namespace jasperengine::editor {
             return exporter.config.selectedShaderKeys;
         }
 
+        // the shader files (targetDir/shaders) and the game.json of a prebuilt player's build of `project`, its
+        // scenes loaded and cooked first; of `keys` instead of what the scenes need. The export's error on failure
+        static bool cookShaders(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, const std::set<ShaderBackend>& backends,
+                                const std::set<ShaderKey>& keys, player::PlayerConfig& game, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::Player;
+            exporter.config.targetDir = targetDir;
+            exporter.config.selectedBackends = backends;
+            exporter.config.shaderOutputFormat = ShaderOutputFormat::Binary;
+            exporter.resetResult();
+            bool ok = exporter.loadAndCookAllScenes();
+            if (ok) {
+                exporter.resolveShaderKeys();
+                exporter.config.selectedShaderKeys = keys;
+                ok = exporter.buildAndSaveShaders();
+                exporter.fillGameConfig(game);
+            }
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // a Desktop export's asset copy into targetDir/project/assets; the export's error on failure
         static bool copyAssets(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error,
                                const std::shared_ptr<const BundleCook>& cook = {}) {
@@ -201,6 +223,19 @@ namespace jasperengine::editor {
             exporter.config.targetDir = targetDir;
             exporter.bundleCook = cook;
             const bool ok = (!cook || exporter.planAssetStripping()) && exporter.copyAssets();
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
+        // the Lua tree and then the assets of a source export into targetDir, as an export copies them
+        static bool copyLuaAndAssets(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::SourceCode;
+            exporter.config.assetsDir = project->getAssetsPath();
+            exporter.config.luaDir = project->getLuaPath();
+            exporter.config.targetDir = targetDir;
+            const bool ok = exporter.copyLua() && exporter.copyAssets();
             error = exporter.getProgress().errorMessage;
             return ok;
         }
@@ -320,6 +355,29 @@ namespace jasperengine::editor {
             kept = exporter.buildSymbolsDir;
             error = exporter.getProgress().errorMessage;
             return ok;
+        }
+
+        // the platforms (Engine::Platform) whose Terrain Quality an export of `mode` for `platform` ships
+        static std::vector<int> terrainPlatforms(Exporter& exporter, ExportMode mode, BuildPlatform platform) {
+            exporter.config.mode = mode;
+            exporter.config.platform = platform;
+            return exporter.terrainExportPlatforms();
+        }
+
+        // what a Compile build of `project` for `mode` warns of the modules its switches turn off, `scan` being its
+        // content and `archiveModules` those of the prebuilt engine library it links (none: it compiles the engine)
+        static std::vector<BuildWarning> switchedOffWarnings(Exporter& exporter, Project* project, const ModuleScan& scan, ExportMode mode,
+                                                             const std::vector<std::string>& archiveModules) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = mode;
+            exporter.resetResult();
+            exporter.prebuiltModules = archiveModules;
+            exporter.moduleUsageKnown = mode != ExportMode::SourceCode;
+            if (exporter.moduleUsageKnown) exporter.moduleUsage = ModuleUsageDetector::analyze(scan);
+            exporter.switchedOffContent = ModuleUsageDetector::switchedOffContent(scan, *project, *project);
+            exporter.warnSwitchedOffModules();
+            return exporter.getResult().warnings;
         }
 
         // a desktop build's check of its binaries (docs/specs/content-bundles.md R60, R62): whether the

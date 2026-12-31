@@ -241,6 +241,29 @@ async def test_device_command_needs_a_run(ed: Editor):
     msg = await ed.check_error("eval_lua", {"code": "return 1", "device": "host"}, contains="device runs console commands")
 
 
+async def test_play_as_release(ed: Editor):
+    """the Game view's Play as Release: the next Play is no development build, for scripts, the Debug settings
+    and what load takes, and play says so; off again, Play is a development build"""
+    await setup_cheats(ed)
+    seen = "return Engine.isDevelopmentBuild, System.getBuildInfo().development, load(string.dump(function() end)) ~= nil"
+    view = await ed.call("configure_game_view", play_as_release=True)
+    ed.check_eq(view["play_as_release"], True, f"{view}")
+    try:
+        started = await ed.call("play", action="start")
+        ed.check_eq(started.get("as_release"), True, f"play says so: {started}")
+        values = (await ed.call("eval_lua", code=seen))["values"]
+        ed.check_eq(values, [False, False, False], "a release build")
+        await ed.check_error("eval_lua", {"command": "give gold 10"}, contains="play_as_release: false")
+        await ed.call("play", action="stop")
+    finally:
+        await ed.call("configure_game_view", play_as_release=False)
+    started = await ed.call("play", action="start")
+    ed.check("as_release" not in started, f"{started}")
+    values = (await ed.call("eval_lua", code=seen))["values"]
+    ed.check_eq(values, [True, True, True], "a development build again")
+    await ed.call("play", action="stop")
+
+
 async def run_on_host(development: bool) -> tuple[dict, list]:
     """Builds the Cheats project with the prebuilt glcore runtime and runs it on this computer through
     run_build {device: "host", keep_running: true}; then eval_lua {device: "host"} with help and a set"""

@@ -10,7 +10,9 @@
 #       one at its size, then publishes it (a nightly as a prerelease, never "latest"; a stable as
 #       "latest"). Refused when an editor package of §12.3 or every player archive is missing.
 #       --dry-run stops at the complete draft, tagged <version>-dry-run-<GITHUB_RUN_ID> (the assets keep
-#       the version's names). The body: GitHub's generated notes and
+#       the version's names). With ARCHIVE_RECORDS=<dir> (the player jobs' records, tools/players/write_hashes.py)
+#       nothing is created unless every player and engine library archive has the hash recorded there, the
+#       one the editors were built with. The body: GitHub's generated notes and
 #       "Opening unsigned builds". A release already published for another commit is refused.
 #   tools/ci/release.sh check <nightly|stable> <version> <commit>
 #       exits 2 unless the version suits the channel (nightly-YYYYMMDD, vX.Y.Z) and the commit is a full SHA
@@ -97,6 +99,10 @@ publish() {
     while IFS= read -r -d '' f; do files+=("$(basename "$f")"); done < <(find "$dir" -maxdepth 1 -type f -print0 | sort -z)
     [[ ${#files[@]} -gt 0 ]] || { echo "release: no assets in $dir" >&2; exit 1; }
     (cd "$dir" && sha256sum -- "${files[@]}" > SHA256SUMS)
+    # an editor installs an archive only at the hash it was built with
+    if [[ -n "${ARCHIVE_RECORDS:-}" ]]; then
+        python3 -I tools/players/write_hashes.py "$ARCHIVE_RECORDS" --version "$version" --sums "$dir/SHA256SUMS" || exit 1
+    fi
     files+=(SHA256SUMS)
     echo "release: ${#files[@]} assets for $version ($commit)"
 

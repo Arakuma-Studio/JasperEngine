@@ -10,6 +10,7 @@
 #include "export/SizeBudgetRow.h"
 #include "platform/WindowsCodeSigning.h"
 #include "render/RenderUtil.h"
+#include "shadercost/TargetGpu.h"
 #include "util/ApplePrivacy.h"
 #include "util/PlatformRules.h"
 #include "vcs/VcsTypes.h"
@@ -201,6 +202,8 @@ namespace jasperengine::editor{
         int targetFrameRate = -1;
         // Engine.onPauseRequested on a focus loss, an app pause or the gamepad's disconnect while no menu shows
         bool pauseOnFocusLoss = false;
+        // desktops: a game out of focus or out of sight keeps running; off, it pauses as on phones and the web
+        bool runInBackground = true;
 
         // the allowed set with a fixed default in it, never empty
         uint8_t effectiveAllowedOrientations() const;
@@ -208,7 +211,7 @@ namespace jasperengine::editor{
         bool operator==(const PresentationSettings& other) const {
             return defaultOrientation == other.defaultOrientation && allowedOrientations == other.allowedOrientations
                 && keepScreenOn == other.keepScreenOn && targetFrameRate == other.targetFrameRate
-                && pauseOnFocusLoss == other.pauseOnFocusLoss;
+                && pauseOnFocusLoss == other.pauseOnFocusLoss && runInBackground == other.runInBackground;
         }
         bool operator!=(const PresentationSettings& other) const { return !(*this == other); }
     };

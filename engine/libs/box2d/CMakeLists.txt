@@ -136,7 +136,7 @@ if (EMSCRIPTEN AND DEFINED JASPERENGINE_WASM_SIMD AND NOT JASPERENGINE_WASM_SIMD
 	# WebAssembly has no run-time detection: the engine's switch for browsers without simd128
 	set(BOX2D_USE_SIMD OFF)
 elseif (ANDROID_ABI MATCHES "^arm(eabi)?(-v7a)?$")
-	# the engine builds this ABI with -mfpu=fp-armv8, which has no NEON: arm_neon.h is an #error
+	# the engine builds this ABI with -mfpu=vfpv3, which has no NEON: arm_neon.h is an #error
 	set(BOX2D_USE_SIMD OFF)
 endif()
 if (BOX2D_USE_SIMD)

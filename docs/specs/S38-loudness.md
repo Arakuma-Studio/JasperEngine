@@ -454,4 +454,4 @@ None new (R19: the effect table already exposes parameters).
 §2 and §3 drop sound-layer's restart after an interruption. It is in now, without the device suspend:
 miniaudio stops its device on a call, an alarm or Siri, and nothing started it again, so the game stayed silent
 until it was closed. `engine/core/audio/OutputRecovery.h` starts it when the interruption ends and when the app
-resumes.
+resumes. When iOS restarts its media services the device is dead, so it opens a new one.

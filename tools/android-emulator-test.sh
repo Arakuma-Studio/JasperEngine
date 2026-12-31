@@ -20,7 +20,10 @@
 #                       (implies --no-ready: the fixture may crash before its ready line)
 #   --two-finger-tap    TAP_AFTER seconds (--tap-after, default 10) after the launch, two fingers
 #                       touch the screen together and lift (tools/android-two-finger-tap.sh)
-#   --tap-after SECONDS when --two-finger-tap taps
+#   --tap-after SECONDS when --two-finger-tap taps, or --gamepad plugs in
+#   --gamepad           TAP_AFTER seconds after the launch, and not before the ready line, three controllers
+#                       are plugged in one after the other, each moves every stick, trigger and d-pad
+#                       direction and is unplugged with a button held (tools/android-gamepad.sh)
 #   --relaunch          once the expected lines are in, change the font scale: Android relaunches
 #                       the activity in the same process (the manifest does not handle fontScale),
 #                       and the engine starts again in it. The run then needs a new view (the
@@ -185,7 +188,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,147p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,150p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -227,6 +230,7 @@ TIMEOUT=120
 SECONDS_TO_RUN=20
 TWO_FINGER_TAP=0
 TAP_AFTER=10
+GAMEPAD=0
 RELAUNCH=0
 ROTATION_CHECK=0
 TASK_RELAUNCH=""
@@ -262,6 +266,7 @@ while [[ $# -gt 0 ]]; do
         --timeout) TIMEOUT="$2"; shift 2 ;;
         --seconds) SECONDS_TO_RUN="$2"; shift 2 ;;
         --two-finger-tap) TWO_FINGER_TAP=1; shift ;;
+        --gamepad) GAMEPAD=1; shift ;;
         --tap-after) TAP_AFTER="$2"; shift 2 ;;
         --relaunch) RELAUNCH=1; shift ;;
         --rotation-check) ROTATION_CHECK=1; shift ;;
@@ -381,7 +386,10 @@ fi
 # the expectations go in through a file: any character survives (the ready line last: it comes
 # after what the scenes log as they start; the presented line after it)
 # (--quit-relaunch requires it before its quit itself: a new process logs it again, before the relaunch's lines)
-(( READY && ! VIEW_LOSS )) && [[ -z "$QUIT_RELAUNCH" ]] && EXPECTS+=("I/JasperEngine: Engine ready:")
+# (--gamepad waits for the ready line before it plugs the controller in: first there)
+if (( READY && ! VIEW_LOSS )) && [[ -z "$QUIT_RELAUNCH" ]]; then
+    if (( GAMEPAD )); then EXPECTS=("I/JasperEngine: Engine ready:" ${EXPECTS[@]+"${EXPECTS[@]}"}); else EXPECTS+=("I/JasperEngine: Engine ready:"); fi
+fi
 [[ -n "$GOLDEN" ]] || (( SHADERS_SHIPPED )) && EXPECTS+=("I/JasperEngine: Engine presented:")
 printf '%s\n' ${EXPECTS[@]+"${EXPECTS[@]}"} > "$ROOT/$OUT/expect-all.txt"
 printf '%s\n' ${FORBIDS[@]+"${FORBIDS[@]}"} > "$ROOT/$OUT/forbid.txt"
@@ -401,7 +409,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
     -v "$ROOT:/src" -w /src \
     -e HOME=/src/build/.cache/home \
     -e APK="$APK_IN" -e BUNDLETOOL="$BUNDLETOOL_IN" -e OUT="/src/$OUT" -e ORDERED="$ORDERED" -e TIMEOUT="$TIMEOUT" -e SECONDS_TO_RUN="$SECONDS_TO_RUN" \
-    -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e RELAUNCH="$RELAUNCH" -e TASK_RELAUNCH="$TASK_RELAUNCH" -e TASK_RELAUNCH_AFTER="$TASK_RELAUNCH_AFTER" -e TASK_RELAUNCH_AT="$TASK_RELAUNCH_AT" -e PLAIN_START="$PLAIN_START" -e NOTIFY_LEAVE="$NOTIFY_LEAVE" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
+    -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e GAMEPAD="$GAMEPAD" -e RELAUNCH="$RELAUNCH" -e TASK_RELAUNCH="$TASK_RELAUNCH" -e TASK_RELAUNCH_AFTER="$TASK_RELAUNCH_AFTER" -e TASK_RELAUNCH_AT="$TASK_RELAUNCH_AT" -e PLAIN_START="$PLAIN_START" -e NOTIFY_LEAVE="$NOTIFY_LEAVE" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
     -e ROTATION_CHECK="$ROTATION_CHECK" -e IME_AFTER="$IME_AFTER" -e IME_EDITOR_INFO="$IME_EDITOR_INFO" \
     -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e KILL_AFTER="$KILL_AFTER" -e QUIT_RELAUNCH="$QUIT_RELAUNCH" -e QUIT_AT="$QUIT_AT" -e PROCESS_STAYS="$PROCESS_STAYS" \
     -e SCENES="${SCENES[*]+"${SCENES[*]}"}" -e SETPROPS="$SETPROP_LINES" -e PUSHES="$PUSH_LINES" -e SCREENSHOT_ON_PRESENT="$([[ -n "$GOLDEN" ]] || (( SHADERS_SHIPPED )) && echo 1 || echo 0)" \
@@ -537,6 +545,14 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                     sleep "$TAP_AFTER"
                     bash /src/tools/android-two-finger-tap.sh
                 ) > "$DIR/tap.log" 2>&1 &
+            }
+            start_gamepad() {
+                [[ "$GAMEPAD" == 1 ]] || return 0
+                (
+                    sleep "$TAP_AFTER"
+                    until [[ "$READY" == 0 ]] || adb logcat -d -v tag | grep -q "I/JasperEngine: Engine ready:"; do sleep 1; done
+                    bash /src/tools/android-gamepad.sh
+                ) > "$DIR/gamepad.log" 2>&1 &
             }
             # the focused field: its EditorInfo as the input method service holds it, then text past
             # its limit and the Enter key (expected lines say what the game made of them)
@@ -712,6 +728,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             done
             [[ -z "$TASK_RELAUNCH_AT" ]] && start_tap
             start_ime
+            start_gamepad
 
             # the game quits by itself (Back: its Engine.onBack calls Engine.quit), then the launcher
             # starts it again: in a new process, or (same-process) as a second engine run in the old one

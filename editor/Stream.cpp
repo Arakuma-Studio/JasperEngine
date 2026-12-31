@@ -3,10 +3,12 @@
 
 #include "preset/Preset.h"
 #include "Stream.h"
+#include "ProjectNotices.h"
 #include "audio/AudioCookSettings.h"
 #include "util/BuildGlob.h"
 #include "export/AndroidNativeBuild.h"
 #include "export/SizeBudget.h"
+#include "shadercost/ShaderCostSettings.h"
 #include "pixelart/PixelColor.h"
 #include "pixelart/ScreenTransition.h"
 #include "util/TitleArtLanguage.h"
@@ -3010,6 +3012,12 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (!device.empty())
             root["device"] = mcp::McpValues::jsonToYaml(device);
     }
+    // what an upgrade changed for this project, until somebody answers (ProjectNotices.h)
+    if (const YAML::Node notices = project->getNotices().encode(*project); notices.IsSequence())
+        root["notices"] = notices;
+    // written only when the project chose its own: without it the engine's defaults apply
+    if (!project->settings().getShaderCostGpus().empty())
+        root["shaderCost"] = shadercost::encodeShaderCostSettings(project->settings().getShaderCostGpus());
     {
         const HtmlUiRenderSettings& htmlUiRender = project->settings().getHtmlUiRenderSettings();
         root["htmlUiGlyphAtlasMiB"] = htmlUiRender.glyphAtlasMiB;
@@ -3358,6 +3366,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (presentation.keepScreenOn != defaults.keepScreenOn) presentationNode["keepScreenOn"] = presentation.keepScreenOn;
         if (presentation.targetFrameRate != defaults.targetFrameRate) presentationNode["targetFrameRate"] = presentation.targetFrameRate;
         if (presentation.pauseOnFocusLoss != defaults.pauseOnFocusLoss) presentationNode["pauseOnFocusLoss"] = presentation.pauseOnFocusLoss;
+        if (presentation.runInBackground != defaults.runInBackground) presentationNode["runInBackground"] = presentation.runInBackground;
         if (presentationNode.size() != 0) root["presentation"] = presentationNode;
     }
 
@@ -4080,6 +4089,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         }
         project->settings().setDeviceSettings(device);
     }
+    project->settings().setShaderCostGpus(shadercost::decodeShaderCostSettings(node["shaderCost"]));
 
     // S16: projects saved before them take the defaults
     {
@@ -4642,6 +4652,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         presentation.allowedOrientations = nodeToOrientationMask(presentationNode["allowedOrientations"], presentation.allowedOrientations);
         if (presentationNode["keepScreenOn"].IsDefined()) presentation.keepScreenOn = YamlNumbers::as<bool>(presentationNode["keepScreenOn"]);
         if (presentationNode["pauseOnFocusLoss"].IsDefined()) presentation.pauseOnFocusLoss = YamlNumbers::as<bool>(presentationNode["pauseOnFocusLoss"]);
+        if (presentationNode["runInBackground"].IsDefined()) presentation.runInBackground = YamlNumbers::as<bool>(presentationNode["runInBackground"]);
         if (presentationNode["targetFrameRate"].IsDefined()) {
             const int fps = YamlNumbers::as<int>(presentationNode["targetFrameRate"]);
             presentation.targetFrameRate = fps <= 0 ? -1 : std::min(fps, 1000);

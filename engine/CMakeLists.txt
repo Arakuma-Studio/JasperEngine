@@ -526,7 +526,11 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         set(APP_NAME jasperengine-android)
 
         if(ANDROID_ABI MATCHES "^arm(eabi)?(-v7a)?$")
-            add_compile_options("-mfpu=fp-armv8")
+            # The ABI's CPUs are ARMv7: nothing newer than VFPv3 (fp-armv8 crashed them at load, SIGILL).
+            # Without NEON, which the NDK turns on by default: Clang vectorizes plain float code with it,
+            # and ARMv7's NEON flushes denormals to zero, so results would differ from arm64's.
+            # tools/ci/check_armv7_isa.py checks the built libraries
+            add_compile_options("-mfpu=vfpv3")
         endif()
 
         set(PLATFORM_ROOT ${JASPERENGINE_ROOT}/platform/android)
@@ -1675,6 +1679,7 @@ set(JASPERENGINE_SRCS
     core/animation/AvatarMaskWeights.cpp
     core/animation/UpstreamAnimFormats.cpp
     core/camera/CameraShake.cpp
+    core/camera/FieldOfView.cpp
     core/camera/ShakeInstance.cpp
     core/camera/ShakePreset.cpp
     core/camera/ShakePresets.cpp
@@ -2304,6 +2309,7 @@ set(JASPERENGINE_SRCS
     core/util/FontFace.cpp
     core/util/FontRegistry.cpp
     core/util/FrameLimiter.cpp
+    core/util/RealClock.cpp
     core/util/CanvasScaler.cpp
     core/util/TextEffects.cpp
     core/util/GlyphAtlas.cpp

@@ -12,6 +12,7 @@
 
 #include "audio/OutputRecovery.h"
 #include "subsystem/AudioSystem.h"
+#include "util/NumberText.h"
 #include "util/PlatformRules.h"
 
 #include <ifaddrs.h>
@@ -83,6 +84,11 @@ void jasperengine::audio::watchOutputInterruptions(){
             const bool suspended = reason && reason.unsignedIntegerValue == AVAudioSessionInterruptionReasonAppWasSuspended;
             const bool began = type && type.unsignedIntegerValue == AVAudioSessionInterruptionTypeBegan && !suspended;
             jasperengine::AudioSystem::onOutputInterruption(began);
+        }];
+        // iOS restarted its media services: every audio object made before is dead and says nothing of it
+        [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionMediaServicesWereResetNotification object:nil queue:nil
+                                                      usingBlock:^(NSNotification*) {
+            jasperengine::AudioSystem::onOutputLost();
         }];
     });
 }
@@ -448,17 +454,13 @@ namespace {
         return value;
     }
 
-    // The stored number: an NSNumber, or a numeric NSString (an older build's string)
-    NSNumber* userSettingsNumber(const char* key){
-        id value = userSettingsObject(userSettingsKey(key));
-        if ([value isKindOfClass:[NSNumber class]]) return (NSNumber*)value;
-        if ([value isKindOfClass:[NSString class]]){
-            NSScanner* scanner = [NSScanner scannerWithString:(NSString*)value];
-            [scanner setLocale:[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]];
-            double number = 0;
-            if ([scanner scanDouble:&number] && [scanner isAtEnd]) return [NSNumber numberWithDouble:number];
-        }
-        return nil;
+    // The number as the text the desktop stores: a boolean, a float in its shortest form
+    std::string numberText(NSNumber* number){
+        CFNumberRef value = (__bridge CFNumberRef)number;
+        if (CFGetTypeID(value) == CFBooleanGetTypeID()) return [number boolValue] ? "true" : "false";
+        if (!CFNumberIsFloatType(value)) return std::to_string([number longLongValue]);
+        if (CFNumberGetByteSize(value) == sizeof(float)) return jasperengine::NumberText::formatFloat([number floatValue]);
+        return jasperengine::NumberText::formatDouble([number doubleValue]);
     }
 
     void setUserSettingsObject(const char* key, id object){
@@ -473,50 +475,18 @@ namespace {
 
 }
 
-bool JasperEngineApple::getBoolForKey(const char *key, bool defaultValue){
+bool JasperEngineApple::getStoredText(const char *key, SettingType, std::string& text){
     id value = userSettingsObject(userSettingsKey(key));
-    // a number, or a string as NSString reads it ("YES", "true", "1")
-    if ([value isKindOfClass:[NSNumber class]] || [value isKindOfClass:[NSString class]]) {
-        return [value boolValue];
+    if ([value isKindOfClass:[NSNumber class]]){
+        text = numberText((NSNumber*)value);
+        return true;
     }
-
-    return defaultValue;
-}
-
-int JasperEngineApple::getIntegerForKey(const char *key, int defaultValue){
-    NSNumber *value = userSettingsNumber(key);
-    if (value) {
-        return [value intValue];
-    }
-
-    return defaultValue;
-}
-
-long JasperEngineApple::getLongForKey(const char *key, long defaultValue){
-    NSNumber *value = userSettingsNumber(key);
-    if (value) {
-        return [value longValue];
-    }
-
-    return defaultValue;
-}
-
-float JasperEngineApple::getFloatForKey(const char *key, float defaultValue){
-    NSNumber *value = userSettingsNumber(key);
-    if (value) {
-        return [value floatValue];
-    }
-
-    return defaultValue;
-}
-
-double JasperEngineApple::getDoubleForKey(const char *key, double defaultValue){
-    NSNumber *value = userSettingsNumber(key);
-    if (value) {
-        return [value doubleValue];
-    }
-
-    return defaultValue;
+    if (![value isKindOfClass:[NSString class]]) return false;   // setDataForKey, or another writer's
+    // the bytes, embedded zeros included (a stored "" is a value)
+    NSData* utf8 = [(NSString*)value dataUsingEncoding:NSUTF8StringEncoding];
+    if (!utf8) return false;
+    text.assign(static_cast<const char*>(utf8.bytes), utf8.length);
+    return true;
 }
 
 jasperengine::Data JasperEngineApple::getDataForKey(const char* key, const jasperengine::Data& defaultValue){
@@ -531,18 +501,8 @@ jasperengine::Data JasperEngineApple::getDataForKey(const char* key, const jaspe
 }
 
 std::string JasperEngineApple::getStringForKey(const char *key, const std::string& defaultValue){
-    NSString* name = userSettingsKey(key);
-    userSettingsObject(name);
-    // stringForKey: gives a stored number as text too (as before); data and others are nil
-    NSString* str = name ? [[NSUserDefaults standardUserDefaults] stringForKey:name] : nil;
-    NSData* utf8 = [str dataUsingEncoding:NSUTF8StringEncoding];
-    if (utf8){
-        // the bytes, embedded zeros included (a stored "" is returned as "")
-        if (utf8.length == 0) return std::string();
-        return std::string(static_cast<const char*>(utf8.bytes), utf8.length);
-    }
-
-    return defaultValue;
+    std::string text;
+    return getStoredText(key, SettingType::STRING, text) ? text : defaultValue;
 }
 
 void JasperEngineApple::setBoolForKey(const char *key, bool value){
@@ -553,8 +513,8 @@ void JasperEngineApple::setIntegerForKey(const char *key, int value){
     setUserSettingsObject(key, [NSNumber numberWithInt:value]);
 }
 
-void JasperEngineApple::setLongForKey(const char *key, long value){
-    setUserSettingsObject(key, [NSNumber numberWithLong:value]);
+void JasperEngineApple::setLongForKey(const char *key, int64_t value){
+    setUserSettingsObject(key, [NSNumber numberWithLongLong:value]);
 }
 
 void JasperEngineApple::setFloatForKey(const char *key, float value){

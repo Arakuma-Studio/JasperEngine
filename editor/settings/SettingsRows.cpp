@@ -20,6 +20,7 @@
 #include "Project.h"
 #include "toolchains/Toolchains.h"
 #include "export/SizeBudget.h"
+#include "shadercost/ShaderCostService.h"
 #include "util/TitleArtLanguage.h"
 #include "localization/StringTableDocument.h"
 #include "util/PlatformRules.h"
@@ -145,7 +146,8 @@ const EnumMap<Scaling> scalingModes[] = {
     {"fit_width", Scaling::FITWIDTH}, {"fit_height", Scaling::FITHEIGHT}, {"letterbox", Scaling::LETTERBOX},
     {"crop", Scaling::CROP}, {"stretch", Scaling::STRETCH}, {"native", Scaling::NATIVE},
     // S41: whole-number scales of the canvas
-    {"integer", Scaling::INTEGER}, {"integer_expand", Scaling::INTEGER_EXPAND}};
+    {"integer", Scaling::INTEGER}, {"integer_expand", Scaling::INTEGER_EXPAND},
+    {"expand", Scaling::EXPAND}};
 const EnumMap<TextureStrategy> textureStrategies[] = {
     {"fit", TextureStrategy::FIT}, {"resize", TextureStrategy::RESIZE}, {"none", TextureStrategy::NONE}};
 const EnumMap<PbrTier> pbrTiers[] = {{"full", PbrTier::FULL}, {"reduced", PbrTier::REDUCED}};
@@ -1005,8 +1007,47 @@ bool mergeDeviceTier(DeviceTierOverrides& tier, const Json& value, std::string& 
     return true;
 }
 
+// what the tiers and the thermal response cut together: nothing, the Recommended preset's, or the project's own
+const char* deviceQualityPreset(const DeviceSettings& settings) {
+    if (settings.sameQualityCuts(DeviceSettings())) return "off";
+    DeviceSettings recommended;
+    recommended.applyRecommended();
+    return settings.sameQualityCuts(recommended) ? "recommended" : "custom";
+}
+
 // Project Settings > Quality > Device Tiers and the rest of the device settings (spec S56)
 void addDeviceSettings(const std::function<void(Setting)>& add) {
+    // (its key sorts before the cells': one call that sets both applies the cells on top)
+    Setting preset = deviceSetting("quality.device_preset", "enum",
+        "Every automatic quality cut at once: off (the default) or recommended (fills the empty cells of the Low and Medium tiers, "
+        "turns on the Mobile thermal response and quality.low_memory_mips 1; cells already set stay). "
+        "Reads custom for other values.",
+        [](const DeviceSettings& d) { return Json(deviceQualityPreset(d)); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            std::string text;
+            if (!readString(v, text, e, 16)) return false;
+            if (text == "off") {
+                d.clearQualityCuts();
+            } else if (text == "recommended") {
+                d.applyRecommended();
+            } else {
+                e = "must be off or recommended";
+                return false;
+            }
+            return true;
+        });
+    preset.values = {"off", "recommended"};
+    add(preset);
+    add(deviceSetting("quality.low_memory_mips", "int",
+        "Mip levels streamed textures give up at most when the system warns that memory is low, one a warning, 0 to 2 (0, the default: "
+        "none). The first quarters their memory, which helps the system not close the game, and they look softer.",
+        [](const DeviceSettings& d) { return Json(d.lowMemoryMips); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            long long mips;
+            if (!readInt(v, 0, DeviceSettings::MAX_LOW_MEMORY_MIPS, mips, e)) return false;
+            d.lowMemoryMips = (int)mips;
+            return true;
+        }));
     for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++) {
         const DevicePlatformGroup group = (DevicePlatformGroup)g;
         for (int t = 0; t < DEVICE_TIER_COUNT; t++) {
@@ -1021,7 +1062,7 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
                 [group, tier](DeviceSettings& d, const Json& v, std::string& e) { return mergeDeviceTier(d.tier(group, tier), v, e); }));
         }
         add(deviceSetting(std::string("quality.thermal_response.") + DeviceNames::group(group), "bool",
-            std::string("On ") + DeviceNames::groupLabel(group) + ", a Serious thermal state lowers the render scale by 20% and caps the "
+            std::string("Off by default. When on, on ") + DeviceNames::groupLabel(group) + ", a Serious thermal state lowers the render scale by 20% and caps the "
             "frame rate at 30; Critical also takes the tier below's shadows and post-processing; recovery after 30 s.",
             [g](const DeviceSettings& d) { return Json((bool)d.thermalResponse[g]); },
             [g](DeviceSettings& d, const Json& v, std::string& e) {
@@ -1333,6 +1374,8 @@ std::vector<Setting> mcpSettingsTable() {
                       [](Project& p) -> bool& { return p.settings().getPresentationSettings().keepScreenOn; }));
         add(boolField("player.pause_on_focus_loss", "Engine.onPauseRequested(reason) fires on a focus loss, an app pause and the gamepad's disconnect while no Is Menu document shows.",
                       [](Project& p) -> bool& { return p.settings().getPresentationSettings().pauseOnFocusLoss; }));
+        add(boolField("player.run_in_background", "Desktops: true = the game keeps running while its window is out of focus or hidden, false = it pauses there, as on phones and the web (which ignore this).",
+                      [](Project& p) -> bool& { return p.settings().getPresentationSettings().runInBackground; }));
         {
             Setting s;
             s.key = "player.target_frame_rate";
@@ -2159,7 +2202,7 @@ std::vector<Setting> mcpSettingsTable() {
             s.key = "graphics.scaling_mode";
             s.type = "enum";
             s.values = enumNames(scalingModes);
-            s.description = "How the canvas maps to the screen.";
+            s.description = "How the canvas maps to the screen; expand keeps all of it on every shape.";
             s.get = [](SettingsContext& ctx) { return Json(enumName(scalingModes, ctx.project()->settings().getScalingMode())); };
             s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
                 Scaling mode;
@@ -2921,6 +2964,30 @@ std::vector<Setting> mcpSettingsTable() {
         }
         add(boolSetting("quality.vsync", "VSync in the built player.",
                         [](Project& p) { return p.settings().isVSyncEnabled(); }, [](Project& p, bool v) { p.settings().setVSyncEnabled(v); }));
+        {
+            Setting s;
+            s.key = "quality.shader_cost.gpus";
+            s.type = "list";
+            s.description = "Phone GPUs shader costs are measured for: 1 to 8 {core, main}, core as malioc or a phone names it "
+                            "(Mali-G57, Mali-G715-Immortalis MC11). main sorts lists and decides which shader is cheaper; the first "
+                            "entry unless one says true. null: the engine's defaults.";
+            s.get = [](SettingsContext& ctx) { return shadercost::toJson(shadercost::effectiveTargetGpus(ctx.project()->settings().getShaderCostGpus())); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                std::vector<shadercost::TargetGpu> gpus;
+                // a core malioc no longer knows stays valid where the project had it, and an undo may bring it back
+                static std::vector<shadercost::TargetGpu> held;
+                for (const shadercost::TargetGpu& gpu : ctx.project()->settings().getShaderCostGpus())
+                    if (std::none_of(held.begin(), held.end(), [&](const shadercost::TargetGpu& h) { return h.core == gpu.core; })) held.push_back(gpu);
+                if (!value.is_null() &&
+                    !shadercost::fromJson(value, shadercost::knownCores(shadercost::ShaderCostService::get().status()->gpus), held, gpus, error))
+                    return false;
+                // the defaults themselves are not stored: the project follows them, and undoing the first edit leaves project.yaml as it was
+                if (gpus == shadercost::defaultTargetGpus()) gpus.clear();
+                if (apply) ctx.project()->settings().setShaderCostGpus(gpus);
+                return true;
+            };
+            add(s);
+        }
         // Project Settings > Localization (S87 R56, R64): the languages a game ships and its default
         {
             Setting s;
@@ -3708,7 +3775,7 @@ std::vector<Setting> mcpSettingsTable() {
                 int VoxelProjectSettings::*field;
             };
             const VoxelLimitRow voxelLimitRows[] = {
-                {"voxel.max_dimension", "Voxel Volumes: voxels per axis at most, below the target's 1024, 512 or 256 (0: the target's).", 1024, &VoxelProjectSettings::maxDimension},
+                {"voxel.max_dimension", "Voxel Volumes: voxels per axis at most (0: 1024).", 1024, &VoxelProjectSettings::maxDimension},
                 {"voxel.cpu_budget_mb", "Voxel Volumes: CPU memory of all volumes in MiB, below the target's 256, 64 or 32 (0: the target's).", 256, &VoxelProjectSettings::cpuBudgetMB},
                 {"voxel.mesh_budget_mb", "Voxel Volumes: mesh memory of all volumes in MiB, below the target's 128, 32 or 24 (0: the target's).", 128, &VoxelProjectSettings::meshBudgetMB},
             };
@@ -5238,6 +5305,8 @@ std::vector<Setting> mcpSettingsTable() {
         toolPreference("preferences.osslsigncode_path", "osslsigncode", "External Tools: osslsigncode, which signs Windows builds elsewhere (\"\" = PATH).");
         // S44 §6.8: settings.yaml externalTools.aseprite.path
         toolPreference("preferences.aseprite_path", "aseprite.path", "External Tools: the Aseprite executable Open in Aseprite starts (\"\" = JASPER_ASEPRITE, then the usual install places and PATH).");
+        toolPreference("preferences.malioc_path", "malioc", "External Tools: Mali Offline Compiler, which measures shader costs: malioc or its folder "
+                       "(\"\" = JASPER_MALIOC, then Arm Performance Studio's usual folders and PATH).");
         stringPreference("preferences.ffmpeg_path", "External Tools: ffmpeg for video imports and Recorder movies (\"\" = JASPER_FFMPEG / PATH).",
                          [] { return AppSettings::getFfmpegPath(); }, [](const std::string& v) { AppSettings::setFfmpegPath(v); });
         stringPreference("preferences.default_export_dir", "Default output directory for builds of projects that have none yet.",
@@ -5342,6 +5411,7 @@ const Placement placements[] = {
     {"player.allowed_orientations", "Player", "Resolution and Presentation", "Allowed Orientations for Auto Rotation", "orientation rotation android ios"},
     {"player.keep_screen_on", "Player", "Resolution and Presentation", "Keep Screen On", "sleep timeout screen on"},
     {"player.pause_on_focus_loss", "Player", "Resolution and Presentation", "Pause On Focus Loss", "pause menu focus lost background onPauseRequested"},
+    {"player.run_in_background", "Player", "Resolution and Presentation", "Run In Background", "focus lost alt-tab minimized hidden window pause desktop windows linux macos"},
     {"player.target_frame_rate", "Player", "Resolution and Presentation", "Target Frame Rate", "fps frame rate"},
     {"player.allow_insecure_http", "Player", "Other Settings", "Allow Insecure HTTP", "http cleartext network"},
     {"player.microphone_usage_description", "Player", "Other Settings", "Microphone Usage Description", "microphone record audio voice permission privacy"},
@@ -5460,7 +5530,7 @@ const Placement placements[] = {
     {"sprite_atlas.mode", "2D", "Sprite Atlas", "Mode", "sprite atlas packer pages enabled for builds"},
     {"graphics.canvas_width", "Graphics", "", "Canvas Width", "reference resolution base resolution pixel art"},
     {"graphics.canvas_height", "Graphics", "", "Canvas Height", "reference resolution base resolution pixel art"},
-    {"graphics.scaling_mode", "Graphics", "", "Scaling Mode", "letterbox fit crop stretch integer pixel perfect"},
+    {"graphics.scaling_mode", "Graphics", "", "Scaling Mode", "letterbox fit crop stretch expand integer pixel perfect aspect"},
     {"graphics.pixels_per_unit", "Graphics", "", "Pixels Per Unit", "pixel art ppu sprite tilemap"},
     {"graphics.ui_scale", "Graphics", "UI", "UI Scale", "canvas scaler ui scaling reference resolution match width height constant pixel physical size dpi"},
     {"graphics.texture_strategy", "Graphics", "", "Texture Strategy", "power of two"},
@@ -5571,8 +5641,11 @@ const Placement placements[] = {
     {"quality.foliage_distance_desktop", "Quality", "", "Foliage Distance (Desktop)", "terrain grass trees detail draw distance"},
     {"quality.foliage_distance_mobile", "Quality", "", "Foliage Distance (Mobile)", "terrain grass trees detail draw distance"},
     {"quality.foliage_distance_web", "Quality", "", "Foliage Distance (Web)", "terrain grass trees detail draw distance"},
+    {"quality.shader_cost.gpus", "Quality", "Shader Cost", "Target GPUs", "shader cost gpu mali malioc arm immortalis phone cycles target"},
     {"quality.lod_bias", "Quality", "", "LOD Bias", "lod level of detail bias meshes distance"},
     {"quality.shadow_lod_bias", "Quality", "", "Shadow LOD Bias", "lod level of detail shadows casters bias"},
+    {"quality.low_memory_mips", "Quality", "", "Lower Textures on Low Memory", "memory warning mip streaming texture pressure blurry"},
+    {"quality.device_preset", "Quality", "Device Tiers", "Preset", "device tier recommended off automatic quality thermal low end"},
     {"physics.enabled", "Physics", "", "3D Physics", "jolt rigidbody"},
     {"physics.layer_collision_matrix", "Physics", "Layer Collision Matrix", "Layer Collision Matrix", "layers collide"},
     {"physics.max_bodies", "Physics", "3D World Capacity", "Max Bodies", "jolt capacity limit rigidbodies"},
@@ -5728,6 +5801,7 @@ const Placement placements[] = {
     {"preferences.signtool_path", "External Tools", "Shipping", "SignTool", "windows code signing authenticode signtool smartscreen"},
     {"preferences.osslsigncode_path", "External Tools", "Shipping", "osslsigncode", "windows code signing authenticode osslsigncode"},
     {"preferences.aseprite_path", "External Tools", "Aseprite", "Aseprite", "aseprite pixel art sprite editor executable"},
+    {"preferences.malioc_path", "External Tools", "Mali Offline Compiler", "Mali Offline Compiler", "malioc arm performance studio shader cost gpu cycles set up"},
     {"preferences.logging.file_level", "Logging", "", "Log File Level", "editor log"},
     {"preferences.logging.backtrace_on_error", "Logging", "", "Capture Backtrace on Errors", "stack trace"},
     {"preferences.logging.show_source", "Logging", "", "Show Source Location", "file line"},
@@ -5965,7 +6039,7 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
         {"Undo", SettingsScope::Preference, 4, "undo redo history"},
         {"Lattice", SettingsScope::Preference, 5, "lattice cage deformer"},
         {"Scene View", SettingsScope::Preference, 6, "navigation trackpad touchpad pinch picking pick drop surface rulers animation preview particles"},
-        {"External Tools", SettingsScope::Preference, 7, "cmake compiler emscripten ffmpeg"},
+        {"External Tools", SettingsScope::Preference, 7, "cmake compiler emscripten ffmpeg mali offline compiler malioc"},
         {"Logging", SettingsScope::Preference, 8, "log levels"},
         {"Pixel Art", SettingsScope::Preference, 9, "sprite preview agent edits highlight"},
         {"Diagnostics", SettingsScope::Preference, 10, "crash hang watchdog freeze not responding reports"},

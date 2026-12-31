@@ -85,6 +85,12 @@ before the other fallback faces while that language is the game language (Japane
 pages get their own Han glyphs), and a Text whose Font is empty uses the first. The fonts apply to
 documents loaded after the language is set.
 
+A character no font has draws an empty box. The first time a Text shows one, a warning names it and
+the fonts (one per font and character; HTML UI's is `HTMLUI-FONT-0002`). After four lines about one font
+the log says once that more are missing, until the next Play. An export checks every
+shipped language's texts (`W-L10N-MISSING-GLYPHS`): its Language Fonts, the Default Font, the engine
+font, then the fonts the scenes, documents and scripts name.
+
 ## Lua
 
 ```lua
@@ -124,7 +130,7 @@ whose source changed imports as `needs_review`, a title's row is reported.
 An export writes `assets/l10n/<ns>.<lang>.strbin` per namespace and shipped language and
 `l10n/manifest.json`; a project without tables writes nothing and pays nothing. Warnings (none
 blocks): `W-L10N-UNKNOWN-KEY`, `W-L10N-UNTRANSLATED`, `W-L10N-STALE`, `W-L10N-LANGUAGE-DROPPED`,
-`W-L10N-BAD-MESSAGE`.
+`W-L10N-BAD-MESSAGE`, `W-L10N-MISSING-GLYPHS`.
 
 `jasperengine-editor check` (with the Lua or UI checks, and in the pre-commit hook when a table,
 translation, script, document or scene changes) runs the tool **strings**: errors for a table that

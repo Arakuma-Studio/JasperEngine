@@ -6,8 +6,10 @@
 #include "LinuxPhysicalKeys.h"
 #include "diag/CrashHandler.h"
 #include "diag/HangWatchdog.h"
+#include "thread/ThreadUtil.h"
 #include "EditorHost.h"
 #include "EditorFrame.h"
+#include "GamepadCodesLinux.h"
 #include "GamepadDB.h"
 #include "Input.h"
 #include "KeyCodesLinux.h"
@@ -17,6 +19,7 @@
 #include "GlxWorkerContext.h"
 #include "renderer/Renderer.h"
 #include "util/DoubleClicks.h"
+#include "util/EditorDiagnostics.h"
 #include "util/PointerGestures.h"
 
 #include "Engine.h"
@@ -63,6 +66,7 @@
 #include <glob.h>
 #include <poll.h>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <unistd.h>
@@ -123,6 +127,7 @@ struct Gamepad {
     int hatY = 0;
 
     editor::GamepadMapping mapping;
+    unsigned int vendor = 0;
     bool mapped = false;
     std::array<float, GAMEPAD_RAW_AXIS_COUNT> rawAxes{};
     std::array<unsigned char, GAMEPAD_RAW_BUTTON_COUNT> rawButtons{};
@@ -1998,25 +2003,6 @@ void applyHoverVisibility(bool force = false) {
     if (hide) hideEditorCursor(); else showEditorCursor();
 }
 
-int gamepadButtonForCode(unsigned short code) {
-    if (code == BTN_SOUTH) return 0;
-    if (code == BTN_EAST) return 1;
-    if (code == BTN_WEST) return 2;
-    if (code == BTN_NORTH) return 3;
-    if (code == BTN_TL) return 4;
-    if (code == BTN_TR) return 5;
-    if (code == BTN_SELECT) return 6;
-    if (code == BTN_START) return 7;
-    if (code == BTN_MODE) return 8;
-    if (code == BTN_THUMBL) return 9;
-    if (code == BTN_THUMBR) return 10;
-    if (code == BTN_DPAD_UP) return 11;
-    if (code == BTN_DPAD_RIGHT) return 12;
-    if (code == BTN_DPAD_DOWN) return 13;
-    if (code == BTN_DPAD_LEFT) return 14;
-    return -1;
-}
-
 int gamepadAxisForCode(unsigned char code) {
     switch (code) {
         case ABS_X: return 0;
@@ -2158,6 +2144,10 @@ void connectGamepad(int id, const char* path) {
     std::string guid;
     gamepad.mapped = readGamepadGuid(id, guid) &&
                      editor::findGamepadMapping(guid, gamepad.mapping);
+    gamepad.vendor = linuxGamepadVendor(guid);
+    if (!gamepad.mapped)
+        Log::print("Gamepad '%s' (%s) has no entry in the controller database: its buttons and axes follow the kernel's codes, so some may sit elsewhere",
+                   name, guid.empty() ? "no id" : guid.c_str());
 
     Engine::systemGamepadConnect(id, name);
 }
@@ -2234,7 +2224,7 @@ void pollGamepads() {
                             gamepad.rawButtons[event.number] = event.value != 0;
                     } else {
                         setGamepadButton(id, gamepad,
-                                         gamepadButtonForCode(gamepad.buttonMap[event.number]),
+                                         linuxGamepadButton(gamepad.buttonMap[event.number], gamepad.vendor),
                                          event.value != 0);
                     }
                 } else if (type == JS_EVENT_AXIS && event.number < gamepad.axisMap.size()) {
@@ -2780,22 +2770,28 @@ editor::RendererPlatform rendererPlatform() {
 // ends here instead as its crash handler ends it: the reason in the log, on stderr (the line MCP
 // clients and the CLI show) and in a report, the session marker left so the next start reports
 // the session and offers the scenes' Auto Save backups (docs/data-safety.md), and no destructors.
-// Deliberately not done: saving scenes or making new backups (what is modified is in the last
-// Auto Save backup, at most one interval old; a save now would run the editor's code on a dead
-// display, from inside an Xlib call), shutting the engine down, any further X call.
+// The backups are made here, last: they read the scenes in memory and write files, no X call among
+// them, and an editor that cannot finish them still ends, with the previous ones untouched.
+// Deliberately not done: saving scenes, shutting the engine down, any further X call.
 // XSetIOErrorExitHandler (libX11 1.8) would let the editor go on after this, but the build
 // image's libX11 is 1.7 and every window and GL context lives on that display anyway.
 int onDisplayLost(Display* display) {
     const char* name = display ? DisplayString(display) : nullptr;
     const std::string reason = std::string("the X display connection was lost") + (name && *name ? std::string(" (") + name + ")" : std::string());
     Log::error("%s: the editor stops without saving; modified scenes keep their Auto Save backups, offered at the next start", reason.c_str());
-    Logger::flush();
-    // (no signal: a report a reader must not take for one whose stack was lost)
-    const std::filesystem::path report = diag::crash::writeSessionFile(
-        "crash.txt", "reason: " + reason + "\nproduct: JasperEngine Editor\nversion: " + std::string(JASPERENGINE_EDITOR_VERSION) + "\n" +
-        diag::crash::reportTimeLines(true) + "stack: none (no signal: the editor ends itself when the X display is lost, by design)\n");
+    const std::filesystem::path report = editor::EditorDiagnostics::endedBecause(reason);
     std::fprintf(stderr, "JASPERENGINE CRASH: %s report=%s\n", reason.c_str(), report.empty() ? "" : report.parent_path().string().c_str());
     std::fflush(stderr);
+    // (Xlib calls this on the thread that met the error: the scenes are the main thread's)
+    editor::App& app = editor::Backend::getApp();
+    if (app.isMainThread() && !app.isProjectLoading()) {
+        thread::spawnNamed("je-display-end", []() {
+            std::this_thread::sleep_for(std::chrono::seconds(30));
+            std::_Exit(1);
+        }).detach();
+        Log::print("%s", editor::App::unsavedWorkText(app.backUpUnsavedWork()).c_str());
+    }
+    Logger::flush();
     std::_Exit(1);
 }
 

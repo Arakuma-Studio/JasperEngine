@@ -58,8 +58,10 @@ __declspec(noinline)
 __attribute__((noinline))
 #endif
 void stallFunctionOfTheTest(jobs::Event& reported) {
-    reported.waitFor(kSafetyNetMs);
-    std::atomic_signal_fence(std::memory_order_seq_cst);
+    // Real work after the wait: a fence generates no code, and a compiler may then jump to the function's
+    // last call (MSVC 14.51 does), which leaves no frame of this one to name
+    const volatile bool taken = reported.waitFor(kSafetyNetMs);
+    (void)taken;
 }
 
 #if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
@@ -622,6 +624,80 @@ TEST(HangWatchdog, CaptureTimeoutDoesNotDisableTheNextStack) {
 #endif
     EXPECT_NE(reports[1].text.find("stack:\n"), std::string::npos) << reports[1].text;
     EXPECT_NE(reports[1].text.find("stallFunctionOfTheTest"), std::string::npos) << reports[1].text;
+}
+
+// A capture signal somebody else sent (kill from a shell, a library) ended stack capture for the
+// session: every later one timed out waiting for a signal it took to be pending
+TEST(HangWatchdog, AForeignCaptureSignalDoesNotStopLaterStacks) {
+    WatchdogConfig config;
+    config.pollMs = 0;
+    watchdog::start(config);
+    const auto capture = [] {
+        std::string result;
+        std::thread([&result] {
+            char stack[8192];
+            const char* why = "";
+            result = watchdog::detail::captureMainThreadStack(stack, sizeof(stack), &why) > 0 ? "a stack" : why;
+        }).join();
+        return result;
+    };
+#if defined(__APPLE__)
+    const int captureSignal = SIGUSR2;
+#else
+    const int captureSignal = SIGRTMIN + 5;
+#endif
+    const std::string before = capture();
+    std::string second, third;
+    if (before == "a stack") { // (the handler is installed: the signal's default action ends the process)
+        pthread_kill(pthread_self(), captureSignal);
+        second = capture();
+        third = capture();
+    }
+    watchdog::stop();
+    EXPECT_EQ(before, "a stack");
+    EXPECT_EQ(second, "a stack");
+    EXPECT_EQ(third, "a stack");
+}
+
+// #1761: a request made as the signal of a withdrawn one lands is answered by that signal or by a new
+// one. A round where the watchdog would send nothing and the handler takes nothing is a stack lost to
+// the 250 ms timeout. With release/acquire, x86-64 loses rounds; an unoptimized build or a single CPU
+// hides it.
+TEST(HangWatchdog, RequestRacingThePendingSignalIsNotLost) {
+    constexpr uint32_t maxRounds = 2000000;
+    constexpr uint32_t stop = ~0u;
+    std::atomic<uint32_t> started{0}, finished{0};
+    bool taken = false; // the handler's, published by `finished`
+    const auto spin = [](uint32_t tries) {
+        if (tries > 1000) std::this_thread::yield(); // (fewer CPUs than threads)
+    };
+    std::thread handler([&] {
+        for (uint32_t round = 1;; round++) {
+            uint32_t now = 0;
+            for (uint32_t tries = 0; (now = started.load(std::memory_order_acquire)) < round; tries++) spin(tries);
+            if (now == stop) return;
+            for (uint32_t skew = round % 16; skew > 0; skew--) std::atomic_signal_fence(std::memory_order_seq_cst);
+            taken = watchdog::detail::takeCaptureRequestForTest();
+            finished.store(round, std::memory_order_release);
+        }
+    });
+    uint32_t rounds = 0, lost = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(600);
+    while (rounds < maxRounds && (rounds % 64 != 0 || std::chrono::steady_clock::now() < deadline)) {
+        watchdog::detail::leaveCaptureSignalPendingForTest();
+        started.store(++rounds, std::memory_order_release);
+        for (uint32_t skew = rounds / 16 % 16; skew > 0; skew--) std::atomic_signal_fence(std::memory_order_seq_cst);
+        const bool sends = watchdog::detail::requestCaptureForTest();
+        for (uint32_t tries = 0; finished.load(std::memory_order_acquire) != rounds; tries++) spin(tries);
+        if (!sends && !taken) lost++;
+    }
+    started.store(stop, std::memory_order_release);
+    handler.join();
+    // the state is the process's, and a request left taken makes every later capture report "busy":
+    // back to no request and no pending signal
+    watchdog::detail::leaveCaptureSignalPendingForTest();
+    watchdog::detail::takeCaptureRequestForTest();
+    EXPECT_EQ(lost, 0u) << "of " << rounds << " rounds";
 }
 #endif
 

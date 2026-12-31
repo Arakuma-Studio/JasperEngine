@@ -1,7 +1,7 @@
 """Device tiers (spec S56 AC4, AC5): get_device_info in edit mode and in Play, the Game view's
 device simulation (tier, platform family, thermal state) applying the tier's overrides in Play
 and ending with it, and the Device Tier table through get/set_project_settings
-(quality.device_tiers.<group>.<tier>) with undo. With JASPER_DEVICE_SHOTS set, the Game view at
+(quality.device_tiers.<group>.<tier>, quality.device_preset) with undo. With JASPER_DEVICE_SHOTS set, the Game view at
 Device Low and High is saved there (the spec's evidence screenshots)."""
 
 from __future__ import annotations
@@ -71,9 +71,34 @@ async def test_device_tier_settings_with_undo(ed: Editor):
     low_key = "quality.device_tiers.mobile.low"
     got = await settings_of(ed, low_key, "quality.device_tiers.mobile.medium", "quality.device_tiers.mobile.high",
                             "quality.thermal_response.mobile", "quality.thermal_response.desktop",
-                            "graphics.upload_budget_mb.web", "quality.lod_bias")
+                            "graphics.upload_budget_mb.web", "quality.lod_bias", "quality.device_preset", "quality.low_memory_mips")
+    # the defaults cut nothing on any device
+    ed.check_eq(got["quality.device_preset"], "off")
+    for tier in ("low", "medium", "high"):
+        ed.check(all(v is None for v in got[f"quality.device_tiers.mobile.{tier}"].values()), f"no cell on {tier}: {got}")
+    ed.check_eq(got["quality.thermal_response.mobile"], False)
+    ed.check_eq(got["quality.thermal_response.desktop"], False)
+    ed.check_eq(got["quality.low_memory_mips"], 0)
+    ed.check_eq(got["graphics.upload_budget_mb.web"], 6)
+    ed.check_eq(got["quality.lod_bias"], 1.0)
+    yaml = ed.project / "project.yaml"
+    ed.check("device:" not in yaml.read_text(), "a default project saves no device block")
+
+    # the Recommended preset is one undo step, and the project's own from then on
+    await ed.call("set_project_settings", values={"quality.device_preset": "recommended"})
+    ed.check("render_scale: 0.5" in yaml.read_text(), "saved to project.yaml")
+    await ed.call("undo", scope="project")
+    ed.check_eq((await settings_of(ed, "quality.device_preset"))["quality.device_preset"], "off", "one undo step")
+    ed.check("device:" not in yaml.read_text(), "nothing left on disk")
+    await ed.call("redo", scope="project")
+    await ed.check_error("set_project_settings", values={"quality.device_preset": "custom"}, contains="off or recommended")
+    got = await settings_of(ed, low_key, "quality.device_tiers.mobile.medium", "quality.device_tiers.mobile.high",
+                            "quality.thermal_response.mobile", "quality.thermal_response.desktop", "quality.device_preset",
+                            "quality.low_memory_mips")
+    ed.check_eq(got["quality.device_preset"], "recommended")
+    ed.check_eq(got["quality.low_memory_mips"], 1)
     low = got[low_key]
-    # R3's defaults: Low halves the scale, Low shadows, LOD Bias 0.5, no volumetrics or SSAO
+    # R3: Low halves the scale, Low shadows, LOD Bias 0.5, no volumetrics or SSAO
     ed.check_eq(low["render_scale"], 0.5)
     ed.check_eq(low["shadow_quality"], "low")
     ed.check_eq(low["lod_bias"], 0.5)
@@ -89,11 +114,6 @@ async def test_device_tier_settings_with_undo(ed: Editor):
     ed.check(all(v is None for v in got["quality.device_tiers.mobile.high"].values()), "High is the project's values")
     ed.check_eq(got["quality.thermal_response.mobile"], True)
     ed.check_eq(got["quality.thermal_response.desktop"], False)
-    ed.check_eq(got["graphics.upload_budget_mb.web"], 6)
-    ed.check_eq(got["quality.lod_bias"], 1.0)
-
-    yaml = ed.project / "project.yaml"
-    ed.check("device:" not in yaml.read_text(), "a default project saves no device block")
 
     # a merge: the listed cells change, null inherits, the rest stays
     await ed.call("set_project_settings", values={low_key: {"render_scale": 0.6, "msaa_samples": 2, "ssao": None,
@@ -105,8 +125,8 @@ async def test_device_tier_settings_with_undo(ed: Editor):
     ed.check_eq(low["ssao"], None, "null inherits again")
     ed.check_eq(low["ssao_quality"], "medium")
     ed.check_eq(low["volumetrics"], False, "untouched cells stay")
-    ed.check("device:" in yaml.read_text(), "saved to project.yaml")
-    ed.check("ssao_quality" in yaml.read_text(), "the CORTAO cap is saved")
+    ed.check("lod_bias: 0.8" in yaml.read_text() and "render_scale: 0.6" in yaml.read_text(), "saved to project.yaml")
+    ed.check_eq((await settings_of(ed, "quality.device_preset"))["quality.device_preset"], "custom")
 
     # one call is one step of the project history
     await ed.call("undo", scope="project")
@@ -116,17 +136,25 @@ async def test_device_tier_settings_with_undo(ed: Editor):
     ed.check_eq(low["ssao"], False)
     ed.check_eq(low["ssao_quality"], "low")
     ed.check_eq(low["msaa_samples"], None)
-    ed.check("device:" not in yaml.read_text(), "back to the defaults on disk")
+    ed.check("lod_bias: 0.8" not in yaml.read_text() and "render_scale: 0.6" not in yaml.read_text(), "undone on disk")
     await ed.call("redo", scope="project")
     got = await settings_of(ed, low_key, "quality.lod_bias")
     ed.check_eq(got[low_key]["ssao_quality"], "medium")
     ed.check(abs(got[low_key]["render_scale"] - 0.6) < 1e-6 and abs(got["quality.lod_bias"] - 0.8) < 1e-6, f"redo: {got}")
     await ed.call("undo", scope="project")
+    # off clears the cuts and nothing else; cells in the same call apply on top of a preset
+    await ed.call("set_project_settings", values={"quality.device_preset": "off", low_key: {"render_scale": 0.7}})
+    got = await settings_of(ed, low_key, "quality.thermal_response.mobile", "quality.device_tiers.web.low")
+    ed.check(abs(got[low_key].pop("render_scale") - 0.7) < 1e-6 and all(v is None for v in got[low_key].values()), f"one cell: {got}")
+    ed.check_eq(got["quality.thermal_response.mobile"], False)
+    ed.check(all(v is None for v in got["quality.device_tiers.web.low"].values()), f"every platform: {got}")
+    await ed.call("set_project_settings", values={"quality.device_preset": "off"})
 
     await ed.check_error("set_project_settings", values={low_key: {"render_scale": 2}}, contains="render_scale")
     await ed.check_error("set_project_settings", values={low_key: {"ssao": True}}, contains="off")
     await ed.check_error("set_project_settings", values={low_key: {"ssao_quality": "ultra"}}, contains="Low, Medium, High")
     await ed.check_error("set_project_settings", values={low_key: {"cavity_samples": 6}}, contains="4, 8 or 16")
+    await ed.check_error("set_project_settings", values={"quality.low_memory_mips": 3})
     await ed.check_error("set_project_settings", values={low_key: {"sparkle": 1}}, contains="not a cell")
     await ed.check_error("set_project_settings", values={"graphics.upload_budget_mb.mobile": 0})
 
@@ -155,6 +183,21 @@ async def test_device_simulation_in_play(ed: Editor):
     await ed.call("play", action="start", scene=sid)
     await ed.call("focus_window", window="game")
     try:
+        # by default a tier and a hot phone are known and change nothing
+        out = await ed.call("set_device_simulation", thermal_state="critical")
+        ed.check_eq((out["tier"], out["tier_applied"], out["thermal_state"], out["thermal_response"]), ("low", True, "critical", "nominal"))
+        ed.check_eq(out["applied_overrides"], [], "nothing cut by default")
+        ed.check("quality.thermal_response.mobile" in out.get("next", ""), f"where heat is turned on: {out.get('next')}")
+        out = await ed.call("set_device_simulation", thermal_state="device")
+        ed.check("quality.device_preset" in out.get("next", ""), f"where the cuts are turned on: {out.get('next')}")
+        ed.check_eq((await ed.call("get_post_processing_status", scene=sid))["render_scale_applied"], 1.0)
+        await check_cortao_quality(ed, "high", 16)
+
+        # a project setting: not while playing; the simulation applies again in the next Play
+        await ed.call("play", action="stop")
+        await ed.call("set_project_settings", values={"quality.device_preset": "recommended"})
+        await ed.call("play", action="start", scene=sid)
+        await ed.call("focus_window", window="game")
         status = await scale_becomes(ed, sid, 0.5)
         ed.check_eq(status["render_scale_applied"], 0.5, "the renderer draws at Low's scale")
         info = await ed.call("get_device_info")

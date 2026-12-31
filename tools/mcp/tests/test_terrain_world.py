@@ -181,6 +181,31 @@ async def test_play_refusals_by_name(ed: Editor):
         await ed.call("play", action="stop")
 
 
+async def test_navmesh_follows_a_new_world(ed: Editor):
+    """A new Terrain World and a new NavMesh Surface with every setting as it comes: baked round the
+    World's focus in the editor, and in Play."""
+    sid = (await ed.call("create_scene", name="Followed", type="3d"))["scene"]["id"]
+    await ed.call("edit_terrain_world", scene=sid, create={"name": "Followed"})
+    surface = (await ed.call("create_entity", scene=sid, type="empty", name="Navigation"))["entity_id"]
+    await ed.call("add_component", scene=sid, entity=surface, component="navmeshsurface")
+    baked = await ed.call("bake_navigation", scene=sid, mode="full")
+    ed.check(0 < baked["tiles_built"] <= 512 and not baked["surfaces"][0]["warnings"], f"baked round the focus, within the mobile and web budget: {baked}")
+    across = {"scene": sid, "op": "path", "from": [-40, 0, -40], "to": [40, 0, 40]}
+    ed.check_eq((await ed.call("query_navigation", **across))["status"], "complete", "a path over the four tiles' corner")
+    await ed.call("save_scene", scene=sid, path="scenes/Followed.scene")
+    await ed.call("play", action="start", scene=sid, fixed_fps=60)
+    try:
+        ed.check_eq((await ed.call("query_navigation", **across))["status"], "complete", "and in Play")
+    finally:
+        await ed.call("play", action="stop")
+    await ed.call("set_properties", scene=sid, entity=surface, values={"navmeshsurface": {"followRadius": 128}})
+    wide = await ed.call("bake_navigation", scene=sid, mode="full")
+    ed.check(any("lower the Radius" in warning for warning in wide["surfaces"][0]["warnings"]), f"over the budget, the result says so: {wide}")
+    await ed.call("set_properties", scene=sid, entity=surface, values={"navmeshsurface": {"followTerrainWorldFocus": False}})
+    message = await ed.check_error("bake_navigation", scene=sid, mode="full")
+    ed.check("turn on Follow Terrain World Focus" in message, f"the whole World is too large, and the error says what to do: {message}")
+
+
 async def overlay_legend(ed: Editor, sid: str, world, overlay: str) -> list:
     shown = await ed.call_raw("visualize_terrain", {"scene": sid, "entity": world, "overlay": overlay, "framing": "top"})
     ed.check(not shown.is_error and shown.images, f"{overlay} is drawn and captured: {shown.texts}")

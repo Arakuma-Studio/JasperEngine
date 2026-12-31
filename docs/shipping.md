@@ -110,8 +110,21 @@ something missing.
   error(s). First: scripts/Player.cpp:12: ..."), lists up to 20 in the Build dialog (each opens the
   file at the line; **Copy Errors** copies them) and repeats them at the end of the log. The Console
   counts compiler errors and warnings with its Error and Warning counters.
+- **UI on other screens**: every build checks the UI of its scenes on a 20:9 phone, a 16:9 screen and a
+  4:3 tablet, and names once per scene what is cut there, or (Android and iOS) under a phone's camera
+  cutout: the warning `W-UI-SCREEN-SHAPES` in an Android, iOS or Web build whose UI is off the screen, a
+  note in the others. Window > General > Scene Check lists each element with its fix;
+  Project Settings > Graphics > Scaling Mode **Expand** keeps the whole canvas on every screen; an anchor
+  is what puts a button at a wider screen's edge. The check stops no build by itself; a build
+  script that stops on the listed warnings stops on `W-UI-SCREEN-SHAPES`.
 - **Warnings** of every build are listed when it completes ("Build completed with 2 warning(s)"),
-  by the command line, and in MCP's `warnings[]`.
+  by the command line, and in MCP's `warnings[]`, each with a code: what the build leaves out
+  (`W-MODULE-SWITCHED-OFF`, `W-DATA-ASSET`, `W-LINKED-FOLDER`), ships as it is (`W-ASSET-UNCOOKED`,
+  `W-FONT-UNDECODED`) or could not check (`W-NOT-CHECKED`) is there, not only in the Console.
+- **A scene that cannot be read** (a damaged or deleted file) is left out with `W-SCENE-UNREADABLE`, which names
+  its file and, when it was the start scene, the scene the game starts with instead. This is what a project
+  opened with that scene in its list does, as a build from the command line. When the file was damaged or
+  deleted after the project opened, the build fails and names it, unless Allow Missing Assets is on.
 
 **D3D11 shaders** ship as bytecode when the build runs on Windows (the game skips compiling them);
 a Windows build made on Linux or macOS ships their HLSL source, which the game compiles when first
@@ -313,6 +326,10 @@ settings"), or turn **Strip Engine Code** off (every module its settings allow s
 module that its own setting turns off (3D or 2D Physics, Runtime Shader Compilation, Navigation's
 Include in Builds) stays off, and the build warns `W-ALWAYS-INCLUDE-MODULE`, as it does for an id
 that names no module.
+
+The settings that turn physics and navigation off change Compile and source builds only. Such a build warns
+`W-MODULE-SWITCHED-OFF` when a scene or a prefab has components the missing module ran, and names them. Play
+and Prebuilt builds go by what the content uses, whatever those settings say.
 
 ## The Build Report
 
@@ -725,6 +742,11 @@ dynamic frameworks in `Frameworks/` beside the executable and the resource `.bun
 (`Contents/Frameworks` and `Contents/Resources` of a `.app` built with `jasperengine.py --platform macos-xcode`).
 
 The editor's `.meta` files in `plugins/native` are neither listed, carried nor copied into a build.
+
+When the Lua folder is the project itself, the data files scripts can read (`.json`, `.txt`, ...) ship with
+them, but not those of `plugins/native`: the platform projects take them. The build's notes list the ones left
+out, and `W-NATIVE-PLUGIN-DATA` names a script with the path of one in a string. A data file that the game reads
+goes in a folder outside `plugins/native`. The plugins' Lua mocks ship with the other scripts.
 
 ## Privacy manifest (iOS and macOS)
 

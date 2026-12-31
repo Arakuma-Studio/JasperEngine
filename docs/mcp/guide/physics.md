@@ -257,7 +257,8 @@ Max Body Pairs, Max Contact Constraints (8192 each, about 3.6 MB per world; `set
 console names the setting (once per scene); scenes made after a change use it.
 
 The project settings `physics.enabled` (3D, Jolt) and `physics2d.enabled` (2D, Box2D) switch a
-backend off for exports: its bodies and joints are left out of the build. C++ code that must
+backend off in Compile and source builds, which leave its bodies and joints out and warn
+`W-MODULE-SWITCHED-OFF`; Play and Prebuilt builds still simulate them. C++ code that must
 build either way guards on `JASPERENGINE_PHYSICS_3D` / `JASPERENGINE_PHYSICS_2D`.
 
 ## World settings
@@ -472,6 +473,12 @@ reads the GameObject's world position (`object:getWorldPosition()`, C++ `getWorl
 `body.position`, which moves once per step. Teleports through the body (`body.position`,
 `setPosition`) are not interpolated, and a body whose transform a script or animation moved
 keeps that pose until the next step.
+
+What a fixed step moves on a Character Controller (Animator root motion, a moving platform, a Launch
+Pad, an effector, a move in `onFixedUpdate`) is drawn the same way, with its own `interpolation`; a
+move in `onUpdate` shows at once. `onFixedUpdate` and `onUpdate` read where the character really is,
+`onPostUpdate` where it is drawn: a camera script that follows it goes there, or use a Camera Follow.
+A controller saved before the setting has `interpolation` None and is drawn on the fixed steps.
 
 ## Floating in water
 

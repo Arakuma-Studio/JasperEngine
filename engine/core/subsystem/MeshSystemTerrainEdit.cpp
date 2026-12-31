@@ -19,6 +19,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <memory>
+#include <vector>
 
 using namespace jasperengine;
 using jasperengine::terraincore::TexelRect;
@@ -41,70 +43,65 @@ namespace {
         return TexelRect{firstX, firstY, lastX - firstX + 1, lastY - firstY + 1};
     }
 
-
-    // T1 DC9: one paced upload of an edited map into its stream image; false when the frame's
-    // staging budget refused it
-    bool uploadEditedTerrainMap(Texture& texture, TerrainEditState::Upload& upload) {
-        // a map not drawn yet, a framebuffer or a cooked one: its next draw makes it from the pixels
+    // T1 DC9: what the frame's budget holds of an edited map's changed squares, written into its
+    // texture in one block; the bytes taken. A square not written stays marked for the next frame
+    size_t uploadEditedTerrainMap(Texture& texture, TerrainDirtyBlocks& dirty, size_t budget) {
+        // a map not drawn yet (or whose texture went with a lost view), a framebuffer or a cooked
+        // one: its next draw makes it from the pixels
         std::shared_ptr<TextureRender> render = texture.empty() || texture.isFramebuffer() ? nullptr : TexturePool::get(texture.getRenderId());
-        if (!render || !render->isCreated() || !texture.hasData() || !texture.getData().getData()) {
+        if (!texture.hasData() || !texture.getData().getData()) {
             texture.invalidateRender();
-            return true;
+            dirty.clear();
+            return 0;
         }
         TextureData& data = texture.getData();
         const ColorFormat format = data.getColorFormat();
-        if (format != ColorFormat::RED16 && format != ColorFormat::RED && format != ColorFormat::RGBA) {
-            texture.invalidateRender();
-            return true;
-        }
         const int width = data.getWidth();
         const int height = data.getHeight();
-        // the first upload makes the stream image in place of the texture the map was drawn with
-        // (those holding it bind it again: noteRebuilt), and every texel is new to it
-        if (!render->isDynamicMap() || render->getWidth() != width || render->getHeight() != height) {
-            if (!render->createDynamicMapTexture(texture.getId(), width, height, format)) {
-                texture.invalidateRender();
-                return true;
-            }
-            render->noteRebuilt();
-            upload.shadow.clear();
-            upload.dirty = TexelRect{0, 0, width, height};
+        // the first edit of a map makes its texture again as one that takes rectangles, from the
+        // edited pixels (those holding the old one bind it again)
+        const bool rebuild = render && (!render->takesRegions() || render->getWidth() != width || render->getHeight() != height);
+        if (!render || rebuild) {
+            data.setRegionUpdates(true);
+            texture.invalidateRender();
+            dirty.clear();
+            return rebuild ? static_cast<size_t>(data.getSize()) : 0;
         }
         const ColorFormat uploadFormat = render->getUploadFormat();
-        if (uploadFormat == format) {
-            return render->updateTexture(data.getData(), static_cast<size_t>(data.getSize()));
+        const size_t texelBytes = uploadFormat == ColorFormat::RED ? 1 : uploadFormat == ColorFormat::RED16 || uploadFormat == ColorFormat::R16F ? 2 : 4;
+        const std::vector<TexelRect> rects = dirty.take(texelBytes, budget);
+        std::vector<uint8_t> packed;
+        std::vector<TextureRegion> regions;
+        packTerrainMapRects(data.getData(), width, format, uploadFormat, rects, packed, regions);
+        if (!render->updateRegions(regions, packed.data(), packed.size())) {
+            // R46: updated this frame already (two terrains on one map), no staging room, or a loading
+            // thread updates the scene: a later frame writes them
+            for (const TexelRect& rect : rects) dirty.mark(rect, width, height);
+            return 0;
         }
-        // R45: GLES3 and WebGL2 heights go up as floats; only the changed rows are converted
-        const TerrainUploadFormat shadowFormat = uploadFormat == ColorFormat::R32F ? TerrainUploadFormat::Float32 : TerrainUploadFormat::Half;
-        const size_t texelBytes = shadowFormat == TerrainUploadFormat::Float32 ? 4 : 2;
-        const size_t shadowBytes = static_cast<size_t>(width) * static_cast<size_t>(height) * texelBytes;
-        if (upload.shadow.size() != shadowBytes) {
-            upload.shadow.assign(shadowBytes, 0);
-            upload.dirty = TexelRect{0, 0, width, height};
-        }
-        const TexelRect rect = terraincore::intersect(upload.dirty, TexelRect{0, 0, width, height});
-        if (!rect.empty()) {
-            convertTerrainHeightRect(static_cast<const uint16_t*>(data.getData()), width, rect, shadowFormat, upload.shadow.data());
-            upload.dirty = TexelRect{};
-        }
-        return render->updateTexture(upload.shadow.data(), upload.shadow.size());
+        return packed.size();
     }
 }
 
-bool MeshSystem::refitTerrainNode(TerrainComponent& terrain, size_t nodeIndex, int rectX, int rectY, int rectW, int rectH, int mapWidth, int mapHeight) {
+bool MeshSystem::refitTerrainNode(TerrainComponent& terrain, size_t nodeIndex, int rectX, int rectY, int rectW, int rectH, int mapWidth, int mapHeight, bool widen) {
     TerrainNode& node = terrain.nodes[nodeIndex];
     if (terraincore::intersect(nodeTexels(terrain, node, mapWidth, mapHeight), TexelRect{rectX, rectY, rectW, rectH}).empty()) return false;
 
     if (!node.hasChilds) {
         const float half = terrain.terrainSize * 0.5f;
+        const float oldMin = node.minHeight, oldMax = node.maxHeight;
         getTerrainHeightRangeArea(terrain, node.position.x - node.size * 0.5f + half, node.position.y - node.size * 0.5f + half,
                                   node.size, node.size, node.minHeight, node.maxHeight);
+        if (widen) {
+            node.minHeight = std::min(node.minHeight, oldMin);
+            node.maxHeight = std::max(node.maxHeight, oldMax);
+        }
         return true;
     }
 
     bool refitted = false;
     for (size_t child : node.childs) {
-        refitted = refitTerrainNode(terrain, child, rectX, rectY, rectW, rectH, mapWidth, mapHeight) || refitted;
+        refitted = refitTerrainNode(terrain, child, rectX, rectY, rectW, rectH, mapWidth, mapHeight, widen) || refitted;
     }
     if (refitted) {
         const TerrainNode* c = terrain.nodes.data();
@@ -114,7 +111,7 @@ bool MeshSystem::refitTerrainNode(TerrainComponent& terrain, size_t nodeIndex, i
     return refitted;
 }
 
-void MeshSystem::refitTerrainNodes(TerrainComponent& terrain, int rectX, int rectY, int rectW, int rectH) {
+void MeshSystem::refitTerrainNodes(TerrainComponent& terrain, int rectX, int rectY, int rectW, int rectH, bool widen) {
     // A tree waiting to be built will read the map as it then is
     if (rectW <= 0 || rectH <= 0 || terrain.needUpdateTerrain || terrain.numNodes == 0 || terrain.nodes.empty()) return;
     if (terrain.heightMap.empty() || terrain.heightMap.isFramebuffer() || !terrain.heightMap.hasData()) return;
@@ -123,16 +120,44 @@ void MeshSystem::refitTerrainNodes(TerrainComponent& terrain, int rectX, int rec
     if (data.getWidth() <= 0 || data.getHeight() <= 0 || !data.getData()) return;
 
     for (int root = 0; root < terrain.rootGridSize * terrain.rootGridSize; root++) {
-        refitTerrainNode(terrain, terrain.grid[root], rectX, rectY, rectW, rectH, data.getWidth(), data.getHeight());
+        refitTerrainNode(terrain, terrain.grid[root], rectX, rectY, rectW, rectH, data.getWidth(), data.getHeight(), widen);
     }
+    terrain.needUpdateNodes = true;
 }
 
 void MeshSystem::flushTerrainEdit(TerrainComponent& terrain, double nowSeconds) {
     TerrainEditState& state = *terrain.editState;
+
+    // DC9: before anything draws this frame. The maps share the budget, each first in its turn
+    size_t left = state.uploadBudget > 0 ? state.uploadBudget : static_cast<size_t>(Engine::defaultTerrainUploadBytes());
+    // (a write larger than the frame's staging buffer would be refused in every frame)
+    left = std::min(left, static_cast<size_t>(std::max(Engine::getGpuResourceLimits().streamStagingBytes, 0)) / 2);
+    bool heightsWait = false;
+    state.frame++;
+    for (size_t i = 0; i < state.uploads.size(); i++) {
+        TerrainEditState::Upload& upload = state.uploads[(state.frame + i) % state.uploads.size()];
+        if (upload.dirty.empty()) continue;
+        Texture* texture = terrainMapTexture(terrain, upload.map);
+        if (!texture) {
+            upload.dirty.clear();
+        } else if (left > 0) {
+            left -= std::min(left, uploadEditedTerrainMap(*texture, upload.dirty, left));
+        }
+        heightsWait = heightsWait || (upload.map.kind == terraincore::MapKind::Height && !upload.dirty.empty());
+    }
+
+    // What is drawn is the texture: until all of an edit is there, a node's range holds the old
+    // heights and the new ones
     if (!state.refit.empty()) {
-        refitTerrainNodes(terrain, state.refit.x, state.refit.y, state.refit.w, state.refit.h);
+        refitTerrainNodes(terrain, state.refit.x, state.refit.y, state.refit.w, state.refit.h, heightsWait);
+        if (heightsWait) state.settle = unite(state.settle, state.refit);
         state.refit = TexelRect{};
     }
+    if (!heightsWait && !state.settle.empty()) {
+        refitTerrainNodes(terrain, state.settle.x, state.settle.y, state.settle.w, state.settle.h);
+        state.settle = TexelRect{};
+    }
+
     // R79: a game's edits move the revision (and the foliage it flags) at the stroke rate too
     const bool paced = state.strokes > 0 || state.runtimeDetached;
     if (state.surfaceMoved && (!paced || nowSeconds - state.lastRevisionAt >= TerrainEditState::REVISION_SECONDS)) {
@@ -141,28 +166,5 @@ void MeshSystem::flushTerrainEdit(TerrainComponent& terrain, double nowSeconds) 
         terrain.surfaceRevision++;
         // instances sit on the surface: they wait for the revision, not for every stamp
         terrain.needUpdateFoliage = true;
-    }
-
-    // DC9: whole-image uploads, paced by the frame's budget
-    state.frame++;
-    const size_t budget = state.uploadBudget > 0 ? state.uploadBudget : static_cast<size_t>(Engine::defaultTerrainUploadBytes());
-    for (TerrainEditState::Upload& upload : state.uploads) {
-        if (!upload.waiting) continue;
-        Texture* texture = terrainMapTexture(terrain, upload.map);
-        if (!texture) {
-            upload.waiting = false;
-            continue;
-        }
-        const size_t bytes = texture->hasData() ? texture->getData().getSize() : 0;
-        if (!upload.retry && upload.lastFrame != 0 && state.frame - upload.lastFrame < terrainUploadInterval(bytes, budget)) continue;
-        if (!uploadEditedTerrainMap(*texture, upload)) {
-            // R46: refused for this frame's staging budget; the next frame tries again
-            upload.retry = true;
-            continue;
-        }
-        upload.retry = false;
-        upload.lastFrame = state.frame;
-        upload.waiting = false;
-        upload.dirty = TexelRect{};
     }
 }

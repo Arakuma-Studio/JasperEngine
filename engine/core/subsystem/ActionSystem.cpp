@@ -113,7 +113,13 @@ void ActionSystem::actionStart(Entity entity, bool newRun){
                 SpriteComponent& sprite = scene->getComponent<SpriteComponent>(target);
                 MeshComponent& mesh = scene->getComponent<MeshComponent>(target);
 
-                spriteActionStart(mesh, sprite, spriteanim);
+                if (before == ActionState::Paused){
+                    // it goes on from the frame it holds, shown again: a script may have given it other
+                    // frames or another target meanwhile
+                    setSpriteTextureRect(mesh, sprite, spriteanim);
+                }else{
+                    spriteActionStart(mesh, sprite, spriteanim);
+                }
                 if (startsNewRun && started->phase > 0){
                     spriteSeek(mesh, sprite, spriteanim, (double)started->phase * 1000.0);
                 }

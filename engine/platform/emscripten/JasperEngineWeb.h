@@ -27,7 +27,8 @@ private:
 
     static std::string canvas;
 
-    static int syncWaitTime;
+    // when the files written since the last store go to IndexedDB (emscripten_get_now; 0: none)
+    static double syncDueTime;
     static bool enabledIDB;
     static bool loadedIDB;
     // the project waits for the IndexedDB restore (at most 3 s from startTime, ms)
@@ -45,6 +46,8 @@ private:
     static int sampleCount;
 
     static bool quitRequested;
+    // the animation frames the main loop began (crash_pre.js reads it in the heap)
+    static uint32_t loopFrames;
 
     // pause sources (Engine::systemPause while any is on): the page hidden, a CrazyGames ad,
     // the WebGL context lost

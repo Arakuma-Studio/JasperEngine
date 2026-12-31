@@ -29,7 +29,8 @@ namespace {
 
     const EnumNames<Scaling> kScaling[] = {{Scaling::FITWIDTH, "fitwidth"}, {Scaling::FITHEIGHT, "fitheight"},
         {Scaling::LETTERBOX, "letterbox"}, {Scaling::CROP, "crop"}, {Scaling::STRETCH, "stretch"}, {Scaling::NATIVE, "native"},
-        {Scaling::INTEGER, "integer"}, {Scaling::INTEGER_EXPAND, "integer_expand"}};
+        {Scaling::INTEGER, "integer"}, {Scaling::INTEGER_EXPAND, "integer_expand"},
+        {Scaling::EXPAND, "expand"}};
     const EnumNames<TextureStrategy> kTextureStrategy[] = {{TextureStrategy::FIT, "fit"}, {TextureStrategy::RESIZE, "resize"},
         {TextureStrategy::NONE, "none"}};
     const EnumNames<AtmosphereQuality> kAtmosphere[] = {{AtmosphereQuality::OFF, "off"}, {AtmosphereQuality::LOW, "low"},
@@ -187,6 +188,7 @@ json PlayerConfig::toJson() const {
     out["mobilePbrTier"] = nameOf(kPbrTier, mobilePbrTier);
     out["dynamicBatching"] = dynamicBatching;
     out["pauseOnFocusLoss"] = pauseOnFocusLoss;
+    out["runInBackground"] = runInBackground;
     out["lightMode"] = LightingTiers::getModeName(lightMode);
     if (transitions != pixelart::TransitionDefaults()){
         char color[8];
@@ -198,6 +200,7 @@ json PlayerConfig::toJson() const {
     json tiers = json::array();
     for (ShadowTier tier : shadowTiers) tiers.push_back(nameOf(kShadowTier, tier));
     out["shadowTiers"] = tiers;
+    if (highShadowFilters) out["highShadowFilters"] = true;
     out["device"] = json::parse(device.toJson());
     out["terrainQualityTiers"] = terrainQualityTiers;
     out["terrainShippedTiers"] = terrainShippedTiers;
@@ -472,6 +475,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         valueOf(kPbrTier, in.value("mobilePbrTier", "reduced"), config.mobilePbrTier);
         config.dynamicBatching = in.value("dynamicBatching", config.dynamicBatching);
         config.pauseOnFocusLoss = in.value("pauseOnFocusLoss", config.pauseOnFocusLoss);
+        config.runInBackground = in.value("runInBackground", config.runInBackground);
         // absent (a config written before it) or unknown: Automatic
         if (const auto transitions = in.find("transitions"); transitions != in.end() && transitions->is_object()){
             pixelart::TransitionDefaults& t = config.transitions;
@@ -491,6 +495,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             for (size_t i = 0; i < config.shadowTiers.size() && i < tiers->size(); i++)
                 valueOf(kShadowTier, (*tiers)[i].get<std::string>(), config.shadowTiers[i]);
         }
+        config.highShadowFilters = in.value("highShadowFilters", false);
         if (const auto device = in.find("device"); device != in.end()) {
             std::string deviceError;
             if (!DeviceSettings::fromJson(device->dump(), config.device, deviceError)) {
