@@ -1589,6 +1589,7 @@ void editor::Exporter::runExport() {
     // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
     // shared key holds the modules (D7)
     if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) return;
+    noteShaderCompiler();
     warnSwitchedOffModules();
     if (buildMode && !prepareCacheTarget()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
@@ -1910,8 +1911,27 @@ void editor::Exporter::keepShaderCompiler(const std::string& where, const std::s
     if (!moduleUsageKnown || bundleCook || !settings->shaders().isRuntimeShadersEnabled() || moduleUsage.needs("runtimeshaders")) return;
     moduleUsage.modules.insert("runtimeshaders");
     moduleUsage.evidence.push_back({"runtimeshaders", where, what});
-    note("The build keeps the runtime shader compiler, which makes it larger: " + where + ": " + what +
-         ". The build's shader list may lack what this draws on another device, and without the compiler it would not be drawn.");
+    shaderCompilerDoubt = where + ": " + what + ". The build's shader list may lack what this draws on another device";
+    // (the size it adds must not fail a build that fits)
+    if (settings->settings().isSizeBudgetFail() && !settings->settings().getSizeBudgets().empty())
+        dropShaderCompiler("the build fails over its Size Budgets");
+}
+
+bool editor::Exporter::dropShaderCompiler(const std::string& why) {
+    if (shaderCompilerDoubt.empty()) return false;
+    moduleUsage.modules.erase("runtimeshaders");
+    moduleUsage.evidence.erase(std::remove_if(moduleUsage.evidence.begin(), moduleUsage.evidence.end(),
+                                              [](const ModuleEvidence& evidence) { return evidence.module == "runtimeshaders"; }),
+                               moduleUsage.evidence.end());
+    note(shaderCompilerDoubt + ", and the build leaves the runtime shader compiler out (" + why +
+         "), so the game may not draw it there.");
+    shaderCompilerDoubt.clear();
+    return true;
+}
+
+void editor::Exporter::noteShaderCompiler() {
+    if (shaderCompilerDoubt.empty()) return;
+    note(shaderCompilerDoubt + ", so the build keeps the runtime shader compiler, which makes it larger.");
 }
 
 // the project's warm-up list without what this export does not build (false: none, or unreadable,
@@ -3376,6 +3396,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             // loaded (a source export keeps every module its settings allow: its user's code may
             // use any)
             moduleUsageKnown = false;
+            shaderCompilerDoubt.clear();
             scriptShaderNeeds.clear();
             switchedOffContent.clear();
             voxelKeptGenerators.clear();
@@ -3455,7 +3476,9 @@ bool editor::Exporter::loadAndCookAllScenes() {
                         drawn.registry = content.registry;
                         drawn.entities = content.entities;
                         const std::string mesh = ShaderVariantCollector::findUnlistedMesh(drawn);
-                        if (!mesh.empty()) keepShaderCompiler(content.label, "the mesh of " + mesh + ", which no file holds");
+                        if (mesh.empty()) continue;
+                        keepShaderCompiler(content.label, "the mesh of " + mesh + ", which no file holds");
+                        break;
                     }
                 }
                 // Runtime Shader Compilation off: what the scripts can ask for besides what the build

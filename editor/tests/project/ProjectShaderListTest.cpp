@@ -16,11 +16,14 @@
 #include "device/DeviceSettings.h"
 #include "object/Terrain.h"
 #include "player/PlayerConfig.h"
+#include "players/PlayerRuntimes.h"
 #include "pool/ShaderPool.h"
 #include "render/SceneRender.h"
 #include "render/SSAOVariants.h"
+#include "serialization/CookedScene.h"
 #include "shader/ShaderBuildTypes.h"
 #include "terrain/TerrainQuality.h"
+#include "util/Sha256.h"
 
 #include "support/EditorTestSupport.h"
 #include "support/ExporterTestAccess.h"
@@ -572,6 +575,42 @@ TEST_F(ProjectShaderList, ABuildKeepsTheShaderCompilerWhenItsListMayLackSomethin
                                                        "      mesh:\n        numSubmeshes: 1\n"));
     EXPECT_TRUE(compiler("filled", note));
     EXPECT_NE(note.find("the mesh of Filled"), std::string::npos) << note;
+
+    // a prebuilt build takes a player with the compiler where there is one, else the one it took before:
+    // a doubt stops no build and warns of nothing
+    auto install = [&](const char* suffix, const std::vector<std::string>& modules, size_t bytes) {
+        PlayerInfo player;
+        player.id = std::string("linux-x64-glcore-release") + suffix;
+        player.platform = "linux";
+        player.arch = "x64";
+        player.backend = "glcore";
+        player.flavour = "release";
+        player.engineVersion = PlayerRuntimes::editorVersion();
+        player.contentFormatVersion = ::jasperengine::cook::buildContentFormatVersion(true);
+        player.features = modules;
+        player.executable = "jasperengine-player";
+        const std::string binary(bytes, 'p');
+        player.executables["files/jasperengine-player"] = sha256Hex(binary);
+        jasperengine::test::TestTempDir::write(dir.path() / "players" / player.id / "player-info.json", player.toJson());
+        jasperengine::test::TestTempDir::write(dir.path() / "players" / player.id / "files" / "jasperengine-player", binary);
+    };
+    auto chosen = [&](std::string& notes) {
+        Exporter exporter;
+        const std::string id = ExporterTestAccess::chosenPlayer(exporter, &project, dir.path() / "prebuilt", dir.path() / "players");
+        EXPECT_EQ(exporter.getProgress().errorMessage, "");
+        for (const BuildWarning& warning : exporter.getResult().warnings) EXPECT_NE(warning.code, "W-PLAYER-VARIANT") << warning.message;
+        notes.clear();
+        for (const std::string& line : exporter.getResult().notes) notes += line;
+        return id;
+    };
+    install("-lite3d", {"physics3d", "physics2d", "navigation"}, 10);
+    EXPECT_EQ(chosen(note), "linux-x64-glcore-release-lite3d");
+    EXPECT_NE(note.find("leaves the runtime shader compiler out (no installed player has it)"), std::string::npos) << note;
+    install("", player::allModules(), 20);
+    EXPECT_EQ(chosen(note), "linux-x64-glcore-release");
+    EXPECT_NE(note.find("keeps the runtime shader compiler"), std::string::npos) << note;
+    projectShaderListWriteText(dir.path() / "Closed.scene", sceneText(12, "Closed"));
+    EXPECT_EQ(chosen(note), "linux-x64-glcore-release-lite3d") << "nothing in doubt: the small player as before";
 }
 
 // A fork whose files are gone can't be built: its variants leave the list a build makes, whether a
