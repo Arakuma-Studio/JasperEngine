@@ -1393,12 +1393,29 @@ std::vector<Setting> mcpSettingsTable() {
         add(boolField("player.allow_insecure_http", "Plain http:// to hosts other than localhost/127.0.0.1/::1 (Http). Off (default): "
                       "insecure_http on every platform, editor Play included; exports set Android cleartext and iOS/macOS ATS to match.",
                       [](Project& p) -> bool& { return p.settings().getApplicationSettings().allowInsecureHttp; }));
-        add(stringSetting("player.microphone_usage_description",
-                          "Unity's Microphone Usage Description: why the game records the player (the iOS/macOS prompt shows it). "
-                          "Set, the game may use Microphone on every platform: exports add Android's RECORD_AUDIO, the Apple usage "
-                          "string and macOS's audio-input entitlement. \"\" (default): Microphone answers not_declared everywhere, "
-                          "editor Play included, and exports declare nothing.",
-                          [](Project& p) -> std::string& { return p.settings().getApplicationSettings().microphoneUsageDescription; }));
+        {
+            Setting s = stringSetting("player.microphone_usage_description",
+                                      "Unity's Microphone Usage Description: why the game records the player (the iOS/macOS prompt shows it). "
+                                      "Set, the game may use Microphone on every platform: exports add Android's RECORD_AUDIO, the Apple usage "
+                                      "string and macOS's audio-input entitlement. \"\" (default): Microphone answers not_declared everywhere, "
+                                      "editor Play included, and exports declare nothing.",
+                                      [](Project& p) -> std::string& { return p.settings().getApplicationSettings().microphoneUsageDescription; });
+            // a game that starts to use the microphone gets the same sound on every platform; one from before
+            // the setting keeps its own, also when the declaration is cleared and undone
+            s.set = [set = s.set](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                ApplicationSettings& application = ctx.project()->settings().getApplicationSettings();
+                const bool declared = !application.microphoneUsageDescription.empty();
+                if (!set(ctx, value, apply, error)) return false;
+                if (apply && declared == application.microphoneUsageDescription.empty() && !application.microphoneVoiceProcessing)
+                    application.microphoneVoiceProcessing = declared;
+                return true;
+            };
+            add(s);
+        }
+        add(boolSetting("player.microphone_voice_processing", "Web microphone: the browser cancels echo, removes noise and evens the volume, so Microphone.level differs from "
+                        "the other platforms, which never do. Off (new projects): the same unprocessed sound everywhere.",
+                        [](Project& p) { return p.settings().getApplicationSettings().isMicrophoneVoiceProcessing(); },
+                        [](Project& p, bool v) { p.settings().getApplicationSettings().microphoneVoiceProcessing = v; }));
         add(intField("player.build", "Build number (Apple build number, Android version code).", 1, 2100000000,
                      [](Project& p) -> unsigned int& { return p.settings().getApplicationSettings().build; }));
         {
@@ -5398,6 +5415,7 @@ const Placement placements[] = {
     {"player.target_frame_rate", "Player", "Resolution and Presentation", "Target Frame Rate", "fps frame rate"},
     {"player.allow_insecure_http", "Player", "Other Settings", "Allow Insecure HTTP", "http cleartext network"},
     {"player.microphone_usage_description", "Player", "Other Settings", "Microphone Usage Description", "microphone record audio voice permission privacy"},
+    {"player.microphone_voice_processing", "Player", "Other Settings", "Voice Processing", "microphone echo cancellation noise suppression automatic gain level web browser"},
     {"player.saved_data.backups_kept", "Player", "Saved Data", "Backups Kept", "save game slots backups generations recovery"},
     {"player.saved_data.max_slot_size_mib", "Player", "Saved Data", "Max Slot Size (MiB)", "save game slots size cap too large"},
     {"player.window_icon", "Player", "Icon", "Default Icon", "icon window taskbar"},

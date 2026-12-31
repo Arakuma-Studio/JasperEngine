@@ -89,6 +89,10 @@ int UIDocumentSystem::getPreferredSampleCount(){
     return HtmlUIContext::getPreferredSampleCount();
 }
 
+int UIDocumentSystem::autoSampleCount(Platform platform){
+    return HtmlUIContext::autoSampleCount(platform);
+}
+
 void UIDocumentSystem::setHtmlUiRenderOptions(int glyphAtlasMiB, bool sdfPrimitives, bool transformAwareText){
     RmlFontEngine::setAtlasBudgetMiB((size_t)std::max(glyphAtlasMiB, 0));
     const bool primitivesChanged = RmlRenderer::isSdfPrimitives() != sdfPrimitives;

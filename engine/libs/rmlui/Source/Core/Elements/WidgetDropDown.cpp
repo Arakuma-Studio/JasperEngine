@@ -522,6 +522,9 @@ void WidgetDropDown::ProcessEvent(Event& event)
 					return;
 				element = element->GetParentNode();
 			}
+			// Fork (FX-EVENT): destroyed by a listener, there is no telling where in the select element it was.
+			if (!element)
+				return;
 
 			if (selection_element->GetComputedValues().visibility() == Style::Visibility::Hidden)
 				ShowSelectBox();

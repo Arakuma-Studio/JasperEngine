@@ -48,6 +48,8 @@ namespace jasperengine::htmlui::compat {
 
 namespace jasperengine{
 
+    enum class Platform;
+
     class Framebuffer;
     class HtmlUIContext;
     class UIElement;
@@ -180,6 +182,7 @@ namespace jasperengine{
         // msaaSamples replace it for their context (renderOffscreen hands them over)
         static void setPreferredSampleCount(int samples);
         static int getPreferredSampleCount();
+        static int autoSampleCount(Platform platform);      // Auto's count there, for the editor's Device Preview
         // S16 (D1, R13): the glyph atlas budget in MiB (0: the platform's default), SDF primitives
         // and transform-aware text; the exported entry for the project's htmlUiGlyphAtlasMiB,
         // htmlUiSdfPrimitives and htmlUiTransformAwareText. Documents already drawn generate

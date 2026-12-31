@@ -72,8 +72,9 @@ namespace jasperengine{
 
         // the frame's uniform blocks against Engine::GpuResourceLimits::uniformBytes (counted on
         // every backend, each block rounded up to 256 bytes): the last committed frame's bytes,
-        // the most a frame needed, the limit, whether this backend skips the draws past it
-        // (Vulkan, Metal, WebGPU) and how many it skipped since setup
+        // the most a frame needed, the configured size (the buffer grows to 4 times it for a frame
+        // that needs more), whether this backend has the buffer (Vulkan, Metal, WebGPU: a draw past
+        // that is skipped) and how many it skipped since setup
         static uint64_t getUniformBytesLastFrame();
         static uint64_t getUniformBytesPeak();
         static uint64_t getUniformBytesLimit();
@@ -83,8 +84,8 @@ namespace jasperengine{
         // video frames, instance data) against Engine::GpuResourceLimits::streamStagingBytes
         // (counted on every backend, each upload rounded up to 16 bytes as Vulkan's per-frame
         // stream staging buffer takes them): the last committed frame's bytes, the most a frame
-        // needed, the limit, whether this backend skips the uploads past it (Vulkan) and how
-        // many it skipped since setup (their resources keep the data they had)
+        // needed, the configured size (the buffer grows to 4 times it), whether this backend has the
+        // buffer (Vulkan: an upload past that is skipped) and how many it skipped since setup (their resources keep the data they had)
         static uint64_t getStreamBytesLastFrame();
         static uint64_t getStreamBytesPeak();
         static uint64_t getStreamBytesLimit();
@@ -98,8 +99,8 @@ namespace jasperengine{
 #endif
         // the frame's descriptor sets in Vulkan's per-frame descriptor buffer against
         // Engine::GpuResourceLimits::descriptorBytes (0 on the other backends): the last
-        // committed frame's bytes, the most a frame needed, the limit, whether the draws past
-        // it are skipped (Vulkan) and how many were since setup
+        // committed frame's bytes, the most a frame needed, the configured size (the buffer grows to
+        // 4 times it), whether draws past that are skipped (Vulkan) and how many were since setup
         static uint64_t getDescriptorBytesLastFrame();
         static uint64_t getDescriptorBytesPeak();
         static uint64_t getDescriptorBytesLimit();

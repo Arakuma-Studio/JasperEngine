@@ -6,9 +6,12 @@
 // permission request opens a stream and stops its tracks at once, so the indicator shows only while a
 // recording runs. A recording is its own AudioContext at the asked rate: the stream through a
 // ScriptProcessorNode (the main thread, as miniaudio's Web playback) into the buffer, its output
-// silenced. Stopping stops the tracks and closes the context. The JavaScript is inline (EM_JS), as
+// silenced. Stopping stops the tracks and closes the context. Without Voice Processing the browser is
+// asked for the sound as the other platforms record it: by default it cancels echo, removes noise and evens
+// the volume, so a level threshold tuned elsewhere misses. The JavaScript is inline (EM_JS), as
 // the engine's other Web code. (miniaudio's own Web capture leaves the stream's tracks running.)
 
+#include "audio/Microphone.h"
 #include "audio/MicrophoneBackend.h"
 #include "audio/MicrophoneBuffer.h"
 
@@ -53,11 +56,12 @@ EM_JS(int, jasper_microphone_permission, (), {
     return Module.jasperMicrophone.state;
 });
 
-EM_JS(void, jasper_microphone_request, (), {
+EM_JS(void, jasper_microphone_request, (int processed), {
     var mic = Module.jasperMicrophone;
     if (!mic || mic.asking || mic.state !== 0) return;
     mic.asking = true;
-    navigator.mediaDevices.getUserMedia({ audio: true, video: false }).then(function(stream) {
+    var sound = processed ? true : { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+    navigator.mediaDevices.getUserMedia({ audio: sound, video: false }).then(function(stream) {
         stream.getTracks().forEach(function(track) { track.stop(); });
         mic.state = 1;
         mic.asking = false;
@@ -69,7 +73,7 @@ EM_JS(void, jasper_microphone_request, (), {
 });
 
 // starts a recording at `rate`; 0 when no AudioContext opens at that rate
-EM_JS(int, jasper_microphone_open, (int rate), {
+EM_JS(int, jasper_microphone_open, (int rate, int processed), {
     var mic = Module.jasperMicrophone;
     if (!mic) return 0;
     var context;
@@ -81,7 +85,8 @@ EM_JS(int, jasper_microphone_open, (int rate), {
     var recording = { context: context, stream: null, source: null, node: null, mute: null, lost: false, closed: false };
     mic.recording = recording;
     var staging = _jasperengine_microphone_web_staging();
-    navigator.mediaDevices.getUserMedia({ audio: true, video: false }).then(function(stream) {
+    var sound = processed ? true : { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+    navigator.mediaDevices.getUserMedia({ audio: sound, video: false }).then(function(stream) {
         if (recording.closed) {
             stream.getTracks().forEach(function(track) { track.stop(); });
             return;
@@ -141,7 +146,7 @@ namespace {
             }
         }
 
-        void requestPermission() override { jasper_microphone_request(); }
+        void requestPermission() override { jasper_microphone_request(Microphone::isVoiceProcessing()); }
 
         std::vector<std::string> getDevices() override {
             // the browser picks the device (its own settings)
@@ -151,7 +156,7 @@ namespace {
         MicrophoneOpenResult open(const std::string&, uint32_t sampleRate, MicrophoneBuffer& buffer, uint32_t& openedRate,
                                   std::string& error) override {
             microphoneWebBuffer = &buffer;
-            if (!jasper_microphone_open((int)sampleRate)) {
+            if (!jasper_microphone_open((int)sampleRate, Microphone::isVoiceProcessing())) {
                 microphoneWebBuffer = nullptr;
                 error = "the browser opened no audio context at " + std::to_string(sampleRate) + " Hz";
                 return MicrophoneOpenResult::Failed;
