@@ -505,8 +505,12 @@ void getRenderStatsTool(const CallPtr& call){
             }
         }
         // S57's lighting: the screen tiles' figures, capsule, contact and OIT, their passes' GPU time
-        if (std::shared_ptr<RenderSystem> render = sceneProject->scene->getSystem<RenderSystem>())
+        if (std::shared_ptr<RenderSystem> render = sceneProject->scene->getSystem<RenderSystem>()){
             data["lighting"] = lightingStatsJson(render->getLightingStats(), tag);
+            // the scene's MSAA, fewer samples used where the device has fewer (1: none)
+            const RenderSystem::MsaaStats msaa = render->getMsaaStats();
+            data["msaa"] = {{"requested", msaa.requested}, {"used", msaa.used}};
+        }
     }
     // the SSR G-buffer pass's reflection probes and the composite's slots for them (the frame's
     // view, when its last frame ran the pass): a probe without a slot keeps its probe reflection

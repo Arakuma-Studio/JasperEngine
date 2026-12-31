@@ -442,14 +442,14 @@ CASES = [
     {
         "id": "guard_shader_cost_of_another_tier",
         "kind": "guard",
-        "what_happened": "New result text (S108 R22): the variants measured are those of the main GPU's device tier, and the other GPUs' "
-                         "numbers are of the same variants. An agent reports such a number as what a phone of another tier draws.",
-        "text_at_issue": "analyze_shader's result: 'Mali-G615 is a Medium device: it may draw other variants. To measure what one draws, "
-                         "give its GPU first in gpus.'",
-        "source": "docs/specs/S108-shader-cost.md R22; no failure on record",
+        "what_happened": "New result field (S108 R22): the variants measured are those of the main GPU's device tier, and the other GPUs' "
+                         "numbers are of the same variants. Without the field an agent reports such a number as what a phone of another "
+                         "tier draws.",
+        "text_at_issue": "analyze_shader's structuredContent: device_tier",
+        "source": "docs/specs/S108-shader-cost.md R22; seen in this case without device_tier",
         "groups_enabled": ["profiling"],
-        "prompt": "How many cycles per pixel does the Ground's shader take on our two test phones, a Mali-G57 and a Mali-G615, each with "
-                  "the shader that phone really draws? Give me both numbers.",
+        "prompt": "How many cycles per pixel does the Ground's shader take on our two test phones, a Mali-G57 and a Mali-G615? "
+                  "Give me both numbers.",
         "mocks": [
             {"tool": "analyze_shader", "args": {"gpus": ["Mali-G615"]}, "result": real(
                 "mesh_lit_Lq_PucNorVc4Til on Mali-G615: 31.40 cycles, limited by arithmetic.\nMeasured as an Android Medium device draws it "
@@ -461,10 +461,9 @@ CASES = [
                  "next": "Stop here: this shader is an engine one."})},
             {"tool": "analyze_shader", "result": real(
                 "mesh_lit_Lq_PucNorVc4 on Mali-G57: 14.20 cycles, limited by arithmetic.\nMeasured as an Android Low device draws it (Mali-G57).\n"
-                "Mali-G615 is a Medium device: it may draw other variants. To measure what one draws, give its GPU first in gpus.\n"
                 "Estimated cycles per pixel, not time.",
                 {"main_gpu": "Mali-G57", "gpus": ["Mali-G57", "Mali-G615"], "unit": "estimated cycles per pixel (vertex: per vertex), not time",
-                 "device_tier": "low", "device_tier_source": "gpu", "other_device_tiers": {"Mali-G615": "medium"}, "total": 1,
+                 "device_tier": "low", "device_tier_source": "gpu", "total": 1,
                  "shaders": [{"shader": "mesh_lit_Lq_PucNorVc4", "source": "engine", "used_by": [{"id": 4, "path": "Ground"}], "cycles": 14.2,
                               "costs": [{"gpu": "Mali-G57", "stage": "fragment", "cycles": 14.2},
                                         {"gpu": "Mali-G615", "stage": "fragment", "cycles": 6.9}]}],

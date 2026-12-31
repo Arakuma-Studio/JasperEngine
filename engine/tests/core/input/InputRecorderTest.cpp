@@ -21,6 +21,7 @@
 #include "jobs/JobSystem.h"
 #include "script/LuaBinding.h"
 #include "support/AllocationCounter.h"
+#include "support/EngineTestAccess.h"
 
 #include "input/InputActions.h"
 #include "lua.hpp"
@@ -35,15 +36,6 @@
 #include <limits>
 #include <string>
 #include <utility>
-
-namespace jasperengine {
-    // the frame counter Engine::systemDraw advances after the latch
-    struct EngineTestAccess {
-        static void countGameFrame() { Engine::gameFrames++; Engine::totalGameFrames++; Engine::gameFrameCounted = true; }
-        // a frame's start, before its count (the input latch's callbacks run here)
-        static void beginFrame() { Engine::gameFrameCounted = false; }
-    };
-}
 
 namespace InputRecorderTest_cpp {
 

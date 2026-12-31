@@ -354,10 +354,8 @@ async def test_the_variants_are_the_phones(ed: Editor):
     ed.check(set(stopped["low"]) != set(stopped["medium"]), "a Low device has other variants")
 
     reply = await ed.call_raw("analyze_shader", {"scene": scene, "limit": 1})
-    for part in (f"1 of {len(stopped['low'])} shader(s)", "as an Android Low device draws it (Mali-G57)", "Mali-G615 is a Medium device", "first in gpus",
-                 "does not draw them: ", "Not shown: ", "Raise limit"):
+    for part in (f"1 of {len(stopped['low'])} shader(s)", "as an Android Low device draws it (Mali-G57)", "does not draw them: ", "Not shown: ", "Raise limit"):
         ed.check_in(part, reply.text, "the text")
-    ed.check_eq(reply.value["other_device_tiers"], {"Mali-G615": "medium", "Immortalis-G925": "high"}, "whose numbers are not what they draw")
 
     await ed.call("set_device_simulation", tier="low", platform="android")
     await ed.call("play", action="start", scene=scene)

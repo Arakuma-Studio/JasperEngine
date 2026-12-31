@@ -18,6 +18,7 @@
 #include "NativeEngine.h"
 #include "Log.h"
 #include "io/AndroidSettingText.h"
+#include "audio/OtherApps.h"
 #include "util/PlatformRules.h"
 #include "util/StringUtils.h"
 
@@ -620,6 +621,16 @@ jasperengine::NetworkReachability JasperEngineAndroid::getInternetReachability()
     if (value == 1) return jasperengine::NetworkReachability::ReachableViaCarrierDataNetwork;
     if (value == 2) return jasperengine::NetworkReachability::ReachableViaLocalAreaNetwork;
     return jasperengine::NetworkReachability::NotReachable;
+}
+
+void JasperEngineAndroid::requestAudioFocus(jasperengine::AudioOtherApps choice){
+    JniData& jniData = NativeEngine::getInstance()->getJniData();
+    JNIEnv* env = platformEnv(jniData.platformRequestAudioFocus);
+    if (!env) return;
+    // JasperAudioFocus.NONE, TAKE_OVER, LOWER_OTHERS
+    const jint value = choice == jasperengine::AudioOtherApps::TakeOver ? 1 : choice == jasperengine::AudioOtherApps::LowerOthers ? 2 : 0;
+    env->CallStaticVoidMethod(jniData.platformClsRef, jniData.platformRequestAudioFocus, jniData.gameActivityObjRef, value);
+    clearJavaException(env, "requestAudioFocus");
 }
 
 bool JasperEngineAndroid::vibrate(int milliseconds){

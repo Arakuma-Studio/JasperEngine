@@ -191,6 +191,10 @@ Every export writes `build-report.json` and a copy in the project's history (10 
 - Shader budgets of Android and web builds: `quality.shader_cost.build_action` `off` (default), `warn`
   (`W-SHADER-BUDGET`) or `fail`, over the cycle limits of `quality.shader_cost.gpus`. The same check
   alone: `check_render_budgets` with platform `mobile`.
+- The game looks or plays differently on the build's platform: the report's `device_differences` has both
+  values and the project setting of each. A build warns `W-TEXTURE-MEMORY`, `W-TERRAIN-WORLD-MEMORY` or
+  `W-VOXEL-EDIT-MEMORY` for the scene furthest over the platform's limit; from 80% of it, the same text is in `notes`.
+  `scene_memory` has every scene's bytes and largest asset, the nearest its limit first.
 
 ## Build Profiles (group `shipping`)
 

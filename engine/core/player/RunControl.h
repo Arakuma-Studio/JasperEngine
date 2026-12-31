@@ -60,6 +60,9 @@ namespace jasperengine::player {
         static void beginAudioCapture();
 
         static bool isHeadless();
+        // nobody sees the frames drawn now and the game stands still: a headless run held until its
+        // ready frame, or while its capture waits (Engine gives them the creation budget of covered frames)
+        static bool isHeldUnseen();
         // a frame option is in use (quit, ready wait, screenshot, error watch)
         static bool isActive();
         // the ready signal must run whatever the environment says (--after-ready, --command)

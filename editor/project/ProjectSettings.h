@@ -288,6 +288,9 @@ namespace jasperengine::editor{
         // editor's scenes at once and written into exports (docs/rendering/shadows.md)
         void setShadowTier(int platform, ShadowTier tier);
         ShadowTier getShadowTier(int platform) const;
+        // the memory its shadow maps may take (MiB, 0: the tier's), applied and written as the tier
+        void setShadowMemoryMiB(int platform, int mib);
+        int getShadowMemoryMiB(int platform) const;
         // T3 R51: graphics.terrainQuality.<platform> and the export's terrain switches
         void setTerrainQualityTier(int platform, terraincore::TerrainQuality tier);
         terraincore::TerrainQuality getTerrainQualityTier(int platform) const;

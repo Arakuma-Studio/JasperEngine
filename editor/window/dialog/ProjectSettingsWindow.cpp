@@ -1346,6 +1346,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_htmlUiMsaaIndex = findHtmlUiMsaaIndex(project->settings().getHtmlUiMsaaSamples());
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
         m_shadowTiers[platform] = static_cast<int>(project->settings().getShadowTier(platform));
+        m_shadowMemoryMiB[platform] = project->settings().getShadowMemoryMiB(platform);
     }
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         m_terrainTiers[platform] = static_cast<int>(project->settings().getTerrainQualityTier(platform));
@@ -3026,6 +3027,17 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                     "Ultra adds PCSS contact hardening: two to three times the High filter's shadow lookups per pixel, heavy for phones "
                     "and the web (where a variant with every texture slot used keeps the High filter).");
             }
+            for (int platform : platformOrder) {
+                const std::string key = std::string("graphics.shadow_memory.") + ProjectSettings::getShadowTierPlatformName(platform);
+                if (!settingsui::beginRow(key.c_str())) continue;
+                const std::string label = std::string(platformLabels[platform]) + " Shadow Memory (MiB)";
+                const std::string id = std::string("##ShadowMemory") + platformLabels[platform];
+                drawIntSetting(label.c_str(), id.c_str(), m_shadowMemoryMiB[platform], 0, 0,
+                    "The graphics memory the shadow maps of this platform's builds may take. 0 takes the shadow tier's: Low 16, "
+                    "Medium 48, High 192, Ultra 576. When a scene's lights need more, the least important ones get smaller maps "
+                    "(blockier shadows), then none: the scene's Shadows settings in the Inspector name the platforms where that happens.");
+                m_shadowMemoryMiB[platform] = std::min(m_shadowMemoryMiB[platform], ShadowTiers::MAX_MEMORY_MIB);
+            }
         }
 
         drawShaderCreationSettings();
@@ -4094,6 +4106,20 @@ void ProjectSettingsWindow::drawAudioSettings() {
                     if (textfit::combo("##AudioIosSession", &session, sessionNames, 4)) audio.iosSessionCategory = sessionValues[session];
                     endSettingsRow("iOS only. Ambient respects the silent switch and mixes with the player's music. "
                                    "Default ignores the switch and interrupts the music.");
+                }
+
+                if (settingsui::beginRow("audio.other_apps")) {
+                    if (projectBeginSettingsRow("Audio With Other Apps", audio.otherApps != defaults.otherApps)) audio.otherApps = defaults.otherApps;
+                    static const char* otherValues[] = {"platform", "mix", "take_over", "lower_others"};
+                    static const char* otherNames[] = {"Platform Default", "Mix", "Take Over", "Lower the Others"};
+                    int other = 0;
+                    for (int i = 0; i < 4; i++) if (audio.otherApps == otherValues[i]) other = i;
+                    ImGui::SetNextItemWidth(-helpMarkerWidth());
+                    if (textfit::combo("##AudioOtherApps", &other, otherNames, 4)) audio.otherApps = otherValues[other];
+                    endSettingsRow("Android and iOS. Mix: the player's music plays along. Take Over: it stops, and the game is silent while another "
+                                   "app has the sound (a call). Lower the Others: it plays quieter while the game is on the screen; on iOS this ignores "
+                                   "the silent switch. Platform Default, for projects from before this setting: Android mixes, iOS does what "
+                                   "iOS Audio Session says.");
                 }
             }
 
@@ -7776,6 +7802,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setHtmlUiMsaaSamples(htmlUiMsaaValues[m_htmlUiMsaaIndex]);
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
         m_project->settings().setShadowTier(platform, static_cast<ShadowTier>(m_shadowTiers[platform]));
+        m_project->settings().setShadowMemoryMiB(platform, m_shadowMemoryMiB[platform]);
     }
     // an old project writes no key until a tier moves from High (T3 R51)
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {

@@ -21,7 +21,6 @@
 #include "Project.h"
 #include "command/CommandHistory.h"
 #include "command/StepFiles.h"
-#include "device/DeviceSettings.h"
 #include "pose/PoseImage.h"
 #include "pool/ShaderPool.h"
 #include "project/ProjectSettings.h"
@@ -90,7 +89,6 @@ struct CostAnswer {
     ShaderTargets targets;  // the rows' shaders, in their order
     size_t limit = 10;
     std::filesystem::path snapshots;
-    DeviceSettings device;  // the project's, for the other GPUs' tiers
 };
 
 Json costValue(const std::optional<double>& value) {
@@ -279,10 +277,6 @@ void finishCosts(McpJob& job, const ShaderCostReport& report, const CostAnswer& 
     }
     if (tier) {
         if (detail) text += "\nMeasured " + tierText(*tier) + ".";
-        if (const std::string others = otherTiersText(*tier, report.gpus, answer.device); !others.empty()) {
-            text += "\n" + others;
-            if (tier->source == CostTier::Source::Gpu) text += " To measure what one draws, give its GPU first in gpus.";
-        }
         if (const std::string note = tierFrameText(answer.targets); !note.empty()) text += "\n" + note;
     }
     const CostRow& top = answer.rows[first];
@@ -294,10 +288,6 @@ void finishCosts(McpJob& job, const ShaderCostReport& report, const CostAnswer& 
     if (tier) {
         data["device_tier"] = DeviceNames::tier(tier->tier);
         data["device_tier_source"] = tierSourceName(tier->source);
-        Json others = Json::object();
-        for (const std::string& gpu : report.gpus)
-            if (const DeviceTier own = gpuTier(gpu, answer.device); own != tier->tier) others[gpu] = DeviceNames::tier(own);
-        if (!others.empty()) data["other_device_tiers"] = std::move(others);
         if (frame.counted && answer.targets.renderScale < 1.0f) data["render_scale"] = costValue(static_cast<double>(answer.targets.renderScale));
         if (!answer.targets.skippedPasses.empty()) data["passes_not_drawn"] = answer.targets.skippedPasses;
     }
@@ -392,7 +382,6 @@ void startCosts(const CallPtr& call, Project* project, SceneProject* sceneProjec
     answer->what = what;
     answer->targets = targets;
     answer->snapshots = ShaderVersions::folderOf(project);
-    answer->device = project->settings().getDeviceSettings();
     answer->limit = static_cast<size_t>(std::max<long long>(1, args.value("limit", 10LL)));
     ShaderCostRequest request;
     if (args.contains("gpus") && args["gpus"].is_array()) {
