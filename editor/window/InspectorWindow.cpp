@@ -1923,18 +1923,24 @@ void editor::InspectorWindow::drawAddScriptPopup(SceneProject* sceneProject, con
     ImGui::EndPopup();
 }
 
+editor::MeshPreviewRender& editor::InspectorWindow::shapePreview(){
+    if (!shapePreviewRender) shapePreviewRender = std::make_unique<MeshPreviewRender>();
+    return *shapePreviewRender;
+}
+
 void editor::InspectorWindow::updateShapePreview(const PrimitiveParameters& shapeParams){
     ImVec4 frameBgColor = ImGui::GetStyle().Colors[ImGuiCol_FrameBg];
-    std::shared_ptr<jasperengine::MeshSystem> meshSys = shapePreviewRender.getScene()->getSystem<MeshSystem>();
+    MeshPreviewRender& preview = shapePreview();
+    std::shared_ptr<jasperengine::MeshSystem> meshSys = preview.getScene()->getSystem<MeshSystem>();
 
     MeshComponent meshComp;
 
     updateMeshShape(meshComp, meshSys.get(), shapeParams);
 
-    shapePreviewRender.applyMesh(Stream::encodeMeshComponent(meshComp), true, true);
-    shapePreviewRender.setBackground(Vector4(frameBgColor.x, frameBgColor.y, frameBgColor.z, frameBgColor.w));
+    preview.applyMesh(Stream::encodeMeshComponent(meshComp), true, true);
+    preview.setBackground(Vector4(frameBgColor.x, frameBgColor.y, frameBgColor.z, frameBgColor.w));
 
-    Engine::executePreviewOnce(shapePreviewRender.getScene());
+    Engine::executePreviewOnce(preview.getScene());
 }
 
 void editor::InspectorWindow::updateMeshShape(MeshComponent& meshComp, MeshSystem* meshSys, const PrimitiveParameters& shapeParams){
@@ -3684,7 +3690,7 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
         float secondColSize = 8 * ImGui::GetFontSize();
         bool updatedPreview = false;
 
-        Texture texRender = shapePreviewRender.getTexture();
+        Texture texRender = shapePreview().getTexture();
         Widgets::image(Backend::getImGuiTexture(texRender.getRender()), ImVec2(secondColSize, secondColSize));
         ImGui::SetNextItemWidth(-1);
         if (ImGui::Combo("##geometry_type", &shapeParams.geometryType, geometryTypes, IM_ARRAYSIZE(geometryTypes))) {
