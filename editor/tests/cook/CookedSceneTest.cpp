@@ -2085,7 +2085,7 @@ TEST(RuntimeFields, Generated) {
                                           "jasperengine-editor reflect --emit-runtime-fields engine/core/serialization/RuntimeFields.gen.inc";
 }
 
-// the build's W-TEXTURE-CLAMP-TO-BORDER: every texture field of a scene's components is looked at, one
+// the build's note on Clamp to Border: every texture field of a scene's components is looked at, one
 // line a scene names what uses the wrap mode, and a scene without it says nothing
 TEST(TextureBorderCheck, NamesTheGameObjectsThatClampToBorder) {
     Scene plain, scene;

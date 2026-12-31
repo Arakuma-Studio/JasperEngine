@@ -410,8 +410,9 @@ async def test_prebuilt_web_carries_plugins(ed: Editor):
         ed.check_eq(r["status"], "succeeded", f"{r}")
         ed.check_eq(r["result"]["method_used"], "prebuilt")
         ed.check(any("web.script_urls" in item for item in r["result"]["carried"]), f"{r['result']['carried']}")
-        border = [w["message"] for w in r["result"]["warnings"] if isinstance(w, dict) and w.get("code") == "W-TEXTURE-CLAMP-TO-BORDER"]
-        ed.check(len(border) == 1 and "Border Decal" in border[0], f"one warning names the GameObject: {r['result']['warnings']}")
+        border = [n for n in r["result"].get("notes", []) if "Clamp to Border" in n]
+        ed.check(len(border) == 1 and "Border Decal" in border[0], f"one note names the GameObject: {r['result'].get('notes')}")
+        ed.check("Clamp to Border" not in str(r["result"].get("warnings")), "a note, not a warning")
         html = (out / "index.html").read_text()
         stub, sdk_at, plugin, loader = (html.find("window.JasperNative"), html.find(f'<script src="{sdk}">'),
                                         html.find('<script src="plugins/poki.js">'), html.find("player-loader.js"))

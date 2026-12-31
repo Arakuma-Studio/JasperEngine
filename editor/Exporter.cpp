@@ -3445,13 +3445,9 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 }
                 {
                     const std::vector<std::string> platforms = exportPlatformNames();
-                    if (std::any_of(platforms.begin(), platforms.end(), cook::lacksClampToBorder)) {
-                        for (const std::string& line : cook::clampToBorderUses(shipped)) {
-                            // (a source export serves computers too: a note)
-                            if (platforms.size() == 1) warn("W-TEXTURE-CLAMP-TO-BORDER", line);
-                            else note(line);
-                        }
-                    }
+                    // (a note: such a device has always drawn it so, this build makes nothing worse)
+                    if (std::any_of(platforms.begin(), platforms.end(), cook::lacksClampToBorder))
+                        for (const std::string& line : cook::clampToBorderUses(shipped)) note(line);
                 }
                 // T6 R78: which volumes the asset cook leaves a generator in, and the ground a volume
                 // attached to a Terrain is cooked over, taken while its scene is loaded
