@@ -10,6 +10,7 @@
 #include "json.hpp"
 #include "shadercost/MaliocProvider.h"
 #include "shadercost/MaliocSetup.h"
+#include "support/OffMain.h"
 #include "support/TestArchive.h"
 #include "vcs/ProcessExec.h"
 
@@ -52,11 +53,9 @@ namespace {
     }
 
     // off the main thread, where processes run
-    template <typename F> void offMain(F body) {
-        std::thread(body).join();
-    }
+    using jaspertest::offMain;
 
-    vcs::ProcessResult runEditor(const test::TempDir& dir, const std::vector<std::string>& arguments, const std::string& malioc = "") {
+    vcs::ProcessResult runEditor(const jasperengine::test::TempDir& dir, const std::vector<std::string>& arguments, const std::string& malioc = "") {
         vcs::ProcessSpec spec;
         spec.exe = JASPER_TEST_EDITOR_BINARY;
         spec.args = {"shader-cost"};
@@ -79,7 +78,7 @@ namespace {
 }
 
 TEST(MaliocTool, ShaderByStdinAndPlainArguments) {
-    test::TempDir dir;
+    jasperengine::test::TempDir dir;
     const fs::path log = dir.path() / "log";
     const fs::path program = executable(dir.write("My Tools/malioc", fakeMalioc(log)));
     offMain([&]() {
@@ -116,7 +115,7 @@ TEST(MaliocTool, ShaderByStdinAndPlainArguments) {
 
 // AC28 at the command line: missing with the steps, installed from a package, then ready
 TEST(MaliocTool, SetupCommand) {
-    test::TempDir dir;
+    jasperengine::test::TempDir dir;
     vcs::ProcessResult result = runEditor(dir, {"setup", "--json"});
     EXPECT_EQ(result.exitCode, 1) << result.err;
     json data = json::parse(result.out, nullptr, false);

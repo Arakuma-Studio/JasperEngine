@@ -21,7 +21,7 @@ past its budget the stall is reported.
 ## Reports
 
 `get_crash_reports {limit, include_text}`: the editor's report folders, newest first, each
-`{id, kind: crash|hang|abnormal_exit|user, time, reason, files, handled, this_session}`, and
+`{id, kind: crash|hang|abnormal_exit|user|anr, time, reason, files, handled, this_session}`, and
 `notice_open` (the startup notice "JasperEngine closed unexpectedly last time"). `include_text`
 adds crash.txt or the newest hang report. A hang of this session is listed as soon as it is
 written. `dismiss_crash_notice {id?}` is the notice's Dismiss (marks the report handled).
@@ -31,6 +31,9 @@ written. `dismiss_crash_notice {id?}` is the notice's Dismiss (marks the report 
   new in a version has only that version in `versions`.
 - A game's reports pulled from a device -> `folder` (its crash root or `reports/`). `kinds`
   filters; `files: ["journal.txt", "user.txt"]` inlines those files of each report.
+- `kinds: ["anr"]`: Android's "app not responding", as the system recorded it (Android 11 and later):
+  `include_text` gives `anr.txt` (the activity callback and scene it hung in), `files:
+  ["anr-trace.txt"]` every thread's stack.
 - `unresolved: true`: its frames have no names, so it groups only within one build; `next` gives
   the `tools/crash/symbolicate.py --group` command that names them from the build's symbols.
 - Window > Analysis > Crash Reports (`focus_window {window: "crash_reports"}`) shows the same.
@@ -75,4 +78,5 @@ shows `responsive: false`, and `get_crash_reports` lists the hang afterwards.
 
 `run_build` reports `crashed` and, when the player printed `JASPERENGINE CRASH: ... report=<folder>`,
 `crash_report` (the folder). A game's own reports stay on the player's machine; Lua
-`Crash.setReportHook` gets them at the game's next start (jasper://docs/lua-api, Crash).
+`Crash.setReportHook` gets them at the game's next start, ANR reports only with `{anr = true}`
+(jasper://docs/lua-api, Crash).

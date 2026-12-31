@@ -138,7 +138,7 @@ void microphoneAction(const CallPtr& call) {
         const Json& feedArg = args["feed"];
         if (!feedArg.is_object()) {
             call->fail("feed is {hz, level, seconds} (a sine, default 440, 0.5, no end) or {sound} (a project sound), and "
-                       "permission (granted, denied or undetermined: what its prompt answers).");
+                       "permission (granted, refused_once, denied or undetermined: what its prompt answers).");
             return;
         }
         const bool tone = feedArg.contains("hz") || feedArg.contains("level") || feedArg.contains("seconds") || feedArg.contains("sound") ||
@@ -174,10 +174,11 @@ void microphoneAction(const CallPtr& call) {
     if (args.contains("feed") && args["feed"].contains("permission")) {
         const std::string permission = args["feed"].value("permission", std::string());
         if (permission == "granted") Microphone::setTestPermission(MicrophonePermission::Granted);
+        else if (permission == "refused_once") Microphone::setTestPermission(MicrophonePermission::Denied, true);
         else if (permission == "denied") Microphone::setTestPermission(MicrophonePermission::Denied);
         else if (permission == "undetermined") Microphone::setTestPermission(MicrophonePermission::Undetermined);
         else {
-            call->fail("feed.permission is granted, denied or undetermined.");
+            call->fail("feed.permission is granted, refused_once (it can be asked again), denied (only the system's settings change it) or undetermined.");
             return;
         }
     }

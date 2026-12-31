@@ -8,8 +8,12 @@
 #include "Engine.h"
 #include "LogCapture.h"
 #include "Scene.h"
+#include "TestSystem.h"
 #include "audio/AudioMixer.h"
 #include "component/ScriptComponent.h"
+#include "io/UserSettings.h"
+#include "io/UserSettingsStore.h"
+#include "jobs/JobSystem.h"
 #include "log/Logger.h"
 #include "object/ui/Image.h"
 #include "script/LuaBinding.h"
@@ -19,6 +23,7 @@
 #include "script/ScriptRuntime.h"
 #include "support/JobsTestSystem.h"
 #include "support/JobsTestUtil.h"
+#include "support/TestTempDir.h"
 
 #include "lua.hpp"
 
@@ -27,7 +32,10 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 namespace EngineLifecycleTest_cpp {
@@ -391,6 +399,79 @@ namespace {
             std::_Exit(3);
         std::_Exit(!Engine::isPaused() && Engine::isFocused() ? 0 : 4);
     }
+
+    // The settings and the crash handler's files under one directory, as a game has them
+    class GameDirSystem : public testsupport::JobsTestSystem {
+    public:
+        explicit GameDirSystem(std::string directory): directory(std::move(directory)) {}
+        std::string getUserDataPath() override { return directory; }
+        // (TestSystem's is empty: no crash handler)
+        std::string getCrashReportPath() override { return directory + "/crash"; }
+
+    private:
+        std::string directory;
+    };
+
+    // Android destroys an activity that never had a window: the run ends with its project not started
+    // (NativeEngine::gameLoop). Such a run, the first of its process, with a setting saved before; then
+    // a normal one. Exit 0 when the first left nothing and the second is a normal one; 2: not set up;
+    // 3: the project started; 4: the settings file changed; 5: the session marker is left, so the next
+    // start reports a crash; 6: the second run did not start or lost the setting.
+    void runThatEndsBeforeItsProjectStarts(){
+        static int starts = 0;
+        test::TestTempDir directory("unstarted-run");
+        Engine::getOnInit().add(engineLifecycleCallbackTag, [](){ starts++; });
+        const auto start = [&directory](bool project){
+            char name[] = "core-tests";
+            char* argv[] = {name, nullptr};
+            Engine::systemInit(1, argv, new GameDirSystem(directory.path().string()), project);
+        };
+        const auto settings = [&directory](){
+            return test::TestTempDir::read(directory / "UserSettings.xml");
+        };
+        const auto marked = [&directory](){
+            std::error_code error;
+            const std::filesystem::directory_iterator markers(directory / "crash" / "sessions", error);
+            return !error && markers != std::filesystem::directory_iterator();
+        };
+        const auto exitWith = [&directory](int code){
+            // (_Exit runs no destructor)
+            std::error_code error;
+            std::filesystem::remove_all(directory.path(), error);
+            std::_Exit(code);
+        };
+
+        // an earlier process of the game (written with the test binary's own System)
+        test::TestSystem::get().setUserDataPath(directory.path().string());
+        UserSettingsStore::instance().unload();
+        UserSettings::setIntegerForKey("level", 7);
+        UserSettings::save();
+        UserSettingsStore::instance().unload();
+        const std::string saved = settings();
+
+        start(false);
+        if (saved.find("level") == std::string::npos || !marked())
+            exitWith(2);
+        Engine::systemShutdown();
+        if (starts != 0)
+            exitWith(3);
+        if (settings() != saved)
+            exitWith(4);
+        if (marked())
+            exitWith(5);
+
+        start(true);
+        bool jobRan = false;
+        jobs::parallelFor(1, [&jobRan](size_t){ jobRan = true; });
+        exitWith(starts == 1 && jobRan && UserSettings::getIntegerForKey("level", 0) == 7 ? 0 : 6);
+    }
+}
+
+// Android: an activity destroyed before its project started leaves the player's settings alone, is no
+// crash for the next start, and the game starts again in the same process
+TEST(EngineLifecycle, RunThatEndsBeforeItsProjectStartsLeavesNoTrace){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(runThatEndsBeforeItsProjectStarts(), ::testing::ExitedWithCode(0), "");
 }
 
 // A second engine run in the same process runs its Lua scripts' init (the first run's instance states

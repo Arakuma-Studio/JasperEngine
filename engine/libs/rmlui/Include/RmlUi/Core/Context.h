@@ -561,6 +561,13 @@ private:
 
 	// Sends the specified event to all elements in new_items that don't appear in old_items.
 	static void SendEvents(const ElementSet& old_items, const ElementSet& new_items, EventId id, const Dictionary& parameters);
+	// Fork (FX-REMOVE): the elements of 'items' that are not in 'without', observed: taken before the first event of a
+	// change is sent, as its listeners may destroy elements of either chain.
+	using ElementObservers = Vector<ObserverPtr<Element>>;
+	static ElementObservers ObserveDifference(const ElementSet& items, const ElementSet& without);
+	static void SendEvents(const ElementObservers& elements, EventId id, const Dictionary& parameters);
+	// Fork (FX-REMOVE): the observed elements still in this context.
+	ElementSet StillInContext(const ElementObservers& elements) const;
 
 	// Fork (engine-gaps G5, ContextPointer.cpp).
 	void AddHoverRef(Element* element);
