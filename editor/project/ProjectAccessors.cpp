@@ -65,6 +65,8 @@ namespace jasperengine::editor{
     void ProjectSettings::setSizeBudgets(const std::vector<SizeBudgetRow>& rows) { impl->sizeBudgets = rows; }
     bool ProjectSettings::isSizeBudgetFail() const { return impl->sizeBudgetFail; }
     void ProjectSettings::setSizeBudgetFail(bool fail) { impl->sizeBudgetFail = fail; }
+    const std::vector<shadercost::TargetGpu>& ProjectSettings::getShaderCostGpus() const { return impl->shaderCostGpus; }
+    void ProjectSettings::setShaderCostGpus(const std::vector<shadercost::TargetGpu>& gpus) { impl->shaderCostGpus = gpus; }
     const AssetStrippingSettings& ProjectSettings::getAssetStripping() const { return impl->assetStripping; }
     void ProjectSettings::setAssetStripping(const AssetStrippingSettings& settings) { impl->assetStripping = settings; }
     const std::vector<DefaultPreset>& ProjectSettings::getPresetManager() const { return impl->presetManager; }

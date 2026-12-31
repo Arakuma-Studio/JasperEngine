@@ -4,6 +4,7 @@
 
 list(APPEND JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/tilemap/LevelCheck.cpp
+    ${EDITOR_DIR}/util/ScreenShapes.cpp
     ${EDITOR_DIR}/mcp/tools/LevelCheckTools.cpp
     ${EDITOR_DIR}/window/InspectorLevelCheck.cpp
     ${EDITOR_DIR}/window/SceneCheckWindow.cpp

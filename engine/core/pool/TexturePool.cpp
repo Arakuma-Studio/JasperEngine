@@ -172,7 +172,7 @@ std::shared_ptr<TextureRender> TexturePool::get(const std::string& id, TextureTy
 			for (int f = 0; f < numFaces; f++)
 				faces.push_back(&data->at(f));
 			TextureProcessing processing = TextureProcessing::defaultFor(first, false, numFaces == 6);
-			processing.mipmaps = mipmapped;
+			processing.mipmaps = mipmapped && !first.getRegionUpdates();
 			PreparedTexture prepared;
 			std::vector<std::vector<uint8_t>> combined;
 			if (!TexturePrepare::prepare(faces, processing, prepared, error) ||
@@ -233,7 +233,8 @@ std::shared_ptr<TextureRender> TexturePool::get(const std::string& id, TextureTy
 		}
 		created = shared->createTexture(id, width, height, first.getColorFormat(), type, numFaces, faceData, faceSizes, minFilter, magFilter, wrapU, wrapV);
 	}else{
-		created = shared->createTextureLevels(id, type, format, width, height, numFaces, levels, minFilter, magFilter, wrapU, wrapV);
+		created = shared->createTextureLevels(id, type, format, width, height, numFaces, levels, minFilter, magFilter, wrapU, wrapV,
+		                                      first.getRegionUpdates());
 	}
 	// after the creation: the queued path reads the bytes when the queue runs
 	SystemRender::scheduleCleanup([](void* buffers){ delete static_cast<std::vector<std::vector<uint8_t>>*>(buffers); }, owned);
@@ -473,7 +474,7 @@ namespace {
                 TextureFilter minFilter, magFilter;
                 TextureWrap wrapU, wrapV;
                 samplerOfRenderId(key, id.size(), minFilter, magFilter, wrapU, wrapV);
-                const bool made = render->createDynamicMapTexture(key, width, height, ColorFormat::RGBA, minFilter, magFilter, wrapU, wrapV);
+                const bool made = render->createDynamicMapTexture(key, width, height, minFilter, magFilter, wrapU, wrapV);
                 // its old view is gone either way: the bindings holding it bind again (a texture
                 // not made here is made from the pixels by its next draw)
                 render->noteRebuilt();

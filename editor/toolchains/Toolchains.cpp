@@ -614,53 +614,6 @@ namespace {
         fs::remove(file, ec);
     }
 
-    // `fill` makes a temporary sibling of `target` whole; then it replaces `target` in one rename
-    bool installDirectory(const fs::path& target, const std::function<bool(const fs::path&, std::string&)>& fill, std::string& error) {
-        const fs::path parent = target.parent_path();
-        std::error_code ec;
-        fs::create_directories(parent, ec);
-        if (ec) {
-            error = "cannot create " + parent.string() + ": " + ec.message();
-            return false;
-        }
-        const std::string pid = std::to_string(io::currentProcessId());
-        const fs::path temp = parent / (".installing-" + target.filename().string() + "-" + pid);
-        fs::remove_all(temp, ec);
-        if (!fill(temp, error)) {
-            fs::remove_all(temp, ec);
-            return false;
-        }
-        const fs::path previous = parent / (".previous-" + target.filename().string() + "-" + pid);
-        fs::remove_all(previous, ec);
-        if (present(target) && !io::renameWithRetry(target, previous, ec)) {
-            fs::remove_all(temp, ec);
-            error = "cannot replace " + target.string() + ": " + ec.message();
-            return false;
-        }
-        if (!io::renameWithRetry(temp, target, ec)) {
-            std::error_code ignored;
-            if (present(previous)) io::renameWithRetry(previous, target, ignored);
-            fs::remove_all(temp, ignored);
-            error = "cannot install into " + target.string() + ": " + ec.message();
-            return false;
-        }
-        fs::remove_all(previous, ec);
-        return true;
-    }
-
-    // what an install that died left: .installing-* / .previous-* of processes that are gone
-    void sweepLeftovers(const fs::path& dir) {
-        std::error_code ec;
-        for (const auto& entry : fs::directory_iterator(dir, ec)) {
-            const std::string name = entry.path().filename().string();
-            if (name.rfind(".installing-", 0) != 0 && name.rfind(".previous-", 0) != 0) continue;
-            const size_t dash = name.rfind('-');
-            const long long pid = std::atoll(name.c_str() + dash + 1);
-            if (pid > 0 && pid != io::currentProcessId() && io::isProcessRunning(pid)) continue;
-            fs::remove_all(entry.path(), ec);
-        }
-    }
-
     bool unpack(const PinnedArchive& pin, const fs::path& file, const fs::path& into, const std::string& tool, const InstallOptions& options,
                 std::string& error) {
         UnpackOptions unpackOptions;
@@ -1058,6 +1011,51 @@ bool versionLess(const std::string& a, const std::string& b) {
         while (j < b.size() && !std::isdigit(static_cast<unsigned char>(b[j]))) j++;
     }
     return false;
+}
+
+bool installDirectory(const fs::path& target, const std::function<bool(const fs::path&, std::string&)>& fill, std::string& error) {
+    const fs::path parent = target.parent_path();
+    std::error_code ec;
+    fs::create_directories(parent, ec);
+    if (ec) {
+        error = "cannot create " + parent.string() + ": " + ec.message();
+        return false;
+    }
+    const std::string pid = std::to_string(io::currentProcessId());
+    const fs::path temp = parent / (".installing-" + target.filename().string() + "-" + pid);
+    fs::remove_all(temp, ec);
+    if (!fill(temp, error)) {
+        fs::remove_all(temp, ec);
+        return false;
+    }
+    const fs::path previous = parent / (".previous-" + target.filename().string() + "-" + pid);
+    fs::remove_all(previous, ec);
+    if (present(target) && !io::renameWithRetry(target, previous, ec)) {
+        fs::remove_all(temp, ec);
+        error = "cannot replace " + target.string() + ": " + ec.message();
+        return false;
+    }
+    if (!io::renameWithRetry(temp, target, ec)) {
+        std::error_code ignored;
+        if (present(previous)) io::renameWithRetry(previous, target, ignored);
+        fs::remove_all(temp, ignored);
+        error = "cannot install into " + target.string() + ": " + ec.message();
+        return false;
+    }
+    fs::remove_all(previous, ec);
+    return true;
+}
+
+void sweepLeftovers(const fs::path& dir) {
+    std::error_code ec;
+    for (const auto& entry : fs::directory_iterator(dir, ec)) {
+        const std::string name = entry.path().filename().string();
+        if (name.rfind(".installing-", 0) != 0 && name.rfind(".previous-", 0) != 0) continue;
+        const size_t dash = name.rfind('-');
+        const long long pid = std::atoll(name.c_str() + dash + 1);
+        if (pid > 0 && pid != io::currentProcessId() && io::isProcessRunning(pid)) continue;
+        fs::remove_all(entry.path(), ec);
+    }
 }
 
 fs::path toolchainsRoot() {

@@ -268,6 +268,7 @@ and its children (`selection`). The same tool is the Scene Check of any scene (W
 | `missing_asset` | a GameObject holding a reference to an asset the project does not have (one finding per field) | FAIL |
 | `stacked_duplicates` | a later copy of a GameObject: same parent, components, values and children, transform within `epsilon` (default 0.001: position and scale per axis, rotation in degrees x 0.01) | WARN |
 | `zero_scale` | a zero axis of the local scale on something that draws, collides or has children | FAIL |
+| `screen_shapes` | an element of the scene's UI (its GameObjects in a UI scene, its screen UI Documents in any) that is whole on the project's canvas and cut on a 20:9, 16:9 or 4:3 screen (`outside`), or under a phone's camera cutout (`covered`); not while a scene plays (`not_run`) | WARN |
 | `empty_objects` | a childless GameObject with only a Transform that no script or component references | WARN |
 | `reachable` | each target `start` cannot reach, with the nearest cell it does reach | WARN |
 

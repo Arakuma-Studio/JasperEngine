@@ -13,6 +13,7 @@
 #include "util/FrameLimiter.h"
 #include "input/TextEntry.h"
 #include "AndroidTextInput.h"
+#include "ProjectStart.h"
 
 struct NativeEngineSavedState {
     bool mHasFocus;
@@ -82,20 +83,9 @@ struct JniData{
 
 class NativeEngine {
 private:
-    static const int MAX_GAMEPADS = 8;
-
-    struct GamepadDevice {
-        int32_t deviceId = -1;
-        float axes[6] = {0.0f};
-        int hatX = 0;
-        int hatY = 0;
-    };
-
     struct android_app *mApp;
     bool mHasFocus, mIsVisible, mHasWindow;
     bool mHasGLObjects;
-
-    GamepadDevice mGamepads[MAX_GAMEPADS];
 
     EGLDisplay mEglDisplay;
     EGLSurface mEglSurface;
@@ -140,6 +130,8 @@ private:
 
     struct NativeEngineSavedState mState;
 
+    jasperengine::android::ProjectStart mProjectStart;
+
     bool initDisplay();
     bool initSurface();
     bool initContext();
@@ -153,7 +145,6 @@ private:
 
     void killGLObjects();
 
-    int getGamepadSlot(int32_t deviceId);
     void handleGamepadMotion(GameActivityMotionEvent* motionEvent);
     void handleEglError(EGLint error);
 
@@ -194,6 +185,8 @@ public:
     JniData& getJniData();
 
     void handleCommand(int32_t cmd);
+    // what the engine and the project hear of a command, once the project has started
+    void handleEngineCommand(int32_t cmd);
 
     void gameLoop();
 

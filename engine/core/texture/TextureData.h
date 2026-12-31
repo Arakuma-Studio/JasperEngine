@@ -68,6 +68,7 @@ namespace jasperengine {
         // moves on with every pixel write of a script (Texture::setPixel...): TexturePool uploads
         // a written texture when it differs from what it uploaded last
         uint32_t pixelRevision;
+        bool regionUpdates;
 
         void addFloatCpuView();
         int getNearestPowerOfTwo(int size);
@@ -172,6 +173,10 @@ namespace jasperengine {
         void detachLevels();
         void notePixelsWritten();
         uint32_t getPixelRevision() const;
+        // A terrain map written while it is drawn: the pool makes its texture so that rectangles of
+        // it can be written in place (TextureRender::updateRegions), without mipmaps
+        void setRegionUpdates(bool regionUpdates);
+        bool getRegionUpdates() const;
 
         // Gives fully transparent pixels next to visible ones the color of their neighbors,
         // which linear filtering would otherwise blend in as a dark outline

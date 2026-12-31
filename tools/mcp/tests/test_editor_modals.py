@@ -88,6 +88,7 @@ SITES = {
     ("window/dialog/SceneSaveDialog.cpp", "Save Scene##SaveSceneModal"): "test_save_scene_dialog_completes",
     ("window/dialog/ProjectSaveDialog.cpp", "Save Project##SaveProjectModal"): "test_save_scene_dialog_completes",
     ("window/dialog/EditorSettingsWindow.cpp", "Preferences##EditorSettingsModal"): "test_about_scenes_prefabs_preferences",
+    ("window/dialog/ShaderCostSetupDialog.cpp", "popup"): "test_shader_cost_setup",
     ("window/dialog/AboutWindow.cpp", "About JasperEngine##AboutModal"): "test_about_scenes_prefabs_preferences",
     ("window/dialog/DataSafetyDialogs.cpp", "title"): "not driven: Recover, Saving Would Lose Data and Project Already Open need a crash or a second editor; open_project's allow_data_loss / recovery answer them",
     ("window/vcs/VcsUi.cpp", "popupId"): "not driven: needs a repository with a conflict; the vcs tools answer for agents",
@@ -227,8 +228,9 @@ async def test_sites_table_is_complete(ed: Editor):
     # Create Tilemap and Choose Tileset, and the Tile Rules window's four: 107; the Lighting window's Clear
     # Baked Data? (an ImGui modal before, which the lint refused): 108; the Loading progress, a status bar
     # segment now (owner decision 2026-12-05): 107; Build Settings > Windows > Code Signing's Certificate
-    # Password: 108; the Bundles pane's Create Bundle Signing Key (content bundles R27): 109
-    ed.check_eq(sum(found.values()), 109, "the 109 sites")
+    # Password: 108; the Bundles pane's Create Bundle Signing Key (content bundles R27): 109;
+    # S108's Set Up Mali Offline Compiler: 110
+    ed.check_eq(sum(found.values()), 110, "the 110 sites")
     for site, how in SITES.items():
         if not how.startswith("not driven"):
             for name in how.split(", "):
@@ -1011,6 +1013,52 @@ async def test_aseprite_not_found(ed: Editor):
     ed.check(r.is_error and "Aseprite Not Found" in r.text, f"an edit is refused while it is open: {r.text[:300]}")
     await ed.call("respond_dialog", choice="cancel")
     ed.check_eq(await frame_dialog(ed), None, "cancel closes it")
+
+
+@clean
+async def test_shader_cost_setup(ed: Editor):
+    """S108 R56, R59, R60: Preferences > External Tools > Mali Offline Compiler > Set Up... says how to get
+    it and is still open when it is installed: it finds it and shows the check, with no restart"""
+    helper = ui(ed)
+    await ed.call("focus_window", window="preferences", page="External Tools")
+    ed.check(await frame_dialog(ed, "Preferences"), "Preferences opens")
+    await helper.click_revealed("Set Up...##malioc")
+    title = "Set Up Mali Offline Compiler"
+    d = await wait_dialog(ed, title)
+    ed.check(d, f"{title} is reported: {await dialog(ed)}")
+    for _ in range(80):
+        if "download_page" in d.get("choices", []):
+            break
+        await ui_input.frames(ed, 2)
+        d = await dialog(ed)
+    ed.check(set(d.get("choices", [])) >= {"download_page", "licence", "use_file", "browse", "cancel"}, f"the steps' buttons: {d}")
+    ed.check("Ask the user" in d.get("message", ""), f"the licence is the user's to accept: {d}")
+
+    saved = REPO / "editor/tests/fixtures/shadercost"
+    folder = ed.scratch.home / ".cache/jasperengine/toolchains/malioc/mali_offline_compiler"
+    folder.mkdir(parents=True)
+    fake = folder / "malioc.new"
+    fake.write_text("#!/bin/sh\n"
+                    "case \"$1\" in\n"
+                    "--version) echo 'Mali Offline Compiler v2026.7.0 (Build 39474b)' ;;\n"
+                    "--list) echo '{\"schema\":{\"name\":\"list\",\"version\":0},\"cores\":[{\"core\":\"Mali-G57\",\"apis\":[\"OpenGL ES\"]}]}' ;;\n"
+                    f"*) cat > /dev/null; cat \"{saved}/sprite.${{3#--}}.$5.json\" ;;\n"
+                    "esac\n")
+    fake.chmod(0o755)
+    fake.rename(folder / "malioc")
+    try:
+        for _ in range(600):
+            d = await dialog(ed)
+            if "ok" in d.get("choices", []):
+                break
+            await ui_input.frames(ed, 2)
+        ed.check("ok" in d.get("choices", []), f"found and measured while it is open: {d}")
+        ed.check("Mali-G57: 1.50 cycles" in d.get("message", ""), f"what the sprite shader costs: {d}")
+        await ed.call("respond_dialog", choice="ok")
+        d = await frame_dialog(ed, "Preferences")
+        ed.check(d, "back in Preferences")
+    finally:
+        shutil.rmtree(folder.parent)
 
 
 @clean

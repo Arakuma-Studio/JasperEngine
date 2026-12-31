@@ -5,7 +5,8 @@
 // whose texture Import Mode is Layers becomes sprites.
 // - Every visible pixel layer (a hidden group hides its layers; adjustment, fill and text layers
 //   without pixels are skipped, each with a warning) is a frame of one sprite sheet packed into
-//   pages (SpritePacker, trimmed), named after the layer (duplicates "<name> 2"), keyed
+//   pages (SpritePacker, trimmed) of at most 4096 px a side, a larger one only for a layer that is
+//   larger itself, named after the layer (duplicates "<name> 2"), keyed
 //   "layer:<id>" by its Photoshop layer id, so a reimport keeps each sprite's identity when
 //   layers are renamed or reordered.
 // - "<psd>#sheet" and "<psd>#image#<n>" resolve to the import (the sheet provider), so a Sprite
@@ -45,7 +46,9 @@ namespace jasperengine::editor {
 
     class Project;
 
-    constexpr int kPsdLayerImporterVersion = 1;
+    // part of the cache key: bump when the same document gives another sheet (the editor then imports
+    // every layered document again when it next needs it)
+    constexpr int kPsdLayerImporterVersion = 2;   // 2: pages of at most 4096
 
     // a layer or group of the document, top of the stack first among siblings
     struct PsdLayerNode {

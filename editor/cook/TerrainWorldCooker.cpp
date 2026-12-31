@@ -23,7 +23,7 @@ namespace fs = std::filesystem;
 namespace {
 
     std::shared_ptr<terraincore::WorldTile> loadCookTile(const fs::path& folder, terraincore::TileCoord tile) {
-        std::ifstream file(folder / terrainWorldTileName(tile), std::ios::binary);
+        std::ifstream file(worldFilePath(folder, terrainWorldTileName(tile)), std::ios::binary);
         if (!file) return nullptr;
         std::ostringstream text;
         text << file.rdbuf();
@@ -128,7 +128,7 @@ bool TerrainWorldCooker::cook(const fs::path& source, const fs::path& destinatio
 
         // R27: T5's trees of the tile ship beside it, as they are (world.bin lists them)
         if (info.trees) {
-            std::ifstream file(source / terrainWorldTreeName(tile), std::ios::binary);
+            std::ifstream file(worldFilePath(source, terrainWorldTreeName(tile)), std::ios::binary);
             std::ostringstream text;
             text << file.rdbuf();
             if (!file) {

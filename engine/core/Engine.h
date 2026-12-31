@@ -163,7 +163,10 @@ namespace jasperengine {
         // whole-number scales of the preferred canvas (S41, pixelart::computePixelPerfectLayout at
         // PPU 1): bars around it, or a canvas that grows to fill the screen (bars under the scale)
         INTEGER,
-        INTEGER_EXPAND
+        INTEGER_EXPAND,
+        // the whole preferred canvas on every screen, without bars: FITHEIGHT on a wider screen,
+        // FITWIDTH on a taller one
+        EXPAND
     };
 
     // What a Pixel Perfect Camera on the main scene's main camera asks of the Engine's view
@@ -469,6 +472,7 @@ namespace jasperengine {
         static double fixedTime;
         static double levelLoadGameTime;
         static uint64_t startupTime;
+        static uint64_t lastRealTime;
         static bool inFixedStep;
         static float smoothDeltatime;
         static std::atomic<bool> simulationHeld;
