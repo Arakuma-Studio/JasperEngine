@@ -708,6 +708,15 @@ fixed step there), never from a contact callback.
 - After every physics step it rides what it stands on (`movingPlatforms`, turning with it with
   `inheritPlatformYaw`), whether or not a script moved it, and `isGrounded` follows a platform
   that drops away. `move`'s displacement never includes the platform's.
+  Make a lift for characters Kinematic, or Dynamic with Gravity Factor 0. On a Dynamic one with gravity
+  whose script sets an upward velocity, the rider floats a few cm over it, `isGrounded` can stay false,
+  and it can judder at some frame rates. A Kinematic lift, 1 m/s up:
+  ```lua
+  function Lift:onFixedUpdate(dt)
+      local body = Rigidbody(self.scene, self.entity)
+      body:movePosition(body.position + Vector3(0, 1 * dt, 0))
+  end
+  ```
 - A kinematic body moving into it passes through it unless the controller moves (Unity). With
   `pushedByKinematics` on, after every step it is shoved out of the way of kinematic bodies that
   moved into it (a crusher, a door), and what is behind it stops it.
