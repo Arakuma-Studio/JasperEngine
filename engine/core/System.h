@@ -57,6 +57,7 @@ namespace jasperengine {
 
     class System;
     struct TextEntryTraits;
+    enum class AudioOtherApps : int;
 
     // A System for code that runs before the platform made its own (a prebuilt player reads its
     // content and game.json before the window exists): installed only while none is set, and
@@ -461,6 +462,10 @@ namespace jasperengine {
         // *******
         virtual sg_environment getSokolEnvironment();
         virtual sg_swapchain getSokolSwapchain();
+
+        // TakeOver or LowerOthers: ask the OS for the sound (AudioSystem::setFocus hears what is left of
+        // it); any other value gives it back. Android
+        virtual void requestAudioFocus(AudioOtherApps choice);
 
         virtual void setMouseCursor(CursorType type);
         virtual void setMouseMode(MouseMode mode);

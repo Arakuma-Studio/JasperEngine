@@ -34,6 +34,7 @@
 #include "Engine.h"
 #include "audio/AudioMixer.h"
 #include "System.h"
+#include "subsystem/AudioSystem.h"
 #include "Input.h"
 #include "input/InputScheme.h"
 #include "input/TextEntry.h"
@@ -693,6 +694,10 @@ void NativeEngine::updateDeviceSignals(){
             jasperengine::Device::reportLowMemory();
         }
     }
+    if (mJniData.platformAudioFocus) {
+        const int focus = env->GetStaticIntField(mJniData.platformClsRef, mJniData.platformAudioFocus);
+        jasperengine::AudioSystem::setFocus((jasperengine::AudioFocus)std::clamp(focus, 0, (int)jasperengine::AudioFocus::Lost));
+    }
 }
 
 bool NativeEngine::refreshDisplayRotation(){
@@ -1050,6 +1055,12 @@ void NativeEngine::setupPlatformJNI(JNIEnv* env){
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         mJniData.platformSafeAreaInfo = NULL;
+    }
+    mJniData.platformRequestAudioFocus = withActivity("requestAudioFocus", "I)V");
+    mJniData.platformAudioFocus = env->GetStaticFieldID(mJniData.platformClsRef, "audioFocus", "I");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        mJniData.platformAudioFocus = NULL;
     }
     mJniData.platformThermalState = env->GetStaticFieldID(mJniData.platformClsRef, "thermalState", "I");
     if (env->ExceptionCheck()) {

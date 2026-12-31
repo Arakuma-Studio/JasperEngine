@@ -58,6 +58,7 @@
 #include "camera/CameraType.h"
 #include "component/AnimationPlayerComponent.h"
 #include "component/AudioSourceComponent.h"
+#include "audio/OtherApps.h"
 #include "component/CameraComponent.h"
 #include "component/LightComponent.h"
 #include "component/ShadowCaster2DComponent.h"
@@ -321,6 +322,7 @@ namespace luabridge
     template<> struct Stack<jasperengine::AudioLoadType> : EnumWrapper<jasperengine::AudioLoadType>{};
     template<> struct Stack<jasperengine::AudioLoadState> : EnumWrapper<jasperengine::AudioLoadState>{};
     template<> struct Stack<jasperengine::AudioPlayOn> : EnumWrapper<jasperengine::AudioPlayOn>{};
+    template<> struct Stack<jasperengine::AudioOtherApps> : EnumWrapper<jasperengine::AudioOtherApps>{};
 
     template<> struct Stack<jasperengine::EaseType> : EnumWrapper<jasperengine::EaseType>{};
     template<> struct Stack<jasperengine::ActionState> : EnumWrapper<jasperengine::ActionState>{};

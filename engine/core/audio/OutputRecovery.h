@@ -11,6 +11,8 @@
 #ifndef JASPERENGINE_OUTPUTRECOVERY_H
 #define JASPERENGINE_OUTPUTRECOVERY_H
 
+#include "audio/OtherApps.h"
+
 #include <atomic>
 
 namespace jasperengine::audio {
@@ -21,6 +23,8 @@ namespace jasperengine::audio {
     void watchOutputInterruptions();
     // the session the interruption deactivated, active again; false while the OS refuses it
     bool activateOutputSession();
+    // the session's category and options; active or not as it was
+    void setOutputSession(const IosSessionPlan& plan);
 #endif
 
     // The device the recovery looks at (tests give their own)
