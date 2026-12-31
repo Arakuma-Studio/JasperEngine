@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <string>
@@ -25,7 +26,7 @@ using namespace std::chrono_literals;
 
 namespace {
 
-    enum Command : int8_t { TERM_WINDOW = 1, PAUSE, STOP, SAVE_STATE };
+    enum Command : int8_t { TERM_WINDOW = 1, PAUSE, STOP, SAVE_STATE, DESTROY };
 
     // long enough that a game that answers always does so in time; the tests with a stuck game wait
     // for all of a short one
@@ -40,6 +41,7 @@ namespace {
         int* pendingWindow = nullptr;
         int activityState = 0;
         int stateSaved = 0;
+        int destroyed = 0;
         void* savedState = nullptr;
         size_t savedStateSize = 0;
         int msgread = -1;
@@ -59,6 +61,14 @@ namespace {
             std::free(savedState);
             close(msgread);
             close(msgwrite);
+        }
+
+        // android_app_destroy, once android_main has returned
+        void endRun() {
+            pthread_mutex_lock(&mutex);
+            destroyed = 1;
+            pthread_cond_broadcast(&cond);
+            pthread_mutex_unlock(&mutex);
         }
 
         // android_app_pre_exec_cmd, the engine's handler and android_app_post_exec_cmd for one command
@@ -139,6 +149,32 @@ TEST(AndroidLifecycleWaits, TheStateIsHandedOverOnceTheGameSavedIt) {
     EXPECT_EQ(given, "state");
     EXPECT_EQ(app.savedState, nullptr);
     EXPECT_EQ(app.savedStateSize, 0u);
+}
+
+TEST(AndroidLifecycleWaits, TheDestroyWaitsForTheEndOfTheRun) {
+    FakeApp app;
+    std::thread game([&app] {
+        app.handleNext();
+        app.endRun();
+    });
+    EXPECT_TRUE(endRun(&app, DESTROY, LONG));
+    game.join();
+    EXPECT_EQ(app.handled, std::vector<int>{DESTROY});
+}
+
+TEST(AndroidLifecycleWaits, TheDestroyLeavesAGameInItsStartAndItsEndIsWaitedForElsewhere) {
+    FakeApp app;
+    EXPECT_FALSE(endRun(&app, DESTROY, SHORT));
+    EXPECT_FALSE(endRun(&app, DESTROY, 0ms));
+    std::atomic<bool> over{false};
+    std::thread waiter([&app, &over] {
+        waitForRunEnd(&app);
+        EXPECT_TRUE(over) << "the glue would free what the game still uses";
+    });
+    app.handleNext(); // the project has started; the run ends
+    over = true;
+    app.endRun();
+    waiter.join();
 }
 
 TEST(AndroidLifecycleWaits, ALateStateIsLeftToTheGlue) {

@@ -691,9 +691,14 @@ uint32_t EmitterRuntime::planFrame(const EmitterInput& input, double dt, uint32_
         accumulator += scaled;
         const double available = std::floor((accumulator + tick * 1e-6) / tick);
         const uint32_t steps = (uint32_t)std::min<double>(available, maxTicks);
-        dropped += (available - steps) * tick;
         accumulator = std::max(0.0, accumulator - available * tick);
         frameTick = tick;
+        if (available > steps && steps > 0){
+            // past the cap the ticks are longer, so the effect keeps its speed on a slow device; only
+            // what does not fit in the longest step is dropped
+            frameTick = std::min(available * tick / steps, std::max(tick, kMaxVariableStep));
+            dropped += available * tick - steps * frameTick;
+        }
         frameScaled = scaled;
         ticksThisFrame = steps;
     }else{
@@ -713,10 +718,14 @@ void EmitterRuntime::endFrame(){
     if (!prog)
         return;
     std::memcpy(prevFrame, curFrame, sizeof(prevFrame));
-    if (prog->tickRate > 0 && prog->interpolate && frameTick > 0.0)
-        alpha = (float)std::clamp(accumulator / frameTick, 0.0, 1.0);
-    else
+    if (prog->tickRate > 0 && prog->interpolate && frameTick > 0.0){
+        // drawn one tick behind the time; the last two states are further apart after a longer tick
+        const double tick = 1.0 / prog->tickRate;
+        const double apart = (double)lastTick > tick * 1.001 ? (double)lastTick : tick;
+        alpha = (float)std::clamp((accumulator + apart - tick) / apart, 0.0, 1.0);
+    }else{
         alpha = 1.0f;
+    }
     shareInterpolation();
 }
 
