@@ -363,7 +363,8 @@ it from Arm; the editor does everything around that.
 
   How the `similar` limits were set: the default material of five fixture scenes (`lighting/room`,
   `lighting/bench`, `atmosphere`, `pbr-extended-export` Lobes, `physics-placement` Room) was forked
-  and changed at its output, then compared in `scene` and in `preview`. The worst view of each:
+  and changed at its output, then compared in `scene` and in `preview` (not every change in every
+  scene). The range over the worst views:
 
   | Change | Mean | 99th percentile | Peak |
   |---|---|---|---|
