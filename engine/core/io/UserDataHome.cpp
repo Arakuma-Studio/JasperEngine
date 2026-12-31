@@ -89,10 +89,11 @@ namespace {
             in.read(head.data(), static_cast<std::streamsize>(head.size()));
             if (!in.is_open() || in.bad()) why = "cannot read " + homeUtf8(it->path());
             head.resize(static_cast<size_t>(std::max<std::streamsize>(in.gcount(), 0)));
-            const SlotFile file = slotFile(homeUtf8(it->path().filename()), head, id, own);
-            others = others || !file.ours;
-            readable = readable || (file.ours && file.readable);
-            if (file.ours) out.push_back(it->path());
+            const SlotFile file = slotFile(homeUtf8(it->path().filename()), head);
+            const bool ours = file.game.empty() ? own : file.game == id;
+            others = others || !ours;
+            readable = readable || (ours && file.readable);
+            if (ours) out.push_back(it->path());
         }
         if (ec) why = "cannot list it: " + ec.message();
         else if (why.empty() && !out.empty() && !readable) why = "every slot file is damaged";
@@ -221,7 +222,7 @@ std::filesystem::path open(const Places& places){
     return places.perUser;
 }
 
-SlotFile slotFile(std::string_view name, std::string_view head, const std::string& id, bool own){
+SlotFile slotFile(std::string_view name, std::string_view head){
     SlotFile out;
     uint64_t generation = 0;
     bool corrupt = false;
@@ -229,12 +230,18 @@ SlotFile slotFile(std::string_view name, std::string_view head, const std::strin
     savegame::SaveFile header;
     savegame::SaveError error;
     savegame::SaveMetadata metadata;
-    std::string named;
     const bool parsed = savegame::parseSaveHeader(head, header, error);
-    if (parsed && savegame::splitMetadata(header.metadata, metadata)) savegame::readString(metadata.game, named);
-    out.ours = named.empty() ? own : named == id;
+    if (parsed && savegame::splitMetadata(header.metadata, metadata)) savegame::readString(metadata.game, out.game);
+    if (parsed) out.savedAtMs = std::max<int64_t>(header.savedAtMs, 0);
     out.readable = !corrupt && (parsed || error.code == savegame::SaveErrorCode::NewerFormat);
     return out;
+}
+
+int64_t olderWebSlot(std::string_view name, std::string_view head, const std::string& names){
+    const SlotFile file = slotFile(name, head);
+    if (file.slot.empty()) return NO_SLOT;
+    if (!file.game.empty() && ("," + names + ",").find("," + file.game + ",") == std::string::npos) return ANOTHER_GAMES_SLOT;
+    return file.readable ? file.savedAtMs : DAMAGED_SLOT;
 }
 
 bool isPlayerData(const std::string& name){

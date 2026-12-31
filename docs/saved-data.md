@@ -184,16 +184,19 @@ throws its copy away names it again each time, and after a rename the players st
   as `_XX` (`Box_20Quest`).
 - **Older names.** Before this version the first C++ script, a new name or a new identifier changed the name, and the
   players' saves stayed under the old one. `webSaveFolderBefore` lists the other names the game may have had (the other
-  build method's, the desktop Save Folder), with commas. At its start a game without saves of its own copies the slots
-  of the first of them that has some, and the settings likewise. It only reads the old ones, and replaces and deletes nothing.
-- **A game renamed before its first build with this version**: nothing knows its old name. Write it yourself, encoded
-  as above: `webSaveFolderBefore: "Old_Name"`, below `webSaveFolder`.
+  build method's, the desktop Save Folder), with commas, the newest first. At its start a game without saves of its own
+  copies the slots of the one that was saved under last, and that one's settings: never slots of two names. It only
+  reads the old ones, and replaces and deletes nothing.
+- **A game that got another name all the same**, because it was renamed before its first build with this version or
+  its `project.yaml` was not committed: write the old name yourself, encoded as above,
+  `webSaveFolderBefore: "Old_Name"` below `webSaveFolder`, and build again. Players who have no save under the
+  new name yet find their old ones.
 - Slots are copied all together or not at all, once, by one tab. None are when the game has or had `saves/` of its own
   (`.jasperengine-saves` beside it says so): a player who deletes every save does not get old ones back, and a game
   with saves under both names shows its own. When the copy fails, as in a full storage, the game starts without them,
   and the next start tries again unless the player saved meanwhile. The browser's console says what was copied from which name, or why not.
-- Slots name their game since this version, and a slot that names another game is never copied. Older slots and
-  settings name none. So names that many games have ("New Project", "My Game", the templates' names, `var`, which a prebuilt
+- Slots name their game since this version. One that names neither this game nor an older name of it is never copied.
+  Older slots and settings name none. So names that many games have ("New Project", "My Game", the templates' names, `var`, which a prebuilt
   build makes of a name without a Latin letter) are not looked for, not even when you write them; the build's log says it.
 - A file the game writes itself (`data://progress.json`) is under no name: every version of the game finds it, and so do other games
   of the site. Put the game's name in the path.

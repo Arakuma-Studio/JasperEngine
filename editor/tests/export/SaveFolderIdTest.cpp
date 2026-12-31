@@ -290,7 +290,9 @@ TEST_F(SaveFolderId, AWebGameKeepsTheNameOfItsFirstWebBuild) {
                           Case{"name: Box Quest\napplication:\n  identifier: com.studio.box\n", ExportMode::Player, "Box_Quest<com.studio.box"},
                           Case{"name: Box Quest\napplication:\n  identifier: com.studio.box\n", ExportMode::Web, "com.studio.box<Box_Quest"},
                           // renamed after its first desktop build, which stored the older name
-                          Case{"name: Box Quest\nsaveFolder: Crates\n", ExportMode::Web, "Crates<Box_Quest,Box_20Quest"},
+                          Case{"name: Box Quest\nsaveFolder: Crates\n", ExportMode::Web, "Crates<Box_20Quest,Box_Quest"},
+                          Case{"name: Box Quest\nsaveFolder: Crates\napplication:\n  identifier: com.studio.box\n", ExportMode::Web, "Crates<com.studio.box,Box_Quest"},
+                          Case{"name: Box Quest\nsaveFolder: Crates\n", ExportMode::Player, "Box_Quest<Box_20Quest,Crates"},
                           Case{"name: Quest\n", ExportMode::Player, "Quest<"}}) {
         open(c.yaml);
         EXPECT_EQ(web(c.mode == ExportMode::Web), c.names) << "what this build ships before anything is stored";

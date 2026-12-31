@@ -1381,7 +1381,8 @@ editor::Exporter::WebSaveNames editor::Exporter::webSaveNames(const Project& pro
         for (std::string name; std::getline(before, name, ',');) older.push_back(name);
     } else if (!profiles) {
         out.id = compiled ? desktopDataIdentifier(project, project.getName()) : own;
-        older = {webFolderOfNames(project, project.getName(), !compiled), project.settings().getSaveFolderId(), webFolderOfNames(project, project.getName(), compiled)};
+        // the game copies from the first that has slots: those of this build method are the newer ones
+        older = {webFolderOfNames(project, project.getName(), compiled), webFolderOfNames(project, project.getName(), !compiled), project.settings().getSaveFolderId()};
     } else {
         out.id = own;
         older = {webFolderOfNames(settings, project.getName(), !compiled)};

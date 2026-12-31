@@ -128,6 +128,8 @@ extern "C" {
             JasperEngineWeb::setEnabledIDB(false);
 	    }else{
             JasperEngineWeb::setEnabledIDB(true);
+            // the settings of an older name now, before the game reads one: those of the name the slots came from
+            if (!jasperengine::platformConfig().olderStorageIds.empty()) JasperEngineWeb::openUserSettings();
         }
     }
 
@@ -144,13 +146,12 @@ extern "C" {
             saves->fileSystemSynced(static_cast<uint64_t>(static_cast<uint32_t>(sync)), !failed, errName ? errName : "", err ? err : "");
     }
 
-    // A file of a saves/ folder under an older name of this game (user_data.js). 0: no slot's; else 1, and 2 when
-    // it is this game's or names no game, 4 when it is a save
+    // userdata::olderWebSlot of a file under an older name of this game (user_data.js)
     EMSCRIPTEN_KEEPALIVE
-    int jasper_web_older_slot(const char* name, const char* head, int size) {
-        const jasperengine::userdata::SlotFile file =
-            jasperengine::userdata::slotFile(name, std::string_view(head, static_cast<size_t>(size)), jasperengine::platformConfig().storageId, true);
-        return file.slot.empty() ? 0 : 1 + (file.ours ? 2 : 0) + (file.readable ? 4 : 0);
+    double jasper_web_older_slot(const char* name, const char* head, int size) {
+        const jasperengine::PlatformConfig& config = jasperengine::platformConfig();
+        return static_cast<double>(jasperengine::userdata::olderWebSlot(name, std::string_view(head, static_cast<size_t>(size)),
+                                                                        config.storageId + "," + config.olderStorageIds));
     }
 
     // files another tab of this game stored were loaded
@@ -1693,7 +1694,8 @@ int JasperEngineWeb::jasperengine_gamepad_button(int button){
 // game's, so it is never removed). Older builds wrote "" as their tombstone; those are turned
 // into the new one once ("<storageId>/\u0001jasperengine:v2"), so "" is a value like any other.
 // A game whose earlier builds had another name (PlatformConfig::olderStorageIds) gets every "<older name>/..." key,
-// the markers too, as its own when it has none: all of them or none. The older ones are only read.
+// the markers too, as its own when it has none: all of them or none. The older ones are only read. They come from
+// the name its slots were copied from (user_data.js), else from the first in the list that has some.
 // Typed values use System's text format (the getters and setters of the base class).
 // localStorage is synchronous: there is nothing to save. It can throw (storage disabled, quota):
 // a read then gives the default and a failed write is logged once. In a session the player chose to
@@ -1740,16 +1742,29 @@ EM_JS(void, jasper_settings_install, (const char* olderIds), {
     function bringOlder(ls, id) {
         var own = keysOf(ls, id);
         var copying = marker(id, "copying");
-        // with that marker, a page that ended in the middle left them
-        if (own.length && own.indexOf(copying) < 0) return true;
-        for (var n = 0; n < older.length; n++) {
-            var name = older[n];
-            var theirs = keysOf(ls, name).filter(function(k) { return k !== marker(name, "copying"); });
-            if (!theirs.length) continue;
+        var seen = marker(id, "older");
+        function isNote(k, name) { return k === marker(name, "v2") || k === marker(name, "older"); }
+        // `copying`: a page that ended in the middle left them. `older`: this game has, had or got settings of its
+        // own, so a player who deletes every one gets no old ones back
+        if (own.indexOf(copying) < 0) {
+            if (own.indexOf(seen) >= 0) return true;
+            if (own.some(function(k) { return !isNote(k, id); })) {
+                ls.setItem(seen, "1");
+                return true;
+            }
+        }
+        var taken = Module.jasperengineUserData.olderTaken;
+        var names = taken ? [taken] : older;
+        for (var n = 0; n < names.length; n++) {
+            var name = names[n];
+            var theirs = keysOf(ls, name);
+            // (with that marker they are half of a copy, whose source is another older name)
+            if (!theirs.some(function(k) { return !isNote(k, name); }) || theirs.indexOf(marker(name, "copying")) >= 0) continue;
             try {
                 own.forEach(function(k) { if (k !== copying) ls.removeItem(k); });
                 ls.setItem(copying, "1");
                 theirs.forEach(function(k) { ls.setItem(id + k.substring(name.length), ls.getItem(k)); });
+                ls.setItem(seen, "1");
                 ls.removeItem(copying);
             } catch (e) {
                 keysOf(ls, id).forEach(function(k) { ls.removeItem(k); });
@@ -1861,6 +1876,13 @@ namespace {
         return jasperengine::platformConfig().storageId.c_str();
     }
 
+}
+
+void JasperEngineWeb::openUserSettings(){
+    jasper_settings_has(settingsId(), "");
+}
+
+namespace {
     void settingsWriteFailed(){
         static bool logged = false;
         if (!logged){

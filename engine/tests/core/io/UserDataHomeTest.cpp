@@ -334,6 +334,21 @@ TEST(UserDataHome, OnlyFilesOfSlotsAreSaves){
     EXPECT_EQ(log.count(D_LOG_ERROR, "cannot list it"), 1u);
 }
 
+// A web game that looks under an older name of its own: a slot names nothing (older engines), this game or one of its
+// older names; another game's never comes
+TEST(UserDataHome, OfAnOlderNamesSlotsAWebGameTakesItsOwn){
+    const std::string names = "com.studio.box,Box_Quest,Crates";
+    const auto slot = [&](const std::string& file, const std::string& bytes) { return userdata::olderWebSlot(file, bytes, names); };
+    for (const char* own : {"", "com.studio.box", "Box_Quest", "Crates"}) EXPECT_EQ(slot("hero-1.g3.jsave", slotBytes(3, 1, 1234, own)), 1234) << own;
+    for (const char* other : {"Box", "Quest", "Box_Quest2", "com.studio.other", ","})
+        EXPECT_EQ(slot("hero-1.g3.jsave", slotBytes(3, 1, 1234, other)), userdata::ANOTHER_GAMES_SLOT) << other;
+    EXPECT_EQ(slot("hero-1.g3.jsave", slotBytes(3, 1, 0)), 0) << "no time: the oldest";
+    EXPECT_EQ(slot("hero-1.g3.jsave", "cut short"), userdata::DAMAGED_SLOT);
+    EXPECT_EQ(slot("hero-1.g3.jsave.corrupt", slotBytes(3, 1, 1234)), userdata::DAMAGED_SLOT);
+    EXPECT_EQ(slot("notes.txt", slotBytes(3, 1, 1234)), userdata::NO_SLOT);
+    EXPECT_EQ(userdata::olderWebSlot("hero-1.g3.jsave", slotBytes(3, 1, 1234, "Crates"), "com.studio.box,"), userdata::ANOTHER_GAMES_SLOT);
+}
+
 // Slots that cannot be read, all or one of them (also in a folder where nothing then says whose they are), are not
 // "no saves": the log says so, nothing is copied or settled, and the next start tries again
 TEST(UserDataHome, SlotsThatCannotBeReadAreNotNone){
