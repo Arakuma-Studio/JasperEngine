@@ -476,6 +476,12 @@ async def test_build_sizes_and_download_budget(ed: Editor):
         ed.check_in("scene_memory", r.get("next", ""))
         rows = (await ed.call("get_build_report"))["report"]["scene_memory"]
         ed.check_eq([(row["kind"], row["largest"]) for row in rows], [("textures", "textures/quay.png")])
+        # one that fits, near the limit, is a note: a build that stops on warnings goes on
+        await ed.call("set_project_settings", values={"texture.memory_budget_mb.desktop": -(-rows[0]["bytes"] >> 20)})
+        r = await ed.call("build_project", mode="player", platform="linux", output_dir=str(ed.scratch.root / "sized-linux"), timeout_seconds=600)
+        ed.check("W-TEXTURE-MEMORY" not in warning_codes(r), f"{r['result']['warnings']}")
+        ed.check_eq(len([n for n in r["result"].get("notes", []) if "textures/quay.png" in n and "With more, the game goes over the limit" in n]), 1, f"{r['result'].get('notes')}")
+        ed.check_in("scene_memory", r.get("next", ""))
     finally:
         await ed.call("delete_entities", entity="Quay")
         await ed.call("set_project_settings", values={"editor.assets_dir": ".", "texture.memory_budget_mb.desktop": 0})

@@ -135,8 +135,8 @@ std::string jasperengine::editor::sceneMemoryText(const BuildReportSceneMemory& 
            "The largest is " + row.largest + ". Make it smaller, or discard modified blocks.";
 }
 
-std::vector<SceneMemoryWarning> jasperengine::editor::sceneMemoryWarnings(const std::vector<BuildReportSceneMemory>& rows, const std::string& platformName) {
-    std::vector<SceneMemoryWarning> warnings;
+std::vector<SceneMemoryNotice> jasperengine::editor::sceneMemoryNotices(const std::vector<BuildReportSceneMemory>& rows, const std::string& platformName) {
+    std::vector<SceneMemoryNotice> notices;
     // (a volume the game does not load at all is the cook's W-VOXEL-MEMORY)
     for (const auto& [kind, code] : {std::pair{kTextureMemory, "W-TEXTURE-MEMORY"}, std::pair{kWorldMemory, "W-TERRAIN-WORLD-MEMORY"}, std::pair{kVoxelMemory, "W-VOXEL-EDIT-MEMORY"}}) {
         const BuildReportSceneMemory* worst = nullptr;
@@ -149,7 +149,7 @@ std::vector<SceneMemoryWarning> jasperengine::editor::sceneMemoryWarnings(const 
         if (!worst) continue;
         std::string text = sceneMemoryText(*worst, platformName);
         if (others) text += " " + std::to_string(others) + (others == 1 ? " other scene is" : " other scenes are") + " near or over the limit too: Build Report > Device.";
-        warnings.push_back({code, std::move(text)});
+        notices.push_back({worst->overBytes() > 0 ? code : "", std::move(text)});
     }
-    return warnings;
+    return notices;
 }

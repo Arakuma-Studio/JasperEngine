@@ -5,8 +5,9 @@
 
 // What each shipped scene needs of the memory a target gives textures, Terrain Worlds and voxels. A phone
 // or a browser gives much less than this computer, and a game over a limit does not stop: textures that
-// can lose their sharpest levels do and the others go over it, near ground keeps its far version, digging is refused. So the export
-// says which scene, how much and what happens, from 80% of a limit (docs/device-tiers.md).
+// can lose their sharpest levels do and the others go over it, near ground keeps its far version, digging
+// is refused. So the export says which scene, how much and what happens: a note from 80% of a limit, a
+// warning over it (docs/device-tiers.md).
 
 #include "BuildReport.h"
 #include "Reachability.h"
@@ -60,11 +61,12 @@ namespace jasperengine::editor {
     // What the row means for the game; "" below 80% of the limit
     std::string sceneMemoryText(const BuildReportSceneMemory& row, const std::string& platformName);
 
-    struct SceneMemoryWarning {
-        std::string code, text;
+    struct SceneMemoryNotice {
+        std::string code;       // a warning's; "" a note: every scene fits, so no build stops on it
+        std::string text;
     };
     // The export's, one for each kind of memory some scene is near the limit of: the first of `rows`, and
     // how many other scenes are near or over it
-    std::vector<SceneMemoryWarning> sceneMemoryWarnings(const std::vector<BuildReportSceneMemory>& rows, const std::string& platformName);
+    std::vector<SceneMemoryNotice> sceneMemoryNotices(const std::vector<BuildReportSceneMemory>& rows, const std::string& platformName);
 
 }

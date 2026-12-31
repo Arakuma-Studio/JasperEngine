@@ -4868,8 +4868,10 @@ void editor::Exporter::reportTargetLimits(const std::vector<ReachEdge>& edges, c
     for (const BuildReportFile& file : buildReport.files)
         if (file.path.rfind("scenes/", 0) == 0 && !file.asset.empty()) scenes.push_back(file.asset);
     buildReport.sceneMemory = sceneMemoryRows(all, scenes, assetMemory, limits);
-    for (const SceneMemoryWarning& warning : sceneMemoryWarnings(buildReport.sceneMemory, DeviceNames::platformLabel(*target.platform)))
-        warn(warning.code, warning.text);
+    for (const SceneMemoryNotice& notice : sceneMemoryNotices(buildReport.sceneMemory, DeviceNames::platformLabel(*target.platform))) {
+        if (notice.code.empty()) note(notice.text);
+        else warn(notice.code, notice.text);
+    }
 }
 
 void editor::Exporter::mapBuildReportAssets() {

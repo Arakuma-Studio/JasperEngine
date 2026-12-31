@@ -172,22 +172,49 @@ TEST(SceneMemoryTest, EachSceneAgainstTheTargetsLimits) {
     EXPECT_EQ(world.limitBytes, 32 * MB);
     EXPECT_EQ(world.largest, "worlds/deep.terrainworld");
     EXPECT_EQ(world.overBytes(), 0u);
-    EXPECT_NE(sceneMemoryText(world, "Android").find("Over the limit"), std::string::npos) << "warned before it is over";
+    EXPECT_NE(sceneMemoryText(world, "Android").find("Over the limit"), std::string::npos) << "said before it is over";
     EXPECT_EQ(byKey["scenes/cave.scene|voxels"].bytes, 70 * MB) << "the volumes share one limit";
 
-    // one warning a kind: the scene nearest the limit, and how many others are near or over
+    // one a kind: the scene nearest the limit, and how many others are near or over
     limits.textures = 110 * MB;
-    const std::vector<SceneMemoryWarning> warnings = sceneMemoryWarnings(sceneMemoryRows(edges, scenes, memory, limits), "Android");
-    ASSERT_EQ(warnings.size(), 3u);
-    EXPECT_EQ(warnings[0].code, "W-TEXTURE-MEMORY");
-    EXPECT_NE(warnings[0].text.find("Scene scenes/town.scene"), std::string::npos) << warnings[0].text;
-    EXPECT_NE(warnings[0].text.find("2 other scenes are near or over"), std::string::npos) << warnings[0].text;
-    EXPECT_EQ(warnings[1].code, "W-TERRAIN-WORLD-MEMORY");
-    EXPECT_EQ(warnings[1].text.find("other scene"), std::string::npos) << warnings[1].text;
-    EXPECT_EQ(warnings[2].code, "W-VOXEL-EDIT-MEMORY") << "not the code of a volume the game leaves out";
+    const std::vector<SceneMemoryNotice> notices = sceneMemoryNotices(sceneMemoryRows(edges, scenes, memory, limits), "Android");
+    ASSERT_EQ(notices.size(), 3u);
+    EXPECT_EQ(notices[0].code, "W-TEXTURE-MEMORY");
+    EXPECT_NE(notices[0].text.find("Scene scenes/town.scene"), std::string::npos) << notices[0].text;
+    EXPECT_NE(notices[0].text.find("2 other scenes are near or over"), std::string::npos) << notices[0].text;
+    EXPECT_EQ(notices[1].code, "") << "30 of 32 MB fit: a note";
+    EXPECT_NE(notices[1].text.find("worlds/deep.terrainworld"), std::string::npos) << notices[1].text;
+    EXPECT_EQ(notices[1].text.find("other scene"), std::string::npos) << notices[1].text;
+    EXPECT_EQ(notices[2].code, "W-VOXEL-EDIT-MEMORY") << "not the code of a volume the game leaves out";
 
     limits.textures = 0;
     for (const BuildReportSceneMemory& row : sceneMemoryRows(edges, scenes, memory, limits)) EXPECT_NE(row.kind, "textures") << "no limit, no row";
+}
+
+// A scene that fits works as it should: a build that stops on warnings does not stop on it
+TEST(SceneMemoryTest, OnlyASceneOverItsLimitIsAWarning) {
+    struct Case {
+        uint64_t bytes;     // of 100 MB
+        size_t notices;
+        bool warns;
+    };
+    const std::vector<Case> cases = {{79 * MB, 0, false}, {85 * MB, 1, false}, {100 * MB, 1, false}, {105 * MB, 1, true}};
+    for (const auto& [kind, code] : {std::pair{"textures", "W-TEXTURE-MEMORY"}, std::pair{"terrain_world", "W-TERRAIN-WORLD-MEMORY"}, std::pair{"voxels", "W-VOXEL-EDIT-MEMORY"}}) {
+        for (const Case& c : cases) {
+            const BuildReportSceneMemory row{"scenes/a.scene", kind, "a", c.bytes, 100 * MB, 0};
+            const std::vector<SceneMemoryNotice> notices = sceneMemoryNotices({row}, "Android");
+            ASSERT_EQ(notices.size(), c.notices) << kind << ", " << c.bytes / MB << " MB";
+            if (notices.empty()) continue;
+            EXPECT_EQ(notices[0].code, c.warns ? code : "") << kind << ", " << c.bytes / MB << " MB";
+            EXPECT_EQ(notices[0].text, sceneMemoryText(row, "Android"));
+        }
+        // the worst is over and the other only near: one warning
+        const std::vector<SceneMemoryNotice> both = sceneMemoryNotices({{"scenes/a.scene", kind, "a", 105 * MB, 100 * MB, 0},
+                                                                         {"scenes/b.scene", kind, "b", 85 * MB, 100 * MB, 0}}, "Android");
+        ASSERT_EQ(both.size(), 1u) << kind;
+        EXPECT_EQ(both[0].code, code);
+        EXPECT_NE(both[0].text.find("1 other scene is near or over"), std::string::npos) << both[0].text;
+    }
 }
 
 // As the game's texture pool counts it: only a streamable texture gives levels back, never its last one
