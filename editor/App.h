@@ -570,6 +570,8 @@ namespace jasperengine::editor{
         void showCrashNotice();
         // "JasperEngine nightly-YYYYMMDD is available" under the menu bar (util/UpdateCheck.h)
         void showUpdateNotice();
+        // What changed for a project an older editor saved, under the menu bar (ProjectNotices.h)
+        void showProjectNotice();
         // "The editor was not responding for 7.4 s (...)" above the footer for 8 s
         void showHangToast();
         void buildDockspace(bool resetLayout = false);
@@ -918,7 +920,7 @@ namespace jasperengine::editor{
         // The system ends the user's session (Windows: log off, shut down, restart) and the process
         // with it, as soon as this returns: what is not saved is backed up
         void systemSessionEnds();
-        // Project::backUpUnsavedWork, and what has no backup to name; the session's backups stay
+        // Project::backUpUnsavedWork and the Code Editor's files; the session's backups stay
         Project::UnsavedWork backUpUnsavedWork();
         // What to tell the user of it
         static std::string unsavedWorkText(const Project::UnsavedWork& work);

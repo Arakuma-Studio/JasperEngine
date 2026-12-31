@@ -124,8 +124,8 @@ on these layers keep their brightness. Classic keeps its original response.
   count, or explains why AO is inactive. Hover for the camera, frame, source of normals and
   number of Lit submeshes submitted with AO. A batch counts each submission it contains.
   Rejected draws count as zero. If Game differs from Scene, check the simulated
-  [Device Tier](../device-tiers.md#game-view-device-simulation). Low disables both
-  methods by default and Medium caps CORTAO at 12 samples.
+  [Device Tier](../device-tiers.md#game-view-device-simulation). The
+  Recommended tiers disable both methods on Low and cap CORTAO at 12 samples on Medium.
 - **Inspect AO** opens the Frame Debugger at **Resolved AO**. Switch to **Raw AO** to
   see the input to the filter. **Visibility** displays the red channel in grayscale, white for fully open and
   black for fully occluded. **Inspect AO** and **Hold to Compare** leave the scene

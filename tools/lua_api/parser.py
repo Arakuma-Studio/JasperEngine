@@ -4079,9 +4079,10 @@ PROPERTY_OVERRIDES[('PixelFXHandle', 'onFinished')] = ('fun()|nil', False)
 
 # Microphone (docs/specs/microphone-capture.md R15): its lua_CFunctions and the shapes of stubs/Microphone.lua
 OVERRIDES[('Microphone', 'requestPermission')] = {
-    'doc': ['Shows the OS prompt when the permission is "undetermined" (Android, iOS, macOS, the Web); the function',
-            'runs on a later frame with the answer, also when it was known already. Without a Microphone Usage',
-            'Description in Project Settings > Player it answers false, "not_declared".'],
+    'doc': ['Shows the OS prompt when the permission is "undetermined" (Android, iOS, macOS, the Web), and on',
+            'Android again after a refusal while Microphone.needsSettings is false; the function runs on a later',
+            'frame with the answer, also when it was known already. Without a Microphone Usage Description in',
+            'Project Settings > Player it answers false, "not_declared".'],
     'overloads': [([('callback?', 'fun(granted: boolean, permission: MicrophonePermission)')], '')]}
 OVERRIDES[('Microphone', 'start')] = {
     'doc': ["Unity's Microphone.Start: records the device (default the system's) into a buffer of `seconds` (at most",

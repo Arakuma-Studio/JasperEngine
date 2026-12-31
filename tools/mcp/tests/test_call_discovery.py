@@ -4,8 +4,12 @@ Discovery: two harness editors serve HTTP on their own free ports with their own
 share one per-user config directory (XDG_CONFIG_HOME), so both write their instance files to
 <config>/mcp/instances. `editors --json` lists both; `call --project A editor_status` reaches A
 (its pid and project); with no target the CLI exits 2 naming both; an instance file holds no
-token and has mode 0600; after A is SIGKILLed, `editors` drops its stale file. A request with
+token and has mode 0600; after A is SIGKILLed, `editors` drops its stale file. A stale file of A
+whose process number and port are others' by then never gets a call for A to run on B. A request with
 Origin: http://evil is still refused with 403 (regression of the HTTP transport).
+
+A call that opens another project itself (open_project, create_project) goes on there: the next batch lines
+run in it, and the jobs it started are waited for, in a running editor and in a one-shot one.
 
 Spawn: `call --project <scratch copy> get_scene_tree` with no editor running starts one headless
 editor (in a scratch working directory with an empty settings.yaml), answers, and leaves no
@@ -18,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import http.client
+import http.server
 import json
 import os
 import re
@@ -26,6 +31,7 @@ import signal
 import stat
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -36,13 +42,44 @@ from harness import Editor, RawEditor, TestFailure, free_port
 CI = True
 TIMEOUT = 1200
 FIXTURE = harness.REPO / "tools" / "fixtures" / "scene-inputs"
+# a job that does not finish while the hold file is in its project (JASPER_TEST_JOB_HOLD)
+HOLD = ".job-hold"
+SYNTH = {"examples": ["assets/textures/checker.png"], "size": 64, "quality": "draft", "companions": "none",
+         "output": "assets/textures/made.png", "timeout_seconds": 1}
 
 
-def run_cli(args: list[str], config: Path, home: Path, cwd: Path, timeout: float = 900) -> subprocess.CompletedProcess:
+def cli_env(config: Path, home: Path) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in ("JASPER_MCP_URL", "JASPER_MCP_TOKEN", "DISPLAY", "WAYLAND_DISPLAY")}
     env.update({"XDG_CONFIG_HOME": str(config), "HOME": str(home)})
-    return subprocess.run(harness.editor_command() + args, cwd=str(cwd), env=env, capture_output=True, text=True,
-                          timeout=timeout)
+    return env
+
+
+def run_cli(args: list[str], config: Path, home: Path, cwd: Path, timeout: float = 900,
+            stdin: str | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(harness.editor_command() + args, cwd=str(cwd), env=cli_env(config, home), capture_output=True, text=True,
+                          timeout=timeout, input=stdin)
+
+
+async def run_held(args: list[str], stdin: str, hold: Path, config: Path, home: Path, cwd: Path) -> tuple[int, list[dict], str]:
+    """Runs a command whose job is held until it says that it waits for it; exit code, envelopes and stderr"""
+    proc = await asyncio.create_subprocess_exec(
+        *harness.editor_command(), *args, cwd=str(cwd), env={**cli_env(config, home), "JASPER_TEST_JOB_HOLD": HOLD},
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    proc.stdin.write(stdin.encode())
+    proc.stdin.close()
+    err = b""
+
+    async def until_it_waits():
+        nonlocal err
+        async for line in proc.stderr:
+            err += line
+            if b"waiting for job" in line:
+                return
+
+    await asyncio.wait_for(until_it_waits(), 300)
+    hold.unlink()
+    out, rest = await asyncio.wait_for(proc.communicate(), 300)
+    return proc.returncode, [json.loads(line) for line in out.decode().splitlines() if line.strip()], (err + rest).decode()
 
 
 def pid_alive(pid: int) -> bool:
@@ -114,6 +151,132 @@ async def test_discovery():
             a.check(not (instances / f"{entry_a['pid']}.json").exists(), "editors pruned A's stale file")
             p = await asyncio.to_thread(run_cli, ["call", "--quiet", "editor_status"], config, home, cwd)
             a.check(p.returncode == 0, f"one live editor: no target needed: {p.stderr}")
+
+            # A's file is there again, its process number is another program's and its port is B's now
+            info = json.loads(next(iter(instances.glob("*.json"))).read_text())
+            (instances / f"{os.getpid()}.json").write_text(json.dumps({**info, "pid": os.getpid(), "project": str(a.project)}))
+            before = await b.call("get_scene_tree")
+            create = ["create_entity", "--name", "Wrong", "--type", "empty"]
+            p = await asyncio.to_thread(run_cli, ["call", "--json", "--project", str(a.project), *create], config, home, cwd)
+            b.check_eq(await b.call("get_scene_tree"), before, f"a call for A leaves B alone: {p.stdout}")
+            env_line = json.loads(p.stdout.splitlines()[0])
+            b.check(p.returncode == 0 and env_line["editor"]["spawned"], f"A has no editor: a one-shot one ran it: {p.stdout} {p.stderr}")
+            p = await asyncio.to_thread(run_cli, ["call", "--project", str(a.project), "--no-wait", *create], config, home, cwd)
+            b.check(p.returncode == 2 and "no editor has" in p.stderr, f"--no-wait needs A's editor: {p.returncode} {p.stderr}")
+            p = await asyncio.to_thread(run_cli, ["call", "--port", str(port_b), "--project", str(a.project), *create], config, home, cwd)
+            b.check(p.returncode == 1 and str(a.project) in p.stderr and str(b.project) in p.stderr,
+                    f"a port the caller named: the error names both projects: {p.returncode} {p.stderr}")
+            b.check_eq(await b.call("get_scene_tree"), before, "B is as it was")
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+class OpeningEditor(http.server.BaseHTTPRequestHandler):
+    """An editor whose project opens after its first answer, as far as `call` sees one"""
+    project = ""
+    calls: list = []
+
+    def log_message(self, *args):
+        pass
+
+    def do_DELETE(self):
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def do_POST(self):
+        message = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        result = {"protocolVersion": message.get("params", {}).get("protocolVersion"), "serverInfo": {"name": "opening"}}
+        if message["method"] == "tools/list":
+            result = {"tools": [{"name": "editor_status", "inputSchema": {"type": "object", "properties": {}}}]}
+        elif message["method"] == "tools/call":
+            self.calls.append(message["params"])
+            refused = {"code": "other_project", "project": {"path": "/tmp/unsaved", "temporary": True}}
+            result = {"content": [{"type": "text", "text": "answer"}], "isError": len(self.calls) == 1,
+                      "structuredContent": refused if len(self.calls) == 1 else {"project": {"path": self.project}}}
+        body = json.dumps({"jsonrpc": "2.0", "id": message.get("id"), "result": result}).encode() if "id" in message else b""
+        self.send_response(200 if body else 202)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+async def test_an_editor_that_still_opens_its_project():
+    root = Path(tempfile.mkdtemp(prefix="jasper-opening-"))
+    config, home, cwd, project = root / "config", root / "home", root / "cwd", root / "project"
+    instances = config / "jasperengine" / "mcp" / "instances"
+    for d in (home, cwd, project, instances):
+        d.mkdir(parents=True)
+    calls: list = []
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), type("Opening", (OpeningEditor,), {"project": str(project), "calls": calls}))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        port = server.server_address[1]
+        (instances / f"{os.getpid()}.json").write_text(json.dumps({"pid": os.getpid(), "port": port, "project": str(project)}))
+        p = await asyncio.to_thread(run_cli, ["call", "--project", str(project), "editor_status"], config, home, cwd)
+        if p.returncode != 0 or len(calls) != 2 or any(Path(c["_meta"]["jasper/project"]) != project for c in calls):
+            raise TestFailure(f"the call waits for the project to open: {p.returncode} {calls} {p.stdout} {p.stderr}")
+    finally:
+        server.shutdown()
+        server.server_close()
+        shutil.rmtree(root, ignore_errors=True)
+
+
+def lines(*calls: tuple[str, dict]) -> str:
+    return "".join(json.dumps({"tool": tool, "arguments": arguments}) + "\n" for tool, arguments in calls)
+
+
+def fixture_copy(project: Path, held: bool = False) -> Path:
+    shutil.copytree(FIXTURE, project, ignore=shutil.ignore_patterns(".jasperengine"))
+    if held:
+        (project / HOLD).write_text("")
+    return project
+
+
+async def test_a_batch_that_opens_another_project():
+    root = Path(tempfile.mkdtemp(prefix="jasper-switch-"))
+    config, home, cwd = root / "config", root / "home", root / "cwd"
+    for d in (config, home, cwd):
+        d.mkdir()
+    try:
+        env = {"XDG_CONFIG_HOME": str(config), "JASPER_TEST_JOB_HOLD": HOLD}
+        async with Editor(create=True, name="Switching", extra_args=["--http-port", str(free_port())], env=env) as ed:
+            await ui_input.frames(ed)
+            wrong = []
+            # the lines after it run in the project it opened
+            made = ed.project.parent / "made"   # create_project: beside the open one
+            batch = lines(("create_project", {"path": str(made), "unsaved": "discard"}), ("editor_status", {}))
+            p = await asyncio.to_thread(run_cli, ["batch", "--project", str(ed.project)], config, home, cwd, stdin=batch)
+            answers = [json.loads(line) for line in p.stdout.splitlines()]
+            if p.returncode != 0 or len(answers) != 2 or Path(answers[1]["structured"]["project"]["path"]).resolve() != made.resolve():
+                wrong.append(f"the next line runs in the new project: {p.returncode} {p.stdout[-1500:]} {p.stderr[-800:]}")
+            # and a job one of them started is waited for
+            project = fixture_copy(root / "attached", held=True)
+            code, answers, err = await run_held(
+                ["batch", "--project", str(made), "--atomic"],
+                lines(("open_project", {"path": str(project), "unsaved": "discard"}), ("synthesize_texture", SYNTH)),
+                project / HOLD, config, home, cwd)
+            if code != 0 or len(answers) != 2 or (answers[1]["job"] or {}).get("status") != "succeeded" or not (project / SYNTH["output"]).exists():
+                wrong.append(f"the job in the opened project ends first: {code} {answers} {err[-800:]}")
+            ed.check(not wrong, "\n".join(wrong))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+
+async def test_a_one_shot_editor_that_opens_another_project():
+    root = Path(tempfile.mkdtemp(prefix="jasper-switch-"))
+    config, home, cwd = root / "config", root / "home", root / "cwd"
+    for d in (config, home, cwd):
+        d.mkdir()
+    try:
+        # it closes after the jobs of the project it opened
+        start, project = fixture_copy(root / "start"), fixture_copy(root / "opened", held=True)
+        calls = [{"tool": "open_project", "arguments": {"path": str(project), "unsaved": "discard"}}, {"tool": "synthesize_texture", "arguments": SYNTH}]
+        code, answers, err = await run_held(["call", "--json", "--project", str(start), "batch", json.dumps({"calls": calls})], "",
+                                            project / HOLD, config, home, cwd)
+        if code != 0 or "waiting for job" not in err or not (project / SYNTH["output"]).exists():
+            raise TestFailure(f"the editor closed before the job ended: {code} {answers} {err[-1500:]}")
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

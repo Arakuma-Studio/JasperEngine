@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <thread>
 
 using namespace jasperengine;
@@ -166,6 +167,15 @@ void System::restoreWindow(){
 
 void System::setWindowSize(int width, int height){
     PlatformSupport::noteNoEffect("System.setWindowSize");
+}
+
+void System::setLogicalWindowSize(int width, int height){
+    const float scale = isWindowSizeLogical() ? 1.0f : getUIScale();
+    setWindowSize((int)std::lround(width * scale), (int)std::lround(height * scale));
+}
+
+bool System::isWindowSizeLogical(){
+    return false;
 }
 
 bool System::isWindowResizable(){
@@ -345,8 +355,16 @@ float System::getScreenDpi(){
     return 0.0f;
 }
 
+float System::getUIScale(){
+    return 1.0f;
+}
+
 float System::getRefreshRate(){
     return 60.0f;
+}
+
+float System::getMaxRefreshRate(){
+    return getRefreshRate();
 }
 
 void System::setKeepScreenOn(bool keepOn){
@@ -454,6 +472,10 @@ bool System::flushFileSystem(){
 }
 
 bool System::isUserDataLoaded(){
+    return true;
+}
+
+bool System::isUserDataKept(){
     return true;
 }
 

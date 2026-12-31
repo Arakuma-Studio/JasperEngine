@@ -9,7 +9,9 @@
 
 #include <gtest/gtest.h>
 
+#include "SceneBackup.h"
 #include "command/type/CopyFileCmd.h"
+#include "io/AtomicFile.h"
 #include "io/ScopedFileLock.h"
 
 #include <sys/stat.h>
@@ -72,6 +74,40 @@ TEST_F(ProjectSaveAsTest, SaveAsDropsTheOldProjectsUndoSteps) {
     ASSERT_TRUE(project->saveProjectToPath(other.path() / "Copy"));
     EXPECT_FALSE(history().canUndo()) << "no step of the original's files is left to undo";
     EXPECT_TRUE(exists("assets/hero 1.png")) << "the original keeps what was done";
+}
+
+// The copy has the Auto Save backups of the changes not saved yet. A clean close deletes those too: the
+// next start must not offer what the user chose not to save. A crashed editor's, whose process number
+// this one got, stays
+TEST_F(ProjectSaveAsTest, ACleanCloseAfterSaveAsLeavesNoBackupOfThisRun) {
+    const auto left = [](const fs::path& root) {
+        std::set<std::string> files;
+        std::error_code ec;
+        for (fs::recursive_directory_iterator it(SceneBackups::root(root), ec), end; !ec && it != end; it.increment(ec)) {
+            if (it->is_regular_file() && it->path().extension() != ".json") files.insert(it->path().lexically_relative(SceneBackups::root(root)).generic_string());
+        }
+        return files;
+    };
+    const fs::path original = project->getProjectPath();
+    ASSERT_TRUE(SceneBackups::write(original, BackupKind::Scene, "Main Scene.scene", 0, "changed\n", "", 1));
+    ASSERT_TRUE(SceneBackups::write(original, BackupKind::Untitled, {}, 77, "never saved\n", "", 1));
+    ASSERT_TRUE(SceneBackups::write(original, BackupKind::Prefab, "prefabs/Bullet.prefab", 0, "changed\n", "", 1));
+    ASSERT_TRUE(SceneBackups::write(original, BackupKind::Voxel, "assets/Cave.voxel", 0, "changed\n", "", 1));
+    dir.write(".jasperengine/backup/scenes/Crashed.scene", "of a crashed editor\n");
+    dir.write(".jasperengine/backup/scenes/Crashed.scene.json",
+              "{\"source\": \"Crashed.scene\", \"base_sha1\": \"\", \"pid\": " + std::to_string(io::currentProcessId()) +
+              ", \"pid_start\": \"a-boot-before-this-one 4711\"}");
+    const std::set<std::string> all = {"scenes/Main Scene.scene", "untitled/77.scene", "prefabs/prefabs/Bullet.prefab", "voxels/assets/Cave.voxel",
+                                       "scenes/Crashed.scene"};
+    ASSERT_EQ(left(original), all);
+
+    jasperengine::test::TempDir other;
+    const fs::path target = other.path() / "Copy";
+    ASSERT_TRUE(project->saveProjectToPath(target));
+    ASSERT_EQ(left(target), all);
+    project->endProjectSession(false, true);
+    EXPECT_EQ(left(target), std::set<std::string>{"scenes/Crashed.scene"});
+    EXPECT_EQ(left(original), all) << "the original keeps its backups";
 }
 
 #ifndef _WIN32

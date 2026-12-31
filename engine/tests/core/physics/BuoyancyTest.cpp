@@ -9,6 +9,9 @@
 #include "Input.h"
 #include "Scene.h"
 #include "component/BuoyancyComponent.h"
+#include "component/CharacterControllerComponent.h"
+#include "object/physics/CharacterController.h"
+#include <functional>
 #include "component/MeshComponent.h"
 #include "component/RigidbodyComponent.h"
 #include "component/Transform.h"
@@ -117,10 +120,12 @@ namespace {
 
         // a frame of one fixed step: the scene clock advanced by it (as Engine::runFrame does),
         // then the step
-        void step(){
+        void step(const std::function<void()>& scripts = nullptr){
             scene->advanceSceneTime(BUOYANCY_DT);
             resolveTransforms();
             Input::beginFixedStep();
+            if (scripts)
+                scripts();
             scene->fixedUpdate(BUOYANCY_DT);
             Input::endFixedStep();
             resolveTransforms();
@@ -269,6 +274,67 @@ TEST_F(BuoyancyTest, RigidbodyBuoyancyKeptDry){
     steps(240);
     EXPECT_GT(bottom(outside), -1.0f);
     EXPECT_LT(bottom(inside), -2.5f);
+}
+
+TEST_F(BuoyancyTest, ACharacterWeighsARaftDown){
+    // a raft of 3 x 3 m sinks and tilts under a character standing off its middle, and lies still then.
+    // Both are those from before a rising platform stopped pushing its rider: a raft is not changed
+    water();
+    const Entity raft = box(300.0f, -0.15f);
+    scene->getComponent<RigidbodyComponent>(raft).colliders[0].width = 3.0f;
+    scene->getComponent<RigidbodyComponent>(raft).colliders[0].depth = 3.0f;
+    steps(240);
+    const float before = scene->getComponent<Transform>(raft).worldPosition.y;
+    const Entity rider = test::makeTransformEntity(*scene);
+    CharacterControllerComponent component;
+    component.radius = 0.4f;
+    component.height = 1.8f;
+    Transform& transform = scene->getComponent<Transform>(rider);
+    transform.position = Vector3(0.5f, before + 0.5f + 0.9f, 0.0f);
+    transform.needUpdate = true;
+    scene->addComponent<CharacterControllerComponent>(rider, component);
+    CharacterController cc(scene.get(), rider);
+    for (int second = 1; second <= 6; second++){
+        for (int i = 0; i < 60; i++)
+            step([&](){ cc.simpleMove(Vector3(0.0f, 0.0f, 0.0f)); });
+        const Transform& now = scene->getComponent<Transform>(raft);
+        const Vector3 along = now.worldRotation * Vector3(1.0f, 0.0f, 0.0f);
+        if (second >= 2){
+            EXPECT_NEAR(before - now.worldPosition.y, 0.0036f, 0.0005f) << second << " s";
+            EXPECT_NEAR(std::atan2(-along.y, along.x) * 57.29578f, 1.09f, 0.05f) << second << " s";
+        }
+    }
+}
+
+TEST_F(BuoyancyTest, ALightRaftOnWavesFeelsItsRiderAsBefore){
+    // a 180 kg raft on the default waves under a character, on the way up too. The heights and tilts
+    // are those from before a driven lift stopped feeling its rider: a raft is no lift
+    water(true, 0.3f, 20.0f, 4.0f);
+    const Entity raft = box(150.0f, 0.0f);
+    Collider3D& collider = scene->getComponent<RigidbodyComponent>(raft).colliders[0];
+    collider.width = collider.depth = 2.0f;
+    collider.height = 0.3f;
+    steps(180);
+    const Vector3 at = scene->getComponent<Transform>(raft).worldPosition;
+    const Entity rider = test::makeTransformEntity(*scene);
+    CharacterControllerComponent component;
+    component.radius = 0.4f;
+    component.height = 1.8f;
+    Transform& transform = scene->getComponent<Transform>(rider);
+    transform.position = Vector3(at.x + 0.5f, at.y + 1.15f, at.z);
+    transform.needUpdate = true;
+    scene->addComponent<CharacterControllerComponent>(rider, component);
+    CharacterController cc(scene.get(), rider);
+    struct Sample { int steps; float height; float tilt; };
+    int done = 0;
+    for (const Sample sample : {Sample{30, 0.4995f, 5.421f}, Sample{120, -0.0465f, 4.846f}, Sample{210, -0.0701f, 4.840f}}){
+        for (; done < sample.steps; done++)
+            step([&](){ cc.simpleMove(Vector3(0.0f, 0.0f, 0.0f)); });
+        const Transform& now = scene->getComponent<Transform>(raft);
+        const Vector3 up = now.worldRotation * Vector3(0.0f, 1.0f, 0.0f);
+        EXPECT_NEAR(now.worldPosition.y, sample.height, 0.005f) << sample.steps << " steps";
+        EXPECT_NEAR(std::atan2(std::sqrt(up.x * up.x + up.z * up.z), up.y) * 57.29578f, sample.tilt, 0.5f) << sample.steps << " steps";
+    }
 }
 
 TEST_F(BuoyancyTest, OwnExcluderStillFloats){

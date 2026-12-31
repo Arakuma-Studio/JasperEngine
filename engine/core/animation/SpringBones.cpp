@@ -189,20 +189,15 @@ int SpringChainSim::advance(float dt, const SpringSettings& settings, const std:
     if (animated.empty()) return 0;
     if (!std::isfinite(dt) || dt < 0.0f) dt = 0.0f;
     const Vector3 rootMove = animated[0] - lastRoot;
-    if (fresh || dt > SPRING_MAX_FRAME || !(rootMove.length() <= std::max(teleportDistance, 0.0f))){
+    // the distance is per step: a long frame holds the movement of several, so the same speed resets
+    // at 30 fps where it does at 60. Not less in a shorter frame: a small jump is no teleport there
+    // either. Not more than the steps a frame takes
+    const float teleport = std::max(teleportDistance, 0.0f) * std::clamp(dt / SPRING_STEP, 1.0f, (float)SPRING_MAX_STEPS);
+    if (fresh || dt > SPRING_MAX_FRAME || !(rootMove.length() <= teleport)){
         reset();
         return 0;
     }
     lastRoot = animated[0];
-    // Drag: the part of the root's movement the free particles are carried with (no velocity)
-    const Vector3 carry = rootMove * (1.0f - settings.drag);
-    const bool kick = impulse.x != 0.0f || impulse.y != 0.0f || impulse.z != 0.0f;
-    for (size_t p = 1; p < position.size(); p++){
-        position[p] += carry;
-        previous[p] += carry;
-        stepStart[p] += carry;
-        if (kick) previous[p] -= impulse * SPRING_STEP;
-    }
     accumulator += dt;
     int steps = (int)std::floor(accumulator / SPRING_STEP);
     if (steps > SPRING_MAX_STEPS){
@@ -212,7 +207,24 @@ int SpringChainSim::advance(float dt, const SpringSettings& settings, const std:
         accumulator -= (float)steps * SPRING_STEP;
         accumulator = std::max(accumulator, 0.0f);
     }
+    // Drag: the part of the root's movement the free particles are carried with (no velocity). The rest,
+    // what they trail behind the root, is shared among the frame's steps: two steps of a 30 fps frame
+    // then see what two frames see at 60
+    const float drag = settings.drag / (float)std::max(steps, 1);
+    const Vector3 carry = rootMove * (1.0f - drag);
+    const Vector3 trail = rootMove * -drag;
+    const bool kick = impulse.x != 0.0f || impulse.y != 0.0f || impulse.z != 0.0f;
+    for (size_t p = 1; p < position.size(); p++){
+        position[p] += carry;
+        previous[p] += carry;
+        stepStart[p] += carry;
+        if (kick) previous[p] -= impulse * SPRING_STEP;
+    }
     for (int s = 0; s < steps; s++){
+        for (size_t p = 1; s > 0 && p < position.size(); p++){
+            position[p] += trail;
+            previous[p] += trail;
+        }
         stepStart = position;
         step(settings, colliders);
     }

@@ -474,6 +474,12 @@ reads the GameObject's world position (`object:getWorldPosition()`, C++ `getWorl
 `setPosition`) are not interpolated, and a body whose transform a script or animation moved
 keeps that pose until the next step.
 
+What a fixed step moves on a Character Controller (Animator root motion, a moving platform, a Launch
+Pad, an effector, a move in `onFixedUpdate`) is drawn the same way, with its own `interpolation`; a
+move in `onUpdate` shows at once. `onFixedUpdate` and `onUpdate` read where the character really is,
+`onPostUpdate` where it is drawn: a camera script that follows it goes there, or use a Camera Follow.
+A controller saved before the setting has `interpolation` None and is drawn on the fixed steps.
+
 ## Floating in water
 
 A dynamic Rigidbody floats in a water surface (a mesh drawn with `library:water`; the

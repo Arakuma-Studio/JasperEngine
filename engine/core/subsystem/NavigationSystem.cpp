@@ -164,8 +164,6 @@ struct NavigationSystem::Runtime {
         AABB queuedBounds;
         // what it keeps of its Terrain Worlds (held tiles, its Follow region)
         nav::NavWorldContext world;
-        // Follow Terrain World Focus set by a script (single-threaded web follows only then)
-        bool followScripted = false;
         // S75 R17: each tile's last build in this session, ms by (y, x); cleared on a load
         std::map<std::pair<int, int>, double> tileMs;
         // A bake that landed in play while its carved tiles still build (spec S74 R15): the new
@@ -852,6 +850,7 @@ bool NavigationSystem::bake(Entity surface, NavBakeMode mode, std::string& error
     }
     nav::NavBakeOptions options;
     options.lane = bakeInBackground ? jobs::Lane::Background : jobs::Lane::Normal;
+    options.clockMs = bakeClockMs;
     state.bake = std::make_unique<nav::NavBake>(input, tiles, options);
     state.bakeMode = mode;
     state.bakeRemoved = std::move(removed);
@@ -915,7 +914,9 @@ bool NavigationSystem::startUpdate(Entity surface, std::string& error, nav::NavB
     const bool lands = state.world.stepping || state.world.landed;
     nav::NavCollectStats stats;
     nav::NavBakeError collectError = nav::NavBakeError::None;
-    std::shared_ptr<nav::NavBakeInput> input = nav::NavBakeCollector::collect(scene, surface, error, &stats, {}, &collectError, &state.world);
+    nav::NavCollectOptions collectOptions;
+    collectOptions.deferHashes = true;
+    std::shared_ptr<nav::NavBakeInput> input = nav::NavBakeCollector::collect(scene, surface, error, &stats, collectOptions, &collectError, &state.world);
     state.collectPending = false;
     if (!input) {
         if (stats.pendingTiles == 0) {
@@ -969,7 +970,7 @@ bool NavigationSystem::startUpdate(Entity surface, std::string& error, nav::NavB
         const nav::NavTileCoord coord = input->tileCoord((uint32_t)index);
         if (!meets(more, coord.x, coord.y) && (!meets(asked, coord.x, coord.y) || input->keep.contains(coord.x, coord.y)))
             continue;
-        if (input->tileHashes[(size_t)index] != 0)
+        if (std::binary_search(input->nonEmptyTiles.begin(), input->nonEmptyTiles.end(), (uint32_t)index))
             tiles.push_back((uint32_t)index);
         else
             removed.push_back(coord);
@@ -984,6 +985,7 @@ bool NavigationSystem::startUpdate(Entity surface, std::string& error, nav::NavB
     }
     nav::NavBakeOptions options;
     options.lane = bakeInBackground ? jobs::Lane::Background : jobs::Lane::Normal;
+    options.clockMs = bakeClockMs;
     state.bake = std::make_unique<nav::NavBake>(input, tiles, options);
     state.bakeMode = NavBakeMode::DIRTY;
     state.bakeRemoved = std::move(removed);
@@ -1099,6 +1101,30 @@ const NavBakeResult* NavigationSystem::getLastBakeResult(Entity surface) {
             result.islands.resize(16);
     }
     return &result;
+}
+
+namespace {
+    // a script's Web Bake Budget; 0: none
+    float& scriptWebBakeBudget() {
+        static float milliseconds = 0.0f;
+        return milliseconds;
+    }
+}
+
+void NavigationSystem::setWebBakeBudget(float milliseconds) {
+    scriptWebBakeBudget() = std::isfinite(milliseconds) ? std::clamp(milliseconds, 0.5f, 50.0f) : 0.0f;
+}
+
+float NavigationSystem::getWebBakeBudget() {
+    return scriptWebBakeBudget() > 0.0f ? scriptWebBakeBudget() : nav::getSettings().webBakeBudgetMs;
+}
+
+void NavigationSystem::resetSession() {
+    scriptWebBakeBudget() = 0.0f;
+}
+
+void NavigationSystem::setBakeClock(std::function<double()> clockMs) {
+    bakeClockMs = std::move(clockMs);
 }
 
 void NavigationSystem::processBakes(double budgetMs) {
@@ -1303,7 +1329,6 @@ void NavigationSystem::setFollowTerrainWorldFocus(Entity surface, bool follow) {
     if (!component)
         return;
     component->followTerrainWorldFocus = follow;
-    rt().surfaces[surface].followScripted = follow;
 }
 
 const nav::NavWorldContext* NavigationSystem::getTerrainWorldContext(Entity surface) const {
@@ -1325,11 +1350,6 @@ void NavigationSystem::followTerrainWorlds() {
         // an updateTiles that waits for the next bake does not hold a step back: they go together
         if (state.bake || state.pendingResult || state.collectPending)
             continue;
-#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
-        // a single-threaded web build bakes on the main thread (S19 R23): only a script's choice follows
-        if (!state.followScripted)
-            continue;
-#endif
         nav::followTerrainWorldFocus(*this, scene, surface, state.world);
     }
 #endif
@@ -4737,7 +4757,7 @@ void NavigationSystem::update(double dt) {
         return;
     // time-sliced bakes (web without threads) within the frame budget (spec R23)
     if (isAnyBaking())
-        processBakes(nav::getSettings().webBakeBudgetMs);
+        processBakes(getWebBakeBudget());
     if (paused)
         return;
     // Transform-driven agents are drawn between their last two ticks

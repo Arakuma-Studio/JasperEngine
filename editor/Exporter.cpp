@@ -109,6 +109,7 @@
 #include "players/PlayerRuntimes.h"
 #include "export/AndroidNativeBuild.h"
 #include "export/AssetNameSpelling.h"
+#include "export/DeviceTextureLimits.h"
 #include "export/EngineLibrary.h"
 #include "cook/Reachability.h"
 #include "export/SizeBudget.h"
@@ -1610,7 +1611,6 @@ void editor::Exporter::runExport() {
         if (!prepared) return;
     }
     if (!loadAndCookAllScenes()) return;
-    warnScriptShaderVariants();
     if (!checkMissingAssets()) return;
     resolveShaderKeys();
     if (isCancelled()) { setError("Build cancelled"); return; }
@@ -1620,7 +1620,9 @@ void editor::Exporter::runExport() {
     // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
     // shared key holds the modules (D7)
     if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) { toolsFailed(); return; }
+    noteShaderCompiler();
     warnSwitchedOffModules();
+    reportUnshippedShaders();
     if (buildMode && !prepareCacheTarget()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyGenerated()) return;
@@ -1646,6 +1648,7 @@ void editor::Exporter::runExport() {
     buildReport = BuildReport();
     measureBuildContent(getExportProjectRoot());
     warnLeftOutReferences(getExportProjectRoot() / "assets");
+    warnAnimationTexturesOverDeviceLimit(getExportProjectRoot() / "assets");
     // R13: the content budgets before any compile (a source export is never checked)
     if (!checkSizeBudgets(true, buildMode ? config.destinationDir : config.targetDir, buildMode ? "compile" : "source")) return;
     if (!writeAssetMap()) return;
@@ -1881,15 +1884,19 @@ void editor::Exporter::resolveShaderKeys() {
     }
 
     std::set<ShaderKey> keys;
+    excludedShaderKeys.clear();
     // forks whose files are gone: their saved, added or recorded variants can't be built
     std::set<std::string> deadForks;
     if (config.shaderKeysOverride.empty()) {
         waitForDrawnScenes();
     }
+    // variants the list has only because an open scene drew them, or Play once did
+    std::set<ShaderKey> onlySeen;
     std::promise<void> collected;
     auto collectedFuture = collected.get_future();
-    editor::getEditorHost().enqueueMainThreadTask([this, &keys, &deadForks, &collected]() {
+    editor::getEditorHost().enqueueMainThreadTask([this, &keys, &deadForks, &onlySeen, &collected]() {
         try {
+            highShadowsAsked = project->shaders().buildAsksForHighShadows();
             if (!config.shaderKeysOverride.empty()) {
                 // an explicit --shader list is the user's word: a fork that can't build fails it
                 for (ShaderKey key : config.shaderKeysOverride) {
@@ -1900,14 +1907,20 @@ void editor::Exporter::resolveShaderKeys() {
                 // keys and, where it is loaded, what its objects were loaded with and what its content needs
                 // now (a save writes no loaded state: ProjectShaders::collectSavedShaderKeys); the bundles'
                 // scenes alone when the build makes bundles (content-bundles R4)
-                project->shaders().collectBuildShaderKeys(keys, &deadForks, bundleCook ? &bundleCook->scenes : nullptr);
+                project->shaders().collectBuildShaderKeys(keys, &deadForks, bundleCook ? &bundleCook->scenes : nullptr, &onlySeen);
             }
             if (bundleCook && !bundleCook->base && config.shaderKeysOverride.empty()) {
                 // what every build ships, the additions and the warm-up list are base's (R4)
                 ShaderVariantCollector::addDirectionalOnlyTwins(keys);
                 for (ShaderKey key : config.shaderExclusions) keys.erase(ShaderPool::normalizeKey(key));
             } else {
-                keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks);
+                if (!config.shaderExclusions.empty()) {
+                    const std::set<ShaderKey> wanted = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, {});
+                    for (ShaderKey key : config.shaderExclusions)
+                        if (wanted.count(ShaderPool::normalizeKey(key))) excludedShaderKeys.insert(ShaderPool::normalizeKey(key));
+                }
+                keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks,
+                                                                config.shaderKeysOverride.empty() ? &onlySeen : nullptr);
             }
             collected.set_value();
         } catch (...) {
@@ -1920,7 +1933,44 @@ void editor::Exporter::resolveShaderKeys() {
              " were left out: its files are gone");
     }
 
+    if (!onlySeen.empty()) {
+        const ShaderKey first = *onlySeen.begin();
+        keepShaderCompiler(std::to_string(onlySeen.size()) + " shader variant(s)",
+                           "drawn in the editor and in no scene's own list, " +
+                               getShaderDisplayName(ShaderPool::getShaderTypeFromKey(first), ShaderPool::getPropertiesFromKey(first),
+                                                    ShaderPool::getCustomIdFromKey(first)) +
+                               " among them");
+    }
+
     config.selectedShaderKeys = std::move(keys);
+}
+
+void editor::Exporter::keepShaderCompiler(const std::string& where, const std::string& what) {
+    // (a content bundle runs in a game built apart: its manifest asks for no compiler)
+    if (!moduleUsageKnown || bundleCook || !settings->shaders().isRuntimeShadersEnabled() || moduleUsage.needs("runtimeshaders")) return;
+    moduleUsage.modules.insert("runtimeshaders");
+    moduleUsage.evidence.push_back({"runtimeshaders", where, what});
+    shaderCompilerDoubt = where + ": " + what + ". The build's shader list may lack what this draws on another device";
+    // (the size it adds must not fail a build that fits)
+    if (settings->settings().isSizeBudgetFail() && !settings->settings().getSizeBudgets().empty())
+        dropShaderCompiler("the build fails over its Size Budgets");
+}
+
+bool editor::Exporter::dropShaderCompiler(const std::string& why) {
+    if (shaderCompilerDoubt.empty()) return false;
+    moduleUsage.modules.erase("runtimeshaders");
+    moduleUsage.evidence.erase(std::remove_if(moduleUsage.evidence.begin(), moduleUsage.evidence.end(),
+                                              [](const ModuleEvidence& evidence) { return evidence.module == "runtimeshaders"; }),
+                               moduleUsage.evidence.end());
+    note(shaderCompilerDoubt + ", and the build leaves the runtime shader compiler out (" + why +
+         "), so the game may not draw it there");
+    shaderCompilerDoubt.clear();
+    return true;
+}
+
+void editor::Exporter::noteShaderCompiler() {
+    if (shaderCompilerDoubt.empty()) return;
+    note(shaderCompilerDoubt + ", so the build keeps the runtime shader compiler, which makes it larger");
 }
 
 // the project's warm-up list without what this export does not build (false: none, or unreadable,
@@ -3204,6 +3254,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 project->shaders().collectSavedShaderKeys(&sceneProject, shaderKeys);
                 project->shaders().dropDeadForkKeys(shaderKeys);
                 sceneProject.shaderKeys = std::move(shaderKeys);
+                sceneProject.shadowQuality = sceneProject.scene->getShadowQuality();
             }
             for (size_t i = 0; imported && i < project->prefabs().getPrefabStageCount(); i++) {
                 PrefabStage* stage = project->prefabs().getPrefabStageAt(i);
@@ -3384,6 +3435,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             // loaded (a source export keeps every module its settings allow: its user's code may
             // use any)
             moduleUsageKnown = false;
+            shaderCompilerDoubt.clear();
             scriptShaderNeeds.clear();
             switchedOffContent.clear();
             voxelKeptGenerators.clear();
@@ -3459,15 +3511,24 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     moduleUsage = ModuleUsageDetector::analyze(shipped);
                     moduleUsageKnown = true;
                 }
-                // Runtime Shader Compilation off: what the scripts can ask for besides what the build
-                // cooks (W-SCRIPT-SHADER-VARIANTS). Strip Engine Code off keeps every module without
-                // reading the scripts, so they are read for this alone
-                if (!settings->shaders().isRuntimeShadersEnabled()) {
-                    if (moduleUsageKnown && shipped.stripEngineCode) {
-                        scriptShaderNeeds = moduleUsage.evidenceOf("runtimeshaders");
-                    } else {
-                        shipped.stripEngineCode = true;
-                        scriptShaderNeeds = ModuleUsageDetector::analyze(shipped).evidenceOf("runtimeshaders");
+                // what the scripts can ask for besides what the build cooks: not drawn without the
+                // runtime compiler, compiled on the device with it (reportUnshippedShaders). Strip Engine
+                // Code off keeps every module without reading the scripts, so they are read for this alone
+                if (moduleUsageKnown && shipped.stripEngineCode) {
+                    scriptShaderNeeds = moduleUsage.evidenceOf("runtimeshaders");
+                } else {
+                    shipped.stripEngineCode = true;
+                    scriptShaderNeeds = ModuleUsageDetector::analyze(shipped).evidenceOf("runtimeshaders");
+                }
+                if (moduleUsageKnown) {
+                    for (const ModuleContent& content : shipped.contents) {
+                        ShaderVariantContent drawn;
+                        drawn.registry = content.registry;
+                        drawn.entities = content.entities;
+                        const std::string mesh = ShaderVariantCollector::findUnlistedMesh(drawn);
+                        if (mesh.empty()) continue;
+                        keepShaderCompiler(content.label, "the mesh of " + mesh + ", which no file holds");
+                        break;
                     }
                 }
             }
@@ -4395,6 +4456,10 @@ bool editor::Exporter::cookTextures() {
         if (!line.empty()) Out::info("%s", line.c_str());
     }
     Out::info("Textures: %d cooked, %d from the cache", result.cooked, result.cacheHits);
+    if (std::find(platforms.begin(), platforms.end(), "android") != platforms.end() && !settings->settings().getTextureSettings().androidEtc2Fallback) {
+        const std::string text = TextureCookReport::astcOnlyNote(result.rows);
+        if (!text.empty()) note(text);
+    }
     // S99 R14: per family, the textures R6 left uncompressed (the build report's fallbacks)
     for (const TextureFamily family : families) {
         int count = 0;
@@ -5650,25 +5715,52 @@ bool editor::Exporter::cookDialogue(const fs::path& source, const fs::path& dest
     return true;
 }
 
-void editor::Exporter::warnScriptShaderVariants() {
-    // (a prebuilt player keeps the compiler when scripts can need it: it never comes here)
-    if (scriptShaderNeeds.empty()) return;
-    // once a build, whichever of its steps cooked the scenes again
-    {
-        std::lock_guard<std::mutex> lock(progressMutex);
-        for (const BuildWarning& warning : result.warnings)
-            if (warning.code == "W-SCRIPT-SHADER-VARIANTS") return;
+void editor::Exporter::reportUnshippedShaders() {
+    // a bundle cooked alone holds no game (the build it ships in says it for base and its bundles together)
+    if (bundleCook && bundleCook->bundleOnly) return;
+    // what ships decides, not Runtime Shader Compilation: a prebuilt player or engine library can hold the
+    // compiler with the setting off, and Strip Engine Code leaves it out of a game no script of which needs it
+    const std::vector<std::string> modules = player ? player->features : compiledModules();
+    const bool compiler = std::find(modules.begin(), modules.end(), "runtimeshaders") != modules.end();
+
+    std::string excluded;
+    size_t shown = 0;
+    for (ShaderKey key : excludedShaderKeys) {
+        if (shown == 5) break;
+        excluded += (shown++ ? "; " : "") + getShaderDisplayName(ShaderPool::getShaderTypeFromKey(key), ShaderPool::getPropertiesFromKey(key),
+                                                                 ShaderPool::getCustomIdFromKey(key));
     }
-    std::string where;
+    if (excludedShaderKeys.size() > shown) excluded += "; +" + std::to_string(excludedShaderKeys.size() - shown) + " more";
+    std::string places;
     for (size_t i = 0; i < scriptShaderNeeds.size() && i < 3; i++)
-        where += (where.empty() ? "" : "; ") + scriptShaderNeeds[i].where + ": " + scriptShaderNeeds[i].what;
-    if (scriptShaderNeeds.size() > 3) where += "; +" + std::to_string(scriptShaderNeeds.size() - 3) + " more";
-    warn("W-SCRIPT-SHADER-VARIANTS",
-         "Runtime Shader Compilation is off and scripts can make objects whose shader variants this build may not carry (" + where +
-         "): such an object is not drawn and the game logs \"Missing shader\". The build carries only the variants its scenes, "
-         "Build Settings > Shaders and the warm-up list (ShaderWarmup.json) name. Turn on Project Settings > Graphics > Runtime "
-         "Shader Compilation, add the variants under Shaders in Build Settings, or play the scenes that make them in the editor "
-         "and stop (Stop records them in the warm-up list).");
+        places += (places.empty() ? "" : "; ") + scriptShaderNeeds[i].where + ": " + scriptShaderNeeds[i].what;
+    if (scriptShaderNeeds.size() > 3) places += "; +" + std::to_string(scriptShaderNeeds.size() - 3) + " more";
+
+    if (!compiler) {
+        if (!excluded.empty())
+            warn("W-SHADER-EXCLUDED",
+                 "Build Settings > Shaders excludes " + std::to_string(excludedShaderKeys.size()) + " variant(s) this build would ship (" + excluded +
+                 "), and the game has no runtime shader compiler to make them: what uses one is drawn with a similar variant that lacks some "
+                 "of its effects, or not at all. Remove the exclusion to ship them.");
+        if (!places.empty())
+            warn("W-SCRIPT-SHADER-VARIANTS",
+                 "Runtime Shader Compilation is off and scripts can make objects whose shader variants this build may not carry (" + places +
+                 "): such an object is not drawn and the game logs \"Missing shader\". The build carries only the variants its scenes, "
+                 "Build Settings > Shaders and the warm-up list (ShaderWarmup.json) name. Turn on Project Settings > Graphics > Runtime "
+                 "Shader Compilation, add the variants under Shaders in Build Settings, or play the scenes that make them in the editor "
+                 "and stop (Stop records them in the warm-up list).");
+        return;
+    }
+    if (excluded.empty() && places.empty()) return;
+    std::string text = "Shaders the player's device compiles while the game runs (an object is missing until its shader is ready).";
+    if (!excluded.empty())
+        text += " " + std::to_string(excludedShaderKeys.size()) + " variant(s) the build would ship, but Build Settings > Shaders excludes (" + excluded +
+                "): remove the exclusion to ship them.";
+    if (!places.empty())
+        text += " What scripts make or change with a variant that no scene, Build Settings > Shaders or the warm-up list names (" + places +
+                "): play those scenes in the editor and stop, and the build ships what Stop records in the warm-up list.";
+    text.pop_back();   // what shows a note ends it
+    note(text);
 }
 
 void editor::Exporter::warnSwitchedOffModules() {
@@ -5798,6 +5890,27 @@ void editor::Exporter::warnLeftOutReferences(const fs::path& shippedAssets) {
     }
     references.addDocuments(shippedAssets);
     for (const std::string& message : references.warnings()) warn("W-LEFT-OUT-REFERENCE", message);
+}
+
+void editor::Exporter::warnAnimationTexturesOverDeviceLimit(const fs::path& shippedAssets) {
+    const std::vector<std::string> platforms = exportPlatformNames();
+    if (std::none_of(platforms.begin(), platforms.end(), [](const std::string& name) { return name == "android" || name == "web"; })) return;
+    const AnimationTexturesOverLimit over = animationTexturesOverLimit(shippedAssets, kCommonTextureLimit, [this](const std::string& shipped) {
+        const auto cooked = cookedModelSizes.find("assets/" + shipped);
+        return cooked == cookedModelSizes.end() ? std::string() : cooked->second.first;
+    });
+    const auto warnOf = [this](const std::vector<std::string>& assets, const std::string& what, const std::string& fix) {
+        if (assets.empty()) return;
+        constexpr size_t shown = 20;
+        std::string names;
+        for (size_t i = 0; i < assets.size() && i < shown; i++) names += (i ? ", " : "") + assets[i];
+        if (assets.size() > shown) names += " and " + std::to_string(assets.size() - shown) + " more";
+        warn("W-TEXTURE-SIZE", "Many phones and browsers take textures of " + std::to_string(kCommonTextureLimit) + " at most. " + what + names + ". " + fix);
+    };
+    warnOf(over.vertexAnimations, "There the meshes of these Vertex Animations stand still in their rest pose: ",
+           "Bake them again with the Mobile & Web preset, a lower sample rate or fewer clips.");
+    warnOf(over.skins, "There, with OpenGL ES or WebGL, these models do not draw, as each joint of a skin takes a row: ",
+           "Give the skin fewer joints, or split it over several models.");
 }
 
 void editor::Exporter::warnAssetNameSpelling() {
@@ -9283,9 +9396,9 @@ bool editor::Exporter::buildAndSaveShaders() {
 
         for (ShaderBackend backend : backends) {
             // a project's export cooks the High shadow filters ('Shq') only for the backends of
-            // platforms with a High tier or above; there the game renders Medium at most
-            // (RenderSystem::updateShadowTier)
-            if (project && type == ShaderType::MESH && (props & ShaderPool::getShadowsHQProperty()) &&
+            // platforms with a High tier or above, unless a scene or a script asks for High itself;
+            // elsewhere the game renders Medium at most (RenderSystem::updateShadowTier)
+            if (project && !highShadowsAsked && type == ShaderType::MESH && (props & ShaderPool::getShadowsHQProperty()) &&
                     !ShadowTiers::cooksHighFilters(static_cast<int>(backend))) {
                 current++;
                 continue;

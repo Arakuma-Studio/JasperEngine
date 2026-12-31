@@ -306,7 +306,7 @@ STABLE(WaterExcluderComponent, WaterExcluderComponent, component.shape = WaterEx
     component.size = Vector3(2.0f, 1.0f, 6.0f); component.enabled = false)
 STABLE(WaterWakeComponent, WaterWakeComponent, component.foam = 1.5f; component.waves = 0.25f; component.width = 2.0f; component.length = 7.0f)
 STABLE(SimulationCullingComponent, SimulationCullingComponent, component.simulationDistance = 80.0f; component.reducedRateDistance = 30.0f;
-    component.reducedUpdateInterval = 6; component.cullPhysics = false; component.simulateWhenVisible = false)
+    component.reducedUpdateInterval = 6; component.reducedUpdateSeconds = 0.25f; component.cullPhysics = false; component.simulateWhenVisible = false)
 STABLE(DialogueRunnerComponent, DialogueRunnerComponent, component.dialogue = "dialogue/guard.dialogue"; component.startEntry = "greet";
     component.autoStart = true; component.seed = 42)
 STABLE(BuoyancyComponent, BuoyancyComponent, component.columns = BuoyancyColumns::CUSTOM;
@@ -765,15 +765,35 @@ TEST(StreamComponent, PhysicsVolumeFieldsRoundTrip){
     // the controllers' opt-in, and their keys absent while off (old files stay as they were)
     CharacterControllerComponent controller{};
     controller.affectedByEffectors = true;
-    EXPECT_TRUE(streamComponentRoundTrip(ComponentType::CharacterControllerComponent, controller).affectedByEffectors);
+    controller.interpolation = RigidbodyInterpolation::EXTRAPOLATE;
+    const CharacterControllerComponent decodedController = streamComponentRoundTrip(ComponentType::CharacterControllerComponent, controller);
+    EXPECT_TRUE(decodedController.affectedByEffectors);
+    EXPECT_EQ(decodedController.interpolation, RigidbodyInterpolation::EXTRAPOLATE);
     const CharacterControllerComponent off{};
     const YAML::Node offNode = reflect::encodeValue(ComponentType::CharacterControllerComponent, &off);
     EXPECT_FALSE(offNode["affectedByEffectors"].IsDefined());
+    // always written; a file from before the setting has no key, and its characters stay as they were
+    EXPECT_EQ(offNode["interpolation"].as<std::string>(), "scene");
+    YAML::Node before = YAML::Clone(offNode);
+    before.remove("interpolation");
+    CharacterControllerComponent old{};
+    reflect::decodeInto(ComponentType::CharacterControllerComponent, before, &old, nullptr);
+    EXPECT_EQ(old.interpolation, RigidbodyInterpolation::NONE);
+    EXPECT_EQ(reflect::encodeValue(ComponentType::CharacterControllerComponent, &old)["interpolation"].as<std::string>(), "none");
     CharacterController2DComponent controller2d{};
     controller2d.affectedByEffectors = true;
+    controller2d.interpolation = RigidbodyInterpolation::NONE;
     controller2d.mass = 35.0f;
     const CharacterController2DComponent decoded2d = streamComponentRoundTrip(ComponentType::CharacterController2DComponent, controller2d);
     EXPECT_TRUE(decoded2d.affectedByEffectors);
+    EXPECT_EQ(decoded2d.interpolation, RigidbodyInterpolation::NONE);
+    YAML::Node before2d = reflect::encodeValue(ComponentType::CharacterController2DComponent, &controller2d);
+    EXPECT_EQ(before2d["interpolation"].as<std::string>(), "none");
+    before2d.remove("interpolation");
+    CharacterController2DComponent old2d{};
+    ASSERT_EQ(old2d.interpolation, RigidbodyInterpolation::SCENE) << "one a script makes";
+    reflect::decodeInto(ComponentType::CharacterController2DComponent, before2d, &old2d, nullptr);
+    EXPECT_EQ(old2d.interpolation, RigidbodyInterpolation::NONE);
     EXPECT_FLOAT_EQ(decoded2d.mass, 35.0f);
     const CharacterController2DComponent default2d{};
     const YAML::Node off2d = reflect::encodeValue(ComponentType::CharacterController2DComponent, &default2d);

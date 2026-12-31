@@ -41,6 +41,7 @@ using namespace jasperengine;
 namespace {
     RenderFeatures features;
     bool featuresQueried = false;
+    bool unfilteredHeightsSimulated = false;
     // JASPERENGINE_FRAME_STATS asked for the per-frame line at setup
     bool frameStatsRequested = false;
 
@@ -998,6 +999,11 @@ void SokolSystem::shutdown(){
     features = RenderFeatures();
 }
 
+void SokolSystem::simulateUnfilteredHeights(bool simulate){
+    unfilteredHeightsSimulated = simulate;
+    featuresQueried = false;
+}
+
 const RenderFeatures& SokolSystem::getFeatures(){
     if (!featuresQueried && sg_isvalid()){
         const sg_features sgFeatures = sg_query_features();
@@ -1027,6 +1033,7 @@ const RenderFeatures& SokolSystem::getFeatures(){
         features.msaaRGBA16F = rgba16f.msaa;
         features.msaaR16F = r16f.msaa;
         features.maxTextureSize2D = sg_query_limits().max_image_size_2d;
+        features.unfilteredHeights = unfilteredHeightsSimulated || (!r32f.filter && !sg_query_pixelformat(SG_PIXELFORMAT_R16).filter);
         for (size_t f = 0; f < kGpuTextureFormatCount; f++)
             features.textureFormats.set((GpuTextureFormat)f, SokolTexture::isFormatSupported((GpuTextureFormat)f));
         featuresQueried = true;

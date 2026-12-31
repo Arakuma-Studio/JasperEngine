@@ -535,9 +535,13 @@ TEST_F(NavigationEditorTest, ANewSurfaceFollowsTheScenesTerrainWorld){
     // saved without the field, as all were at 128 m, reads that
     const NavMeshSurfaceComponent& added = s->getComponent<NavMeshSurfaceComponent>(after);
     EXPECT_EQ(s->getComponent<NavMeshSurfaceComponent>(before).followRadius, added.followRadius);
-    const nav::NavFollowPlan plan = nav::planFollow(added.followRadius, 512.0f, 0.5f / 3.0f, 64, 64);
+    const nav::NavFollowPlan plan = nav::planFollow(added.followRadius, 512.0f, 0.5f / 3.0f, 64);
     EXPECT_TRUE(plan.nearOnly);
     EXPECT_EQ(navTileBudgetWarning(plan.reserveTiles, true), "");
+    EXPECT_EQ(navWebTileWarning(64, true), "");
+    EXPECT_EQ(navWebTileWarning(64, false), "");
+    EXPECT_EQ(navWebTileWarning(65, true).rfind("Tiles over 64 voxels take longer", 0), 0u);
+    EXPECT_EQ(navWebTileWarning(65, false).rfind("If the game bakes this surface while it plays, tiles over 64 voxels take longer", 0), 0u);
     EXPECT_EQ(navTileBudgetWarning(961, true), "961 tiles is above the mobile/web budget (512): lower the Radius or raise the Voxel Size.");
     EXPECT_EQ(Stream::decodeNavMeshSurfaceComponent(Stream::encodeNavMeshSurfaceComponent(added)).followRadius, added.followRadius);
     EXPECT_EQ(Stream::decodeNavMeshSurfaceComponent(YAML::Load("enabled: true")).followRadius, 128.0f);

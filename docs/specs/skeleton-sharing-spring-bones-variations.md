@@ -231,7 +231,7 @@ Ideas only; nothing is copied.
 - **R24.** **Deterministic.** The same sequence of frame times and animated poses gives the same bones bit for bit;
   no wall clock, no random.
 - **R25.** **Reset.** A chain resets to the animated pose (no velocity) when the chain root moves more than Teleport
-  Distance in one frame, when a frame is longer than 0.25 s, when the component or the chain is enabled, after a
+  Distance per 1/60 s of the frame (at least one, at most the 4 steps a frame takes; see Deviations), when a frame is longer than 0.25 s, when the component or the chain is enabled, after a
   Ragdoll pause or culling, and on `reset()`.
 - **R26.** **Ragdoll.** While a Ragdoll on the GameObject or one of its ancestors is simulated, Spring Bones do
   nothing (the ragdoll owns the bones); they reset when it stops.
@@ -466,7 +466,7 @@ Unit tests are in `engine/tests/core/animation/` (core) and `editor/tests/animat
 | Long chains with many colliders cost more than the budget on mobile | The Device Tier row turns them off; R33 measures the cost per bone |
 | The source GameObject is destroyed and a new GameObject later gets its id | The wear keeps the source's creation serial: the outfit takes its own bones back when the source is destroyed and wears nothing until the field is cleared and set again (`ModelWear.DestroyedSourceIsLostEvenWhenItsIdIsReused`) |
 | The source is deactivated | The outfit keeps the bones' last pose (they no longer move); the Matched row's tooltip and the model guide say so |
-| A fast character (over the Teleport Distance per frame) resets its chains every frame at a low frame rate | R25 as written: raise Teleport Distance for such characters |
+| A fast character resets its chains every frame | Only over the Teleport Distance per 1/60 s (60 m/s by default), at any frame rate; raise it for such characters |
 | A chain's root bone is missing | A note under the component names it (the rows are drawn by reflection, with no per-row warning) |
 | Each Loop re-picks with clips of different lengths make the loop point jump | The seconds past the loop carry over (R44); a clip's own loop pose still has to match the others' |
 
@@ -483,4 +483,9 @@ Unit tests are in `engine/tests/core/animation/` (core) and `editor/tests/animat
   (`values: {spring_bones: {preset, chain_roots}}`), read and removed before the properties are set, not
   parameters of the tool: two more parameters put the default tool listing over its budget (`core`, 99,000
   characters). The animator guide documents them; the result and errors are as R37 says.
+- **R25: a speed, not a distance per frame.** The first version compared the movement of one frame with Teleport
+  Distance, whatever the frame's length: a dash of 40 m/s swung a cape at 60 fps and held it rigid at 30. The distance is
+  now per 1/60 s of the frame. At 60 fps and above nothing changed: a frame shorter than 1/60 s keeps the whole distance,
+  so a small jump is no teleport on a 144 Hz screen either. What the chain trails behind the root is shared among the
+  frame's steps as well: applied whole before the first one, the same dash swung 15 degrees wider at 15 fps than at 60.
 - **R38: the default time.** `impulse` without `simulate_seconds` simulates 2 seconds.
