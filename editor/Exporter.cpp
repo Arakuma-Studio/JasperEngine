@@ -24,6 +24,7 @@
 #include "titleart/three_d/Title3DExport.h"
 #include "titleart/runtime/TitleArtRuntimeExport.h"
 #include "titleart/runtime/TitleArtRuntimeFonts.h"
+#include "cook/TextureBorderCheck.h"
 #include "cook/TileRulesCook.h"
 #include "cook/VoxelVolumeCook.h"
 #include "vertexcolor/VertexColorProject.h"
@@ -3441,6 +3442,16 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     shipped.contents.erase(std::remove_if(shipped.contents.begin(), shipped.contents.end(),
                                                           [&](const ModuleContent& content) { return leftOutScenes.count(content.label) > 0; }),
                                            shipped.contents.end());
+                }
+                {
+                    const std::vector<std::string> platforms = exportPlatformNames();
+                    if (std::any_of(platforms.begin(), platforms.end(), cook::lacksClampToBorder)) {
+                        for (const std::string& line : cook::clampToBorderUses(shipped)) {
+                            // (a source export serves computers too: a note)
+                            if (platforms.size() == 1) warn("W-TEXTURE-CLAMP-TO-BORDER", line);
+                            else note(line);
+                        }
+                    }
                 }
                 // T6 R78: which volumes the asset cook leaves a generator in, and the ground a volume
                 // attached to a Terrain is cooked over, taken while its scene is loaded

@@ -950,6 +950,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/cook/SceneCooker.cpp
     ${EDITOR_DIR}/cook/TerrainWorldCooker.cpp
     ${EDITOR_DIR}/cook/VoxelVolumeCook.cpp
+    ${EDITOR_DIR}/cook/TextureBorderCheck.cpp
     ${EDITOR_DIR}/cook/TileRulesCook.cpp
     ${EDITOR_DIR}/voxel/VoxelAssetFile.cpp
     ${EDITOR_DIR}/voxel/VoxelGeneration.cpp
