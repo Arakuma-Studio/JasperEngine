@@ -2,13 +2,14 @@ formatVersion: 2
 name: UI
 canvasWidth: 1920
 canvasHeight: 1080
-scalingMode: fitwidth
+scalingMode: expand
 textureStrategy: none
 vsync: true
 foliageQuality:
   desktop: high
   mobile: low
   web: low
+linuxTouch: touches
 htmlUiMsaaSamples: 0
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
@@ -36,7 +37,8 @@ physics2DNewScenes:
   continuousPairs: true
 export:
   assetStripping: referencedOnly
-startSceneId: 2443200548
+appleUsesPlayerIdentifier: true
+startSceneId: 895677292
 mesh:
   animationEntities: auto
   preserveHierarchyForNewModels: true
@@ -47,4 +49,4 @@ audio:
   iosSessionCategory: ambient
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: a348e1fad5126e9a82c4092db7d6d64d
+    filepathGuid: ef8ee428b8bafc5a37c5355662ed3cac

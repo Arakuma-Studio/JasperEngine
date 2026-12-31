@@ -9,6 +9,7 @@ foliageQuality:
   desktop: high
   mobile: low
   web: low
+linuxTouch: touches
 htmlUiMsaaSamples: 0
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true

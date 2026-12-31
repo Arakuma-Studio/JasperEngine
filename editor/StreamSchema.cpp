@@ -717,6 +717,7 @@ const EnumTable<Scaling>& StreamSchema::scalingMode() {
         {Scaling::NATIVE, "native"},
         {Scaling::INTEGER, "integer"},
         {Scaling::INTEGER_EXPAND, "integer_expand"},
+        {Scaling::EXPAND, "expand"},
     }, Scaling::FITWIDTH);
     return table;
 }

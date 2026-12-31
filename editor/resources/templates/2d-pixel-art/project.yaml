@@ -11,6 +11,7 @@ foliageQuality:
   web: low
 pixelArt:
   enabled: true
+linuxTouch: touches
 htmlUiMsaaSamples: 0
 device:
   tiers:

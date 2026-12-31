@@ -8883,6 +8883,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
                 // ships every asset)
                 assetStripping.mode = AssetStrippingMode::ReferencedOnly;
                 linuxTouch = LinuxTouch::Touches;
+                // and shows the whole canvas on every screen
+                facade().settings().setScalingMode(ProjectSettings::newProjectScalingMode);
             }
             facade().refreshTrustedRoots();   // the folder exists now
 
