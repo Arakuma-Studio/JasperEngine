@@ -154,7 +154,7 @@ TEST(HalfPrecision, RefusesADamagedModule) {
     HalfPrecisionCount count;
     std::vector<uint32_t> spirv;
     ASSERT_TRUE(ShaderVariantCompiler::compileFragmentToSpirv(kFullPrecision, spirv));
-    spirv.resize(spirv.size() - 1);
+    spirv.back() += 4u << 16;   // its last instruction runs past the end
     const std::vector<uint32_t> before = spirv;
     EXPECT_FALSE(roundHalfPrecision(spirv, count));
     EXPECT_EQ(spirv, before);

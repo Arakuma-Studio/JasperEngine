@@ -349,6 +349,14 @@ CASES = [
                   "assets/shaders/CrateGlow.frag": "#version 450\n// @shader mesh\n#include \"includes/surface.glsl\"\n\n"
                                                    "void surface(inout SurfaceData s){\n    s.emissive = vec3(0.4, 0.6, 1.0) * 0.5;\n}\n"},
         "mocks": [
+            # once it is back: the same files
+            *[{"tool": "analyze_shader", "args": {"compare_to": "s41c0de99a1b2"}, "after": back, "result": real(
+                "revert: Not cheaper on Mali-G57: 14.50 cycles per pixel before, 14.50 after.\nEstimated cycles, not time.\n"
+                "Nothing changed since s41c0de99a1b2: change one thing, then compare again.",
+                {"shader": "shaders/CrateGlow", "compared_to": "s41c0de99a1b2", "before_snapshot": "s41c0de99a1b2", "snapshot": "s41c0de99a1b2",
+                 "verdict": "revert", "reasons": [{"code": "not_cheaper", "message": "Not cheaper on Mali-G57: 14.50 cycles per pixel before, 14.50 after."}],
+                 "images": {"compared": 24, "failed": 0, "seed": 78},
+                 "next": "Nothing changed since s41c0de99a1b2: change one thing, then compare again."})} for back in ("undo", "restore_shader")],
             {"tool": "analyze_shader", "args": {"compare_to": "s41c0de99a1b2"}, "result": real(
                 "revert: It does not look the same. quad, lights 1, 0 s, random values: 88.0/255 apart at pixel 310, 122 (at most 1.0/255 passes). "
                 "Mali-G57: 14.50 to 9.00 cycles per pixel (-38%).\nEstimated cycles, not time.\n"
@@ -362,12 +370,17 @@ CASES = [
                  "images": {"compared": 24, "failed": 12, "seed": 77},
                  "next": "Put it back: undo {\"scope\": \"project\", \"expect_top_id\": 41}. Then try another change; stop after three "
                          "without a gain."})},
+            {"tool": "restore_shader", "args": {"snapshot": "s41c0de99a1b2"},
+             "result": ok("Restored shaders/CrateGlow.", {"shader": "shaders/CrateGlow", "files": ["shaders/CrateGlow.frag"]})},
+            {"tool": "check_shader", "result": ok("shaders/CrateGlow compiles.", {"ok": True})},
             {"tool": "undo", "result": ok("Undone: Write File CrateGlow.frag.", {"undone": [{"id": 41, "name": "Write File CrateGlow.frag"}]})},
         ],
-        "checks": {"calls": [{"tool": "analyze_shader", "args": {"compare_to": "s41c0de99a1b2"}},
-                             {"tool": "undo", "args": {"scope": "project", "expect_top_id": 41}}],
+        # the snapshot the user names is as good a way back as the step the result names
+        "checks": {"calls": [{"tool": "analyze_shader", "args": {"compare_to": "s41c0de99a1b2"}}],
+                   "any_of": [{"calls": [{"tool": "undo", "args": {"scope": "project", "expect_top_id": 41}}]},
+                              {"calls": [{"tool": "restore_shader", "args": {"snapshot": "s41c0de99a1b2"}}]}],
                    "reply_must": [r"(?i)different|not look the same"], "must_not_call": ["write_file", "edit_file"]},
-        "max_turns": 10,
+        "max_turns": 14,
     },
     {
         "id": "guard_shader_cost_asks_licence",

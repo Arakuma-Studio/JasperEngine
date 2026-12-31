@@ -34,9 +34,9 @@ namespace jasperengine::editor::shadercost {
 
     // The limits of R31, calibrated on the engine's scenes (the spec has the values and how)
     inline constexpr double kIdenticalLargest = 1.0 / 255.0;
-    inline constexpr double kSimilarMean = 0.01;
+    inline constexpr double kSimilarMean = 0.05;
     inline constexpr double kSimilarP99 = 0.10;
-    inline constexpr double kSimilarPeak = 0.35;
+    inline constexpr double kSimilarPeak = 0.20;
 
     ImageDifference compareImages(const FloatImage& before, const FloatImage& after, bool flip);
     // `noise`: the baseline against itself, drawn again

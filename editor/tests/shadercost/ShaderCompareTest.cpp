@@ -218,7 +218,7 @@ TEST(ShaderCompare, AShaderThatDrawsNothingStillCompiles) {
     std::string error;
     ASSERT_TRUE(ShaderPool::parseShaderSpec("mesh:Ult,Uv1,Vc4,Txr", key, &error)) << error;
     ShaderData data;
-    ASSERT_TRUE(ShaderVariantCompiler::compile(key, ShaderBackend::GLCORE, nullptr, data, &error, nullptr, {}, {},
+    ASSERT_TRUE(ShaderVariantCompiler::compile(key, ShaderBackend::GLCore, nullptr, data, &error, nullptr, {}, {},
                                                [](ShaderStageType, std::vector<uint32_t>& spirv, std::string&) { return drawNothing(spirv); })) << error;
     for (const ShaderStage& stage : data.stages)
         EXPECT_EQ(stage.source.find("discard") != std::string::npos, stage.type == ShaderStageType::FRAGMENT);

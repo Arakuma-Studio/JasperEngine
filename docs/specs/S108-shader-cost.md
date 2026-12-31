@@ -352,14 +352,27 @@ it from Arm; the editor does everything around that.
   - `scene`: the Game camera with the object's real textures, at a paused frame.
   - The worst view decides, never the average. The random seed changes per run and is reported, so a
     rewrite cannot be tuned to known views.
-- **R31 "Looks the same".** Calibrated in phase 2 on engine scenes; starting values:
+- **R31 "Looks the same".** Calibrated on engine scenes (below):
 
   | Tolerance | Passes when |
   |---|---|
   | `identical` | Largest channel difference ≤ 1/255, or ≤ the measured noise |
-  | `similar` | Mean FLIP ≤ max(0.01, 2x noise), with limits on the 99th percentile and the peak |
+  | `similar` | FLIP: mean ≤ 0.05, 99th percentile ≤ 0.10 and peak ≤ 0.20, each or ≤ 2x its noise |
 
   NaN or infinity always fails. A peak limit exists because a mean hides a small broken area.
+
+  How the `similar` limits were set: the default material of five fixture scenes (`lighting/room`,
+  `lighting/bench`, `atmosphere`, `pbr-extended-export` Lobes, `physics-placement` Room) was forked
+  and changed at its output, then compared in `scene` and in `preview`. The worst view of each:
+
+  | Change | Mean | 99th percentile | Peak |
+  |---|---|---|---|
+  | Not seen: 1% darker, gamma 1.01, 7 bits, dither of 1.5/255 | ≤ 0.046 | ≤ 0.080 | ≤ 0.114 |
+  | Seen: 5% darker | ≥ 0.022 | ≥ 0.122 | ≥ 0.140 |
+  | Seen: gamma 1.1, 4 bits per channel | ≥ 0.046 | ≥ 0.130 | ≥ 0.157 |
+  | Seen: a hole in 0.25% of the pixels | ≥ 0.001 | ≥ 0.000 | ≥ 0.840 |
+
+  Which changes a person sees is a judgement, not a study with people. Only the peak finds the hole.
 - **R32 Not worse elsewhere.** Every GPU of the project is measured. Worse means a cost over 1%
   higher, new spill, or lower occupancy.
 - **R33 Precision guard.** A desktop GPU runs `mediump` as 32-bit [I], so a precision cut can look
