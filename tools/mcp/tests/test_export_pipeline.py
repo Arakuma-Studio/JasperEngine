@@ -242,19 +242,34 @@ async def test_script_made_variants_warn_without_runtime_shaders(ed: Editor):
             ed.check_in(part, message, f"the warning names {part}")
     ed.check_in("graphics.runtime_shaders", job.get("next", ""), "next names the setting")
 
-    # on, the device compiles them: the result's note lists what, and what Build Settings excludes too
-    await ed.call("set_project_settings", values={"graphics.runtime_shaders": True})
+    # What the build says follows the compiler in the game, not the setting. With it the player's device compiles
+    # what the build lacks (a note, each part with its own way out); without it an excluded variant is never made
+    # (red control: no word on it with the setting off, and the note's promise to a game without the compiler)
     listed = (await ed.call("get_build_info", include_shaders=True))["shaders"]
     excluded = next(s for s in listed if s["from_scenes"] and s["name"].lower().startswith("mesh"))
-    await ed.call("edit_build_shaders", exclude=[excluded["key"]])
-    job = await source_export(ed, ed.scratch.root / "export-shaders-on")
+    await install_stand_in_runtime(ed, "lite3d")
+    lite = ed.scratch.root / "player-shaders-lite3d"
+    for name, enabled, script, exclude, compiler in (("scripts", True, True, False, True), ("excluded", True, False, True, True),
+                                                     ("both", True, True, True, True), ("off", False, False, True, False),
+                                                     ("stripped", True, False, True, False)):
+        await ed.call("set_project_settings", values={"graphics.runtime_shaders": enabled})
+        await ed.call("write_file", path="Hud.lua", content=HUD if script else "return {}\n")
+        await ed.call("edit_build_shaders", **{"exclude" if exclude else "remove": [excluded["key"]]})
+        if name == "stripped":      # Strip Engine Code: no script needs the compiler, so the smallest player has none
+            job = await ed.call("build_project", mode="player", platform="linux", method="prebuilt", output_dir=str(lite), timeout_seconds=600)
+        else:
+            job = await source_export(ed, ed.scratch.root / f"export-shaders-{name}")
+        ed.check_eq(job["status"], "succeeded", f"{name}: {job.get('message')}")
+        note = next((n for n in job["result"].get("notes", []) if "device compiles" in n), "")
+        warned = {w["code"]: w["message"] for w in job["result"]["warnings"]}
+        said = f"{name}: notes {job['result'].get('notes')}, warnings {warned}"
+        ed.check_eq(bool(note), compiler, said)
+        ed.check_eq("Hud.lua" in note and "warm-up list" in note, script, said)
+        ed.check_eq(excluded["name"] in note and "remove the exclusion" in note, exclude and compiler, said)
+        ed.check_eq(excluded["name"] in warned.get("W-SHADER-EXCLUDED", ""), not compiler, said)
+        ed.check(code not in warned, said)
     await ed.call("edit_build_shaders", remove=[excluded["key"]])
     await ed.call("set_project_settings", values={"graphics.runtime_shaders": False})
-    note = next((n for n in job["result"].get("notes", []) if "device compiles" in n), "")
-    ed.check_in("Hud.lua", note, f"the note names the script: {job['result'].get('notes')}")
-    ed.check_in(excluded["name"], note, "and the excluded variant the scene uses")
-    ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
-    ed.check(code not in warning_codes(job), f"the setting on: no warning: {job['result'].get('warnings')}")
     (ed.project / "Hud.lua").unlink()
     await ed.call("sync_files")
 
@@ -544,21 +559,20 @@ async def test_build_report_history_survives_restart(ed: Editor):
             again.fail("the Build Report window shows no report after the restart")
 
 
-async def install_stand_in_runtime(ed: Editor) -> None:
-    """test_build_method's stand-in player, advertising every module of the full variant: the earlier
-    tests of this file leave scripts in the project (a C++ one among them), which need every module"""
+async def install_stand_in_runtime(ed: Editor, variant: str = "full") -> None:
+    """test_build_method's stand-in player, advertising a variant's modules. The full one for a build after this
+    file's earlier tests: they leave scripts in the project (a C++ one among them), which need every module"""
     info = await ed.call("get_build_info")
-    if not any(p["id"] == RUNTIME and p["installed"] for p in info["players"]):
-        plain = runtime_archive(ed.scratch.root / f"plain-{RUNTIME}.zip", info["editor_version"])
-        archive = ed.scratch.root / f"jasperengine-player-{RUNTIME}.zip"
-        modules = json.loads((REPO / "engine" / "player" / "variants.json").read_text())["variants"][0]["modules"]
+    row = next(v for v in json.loads((REPO / "engine" / "player" / "variants.json").read_text())["variants"] if v["name"] == variant)
+    runtime = RUNTIME + (f"-{row['suffix']}" if row["suffix"] else "")
+    if not any(p["id"] == runtime and p["installed"] for p in info["players"]):
+        plain = runtime_archive(ed.scratch.root / f"plain-{runtime}.zip", info["editor_version"])
+        archive = ed.scratch.root / f"jasperengine-player-{runtime}.zip"
         with zipfile.ZipFile(plain) as source, zipfile.ZipFile(archive, "w") as target:
             for item in source.infolist():
                 data = source.read(item.filename)
                 if item.filename == "player-info.json":
-                    player = json.loads(data)
-                    player["features"] = modules
-                    data = json.dumps(player).encode()
+                    data = json.dumps({**json.loads(data), "id": runtime, "variant": variant, "features": row["modules"]}).encode()
                 target.writestr(item, data)
         r = await ed.call("install_player_runtime", archive=str(archive), timeout_seconds=120)
         ed.check_eq(r["status"], "succeeded", f"{r}")

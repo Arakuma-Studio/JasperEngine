@@ -642,16 +642,14 @@ namespace jasperengine::editor {
         void warn(const std::string& code, const std::string& message);
         // for the build's report and the Console; a build script that stops on warnings does not stop on it
         void note(const std::string& message);
-        // W-SCRIPT-SHADER-VARIANTS: a compiled game or a source export without the runtime shader
-        // compiler, whose scripts can make objects drawn with variants it may not carry
-        void warnScriptShaderVariants();
+        // the shader variants a game can ask for and the build does not carry: excluded in Build Settings,
+        // or made by scripts. Without the runtime shader compiler they are the warnings W-SHADER-EXCLUDED and
+        // W-SCRIPT-SHADER-VARIANTS, with it a note, as the player's device compiles them (once the player or
+        // the engine library is chosen)
+        void reportUnshippedShaders();
         // W-MODULE-SWITCHED-OFF: a compiled game or a source export without the physics or the navigation
         // its scenes use, which Play and a prebuilt player have
         void warnSwitchedOffModules();
-        // the first places of scriptShaderNeeds, as a message names them
-        std::string scriptShaderPlaces() const;
-        // the result's note on what the runtime shader compiler builds on the player's device
-        void noteDeviceShaders(bool prebuilt);
         // ApplePrivacy::compose's warnings ("W-PRIVACY-...: message", else a plugin manifest's) as build warnings
         void warnPrivacy(const std::string& platform, const std::vector<std::string>& warnings);
         // NSUserTrackingUsageDescription in ios.plist_entries or ios.plist_xml
