@@ -6,10 +6,8 @@
 #include "EditorHost.h"
 #include "Project.h"
 #include "Scene.h"
-#include "device/DeviceSettings.h"
 #include "device/DeviceTypes.h"
 #include "jobs/JobSystem.h"
-#include "project/ProjectSettings.h"
 #include "shader/ShaderBuilder.h"
 #include "shadercost/ShaderCoverage.h"
 #include "shadercost/ShaderFrameCost.h"
@@ -188,7 +186,7 @@ namespace {
             std::vector<TargetGpu> gpus = request.gpus;
             ToolSearch search;
             onMainThread([&]() {
-                const std::vector<TargetGpu>& targets = effectiveTargetGpus(project->settings().getShaderCostGpus());
+                const std::vector<TargetGpu>& targets = targetGpus(project);
                 report.mainGpu = mainGpu(targets);
                 if (gpus.empty()) gpus = targets;
                 search = ShaderCostService::searchFor(project);
@@ -241,9 +239,8 @@ namespace {
 
         void groupByTier() {
             onMainThread([&]() {
-                const DeviceSettings& settings = project->settings().getDeviceSettings();
                 for (const TargetGpu& gpu : measured) {
-                    const DeviceTier tier = gpuTier(gpu.core, settings);
+                    const DeviceTier tier = gpuTier(gpu.core, project);
                     auto group = std::find_if(tiers.begin(), tiers.end(), [tier](const TierGpus& other) { return other.tier == tier; });
                     if (group == tiers.end()) group = tiers.insert(tiers.end(), {tier, {}});
                     group->gpus.push_back(gpu);
@@ -428,7 +425,7 @@ bool hasLimits(const std::vector<TargetGpu>& gpus) {
 }
 
 bool hasLimits(Project* project) {
-    return hasLimits(effectiveTargetGpus(project->settings().getShaderCostGpus()));
+    return hasLimits(targetGpus(project));
 }
 
 std::vector<BudgetCheck> checkBudgets(const std::vector<TargetGpu>& gpus, const ShaderTargets& targets, const ShaderCostReport& report) {
