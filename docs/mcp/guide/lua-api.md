@@ -593,9 +593,10 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 | `targetFrameRate` | rw | Unity's `Application.targetFrameRate`: -1 (default) = the platform's rate (60 on mobile, every animation frame on the web, vsync-paced on desktops); desktops and the editor ignore it while `vSyncCount > 0`. Kept across scene loads |
 | `vSyncCount` | rw | Unity's `QualitySettings.vSyncCount` 0..4 (present every Nth vblank); starts from the project's VSync; mobile and web ignore it |
 | `dynamicBatching` | rw | Dynamic Batching (Project Settings > Graphics, on by default): consecutive Sprites, small meshes and UI elements that share a material draw as one draw call, the same image. Starts from the project's setting and goes back to it when Play stops (`jasper://docs/profiling`, Dynamic Batching) |
+| `runInBackground` | rw | Unity's `Application.runInBackground`, desktops only: false pauses the game while its window is out of focus or hidden, as phones and the web always do. Starts from Project Settings > Player > Run In Background (on) |
 | `isFocused` | ro | Unity's `Application.isFocused` (true at start) |
 | `isVisible` | ro | false while the window can't be seen: the game updates without drawing (true at start, always on Android and iOS) |
-| `isDevelopmentBuild` | ro | Unity's `Debug.isDebugBuild`: true in the editor's Play and in exports built with the Debug build type |
+| `isDevelopmentBuild` | ro | Unity's `Debug.isDebugBuild`: true in the editor's Play (the Game view's Play as Release: false) and in exports built with the Debug build type |
 | `systemTime` | ro | |
 | `canvasWidth`, `canvasHeight` | ro | current canvas, never 0: in `init()` the first frame's layout where the screen is known before the view (desktop windows, web, iOS); on Android the project size, and `onCanvasChanged` fires before the first `onUpdate` when the window differs |
 | `preferredCanvasWidth`, `preferredCanvasHeight` | ro | project canvas size |
@@ -872,9 +873,10 @@ setters `setBoolForKey(k, v)`, `setIntegerForKey`, `setLongForKey`, `setFloatFor
 `setDoubleForKey`, `setStringForKey`, `setDataForKey`; `hasKey(k)`, `deleteKey(k)` (=
 `removeKey(k)`), `deleteAll()`, `save()`.
 
-- Read a key with the type you wrote it with (as in Unity): another type gives the default
-  (Android keeps the types, desktop and web store text). Getters never raise: a stored value
-  that does not read as the type asked for gives the default, with a warning once per key.
+- Read a key with the type you wrote it with. Another type converts the same on every system:
+  `true` is 1, a number is true unless it is 0, an integer loses the fraction, a string gets the
+  number's text. Getters never raise: what does not convert gives the default, with a warning
+  once per key.
 - `hasKey` is true for a stored empty string, and `getString` returns that `""`.
 - `setInt` takes an integer within 32 bits (`6 / 2` is fine, `3.5` raises "integer expected";
   larger: `UserSettings.setLongForKey`); `setString` takes a string (`Json.encode` tables).
@@ -1117,6 +1119,7 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | `System.getDeviceModel()`, `getDeviceType()` | `"Google Pixel 8"`, `DeviceType.*` |
 | `System.getSystemMemorySize()`, `getProcessorCount()` | MiB (0 unknown), logical processors |
 | `System.isEditor()` | true only in the editor's Play mode |
+| `System.supports(name)` | bool: this platform has the function or property (2.5.3) |
 | `System.getInternetReachability()` | `NetworkReachability.*` (a network is there, not that a server answers; not every frame) |
 | `System.vibrate([ms])` | bool; 400 ms by default, iOS ignores the length |
 | `System.hapticFeedback(HapticFeedback.*)` | bool |
@@ -1163,7 +1166,7 @@ subfolder). Use it for shared helper modules.
 | `Device.gpuName`, `Device.tierReason` | ro | the renderer name, and why it got its tier |
 | `Device.tierApplied` | ro | false in the editor until the Game view simulates a tier or a script sets one |
 | `Device.tierForced` | ro | the tier is the project's Forced Tier (`quality.forced_tier.<family>`), not the detected one |
-| `Device.thermalState` | ro | `ThermalState.Nominal`, `Fair`, `Serious`, `Critical` (desktops and the web: Nominal) |
+| `Device.thermalState` | ro | `ThermalState.Nominal`, `Fair`, `Serious`, `Critical` (Windows, Linux and the web: Nominal) |
 | `Device.setTier(tier)`, `Device.resetTier()` | fn | a graphics menu's tier for the rest of the run, and back |
 | `Device.onThermalStateChanged` | event | `function(state)` |
 | `Device.onLowMemory` | event | a low-memory warning was handled (caches cleared, streamed textures a mip lower) |
@@ -1178,6 +1181,37 @@ end
 ```
 
 Details: jasper://docs/device.
+
+### 2.5.3 What only some platforms have
+
+On the other platforms these do nothing or give an empty answer. Ask first when the game must do something else there:
+
+```lua
+if System.supports("setWindowSize") then       -- a System function; others with their class: "Engine.setMousePosition"
+    System.setWindowSize(1280, 720)
+end
+```
+
+| Works on | Functions and properties |
+|---|---|
+| Windows, Linux, macOS | `System.setWindowSize`, `maximizeWindow`, `restoreWindow`, `isWindowMaximized`, `setWindowResizable`, `isWindowResizable`; `Engine.setMousePosition`, `Engine.runInBackground` (phones and the web always pause); Lua's `io.popen` (an error elsewhere) and `os.execute` |
+| those and the web | `System.requestFullscreen`, `exitFullscreen`, `isFullscreen`, `setWindowTitle`; `Engine.mouseCursor` |
+| all but iOS | `System.quit` |
+| all but Linux | `Screen.sleepTimeout` |
+| Android, iOS, the web | `System.vibrate`; `showVirtualKeyboard`, `hideVirtualKeyboard`; `Input.acceleration` (0, 0, 0 elsewhere) |
+| Android, iOS, the web, macOS (trackpad) | `System.hapticFeedback` |
+| Android, iOS, macOS | `Device.thermalState` (`Nominal` elsewhere) |
+| Android, iOS | `Input.deviceOrientation` (`Unknown` elsewhere) |
+| Android | `System.updateVirtualKeyboardText`, `getAndroidApiLevel` (0 elsewhere), `Screen.cutouts` (empty elsewhere) |
+| the web | the CrazyGames functions |
+
+- `System.supports` is about the platform, not the device: `System.vibrate` returns false on a tablet
+  without a vibrator. In Play it answers for the computer the editor runs on.
+- A development build logs once per function when a call does nothing there. `check_script` and
+  `check --lua` warn about a call without effect on one of the project's Target Platforms, unless the
+  script reads `System.supports` or `Engine.platform`.
+- Infinite and invalid numbers read `inf`, `-inf` and `nan` on every platform (`tostring(0/0)`). Test
+  for one with `x ~= x`, not by its text.
 
 ### 2.6 GameObject.instantiate / destroy (static, Unity-style)
 
@@ -1850,8 +1884,9 @@ co:cancel(); co:isActive(); Timer.cancelAll(self)
 - Options: `owner` (a script instance, `self`: cancelled when that script goes away), `clock`
   (`"game"`: scaled by `Time.timeScale`, the default; `"unscaled"`; `"real"`), `unscaled = true`
   (the same as `clock = "unscaled"`), `count` (every: how many calls), `delay` (every: the first
-  call's delay, the interval by default), `catchUp` (every: after a stall, up to 8 missed periods
-  at once; by default a repeat fires at most once a frame and keeps its phase).
+  call's delay, the interval by default), `catchUp` (every: the periods a slow frame missed. By
+  default it makes them up, so the rate is the same at any frame rate; an interval under 1/60 s runs
+  once a frame at 60 fps. `true` runs up to 8 at once, after a stall too; `false` one a frame).
 - The callback gets the timer; a repeating one returning `false` stops (`isDone()` then true).
 - A timer: `cancel()` (true when it stopped it), `isActive()`, `isDone()`, read-only `id`,
   `remaining` (seconds to the next call, 0 when done), `interval` (0 for a one-shot), `unscaled`;
@@ -2060,7 +2095,7 @@ them); prefer `Time` in new code.
 | `time` | ro | game seconds since the game started (inside a fixed step, `fixedTime`); in the editor every Play starts it at 0, before the scripts' `init` (Unity) |
 | `fixedTime` | ro | sum of the fixed steps run since the game started (inside a step: the time at its start) |
 | `unscaledTime` | ro | sum of `unscaledDeltaTime` since the game started |
-| `realtimeSinceStartup` | ro | wall clock seconds since the engine started (pauses included) |
+| `realtimeSinceStartup` | ro | real seconds since the engine started, pauses and the time the device slept included (in a browser, sleep only where the browser counts it). It starts again with the game: for a cooldown that goes on while the game is closed, save `os.time()` |
 | `timeSinceLevelLoad` | ro | game seconds since the last `SceneManager.loadScene` (or Play start) |
 | `frameCount` | ro | frames the update loop has run since the game started (0 in a Play's `init`) |
 | `timeScale` | rw | game speed, [0, 100]: scales the frame delta, physics, actions, tweens, animations, particles, `Coroutine.wait` and timers (not `waitRealtime`, unscaled timers, audio, HTML UI) |
@@ -2168,7 +2203,7 @@ end
 | `self:stopCoroutine(co)` / `self:stopCoroutine("method")` | stops that coroutine (it must be this script's) / every coroutine of this script started with that method name; ended or unknown: nothing |
 | `self:stopAllCoroutines()` | every coroutine this script started (no other script's) |
 | `self:invoke(fn, delay [, unscaled])` / `self:invoke("method", delay [, unscaled])` | calls `fn()` / `self:method()` once after `delay` seconds; returns a `Timer`. A missing method is logged once when it fires |
-| `self:invokeRepeating(fnOrName, delay, interval [, unscaled])` | first after `delay`, then every `interval` (> 0) seconds |
+| `self:invokeRepeating(fnOrName, delay, interval [, unscaled])` | first after `delay`, then every `interval` (> 0) seconds, as often on a slow device: a frame longer than `interval` calls it once for each that ended (a loop with `Coroutine.wait` resumes at most once a frame, so it slows down) |
 | `self:cancelInvoke([timerOrName])` | no argument: every timer of this script; a method name: its timers; a Timer: that one |
 | `self:isInvoking([timerOrName])` | a matching timer is pending |
 
@@ -3185,7 +3220,8 @@ end
 rw: `type` (`CameraType.*`), `enabled`, `nearClip`, `farClip`, `leftClip`, `rightClip`,
 `bottomClip`, `topClip` (setting one turns `autoResize` and `orthographicSize` off), `aspect`, `yfov`
 (the vertical field of view in degrees, the default angle unit; MCP's and the scene's `camera.yfov` is radians:
-0.75 there is 43 here),
+0.75 there is 43 here), `fovAxis` (`FieldOfViewAxis.VERTICAL` / `HORIZONTAL` / `BOTH`: what a screen of another
+shape than the project's canvas keeps), `viewFov` (read-only: the vertical angle that gives now),
 `target` (Vector3), `useTarget`, `up` (Vector3), `autoResize`, `orthographicSize` (Unity's Size: half the view's
 height, the width follows the aspect; 0 off),
 `renderToTexture`, `transparentSort`, `depthTest`, `cullingMask`, `transparencyMode`
@@ -3817,6 +3853,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | `center` | rw `Vector2` | offset from the Transform position |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `pushStrength` | rw number | defaults: height 128, radius 32 (2 m x 0.5 m at 64 points a metre) |
 | `pushBodies`, `movingPlatforms`, `enabled` | rw bool | |
+| `interpolation` | rw `RigidbodyInterpolation.*` | how what the fixed steps move on it is drawn between them; `SCENE` (default), but `NONE` on a GameObject saved before the setting |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 
@@ -3947,6 +3984,7 @@ or `CharacterController(scene, entity)`. World units (metres).
 | `center` | rw `Vector3` | setting `center`, `height`, `radius` goes through `trySetSize` |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `mass`, `pushStrength` | rw number | Unity defaults: 2, 0.5, 45, 0.3, 0.02, 0.001; mass 70, push 100 N |
 | `pushBodies`, `movingPlatforms`, `inheritPlatformYaw`, `pushedByKinematics`, `detectCollisions`, `characterCollisions`, `enhancedEdgeRemoval`, `enabled` | rw bool | |
+| `interpolation` | rw `RigidbodyInterpolation.*` | how what the fixed steps move on it is drawn between them; `SCENE` (default), but `NONE` on a GameObject saved before the setting |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 
@@ -4716,7 +4754,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `AtmosphereQualityOverride` | `PROJECT`, `LOW`, `MEDIUM` |
 | `RotationOrder` | `XYZ`, `XZY`, `YXZ`, `YZX`, `ZXY`, `ZYX` |
 | `RayFilter` | `BODY_2D`, `BODY_3D`, `BOUNDS` |
-| `Scaling` | `FITWIDTH`, `FITHEIGHT`, `LETTERBOX`, `CROP`, `STRETCH`, `NATIVE`, `INTEGER`, `INTEGER_EXPAND` |
+| `Scaling` | `FITWIDTH`, `FITHEIGHT`, `LETTERBOX`, `CROP`, `STRETCH`, `NATIVE`, `INTEGER`, `INTEGER_EXPAND`, `EXPAND` |
 | `PixelUpscaleMode` | `INTEGER`, `INTEGER_EXPAND`, `STRETCH_FILL` |
 | `PixelRotation` | `CAMERA`, `STEPS_90`, `ON_GRID` |
 | `SpriteSortPoint` | `CENTER`, `PIVOT` |
@@ -4763,6 +4801,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `MaterialColorWrite` | `AUTO` (-1), `NONE` (0), `R` (1), `G` (2), `B` (4), `A` (8), `RGB` (7), `ALL` (15); any sum of `R`, `G`, `B`, `A` |
 | `ShadowCaster2DShape` | `AUTO_QUAD`, `POLYGON` |
 | `TransparencyMode` | `SORTED`, `ORDER_INDEPENDENT` |
+| `FieldOfViewAxis` | `VERTICAL`, `HORIZONTAL`, `BOTH` (`Camera.fovAxis`) |
 | `CameraUpdateMode` | `EVERY_FRAME`, `WHEN_VISIBLE`, `INTERVAL`, `VIA_SCRIPTING` (`Camera.updateMode`) |
 | `ShadingModel` | `STANDARD`, `HAIR` |
 | `VertexColorUse` | `TINT`, `MASKS`, `OFF` (`Material.vertexColorUse`) |

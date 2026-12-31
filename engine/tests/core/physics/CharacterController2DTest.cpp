@@ -17,6 +17,7 @@
 #include "object/physics/CharacterController2D.h"
 #include "object/physics/Rigidbody2D.h"
 #include "registry/PhysicsLayers.h"
+#include "subsystem/CameraControlSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "util/Angle.h"
@@ -28,6 +29,7 @@
 #include <cmath>
 #include <functional>
 #include <memory>
+#include <vector>
 
 namespace CharacterController2DTest_cpp {
 
@@ -132,6 +134,37 @@ namespace {
         void steps(int count, const std::function<void()>& scripts = nullptr){
             for (int i = 0; i < count; i++)
                 step(scripts);
+        }
+
+        // the frames of a display of `fps`, in Engine::runFrame's order: the fixed steps due, the drawn
+        // poses, onUpdate, the scene's update (the cameras), the draw
+        void frames(int count, float fps, const std::function<void()>& update, const std::function<void()>& draw){
+            CameraControlSystem& cameras = *scene->getSystem<CameraControlSystem>();
+            for (int i = 0; i < count; i++){
+                cameras.preUpdate();
+                frameTimeLeft += 1.0 / fps;
+                while (frameTimeLeft >= CHARACTER_CONTROLLER2D_DT){
+                    step();
+                    frameTimeLeft -= CHARACTER_CONTROLLER2D_DT;
+                }
+                physics->interpolate(frameTimeLeft / CHARACTER_CONTROLLER2D_DT);
+                if (update)
+                    update();
+                cameras.update(1.0f / fps);
+                resolveTransforms();
+                if (draw)
+                    draw();
+            }
+        }
+        double frameTimeLeft = 0.0;
+
+        // the most a frame's change of a drawn value differs from the mean one
+        static float judder(const std::vector<float>& drawn){
+            const float mean = (drawn.back() - drawn.front()) / (float)(drawn.size() - 1);
+            float worst = 0.0f;
+            for (size_t i = 1; i < drawn.size(); i++)
+                worst = std::max(worst, std::fabs(drawn[i] - drawn[i - 1] - mean));
+            return worst;
         }
 
         Entity floor(float width = 40.0f * CharacterController2DM){
@@ -417,6 +450,72 @@ TEST_F(CharacterController2DTest, NoWorldMovesFreely){
     EXPECT_FALSE(cc.isGrounded());
     step();
     EXPECT_FALSE(cc.isGrounded());
+}
+
+// The rider a platform carries and the push of an effector are drawn between the last two steps, as
+// the platform is (the 3D controller's RootMotionIsDrawnEveryFrame)
+TEST_F(CharacterController2DTest, ARiderIsDrawnStillOnItsPlatform){
+    const Entity platform = box(Vector2(0.0f, 1.0f * CharacterController2DM), Vector2(30.0f * CharacterController2DM, 0.2f * CharacterController2DM), BodyType::KINEMATIC);
+    const Entity rider = controller(Vector2(0.0f, 1.1f * CharacterController2DM));
+    CharacterController2D cc(scene.get(), rider);
+    steps(10);
+    ASSERT_TRUE(component(rider).isGrounded);
+    Rigidbody2D(scene.get(), platform).setLinearVelocity(Vector2(2.0f, 1.0f) * CharacterController2DM);
+    for (float walk : {0.0f, 100.0f}){
+        for (float fps : {60.0f, 120.0f, 240.0f}){
+            auto move = [&](){
+                if (walk > 0.0f)
+                    cc.move(Vector2(walk / fps, 0.0f));
+            };
+            frames(20, fps, move, nullptr);
+            std::vector<float> own, x, y;
+            frames((int)fps / 2, fps, move, [&](){
+                own.push_back(position(rider).x);
+                x.push_back(position(rider).x - position(platform).x);
+                y.push_back(position(rider).y - position(platform).y);
+            });
+            // points: 1 is 1/64 m
+            EXPECT_LT(judder(own), 0.1f) << "at " << fps << " fps, walking at " << walk;
+            EXPECT_LT(judder(x), 0.1f) << "shakes sideways at " << fps << " fps, walking at " << walk;
+            EXPECT_LT(judder(y), 0.1f) << "shakes up and down at " << fps << " fps, walking at " << walk;
+        }
+    }
+}
+
+// disabled on a moving platform it stays where it is, and is drawn there
+TEST_F(CharacterController2DTest, ADisabledRiderIsDrawnStandingStill){
+    const Entity platform = box(Vector2(0.0f, 1.0f * CharacterController2DM), Vector2(30.0f * CharacterController2DM, 0.2f * CharacterController2DM), BodyType::KINEMATIC);
+    const Entity rider = controller(Vector2(0.0f, 1.1f * CharacterController2DM));
+    steps(10);
+    Rigidbody2D(scene.get(), platform).setLinearVelocity(Vector2(2.0f, 0.0f) * CharacterController2DM);
+    frames(41, 240.0f, nullptr, nullptr);
+    component(rider).enabled = false;
+    frames(8, 240.0f, nullptr, nullptr);
+    const Vector2 stands = position(rider);
+    frames(12, 240.0f, nullptr, [&](){ EXPECT_EQ(position(rider), stands); });
+}
+
+TEST_F(CharacterController2DTest, ALaunchIsDrawnEveryFrameAndATeleportWhereItGoes){
+    floor();
+    const Entity walker = controller(Vector2(0.0f, 0.0f));
+    steps(5);
+    component(walker).isLaunched = true;
+    component(walker).externalVelocity = Vector2(0.0f, 12.0f * CharacterController2DM);
+    frames(20, 240.0f, nullptr, nullptr);
+    std::vector<float> y;
+    frames(24, 240.0f, nullptr, [&](){ y.push_back(position(walker).y); });
+    EXPECT_GT(y.back() - y.front(), 0.8f * CharacterController2DM);
+    for (size_t i = 2; i < y.size(); i++)
+        EXPECT_NEAR(y[i] - y[i - 1], y[i - 1] - y[i - 2], 0.004f * CharacterController2DM) << "frame " << i;
+
+    for (int phase = 0; phase < 4; phase++){
+        frames(1, 240.0f, [&](){
+            Transform& transform = scene->getComponent<Transform>(walker);
+            transform.position = Vector3(200.0f * phase, 20.0f * CharacterController2DM, 0.0f);
+            transform.needUpdate = true;
+        }, nullptr);
+        EXPECT_EQ(position(walker), Vector2(200.0f * phase, 20.0f * CharacterController2DM)) << "phase " << phase;
+    }
 }
 
 }  // namespace CharacterController2DTest_cpp

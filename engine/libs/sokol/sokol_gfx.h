@@ -3329,6 +3329,7 @@ typedef struct sg_image_usage {
     bool immutable;
     bool dynamic_update;
     bool stream_update;
+    bool region_update;     // JasperEngine: region updates (PATCHES.md): immutable, but sgj_update_image_regions writes it
 } sg_image_usage;
 
 /*
@@ -13039,6 +13040,7 @@ _SOKOL_PRIVATE D3D11_USAGE _sg_d3d11_image_usage(const sg_image_usage* usg) {
         if (usg->color_attachment ||
             usg->resolve_attachment ||
             usg->depth_stencil_attachment ||
+            usg->region_update ||   // JasperEngine: region updates (PATCHES.md): UpdateSubresource
             usg->storage_image)
         {
             return D3D11_USAGE_DEFAULT;

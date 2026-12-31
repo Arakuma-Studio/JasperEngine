@@ -54,6 +54,16 @@ namespace {
         }
     }
 
+    // Project 2 -> 3: Device Tiers, the Thermal Response and a memory warning cut nothing by default;
+    // until now a key left out meant cuts (Low's and Medium's cells, a response on Mobile, a mip). What
+    // a project wrote keeps its meaning (a null cell and a false response are the defaults now), and
+    // what it left out is off: nothing to convert, the developer is told (ProjectNotices.h). The version
+    // keeps an older editor, which would turn those cuts on, from reading a file that leaves them out
+    void projectV2ToV3(YAML::Node&, MigrationLog& log){
+        log.info("automatic quality cuts on weak, hot and low-memory devices are off where this project set none "
+                 "(Project Settings > Quality > Device Tiers)");
+    }
+
     // Every light component below node (scenes nest entities in children; prefabs list their
     // members): a shadowBias saved in NDC depth units (default 0.002) means a bias of
     // shadowBias shadow texels now, so it is reset to the new default of 1.0. The old units
@@ -1210,7 +1220,7 @@ const char* StreamMigrations::versionKey(DocumentKind kind){
 int StreamMigrations::currentVersion(DocumentKind kind){
     switch (kind){
         case DocumentKind::Scene: return 13;
-        case DocumentKind::Project: return 2;
+        case DocumentKind::Project: return 3;
         case DocumentKind::Material: return 1;
         // Prefab::FILE_VERSION
         case DocumentKind::Prefab: return 12;
@@ -1263,6 +1273,7 @@ const std::vector<Migration>& StreamMigrations::table(DocumentKind kind){
     static const std::vector<Migration> project = {
         {0, 1, "stamp the project format version", projectV0ToV1},
         {1, 2, "Transparency Sort Mode Perspective and FBX Submesh Order Used Materials for a project without them", projectV1ToV2},
+        {2, 3, "automatic quality cuts off where the project set none", projectV2ToV3},
     };
     static const std::vector<Migration> material = {
         {0, 1, "stamp the material format version", materialV0ToV1},

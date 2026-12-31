@@ -66,9 +66,11 @@ async def test_b_max_decals_setting(ed: Editor):
     ed.check_eq((await settings_of(ed, key))[key], 3, "redo")
     await ed.check_error("set_project_settings", values={key: 0}, contains=key)
     await ed.check_error("set_project_settings", values={key: 5000}, contains=key)
-    # the Device Tiers table has the cell (Low caps it at 64 by default)
+    # the Device Tiers table has the cell (the Recommended preset caps Low at 64)
+    await ed.call("set_project_settings", values={"quality.device_preset": "recommended"})
     low = (await settings_of(ed, "quality.device_tiers.desktop.low"))["quality.device_tiers.desktop.low"]
     ed.check_eq(low["max_decals"], 64, f"the Low tier's Max Decals: {low}")
+    await ed.call("undo", scope="project")
 
 
 async def test_c_edit_decals_in_play(ed: Editor):

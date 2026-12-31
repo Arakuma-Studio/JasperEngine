@@ -116,6 +116,45 @@ const char* reason(int sig) {
         default: return "fatal signal";
     }
 }
+// The first FATAL line of the process. Android keeps it as the abort message (liblog gives a FATAL
+// line to android_set_abort_message, which keeps the first): the tombstone's and Play Console's
+// headline. One set before, by a CHECK or by the allocator, therefore stays.
+void headline(int sig, const siginfo_t* info, const char* why) {
+    auto& s = jasperengine::diag::crash::detail::state();
+#if !defined(__ANDROID__)
+    if (!s.headlineForTesting) return;
+#endif
+    jasperengine::diag::crash::detail::HeadlineFacts facts;
+    facts.reason = why;
+    // si_code > 0: the kernel's own fault. Under abort() and raise() the field holds the sender instead,
+    // and SI_KERNEL (0x80) comes without an address
+    facts.hasAddress = info && info->si_code > 0 && info->si_code != 0x80 && sig != SIGABRT;
+    if (facts.hasAddress) facts.address = reinterpret_cast<uintptr_t>(info->si_addr);
+#if defined(__APPLE__)
+    facts.thread = preparedThreadName;
+#else
+    char name[16]{};
+    prctl(PR_GET_NAME, name, 0, 0, 0);
+    facts.thread = name;
+#endif
+    facts.uptimeMs = (monotonicNs() - s.startMonotonicNs) / 1000000;
+    facts.frame = s.frame.load(std::memory_order_relaxed);
+    char gpu[jasperengine::diag::crash::detail::kTagValueBytes]{};
+    const uint32_t seq = s.gpu.seq.load(std::memory_order_acquire);
+    jasperengine::diag::crash::detail::appendText(gpu, sizeof(gpu), 0, s.gpu.value);
+    // being written: a restarting renderer
+    if ((seq & 1) || s.gpu.seq.load(std::memory_order_acquire) != seq) gpu[0] = 0;
+    facts.gpu = gpu;
+    facts.shadersPending = s.shadersPending.load(std::memory_order_relaxed);
+    facts.shadersReady = s.shadersReady.load(std::memory_order_relaxed);
+    char text[jasperengine::diag::crash::detail::kHeadlineBytes];
+    jasperengine::diag::crash::detail::formatHeadline(text, sizeof(text), facts);
+#if defined(__ANDROID__)
+    __android_log_write(ANDROID_LOG_FATAL, "JasperEngine", text);
+#else
+    s.headlineForTesting(text);
+#endif
+}
 void registers(void* context, uintptr_t& pc, uintptr_t& sp) {
     if (!context) return;
     const auto* uc = static_cast<ucontext_t*>(context);
@@ -496,9 +535,13 @@ __attribute__((noinline)) void fatal(int sig, siginfo_t* info, void* context) {
     }
     s.reportingThread.store(threadId(), std::memory_order_relaxed);
     if (s.beforeReportForTesting) s.beforeReportForTesting();
+    const char* why = s.pendingReasonSet.load(std::memory_order_acquire) ? s.pendingReason : reason(sig);
     if (s.sessionDir[0]) mkdir(s.sessionDir, 0700);
     const int report = s.crashFile[0] ? open(s.crashFile, O_CREAT | O_WRONLY | O_TRUNC, 0600) : -1;
     raw(report, s.header, s.headerLength);
+    // Before any other FATAL line, but after the file has its header: a first log call that faults or
+    // hangs (damaged memory, a lock of liblog) still leaves a crash.txt, which tells the next start it was a crash
+    headline(sig, info, why);
 #if defined(__ANDROID__)
     char headerLine[1024];
     size_t used = 0;
@@ -510,7 +553,6 @@ __attribute__((noinline)) void fatal(int sig, siginfo_t* info, void* context) {
         } else if (used + 1 < sizeof(headerLine)) headerLine[used++] = s.header[i];
     }
 #endif
-    const char* why = s.pendingReasonSet.load(std::memory_order_acquire) ? s.pendingReason : reason(sig);
     char text[1536];
     size_t n = jasperengine::diag::crash::detail::appendText(text, sizeof(text), 0, "reason: ");
     jasperengine::diag::crash::detail::appendText(text, sizeof(text), n, why);

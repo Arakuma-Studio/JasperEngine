@@ -7,7 +7,9 @@
 // prefab with the group as a parent, each Sprite at its layer's place (within 0.5 px) and the
 // stack order as Order in Layer. A reimport of the edited document (a layer renamed, one added on
 // top) keeps each layer's key and prefab GameObject id. A cached import whose sheet.json does
-// not read (empty, cut short, zeros, garbage) is imported again, not given up on.
+// not read (empty, cut short, zeros, garbage) is imported again, not given up on. A sheet's pages are
+// at most 4096 px a side (what phones and browsers load) unless a layer is larger itself; a project
+// whose sheet importer 1 made one larger page keeps every reference to its sprites.
 
 #include <gtest/gtest.h>
 
@@ -16,7 +18,13 @@
 
 #include "Catalog.h"
 #include "Project.h"
+#include "Scene.h"
+#include "component/MeshComponent.h"
+#include "component/SpriteComponent.h"
+#include "pixelart/PixelImage.h"
 #include "sprite/SpriteSheetIO.h"
+#include "sprite/SpriteSheetPool.h"
+#include "subsystem/MeshSystem.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 
@@ -24,8 +32,12 @@
 #include <fstream>
 #include <iterator>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <map>
+#include <memory>
+#include <optional>
 
 namespace PsdLayerImportTest_cpp {
 
@@ -106,6 +118,37 @@ namespace {
             if (const PsdLayerNode* found = findNode(node.children, name)) return found;
         }
         return nullptr;
+    }
+
+    psd::PsdWriteDocument plainDocument(int w, int h, std::vector<psd::PsdWriteLayer> layers) {
+        psd::PsdWriteDocument doc;
+        doc.width = w;
+        doc.height = h;
+        doc.layers = std::move(layers);
+        doc.merged.assign(static_cast<size_t>(w) * h * 4, 0);
+        return doc;
+    }
+
+    // the document of fixtures/psd-layers-importer-1/project/assets/art/poster.psd (it is made here:
+    // the file is over a megabyte): two layers that do not fit one 4096 px page together, two that do
+    psd::PsdWriteDocument poster() {
+        return plainDocument(3200, 3200, {solidLayer("Sky", 0, 0, 3000, 3000, 200, 40, 40), solidLayer("Hill", 200, 200, 3000, 3000, 40, 200, 40),
+                                          solidLayer("Tree", 500, 1000, 200, 300, 40, 40, 200), solidLayer("Rock", 1500, 2000, 120, 80, 200, 200, 40)});
+    }
+    const std::map<std::string, std::array<uint8_t, 3>> kPosterColours = {
+        {"Sky", {200, 40, 40}}, {"Hill", {40, 200, 40}}, {"Tree", {40, 40, 200}}, {"Rock", {200, 200, 40}}};
+
+    // the colour in the middle of a frame on its page
+    std::array<uint8_t, 3> frameColour(const editor::pixelart::PixelImage& page, const SpriteFrame& frame) {
+        Rect rect = frame.rect;
+        const editor::pixelart::PixelRgba pixel = page.at(static_cast<int>(rect.getX() + rect.getWidth() / 2), static_cast<int>(rect.getY() + rect.getHeight() / 2));
+        return {pixel[0], pixel[1], pixel[2]};
+    }
+
+    void writeBytes(const std::filesystem::path& path, const std::vector<uint8_t>& bytes) {
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream out(path, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     }
 
 }
@@ -289,6 +332,131 @@ TEST(PsdLayerImportTest, ADamagedCachedSheetIsImportedAgain) {
     }
     importer.attach(nullptr);
     editor::test::closeProject(project);
+}
+
+// a build ships the pages as they are, and a phone or browser whose limit is 4096 px loads none larger
+TEST(PsdLayerImportTest, SheetPagesAreAtMost4096UnlessALayerIsLarger) {
+    // small layers beside ones at the limit, just under it with the border, and over it
+    const PsdLayerImportResult result = importPsdLayers(
+        bytesOf(plainDocument(5000, 60, {solidLayer("Limit", 0, 0, 4096, 8, 1, 0, 0), solidLayer("Border", 0, 10, 4094, 8, 2, 0, 0),
+                                         solidLayer("Fits", 0, 20, 4092, 8, 3, 0, 0), solidLayer("Over", 0, 30, 5000, 8, 4, 0, 0),
+                                         solidLayer("Small", 0, 40, 20, 8, 5, 0, 0)})), "art/strips.psd", 1, {});
+    ASSERT_TRUE(result.ok) << result.error;
+    ASSERT_EQ(result.sheet.frames.size(), 5u);
+    ASSERT_EQ(result.pages.size(), result.sheet.pages.size());
+    const std::vector<std::string> names = {"Limit", "Border", "Fits", "Over", "Small"};
+    for (size_t i = 0; i < names.size(); i++) {
+        const SpriteFrame& frame = result.sheet.frames[i];
+        EXPECT_EQ(frame.name, names[i]) << "the frames stay in the layers' order, whatever page they are on";
+        ASSERT_LT(frame.page, result.pages.size());
+        const editor::pixelart::PixelImage& page = result.pages[frame.page];
+        EXPECT_EQ(page.width(), result.sheet.pages[frame.page].width);
+        EXPECT_EQ(frameColour(page, frame)[0], i + 1) << frame.name;
+        if (frame.name == "Over") EXPECT_GE(page.width(), 5000);
+        else EXPECT_LE(std::max(page.width(), page.height()), 4096) << frame.name;
+    }
+    // over the longest side a layer may have: refused, as before
+    const PsdLayerImportResult huge = importPsdLayers(bytesOf(plainDocument(9000, 8, {solidLayer("Huge", 0, 0, 9000, 8, 1, 2, 3)})), "art/huge.psd", 1, {});
+    EXPECT_FALSE(huge.ok);
+    EXPECT_NE(huge.error.find("Huge"), std::string::npos) << huge.error;
+}
+
+// fixtures/psd-layers-importer-1/README.md: sheets as importer 1 wrote them
+TEST(PsdLayerImportTest, ASheetOfUpTo4096KeepsItsLayout) {
+    const PsdLayerImportResult result = importPsdLayers(bytesOf(character("Hat", false)), "art/hero.psd", 1, {});
+    ASSERT_TRUE(result.ok) << result.error;
+    EXPECT_EQ(writeSheet(result.sheet), editor::test::readText(editor::test::fixture("psd-layers-importer-1/hero-sheet.json")));
+}
+
+// A project whose layered PSD importer 1 packed into one page over 4096 px, its import cache with it:
+// opening it imports the document again, into pages of at most 4096, and every reference (a scene's
+// Sprites, the layers' prefab and its instance, a frame name of a script, a frame index of a clip)
+// still shows its layer, also the one now on another page.
+TEST(PsdLayerImportTest, AProjectOfImporter1KeepsItsSprites) {
+    namespace fs = std::filesystem;
+    editor::test::ensureEngine();
+    jasperengine::test::TestTempDir dir("psd-importer-1");
+    const fs::path root = dir.path() / "Game";
+    const fs::path fixture = editor::test::fixture("psd-layers-importer-1");
+    fs::copy(fixture / "project", root, fs::copy_options::recursive);
+    writeBytes(root / "assets/art/poster.psd", bytesOf(poster()));
+    fs::create_directories(root / ".jasperengine/cache/imported/v1");
+    fs::copy(fixture / "cache/psd", root / ".jasperengine/cache/imported/v1/psd", fs::copy_options::recursive);
+    fs::path oldFile;
+    for (const fs::directory_entry& entry : fs::recursive_directory_iterator(fixture / "cache/psd")) {
+        if (entry.path().filename() == "sheet.json") oldFile = entry.path();
+    }
+    const SpriteSheetParseResult old = parseSheet(editor::test::readText(oldFile));
+    ASSERT_TRUE(old.ok()) << old.error;
+    ASSERT_EQ(old.sheet->pages.size(), 1u);
+    ASSERT_GT(std::max(old.sheet->pages[0].width, old.sheet->pages[0].height), 4096) << "importer 1's page";
+    const std::string prefabFile = "assets/art/poster.psd.prefab";
+    const std::string oldPrefab = editor::test::readText(root / prefabFile);
+
+    static std::unique_ptr<Project> project;
+    project = std::make_unique<Project>();
+    project->setSkipProjectLock(true);
+    editor::test::useProjectPaths(project.get());
+    ASSERT_TRUE(project->loadProject(root, false));
+    const uint32_t sceneId = project->findSceneByPath("scenes/Main.scene");
+    SceneProject* sceneProject = project->getScene(sceneId);
+    ASSERT_TRUE(sceneProject && sceneProject->scene) << "the project opens its start scene";
+    for (const LoadIssue& issue : sceneProject->loadReport.issues) ADD_FAILURE() << issue.message;
+
+    const std::shared_ptr<const SpriteSheetData> sheet = SpriteSheetPool::get("art/poster.psd");
+    ASSERT_TRUE(sheet);
+    std::vector<editor::pixelart::PixelImage> pages(sheet->pages.size());
+    std::map<std::string, size_t> pageOf;
+    for (size_t p = 0; p < pages.size(); p++) {
+        EXPECT_LE(std::max(sheet->pages[p].width, sheet->pages[p].height), 4096) << "page " << p;
+        std::string error;
+        std::optional<editor::pixelart::PixelImage> page = editor::pixelart::PixelImage::loadPng(project->resolveAssetPath(sheet->pages[p].texture), &error);
+        ASSERT_TRUE(page) << error;
+        pages[p] = std::move(*page);
+        pageOf[sheet->pages[p].texture] = p;
+    }
+
+    // the sprites themselves: each index, name and key means the same layer (a clip keys the index)
+    ASSERT_EQ(sheet->frames.size(), old.sheet->frames.size());
+    for (size_t i = 0; i < sheet->frames.size(); i++) {
+        const SpriteFrame& was = old.sheet->frames[i];
+        const SpriteFrame& now = sheet->frames[i];
+        EXPECT_EQ(now.name, was.name);
+        EXPECT_EQ(now.key, was.key);
+        EXPECT_TRUE(now.sourceSize == was.sourceSize && now.offset == was.offset && now.pivot == was.pivot) << was.name;
+        ASSERT_LT(now.page, pages.size());
+        EXPECT_EQ(frameColour(pages[now.page], now), kPosterColours.at(was.name)) << was.name;
+    }
+    EXPECT_NE(sheet->frames[0].page, sheet->frames[1].page) << "Sky and Hill are on two pages now";
+
+    // what the scene draws: its own Sprites and the prefab instance's, each named after its layer
+    sceneProject->scene->getSystem<MeshSystem>()->update(0);
+    std::map<std::string, int> drawn;
+    for (Entity entity : sceneProject->entities) {
+        const SpriteComponent* sprite = sceneProject->scene->findComponent<SpriteComponent>(entity);
+        MeshComponent* mesh = sceneProject->scene->findComponent<MeshComponent>(entity);
+        if (!sprite || !mesh) continue;
+        const std::string name = sceneProject->scene->getEntityName(entity);
+        SCOPED_TRACE(name);
+        const std::string layer = name.substr(name.find(' ') == std::string::npos ? 0 : name.find(' ') + 1);
+        ASSERT_TRUE(kPosterColours.count(layer));
+        EXPECT_FALSE(sprite->frameUnresolved);
+        EXPECT_EQ(sprite->frameName, layer);
+        const auto page = pageOf.find(mesh->submeshes[0].material.baseColorTexture.getPath());
+        ASSERT_NE(page, pageOf.end()) << mesh->submeshes[0].material.baseColorTexture.getPath();
+        const SpriteFrame& frame = sheet->frames[static_cast<size_t>(sprite->builtFrame)];
+        EXPECT_EQ(frame.page, page->second) << "the texture bound is the frame's page";
+        EXPECT_EQ(frameColour(pages[page->second], frame), kPosterColours.at(layer));
+        drawn[layer]++;
+    }
+    for (const auto& [layer, colour] : kPosterColours) EXPECT_EQ(drawn[layer], 2) << layer << ": a Sprite of the scene and one of the prefab instance";
+
+    // the prefab file is the one importer 1 wrote, and writing it again changes nothing
+    std::string error;
+    ASSERT_TRUE(PsdLayerImporter::get().writePrefab("art/poster.psd", error)) << error;
+    EXPECT_EQ(editor::test::readText(root / prefabFile), oldPrefab);
+    editor::test::closeProject(*project);
+    SpriteSheetPool::invalidate("art/poster.psd");
 }
 
 }  // namespace PsdLayerImportTest_cpp

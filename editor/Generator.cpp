@@ -1789,6 +1789,7 @@ void editor::Generator::writeAgentsFile(const fs::path& projectPath, const fs::p
                      "errors); as a hook after every edit: `check --project <this directory> --hook`.\n";
     agentsContent += "- Models ship cooked (settings in their `.meta`): `inspect_models` finds costly ones, `check_render_budgets` checks "
                      "`quality.render_budgets` (tool group `meshes`).\n";
+    agentsContent += "- Slow shaders on phones: `analyze_shader` (tool group `profiling`).\n";
     agentsContent += "- An editor key is rebound with `set_shortcut` (tool group `editor_ux`), not in the editor's source.\n\n";
     agentsContent += "## Target platforms\n\n";
     agentsContent += "This game ships on Project Settings > Player > Target Platforms (`player.target_platforms`; `get_build_info` "

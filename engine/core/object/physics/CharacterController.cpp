@@ -84,6 +84,9 @@ bool CharacterController::isCharacterCollisions() const{ return component().char
 void CharacterController::setEnhancedEdgeRemoval(bool enhanced){ component().enhancedEdgeRemoval = enhanced; }
 bool CharacterController::isEnhancedEdgeRemoval() const{ return component().enhancedEdgeRemoval; }
 
+void CharacterController::setInterpolation(RigidbodyInterpolation interpolation){ component().interpolation = interpolation; }
+RigidbodyInterpolation CharacterController::getInterpolation() const{ return component().interpolation; }
+
 void CharacterController::setBitsFilter(uint16_t categoryBits, uint16_t maskBits){
     CharacterControllerComponent& c = component();
     c.categoryBits = categoryBits;

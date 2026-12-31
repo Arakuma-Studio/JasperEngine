@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Cases whose first required tool is in the `editor_ux` group."""
 
-from .case_helpers import DIALOG_ANSWERED, FILE_PICKER_OPEN, err, ok, real
+from .case_helpers import DIALOG_ANSWERED, FILE_PICKER_OPEN, ok, real
 
 CASES = [
     {
@@ -16,8 +16,9 @@ CASES = [
         "prompt": "Make the Game view render at 2400x1080 (a 20:9 phone in landscape) so I can check the HUD layout, then "
                   "take a Game view screenshot.",
         "mocks": [
-            {"tool": "configure_game_view", "args": {"aspect": "20:9"}, "result": err(
-                "aspect must be free, project (the project's canvas size), 16:9, 16:10, 4:3 or 9:16.")},
+            {"tool": "configure_game_view", "args": {"aspect": "20:9"}, "result": ok(
+                "Game view: aspect 20:9, resolution free, scale 1, device none; renders at 1180x531.",
+                {"aspect": "20:9", "resolution": {"name": "free"}, "render_size": [1180, 531]})},
             {"tool": "configure_game_view", "args": {"resolution": "*"}, "result": ok(
                 "Game view: resolution 2400x1080 (custom), aspect free, scale 1; the game and screenshots render at 2400x1080.",
                 {"resolution": {"width": 2400, "height": 1080, "dpi": 96, "name": "2400x1080"}, "aspect": "free",

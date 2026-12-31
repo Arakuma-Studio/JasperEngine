@@ -15,7 +15,6 @@
 
 #include "animation/VertexAnimation.h"
 #include "command/Command.h"
-#include "component/MeshComponent.h"
 #include "component/InstancedMeshComponent.h"
 #include "component/VertexAnimatorComponent.h"
 #include "ecs/Entity.h"

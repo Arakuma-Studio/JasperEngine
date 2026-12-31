@@ -16,6 +16,7 @@
 
 namespace jasperengine::terraincore {
 
+    inline constexpr int WORLD_TILE_QUADS_MAX = 1024;
     inline constexpr int WORLD_TILE_MIN = -256;
     inline constexpr int WORLD_TILE_MAX = 255;
     inline constexpr int WORLD_TILES_PER_SIDE = WORLD_TILE_MAX - WORLD_TILE_MIN + 1;
@@ -114,7 +115,7 @@ namespace jasperengine::terraincore {
             if (why) *why = message;
             return false;
         };
-        if (!isPowerOfTwo(lattice.tileQuads) || lattice.tileQuads < 64 || lattice.tileQuads > 1024) {
+        if (!isPowerOfTwo(lattice.tileQuads) || lattice.tileQuads < 64 || lattice.tileQuads > WORLD_TILE_QUADS_MAX) {
             return fail("tile_quads must be 64, 128, 256, 512 or 1024");
         }
         const float h = lattice.spacing;

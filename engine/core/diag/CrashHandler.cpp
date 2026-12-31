@@ -78,6 +78,8 @@ namespace je_crash_common {
     struct Common {
         std::mutex mutex;
         bool installed = false;
+        bool armed = false;      // what the first install() returned
+        bool running = false;    // from install() to shutdown()
         fs::path root;
         fs::path reportsDir;
         fs::path sessionsDir;
@@ -90,7 +92,6 @@ namespace je_crash_common {
         std::string previousSession;
         crash::ReportHook hook;
         std::set<std::string> delivered;
-        bool ringSinkAdded = false;
         std::string backend;
         // user reports (writeUserReport): their number in this session, the session's id when
         // no handler was installed, and the reports kept in memory where there are no folders
@@ -460,6 +461,20 @@ namespace je_crash_common {
         return marker.dump(2) + "\n";
     }
 
+    // Each engine run of the process has a session marker
+    void writeMarker(Common& c, std::time_t started) {
+        if (c.root.empty()) return;
+        c.markerFile = c.sessionsDir / (std::to_string(io::currentProcessId()) + ".json");
+        io::AtomicWriteOptions options;
+        options.durability = io::Durability::Cache;
+        io::writeFileAtomic(c.markerFile, markerText(c, started), options);
+    }
+
+    // The log's lines for log-tail.txt; Logger::shutdown at the end of a run takes the sink
+    void addRingSink() {
+        if (crash::detail::state().ring && Logger::findSink("crash-ring") == 0) Logger::addSink(std::make_unique<CrashRingSink>());
+    }
+
     std::string classify(const fs::path& folder) {
         std::error_code ec;
         if (fs::exists(folder / "crash.txt", ec)) return "crash";
@@ -654,8 +669,18 @@ namespace jasperengine::diag::crash {
         je_crash_common::Common& c = je_crash_common::common();
         std::unique_lock<std::mutex> lock(c.mutex);
         crash::detail::CrashState& s = detail::state();
-        if (c.installed) return false;
-        c.installed = true;
+        if (c.running) return false;
+        if (c.installed) {
+            // The engine runs again in this process (Android, when the activity is made again). The
+            // handlers, the rings and the session's folder are still there; the main thread is another
+            // one, without a signal stack of its own.
+            c.running = true;
+            detail::prepareThreadPlatform();
+            je_crash_common::writeMarker(c, std::time(nullptr));
+            je_crash_common::addRingSink();
+            return c.armed;
+        }
+        c.installed = c.running = true;
 
         Config config = input;
         if (const char* override = std::getenv("JASPERENGINE_CRASH_REPORT_DIR"); override && override[0] != '\0') {
@@ -736,21 +761,16 @@ namespace jasperengine::diag::crash {
             c.previousSession = je_crash_common::sweepSessions(c);
             c.abnormalPrevious = !c.previousSession.empty();
             pruneReports(c.reportsDir, config.keepReports, config.keepBytes, config.keepUnhandledDays);
-            c.markerFile = c.sessionsDir / (std::to_string(io::currentProcessId()) + ".json");
-            io::AtomicWriteOptions options;
-            options.durability = io::Durability::Cache;
-            io::writeFileAtomic(c.markerFile, je_crash_common::markerText(c, started), options);
+            je_crash_common::writeMarker(c, started);
         }
 
         const bool armed = detail::installPlatform(config);
         // only with a backend to report the abort that follows; otherwise the process's own
         // terminate handler stays (chained to by onTerminate when there is one)
         if (armed) je_crash_common::previousTerminate = std::set_terminate(je_crash_common::onTerminate);
+        c.armed = armed;
         s.installed.store(true, std::memory_order_release);
-
-        if (!c.ringSinkAdded && s.ring) {
-            c.ringSinkAdded = Logger::addSink(std::make_unique<je_crash_common::CrashRingSink>()) != 0;
-        }
+        je_crash_common::addRingSink();
         lock.unlock();
         je_crash_common::deliverPending(c);
         return armed;
@@ -763,6 +783,7 @@ namespace jasperengine::diag::crash {
     void shutdown() {
         je_crash_common::Common& c = je_crash_common::common();
         std::lock_guard<std::mutex> lock(c.mutex);
+        c.running = false;
         if (c.markerFile.empty()) return;
         std::error_code ec;
         fs::remove(c.markerFile, ec);
@@ -838,6 +859,26 @@ namespace jasperengine::diag::crash {
             std::memcpy(slot->value, cleanValue, sizeof(cleanValue));
         }
         slot->seq.store(seq + 2, std::memory_order_release);
+    }
+
+    void setGpu(std::string_view name, std::string_view driver) {
+        detail::Tag& gpu = detail::state().gpu;
+        // a GL_VERSION can carry a build's hashes and date after the version: the name stays whole
+        std::string text(name.substr(0, 56));
+        if (!driver.empty()) {
+            if (!text.empty()) text += ", ";
+            text += driver.substr(0, sizeof(gpu.value) - 1 - text.size());
+        }
+        const uint32_t seq = gpu.seq.load(std::memory_order_relaxed);
+        gpu.seq.store(seq + 1, std::memory_order_release);
+        je_crash_common::copyText(gpu.value, sizeof(gpu.value), text);
+        gpu.seq.store(seq + 2, std::memory_order_release);
+    }
+
+    void setShaderCounts(size_t pending, uint64_t ready) {
+        crash::detail::CrashState& s = detail::state();
+        s.shadersPending.store(static_cast<uint32_t>(pending), std::memory_order_relaxed);
+        s.shadersReady.store(ready, std::memory_order_relaxed);
     }
 
     fs::path reportsDirectory() {

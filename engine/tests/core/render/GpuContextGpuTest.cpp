@@ -736,6 +736,8 @@ TEST(GpuContextGpu, TheWarmUpReplayedOnAResumeResolvesEveryEntryAsBefore){
             ShaderPool::setAsyncCompilation(async);
             ShaderWarmup::end();
             ShaderWarmup::clear();
+            // the low-memory warning below: its count and what it takes off the textures
+            Device::resetSession();
         }
     } restore;
     // one runtime compile a frame on the main thread: the replay waits for its later entries

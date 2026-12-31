@@ -212,15 +212,22 @@ static lua_Number l_realclock (void) {
 static pthread_once_t clockonce = PTHREAD_ONCE_INIT;
 static struct timespec clockstart;
 
+/* CLOCK_MONOTONIC stops while a Linux or Android device sleeps; Apple's does not */
+#if defined(__linux__)
+#define l_clockid	CLOCK_BOOTTIME
+#else
+#define l_clockid	CLOCK_MONOTONIC
+#endif
+
 static void startclock (void) {
-  clock_gettime(CLOCK_MONOTONIC, &clockstart);
+  clock_gettime(l_clockid, &clockstart);
 }
 
 #define l_startclock()	pthread_once(&clockonce, startclock)
 
 static lua_Number l_realclock (void) {
   struct timespec now;
-  clock_gettime(CLOCK_MONOTONIC, &now);
+  clock_gettime(l_clockid, &now);
   return (lua_Number)(now.tv_sec - clockstart.tv_sec) +
          (lua_Number)(now.tv_nsec - clockstart.tv_nsec) / (lua_Number)1e9;
 }

@@ -36,6 +36,9 @@
 #include "pixelart/aseprite/AsepriteEditorHooks.h"
 #include "pixelart/aseprite/AsepriteLocator.h"
 #include "Backend.h"
+#include "util/UIProbe.h"
+#include "ShaderCostSetupDialog.h"
+#include "shadercost/ShaderCostService.h"
 
 #include <algorithm>
 #include <cmath>
@@ -181,6 +184,10 @@ namespace {
     }
 }
 
+EditorSettingsWindow::EditorSettingsWindow(): m_shaderCostSetup(std::make_unique<ShaderCostSetupDialog>()) {}
+
+EditorSettingsWindow::~EditorSettingsWindow() = default;
+
 void EditorSettingsWindow::open(Project* project) {
     m_isOpen = true;
     m_project = project;
@@ -209,7 +216,7 @@ void EditorSettingsWindow::open(Project* project) {
     m_ffmpegOverride = AppSettings::getFfmpegPath();
     refreshFfmpegStatus();
     m_toolPaths.clear();
-    for (const char* tool : {"androidSdk", "jdk", "gradle", "linuxCompiler", "adb", "steamcmd", "rcodesign", "signtool", "osslsigncode", pixelart::aseprite::kAsepriteToolKey})
+    for (const char* tool : {"androidSdk", "jdk", "gradle", "linuxCompiler", "adb", "steamcmd", "rcodesign", "signtool", "osslsigncode", "malioc", pixelart::aseprite::kAsepriteToolKey})
         m_toolPaths[tool] = AppSettings::getExternalToolPath(tool);
     refreshPlayerRuntimes();
     m_editorVSyncEnabled = AppSettings::getEditorVSyncEnabled();
@@ -321,6 +328,7 @@ void EditorSettingsWindow::show() {
         } else {
             EditorModal::message("The editor's preferences; focus_window page opens a page, and the settings tools change them without this window.");
             drawSettings();
+            m_shaderCostSetup->show();
         }
         ImGui::EndPopup();
     }
@@ -922,7 +930,62 @@ void EditorSettingsWindow::drawExternalToolsSettings() {
         drawShippingSettings();
         sectionRow("Aseprite");
         drawAsepriteSettings();
+        sectionRow("Mali Offline Compiler");
+        drawMaliocSettings();
     });
+}
+
+// S108 R20: Arm's shader compiler, which the user installs. Looked for once while the row shows, off the main thread
+void EditorSettingsWindow::drawMaliocSettings() {
+    if (!settingsui::beginRow("preferences.malioc_path")) return;
+    std::string& value = m_toolPaths["malioc"];
+    if (prefsBeginSettingsRow("Mali Offline Compiler", "Arm's compiler that shows what a shader costs on Mali phone GPUs: malioc or its folder. Empty: "
+                              "JASPER_MALIOC, then Arm Performance Studio's usual folders and PATH. Set Up... explains how to get it.", !value.empty())) {
+        value.clear();
+    }
+    shadercost::ShaderCostService& service = shadercost::ShaderCostService::get();
+    shadercost::ToolSearch search = shadercost::ShaderCostService::searchFor(m_project);
+    search.preferencePath = value;
+    service.look(search);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float buttons = ImGui::CalcTextSize("Browse...").x + ImGui::CalcTextSize("Detect").x + ImGui::CalcTextSize("Set Up...").x +
+                          style.FramePadding.x * 6.0f + style.ItemSpacing.x * 3.0f;
+    ImGui::SetNextItemWidth(std::max(Theme::dpi(80.0f), ImGui::GetContentRegionAvail().x - buttons));
+    char buffer[1024];
+    std::snprintf(buffer, sizeof(buffer), "%s", value.c_str());
+    if (ImGui::InputTextWithHint("##MaliocPath", "<Auto-detect>", buffer, sizeof(buffer))) value = buffer;
+    ImGui::SameLine();
+    if (ImGui::Button("Browse...##malioc")) {
+        const std::string start = value.empty() ? std::string() : FileUtils::pathToUtf8(FileUtils::pathFromUtf8(value).parent_path());
+        const std::string selected = FileDialogs::openFileDialog(start, FILE_DIALOG_ALL, false);
+        if (!selected.empty()) value = selected;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Detect##malioc")) service.look(search, true);
+    ImGui::SetItemTooltip("Looks for Mali Offline Compiler again (after installing it, or moving it)");
+    ImGui::SameLine();
+    if (ImGui::Button("Set Up...##malioc")) m_shaderCostSetup->open(m_project, value, [this](const std::string& path) { m_toolPaths["malioc"] = path; });
+    ImGui::SetItemTooltip("How to get it from Arm and install it here, and a check that it works");
+    UIProbe::item("preferences.malioc_path.set_up");
+
+    const std::shared_ptr<const shadercost::ShaderCostStatus> status = service.status();
+    using State = shadercost::ShaderCostStatus::State;
+    if (status->state == State::Unknown || (service.looking() && status->search.preferencePath != value)) {
+        ImGui::TextDisabled("Detecting...");
+        return;
+    }
+    ImGui::PushTextWrapPos(0.0f);
+    if (status->state == State::Ready) {
+        ImGui::TextDisabled("Detected: %s", status->detection.install->version.c_str());
+        ImGui::SetItemTooltip("%s", FileUtils::pathToUtf8(status->detection.install->executable).c_str());
+    }
+    const std::string problem = status->state == State::Ready ? status->detection.preferenceProblem : status->setup.message;
+    if (!problem.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::WarningText);
+        ImGui::Text("%s.", problem.c_str());
+        ImGui::PopStyleColor();
+    }
+    ImGui::PopTextWrapPos();
 }
 
 // S44 R32, §6.8: the Aseprite that Open in Aseprite starts. Detection runs on the locator's
