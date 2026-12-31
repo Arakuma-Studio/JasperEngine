@@ -9,6 +9,7 @@
 #include "diag/HangWatchdog.h"
 #include "diag/detail/CrashState.h"
 #include "diag/UserReport.h"
+#include "io/AtomicFile.h"
 #include "support/AsyncReceipts.h"
 #include "jobs/JobSystem.h"
 #include "AllocationCounter.h"
@@ -20,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <future>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -34,7 +36,6 @@
 #else
     #include <cerrno>
     #include <csignal>
-    #include <future>
     #include <spawn.h>
     #include <sys/wait.h>
     #include <unistd.h>
@@ -200,6 +201,33 @@ TEST(CrashHook, DeclinedReportStaysPending) {
     EXPECT_FALSE(dir.exists("reports/" + sessionId(1) + "/handled"));
 }
 
+// A hook written before the ANR reports uploads whatever it is given: the system's trace of every
+// thread must not be among it unasked
+TEST(CrashHook, AnrReportsOnlyWhenAskedFor) {
+    TempDir dir;
+    const std::string id = sessionId(1) + "-anr";
+    fakeReport(dir, id, "anr.txt");
+    ASSERT_EQ(runCrashTest({"--mode", "hook", "--out", dir.str()}), 0);
+    EXPECT_FALSE(dir.exists("hook-calls.txt")) << dir.read("hook-calls.txt");
+    EXPECT_FALSE(dir.exists("reports/" + id + "/handled"));
+
+    // asked for: the one there, then the one the system's records give after the start, each once
+    ASSERT_EQ(runCrashTest({"--mode", "hook", "--anr", "--out", dir.str()}), 0);
+    ASSERT_EQ(runCrashTest({"--mode", "hook", "--anr", "--out", dir.str()}), 0);
+    EXPECT_EQ(lines(dir.read("hook-calls.txt")), (std::vector<std::string>{id + " anr", "20261230T100000Z-4242-anr anr"}));
+}
+
+// The trace is written before anr.txt: a start that ended between the two leaves this folder
+TEST(CrashHook, AHalfStoredAnrReportIsNotOffered) {
+    TempDir dir;
+    const std::string id = sessionId(1) + "-anr";
+    fakeReport(dir, id, "anr-trace.txt");
+    ASSERT_EQ(runCrashTest({"--mode", "hook", "--out", dir.str()}), 0);
+    EXPECT_FALSE(dir.exists("hook-calls.txt")) << dir.read("hook-calls.txt");
+    EXPECT_TRUE(crash::listReportsIn(dir.path() / "reports").empty());
+    EXPECT_FALSE(crash::readReport(dir.path() / "reports" / id));
+}
+
 TEST(CrashSession, CleanExitLeavesNothing) {
     TempDir dir;
     ASSERT_EQ(runCrashTest({"--mode", "session", "--out", dir.str()}), 0);
@@ -225,6 +253,86 @@ TEST(CrashSession, AbandonedSessionIsAbnormalExit) {
     EXPECT_FALSE(dir.exists("sessions/" + id.substr(id.find('-') + 1) + ".json")) << "the stale marker is consumed";
 }
 
+TEST(CrashSession, ANumberTakenByAnotherProcessDoesNotHideASession) {
+    TempDir dir;
+    // this process has the number, but did not write the marker; it did write the second one
+    const std::string pid = std::to_string(io::currentProcessId());
+    const std::string marker = "sessions/" + pid + ".json";
+    auto text = [&](const std::string& start) {
+        return "{\"pid\": " + pid + ", \"pid_start\": \"" + start + "\", \"session\": \"" + sessionId(1) + "\"}\n";
+    };
+    dir.write(marker, text("another start"));
+    ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+    std::vector<std::string> report = lines(dir.read("reports.txt"));
+    ASSERT_EQ(report.size(), 3u) << dir.read("reports.txt");
+    EXPECT_EQ(report[0], "abnormal 1");
+    EXPECT_EQ(report[2], sessionId(1) + " abnormal_exit 0");
+    EXPECT_FALSE(dir.exists(marker));
+
+    fs::remove_all(dir.path() / "reports");
+    dir.write(marker, text(io::processStartId(io::currentProcessId())));
+    ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+    report = lines(dir.read("reports.txt"));
+    EXPECT_EQ(report.size(), 2u) << "a running instance has not ended: " << dir.read("reports.txt");
+    EXPECT_TRUE(dir.exists(marker));
+}
+
+TEST(CrashSession, ASessionFoundLateSurvivesTheStartThatFindsIt) {
+    TempDir dir;
+    for (int day = 2; day <= 9; day++) fakeReport(dir, sessionId(day));
+    dir.write("sessions/2147483000.json", "{\"pid\": 2147483000, \"session\": \"" + sessionId(1) + "\"}\n");
+    ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+    EXPECT_TRUE(dir.exists("reports/" + sessionId(1) + "/session.json")) << "its date is old, but nobody has seen it";
+    EXPECT_FALSE(dir.exists("reports/" + sessionId(2))) << "the limit holds for the others";
+    ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+    EXPECT_FALSE(dir.exists("reports/" + sessionId(1)));
+}
+
+// The marker of a later engine run of a process (Android, the activity made again) holds that process's
+// start as the first run's does: another instance that starts meanwhile leaves it alone
+TEST(CrashSession, ALaterRunIsNotTakenForAnotherProcess) {
+    TempDir dir;
+    auto later = std::async(std::launch::async, [&] {
+        return runCrashTest({"--mode", "session", "--runs", "2", "--hold", "--out", dir.str()});
+    });
+    while (!dir.exists("held.txt") && later.wait_for(std::chrono::milliseconds(5)) != std::future_status::ready) {}
+    const std::string pid = dir.read("held.txt");
+    const std::string marker = "sessions/" + pid + ".json";
+    const std::string start = io::processStartId(std::atoll(pid.c_str()));
+    EXPECT_FALSE(start.empty());
+    EXPECT_NE(dir.read(marker).find("\"pid_start\": \"" + start + "\""), std::string::npos) << dir.read(marker);
+    EXPECT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+    EXPECT_EQ(lines(dir.read("reports.txt")), (std::vector<std::string>{"abnormal 0", "last -"}));
+    EXPECT_TRUE(dir.exists(marker));
+    dir.write("release.txt", "");
+    EXPECT_EQ(later.get(), 0);
+    EXPECT_FALSE(dir.exists(marker)) << "the later run ended cleanly";
+}
+
+// Android runs the engine again in the same process when the activity is made again. A kill in a later
+// run is one report to the next start, and none to the start after it
+TEST(CrashSession, AnAbandonedLaterRunIsOneAbnormalExit) {
+    for (const char* runs : {"2", "3"}) {
+        SCOPED_TRACE(runs);
+        TempDir dir;
+        ASSERT_EQ(runCrashTest({"--mode", "session", "--runs", runs, "--abandon", "--out", dir.str()}), 3);
+        ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+        const std::vector<std::string> report = lines(dir.read("reports.txt"));
+        ASSERT_EQ(report.size(), 3u) << dir.read("reports.txt");
+        EXPECT_EQ(report[0], "abnormal 1");
+        EXPECT_EQ(report[2], report[1].substr(5) + " abnormal_exit 0");
+        ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+        EXPECT_EQ(lines(dir.read("reports.txt")), (std::vector<std::string>{"abnormal 0", "last -", report[2]}));
+    }
+}
+
+TEST(CrashSession, CleanLaterRunsLeaveNothing) {
+    TempDir dir;
+    ASSERT_EQ(runCrashTest({"--mode", "session", "--runs", "3", "--out", dir.str()}), 0);
+    ASSERT_EQ(runCrashTest({"--mode", "list", "--out", dir.str()}), 0);
+    EXPECT_EQ(lines(dir.read("reports.txt")), (std::vector<std::string>{"abnormal 0", "last -"}));
+}
+
 TEST(CrashSession, RelativeRootBecomesAbsolute) {
     TempDir dir;
     // the child runs in this process's working directory: name the root relative to it
@@ -245,6 +353,15 @@ TEST(CrashRing, LogTailKeepsTheLastLines) {
     EXPECT_NE(ring.find("ring line 300\n"), std::string::npos);
     EXPECT_NE(ring.find("crash test mode ring"), std::string::npos);
     EXPECT_NE(ring.find("INFO "), std::string::npos) << "each line carries its level";
+}
+
+TEST(CrashRing, LogTailHasALaterRunsLines) {
+    TempDir dir;
+    ASSERT_EQ(runCrashTest({"--mode", "ring", "--runs", "3", "--out", dir.str()}), 0);
+    const std::string ring = dir.read("ring.txt");
+    EXPECT_NE(ring.find("crash test mode ring"), std::string::npos) << ring;
+    EXPECT_NE(ring.find("ring line 300\n"), std::string::npos) << ring;
+    EXPECT_EQ(ring.find("ring line 300\n"), ring.rfind("ring line 300\n")) << "each line once";
 }
 
 TEST(CrashHang, WatchdogWritesAHangReportIntoTheSession) {
@@ -535,6 +652,92 @@ TEST(CrashReportTime, UtcIsFormattedByHand) {
         const size_t n = crash::detail::appendUtcMillis(text, sizeof(text), 0, ms);
         EXPECT_EQ(std::string(text, n), expected) << ms;
     }
+}
+
+// The line an Android crash logs first (its abort message, Play Console's headline). That the fatal
+// path writes it, once and with a fault's address, is engine/tests/crash/test_crash.py
+TEST(CrashHeadline, SaysTheCrashInOneLine) {
+    const auto format = [](const crash::detail::HeadlineFacts& facts, size_t capacity = crash::detail::kHeadlineBytes) {
+        std::string text(capacity, '\0');
+        text.resize(crash::detail::formatHeadline(text.data(), capacity, facts));
+        return text;
+    };
+    crash::detail::HeadlineFacts facts;
+    facts.reason = "SIGSEGV (invalid memory access)";
+    facts.hasAddress = true;
+    facts.address = 0x10;
+    facts.thread = "Render";
+    facts.uptimeMs = 12345;
+    facts.frame = 345;
+    facts.gpu = "Example GPU 1, OpenGL ES 3.2 driver 1.0";
+    facts.shadersPending = 3;
+    facts.shadersReady = 57;
+    EXPECT_EQ(format(facts), "SIGSEGV (invalid memory access) at 0x10, thread Render, up 12.3 s, frame 345, "
+                             "shaders 3 pending 57 ready, Example GPU 1, OpenGL ES 3.2 driver 1.0");
+
+    // a start that never got a renderer; an unnamed thread; abort() has no address
+    crash::detail::HeadlineFacts early;
+    early.reason = "SIGABRT (abort)";
+    EXPECT_EQ(format(early), "SIGABRT (abort), thread unknown, up 0.0 s, frame 0, renderer not started");
+
+    // an exception's text: one line, and the facts after it stay
+    const std::string what = "unhandled exception: one\ntwo" + std::string(2000, 'x');
+    facts.reason = what.c_str();
+    facts.hasAddress = false;
+    const std::string longLine = format(facts);
+    EXPECT_EQ(longLine.find("unhandled exception: one twoxxx"), 0u);
+    EXPECT_EQ(longLine.find('\n'), std::string::npos);
+    EXPECT_NE(longLine.find("xxx, thread Render, up 12.3 s, frame 345, shaders 3 pending"), std::string::npos) << longLine;
+
+    // never past its buffer
+    EXPECT_EQ(format(facts, 16), "unhandled excep");
+}
+
+TEST(CrashHeadline, NamesAnExceptionsType) {
+    const auto named = [](const char* mangled) {
+        char text[64];
+        text[crash::detail::appendTypeName(text, sizeof(text), 0, mangled)] = 0;
+        return std::string(text);
+    };
+    EXPECT_EQ(named("St13runtime_error"), "std::runtime_error");
+    EXPECT_EQ(named("9SaveError"), "SaveError");
+    EXPECT_EQ(named("N4game9SaveErrorE"), "game::SaveError");
+    EXPECT_EQ(named("NSt6__ndk112system_errorE"), "std::__ndk1::system_error");
+    // what it does not read stays as it is
+    for (const char* other : {"", "i", "PKc", "99Save", "N4game9SaveError", "N4game4SaveIiEE", "4Save4Load", "0"}) {
+        EXPECT_EQ(named(other), other);
+    }
+    EXPECT_EQ(named(("N4game200" + std::string(200, 'x') + "E").c_str()), "game::" + std::string(57, 'x'));
+}
+
+#if !defined(_WIN32)
+// Android's C++ runtime sets an abort message of its own in the handler that ours calls, and the first one stays
+TEST(CrashHeadline, AnUncaughtExceptionHasItsMessageBeforeTheEarlierHandlerRuns) {
+    TempDir dir;
+    EXPECT_NE(runCrashTest({"--mode", "throw", "--out", dir.str()}), 0);
+    const std::vector<std::string> said = lines(dir.read("abort-message.txt"));
+    ASSERT_EQ(said.size(), 2u) << dir.read("abort-message.txt");
+    EXPECT_EQ(said[0].find("uncaught std::runtime_error: disk full, thread Save worker, up "), 0u) << said[0];
+    EXPECT_NE(said[0].find(" s, frame 1234, shaders 3 pending 57 ready, Test GPU 650, OpenGL ES 3.2 driver 1.0"), std::string::npos) << said[0];
+    EXPECT_EQ(said[1], "the game's handler");
+    // the report's reason stays as it was
+    const std::vector<crash::ReportInfo> reports = crash::listReportsIn(dir.path() / "reports");
+    ASSERT_EQ(reports.size(), 1u);
+    EXPECT_EQ(reports[0].kind, "crash");
+    EXPECT_EQ(reports[0].reason, "unhandled exception: disk full");
+}
+#endif
+
+TEST(CrashHeadline, KeepsTheGpuNameWhenTheDriverIsLong) {
+    crash::detail::CrashState& s = crash::detail::state();
+    crash::setGpu("Example GPU 2", "OpenGL ES 3.2 driver 2.0." + std::string(300, 'f'));
+    const std::string text = s.gpu.value;
+    EXPECT_EQ(text.find("Example GPU 2, OpenGL ES 3.2 driver 2.0.fff"), 0u) << text;
+    EXPECT_EQ(text.size(), sizeof(s.gpu.value) - 1);
+    crash::setGpu(std::string(300, 'n'), "driver");
+    EXPECT_EQ(std::string(s.gpu.value), std::string(56, 'n') + ", driver");
+    crash::setGpu("", "");
+    EXPECT_STREQ(s.gpu.value, "");
 }
 
 TEST(CrashReportTime, TheNormalContextLinesCarryTheFrame) {

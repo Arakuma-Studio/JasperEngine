@@ -9,6 +9,7 @@
 #include "component/TilemapLayerComponent.h"
 #include "component/SpriteBatchComponent.h"
 #include "sprite/SpriteSkinning.h"
+#include "camera/FieldOfView.h"
 #include "component/CameraComponent.h"
 #if JASPERENGINE_VOXEL
 #include "subsystem/VoxelSystem.h"
@@ -240,6 +241,36 @@ namespace {
         if (properties & shaderPropertyBit(24))
             return sizeof(float) * 8;
         return sizeof(float) * 4;
+    }
+
+    // u_vs_terrainParams: the component's floats from eyePos on, as many as the shader declares (a
+    // fork made before heightRead has the first 8)
+    void applyTerrainParams(ObjectRender& render, int slot, TerrainComponent& terrain, ShaderData& shader){
+        constexpr unsigned int size = sizeof(float) * 12;
+        assert(&terrain.heightRead.x - &terrain.eyePos.x == 8 && "one block of floats");
+        unsigned int declared = 0;
+        shader.getUniformBlockMembers("u_vs_terrainParams", declared);
+        render.applyUniformBlock(slot, declared > 0 ? std::min(size, declared) : size, &terrain.eyePos);
+    }
+
+    // The height map in a terrain shader's slot. Where the device cannot filter it, the shader reads
+    // its texels unfiltered: an exact format, and a sampler that asks for no filter (emptyWhite's)
+    // whatever the texture's own is
+    void bindTerrainHeights(ObjectRender& render, std::pair<int, int> slot, TextureRender* heights, TextureRender& nearest){
+        if (SystemRender::getFeatures().unfilteredHeights)
+            render.addTexture(slot, ShaderStageType::VERTEX, heights, &nearest);
+        else
+            render.addTexture(slot, ShaderStageType::VERTEX, heights);
+    }
+
+    void applyTerrainHeightRead(TerrainComponent& terrain){
+        const bool unfiltered = SystemRender::getFeatures().unfilteredHeights;
+        terrain.heightRead.x = unfiltered ? 1.0f : 0.0f;
+        if (!unfiltered || terrain.heightMap.isFramebuffer())
+            return;
+        // (a render target keeps its filter for its other readers; its formats all filter)
+        if (terrain.heightMap.getMinFilter() != TextureFilter::NEAREST) terrain.heightMap.setMinFilter(TextureFilter::NEAREST);
+        if (terrain.heightMap.getMagFilter() != TextureFilter::NEAREST) terrain.heightMap.setMagFilter(TextureFilter::NEAREST);
     }
 
 #if JASPERENGINE_DRAW_RANGE_CHECK
@@ -514,7 +545,7 @@ namespace {
             if (camera.type == CameraType::CAMERA_PERSPECTIVE){
                 const Vector3 forward = cameraRotation * Vector3(0.0f, 0.0f, -1.0f);
                 const float depth = std::max(1e-4f, (worldPosition - cameraPosition).dotProduct(forward));
-                viewport = depth * 2.0f * std::tan(camera.yfov * 0.5f);
+                viewport = depth * 2.0f * std::tan(viewVerticalFov(camera) * 0.5f);
             }else{
                 viewport = std::fabs(camera.topClip - camera.bottomClip);
             }
@@ -7861,6 +7892,7 @@ bool RenderSystem::loadTerrainTextures(Entity entity, TerrainComponent& terrain,
     std::pair<int, int> slotTex(-1, -1);
 
     MeshSystem::applyTerrainMapSettings(terrain);
+    applyTerrainHeightRead(terrain);
 
     textureRender = terrain.heightMap.getRender(&emptyWhite);
     slotTex = shaderData.getTextureIndex(TextureShaderType::HEIGHTMAP);
@@ -7868,7 +7900,7 @@ bool RenderSystem::loadTerrainTextures(Entity entity, TerrainComponent& terrain,
         if (!textureRender->isCreated()){
             return false;
         }
-        render.addTexture(slotTex, ShaderStageType::VERTEX, textureRender);
+        bindTerrainHeights(render, slotTex, textureRender, emptyWhite);
     }else{
         render.addTexture(slotTex, ShaderStageType::VERTEX, &emptyWhite);
     }
@@ -7913,12 +7945,13 @@ bool RenderSystem::loadTerrainHeightTexture(TerrainComponent& terrain, ObjectRen
         return true;
     }
 
+    applyTerrainHeightRead(terrain);
     TextureRender* textureRender = terrain.heightMap.getRender(&emptyWhite);
     if (!textureRender || !textureRender->isCreated()){
         return false;
     }
 
-    render.addTexture(slotTex, ShaderStageType::VERTEX, textureRender);
+    bindTerrainHeights(render, slotTex, textureRender, emptyWhite);
     return loadTerrainHoleTexture(terrain, render, shaderData);
 }
 
@@ -11767,7 +11800,7 @@ RenderSystem::LodView RenderSystem::computeLodView(const CameraComponent& camera
     view.fadeDuration = scene->getMeshLodCrossFadeDuration();
     view.origin = cameraTransform.worldPosition;
     if (camera.type == CameraType::CAMERA_PERSPECTIVE){
-        view.perUnit = 2.0f * std::tan(camera.yfov * 0.5f) / viewHeight;
+        view.perUnit = 2.0f * std::tan(viewVerticalFov(camera) * 0.5f) / viewHeight;
     }else{
         view.constant = std::abs(camera.topClip - camera.bottomClip) / viewHeight;
     }
@@ -13507,7 +13540,7 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
                 terrain->eyePos = terrainNodes->nodesEyePos;
                 // (a World's block is wider and per draw item: drawTerrainWorldItems)
                 if (!terrain->world)
-                    render.applyUniformBlock(mesh.submeshes[i].slotVSTerrain, sizeof(float) * 8, &(terrain->eyePos));
+                    applyTerrainParams(render, mesh.submeshes[i].slotVSTerrain, *terrain, mesh.submeshes[i].shader->shaderData);
                 applyTerrainLayersUniform(render, mesh.submeshes[i].slotFSTerrainLayers, entity, *terrain, mesh.submeshes[i].shader->shaderData);
                 applyTerrainMacroVertexUniform(render, mesh.submeshes[i].slotVSTerrainMacro, *terrain);
             }
@@ -13763,7 +13796,7 @@ bool RenderSystem::drawMeshDepth(Entity entity, MeshComponent& mesh, Transform& 
                 // shadow depth renders the view camera's selection, or the slot's own (from its eye)
                 terrain->eyePos = ownTerrainCut ? passShadowTerrain->eye : terrainNodes->nodesEyePos;
                 if (!terrain->world)
-                    depthRender.applyUniformBlock(mesh.submeshes[i].slotVSDepthTerrain, sizeof(float) * 8, &(terrain->eyePos));
+                    applyTerrainParams(depthRender, mesh.submeshes[i].slotVSDepthTerrain, *terrain, mesh.submeshes[i].depthShader->shaderData);
             }
 
             if (terrain && terrain->world){
@@ -15423,7 +15456,7 @@ void RenderSystem::drawMeshGBuffer(GBufferDraw& record, const float cameraFar, c
         if (terrain){
             terrain->eyePos = terrainNodes->nodesEyePos;
             if (!terrain->world)
-                gbufferRender.applyUniformBlock(mesh.submeshes[i].slotVSGBufferTerrain, sizeof(float) * 8, &(terrain->eyePos));
+                applyTerrainParams(gbufferRender, mesh.submeshes[i].slotVSGBufferTerrain, *terrain, mesh.submeshes[i].gbufferShader->shaderData);
             applyTerrainLayersUniform(gbufferRender, mesh.submeshes[i].slotFSGBufferTerrainLayers, entity, *terrain, mesh.submeshes[i].gbufferShader->shaderData);
             instanceCount = terrainNodes->nodesbuffer[i].getCount();
             gbufferRender.replaceVertexBuffer(terrain->views[0].nodesbuffer[i].getRender(), terrainNodes->nodesbuffer[i].getRender());
@@ -17963,7 +17996,7 @@ float RenderSystem::computePointsScale(const CameraComponent& camera, float view
     }
 
     if (camera.type == CameraType::CAMERA_PERSPECTIVE){
-        float tanHalfFov = tanf(camera.yfov * 0.5f);
+        float tanHalfFov = tanf(viewVerticalFov(camera) * 0.5f);
         if (tanHalfFov <= 0.0f){
             return 1.0f;
         }
@@ -18659,7 +18692,7 @@ void RenderSystem::composeCameraMatrices(const CameraComponent& camera, const Tr
         out.projection = Matrix4::orthoMatrix(leftClip, rightClip, bottomClip, topClip, camera.nearClip, camera.farClip);
     }else if (camera.type == CameraType::CAMERA_PERSPECTIVE){
         const Vector2 nearFar = getCameraNearFar(camera);
-        out.projection = Matrix4::perspectiveMatrix(camera.yfov, camera.aspect, nearFar.x, nearFar.y);
+        out.projection = Matrix4::perspectiveMatrix(viewVerticalFov(camera), camera.aspect, nearFar.x, nearFar.y);
     }else{
         out.projection = camera.projectionMatrix;
     }
@@ -18795,7 +18828,7 @@ RenderSystem::ReflectionViewer RenderSystem::ReflectionViewer::of(const CameraCo
     // the eye in world space, from the view matrix (whatever the camera's transform holds)
     viewer.eye = camera.viewMatrix.inverse() * Vector3(0.0f, 0.0f, 0.0f);
     viewer.type = camera.type;
-    viewer.yfov = camera.yfov;
+    viewer.yfov = viewVerticalFov(camera);
     viewer.aspect = camera.aspect;
     viewer.nearClip = camera.nearClip;
     viewer.farClip = camera.farClip;
@@ -19482,6 +19515,7 @@ void RenderSystem::updateTerrain(TerrainComponent& terrain, const Transform& tra
         }
 
         view.needUpdateNodesBuffer = true;
+        if (&view == &terrain.views[0]) terrain.needUpdateNodes = false;
 
         view.nodesEyePos = Vector3(cameraTransform.worldPosition.x, cameraTransform.worldPosition.y, cameraTransform.worldPosition.z);
     }
@@ -19647,6 +19681,11 @@ void RenderSystem::updateCameraSizeForCanvas(Entity entity, float canvasWidth, f
                 camera.needUpdate = true;
             }
         }
+
+        // the canvas the project is designed for can change while the camera's aspect stays
+        if (camera.fovAxis != FieldOfViewAxis::VERTICAL && camera.type == CameraType::CAMERA_PERSPECTIVE &&
+            std::fabs(camera.projectionMatrix[1][1] * std::tan(viewVerticalFov(camera) * 0.5f) - 1.0f) > 1e-5f)
+            camera.needUpdate = true;
     }
 }
 
@@ -22879,6 +22918,11 @@ void RenderSystem::update(double dt){
 
         if (mainCamera.needUpdate || transform.needUpdate){
             updateViewDependents(i, entity, signature, transform, mainCamera, mainCameraTransform);
+        }else if (signature.test(scene->getComponentId<TerrainComponent>())){
+            // ground an edit raised into the view of a still camera was culled at its old height
+            TerrainComponent& terrain = scene->getComponent<TerrainComponent>(entity);
+            if (terrain.needUpdateNodes)
+                updateTerrain(terrain, transform, mainCamera, mainCameraTransform, terrain.views[0]);
         }
 
         if (transform.needUpdate){

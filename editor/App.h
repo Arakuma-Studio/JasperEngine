@@ -91,6 +91,7 @@ namespace jasperengine::editor{
     class ApplyPaletteDialog;
     class PaletteWindow;
     class PixelArtCheckWindow;
+    class DevicePreviewWindow;
     class SceneCheckWindow;
     class PixelArtCleanupWindow;
     namespace tilemap {
@@ -211,9 +212,10 @@ namespace jasperengine::editor{
         float footerDeltaMs = 0.0f;
 
         bool benchmarkEnabled = false;
-        // quitWithoutPrompts by a stop signal left unsaved changes: their backups outlive the session
+        // the editor ends without having asked about its unsaved changes: their backups outlive the session
         bool keepSessionBackups = false;
-        // whoever sent the signal waits for the end: no cook that can take long (endProjectSession)
+        // whoever sent the signal waits for the end, and an editor that lost its graphics device
+        // cannot show it works: no cook that can take long (endProjectSession)
         bool stoppedBySignal = false;
         std::vector<float> frameTimes;
         bool benchmarkExit = false;
@@ -327,6 +329,7 @@ namespace jasperengine::editor{
         PaletteWindow* paletteWindow = nullptr;
         PixelArtCheckWindow* pixelArtCheckWindow = nullptr;
         SceneCheckWindow* sceneCheckWindow = nullptr;
+        DevicePreviewWindow* devicePreviewWindow = nullptr;
         PixelArtCleanupWindow* pixelArtCleanupWindow = nullptr;
         tilemap::TilePaletteWindow* tilePaletteWindow = nullptr;
         tilemap::TilesetEditorWindow* tilesetEditorWindow = nullptr;
@@ -569,6 +572,8 @@ namespace jasperengine::editor{
         void showCrashNotice();
         // "JasperEngine nightly-YYYYMMDD is available" under the menu bar (util/UpdateCheck.h)
         void showUpdateNotice();
+        // What changed for a project an older editor saved, under the menu bar (ProjectNotices.h)
+        void showProjectNotice();
         // "The editor was not responding for 7.4 s (...)" above the footer for 8 s
         void showHangToast();
         void buildDockspace(bool resetLayout = false);
@@ -702,6 +707,7 @@ namespace jasperengine::editor{
         void requestProjectChange(std::function<void()> change) override;
         void playStarting(uint32_t sceneId) override;
         void applyPlayViewSize() override;
+        DeviceSimulation getDeviceSimulation() const override;
 
         void handleExternalDrop(const std::vector<std::string>& paths);
         void handleExternalDragEnter();
@@ -867,6 +873,9 @@ namespace jasperengine::editor{
         PaletteWindow* getPaletteWindow() const { return paletteWindow; }
         PixelArtCheckWindow* getPixelArtCheckWindow() const { return pixelArtCheckWindow; }
         SceneCheckWindow* getSceneCheckWindow() const { return sceneCheckWindow; }
+        DevicePreviewWindow* getDevicePreviewWindow() const { return devicePreviewWindow; }
+        // Project Settings or Preferences at a setting's page, scrolled to its row; false: no such key
+        bool showSetting(const std::string& key);
         PixelArtCleanupWindow* getPixelArtCleanupWindow() const { return pixelArtCleanupWindow; }
         tilemap::TilePaletteWindow* getTilePaletteWindow() const { return tilePaletteWindow; }
         tilemap::TilesetEditorWindow* getTilesetEditorWindow() const { return tilesetEditorWindow; }
@@ -907,8 +916,19 @@ namespace jasperengine::editor{
         // MCP busy policy: an export started in the Build Settings window is running
         bool isExportRunning() const { return exportWindow.isExporting(); }
         // MCP stdio client gone, or a stop signal: close without save prompts, reporting unsaved
-        // changes on stderr; keepBackupsOfUnsaved leaves their auto-saved copies for the next open
-        void quitWithoutPrompts(const std::string& reason, bool keepBackupsOfUnsaved = false);
+        // changes on stderr and leaves them backed up for the next open (backUpUnsavedWork). bySignal:
+        // SIGTERM and the like, with little time left
+        void quitWithoutPrompts(const std::string& reason, bool bySignal = false);
+        // The editor cannot draw any more and closes (EditorFrame): what is not saved is backed up
+        // first, for the next start, and a message says what happened
+        void graphicsDeviceLost(const std::string& reason);
+        // The system ends the user's session (Windows: log off, shut down, restart) and the process
+        // with it, as soon as this returns: what is not saved is backed up
+        void systemSessionEnds();
+        // Project::backUpUnsavedWork and the Code Editor's files; the session's backups stay
+        Project::UnsavedWork backUpUnsavedWork();
+        // What to tell the user of it
+        static std::string unsavedWorkText(const Project::UnsavedWork& work);
     };
 
 }

@@ -20,8 +20,8 @@
 
 #include "Engine.h"
 #include "util/FrameLimiter.h"
+#include "util/PlatformRules.h"
 
-#include <cmath>
 #include <cstdio>
 
 #ifndef CREATE_WAITABLE_TIMER_HIGH_RESOLUTION
@@ -30,6 +30,7 @@
 
 #include "PlatformConfig.h"
 #include "player/RunControl.h"
+#include "player/StartError.h"
 #include "stb_image.h"
 
 #include <vector>
@@ -248,7 +249,7 @@ void endFrame() {
 bool createContext() {
     deviceContext = GetDC(WindowWin::handle());
     if (!deviceContext) {
-        std::fprintf(stderr, "Error: Could not acquire the OpenGL device context.\n");
+        player::StartError::addf("Error: Could not acquire the OpenGL device context.");
         return false;
     }
 
@@ -265,19 +266,19 @@ bool createContext() {
     chosenDescriptor = descriptor;
     chosenPixelFormat = pixelFormat;
     if (!pixelFormat || !SetPixelFormat(deviceContext, pixelFormat, &descriptor)) {
-        std::fprintf(stderr, "Error: No OpenGL pixel format available.\n");
+        player::StartError::addf("Error: No OpenGL pixel format available.");
         return false;
     }
 
     // wglCreateContextAttribsARB is only reachable through a current context
     HGLRC legacy = wglCreateContext(deviceContext);
     if (!legacy) {
-        std::fprintf(stderr, "Error: Could not create an OpenGL context.\n");
+        player::StartError::addf("Error: Could not create an OpenGL context.");
         return false;
     }
     if (!wglMakeCurrent(deviceContext, legacy)) {
         wglDeleteContext(legacy);
-        std::fprintf(stderr, "Error: Could not activate the OpenGL context.\n");
+        player::StartError::addf("Error: Could not activate the OpenGL context.");
         return false;
     }
 
@@ -290,11 +291,11 @@ bool createContext() {
     wglDeleteContext(legacy);
 
     if (!glContext) {
-        std::fprintf(stderr, "Error: Could not create an OpenGL 4.1 core context.\n");
+        player::StartError::addf("Error: Could not create an OpenGL 4.1 core context.");
         return false;
     }
     if (!wglMakeCurrent(deviceContext, glContext)) {
-        std::fprintf(stderr, "Error: Could not activate the OpenGL 4.1 context.\n");
+        player::StartError::addf("Error: Could not activate the OpenGL 4.1 context.");
         return false;
     }
 
@@ -428,8 +429,14 @@ int JasperEngineWin::init(int argc, char **argv) {
     const float sizeScale = platform.headless ? 1.0f : uiScale;
     WindowWinConfig config;
     config.title = platform.title;
-    config.width = static_cast<int>(std::lround(platform.width * sizeScale));
-    config.height = static_cast<int>(std::lround(platform.height * sizeScale));
+    // enlarged only as far as it fits the screen, and never below the project's own size
+    int availableWidth = 0;
+    int availableHeight = 0;
+    WindowWin::availableClientArea(platform.resizable, availableWidth, availableHeight);
+    const PlatformRules::WindowSize size = PlatformRules::scaledWindowSize(
+        platform.width, platform.height, sizeScale, availableWidth, availableHeight);
+    config.width = size.width;
+    config.height = size.height;
     // the client area opens at this size (maximized or fullscreen: known only once it is shown),
     // so the scripts' init, which runs before the window exists, sees the first frame's canvas
     if (platform.windowMode == 0)
@@ -468,11 +475,13 @@ int JasperEngineWin::init(int argc, char **argv) {
         WindowWin::show(config.maximized);
 
     if (!createContext()) {
+        player::StartError::setAdvice("Update the driver of the graphics card and try again.");
         destroyContext();
         WindowWin::destroy();
         return -1;
     }
 
+    player::StartError::started();
     gamepads.init();
 
     Engine::systemViewLoaded();

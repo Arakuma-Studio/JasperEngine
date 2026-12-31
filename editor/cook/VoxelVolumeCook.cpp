@@ -12,6 +12,7 @@
 #include "texture/TextureEncoders.h"
 #include "voxel/VoxelFile.h"
 
+#include <cstdio>
 #include <memory>
 #include <string_view>
 
@@ -28,6 +29,59 @@ namespace {
         return zstdCompress(std::span<const uint8_t>(bytes, size), out, kZstdLevel, nullptr);
     }
 
+    // one decimal, so a volume just over a limit does not read as equal to it
+    std::string mebibytes(uint64_t bytes) {
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.1f MiB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+        return text;
+    }
+
+    std::vector<uint8_t> cookedBytes(const VoxelAsset& asset, const std::string& generatorJson, bool keepGenerator) {
+        voxel::SaveOptions save;
+        save.mode = voxel::SaveOptions::Mode::Cooked;
+        save.slotCount = asset.slotCount;
+        save.generatorJson = keepGenerator ? generatorJson : std::string();
+        save.terrainCut = asset.terrainCut;
+        save.compress = &compressBlock;
+        save.keepGenerator = keepGenerator;
+        return voxel::saveVolumeFile(*asset.store, save);
+    }
+
+    std::string tooLargeText(const std::string& name, uint64_t bytes, BuildPlatform target, const VoxelProjectSettings& settings) {
+        const VoxelLimits limits = lowerVoxelLimits(voxelTargetLimits(target), settings);
+        const bool lowered = limits.cpuBudget < voxelTargetLimits(target).cpuBudget;
+        return "Voxel Volume \"" + name + "\" is " + mebibytes(bytes) + " in the build, over the " + mebibytes(limits.cpuBudget) + " that " +
+               buildPlatformName(target) + " has for voxels" + (lowered ? " (Project Settings > Voxels > CPU Memory Budget)" : "") +
+               ": the game will not show it. Make the volume smaller, or use a larger Voxel Size" + (lowered ? ", or raise that budget." : ".");
+    }
+
+}
+
+std::string editor::cook::voxelMemoryProblem(const std::string& name, std::span<const uint8_t> cooked, BuildPlatform target, const VoxelProjectSettings& settings) {
+    // the game's own check, on the bytes it gets
+    const int64_t limit = lowerVoxelLimits(voxelTargetLimits(target), settings).cpuBudget;
+    if (voxel::readVolumeFileInfo(cooked, limit).error != voxel::FileError::TooLarge) return "";
+    return tooLargeText(name, cooked.size(), target, settings);
+}
+
+std::string editor::cook::voxelMemoryProblem(const VoxelAsset& asset, bool keepGenerator, BuildPlatform target, const VoxelProjectSettings& settings) {
+    if (!asset.store || !asset.baseResolved) return "";
+    const uint64_t limit = static_cast<uint64_t>(lowerVoxelLimits(voxelTargetLimits(target), settings).cpuBudget);
+    // at most every block uncompressed with its directory entry, and the header's sections
+    const uint64_t atMost = static_cast<uint64_t>(asset.store->countBlocks().total) * (voxel::BLOCK_SAMPLES * 4 + voxel::VOXEL_FILE_DIRECTORY_ENTRY_BYTES) +
+                            asset.terrainCut.runs.size() * 12 + (uint64_t{1} << 16);
+    if (atMost <= limit) return "";
+    struct Measured {
+        std::weak_ptr<voxel::Store> store;
+        uint64_t version = 0;
+        bool keepGenerator = false;
+        uint64_t bytes = 0;
+    };
+    static std::map<std::string, Measured> measured;    // main thread
+    Measured& last = measured[asset.path];
+    if (last.store.lock() != asset.store || last.version != asset.store->version() || last.keepGenerator != keepGenerator)
+        last = {asset.store, asset.store->version(), keepGenerator, cookedBytes(asset, voxel::generatorToJson(asset.generator), keepGenerator).size()};
+    return last.bytes > limit ? tooLargeText(asset.path, last.bytes, target, settings) : "";
 }
 
 bool editor::cook::isVoxelVolumeFile(const fs::path& path) {
@@ -37,7 +91,7 @@ bool editor::cook::isVoxelVolumeFile(const fs::path& path) {
 }
 
 bool editor::cook::cookVoxelVolume(std::span<const uint8_t> source, const std::string& name, const VoxelCookOptions& options,
-                           std::vector<uint8_t>& out, std::string& error) {
+                           std::vector<uint8_t>& out, std::string& error, std::string* warning) {
     // no budget here: what binds a file's size is the target's, at its own load
     const voxel::VolumeFileResult info = voxel::readVolumeFileInfo(source);
     if (!info.ok) {
@@ -80,19 +134,13 @@ bool editor::cook::cookVoxelVolume(std::span<const uint8_t> source, const std::s
         return false;
     }
 
-    voxel::SaveOptions save;
-    save.mode = voxel::SaveOptions::Mode::Cooked;
-    save.slotCount = asset.slotCount;
-    save.generatorJson = options.keepGenerator ? info.info.generatorJson : std::string();
-    save.terrainCut = asset.terrainCut;
-    save.compress = &compressBlock;
-    save.keepGenerator = options.keepGenerator;
-    out = voxel::saveVolumeFile(*asset.store, save);
+    out = cookedBytes(asset, info.info.generatorJson, options.keepGenerator);
+    if (options.hasTarget && warning) *warning = voxelMemoryProblem(name, out, options.target, options.settings);
     return true;
 }
 
 bool editor::cook::cookVoxelVolumeFile(const fs::path& source, const fs::path& destination, const std::string& name,
-                               const VoxelCookOptions& options, std::string& error) {
+                               const VoxelCookOptions& options, std::string& error, std::string* warning) {
     std::string text;
     if (!DocumentFiles::readBytes(source, text)) {
         error = "Voxel Volume \"" + name + "\" could not be read.";
@@ -100,7 +148,7 @@ bool editor::cook::cookVoxelVolumeFile(const fs::path& source, const fs::path& d
     }
     const std::span<const uint8_t> bytes(reinterpret_cast<const uint8_t*>(text.data()), text.size());
     std::vector<uint8_t> cooked;
-    if (!cookVoxelVolume(bytes, name, options, cooked, error)) return false;
+    if (!cookVoxelVolume(bytes, name, options, cooked, error, warning)) return false;
     io::AtomicWriteOptions write;
     write.skipIfUnchanged = true;       // a re-export keeps the build cache's file time
     write.durability = io::Durability::Cache;

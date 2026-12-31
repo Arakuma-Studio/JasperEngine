@@ -17,6 +17,7 @@
 #include "Engine.h"
 #include "sokol_gfx.h"
 #include "sokol_gpu_timer.h"
+#include "sokol_image_region.h"
 #include "SokolBuffer.h"
 #include "SokolCmdQueue.h"
 #include "SokolObject.h"
@@ -40,6 +41,7 @@ using namespace jasperengine;
 namespace {
     RenderFeatures features;
     bool featuresQueried = false;
+    bool unfilteredHeightsSimulated = false;
     // JASPERENGINE_FRAME_STATS asked for the per-frame line at setup
     bool frameStatsRequested = false;
 
@@ -78,6 +80,12 @@ extern "C" void jasperengine_sg_pool_usage(int kind, int* used, int* free);
 extern "C" void jasperengine_sg_wait_gpu_idle(void);
 // (sokol.cpp) Vulkan's per-frame buffers: 0 stream staging, 1 uniforms, 2 descriptors
 extern "C" bool jasperengine_sg_vk_frame_buffer_usage(int which, uint32_t* used, uint32_t* size, bool* overflown);
+// (sokol.cpp) those buffers grow within a frame, page by page (the uniform one on Metal too)
+extern "C" int jasperengine_sg_frame_buffer_pages(void);
+extern "C" bool jasperengine_sg_reserve_frame_page(int which, uint32_t page);
+extern "C" bool jasperengine_sg_vk_next_descriptor_page(uint32_t pages);
+extern "C" void jasperengine_sg_set_frame_page_size(int which, uint32_t bytes);
+extern "C" int jasperengine_sg_frame_pages_alive(int which);
 extern "C" bool jasperengine_sg_vk_next_draw_descriptors(uint32_t limit, bool bindings, uint32_t* need, uint32_t* used, uint32_t* size);
 // (sokol.cpp) the draw being set up is still valid (a failed sg_apply_bindings or uniform block turns
 // it off until the next sg_apply_pipeline)
@@ -104,16 +112,27 @@ namespace {
 
     // A per-frame GPU buffer of sokol (Engine::GpuResourceLimits): what the frame put in it
     // (rounded as sokol places items), what it asked for (the refused items too), the items
-    // skipped since setup, and the first frame that needed more, logged once. Draws and uploads
+    // skipped since setup, and the first frame that needed more, logged once. A frame that fills
+    // it goes on in another buffer of the same size (a page), made when first needed and freed
+    // when frames stop needing it, up to `ceiling`: only past that, or without memory for the
+    // page, is an item refused. The items are placed as sokol places them, or a little later
+    // (its alignment can be smaller), so a page is there before sokol needs it. Draws and uploads
     // happen on the thread that commits the frame.
     struct FrameBudget{
         const char* name;      // in the log: "uniform buffer"
         const char* contents;  // "uniform blocks"
         const char* items;     // what is skipped past it: "draws"
         const char* setting;   // the GpuResourceLimits field
+        const char* backends;  // "Vulkan and Metal"
+        int sokolBuffer;       // its number in sokol.cpp
         bool backendBuffer = false;  // this backend has the buffer (it is enforced)
-        uint64_t limit = 0;
+        uint64_t limit = 0;          // a page: the configured size
+        uint64_t ceiling = 0;        // the pages a frame can fill together
         bool enforced = false;
+        bool frameRefused = false;   // no room was left for an item of the frame
+        bool growthLogged = false;
+        bool paged = false;          // (tests) overrideBudgetPages changed sokol's page size
+        int growthBlocked = 0;       // frames to go before a page is asked for again (there was no memory)
         uint64_t frameUsed = 0;
         uint64_t frameNeeded = 0;
         uint64_t frameSkipped = 0;
@@ -131,12 +150,22 @@ namespace {
         bool aloneAsked = false;     // one asked this frame
         bool aloneLogged = false;
 
-        FrameBudget(const char* name, const char* contents, const char* items, const char* setting):
-            name(name), contents(contents), items(items), setting(setting){}
+        FrameBudget(const char* name, const char* contents, const char* items, const char* setting, const char* backends, int sokolBuffer):
+            name(name), contents(contents), items(items), setting(setting), backends(backends), sokolBuffer(sokolBuffer){}
+
+        // pages of `bytes`, as many as sokol can chain within 1 GB
+        void setPages(uint64_t bytes){
+            limit = bytes;
+            const uint64_t most = (uint64_t)std::max(jasperengine_sg_frame_buffer_pages(), 1);
+            ceiling = bytes * std::max<uint64_t>(std::min<uint64_t>(most, bytes ? (1ull << 30) / bytes : 1), 1);
+            frameRefused = false;
+            growthBlocked = 0;
+        }
 
         void setup(uint64_t bytes, bool hasBuffer){
             backendBuffer = hasBuffer;
-            limit = bytes;
+            setPages(bytes);
+            growthLogged = false;
             enforced = hasBuffer;
             frameUsed = frameNeeded = frameSkipped = lastFrame = peak = skipped = 0;
             overflowLogged = false;
@@ -145,15 +174,42 @@ namespace {
         }
 
         // an item placed at the end of what the frame took, the end then rounded up to `align`
-        // (sokol's shared buffers); false where enforced and it goes past the limit (not taken),
-        // or while the frame keeps the budget for an item larger than the limit (reserveAlone)
+        // (sokol's shared buffers), at the start of the next page when it does not fit in the one
+        // being filled; false where enforced and no page is left for it (not taken), or while the
+        // frame keeps the budget for an item larger than a page (reserveAlone)
         bool reserve(uint64_t size, uint64_t align){
             frameNeeded = roundUp(frameNeeded + size, align);
-            if (enforced && (frameUsed + size > limit || aloneWaiting || frameAlone > 0))
+            if (!enforced){
+                frameUsed = roundUp(frameUsed + size, align);
+                return true;
+            }
+            if (aloneWaiting || frameAlone > 0)
                 return false;
-            frameUsed = roundUp(frameUsed + size, align);
+            uint64_t page = limit ? frameUsed / limit : 0;
+            uint64_t offset = frameUsed - page * limit;
+            if (offset + size > limit){
+                page++;
+                offset = 0;
+            }
+            if (size > limit || (page + 1) * limit > ceiling || (offset == 0 && page > 0 && !makePage(page))){
+                frameRefused = true;
+                return false;
+            }
+            frameUsed = page * limit + std::min(roundUp(offset + size, align), limit);
             return true;
         }
+
+        bool makePage(uint64_t page){
+            if (growthBlocked > 0)
+                return false;
+            if (jasperengine_sg_reserve_frame_page(sokolBuffer, (uint32_t)page))
+                return true;
+            blockGrowth();
+            return false;
+        }
+
+        // no memory for a page: not asked for again at every draw, nor every frame
+        void blockGrowth(){ growthBlocked = 300; }
 
         // an item larger than the limit: true when it is made now, alone (the frame took nothing
         // before it); it then fills the frame's budget
@@ -182,25 +238,37 @@ namespace {
             skipped++;
         }
 
-        // a frame committed: the first one that needed more than the limit is logged
+        // a frame committed: the first one that filled more than a page is logged, and the first one
+        // that needed more than there was
         void endFrame(){
-            if (frameNeeded > limit && !overflowLogged){
+            if (enforced && frameUsed > limit && ceiling > limit && !growthLogged){
+                growthLogged = true;
+                Log::warn("A frame needed %llu bytes of %s, more than the GPU %s of %llu: it grew for it, up to %llu bytes a "
+                          "frame (nothing was skipped, it takes more memory while frames need it). Fewer objects or GPU Instancing "
+                          "lower it; Engine::GpuResourceLimits::%s sets its size\n",
+                          (unsigned long long)frameUsed, contents, name, (unsigned long long)limit, (unsigned long long)ceiling, setting);
+            }
+            if ((enforced ? frameRefused : frameNeeded > ceiling) && !overflowLogged){
                 overflowLogged = true;
                 if (enforced){
-                    Log::error("GPU %s full: a frame needed %llu bytes of %s, the per-frame buffer holds %llu; "
+                    Log::error("GPU %s full: a frame needed %llu bytes of %s, the per-frame buffer holds %llu%s; "
                                "%llu %s past it were skipped (this frame; later ones are counted, not logged). Raise "
                                "Engine::GpuResourceLimits::%s (Engine::setGpuResourceLimits before the engine starts)\n",
-                               name, (unsigned long long)frameNeeded, contents, (unsigned long long)limit,
+                               name, (unsigned long long)frameNeeded, contents, (unsigned long long)(growthBlocked > 0 ? limit : ceiling),
+                               growthBlocked > 0 ? " and there was no memory to make it larger" : "",
                                (unsigned long long)frameSkipped, items, setting);
                 }else{
-                    Log::warn("A frame needed %llu bytes of %s, more than Engine::GpuResourceLimits::%s (%llu): "
-                              "fine on this backend (it has no per-frame %s), %s past it are skipped on Vulkan\n",
-                              (unsigned long long)frameNeeded, contents, setting, (unsigned long long)limit, name, items);
+                    Log::warn("A frame needed %llu bytes of %s, more than %llu, the most the %s of Engine::GpuResourceLimits::%s "
+                              "grows to: fine on this backend (it has no such buffer), %s past it are skipped on %s\n",
+                              (unsigned long long)frameNeeded, contents, (unsigned long long)ceiling, name, setting, items, backends);
                 }
             }
             lastFrame = frameNeeded + frameAlone + frameDelayed;
             peak = std::max(peak, lastFrame);
             frameUsed = frameNeeded = frameSkipped = frameAlone = frameDelayed = 0;
+            frameRefused = false;
+            if (growthBlocked > 0)
+                growthBlocked--;
             // the item turned away is asked for again by its owner next frame; one not asked for
             // again (its data went, or became smaller) keeps nothing waiting
             if (!aloneAsked)
@@ -211,12 +279,12 @@ namespace {
 
     // the frame's uniform blocks (reserveUniformBytes): sg_desc.uniform_buffer_size on Vulkan,
     // Metal and WebGPU (GL sets them with glUniform, D3D11 updates a constant buffer per block)
-    FrameBudget uniformBudget("uniform buffer", "uniform blocks", "draws", "uniformBytes");
+    FrameBudget uniformBudget("uniform buffer", "uniform blocks", "draws", "uniformBytes", "Vulkan and Metal", 1);
     // the frame's uploads into STREAM buffers and images (reserveStreamBytes): Vulkan stages them
     // in sg_desc.vulkan.stream_staging_buffer_size; the other backends write the resource
-    FrameBudget streamBudget("stream staging buffer", "STREAM buffer and texture uploads", "uploads", "streamStagingBytes");
+    FrameBudget streamBudget("stream staging buffer", "STREAM buffer and texture uploads", "uploads", "streamStagingBytes", "Vulkan", 0);
     // the frame's descriptor sets (reserveDescriptorBytes): Vulkan's sg_desc.vulkan.descriptor_buffer_size
-    FrameBudget descriptorBudget("descriptor buffer", "descriptor sets", "draws", "descriptorBytes");
+    FrameBudget descriptorBudget("descriptor buffer", "descriptor sets", "draws", "descriptorBytes", "Vulkan", 2);
     // descriptor bytes of the draws skipped this frame (what it needed on top of what it took)
     uint64_t descriptorFrameSkippedBytes = 0;
 
@@ -710,7 +778,11 @@ bool SokolSystem::reserveStreamBytes(const uint64_t* sizes, int count){
             continue;
         if (!streamBudget.reserve(sizes[i], 16)){
             const uint64_t needed = streamBudget.frameNeeded;
+            const bool refused = streamBudget.frameRefused;
+            const int blocked = streamBudget.growthBlocked;
             streamBudget = saved;
+            streamBudget.frameRefused = refused;
+            streamBudget.growthBlocked = blocked;
             // what the frame asked for counts the refused upload whole
             streamBudget.frameNeeded = needed;
             for (int j = i + 1; j < count; j++)
@@ -794,13 +866,37 @@ bool SokolSystem::updateImage(sg_image image, const sg_image_data& data){
     return true;
 }
 
-bool SokolSystem::reserveDescriptorBytes(bool bindings){
+bool SokolSystem::updateImageRegions(sg_image image, const sgj_image_region* regions, int count, const sg_range& data){
+    SokolDrawBatch::flush();
+    // (as updateBuffer)
+    forgetAppliedBindings();
+    const uint64_t size = data.size;
+    return reserveStreamBytes(&size, 1) && sgj_update_image_regions(image, regions, count, data.ptr, data.size);
+}
+
+bool SokolSystem::reserveDescriptorBytes(bool& bindings, bool hasBindings){
     if (!descriptorBudget.enforced)
         return true;
     uint32_t need = 0, used = 0, size = 0;
     const uint32_t limit = (uint32_t)std::min<uint64_t>(descriptorBudget.limit, UINT32_MAX);
     if (jasperengine_sg_vk_next_draw_descriptors(limit, bindings, &need, &used, &size))
         return true;
+    // on in the next page, where the bindings applied before are no longer bound
+    const uint32_t pages = descriptorBudget.limit ? (uint32_t)(descriptorBudget.ceiling / descriptorBudget.limit) : 0;
+    if (pages > 1 && descriptorBudget.growthBlocked == 0){
+        if (jasperengine_sg_vk_next_descriptor_page(pages)){
+            bindings = hasBindings;
+            if (jasperengine_sg_vk_next_draw_descriptors(limit, bindings, &need, &used, &size))
+                return true;
+        }else{
+            uint32_t frame = 0, page = 0;
+            bool overflown = false;
+            jasperengine_sg_vk_frame_buffer_usage(2, &frame, &page, &overflown);
+            if (page && frame / page + 1 < pages)
+                descriptorBudget.blockGrowth();
+        }
+    }
+    descriptorBudget.frameRefused = true;
     descriptorFrameSkippedBytes += need;
     descriptorBudget.skip();
     return false;
@@ -923,10 +1019,28 @@ void SokolSystem::overrideBudget(int kind, uint64_t limit, bool enforced){
     FrameBudget* budget = budgetOf(kind);
     if (!budget)
         return;
-    budget->limit = limit;
+    budget->limit = budget->ceiling = limit;
     budget->enforced = enforced;
     budget->overflowLogged = false;
     budget->aloneWaiting = false;
+}
+
+void SokolSystem::overrideBudgetPages(int kind, uint64_t bytes){
+    FrameBudget* budget = budgetOf(kind);
+    if (!budget)
+        return;
+    budget->setPages(bytes);
+    // (only Vulkan counts descriptor sets)
+    budget->enforced = kind != DESCRIPTOR_BUDGET || budget->backendBuffer;
+    budget->overflowLogged = budget->growthLogged = false;
+    budget->aloneWaiting = false;
+    budget->paged = true;
+    jasperengine_sg_set_frame_page_size(budget->sokolBuffer, (uint32_t)bytes);
+}
+
+int SokolSystem::getBudgetPagesAlive(int kind){
+    const FrameBudget* budget = budgetOf(kind);
+    return budget ? jasperengine_sg_frame_pages_alive(budget->sokolBuffer) : 0;
 }
 
 void SokolSystem::restoreBudgets(){
@@ -934,7 +1048,10 @@ void SokolSystem::restoreBudgets(){
     const uint64_t configured[3] = {(uint64_t)limits.uniformBytes, (uint64_t)limits.streamStagingBytes, (uint64_t)limits.descriptorBytes};
     for (int kind = 0; kind < 3; kind++){
         FrameBudget* budget = budgetOf(kind);
-        budget->limit = configured[kind];
+        if (budget->paged)
+            jasperengine_sg_set_frame_page_size(budget->sokolBuffer, 0);
+        budget->paged = false;
+        budget->setPages(configured[kind]);
         budget->enforced = budget->backendBuffer;
         budget->aloneWaiting = false;
     }
@@ -989,6 +1106,11 @@ void SokolSystem::shutdown(){
     features = RenderFeatures();
 }
 
+void SokolSystem::simulateUnfilteredHeights(bool simulate){
+    unfilteredHeightsSimulated = simulate;
+    featuresQueried = false;
+}
+
 const RenderFeatures& SokolSystem::getFeatures(){
     if (!featuresQueried && sg_isvalid()){
         const sg_features sgFeatures = sg_query_features();
@@ -1018,6 +1140,7 @@ const RenderFeatures& SokolSystem::getFeatures(){
         features.msaaRGBA16F = rgba16f.msaa;
         features.msaaR16F = r16f.msaa;
         features.maxTextureSize2D = sg_query_limits().max_image_size_2d;
+        features.unfilteredHeights = unfilteredHeightsSimulated || (!r32f.filter && !sg_query_pixelformat(SG_PIXELFORMAT_R16).filter);
         for (size_t f = 0; f < kGpuTextureFormatCount; f++)
             features.textureFormats.set((GpuTextureFormat)f, SokolTexture::isFormatSupported((GpuTextureFormat)f));
         featuresQueried = true;

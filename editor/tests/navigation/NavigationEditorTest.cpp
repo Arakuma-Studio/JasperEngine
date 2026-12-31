@@ -17,6 +17,7 @@
 #include "asset/EditedAssetFiles.h"
 #include "command/CommandHandle.h"
 #include "command/UndoFakeCommand.h"
+#include "command/type/AddComponentCmd.h"
 #include "command/type/PropertyCmd.h"
 #include "component/NavGridComponent.h"
 #include "component/NavMeshAgentComponent.h"
@@ -24,8 +25,10 @@
 #include "component/NavMeshModifierComponent.h"
 #include "component/NavMeshObstacleComponent.h"
 #include "component/NavMeshSurfaceComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "component/Transform.h"
 #include "navigation/NavGridBrush.h"
+#include "navigation/NavTerrainWorld.h"
 #include "navigation/NavigationEditor.h"
 #include "navigation/NavigationOverlay.h"
 #include "navigation/NavigationProjectSettings.h"
@@ -505,6 +508,43 @@ TEST_F(NavigationEditorTest, GameplayRowsUndo){
     EXPECT_FLOAT_EQ(s->getComponent<NavMeshAgentComponent>(walker).stuckTimeout, 2.0f);
     ASSERT_TRUE(history()->undo());
     EXPECT_FALSE(s->getComponent<NavMeshAgentComponent>(walker).stuckDetection);
+}
+
+// T4 R25: a new surface follows the scene's Terrain World, one added before any World does not; the
+// component's own defaults, which loading and scripts start from, stay off and 128 m
+TEST_F(NavigationEditorTest, ANewSurfaceFollowsTheScenesTerrainWorld){
+    Scene* s = scene->scene;
+    const auto add = [&](const char* name) {
+        const Entity entity = addObject(name);
+        EXPECT_TRUE(history()->addCommandNoMerge(new AddComponentCmd(project.get(), sceneId, entity, ComponentType::NavMeshSurfaceComponent)));
+        return entity;
+    };
+    const Entity before = add("Before");
+    s->addComponent<TerrainWorldComponent>(addObject("World"), {});
+    const Entity after = add("After");
+    EXPECT_FALSE(s->getComponent<NavMeshSurfaceComponent>(before).followTerrainWorldFocus);
+    EXPECT_TRUE(s->getComponent<NavMeshSurfaceComponent>(after).followTerrainWorldFocus);
+    ASSERT_TRUE(history()->undo());
+    EXPECT_EQ(s->findComponent<NavMeshSurfaceComponent>(after), nullptr);
+    ASSERT_TRUE(history()->redo());
+    EXPECT_TRUE(s->getComponent<NavMeshSurfaceComponent>(after).followTerrainWorldFocus);
+    EXPECT_FALSE(NavMeshSurfaceComponent().followTerrainWorldFocus);
+    EXPECT_FALSE(Stream::decodeNavMeshSurfaceComponent(YAML::Load("enabled: true")).followTerrainWorldFocus);
+
+    // a new one's Radius bakes a default World within the mobile and web budget, and is stored; a surface
+    // saved without the field, as all were at 128 m, reads that
+    const NavMeshSurfaceComponent& added = s->getComponent<NavMeshSurfaceComponent>(after);
+    EXPECT_EQ(s->getComponent<NavMeshSurfaceComponent>(before).followRadius, added.followRadius);
+    const nav::NavFollowPlan plan = nav::planFollow(added.followRadius, 512.0f, 0.5f / 3.0f, 64);
+    EXPECT_TRUE(plan.nearOnly);
+    EXPECT_EQ(navTileBudgetWarning(plan.reserveTiles, true), "");
+    EXPECT_EQ(navWebTileWarning(64, true), "");
+    EXPECT_EQ(navWebTileWarning(64, false), "");
+    EXPECT_EQ(navWebTileWarning(65, true).rfind("Tiles over 64 voxels take longer", 0), 0u);
+    EXPECT_EQ(navWebTileWarning(65, false).rfind("If the game bakes this surface while it plays, tiles over 64 voxels take longer", 0), 0u);
+    EXPECT_EQ(navTileBudgetWarning(961, true), "961 tiles is above the mobile/web budget (512): lower the Radius or raise the Voxel Size.");
+    EXPECT_EQ(Stream::decodeNavMeshSurfaceComponent(Stream::encodeNavMeshSurfaceComponent(added)).followRadius, added.followRadius);
+    EXPECT_EQ(Stream::decodeNavMeshSurfaceComponent(YAML::Load("enabled: true")).followRadius, 128.0f);
 }
 
 // AC30 (R41): a runtime modifier volume is drawn whether selected or not, its 12 box lines in its

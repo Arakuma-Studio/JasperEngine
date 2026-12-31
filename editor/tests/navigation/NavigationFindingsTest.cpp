@@ -43,9 +43,6 @@ namespace {
 }
 
 TEST(NavigationFindings, ProjectWrapper){
-    if (!Out::memorySinkId())
-        Out::startLogging();
-
     // scene A: an unbaked Humanoid surface; scene B: an unbaked Giant surface and an agent of an
     // unknown type (an error); scene C has no file (not checked)
     Scene a, b, c;
@@ -93,17 +90,12 @@ TEST(NavigationFindings, ProjectWrapper){
     EXPECT_NE(findings.back().finding.message.find("'Spare'"), std::string::npos) << findings.back().finding.message;
 
     // the export preflight: warnings and errors with their scene, never the info
-    const uint64_t cursor = Out::lastLogId();
-    logNavigationPreflight(&project);
-    std::vector<editor::LogEntry> logs = Out::getLogsSince(cursor);
-    logs.erase(std::remove_if(logs.begin(), logs.end(), [](const editor::LogEntry& e) { return e.category != "editor"; }), logs.end());
-    ASSERT_EQ(logs.size(), 4u);
-    EXPECT_NE(logs[0].message.find("(scene A). Window > AI > Navigation"), std::string::npos) << logs[0].message;
-    EXPECT_EQ(logs[1].type, LogType::Error);
-    EXPECT_NE(logs[1].message.find("'Stray'"), std::string::npos) << logs[1].message;
-    EXPECT_EQ(logs[2].type, LogType::Warning);
-    for (const editor::LogEntry& entry : logs)
-        EXPECT_EQ(entry.message.find("Spare"), std::string::npos);
+    const std::vector<std::string> lines = navigationPreflight(&project);
+    ASSERT_EQ(lines.size(), 4u);
+    EXPECT_NE(lines[0].find("(scene A). Window > AI > Navigation"), std::string::npos) << lines[0];
+    EXPECT_NE(lines[1].find("'Stray'"), std::string::npos) << lines[1];
+    for (const std::string& line : lines)
+        EXPECT_EQ(line.find("Spare"), std::string::npos);
 
     project.getScenes().clear();
     nav::setSettings(nav::NavigationSettings::defaults());

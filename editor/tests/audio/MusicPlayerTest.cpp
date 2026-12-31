@@ -16,6 +16,7 @@
 #include "audio/MusicPlayer.h"
 #include "audio/SoundEventLibrary.h"
 #include "object/sound/Audio.h"
+#include "object/sound/AudioSource.h"
 #include "pool/SoundPool.h"
 #include "subsystem/AudioSystem.h"
 
@@ -288,6 +289,63 @@ TEST_F(MusicPlayerTest, PositionAgreesWithTheGrid) {
     EXPECT_NEAR(position->beatFraction, 0.48, 1e-6);
     ASSERT_TRUE(Audio::playMusic("c.wav"));
     EXPECT_FALSE(Audio::getMusicPosition().has_value()) << "no tempo: no position";
+}
+
+// The app paused (a phone call, Run In Background off) and AudioSystem.pauseAll hold the Master bus: every
+// position a game can read stands with the sound, and no beat is called (red: all of them ran on by the
+// pause, so a music game was off by its length afterwards). At Time Scale 0 the sounds play on, as always
+TEST_F(MusicPlayerTest, APauseHoldsEveryPositionAndTheBeats) {
+    std::vector<uint64_t> beats;
+    Audio::onMusicBeat.add("test", [&](int, int) { beats.push_back(AudioSystem::getMixedFrames()); });
+    ASSERT_TRUE(Audio::playMusic("a.wav"));
+    SoundHandle shot = Audio::play("b.wav");
+    AudioSource source(scene);
+    source.loadSound("b.wav");
+    source.play();
+    run(30);   // 0.6 s: beats at 0 and 0.5 s
+    struct Read {
+        double music, smooth, shot, source, beat;
+    };
+    const auto read = [&]() {
+        const std::optional<MusicPosition> at = Audio::getMusicPosition();
+        return Read{Audio::getMusicTime(), Audio::getMusicSmoothTime(), shot.getTime(), source.getPlaybackTime(),
+                    at ? (at->bar - 1) * 4 + at->beat - 1 + at->beatFraction : -1.0};
+    };
+    const auto expectMoved = [](const Read& from, const Read& to, double seconds, const char* what) {
+        EXPECT_NEAR(to.music - from.music, seconds, 1e-3) << what;
+        EXPECT_NEAR(to.smooth - from.smooth, seconds, 1e-3) << what;
+        EXPECT_NEAR(to.shot - from.shot, seconds, 1e-3) << what;
+        EXPECT_NEAR(to.source - from.source, seconds, 1e-3) << what;
+        EXPECT_NEAR(to.beat - from.beat, seconds * 2.0, 2e-3) << what << " (120 bpm)";
+    };
+    ASSERT_EQ(beats.size(), 2u);
+    ASSERT_NEAR(read().music, 0.6, 1e-3);
+    ASSERT_GT(read().source, 0.5);
+    ASSERT_GT(read().shot, 0.5);
+
+    for (const bool app : {true, false}) {
+        const char* what = app ? "the app paused" : "pauseAll";
+        const auto pause = [&](bool on) { app ? AudioMixer::setPlatformPaused(on) : AudioMixer::setMasterPaused(on); };
+        const Read before = read();
+        const size_t called = beats.size();
+        pause(true);
+        run(65);   // 1.3 s
+        expectMoved(before, read(), 0.0, what);
+        EXPECT_EQ(beats.size(), called) << what;
+        pause(false);
+        run(50);   // 1 s: two beats
+        expectMoved(before, read(), 1.0, app ? "after the app's pause" : "after pauseAll");
+        EXPECT_EQ(beats.size(), called + 2) << what;
+    }
+
+    const Read before = read();
+    for (int i = 0; i < 50; i++) {
+        AudioMixer::update(0.0, DT);
+        scene->getSystem<AudioSystem>()->update(0.0);
+        MusicPlayer::update(DT);
+        AudioSystem::pumpDeterministic(DT);
+    }
+    expectMoved(before, read(), 1.0, "Time Scale 0");
 }
 
 // #1201: on the deterministic driver the mix runs on the main thread in step with the frame, so the smooth

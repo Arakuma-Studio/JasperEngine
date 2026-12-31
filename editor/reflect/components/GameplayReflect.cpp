@@ -42,6 +42,8 @@ namespace {
                  .tooltip = "Area and Surface Effectors 2D push it: their push moves it after each physics step, beside its own moves."),
         JE_FIELD(CharacterController2DComponent, mass, .flags = OmitIfDefault, .unit = Unit::Kilograms, .min = 0.001f,
                  .tooltip = "kg: an Area Effector 2D's force moves it by force / mass."),
+        JE_FIELD(CharacterController2DComponent, interpolation, .enumDesc = &enums::kRigidbodyInterpolation,
+                 .tooltip = "How what the fixed steps move on it (root motion, moving platforms, launches) is drawn between them. A camera script that follows it belongs in onPostUpdate."),
         JE_FIELD(CharacterController2DComponent, categoryBits, .ops = &ops::UIntAs<uint16_t>, .flags = Derived | Hidden),
         JE_FIELD(CharacterController2DComponent, maskBits, .ops = &ops::UIntAs<uint16_t>, .flags = Derived | Hidden),
     };
@@ -49,7 +51,7 @@ namespace {
     const ComponentCodec kCharacterController2DCodec = JE_STREAM_CODEC(CharacterController2DComponent, encodeCharacterController2DComponent,
                                                                        decodeCharacterController2DComponent);
 
-    constexpr const char* kCharacterController2DKnownKeys[] = {"affectedByEffectors", "categoryBits", "center", "enabled", "height", "maskBits",
+    constexpr const char* kCharacterController2DKnownKeys[] = {"affectedByEffectors", "categoryBits", "center", "enabled", "height", "interpolation", "maskBits",
         "mass", "minMoveDistance", "movingPlatforms", "pushBodies", "pushStrength", "radius", "skinWidth", "slopeLimit", "stepOffset"};
 
     // ---------------------------------------------------------------- Character Controller
@@ -66,7 +68,8 @@ namespace {
         JE_FIELD(CharacterControllerComponent, mass, .unit = Unit::Kilograms),
         JE_FIELD(CharacterControllerComponent, pushStrength, .unit = Unit::Newtons),
         JE_FIELD(CharacterControllerComponent, pushBodies),
-        JE_FIELD(CharacterControllerComponent, movingPlatforms),
+        JE_FIELD(CharacterControllerComponent, movingPlatforms,
+                 .tooltip = "Carried by the kinematic or dynamic body it stands on. Make a lift Kinematic, or give it Gravity Factor 0."),
         JE_FIELD(CharacterControllerComponent, inheritPlatformYaw),
         JE_FIELD(CharacterControllerComponent, pushedByKinematics, .tooltip = "Shoved out of the way of kinematic bodies moving into it."),
         JE_FIELD(CharacterControllerComponent, detectCollisions),
@@ -75,6 +78,8 @@ namespace {
         // docs/specs/physics-gameplay-volumes.md R16, R17
         JE_FIELD(CharacterControllerComponent, affectedByEffectors, .flags = OmitIfDefault, .label = "Affected By Effectors",
                  .tooltip = "Area and Surface Effectors push it: their push moves it after each physics step, beside its own moves."),
+        JE_FIELD(CharacterControllerComponent, interpolation, .enumDesc = &enums::kRigidbodyInterpolation,
+                 .tooltip = "How what the fixed steps move on it (root motion, moving platforms, launches) is drawn between them. A camera script that follows it belongs in onPostUpdate."),
         JE_FIELD(CharacterControllerComponent, categoryBits, .ops = &ops::UIntAs<uint16_t>, .flags = Derived | Hidden),
         JE_FIELD(CharacterControllerComponent, maskBits, .ops = &ops::UIntAs<uint16_t>, .flags = Derived | Hidden),
     };
@@ -83,7 +88,7 @@ namespace {
                                                                      decodeCharacterControllerComponent);
 
     constexpr const char* kCharacterControllerKnownKeys[] = {"affectedByEffectors", "categoryBits", "center", "characterCollisions", "detectCollisions", "enabled",
-        "enhancedEdgeRemoval", "height", "inheritPlatformYaw", "maskBits", "mass", "minMoveDistance", "movingPlatforms", "pushBodies",
+        "enhancedEdgeRemoval", "height", "inheritPlatformYaw", "interpolation", "maskBits", "mass", "minMoveDistance", "movingPlatforms", "pushBodies",
         "pushStrength", "pushedByKinematics", "radius", "skinWidth", "slopeLimit", "stepOffset"};
 
     // ---------------------------------------------------------------- Water Volume
@@ -161,9 +166,12 @@ namespace {
         JE_FIELD(SimulationCullingComponent, simulationDistance, .unit = Unit::Meters, .min = 0.0f,
                  .tooltip = "Beyond this distance from every simulation focus (the main camera by default) the GameObject is culled."),
         JE_FIELD(SimulationCullingComponent, reducedRateDistance, .unit = Unit::Meters, .min = 0.0f,
-                 .tooltip = "Between this and Simulation Distance its scripts update every Reduced Update Interval frames; 0: no reduced band."),
+                 .tooltip = "Between this and Simulation Distance its scripts update every Reduced Update Interval frames (or Reduced Update Seconds); 0: no reduced band."),
         JE_FIELD(SimulationCullingComponent, reducedUpdateInterval, .flags = Clamped, .min = 2.0f, .max = 60.0f, .uiMin = 2.0f, .uiMax = 60.0f,
-                 .tooltip = "Frames between two onUpdate calls in the reduced band (Engine.deltatime covers them all).",
+                 .tooltip = "Frames between two onUpdate calls in the reduced band (Engine.deltatime covers them all). A slower device calls them less often: Reduced Update Seconds does not.",
+                 .visibleIf = &simulationCullingHasReducedBand),
+        JE_FIELD(SimulationCullingComponent, reducedUpdateSeconds, .flags = Clamped | OmitIfDefault, .unit = Unit::Seconds, .min = 0.0f, .max = 10.0f, .uiMin = 0.0f, .uiMax = 1.0f,
+                 .tooltip = "Seconds between two onUpdate calls in the reduced band, the same at any frame rate; 0: Reduced Update Interval frames.",
                  .visibleIf = &simulationCullingHasReducedBand),
         JE_FIELD(SimulationCullingComponent, hysteresis, .unit = Unit::Meters, .min = 0.0f,
                  .tooltip = "Metres past an edge before it moves to a farther state."),

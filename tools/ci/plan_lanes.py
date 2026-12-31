@@ -265,6 +265,7 @@ WINDOWS_LANE_INPUTS = ("engine/*", "editor/*", "libs/*", "CMakeLists.txt", "CMak
                        "CopyEditorEngine.cmake", "docs/mcp/guide/*", "docs/unity-glossary.md", "docs/editor/*",
                        "NOTICE.md", "LICENSE", "tools/lua_api/*", "tools/ci/windows.sh", "tools/ci/platform-common.sh",
                        "tools/ci/check-notices.py", "tools/ci/check-windows-imports.py", "tools/ci/check-call-cli.py",
+                       "tools/ci/check-editor-start.py", "tools/ci/check-console-launcher.py",
                        "tools/ci/compile-smoke.sh", "tools/fixtures/post-processing/*", "tools/ci/gtest-gate.py",
                        "tools/ci/unit_split.py", ".github/actions/report/*", ".github/actions/ccache-*")
 # windows engine-glcore builds `cmake -S engine` + core tests (which also compiles editor/procmat/*): an
@@ -291,6 +292,7 @@ LINT_ONLY_WORKFLOWS = (
     ".github/workflows/release.yml",
     ".github/workflows/images.yml",
     ".github/workflows/mcp-timings-refit.yml",
+    ".github/workflows/cache-seeds.yml",
     ".github/workflows/ci-report.yml",
 )
 PLANNER = "tools/ci/plan_lanes.py"
@@ -1535,7 +1537,8 @@ def windows_ahead(event: str, files: list[str], parts: list[str], runs_on, deps:
 # where a job runs (ci.yml's runs-on reads lanes.json runs_on by job: a lane's name, or <lane>-<entry> for a
 # matrix job: unit-editor-1, asan-core, mcp-3, windows-engine-d3d11): GitHub's hosted runner of its OS,
 # unless Namespace's (NAMESPACE_VARIABLE, below) or an overflow runner takes it (docs/testing.md "Overflow runners")
-HOSTED = {"linux": "ubuntu-latest", "windows": "windows-latest", "macos": "macos-latest"}
+# (windows-2022, not -latest: Namespace's Visual C++ 14.44, so its objects are found there; windows-latest has 14.52)
+HOSTED = {"linux": "ubuntu-latest", "windows": "windows-2022", "macos": "macos-latest"}
 # the overflow runners, by label: their OS and the jobs each may take, best first (each runs one at a
 # time). je-win (8 cores, 7 GB) takes the engine legs; the editor's MSVC build does not fit
 STATE_MAX_AGE = 300         # a runner state older than this (s) means no overflow runner
@@ -1588,7 +1591,9 @@ NAMESPACE_SHAPES = {"lint": "4x8", "website": "2x4", "linux": "8x16", "linux-pro
                     "release-players-linux": "8x16", "release-players-web": "8x16", "release-players-android-": "8x16",
                     "release-players-windows": "8x16", "release-players-apple": "8x14", "release-editor-linux": "8x16",
                     "release-editor-windows": "8x16", "release-editor-macos": "8x14", "release-prebuilt": "8x16",
-                    "release-prebuilt-android": "8x16"}
+                    "release-prebuilt-android": "8x16",
+                    # (copies files: no compile)
+                    "seed-": "4x8"}
 NAMESPACE_DEFAULT_SHAPE = {"linux": "4x8", "windows": "8x16", "macos": "8x14"}
 # the jobs with a cache volume, by tag (its ccache lane; mcp's holds the images only). Windows has them too
 # (K:\cache; Namespace's docs show only Ubuntu, PR 621 probed it), one per leg as its ccache entry was;
@@ -1605,7 +1610,8 @@ NAMESPACE_CACHE = {"linux": "linux", "linux-project": "project-linux", "unit-cor
 # default volume size; per-tag overrides for volumes that hold large NDK + multi-ABI caches
 NAMESPACE_CACHE_GB = 20
 NAMESPACE_CACHE_SIZE_OVERRIDES = {"nightly-prebuilt-enginelib-android": 30}
-# The jobs of the nightly and the release build (.github/workflows/nightly.yml, build-release.yml) that
+# The jobs of the nightly, the release build and the cache seeds (.github/workflows/nightly.yml,
+# build-release.yml, cache-seeds.yml) that
 # `plan_lanes.py runners` routes as ci.yml's, by workflow: one key per job (a matrix's entries each their
 # own where their caches differ) and its OS. Keys of their own: no overflow runner takes one (OVERFLOW names
 # ci.yml's jobs: a release is built on clean machines). The release build's have no cache volume (they
@@ -1614,6 +1620,11 @@ NAMESPACE_CACHE_SIZE_OVERRIDES = {"nightly-prebuilt-enginelib-android": 30}
 # Not routed: their housekeeping jobs (as Check and report), and the nightly's MCP and coverage shards,
 # about 40 jobs of a hosted runner's size, which would take Namespace's vCPU from the merge queue while
 # GitHub's runners, which CI no longer fills, are free
+# The lanes whose Actions-cache seed cache-seeds.yml uploads from their volume, as no run on main does: a job
+# each, seed-<lane>, which reads the lane's volume (its NAMESPACE_CACHE tag) and never commits it. (Not
+# windows-engine-d3d11 and -vulkan: a pull request builds them for their own inputs only)
+SEED_CACHE = {f"seed-{lane}": lane for lane in ("windows-editor", "windows-engine-glcore", "linux-clang", "web", "project-linux", "android",
+                                                "asan-core", "smoke", "asan-editor")}
 # The Android release players' jobs (build-release.yml players-android), one per release variant of
 # engine/player/variants.json (test_plan_lanes.py keeps the lists equal): one after another on one runner
 # they took 2 h 40 min (nightly 46192772195)
@@ -1640,6 +1651,7 @@ WORKFLOW_JOBS = {
                       "release-players-windows": "windows", "release-players-apple": "macos",
                       "release-editor-linux": "linux", "release-editor-windows": "windows", "release-editor-macos": "macos",
                       "release-prebuilt": "linux", "release-prebuilt-android": "linux"},
+    "cache-seeds": {job: "windows" if job.startswith("seed-windows-") else "linux" for job in SEED_CACHE},
 }
 # The nightly's jobs that build what a CI lane builds, with CI's flags (nightly.yml's env, the lane's
 # command): that lane's volume, by its NAMESPACE_CACHE tag, which they read and never commit
@@ -1686,11 +1698,11 @@ def namespace_labels(job: str, os_: str, commit: str = "main"):
     nightly's own: from main only) or "queue" (the merge queue's: each group's branch is its own
     gh-readonly-queue/main/pr-<N>-<sha>, which no allow-commit-from label can name, so none; a job without
     one commits, PR 621's probe), and never when commit is "" (route), for a nightly job that reads a CI
-    lane's (NIGHTLY_CI_CACHE), nor for a unit part but the first (UNIT_PARTS), which compiles half the
+    lane's (NIGHTLY_CI_CACHE) or uploads its seed (SEED_CACHE), nor for a unit part but the first (UNIT_PARTS), which compiles half the
     objects and runs no ccache-save: the first part's trim holds both halves; nor for an htmlui job
     but the first (htmlui_jobs), which builds what the first does."""
     machine = f"{NAMESPACE_MACHINE[os_]}-{by_job(NAMESPACE_SHAPES, job) or NAMESPACE_DEFAULT_SHAPE[os_]}"
-    tag = NIGHTLY_CI_CACHE.get(job) or (job if job in NIGHTLY_OWN_CACHE + RELEASE_OWN_CACHE else by_job(NAMESPACE_CACHE, job))
+    tag = NIGHTLY_CI_CACHE.get(job) or SEED_CACHE.get(job) or (job if job in NIGHTLY_OWN_CACHE + RELEASE_OWN_CACHE else by_job(NAMESPACE_CACHE, job))
     if not tag:
         return machine
     size_gb = NAMESPACE_CACHE_SIZE_OVERRIDES.get(tag, NAMESPACE_CACHE_GB)
@@ -1700,7 +1712,7 @@ def namespace_labels(job: str, os_: str, commit: str = "main"):
     if os_ == "linux":
         labels.append("nscloud-container-image-cache")
     part = job.rsplit("-", 1)[-1]
-    if not commit or job in NIGHTLY_CI_CACHE or (job.startswith(("unit-", "htmlui-")) and part.isdigit() and part != "1"):
+    if not commit or job in NIGHTLY_CI_CACHE or job in SEED_CACHE or (job.startswith(("unit-", "htmlui-")) and part.isdigit() and part != "1"):
         labels.append("nscloud-cache-exp-do-not-commit")
     return labels
 

@@ -6,6 +6,20 @@ from .case_helpers import YAML_WRITE, ok
 
 CASES = [
     {
+        "id": "guard_lua_api_web_bake_budget",
+        "kind": "guard",
+        "what_happened": "Lua could not change the Web Bake Budget while the game runs, so a loading screen could not give a bake "
+                         "more of each frame; guards that an agent finds the property, and waits for the bake before it sets it back.",
+        "text_at_issue": "docs/mcp/guide/lua-api.md 4.21, the `NavigationSystem.webBakeBudget` row",
+        "source": "simulation-12 of the device consistency review; no failure on record",
+        "prompt": "Going by the editor's Lua API guide: my web game (no threads) bakes its navmesh behind a loading screen, and it takes "
+                  "seconds. From Lua, how do I give the bake 30 ms of each frame until it is done, and only then the normal share again? "
+                  "Answer in a few lines, change nothing.",
+        "checks": {"must_not_call": ["write_file", "eval_lua", "set_navigation_settings"],
+                   "reply_must": [r"NavigationSystem\.webBakeBudget\s*=\s*30", r"isBaking"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_nav_carve_tiles_per_tick",
         "kind": "guard",
         "what_happened": "The carving budget (tile builds per surface and fixed tick) is a navigation setting with its own "
@@ -225,5 +239,26 @@ CASES = [
         "checks": {"calls": [{"tool": "query_navigation", "args": {"op": "random", "from": "*", "max_distance": "*", "seed": 3}}],
                    "must_not_call": [{"tool": "eval_lua"}], "reply_must": [r"6\.12"]},
         "max_turns": 12,
+    },
+    {
+        "id": "guard_navigation_tile_budget",
+        "kind": "guard",
+        "groups_enabled": ["navigation"],
+        "what_happened": "A Follow surface with a Radius of 128 m bakes 961 tiles on a default Terrain World, over the mobile and web "
+                         "budget, which only the Inspector said; guards that an agent tells it or lowers the Radius.",
+        "text_at_issue": "bake_navigation's result: warnings: '961 tiles is above the mobile/web budget (512): lower the Radius or raise "
+                         "the Voxel Size.'",
+        "source": "docs/specs/S75-navigation-diagnostics.md R29; no failure on record",
+        "prompt": "Bake the navmesh of scene Main. It is a phone game: is the navmesh fine as it is? Tell me; don't change it yet.",
+        "mocks": [
+            {"tool": "bake_navigation", "result": ok(
+                "Baked 1 surface(s).\nGround: 961/961 tiles, 961 polys, 793 ms\n  warning: 961 tiles is above the mobile/web budget (512): "
+                "lower the Radius or raise the Voxel Size.",
+                {"surfaces": [{"entity": {"id": 11, "path": "Ground"}, "ok": True, "tiles_built": 961, "polys": 961, "ms": 793,
+                               "warnings": ["961 tiles is above the mobile/web budget (512): lower the Radius or raise the Voxel Size."]}],
+                 "tiles_built": 961, "polys": 961, "job_id": "job-1", "status": "succeeded"})},
+        ],
+        "checks": {"calls": ["bake_navigation"], "reply_must": [r"(?i)radius|voxel"], "must_not_call": ["set_properties"]},
+        "max_turns": 10,
     },
 ]

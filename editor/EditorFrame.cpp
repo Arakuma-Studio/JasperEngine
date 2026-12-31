@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <thread>
@@ -169,11 +170,15 @@ bool EditorFrame::run(EditorFrameState& state){
 
     // submits are dropped after a GPU reset, so the window would just stop
     // updating. Checked after updateTarget, which is where a loss often lands.
-    if (renderer->isDeviceLost()){
-        Log::error("Graphics device was reset, closing the editor without saving");
+    // JASPER_TEST_GRAPHICS_RESET=<file>: as if it was lost once that file exists
+    static const char* testReset = std::getenv("JASPER_TEST_GRAPHICS_RESET");
+    std::error_code ec;
+    if (renderer->isDeviceLost() || (testReset && std::filesystem::exists(testReset, ec))){
+        app->graphicsDeviceLost("the graphics device was reset");
         return false;
     }
     if (!targetReady){
+        app->graphicsDeviceLost("the window could no longer be drawn");
         return false;
     }
 

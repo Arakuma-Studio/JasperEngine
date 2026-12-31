@@ -234,6 +234,7 @@ namespace {
     fs::path primaryFile(const diag::crash::ReportInfo& report) {
         if (report.kind == "crash") return report.folder / "crash.txt";
         if (report.kind == "user") return report.folder / "user.txt";
+        if (report.kind == "anr") return report.folder / "anr.txt";
         fs::path last;
         for (const fs::path& file : report.files) {
             const std::string name = file.filename().string();
@@ -366,6 +367,11 @@ Signature signatureOf(const diag::crash::ReportInfo& report) {
     if (report.kind == "user") {
         const std::string category = headerValue(text, "category");
         out.text = "user | " + (category.empty() ? std::string("other") : category);
+        return out;
+    }
+    if (report.kind == "anr") {
+        const std::string callback = headerValue(text, "callback");
+        out.text = "anr | " + (callback.empty() ? std::string("none") : callback);
         return out;
     }
     std::vector<std::string> parts;

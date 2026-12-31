@@ -428,31 +428,50 @@ void RenderSystem::updateTerrainMacroNormal(Entity entity, TerrainComponent& ter
     const uint64_t heightRevision = terrainComponent.heightMap.getRender(&emptyWhite) ? terrainComponent.heightMap.getRender(&emptyWhite)->getRevision() : 0;
     const double now = Engine::getSystemTime();
 
-    if (!map.work && (!map.render.isCreated() || (map.bakedRevision != heightRevision && now - map.lastUpload >= 0.25))){
-        // the job's own copy: the map may change on the main thread while it runs
+    TerrainEditState* edits = terrainComponent.editState.get();
+    const bool edited = edits && !edits->macroNormal.empty();
+    if (!map.work && (!map.render.isCreated() || ((edited || map.bakedRevision != heightRevision) && now - map.lastUpload >= 0.25))){
+        // the job's own copy of what it reads: the map may change on the main thread while it runs
         auto work = std::make_shared<TerrainMacroNormalWork>();
-        work->pixels.assign(static_cast<const uint8_t*>(heights.getData()),
-                            static_cast<const uint8_t*>(heights.getData()) + (size_t)heights.getWidth() * heights.getHeight() * heights.getChannels() * TextureData::getBytesPerChannel(heights.getColorFormat()));
+        terraincore::MacroNormalLevel top;
+        top.width = terraincore::macroNormalSize(heights.getWidth());
+        top.height = terraincore::macroNormalSize(heights.getHeight());
+        terraincore::RowRange sourceRows{0, heights.getHeight()};
+        work->rows = {0, top.height};
+        // an edit of a map whose bake is kept: the rows it reaches
+        if (edited && map.render.isCreated() && map.bakedRevision == heightRevision && !map.levels.empty() &&
+            map.levels[0].width == top.width && map.levels[0].height == top.height){
+            work->levels = std::move(map.levels);
+            work->rows = terraincore::macroNormalRowsOf(heights.getHeight(), top.height, edits->macroNormal.y, edits->macroNormal.bottom());
+            sourceRows = terraincore::macroNormalSourceRows(heights.getHeight(), top.height, work->rows);
+        }else{
+            top.rg.resize((size_t)top.width * top.height * 2);
+            work->levels.push_back(std::move(top));
+        }
+        map.levels.clear();
+        if (edits)
+            edits->macroNormal = terraincore::TexelRect{};
+        const size_t rowBytes = (size_t)heights.getWidth() * heights.getChannels() * TextureData::getBytesPerChannel(heights.getColorFormat());
+        const uint8_t* pixels = static_cast<const uint8_t*>(heights.getData());
+        work->pixels.assign(pixels + sourceRows.begin * rowBytes, pixels + sourceRows.end * rowBytes);
         work->source.width = heights.getWidth();
         work->source.height = heights.getHeight();
+        work->source.firstRow = sourceRows.begin;
+        work->source.rows = sourceRows.end - sourceRows.begin;
         work->source.channels = heights.getChannels();
         work->source.bytesPerChannel = TextureData::getBytesPerChannel(heights.getColorFormat());
         work->source.terrainSize = terrainComponent.terrainSize;
         work->source.maxHeight = terrainComponent.maxHeight;
         work->revision = heightRevision;
         work->source.pixels = work->pixels.data();
-        terraincore::MacroNormalLevel top;
-        top.width = terraincore::macroNormalSize(work->source.width);
-        top.height = terraincore::macroNormalSize(work->source.height);
-        top.rg.resize((size_t)top.width * top.height * 2);
-        work->levels.push_back(std::move(top));
+        work->nextRow = work->rows.begin;
         map.work = work;
         if (jobs::hasSystem() && jobs::system().getWorkerCount() > 0){
             TerrainMacroNormalWork* raw = work.get();
             work->task = jobs::submit([raw](){
                 terraincore::MacroNormalLevel& level = raw->levels[0];
-                terraincore::bakeMacroNormalRows(raw->source, level.width, level.height, 0, level.height, level.rg.data());
-                terraincore::buildMacroNormalMips(raw->levels);
+                terraincore::bakeMacroNormalRows(raw->source, level.width, level.height, raw->rows.begin, raw->rows.end, level.rg.data());
+                terraincore::buildMacroNormalMips(raw->levels, raw->rows);
                 raw->done.store(true, std::memory_order_release);
             }, {jobs::Lane::Background, jobs::GateClass::Default, "terrain-macro-normal"});
             work->threaded = true;
@@ -465,13 +484,13 @@ void RenderSystem::updateTerrainMacroNormal(Entity entity, TerrainComponent& ter
             // S06's slice: as many rows as 4 ms holds this frame
             const auto start = std::chrono::steady_clock::now();
             terraincore::MacroNormalLevel& level = work.levels[0];
-            while (work.nextRow < level.height && std::chrono::steady_clock::now() - start < std::chrono::milliseconds(4)){
-                const int end = std::min(work.nextRow + 16, level.height);
+            while (work.nextRow < work.rows.end && std::chrono::steady_clock::now() - start < std::chrono::milliseconds(4)){
+                const int end = std::min(work.nextRow + 16, work.rows.end);
                 terraincore::bakeMacroNormalRows(work.source, level.width, level.height, work.nextRow, end, level.rg.data());
                 work.nextRow = end;
             }
-            if (work.nextRow >= level.height){
-                terraincore::buildMacroNormalMips(work.levels);
+            if (work.nextRow >= work.rows.end){
+                terraincore::buildMacroNormalMips(work.levels, work.rows);
                 work.done.store(true, std::memory_order_release);
             }
         }
@@ -488,6 +507,8 @@ void RenderSystem::updateTerrainMacroNormal(Entity entity, TerrainComponent& ter
                                            work.levels[0].width, work.levels[0].height, 1, levels,
                                            TextureFilter::LINEAR_MIPMAP_LINEAR, TextureFilter::LINEAR, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE);
             // sokol copied the levels, or the loading thread's queue reads them when it runs: they live till then
+            if (terrainComponent.editState)
+                map.levels = Engine::isAsyncThread() ? work.levels : std::move(work.levels);
             if (Engine::isAsyncThread()){
                 auto* keep = new std::vector<terraincore::MacroNormalLevel>(std::move(work.levels));
                 SystemRender::scheduleCleanup([](void* levels){ delete static_cast<std::vector<terraincore::MacroNormalLevel>*>(levels); }, keep);
@@ -537,6 +558,9 @@ bool jasperengine::getTerrainDetailArrayInfo(Scene* scene, Entity entity, GpuTex
 
 bool RenderSystem::isTerrainMacroNormalReady(Entity entity){
     auto it = terrainMacroNormals.find(entity);
-    return it != terrainMacroNormals.end() && it->second.render.isCreated();
+    if (it == terrainMacroNormals.end() || !it->second.render.isCreated() || it->second.work)
+        return false;
+    const TerrainComponent* terrain = scene->findComponent<TerrainComponent>(entity);
+    return !terrain || !terrain->editState || terrain->editState->macroNormal.empty();
 }
 

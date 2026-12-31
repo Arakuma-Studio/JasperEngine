@@ -35,6 +35,7 @@
 namespace jasperengine{
 
     class EntityRegistry;
+    enum class Platform;
     struct TerrainSurfaceLayer;
 
     // The tier decides what a volume costs (R51). Stored in MeshComponent::voxelTier.
@@ -58,11 +59,15 @@ namespace jasperengine{
 
     // R7: per target, Project Settings > Voxels can lower them
     struct VoxelLimits{
+        // the same on every platform: what the volume weighs is what a platform may not hold
         int maxDimension = 1024;
         int64_t cpuBudget = 256 * 1024 * 1024;
         int64_t meshBudget = 128 * 1024 * 1024;
         VoxelTier autoTier = VoxelTier::High;
     };
+    // iOS has a row of its own, today the desktop's numbers: iOS games have always run with them
+    JASPERENGINE_API VoxelLimits voxelPlatformLimits(Platform platform);
+    // of the platform whose quality is in effect (Device::getQualityPlatform)
     JASPERENGINE_API VoxelLimits voxelPlatformLimits();
     JASPERENGINE_API void setVoxelLimitsOverride(const VoxelLimits& limits);
     JASPERENGINE_API VoxelLimits voxelActiveLimits();
@@ -89,6 +94,10 @@ namespace jasperengine{
     // Null: the kind stays unresolved, and base_stale says so.
     using VoxelBaseResolver = std::function<std::shared_ptr<const voxel::BaseSource>(const voxel::GeneratorDesc&, const voxel::VolumeDesc&)>;
 
+    // Why the simulated device's game would not load a volume, or "". An exported game has none: its
+    // own load refuses the file.
+    using VoxelPlayCheck = std::function<std::string(const VoxelAsset& asset, bool runtimeGeneration)>;
+
     // R35, R78: the base of a volume attached to a Terrain, over a copy of its maps, in any registry (an
     // export's scenes too). readFiles: a map the scene has not loaded is read from its file, and no heights
     // give null. Null when either entity or a Transform is missing.
@@ -109,6 +118,8 @@ namespace jasperengine{
         // Forgets the path: the next acquire reads the file again (S05's external change)
         static void forget(const std::string& path);
         static void setBaseResolver(VoxelBaseResolver resolver);
+        // Asked for each volume as Play takes its copy; null: none
+        static void setPlayCheck(VoxelPlayCheck check);
         // Builds the store's base from its generator, if it is built-in or the resolver knows it
         static void resolveBase(VoxelAsset& asset);
         // R7's budget over all volumes

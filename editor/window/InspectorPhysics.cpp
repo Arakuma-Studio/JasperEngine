@@ -1511,6 +1511,10 @@ void editor::InspectorWindow::drawCharacterController2DComponent(ComponentType c
     RowSettings settingsEffectors2D = settings;
     settingsEffectors2D.help = "Area and Surface Effectors 2D push it: the push moves it after each physics step, beside its own moves";
     propertyRow(RowPropertyType::Bool, cpType, "affectedByEffectors", "Affected By Effectors", sceneProject, entities, settingsEffectors2D);
+    RowSettings settingsDrawn;
+    settingsDrawn.enumEntries = &entriesRigidbodyInterpolation;
+    settingsDrawn.help = "How what the fixed steps move on it (root motion, moving platforms, launches) is drawn between them. Scene: the scene's Interpolate. A camera script that follows it belongs in onPostUpdate";
+    propertyRow(RowPropertyType::Enum, cpType, "interpolation", "Interpolation", sceneProject, entities, settingsDrawn);
     RowSettings settingsMass2D = settings;
     settingsMass2D.help = "kg: an Area Effector 2D's force moves it by force / mass";
     propertyRow(RowPropertyType::FloatPositive, cpType, "mass", "Mass", sceneProject, entities, settingsMass2D);
@@ -1553,6 +1557,8 @@ void editor::InspectorWindow::drawCharacterControllerComponent(ComponentType cpT
     RowSettings settingsPush = settings;
     settingsPush.help = "The most force (N) it pushes dynamic bodies with";
     RowSettings settingsFlag;
+    RowSettings settingsPlatforms;
+    settingsPlatforms.help = "Carried by the kinematic or dynamic body it stands on. Make a lift Kinematic, or give it Gravity Factor 0";
     RowSettings settingsDetect;
     settingsDetect.help = "A kinematic inner body: rays, triggers and dynamic bodies see it";
     RowSettings settingsCharacters;
@@ -1573,7 +1579,7 @@ void editor::InspectorWindow::drawCharacterControllerComponent(ComponentType cpT
     propertyRow(RowPropertyType::FloatPositive, cpType, "mass", "Mass", sceneProject, entities, settings);
     propertyRow(RowPropertyType::FloatPositive, cpType, "pushStrength", "Push Strength", sceneProject, entities, settingsPush);
     propertyRow(RowPropertyType::Bool, cpType, "pushBodies", "Push Bodies", sceneProject, entities, settingsFlag);
-    propertyRow(RowPropertyType::Bool, cpType, "movingPlatforms", "Moving Platforms", sceneProject, entities, settingsFlag);
+    propertyRow(RowPropertyType::Bool, cpType, "movingPlatforms", "Moving Platforms", sceneProject, entities, settingsPlatforms);
     propertyRow(RowPropertyType::Bool, cpType, "inheritPlatformYaw", "Inherit Platform Yaw", sceneProject, entities, settingsFlag);
     propertyRow(RowPropertyType::Bool, cpType, "pushedByKinematics", "Pushed By Kinematics", sceneProject, entities, settingsKinematics);
     propertyRow(RowPropertyType::Bool, cpType, "detectCollisions", "Detect Collisions", sceneProject, entities, settingsDetect);
@@ -1583,6 +1589,10 @@ void editor::InspectorWindow::drawCharacterControllerComponent(ComponentType cpT
     RowSettings settingsEffectors;
     settingsEffectors.help = "Area and Surface Effectors push it: the push moves it after each physics step, beside its own moves";
     propertyRow(RowPropertyType::Bool, cpType, "affectedByEffectors", "Affected By Effectors", sceneProject, entities, settingsEffectors);
+    RowSettings settingsDrawn;
+    settingsDrawn.enumEntries = &entriesRigidbodyInterpolation;
+    settingsDrawn.help = "How what the fixed steps move on it (root motion, moving platforms, launches) is drawn between them. Scene: the scene's Interpolate. A camera script that follows it belongs in onPostUpdate";
+    propertyRow(RowPropertyType::Enum, cpType, "interpolation", "Interpolation", sceneProject, entities, settingsDrawn);
     endTable();
 
     for (Entity entity : entities){

@@ -35,6 +35,7 @@
 #include "registry/PhysicsLayers.h"
 #include "subsystem/PhysicsSystem.h"
 #include "Scene.h"
+#include "System.h"
 
 #include "soloud.h"
 #include "soloud_wav.h"
@@ -60,8 +61,12 @@ bool AudioSystem::inited = false;
 bool AudioSystem::outputUnavailable = false;
 
 float AudioSystem::globalVolume = 1.0;
+double AudioSystem::outputOffset = 0.0;
 
 namespace {
+
+    // seconds between two reads of the system's own output latency
+    constexpr double SYSTEM_LATENCY_INTERVAL = 0.25;
 
     // what started every voice the engine holds (sources, one-shots, playClipAtPoint)
     struct VoiceRecord {
@@ -1062,6 +1067,13 @@ std::string AudioSystem::getBackendName(){
     return name ? name : "";
 }
 
+namespace {
+
+    // the output after the OS stopped it (updateOutputDevice)
+    audio::OutputRecovery outputRecovery;
+
+}
+
 bool AudioSystem::init(){
     if (!inited) {
         // Opened once: without any backend every retry would probe all of them again, for each sound
@@ -1087,6 +1099,7 @@ bool AudioSystem::init(){
         const unsigned int rate = config.sampleRate > 0 ? (unsigned int)config.sampleRate : (unsigned int)SoLoud::Soloud::AUTO;
         SoLoud::result result = SoLoud::SO_NO_ERROR + 1;
 
+        outputRecovery.opening();
         outputAvailable = false;
         if (opened == AudioBackend::Deterministic) {
             result = soloud.init(flags, SoLoud::Soloud::NULLDRIVER, deterministicRate, deterministicChunk, deterministicChannels);
@@ -1210,6 +1223,36 @@ double AudioSystem::getOutputLatency(){
     if (!inited) return 0.0;
     SoLoud::Soloud& soloud = getSoloud();
     return (double)(soloud.mBackendLatencyFrames + getDeterministicLatency()) / (double)std::max(1u, soloud.getBackendSamplerate());
+}
+
+double AudioSystem::getSystemLatency(){
+    static double latency = 0.0;
+    static double readAt = -1.0;
+    if (!inited || !System::hasInstance()) return 0.0;
+    // the system's call may leave the process (iOS): not for every note of a frame
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (readAt >= 0.0 && now >= readAt && now - readAt < SYSTEM_LATENCY_INTERVAL) return latency;
+    readAt = now;
+    const SoLoud::Soloud& soloud = getSoloud();
+    latency = System::instance().getAudioOutputLatency();
+    // a measure from the device's buffer on: that part is getOutputLatency's
+    const double measured = SoLoud::miniaudio_playback_measured_latency();
+    if (measured > 0.0)
+        latency = measured - (double)soloud.mBackendLatencyFrames / (double)std::max(1u, getSoloud().getBackendSamplerate());
+    if (!std::isfinite(latency) || latency < 0.0) latency = 0.0;
+    return latency;
+}
+
+void AudioSystem::setOutputOffset(double seconds){
+    if (!std::isfinite(seconds)){
+        Log::warn("AudioSystem.outputOffset takes a number of seconds: it stays %g", outputOffset);
+        return;
+    }
+    outputOffset = std::clamp(seconds, -1.0, 1.0);
+}
+
+double AudioSystem::getOutputOffset(){
+    return outputOffset;
 }
 
 uint32_t AudioSystem::getFramesUntilDspTime(double dspTime){
@@ -1817,7 +1860,6 @@ void AudioSystem::setPlatformPaused(bool paused){
 
 namespace {
 
-    audio::OutputRecovery outputRecovery;
     const audio::OutputDevice* testOutput = nullptr;
 
     constexpr audio::OutputDevice miniaudioOutput = {
@@ -1848,6 +1890,7 @@ void AudioSystem::onAppResumed(){
 
 void AudioSystem::setOutputDevice(const audio::OutputDevice* device){
     testOutput = device;
+    outputRecovery.reset();
 }
 
 void AudioSystem::updateOutputDevice(){

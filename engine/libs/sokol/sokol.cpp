@@ -38,6 +38,7 @@
 #include "sokol_gpu_timer.h"
 #include "sokol_gfx.h"
 #include "sokol_time.h"
+#include "sokol_image_region.h"
 // its backends, where sokol's state is visible
 #include "sokol_gpu_timer_impl.h"
 #include "sokol_async.h"
@@ -94,6 +95,8 @@ extern "C" bool jasperengine_sg_gles3_extension_enables_astc(const char* extensi
 // Slots in use and free of a resource pool (by SystemRender's GpuResourceKind: buffer, image,
 // sampler, view, pipeline, shader), for SokolSystem's pool limits and their tests. A pool of
 // size N has N + 1 slots, slot 0 never used.
+extern "C" void jasperengine_sg_wait_gpu_idle(void);
+
 extern "C" void jasperengine_sg_pool_usage(int kind, int* used, int* free){
     const _sg_pool_t* pools[6] = {&_sg.pools.buffer_pool, &_sg.pools.image_pool, &_sg.pools.sampler_pool,
                                   &_sg.pools.view_pool, &_sg.pools.pipeline_pool, &_sg.pools.shader_pool};
@@ -109,8 +112,8 @@ extern "C" void jasperengine_sg_pool_usage(int kind, int* used, int* free){
 
 // Vulkan's per-frame shared buffers, for SokolSystem's budgets (Engine::GpuResourceLimits):
 // 0 the stream staging buffer, 1 the uniform buffer, 2 the descriptor buffer. The bytes the
-// frame being recorded has taken (0 before its first pass or upload), the buffer's size, and
-// whether sokol found it full this frame. False on the other backends (no such buffers).
+// frame being recorded has taken (0 before its first pass or upload; the pages it filled count
+// whole), a page's size, and whether sokol found it full this frame. False on the other backends (no such buffers).
 extern "C" bool jasperengine_sg_vk_frame_buffer_usage(int which, uint32_t* used, uint32_t* size, bool* overflown){
     *used = 0;
     *size = 0;
@@ -122,7 +125,7 @@ extern "C" bool jasperengine_sg_vk_frame_buffer_usage(int which, uint32_t* used,
     const _sg_vk_shared_buffer_t* buffer = buffers[which];
     *size = buffer->size;
     if (buffer->cur_buf){
-        *used = buffer->offset;
+        *used = buffer->cur_page * buffer->size + buffer->offset;
         *overflown = buffer->overflown;
     }
     return true;
@@ -130,6 +133,104 @@ extern "C" bool jasperengine_sg_vk_frame_buffer_usage(int which, uint32_t* used,
     (void)which;
     return false;
 #endif
+}
+
+// The per-frame buffers grow within a frame (PATCHES.md, "Per-frame buffers grow"), `which` as above:
+// how many buffers (pages) of the configured size a frame can fill one after the other
+extern "C" int jasperengine_sg_frame_buffer_pages(void){
+#if defined(SOKOL_WGPU)
+    return 1;
+#else
+    return _SGJ_FRAME_BUFFER_PAGES;
+#endif
+}
+
+// The frame being recorded has pages 0 to `page` from here on: false when one could not be made (no
+// memory). Always true where the buffer does not exist.
+extern "C" bool jasperengine_sg_reserve_frame_page(int which, uint32_t page){
+    if (page == 0)
+        return true;
+#if defined(SOKOL_VULKAN)
+    _sg_vk_shared_buffer_t* buffers[3] = {&_sg.vk.stage.stream, &_sg.vk.uniforms.dbuf, &_sg.vk.bind};
+    return _sg.valid && which >= 0 && which <= 2 && _sgj_vk_shared_buffer_reserve_page(buffers[which], page);
+#elif defined(SOKOL_METAL)
+    return which != 1 || (_sg.valid && _sgj_mtl_reserve_uniform_page((int)page));
+#else
+    (void)which;
+    return true;
+#endif
+}
+
+// Vulkan: the frame's next descriptor sets go to the next page of the descriptor buffer (made where
+// missing), bound now. Binding a descriptor buffer drops the sets in use: the uniforms applied are
+// written again with the next draw, and the caller applies the bindings again. False when there are
+// no more than `pages` pages, or no memory for one.
+extern "C" bool jasperengine_sg_vk_next_descriptor_page(uint32_t pages){
+#if defined(SOKOL_VULKAN)
+    _sg_vk_shared_buffer_t* bind = &_sg.vk.bind;
+    if (!_sg.valid || !bind->cur_buf || bind->overflown || bind->cur_page + 1 >= pages)
+        return false;
+    if (!_sgj_vk_shared_buffer_reserve_page(bind, bind->cur_page + 1) || !_sgj_vk_shared_buffer_next_page(bind))
+        return false;
+    _sgj_vk_bind_descriptor_buffer();
+    const _sg_pipeline_t* pip = _sg_pipeline_ref_ptr_or_null(&_sg.cur_pip);
+    const _sg_shader_t* shd = pip ? _sg_shader_ref_ptr_or_null(&pip->cmn.shader) : nullptr;
+    if (shd && shd->vk.ub_dset_size > 0)
+        _sg.vk.uniforms.dirty = true;
+    return true;
+#else
+    (void)pages;
+    return false;
+#endif
+}
+
+// (tests) the size of a page between frames, the pages made so far released; 0: the configured size.
+// The pages alive in every frame slot.
+extern "C" void jasperengine_sg_set_frame_page_size(int which, uint32_t bytes){
+#if defined(SOKOL_VULKAN)
+    _sg_vk_shared_buffer_t* buffers[3] = {&_sg.vk.stage.stream, &_sg.vk.uniforms.dbuf, &_sg.vk.bind};
+    const int configured[3] = {_sg.desc.vulkan.stream_staging_buffer_size, _sg.desc.uniform_buffer_size, _sg.desc.vulkan.descriptor_buffer_size};
+    if (!_sg.valid || which < 0 || which > 2 || buffers[which]->cur_buf)
+        return;
+    vkDeviceWaitIdle(_sg.vk.dev);
+    for (size_t slot = 0; slot < SG_NUM_INFLIGHT_FRAMES; slot++)
+        _sgj_vk_shared_buffer_drop_pages(buffers[which], slot, 0);
+    const uint32_t full = (uint32_t)configured[which];
+    buffers[which]->size = _sg_roundup_u32(bytes && bytes < full ? bytes : full, buffers[which]->align);
+#elif defined(SOKOL_METAL)
+    if (!_sg.valid || which != 1 || _sg.mtl.cur_ub_base_ptr)
+        return;
+    jasperengine_sg_wait_gpu_idle();
+    for (int slot = 0; slot < SG_NUM_INFLIGHT_FRAMES; slot++)
+        _sgj_mtl_drop_uniform_pages(slot, 0);
+    _sg.mtl.ub_size = bytes && (int)bytes < _sg.desc.uniform_buffer_size ? (int)bytes : _sg.desc.uniform_buffer_size;
+#else
+    (void)which;
+    (void)bytes;
+#endif
+}
+
+extern "C" int jasperengine_sg_frame_pages_alive(int which){
+    int alive = 0;
+#if defined(SOKOL_VULKAN)
+    const _sg_vk_shared_buffer_t* buffers[3] = {&_sg.vk.stage.stream, &_sg.vk.uniforms.dbuf, &_sg.vk.bind};
+    if (!_sg.valid || which < 0 || which > 2)
+        return 0;
+    for (const auto& slot : buffers[which]->slots){
+        for (const _sgj_vk_page_t& page : slot.pages)
+            alive += page.buf ? 1 : 0;
+    }
+#elif defined(SOKOL_METAL)
+    if (!_sg.valid || which != 1)
+        return 0;
+    for (int slot = 0; slot < SG_NUM_INFLIGHT_FRAMES; slot++){
+        for (int page = 0; page < _SGJ_FRAME_BUFFER_PAGES - 1; page++)
+            alive += _sg.mtl.ub_pages[slot][page] != nil ? 1 : 0;
+    }
+#else
+    (void)which;
+#endif
+    return alive;
 }
 
 // Whether the draw being set up is still valid: a failed sg_apply_bindings (a destroyed buffer
@@ -179,12 +280,112 @@ extern "C" bool jasperengine_sg_vk_update_image_alone(sg_image img_id, const sg_
 #endif
 }
 
+// Rectangles of a usage.region_update image (sokol_image_region.h; PATCHES.md, "Region updates")
+extern "C" bool sgj_update_image_regions(sg_image img_id, const sgj_image_region* regions, int count, const void* data, size_t size){
+    // a copy or a layout change cannot be recorded inside a render pass (Metal, Vulkan), and a write
+    // between two draws of one pass would be ordered differently on each backend
+    SOKOL_ASSERT(!_sg.cur_pass.in_pass);
+    if (!_sg.valid || _sg.cur_pass.in_pass || !regions || count <= 0 || !data || size == 0)
+        return false;
+    _sg_image_t* img = _sg_lookup_image(img_id.id);
+    if (!img || img->slot.state != SG_RESOURCESTATE_VALID || !img->cmn.usage.region_update || !img->cmn.usage.immutable ||
+        img->cmn.type != SG_IMAGETYPE_2D || img->cmn.num_mipmaps != 1 || img->cmn.sample_count != 1 ||
+        _sg_is_compressed_pixel_format(img->cmn.pixel_format))
+        return false;
+    for (int i = 0; i < count; i++){
+        const sgj_image_region& r = regions[i];
+        if (r.x < 0 || r.y < 0 || r.width <= 0 || r.height <= 0 || r.width > img->cmn.width - r.x || r.height > img->cmn.height - r.y || (r.offset & 15) != 0)
+            return false;
+        const size_t bytes = (size_t)_sg_surface_pitch(img->cmn.pixel_format, r.width, r.height, 1);
+        if (r.offset > size || bytes > size - r.offset)
+            return false;
+    }
+    const uint8_t* bytes = (const uint8_t*)data;
+    (void)bytes;    // Metal and Vulkan take the block whole
+#if defined(_SOKOL_ANY_GL)
+    _sg_gl_cache_store_texture_sampler_binding(0);
+    _sg_gl_cache_bind_texture_sampler(0, img->gl.target, img->gl.tex[img->cmn.active_slot], 0);
+    for (int i = 0; i < count; i++){
+        const sgj_image_region& r = regions[i];
+        glTexSubImage2D(img->gl.target, 0, r.x, r.y, r.width, r.height, _sg_gl_teximage_format(img->cmn.pixel_format),
+                        _sg_gl_teximage_type(img->cmn.pixel_format), bytes + r.offset);
+    }
+    _sg_gl_cache_restore_texture_sampler_binding(0);
+    _SG_GL_CHECK_ERROR();
+    return true;
+#elif defined(SOKOL_D3D11)
+    for (int i = 0; i < count; i++){
+        const sgj_image_region& r = regions[i];
+        const D3D11_BOX box = {(UINT)r.x, (UINT)r.y, 0, (UINT)(r.x + r.width), (UINT)(r.y + r.height), 1};
+        _sg_d3d11_UpdateSubresource(_sg.d3d11.ctx, img->d3d11.res, 0, &box, bytes + r.offset,
+                                    (UINT)_sg_row_pitch(img->cmn.pixel_format, r.width, 1), 0);
+    }
+    return true;
+#elif defined(SOKOL_METAL)
+    // one command buffer of its own, committed now: the queue runs it after the frames already
+    // committed, which draw the old texels, and before the passes this frame commits later. It
+    // retains the staging buffer until it has run.
+    id<MTLBuffer> staging = [_sg.mtl.device newBufferWithBytes:data length:(NSUInteger)size options:MTLResourceStorageModeShared];
+    id<MTLCommandBuffer> commandBuffer = [_sg.mtl.cmd_queue commandBuffer];
+    if (staging == nil || commandBuffer == nil){
+        _SG_OBJC_RELEASE(staging);
+        return false;
+    }
+    id<MTLTexture> texture = _sg_mtl_id(img->mtl.tex[img->cmn.active_slot]);
+    id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];
+    for (int i = 0; i < count; i++){
+        const sgj_image_region& r = regions[i];
+        [blit copyFromBuffer:staging
+                sourceOffset:(NSUInteger)r.offset
+           sourceBytesPerRow:(NSUInteger)_sg_row_pitch(img->cmn.pixel_format, r.width, 1)
+         sourceBytesPerImage:(NSUInteger)_sg_surface_pitch(img->cmn.pixel_format, r.width, r.height, 1)
+                  sourceSize:MTLSizeMake((NSUInteger)r.width, (NSUInteger)r.height, 1)
+                   toTexture:texture
+            destinationSlice:0
+            destinationLevel:0
+           destinationOrigin:MTLOriginMake((NSUInteger)r.x, (NSUInteger)r.y, 0)];
+    }
+    [blit endEncoding];
+    [commandBuffer commit];
+    _SG_OBJC_RELEASE(staging);
+    return true;
+#elif defined(SOKOL_VULKAN)
+    // recorded in the frame's stream command buffer, which runs before its passes; the staging
+    // buffer belongs to the frame's slot, whose fence is waited for before it is written again
+    _sg_vk_acquire_frame_command_buffers();
+    if (!_sg.vk.frame.stream_cmd_buf)   // (the wait for the frame's fence failed)
+        return false;
+    const VkDeviceSize start = _sg_vk_shared_buffer_memcpy(&_sg.vk.stage.stream, data, (uint32_t)size);
+    if (start == _SG_VK_SHARED_BUFFER_OVERFLOW_RESULT)
+        return false;
+    VkCommandBuffer cmd_buf = _sg.vk.frame.stream_cmd_buf;
+    _sg_vk_image_barrier(cmd_buf, img, _SG_VK_ACCESS_STAGING);
+    for (int i = 0; i < count; i++){
+        const sgj_image_region& r = regions[i];
+        _SG_STRUCT(VkBufferImageCopy2, region);
+        _SG_STRUCT(VkCopyBufferToImageInfo2, copy_info);
+        _sg_vk_init_vk_image_staging_structs(img, _sg.vk.stage.stream.cur_buf, &region, &copy_info);
+        region.bufferOffset = start + (VkDeviceSize)r.offset;
+        region.imageOffset.x = r.x;
+        region.imageOffset.y = r.y;
+        region.imageExtent.width = (uint32_t)r.width;
+        region.imageExtent.height = (uint32_t)r.height;
+        vkCmdCopyBufferToImage2(cmd_buf, &copy_info);
+    }
+    _sg_vk_image_barrier(cmd_buf, img, _SG_VK_ACCESS_TEXTURE);
+    return true;
+#else
+    return false;
+#endif
+}
+
 // Vulkan: the descriptor buffer bytes the next sg_apply_bindings and sg_draw take (their
 // textures', samplers' and storage buffers' descriptor set when `bindings` (the draw applies
 // them: SokolSystem skips bindings equal to the applied ones), and the uniform blocks' one when
 // uniforms were applied since the last draw, each rounded up to the buffer's alignment as sokol
-// places them), the bytes the frame has taken and the buffer's size; false when they do not fit
-// in it, or in `limit` bytes when that is less (sokol would drop the draw). True with nothing
+// places them), the bytes the frame has taken of the current page and a page's size; false when they
+// do not fit in it, or in `limit` bytes when that is less (jasperengine_sg_vk_next_descriptor_page
+// then goes on in another one; else sokol would drop the draw). True with nothing
 // needed on the other backends and outside a valid pass or pipeline (sokol skips such a draw
 // before it gets there).
 extern "C" bool jasperengine_sg_vk_next_draw_descriptors(uint32_t limit, bool bindings, uint32_t* need, uint32_t* used, uint32_t* size){

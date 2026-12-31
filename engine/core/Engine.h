@@ -163,7 +163,10 @@ namespace jasperengine {
         // whole-number scales of the preferred canvas (S41, pixelart::computePixelPerfectLayout at
         // PPU 1): bars around it, or a canvas that grows to fill the screen (bars under the scale)
         INTEGER,
-        INTEGER_EXPAND
+        INTEGER_EXPAND,
+        // the whole preferred canvas on every screen, without bars: FITHEIGHT on a wider screen,
+        // FITWIDTH on a taller one
+        EXPAND
     };
 
     // What a Pixel Perfect Camera on the main scene's main camera asks of the Engine's view
@@ -267,15 +270,15 @@ namespace jasperengine {
         //
         //   buffer (backend)                   sokol default  past it (sokol)                engine
         //   uniform buffer (Vulkan, Metal,     4 MB / frame   Vulkan: the draw dropped, an     uniformBytes; every block counted,
-        //     WebGPU)                                         error per draw; Metal, WebGPU:   a draw past it skipped, the first
-        //                                                     writes past the end (asserts)    such frame logged
+        //     WebGPU)                                         error per draw; Metal, WebGPU:   the buffer grows (below; not WebGPU),
+        //                                                     writes past the end (asserts)    a draw past that skipped and logged
         //   stream staging (Vulkan)            16 MB / frame  the upload dropped, an error     streamStagingBytes; every STREAM
-        //                                                     per upload, every later upload   upload counted, one past it skipped
-        //                                                     of the frame dropped too (a      (its owner uploads it next frame),
-        //                                                     still mesh never got its bones)  the first such frame logged
+        //                                                     per upload, every later upload   upload counted, the buffer grows, one
+        //                                                     of the frame dropped too (a      past that skipped (its owner uploads
+        //                                                     still mesh never got its bones)  it next frame) and logged
         //   descriptor buffer (Vulkan)         16 MB / frame  the draw dropped, an error per   descriptorBytes; every draw checked
-        //                                                     draw, every later draw of the    against the room left, one past it
-        //                                                     frame dropped too                skipped, the first such frame logged
+        //                                                     draw, every later draw of the    against the room left, the buffer
+        //                                                     frame dropped too                grows, a draw past that skipped, logged
         //   copy staging (Vulkan: immutable    4 MB           never: bigger uploads go in      left at sokol's default (each chunk
         //     data, DYNAMIC updates)                          4 MB chunks, each a blocking     is a queue submit and wait: DYNAMIC
         //                                                     submit and queue wait            resources should not change per frame)
@@ -292,7 +295,10 @@ namespace jasperengine {
         // So Metal has one such buffer (uniforms), D3D11 and GL none, WebGPU uniforms and the bind
         // group cache, Vulkan uniforms, stream staging and descriptors. sokol's per-frame buffers
         // are allocated once per frame in flight (2) in host-visible memory, so their defaults
-        // depend on the platform (desktop / Android, iOS and the web). The
+        // depend on the platform (desktop / Android, iOS and the web). A frame that fills one goes on
+        // in another of the same size, up to 4 in all (1 GB at most), so it draws what GL and D3D11
+        // draw; the added ones are made when first needed, logged once, and freed after about 2
+        // seconds without a frame that needs them (SokolSystem.h, the budgets). The
         // budgets: SystemRender::getUniformBytes*, getStreamBytes*, getDescriptorBytes*.
 
         // GpuResourceLimits' per-frame buffer defaults for this platform: uniformBytes 64 MB
@@ -310,8 +316,9 @@ namespace jasperengine {
             int views = 24576;     // one per texture and storage buffer, and per render target attachment
             int pipelines = 8192;  // shared by meshes with the same shader variant and state
             int shaders = 1024;    // one per shader variant
-            // bytes of uniform blocks a frame can apply on Vulkan, Metal and WebGPU (each block
-            // rounded up to 256 bytes): past it a draw is skipped and the first such frame logged
+            // bytes of uniform blocks a frame applies on Vulkan, Metal and WebGPU (each block
+            // rounded up to 256 bytes) before the buffer grows, up to 4 times this; past that a
+            // draw is skipped and the first such frame logged
             // (SokolSystem::reserveUniformBytes); GL and D3D11 have no such buffer. A skinned hero
             // of 3 materials in shadow-casting light takes 13,056 bytes a frame (51 blocks: colour
             // pass and shadow cascades, measured by SharedMeshBuffersTest). sokol allocates the
@@ -325,7 +332,7 @@ namespace jasperengine {
             // matrices of every skinned mesh whose pose changed (an animated hero of
             // hero_animated.gltf: 8,192 bytes a frame, measured by SharedMeshBuffersTest; a still
             // one uploads once), HTML UI geometry, video and Lottie textures, instance data,
-            // terrain nodes. Past it an upload is skipped and tried again next frame by its
+            // terrain nodes. Past 4 times this an upload is skipped and tried again next frame by its
             // owner (bones, instances, terrain nodes, HTML UI pages), and the first such frame
             // is logged (SokolSystem::reserveStreamBytes); counted, not limited, on the other
             // backends (they write into the resource). Allocated once per frame in flight (2) in
@@ -335,7 +342,7 @@ namespace jasperengine {
             // bytes of descriptors a frame can bind on Vulkan (sokol's per-frame descriptor
             // buffer, VK_EXT_descriptor_buffer): each draw writes its textures', samplers' and
             // storage buffers' descriptors and its uniform blocks' addresses, each set rounded up
-            // to the device's descriptor buffer alignment (64 bytes on NVIDIA). Past it a draw is
+            // to the device's descriptor buffer alignment (64 bytes on NVIDIA). Past 4 times this a draw is
             // skipped and the first such frame logged (SokolSystem::reserveDescriptorBytes). A
             // skinned hero of 3 materials in shadow-casting light takes 768 bytes a frame on an
             // NVIDIA GTX 1650 (4-16 byte descriptors; measured by SharedMeshBuffersTest); devices
@@ -378,6 +385,8 @@ namespace jasperengine {
         
         static int preferredCanvasWidth;
         static int preferredCanvasHeight;
+
+        static float designAspect;
         
         static Rect viewRect;
 
@@ -467,6 +476,7 @@ namespace jasperengine {
         static double fixedTime;
         static double levelLoadGameTime;
         static uint64_t startupTime;
+        static uint64_t lastRealTime;
         static bool inFixedStep;
         static float smoothDeltatime;
         static std::atomic<bool> simulationHeld;
@@ -486,6 +496,10 @@ namespace jasperengine {
         // the two holds of `paused` (main thread)
         static bool osPaused;
         static bool nativePaused;
+        // Run In Background off: a desktop game out of sight or out of focus holds the pause
+        static bool backgroundPaused;
+        static bool runInBackground;
+        static bool runInBackgroundDefault;
         static void applyPause();
         static std::atomic<bool> focused;
         // systemVisibilityChanged: the window can be seen
@@ -512,6 +526,7 @@ namespace jasperengine {
         static std::atomic<bool> asyncLoading;
         static bool frameRunning;
         static bool developmentBuild;
+        static bool playAsRelease;
 
         static CursorType mouseCursorType;
         static MouseMode mouseMode;
@@ -682,6 +697,11 @@ namespace jasperengine {
         
         static int getPreferredCanvasWidth();
         static int getPreferredCanvasHeight();
+
+        // width / height of the canvas the project is designed for (a camera's Field of View Axis);
+        // 0 without one. The preferred canvas's, unless an editor whose canvas is its own view's says it
+        static float getDesignAspect();
+        static void setDesignAspect(float aspect);
         
         static Rect getViewRect();
 
@@ -985,6 +1005,10 @@ namespace jasperengine {
         // The debug overlay's "development" mode follows it
         static void setDevelopmentBuild(bool development);
         static bool isDevelopmentBuild();
+        // The editor's Play is no development build either (Game view > Play as Release), and what the
+        // editor allows its own Lua beside a development build (binary chunks) is refused as in one
+        static void setPlayAsRelease(bool release);
+        static bool isPlayAsRelease();
         // Scaled seconds and frames the update loop has run (since the game started: the process,
         // or the editor's Play; not while paused or held)
         static double getGameTime();
@@ -1188,12 +1212,16 @@ namespace jasperengine {
         // quarter turn reported before the view size flips waits for it (at most
         // ORIENTATION_SIZE_TIMEOUT seconds, checked every frame), a half turn fires at once.
         static void systemOrientationChanged();
+        // The screen's refresh rate changed while the game runs (Android): the frames are paced again
+        static void systemDisplayRateChanged();
         static constexpr double ORIENTATION_SIZE_TIMEOUT = 0.5;
         // a quarter turn is known and waits for its view size (Screen holds the safe-area insets
         // the platform pushes meanwhile: they belong to the new size)
         static bool isOrientationPending();
         // The system is short of memory: onLowMemory, before the platform frees its own caches
         static void systemLowMemory();
+        // Another tab of this web game stored files, now loaded: onUserDataChanged, and one warning
+        static void systemUserDataChanged();
         // Play stop / start in the editor: focused, visible, not paused (neither hold), no orientation
         // seen yet, and the default frame pacing again, without any event (nothing listens any
         // more)
@@ -1221,9 +1249,23 @@ namespace jasperengine {
         static int getVSyncCount();
         // what the two values above give on this platform (PlatformRules::computeFramePacing)
         static const FramePacing& getFramePacing();
+        // Unity's Application.runInBackground, desktops only (phones and the web always pause): on
+        // (default), a game whose window lost the focus or cannot be seen keeps running; off, it
+        // is paused as a phone's app in the background is (onFocus(false), onPause; back, onResume,
+        // onFocus(true)). The project's setting (Project Settings > Player > Run In Background) is the
+        // default the application state goes back to; Engine.runInBackground changes it while the
+        // game runs.
+        static void setRunInBackgroundDefault(bool enabled);
+        static void setRunInBackground(bool enabled);
+        static bool isRunInBackground();
+        // Run In Background off: pauses or resumes the game as System::isInBackground says now (the
+        // focus and visibility calls below do it themselves)
+        static void updateBackgroundPause();
         // Unity's Application.isFocused (true at start)
         static bool isFocused();
         static bool isPaused();
+        // the pause systemPause made: a phone's or a page's background
+        static bool isPausedByApp();
         // false while the window can't be seen (systemVisibilityChanged); true at start and on
         // Android and iOS, whose pause is the signal there
         static bool isVisible();
@@ -1300,7 +1342,8 @@ namespace jasperengine {
         // 0.1 s. What a document consumed does not reach onGamepadButtonDown/Up and onGamepadAxisMove
         // while ignoreEventsHandledByUI; an axis the documents take is first reset to its rest value
         // for the game. Input's polling functions always read the device
-        static void systemGamepadConnect(int gamepad, const std::string& name);
+        // vendor: the maker's USB number (0x054c Sony), 0 where the system does not tell it
+        static void systemGamepadConnect(int gamepad, const std::string& name, int vendor = 0);
         static void systemGamepadDisconnect(int gamepad);
         static void systemGamepadButtonDown(int gamepad, int button);
         static void systemGamepadButtonUp(int gamepad, int button);
@@ -1363,6 +1406,8 @@ namespace jasperengine {
         static FunctionSubscribe<void(int)> onOrientationChanged;
         // the system is short of memory (Android, iOS)
         static FunctionSubscribe<void()> onLowMemory;
+        // Another browser tab of this game stored files under data://, and this one has loaded them
+        static FunctionSubscribe<void()> onUserDataChanged;
         // Screen.safeArea changed (a rotation, the platform's insets, Screen.setExtraInsets): once
         // per change, after onCanvasChanged and onOrientationChanged
         static FunctionSubscribe<void()> onSafeAreaChanged;

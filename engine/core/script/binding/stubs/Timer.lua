@@ -9,7 +9,7 @@
 ---@field unscaled? boolean # the same as clock = "unscaled"
 ---@field count? integer # Timer.every: how many calls (default: until cancelled)
 ---@field delay? number # Timer.every: the first call's delay (default: the interval)
----@field catchUp? boolean # Timer.every: after a stall, up to 8 missed periods at once
+---@field catchUp? boolean # Timer.every, periods a slow frame missed: default made up as at 60 fps, true all (up to 8, after a stall too), false none
 
 ---A pending call (Timer.after, every, nextFrame, afterFrames, afterFixedSteps); tostring gives
 ---"Timer(5, 0.75 s left, every 0.50 s)". Coroutine.waitFor(timer) waits for it.

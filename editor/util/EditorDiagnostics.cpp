@@ -40,6 +40,7 @@ namespace {
         bool installed = false;
         bool debugCrashAllowed = false;
         bool playing = false;
+        bool endedByItself = false;
         DiagnosticsSettings settings;
         std::optional<diag::crash::ReportInfo> notice;
         std::optional<EditorDiagnostics::Toast> toast;
@@ -191,7 +192,17 @@ void EditorDiagnostics::beginShutdown() {
 
 void EditorDiagnostics::end() {
     diag::watchdog::stop();
+    // the session's marker stays: what the next start's notice goes by
+    if (state().endedByItself) return;
     diag::crash::shutdown();
+}
+
+fs::path EditorDiagnostics::endedBecause(const std::string& reason) {
+    state().endedByItself = true;
+    // (no signal: a report a reader must not take for one whose stack was lost)
+    return diag::crash::writeSessionFile(
+        "crash.txt", "reason: " + reason + "\nproduct: JasperEngine Editor\nversion: " + std::string(JASPERENGINE_EDITOR_VERSION) + "\n" +
+        diag::crash::reportTimeLines(true) + "stack: none (no signal: the editor ends itself when " + reason + ", by design)\n");
 }
 
 void EditorDiagnostics::setPlaying(bool playing, const std::string& sceneName) {
@@ -237,6 +248,11 @@ bool EditorDiagnostics::dismiss(const std::string& id) {
 
 std::string EditorDiagnostics::noticeText(const diag::crash::ReportInfo& report) {
     const std::string when = localClock(report.timeUnix);
+    // endedBecause: a sentence, where a crash has its signal's name
+    if (report.kind == "crash" && report.reason.rfind("the ", 0) == 0) {
+        return "JasperEngine had to close last time (at " + when + ") because " + report.reason +
+               ". Open your scenes to recover what was not saved.";
+    }
     if (report.kind == "crash") {
         const std::string reason = report.reason.substr(0, report.reason.find(' '));
         return "JasperEngine closed unexpectedly last time (" + (reason.empty() ? std::string("crash") : reason) + " at " +
@@ -288,7 +304,7 @@ fs::path EditorDiagnostics::primaryFile(const diag::crash::ReportInfo& report) {
     fs::path best;
     for (const fs::path& file : report.files) {
         const std::string name = file.filename().string();
-        if (name == "crash.txt" || name == "user.txt") return file;
+        if (name == "crash.txt" || name == "user.txt" || name == "anr.txt") return file;
         if (name.rfind("hang-", 0) == 0 && file.extension() == ".txt") best = file;
         if (best.empty() && name == "session.json") best = file;
     }

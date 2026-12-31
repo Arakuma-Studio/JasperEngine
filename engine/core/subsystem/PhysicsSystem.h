@@ -62,6 +62,7 @@ namespace jasperengine{
 	class JoltObjectVsBroadPhaseLayerFilter;
 	class JoltObjectLayerPairFilter;
 	class CharacterController2DSystem;
+	struct CharacterDrawPose;
 	class CharacterControllerSystem;
 	class VehicleSystem;
 	class WaterSystem;
@@ -107,6 +108,8 @@ namespace jasperengine{
 		std::unique_ptr<PhysicsVolumes> volumes;
 
 		bool interpolation;
+		// of the frame's interpolate(), for the characters drawn after onUpdate
+		float interpolationAlpha = 1.0f;
 
 		// S96 WP-E: the world settings (scene settings, physics/WorldSettings.h); a change is
 		// applied to a live world at the next step (applyWorldSettings), a new pointsPerMeter at
@@ -889,6 +892,8 @@ namespace jasperengine{
 		void setRootMotion(Entity entity, const Vector3& worldVelocity, float yawRate);
 		// the kinematic body a CharacterController with detectCollisions puts in the world
 		bool isCharacterInnerBody(const JPH::BodyID& body) const;
+		// a contact of a character's inner body with the ground under its feet that carries it
+		bool isCarriedCharacterContact(const JPH::BodyID& inner, const JPH::BodyID& ground, float up) const;
 		// S96 WP-A: the WheelColliders' vehicles
 		VehicleSystem& getVehicles3D() { return *vehicles3D; }
 #endif
@@ -1029,6 +1034,17 @@ namespace jasperengine{
 		// are drawn alpha (Engine::getInterpolationAlpha) of the way from their pose before
 		// the last step
 		void interpolate(double alpha);
+		// The same for what the last step moved on the Character Controllers, but in their
+		// Transforms only while the frame's cameras, late scripts and draw read them:
+		// CameraControlSystem draws them in its update and puts the real poses back at the start of
+		// the next frame. A character a script moves in onUpdate keeps that move at once
+		void drawCharacters();
+		void restoreCharacters();
+		// one character's (the controller systems): writtenPosition is where its last move put the
+		// Transform; a Transform further than teleportDistance from there was teleported
+		void drawCharacterPose(Entity entity, CharacterDrawPose& pose, RigidbodyInterpolation interpolation,
+		                       const Vector3& writtenPosition, float teleportDistance);
+		void restoreCharacterPose(Entity entity, CharacterDrawPose& pose, float teleportDistance);
 
 		void onComponentAdded(Entity entity, ComponentId componentId) override;
 		void onComponentRemoved(Entity entity, ComponentId componentId) override;

@@ -119,6 +119,11 @@ float HostServices::screenDpi(){
     return (float)((double)pixels * 25.4 / millimeters.width);
 }
 
+float HostServices::uiScale(){
+    NSScreen* screen = currentScreen();
+    return screen && screen.backingScaleFactor > 0.0 ? (float)screen.backingScaleFactor : 1.0f;
+}
+
 float HostServices::refreshRate(){
     NSScreen* screen = currentScreen();
     const NSInteger fps = screen ? screen.maximumFramesPerSecond : 0;

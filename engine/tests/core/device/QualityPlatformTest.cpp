@@ -13,13 +13,18 @@
 #include "component/TerrainComponent.h"
 #include "device/Device.h"
 #include "device/QualityResolver.h"
+#include "navigation/NavTypes.h"
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Primitive.h"
 #include "object/Terrain.h"
+#include "particles/ParticleWorld.h"
 #include "render/LightingTiers.h"
 #include "render/shadow/ShadowTiers.h"
 #include "subsystem/RenderSystem.h"
+#include "subsystem/TerrainWorldRuntime.h"
+#include "subsystem/VoxelSystem.h"
+#include "subsystem/WaterInteractionSystem.h"
 #include "terrain/TerrainQuality.h"
 #include "texture/MaterialPbr.h"
 
@@ -87,6 +92,7 @@ namespace {
             Engine::setFoliageDistanceScaleDefaults(1.0f, 1.0f, 1.0f);
             MaterialPbr::setMobileTier(pbrBefore);
             terraincore::TerrainQualitySettings::reset();
+            Engine::setTextureDefaults({}, {}, {});
         }
     };
 
@@ -97,6 +103,8 @@ namespace {
 TEST_F(QualityPlatform, ASimulatedPlatformResolvesToItsOwnValues){
     Scene scene;
     Terrain terrain(&scene);
+    const TerrainWorldRuntime played(&scene, NULL_ENTITY, nullptr, true);
+    const TerrainWorldRuntime edited(&scene, NULL_ENTITY, nullptr, false);
 
     struct Row {
         const char* name;
@@ -117,6 +125,21 @@ TEST_F(QualityPlatform, ASimulatedPlatformResolvesToItsOwnValues){
         {"tiled lights", [](){ return LightingTiers::usesTiledLights() ? 1 : 0; }, {1, 0, 1, 0, 1, 1}},
         {"material lobes", [](){ return (int)MaterialPbr::getRuntimeTier(); }, {pbrFull, pbrReduced, pbrReduced, pbrReduced, pbrFull, pbrFull}},
         // the first letter: high, medium, low
+        // the defaults of settings left automatic
+        {"particles", [](){ return (int)particles::defaultWorldBudget(); }, {262144, 65536, 131072, 65536, 262144, 262144}},
+        {"carved tiles", [](){ return nav::NavigationSettings::defaults().effectiveCarveTilesPerTick(); }, {4, 2, 2, 2, 4, 4}},
+        {"wake map", [](){ return WaterInteractionSystem::getWakeMapSize((int)WaterWakeResolution::AUTO); }, {256, 128, 128, 128, 256, 256}},
+        {"voxel dimension", [](){ return voxelPlatformLimits().maxDimension; }, {1024, 1024, 1024, 1024, 1024, 1024}},
+        {"voxel memory (MiB)", [](){ return (int)(voxelPlatformLimits().cpuBudget >> 20); }, {256, 256, 32, 64, 256, 256}},
+        {"voxel tier", [](){ return (int)voxelPlatformLimits().autoTier; }, {1, 1, 3, 3, 1, 1}},
+        {"texture budget (MB)", [](){
+            Engine::setTextureDefaults({0, 0, false}, {1, 512, false}, {2, 384, true});
+            return Engine::getTextureMemoryBudget();
+        }, {0, 512, 384, 512, 0, 0}},
+        // a played Terrain World; one being edited keeps the computer's (below)
+        {"world tiles kept", [&played](){ return played.platformBudget().poolSize; }, {64, 64, 16, 20, 64, 64}},
+        {"world collision", [&played](){ return (int)played.platformBudget().collisionRadius; }, {128, 128, 64, 96, 128, 128}},
+        {"world edited", [&edited](){ return edited.platformBudget().poolSize; }, {64, 64, 64, 64, 64, 64}},
         {"terrain quality", [&terrain](){ return (int)terrain.getEffectiveQuality()[0]; }, {'h', 'm', 'm', 'l', 'h', 'h'}},
     };
     const int running = (int)Engine::getPlatform();

@@ -13,13 +13,16 @@
 #include "EngineTestAccess.h"
 #include "Input.h"
 #include "input/InputScheme.h"
+#include "device/Device.h"
 #include "subsystem/GamepadCursor.h"
+#include "subsystem/VoxelSystem.h"
 #include "Screen.h"
 #include "System.h"
 #include "log/Logger.h"
 #include "util/FrameLimiter.h"
 #include "util/PlatformRules.h"
 
+#include "EditorHost.h"
 #include "Platform.h"
 #include "Project.h"
 #include "Stream.h"
@@ -27,8 +30,11 @@
 #include "Workspace.h"
 #include "window/DeviceProfiles.h"
 #include "support/EditorTestSupport.h"
+#include "support/QueuedEditorHost.h"
 #include "support/SystemTestAccess.h"
 #include "project/ProjectSettings.h"
+#include "texture/TextureImportSettings.h"
+#include "voxel/VoxelProjectSettings.h"
 
 #include <filesystem>
 #include <fstream>
@@ -89,6 +95,12 @@ namespace {
         }
         int getDisplayRotation() override { return displayRotation; }
         int getScreenHeight() override { return height; }
+        float uiScale = 1.0f;
+        bool logicalWindow = false;
+        std::vector<std::pair<int, int>> windowSizes;
+        float getUIScale() override { return uiScale; }
+        bool isWindowSizeLogical() override { return logicalWindow; }
+        void setWindowSize(int w, int h) override { windowSizes.push_back({w, h}); }
         std::vector<std::string> getPreferredLocales() override { return locales; }
         std::string getRegionOverride() override { return region; }
         void applyOrientationPolicy(ScreenOrientation requested, uint8_t mask) override { policies.push_back({requested, mask}); }
@@ -153,6 +165,50 @@ namespace {
     constexpr ScreenOrientation LR = ScreenOrientation::LandscapeRight;
     constexpr ScreenOrientation AUTO = ScreenOrientation::AutoRotation;
 
+}
+
+// the project's own settings per platform follow the platform the Game view simulates, and Play's
+// start applies them before a scene loads (Texture, Voxels)
+TEST_F(PlatformServicesTest, ASimulatedPlatformTakesItsProjectSettings) {
+    // the App's part: what the Game view simulates
+    struct Host : EditorHost {
+        DeviceSimulation simulation;
+        DeviceSimulation getDeviceSimulation() const override { return simulation; }
+    } host;
+    host.simulation.platform = jasperengine::Platform::Android;
+    const editor::test::HostScope hosted(host);
+
+    Project project;
+    TextureProjectSettings textures;
+    textures.textureQuality = {0, 1, 2};
+    textures.memoryBudgetMB = {0, 300, 200};
+    project.settings().setTextureSettings(textures);
+    VoxelProjectSettings voxels;
+    voxels.cpuBudgetMB = 48;
+    project.settings().setVoxelSettings(voxels);
+    EXPECT_EQ(Engine::getTextureMemoryBudget(), 0) << "edit mode keeps every mip";
+    EXPECT_EQ(voxelActiveLimits().cpuBudget >> 20, 48);
+
+    project.applyPresentationSettings();
+    EXPECT_EQ(Engine::getTextureQuality(), 1);
+    EXPECT_EQ(Engine::getTextureMemoryBudget(), 300);
+    EXPECT_EQ(voxelActiveLimits().autoTier, VoxelTier::Low);
+    EXPECT_EQ(voxelActiveLimits().cpuBudget >> 20, 48);
+
+    DeviceSimulation web;
+    web.platform = jasperengine::Platform::Web;
+    project.applyDeviceSimulation(web);
+    EXPECT_EQ(Engine::getTextureQuality(), 2);
+    EXPECT_EQ(Engine::getTextureMemoryBudget(), 200);
+    EXPECT_EQ(voxelActiveLimits().cpuBudget >> 20, 32) << "the project lowers a limit, it never raises one";
+
+    project.applyDeviceSimulation({});
+    EXPECT_EQ(Engine::getTextureQuality(), 0);
+    EXPECT_EQ(Engine::getTextureMemoryBudget(), 0);
+    EXPECT_EQ(voxelActiveLimits().autoTier, VoxelTier::High);
+
+    project.settings().setVoxelSettings({});
+    Engine::setTextureDefaults({}, {}, {});
 }
 
 // ---- 1. SystemLanguage ------------------------------------------------------------------------
@@ -641,6 +697,55 @@ TEST_F(PlatformServicesTest, PauseAndResumeAreIdempotentAndFocusComesFirst) {
     EXPECT_FALSE(Engine::isPaused());
 }
 
+// Run In Background off: a desktop game pauses while its window has no focus or cannot be seen, in
+// the order of a phone's background, and draws a few times a second meanwhile; on (the default) it
+// only hears of both
+TEST_F(PlatformServicesTest, RunInBackgroundOffPausesADesktopGameOutOfFocusOrSight) {
+    std::vector<std::string> events;
+    Engine::onPause.add("test_pause", [&events]() { events.push_back("pause"); });
+    Engine::onResume.add("test_resume", [&events]() { events.push_back("resume"); });
+    Engine::onFocus.add("test_focus", [&events](bool focused) { events.push_back(focused ? "focus" : "blur"); });
+    Engine::onVisibilityChanged.add("test_visible", [&events](bool visible) { events.push_back(visible ? "show" : "hide"); });
+
+    EXPECT_TRUE(Engine::isRunInBackground()) << "the default";
+    Engine::systemFocus(false);
+    Engine::systemVisibilityChanged(false);
+    EXPECT_FALSE(Engine::isPaused());
+    Engine::systemVisibilityChanged(true);
+    Engine::systemFocus(true);
+    EXPECT_EQ(events, (std::vector<std::string>{"blur", "hide", "show", "focus"}));
+
+    events.clear();
+    Engine::setRunInBackground(false);
+    EXPECT_FALSE(Engine::isPaused()) << "in focus and visible";
+    const double limit = Engine::getFramePacing().limiterFps;
+    Engine::systemFocus(false);
+    EXPECT_TRUE(Engine::isPaused());
+    EXPECT_FALSE(Engine::isPausedByApp());
+    EXPECT_EQ(Engine::getFramePacing().limiterFps, 15.0);
+    Engine::systemVisibilityChanged(false);
+    // visible again, still without the focus: paused
+    Engine::systemVisibilityChanged(true);
+    EXPECT_TRUE(Engine::isPaused());
+    Engine::systemFocus(true);
+    EXPECT_FALSE(Engine::isPaused());
+    EXPECT_EQ(Engine::getFramePacing().limiterFps, limit);
+    EXPECT_EQ(events, (std::vector<std::string>{"blur", "pause", "hide", "show", "resume", "focus"}));
+
+    // hidden with the focus kept, and a script that turns it on again meanwhile
+    Engine::systemVisibilityChanged(false);
+    EXPECT_TRUE(Engine::isPaused());
+    Engine::setRunInBackground(true);
+    EXPECT_FALSE(Engine::isPaused());
+
+    // Play's start and stop: the project's setting again, nothing held
+    Engine::setRunInBackground(false);
+    EXPECT_TRUE(Engine::isPaused());
+    Engine::resetApplicationState();
+    EXPECT_TRUE(Engine::isRunInBackground());
+    EXPECT_FALSE(Engine::isPaused());
+}
+
 // Pause On Focus Loss (text-entry-gamepad-cursor-back-button R20, D11): one request per focus loss,
 // after onFocus(false); a pause the focus loss announced adds none; a pause alone asks "app_paused";
 // the Gamepad scheme's pad going asks "gamepad_disconnected"; off, nothing (the menu case is the
@@ -1056,8 +1161,8 @@ TEST(PresentationSettings, ProjectYamlRoundTripAndMigration) {
     }
 }
 
-// text-entry-gamepad-cursor-back-button R28, R32: Player > Pause On Focus Loss and Input > Gamepad
-// Cursor are additive project keys: absent, the defaults (and nothing written back); set, they
+// text-entry-gamepad-cursor-back-button R28, R32: Player > Pause On Focus Loss, Player > Run In
+// Background and Input > Gamepad Cursor are additive project keys: absent, the defaults (and nothing written back); set, they
 // round-trip and reach the engine
 TEST(PresentationSettings, PauseOnFocusLossAndGamepadCursorRoundTrip) {
     Workspace workspace;
@@ -1065,6 +1170,7 @@ TEST(PresentationSettings, PauseOnFocusLossAndGamepadCursorRoundTrip) {
         Project project;
         Stream::decodeProject(&project, YAML::Load("canvasWidth: 1280\ncanvasHeight: 720\n"), workspace);
         EXPECT_FALSE(project.settings().getPresentationSettings().pauseOnFocusLoss);
+        EXPECT_TRUE(project.settings().getPresentationSettings().runInBackground) << "an old project's game keeps running";
         EXPECT_EQ(project.settings().getGamepadCursorSettings(), GamepadCursorSettings());
         const YAML::Node saved = Stream::encodeProject(&project);
         EXPECT_FALSE(saved["presentation"]);
@@ -1073,10 +1179,11 @@ TEST(PresentationSettings, PauseOnFocusLossAndGamepadCursorRoundTrip) {
     {
         Project project;
         Stream::decodeProject(&project, YAML::Load(
-            "presentation:\n  pauseOnFocusLoss: true\n"
+            "presentation:\n  pauseOnFocusLoss: true\n  runInBackground: false\n"
             "input:\n  gamepadCursor:\n    speed: 500\n    scrollSpeed: 10\n    graphic: ui/cursor.png\n    size: 48\n    hotSpot: [24, 24]\n"),
             workspace);
         EXPECT_TRUE(project.settings().getPresentationSettings().pauseOnFocusLoss);
+        EXPECT_FALSE(project.settings().getPresentationSettings().runInBackground);
         const GamepadCursorSettings& cursor = project.settings().getGamepadCursorSettings();
         EXPECT_EQ(cursor.speed, 500.0f);
         EXPECT_EQ(cursor.scrollSpeed, 10.0f);
@@ -1088,6 +1195,7 @@ TEST(PresentationSettings, PauseOnFocusLossAndGamepadCursorRoundTrip) {
 
         const YAML::Node saved = Stream::encodeProject(&project);
         EXPECT_TRUE(saved["presentation"]["pauseOnFocusLoss"].as<bool>());
+        EXPECT_FALSE(saved["presentation"]["runInBackground"].as<bool>(true));
         EXPECT_EQ(saved["input"]["gamepadCursor"]["speed"].as<float>(), 500.0f);
         EXPECT_FALSE(saved["input"]["gamepadCursor"]["deadzone"]);
         EXPECT_EQ(saved["input"]["gamepadCursor"]["hotSpot"][1].as<float>(), 24.0f);
@@ -1128,6 +1236,41 @@ TEST(DeviceProfiles, SizesInsetsAndRotation) {
     }
 }
 
+// the size of Default Screen Width and Height again: pixels on Windows and Linux, points on macOS
+TEST_F(PlatformServicesTest, ALogicalWindowSizeFollowsTheDisplayScaling) {
+    EXPECT_FLOAT_EQ(Screen::getUIScale(), 1.0f);
+    system.uiScale = 1.5f;
+    EXPECT_FLOAT_EQ(Screen::getUIScale(), 1.5f);
+    system.setLogicalWindowSize(1280, 720);
+    system.setWindowSize(1280, 720);
+    system.logicalWindow = true;
+    system.setLogicalWindowSize(1280, 720);
+    const std::vector<std::pair<int, int>> expected = {{1920, 1080}, {1280, 720}, {1280, 720}};
+    EXPECT_EQ(system.windowSizes, expected);
+}
+
+// the first window on Linux: a big project on a small screen at 200% opened past the screen's edges
+TEST(PlatformRulesTest, AWindowIsEnlargedOnlyAsFarAsItFits) {
+    struct Case { const char* what; int width, height; float scale; int availableWidth, availableHeight; int expectedWidth, expectedHeight; };
+    const Case cases[] = {
+        {"fits", 1280, 720, 2.0f, 2880, 1800, 2560, 1440},
+        {"too wide at 200%", 1920, 1080, 2.0f, 2880, 1800, 2880, 1620},
+        {"too high at 200%", 1920, 1080, 2.0f, 3840, 2100, 3733, 2100},
+        {"a portrait project", 720, 1280, 2.0f, 2880, 1800, 1013, 1800},
+        {"larger than the screen at 100%", 1920, 1080, 1.5f, 1366, 768, 1920, 1080},
+        {"higher than the screen at 100%", 800, 1200, 2.0f, 2880, 1000, 800, 1200},
+        {"100%", 1920, 1080, 1.0f, 3840, 2160, 1920, 1080},
+        {"the screen is unknown", 1920, 1080, 2.0f, 0, 0, 3840, 2160},
+        {"less a taskbar and a window's frame", 1920, 1080, 2.0f, 2850, 1610, 2850, 1603},
+        {"less a frame, the work area unknown", 1920, 1080, 2.0f, -30, -80, 3840, 2160},
+    };
+    for (const Case& c : cases) {
+        const PlatformRules::WindowSize size = PlatformRules::scaledWindowSize(c.width, c.height, c.scale, c.availableWidth, c.availableHeight);
+        EXPECT_EQ(size.width, c.expectedWidth) << c.what;
+        EXPECT_EQ(size.height, c.expectedHeight) << c.what;
+    }
+}
+
 TEST(EditorPlatform, SimulatedDeviceTurnsForTheGamesRequests) {
     Project project;
     editor::Platform platform(&project);
@@ -1138,6 +1281,7 @@ TEST(EditorPlatform, SimulatedDeviceTurnsForTheGamesRequests) {
     EXPECT_EQ(platform.getDeviceModel(), "iPhone14,5");
     EXPECT_EQ(platform.getDeviceType(), DeviceType::Handheld);
     EXPECT_FLOAT_EQ(platform.getScreenDpi(), 460.0f);
+    EXPECT_FLOAT_EQ(platform.getUIScale(), 3.0f) << "@3x";
     EXPECT_EQ(platform.getLocale(), "es-MX");
     EXPECT_EQ(platform.getRegionCode(), "MX");
     EXPECT_EQ(platform.getSystemLanguage(), SystemLanguage::Spanish);
@@ -1175,6 +1319,10 @@ TEST(EditorPlatform, SimulatedDeviceTurnsForTheGamesRequests) {
     editor::Platform::setSimulatedLanguage("");
     EXPECT_EQ(platform.getDeviceType(), DeviceType::Desktop);
     EXPECT_EQ(platform.getDeviceOrientation(), DeviceOrientation::Unknown);
+    // a phone's resolution without a device ("20:9 phone, 400 dpi"): the pixels of one dp
+    editor::Platform::setSimulatedDpi(400.0f);
+    EXPECT_FLOAT_EQ(platform.getUIScale(), 2.5f);
+    editor::Platform::setSimulatedDpi(0.0f);
 }
 
 // The Game view's Tilt: a simulated device has an accelerometer, lying face up until moved; the

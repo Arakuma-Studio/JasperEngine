@@ -235,6 +235,14 @@ struct InspectAnchor {
     UIWorldAnchorState state;
 };
 
+// What a person reads or presses in a document and where it lies (HtmlUIInspector::screenBoxes)
+struct InspectScreenBox {
+    std::string ref;          // InspectElement::ref
+    std::string text;         // its own text, "" for a control or an image without any
+    InspectRect rect;         // a control's or an image's border box; else the lines of the text
+    bool cut = false;         // an ancestor's overflow already hides part of it
+};
+
 struct DocumentInfo {
     Entity entity = NULL_ENTITY;
     std::string html;                 // asset-relative (the component's filename)
@@ -286,6 +294,11 @@ public:
     // False when nothing is shown (error: "matched nothing", "none shown"), the selector is invalid, or
     // the document is drawn on a texture.
     static bool pointerTarget(Scene* scene, Entity entity, const std::string& selector, InspectPointerTarget& out, std::string& error);
+    // The shown controls, images and texts of a screen document, in document order, with the layout the
+    // context has now. Left out: what is inside a listed control, and what only a scroll container cuts
+    // (scrolling shows it). False when the document is not loaded or is drawn on a texture.
+    static bool screenBoxes(Scene* scene, Entity entity, std::vector<InspectScreenBox>& out, std::string& error);
+
     // Lays out the scene's context at width x height (media queries re-evaluated), runs fn, then restores
     // the dimensions and lays out again, before returning. Nothing renders in between.
     static bool withViewport(Scene* scene, float width, float height, const std::function<void()>& fn, std::string& error);

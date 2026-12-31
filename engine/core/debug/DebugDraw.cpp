@@ -6,6 +6,7 @@
 #include "Engine.h"
 #include "log/Logger.h"
 #include "Scene.h"
+#include "camera/FieldOfView.h"
 #include "component/CameraComponent.h"
 #include "component/LineRendererComponent.h"
 #include "component/Transform.h"
@@ -201,7 +202,7 @@ namespace {
         if (camera->worldUp.length() > 0.0f) basis.up = camera->worldUp.normalized();
         if (camera->worldDirection.length() > 0.0f) basis.forward = camera->worldDirection.normalized();
         basis.perspective = camera->type == CameraType::CAMERA_PERSPECTIVE;
-        basis.tanHalfFov = std::tan(camera->yfov * 0.5f);
+        basis.tanHalfFov = std::tan(viewVerticalFov(*camera) * 0.5f);
         basis.orthoHeight = std::fabs(camera->topClip - camera->bottomClip);
         return basis;
     }

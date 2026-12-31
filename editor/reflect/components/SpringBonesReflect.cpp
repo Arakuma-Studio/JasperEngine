@@ -59,7 +59,8 @@ namespace {
         JE_FIELD(SpringBonesComponent, colliders, .ops = &ops::Array<SpringBoneCollider>, .flags = ListWhole | ListTemplate,
                  .tooltip = "Spheres and capsules on the character's bones that every chain stays out of."),
         JE_FIELD(SpringBonesComponent, teleportDistance, .unit = Unit::Meters, .min = 0.0f, .label = "Teleport Distance",
-                 .tooltip = "A chain root that moves farther than this in one frame resets the chain to the animated pose."),
+                 .tooltip = "A chain root that moves farther than this in 1/60 of a second (a frame at 60 fps) resets the chain to the animated pose. "
+                            "A slower frame allows as much more as it is longer, so the same speed gives the same swing at 30 fps."),
     };
 
     // the MCP spelling of the spec ("spring_bones")

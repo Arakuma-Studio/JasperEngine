@@ -24,6 +24,7 @@
 #include "pool/ShaderPool.h"
 #include "profiler/Profile.h"
 #include "render/SystemRender.h"
+#include "camera/FieldOfView.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "util/Color.h"
 
@@ -995,7 +996,7 @@ uint32_t RenderSystem::drawParticleEmitter(const particles::ParticleSystemState&
             const Vector3 centre((state.boundsMin[0] + state.boundsMax[0]) * 0.5f, (state.boundsMin[1] + state.boundsMax[1]) * 0.5f,
                                  (state.boundsMin[2] + state.boundsMax[2]) * 0.5f);
             const float depth = std::max((centre - camTransform.worldPosition).length(), 1.0e-3f);
-            worldPerPixel = 2.0f * std::tan(camera.yfov * 0.5f) * depth / std::max(passResolution.y, 1.0f);
+            worldPerPixel = 2.0f * std::tan(viewVerticalFov(camera) * 0.5f) * depth / std::max(passResolution.y, 1.0f);
         }
         if (pix.wobble){
             const Vector3 right = camTransform.worldRotation * Vector3(1.0f, 0.0f, 0.0f) * worldPerPixel;
@@ -1023,7 +1024,7 @@ uint32_t RenderSystem::drawParticleEmitter(const particles::ParticleSystemState&
                        prog.trails.textureMode == particles::TrailTextureMode::Tile ? particles::kTrailTileRange : 1.0f);
     vs.stretch = Vector4(rp.cameraScale, rp.speedScale, rp.lengthScale, rp.freezeInView ? 1.0f : 0.0f);
     const bool perspective = camera.type == CameraType::CAMERA_PERSPECTIVE;
-    const float viewHeight = perspective ? 2.0f * std::tan(camera.yfov * 0.5f) : std::fabs(camera.topClip - camera.bottomClip);
+    const float viewHeight = perspective ? 2.0f * std::tan(viewVerticalFov(camera) * 0.5f) : std::fabs(camera.topClip - camera.bottomClip);
     vs.screenSize = Vector4(rp.minScreenSize, rp.maxScreenSize, perspective ? 1.0f : 0.0f, viewHeight);
     vs.cameraVelocity = Vector4(0.0f, 0.0f, 0.0f, 0.0f);
     vs.tiling = r.textureTiling;

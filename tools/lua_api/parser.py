@@ -2025,9 +2025,15 @@ OVERRIDES[('System', 'showVirtualKeyboard')] = {
     'overloads': [([('text?', 'string'), ('options?', 'VirtualKeyboardOptions')], '')],
 }
 OVERRIDES[('System', 'updateVirtualKeyboardText')] = {
-    'doc': ['Replaces the text the soft keyboard holds (Android, iOS), caret in code points (default: the end):',
+    'doc': ['Replaces the text the soft keyboard holds (Android), caret in code points (default: the end):',
             'after the script changed what was typed.'],
     'overloads': [([('text', 'string'), ('caret?', 'integer')], '')],
+}
+OVERRIDES[('System', 'supports')] = {
+    'doc': ['Whether the platform the game runs on has a function or property that only some have, by its Lua',
+            'name ("Engine.setMousePosition"; a System function also without its class). True for what every',
+            'platform has; false and a warning for a name that does not exist.'],
+    'overloads': [([('name', 'string')], 'boolean')],
 }
 OVERRIDES[('Screen', 'setExtraInsets')] = {
     'doc': ['Space the game keeps free per edge on top of the device insets (a banner ad): every safe-area',
@@ -4073,9 +4079,10 @@ PROPERTY_OVERRIDES[('PixelFXHandle', 'onFinished')] = ('fun()|nil', False)
 
 # Microphone (docs/specs/microphone-capture.md R15): its lua_CFunctions and the shapes of stubs/Microphone.lua
 OVERRIDES[('Microphone', 'requestPermission')] = {
-    'doc': ['Shows the OS prompt when the permission is "undetermined" (Android, iOS, macOS, the Web); the function',
-            'runs on a later frame with the answer, also when it was known already. Without a Microphone Usage',
-            'Description in Project Settings > Player it answers false, "not_declared".'],
+    'doc': ['Shows the OS prompt when the permission is "undetermined" (Android, iOS, macOS, the Web), and on',
+            'Android again after a refusal while Microphone.needsSettings is false; the function runs on a later',
+            'frame with the answer, also when it was known already. Without a Microphone Usage Description in',
+            'Project Settings > Player it answers false, "not_declared".'],
     'overloads': [([('callback?', 'fun(granted: boolean, permission: MicrophonePermission)')], '')]}
 OVERRIDES[('Microphone', 'start')] = {
     'doc': ["Unity's Microphone.Start: records the device (default the system's) into a buffer of `seconds` (at most",

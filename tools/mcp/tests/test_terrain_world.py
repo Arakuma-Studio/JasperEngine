@@ -6,7 +6,7 @@ Each test makes its own small world (64-quad tiles of 1 m, so 64 m a tile) in a 
 import hashlib
 from pathlib import Path
 
-from harness import Editor
+from harness import Editor, RawEditor
 from job_result import job_reply
 
 HOLD = ".job-hold"
@@ -59,6 +59,20 @@ async def test_create_and_sample(ed: Editor):
     points = (await ed.call("sample_terrain", scene=sid, entity=world, points=[[10, 10], [1000, 1000]]))["samples"]
     ed.check(points[0]["state"] in ("overview", "full"), f"a point on a tile: {points[0]}")
     ed.check_eq(points[1]["state"], "absent", "a point off the grid")
+
+
+async def test_create_as_the_first_call_of_a_new_project():
+    """Sent with the handshake, so the editor runs it in its first frame, before it has drawn one."""
+    async with RawEditor(create=True, name="Terrain World First Call") as raw:
+        raw.send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "first-call", "version": "1"}}})
+        raw.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        raw.send({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                  "params": {"name": "edit_terrain_world", "arguments": {"create": {"name": "First", **SMALL}}}})
+        reply = await raw.response(2)
+        result = reply.get("result", {})
+        if "error" in reply or result.get("isError") or result.get("structuredContent", {}).get("tile_count") != 4:
+            raw.fail(f"the first call makes the world: {reply}")
 
 
 async def test_plain_terrain_world_key_names_create(ed: Editor):
@@ -179,6 +193,31 @@ async def test_play_refusals_by_name(ed: Editor):
         ed.check_eq(out["warnings"], [], "remove_focus removed the focus set_focus made")
     finally:
         await ed.call("play", action="stop")
+
+
+async def test_navmesh_follows_a_new_world(ed: Editor):
+    """A new Terrain World and a new NavMesh Surface with every setting as it comes: baked round the
+    World's focus in the editor, and in Play."""
+    sid = (await ed.call("create_scene", name="Followed", type="3d"))["scene"]["id"]
+    await ed.call("edit_terrain_world", scene=sid, create={"name": "Followed"})
+    surface = (await ed.call("create_entity", scene=sid, type="empty", name="Navigation"))["entity_id"]
+    await ed.call("add_component", scene=sid, entity=surface, component="navmeshsurface")
+    baked = await ed.call("bake_navigation", scene=sid, mode="full")
+    ed.check(0 < baked["tiles_built"] <= 512 and not baked["surfaces"][0]["warnings"], f"baked round the focus, within the mobile and web budget: {baked}")
+    across = {"scene": sid, "op": "path", "from": [-40, 0, -40], "to": [40, 0, 40]}
+    ed.check_eq((await ed.call("query_navigation", **across))["status"], "complete", "a path over the four tiles' corner")
+    await ed.call("save_scene", scene=sid, path="scenes/Followed.scene")
+    await ed.call("play", action="start", scene=sid, fixed_fps=60)
+    try:
+        ed.check_eq((await ed.call("query_navigation", **across))["status"], "complete", "and in Play")
+    finally:
+        await ed.call("play", action="stop")
+    await ed.call("set_properties", scene=sid, entity=surface, values={"navmeshsurface": {"followRadius": 128}})
+    wide = await ed.call("bake_navigation", scene=sid, mode="full")
+    ed.check(any("lower the Radius" in warning for warning in wide["surfaces"][0]["warnings"]), f"over the budget, the result says so: {wide}")
+    await ed.call("set_properties", scene=sid, entity=surface, values={"navmeshsurface": {"followTerrainWorldFocus": False}})
+    message = await ed.check_error("bake_navigation", scene=sid, mode="full")
+    ed.check("turn on Follow Terrain World Focus" in message, f"the whole World is too large, and the error says what to do: {message}")
 
 
 async def overlay_legend(ed: Editor, sid: str, world, overlay: str) -> list:

@@ -258,6 +258,10 @@ Two settings, as Unity separates camera framing from the CanvasScaler:
 
 - **Scaling mode** (Project Settings > Graphics, `graphics.scaling_mode`, Lua `Engine.scalingMode`):
   the **game canvas**: 2D cameras, input coordinates (`Input.getMousePosition`, touches), the world.
+  `expand` (new projects) shows the whole canvas on every screen and adds room on the longer side, where
+  only an anchor puts a button at the screen's edge;
+  `fit_width` (projects without the setting) keeps the width, so a 20:9 phone cuts a 1280x720 canvas to
+  576 of height: `check_level {rules: ["screen_shapes"]}` lists the UI other screens cut.
 - **UI Scale** (Project Settings > Graphics > UI Scale, `graphics.ui_scale`): the **Canvas Scaler**,
   the UI's own space: the native UI of UI scenes (their camera is a UI camera) and the screen HTML
   UI documents of every scene. A scene can override it (Inspector of the scene > Canvas Scaler,
@@ -328,7 +332,8 @@ arguments change it. They are editor preferences, not undoable, and not saved wi
   jasper://docs/atmosphere); `physics_debug` (collider and joint wireframes in Play) and
   `physics_debug_contacts` (jasper://docs/physics); `network: "offline"` makes HTTP requests
   and sockets outside localhost fail with `offline` in Play (jasper://docs/networking),
-  `maximize_on_play`, `show_stats`.
+  `maximize_on_play`, `show_stats`. `play_as_release` makes every later Play one of the game players get: no
+  development build (`jasper://docs/debugging` 1).
 
 ## Which canvas a UI number is for
 
