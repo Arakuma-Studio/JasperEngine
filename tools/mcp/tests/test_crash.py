@@ -241,6 +241,21 @@ async def test_notice_after_abnormal_exit():
         ed.check_eq(hooked[1], True, "lastSessionEndedAbnormally")
         ed.check_eq(hooked[2], 1, "still pending after a declining hook")
 
+        # an ANR report (Android's, a system trace of every thread) is given only to a hook that asks
+        anr = root / "reports" / "20261109T100000Z-9001-anr"
+        anr.mkdir()
+        (anr / "anr.txt").write_text("JasperEngine ANR report v1\nversion: 1.5\ntime: 2026-11-09T10:00:00Z\ncallback: onStart\ndescription: timed out\n")
+        asked = (await ed.call("eval_lua", allow_edit_mode=True, code=(
+            "local calls = {} "
+            "Crash.setReportHook(function(r) calls[#calls + 1] = r.kind; return false end) "
+            "local before = #calls "
+            "Crash.setReportHook(function(r) calls[#calls + 1] = r.kind .. ' ' .. r.reason; return false end, {anr = true}) "
+            "return before, calls, #Crash.getPendingReports(), #Crash.getPendingReports({anr = true})")))["values"]
+        ed.check_eq(asked, [0, ["anr ANR in onStart: timed out"], 1, 2], "an ANR report only with {anr = true}")
+        listed = await ed.call("get_crash_reports", kinds=["anr"], include_text=True)
+        ed.check_eq([r["id"] for r in listed["reports"]], [anr.name], "get_crash_reports kinds: anr")
+        ed.check("callback: onStart" in listed["reports"][0]["text"], f"include_text gives anr.txt: {listed['reports'][0]}")
+
         dismissed = await ed.call("dismiss_crash_notice", id=session)
         ed.check_eq(dismissed["notice_open"], False, "Dismiss closes the notice")
         ed.check((root / "reports" / session / "handled").is_file(), "Dismiss writes handled")
@@ -325,8 +340,8 @@ async def test_a_lost_display_ends_like_a_crash():
     first) Xlib's default handler called exit(1) under the running editor: its static destructors
     ran while it still worked (under ASan a heap-use-after-free in the static App's teardown). Now
     the editor ends as its crash handler ends it: the line naming the cause (which the harness
-    shows), a report of the session, the session left unclean so the next start reports it, and no
-    destructor run (an ASan editor prints no report)."""
+    shows), a report of the session, the session left unclean so the next start reports it, the unsaved
+    scenes in their Auto Save backups, and no destructor run (an ASan editor prints no report)."""
     with tempfile.TemporaryDirectory(prefix="jasper-display-root-") as root_text:
         root = Path(root_text)
         env = {"JASPERENGINE_CRASH_REPORT_DIR": str(root)}
@@ -336,6 +351,7 @@ async def test_a_lost_display_ends_like_a_crash():
             session = (await first.call("get_crash_reports"))["session"]
             # an open scene, as a user's session has: its editor camera is what the old exit encoded
             await first.call("create_scene", name="Lost", type="3D", path="scenes/Lost")
+            await first.call("create_entity", name="Survivor", type="empty")
             first._xvfb.stop()
             try:
                 for _ in range(100):
@@ -356,6 +372,9 @@ async def test_a_lost_display_ends_like_a_crash():
                         re.search(r"^time_since_start_ms: \d+$", lost, re.M) and re.search(r"^frame: [1-9]\d*$", lost, re.M),
                         f"the report's time and frame: {lost}")
             first.check(re.search(r"^stack: none \(no signal", lost, re.M), f"no stack, said so: {lost}")
+            # what was not saved is in the scene's Auto Save backup, a moment after the change
+            backups = [p for p in (first.project / ".jasperengine" / "backup").rglob("*.scene") if "Survivor" in p.read_text()]
+            first.check(backups, "the unsaved change is in a backup")
         finally:
             await first.close()
         async with Editor(create=True, name="Display Lost Restart CI", env=env) as ed:
@@ -610,10 +629,10 @@ async def test_crash_reports_folder_group(ed: Editor):
     started = time.monotonic()
     big = await ed.call("get_crash_reports", folder=str(many), group=True)
     elapsed = time.monotonic() - started
-    ed.check_eq(big["reports_read"], 117, "117 folders read")
+    ed.check_eq(big["reports_read"], 130, "130 folders read")
     ed.check_eq(sorted((g["signature"], g["count"]) for g in big["groups"]),
                 sorted((g["signature"], g["count"] * 13) for g in expected["groups"]), "the counts scale")
-    slow = harness.over_budget("get_crash_reports group over 117 folders", {"answer": elapsed}, 0.2)
+    slow = harness.over_budget("get_crash_reports group over 130 folders", {"answer": elapsed}, 0.2)
     ed.check(not slow, f"get_crash_reports group answered in {elapsed:.3f} s")
 
 

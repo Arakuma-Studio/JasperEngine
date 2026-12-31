@@ -523,6 +523,7 @@ bool AppSettings::applySettings(const YAML::Node& node) {
             if (editorNode["game_view"]) {
                 auto gameNode = editorNode["game_view"];
                 if (gameNode["aspect"]) gameViewSettings.aspect = gameNode["aspect"].as<int>();
+                if (gameNode["aspect_chosen"]) gameViewSettings.aspectChosen = gameNode["aspect_chosen"].as<bool>();
                 if (gameNode["scale"]) gameViewSettings.scale = gameNode["scale"].as<float>();
                 if (gameNode["pixelScale"]) gameViewSettings.pixelScale = std::clamp(gameNode["pixelScale"].as<int>(), 0, 8);
                 if (gameNode["maximize_on_play"]) gameViewSettings.maximizeOnPlay = gameNode["maximize_on_play"].as<bool>();
@@ -531,6 +532,7 @@ bool AppSettings::applySettings(const YAML::Node& node) {
                 if (gameNode["physics_queries"]) gameViewSettings.physicsQueries = gameNode["physics_queries"].as<bool>();
                 if (gameNode["debug_draw"]) gameViewSettings.debugDraw = gameNode["debug_draw"].as<bool>();
                 if (gameNode["event_lines"]) gameViewSettings.eventLines = gameNode["event_lines"].as<bool>();
+                if (gameNode["play_as_release"]) gameViewSettings.playAsRelease = gameNode["play_as_release"].as<bool>();
                 if (gameNode["atmosphere_quality"]) gameViewSettings.atmosphereQuality = std::clamp(gameNode["atmosphere_quality"].as<int>(), -1, 3);
                 if (gameNode["device_tier"]) gameViewSettings.deviceTier = std::clamp(gameNode["device_tier"].as<int>(), -1, 3);
                 if (gameNode["simulated_platform"]) {
@@ -891,6 +893,7 @@ bool AppSettings::saveSettings() {
         editorNode["panels"] = panelsNode;
         YAML::Node gameNode;
         gameNode["aspect"] = gameViewSettings.aspect;
+        if (gameViewSettings.aspectChosen) gameNode["aspect_chosen"] = true;
         gameNode["scale"] = gameViewSettings.scale;
         if (gameViewSettings.pixelScale != 0) gameNode["pixelScale"] = gameViewSettings.pixelScale;
         gameNode["maximize_on_play"] = gameViewSettings.maximizeOnPlay;
@@ -899,6 +902,7 @@ bool AppSettings::saveSettings() {
         if (gameViewSettings.physicsQueries) gameNode["physics_queries"] = true;
         if (!gameViewSettings.debugDraw) gameNode["debug_draw"] = false;
         if (gameViewSettings.eventLines) gameNode["event_lines"] = true;
+        if (gameViewSettings.playAsRelease) gameNode["play_as_release"] = true;
         gameNode["atmosphere_quality"] = gameViewSettings.atmosphereQuality;
         if (gameViewSettings.deviceTier >= 0) gameNode["device_tier"] = gameViewSettings.deviceTier;
         if (gameViewSettings.devicePlatform >= 0) gameNode["simulated_platform"] = DeviceNames::platform((jasperengine::Platform)gameViewSettings.devicePlatform);

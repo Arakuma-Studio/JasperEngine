@@ -558,15 +558,16 @@ TEST(RuntimeDecals, LifetimeFadesThenRemoves){
     EXPECT_FLOAT_EQ(world.decalMesh()->buffer.getVector4(AttributeType::COLOR, 0).w, 1.0f);
 }
 
-// R36: the Device Tier's max_decals caps Max Decals (64 on Low by default)
+// R36: the Device Tier's max_decals caps Max Decals (recommended: 64 on Low)
 TEST(RuntimeDecals, TierCapsMaxDecals){
     DecalWorld world;
     world.wall();
     world.frame();
-    const DeviceSettings defaults;
-    ASSERT_TRUE(defaults.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).get(DeviceOverride::MaxDecals).has_value());
-    EXPECT_FLOAT_EQ(*defaults.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).get(DeviceOverride::MaxDecals), 64.0f);
-    EXPECT_FALSE(defaults.tier(DevicePlatformGroup::Desktop, DeviceTier::High).get(DeviceOverride::MaxDecals).has_value());
+    DeviceSettings recommended;
+    recommended.applyRecommended();
+    ASSERT_TRUE(recommended.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).get(DeviceOverride::MaxDecals).has_value());
+    EXPECT_FLOAT_EQ(*recommended.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).get(DeviceOverride::MaxDecals), 64.0f);
+    EXPECT_FALSE(recommended.tier(DevicePlatformGroup::Desktop, DeviceTier::High).get(DeviceOverride::MaxDecals).has_value());
     EXPECT_STREQ(DeviceOverrides::info(DeviceOverride::MaxDecals).key, "max_decals");
 
     EXPECT_EQ(RuntimeDecals::maxDecals(), RuntimeDecals::DEFAULT_MAX_DECALS) << "no tier: the project's";

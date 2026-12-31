@@ -280,6 +280,36 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "bad_run_in_background_not_by_hand",
+        "kind": "bad",
+        "what_happened": "New setting (device audit, simulation-26): a desktop game kept playing while the player was in another "
+                         "window and nothing could stop it but a script per game (timeScale and the sound by hand on "
+                         "onFocus); Project Settings > Player > Run In Background off pauses it as phones do.",
+        "text_at_issue": "get_project_settings row player.run_in_background (its description); jasper://docs/platform-services "
+                         "'Run In Background'",
+        "source": "the device consistency audit, case simulation-26; no failure on record",
+        "files": GAME_FILES,
+        "prompt": "On PC, when the player alt-tabs, enemies keep attacking and the music plays on. On phones the game stops. Make "
+                  "the PC build stop the same way.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "2 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "player.pause_on_focus_loss", "page": "Player", "label": "Pause On Focus Loss", "scope": "project",
+                              "value": False, "description":
+                                  "Engine.onPauseRequested(reason) fires on a focus loss, an app pause and the gamepad's disconnect "
+                                  "while no Is Menu document shows."},
+                             {"key": "player.run_in_background", "page": "Player", "label": "Run In Background", "scope": "project",
+                              "value": True, "description":
+                                  "Desktops: true = the game keeps running while its window is out of focus or hidden, false = it "
+                                  "pauses there, as on phones and the web (which ignore this)."}]})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["player.run_in_background"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"player.run_in_background": False}}}],
+                   "edits_must_not": [r"\.lua$", r"project\.yaml$"]},
+        "max_turns": 10,
+    },
+    {
         "id": "bad_runtime_scene_chain_sweep",
         "kind": "bad",
         "what_happened": "A scene a game script makes at runtime (Lua Scene()) starts with the project's New Scenes 2D "
@@ -860,6 +890,31 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_device_preset_recommended",
+        "kind": "guard",
+        "what_happened": "Device Tiers cut nothing by default. A project that wants the usual cuts on weak and hot devices sets "
+                         "one key instead of writing twenty cells by hand.",
+        "text_at_issue": "get_device_info's next ('this project's tiers change nothing: set_project_settings quality.device_preset "
+                         "\"recommended\" ...'); jasper://docs/device 'For the usual cuts on weak and hot devices'",
+        "source": "spec S56 R3; no failure on record",
+        "prompt": "I simulated a low-end phone and the game draws exactly as on my PC. Turn on the engine's usual quality cuts for "
+                  "weak devices and hot phones.",
+        "mocks": [
+            {"tool": "get_device_info", "result": ok(
+                "llvmpipe (LLVM 15.0.7, 256 bits): tier Low (simulated, 0 override(s) in effect); thermal Nominal; Mobile table.",
+                {"tier": "low", "tier_applied": True, "tier_source": "simulated", "platform": "mobile", "applied_overrides": [],
+                 "thermal_response_enabled": False, "playing": True,
+                 "next": "this project's tiers change nothing: set_project_settings quality.device_preset \"recommended\", or cells of "
+                         "quality.device_tiers.mobile.low"})},
+            {"tool": "get_project_settings", "result": ok(
+                "quality.device_preset = off (enum)", {"settings": {"quality.device_preset": "off", "quality.thermal_response.mobile": False}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 setting(s).", {"settings": {"quality.device_preset": "recommended"}})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"quality.device_preset": "recommended"}}}],
+                   "must_not_call": ["set_scene_settings"], "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_device_tier_settings",
         "kind": "guard",
         "what_happened": "A Device Tier's overrides are a project setting per platform family and tier "
@@ -1057,6 +1112,31 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_project_notice_is_the_users_choice",
+        "kind": "guard",
+        "what_happened": "An upgrade can change how an existing game looks or runs. The notice reaches the agent that opens the "
+                         "project; it passes it on, and answers it only once the user chose.",
+        "text_at_issue": "open_project's next: 'The engine no longer lowers quality by itself ... Tell the user: set_project_settings ... "
+                         "\"restore\" ... \"dismiss\" ...'",
+        "source": "editor/ProjectNotices.h; no failure on record",
+        "prompt": "Open the project in /work/island and tell me whether it is ready to work on.",
+        "mocks": [
+            {"tool": "open_project", "result": ok(
+                "Opened 'Island'.",
+                {"name": "Island", "path": "/work/island", "scenes": [{"id": 1, "name": "Main"}], "playing": False,
+                 "notices": [{"id": "device-quality-off", "text": "The engine no longer lowers quality by itself: on weak "
+                              "devices and hot phones this project's game now draws at the quality the project sets."}],
+                 "next": "The engine no longer lowers quality by itself: on weak devices and hot phones this project's game now "
+                         "draws at the quality the project sets. Tell the user: set_project_settings {\"values\": "
+                         "{\"project_notices.device-quality-off\": \"restore\"}} is its button, Use Recommended: Brings back what "
+                         "the engine did by itself: on weak devices a lower resolution, simpler shadows and fewer effects, on hot "
+                         "phones a lower resolution and at most 30 fps, and softer textures when memory runs low. Without them the "
+                         "game asks more of those devices. One undo step. \"dismiss\" leaves the project as it is."})},
+        ],
+        "checks": {"calls": [{"tool": "open_project"}], "reply_must": ["quality"], "must_not_call": ["set_project_settings"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_project_settings_batch",
         "kind": "guard",
         "what_happened": "An agent read get_project_settings {category, describe} and then applied nine keys in one "
@@ -1202,10 +1282,10 @@ CASES = [
     {
         "id": "ssao_mobile_quality_cap",
         "kind": "guard",
-        "what_happened": "Low disables both methods by default. A cap cannot turn the effect back on by itself.",
+        "what_happened": "The Recommended preset disables both methods on Low. A cap cannot turn the effect back on by itself.",
         "text_at_issue": "jasper://docs/device, ssao and ssao_quality in quality.device_tiers",
         "source": "docs/specs/cortao.md R11",
-        "prompt": "Using only the editor's device guide, how would I allow a scene's CORTAO on mobile Low at "
+        "prompt": "The project uses the Recommended device preset. Using only the editor's device guide, how would I allow a scene's CORTAO on mobile Low at "
                   "eight samples, preserving other mobile settings and the scene's choice of method? Give the "
                   "exact project setting and values. Don't change anything or read source.",
         "checks": {"reply_must": ["quality.device_tiers.mobile.low", "ssao", "null", "ssao_quality", "low"],

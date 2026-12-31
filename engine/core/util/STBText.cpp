@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <mutex>
 #include <set>
 #include <string>
@@ -22,6 +23,9 @@ namespace {
     // (fonts, character) already said; a Text's font is loaded on workers too, so under a lock
     std::mutex missingGlyphMutex;
     std::set<std::pair<std::string, uint32_t>> missingGlyphsSaid;
+    // the lines logged per fonts
+    constexpr int MISSING_GLYPH_LINES = 4;
+    std::map<std::string, int> missingGlyphLines;
 
 }
 
@@ -38,14 +42,30 @@ void STBText::warnMissingGlyphs(const std::string& fonts, const std::vector<uint
         return;
     const bool one = fresh.size() == 1;
     // a text in a language the font lacks altogether: the first characters say which
-    Log::warn("Text: %s %s not in %s: %s as %s. Add a font that has %s to the Text's fonts, or to Project Settings > Localization > Language Fonts",
-              TextShaper::describeCodepoints(fresh, 8).c_str(), one ? "is" : "are", fonts.c_str(), one ? "it draws" : "they draw", drawsAs,
-              one ? "it" : "them");
+    logMissingGlyphs(fonts, "Text: " + TextShaper::describeCodepoints(fresh, 8) + (one ? " is" : " are") + " not in " + fonts + ": " +
+                     (one ? "it draws" : "they draw") + " as " + drawsAs + ". Add a font that has " + (one ? "it" : "them") +
+                     " to the Text's fonts, or to Project Settings > Localization > Language Fonts");
+}
+
+void STBText::logMissingGlyphs(const std::string& fonts, const std::string& line){
+    int count = 0;
+    {
+        std::lock_guard<std::mutex> lock(missingGlyphMutex);
+        int& lines = missingGlyphLines[fonts];
+        if (lines > MISSING_GLYPH_LINES)
+            return;
+        count = ++lines;
+    }
+    if (count <= MISSING_GLYPH_LINES)
+        Log::warn("%s", line.c_str());
+    else
+        Log::warn("More characters are not in %s: they are not listed one by one", fonts.c_str());
 }
 
 void STBText::resetWarnings(){
     std::lock_guard<std::mutex> lock(missingGlyphMutex);
     missingGlyphsSaid.clear();
+    missingGlyphLines.clear();
 }
 
 STBText::STBText() {

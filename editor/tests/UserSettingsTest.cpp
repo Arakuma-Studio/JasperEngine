@@ -8,12 +8,14 @@
 
 #include "ScriptDataTestSupport.h"
 
+#include "io/AndroidSettingText.h"
 #include "io/UserSettings.h"
 #include "io/UserSettingsStore.h"
 
 #include <gtest/gtest.h>
 
 #include <clocale>
+#include <cmath>
 #include <cstdlib>
 #include <limits>
 #include <string>
@@ -252,15 +254,91 @@ TEST_F(UserSettingsTest, TypedGettersNeverThrow) {
         EXPECT_EQ(UserSettings::getIntegerForKey("empty", 8), 8);
         EXPECT_EQ(UserSettings::getStringForKey("k"), "abc");
     });
-    // an int that is a float, an int out of the 32-bit range
-    UserSettings::setStringForKey("x", "3.5");
-    EXPECT_EQ(UserSettings::getIntegerForKey("x", -1), -1);
-    // (stored as text: setLongForKey takes a long, 32 bits on Windows, where 5000000000 can't reach it)
-    UserSettings::setStringForKey("wide", "5000000000");
+    // an int out of the 32-bit range, a number out of the 64-bit one
+    UserSettings::setLongForKey("wide", 5000000000);
     EXPECT_EQ(UserSettings::getIntegerForKey("wide", -1), -1);
+    UserSettings::setDoubleForKey("wider", 1e30);
+    EXPECT_EQ(UserSettings::getLongForKey("wider", -1), -1);
     // non-finite floats round-trip
     UserSettings::setFloatForKey("inf", std::numeric_limits<float>::infinity());
     EXPECT_EQ(UserSettings::getFloatForKey("inf"), std::numeric_limits<float>::infinity());
+}
+
+// One table for every platform: a stored value read with each other type
+TEST_F(UserSettingsTest, AValueReadsAsAnotherTypeTheSameOnEverySystem) {
+    struct Row { const char* stored; bool asBool; int asInt; int64_t asLong; double asDouble; };
+    const Row rows[] = {
+        {"true", true, 1, 1, 1.0},
+        {"false", false, 0, 0, 0.0},
+        {"YES", true, 1, 1, 1.0},
+        {"0", false, 0, 0, 0.0},
+        {"12", true, 12, 12, 12.0},
+        {"-3", true, -3, -3, -3.0},
+        {"0.5", true, 0, 0, 0.5},
+        {"3.5", true, 3, 3, 3.5},
+        {"-3.5", true, -3, -3, -3.5},
+        {"5000000000", true, -9, 5000000000, 5000000000.0},
+        {"9007199254740993", true, -9, 9007199254740993, 9007199254740992.0},
+        // no integer: the default
+        {"inf", true, -9, -9, std::numeric_limits<double>::infinity()},
+        {"-inf", true, -9, -9, -std::numeric_limits<double>::infinity()},
+    };
+    for (const Row& row : rows) {
+        SCOPED_TRACE(row.stored);
+        UserSettings::setStringForKey("k", row.stored);
+        EXPECT_EQ(UserSettings::getBoolForKey("k", !row.asBool), row.asBool);
+        EXPECT_EQ(UserSettings::getIntegerForKey("k", -9), row.asInt);
+        EXPECT_EQ(UserSettings::getLongForKey("k", -9), row.asLong);
+        EXPECT_EQ(UserSettings::getDoubleForKey("k", -9.0), row.asDouble);
+        EXPECT_EQ(UserSettings::getFloatForKey("k", -9.0f), static_cast<float>(row.asDouble));
+        EXPECT_EQ(UserSettings::getStringForKey("k"), row.stored);
+    }
+}
+
+// A number and its text in Lua (tostring) store the same: no "-nan" or "nan(ind)" of the system's C
+TEST_F(UserSettingsTest, NotANumberReadsTheSameFromANumberAndFromItsText) {
+    for (const char* store : {"setDoubleForKey('k', 0/0)", "setFloatForKey('k', 0/0)", "setStringForKey('k', tostring(0/0))",
+                              "setStringForKey('k', tostring(-(0/0)))"}) {
+        SCOPED_TRACE(store);
+        EXPECT_EQ(eval("UserSettings." + std::string(store) + " return UserSettings.getStringForKey('k')"), "nan");
+        EXPECT_TRUE(std::isnan(UserSettings::getDoubleForKey("k", 1.0)));
+        EXPECT_TRUE(std::isnan(UserSettings::getFloatForKey("k", 1.0f)));
+        EXPECT_EQ(UserSettings::getIntegerForKey("k", -9), -9);
+        EXPECT_EQ(UserSettings::getLongForKey("k", -9), -9);
+    }
+}
+
+TEST_F(UserSettingsTest, LongsKeepAll64Bits) {
+    // a C++ long has 32 bits on Windows and on 32-bit phones and the web
+    EXPECT_EQ(eval("UserSettings.setLongForKey('big', math.maxinteger) return UserSettings.getLongForKey('big')"),
+              "9223372036854775807");
+    EXPECT_EQ(eval("UserSettings.setLongForKey('time', 1790000000123) return UserSettings.getLongForKey('time')"), "1790000000123");
+    EXPECT_EQ(eval("return UserSettings.getLongForKey('missing', -1790000000123)"), "-1790000000123");
+    static_assert(sizeof(UserSettings::getLongForKey("k")) == 8, "a stored long has 64 bits on every platform");
+}
+
+// What UserSettings.java hands over (its letters), as the text the other platforms store
+TEST_F(UserSettingsTest, AndroidValuesReadAsTheTextOfTheOthers) {
+    using Type = System::SettingType;
+    const auto text = [](const std::string& stored, Type wanted) {
+        std::string out;
+        return androidSettingText(stored, wanted, out) ? out : std::string("(none)");
+    };
+    EXPECT_EQ(text("sAna", Type::STRING), "Ana");
+    EXPECT_EQ(text("s", Type::STRING), "");
+    EXPECT_EQ(text("btrue", Type::INTEGER), "true");
+    EXPECT_EQ(text("i12", Type::STRING), "12");
+    EXPECT_EQ(text("f1036831949", Type::STRING), "0.1");                 // 0x3DCCCCCD
+    EXPECT_EQ(text("f-1077936128", Type::DOUBLE), "-1.5");               // 0xBFC00000
+    EXPECT_EQ(text("d4602678819172646912", Type::STRING), "0.5");        // 0x3FE0000000000000
+    EXPECT_EQ(text("d-4613937818241073152", Type::LONG), "-1.5");        // 0xBFF8000000000000
+    EXPECT_EQ(text("l5000000000", Type::DOUBLE), "5000000000");
+    // a long an older build stored: only the two getters it could have been written for
+    EXPECT_EQ(text("?4602678819172646912", Type::DOUBLE), "0.5");
+    EXPECT_EQ(text("?120", Type::LONG), "120");
+    EXPECT_EQ(text("?120", Type::INTEGER), "(none)");
+    EXPECT_EQ(text("?120", Type::STRING), "(none)");
+    EXPECT_EQ(text("", Type::STRING), "(none)");
 }
 
 // ---------------------------------------------------------------- 12. write-behind

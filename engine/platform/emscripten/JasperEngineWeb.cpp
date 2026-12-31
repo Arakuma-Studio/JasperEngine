@@ -658,6 +658,18 @@ EM_JS(void, jasper_audio_unlock_install, (), {
     });
 });
 
+// A page writes its own text (or translation) in window.jasperengine = {noWebGLText: "..."}
+EM_JS(void, jasper_web_no_webgl, (), {
+    if (typeof document == 'undefined' || !document.body) return;
+    var box = document.createElement('div');
+    box.id = 'jasperengine-no-webgl';
+    box.style.cssText = 'position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;' +
+        'padding:24px;box-sizing:border-box;text-align:center;background:#1a1a1a;color:#ccc;font:16px sans-serif';
+    box.textContent = (window.jasperengine || {}).noWebGLText || 'This game needs WebGL 2, which this browser does not offer now. ' +
+        'Update the browser, turn on hardware acceleration in its settings, close other tabs with games, or try another browser.';
+    document.body.appendChild(box);
+});
+
 int JasperEngineWeb::init(int argc, char **argv){
 
     canvas = "#canvas";
@@ -781,6 +793,12 @@ int JasperEngineWeb::init(int argc, char **argv){
     attr.majorVersion = 2;
     attr.minorVersion = 0;
     glContext = emscripten_webgl_create_context(canvas.c_str(), &attr);
+    if (glContext <= 0){
+        // nothing can be drawn, so the game does not start: the player reads why instead of a dark page
+        jasperengine::Log::error("The browser gave no WebGL 2 context: the game cannot start");
+        jasper_web_no_webgl();
+        return 1;
+    }
 
     emscripten_webgl_make_context_current(glContext);
     // stencil is a request: a canvas without it draws what needs it (the Outline) offscreen
@@ -2020,7 +2038,14 @@ bool JasperEngineWeb::hapticFeedback(jasperengine::HapticFeedback type){
 }
 
 float JasperEngineWeb::getScreenDpi(){
-    return (float)EM_ASM_DOUBLE({ return (window.devicePixelRatio || 1) * 96; });
+    // 96 to the CSS pixel, in the canvas's own pixels: Screen.width / Screen.dpi are inches whatever
+    // the backing store is
+    return (float)(webCanvasPixelRatio * 96.0);
+}
+
+float JasperEngineWeb::getUIScale(){
+    // the canvas pixels of a CSS pixel; not devicePixelRatio, which only a pixel art view draws at
+    return (float)webCanvasPixelRatio;
 }
 
 float JasperEngineWeb::getRefreshRate(){

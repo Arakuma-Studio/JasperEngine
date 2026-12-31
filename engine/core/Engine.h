@@ -163,7 +163,10 @@ namespace jasperengine {
         // whole-number scales of the preferred canvas (S41, pixelart::computePixelPerfectLayout at
         // PPU 1): bars around it, or a canvas that grows to fill the screen (bars under the scale)
         INTEGER,
-        INTEGER_EXPAND
+        INTEGER_EXPAND,
+        // the whole preferred canvas on every screen, without bars: FITHEIGHT on a wider screen,
+        // FITWIDTH on a taller one
+        EXPAND
     };
 
     // What a Pixel Perfect Camera on the main scene's main camera asks of the Engine's view
@@ -469,6 +472,7 @@ namespace jasperengine {
         static double fixedTime;
         static double levelLoadGameTime;
         static uint64_t startupTime;
+        static uint64_t lastRealTime;
         static bool inFixedStep;
         static float smoothDeltatime;
         static std::atomic<bool> simulationHeld;
@@ -488,6 +492,10 @@ namespace jasperengine {
         // the two holds of `paused` (main thread)
         static bool osPaused;
         static bool nativePaused;
+        // Run In Background off: a desktop game out of sight or out of focus holds the pause
+        static bool backgroundPaused;
+        static bool runInBackground;
+        static bool runInBackgroundDefault;
         static void applyPause();
         static std::atomic<bool> focused;
         // systemVisibilityChanged: the window can be seen
@@ -514,6 +522,7 @@ namespace jasperengine {
         static std::atomic<bool> asyncLoading;
         static bool frameRunning;
         static bool developmentBuild;
+        static bool playAsRelease;
 
         static CursorType mouseCursorType;
         static MouseMode mouseMode;
@@ -992,6 +1001,10 @@ namespace jasperengine {
         // The debug overlay's "development" mode follows it
         static void setDevelopmentBuild(bool development);
         static bool isDevelopmentBuild();
+        // The editor's Play is no development build either (Game view > Play as Release), and what the
+        // editor allows its own Lua beside a development build (binary chunks) is refused as in one
+        static void setPlayAsRelease(bool release);
+        static bool isPlayAsRelease();
         // Scaled seconds and frames the update loop has run (since the game started: the process,
         // or the editor's Play; not while paused or held)
         static double getGameTime();
@@ -1195,6 +1208,8 @@ namespace jasperengine {
         // quarter turn reported before the view size flips waits for it (at most
         // ORIENTATION_SIZE_TIMEOUT seconds, checked every frame), a half turn fires at once.
         static void systemOrientationChanged();
+        // The screen's refresh rate changed while the game runs (Android): the frames are paced again
+        static void systemDisplayRateChanged();
         static constexpr double ORIENTATION_SIZE_TIMEOUT = 0.5;
         // a quarter turn is known and waits for its view size (Screen holds the safe-area insets
         // the platform pushes meanwhile: they belong to the new size)
@@ -1230,9 +1245,23 @@ namespace jasperengine {
         static int getVSyncCount();
         // what the two values above give on this platform (PlatformRules::computeFramePacing)
         static const FramePacing& getFramePacing();
+        // Unity's Application.runInBackground, desktops only (phones and the web always pause): on
+        // (default), a game whose window lost the focus or cannot be seen keeps running; off, it
+        // is paused as a phone's app in the background is (onFocus(false), onPause; back, onResume,
+        // onFocus(true)). The project's setting (Project Settings > Player > Run In Background) is the
+        // default the application state goes back to; Engine.runInBackground changes it while the
+        // game runs.
+        static void setRunInBackgroundDefault(bool enabled);
+        static void setRunInBackground(bool enabled);
+        static bool isRunInBackground();
+        // Run In Background off: pauses or resumes the game as System::isInBackground says now (the
+        // focus and visibility calls below do it themselves)
+        static void updateBackgroundPause();
         // Unity's Application.isFocused (true at start)
         static bool isFocused();
         static bool isPaused();
+        // the pause systemPause made: a phone's or a page's background
+        static bool isPausedByApp();
         // false while the window can't be seen (systemVisibilityChanged); true at start and on
         // Android and iOS, whose pause is the signal there
         static bool isVisible();

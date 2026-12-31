@@ -2820,6 +2820,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addVariable("NATIVE", Scaling::NATIVE)
         .addVariable("INTEGER", Scaling::INTEGER)
         .addVariable("INTEGER_EXPAND", Scaling::INTEGER_EXPAND)
+        .addVariable("EXPAND", Scaling::EXPAND)
         .endNamespace();
 
     // the Pixel Perfect Camera's choices (S41)
@@ -3938,6 +3939,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("vSyncCount", &Engine::getVSyncCount, &Engine::setVSyncCount)
         // Dynamic Batching (Project Settings > Graphics): the same image, fewer draw calls
         .addStaticProperty("dynamicBatching", &Engine::isDynamicBatching, &Engine::setDynamicBatching)
+        .addStaticProperty("runInBackground", &Engine::isRunInBackground, &Engine::setRunInBackground)
         .addStaticProperty("isFocused", &Engine::isFocused)
         // a shown, interactive UIDocument with Is Menu exists (Back goes there first)
         .addStaticFunction("isMenuShowing", &Engine::isMenuShowing)
@@ -5743,7 +5745,11 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticFunction("isWindowMaximized", [] () { return System::instance().isWindowMaximized(); })
         .addStaticFunction("maximizeWindow", [] () { System::instance().maximizeWindow(); })
         .addStaticFunction("restoreWindow", [] () { System::instance().restoreWindow(); })
-        .addStaticFunction("setWindowSize", [] (int width, int height) { System::instance().setWindowSize(width, height); })
+        // logical: at 100% display scaling, as the project's Default Screen Width and Height
+        .addStaticFunction("setWindowSize", +[] (int width, int height, std::optional<bool> logical) {
+            if (logical.value_or(false)) System::instance().setLogicalWindowSize(width, height);
+            else System::instance().setWindowSize(width, height);
+        })
         .addStaticFunction("isWindowResizable", [] () { return System::instance().isWindowResizable(); })
         .addStaticFunction("setWindowResizable", [] (bool resizable) { System::instance().setWindowResizable(resizable); })
         .addStaticFunction("setWindowTitle", [] (const std::string& title) { System::instance().setWindowTitle(title); })
@@ -5896,6 +5902,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("width", &Screen::getWidth)
         .addStaticProperty("height", &Screen::getHeight)
         .addStaticProperty("dpi", &Screen::getDpi)
+        .addStaticProperty("uiScale", &Screen::getUIScale)
         .addStaticProperty("refreshRate", &Screen::getRefreshRate)
         .addStaticProperty("safeArea", &Screen::getSafeArea)
         .addStaticProperty("safeAreaInsets", &Screen::getSafeAreaInsets)

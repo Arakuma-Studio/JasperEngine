@@ -1863,6 +1863,7 @@ entities:
         movingPlatforms: false
         categoryBits: 1
         maskBits: 65535
+        interpolation: none
   - type: Entity
     entity: 1063
     name: CharacterControllerComponent
@@ -1896,6 +1897,7 @@ entities:
         enhancedEdgeRemoval: true
         categoryBits: 1
         maskBits: 65535
+        interpolation: none
   - type: Entity
     entity: 1064
     name: WaterVolumeComponent

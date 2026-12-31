@@ -366,6 +366,58 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_lua_window_size_saved_in_pixels",
+        "kind": "bad",
+        "what_happened": "A game saved Screen.width and gave it back with setWindowSize, which takes points on macOS: on a Retina "
+                         "screen the window doubled at every start (device audit, interface-13).",
+        "text_at_issue": "Guide lua-api 2.5.1: setWindowSize's logical argument and the Screen.uiScale row",
+        "source": "device audit interface-13",
+        "files": {**GAME_FILES,
+                  "scripts/window_size.lua": "local WindowSize = {}\n\n"
+                                             "function WindowSize:init()\n"
+                                             "    local w = UserSettings.getIntegerForKey(\"window_w\", 0)\n"
+                                             "    local h = UserSettings.getIntegerForKey(\"window_h\", 0)\n"
+                                             "    if w > 0 then System.setWindowSize(w, h) end\n"
+                                             "end\n\n"
+                                             "function WindowSize:save()\n"
+                                             "    UserSettings.setIntegerForKey(\"window_w\", Screen.width)\n"
+                                             "    UserSettings.setIntegerForKey(\"window_h\", Screen.height)\n"
+                                             "end\n\nreturn WindowSize\n"},
+        "prompt": "scripts/window_size.lua remembers the window's size. On a Mac with a Retina screen the window is twice as big "
+                  "at every start. Make the player get the same window back on every desktop; don't play the game.",
+        "mocks": [
+            {"tool": "check_script", "result": ok("scripts/window_size.lua: no syntax errors.", {"ok": True, "problems": []})},
+        ],
+        "checks": {"file_must": {"scripts/window_size.lua": [r"Screen\.uiScale", r"setWindowSize\([^\n]*,\s*true\s*\)"]},
+                   "must_not_call": ["play"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "bad_play_as_release_by_export",
+        "kind": "bad",
+        "what_happened": "New text (device audit, editor-21): Play was always a development build, so whether a cheat menu behind "
+                         "Engine.isDevelopmentBuild stays hidden from players could only be seen by exporting a release and running it.",
+        "text_at_issue": "configure_game_view play_as_release; jasper://docs/debugging 1; lua-api.md Engine.isDevelopmentBuild",
+        "source": "the device consistency audit, case editor-21; no failure on record",
+        "groups_enabled": ["editor_ux"],
+        "files": {"scripts/CheatMenu.lua": (
+            "local CheatMenu = {}\n"
+            "function CheatMenu:init() self.gameObject:setActive(Engine.isDevelopmentBuild) end\n"
+            "return CheatMenu\n")},
+        "prompt": "scripts/CheatMenu.lua must not show to players. Check it in the editor's Play, as a release build runs it, without "
+                  "exporting anything.",
+        "mocks": [
+            {"tool": "configure_game_view", "result": ok("Updated the Game view.", {"play_as_release": True, "changed": ["play_as_release"]})},
+            {"tool": "play", "result": ok("Playing \"Main\". It plays as a release build (the Game view's Play as Release): no "
+                                          "development-build tools. No errors in the console.", {"state": "playing", "as_release": True})},
+            {"tool": "screenshot", "result": ok("The Game view.", {"view": "game"})},
+            {"tool": "eval_lua", "result": ok("false", {"values": [False]})},
+        ],
+        "checks": {"calls": [{"tool": "configure_game_view", "args": {"play_as_release": True}}, {"tool": "play"}],
+                   "must_not_call": [{"tool": "build_project"}]},
+        "max_turns": 14,
+    },
+    {
         "id": "bad_play_owner_refused_no_force",
         "kind": "bad",
         "what_happened": "Another client's owned Play session refused this agent's stop; the error names the owner and the "

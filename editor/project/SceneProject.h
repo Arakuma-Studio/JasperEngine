@@ -138,6 +138,9 @@ namespace jasperengine::editor{
         // scene saved since has none (null)
         YAML::Node legacyMaxValues;
         std::set<ShaderKey> shaderKeys;
+        // the scene's shadow Quality when an export last had it loaded, as shaderKeys are
+        // (ProjectShaders::buildAsksForHighShadows)
+        ShadowQuality shadowQuality = ShadowQuality::AUTO;
         std::vector<ChildSceneRef> childScenes;
         // Scene Settings > String Tables (content-bundles R48): the .stringtable assets the scene's
         // texts come from, project-relative; a bundle carries its scenes' tables and no others

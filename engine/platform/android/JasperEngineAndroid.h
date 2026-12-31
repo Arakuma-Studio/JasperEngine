@@ -35,16 +35,12 @@ public:
 
     virtual FILE* platformFopen(const char* fname, const char* mode) override;
 
-    virtual bool getBoolForKey(const char *key, bool defaultValue) override;
-    virtual int getIntegerForKey(const char *key, int defaultValue) override;
-    virtual long getLongForKey(const char *key, long defaultValue) override;
-    virtual float getFloatForKey(const char *key, float defaultValue) override;
-    virtual double getDoubleForKey(const char *key, double defaultValue) override;
+    virtual bool getStoredText(const char *key, SettingType wanted, std::string& text) override;
     virtual std::string getStringForKey(const char *key, const std::string& defaultValue) override;
 
     virtual void setBoolForKey(const char *key, bool value) override;
     virtual void setIntegerForKey(const char *key, int value) override;
-    virtual void setLongForKey(const char *key, long value) override;
+    virtual void setLongForKey(const char *key, int64_t value) override;
     virtual void setFloatForKey(const char *key, float value) override;
     virtual void setDoubleForKey(const char *key, double value) override;
     virtual void setStringForKey(const char* key, const std::string& value) override;
@@ -71,7 +67,9 @@ public:
     virtual bool vibrate(int milliseconds) override;
     virtual bool hapticFeedback(jasperengine::HapticFeedback type) override;
     virtual float getScreenDpi() override;
+    virtual float getUIScale() override;
     virtual float getRefreshRate() override;
+    virtual float getMaxRefreshRate() override;
     virtual void setKeepScreenOn(bool keepOn) override;
     virtual void applyOrientationPolicy(jasperengine::ScreenOrientation requested, uint8_t allowedMask) override;
     virtual jasperengine::ScreenOrientation getScreenOrientation() override;

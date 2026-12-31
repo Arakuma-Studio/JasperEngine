@@ -259,7 +259,7 @@ async def test_each_rule_finds_its_problem_and_passes_once_fixed(ed: Editor):
     final = await check(ed, sid)
     ed.check_eq([final["verdict"], kinds(final)], ["PASS", []])
     ed.check_eq([r["rule"] for r in final["rules"]], ["references", "fields", "bounds", "coverage", "collision", "seams", "limits",
-                                                      "missing_asset", "stacked_duplicates", "zero_scale"],
+                                                      "missing_asset", "stacked_duplicates", "zero_scale", "screen_shapes"],
                 "every rule but empty_objects and reachable by default")
     ed.check_eq(await check(ed, sid), final, "the same call, the same result")
 

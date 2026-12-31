@@ -539,6 +539,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         list(APPEND PLATFORM_SOURCE
             ${PLATFORM_ROOT}/JasperEngineAndroid.cpp
             ${PLATFORM_ROOT}/AndroidMain.cpp
+            ${PLATFORM_ROOT}/ExitInfoAndroid.cpp
             ${PLATFORM_ROOT}/NativeEngine.cpp
         )
 
@@ -1620,6 +1621,7 @@ set(JASPERENGINE_SRCS
     core/device/GpuTierDatabase.cpp
     core/device/GpuTiersData.cpp
     core/device/QualityResolver.cpp
+    core/diag/AnrReport.cpp
     core/diag/CrashHandler.cpp
     core/diag/CrashHandlerPosix.cpp
     core/diag/CrashHandlerWin.cpp
@@ -2310,6 +2312,7 @@ set(JASPERENGINE_SRCS
     core/util/FontFace.cpp
     core/util/FontRegistry.cpp
     core/util/FrameLimiter.cpp
+    core/util/RealClock.cpp
     core/util/CanvasScaler.cpp
     core/util/TextEffects.cpp
     core/util/GlyphAtlas.cpp

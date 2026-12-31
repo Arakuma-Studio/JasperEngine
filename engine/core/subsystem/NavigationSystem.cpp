@@ -164,8 +164,6 @@ struct NavigationSystem::Runtime {
         AABB queuedBounds;
         // what it keeps of its Terrain Worlds (held tiles, its Follow region)
         nav::NavWorldContext world;
-        // Follow Terrain World Focus set by a script (single-threaded web follows only then)
-        bool followScripted = false;
         // S75 R17: each tile's last build in this session, ms by (y, x); cleared on a load
         std::map<std::pair<int, int>, double> tileMs;
         // A bake that landed in play while its carved tiles still build (spec S74 R15): the new
@@ -915,7 +913,9 @@ bool NavigationSystem::startUpdate(Entity surface, std::string& error, nav::NavB
     const bool lands = state.world.stepping || state.world.landed;
     nav::NavCollectStats stats;
     nav::NavBakeError collectError = nav::NavBakeError::None;
-    std::shared_ptr<nav::NavBakeInput> input = nav::NavBakeCollector::collect(scene, surface, error, &stats, {}, &collectError, &state.world);
+    nav::NavCollectOptions collectOptions;
+    collectOptions.deferHashes = true;
+    std::shared_ptr<nav::NavBakeInput> input = nav::NavBakeCollector::collect(scene, surface, error, &stats, collectOptions, &collectError, &state.world);
     state.collectPending = false;
     if (!input) {
         if (stats.pendingTiles == 0) {
@@ -969,7 +969,7 @@ bool NavigationSystem::startUpdate(Entity surface, std::string& error, nav::NavB
         const nav::NavTileCoord coord = input->tileCoord((uint32_t)index);
         if (!meets(more, coord.x, coord.y) && (!meets(asked, coord.x, coord.y) || input->keep.contains(coord.x, coord.y)))
             continue;
-        if (input->tileHashes[(size_t)index] != 0)
+        if (std::binary_search(input->nonEmptyTiles.begin(), input->nonEmptyTiles.end(), (uint32_t)index))
             tiles.push_back((uint32_t)index);
         else
             removed.push_back(coord);
@@ -1303,7 +1303,6 @@ void NavigationSystem::setFollowTerrainWorldFocus(Entity surface, bool follow) {
     if (!component)
         return;
     component->followTerrainWorldFocus = follow;
-    rt().surfaces[surface].followScripted = follow;
 }
 
 const nav::NavWorldContext* NavigationSystem::getTerrainWorldContext(Entity surface) const {
@@ -1325,11 +1324,6 @@ void NavigationSystem::followTerrainWorlds() {
         // an updateTiles that waits for the next bake does not hold a step back: they go together
         if (state.bake || state.pendingResult || state.collectPending)
             continue;
-#if defined(__EMSCRIPTEN__) && !defined(__EMSCRIPTEN_PTHREADS__)
-        // a single-threaded web build bakes on the main thread (S19 R23): only a script's choice follows
-        if (!state.followScripted)
-            continue;
-#endif
         nav::followTerrainWorldFocus(*this, scene, surface, state.world);
     }
 #endif

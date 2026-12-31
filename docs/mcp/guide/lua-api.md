@@ -594,9 +594,10 @@ parents to the first script that defines it (otherwise the game gets Escape or B
 | `targetFrameRate` | rw | Unity's `Application.targetFrameRate`: -1 (default) = the platform's rate (60 on mobile, every animation frame on the web, vsync-paced on desktops); desktops and the editor ignore it while `vSyncCount > 0`. Kept across scene loads |
 | `vSyncCount` | rw | Unity's `QualitySettings.vSyncCount` 0..4 (present every Nth vblank); starts from the project's VSync; mobile and web ignore it |
 | `dynamicBatching` | rw | Dynamic Batching (Project Settings > Graphics, on by default): consecutive Sprites, small meshes and UI elements that share a material draw as one draw call, the same image. Starts from the project's setting and goes back to it when Play stops (`jasper://docs/profiling`, Dynamic Batching) |
+| `runInBackground` | rw | Unity's `Application.runInBackground`, desktops only: false pauses the game while its window is out of focus or hidden, as phones and the web always do. Starts from Project Settings > Player > Run In Background (on) |
 | `isFocused` | ro | Unity's `Application.isFocused` (true at start) |
 | `isVisible` | ro | false while the window can't be seen: the game updates without drawing (true at start, always on Android and iOS) |
-| `isDevelopmentBuild` | ro | Unity's `Debug.isDebugBuild`: true in the editor's Play and in exports built with the Debug build type |
+| `isDevelopmentBuild` | ro | Unity's `Debug.isDebugBuild`: true in the editor's Play (the Game view's Play as Release: false) and in exports built with the Debug build type |
 | `systemTime` | ro | |
 | `canvasWidth`, `canvasHeight` | ro | current canvas, never 0: in `init()` the first frame's layout where the screen is known before the view (desktop windows, web, iOS); on Android the project size, and `onCanvasChanged` fires before the first `onUpdate` when the window differs |
 | `preferredCanvasWidth`, `preferredCanvasHeight` | ro | project canvas size |
@@ -873,9 +874,10 @@ setters `setBoolForKey(k, v)`, `setIntegerForKey`, `setLongForKey`, `setFloatFor
 `setDoubleForKey`, `setStringForKey`, `setDataForKey`; `hasKey(k)`, `deleteKey(k)` (=
 `removeKey(k)`), `deleteAll()`, `save()`.
 
-- Read a key with the type you wrote it with (as in Unity): another type gives the default
-  (Android keeps the types, desktop and web store text). Getters never raise: a stored value
-  that does not read as the type asked for gives the default, with a warning once per key.
+- Read a key with the type you wrote it with. Another type converts the same on every system:
+  `true` is 1, a number is true unless it is 0, an integer loses the fraction, a string gets the
+  number's text. Getters never raise: what does not convert gives the default, with a warning
+  once per key.
 - `hasKey` is true for a stored empty string, and `getString` returns that `""`.
 - `setInt` takes an integer within 32 bits (`6 / 2` is fine, `3.5` raises "integer expected";
   larger: `UserSettings.setLongForKey`); `setString` takes a string (`Json.encode` tables).
@@ -1091,7 +1093,7 @@ for _, s in ipairs(SaveGame.list()) do Log.print(s.slot .. " " .. s.status) end
 
 `System.getScreenWidth()`, `getScreenHeight()`, `isTouchDevice()`, `isFullscreen()`,
 `requestFullscreen()`, `exitFullscreen()`, `isWindowMaximized()`, `maximizeWindow()`,
-`restoreWindow()`, `setWindowSize(w, h)`, `isWindowResizable()`, `setWindowResizable(b)`,
+`restoreWindow()`, `setWindowSize(w, h [, logical])`, `isWindowResizable()`, `setWindowResizable(b)`,
 `setWindowTitle(s)`, `quit()`, `showVirtualKeyboard(text, options?)` (options
 `{keyboard = "email", enterKey = "send", autocapitalize, autocorrect, secure, multiline, maxLength}`,
 the HTML attribute values), `updateVirtualKeyboardText(text, caret?)`, `hideVirtualKeyboard()`,
@@ -1103,6 +1105,12 @@ the last copy or paste), `getDirSeparator()`, `getAssetPath()`, `getUserDataPath
 `gameplayStartCrazyGames()`, `gameplayStopCrazyGames()`, `loadingStartCrazyGames()`,
 `loadingStopCrazyGames()`. Ads and purchases on Android and iOS: the native bridge
 ([native-bridge.md](native-bridge.md), section 10).
+
+`setWindowSize(w, h)` takes screen pixels on Windows and Linux (`Screen.width` / `height`'s) and points
+on macOS. A window size menu passes `true` third: the size at 100% display scaling, as Project Settings'
+Default Screen Width and Height, the same apparent size on every desktop. It is not limited to the
+screen: at 200% a large size can be larger than it. To save the window's
+size, keep `Screen.width / Screen.uiScale` and give it back with `true`.
 
 Platform services ([platform-services.md](platform-services.md) has the per-platform details):
 
@@ -1131,7 +1139,8 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw | bools: where `AutoRotation` may turn; applied once at the frame's end (any order); all four off keeps the last set |
 | `Screen.sleepTimeout` | rw | `SleepTimeout.NeverSleep` (-1, keeps the screen on) or `SleepTimeout.SystemSetting` (-2) |
 | `Screen.width`, `Screen.height` | ro | the view's size in pixels (Unity's), read now: they change after a resize or a rotation; 0 before the view exists. Canvas units: `Engine.canvasWidth` / `canvasHeight` |
-| `Screen.dpi`, `Screen.refreshRate` | ro | dots per inch (0 unknown), Hz |
+| `Screen.dpi`, `Screen.refreshRate` | ro | dots per inch (0 unknown; what it measures on each platform: jasper://docs/platform-services), Hz |
+| `Screen.uiScale` | ro | the screen pixels of one logical unit: the display scaling the player set (1 = 100%, 1.5 = 150%), an Android dp, an iOS point, a CSS pixel; in the pixels of `Screen.width` |
 | `Screen.safeArea` | ro `Rect` | the part no notch, rounded corner or home indicator covers: canvas units, top-left origin, extra insets included |
 | `Screen.safeAreaInsets` | ro `EdgeInsets` | canvas units from each canvas edge |
 | `Screen.deviceSafeArea`, `Screen.deviceSafeAreaInsets` | ro | without the extra insets |
@@ -1193,7 +1202,7 @@ end
 
 | Works on | Functions and properties |
 |---|---|
-| Windows, Linux, macOS | `System.setWindowSize`, `maximizeWindow`, `restoreWindow`, `isWindowMaximized`, `setWindowResizable`, `isWindowResizable`; `Engine.setMousePosition`; Lua's `io.popen` (an error elsewhere) and `os.execute` |
+| Windows, Linux, macOS | `System.setWindowSize`, `maximizeWindow`, `restoreWindow`, `isWindowMaximized`, `setWindowResizable`, `isWindowResizable`; `Engine.setMousePosition`, `Engine.runInBackground` (phones and the web always pause); Lua's `io.popen` (an error elsewhere) and `os.execute` |
 | those and the web | `System.requestFullscreen`, `exitFullscreen`, `isFullscreen`, `setWindowTitle`; `Engine.mouseCursor` |
 | all but iOS | `System.quit` |
 | all but Linux | `Screen.sleepTimeout` |
@@ -1540,8 +1549,9 @@ assert(type(Audio.isCapturing()) == "boolean")
 
 `Microphone` (static, Unity's Microphone; off until Project Settings > Player > Microphone Usage
 Description is set, then on every platform): `Microphone.permission` ("granted", "denied", "undetermined",
-"not_declared", "unavailable"); `Microphone.requestPermission(function(granted, permission) end)` shows the OS
-prompt when undetermined and answers on a later frame; `Microphone.start({device, seconds = 10 (at most
+"not_declared", "unavailable"); `Microphone.needsSettings` (denied, and the system no longer asks: the player
+changes it in its settings); `Microphone.requestPermission(function(granted, permission) end)` shows the OS
+prompt when it still can and answers on a later frame; `Microphone.start({device, seconds = 10 (at most
 `Microphone.maxSeconds`, 60), loop = false, sampleRate = 0 (the output's)})` -> true, or false and the reason;
 `Microphone.stop()`; `isRecording`, `position` (frames), `seconds`, `sampleRate`, `level` and `peak` (0..1, the
 last few milliseconds: a threshold on `level` tells speech from silence), `devices`, `stopReason`;
@@ -2000,14 +2010,17 @@ for _, report in ipairs(Crash.getPendingReports()) do
     Log.print(report.kind .. " " .. report.id .. ": " .. report.reason)
 end
 Crash.setReportHook(function(report)             -- once per pending report, now
-    -- {id, kind = "crash"|"hang"|"abnormal_exit", reason, time, version, product, handled, files}
+    -- {id, kind = "crash"|"hang"|"abnormal_exit"|"user"|"anr", reason, time, version, product, handled, files}
     return true                                  -- true marks it handled: not offered again
-end)
+end, {anr = true})                               -- Android's ANR reports too: only when asked for
 Crash.markHandled("20261026T143200Z-4242")       -- the same by id (false: unknown)
 ```
 
 - The engine never sends a report anywhere: the hook decides. Reports hold file paths and log
   lines; ask the player before sending one. `files` are paths to read with the file API.
+- An ANR report (kind `"anr"`, Android 11 and later) holds `anr.txt` and the system's trace of every
+  thread, `anr-trace.txt`; one the game recovered from is reported too, after that session ended. It is read a moment after the start: the hook is called for it then, and
+  `Crash.getPendingReports({anr = true})` has it from then on.
 - Pending means from an earlier session and not handled yet; the current session's reports
   appear at the next start.
 - Editor Play reads the editor's own reports (docs/crash-diagnostics.md).
@@ -2094,7 +2107,7 @@ them); prefer `Time` in new code.
 | `time` | ro | game seconds since the game started (inside a fixed step, `fixedTime`); in the editor every Play starts it at 0, before the scripts' `init` (Unity) |
 | `fixedTime` | ro | sum of the fixed steps run since the game started (inside a step: the time at its start) |
 | `unscaledTime` | ro | sum of `unscaledDeltaTime` since the game started |
-| `realtimeSinceStartup` | ro | wall clock seconds since the engine started (pauses included) |
+| `realtimeSinceStartup` | ro | real seconds since the engine started, pauses and the time the device slept included (in a browser, sleep only where the browser counts it). It starts again with the game: for a cooldown that goes on while the game is closed, save `os.time()` |
 | `timeSinceLevelLoad` | ro | game seconds since the last `SceneManager.loadScene` (or Play start) |
 | `frameCount` | ro | frames the update loop has run since the game started (0 in a Play's `init`) |
 | `timeScale` | rw | game speed, [0, 100]: scales the frame delta, physics, actions, tweens, animations, particles, `Coroutine.wait` and timers (not `waitRealtime`, unscaled timers, audio, HTML UI) |
@@ -3852,6 +3865,7 @@ or `CharacterController2D(scene, entity)`. Points and points per second, as Rigi
 | `center` | rw `Vector2` | offset from the Transform position |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `pushStrength` | rw number | defaults: height 128, radius 32 (2 m x 0.5 m at 64 points a metre) |
 | `pushBodies`, `movingPlatforms`, `enabled` | rw bool | |
+| `interpolation` | rw `RigidbodyInterpolation.*` | how what the fixed steps move on it is drawn between them; `SCENE` (default), but `NONE` on a GameObject saved before the setting |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 
@@ -3982,6 +3996,7 @@ or `CharacterController(scene, entity)`. World units (metres).
 | `center` | rw `Vector3` | setting `center`, `height`, `radius` goes through `trySetSize` |
 | `height`, `radius`, `slopeLimit`, `stepOffset`, `skinWidth`, `minMoveDistance`, `mass`, `pushStrength` | rw number | Unity defaults: 2, 0.5, 45, 0.3, 0.02, 0.001; mass 70, push 100 N |
 | `pushBodies`, `movingPlatforms`, `inheritPlatformYaw`, `pushedByKinematics`, `detectCollisions`, `characterCollisions`, `enhancedEdgeRemoval`, `enabled` | rw bool | |
+| `interpolation` | rw `RigidbodyInterpolation.*` | how what the fixed steps move on it is drawn between them; `SCENE` (default), but `NONE` on a GameObject saved before the setting |
 | `setBitsFilter(category, mask)`, `categoryBits`, `maskBits` | method / ro | |
 | `isGrounded`, `isOnSteepSlope`, `collisionFlags`, `velocity`, `groundNormal`, `groundEntity`, `groundVelocity` | ro | the last move and physics step |
 
@@ -4751,7 +4766,7 @@ warning naming the script line (once per line); a string, a boolean or a table r
 | `AtmosphereQualityOverride` | `PROJECT`, `LOW`, `MEDIUM` |
 | `RotationOrder` | `XYZ`, `XZY`, `YXZ`, `YZX`, `ZXY`, `ZYX` |
 | `RayFilter` | `BODY_2D`, `BODY_3D`, `BOUNDS` |
-| `Scaling` | `FITWIDTH`, `FITHEIGHT`, `LETTERBOX`, `CROP`, `STRETCH`, `NATIVE`, `INTEGER`, `INTEGER_EXPAND` |
+| `Scaling` | `FITWIDTH`, `FITHEIGHT`, `LETTERBOX`, `CROP`, `STRETCH`, `NATIVE`, `INTEGER`, `INTEGER_EXPAND`, `EXPAND` |
 | `PixelUpscaleMode` | `INTEGER`, `INTEGER_EXPAND`, `STRETCH_FILL` |
 | `PixelRotation` | `CAMERA`, `STEPS_90`, `ON_GRID` |
 | `SpriteSortPoint` | `CENTER`, `PIVOT` |

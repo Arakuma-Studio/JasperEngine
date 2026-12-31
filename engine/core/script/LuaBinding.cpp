@@ -11,6 +11,7 @@
 #include <unordered_set>
 #include "LuaBinding.h"
 #include "log/Logger.h"
+#include "diag/AnrReport.h"
 #include "diag/HangWatchdog.h"
 #include "LuaWatchdog.h"
 #include "util/SubscriptionOwnerIndex.h"
@@ -1887,7 +1888,7 @@ namespace {
     };
 
     ScriptChunkMode scriptChunkMode(const char* asked){
-        if (Engine::isDevelopmentBuild() || System::instance().isEditor()) return {asked, false};
+        if (Engine::isDevelopmentBuild() || (System::instance().isEditor() && !Engine::isPlayAsRelease())) return {asked, false};
         return {std::strchr(asked, 't') ? "t" : "", std::strchr(asked, 'b') != nullptr};
     }
 
@@ -2215,6 +2216,8 @@ void LuaBinding::cleanup(){
     ScriptScheduler::clear();
     // nor a microphone callback
     Microphone::forgetCallbacks();
+    // nor Crash.setReportHook's wait for the ANR reports
+    diag::anr::whenCollected(nullptr);
     releaseProfilerState();
     clearScriptChunks(luastate);
     clearModuleForks();

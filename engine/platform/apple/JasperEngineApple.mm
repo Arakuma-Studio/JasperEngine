@@ -12,6 +12,7 @@
 
 #include "audio/OutputRecovery.h"
 #include "subsystem/AudioSystem.h"
+#include "util/NumberText.h"
 #include "util/PlatformRules.h"
 
 #include <ifaddrs.h>
@@ -453,17 +454,13 @@ namespace {
         return value;
     }
 
-    // The stored number: an NSNumber, or a numeric NSString (an older build's string)
-    NSNumber* userSettingsNumber(const char* key){
-        id value = userSettingsObject(userSettingsKey(key));
-        if ([value isKindOfClass:[NSNumber class]]) return (NSNumber*)value;
-        if ([value isKindOfClass:[NSString class]]){
-            NSScanner* scanner = [NSScanner scannerWithString:(NSString*)value];
-            [scanner setLocale:[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]];
-            double number = 0;
-            if ([scanner scanDouble:&number] && [scanner isAtEnd]) return [NSNumber numberWithDouble:number];
-        }
-        return nil;
+    // The number as the text the desktop stores: a boolean, a float in its shortest form
+    std::string numberText(NSNumber* number){
+        CFNumberRef value = (__bridge CFNumberRef)number;
+        if (CFGetTypeID(value) == CFBooleanGetTypeID()) return [number boolValue] ? "true" : "false";
+        if (!CFNumberIsFloatType(value)) return std::to_string([number longLongValue]);
+        if (CFNumberGetByteSize(value) == sizeof(float)) return jasperengine::NumberText::formatFloat([number floatValue]);
+        return jasperengine::NumberText::formatDouble([number doubleValue]);
     }
 
     void setUserSettingsObject(const char* key, id object){
@@ -478,50 +475,18 @@ namespace {
 
 }
 
-bool JasperEngineApple::getBoolForKey(const char *key, bool defaultValue){
+bool JasperEngineApple::getStoredText(const char *key, SettingType, std::string& text){
     id value = userSettingsObject(userSettingsKey(key));
-    // a number, or a string as NSString reads it ("YES", "true", "1")
-    if ([value isKindOfClass:[NSNumber class]] || [value isKindOfClass:[NSString class]]) {
-        return [value boolValue];
+    if ([value isKindOfClass:[NSNumber class]]){
+        text = numberText((NSNumber*)value);
+        return true;
     }
-
-    return defaultValue;
-}
-
-int JasperEngineApple::getIntegerForKey(const char *key, int defaultValue){
-    NSNumber *value = userSettingsNumber(key);
-    if (value) {
-        return [value intValue];
-    }
-
-    return defaultValue;
-}
-
-long JasperEngineApple::getLongForKey(const char *key, long defaultValue){
-    NSNumber *value = userSettingsNumber(key);
-    if (value) {
-        return [value longValue];
-    }
-
-    return defaultValue;
-}
-
-float JasperEngineApple::getFloatForKey(const char *key, float defaultValue){
-    NSNumber *value = userSettingsNumber(key);
-    if (value) {
-        return [value floatValue];
-    }
-
-    return defaultValue;
-}
-
-double JasperEngineApple::getDoubleForKey(const char *key, double defaultValue){
-    NSNumber *value = userSettingsNumber(key);
-    if (value) {
-        return [value doubleValue];
-    }
-
-    return defaultValue;
+    if (![value isKindOfClass:[NSString class]]) return false;   // setDataForKey, or another writer's
+    // the bytes, embedded zeros included (a stored "" is a value)
+    NSData* utf8 = [(NSString*)value dataUsingEncoding:NSUTF8StringEncoding];
+    if (!utf8) return false;
+    text.assign(static_cast<const char*>(utf8.bytes), utf8.length);
+    return true;
 }
 
 jasperengine::Data JasperEngineApple::getDataForKey(const char* key, const jasperengine::Data& defaultValue){
@@ -536,18 +501,8 @@ jasperengine::Data JasperEngineApple::getDataForKey(const char* key, const jaspe
 }
 
 std::string JasperEngineApple::getStringForKey(const char *key, const std::string& defaultValue){
-    NSString* name = userSettingsKey(key);
-    userSettingsObject(name);
-    // stringForKey: gives a stored number as text too (as before); data and others are nil
-    NSString* str = name ? [[NSUserDefaults standardUserDefaults] stringForKey:name] : nil;
-    NSData* utf8 = [str dataUsingEncoding:NSUTF8StringEncoding];
-    if (utf8){
-        // the bytes, embedded zeros included (a stored "" is returned as "")
-        if (utf8.length == 0) return std::string();
-        return std::string(static_cast<const char*>(utf8.bytes), utf8.length);
-    }
-
-    return defaultValue;
+    std::string text;
+    return getStoredText(key, SettingType::STRING, text) ? text : defaultValue;
 }
 
 void JasperEngineApple::setBoolForKey(const char *key, bool value){
@@ -558,8 +513,8 @@ void JasperEngineApple::setIntegerForKey(const char *key, int value){
     setUserSettingsObject(key, [NSNumber numberWithInt:value]);
 }
 
-void JasperEngineApple::setLongForKey(const char *key, long value){
-    setUserSettingsObject(key, [NSNumber numberWithLong:value]);
+void JasperEngineApple::setLongForKey(const char *key, int64_t value){
+    setUserSettingsObject(key, [NSNumber numberWithLongLong:value]);
 }
 
 void JasperEngineApple::setFloatForKey(const char *key, float value){
@@ -839,11 +794,33 @@ bool JasperEngineApple::hapticFeedback(jasperengine::HapticFeedback type){
 #endif
 }
 
+float JasperEngineApple::getUIScale(){
+#if TARGET_OS_IPHONE
+    // of the view the game draws into: a phone with two displays has another scale on each, and some
+    // iPhones draw at another scale than their screen says
+    MTKView* view = Renderer.view;
+    if (view && view.bounds.size.width > 0.0 && view.drawableSize.width > 0.0)
+        return (float)(view.drawableSize.width / view.bounds.size.width);
+    return (float)[UIScreen mainScreen].scale;
+#else
+    NSScreen* screen = Renderer.view.window.screen ?: [NSScreen mainScreen];
+    return screen && screen.backingScaleFactor > 0.0 ? (float)screen.backingScaleFactor : 1.0f;
+#endif
+}
+
 float JasperEngineApple::getScreenDpi(){
 #if TARGET_OS_IPHONE
-    // UIKit tells no physical size: 163 points per inch on iPhones, 132 on iPads (an approximation)
-    const bool pad = [UIDevice currentDevice].userInterfaceIdiom == UIUserInterfaceIdiomPad;
-    return (float)([UIScreen mainScreen].scale * (pad ? 132.0 : 163.0));
+    // UIKit tells no physical size: 132 points per inch on iPads, 163 on iPhones (an estimate: the 3x
+    // ones have about 153) and on iPad minis, which only their model tells (those iOS 15 and later run on)
+    static const float pointsPerInch = [this]() -> float {
+        if ([UIDevice currentDevice].userInterfaceIdiom != UIUserInterfaceIdiomPad) return 163.0f;
+        const std::string model = getDeviceModel();
+        for (const char* mini : {"iPad5,1", "iPad5,2", "iPad11,1", "iPad11,2", "iPad14,1", "iPad14,2", "iPad16,1", "iPad16,2"}) {
+            if (model == mini) return 163.0f;
+        }
+        return 132.0f;
+    }();
+    return getUIScale() * pointsPerInch;
 #else
     NSScreen* screen = Renderer.view.window.screen ?: [NSScreen mainScreen];
     NSNumber* number = screen.deviceDescription[@"NSScreenNumber"];

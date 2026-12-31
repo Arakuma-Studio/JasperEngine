@@ -11,7 +11,8 @@
 
 // The simulation of one emitter (docs/specs/S20-particles.md R4, R5, R10, R14, R29, D2, D11):
 // its channels, trails and sub-emitter children, no GPU objects. It advances in whole ticks of
-// 1/tickRate (at most 4 a frame; the rest is dropped and counted), renders between the last
+// 1/tickRate (at most 4 a frame, longer ones when a frame needs more, up to kMaxVariableStep; the
+// rest is dropped and counted), renders between the last
 // two ticks, and gives the same channels for the same (effect, seed, transforms, ticks)
 // whatever the worker count or chunk size. ParticleWorld runs many of them together; a lone
 // one (tests, previews) runs its chunks through jobs::parallelFor itself.

@@ -52,6 +52,8 @@ UNIT_SUITE=core tools/build.sh unit-tests                   # one of them (core 
 UNIT_TEST_ARGS='--gtest_filter=Matrix4.*' tools/build.sh unit-tests
 GRAPHIC_BACKEND=vulkan UNIT_SUITE=core tools/build.sh unit-tests   # GPU suites on lavapipe
 GRAPHIC_BACKEND=gles3 UNIT_SUITE=core tools/build.sh unit-tests    # GPU suites in an OpenGL ES 3.2 context (llvmpipe, linux-backends image)
+# the same on a device without float filtering, as many phones are:
+MESA_EXTENSION_OVERRIDE=-GL_OES_texture_float_linear GRAPHIC_BACKEND=gles3 UNIT_SUITE=core UNIT_TEST_ARGS='--gtest_filter=*Terrain*' tools/build.sh unit-tests
 WERROR=1 tools/build.sh unit-tests
 RUN=0 tools/build.sh unit-tests                             # build only
 UNIT_SHARD=1/2 UNIT_SUITE=editor tools/build.sh unit-tests  # shard 1 of 2 of the selected tests
@@ -205,9 +207,10 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
 - The other test projects with a gate: `atmosphere` (S12), `post-fx` (S13), `pcss` (PCSS's two views
   of the shadow atlas in one WebGL2 draw, the Ultra tier's contact hardening) and `terrain`, a
   terrain displaced by a 16-bit heightmap, which WebGL2 and GLES3 cannot sample as R16 (the
-  renderer uploads it as R32F or R16F there). `terrain-edit` runs the op sequences of
+  renderer uploads it as R32F there). `terrain-edit` runs the op sequences of
   `TerrainGolden.*` in WebAssembly and fails when their digest differs from the one the native
-  core suite pins (T1 AC5). `foliage` hashes T5's placement fixture the same way, then fills a new
+  core suite pins (T1 AC5), then raises a hill on a 4097 x 4097 height map as a game does and checks
+  that WebGL2 draws it (AC37). `foliage` hashes T5's placement fixture the same way, then fills a new
   ring after a camera jump with one thread, within 4 ms a frame at the p99 (T5 AC1, AC4).
 - `GATE=web-keys-audio` (after `WEB_PROJECT=web-keys-audio tools/build.sh web`) runs Chrome with the
   desktop autoplay policy (`chrome_flags` in the baseline): the page's audio is suspended until the
@@ -215,11 +218,14 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   and Meta, ContextMenu and events without a code reach the game as their engine keys.
 - `GATE=web-pointer` (after `WEB_PROJECT=web-pointer tools/build.sh web`) drags mouse presses off a
   canvas smaller than the window (`drags`: trusted CDP mouse events): each release reaches the game
-  once, clamped to the canvas (S93 R2).
+  once, clamped to the canvas (S93 R2). `GATE=web-no-webgl2` runs the same build in a browser that
+  gives no WebGL 2 context: the page says why the game does not start.
 - `GATE=pixel-perfect` (after
-  `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 2 and checks that
+  `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 3 and checks that
   a Pixel Perfect Camera sizes the canvas backing store at its CSS size times `devicePixelRatio` and
-  draws it pixelated (S41 AC13).
+  draws it pixelated (S41 AC13), that `Screen.uiScale` and `Screen.dpi` count the canvas's own pixels with
+  and without the component, and that a Constant Physical Size element keeps its size in CSS pixels;
+  `GATE=pixel-perfect-ratio-1` checks the same size at a ratio of 1.
 
 ### Compiled and prebuilt game builds (MCP, `JASPER_SLOW_BUILD=1`)
 
@@ -402,7 +408,8 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   again; the run needs a new view and its expectations from both sides of the return. `--once TEXT`
   fails on a second line containing TEXT. `tools/test-projects/app-lifecycle` uses both (S95 AC-17:
   an HTML UI document keeps its DOM through the loss); its `main.cpp` says how to lose and restore
-  the WebGL context of its web build by hand.
+  the WebGL context of its web build by hand. Its init takes 3 s on Android:
+  `--forbid '[android] onStart waited'` checks that the UI thread does not wait for the first scene.
 - `--task-relaunch clear-task|stack|launcher` (repeatable) starts the activity again while it lives:
   `am start -W -f 0x10008000` (NEW_TASK | CLEAR_TASK: the old instance finishes; the new one waits
   with no native side and recreates, so the engine run ends and starts again), `-f 0x18000000 -d
@@ -457,7 +464,8 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   the run writes use memory), so a run leaves nothing on the host disk but `--out`. A boot takes
   about 40 s; a whole run about 70 s.
 - `EMULATOR_BOOT_TIMEOUT`, `EMULATOR_MEMORY`, `EMULATOR_CORES` and `JASPER_DOCKER_IMAGE` (a
-  prebuilt emulator image) tune it. `EMULATOR_GPU` is passed to `-gpu` (below).
+  prebuilt emulator image) tune it. `EMULATOR_GPU` is passed to `-gpu` (below), `EMULATOR_VSYNC` is the
+  screen's refresh rate (60; 90 or 120 for a fast phone's).
 - `--setprop NAME=VALUE` sets a system property before each launch. VALUE may hold spaces and
   `: , =` (it reaches the device's shell double-quoted; quotes, `$`, backquotes, backslashes and
   `; | & < > ( )` are refused): the player arguments of a Development build go in
@@ -470,6 +478,11 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
       --setprop "debug.jasperengine.args=--run-tests --test-filter tag:smoke" \
       --expect-file tools/test-projects/game-tests/android-expect.txt
   ```
+- `--gamepad` plugs three controllers in, one after the other, moves each stick, trigger and d-pad
+  direction on its own and unplugs each with a button held (Android's `hid` command,
+  `tools/android-gamepad.sh`): `ANDROID_PROJECT=input`, with `--ordered --expect-file
+  tools/test-projects/input/android-gamepad-expect.txt --forbid 'axis 4 at 0' --forbid 'axis 5 at 0'`
+  (a trigger that says it is half pressed).
 - `--ime TEXT` waits for a logcat line containing TEXT (the game focused a text field), saves
   `dumpsys input_method` as `ime.txt`, types `abcdefgh` and presses Enter; `--ime-editor-info` names
   what `ime.txt` must show. The soft keyboard check of text-entry-gamepad-cursor-back-button AC7:
@@ -587,6 +600,12 @@ continue to fail on any native crash.
 The fixture's Lua logs the Gameplay Journal entry `gate.ready` first, so the pulled report folder
 also holds `journal.txt` with it (`native-crash-journal` checks the same on the desktop:
 `jasperengine-crash-test --mode segv --journal`).
+
+ANR reports: the same APK with `--expect-anr`. The fixture stalls its thread, and a return from the
+home screen and a key press make Android report the ANR: once the game recovers, once the system ends
+it. Two more launches must find each stored once, with its trace and the callback it hung in, and give
+each to the hook once. The rules (limits, no repeats, the summary) are
+`engine/tests/core/diag/AnrReportTest.cpp`, on any host.
 
 ## Gates: per commit, then CI
 

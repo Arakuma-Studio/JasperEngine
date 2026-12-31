@@ -56,6 +56,9 @@ namespace jasperengine::cook {
         // what the exported code sets on a new component besides its fields (Factory::create*:
         // the update flags, a source playing at start)
         void (*afterLoad)(void* component, const LoadContext& ctx) = nullptr;
+        // what a field an older cook does not hold means, when that is not the default: set before
+        // the fields are read
+        void (*beforeFields)(void* component) = nullptr;
     };
 
     struct ComponentTable {
