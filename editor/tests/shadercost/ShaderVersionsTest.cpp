@@ -9,6 +9,7 @@
 #include "Project.h"
 #include "TempDir.h"
 #include "command/CommandHistory.h"
+#include "shader/ShaderManifest.h"
 #include "shader/ShaderSourceOverrides.h"
 #include "shader/ShaderVariantCompiler.h"
 
@@ -144,6 +145,66 @@ TEST(ShaderVersions, RestoreIsOneUndoStep) {
     project.getProjectCommandHistory()->undo();
     EXPECT_EQ(text(frag), "#version 450\nbroken\n");
     EXPECT_EQ(text(include), "float other;\n") << "both files in one step";
+}
+
+// #1901: a fork's vertex shader is the engine's or not in one way, whether the editor draws its files or Shader Cost
+// draws a version of them. Else a comparison would draw other detail levels and batches than the game
+TEST(ShaderVersions, AVersionsVertexShaderIsJudgedAsTheFilesAre) {
+    const fs::path earlier = fs::path(JASPER_TEST_REPO_DIR) / "engine/tests/core/fixtures/shader/old_lit_fork";
+    const std::string skinning = "includes/skinning.glsl", edit = "\nconst float EDITED = 1.0;\n";
+    struct Case {
+        const char* what;
+        std::string vert, include;   // include: the fork's own copy of skinning.glsl; empty: it has none
+        bool engine, batches;
+    };
+    const Case cases[] = {
+        {"before_terrain_surface", text(earlier / "before_terrain_surface.vert"), "", true, true},
+        {"own_object_block", text(earlier / "own_object_block.vert"), "", true, false},
+        {"before_with_its_include", text(earlier / "before_terrain_surface.vert"), engineFile(skinning), true, true},
+        {"today", engineFile("mesh.vert"), "", true, true},
+        {"before_edited", text(earlier / "before_terrain_surface.vert") + edit, "", false, false},
+        {"before_edited_include", text(earlier / "before_terrain_surface.vert"), engineFile(skinning) + edit, false, false},
+    };
+    for (const Case& fork : cases) {
+        SCOPED_TRACE(fork.what);
+        ASSERT_GT(fork.vert.size(), 1000u) << "the fixture reads";
+        jasperengine::test::TempDir dir;
+        fs::create_directories(dir.path() / "game" / "assets");
+        dir.write("game/project.yaml", "name: versions\nassetsDir: assets\n");
+        dir.write("game/shaders/lit.vert", fork.vert);
+        dir.write("game/shaders/lit.frag", engineFile("mesh.frag"));
+        if (!fork.include.empty()) dir.write("game/shaders/" + skinning, fork.include);
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir.path() / "game", false));
+        ShaderManifests::clearForks();
+        const auto files = ShaderManifests::get("shaders/lit");
+        ASSERT_NE(files, nullptr);
+        EXPECT_EQ(files->vertexStage.engine, fork.engine) << files->vertexStage.reason;
+        EXPECT_EQ(files->vertexStage.instancing, fork.batches);
+
+        ShaderVersion version;
+        std::string error;
+        ASSERT_TRUE(ShaderVersions::current(&project, "shaders/lit", ShaderType::MESH, version, error)) << error;
+        // under its own name in the open scenes, and beside it in a scene of its own
+        for (const std::string& name : {version.shader, ShaderVersions::aliasOf(version.shader, "before")}) {
+            SCOPED_TRACE(name);
+            ShaderSourceOverrides::set(name, ShaderVersions::as(version, name));
+            {
+                const ShaderManifests::DrawnScope drawing;
+                const auto drawn = ShaderManifests::get(name);
+                EXPECT_NE(drawn, files) << "the version, not the files";
+                if (drawn) {
+                    EXPECT_EQ(drawn->vertexStage.engine, files->vertexStage.engine) << drawn->vertexStage.reason;
+                    EXPECT_EQ(drawn->vertexStage.instancing, files->vertexStage.instancing);
+                    EXPECT_EQ(drawn->vertexStage.lodFade, files->vertexStage.lodFade);
+                } else {
+                    ADD_FAILURE() << "no manifest";
+                }
+            }
+            ShaderSourceOverrides::set(name, nullptr);
+        }
+    }
 }
 
 }

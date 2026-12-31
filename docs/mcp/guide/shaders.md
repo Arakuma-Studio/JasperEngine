@@ -227,6 +227,15 @@ editable `includes/` folder beside the fork.
   with `DIRECTIONAL_LIGHTS_ONLY`; to an older fork that leaves lighting to
   `includes/lights.glsl`, add it. Never define `DIRECTIONAL_LIGHTS_ONLY` itself: a point light
   added later would not be drawn right. Library shaders and forks with manifest lines never get it.
+- A fork of Lit keeps Mesh LOD, its Cross Fade and GPU Instancing while its vertices stay the
+  engine's: change only the `.frag`, and leave the `.vert` and the copied includes it reads
+  byte for byte as `fork_shader` wrote them (a comment counts as an edit; a fork of an earlier
+  engine counts as the engine's too). An edited `.vert` or vertex include, a Depth Shader, or
+  manifest lines draw the mesh at LOD 0 and alone, since the vertices may move; the Inspector
+  says why under Allow GPU Instancing, and so does `capture_model_lods`. Meshes with different
+  uniform values of the fork are separate draws. The Cross Fade also needs the `.frag`'s
+  `LOD_FADE_CLIP()` before each colour write. Any fork goes without Dynamic Batching, Order
+  Independent Transparency, compact foliage instances and the baked light's own indirect part.
 - A mesh played by a Vertex Animator compiles with `HAS_VAT` (variant bits `Vat`, Bones mode
   `Vab` with `HAS_VAT_BONES`), without skinning or morph targets: `mesh.vert` and `depth.vert`
   call `vatEvaluate()` first and read the rest attributes through `vatPosition(a_position)`,

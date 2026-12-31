@@ -92,6 +92,7 @@
 		53303921DFF847D57C105983 /* Scheduler.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 5330392157EE817230985136 /* Scheduler.cpp */; };
 		533039213F18666690EE79DE /* SubscriptionOwnerIndex.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 53303921A87265200F07B6E2 /* SubscriptionOwnerIndex.cpp */; };
 		AE477AACA9CD044D49CC9570 /* LatticeSystem.h in Headers */ = {isa = PBXBuildFile; fileRef = 07861A57EAD4B9B2139B9D26 /* LatticeSystem.h */; };
+		4A534E4702DAE36E0733145D /* ForkVertexStage.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47FCE8D8019C3EE20A /* ForkVertexStage.h */; };
 		49BAE5C2846632C9D339184A /* LatticeSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F171AE8F687232EF10A93687 /* LatticeSystem.cpp */; };
 		5AA6D17000D268974599294F /* LatticeSystem.cpp in Sources */ = {isa = PBXBuildFile; fileRef = F171AE8F687232EF10A93687 /* LatticeSystem.cpp */; };
 		376712A19E5CE766E9535136 /* Lattice.h in Headers */ = {isa = PBXBuildFile; fileRef = CDE55E0B4BF1BACFD2607525 /* Lattice.h */; };
@@ -6088,6 +6089,7 @@
 /* Begin PBXFileReference section */
 		5A1E0F0C2F5A000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = PrivacyInfo.xcprivacy; path = ios/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		5A1E0F0C2F5A000000000002 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = PrivacyInfo.xcprivacy; path = macos/PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		4A534E47FCE8D8019C3EE20A /* ForkVertexStage.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = ForkVertexStage.h; sourceTree = "<group>"; };
         5E5280000000000000000012 /* HangStackCapture.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = HangStackCapture.cpp; sourceTree = "<group>"; };
 		5E5150000000000000000001 /* EngineProfiling.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = EngineProfiling.cpp; sourceTree = "<group>"; };
 		5E5150000000000000000002 /* EngineProfiling.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = EngineProfiling.h; sourceTree = "<group>"; };
@@ -15316,6 +15318,7 @@
 				5B6C1A013058741F00F220CC /* ShaderGlobals.h */,
 				17A1C0A13058741F00F220CC /* ShaderManifest.h */,
 				1776226B3058741F00F220CC /* ShaderUniforms.cpp */,
+				4A534E47FCE8D8019C3EE20A /* ForkVertexStage.h */,
 				5B6C1A023058741F00F220CC /* ShaderGlobals.cpp */,
 				17A1C0A23058741F00F220CC /* ShaderManifest.cpp */,
 				7DC000A92E7A0100C91BA0C0 /* RuntimeShaderCompiler.h */,
@@ -17914,6 +17917,7 @@
 				564F584CAC7F03AF41CCBE07 /* VoxelCodec.h in Headers */,
 				564F584C8D3ADF7E67FF9828 /* VoxelClipbox.h in Headers */,
 				564F584C47B805302BE71B45 /* VoxelChangeSet.h in Headers */,
+				4A534E4702DAE36E0733145D /* ForkVertexStage.h in Headers */,
 				564F584C66094F1F5A9EB166 /* VoxelBlock.h in Headers */,
 				564F584C02DC67930F379B20 /* TransvoxelTables.h in Headers */,
 				564F584C0CB31E225BE0E679 /* TransvoxelMesher.h in Headers */,

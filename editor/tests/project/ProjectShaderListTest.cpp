@@ -25,6 +25,7 @@
 #include "serialization/CookedScene.h"
 #include "shader/ShaderBuildTypes.h"
 #include "shader/ShaderSourceOverrides.h"
+#include "shader/ShaderVariantCompiler.h"
 #include "terrain/TerrainQuality.h"
 #include "util/Sha256.h"
 
@@ -679,6 +680,28 @@ TEST_F(ProjectShaderList, ADeletedForkLeavesTheList) {
     project.shaders().dropDeadForkKeys(saved, &deadForks);
     EXPECT_EQ(saved, (std::set<ShaderKey>{builtIn}));
     EXPECT_EQ(deadForks, (std::set<std::string>{"shaders/gone"}));
+}
+
+// #1901: a game does not ship a fork's includes, so game.json says which forks kept the engine's vertex
+// shader (their meshes draw detail levels and join GPU Instancing); an edited copied include is enough for no
+TEST_F(ProjectShaderList, GameJsonNamesTheForksWithTheEnginesVertexShader) {
+    const auto& library = ShaderVariantCompiler::getLibrarySources();
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(6);   // Puc, Nor
+    std::set<ShaderKey> keys;
+    for (const std::string fork : {"shaders/lit", "shaders/bones/lit"}) {
+        fs::create_directories((dir.path() / fork).parent_path());
+        projectShaderListWriteText(dir.path() / (fork + ".vert"), library.at("mesh.vert"));
+        projectShaderListWriteText(dir.path() / (fork + ".frag"), library.at("mesh.frag"));
+        keys.insert(ShaderPool::getShaderKey(ShaderType::MESH, lit, ShaderPool::registerCustomShader(fork)));
+    }
+    fs::create_directories(dir.path() / "shaders" / "bones" / "includes");
+    projectShaderListWriteText(dir.path() / "shaders" / "bones" / "includes" / "skinning.glsl", library.at("includes/skinning.glsl") + "\n// edited\n");
+
+    Exporter exporter;
+    player::PlayerConfig game;
+    std::string error;
+    ASSERT_TRUE(ExporterTestAccess::cookShaders(exporter, &project, dir / "build-forks", {ShaderBackend::GLES3}, keys, game, error)) << error;
+    EXPECT_EQ(game.toJson()["engineVertexForks"], (nlohmann::json{{"shaders/lit", {{"instancing", true}, {"lodFade", true}}}}));
 }
 
 }  // namespace ProjectShaderListTest_cpp

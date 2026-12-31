@@ -1318,11 +1318,12 @@ namespace {
         }
 
         // RenderSystem's rules (updateMeshLods, loadMesh's lodFadeCapable): levels and a fade
-        // for a triangle mesh of the built-in shaders, with the scene's and its own settings on
+        // for a triangle mesh of the built-in shaders or a fork with their vertex stage and fade, with
+        // the scene's and its own settings on
         bool meshMayFade(const MeshComponent& mesh, const Submesh& submesh, const std::string& meshShader, uint16_t depthShaderId) const{
             return meshHasLevels && scene->isMeshLodEnabled() && scene->isMeshLodCrossFade() && mesh.lodEnabled &&
                    mesh.lodFadeMode == LodFadeMode::CROSS_FADE && submesh.primitiveType == PrimitiveType::TRIANGLES &&
-                   (meshShader.empty() || ShaderReference::isBuiltin(meshShader)) && depthShaderId == 0;
+                   depthShaderId == 0 && RenderSystem::getVertexStage(meshShader).lodFade;
         }
 
         // the submesh as it draws with a texture lent to its base colour

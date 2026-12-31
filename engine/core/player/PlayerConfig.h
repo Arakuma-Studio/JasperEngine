@@ -22,6 +22,7 @@
 #include "pixelart/ScreenTransition.h"
 #include "debug/DebugOverlay.h"
 #include "render/GpuCreation.h"
+#include "shader/ForkVertexStage.h"
 #include "shader/ShaderGlobals.h"
 #include "util/CanvasScaler.h"
 #include "Log.h"
@@ -136,6 +137,9 @@ namespace jasperengine::player {
         // the project's assets directory, project-relative ("assets"; empty: the project root),
         // below which a shader fork named relative to it is read (ShaderManifests::setForkAssetsDir)
         std::string shaderForkAssetsDir;
+        // the mesh shader forks whose vertex stage is the engine's, by base path, as the export found them
+        // (ShaderManifests::setCookedVertexStages); written only when there are any
+        std::map<std::string, ForkVertexStage> engineVertexForks;
         GamepadCursorSettings gamepadCursor;
         nav::NavigationSettings navigation;
         // Project Settings > Voxels (T6 R7): what the project lowers of the platform's limits, 0: nothing
