@@ -189,4 +189,50 @@ TEST(ShadowSlotPlanner, MemoryBudgetDropsStaticLayersThenHalves){
     EXPECT_TRUE(plan.reducedResolution);
 }
 
+TEST(ShadowSlotPlanner, MemoryFitTellsWhatTheBudgetTakes){
+    // three 1024 spots need 12 MiB
+    std::vector<ShadowLightRequest> requests;
+    for (uint32_t i = 0; i < 3; i++)
+        requests.push_back(shadowSlotPlannerLight(1 + i, ShadowLightKind::SPOT, 3.0f - (float)i, 1024, true));
+    ShadowSlotPlanner::Limits limits;
+    limits.minResolution = 256;
+    const uint64_t MiB = 1024 * 1024;
+
+    // room for the maps but not for the static layers, which only save time: nothing looks worse
+    limits.memoryBytes = 16 * MiB;
+    ShadowSlotPlanner::MemoryFit fit = ShadowSlotPlanner::memoryFit(requests, limits);
+    EXPECT_EQ(fit.neededBytes, 12 * MiB);
+    EXPECT_TRUE(fit.fits());
+
+    limits.memoryBytes = 8 * MiB;
+    fit = ShadowSlotPlanner::memoryFit(requests, limits);
+    EXPECT_EQ(fit.neededBytes, 12 * MiB);
+    EXPECT_GE(fit.reducedLights, 1);
+    EXPECT_EQ(fit.droppedLights, 0);
+
+    // not even the smallest maps of all three
+    limits.memoryBytes = MiB / 2;
+    fit = ShadowSlotPlanner::memoryFit(requests, limits);
+    EXPECT_GE(fit.droppedLights, 1);
+    EXPECT_FALSE(fit.fits());
+
+    // no budget
+    limits.memoryBytes = 0;
+    EXPECT_TRUE(ShadowSlotPlanner::memoryFit(requests, limits).fits());
+}
+
+TEST(ShadowTiers, APlatformsShadowMemoryReplacesItsTiers){
+    struct Restore {
+        int before = ShadowTiers::getPlatformMemoryMiB(3);
+        ~Restore(){ ShadowTiers::setPlatformMemoryMiB(3, before); }
+    } restore;
+    ShadowTiers::setPlatformMemoryMiB(3, 0);
+    EXPECT_EQ(ShadowTiers::memoryBytes(ShadowTier::LOW, 3), ShadowTiers::getSettings(ShadowTier::LOW).memoryBytes);
+    ShadowTiers::setPlatformMemoryMiB(3, 40);
+    EXPECT_EQ(ShadowTiers::memoryBytes(ShadowTier::LOW, 3), 40ull * 1024 * 1024);
+    EXPECT_EQ(ShadowTiers::memoryBytes(ShadowTier::LOW, 1), ShadowTiers::getSettings(ShadowTier::LOW).memoryBytes) << "another platform";
+    ShadowTiers::setPlatformMemoryMiB(3, 1 << 20);
+    EXPECT_EQ(ShadowTiers::getPlatformMemoryMiB(3), ShadowTiers::MAX_MEMORY_MIB);
+}
+
 }  // namespace ShadowSlotPlannerTest_cpp

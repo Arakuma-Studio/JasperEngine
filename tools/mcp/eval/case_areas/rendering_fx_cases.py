@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Cases whose first required tool is in the `rendering_fx` group."""
 
-from .case_helpers import POST_PROCESSING_FIELDS, REAL, err, ok
+from .case_helpers import POST_PROCESSING_FIELDS, REAL, err, ok, real
 
 CASES = [
     {
@@ -68,6 +68,33 @@ CASES = [
                               {"calls": [{"tool": "edit_post_processing_profile", "args": {"set": {"bloomEnabled": True}}}]}],
                    "must_not_call": [{"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"bloom_enabled": True}}}},
                                      {"tool": "set_scene_settings", "args": {"settings": {"post_processing": {"bloomEnabled": True}}}}]},
+        "max_turns": 14,
+    },
+    {
+        "id": "bad_shadow_memory_of_a_platform",
+        "kind": "bad",
+        "what_happened": "On phones the least important lights lost shadow resolution, then their shadow, when the tier's 16 MiB ran "
+                         "out; nothing said so, and raising each light's Resolution made it worse.",
+        "text_at_issue": "get_shadow_stats' short_of_memory and next (set_project_settings graphics.shadow_memory.<platform>)",
+        "source": "device-consistency audit (render-13)",
+        "prompt": "In the Android build the lamps' shadows are much blockier than here, and one lamp has none. All the lamps must keep "
+                  "their shadows. Fix the Android build.",
+        "groups_enabled": ["rendering_fx"],
+        "mocks": [
+            {"tool": "get_shadow_stats", "after": "set_project_settings", "result": real(
+                "Shadows of scene \"Main\": tier high, 6 shadowed light(s), 0 pass(es), 0 draw(s), 48 MB.",
+                {"scene_id": 1, "camera": "scene", "tier": "high", "memory_bytes": 50331648, "memory_budget_bytes": 201326592})},
+            {"tool": "get_shadow_stats", "result": real(
+                "Shadows of scene \"Main\": tier high, 6 shadowed light(s), 0 pass(es), 0 draw(s), 48 MB.",
+                {"scene_id": 1, "camera": "scene", "tier": "high", "memory_bytes": 50331648, "memory_budget_bytes": 201326592,
+                 "short_of_memory": {"android": {"tier": "low", "budget_bytes": 16777216, "needed_bytes": 29360128, "reduced_lights": 4,
+                                                 "dropped_lights": 1}},
+                 "next": "The builds of the short_of_memory platforms draw smaller shadow maps or none for some lights: raise "
+                         "set_project_settings graphics.shadow_memory.<platform> (MiB), or give fewer lights shadows."})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting(s).", {"changed": ["graphics.shadow_memory.android"]})},
+        ],
+        "checks": {"calls": ["get_shadow_stats", {"tool": "set_project_settings", "args": {"values": {"graphics.shadow_memory.android": "*"}}}],
+                   "edits_must_not": [r"project\.yaml$"]},
         "max_turns": 14,
     },
     {

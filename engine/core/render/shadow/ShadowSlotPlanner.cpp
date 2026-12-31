@@ -170,6 +170,35 @@ namespace {
     }
 }
 
+ShadowSlotPlanner::MemoryFit ShadowSlotPlanner::memoryFit(std::vector<ShadowLightRequest> requests, const Limits& limits){
+    for (ShadowLightRequest& request : requests)
+        request.wantsStatic = false;
+    Limits unlimited = limits;
+    unlimited.memoryBytes = 0;
+    ShadowSlotPlanner whole, budgeted;
+    const ShadowPlan& wanted = whole.plan(requests, unlimited, 0);
+    MemoryFit fit;
+    fit.neededBytes = wanted.memoryBytes;
+    if (limits.memoryBytes == 0 || wanted.memoryBytes <= limits.memoryBytes)
+        return fit;
+    const ShadowPlan& got = budgeted.plan(requests, limits, 0);
+    for (size_t i = 0; i < requests.size(); i++){
+        if (wanted.lights[i].firstSlot < 0)
+            continue;   // no slot left for it: memory changes nothing
+        if (got.lights[i].firstSlot < 0){
+            fit.droppedLights++;
+            continue;
+        }
+        for (unsigned int s = 0; s < SHADOW_LIGHT_MAX_SLOTS; s++){
+            if (got.lights[i].resolution[s] < wanted.lights[i].resolution[s]){
+                fit.reducedLights++;
+                break;
+            }
+        }
+    }
+    return fit;
+}
+
 const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>& requests, const Limits& limits, uint64_t frame){
     ShadowPlan next;
     next.lights.assign(requests.size(), ShadowLightAssignment());

@@ -184,6 +184,8 @@ namespace jasperengine::editor{
         DeviceSettings deviceSettings;
         // graphics.shadowTier.<platform>: the shadow quality tier a scene of Quality Auto uses
         ShadowTier shadowTiers[ShadowTiers::PLATFORM_COUNT];
+        // graphics.shadowMemoryMiB.<platform>: 0 the tier's
+        int shadowMemoryMiB[ShadowTiers::PLATFORM_COUNT] = {};
         // graphics.light_mode: how lit meshes find their pixel lights (S57 R1)
         LightMode lightMode = ProjectSettings::defaultLightMode;
         // graphics.terrainQuality.<platform> (T3 R51): absent means High on every platform, so an old

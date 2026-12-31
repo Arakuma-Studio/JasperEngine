@@ -2746,6 +2746,23 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        // graphics.shadow_memory.<platform>: what its shadow maps may take, whatever the tier
+        for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
+            Setting s;
+            s.key = std::string("graphics.shadow_memory.") + ProjectSettings::getShadowTierPlatformName(platform);
+            s.type = "int";
+            s.description = std::string("MiB the shadow maps of ") + ProjectSettings::getShadowTierPlatformName(platform) +
+                            " builds may take; 0: the shadow tier's (low 16, medium 48, high 192, ultra 576). Past it the least important "
+                            "lights get smaller maps, then none (get_shadow_stats short_of_memory).";
+            s.get = [platform](SettingsContext& ctx) { return Json(ctx.project()->settings().getShadowMemoryMiB(platform)); };
+            s.set = [platform](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                long long v;
+                if (!readInt(value, 0, ShadowTiers::MAX_MEMORY_MIB, v, error)) return false;
+                if (apply) ctx.project()->settings().setShadowMemoryMiB(platform, static_cast<int>(v));
+                return true;
+            };
+            add(s);
+        }
         // graphics.terrainQuality.<platform>: the terrain material's tier a terrain of Quality Auto draws with (T3 R51)
         for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
             Setting s;
@@ -5581,6 +5598,12 @@ const Placement placements[] = {
     {"graphics.shadow_tier.web", "Graphics", "Shadows", "Web Shadow Tier", "shadow quality"},
     {"graphics.shadow_tier.android", "Graphics", "Shadows", "Android Shadow Tier", "shadow quality"},
     {"graphics.shadow_tier.ios", "Graphics", "Shadows", "iOS Shadow Tier", "shadow quality"},
+    {"graphics.shadow_memory.windows", "Graphics", "Shadows", "Windows Shadow Memory (MiB)", "shadow budget resolution lights atlas"},
+    {"graphics.shadow_memory.linux", "Graphics", "Shadows", "Linux Shadow Memory (MiB)", "shadow budget resolution lights atlas"},
+    {"graphics.shadow_memory.macos", "Graphics", "Shadows", "macOS Shadow Memory (MiB)", "shadow budget resolution lights atlas"},
+    {"graphics.shadow_memory.web", "Graphics", "Shadows", "Web Shadow Memory (MiB)", "shadow budget resolution lights atlas"},
+    {"graphics.shadow_memory.android", "Graphics", "Shadows", "Android Shadow Memory (MiB)", "shadow budget resolution lights atlas"},
+    {"graphics.shadow_memory.ios", "Graphics", "Shadows", "iOS Shadow Memory (MiB)", "shadow budget resolution lights atlas"},
     {"graphics.dynamic_batching", "Graphics", "Rendering", "Dynamic Batching", "batching batches draw calls saved by batching sprites"},
     {"graphics.runtime_shaders", "Graphics", "Rendering", "Runtime Shader Compilation", "variants"},
     {"graphics.gpu_instancing", "Graphics", "Rendering", "GPU Instancing", "batching instanced draw calls auto instancing"},

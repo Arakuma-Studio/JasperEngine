@@ -3039,6 +3039,14 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         }
         if (tiers.size() > 0)
             graphics["shadowTier"] = tiers;
+        // graphics.shadowMemoryMiB.<platform>, only the platforms that do not take their tier's
+        YAML::Node shadowMemory;
+        for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++){
+            if (const int mib = project->settings().getShadowMemoryMiB(platform); mib > 0)
+                shadowMemory[ProjectSettings::getShadowTierPlatformName(platform)] = mib;
+        }
+        if (shadowMemory.size() > 0)
+            graphics["shadowMemoryMiB"] = shadowMemory;
         const DrawSubmissionSettings& drawSubmission = project->settings().getDrawSubmissionSettings();
         if (drawSubmission.gpuInstancing != DrawSubmissionSettings().gpuInstancing)
             graphics["gpuInstancing"] = drawSubmission.gpuInstancing;
@@ -4151,6 +4159,13 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
                 tier = StreamSchema::shadowTier().fromString(value.Scalar());
         }
         project->settings().setShadowTier(platform, tier);
+        int shadowMemory = 0;
+        if (graphics && graphics.IsMap() && graphics["shadowMemoryMiB"] && graphics["shadowMemoryMiB"].IsMap()){
+            const YAML::Node value = graphics["shadowMemoryMiB"][ProjectSettings::getShadowTierPlatformName(platform)];
+            if (value && value.IsScalar())
+                shadowMemory = YamlNumbers::as<int>(value);
+        }
+        project->settings().setShadowMemoryMiB(platform, shadowMemory);
     }
     // graphics.pixelsPerUnit (S41): absent is 1
     {

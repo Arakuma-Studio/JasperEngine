@@ -2573,6 +2573,17 @@ ShadowTier editor::ProjectSettings::getShadowTier(int platform) const{
     return impl->shadowTiers[platform];
 }
 
+void editor::ProjectSettings::setShadowMemoryMiB(int platform, int mib){
+    if (platform < 0 || platform >= ShadowTiers::PLATFORM_COUNT)
+        return;
+    impl->shadowMemoryMiB[platform] = std::clamp(mib, 0, ShadowTiers::MAX_MEMORY_MIB);
+    if (!impl->settingsSnapshot) ShadowTiers::setPlatformMemoryMiB(platform, impl->shadowMemoryMiB[platform]);
+}
+
+int editor::ProjectSettings::getShadowMemoryMiB(int platform) const{
+    return platform >= 0 && platform < ShadowTiers::PLATFORM_COUNT ? impl->shadowMemoryMiB[platform] : 0;
+}
+
 void editor::ProjectSettings::setLightMode(LightMode mode){
     impl->lightMode = mode;
     // the editor's renderer reads it every frame (LightingTiers::usesTiledLights)
@@ -8004,6 +8015,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().settings().setDeviceSettings(DeviceSettings());
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++){
         facade().settings().setShadowTier(platform, ShadowTiers::defaultTier(platform));
+        facade().settings().setShadowMemoryMiB(platform, 0);
     }
     facade().settings().setLightMode(ProjectSettings::defaultLightMode);
     facade().settings().setThreadingSettings(ThreadingProjectSettings());

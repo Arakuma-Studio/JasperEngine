@@ -376,7 +376,7 @@ static casters and 20 skinned dynamic casters.
   - `set_scene_settings`/`get_scene_settings` gain `shadow_distance`,
     `shadow_fade_fraction`, `shadow_cascade_blend`, `shadows_debug_view`, and
     `shadows_quality` gains `auto` and `ultra`.
-  - `get_project_settings`/`set_project_settings` gain `graphics.shadow_tier.<platform>`.
+  - `get_project_settings`/`set_project_settings` gain `graphics.shadow_tier.<platform>` and `graphics.shadow_memory.<platform>`.
   - New tool **`get_shadow_stats`** `{camera?: "scene"|"game"}` returns:
     - Effective tier, atlas sizes, memory bytes.
     - Per light: slots, rect, resolution, cascade splits, `r_c`, `texelWorld`.
@@ -717,3 +717,8 @@ llvmpipe and Vulkan on lavapipe.
   have the fit freeze on and memory rows of 192 / 576 MB (twice their D32 atlases): High 0.33 ms,
   Ultra 0.53 ms. Every other cell is within budget on that card (receiver 0.06-0.23 ms, static
   0.000 ms); the web and mobile reference devices are still to be measured.
+- **The memory row per platform, and what it takes, said.** A project may replace the row of a platform
+  (`graphics.shadowMemoryMiB.<platform>`, 0 or absent: the tier's). `ShadowSlotPlanner::memoryFit` plans a
+  scene's lights with a platform's row and without one; the difference (maps smaller, lights without) is a
+  note in the scene's Shadows section, `short_of_memory` of `get_shadow_stats` and one warning in a running
+  game. Losing a static layer is no shortage: it costs time, not looks.
