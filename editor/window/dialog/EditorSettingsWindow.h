@@ -18,12 +18,15 @@
 #include "settings/SettingsRegistry.h"
 
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
 namespace jasperengine::editor {
 
     class Project;
+
+    class ShaderCostSetupDialog;
 
     class EditorSettingsWindow {
     private:
@@ -120,6 +123,8 @@ namespace jasperengine::editor {
         void drawVideoImportSettings();
         void drawShippingSettings();
         void drawAsepriteSettings();
+        void drawMaliocSettings();
+        std::unique_ptr<ShaderCostSetupDialog> m_shaderCostSetup;
         void refreshPlayerRuntimes();
         void drawToolchainSettings();
         std::vector<toolchains::Probe> m_toolchainProbes;
@@ -134,6 +139,9 @@ namespace jasperengine::editor {
         bool applySettings();
 
     public:
+        EditorSettingsWindow();
+        ~EditorSettingsWindow();
+
         // A folder in the file manager, or a file in its default application
         static void openInFileManager(const std::filesystem::path& folder);
         void open(Project* project);

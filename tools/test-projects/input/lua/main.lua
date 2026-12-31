@@ -40,5 +40,17 @@ InputActions.onSchemeChanged = function(scheme, previous)
     if FormUIOnScheme then FormUIOnScheme() end
 end
 
+-- controllers that come and go (the emulator's --gamepad)
+Engine.onGamepadConnect:add("gate", function(pad)
+    Log.print("[gate] pad " .. pad .. " connected: " .. Input.getGamepadName(pad))
+end)
+Engine.onGamepadDisconnect:add("gate", function(pad)
+    Log.print("[gate] pad " .. pad .. " disconnected, A held " .. tostring(Input.isGamepadButtonPressed(pad, Input.GAMEPAD_BUTTON_A))
+        .. ", connected " .. tostring(Input.isGamepadConnected(pad)))
+end)
+Engine.onGamepadButtonDown:add("gate", function(pad, button)
+    Log.print("[gate] pad " .. pad .. " button " .. button .. " down")
+end)
+
 -- the Replay menu and its input script (lua/replay.lua)
 require("replay")
