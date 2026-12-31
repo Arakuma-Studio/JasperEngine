@@ -339,6 +339,16 @@ milliseconds: say so when you report them.
 6. **Stop** after three changes without a gain. Report the cycles before and after per GPU, the
    verdict, and that cycles are an estimate.
 
+**On a phone.** When an Android phone is connected, or the user asks for proof, add `device: "auto"` to the
+comparison, with `input_script` (a recording that shows the shader) and a Development Build of the project on it
+(`build_project` with `run_device`). It runs both versions there and answers two things apart:
+
+- `device.gpu_time`: report `before_ms`, `after_ms` and `noise_ms` as they are. `no_measurable_difference` is
+  not a gain, even when the cycles fell; `measured: false` means no time was measured at all.
+- `device.picture`, and `precision: "device"` when a Mali drew both the same: the 16-bit maths is checked. It
+  says nothing about time.
+- `device.left_on_device`: the phone still has a version from the comparison. Do what it says.
+
 How `compare_to` looks:
 
 - `view: preview` (the default for a mesh shader): a sphere and a quad under two lightings at three

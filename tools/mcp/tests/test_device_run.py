@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import socket
@@ -28,9 +29,11 @@ import zipfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
+import harness  # noqa: E402
 import ui_input  # noqa: E402
 from harness import Editor  # noqa: E402
 from test_build_method import content_format, png_bytes, FEATURES  # noqa: E402
+from test_shader_cost import LONG_WAVE, VERT, WAVE, compare, fake_package, stripes, why, written  # noqa: E402
 
 CI = True
 REPO = Path(__file__).resolve().parents[3]
@@ -52,6 +55,45 @@ with open(os.path.join(state, "calls.jsonl"), "a") as log:
     log.write(json.dumps(args) + "\n")
 def flag(name):
     return os.path.exists(os.path.join(state, name))
+# the phone's files: the app's own folder and the shell's
+APP, TMP, REMOTE = os.path.join(state, "app"), os.path.join(state, "tmp"), "/data/local/tmp/jasper"
+def on_phone(command):
+    import subprocess
+    os.makedirs(os.path.join(APP, "files"), exist_ok=True)
+    os.makedirs(TMP, exist_ok=True)
+    env = dict(os.environ, PATH=os.path.join(state, "bin") + os.pathsep + os.environ["PATH"])
+    return subprocess.run(["sh", "-c", command.replace(REMOTE, TMP)], env=env).returncode
+def play(words):
+    """The game playing a replay to its end: a capture and a picture, by which version of the shader it has"""
+    import glob, hashlib, math
+    content = os.path.join(APP, "files", "je-dev-content")
+    shader = hashlib.sha256(b"".join(open(f, "rb").read() for f in sorted(glob.glob(content + "/**/*shaders_Wave*.sdat", recursive=True)))).hexdigest()
+    log = os.path.join(state, "played.json")
+    played = json.load(open(log)) if os.path.exists(log) else []
+    played.append(shader)
+    json.dump(played, open(log, "w"))
+    seen = list(dict.fromkeys(played))
+    version = seen.index(shader)   # in the order they came: before, after, hidden
+    option = lambda name: words[words.index(name) + 1]
+    say = lambda text: print("11-20 10:00:01.000  4242  4250 I JasperEngine: " + text, flush=True)
+    assert os.path.exists(os.path.join(content, "assets", option("--input-script")[len("asset://"):]))
+    say("[input] begin name=replay frames=700 seed=1")
+    if flag("unplug_at") and len(played) == int(open(os.path.join(state, "unplug_at")).read()):
+        open(os.path.join(state, "unplugged"), "w").close()
+        sys.exit(1)
+    if "--profile-capture" in words:
+        ms = [5.0, 4.0][version]
+        frames = [{"index": i, "gpuMs": ms + 1} for i in range(int(option("--profile-frames")))]
+        passes = [{"frame": f["index"], "label": "camera", "gpuMs": ms + 0.05 * math.sin(f["index"]), "valid": True} for f in frames]
+        name = os.path.basename(option("--profile-capture"))
+        json.dump({"traceEvents": [], "jasper": {"version": 1, "frames": frames, "passes": passes}}, open(os.path.join(APP, "files", name), "w"))
+        say("Profiler capture written: " + option("--profile-capture"))
+    name = os.path.basename(option("--screenshot"))
+    shutil.copy(os.path.join(state, "hidden.png" if version == 2 else "shown.png"), os.path.join(APP, "files", name))
+    say("Screenshot: " + option("--screenshot"))
+if flag("unplugged"):
+    print("adb: device 'emulator-5554' not found", file=sys.stderr)
+    sys.exit(1)
 serial = None
 if args[:1] == ["-s"]:
     serial, args = args[1], args[2:]
@@ -74,7 +116,11 @@ if args[:1] == ["push"]:
     target = os.path.join(state, "pushed", os.path.basename(args[1].rstrip("/")))
     shutil.rmtree(target, ignore_errors=True)
     shutil.copytree(args[1], target)
+    shutil.copytree(args[1], os.path.join(args[2].replace(REMOTE, TMP), os.path.basename(args[1].rstrip("/"))), dirs_exist_ok=True)
     print("pushed")
+    sys.exit(0)
+if args[:1] == ["pull"] and args[1].startswith(REMOTE):
+    shutil.copy(args[1].replace(REMOTE, TMP), args[2])
     sys.exit(0)
 if args[:1] == ["pull"]:
     shutil.copy(os.path.join(state, "screen.png"), args[2])
@@ -90,11 +136,17 @@ if args[:1] == ["forward"]:
     sys.exit(0)
 if args[:1] == ["logcat"]:
     print("--------- beginning of main")
+    words = json.load(open(os.path.join(state, "device_args"))) if flag("device_args") else []   # what the player takes as it starts
     if flag("console_port"):
         port = open(os.path.join(state, "console_port")).read().strip()
         print("11-20 10:00:00.050  4242  4250 I JasperEngine: Remote console: listening on 127.0.0.1:" + port, flush=True)
+    gpu = open(os.path.join(state, "gpu")).read().strip() if flag("gpu") else "Mali-G57 MC2"
+    print("11-20 10:00:00.060  4242  4250 I JasperEngine: Graphics: gles3; OpenGL ES 3.2 v1.r32p1; " + gpu, flush=True)
+    print("11-20 10:00:00.070  4242  4250 I JasperEngine: Device tier: " + gpu + ", rule family (x), tier Low (gles3)", flush=True)
     print("11-20 10:00:00.100  4242  4250 I JasperEngine: Engine ready: every scene loaded and no shader build pending (frame 3)", flush=True)
     print("11-20 10:00:00.200  4242  4250 W JasperEngine: a warning of the game", flush=True)
+    if "je-compare.png" in " ".join(words):
+        play(words)
     if flag("crash"):
         with open(os.path.join(state, "crash"), "rb") as pulled:
             if not pulled.read(1):
@@ -124,6 +176,8 @@ if args[:1] == ["shell"]:
         shutil.copy(os.path.join(state, "pushed_files", pushed), os.path.join(state, "device_token"))
         open(os.path.join(state, "device_token_script"), "w").write(command)
         sys.exit(0)
+    if command.startswith("run-as ") or REMOTE in command:
+        sys.exit(on_phone(command))
     if command.startswith("getprop"):
         print("Pixel 7")
         print("x86_64,arm64-v8a")
@@ -223,6 +277,9 @@ def make_fakes() -> None:
     write_tool(JDK / "bin" / "jarsigner", "#!/bin/sh\nexit 0\n")
     ADB_DIR.mkdir(parents=True, exist_ok=True)
     (ADB_DIR / "screen.png").write_bytes(png_bytes(8, 4, (10, 200, 30)))
+    (ADB_DIR / "shown.png").write_bytes(png_bytes(32, 32, (10, 200, 30)))
+    (ADB_DIR / "hidden.png").write_bytes(png_bytes(32, 32, (0, 0, 0)))
+    write_tool(ADB_DIR / "bin" / "run-as", f"#!/bin/sh\nshift\ncd '{ADB_DIR}/app' && exec \"$@\"\n")
     HOME.mkdir(parents=True, exist_ok=True)
 
 
@@ -490,6 +547,86 @@ async def test_run_build_device_long_arguments_reach_the_game(ed: Editor):
         else:
             ed.check_in("--frame-debugger", properties[0])
             ed.check(not taken.exists(), "the property is enough")
+
+
+async def test_run_build_device_names_the_gpu(ed: Editor):
+    """S108 R46: the phone's GPU from the player's own log, the malioc core it is, and Add From Device's record"""
+    await setup_android(ed)
+    if "installed.apk" not in os.listdir(ADB_DIR):
+        await build_and_run(ed)
+    phone = ADB_DIR / "gpu"
+    try:
+        for name, core in (("Adreno (TM) 740", None), ("Mali-T880", None), ("Mali-G57 MC2", "Mali-G57")):
+            phone.write_text(name)
+            r = await ed.call("run_build", device=DEVICE, seconds=1.5, screenshot=False)
+            ed.check_eq((r["gpu"]["name"], r["gpu"]["core"], r["gpu"]["tier"]), (name, core, "low"))
+            ed.check_eq("why_no_core" in r["gpu"], name == "Mali-T880", f"a Mali malioc cannot measure says so: {r['gpu']}")
+    finally:
+        phone.unlink(missing_ok=True)
+    ed.check_in("name: Mali-G57 MC2", records(ed), "the last phone's, for Add From Device")
+
+
+def on_the_phone() -> dict[str, bytes]:
+    """The development content of the app, by file"""
+    folder = ADB_DIR / "app" / "files" / "je-dev-content"
+    return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file() and p.name != "content-manifest.json"}
+
+
+async def test_shader_versions_on_the_phone(ed: Editor):
+    """S108 R48: both versions on the phone in the order before, after, after, before (then hidden), and the phone gets the
+    build's own files back, also when the cable comes out half way"""
+    await setup_android(ed)
+    env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME")}
+    done = await asyncio.to_thread(subprocess.run, harness.editor_command() + ["shader-cost", "setup", "--package", str(fake_package(ed)), "--json"],
+                                   cwd=str(HOME), env={**env, "HOME": str(HOME)}, capture_output=True, text=True, timeout=300)
+    ed.check_eq(done.returncode, 0, f"the fake malioc: {done.stdout[-800:]} {done.stderr[-800:]}")
+    await ed.call("write_file", path="shaders/Wave.vert", content=VERT, timeout=300)
+    await written(ed, "Wave", stripes(LONG_WAVE))
+    await ed.call("create_entity", name="Water", type="cube")
+    await ed.call("set_properties", entity="Water", values={"mesh": {"customShader": "shaders/Wave"}})
+    await ed.call("save_project", untitled_scene_dir="scenes")
+    snapshot = (await ed.call("analyze_shader", shader="shaders/Wave"))["shaders"][0]["snapshot"]
+    asked = {"shader": "shaders/Wave", "compare_to": snapshot, "device": DEVICE}
+    await ed.check_error("analyze_shader", {"shader": "shaders/Wave", "device": DEVICE}, contains="compare_to")
+    await build_and_run(ed)
+    built = on_the_phone()
+    ed.check(any("shaders_Wave" in name for name in built) or not built, f"the build has the fork: {sorted(built)}")
+    await written(ed, "Wave", stripes(WAVE))
+    played = ADB_DIR / "played.json"
+    played.unlink(missing_ok=True)
+
+    kept = await compare(ed, **asked)
+    order = json.loads(played.read_text())
+    ed.check_eq([order.index(shader) for shader in order], [0, 1, 1, 0, 4], "before, after, after, before, hidden")
+    ed.check_eq((kept["verdict"], kept["precision"]), ("keep", "device"), f"{kept}")
+    ed.check_eq((kept["device"]["gpu"]["core"], kept["device"]["gpu_time"]["result"]), ("Mali-G57", "faster"), f"{kept['device']}")
+    ed.check("faster_on_device" in why(kept), f"{kept['reasons']}")
+    ed.check_eq(on_the_phone(), built, "the phone has the build's own files again")
+    ed.check(not list((ADB_DIR / "app" / "files").glob("je-compare*")) and not (ADB_DIR / "device_args").exists(), "and nothing of the comparison")
+
+    # the cable comes out in the third run: nothing was compared, and the answer says what the phone has and how to undo it
+    unplug = ADB_DIR / "unplug_at"
+    played.unlink()
+    unplug.write_text("3")
+    try:
+        lost = await compare(ed, **asked, view="none")
+    finally:
+        unplug.unlink()
+        (ADB_DIR / "unplugged").unlink(missing_ok=True)
+    ed.check({"left_on_device", "device_not_compared"} <= why(lost), f"{lost['reasons']}")
+    ed.check_in(f'run_build {{"device": "{DEVICE}"}}', lost["device"]["left_on_device"])
+    await ed.call("run_build", device=DEVICE, seconds=0.5, screenshot=False)
+    now = on_the_phone()
+    content = ed.project / ".jasperengine" / "export" / "player-android" / "content"
+    ed.check(now and all((content / name).read_bytes() == data for name, data in now.items()), "as it says: run_build gives it the build's own again")
+
+    # another game than the project's
+    played.unlink()
+    (ed.project / "lua" / "Hello.lua").write_text("print('hello again')\n")
+    old = await compare(ed, **asked, view="none")
+    ed.check_in("Hello.lua", old["device"]["error"], "a build older than the project is not compared")
+    ed.check_in("build_project", old["device"]["error"])
+    ed.check(not played.exists(), "and nothing ran")
 
 
 async def test_run_build_device_reports_crash(ed: Editor):

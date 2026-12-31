@@ -978,6 +978,8 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/platform/ExternalTools.cpp
     ${EDITOR_DIR}/platform/AndroidTools.cpp
     ${EDITOR_DIR}/platform/PinnedDownload.cpp
+    ${EDITOR_DIR}/shadercost/DeviceCompare.cpp
+    ${EDITOR_DIR}/shadercost/DeviceTiming.cpp
     ${EDITOR_DIR}/shadercost/HalfPrecision.cpp
     ${EDITOR_DIR}/shadercost/HalfPrecisionProbe.cpp
     ${EDITOR_DIR}/shadercost/ImageCompare.cpp

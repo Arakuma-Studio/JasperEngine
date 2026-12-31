@@ -169,6 +169,49 @@ namespace {
         return text + numbers;
     }
 
+    // R48: the pictures and the time are two answers, each with its own words
+    void decideDevice(const ShaderCompareReport& report, std::vector<CompareReason>& revert, std::vector<CompareReason>& review, std::vector<CompareReason>& good) {
+        const DeviceCompareReport& device = *report.device;
+        const std::string phone = device.name + (device.gpu.empty() ? "" : " (" + device.gpu + ")");
+        if (!device.left.empty()) addReason(review, "left_on_device", device.left);
+        if (!device.error.empty()) {
+            addReason(review, "device_not_compared", "Nothing was compared on a phone: " + device.error + ".");
+            return;
+        }
+        if (!device.failure.empty()) {
+            addReason(revert, "fails_on_device", "The new version does not work on " + phone + ": " + device.failure + ".");
+            return;
+        }
+
+        if (!device.pictureProblem.empty()) {
+            addReason(review, "device_picture_not_comparable", "The pictures of " + phone + " cannot be compared: " + device.pictureProblem + ".");
+        } else if (!device.looksTheSame) {
+            CompareImage image;
+            image.view = "the same frame of the replay";
+            image.difference = device.difference;
+            image.noise = device.noise;
+            addReason(revert, "looks_different_on_device", "It does not look the same on " + phone + ". " + differenceText(report, image) + ".");
+        } else {
+            addReason(good, "looks_the_same_on_device", "It looks the same on " + phone + (device.mali ? "." : ", which is no Mali and proves nothing about 16-bit maths on one."));
+        }
+
+        const DeviceTiming& timing = device.timing;
+        if (!timing.measured) {
+            addReason(good, "gpu_time_unknown", "No measurable difference in GPU time: it was not measured on " + device.name + ", because " + timing.why + ".");
+            return;
+        }
+        const std::string of = timing.passes.empty() ? "GPU time of the frame" : "GPU time of the passes it draws in";
+        const std::string numbers = compareNumber(timing.beforeMs) + " to " + compareNumber(timing.afterMs) + " ms, noise " + compareNumber(timing.noiseMs) + " ms";
+        switch (timing.result) {
+            case DeviceTiming::Result::Faster:
+                addReason(good, "faster_on_device", "Faster on " + phone + ": " + of + " " + numbers + "."); break;
+            case DeviceTiming::Result::Slower:
+                addReason(review, "slower_on_device", "Slower on " + phone + ": " + of + " " + numbers + "."); break;
+            case DeviceTiming::Result::NoDifference:
+                addReason(good, "no_measurable_difference", "No measurable difference on " + phone + ", " + of + " " + numbers + ": " + timing.why + "."); break;
+        }
+    }
+
 }
 
 const char* compareViewName(CompareView view) {
@@ -294,11 +337,24 @@ void decide(ShaderCompareReport& report) {
                                                           (report.precisionProblem.empty() ? std::string() : " (" + report.precisionProblem + ")") + ": look at it on a phone.");
     }
 
+    if (report.device) decideDevice(report, revert, review, good);
+
     report.verdict = !revert.empty() ? CompareVerdict::Revert : !review.empty() ? CompareVerdict::Review : CompareVerdict::Keep;
     if (report.verdict == CompareVerdict::Keep) addReason(good, "looks_the_same", "It looks the same in every view" +
                                                           std::string(report.precision == ShaderPrecision::Emulated ? ", at 16 bits too." : "."));
     report.reasons = std::move(revert);
     for (std::vector<CompareReason>* more : {&review, &good}) report.reasons.insert(report.reasons.end(), more->begin(), more->end());
+}
+
+void addDevice(ShaderCompareReport& report, DeviceCompareReport device) {
+    // one frame of a replay does not outweigh a view that breaks at 16 bits
+    const bool breaks = std::any_of(report.images.begin(), report.images.end(), [](const CompareImage& image) { return image.sixteenBits && !image.passed; });
+    if (device.passed() && device.mali && !breaks) {
+        report.precision = ShaderPrecision::Device;
+        report.precisionProblem.clear();
+    }
+    report.device = std::move(device);
+    decide(report);
 }
 
 std::string verdictText(const ShaderCompareReport& report) {
@@ -1103,6 +1159,7 @@ json toJson(const ShaderCompareReport& report) {
         data["images"] = {{"compared", report.images.size()}, {"failed", failed}, {"seed", report.seed}};
         if (report.worst) data["images"]["worst"] = picture(report.images[*report.worst]);
     }
+    if (report.device) data["device"] = toJson(*report.device);
     return data;
 }
 

@@ -18,6 +18,7 @@
 
 #include "ShaderData.h"
 #include "shader/ShaderBuildTypes.h"
+#include "shadercost/DeviceCompare.h"
 #include "shadercost/ImageCompare.h"
 #include "shadercost/ShaderCostService.h"
 #include "shadercost/ShaderVersions.h"
@@ -125,6 +126,8 @@ namespace jasperengine::editor::shadercost {
         ShaderPrecision precision = ShaderPrecision::Unchanged;
         std::string precisionProblem;         // why it is Unverified
 
+        std::optional<DeviceCompareReport> device;   // both versions on a phone (R48), when it was asked for
+
         std::string compileError;             // the after version does not compile
         CompareVerdict verdict = CompareVerdict::Revert;
         std::vector<CompareReason> reasons;   // the deciding ones first
@@ -136,6 +139,8 @@ namespace jasperengine::editor::shadercost {
 
     // R34: sets the verdict and the reasons from everything else in the report
     void decide(ShaderCompareReport& report);
+    // What a phone said of both versions, and the verdict with it. A Mali that drew both the same checked the precision.
+    void addDevice(ShaderCompareReport& report, DeviceCompareReport device);
     // "keep: 1.50 to 0.75 cycles on Mali-G57 (-50%)..."
     std::string verdictText(const ShaderCompareReport& report);
 
