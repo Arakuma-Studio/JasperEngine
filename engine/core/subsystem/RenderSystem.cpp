@@ -19503,6 +19503,7 @@ void RenderSystem::updateTerrain(TerrainComponent& terrain, const Transform& tra
         }
 
         view.needUpdateNodesBuffer = true;
+        if (&view == &terrain.views[0]) terrain.needUpdateNodes = false;
 
         view.nodesEyePos = Vector3(cameraTransform.worldPosition.x, cameraTransform.worldPosition.y, cameraTransform.worldPosition.z);
     }
@@ -22940,6 +22941,11 @@ void RenderSystem::update(double dt){
 
         if (mainCamera.needUpdate || transform.needUpdate){
             updateViewDependents(i, entity, signature, transform, mainCamera, mainCameraTransform);
+        }else if (signature.test(scene->getComponentId<TerrainComponent>())){
+            // ground an edit raised into the view of a still camera was culled at its old height
+            TerrainComponent& terrain = scene->getComponent<TerrainComponent>(entity);
+            if (terrain.needUpdateNodes)
+                updateTerrain(terrain, transform, mainCamera, mainCameraTransform, terrain.views[0]);
         }
 
         if (transform.needUpdate){

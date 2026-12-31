@@ -75,8 +75,11 @@ Out of scope:
     bias or max size), Post FX toggles (bloom, SSAO, volumetrics), Target Frame Rate, Max Pixel
     Lights and Particle Budget.
   - An empty cell inherits the project value.
-  - **Defaults:** Low halves render scale, uses Low shadows, LOD Bias 0.5 and no volumetrics or
-    SSAO. Medium uses 0.85 scale. High and Ultra are the project values.
+  - **Defaults:** every cell is empty: no tier cuts quality until the project says so.
+  - **Recommended preset** (one undo step, MCP `quality.device_preset`): Low halves render scale,
+    uses Low shadows, LOD Bias 0.5 and no volumetrics or SSAO. Medium uses 0.85 scale. High and Ultra
+    are the project values. It fills empty cells only, turns Thermal Response on for Mobile and
+    drops a mip on low memory.
   - Edits are undoable.
 - **R4. Overriding the tier:** players accept `--device-tier=<tier>` and a Lua
   `Device.setTier(tier)` at runtime. Games can expose a graphics menu with it.
@@ -84,8 +87,7 @@ Out of scope:
   Ultra", plus a platform family, applies the tier's overrides in Play. It is shown in the
   toolbar and the Stats overlay.
 - **R6. Thermal state.** States are Nominal, Fair, Serious and Critical, from the platform APIs;
-  desktop and web stay Nominal. When the Thermal Response project setting is on (default on for
-  Android and iOS):
+  desktop and web stay Nominal. When the Thermal Response project setting is on (default off):
   - **Serious:** lowers dynamic-resolution max scale by 20% and caps the frame rate at 30 when the
     target is above 30.
   - **Critical:** also uses the next tier down's overrides for shadows and post FX.
@@ -93,7 +95,8 @@ Out of scope:
   - Changes are logged and visible to Lua (`Device.thermalState`, event `onThermalStateChanged`).
 - **R7. Memory pressure:** `onTrimMemory` (RUNNING_LOW and above), `didReceiveMemoryWarning` and
   the web heuristic each:
-  - drop texture streaming's resident mip budget by a level,
+  - drop texture streaming's resident mip budget by a level, if the project asked for it (Lower
+    Textures on Low Memory, off by default),
   - clear the model and texture CPU caches that can be rebuilt, and unused pools (S06),
   - fire the Lua event `onLowMemory`.
 - **R8. Upload pacing.**
@@ -127,8 +130,7 @@ Out of scope:
   - Web uses JS glue in the existing shell.
   - Desktop reports Nominal.
   - Everything compiles on every target.
-- **R13. Old projects:** missing tier settings mean defaults, and the defaults never change a High
-  or Ultra device's look.
+- **R13. Old projects:** missing tier settings mean defaults, and the defaults change no device's look.
 
 ## 6. Design constraints and decisions
 
@@ -181,7 +183,17 @@ Out of scope:
 - **Game view simulation** is a toolbar preference (Device: tier, platform family, thermal state),
   applied each frame of Play and ended by Play's stop. The platform family's Auto is Mobile while
   the Game view simulates a phone. The thermal choice is not saved across editor sessions.
-- **Thermal Response is a setting per platform family**: on for Mobile, off for Desktop and Web.
+- **Automatic cuts are off by default.** The tier table shipped with Low and Medium cells and Mobile's
+  Thermal Response on and a mip lost at the first memory warning, which lowered games that never asked
+  for it. Now a tier and a thermal state are
+  only information until the project writes cells. The cells a project had left at the old defaults were
+  never stored, so they are off after the upgrade; the values it wrote, a cell it cleared (`null`) and a
+  response it turned off read the same. Project format 3 converts nothing: a notice says what changed until
+  somebody answers (`editor/ProjectNotices.h`; `notices` in `project.yaml` holds the cells the project had
+  cleared, which the new format no longer writes), with a button that writes the old cuts as the project's
+  own, and it keeps an older editor, which would read a missing cell as a cut, from opening the file.
+  `game.json` keeps its schema: a player reads only the game of its own editor version.
+- **Thermal Response is a setting per platform family**, off by default.
   macOS reports NSProcessInfo's state (R12) but does not act on it by default ("desktop ... stays
   Nominal" in R6 is Windows, Linux and the web, which have no signal).
 - **Recovery** steps down one state per 30 s spent below the applied state, and any reading at or
@@ -189,8 +201,8 @@ Out of scope:
   cells (the project's values count as Ultra).
 - **`Device.thermalState` and `onThermalStateChanged` are the platform's state**, so a game can react
   itself; `get_device_info` reports the response's state (`thermal_response`) beside it.
-- **Memory pressure** keeps one more mip off streamed textures for the rest of the run
-  (`MAX_MEMORY_DROP` 1), clears the pools' unused entries (`Engine::clearUnusedPools`), and fires
+- **Memory pressure** keeps one more mip off streamed textures for the rest of the run, up to the
+  project's `lowMemoryMips` (0, the default, to 2), clears the pools' unused entries (`Engine::clearUnusedPools`), and fires
   `Device.onLowMemory` at the next frame (`Engine.onLowMemory` still fires at once, as before).
   Several warnings in one frame are one response. Android counts `onTrimMemory` at RUNNING_LOW and
   above except UI_HIDDEN (not pressure). The web warns when the wasm heap passes 90% of its maximum

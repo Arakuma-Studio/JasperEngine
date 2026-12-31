@@ -206,6 +206,8 @@ namespace jasperengine::editor {
         int targetFrameRate = -1;
         // Player > Pause On Focus Loss
         bool pauseOnFocusLoss = false;
+        // Player > Run In Background
+        bool runInBackground = true;
         // Project Settings > Graphics > Dynamic Batching
         bool dynamicBatching = true;
         // Project Settings > Localization > Default Language, its fallbacks applied (S87 R64)

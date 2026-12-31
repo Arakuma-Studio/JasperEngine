@@ -131,6 +131,10 @@ namespace jasperengine {
         // warning per font and character (HTML UI: HTMLUI-FONT-0002). `fonts`
         // names the font and its fallbacks, `drawsAs` what is seen instead
         static void warnMissingGlyphs(const std::string& fonts, const std::vector<uint32_t>& codepoints, const char* drawsAs);
+        // The log line about it, of a Text or an HTML document (`fonts`: its font-family). A game in a
+        // language its font lacks would log one for nearly every text: after four lines per
+        // font, one says that the rest are not listed
+        static void logMissingGlyphs(const std::string& fonts, const std::string& line);
         // Play start: the warnings say it again
         static void resetWarnings();
 

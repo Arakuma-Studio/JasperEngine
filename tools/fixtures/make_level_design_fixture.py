@@ -204,7 +204,7 @@ async def make_project(ed: Editor) -> None:
     await ed.call("set_project_settings", values={
         "graphics.canvas_width": WIDTH, "graphics.canvas_height": HEIGHT,
         "player.window_width": WIDTH, "player.window_height": HEIGHT})
-    # pixel art at its size: no tier renders it at a lower scale (Low's 0.5 and Medium's 0.85 blur
+    # pixel art at its size: no tier renders it at a lower scale (the Recommended preset's 0.5 and 0.85 blur
     # the one-pixel tile borders the golden compares; the editor's Game view applies no tier)
     await ed.call("set_project_settings", values={f"quality.device_tiers.{family}.{tier}": {"render_scale": 1}
                                                   for family in ("desktop", "mobile", "web") for tier in ("low", "medium")})

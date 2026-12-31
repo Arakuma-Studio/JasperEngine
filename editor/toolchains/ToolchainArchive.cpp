@@ -61,6 +61,14 @@ namespace {
         return why.empty() ? name : "";
     }
 
+    // options.place on an entry's checked name: "" with `why` empty leaves it out
+    std::string placedName(const std::string& relative, const UnpackOptions& options, std::string& why) {
+        if (!options.place) return relative;
+        const std::string placed = options.place(relative);
+        if (!placed.empty()) why = ZipReader::checkName(placed);
+        return why.empty() ? placed : "";
+    }
+
     // a link at `relative` pointing at `target` stays inside the destination
     bool linkStaysInside(const std::string& relative, const std::string& target) {
         if (target.empty() || target.front() == '/' || target.find('\\') != std::string::npos ||
@@ -430,14 +438,23 @@ namespace {
 
             bool skip = false;
             std::string why;
-            const std::string relative = relativeName(name, options.strip, skip, why);
+            std::string relative = relativeName(name, options.strip, skip, why);
             if (!skip && relative.empty()) {
                 error = "refused archive entry \"" + name + "\": " + why;
                 return false;
             }
+            bool leftOut = false;
+            if (!skip) {
+                relative = placedName(relative, options, why);
+                if (!why.empty()) {
+                    error = "refused archive entry \"" + name + "\": " + why;
+                    return false;
+                }
+                leftOut = relative.empty();
+            }
             const fs::path target = destination / FileUtils::pathFromUtf8(relative);
             std::error_code ec;
-            if (type == '0' || type == '\0' || type == '7') {
+            if (!leftOut && (type == '0' || type == '\0' || type == '7')) {
                 if (skip) {
                     error = "refused archive entry \"" + name + "\": a file in place of the archive's folder";
                     return false;
@@ -477,8 +494,13 @@ namespace {
                 const size_t n = static_cast<size_t>(std::min<uint64_t>(left, chunk.size()));
                 if (!readFully(stream, chunk.data(), n, error)) return false;
                 left -= n;
+                if (options.progress) options.progress(stream.consumed(), total);
+                if (cancelled(options)) {
+                    error = "cancelled";
+                    return false;
+                }
             }
-            if (skip) continue;
+            if (skip || leftOut) continue;
             if (type == '5') {
                 fs::create_directories(target, ec);
             } else if (type == '2') {
@@ -490,7 +512,11 @@ namespace {
             } else if (type == '1') {
                 bool linkSkip = false;
                 std::string linkWhy;
-                const std::string linkRelative = relativeName(linkName, options.strip, linkSkip, linkWhy);
+                std::string linkRelative = relativeName(linkName, options.strip, linkSkip, linkWhy);
+                if (!linkRelative.empty()) {
+                    linkRelative = placedName(linkRelative, options, linkWhy);
+                    if (linkRelative.empty() && linkWhy.empty()) linkWhy = "left out";
+                }
                 if (linkRelative.empty()) {
                     error = "refused archive entry \"" + name + "\": a hard link to " + linkName + " (" + linkWhy + ")";
                     return false;
@@ -531,6 +557,11 @@ namespace {
             std::string why;
             names[i] = relativeName(entries[i].name, options.strip, skip, why);
             if (!skip && names[i].empty()) {
+                error = "refused archive entry \"" + entries[i].name + "\": " + why;
+                return false;
+            }
+            if (!skip) names[i] = placedName(names[i], options, why);
+            if (!why.empty()) {
                 error = "refused archive entry \"" + entries[i].name + "\": " + why;
                 return false;
             }

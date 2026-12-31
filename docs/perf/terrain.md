@@ -24,7 +24,8 @@ What each metric runs:
 | `TerrainDeltaBench.CommitAndUndoWithinBudget` | R49 | A stroke's end cut into a `TerrainMapDeltaCmd` and undone: 64 tiles, and a whole 4096² map (1024² without the slack) |
 | `TerrainDeltaBench.ADiagonalStrokeStoresAnEighthOfTodaysPatch` | R49 | A count, asserted on every run |
 
-R52's upload size per frame is exact, not timed: `TerrainEditGpu.PacingUploadsAtLeastTheLast` (AC36) pins it.
+R52's upload size per frame is exact, not timed: `TerrainEditGpu.ADigUploadsOnlyWhatItTouched` and
+`AnEditOverTheBudgetArrivesWhole` (AC36) pin it.
 R53 is `TerrainEdit.ZeroCostWhenUnused` and `TerrainOverlay.OffHasNoEntities`.
 
 ## Measured

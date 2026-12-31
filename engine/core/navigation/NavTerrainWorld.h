@@ -47,10 +47,19 @@ namespace jasperengine::nav {
         uint32_t revision = 0;
     };
 
+    // The height range of a tile's lattice, read once: the data and the revision it was read from, and
+    // the lattice's sample step
+    struct NavWorldHeights {
+        std::weak_ptr<const terraincore::WorldTile> data;
+        uint32_t revision = 0;
+        int step = 0;
+        float low = 0.0f;
+        float high = 0.0f;
+    };
+
     // What a Follow surface bakes round its focus. Its settings and the World's tile size alone
-    // decide it, never where the focus is, so it stays the same all through a walk; and the tile size
-    // set in the Inspector does, not a web player's smaller one, so it is the same on every platform.
-    struct NavFollowPlan {
+    // decide it, never where the focus is, so it stays the same all through a walk.
+    struct JASPERENGINE_API NavFollowPlan {
         // only the navmesh tiles round the focus: whole World tiles do not fit one navmesh
         bool nearOnly = false;
         // nearOnly: half the side of the square baked round the focus, and how far the focus moves
@@ -60,17 +69,26 @@ namespace jasperengine::nav {
         float step = 0.0f;
         // the tile pool the navmesh needs wherever it goes (NavBakeInput::reserveTiles)
         int64_t reserveTiles = 0;
-        // neither fits: what is too large, and the values that would do
-        std::string error;
+        // neither fits: a bake is refused
+        bool fits = true;
+        // what is too large, and the values that would do; empty where it fits. It searches for them, so
+        // only a bake and the Inspector ask, never the fixed tick
+        std::string error() const;
+
+        // what it was planned from
+        float radius = 0.0f;
+        float cellSize = 0.0f;
+        int tileCells = 0;
     };
-    // tileCells: the surface's own tile size, bakedTileCells: this platform's (NavBuildConfig::tileSize)
-    JASPERENGINE_API NavFollowPlan planFollow(float radius, float worldTileSize, float cellSize, int tileCells, int bakedTileCells);
+    JASPERENGINE_API NavFollowPlan planFollow(float radius, float worldTileSize, float cellSize, int tileCells);
 
     // What a surface keeps of its Terrain Worlds between collections
     struct JASPERENGINE_API NavWorldContext {
         // tiles in memory, held while the others load (world entity << 32 | tile key); dropped
         // once a collection takes them all
         std::map<uint64_t, NavWorldHeld> held;
+        // the tiles of the last collection, by the same keys: a step scans only the tiles that came in
+        std::map<uint64_t, NavWorldHeights> heights;
 
         // Follow: the World followed, the tiles of its last bake and the focus it was made round
         Entity world = NULL_ENTITY;
@@ -107,7 +125,7 @@ namespace jasperengine::nav {
     // previous region still within radius + S/2 (a tile leaves half a tile later than it came)
     JASPERENGINE_API std::set<uint32_t> followTiles(const TerrainWorldRuntime& runtime, float x, float z, float radius,
                                                     const std::set<uint32_t>& previous);
-    // One Follow step of a surface (the fixed tick): the first bake round the focus, then an
+    // One Follow step of a surface no bake runs on (the fixed tick): the first bake round the focus, then an
     // updateTiles over the tiles that come and go once the focus has moved S/4
     JASPERENGINE_API void followTerrainWorldFocus(NavigationSystem& system, Scene* scene, Entity surface, NavWorldContext& context);
 

@@ -51,6 +51,7 @@ struct CustomSourceSnapshot {
 };
 
 std::mutex customSourceCacheMutex;
+std::atomic<uint32_t> customSourceRevision{0};
 std::unordered_map<std::string, std::shared_ptr<const CustomSourceSnapshot>> customSourceCache;
 
 bool readTextFile(const std::filesystem::path& path, std::string& content) {
@@ -570,6 +571,11 @@ void editor::ShaderBuilder::invalidateCustomShaders(const std::function<bool(con
         }
     }
     clearCustomSourceCache(which);
+    customSourceRevision++;
+}
+
+uint32_t editor::ShaderBuilder::getCustomSourceRevision() {
+    return customSourceRevision;
 }
 
 ShaderData editor::ShaderBuilder::buildShaderForExport(ShaderKey shaderKey, Project* project, ShaderBackend backend) {

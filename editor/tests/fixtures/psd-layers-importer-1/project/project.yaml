@@ -1,0 +1,24 @@
+formatVersion: 2
+name: psd-layers
+canvasWidth: 1280
+canvasHeight: 720
+scalingMode: fitwidth
+textureStrategy: none
+vsync: true
+htmlUiMsaaSamples: 4
+htmlUiGlyphAtlasMiB: 0
+htmlUiSdfPrimitives: true
+htmlUiTransformAwareText: true
+windowMode: windowed
+windowWidth: 1280
+windowHeight: 720
+windowResizable: true
+assetsDir: assets
+luaDir: .
+transparencySortMode: perspective
+startSceneId: 946555663
+mesh:
+  fbxSubmeshOrder: used_materials
+scenes:
+  - filepath: scenes/Main.scene
+    filepathGuid: bbabc55eb396e167563b84fbb8b384d1

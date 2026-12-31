@@ -14,7 +14,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <ctime>
+#include <random>
 #include <system_error>
 
 namespace fs = std::filesystem;
@@ -38,6 +40,39 @@ namespace {
             case BackupKind::Voxel: return "voxels";
         }
         return "scenes";
+    }
+
+    // This run of the editor, in every backup it writes. Its process number does not say it: a crashed
+    // editor can have had the same one (after a restart of the system, in a container). A name of its own
+    // holds where the system tells no start time, and in the copies Save Project As makes
+    const std::string& thisRun() {
+        static const std::string run = []() {
+            std::random_device random;
+            std::string text;
+            for (int i = 0; i < 4; i++) {
+                char part[9];
+                std::snprintf(part, sizeof(part), "%08x", (unsigned int)random());
+                text += part;
+            }
+            return text;
+        }();
+        return run;
+    }
+
+    bool writtenHere(const SceneBackupInfo& info) {
+        return info.pid == io::currentProcessId() && info.run == thisRun();
+    }
+
+    // Whether the editor that wrote a backup, another one or this one, is still working with it
+    bool writerRuns(const SceneBackupInfo& info) {
+        if (info.pid == io::currentProcessId()) return writtenHere(info);
+        const io::WriterState state = io::writerState(info.pid, info.pidStart, info.savedAtEpoch);
+        if (state == io::WriterState::Unknown) {
+            // offering it could offer what an open editor is still working on
+            Out::warning("The auto-saved copy \"%s\" is not offered: process %lld may be the editor that wrote it, and the system does not say.",
+                         genericUtf8(info.backup.filename()).c_str(), (long long)info.pid);
+        }
+        return state != io::WriterState::Gone;
     }
 
     std::tm localTime(std::time_t time) {
@@ -77,10 +112,21 @@ namespace {
         return io::renameWithRetry(from, to, ec);
     }
 
-    BackupKind kindOfDirectory(const std::string& name) {
-        if (name == "untitled") return BackupKind::Untitled;
-        if (name == "prefabs") return BackupKind::Prefab;
-        return BackupKind::Scene;
+    // Every backup of a kind that has its sidecar, as the sidecar tells it
+    template <typename Visit>
+    void forEachBackup(const fs::path& projectPath, BackupKind kind, const Visit& visit) {
+        const fs::path base = SceneBackups::root(projectPath) / kindDirectory(kind);
+        std::error_code ec;
+        if (!fs::is_directory(base, ec)) return;
+        for (fs::recursive_directory_iterator it(base, ec), end; !ec && it != end; it.increment(ec)) {
+            std::error_code entryEc;
+            if (!it->is_regular_file(entryEc) || it->path().extension() == ".json" || io::isTemporarySiblingName(it->path().filename().string()))
+                continue;
+            SceneBackupInfo info;
+            if (!SceneBackups::readSidecar(it->path(), info)) continue;
+            info.kind = kind;
+            visit(info);
+        }
     }
 
 }
@@ -117,6 +163,8 @@ bool SceneBackups::write(const fs::path& projectPath, BackupKind kind, const fs:
     sidecar["format_version"] = formatVersion;
     sidecar["editor_version"] = JASPERENGINE_EDITOR_VERSION;
     sidecar["pid"] = io::currentProcessId();
+    sidecar["pid_start"] = io::processStartId(io::currentProcessId());
+    sidecar["run"] = thisRun();
     if (kind == BackupKind::Untitled)
         sidecar["scene_id"] = sceneId;
 
@@ -145,6 +193,8 @@ bool SceneBackups::readSidecar(const fs::path& backup, SceneBackupInfo& info) {
         info.formatVersion = sidecar.value("format_version", 0);
         info.editorVersion = sidecar.value("editor_version", std::string());
         info.pid = sidecar.value("pid", (int64_t)0);
+        info.pidStart = sidecar.value("pid_start", std::string());
+        info.run = sidecar.value("run", std::string());
         info.sceneId = sidecar.value("scene_id", 0u);
         return true;
     } catch (const std::exception&) {
@@ -178,7 +228,7 @@ SceneBackupInfo SceneBackups::scan(const fs::path& projectPath, const fs::path& 
     }
     info.source = source;
     // a running editor (another instance, or this one) is still working with it
-    if (info.pid == io::currentProcessId() || io::isProcessRunning(info.pid)) {
+    if (writerRuns(info)) {
         info.status = BackupStatus::None;
         return info;
     }
@@ -212,29 +262,18 @@ SceneBackupInfo SceneBackups::scan(const fs::path& projectPath, const fs::path& 
 
 std::vector<SceneBackupInfo> SceneBackups::list(const fs::path& projectPath) {
     std::vector<SceneBackupInfo> backups;
-    for (const char* directory : {"scenes", "untitled", "prefabs"}) {
-        const fs::path base = root(projectPath) / directory;
-        std::error_code ec;
-        if (!fs::is_directory(base, ec))
-            continue;
-        for (fs::recursive_directory_iterator it(base, ec), end; !ec && it != end; it.increment(ec)) {
-            std::error_code entryEc;
-            if (!it->is_regular_file(entryEc) || it->path().extension() == ".json" || io::isTemporarySiblingName(it->path().filename().string()))
-                continue;
-            SceneBackupInfo info;
-            if (!readSidecar(it->path(), info))
-                continue;
-            info.kind = kindOfDirectory(directory);
+    for (const BackupKind kind : {BackupKind::Scene, BackupKind::Untitled, BackupKind::Prefab}) {
+        forEachBackup(projectPath, kind, [&](SceneBackupInfo& info) {
             if (info.kind == BackupKind::Untitled) {
-                info.status = io::isProcessRunning(info.pid) && info.pid != io::currentProcessId() ? BackupStatus::None : BackupStatus::Usable;
-            } else if (info.pid != io::currentProcessId() && io::isProcessRunning(info.pid)) {
+                info.status = !writtenHere(info) && writerRuns(info) ? BackupStatus::None : BackupStatus::Usable;
+            } else if (!writtenHere(info) && writerRuns(info)) {
                 info.status = BackupStatus::None;
             } else {
                 const std::string fileSha1 = DocumentFiles::fileSha1(projectPath / info.source);
                 info.status = fileSha1 == info.baseSha1 ? BackupStatus::Usable : BackupStatus::Stale;
             }
             backups.push_back(std::move(info));
-        }
+        });
     }
     return backups;
 }
@@ -242,33 +281,19 @@ std::vector<SceneBackupInfo> SceneBackups::list(const fs::path& projectPath) {
 std::vector<SceneBackupInfo> SceneBackups::orphanedUntitled(const fs::path& projectPath) {
     std::vector<SceneBackupInfo> orphans;
     for (SceneBackupInfo& info : list(projectPath)) {
-        if (info.kind == BackupKind::Untitled && info.pid != io::currentProcessId() && !io::isProcessRunning(info.pid))
+        if (info.kind == BackupKind::Untitled && !writerRuns(info))
             orphans.push_back(std::move(info));
     }
     return orphans;
 }
 
-size_t SceneBackups::removeOwnedBy(const fs::path& projectPath, int64_t pid) {
-    size_t removed = 0;
-    for (const SceneBackupInfo& info : list(projectPath)) {
-        if (info.pid == pid && discard(info.backup))
-            removed++;
+size_t SceneBackups::removeWrittenByThisRun(const fs::path& projectPath) {
+    // (a volume's copies are its scene's, and no listing shows them)
+    std::vector<fs::path> written;
+    for (const BackupKind kind : {BackupKind::Scene, BackupKind::Untitled, BackupKind::Prefab, BackupKind::Voxel}) {
+        forEachBackup(projectPath, kind, [&](SceneBackupInfo& info) {
+            if (writtenHere(info)) written.push_back(info.backup);
+        });
     }
-    // a volume's copies are its scene's, and no listing shows them
-    const fs::path voxels = root(projectPath) / kindDirectory(BackupKind::Voxel);
-    std::error_code ec;
-    std::vector<fs::path> copies;
-    if (fs::is_directory(voxels, ec)) {
-        for (fs::recursive_directory_iterator it(voxels, ec), end; !ec && it != end; it.increment(ec)) {
-            std::error_code entryEc;
-            if (it->is_regular_file(entryEc) && it->path().extension() != ".json" && !io::isTemporarySiblingName(it->path().filename().string()))
-                copies.push_back(it->path());
-        }
-    }
-    for (const fs::path& copy : copies) {
-        SceneBackupInfo info;
-        if (readSidecar(copy, info) && info.pid == pid && discard(copy))
-            removed++;
-    }
-    return removed;
+    return (size_t)std::count_if(written.begin(), written.end(), [](const fs::path& backup) { return discard(backup); });
 }

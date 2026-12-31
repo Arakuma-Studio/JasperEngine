@@ -74,6 +74,8 @@ constexpr const char* META_PROTOCOL_VERSION = "io.modelcontextprotocol/protocolV
 constexpr const char* META_CLIENT_INFO = "io.modelcontextprotocol/clientInfo";
 // The name a client gives itself on a tools/call (`call --client`): Play start's saves (#598)
 constexpr const char* META_DECLARED_CLIENT = "jasper/client";
+// The project a tools/call is for (`call --project`): an editor with another one open runs nothing
+constexpr const char* META_PROJECT = "jasper/project";
 constexpr const char* META_CLIENT_CAPABILITIES = "io.modelcontextprotocol/clientCapabilities";
 constexpr const char* META_SERVER_INFO = "io.modelcontextprotocol/serverInfo";
 
@@ -1125,6 +1127,11 @@ void McpServer::handleToolsCall(const SessionPtr& session, const Json& id, const
         const Json& declared = params["_meta"].value(META_DECLARED_CLIENT, Json());
         if (declared.is_string()) call->setDeclaredClient(declared.get<std::string>());
     }
+    std::string forProject;
+    if (params.contains("_meta") && params["_meta"].is_object()) {
+        const Json& project = params["_meta"].value(META_PROJECT, Json());
+        if (project.is_string()) forProject = project.get<std::string>();
+    }
     call->setChangesGated(gated);
 
     if (params.contains("_meta") && params["_meta"].is_object() && params["_meta"].contains("progressToken")) {
@@ -1160,12 +1167,13 @@ void McpServer::handleToolsCall(const SessionPtr& session, const Json& id, const
 
     // Checked after the call is in inflight: a picker that opens from now on finds it there
     if (EditorDialogInfo picker; EditorFilePicker::info(picker)) {
+        if (refuseOtherProject(call, forProject)) return;
         answerDuringFilePicker(call, picker);
         return;
     }
 
     trace("queued", name + " " + key);
-    runOnMainThread([this, call, name, key, autoSync, releaseWriteHold]() {
+    runOnMainThread([this, call, name, key, autoSync, releaseWriteHold, forProject]() {
         // refused while it waited: a file picker opened (onFilePickerOpened)
         if (call->completed()) return;
         call->markStarted();
@@ -1174,6 +1182,8 @@ void McpServer::handleToolsCall(const SessionPtr& session, const Json& id, const
             call->fail("Unknown tool: " + name);
             return;
         }
+        // here, not when the call came in: the project can have changed while it waited
+        if (refuseOtherProject(call, forProject)) return;
         // Pick up files the agent edited on disk first (may wait for shader checks)
         McpAutoSync::get().beforeCall(*ctx, call, name, [this, call, name, autoSync, releaseWriteHold](Json report) {
             autoSync->report = std::move(report);
@@ -1254,6 +1264,16 @@ void McpServer::answerSettlesNow() {
         }
     }
     for (const std::function<void()>& answer : answers) answer();
+}
+
+bool McpServer::refuseOtherProject(const CallPtr& call, const std::string& forProject) {
+    if (forProject.empty() || !appPtr || !appPtr->getProject()) return false;
+    Project* project = appPtr->getProject();
+    const std::string open = FileUtils::pathToGenericUtf8(project->getProjectPath());
+    if (sameProjectPath(open, forProject)) return false;
+    call->fail("Nothing ran: this editor has " + open + " open, not " + forProject + ". Open that project here, or call the editor that has it open.",
+               Json{{"code", OTHER_PROJECT}, {"project", {{"path", open}, {"temporary", project->isTempProject()}}}});
+    return true;
 }
 
 void McpServer::answerDuringFilePicker(const CallPtr& call, const EditorDialogInfo& picker) {

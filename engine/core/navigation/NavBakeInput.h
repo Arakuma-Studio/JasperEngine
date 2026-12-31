@@ -146,6 +146,10 @@ namespace jasperengine::nav {
         bool cellRange(const float* boxMin, const float* boxMax, int& i0, int& i1, int& j0, int& j1) const;
         // nav-space bounds from toNav and the heights
         void computeBounds();
+        // the lowest and highest sample; false without samples
+        bool heightRange(float& low, float& high) const;
+        // the same bounds from a height range already known
+        void computeBounds(float low, float high);
     };
 
     // A convex prism marking an area on the compacted heightfield: a modifier volume, or a 2D
@@ -232,6 +236,11 @@ namespace jasperengine::nav {
         // the hash of every input of the tile
         std::vector<std::vector<uint32_t>> tileTriangles;
         std::vector<uint64_t> tileHashes;
+        // per tile, the links that start in it
+        std::vector<std::vector<uint32_t>> tileLinks;
+        // T4 R25: an updateTiles rebuilds its tiles whatever their hashes, so each tile's build makes its
+        // own (hashTile) in its slice instead of finalize() all of them in one frame; tileHashes stays 0
+        bool deferHashes = false;
         // ascending tile index: the tiles with any input
         std::vector<uint32_t> nonEmptyTiles;
 
@@ -254,6 +263,9 @@ namespace jasperengine::nav {
         void computeTileGrid();
         // The grid, then buckets and hashes (parallel over tiles)
         void finalize();
+        // after finalize(): whether a tile has any input, and the hash of what it has
+        bool hasInput(uint32_t index) const;
+        uint64_t hashTile(uint32_t index) const;
         // tiles of the grid, as a 64-bit count (a surface far too large overflows an int)
         int64_t tileCount64() const { return (int64_t)tilesWide() * (int64_t)tilesHigh(); }
 

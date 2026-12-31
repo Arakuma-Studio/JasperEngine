@@ -1858,6 +1858,75 @@ bool HtmlUIInspector::pointerTarget(Scene* scene, Entity entity, const std::stri
     return true;
 }
 
+bool HtmlUIInspector::screenBoxes(Scene* scene, Entity entity, std::vector<InspectScreenBox>& out, std::string& error){
+    out.clear();
+    Doc doc;
+    if (!open(scene, entity, doc, error))
+        return false;
+    if (doc.system->getTextureContext(entity)){
+        error = "the document is drawn on a texture: its elements are not on the screen";
+        return false;
+    }
+    // the transforms follow the layout (rendering computes them, and nothing may have been drawn since)
+    Rml::Context* context = doc.document->GetContext();
+    if (Rml::Element* root = context ? context->GetRootElement() : nullptr)
+        root->UpdateTransformStates();
+
+    const auto scrolls = [](Rml::Element* clipping){
+        const Rml::Style::ComputedValues& computed = clipping->GetComputedValues();
+        const auto scroll = [](Rml::Style::Overflow overflow){
+            return overflow == Rml::Style::Overflow::Auto || overflow == Rml::Style::Overflow::Scroll;
+        };
+        return scroll(computed.overflow_x()) || scroll(computed.overflow_y());
+    };
+    static const std::set<std::string> kControls = {"button", "input", "select", "textarea", "img", "svg", "video", "canvas", "progress", "meter"};
+
+    Refs refs(doc);
+    std::vector<Rml::Element*> children;
+    std::vector<Rml::Element*> stack{doc.body};
+    while (!stack.empty()){
+        Rml::Element* element = stack.back();
+        stack.pop_back();
+        if (displayNoneAt(element) || effectiveOpacity(element) < 0.05f)
+            continue;
+        const std::string tag = tagOf(doc, element);
+        const bool control = kControls.count(tag) > 0 || (tag == "a" && element->HasAttribute("href"));
+        InspectScreenBox box;
+        if (element->GetComputedValues().visibility() == Rml::Style::Visibility::Visible){
+            if (control){
+                box.rect = borderRect(element);
+            }else{
+                InspectRect lines;
+                for (const InspectRect& line : textLines(element))
+                    lines = isEmpty(lines) ? line : unite(lines, line);
+                if (!isEmpty(lines))
+                    box.rect = transformedRect(element, lines);
+            }
+        }
+        if (box.rect.width >= 1.0f && box.rect.height >= 1.0f){
+            const ClipRegion clip = clipOf(element);
+            bool scrolledAway = false;
+            for (const auto& clipper : clip.clippers){
+                if (contains(clipper.second, box.rect, 0.5f))
+                    continue;
+                box.cut = true;
+                scrolledAway = scrolledAway || scrolls(clipper.first);
+            }
+            if (!scrolledAway){
+                box.ref = refs.of(element);
+                box.text = truncateUtf8(ownText(element), kTextLimit);
+                out.push_back(std::move(box));
+            }
+        }
+        if (control)
+            continue;
+        elementChildren(element, children);
+        for (auto it = children.rbegin(); it != children.rend(); ++it)
+            stack.push_back(*it);
+    }
+    return true;
+}
+
 bool HtmlUIInspector::withViewport(Scene* scene, float width, float height, const std::function<void()>& fn, std::string& error){
     if (!scene){
         error = "no scene";

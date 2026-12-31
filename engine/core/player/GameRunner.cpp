@@ -428,6 +428,7 @@ void applySettings(const PlayerConfig& game) {
     if (game.mobilePbrTier != PbrTier::REDUCED) MaterialPbr::setMobileTier(game.mobilePbrTier);
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++)
         if (game.shadowTiers[platform] != ShadowTiers::defaultTier(platform)) ShadowTiers::setPlatformTier(platform, game.shadowTiers[platform]);
+    ShadowTiers::setHighFiltersCooked(game.highShadowFilters);
     if (!game.gpuInstancing) Engine::setGpuInstancingEnabled(false);
     // Screen Transitions (S48): Lua's defaults
     pixelart::ScreenTransition::setDefaults(game.transitions);
@@ -449,6 +450,7 @@ void applySettings(const PlayerConfig& game) {
     Engine::setVSyncCount(game.vsync ? 1 : 0);
     Engine::setDynamicBatchingDefault(game.dynamicBatching);
     Engine::setPauseOnFocusLoss(game.pauseOnFocusLoss);
+    Engine::setRunInBackgroundDefault(game.runInBackground);
     if (game.hasPlayerSettings) {
         Http::setInsecureHttpAllowed(game.allowInsecureHttp);
         Engine::setTargetFrameRate(game.targetFrameRate);

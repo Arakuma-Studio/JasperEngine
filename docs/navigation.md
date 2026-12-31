@@ -85,7 +85,11 @@ Two warnings come from the bake's own checks:
 
 `NavMeshSurface:bakeAsync()` rebakes from what the scene holds now, and `updateTiles(aabb)`
 rebuilds only the tiles touching a box (procedural levels). Agents keep moving on the previous
-navmesh until the new tiles land; `onBakeCompleted` fires then. On a surface with Runtime
+navmesh until the new tiles land; `onBakeCompleted` fires then. Called while a bake of that surface
+runs, `updateTiles` returns true and its tiles are rebuilt in one more bake after it, together with
+those of other such calls. `onBakeCompleted` fires once for the bake and once for the updates that
+waited, so a script that waits for its own change looks at `isBaking`, which stays true until both are
+done. A cancel drops the waiting updates too. On a surface with Runtime
 Carving the new tiles are built within the carving budget (below): the surface keeps its current
 navmesh in service until every tile of the new one is built, so a full rebake of 400 tiles lands
 about 100 fixed ticks (1.7 s at 4 tiles a tick) after its jobs finish. `isBaking` stays true and
@@ -110,8 +114,9 @@ The settings alone decide this (Radius, Voxel Size, Tile Size and the World's ti
 same on every platform and never changes during a walk; the Inspector says when it applies. A Radius
 too large even for that is refused, with the largest Radius and the smallest Voxel Size that fit.
 
-A single-threaded web build follows only when a script sets
-`NavMeshSurface.followTerrainWorldFocus`.
+A web build without threads bakes them on the main thread, a slice a frame within the **Web Bake
+Budget**, so there the new tiles take longer to arrive. Keep Tile Size at 64 or less for it: a larger
+tile can take longer than the budget, and the game hitches (the Inspector warns).
 
 ### Runtime carving
 

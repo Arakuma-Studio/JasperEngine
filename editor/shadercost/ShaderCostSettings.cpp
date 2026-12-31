@@ -1,0 +1,266 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+#include "shadercost/ShaderCostSettings.h"
+
+#include "yaml-cpp/yaml.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstring>
+#include <numeric>
+
+using nlohmann::json;
+
+namespace jasperengine::editor::shadercost {
+
+namespace {
+
+    constexpr const char* kBifrost = "Bifrost";
+    constexpr const char* kValhall = "Valhall";
+    constexpr const char* kFifthGeneration = "Arm 5th Generation";
+
+    // What tells one core from another: "g715" and whether the name says Immortalis. `valid` is false when the name
+    // holds anything that is not part of a core's name.
+    struct CoreKey {
+        std::string number;
+        bool immortalis = false;
+        bool valid = false;
+    };
+
+    bool digitsOnly(const std::string& text) {
+        return !text.empty() && std::all_of(text.begin(), text.end(), [](unsigned char c) { return std::isdigit(c) != 0; });
+    }
+
+    CoreKey coreKey(const std::string& name) {
+        CoreKey key;
+        std::vector<std::string> words;
+        std::string word;
+        for (char c : name + " ") {
+            const unsigned char u = static_cast<unsigned char>(c);
+            if (std::isalnum(u)) {
+                word += static_cast<char>(std::tolower(u));
+            } else if (c == ' ' || c == '-' || c == '_') {
+                if (!word.empty()) words.push_back(word);
+                word.clear();
+            } else {
+                return key;
+            }
+        }
+        for (const std::string& w : words) {
+            if (w == "arm" || w == "mali") continue;
+            if (w == "immortalis") {
+                key.immortalis = true;
+                continue;
+            }
+            // the shader core count of a phone's name, and the tiers of the names since G1
+            if (w.size() > 2 && (w.rfind("mc", 0) == 0 || w.rfind("mp", 0) == 0) && digitsOnly(w.substr(2))) continue;
+            if (!key.number.empty() && (w == "ultra" || w == "premium" || w == "pro")) continue;
+            if (!key.number.empty() || w.size() < 2 || w[0] != 'g' || !std::isdigit(static_cast<unsigned char>(w[1]))) return key;
+            key.number = w;
+        }
+        key.valid = !key.number.empty();
+        return key;
+    }
+
+    std::string lowerCore(const std::string& text) {
+        std::string out;
+        for (char c : text) out += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return out;
+    }
+
+    size_t editDistance(const std::string& a, const std::string& b) {
+        std::vector<size_t> row(b.size() + 1);
+        std::iota(row.begin(), row.end(), size_t(0));
+        for (size_t i = 1; i <= a.size(); i++) {
+            size_t diagonal = row[0];
+            row[0] = i;
+            for (size_t j = 1; j <= b.size(); j++) {
+                const size_t above = row[j];
+                row[j] = std::min({row[j] + 1, row[j - 1] + 1, diagonal + (a[i - 1] == b[j - 1] ? 0 : 1)});
+                diagonal = above;
+            }
+        }
+        return row[b.size()];
+    }
+
+}
+
+const std::vector<TargetGpu>& defaultTargetGpus() {
+    static const std::vector<TargetGpu> gpus = {{"Mali-G52", false}, {"Mali-G57", true}, {"Mali-G615", false}, {"Immortalis-G925", false}};
+    return gpus;
+}
+
+const std::vector<TargetGpu>& effectiveTargetGpus(const std::vector<TargetGpu>& stored) {
+    return stored.empty() ? defaultTargetGpus() : stored;
+}
+
+std::string mainGpu(const std::vector<TargetGpu>& gpus) {
+    for (const TargetGpu& gpu : gpus)
+        if (gpu.main) return gpu.core;
+    return gpus.empty() ? std::string() : gpus.front().core;
+}
+
+const std::vector<GpuCore>& builtinCores() {
+    static const std::vector<GpuCore> cores = {
+        {"Mali G2", kFifthGeneration, 128, 16}, {"Mali G1", kFifthGeneration, 128, 16},
+        {"Immortalis-G925", kFifthGeneration, 128, 16}, {"Mali-G725", kFifthGeneration, 128, 16},
+        {"Mali-G625", kFifthGeneration, 128, 16}, {"Immortalis-G720", kFifthGeneration, 128, 16},
+        {"Mali-G720", kFifthGeneration, 128, 16}, {"Mali-G620", kFifthGeneration, 128, 16},
+        {"Immortalis-G715", kValhall, 128, 16}, {"Mali-G715", kValhall, 128, 16}, {"Mali-G615", kValhall, 128, 16},
+        {"Mali-G710", kValhall, 64, 16}, {"Mali-G610", kValhall, 64, 16}, {"Mali-G510", kValhall, 48, 12},
+        {"Mali-G310", kValhall, 32, 8}, {"Mali-G78AE", kValhall, 32, 8}, {"Mali-G78", kValhall, 32, 8},
+        {"Mali-G77", kValhall, 32, 8}, {"Mali-G68", kValhall, 32, 8}, {"Mali-G57", kValhall, 32, 8},
+        {"Mali-G76", kBifrost, 0, 0}, {"Mali-G72", kBifrost, 0, 0}, {"Mali-G71", kBifrost, 0, 0},
+        {"Mali-G52", kBifrost, 0, 0}, {"Mali-G51", kBifrost, 0, 0}, {"Mali-G31", kBifrost, 0, 0}};
+    return cores;
+}
+
+const GpuCore* findBuiltinCore(const std::string& name) {
+    for (const GpuCore& core : builtinCores())
+        if (name == core.name) return &core;
+    return nullptr;
+}
+
+std::string coreGeneration(const std::string& core) {
+    const GpuCore* known = findBuiltinCore(core);
+    return known ? known->generation : "Newer";
+}
+
+std::vector<std::string> knownCores(const std::vector<std::string>& installed) {
+    std::vector<std::string> out;
+    for (const GpuCore& core : builtinCores()) out.push_back(core.name);
+    for (const std::string& core : installed)
+        if (std::find(out.begin(), out.end(), core) == out.end()) out.push_back(core);
+    return out;
+}
+
+std::string coreFromName(const std::string& name, const std::vector<std::string>& cores) {
+    if (std::find(cores.begin(), cores.end(), name) != cores.end()) return name;
+    const CoreKey wanted = coreKey(name);
+    if (!wanted.valid) return "";
+    std::string sameNumber;
+    for (const std::string& core : cores) {
+        const CoreKey key = coreKey(core);
+        if (!key.valid || key.number != wanted.number) continue;
+        if (key.immortalis == wanted.immortalis) return core;
+        // a phone calls its Immortalis-G925 "Mali-G925-Immortalis MC12", and some drop the word
+        sameNumber = core;
+    }
+    return sameNumber;
+}
+
+std::vector<std::string> closestCores(const std::string& name, const std::vector<std::string>& cores, size_t count) {
+    // the number decides: "Mali-G59" is near Mali-G57, not near every name that starts with Mali
+    const CoreKey wanted = coreKey(name);
+    const std::string text = wanted.valid ? wanted.number : lowerCore(name);
+    std::vector<std::pair<size_t, std::string>> ranked;
+    for (const std::string& core : cores) ranked.push_back({editDistance(text, wanted.valid ? coreKey(core).number : lowerCore(core)), core});
+    std::stable_sort(ranked.begin(), ranked.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<std::string> out;
+    for (size_t i = 0; i < ranked.size() && i < count; i++) out.push_back(ranked[i].second);
+    return out;
+}
+
+std::string unknownCoreError(const std::string& name, const std::vector<std::string>& cores) {
+    std::string text = "\"" + name + "\" is not a GPU malioc knows; the closest: ";
+    const std::vector<std::string> closest = closestCores(name, cores);
+    for (size_t i = 0; i < closest.size(); i++) text += (i ? ", " : "") + closest[i];
+    return text;
+}
+
+json toJson(const std::vector<TargetGpu>& gpus) {
+    json list = json::array();
+    for (const TargetGpu& gpu : gpus) {
+        json item = {{"core", gpu.core}};
+        if (gpu.main) item["main"] = true;
+        list.push_back(std::move(item));
+    }
+    return list;
+}
+
+bool fromJson(const json& value, const std::vector<std::string>& cores, const std::vector<TargetGpu>& current, std::vector<TargetGpu>& gpus,
+              std::string& error) {
+    gpus.clear();
+    if (!value.is_array() || value.empty() || value.size() > kMaxTargetGpus) {
+        error = "must be a list of 1 to 8 {core, main}, for example [{\"core\": \"Mali-G57\", \"main\": true}]; null for the defaults";
+        return false;
+    }
+    int mains = 0;
+    for (const json& item : value) {
+        TargetGpu gpu;
+        std::string name;
+        if (item.is_string()) {
+            name = item.get<std::string>();
+        } else if (item.is_object()) {
+            for (const auto& [key, field] : item.items()) {
+                if (key == "core" && field.is_string()) name = field.get<std::string>();
+                else if (key == "main" && field.is_boolean()) gpu.main = field.get<bool>();
+                else {
+                    error = "\"" + key + "\": an entry is {core: a GPU name, main: true or false}";
+                    return false;
+                }
+            }
+        }
+        if (name.empty()) {
+            error = "each entry needs a core, for example \"Mali-G57\"";
+            return false;
+        }
+        gpu.core = coreFromName(name, cores);
+        if (gpu.core.empty()) {
+            const bool stored = std::any_of(current.begin(), current.end(), [&](const TargetGpu& c) { return c.core == name; });
+            if (!stored) {
+                error = unknownCoreError(name, cores);
+                return false;
+            }
+            gpu.core = name;
+        }
+        if (std::any_of(gpus.begin(), gpus.end(), [&](const TargetGpu& g) { return g.core == gpu.core; })) {
+            error = gpu.core + " is listed twice" + (name != gpu.core ? " (\"" + name + "\" is the same GPU)" : std::string());
+            return false;
+        }
+        if (gpu.main) mains++;
+        gpus.push_back(std::move(gpu));
+    }
+    if (mains > 1) {
+        error = "only one GPU can be the main one";
+        return false;
+    }
+    if (mains == 0) gpus.front().main = true;
+    return true;
+}
+
+YAML::Node encodeShaderCostSettings(const std::vector<TargetGpu>& gpus) {
+    YAML::Node list(YAML::NodeType::Sequence);
+    for (const TargetGpu& gpu : gpus) {
+        YAML::Node row(YAML::NodeType::Map);
+        row.SetStyle(YAML::EmitterStyle::Flow);
+        row["core"] = gpu.core;
+        if (gpu.main) row["main"] = true;
+        list.push_back(row);
+    }
+    YAML::Node node(YAML::NodeType::Map);
+    node["gpus"] = list;
+    return node;
+}
+
+std::vector<TargetGpu> decodeShaderCostSettings(const YAML::Node& node) {
+    std::vector<TargetGpu> gpus;
+    if (!node || !node.IsMap()) return gpus;
+    const YAML::Node list = node["gpus"];
+    if (!list || !list.IsSequence()) return gpus;
+    bool hasMain = false;
+    for (const YAML::Node& row : list) {
+        if (!row.IsMap() || !row["core"] || !row["core"].IsScalar() || gpus.size() == kMaxTargetGpus) continue;
+        TargetGpu gpu;
+        gpu.core = row["core"].as<std::string>();
+        if (gpu.core.empty() || std::any_of(gpus.begin(), gpus.end(), [&](const TargetGpu& g) { return g.core == gpu.core; })) continue;
+        gpu.main = !hasMain && row["main"] && row["main"].IsScalar() && row["main"].as<bool>(false);
+        hasMain = hasMain || gpu.main;
+        gpus.push_back(std::move(gpu));
+    }
+    if (!gpus.empty() && !hasMain) gpus.front().main = true;
+    return gpus;
+}
+
+}

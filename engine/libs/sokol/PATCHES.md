@@ -361,3 +361,28 @@ unit job only; no lane of a pull request builds Vulkan.
 Marked `JasperEngine: discard whole images only (PATCHES.md)`.
 
 Status: local; upstream may want it. Every sokol update re-applies it.
+
+## Region updates
+
+`sg_update_image` takes every texel of an image, once a frame, and gives a dynamic image two GPU copies (one on
+Vulkan and D3D11). A 4097 x 4097 height map that a game digs in while it is drawn would upload 33 to 67 MB for each
+change. Upstream has no call for a part of an image.
+
+- `sg_image_usage` gains `region_update`. The image stays immutable (one GPU copy, made from initial data); on D3D11
+  `_sg_d3d11_image_usage` gives it `D3D11_USAGE_DEFAULT`, which `UpdateSubresource` needs.
+- `sokol_image_region.h` declares `sgj_update_image_regions`, implemented in `sokol.cpp`. It writes rectangles of such
+  an image (2D, one level, no block format) from one block of data, outside a pass only: it asserts that, and refuses
+  in a release build.
+- GL: `glTexSubImage2D`. D3D11: `UpdateSubresource` with a box.
+- Metal: a blit from a new shared buffer, in a command buffer of its own that is committed at once. The queue runs it
+  after the frames already committed, so none of them sees a half-written map. The command buffer retains the
+  staging buffer until it has run.
+- Vulkan: `vkCmdCopyBufferToImage2` from the frame's stream staging buffer, in the frame's stream command buffer. The
+  slot's fence keeps the bytes until that frame is done, and a barrier on each side orders the copies with the
+  frames before and the passes after. False when the staging buffer has no room.
+- WebGPU: not written (always false); the engine has no WebGPU backend.
+
+Marked `JasperEngine: region updates (PATCHES.md)`.
+
+Status: local; upstream may want a call for a part of an image. Every sokol update re-applies the two marked lines and
+checks `sgj_update_image_regions` against the backends' internals.
