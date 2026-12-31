@@ -83,8 +83,15 @@ void ShaderCompareDialog::start() {
     request.compareTo = choices[static_cast<size_t>(choice)].id;
     request.sceneId = sceneId;
     request.tolerance = tolerance == 1 ? shadercost::ImageTolerance::Similar : shadercost::ImageTolerance::Identical;
-    if (comparison) comparison->cancel();
+    forget();
     comparison = shadercost::ShaderComparison::start(project, request);
+}
+
+void ShaderCompareDialog::forget() {
+    if (comparison) comparison->cancel();
+    // its report has the float pixels of the pictures
+    comparison.reset();
+    releaseGpu();
     shown = false;
     problem.clear();
 }
@@ -248,10 +255,10 @@ void ShaderCompareDialog::show() {
     for (const shadercost::CompareChoice& version : choices) labels.push_back(version.label);
     ImGui::BeginDisabled(comparison && !finished);
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18.0f);
-    if (EditorModal::combo("Compare With", "compare_with", &choice, labels)) comparison.reset();
+    if (EditorModal::combo("Compare With", "compare_with", &choice, labels)) forget();
     ImGui::SetItemTooltip("A version is kept each time its cost is measured.");
     ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18.0f);
-    if (EditorModal::combo("Has to Look", "tolerance", &tolerance, kTolerances)) comparison.reset();
+    if (EditorModal::combo("Has to Look", "tolerance", &tolerance, kTolerances)) forget();
     ImGui::SetItemTooltip("Identical: not one step of 8-bit colour more than the noise of the shader itself. Similar: a difference nobody sees at a glance.");
     ImGui::EndDisabled();
 

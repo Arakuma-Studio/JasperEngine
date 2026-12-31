@@ -51,7 +51,7 @@ namespace {
 }
 
 TEST(ShaderVersions, ASnapshotComesBackWhole) {
-    test::TempDir dir;
+    jasperengine::test::TempDir dir;
     const fs::path folder = dir.path() / "snapshots";
     std::string error;
     const ShaderVersion saved = version("void main() { /* \"quotes\" \xc3\xa9 */ }\n");
@@ -72,7 +72,7 @@ TEST(ShaderVersions, ASnapshotComesBackWhole) {
 }
 
 TEST(ShaderVersions, TheLast32AreKept) {
-    test::TempDir dir;
+    jasperengine::test::TempDir dir;
     std::string error;
     const std::string first = ShaderVersions::save(dir.path(), version("0"), error);
     fs::last_write_time(dir.path() / (first + ".json"), fs::file_time_type::clock::now() - std::chrono::hours(2));
@@ -117,7 +117,7 @@ TEST(ShaderVersions, AVersionDrawsUnderAnotherName) {
 }
 
 TEST(ShaderVersions, RestoreIsOneUndoStep) {
-    test::TempDir dir;
+    jasperengine::test::TempDir dir;
     fs::create_directories(dir.path() / "game" / "assets");
     dir.write("game/project.yaml", "name: versions\nassetsDir: assets\n");
     const fs::path vert = dir.write("game/shaders/water.vert", "#version 450\n#include \"includes/surface_vs.glsl\"\n");

@@ -42,6 +42,8 @@ namespace jasperengine::editor {
         };
 
         void start();
+        // Lets go of the comparison and its pictures, which this frame has not drawn yet
+        void forget();
         void makePictures(const shadercost::ShaderCompareReport& report);
         void drawResult(const shadercost::ShaderCompareReport& report);
         void drawPictures(const shadercost::ShaderCompareReport& report);
