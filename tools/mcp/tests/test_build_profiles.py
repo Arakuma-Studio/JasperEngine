@@ -840,7 +840,7 @@ async def test_bundles_export_and_ship(ed: Editor):
 
         named = lambda made: [n for n in made["notes"] if "Build Settings, vulkan" in n and "--backend glcore" in n]
         dropped = lambda made: [n for n in made["notes"] if "built again without the Graphics API of Build Settings" in n]
-        left_out = lambda made: [n for n in made["notes"] if "Build Settings > Shaders adds" in n and "GlOnlyAdded" in n and "nowhereDeclared" in n]
+        left_out = lambda made: [n for n in made["notes"] if "Build Settings > Shaders adds" in n and "GlOnlyAdded" in n and "left out: Error compiling" in n]
         for what in (["--bundle", "all"], ["--method", "prebuilt"]):
             made, files = await shipped_by(what[1] + "-settings", *what)
             asked, expected = await shipped_by(what[1] + "-named", *what, "--backend", "glcore", add=False)
