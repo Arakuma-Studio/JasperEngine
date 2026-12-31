@@ -2148,6 +2148,20 @@ namespace SoLoud
 		mapResampleBuffers_internal();
 	}
 
+	// JasperEngine local patch: a bus, or one above it up to the output, that is paused (a paused mixer
+	// group, the paused master) or gone: what plays through it is not read, and stands still
+	bool Soloud::busStands_internal(unsigned int aBusHandle)
+	{
+		for (unsigned int bus = aBusHandle, depth = 0; bus != 0; depth++)
+		{
+			const int busVoice = getVoiceFromHandle_internal(bus);
+			if (busVoice < 0 || depth >= VOICE_COUNT || (mVoice[busVoice]->mFlags & AudioSourceInstance::PAUSED))
+				return true;
+			bus = mVoice[busVoice]->mBusHandle;
+		}
+		return false;
+	}
+
 	// JasperEngine local patch: virtual voices. The mix reads only the loudest mMaxActiveVoices voices
 	// and skips a 3D-inaudible one; upstream left every other voice where it was (its delay, its
 	// position, its end), so a one-shot past the limit played late, seconds after it was asked for, and
@@ -2186,16 +2200,7 @@ namespace SoLoud
 				stopVoice_internal(i);
 				continue;
 			}
-			// its bus and theirs up to the output: one paused (a paused mixer group, the paused master), or gone
-			bool stands = false;
-			for (unsigned int bus = voice->mBusHandle, depth = 0; bus != 0 && !stands; depth++)
-			{
-				const int busVoice = getVoiceFromHandle_internal(bus);
-				stands = busVoice < 0 || depth >= VOICE_COUNT || (mVoice[busVoice]->mFlags & AudioSourceInstance::PAUSED);
-				if (!stands)
-					bus = mVoice[busVoice]->mBusHandle;
-			}
-			if (stands)
+			if (busStands_internal(voice->mBusHandle))
 				continue;
 			unsigned int frames = aSamples;
 			if (voice->mDelaySamples)
@@ -2342,7 +2347,10 @@ namespace SoLoud
 				}
 
 				mVoice[i]->mStreamTime += buffertime;
-				mVoice[i]->mStreamPosition += (double)buffertime * (double)mVoice[i]->mOverallRelativePlaySpeed;
+				// JasperEngine local patch: under a paused bus the voice is not read, so its position stands
+				// too. mStreamTime runs on: a fade or a scheduled stop asked for in a pause ends in it, unheard
+				if (!busStands_internal(mVoice[i]->mBusHandle))
+					mVoice[i]->mStreamPosition += (double)buffertime * (double)mVoice[i]->mOverallRelativePlaySpeed;
 
 				// TODO: this is actually unstable, because mStreamTime depends on the relative
 				// play speed. 

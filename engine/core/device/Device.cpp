@@ -322,6 +322,19 @@ Platform Device::getQualityPlatform(){
     return simulated ? *simulated : Engine::getPlatform();
 }
 
+DeviceQualityScope::DeviceQualityScope(const DeviceSimulation& simulation):
+    previous(deviceRunState().simulation), revision(QualityResolver::getRevision()){
+    QualityResolver::pushState();
+    deviceRunState().simulation = simulation;
+    Device::applyTier();
+}
+
+DeviceQualityScope::~DeviceQualityScope(){
+    deviceRunState().simulation = previous;
+    QualityResolver::popState();
+    QualityResolver::revision.store(revision, std::memory_order_release);
+}
+
 void Device::resetSession(){
     DeviceRunState& s = deviceRunState();
     s.setTier.reset();
