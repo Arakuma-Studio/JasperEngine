@@ -2282,16 +2282,19 @@ void editor::App::showProjectNotice(){
     const ProjectNotice& notice = *unanswered.front();
     // the next one takes its place once it is answered
     const std::string text = unanswered.size() == 1 ? notice.text : "(1 of " + std::to_string(unanswered.size()) + ") " + notice.text;
-    drawNotice("##ProjectNotice", ImVec4(0.36f, 0.27f, 0.08f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION, Theme::Colors::WarningText, text, {
-        {notice.button.c_str(), notice.details, [this, &notices, &notice]() { notices.restore(project, notice.id); }},
-        {"Show Setting", "", [this, &notice]() {
+    std::vector<NoticeAction> actions;
+    if (!notice.button.empty())
+        actions.push_back({notice.button.c_str(), notice.details, [this, &notices, &notice]() { notices.restore(project, notice.id); }});
+    if (!notice.setting.empty()) {
+        actions.push_back({"Show Setting", "", [this, &notice]() {
             const SettingRow* row = SettingsRegistry::get().find(notice.setting);
             if (!row) return;
             projectSettingsWindow.open(&project, row->page.c_str());
             settingsui::requestReveal(notice.setting);
-        }},
-        {"Dismiss", "Not shown to you again; whoever else works on the project still sees it", [this, &notices, &notice]() { notices.dismiss(project, notice.id); }}
-    });
+        }});
+    }
+    actions.push_back({"Dismiss", "Not shown to you again; whoever else works on the project still sees it", [this, &notices, &notice]() { notices.dismiss(project, notice.id); }});
+    drawNotice("##ProjectNotice", ImVec4(0.36f, 0.27f, 0.08f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION, Theme::Colors::WarningText, text, actions);
 }
 
 void editor::App::showHangToast(){
