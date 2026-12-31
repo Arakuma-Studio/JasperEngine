@@ -186,6 +186,29 @@ TEST(EngineLibrary, AGoodArchiveSelectsTheSmallestCoveringVariant) {
     EXPECT_EQ(selection.id, "linux-x64-glcore-development");
 }
 
+// The runtime shader compiler kept for a doubt alone (Exporter::keepShaderCompiler) never costs a build its prebuilt
+// engine library: without one that has the compiler, the build takes the one it took before, and says so
+TEST(EngineLibrary, ACompilerInDoubtNeverLosesThePrebuiltLibrary) {
+    TestTempDir dir("enginelib");
+    EngineLibraryEnvironment environment = releaseEnvironment(dir.path());
+    EngineLibraryRequest request = linuxRequest({"physics3d", "runtimeshaders"});
+    Exporter with;
+    EXPECT_EQ(ExporterTestAccess::selectLibraryInDoubt(with, request, environment).id, "linux-x64-glcore-release");
+    EXPECT_EQ(request.modules, (std::vector<std::string>{"physics3d", "runtimeshaders"}));
+    EXPECT_TRUE(with.getResult().notes.empty());
+
+    environment.hashes.erase(environment.hashes.begin());   // no full archive: ui and core have no compiler
+    ASSERT_EQ(EngineLibrary::select(request, environment).use, EngineLibraryUse::Local);
+    Exporter without;
+    const EngineLibrarySelection selection = ExporterTestAccess::selectLibraryInDoubt(without, request, environment);
+    EXPECT_EQ(selection.use, EngineLibraryUse::Prebuilt) << selection.summary();
+    EXPECT_EQ(selection.id, "linux-x64-glcore-release-core");
+    EXPECT_EQ(request.modules, std::vector<std::string>{"physics3d"});
+    ASSERT_EQ(without.getResult().notes.size(), 1u);
+    EXPECT_NE(without.getResult().notes.front().find("no prebuilt engine library has it"), std::string::npos) << without.getResult().notes.front();
+    EXPECT_TRUE(without.getResult().warnings.empty());
+}
+
 // A release build that linked a prebuilt engine library says what that costs: the archive's modules the game does not
 // use, by name, the missing optimisation across the engine, and Compile Locally with its cost. A game of all the
 // variant's modules gets no list; a Development build and a locally compiled engine get no note (red before: no note,

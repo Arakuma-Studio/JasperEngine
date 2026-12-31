@@ -26,7 +26,7 @@ using namespace std::chrono_literals;
 
 namespace {
 
-    enum Command : int8_t { TERM_WINDOW = 1, PAUSE, STOP, SAVE_STATE, DESTROY };
+    enum Command : int8_t { TERM_WINDOW = 1, PAUSE, STOP, SAVE_STATE, DESTROY, START, RESUME, INIT_WINDOW };
 
     // long enough that a game that answers always does so in time; the tests with a stuck game wait
     // for all of a short one
@@ -82,7 +82,8 @@ namespace {
             pthread_mutex_lock(&mutex);
             handled.push_back(command);
             if (command == TERM_WINDOW) window = nullptr;
-            if (command == PAUSE || command == STOP) activityState = command;
+            if (command == INIT_WINDOW) window = pendingWindow;
+            if (command == PAUSE || command == STOP || command == START || command == RESUME) activityState = command;
             if (command == SAVE_STATE) stateSaved = 1;
             pthread_cond_broadcast(&cond);
             pthread_mutex_unlock(&mutex);
@@ -128,16 +129,72 @@ TEST(AndroidLifecycleWaits, TheStopWaitsUntilThePauseBeforeItIsHandled) {
         app.handleNext();
         app.handleNext();
     });
-    EXPECT_TRUE(stopActivity(&app, STOP, LONG));
+    EXPECT_TRUE(setActivityState(&app, STOP, LONG));
     game.join();
     EXPECT_EQ(app.handled, (std::vector<int>{PAUSE, STOP}));
 }
 
 TEST(AndroidLifecycleWaits, TheStopLeavesAGameInALongFrame) {
     FakeApp app;
-    EXPECT_FALSE(stopActivity(&app, STOP, SHORT));
+    EXPECT_FALSE(setActivityState(&app, STOP, SHORT));
     app.handleNext();
     EXPECT_EQ(app.activityState, STOP);
+}
+
+// left and come back to twice while its project starts: the game reads none of it before the end
+TEST(AndroidLifecycleWaits, AGameInItsStartIsLeftAndComeBackTo) {
+    FakeApp app;
+    int second = 0, third = 0;
+    std::vector<int*> kept;
+    const auto leave = [&](int* window) {
+        ASSERT_TRUE(postCommand(&app, PAUSE));
+        EXPECT_FALSE(endWindow(&app, TERM_WINDOW, 0ms, [&] { kept.push_back(window); }));
+        EXPECT_FALSE(setActivityState(&app, STOP, 0ms));
+    };
+    const auto comeBack = [&](int* window) {
+        EXPECT_FALSE(setActivityState(&app, START, 0ms));
+        EXPECT_FALSE(setActivityState(&app, RESUME, 0ms));
+        EXPECT_FALSE(beginWindow(&app, TERM_WINDOW, INIT_WINDOW, window, 0ms));
+    };
+    leave(&app.surface);
+    comeBack(&second);
+    leave(&second);
+    comeBack(&third);
+    EXPECT_EQ(app.window, &app.surface) << "the game still has the window it started with";
+    EXPECT_EQ(kept, (std::vector<int*>{&app.surface, &second})) << "each may be in use until the game reads its end";
+
+    const std::vector<int> once{PAUSE, TERM_WINDOW, STOP, START, RESUME, INIT_WINDOW};
+    for (size_t i = 0; i < once.size() * 2; i++) {
+        app.handleNext();
+        EXPECT_NE(app.window, &second) << "a window that is gone";
+        EXPECT_EQ(app.handled.back(), once[i % once.size()]);
+    }
+    EXPECT_EQ(app.window, &third);
+    EXPECT_EQ(app.activityState, RESUME);
+}
+
+TEST(AndroidLifecycleWaits, TheStopIsNotTakenForAnEarlierOne) {
+    FakeApp app;
+    EXPECT_FALSE(setActivityState(&app, STOP, SHORT));
+    EXPECT_FALSE(setActivityState(&app, START, SHORT));
+    app.handleNext();
+    ASSERT_EQ(app.activityState, STOP);
+    ASSERT_TRUE(postCommand(&app, PAUSE));
+    EXPECT_FALSE(setActivityState(&app, STOP, SHORT)) << "the game has not saved at this pause yet";
+}
+
+TEST(AndroidLifecycleWaits, TheReturnWaitsForAGameThatReadsItsCommands) {
+    FakeApp app;
+    app.window = app.pendingWindow = nullptr;
+    std::thread game([&app] {
+        for (int i = 0; i < 3; i++)
+            app.handleNext();
+    });
+    EXPECT_TRUE(setActivityState(&app, START, LONG));
+    EXPECT_TRUE(setActivityState(&app, RESUME, LONG));
+    EXPECT_TRUE(beginWindow(&app, TERM_WINDOW, INIT_WINDOW, &app.surface, LONG));
+    game.join();
+    EXPECT_EQ(app.window, &app.surface);
 }
 
 TEST(AndroidLifecycleWaits, TheStateIsHandedOverOnceTheGameSavedIt) {

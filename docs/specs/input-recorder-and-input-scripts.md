@@ -140,7 +140,7 @@ verify with checkpoints. No code.
   - `wait {until: "<lua>", frames}`: resumes when the condition, evaluated in the game's Lua state
     once per frame, is truthy; `frames` caps it (default 600 in files); past the cap the run fails
     "wait until timed out after N frames: <expression>";
-  - `gamepad {action: "connect", gamepad, name}` / `{action: "disconnect", gamepad}` (today
+  - `gamepad {action: "connect", gamepad, name, vendor}` (`vendor`: the maker's USB number, which picks the button icons; optional) / `{action: "disconnect", gamepad}` (today
     connection is implicit in `send_input`; recordings need it explicit; implicit stays for calls).
 - **R5 Space `safe_area`**: `x`, `y`, `to` in 0..1 of `Screen.safeArea` (canvas units, top-left
   origin). `view` is refused in files (it depends on the editor's window).

@@ -176,7 +176,7 @@ void GamepadLinux::connect(int id, const char* path) {
         Log::print("Gamepad '%s' (%s) has no entry in the controller database: its buttons and axes follow the kernel's codes, so some may sit elsewhere",
                    pad.name.c_str(), pad.guid.empty() ? "no id" : pad.guid.c_str());
 
-    Engine::systemGamepadConnect(id, pad.name);
+    Engine::systemGamepadConnect(id, pad.name, static_cast<int>(pad.vendor));
 }
 
 void GamepadLinux::disconnect(int id) {
