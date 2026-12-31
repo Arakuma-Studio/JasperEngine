@@ -751,6 +751,10 @@ public:
    program a frame, 206-215 s with a fixed 50 ms budget, 67-72 s with the adaptive one; a cheap raster
    (1280x720, about 3 ms a frame) took 11.2-12.7 s, 8.1-9.1 s and 8.2-10.3 s. With the raster
    skipped (a slow raster of 40 layers, another run) 78-91 s against 52-58 s adaptive.
+   The frames of a headless run that holds the game (`--headless --after-ready --fixed-fps` before its
+   ready frame, or a capture waiting for its loads) have the same budget: nobody sees them either
+   (`RunControl::isHeldUnseen`). Not with `--screenshot-at` pictures still to take, which show the
+   loading as a player sees it. Test: `AsyncCreateGpu.AHeldHeadlessRunCreatesSeveralProgramsAFrame`.
 9. **A variant switch warms with the bindings the reload makes, and its first draw never hides the
    object** (R4, R8, §6.4, added for #1199). A mesh drew nothing for three frames after
    `Light::setShadows(false)` on NVIDIA GL: the switch warmed its new pipelines with the loaded
