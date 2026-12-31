@@ -13,6 +13,7 @@ runtime and needs JASPER_SLOW_BUILD=1, like test_audio_events_prebuilt.py.
 import asyncio
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -823,14 +824,15 @@ async def test_bundles_export_and_ship(ed: Editor):
         added = Path(fork["frag_path"]).with_name("GlOnlyAdded").as_posix()
         shutil.copy(vulkan / fork["vert_path"], vulkan / f"{added}.vert")
         (vulkan / f"{added}.frag").write_text(frag.read_text() + "\nfloat added = nowhereDeclared;\n")
-        settings["export"].setdefault("shaderAdditions", []).append({"type": "mesh", "customShader": added})
-        (vulkan / "project.yaml").write_text(yaml.safe_dump(settings, sort_keys=False))
+        variants = settings["export"].get("shaderAdditions", [])
 
         # (the editor's HOME holds the installed stand-in runtime)
         installed = {k: v for k, v in env.items() if not k.startswith("XDG_")} | {"HOME": str(ed.scratch.home), "SOURCE_DATE_EPOCH": "1000"}
 
-        async def shipped_by(name: str, *args: str) -> tuple[dict, dict]:
+        async def shipped_by(name: str, *args: str, add: bool = True) -> tuple[dict, dict]:
             target = ed.scratch.root / "bundles-cli" / name
+            settings["export"]["shaderAdditions"] = variants + ([{"type": "mesh", "customShader": added}] if add else [])
+            (vulkan / "project.yaml").write_text(yaml.safe_dump(settings, sort_keys=False))
             run = await cli("build", "--project", str(vulkan), "--platform", "linux", "--out", str(target), "--json", *args,
                             variables=installed)
             ed.check_eq([p.name for p in target.parent.iterdir() if ".staging" in p.name], [], "no staging folder stays")
@@ -841,12 +843,16 @@ async def test_bundles_export_and_ship(ed: Editor):
         left_out = lambda made: [n for n in made["notes"] if "Build Settings > Shaders adds" in n and "GlOnlyAdded" in n and "nowhereDeclared" in n]
         for what in (["--bundle", "all"], ["--method", "prebuilt"]):
             made, files = await shipped_by(what[1] + "-settings", *what)
-            asked, expected = await shipped_by(what[1] + "-named", *what, "--backend", "glcore")
+            asked, expected = await shipped_by(what[1] + "-named", *what, "--backend", "glcore", add=False)
             ed.check_eq((made["graphics_api"], len(dropped(made)), named(made)), ("glcore", 1, []), f"{what}: {made['notes']}")
-            ed.check(left_out(made) and left_out(asked), f"{what}: {made['notes']} {asked['notes']}")
+            ed.check(left_out(made) and not left_out(asked), f"{what}: {made['notes']} {asked['notes']}")
             ed.check_eq(made["warnings"], asked["warnings"], f"{what}: no warning of either")
             ed.check_eq((dropped(asked), named(asked)), ([], []), f"{what}")
-            ed.check_eq(files, expected, f"{what}: the files of a build that names glcore")
+            ed.check_eq(files, expected, f"{what}: the files of a build that names glcore and adds no variant")
+            # (the shader's source is a file of the project and ships in both)
+            in_report = [re.findall(r'[^"]*GlOnlyAdded[^"]*', Path(made_by["build_report"]).read_text()) if made_by.get("build_report") else []
+                         for made_by in (made, asked)]
+            ed.check_eq(in_report[0], in_report[1], f"{what}: its build report names no variant that was left out")
         made, files = await shipped_by("bonus", "--bundle", "bonus")
         ed.check_eq((made["graphics_api"], dropped(made), len(named(made))), ("vulkan", [], 1), f"{made['notes']}")
         ed.check("bonus-linux-vulkan.jbundle" in files, f"{sorted(files)}")
