@@ -687,6 +687,7 @@ bool editor::Exporter::runPrebuilt() {
     buildReport = BuildReport();
     measureBuildContent(contentDir);
     warnLeftOutReferences(contentDir / "assets");
+    warnAnimationTexturesOverDeviceLimit(contentDir / "assets");
     // R13: the content budgets, before the pack
     if (!checkSizeBudgets(true, config.destinationDir, "prebuilt")) return false;
     // R50: a protected build's manifest goes into its pack with everything else

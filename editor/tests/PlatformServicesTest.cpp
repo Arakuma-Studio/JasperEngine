@@ -95,6 +95,12 @@ namespace {
         }
         int getDisplayRotation() override { return displayRotation; }
         int getScreenHeight() override { return height; }
+        float uiScale = 1.0f;
+        bool logicalWindow = false;
+        std::vector<std::pair<int, int>> windowSizes;
+        float getUIScale() override { return uiScale; }
+        bool isWindowSizeLogical() override { return logicalWindow; }
+        void setWindowSize(int w, int h) override { windowSizes.push_back({w, h}); }
         std::vector<std::string> getPreferredLocales() override { return locales; }
         std::string getRegionOverride() override { return region; }
         void applyOrientationPolicy(ScreenOrientation requested, uint8_t mask) override { policies.push_back({requested, mask}); }
@@ -1230,6 +1236,39 @@ TEST(DeviceProfiles, SizesInsetsAndRotation) {
     }
 }
 
+// the size of Default Screen Width and Height again: pixels on Windows and Linux, points on macOS
+TEST_F(PlatformServicesTest, ALogicalWindowSizeFollowsTheDisplayScaling) {
+    EXPECT_FLOAT_EQ(Screen::getUIScale(), 1.0f);
+    system.uiScale = 1.5f;
+    EXPECT_FLOAT_EQ(Screen::getUIScale(), 1.5f);
+    system.setLogicalWindowSize(1280, 720);
+    system.setWindowSize(1280, 720);
+    system.logicalWindow = true;
+    system.setLogicalWindowSize(1280, 720);
+    const std::vector<std::pair<int, int>> expected = {{1920, 1080}, {1280, 720}, {1280, 720}};
+    EXPECT_EQ(system.windowSizes, expected);
+}
+
+// the first window on Linux: a big project on a small screen at 200% opened past the screen's edges
+TEST(PlatformRulesTest, AWindowIsEnlargedOnlyAsFarAsItFits) {
+    struct Case { const char* what; int width, height; float scale; int availableWidth, availableHeight; int expectedWidth, expectedHeight; };
+    const Case cases[] = {
+        {"fits", 1280, 720, 2.0f, 2880, 1800, 2560, 1440},
+        {"too wide at 200%", 1920, 1080, 2.0f, 2880, 1800, 2880, 1620},
+        {"too high at 200%", 1920, 1080, 2.0f, 3840, 2100, 3733, 2100},
+        {"a portrait project", 720, 1280, 2.0f, 2880, 1800, 1013, 1800},
+        {"larger than the screen at 100%", 1920, 1080, 1.5f, 1366, 768, 1920, 1080},
+        {"higher than the screen at 100%", 800, 1200, 2.0f, 2880, 1000, 800, 1200},
+        {"100%", 1920, 1080, 1.0f, 3840, 2160, 1920, 1080},
+        {"the screen is unknown", 1920, 1080, 2.0f, 0, 0, 3840, 2160},
+    };
+    for (const Case& c : cases) {
+        const PlatformRules::WindowSize size = PlatformRules::scaledWindowSize(c.width, c.height, c.scale, c.availableWidth, c.availableHeight);
+        EXPECT_EQ(size.width, c.expectedWidth) << c.what;
+        EXPECT_EQ(size.height, c.expectedHeight) << c.what;
+    }
+}
+
 TEST(EditorPlatform, SimulatedDeviceTurnsForTheGamesRequests) {
     Project project;
     editor::Platform platform(&project);
@@ -1240,6 +1279,7 @@ TEST(EditorPlatform, SimulatedDeviceTurnsForTheGamesRequests) {
     EXPECT_EQ(platform.getDeviceModel(), "iPhone14,5");
     EXPECT_EQ(platform.getDeviceType(), DeviceType::Handheld);
     EXPECT_FLOAT_EQ(platform.getScreenDpi(), 460.0f);
+    EXPECT_FLOAT_EQ(platform.getUIScale(), 3.0f) << "@3x";
     EXPECT_EQ(platform.getLocale(), "es-MX");
     EXPECT_EQ(platform.getRegionCode(), "MX");
     EXPECT_EQ(platform.getSystemLanguage(), SystemLanguage::Spanish);
@@ -1277,6 +1317,10 @@ TEST(EditorPlatform, SimulatedDeviceTurnsForTheGamesRequests) {
     editor::Platform::setSimulatedLanguage("");
     EXPECT_EQ(platform.getDeviceType(), DeviceType::Desktop);
     EXPECT_EQ(platform.getDeviceOrientation(), DeviceOrientation::Unknown);
+    // a phone's resolution without a device ("20:9 phone, 400 dpi"): the pixels of one dp
+    editor::Platform::setSimulatedDpi(400.0f);
+    EXPECT_FLOAT_EQ(platform.getUIScale(), 2.5f);
+    editor::Platform::setSimulatedDpi(0.0f);
 }
 
 // The Game view's Tilt: a simulated device has an accelerometer, lying face up until moved; the

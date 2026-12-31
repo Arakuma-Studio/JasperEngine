@@ -306,6 +306,19 @@ namespace jasperengine::editor {
             return true;
         }
 
+        // what a player build for `platform` warns about the animation data of its assets folder
+        static std::vector<BuildWarning> animationTextureWarnings(Project* project, BuildPlatform platform, const std::filesystem::path& shippedAssets,
+                                                                  const std::map<std::string, std::pair<std::string, uint64_t>>& cookedModels) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.config.mode = ExportMode::Player;
+            exporter.config.platform = platform;
+            exporter.cookedModelSizes = cookedModels;
+            exporter.resetResult();
+            exporter.warnAnimationTexturesOverDeviceLimit(shippedAssets);
+            return exporter.getResult().warnings;
+        }
+
         // a source export's AppIcon set (appIconSetDir, the template's copy) with the project's icons
         static bool writeAppleAppIcon(Exporter& exporter, Project* project, const std::filesystem::path& appIconSetDir, std::string& error) {
             exporter.project = project;
