@@ -208,16 +208,19 @@ namespace jasperengine::editor {
             return exporter.config.selectedShaderKeys;
         }
 
+        // ...and those of the export `exporter` ran last
+        static const std::set<ShaderKey>& shaderKeys(const Exporter& exporter) { return exporter.config.selectedShaderKeys; }
+
         // the modules a Compile build of `project` compiles in, its scenes loaded and cooked first; the
         // notes say why
-        static std::vector<std::string> compiledModules(Exporter& exporter, Project* project, const std::filesystem::path& targetDir) {
+        static std::vector<std::string> compiledModules(Exporter& exporter, Project* project, const std::filesystem::path& targetDir,
+                                                        ExportMode mode = ExportMode::Desktop) {
             exporter.project = project;
             exporter.settings = project;
-            exporter.config.mode = ExportMode::Desktop;
+            exporter.config.mode = mode;
             exporter.config.targetDir = targetDir;
             exporter.resetResult();
-            if (!exporter.loadAndCookAllScenes()) return {exporter.getProgress().errorMessage};
-            exporter.resolveShaderKeys();
+            if (!exporter.loadAndCookAllScenes() || !exporter.resolveShaders()) return {exporter.getProgress().errorMessage};
             exporter.noteShaderCompiler();
             return exporter.compiledModules();
         }

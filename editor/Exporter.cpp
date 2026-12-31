@@ -1584,9 +1584,7 @@ void editor::Exporter::runExport() {
     if (!loadAndCookAllScenes()) return;
     warnScriptShaderVariants();
     if (!checkMissingAssets()) return;
-    resolveShaderKeys();
-    // (after the list: it draws open scenes, and what only a drawn scene has counts as a doubt there)
-    if (!checkShaderBudgets()) return;
+    if (!resolveShaders()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!planAssetStripping()) return;
     warnAssetNameSpelling();
@@ -4930,6 +4928,11 @@ bool editor::Exporter::checkSizeBudgets(bool content, const fs::path& outputDir,
     if (!writeBuildReport(outputDir, method, !content)) return false;
     setError("Size budget: " + failure + (content ? " (the build stopped before the engine was measured)" : ""));
     return false;
+}
+
+bool editor::Exporter::resolveShaders() {
+    resolveShaderKeys();
+    return checkShaderBudgets();
 }
 
 bool editor::Exporter::checkShaderBudgets() {

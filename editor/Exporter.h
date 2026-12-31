@@ -841,6 +841,9 @@ namespace jasperengine::editor {
         // Quality > Shader Cost > When Over Budget of an Android or web build, before its long steps; Off starts
         // nothing. False when it stopped the export
         bool checkShaderBudgets();
+        // Every build's shader list, then those limits. In this order: a frame limit draws the open scenes, and the
+        // list counts what only a drawn scene has as a doubt that keeps the runtime shader compiler
+        bool resolveShaders();
         std::string buildReportPlatform() const;
         // each file's asset (main thread) and, with the index ready, why each asset ships
         void mapBuildReportAssets();

@@ -10,6 +10,7 @@
 #include "TempDir.h"
 #include "asset/AssetTypes.h"
 #include "command/type/CreateEntityCmd.h"
+#include "component/PointsComponent.h"
 #include "device/Device.h"
 #include "jobs/JobSystem.h"
 #include "pool/ShaderPool.h"
@@ -19,6 +20,7 @@
 #include "support/EditorTestSupport.h"
 #include "support/ExporterTestAccess.h"
 #include "support/PosixCompat.h"
+#include "support/QueuedEditorHost.h"
 
 #include <gtest/gtest.h>
 
@@ -26,8 +28,10 @@
 #include <atomic>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -585,6 +589,76 @@ TEST_F(ShaderCostBudgetRunTest, BuildAction) {
     project.settings().setShaderCostGpus({});
     EXPECT_TRUE(build(BudgetAction::Fail, BuildPlatform::Android, warnings, error)) << "no limit: skipped";
     EXPECT_TRUE(warnings.empty());
+}
+
+namespace {
+
+    // Draws an open scene for the budget, as its pixel count does with a graphics device: the main thread runs nothing
+    // for the export after the budget began without the variant the draw loaded being there
+    class DrawingHost : public EditorHost {
+    public:
+        const Exporter* exporter = nullptr;
+        PointsComponent* drawn = nullptr;
+        uint64_t variant = 0;
+
+        void enqueueMainThreadTask(std::function<void()> task) override {
+            if (contains(exporter->getProgress().currentStep, "Mali Offline Compiler")) {
+                drawn->loaded = true;
+                drawn->shaderProperties = variant;
+            }
+            task();
+        }
+    };
+
+}
+
+// The count draws open scenes, and a variant only a drawn scene has makes a build keep the runtime shader compiler
+TEST_F(ShaderCostBudgetRunTest, TheBuildIsTheSameWithTheBudgetOnAndOff) {
+    const NoMalioc off;
+    limit("Mali-G57", 8.0, 8.0);
+    SceneProject* open = project.getScene(scene);
+    ASSERT_TRUE(CreateEntityCmd(&project, scene, "Dots", EntityCreationType::GAMEOBJECT).execute());
+    const Entity dots = open->entities.back();
+    open->scene->addComponent<PointsComponent>(dots, PointsComponent());
+    PointsComponent& points = open->scene->getComponent<PointsComponent>(dots);
+
+    struct Build {
+        std::set<ShaderKey> shaders;
+        std::vector<std::string> modules;
+        size_t budgetWarnings = 0;
+    };
+    const auto build = [&](BudgetAction action, const char* folder) {
+        project.settings().setShaderCostBuildAction(action);
+        points.loaded = false;
+        Exporter exporter;
+        DrawingHost host;
+        host.exporter = &exporter;
+        host.drawn = &points;
+        host.variant = shaderPropertyBit(0);
+        const editor::test::HostScope scope(host);
+        Build made;
+        made.modules = ExporterTestAccess::compiledModules(exporter, &project, dir.path() / folder, ExportMode::Web);
+        made.shaders = ExporterTestAccess::shaderKeys(exporter);
+        for (const BuildWarning& warning : exporter.getResult().warnings) made.budgetWarnings += warning.code == "W-SHADER-BUDGET";
+        return made;
+    };
+    const Build without = build(BudgetAction::Off, "off");
+    EXPECT_FALSE(points.loaded) << "off: nothing was drawn";
+    const Build with = build(BudgetAction::Warn, "warn");
+    EXPECT_GT(with.budgetWarnings, 0u) << "the budget ran";
+    ASSERT_FALSE(without.shaders.empty());
+    EXPECT_EQ(with.shaders, without.shaders);
+    EXPECT_EQ(with.modules, without.modules);
+    EXPECT_EQ(std::count(with.modules.begin(), with.modules.end(), "runtimeshaders"), 0);
+
+    // that draw is one a list made after it would have
+    points.loaded = true;
+    points.shaderProperties = shaderPropertyBit(0);
+    Exporter after;
+    const std::vector<std::string> modules = ExporterTestAccess::compiledModules(after, &project, dir.path() / "after", ExportMode::Web);
+    EXPECT_NE(ExporterTestAccess::shaderKeys(after), without.shaders);
+    EXPECT_EQ(std::count(modules.begin(), modules.end(), "runtimeshaders"), 1);
+    points.loaded = false;
 }
 
 }
