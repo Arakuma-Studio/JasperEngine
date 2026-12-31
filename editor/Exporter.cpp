@@ -5728,6 +5728,7 @@ void editor::Exporter::reportUnshippedShaders() {
     if (!places.empty())
         text += " What scripts make or change with a variant that no scene, Build Settings > Shaders or the warm-up list names (" + places +
                 "): play those scenes in the editor and stop, and the build ships what Stop records in the warm-up list.";
+    text.pop_back();   // what shows a note ends it
     note(text);
 }
 
