@@ -27,8 +27,8 @@ namespace jasperengine::editor::shadercost {
 
 namespace {
 
-    // a scene still loading past this is counted as it is
-    constexpr double kLoadSeconds = 10.0;
+    // a scene still loading past this is counted as it is, and the list says so
+    constexpr double kLoadSeconds = 20.0;
     // builds and draws that never end (a pipeline the device refuses)
     constexpr double kCountSeconds = 120.0;
     constexpr int kLargestSide = 4096;
@@ -247,6 +247,7 @@ bool ShaderCoverageRun::advance() {
         drawn.push_back(std::move(entry));
     }
     result = frameShaders(project, scenes, drawn, static_cast<double>(width) * height);
+    if (!loaded) countedWhileLoading(result);
     return true;
 }
 

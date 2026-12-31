@@ -643,6 +643,8 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   blend 32), read back in passes of four shaders, so no overdraw saturates it.
 - **R37:** a frame takes a few editor frames: its counting variants are compiled first, and shaders that do not
   fit in one frame's uniform buffer are counted in the next.
+- **R38:** a scene that is still loading after 20 seconds is counted as it is: a shader that frame did not draw
+  is unknown, not zero, and the answer says so.
 - **R39:** the cost is the fragment shader's. Vertex work is not in the priority, as its count is not in the
   frame's pixels.
 - **R40:** the project scope lists every open scene's shaders and the project's own, by cycles: scenes that

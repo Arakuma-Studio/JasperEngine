@@ -93,6 +93,20 @@ TEST(ShaderFrameCost, SortsByPixelsTimesCyclesAndNamesTheUnknown) {
     EXPECT_EQ(frameShareText(cost, cost.rows[5], targets.shaders[cost.rows[5].shader]), "not on screen");
 }
 
+// a scene that had not finished loading: what the frame did not draw may only be late
+TEST(ShaderFrameCost, CountedWhileLoading) {
+    ShaderTargets targets;
+    ShaderCostReport report;
+    makeFrame({{"floor", 1000.0, 1.0}, {"late", 0.0, 90.0}}, 1000.0, targets, report);
+    countedWhileLoading(targets);
+    const FrameCost cost = frameCost(targets, report);
+    EXPECT_EQ(cost.unknown, 1u);
+    EXPECT_DOUBLE_EQ(*cost.rows[0].share, 1.0);
+    EXPECT_FALSE(cost.rows[1].share) << "not zero";
+    EXPECT_EQ(targets.shaders[1].uncounted, "the scene was still loading");
+    EXPECT_EQ(targets.unlisted.size(), 1u) << "the list says so";
+}
+
 TEST(ShaderFrameCost, AnotherGpu) {
     ShaderTargets targets;
     ShaderCostReport report;
