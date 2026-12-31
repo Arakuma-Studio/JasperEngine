@@ -1209,6 +1209,28 @@ TEST(TextureCookReport, AnAndroidBuildInAstcAloneSaysWhatOtherDevicesGet) {
     EXPECT_NE(TextureCookReport::astcOnlyNote(rows).find("2 textures ship in ASTC alone (2.0 MB)"), std::string::npos) << TextureCookReport::astcOnlyNote(rows);
 }
 
+TEST(TextureCookReport, AWebBuildThatCutsColoursSaysSo) {
+    const auto row = [](const char* path, TextureImportType type, TextureFamily family, const char* format) {
+        TextureReportRow made;
+        made.path = path;
+        made.type = type;
+        made.families[family].status = TextureCookStatus::Cooked;
+        made.families[family].record.format = format;
+        return made;
+    };
+    // nothing the fallback reaches: a normal map, a mask, an uncompressed cook, another family's
+    std::vector<TextureReportRow> rows = {row("rock_n.png", TextureImportType::Normal, TextureFamily::Web, "UASTC"),
+                                          row("mask.png", TextureImportType::SingleChannel, TextureFamily::Web, "ETC1S"),
+                                          row("pixel.png", TextureImportType::Sprite, TextureFamily::Web, "RGBA8"),
+                                          row("rock.png", TextureImportType::Default, TextureFamily::Desktop, "BC7")};
+    EXPECT_EQ(TextureCookReport::webLowMemoryNote(rows), "");
+
+    rows.push_back(row("sky.png", TextureImportType::Default, TextureFamily::Web, "ETC1S"));
+    EXPECT_NE(TextureCookReport::webLowMemoryNote(rows).find("draws 1 texture in 16-bit colour"), std::string::npos) << TextureCookReport::webLowMemoryNote(rows);
+    rows.push_back(row("hero.png", TextureImportType::Sprite, TextureFamily::Web, "UASTC"));
+    EXPECT_NE(TextureCookReport::webLowMemoryNote(rows).find("draws 2 textures in 16-bit colour"), std::string::npos) << TextureCookReport::webLowMemoryNote(rows);
+}
+
 // #1060: a texture copied into assets/ (scp) was read while it was still being written: the cook
 // of the half file failed, and the queue kept it Failed although the file was whole a moment
 // later. A cook that fails on a file that changed since it read it goes again by itself. With no

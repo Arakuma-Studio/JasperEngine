@@ -8906,6 +8906,10 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         facade().refreshTrustedRoots();
         // T3 R51: a new project starts on the recommended tiers
         facade().settings().applyNewProjectTerrainDefaults();
+        // and draws its textures in full colour on the web: only the project cuts them to 16 bits
+        TextureProjectSettings newTextures = facade().settings().getTextureSettings();
+        newTextures.lowMemoryFallback = TextureProjectSettings::newProjectLowMemoryFallback;
+        facade().settings().setTextureSettings(newTextures);
         // PlayerPrefs are the project's (.jasperengine/user/rundata): read from the new one
         UserSettingsStore::instance().unload();
         // and the SaveGame slots (rundata/saves): the store flushes and opens the new folder

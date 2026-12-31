@@ -4549,6 +4549,10 @@ bool editor::Exporter::cookTextures() {
         this->result.fallbacks.push_back({"texture_format", from, to, std::to_string(count) + " texture(s) for " + textureFamilyLabel(family) +
                                           " are not a multiple of 4 (first: " + first + ")"});
     }
+    if (std::find(platforms.begin(), platforms.end(), "web") != platforms.end() && settings->settings().getTextureSettings().lowMemoryFallback[2]) {
+        const std::string text = TextureCookReport::webLowMemoryNote(result.rows);
+        if (!text.empty()) note(text);
+    }
     cookedTextureSources = result.cookedSources;
     // T3 R16: the layer sources the array slices replace
     cookedTextureSources.insert(droppedTerrainSources.begin(), droppedTerrainSources.end());

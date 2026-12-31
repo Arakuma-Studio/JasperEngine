@@ -2463,7 +2463,8 @@ std::vector<Setting> mcpSettingsTable() {
                                    return true;
                                });
                 textureSetting("texture.low_memory_fallback." + group, "bool",
-                               "RGB565 / RGBA4444 instead of RGBA8 when a " + group + " GL device samples none of a texture's formats.",
+                               "Colour textures on a " + group + " GL device that supports none of their compressed formats: true 16-bit "
+                               "(RGB565 / RGBA4444, colour bands), false full colour (RGBA8, twice the memory).",
                                [g](const TextureProjectSettings& t) { return Json((bool)t.lowMemoryFallback[g]); },
                                [g](TextureProjectSettings& t, const Json& v, std::string& e) {
                                    bool b;
