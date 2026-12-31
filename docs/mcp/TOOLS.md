@@ -1596,7 +1596,7 @@ Let the game run `seconds` (wall clock), `game_seconds`, `frames` (steps a pause
 
 Group: `editor_ux` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Read (no args) or set the Game view toolbar (no undo): aspect (project = canvas size), resolution (game and screenshots render at it), simulated device, language (editor only), input scheme at Play start. Options: jasper://docs/ui.
+Read (no args) or set the Game view toolbar (no undo): aspect (project = canvas size), resolution (game and screenshots use it), simulated device, language (editor only), input scheme at Play start. Options: jasper://docs/ui.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

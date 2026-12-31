@@ -3142,7 +3142,7 @@ void registerViewTools(McpRegistry& registry) {
         tool.title = "Configure Game View";
         tool.description =
             "Read (no args) or set the Game view toolbar (no undo): aspect (project = canvas size), resolution "
-            "(game and screenshots render at it), simulated device, language (editor only), "
+            "(game and screenshots use it), simulated device, language (editor only), "
             "input scheme at Play start. Options: jasper://docs/ui.";
         tool.inputSchema = object({
             {"aspect", stringEnum("", {"free", "project", "21:9", "20:9", "16:9", "16:10", "4:3", "9:16", "9:20"})},
