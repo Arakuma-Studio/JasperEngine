@@ -638,6 +638,8 @@ namespace jasperengine::editor {
         bool swapStagingIntoPlace();
         void discardStaging();
         void warn(const std::string& code, const std::string& message);
+        // for the build's report and the Console; a build script that stops on warnings does not stop on it
+        void note(const std::string& message);
         // W-SCRIPT-SHADER-VARIANTS: a compiled game or a source export without the runtime shader
         // compiler, whose scripts can make objects drawn with variants it may not carry
         void warnScriptShaderVariants();
@@ -671,6 +673,8 @@ namespace jasperengine::editor {
         fs::path getExportProjectRoot() const;
         // Canonical directory copyAssets() reads from
         fs::path getAssetsSourceDir() const;
+        // The project's folder as walkTree()'s entries are below it (links resolved, the long form on Windows)
+        fs::path walkedProjectRoot() const;
         static bool shouldSkipExportSupportFile(const fs::path& relativePath);
         static bool isCppHeaderFile(const fs::path& path);
         static bool isCppSourceFile(const fs::path& path);
@@ -764,6 +768,10 @@ namespace jasperengine::editor {
         // Test hook (JASPER_TEST_EXPORT_HOLD=<path>): waits before the scenes are read while <path> exists
         void holdForTest();
         bool loadAndCookAllScenes();
+        // UI that is on the project's canvas and not on a 20:9, 16:9 or 4:3 screen (util/ScreenShapes.h):
+        // one line per scene, W-UI-SCREEN-SHAPES where the target's
+        // players will meet it and a note elsewhere. Main thread, the scenes loaded
+        void warnScreenShapes();
         // its first step: returns once `waiting` (reloads waiting for their model cook) is 0, or on cancel
         void waitForModelCooks(const std::function<int()>& waiting);
         bool waitForAssetIdentities();
@@ -814,7 +822,9 @@ namespace jasperengine::editor {
         using TreeVisitor = std::function<TreeStep(const fs::directory_entry& entry, const fs::path& relPath, bool isDirectory, const fs::path& real)>;
         // A tree as the editor reaches it (S68 R1, R2): each folder listed, a link of any kind entered
         // as a folder under its own name, so relPath (never canonicalized) is the path a scene or
-        // script reads the file by; real is where the entry is on disk. A link to a folder that holds
+        // script reads the file by; real is where the entry is on disk. entry's path is for the file
+        // system: on Windows the long form (exportfiles::longPath), which is below the long form of a
+        // folder only and opens no name with a '/' in it. A link to a folder that holds
         // it (it would hold itself) is left out with a warning. ec: the root could not be listed.
         // A folder that cannot be read for permission is left out with W-UNREADABLE-FOLDER; any other
         // listing error stops the walk, ec set and the folder in treeListFailure.
@@ -834,11 +844,6 @@ namespace jasperengine::editor {
         // S98 REQ-9, REQ-12: the plan on the main thread, then the FBX files it ships imported
         // (their linked textures ship with them); fails naming an FBX that cannot be imported
         bool planAssetStripping();
-        // A Terrain World whose tiles the target's runtime refuses fails the export when a shipped scene
-        // or prefab uses it; one nothing uses, or a source export's, is warned about
-        bool checkTerrainWorldTileSize(const fs::path& folder, const std::string& assetsRelative);
-        // whether a cooked scene or prefab of this build names an asset
-        bool cookedContentNames(const std::string& assetsRelative) const;
         // W-ASSET-NAME-SPELLING: what the cooked scenes, scripts and documents name in the wrong letter case
         void warnAssetNameSpelling();
         // whether the plan leaves a project-relative file out (recorded once, with its bytes)

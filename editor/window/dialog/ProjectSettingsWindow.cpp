@@ -113,8 +113,8 @@
 
 namespace jasperengine::editor {
 
-static const char* scalingModeNames[] = { "Fit Width", "Fit Height", "Letterbox", "Crop", "Stretch", "Native", "Integer (Letterbox)", "Integer (Expand)" };
-static const Scaling scalingModeValues[] = { Scaling::FITWIDTH, Scaling::FITHEIGHT, Scaling::LETTERBOX, Scaling::CROP, Scaling::STRETCH, Scaling::NATIVE,
+static const char* scalingModeNames[] = { "Fit Width", "Fit Height", "Expand", "Letterbox", "Crop", "Stretch", "Native", "Integer (Letterbox)", "Integer (Expand)" };
+static const Scaling scalingModeValues[] = { Scaling::FITWIDTH, Scaling::FITHEIGHT, Scaling::EXPAND, Scaling::LETTERBOX, Scaling::CROP, Scaling::STRETCH, Scaling::NATIVE,
                                              Scaling::INTEGER, Scaling::INTEGER_EXPAND };
 static const int scalingModeCount = sizeof(scalingModeValues) / sizeof(scalingModeValues[0]);
 
@@ -1017,6 +1017,7 @@ static void drawScalingPreview(Scaling mode, int canvasWidth, int canvasHeight) 
         case Scaling::FITHEIGHT:
             scaleX = scaleY = vh / baseH;
             break;
+        case Scaling::EXPAND:
         case Scaling::LETTERBOX: {
             float s = (vw / baseW < vh / baseH) ? vw / baseW : vh / baseH;
             scaleX = scaleY = s;
@@ -1241,6 +1242,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_allowedOrientations = presentation.allowedOrientations;
     m_keepScreenOn = presentation.keepScreenOn;
     m_pauseOnFocusLoss = presentation.pauseOnFocusLoss;
+    m_runInBackground = presentation.runInBackground;
     m_targetFrameRate = presentation.targetFrameRate;
 
     const ApplicationSettings& application = project->settings().getApplicationSettings();
@@ -2394,6 +2396,16 @@ void ProjectSettingsWindow::drawPresentationSettings() {
             "changes no time scale.");
     }
 
+    if (settingsui::beginRow("player.run_in_background")) {
+        if (projectBeginSettingsRow("Run In Background", m_runInBackground != defaults.runInBackground)) {
+            m_runInBackground = defaults.runInBackground;
+        }
+        ImGui::Checkbox("##RunInBackground", &m_runInBackground);
+        endSettingsRow("Windows, Linux and macOS: the game keeps running while its window is out of focus, minimized or hidden "
+            "(Engine.runInBackground). Off: it pauses there, sound included, as games on phones and the web always do. In Play, "
+            "try it with the Game view's App State menu: the editor's own focus does not pause the game.");
+    }
+
     if (settingsui::beginRow("player.target_frame_rate")) {
         if (projectBeginSettingsRow("Target Frame Rate", m_targetFrameRate != defaults.targetFrameRate)) {
             m_targetFrameRate = defaults.targetFrameRate;
@@ -2420,7 +2432,10 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
         }
 
         if (settingsui::beginRow("graphics.scaling_mode")) {
-            drawComboSetting("Scaling Mode", "##ScalingMode", scalingModeNames, scalingModeCount, m_scalingModeIndex, findScalingIndex(ProjectSettings::defaultScalingMode));
+            drawComboSetting("Scaling Mode", "##ScalingMode", scalingModeNames, scalingModeCount, m_scalingModeIndex, findScalingIndex(ProjectSettings::defaultScalingMode),
+                             "The part of the canvas a screen of another shape shows. Fit Width and Fit Height keep one side: a wider screen cuts a Fit "
+                             "Width canvas. Expand keeps all of it and adds room on the longer side: anchor a button to the "
+                             "screen's edge to keep it there. Letterbox keeps all of it with bars.");
             ImGui::Spacing();
             drawScalingPreview(scalingModeValues[m_scalingModeIndex], m_canvasWidth, m_canvasHeight);
         }
@@ -7496,6 +7511,7 @@ bool ProjectSettingsWindow::applySettings() {
     presentation.allowedOrientations = m_allowedOrientations ? m_allowedOrientations : PresentationSettings{}.allowedOrientations;
     presentation.keepScreenOn = m_keepScreenOn;
     presentation.pauseOnFocusLoss = m_pauseOnFocusLoss;
+    presentation.runInBackground = m_runInBackground;
     presentation.targetFrameRate = m_targetFrameRate <= 0 ? -1 : std::min(m_targetFrameRate, 1000);
 
     ApplicationSettings& application = m_project->settings().getApplicationSettings();

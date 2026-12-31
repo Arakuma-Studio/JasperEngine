@@ -6,6 +6,7 @@
 #include "McpTools.h"
 #include "component/PrefabComponent.h"
 #include "component/Transform.h"
+#include "camera/FieldOfView.h"
 #include "component/CameraComponent.h"
 #include "component/RectTransformComponent.h"
 #include "component/TextComponent.h"
@@ -302,7 +303,7 @@ std::string textMeshReadabilityNext(SceneProject* sp, Entity entity) {
     // a capital letter is about 0.7 of the font size (ascender to descender)
     const float capital = 0.7f * effectiveFontSize(*text) * metresPerUnit;
     const float distance = (eye->worldPosition - transform->worldPosition).length();
-    const float viewHeight = view->type == CameraType::CAMERA_PERSPECTIVE ? 2.0f * distance * std::tan(view->yfov * 0.5f)
+    const float viewHeight = view->type == CameraType::CAMERA_PERSPECTIVE ? 2.0f * distance * std::tan(viewVerticalFov(*view) * 0.5f)
                                                                            : std::abs(view->topClip - view->bottomClip);
     if (viewHeight <= 0.0f) return "";
     const float pixels = capital / viewHeight * static_cast<float>(Engine::getCanvasHeight());

@@ -1681,6 +1681,7 @@ set(JASPERENGINE_SRCS
     core/animation/AvatarMaskWeights.cpp
     core/animation/UpstreamAnimFormats.cpp
     core/camera/CameraShake.cpp
+    core/camera/FieldOfView.cpp
     core/camera/ShakeInstance.cpp
     core/camera/ShakePreset.cpp
     core/camera/ShakePresets.cpp

@@ -177,6 +177,52 @@ TEST(SchedulerTest, RepeatNoBurstAfterStall) {
     EXPECT_EQ(runs, 2);
 }
 
+// A device at 20 or 30 fps calls a timer as often as one at 60: the calls that fell inside a frame
+// were lost (0.02 s: 50 calls a second at 60 fps, 30 at 30, 20 at 20)
+TEST(SchedulerTest, ARepeatKeepsItsRateAtLowFrameRates) {
+    auto callsIn10Seconds = [](double period, double fps, TimerOpts opts = {}) {
+        Scheduler scheduler("test");
+        int runs = 0;
+        scheduler.every(period, [&]() { runs++; }, TimeDomain::Game, opts);
+        for (int i = 0; i < (int)(10.0 * fps); i++) {
+            scheduler.advance(TimeDomain::Game, 1.0 / fps);
+            scheduler.process(TimeDomain::Game);
+        }
+        return runs;
+    };
+    for (double fps : {10.0, 20.0, 30.0, 45.0, 60.0, 120.0, 144.0}) {
+        EXPECT_NEAR(callsIn10Seconds(0.02, fps), 500, 1) << fps << " fps";
+        EXPECT_NEAR(callsIn10Seconds(0.05, fps), 200, 1) << fps << " fps";
+    }
+    // under a frame of 60 fps: once a frame there, and as often on a slower device
+    for (double fps : {10.0, 20.0, 30.0, 45.0, 60.0}) EXPECT_NEAR(callsIn10Seconds(0.0001, fps), 600, 1) << fps << " fps";
+    EXPECT_EQ(callsIn10Seconds(0.0001, 120.0), 1200);
+    TimerOpts once;
+    once.catchUp = false;
+    EXPECT_EQ(callsIn10Seconds(0.02, 20.0, once), 200) << "one call a frame on request";
+    TimerOpts all;
+    all.catchUp = true;
+    EXPECT_NEAR(callsIn10Seconds(0.01, 60.0, all), 1000, 1);
+}
+
+TEST(SchedulerTest, ARepeatKeepsItsCountAndStopsInACatchUp) {
+    Scheduler scheduler("test");
+    int counted = 0, cancelled = 0;
+    TimerOpts opts;
+    opts.count = 3;
+    scheduler.every(0.05, [&]() { counted++; }, TimeDomain::Game, opts);
+    TimerHandle handle;
+    handle = scheduler.every(0.05, [&]() {
+        if (++cancelled == 2) handle.cancel();
+    }, TimeDomain::Game);
+    for (int i = 0; i < 4; i++) {
+        scheduler.advance(TimeDomain::Game, 0.2);
+        scheduler.process(TimeDomain::Game);
+    }
+    EXPECT_EQ(counted, 3);
+    EXPECT_EQ(cancelled, 2);
+}
+
 TEST(SchedulerTest, CatchUpCapped8) {
     Scheduler scheduler("test");
     int runs = 0;

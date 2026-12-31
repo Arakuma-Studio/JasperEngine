@@ -82,6 +82,7 @@ public final class JasperPlatform {
 		// a PowerManager.OnThermalStatusChangedListener (API 29), and the PowerManager it was added to
 		PowerManager power;
 		Object thermal;
+		JasperGamepads gamepads;
 	}
 
 	// after a display change the rotation is read every ROTATION_REREAD_MS for ROTATION_REREADS
@@ -183,6 +184,7 @@ public final class JasperPlatform {
 				Log.w(TAG, "thermal listener: " + e);
 			}
 		}
+		own.gamepads = new JasperGamepads(activity);
 		final View content = activity.findViewById(android.R.id.content);
 		if (content != null) {
 			own.content = content;
@@ -275,6 +277,7 @@ public final class JasperPlatform {
 	public static void onDestroy(Activity activity) {
 		Listeners own = listeners.remove(activity);
 		if (own == null) return;
+		own.gamepads.release();
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Thermal.unregister(own);
 		if (own.content != null && own.safeArea != null) {
 			own.content.removeOnLayoutChangeListener(own.safeArea);

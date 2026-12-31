@@ -702,6 +702,7 @@ namespace jasperengine::editor{
         void requestProjectChange(std::function<void()> change) override;
         void playStarting(uint32_t sceneId) override;
         void applyPlayViewSize() override;
+        DeviceSimulation getDeviceSimulation() const override;
 
         void handleExternalDrop(const std::vector<std::string>& paths);
         void handleExternalDragEnter();

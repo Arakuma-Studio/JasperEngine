@@ -18,6 +18,7 @@
 #include "htmlui/anim/AnimTimer.h"
 #include "util/FunctionSubscribe.h"
 #include "util/CrashHook.h"
+#include "util/Scheduler.h"
 #include "pixelart/HitStop.h"
 
 #include "lua.hpp"
@@ -149,6 +150,8 @@ namespace {
         uint64_t endFrames = 0;     // end-of-frame phases begun
         double scaledClock = 0.0;   // game seconds of the frames run
         double unscaledClock = 0.0; // unscaled seconds of the frames run
+        RepeatPace scaledPace;      // how many missed calls a repeating timer makes up this frame
+        RepeatPace unscaledPace;
         bool frameActive = false;   // beginFrame ran, the end-of-frame phase has not
         bool inPhase = false;
         int depth = 0;              // phases, resumes and stops on the C stack: records stay put
@@ -1071,20 +1074,29 @@ namespace {
         return 1;
     }
 
+    // How many calls a due timer makes now, for the intervals that ended since its last one
+    // (RepeatPace). Those it does not make are skipped here, so it keeps its phase.
+    int takeDueCalls(TimerRecord& timer){
+        if (!(timer.interval > 0.0)) return 1;
+        const double late = std::max(0.0, clockOf(timer.unscaled) + EPSILON - timer.due);
+        const uint64_t elapsed = (uint64_t)std::floor(late / timer.interval) + 1;
+        const int calls = (timer.unscaled ? S().unscaledPace : S().scaledPace).runs(timer.interval, elapsed);
+        timer.due += (double)(elapsed - (uint64_t)calls) * timer.interval;
+        return calls;
+    }
+
     // Calls the timer `id`'s callback once (in the update phase)
     void fireTimer(TaskId id){
         TimerRecord* timer = findTimer(id);
         if (!timer || timer->ended) return;
         std::optional<pixelart::HitStop::ScriptScope> ownerScope;
         enterOwnerScope(ownerScope, timer->scene, timer->sceneLife, timer->entity);
-        const double now = clockOf(timer->unscaled);
         // the schedule moves on before the callback (it may cancel the timer or start others)
         bool last = false;
         if (timer->interval > 0.0){
             if (timer->remaining > 0) timer->remaining--;
             last = timer->remaining == 0;
             timer->due += timer->interval;
-            if (timer->due <= now + EPSILON) timer->due = now + timer->interval;
         }else{
             last = true;
         }
@@ -1706,6 +1718,9 @@ void ScriptScheduler::beginFrame(double scaledDelta, double unscaledDelta){
     s.frame++;
     s.scaledClock += scaledDelta;
     s.unscaledClock += unscaledDelta;
+    const bool stalled = unscaledDelta > RepeatPace::STALL_SECONDS;
+    s.scaledPace.advance(scaledDelta, stalled);
+    s.unscaledPace.advance(unscaledDelta, stalled);
     s.frameActive = true;
     if (pixelart::HitStop::isFrameActive())
         applyHitStopToClocks(scaledDelta);
@@ -1743,13 +1758,15 @@ void ScriptScheduler::updatePhase(){
     s.depth++;
     const uint64_t frame = s.frame;
 
-    // 1) timers due, in creation order, each at most once
+    // 1) timers due, in creation order, a repeating one for each interval that ended (takeDueCalls)
     const size_t timerCount = s.timers.size();
     for (size_t i = 0; i < timerCount; i++){
-        const TimerRecord& timer = s.timers[i];
+        TimerRecord& timer = s.timers[i];
         if (timer.ended || timer.firstFrame > frame) continue;
         if (timer.due > clockOf(timer.unscaled) + EPSILON) continue;
-        fireTimer(timer.id);
+        const TaskId id = timer.id;
+        // (one that ended or was cancelled in a call does nothing)
+        for (int calls = takeDueCalls(timer); calls > 0; calls--) fireTimer(id);
     }
 
     // 2) coroutines whose wait is over, in creation order (those made in this phase wait)
