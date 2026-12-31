@@ -1,0 +1,165 @@
+// (c) Eduardo Doria and contributors
+// SPDX-License-Identifier: MIT
+
+// The target GPUs of a project (docs/specs/S108-shader-cost.md R14-R18, AC9): the defaults without a key, the list's
+// rules, the names a phone gives its GPU, project.yaml, and each edit one undo step.
+
+#include "shadercost/ShaderCostSettings.h"
+
+#include "Project.h"
+#include "TempDir.h"
+#include "command/CommandHistory.h"
+#include "command/type/ProjectSettingsValuesCmd.h"
+#include "project/ProjectSettings.h"
+#include "settings/SettingsRegistry.h"
+
+#include "yaml-cpp/yaml.h"
+
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace ShaderCostSettingsTest_cpp {
+
+using namespace jasperengine::editor;
+using namespace jasperengine::editor::shadercost;
+using nlohmann::json;
+
+namespace {
+
+    const char* const kKey = "quality.shader_cost.gpus";
+
+    std::vector<std::string> allCores() {
+        return knownCores({});
+    }
+
+    std::string refusal(const json& value, const std::vector<TargetGpu>& current = {}) {
+        std::vector<TargetGpu> gpus;
+        std::string error;
+        EXPECT_FALSE(fromJson(value, allCores(), current, gpus, error)) << value;
+        return error;
+    }
+
+    // one edit of Project Settings or set_project_settings
+    bool edit(Project& project, const json& value) {
+        auto* command = new ProjectSettingsValuesCmd(&project, {{kKey, value}}, "Edit");
+        command->setNoMerge();
+        return project.getProjectCommandHistory()->addCommand(command);
+    }
+
+    std::unique_ptr<Project> openProject(const jasperengine::test::TempDir& dir, const std::string& extra = "") {
+        std::filesystem::create_directories(dir.path() / "assets");
+        dir.write("project.yaml", "name: cost\nassetsDir: assets\n" + extra);
+        auto project = std::make_unique<Project>();
+        project->setSkipProjectLock(true);
+        EXPECT_TRUE(project->loadProject(dir.path(), false));
+        return project;
+    }
+
+}
+
+TEST(ShaderCostSettings, NamesOfPhonesBecomeCores) {
+    const std::vector<std::string> cores = allCores();
+    const std::vector<std::pair<const char*, const char*>> names = {
+        {"Mali-G57", "Mali-G57"}, {"mali-g57", "Mali-G57"}, {"Mali-G57 MC2", "Mali-G57"}, {"G57", "Mali-G57"},
+        {"Mali-G715-Immortalis MC11", "Immortalis-G715"}, {"Immortalis-G715 MC10", "Immortalis-G715"}, {"Mali-G715 MC7", "Mali-G715"},
+        {"ARM Mali-G78 MP14", "Mali-G78"}, {"Mali-G78AE", "Mali-G78AE"}, {"mali g1", "Mali G1"}, {"Mali-G1-Ultra MC12", "Mali G1"},
+        // the only core of its number: the word Immortalis is not needed
+        {"Mali-G925 MC12", "Immortalis-G925"},
+        {"Adreno (TM) 740", ""}, {"Mali-G59", ""}, {"Mali-T880", ""}, {"Mali-G57 --vulkan", ""}, {"", ""}, {"-D X=1", ""}};
+    for (const auto& [name, core] : names) EXPECT_EQ(coreFromName(name, cores), core) << name;
+    // a core newer than this editor: malioc's own list has it
+    EXPECT_EQ(coreFromName("mali-g9999 mc4", {"Mali-G9999"}), "Mali-G9999");
+    EXPECT_EQ(coreGeneration("Mali-G9999"), "Newer");
+    EXPECT_EQ(coreGeneration("Mali-G57"), "Valhall");
+    EXPECT_EQ(closestCores("Mali-G59", cores, 1), std::vector<std::string>{"Mali-G57"});
+}
+
+TEST(ShaderCostSettings, ListRules) {
+    std::vector<TargetGpu> gpus;
+    std::string error;
+    ASSERT_TRUE(fromJson(json::parse(R"(["mali-g57 MC2", {"core": "Mali-G715-Immortalis MC11"}])"), allCores(), {}, gpus, error)) << error;
+    EXPECT_EQ(gpus, (std::vector<TargetGpu>{{"Mali-G57", true}, {"Immortalis-G715", false}})) << "the first is the main one unless another says so";
+    ASSERT_TRUE(fromJson(json::parse(R"([{"core": "Mali-G52"}, {"core": "Mali-G57", "main": true}])"), allCores(), {}, gpus, error)) << error;
+    EXPECT_EQ(mainGpu(gpus), "Mali-G57");
+    std::vector<TargetGpu> again;
+    ASSERT_TRUE(fromJson(toJson(gpus), allCores(), {}, again, error)) << error;
+    EXPECT_EQ(again, gpus);
+
+    EXPECT_NE(refusal(json::array()).find("1 to 8"), std::string::npos);
+    json nine = json::array();
+    for (size_t i = 0; i < 9; i++) nine.push_back(builtinCores()[i].name);
+    EXPECT_NE(refusal(nine).find("1 to 8"), std::string::npos);
+    EXPECT_NE(refusal(json::parse(R"([{"core":"Mali-G57","main":true},{"core":"Mali-G52","main":true}])")).find("main"), std::string::npos);
+    const std::string twice = refusal(json::parse(R"(["Mali-G57", "mali-g57 mc2"])"));
+    EXPECT_NE(twice.find("Mali-G57 is listed twice"), std::string::npos) << twice;
+    const std::string unknown = refusal(json::parse(R"(["Mali-G59"])"));
+    EXPECT_NE(unknown.find("Mali-G57"), std::string::npos) << "the closest is named: " << unknown;
+    EXPECT_NE(refusal(json::parse(R"([{"core":"Mali-G57","max_cycles":3}])")).find("max_cycles"), std::string::npos);
+    // a core malioc dropped stays where the project had it
+    ASSERT_TRUE(fromJson(json::parse(R"(["Mali-G0", "Mali-G57"])"), allCores(), {{"Mali-G0", true}}, gpus, error)) << error;
+    EXPECT_EQ(gpus.front().core, "Mali-G0");
+}
+
+TEST(ShaderCostSettings, ProjectFollowsTheDefaultsUntilEdited) {
+    jasperengine::test::TempDir dir;
+    std::unique_ptr<Project> project = openProject(dir);
+    ASSERT_TRUE(project->saveProjectFile());
+    const std::string saved = dir.read("project.yaml");
+    ASSERT_EQ(saved.find("shaderCost"), std::string::npos) << "an old project stays as it was";
+    EXPECT_TRUE(project->settings().getShaderCostGpus().empty());
+    EXPECT_EQ(mainGpu(effectiveTargetGpus(project->settings().getShaderCostGpus())), "Mali-G57");
+
+    SettingsContext context;
+    context.projectPtr = project.get();
+    const SettingRow* row = SettingsRegistry::get().find(kKey);
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->page, "Quality");
+    EXPECT_EQ(row->section, "Shader Cost");
+    EXPECT_EQ(row->get(context), toJson(defaultTargetGpus())) << "what is in effect, not an empty list";
+
+    ASSERT_TRUE(edit(*project, json::parse(R"(["Mali-G52", {"core": "mali g1", "main": true}])")));
+    const std::vector<TargetGpu> chosen = {{"Mali-G52", false}, {"Mali G1", true}};
+    EXPECT_EQ(project->settings().getShaderCostGpus(), chosen);
+    EXPECT_NE(dir.read("project.yaml").find("{core: Mali G1, main: true}"), std::string::npos) << dir.read("project.yaml");
+    {
+        Project reopened;
+        reopened.setSkipProjectLock(true);
+        ASSERT_TRUE(reopened.loadProject(dir.path(), false));
+        EXPECT_EQ(reopened.settings().getShaderCostGpus(), chosen);
+    }
+    EXPECT_FALSE(edit(*project, json::parse(R"(["Mali-G59"])"))) << "refused: nothing changes";
+    EXPECT_EQ(project->settings().getShaderCostGpus(), chosen);
+
+    // Reset to Defaults removes the key, and each edit is one step
+    ASSERT_TRUE(edit(*project, nullptr));
+    EXPECT_EQ(dir.read("project.yaml"), saved);
+    ASSERT_TRUE(project->getProjectCommandHistory()->undo());
+    EXPECT_EQ(project->settings().getShaderCostGpus(), chosen);
+    ASSERT_TRUE(project->getProjectCommandHistory()->undo());
+    EXPECT_EQ(dir.read("project.yaml"), saved) << "undone byte for byte";
+}
+
+TEST(ShaderCostSettings, UnsupportedCoreIsKept) {
+    jasperengine::test::TempDir dir;
+    std::unique_ptr<Project> project = openProject(dir, "shaderCost:\n  gpus:\n    - {core: Mali-G0, main: true}\n    - {core: Mali-G57}\n");
+    const std::vector<TargetGpu> stored = {{"Mali-G0", true}, {"Mali-G57", false}};
+    EXPECT_EQ(project->settings().getShaderCostGpus(), stored);
+    ASSERT_TRUE(edit(*project, json::parse(R"(["Mali-G57"])")));
+    ASSERT_TRUE(project->getProjectCommandHistory()->undo()) << "an undo brings back a core malioc does not know";
+    EXPECT_EQ(project->settings().getShaderCostGpus(), stored);
+}
+
+TEST(ShaderCostSettings, DamagedKeyMeansTheDefaults) {
+    EXPECT_TRUE(decodeShaderCostSettings(YAML::Load("gpus: 3")).empty());
+    EXPECT_TRUE(decodeShaderCostSettings(YAML::Load("[]")).empty());
+    EXPECT_TRUE(decodeShaderCostSettings(YAML::Node()).empty());
+    // what can be read is: one main, no core twice
+    EXPECT_EQ(decodeShaderCostSettings(YAML::Load("gpus: [{core: Mali-G57}, 4, {main: true}, {core: Mali-G57}, {core: Mali-G52, main: nonsense}]")),
+              (std::vector<TargetGpu>{{"Mali-G57", true}, {"Mali-G52", false}}));
+}
+
+}
