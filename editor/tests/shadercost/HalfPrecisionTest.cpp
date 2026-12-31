@@ -111,11 +111,15 @@ TEST(HalfPrecision, EveryBackendTranslatesTheRounding) {
         const std::string& text = fragmentText(compiled);
         const char* bits = backend == ShaderBackend::D3D11 ? "asuint(" : backend == ShaderBackend::GLCore || backend == ShaderBackend::GLES3 ? "floatBitsToUint(" : "as_type<uint";
         // Vulkan takes the SPIR-V itself
-        if (backend != ShaderBackend::Vulkan) EXPECT_NE(text.find(bits), std::string::npos) << text;
+        if (backend != ShaderBackend::Vulkan) {
+            EXPECT_NE(text.find(bits), std::string::npos) << text;
+        }
         // GLSL 4.1 has no such function, HLSL neither
         EXPECT_EQ(text.find("packHalf2x16"), std::string::npos) << text;
         // Direct3D's own compiler takes it (Windows only)
-        if (backend == ShaderBackend::D3D11) EXPECT_NO_THROW(ShaderBuilder::compileHlslBytecode(compiled.data));
+        if (backend == ShaderBackend::D3D11) {
+            EXPECT_NO_THROW(ShaderBuilder::compileHlslBytecode(compiled.data));
+        }
     }
 }
 
