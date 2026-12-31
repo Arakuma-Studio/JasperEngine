@@ -8,8 +8,10 @@
 //   segv, abort, terminate, stack_overflow, worker_segv, fpe, pure_call
 //            crashes that way (debugCrash), after logging "last line before the crash"
 //   hook     sets a report hook that appends each report's id to DIR/hook-calls.txt and takes
-//            it (--decline: leaves it pending)
+//            it (--decline: leaves it pending; --anr: ANR reports too, and one more that Android's
+//            exit records give once the hook is set)
 //   session  exits cleanly (--abandon: exits without the clean shutdown, as a killed process)
+//            (--hold: first writes its process number to DIR/held.txt and waits for DIR/release.txt)
 //   list     writes DIR/reports.txt: "abnormal <0|1>", "last <id|->", then "<id> <kind> <handled>"
 //   where    writes the reports directory install resolved to DIR/where.txt (DIR may be relative)
 //   ring     logs 300 lines, writes the crash ring to DIR/ring.txt
@@ -34,7 +36,11 @@
 //
 // --journal configures a 16 KiB Gameplay Journal before the install and logs three entries
 // (test.one, test.two, test.three) before the mode runs.
+//
+// --runs N runs the mode as the Nth engine run of the process, as on Android when the activity is
+// made again: N - 1 runs that end cleanly, then the mode, each on a thread of its own.
 
+#include "diag/AnrReport.h"
 #include "diag/CrashHandler.h"
 #include "diag/detail/CrashState.h"
 #include "diag/HangWatchdog.h"
@@ -64,6 +70,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 #if defined(_WIN32)
 #include <windows.h>
 #else
@@ -215,7 +222,7 @@ namespace je_crash_test {
 
 using namespace je_crash_test;
 
-int main(int argc, char** argv) {
+static int run(int argc, char** argv) {
     const char* mode = argument(argc, argv, "--mode");
     const char* out = argument(argc, argv, "--out");
     if (!mode || !out) {
@@ -467,8 +474,25 @@ int main(int argc, char** argv) {
         diag::crash::setReportHook([root, decline](const diag::crash::ReportInfo& report) {
             appendLine(root / "hook-calls.txt", report.id + " " + report.kind);
             return !decline;
-        });
+        }, flag(argc, argv, "--anr"));
+        if (flag(argc, argv, "--anr")) {
+            diag::anr::beginCollecting();
+            diag::anr::Collector collector(root, {"jasperengine-crash-test", diag::crash::platformName(), diag::crash::buildId()});
+            diag::anr::ExitRecord record;
+            record.timestampMs = 1798624800000;   // 2026-12-30T10:00:00Z
+            record.pid = 4242;
+            record.reason = diag::anr::kReasonAnr;
+            if (collector.wants(record)) collector.store(record, "----- pid 4242 -----\n");
+            collector.finish();
+            diag::anr::collected();
+        }
     } else if (name == "session") {
+        if (flag(argc, argv, "--hold")) {
+            // (under a name nobody waits for until it is whole)
+            std::ofstream(root / "held.tmp", std::ios::binary) << io::currentProcessId();
+            std::filesystem::rename(root / "held.tmp", root / "held.txt");
+            while (!std::filesystem::exists(root / "release.txt")) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
         if (flag(argc, argv, "--abandon")) {
             Logger::shutdown();
             std::_Exit(3);
@@ -545,4 +569,21 @@ int main(int argc, char** argv) {
     diag::crash::shutdown();
     Logger::shutdown();
     return 0;
+}
+
+int main(int argc, char** argv) {
+    const char* runs = argument(argc, argv, "--runs");
+    if (!runs) return run(argc, argv);
+    const char* out = argument(argc, argv, "--out");
+    std::vector<std::string> clean = {argv[0], "--mode", "session", "--out", out ? out : ""};
+    if (flag(argc, argv, "--journal")) clean.push_back("--journal");
+    std::vector<char*> cleanArgv;
+    for (std::string& arg : clean) cleanArgv.push_back(arg.data());
+    int result = 0;
+    for (int i = 1; i < std::atoi(runs); i++) {
+        std::thread([&] { result = run(static_cast<int>(cleanArgv.size()), cleanArgv.data()); }).join();
+        if (result != 0) return result;
+    }
+    std::thread([&] { result = run(argc, argv); }).join();
+    return result;
 }

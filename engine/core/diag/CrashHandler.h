@@ -16,6 +16,8 @@
 //                                           handled        the notice was dismissed / the hook took it
 //   <root>/reports/<session>-user<N>/user.txt              a player's "Report a Problem" (UserReport.h):
 //                                           device.json, journal.txt, log-tail.txt, screenshot.jpg
+//   <root>/reports/<exit time>-<pid>-anr/anr.txt           Android: an ANR the system recorded (AnrReport.h):
+//                                           anr-trace.txt
 //   <root>/sessions/<pid>.json                             this session is running
 //
 // and then hands the crash on to whatever handled it before (debuggerd tombstones, sanitizers,
@@ -75,7 +77,7 @@ namespace jasperengine::diag::crash {
     // One report folder (a session that ended in a crash, a hang, or without saying why)
     struct ReportInfo {
         std::string id;                            // the folder name: <yyyymmddThhmmssZ>-<pid>
-        std::string kind;                          // crash, hang, abnormal_exit or user
+        std::string kind;                          // crash, hang, abnormal_exit, user or anr
         std::string reason;                        // "SIGSEGV (invalid memory access)", a hang's phase ...
         std::string time;                          // when it happened (UTC, ISO 8601)
         int64_t timeUnix = 0;
@@ -87,11 +89,12 @@ namespace jasperengine::diag::crash {
         std::string category;                      // a user report's category ("other", "gameplay" ...)
     };
 
-    // Once, on the main thread, as early as possible. Allocates the ring and prepares the
-    // session paths before arming the native fatal handlers (or the browser hooks on web).
+    // Once per engine run, on the main thread, as early as possible. Allocates the ring and prepares
+    // the session paths before arming the native fatal handlers (or the browser hooks on web). A run
+    // after a shutdown() in the same process goes on with the same handlers and session.
     JASPERENGINE_API bool install(const Config& config);
     JASPERENGINE_API bool isInstalled();
-    // A clean exit: the session marker goes (an unclean one leaves it for the next start)
+    // A run's clean end: the session marker goes (an unclean one leaves it for the next start)
     JASPERENGINE_API void shutdown();
 
     // The calling thread gets an alternate signal stack (POSIX) or a stack guarantee (Windows),
@@ -128,8 +131,10 @@ namespace jasperengine::diag::crash {
     JASPERENGINE_API std::vector<ReportInfo> listReports(size_t limit = 0);
     // The same for any folder of <yyyymmddThhmmssZ>-<pid> folders: a game's reports pulled from a device
     JASPERENGINE_API std::vector<ReportInfo> listReportsIn(const std::filesystem::path& reportsDir, size_t limit = 0);
-    // Reports of earlier sessions nobody handled yet, newest first
-    JASPERENGINE_API std::vector<ReportInfo> pendingReports();
+    // Reports of earlier sessions nobody handled yet, newest first. ANR reports (Android) only when
+    // asked for: they hold a system trace of every thread, and a hook written before them that uploads
+    // each report's files must not send it unasked
+    JASPERENGINE_API std::vector<ReportInfo> pendingReports(bool includeAnr = false);
     JASPERENGINE_API std::optional<ReportInfo> findReport(std::string_view id);
     // Writes `handled` into the report's folder; false for an unknown id
     JASPERENGINE_API bool markHandled(std::string_view id);
@@ -141,7 +146,10 @@ namespace jasperengine::diag::crash {
     // Called once per pending report, now for the ones already pending and at install for those
     // found later; true marks it handled. The engine does no network I/O: the hook decides.
     using ReportHook = std::function<bool(const ReportInfo&)>;
-    JASPERENGINE_API void setReportHook(ReportHook hook);
+    // includeAnr: ANR reports too (pendingReports)
+    JASPERENGINE_API void setReportHook(ReportHook hook, bool includeAnr = false);
+    // Main thread: offers the hook the reports found since the last time (anr::collected)
+    JASPERENGINE_API void deliverPendingReports();
 
     // Development builds and tests: crash on purpose. segv, abort, terminate, stack_overflow,
     // worker_segv, fpe, pure_call (Windows), hang (a 6 s main-thread sleep). False for an
@@ -188,12 +196,16 @@ namespace jasperengine::diag::crash {
 
     // The crash.txt header fields (also the hang reports')
     JASPERENGINE_API const std::string& buildId();
+    JASPERENGINE_API const std::string& product();
     JASPERENGINE_API const char* platformName();
 
     // Test seams (CrashTestMain, unit tests): retention over a root, the classification of a
     // session folder, the marker scan of a root without installing
     JASPERENGINE_API void pruneReports(const std::filesystem::path& reportsDir, size_t keep, uint64_t maxBytes,
                                        int keepUnhandledDays);
+    // The ANR reports without their anr.txt and those past the newest anr::kMaxReports go; pruneReports
+    // counts only the others. Not while one is being stored
+    JASPERENGINE_API void pruneAnrReports(const std::filesystem::path& reportsDir);
     JASPERENGINE_API std::optional<ReportInfo> readReport(const std::filesystem::path& folder);
 
 }

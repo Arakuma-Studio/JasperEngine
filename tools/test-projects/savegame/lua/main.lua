@@ -29,6 +29,11 @@ if SaveGame.exists("slot1") then
     local data, info = SaveGame.read("slot1")
     if data and data.pos.z == 2 and data.items[5] == "b" and math.type(data.gold) == "integer" then
         Log.print("savegame: read ok gen " .. info.generation)
+        -- on the web the generation is the time of the write (saved-data.md)
+        if math.type(info.generation) == "integer" and info.generation < 2^53 and math.abs(info.generation // 1000000 - info.savedAt) < 2
+           and SaveGame.getBackups("slot1")[1].generation == info.generation then
+            Log.print("savegame: the generation is its time")
+        end
     else
         Log.print("savegame: read failed (" .. tostring(info and info.message) .. ")")
     end

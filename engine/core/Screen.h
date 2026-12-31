@@ -130,6 +130,9 @@ namespace jasperengine {
 
         // dots per inch, 0 when unknown
         static float getDpi();
+        // the screen pixels of one logical unit: the system's display scaling (1 = 100%), a phone's
+        // density (Android dp, iOS points), the canvas pixels of a CSS pixel
+        static float getUIScale();
         // Hz
         static float getRefreshRate();
         // Unity's Screen.width / height: the pixels of the view the engine draws into

@@ -19,7 +19,7 @@ prints the cdb / Visual Studio steps for its crash.dmp instead.
                                          [--since ISO date] [--json] [--top N]
 
 --group reads every report folder under DIR (to depth 3: a folder holding crash.txt, hang-*.txt,
-user.txt or session.json) and merges similar ones by signature: the kind, the signal or exception
+user.txt, anr.txt or session.json) and merges similar ones by signature: the kind, the signal or exception
 and the first 3 frames of the game or engine module (docs/crash-diagnostics.md, "Grouping
 reports"; the rules are tools/crash/fixtures/group/expected.json's, which the editor's
 CrashGroups passes too). Each group prints its count, versions, platforms, first and last seen,
@@ -190,7 +190,7 @@ def read_symbol_map(path: Path) -> dict[int, str]:
 # ---- grouping (--group). Every rule here has a case in tools/crash/fixtures/group/expected.json,
 # which editor/util/CrashGroups.cpp passes too: change both together.
 
-KINDS = ("crash", "hang", "abnormal_exit", "user")
+KINDS = ("crash", "hang", "abnormal_exit", "user", "anr")
 SKIP_EXACT = {"abort", "raise", "std::terminate"}
 SKIP_PREFIXES = ("__pthread_kill", "__cxa_", "jasperengine::diag::", "jasperengine::CrashGuard")
 WINDOWS_EXCEPTIONS = {
@@ -417,6 +417,9 @@ def read_folder(folder: Path) -> dict:
     elif (folder / "user.txt").is_file():
         report["kind"] = "user"
         primary = folder / "user.txt"
+    elif (folder / "anr.txt").is_file():
+        report["kind"] = "anr"
+        primary = folder / "anr.txt"
     elif hangs:
         report["kind"] = "hang"
         primary = hangs[-1]
@@ -440,6 +443,8 @@ def read_folder(folder: Path) -> dict:
         if report["kind"] == "user":
             report["category"] = header_value(text, "category")
             when = iso_time(header_value(text, "time"))
+        elif report["kind"] == "anr":
+            when = iso_time(header_value(text, "time"))
         else:
             report["frames"] = report_frames(text)
     report["time"] = when or session_time(report["id"])
@@ -454,6 +459,8 @@ def signature(report: dict) -> tuple[str, bool, list[dict]]:
     if kind == "user":
         return "user | " + (report["category"] or "other"), False, []
     text = report["text"]
+    if kind == "anr":
+        return "anr | " + (header_value(text, "callback") or "none"), False, []
     if kind == "crash":
         parts = ["crash", fault_name(text)]
     else:
@@ -698,7 +705,7 @@ def find_report_folders(root: Path, depth: int = 3) -> list[Path]:
             names = set(os.listdir(folder))
         except OSError:
             return
-        if names & {"crash.txt", "user.txt", "session.json"} or any(n.startswith("hang-") and n.endswith(".txt") for n in names):
+        if names & {"crash.txt", "user.txt", "anr.txt", "session.json"} or any(n.startswith("hang-") and n.endswith(".txt") for n in names):
             found.append(folder)
             return
         if level < depth:
@@ -804,7 +811,7 @@ def main() -> int:
     parser.add_argument("--symbol-map", type=Path, help="web: the emscripten --emit-symbol-map file")
     parser.add_argument("--json", action="store_true", help="print the frames (--group: the groups) as JSON")
     parser.add_argument("--by", choices=("version", "platform"), help="--group: split each group by this field")
-    parser.add_argument("--kinds", help="--group: only these kinds (crash,hang,abnormal_exit,user)")
+    parser.add_argument("--kinds", help="--group: only these kinds (crash,hang,abnormal_exit,user,anr)")
     parser.add_argument("--since", help="--group: only reports from this UTC date or time on")
     parser.add_argument("--top", type=int, help="--group: the N largest groups")
     args = parser.parse_args()

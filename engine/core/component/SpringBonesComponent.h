@@ -65,7 +65,7 @@ namespace jasperengine{
         bool enabled = true;
         std::vector<SpringBoneChain> chains;
         std::vector<SpringBoneCollider> colliders;
-        float teleportDistance = 1.0f;      // metres the chain root may move in a frame before a reset
+        float teleportDistance = 1.0f;      // metres the chain root may move in 1/60 s before a reset (SpringChainSim::advance)
 
         // runtime (not serialised): the bound chains and their state, a reset and an impulse asked
         // for by a script or a tool
