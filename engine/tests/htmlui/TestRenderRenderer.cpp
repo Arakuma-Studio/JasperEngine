@@ -956,8 +956,9 @@ TEST_F(RenderRendererGpu, DocumentsAppearWholeWithTheScenesUI){
             EXPECT_EQ(shownAt(start, screen), 0x3Fu) << "frame " << frame;
         }
         EXPECT_EQ(shown, 7u) << "the page waits for an image that does not come";
-        if (paced)
+        if (paced){
             EXPECT_GE(shopFrames, 2) << "a page shown later did not keep to the budget";
+        }
         if (!paced)
             reference = screen.rgba;
         else
