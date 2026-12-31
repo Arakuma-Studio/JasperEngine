@@ -842,8 +842,10 @@ void NativeEngine::gameLoop() {
         // the commands sent until now are read: the UI thread goes on while the project starts
         if (!mProjectStart.started()) {
             if (isAnimating()) {
+                jasperengine::android::setProjectStarting(true);
                 mProjectStart.start([] { jasperengine::Engine::systemStartProject(); },
                                     [this](int32_t cmd) { handleEngineCommand(cmd); });
+                jasperengine::android::setProjectStarting(false);
             }
             // (what came meanwhile is read before the first frame: the window may be gone)
             continue;
