@@ -13,6 +13,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 namespace jasperengine::userdata {
 
@@ -35,6 +36,16 @@ namespace jasperengine::userdata {
     // The platform layers' call in a compiled game: its id, the per-user folder of that name ("" when the user
     // has none) and Places::game. Returns the path of data://, "." for the start folder. All paths are UTF-8
     JASPERENGINE_API std::string openForGame(const std::string& id, const std::string& folder, const std::string& gameFolder);
+    // What a file directly in a saves/ folder is, for a copy to the game `id`
+    struct SlotFile {
+        // The slot whose file it is; "": it is none
+        std::string slot;
+        bool ours = false;
+        bool readable = false;      // a save of this or a newer engine, not one put aside as damaged
+    };
+    // `head`: its first bytes, savegame::MAX_HEADER_BYTES are enough. `own`: a slot that names no game (those of
+    // older engines) is this game's, as the folder is
+    JASPERENGINE_API SlotFile slotFile(std::string_view name, std::string_view head, const std::string& id, bool own);
     // Whether that name directly below data:// is a player's saves or what open() keeps beside them: in a
     // build's folder, somebody played there (a release leaves it out)
     JASPERENGINE_API bool isPlayerData(const std::string& name);

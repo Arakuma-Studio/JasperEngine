@@ -22,7 +22,9 @@
 #include "Log.h"
 #include "render/SystemRender.h"
 #include "PlatformConfig.h"
+#include "io/UserDataHome.h"
 #include "player/RunControl.h"
+#include "save/SaveFormat.h"
 #include "save/SaveGameStore.h"
 #include "util/FrameLimiter.h"
 #include "util/PlatformRules.h"
@@ -140,6 +142,15 @@ extern "C" {
 	    }
         if (jasperengine::savegame::SaveGameStore* saves = jasperengine::savegame::SaveGameStore::existing())
             saves->fileSystemSynced(static_cast<uint64_t>(static_cast<uint32_t>(sync)), !failed, errName ? errName : "", err ? err : "");
+    }
+
+    // A file of a saves/ folder under an older name of this game (user_data.js). 0: no slot's; else 1, and 2 when
+    // it is this game's or names no game, 4 when it is a save
+    EMSCRIPTEN_KEEPALIVE
+    int jasper_web_older_slot(const char* name, const char* head, int size) {
+        const jasperengine::userdata::SlotFile file =
+            jasperengine::userdata::slotFile(name, std::string_view(head, static_cast<size_t>(size)), jasperengine::platformConfig().storageId, true);
+        return file.slot.empty() ? 0 : 1 + (file.ours ? 2 : 0) + (file.readable ? 4 : 0);
     }
 
     // files another tab of this game stored were loaded
@@ -746,14 +757,22 @@ int JasperEngineWeb::init(int argc, char **argv){
 		FS.mkdir('/datafs');
 		FS.mount(IDBFS, {}, '/datafs');
 	);
+    // the slots name the game (SaveGameStore), so no other game of the site takes them for its own
+    jasperengine::platformConfig().userDataId = jasperengine::platformConfig().storageId;
     // user_data.js restores and stores the folder: tabs of one site keep each other's files
     EM_ASM({
+        Module.jasperengineUserData.olderNames = UTF8ToString($1).split(',').filter(Boolean);
+        Module.jasperengineUserData.olderSlot = function(name, contents) {
+            var head = contents.subarray(0, $2);
+            return ccall('jasper_web_older_slot', 'number', ['string', 'array', 'number'], [name, head, head.length]);
+        };
         Module.jasperengineUserData.restore(UTF8ToString($0), function() {
             ccall('jasper_web_user_data_loaded', null);
         }, function(err) {
             ccall('syncfs_enable_callback', null, ['string', 'number'], [err ? (err.message || String(err)) : "", err && err.declined ? 1 : 0]);
         });
-    }, jasperengine::platformConfig().storageId.c_str());
+    }, jasperengine::platformConfig().storageId.c_str(), jasperengine::platformConfig().olderStorageIds.c_str(),
+       static_cast<int>(jasperengine::savegame::MAX_HEADER_BYTES));
     // the page closes without another frame: what is not stored yet goes now
     EM_ASM(window.addEventListener('pagehide', function() { ccall('jasper_web_page_hidden', null); }););
 
@@ -1673,6 +1692,8 @@ int JasperEngineWeb::jasperengine_gamepad_button(int button){
 // exists is kept as the tombstone value "\u0001jasperengine:deleted" (a bare key may be another
 // game's, so it is never removed). Older builds wrote "" as their tombstone; those are turned
 // into the new one once ("<storageId>/\u0001jasperengine:v2"), so "" is a value like any other.
+// A game whose earlier builds had another name (PlatformConfig::olderStorageIds) gets every "<older name>/..." key,
+// the markers too, as its own when it has none: all of them or none. The older ones are only read.
 // Typed values use System's text format (the getters and setters of the base class).
 // localStorage is synchronous: there is nothing to save. It can throw (storage disabled, quota):
 // a read then gives the default and a failed write is logged once. In a session the player chose to
@@ -1681,10 +1702,11 @@ int JasperEngineWeb::jasperengine_gamepad_button(int button){
 // the JS library functions the store uses (stringToNewUTF8 brings malloc in)
 EM_JS_DEPS(jasper_user_settings, "$UTF8ToString,$stringToNewUTF8,$lengthBytesUTF8");
 
-EM_JS(void, jasper_settings_install, (), {
+EM_JS(void, jasper_settings_install, (const char* olderIds), {
     if (Module.jasperSettings) return;
     var SOH = String.fromCharCode(1);
     var TOMBSTONE = SOH + "jasperengine:deleted";
+    var older = UTF8ToString(olderIds).split(",").filter(Boolean);
     var migrated = {};
     var session = null;
     function inMemory(ls) {
@@ -1706,17 +1728,48 @@ EM_JS(void, jasper_settings_install, (), {
         return ls;
     }
     function marker(id, name) { return id + "/" + SOH + "jasperengine:" + name; }
-    function migrate(ls, id) {
-        if (migrated[id]) return;
-        migrated[id] = true;
-        if (ls.getItem(marker(id, "v2")) !== null) return;
-        var prefix = id + "/";
+    function keysOf(ls, id) {
         var keys = [];
         for (var i = 0; i < ls.length; i++) {
             var k = ls.key(i);
-            if (k !== null && k.indexOf(prefix) === 0) keys.push(k);
+            if (k !== null && k.indexOf(id + "/") === 0) keys.push(k);
         }
-        keys.forEach(function(k) {
+        return keys;
+    }
+    // false: the older settings could not be copied, and nothing of them stays
+    function bringOlder(ls, id) {
+        var own = keysOf(ls, id);
+        var copying = marker(id, "copying");
+        // with that marker, a page that ended in the middle left them
+        if (own.length && own.indexOf(copying) < 0) return true;
+        for (var n = 0; n < older.length; n++) {
+            var name = older[n];
+            var theirs = keysOf(ls, name).filter(function(k) { return k !== marker(name, "copying"); });
+            if (!theirs.length) continue;
+            try {
+                own.forEach(function(k) { if (k !== copying) ls.removeItem(k); });
+                ls.setItem(copying, "1");
+                theirs.forEach(function(k) { ls.setItem(id + k.substring(name.length), ls.getItem(k)); });
+                ls.removeItem(copying);
+            } catch (e) {
+                keysOf(ls, id).forEach(function(k) { ls.removeItem(k); });
+                console.error("UserSettings: cannot copy the settings of \"" + name + "\" to \"" + id + "\" (" + (e.message || e) + "); this session starts without them");
+                return false;
+            }
+            var count = theirs.filter(function(k) { return k.indexOf(marker(name, "")) !== 0; }).length;
+            if (count) console.info("UserSettings: copied " + count + " settings of \"" + name + "\", an older name of this game, to \"" + id + "\"");
+            return true;
+        }
+        return true;
+    }
+    function migrate(ls, id) {
+        if (migrated[id]) return;
+        migrated[id] = true;
+        // (no key of this game's own yet: the next start tries again, unless the game sets one)
+        if (older.length && !bringOlder(ls, id)) return;
+        if (ls.getItem(marker(id, "v2")) !== null) return;
+        var prefix = id + "/";
+        keysOf(ls, id).forEach(function(k) {
             if (ls.getItem(k) === "" && ls.getItem(k.substring(prefix.length)) !== null) ls.setItem(k, TOMBSTONE);
         });
         ls.setItem(marker(id, "v2"), "1");
@@ -1760,14 +1813,8 @@ EM_JS(void, jasper_settings_install, (), {
             try {
                 var ls = open(id);
                 if (!ls) return 0;
-                var prefix = id + "/";
                 var keep = marker(id, "v2");
-                var keys = [];
-                for (var i = 0; i < ls.length; i++) {
-                    var k = ls.key(i);
-                    if (k !== null && k.indexOf(prefix) === 0 && k !== keep) keys.push(k);
-                }
-                keys.forEach(function(k) { ls.removeItem(k); });
+                keysOf(ls, id).forEach(function(k) { if (k !== keep) ls.removeItem(k); });
                 ls.setItem(marker(id, "cleared"), "1");
                 return 1;
             } catch (e) { return 0; }
@@ -1808,7 +1855,7 @@ namespace {
         static bool installed = false;
         if (!installed){
             installed = true;
-            jasper_settings_install();
+            jasper_settings_install(jasperengine::platformConfig().olderStorageIds.c_str());
         }
         // the export's id (PlatformDefaults) or a player's game.json
         return jasperengine::platformConfig().storageId.c_str();

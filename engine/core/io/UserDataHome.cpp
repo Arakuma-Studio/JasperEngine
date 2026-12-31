@@ -89,16 +89,10 @@ namespace {
             in.read(head.data(), static_cast<std::streamsize>(head.size()));
             if (!in.is_open() || in.bad()) why = "cannot read " + homeUtf8(it->path());
             head.resize(static_cast<size_t>(std::max<std::streamsize>(in.gcount(), 0)));
-            savegame::SaveFile header;
-            savegame::SaveError error;
-            savegame::SaveMetadata metadata;
-            std::string named;
-            const bool parsed = savegame::parseSaveHeader(head, header, error);
-            if (parsed && savegame::splitMetadata(header.metadata, metadata)) savegame::readString(metadata.game, named);
-            const bool ours = named.empty() ? own : named == id;
-            others = others || !ours;
-            readable = readable || (ours && !corrupt && (parsed || error.code == savegame::SaveErrorCode::NewerFormat));
-            if (ours) out.push_back(it->path());
+            const SlotFile file = slotFile(homeUtf8(it->path().filename()), head, id, own);
+            others = others || !file.ours;
+            readable = readable || (file.ours && file.readable);
+            if (file.ours) out.push_back(it->path());
         }
         if (ec) why = "cannot list it: " + ec.message();
         else if (why.empty() && !out.empty() && !readable) why = "every slot file is damaged";
@@ -225,6 +219,22 @@ std::filesystem::path open(const Places& places){
     bringSlots(places);
     bringSettings(places);
     return places.perUser;
+}
+
+SlotFile slotFile(std::string_view name, std::string_view head, const std::string& id, bool own){
+    SlotFile out;
+    uint64_t generation = 0;
+    bool corrupt = false;
+    if (!savegame::parseSlotFileName(name, out.slot, generation, corrupt)) return {};
+    savegame::SaveFile header;
+    savegame::SaveError error;
+    savegame::SaveMetadata metadata;
+    std::string named;
+    const bool parsed = savegame::parseSaveHeader(head, header, error);
+    if (parsed && savegame::splitMetadata(header.metadata, metadata)) savegame::readString(metadata.game, named);
+    out.ours = named.empty() ? own : named == id;
+    out.readable = !corrupt && (parsed || error.code == savegame::SaveErrorCode::NewerFormat);
+    return out;
 }
 
 bool isPlayerData(const std::string& name){

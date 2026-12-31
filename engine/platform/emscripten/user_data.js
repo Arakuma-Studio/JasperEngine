@@ -10,6 +10,7 @@
 //    build stored without it, the site's data was cleared) is stored again;
 //  - it loads what other tabs of this game stored, before each store and when it is shown again;
 //  - one readwrite transaction does all of it, and the browser runs those of a site one at a time.
+// A game whose earlier builds saved under another name has those slots copied before all that (bring).
 (function () {
   var M = typeof Module != "undefined" ? Module : {}, ROOT = "/datafs", FILES = "FILE_DATA";
   var known = {};            // file -> time of the stored one as this tab last loaded or stored it
@@ -317,6 +318,10 @@
   }
 
   M.jasperengineUserData = {
+    // The names this game's earlier builds may have saved under, and what a file of their saves/ is
+    // (jasper_web_older_slot), for the copy in restore()
+    olderNames: [],
+    olderSlot: null,
     // The stored files into memory, once, at the start; done(error) once they are there, however long it
     // takes. The player sees the wait after 3 s, and after 10 s without a file (at once when the restore broke
     // off, which is tried again) may play without saves: that session stores nothing and an answer that comes
@@ -325,7 +330,7 @@
     restore: function (gameId, loaded, done) {
       game = gameId;
       onLoaded = loaded;
-      var ready = false, tx = null, count = 0, broken = false, retry = Infinity, began = performance.now(), moved = began, box = waitBox();
+      var ready = false, brought = !M.jasperengineUserData.olderNames.length, ended = 0, tx = null, count = 0, broken = false, retry = Infinity, began = performance.now(), moved = began, box = waitBox();
       if (typeof BroadcastChannel != "undefined") {
         channel = new BroadcastChannel("jasperengine-user-data");
         channel.onmessage = function (event) {
@@ -387,6 +392,9 @@
         IDBFS.getDB(ROOT, function (error, db) {
           if (!done) return;
           if (error) return refused(error);
+          if (!brought) try {
+            return bring(db);
+          } catch (e) { return refused(e); }
           try {
             tx = db.transaction([FILES], "readonly");
             var files = tx.objectStore(FILES), isParent = {};
@@ -421,6 +429,88 @@
             };
           } catch (e) { refused(e); }
         });
+      }
+      // The slots of the first older name of this game that has some, into its own folder: once, in one
+      // transaction, so all or none, and another tab that starts now waits and finds it done. The older ones are
+      // only read. No copy when this game has a saves/ of its own or had one (the marker beside it, as on
+      // desktops: a player who deletes every slot gets no old ones back). A slot that names another game stays
+      function bring(db) {
+        var names = M.jasperengineUserData.olderNames, home = ROOT + "/" + game, now = new Date();
+        var said = null, failure = null, slots = {};
+        tx = db.transaction([FILES], "readwrite");
+        var files = tx.objectStore(FILES);
+        function go() {
+          brought = true;
+          read();
+        }
+        tx.oncomplete = function () {
+          if (said) console.info(said);
+          if (done) go();
+        };
+        tx.onabort = function () {
+          if (!done) return;
+          var error = tx.error || new Error("the browser ended it");
+          // no space is no reason to wait; a connection the browser closed is, once
+          if (!failure && error.name !== "QuotaExceededError" && !ended++) return again(error);
+          console.error("Saves: cannot copy the older saves of this game (" + (failure || error.message || error.name) +
+            "). They stay where they are; the next start tries again");
+          go();
+        };
+        function put(path, value) { files.put(value, path); }
+        function folder(path) { put(path, { timestamp: now, mode: 16895 }); }
+        function mark() { put(home + "/.jasperengine-saves", { timestamp: now, mode: 33206, contents: new TextEncoder().encode("saves/ was here: older saves are not copied to this folder again\n") }); }
+        function refuse(why) {
+          failure = why;
+          tx.abort();
+        }
+        files.getAllKeys().onsuccess = function (event) {
+          var paths = event.target.result;
+          function has(path) { return paths.some(function (at) { return at === path || at.indexOf(path + "/") === 0; }); }
+          if (paths.indexOf(home + "/.jasperengine-saves") >= 0) return;
+          if (has(home + "/saves")) return mark();
+          function finishCopy(name, count) {
+            // (a file of the folder's name: another game's data://)
+            files.get(home).onsuccess = function (event) {
+              var value = event.target.result;
+              if (value && !FS.isDir(value.mode)) return refuse("a file has the name \"" + game + "\"");
+              if (!value) folder(home);
+              folder(home + "/saves");
+              mark();
+              said = "Saves: copied " + count + (count === 1 ? " slot" : " slots") + " of \"" + name + "\", an older name of this game, to \"" + game + "\"";
+            };
+          }
+          (function from(n) {
+            if (n === names.length || !done) return;
+            var old = ROOT + "/" + names[n] + "/saves/", readable = false, others = 0;
+            var found = paths.filter(function (path) { return path.indexOf(old) === 0 && path.indexOf("/", old.length) < 0; });
+            (function next(i) {
+              if (!done) return;
+              if (i === found.length) {
+                var count = Object.keys(slots).length;
+                if (others) console.info("Saves: \"" + names[n] + "\" has " + others + " files of slots that name another game: left alone");
+                if (!count) return from(n + 1);
+                if (!readable) return refuse("every slot file of \"" + names[n] + "\" is damaged");
+                return finishCopy(names[n], count);
+              }
+              var name = found[i].slice(old.length), request = files.get(found[i]);
+              request.onerror = function (event) {
+                event.preventDefault();
+                if (done && request.error.name !== "AbortError") refuse("cannot read " + name + " of \"" + names[n] + "\"");
+              };
+              request.onsuccess = function () {
+                if (!done) return;
+                moved = performance.now();
+                var value = request.result, is = FS.isDir(value.mode) ? 0 : M.jasperengineUserData.olderSlot(name, value.contents);
+                if (is & 2) {
+                  put(home + "/saves/" + name, value);
+                  slots[name.replace(/\.g\d+\.jsave(\.corrupt)?$/, "")] = true;
+                  readable = readable || !!(is & 4);
+                } else if (is) others++;
+                next(i + 1);
+              };
+            })(0);
+          })(0);
+        };
       }
       read();
     },
