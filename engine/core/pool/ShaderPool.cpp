@@ -762,7 +762,7 @@ uint64_t ShaderPool::getVertexColorViewMask(){
 // MESH 63, the last bit: 'Mcv' the material channel view, its channel in V1's 56-59 (the Vertex
 // Color view is never on with it). Only the editor's Scene view asks for it (RenderSystem::drawMesh)
 uint64_t ShaderPool::getMaterialChannelViewProperties(int channel){
-    const uint64_t index = (uint64_t)std::clamp(channel, 0, 15);
+    const uint64_t index = (uint64_t)std::clamp(channel, 0, 8);
     return shaderPropertyBit(63) | (index << 56);
 }
 
@@ -770,8 +770,16 @@ uint64_t ShaderPool::getMaterialChannelViewMask(){
     return shaderPropertyBit(63) | getVertexColorViewMask();
 }
 
+uint64_t ShaderPool::getShadingViewProperties(){
+    return shaderPropertyBit(63) | (uint64_t(9) << 56);
+}
+
+bool ShaderPool::isShadingView(uint64_t properties){
+    return (properties & getMaterialChannelViewMask()) == getShadingViewProperties();
+}
+
 int ShaderPool::getMaterialChannel(uint64_t properties){
-    if (!(properties & shaderPropertyBit(63)))
+    if (!(properties & shaderPropertyBit(63)) || isShadingView(properties))
         return -1;
     return (int)((properties >> 56) & 15);
 }

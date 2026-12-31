@@ -846,7 +846,9 @@ TextureRender* RenderSystem::renderContactShadows(CameraComponent& camera, Textu
 
 bool RenderSystem::usesOit(const CameraComponent& camera, int msaaSamples) const{
     // until its resolve program exists the camera draws Sorted (the accumulation alone shows nothing)
-    return lighting.oit && lighting.resolveShader && lighting.resolveShader->isCreated() &&
+    // (in a shadow debug view or a baked lighting mode it does too: the accumulation has no variant
+    // with their code)
+    return lighting.oit && lighting.resolveShader && lighting.resolveShader->isCreated() && !showsShadingView() &&
            camera.transparencyMode == TransparencyMode::ORDER_INDEPENDENT && camera.depthTest &&
            !camera.invertCulling && OrderIndependentTransparency::isSupported(msaaSamples);
 }

@@ -902,6 +902,29 @@ std::vector<editor::ShaderLibraryMatrix::Variant> editor::ShaderLibraryMatrix::b
         variant.properties |= ShaderPool::getMaterialChannelViewProperties(materialChannelOf(ViewDrawMode::AMBIENT_OCCLUSION));
         add("material channel view 5, all lobes, masks", variant);
     }
+    // the shadow debug views' and the baked Draw Modes' variant (SHADING_VIEWS), over what they read
+    {
+        SubmeshShaderInputs inputs = mesh;
+        inputs.lighting = MaterialLighting::PIXEL;
+        auto addShadingView = [&](const std::string& label, const SubmeshShaderInputs& shaded, bool everyBackend){
+            SubmeshShaderVariant variant = RenderSystem::getSubmeshShaderVariant(worst, shaded);
+            variant.properties |= ShaderPool::getShadingViewProperties();
+            add("shading view, " + label, variant, everyBackend);
+        };
+        addShadingView("pixel", inputs, true);
+        inputs.bakedLighting = (uint8_t)ShaderPool::BakedLighting::MASKS;
+        inputs.texCoord2 = true;
+        addShadingView("baked masks", inputs, true);
+        inputs.bakedLighting = (uint8_t)ShaderPool::BakedLighting::MASKS_AND_BOUNCE;
+        addShadingView("baked masks and bounce", inputs, true);
+        SubmeshShaderInputs terrain = baseMeshInputs(nullptr);
+        terrain.terrain = true;
+        terrain.terrainBlendMaps = true;
+        terrain.terrainSurface = true;
+        terrain.baseColorTexture = true;
+        terrain.terrainHoles = true;
+        addShadingView("painted terrain with holes", terrain, true);
+    }
     // and of a material with every lobe and its masks
     {
         Material masked = all;

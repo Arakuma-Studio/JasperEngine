@@ -239,6 +239,12 @@ namespace jasperengine{
         static uint64_t getMaterialChannelViewProperties(int channel);
         static uint64_t getMaterialChannelViewMask();
         static int getMaterialChannel(uint64_t properties);
+        // MESH's shading views, in the same bits ('Mcv' with 9 in 56-59, no channel): the variant with
+        // the code of the shadow debug views and the baked lighting Draw Modes (SHADING_VIEWS), which
+        // replaces the shaded colour as the uniforms of the view say. The editor alone
+        // asks for it, while such a view is on; no build has the code
+        static uint64_t getShadingViewProperties();
+        static bool isShadingView(uint64_t properties);
         // MESH's baked lighting bits (S105 R57): the 2-bit field at bits 60-61 ('Bk1', 'Bk2': 0
         // none, 1 depth tiles, 2 the shadow masks of a baked receiver, 3 the masks and bounce
         // light) and bit 62 ('Lpt') for light patterns; their mask.

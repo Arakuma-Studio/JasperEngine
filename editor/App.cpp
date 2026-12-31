@@ -7165,7 +7165,10 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      under their existing keys; an older cache draws the same at twice the cost.
     // v85: a terrain's vertex, depth and G-buffer programs read its heights unfiltered where the device cannot
     //      filter them (heightRead in u_vs_terrainParams), under their existing keys.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v85";
+    // v86: the built-in Lit's programs without the code of the Scene view's shadow debug views and baked
+    //      Draw Modes (SHADING_VIEWS, a view variant of their own), under their existing keys; an older cache draws
+    //      the same at a higher cost.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v86";
 }
 
 void editor::App::pushTabNotificationStyle(){

@@ -3677,6 +3677,12 @@ namespace jasperengine{
 		// (getVertexColorViewProperties, getMaterialChannelViewProperties); modeName for its warnings
 		ShaderRender* prepareViewVariant(Entity entity, unsigned int submeshIndex, Submesh& submesh, uint64_t viewProperties, const char* modeName);
 		void releaseViewVariants();
+		// the pass draws a shadow debug view of the Scene view (Scene::getShadowDebugView)
+		bool showsShadowDebugView() const;
+		// ... or a baked lighting Draw Mode: what the variant with SHADING_VIEWS draws
+		bool showsShadingView() const;
+		// the submesh's shader has code for it or for the baked Draw Modes (ShaderPool::getShadingViewProperties)
+		static bool hasShadingView(const Submesh& submesh, bool shadowView, bool bakedMode);
 		bool hasMaterialChannelHook(uint16_t customShaderId);
 		LodView shadowLodView(const LightComponent& light, int lightIndex, int cameraIndex, int slot) const;
 		// projective atlas slots the shadow pass of the camera being drawn fills, into shadowSlots
@@ -4658,7 +4664,8 @@ namespace jasperengine{
 		// the Mixed light whose coverage alone the Baked Shadow Mask Draw Mode shows (S105 R69;
 		// NULL_ENTITY: every light's)
 		void setBakedViewLight(Entity light){ bakedViewLight = light; }
-		// a mesh drawn in the Vertex Color or a material channel Draw Mode waits for its view variant
+		// a mesh drawn in the Vertex Color, a material channel or a baked lighting Draw Mode, or in a
+		// shadow debug view, waits for its view variant
 		// (drawn shaded meanwhile)
 		bool isViewVariantPending() const;
 		// the Validate Albedo Draw Mode's range, in sRGB luminance (0-1): below min red, above max blue
