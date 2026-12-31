@@ -182,7 +182,7 @@ bool ShaderCoverageRun::advance() {
     const std::vector<Engine::ViewLayer> layers = frameLayers(project, scene, scenes, width, height);
     if (layers.empty()) return fail("The scene has no camera.");
 
-    const bool loaded = std::all_of(layers.begin(), layers.end(), [](const Engine::ViewLayer& layer) { return readyToDraw(layer.scene); });
+    const bool loaded = std::all_of(layers.begin(), layers.end(), [](const Engine::ViewLayer& layer) { return sceneLoaded(layer.scene); });
     if (!loaded && seconds < kLoadSeconds) return false;
     if (seconds > kCountSeconds) return fail("The frame's shaders were not ready in time.");
 

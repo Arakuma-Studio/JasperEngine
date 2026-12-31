@@ -106,7 +106,7 @@ namespace jasperengine::editor::shadercost {
     std::vector<int> submeshesUsing(Scene* scene, Entity entity, const std::string& shader);
     void updateForDrawing(Scene* scene);
     // Every mesh, texture and shader it draws with is loaded
-    bool readyToDraw(Scene* scene);
+    bool sceneLoaded(Scene* scene);
     void releaseView(Scene* scene, uint32_t viewId);
 
 }

@@ -432,7 +432,7 @@ void analyzeShaderTool(const CallPtr& call) {
     call->waitUntil([project, sceneId]() {
         SceneProject* open = project->getScene(sceneId);
         if (!open || !open->scene) return true;
-        if (readyToDraw(open->scene)) return true;
+        if (sceneLoaded(open->scene)) return true;
         open->needUpdateRender = true;
         return false;
     }, kMeshLoadMs, [call, project, sceneId, entity, submesh](bool) {

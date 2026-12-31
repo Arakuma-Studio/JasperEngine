@@ -495,7 +495,7 @@ void updateForDrawing(Scene* scene) {
     scene->getSystem<RenderSystem>()->update(0);
 }
 
-bool readyToDraw(Scene* scene) {
+bool sceneLoaded(Scene* scene) {
     return scene->getSystem<RenderSystem>()->isAllLoaded();
 }
 

@@ -132,7 +132,8 @@ namespace {
             const uint16_t custom = ShaderPool::getCustomIdFromKey(key);
             if (custom == 0)
                 return ShaderPool::getShaderTypeName(ShaderPool::getShaderTypeFromKey(key));
-            const std::string name = ShaderPool::getCustomShaderName(custom);
+            // without its features ("#BLEND_ADDITIVE")
+            const std::string name = ShaderReference::getBase(ShaderPool::getCustomShaderName(custom));
             return name.rfind("shaders/Cover", 0) == 0 ? name.substr(13) : name;
         }
 
@@ -191,8 +192,11 @@ namespace {
 
         // within 1% of the pixels it should shade (AC18), and exactly 0 for 0
         static void expectCount(const std::map<std::string, DrawCoverageShader>& shaders, const std::string& name, double pixels){
+            std::string drawn;
+            for (const auto& [other, shader] : shaders)
+                drawn += " " + other;
             const auto found = shaders.find(name);
-            ASSERT_NE(found, shaders.end()) << name << " is not in the frame";
+            ASSERT_TRUE(found != shaders.end()) << name << " is not in the frame:" << drawn;
             EXPECT_EQ(found->second.state, DrawCoverageShader::State::Counted) << name << ": " << found->second.reason;
             EXPECT_NEAR(found->second.fragments, pixels, pixels * 0.01) << name;
         }
