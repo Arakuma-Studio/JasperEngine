@@ -54,6 +54,7 @@ namespace jasperengine::editor::shadercost {
     };
 
     bool hasLimits(const std::vector<TargetGpu>& gpus);
+    bool hasLimits(Project* project);           // its target GPUs. Main thread
     // `report` measured `targets.shaders` on (at least) `gpus`, in their order. A limit of 0 is not checked.
     std::vector<BudgetCheck> checkBudgets(const std::vector<TargetGpu>& gpus, const ShaderTargets& targets, const ShaderCostReport& report);
 

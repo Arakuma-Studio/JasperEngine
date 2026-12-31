@@ -427,6 +427,10 @@ bool hasLimits(const std::vector<TargetGpu>& gpus) {
     return std::any_of(gpus.begin(), gpus.end(), [](const TargetGpu& gpu) { return gpu.maxShaderCycles > 0.0 || gpu.maxFrameCycles > 0.0; });
 }
 
+bool hasLimits(Project* project) {
+    return hasLimits(effectiveTargetGpus(project->settings().getShaderCostGpus()));
+}
+
 std::vector<BudgetCheck> checkBudgets(const std::vector<TargetGpu>& gpus, const ShaderTargets& targets, const ShaderCostReport& report) {
     std::vector<BudgetCheck> checks;
     for (const TargetGpu& gpu : gpus) {

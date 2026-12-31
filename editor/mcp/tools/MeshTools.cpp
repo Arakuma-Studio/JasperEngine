@@ -34,7 +34,6 @@
 #include "window/ProjectWindow.h"
 #include "asset/AssetIndex.h"
 #include "project/ProjectModels.h"
-#include "project/ProjectSettings.h"
 #include "shadercost/ShaderCostBudget.h"
 
 #include <algorithm>
@@ -742,7 +741,6 @@ void checkRenderBudgetsTool(const CallPtr& call) {
         // the cycle limits of the target GPUs, which are phones' (S108 R42); a game that runs is measured as it runs
         const auto costs = std::make_shared<shadercost::BudgetReport>();
         shadercost::BudgetRequest limits;
-        limits.gpus = shadercost::effectiveTargetGpus(project->settings().getShaderCostGpus());
         if (const SceneProject* running = McpRefs::runtimeScene(project, scene)) limits.scenes = {running->id};
         limits.progress = [job](const std::string& step) {
             job->setProgress(-1.0, step);
@@ -831,7 +829,7 @@ void checkRenderBudgetsTool(const CallPtr& call) {
             else if (geometryOver) job->fail("FAIL " + head + geometryText + source + passed, result);
             else job->succeed("OK " + head + geometryText + source + passed, result);
         };
-        if (phone && shadercost::hasLimits(limits.gpus)) {
+        if (phone && shadercost::hasLimits(project)) {
             std::thread([project, job, paths, family, finish, costs, limits = std::move(limits)]() {
                 *costs = shadercost::runBudgets(project, limits);
                 finishWhenCooked(job, paths, {family}, finish);
