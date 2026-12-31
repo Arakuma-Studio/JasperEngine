@@ -181,7 +181,8 @@ void ShaderCostWindow::drawSummary(){
     for (const std::string& unlisted : list.targets().unlisted) text += " " + unlisted;
     if (list.running()) text += " (" + list.message() + "...)";
     ImGui::TextWrapped("%s", text.c_str());
-    ImGui::SetItemTooltip("Estimated GPU cycles from the shaders' code, not time. Vertex shaders, shadows and depth passes are not in it.");
+    ImGui::SetItemTooltip("Estimated GPU cycles from the shaders' code, not time. Vertex shaders, shadows and depth passes are not in it.\n"
+                          "The shaders are the ones the editor draws with: a phone's device tier can choose others.");
 }
 
 void ShaderCostWindow::sortItems(std::vector<const shadercost::ShaderCostItem*>& items) const {

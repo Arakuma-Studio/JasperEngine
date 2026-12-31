@@ -160,6 +160,8 @@ view that differs most and their difference x8, the cycles before and after on e
 
 **unknown** is not zero: HTML UI and a few other draws cannot be counted yet, and the line above the
 table says how many are left out of the total. Shadow and depth passes and vertex work are not in it.
+The shaders are the ones the editor draws the scene with: the device tier of a phone can turn effects off
+or choose another Light Mode, and then the phone draws others.
 
 The same measurement for a script or an agent, by shader, GameObject or whole scene (its shaders, the
 largest share of the frame first):
