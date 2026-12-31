@@ -9,7 +9,6 @@
 
 #include "Project.h"
 #include "command/CommandHandle.h"
-#include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "picking/MeshRaycast.h"
 #include "spline/SplineEvaluator.h"

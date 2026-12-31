@@ -6,6 +6,8 @@
 #include "util/TextFit.h"
 #include "pool/ShaderPool.h"
 #include "InspectorRows.h"
+#include "InspectorShaderCost.h"
+#include "shadercost/ShaderCostTargets.h"
 #include "InspectorWindow.h"
 #include "shader/ShaderGlobals.h"
 #include "imgui_internal.h"
@@ -197,6 +199,10 @@ void editor::InspectorWindow::drawCustomShaderRow(ComponentType cpType, ShaderTy
     }
 
     drawComponentStateRows(cpType, sceneProject, entities);
+    // (a mesh has it under each material)
+    if (cpType != ComponentType::MeshComponent) {
+        shaderCost->row(project, [&]() { return shadercost::componentShader(sceneProject->scene, shaderEntity, shaderType); });
+    }
 
     endTable();
 
@@ -813,6 +819,9 @@ void editor::InspectorWindow::drawScenePostProcess(SceneProject* sceneProject){
             drawPostProcessPassFields(sceneProject, passes, i);
 
             drawPostProcessUniforms(sceneId, passes, i, resolved);
+            shaderCost->row(project, [&]() {
+                return std::optional<ShaderKey>(ShaderPool::getShaderKey(ShaderType::POSTPROCESS, 0, ShaderPool::registerCustomShader(passes[i].shader)));
+            });
 
             ImGui::EndTable();
         }
