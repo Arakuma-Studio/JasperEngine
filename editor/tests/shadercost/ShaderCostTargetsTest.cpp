@@ -367,4 +367,24 @@ TEST_F(ShaderCostTargets, ForkIsOneUndoStep) {
     EXPECT_FALSE(fs::exists(dir.path() / "shaders" / "Crate.frag"));
 }
 
+// A material linked to a .material file is written there by the caller: by the undo too, which deletes the copy the
+// file would go on naming, and by the redo
+TEST_F(ShaderCostTargets, ForkTellsOfItsMaterialsOnUndoToo) {
+    const Entity water = addMesh({kTexture, kTexture});
+    open->scene->getComponent<MeshComponent>(water).submeshes[1].material.shader = "library:toon";
+    const ShaderTargets targets = entityShaders(&project, open, water, 1);
+    std::vector<std::string> written;
+    const auto changed = [&](const ForkTarget::Use& use) {
+        written.push_back(open->scene->getComponent<MeshComponent>(use.entity).submeshes[use.submesh].material.shader);
+    };
+    std::unique_ptr<ForkShaderCmd> command = forkCommand(&project, open, forkTarget(open, targets.shaders[0]), "shaders", "Ink", false, changed);
+    ASSERT_NE(command, nullptr);
+    ASSERT_TRUE(command->execute());
+    EXPECT_EQ(written, (std::vector<std::string>{"shaders/Ink"}));
+    command->undo();
+    EXPECT_EQ(written, (std::vector<std::string>{"shaders/Ink", "library:toon"}));
+    ASSERT_TRUE(command->execute());
+    EXPECT_EQ(written, (std::vector<std::string>{"shaders/Ink", "library:toon", "shaders/Ink"}));
+}
+
 }
