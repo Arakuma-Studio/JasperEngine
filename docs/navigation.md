@@ -115,8 +115,9 @@ same on every platform and never changes during a walk; the Inspector says when 
 too large even for that is refused, with the largest Radius and the smallest Voxel Size that fit.
 
 A web build without threads bakes them on the main thread, a slice a frame within the **Web Bake
-Budget**, so there the new tiles take longer to arrive. Keep Tile Size at 64 or less for it: a larger
-tile can take longer than the budget, and the game hitches (the Inspector warns).
+Budget**, so there the new tiles take longer to arrive. Keep Tile Size at 64 or less for it, on any
+surface the game bakes while it plays: a larger tile takes longer than the budget, and the game
+hitches (the Inspector warns).
 
 ### Runtime carving
 
