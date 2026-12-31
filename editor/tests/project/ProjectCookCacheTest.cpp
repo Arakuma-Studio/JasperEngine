@@ -1712,7 +1712,7 @@ TEST_F(SceneSaveWhileEditingTest, AProjectThatFailedToLoadKeepsItsBackups) {
     ASSERT_FALSE(project->loadProject(dir.path(), false));
     EXPECT_EQ(project->getProjectPath(), dir.path()) << "it stopped after the switch";
     ASSERT_TRUE(project->loadProject(other.path(), false));
-    EXPECT_EQ(SceneBackups::removeOwnedBy(dir.path(), io::currentProcessId()), 1u) << "still there";
+    EXPECT_EQ(SceneBackups::removeWrittenByThisRun(dir.path()), 1u) << "still there";
 }
 
 // Ctrl+S, then another edit before the pass reached the scene: the pass cooks what the save wrote.

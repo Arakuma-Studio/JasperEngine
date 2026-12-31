@@ -32,6 +32,7 @@
 #include "widget/CurveField.h"
 #include "EditorVersion.h"
 #include "Project.h"
+#include "ProjectNotices.h"
 #include "command/CommandHandle.h"
 #include "command/CommandHistory.h"
 #include "command/UndoTimeline.h"
@@ -894,6 +895,12 @@ void reportEditorStatus(const CallPtr& call) {
             data["texture_metas_corrected"] = inferred.corrections;
             next += std::string(next.empty() ? "" : " ") + TextureCookQueue::inferredCorrectionsMessage(inferred.corrections);
         }
+    }
+    // what an upgrade changed for this project, until somebody answers (ProjectNotices.h)
+    for (const ProjectNotice* notice : project->getNotices().unanswered(*project)) {
+        data["notices"].push_back({{"id", notice->id}, {"text", notice->text}});
+        next += std::string(next.empty() ? "" : " ") + ProjectNotices::agentText(*notice);
+        text += " " + notice->text;
     }
     // a newer published nightly than this one (util/UpdateCheck.h): until the user dismisses it
     if (const std::optional<updates::Notice> update = updates::Checker::get().notice()) {

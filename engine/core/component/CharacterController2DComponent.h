@@ -5,6 +5,7 @@
 #define CHARACTER_CONTROLLER_2D_COMPONENT_H
 
 #include "component/CharacterCollision.h"
+#include "component/PhysicsCommon.h"
 #include "ecs/Entity.h"
 #include "math/Vector2.h"
 #include <cstdint>
@@ -37,6 +38,10 @@ namespace jasperengine{
         // Area Effector's force moves it by force / mass
         bool affectedByEffectors = false;
         float mass = 70.0f;                 // kg
+
+        // how what the fixed steps move on it (root motion, a platform, launches) is drawn between
+        // them, as a Rigidbody's; SCENE: the scene's physics_interpolation
+        RigidbodyInterpolation interpolation = RigidbodyInterpolation::SCENE;
 
         // ---- runtime state (not saved): the last move and the last step
         bool isGrounded = false;
