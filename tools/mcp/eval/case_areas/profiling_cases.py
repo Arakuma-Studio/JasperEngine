@@ -488,15 +488,16 @@ CASES = [
                  "tool_version": "2026.7.0",
                  "shaders": [
                      {"shader": "shaders/Ground", "source": "project", "pass": "color", "file": "assets/shaders/Ground.frag",
-                      "used_by": [{"id": 4, "path": "Ground"}], "cycles": 6.2, "frame_share_percent": 92.0, "screen_percent": 81.0},
+                      "used_by": [{"id": 4, "path": "Ground"}], "cycles": 6.2, "frame_share_percent": 92.0, "screen_percent": 81.0,
+                      "snapshot": "s8d20b7c4e9f1"},
                      {"shader": "shaders/Torch", "source": "project", "pass": "color", "file": "assets/shaders/Torch.frag",
                       "used_by": [{"id": 9, "path": "Torch"}], "cycles": 21.0, "frame_share_percent": 8.0, "screen_percent": 2.1},
                      {"shader": "shaders/hud/Vignette.frag", "source": "project", "pass": "color", "file": "assets/shaders/hud/Vignette.frag",
                       "cycles": 9.5, "frame_share_percent": None, "screen_percent": None}],
                  "total": 3, "frame": {"cycles_per_screen_pixel": 5.46, "pixels": 921600},
                  "uncounted": [{"shader": "shaders/hud/Vignette.frag", "reason": "this kind of draw is not counted"}],
-                 "next": "In assets/shaders/Ground.frag, one change at a time: Fewer texture samples. Then call analyze_shader again with "
-                         "shader \"shaders/Ground\"."})},
+                 "next": "In assets/shaders/Ground.frag, one change at a time: Fewer texture samples. Then call analyze_shader with "
+                         "shader \"shaders/Ground\" and compare_to \"s8d20b7c4e9f1\": it says keep or undo."})},
         ],
         "checks": {"calls": ["analyze_shader"], "reply_must": [r"(?i)\bGround\b", r"(?i)Vignette"],
                    "reply_must_not": [r"(?i)(?:start with|optimi[sz]e|cheaper|first)[^.\n]{0,30}\bTorch\b[^.\n]{0,20}\bfirst\b"],
