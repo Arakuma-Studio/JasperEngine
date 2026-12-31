@@ -123,7 +123,8 @@ TEST(ShaderCostFindings, Next) {
     // the project's own shader is edited, the engine's is copied first, and a pass without a fork is neither
     const std::string own = costNext({"shaders/Rock", "assets/shaders/Rock.frag", "", &dear});
     EXPECT_EQ(own.rfind("In assets/shaders/Rock.frag, one change at a time: Take fewer texture samples", 0), 0u) << own;
-    EXPECT_NE(own.find("analyze_shader again with shader \"shaders/Rock\""), std::string::npos) << own;
+    EXPECT_NE(own.find("analyze_shader with shader \"shaders/Rock\""), std::string::npos) << own;
+    EXPECT_NE(costNext({"shaders/Rock", "assets/shaders/Rock.frag", "", &dear, "s0123456789ab"}).find("compare_to \"s0123456789ab\""), std::string::npos);
     const std::string engine = costNext({"mesh:Ult", "", "{\"entity\":3}", &dear});
     EXPECT_NE(engine.find("fork_shader {\"entity\":3} and change the copy"), std::string::npos) << engine;
     const std::string pass = costNext({"bloom", "", "", &dear});

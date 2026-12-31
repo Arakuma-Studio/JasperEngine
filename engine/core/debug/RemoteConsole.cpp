@@ -12,6 +12,7 @@
 #include "ConsoleCommands.h"
 
 #include "Log.h"
+#include "player/LaunchArgsFile.h"
 #include "thread/ThreadUtil.h"
 
 #if defined(_WIN32)
@@ -30,7 +31,6 @@
 #include <netinet/in.h>
 #include <sys/select.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -498,41 +498,17 @@ bool running(){
 }
 
 bool takeTokenFile(const std::string& path, std::string& token, std::string& problem){
-    problem.clear();
-#if defined(_WIN32)
-    (void)path;
-    (void)token;
-    return false;
-#else
-    struct stat info{};
-    if (::lstat(path.c_str(), &info) != 0)
+    std::string text;
+    if (!player::takePrivateFile(path, "the token file", 256, 0, text, problem))
         return false;
-    bool ok = false;
-    if (!S_ISREG(info.st_mode)){
-        problem = "the token file is not a plain file";
-    }else if (info.st_uid != ::getuid()){
-        problem = "the token file belongs to another user";
-    }else if ((info.st_mode & 077) != 0){
-        problem = "the token file may be read by others (mode " + std::to_string(info.st_mode & 0777) + ")";
-    }else{
-        const int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW);
-        char text[256];
-        const ssize_t n = fd >= 0 ? ::read(fd, text, sizeof(text) - 1) : -1;
-        if (fd >= 0)
-            ::close(fd);
-        if (n > 0){
-            token.assign(text, static_cast<size_t>(n));
-            while (!token.empty() && (token.back() == '\n' || token.back() == '\r' || token.back() == ' '))
-                token.pop_back();
-            ok = token.size() >= 16;
-        }
-        if (!ok)
-            problem = "the token file is empty or unreadable";
+    while (!text.empty() && (text.back() == '\n' || text.back() == '\r' || text.back() == ' '))
+        text.pop_back();
+    if (text.size() < 16){
+        problem = "the token file is empty or unreadable";
+        return false;
     }
-    // used once, whatever it held
-    ::unlink(path.c_str());
-    return ok;
-#endif
+    token = text;
+    return true;
 }
 
 int port(){

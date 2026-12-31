@@ -206,6 +206,53 @@ TEST_F(TextureModeTest, AListenerOfAScriptsEventDestroysItsTextureDocument){
     GpuEnvironment::drawFrames(2);
 }
 
+// (fork patch FX-RMOUTLIVED) an element that was drawn in one context and is moved into another keeps what it was drawn with;
+// when the first context goes, that is released into its own render manager, not into the freed one (ASan) or into the next
+// context's at its address
+TEST_F(TextureModeTest, AMovedElementOutlivesTheContextThatDrewIt){
+    std::string many;
+    for (int i = 0; i < 300; i++)
+        many += "<div style='position: absolute; left: 0; top: " + std::to_string(i % 20 * 10) +
+                "px; width: 40px; height: 8px; border: 2px dashed #ff0000;'>" + std::to_string(i) + "</div>";
+    Primitive& surface = wall(0, 0, 0);
+    UIDocument screen = fixture->addDocument("p1/shared_shadow.rml");
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    Screen before;
+    ASSERT_TRUE(capture(before, 2));
+    for (int round = 0; round < 6; round++){
+        SCOPED_TRACE("round " + std::to_string(round));
+        UIDocument first = textureDocument("p1/shared_shadow.rml", surface.getEntity(), 256, 256, 1.0f);
+        ASSERT_TRUE(fixture->waitUntilLoaded());
+        first.getElementById("box").setInnerHTML("<div id='moved' style='position: absolute; left: 0; top: 0;'>" + many + "</div>");
+        GpuEnvironment::drawFrames(2);
+        UIElement moved = first.getElementById("moved");
+        ASSERT_TRUE(moved.isValid());
+        screen.getElementById("box").appendChild(moved);
+        first.removeComponent<UIDocumentComponent>();
+        ASSERT_EQ(system().getTextureContext(first.getEntity()), nullptr);
+
+        // the next context, with little in it
+        UIDocument second = textureDocument("p1/shared_shadow.rml", surface.getEntity(), 256, 256, 1.0f);
+        ASSERT_TRUE(fixture->waitUntilLoaded());
+        GpuEnvironment::drawFrames(2);
+        if (round % 2)
+            screen.getElementById("moved").setInnerHTML("");
+        screen.getElementById("moved").remove();
+        moved = UIElement();
+        // what it draws from here on takes the places given back
+        second.getElementById("box").setInnerHTML(many);
+        GpuEnvironment::drawFrames(2);
+        second.removeComponent<UIDocumentComponent>();
+        GpuEnvironment::drawFrames(1);
+    }
+    Screen after;
+    ASSERT_TRUE(capture(after, 2));
+    EXPECT_TRUE(after.rgba == before.rgba) << "the screen document draws as before";
+    // (each render manager that goes with resources left is an error in the log)
+    EXPECT_GT(TestSystem::get().countLogs(D_LOG_ERROR, "Leaking"), 0u) << "nothing outlived its context: the test shows nothing";
+    TestSystem::get().clearLogs();
+}
+
 TEST_F(TextureModeTest, RaycastPlaneCenterAndCorners){
     // the horizontal plane primitive, seen from above
     Primitive& plane = fixture->add<Primitive>();

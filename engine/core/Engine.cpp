@@ -10,6 +10,7 @@
 #include "subsystem/LevelWorldSystem.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "shader/ShaderGlobals.h"
+#include "shader/ShaderManifest.h"
 #include "Log.h"
 #include "log/Logger.h"
 #include "diag/CrashHandler.h"
@@ -3651,6 +3652,7 @@ void Engine::drawView(uint32_t viewId, Framebuffer* target, const std::vector<Vi
 
     drawSemaphore.acquire();
 
+    const ShaderManifests::DrawnScope drawsForks;   // as a scene's own systems do (Scene.cpp)
     JE_PROFILE_SCOPE("Draw View");
     // the frame statistics are the game's: a second view of it adds nothing to them
     const FrameStats gameFrameStats = currentFrameStats;
@@ -4005,11 +4007,12 @@ void Engine::systemFocus(bool hasFocus){
         const diag::journal::Field fields[] = {{"focused", hasFocus}};
         diag::journal::logEngine("engine.focus", fields);
     }
-    if (hasFocus)
+    if (hasFocus){
         PerfSampler::noteResumed();
-    // coming back, onResume goes before onFocus(true)
-    if (hasFocus)
+        AudioSystem::onWindowFocused();
+        // coming back, onResume goes before onFocus(true)
         updateBackgroundPause();
+    }
     // the key and button ups after a focus loss go to another window: the next frame sees them; the
     // UI presses end now (D6, cancelled)
     if (!hasFocus){
@@ -4266,7 +4269,7 @@ void Engine::applyFramePacing(){
     // the device tier's and the thermal response's cap on the game's rate (QualityResolver)
     framePacing = PlatformRules::computeFramePacing(getPlatform(), QualityResolver::targetFrameRate(targetFrameRate), vSyncCount,
                                                     system.getMaxRefreshRate(), system.getMaxSwapInterval(),
-                                                    system.canDisableVSync());
+                                                    system.canDisableVSync(), QualityResolver::frameRateCap());
     // (mobileFps: phones only) once for each rate asked for
     static int toldRate = 0;
     const int asked = QualityResolver::targetFrameRate(targetFrameRate);

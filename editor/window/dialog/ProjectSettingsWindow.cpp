@@ -7,7 +7,9 @@
 #include "util/Responsive.h"
 #include "DialogFrame.h"
 #include "export/SizeBudget.h"
+#include "platform/DeviceRecords.h"
 #include "shadercost/ShaderCostService.h"
+#include "shadercost/ShaderCostSettings.h"
 #include "component/TerrainComponent.h"
 #include "ProjectSettingsWindow.h"
 #include "buildprofile/BuildProfile.h"
@@ -622,6 +624,24 @@ static void drawSizeBudgetRows(Project* project) {
 }
 
 // Quality > Shader Cost > Target GPUs (S108 R16): every edit is one step of the project history and stores the whole list
+// the GPU of the last phone a game ran on, from devices.yaml: looked at once a second while the row shows
+static const platform::DeviceRecords::LastGpu& lastPhoneGpu(Project* project) {
+    static platform::DeviceRecords::LastGpu gpu;
+    static std::filesystem::path folder;
+    static std::filesystem::file_time_type read;
+    static double nextLook = 0.0;
+    const std::filesystem::path internal = project->getProjectInternalPath();
+    if (internal == folder && ImGui::GetTime() < nextLook) return gpu;
+    nextLook = ImGui::GetTime() + 1.0;
+    std::error_code ec;
+    const std::filesystem::file_time_type written = std::filesystem::last_write_time(platform::DeviceRecords::file(internal), ec);
+    if (internal == folder && !ec && written == read) return gpu;
+    folder = internal;
+    read = written;
+    gpu = ec ? platform::DeviceRecords::LastGpu() : platform::DeviceRecords::load(internal).lastGpu;
+    return gpu;
+}
+
 static void drawShaderCostGpus(Project* project) {
     namespace sc = shadercost;
     static ImGuiTextFilter filter;
@@ -680,6 +700,25 @@ static void drawShaderCostGpus(Project* project) {
     ImGui::EndDisabled();
     if (gpus.size() >= sc::kMaxTargetGpus && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("At most %d GPUs", (int)sc::kMaxTargetGpus);
     UIProbe::item("quality.shader_cost.gpus.add");
+    ImGui::SameLine();
+    {
+        const platform::DeviceRecords::LastGpu& phone = lastPhoneGpu(project);
+        const std::string label = phone.device.empty() ? phone.name : phone.device + " has a " + phone.name;
+        std::string why = "Build And Run on a phone first: this adds its GPU";
+        std::optional<std::vector<sc::TargetGpu>> added;
+        if (!phone.name.empty()) {
+            added = sc::addPhoneGpu(phone.name, sc::knownCores(status->gpus), gpus, why);
+            why = label + (added ? "" : ": " + why);
+        }
+        ImGui::BeginDisabled(!added);
+        if (ImGui::SmallButton(ICON_FA_MOBILE_SCREEN " Add From Device")) {
+            gpus = *added;
+            step = "Add Shader Cost GPU";
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", why.c_str());
+        UIProbe::item("quality.shader_cost.gpus.add_from_device");
+    }
     ImGui::SameLine();
     ImGui::BeginDisabled(stored.empty());
     if (ImGui::SmallButton("Reset to Defaults")) applySizeBudgetValue(project, "quality.shader_cost.gpus", nullptr, "Reset Shader Cost GPUs");
@@ -3445,7 +3484,8 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
         endSettingsRow("What streamed textures drop to when the system warns that memory is low. Off (the default): nothing changes, only "
                        "unused resources are freed and Device.onLowMemory runs. Half Size: the first warning halves their width and "
                        "height; Quarter Size: a second one halves them again. They look softer, and freeing memory helps the system not "
-                       "close the game.");
+                       "close the game. They sharpen again, step by step, after each Recovery Time without another warning. "
+                       "If a warning comes after they did, that size stays for the rest of the run.");
     }
 
     if (settingsSection("Thermal Response")) {
@@ -3459,10 +3499,48 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             bool on = d.thermalResponse[g];
             ImGui::Checkbox(("##ThermalResponse" + std::to_string(g)).c_str(), &on);
             d.thermalResponse[g] = on;
-            endSettingsRow("Off (the default): a hot device changes nothing. On: at a Serious thermal state the render scale drops by 20% and the frame rate is "
-                           "capped at 30; at Critical the tier below's shadows and post-processing apply too. It recovers 30 s "
-                           "after the device cools down. Android and iOS report thermal states, macOS too; Windows, Linux and "
-                           "the web stay Nominal.");
+            endSettingsRow("Off (the default): a hot device changes nothing. On: at a Serious and at a Critical thermal state the values "
+                           "below apply. Android and iOS report thermal states, macOS too; Windows, Linux and the web stay Nominal.");
+        }
+        const struct { const char* name; const char* label; DeviceThermalStep& step; const DeviceThermalStep& usual; } steps[] = {
+            {"serious", "Serious", d.thermalSerious, defaults.thermalSerious},
+            {"critical", "Critical", d.thermalCritical, defaults.thermalCritical}};
+        for (const auto& item : steps) {
+            ImGui::PushID(item.name);
+            const std::string key = std::string("quality.thermal_") + item.name + ".";
+            const std::string suffix = std::string(" (") + item.label + ")";
+            if (settingsui::beginRow((key + "render_scale").c_str())) {
+                int& percent = item.step.renderScale;
+                if (projectBeginSettingsRow(("Render Scale %" + suffix).c_str(), percent != item.usual.renderScale)) percent = item.usual.renderScale;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                ImGui::InputInt("##ThermalRenderScale", &percent, 5, 10);
+                percent = std::clamp(percent, 0, 100);
+                if (percent > 0) percent = std::max(percent, DeviceSettings::MIN_THERMAL_RENDER_SCALE);
+                endSettingsRow("How much of its render scale a hot device keeps. 0 leaves the resolution as it is.");
+            }
+            if (settingsui::beginRow((key + "max_frame_rate").c_str())) {
+                int& fps = item.step.maxFrameRate;
+                if (projectBeginSettingsRow(("Max Frame Rate" + suffix).c_str(), fps != item.usual.maxFrameRate)) fps = item.usual.maxFrameRate;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                ImGui::InputInt("##ThermalMaxFrameRate", &fps, 5, 30);
+                fps = std::clamp(fps, 0, DeviceSettings::MAX_THERMAL_FRAME_RATE);
+                endSettingsRow("Frames per second at most on a hot device. 0 caps nothing.");
+            }
+            if (settingsui::beginRow((key + "lower_tier").c_str())) {
+                bool& on = item.step.lowerTier;
+                if (projectBeginSettingsRow(("Lower Tier Effects" + suffix).c_str(), on != item.usual.lowerTier)) on = item.usual.lowerTier;
+                ImGui::Checkbox("##ThermalLowerTier", &on);
+                endSettingsRow("The shadow and post-processing cells of the tier below, from the Device Tiers table, apply on a hot device.");
+            }
+            ImGui::PopID();
+        }
+        if (settingsui::beginRow("quality.recovery_seconds")) {
+            if (projectBeginSettingsRow("Recovery Time (s)", d.recoverySeconds != defaults.recoverySeconds)) d.recoverySeconds = defaults.recoverySeconds;
+            ImGui::SetNextItemWidth(-helpMarkerWidth());
+            ImGui::DragFloat("##RecoverySeconds", &d.recoverySeconds, 1.0f, 0.0f, DeviceSettings::MAX_RECOVERY_SECONDS, "%.0f");
+            d.recoverySeconds = std::clamp(d.recoverySeconds, 0.0f, DeviceSettings::MAX_RECOVERY_SECONDS);
+            endSettingsRow("How long a device has to stay cooler before one state is undone, and how long after the last memory warning the "
+                           "textures of Lower Textures on Low Memory get a mip back.");
         }
     }
 
@@ -3969,6 +4047,20 @@ void ProjectSettingsWindow::drawAudioSettings() {
                     if (textfit::combo("##AudioIosSession", &session, sessionNames, 4)) audio.iosSessionCategory = sessionValues[session];
                     endSettingsRow("iOS only. Ambient respects the silent switch and mixes with the player's music. "
                                    "Default ignores the switch and interrupts the music.");
+                }
+
+                if (settingsui::beginRow("audio.other_apps")) {
+                    if (projectBeginSettingsRow("Audio With Other Apps", audio.otherApps != defaults.otherApps)) audio.otherApps = defaults.otherApps;
+                    static const char* otherValues[] = {"platform", "mix", "take_over", "lower_others"};
+                    static const char* otherNames[] = {"Platform Default", "Mix", "Take Over", "Lower the Others"};
+                    int other = 0;
+                    for (int i = 0; i < 4; i++) if (audio.otherApps == otherValues[i]) other = i;
+                    ImGui::SetNextItemWidth(-helpMarkerWidth());
+                    if (textfit::combo("##AudioOtherApps", &other, otherNames, 4)) audio.otherApps = otherValues[other];
+                    endSettingsRow("Android and iOS. Mix: the player's music plays along. Take Over: it stops, and the game is silent while another "
+                                   "app has the sound (a call). Lower the Others: it plays quieter while the game is on the screen; on iOS this ignores "
+                                   "the silent switch. Platform Default, for projects from before this setting: Android mixes, iOS does what "
+                                   "iOS Audio Session says.");
                 }
             }
 

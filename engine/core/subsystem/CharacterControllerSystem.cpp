@@ -262,6 +262,7 @@ bool CharacterControllerSystem::create(Entity entity, CharacterControllerCompone
     const uint32_t handle = nextHandle++;
     controller.handle = handle;
     Runtime& stored = runtimes.emplace(handle, std::move(runtime)).first->second;
+    refreshListenerMask(stored);
     // its first contacts and ground, so isGrounded is right before the first move
     JPH::DefaultBroadPhaseLayerFilter broadPhaseFilter(*physics->object_vs_broadphase_layer_filter, stored.objectLayer);
     JPH::DefaultObjectLayerFilter objectFilter(*physics->object_vs_object_layer_filter, stored.objectLayer);
@@ -1043,6 +1044,20 @@ void CharacterControllerSystem::remove(Entity entity){
     if (controller)
         destroy(*controller);
     refusedWithRigidbody.erase(entity);
+}
+
+void CharacterControllerSystem::refreshListenerMask(Runtime& runtime){
+    // only the trigger ones: its contacts with solid bodies are not reported (R24)
+    const uint16_t mask = physics->computeListenerMask(runtime.entity, {}) & PhysicsCallbacks::TRIGGER_3D;
+    if (mask == runtime.listenerMask || runtime.character->GetInnerBodyID().IsInvalid())
+        return;
+    runtime.listenerMask = mask;
+    physics->getBodyInterface3D().SetUserData(runtime.character->GetInnerBodyID(), PhysicsCallbacks::packBodyUserData(runtime.entity, mask));
+}
+
+void CharacterControllerSystem::refreshListenerMasks(){
+    for (auto& entry : runtimes)
+        refreshListenerMask(entry.second);
 }
 
 void CharacterControllerSystem::refreshLayer(Entity entity){

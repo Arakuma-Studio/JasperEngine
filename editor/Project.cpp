@@ -4471,7 +4471,7 @@ void editor::ProjectSettings::setAudioSettings(const AudioSettings& settings){
     AudioSystem::configure({impl->audioSettings.maxRealVoices, impl->audioSettings.maxVoices, impl->audioSettings.sampleRate,
                             AudioSystem::outputStageFromName(impl->audioSettings.outputStage),
                             AudioSystem::iosSessionFromName(impl->audioSettings.iosSessionCategory), (uint32_t)impl->audioSettings.seed,
-                            impl->audioSettings.musicGroup});
+                            impl->audioSettings.musicGroup, ::jasperengine::audio::otherAppsFromName(impl->audioSettings.otherApps)});
     AudioMixerDocument::setDefaultOutputGroup(impl->audioSettings.defaultOutputGroup);
     if (mixerChanged || AudioMixer::getPath() != impl->audioSettings.mixer) {
         facade().applyAudioMixer();

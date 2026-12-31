@@ -801,6 +801,9 @@ void finishRun(const std::shared_ptr<BuildRun>& run, const ExportProgress& progr
             else if (warning.code == "W-ANDROID-MIN-SDK")
                 hint = "W-ANDROID-MIN-SDK: set_project_settings android.min_sdk " + std::to_string(AndroidProjectSettings::MIN_SDK_FLOOR) +
                        " or higher";
+            else if (warning.code == "W-IOS-AUDIO-SESSION")
+                hint = "W-IOS-AUDIO-SESSION: ask the user, then set_project_settings audio.ios_session_category ambient and "
+                       "audio.other_apps mix, or audio.ios_session_category playback to keep the sound";
             if (!hint.empty()) next = next.empty() ? hint : next + "; " + hint;
         }
         if (!next.empty()) result["next"] = next;

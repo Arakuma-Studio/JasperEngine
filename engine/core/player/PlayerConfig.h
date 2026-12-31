@@ -206,6 +206,8 @@ namespace jasperengine::player {
         int audioSampleRate = 0;
         std::string audioOutputStage = "roundoff";
         std::string audioIosSession = "default";
+        // Audio > Audio With Other Apps (audio::otherAppsFromName)
+        std::string audioOtherApps = "platform";
         // the group music plays through when nothing names one ("" = Master)
         std::string audioMusicGroup;
         // MiB unused clips stay cached (SoundPool::setUnusedBudget)

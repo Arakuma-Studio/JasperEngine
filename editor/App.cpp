@@ -20,6 +20,7 @@
 #include "pool/TextureDataPool.h"
 #include "texture/Framebuffer.h"
 #include "util/ProjectFileWrites.h"
+#include "render/OffscreenDraw.h"
 #include "render/SceneRender.h"
 #include "spritenormals/SpriteNormalsWatcher.h"
 #include "pixelart/PixelArtMode.h"
@@ -191,6 +192,7 @@
 #include "model/ModelCookQueue.h"
 #include "model/FbxImportQueue.h"
 #include "pixelart/aseprite/AsepriteEditorHooks.h"
+#include "shadercost/ShaderCompare.h"
 #include "shadercost/ShaderCostService.h"
 #include "pixelart/aseprite/AsepriteImporter.h"
 #include "pixelart/cleanup/CleanupSession.h"
@@ -3058,6 +3060,8 @@ void editor::App::setup() {
     PoseRender::setFrameRequester([this]() { requestRedraw(); });
     ParticleEffectPreview::setFrameRequester([this]() { requestRedraw(); });
     pixelart::fx::EffectCapture::setFrameRequester([this]() { requestRedraw(); });
+    shadercost::ShaderComparison::setFrameRequester([this]() { requestRedraw(); });
+    shadercost::ShaderComparison::setThumbnailHold([this](bool hold) { return !projectWindow || projectWindow->holdThumbnailRenders(hold); });
     procmat::ProceduralRun::setFrameRequester([this]() { requestRedraw(); });
     ProceduralMaterialWindow::setFrameRequester([this]() { requestRedraw(); });
     // the Visual Effect preview renderer: runVfxCheck's source, and the frames its stages and renders need.
@@ -5341,6 +5345,8 @@ void editor::App::engineRender(){
     // contact sheet captures (capture_contact_sheet, the Contact Sheet dialog): their scratch scenes
     // step and draw here too
     pixelart::fx::EffectCapture::processFrame();
+    // two versions of a shader drawn alike (analyze_shader compare_to): private scenes, and the Game camera's view
+    shadercost::ShaderComparison::processFrame();
     // Procedural Material evaluations and their lit balls (preview_procedural_material, bake_procedural_material):
     // the evaluator draws its own passes here, outside any render pass
     procmat::ProceduralRun::processFrame();
@@ -5669,65 +5675,8 @@ void editor::App::renderGameViewSecondary(SceneProject& sceneProject) {
         target->create();
     }
 
-    int canvasWidth = 0;
-    int canvasHeight = 0;
-    Rect viewRect;
-    Engine::computeViewLayout(width, height, (int)project.settings().getCanvasWidth(), (int)project.settings().getCanvasHeight(), project.settings().getScalingMode(),
-                              canvasWidth, canvasHeight, viewRect);
-    // a Pixel Perfect Camera on the game camera lays the view out as Play does (S41 R20); its layer
-    // scenes draw on the same viewport and canvas
-    PixelPerfectViewRequest pixelRequest;
-    if (Engine::getPixelPerfectRequest(sceneProject.scene, cameraEntity, pixelRequest)) {
-        // Use Project Canvas is the project's canvas (the Engine's is the editor's view here)
-        if (pixelRequest.referenceWidth <= 0 || pixelRequest.referenceHeight <= 0) {
-            pixelRequest.referenceWidth = (int)project.settings().getCanvasWidth();
-            pixelRequest.referenceHeight = (int)project.settings().getCanvasHeight();
-        }
-        const jasperengine::pixelart::PixelPerfectLayout layout = Engine::computePixelPerfectView(pixelRequest, width, height,
-                                                                                    Engine::getPixelPerfectForcedScale());
-        if (layout.baseWidth > 0) {
-            viewRect = layout.viewport;
-            canvasWidth = std::max(1, (int)std::lround(layout.canvasWidth));
-            canvasHeight = std::max(1, (int)std::lround(layout.canvasHeight));
-        }
-    }
-
-    // a UI scene's camera covers its Canvas Scaler UI size (what it is laid out at), any other the canvas
-    auto layerCanvas = [&](SceneProject* layerScene, Entity layerCamera, float& layerWidth, float& layerHeight) {
-        layerWidth = (float)canvasWidth;
-        layerHeight = (float)canvasHeight;
-        CameraComponent* camera = layerScene->scene->findComponent<CameraComponent>(layerCamera);
-        if (layerScene->sceneType == SceneType::SCENE_UI && layerScene->scene->getCanvasScale().scaled &&
-            camera && camera->type == CameraType::CAMERA_UI) {
-            const Vector2 ui = layerScene->scene->getSystem<UISystem>()->getCanvasSize();
-            layerWidth = ui.x;
-            layerHeight = ui.y;
-        }
-    };
-
-    std::vector<Engine::ViewLayer> layers;
-    float mainCanvasWidth = 0.0f, mainCanvasHeight = 0.0f;
-    layerCanvas(&sceneProject, cameraEntity, mainCanvasWidth, mainCanvasHeight);
-    layers.push_back({sceneProject.scene, cameraEntity, viewRect, false, true, false, mainCanvasWidth, mainCanvasHeight});
-    layers.back().atmosphereQuality = gameWindow->getSettings().atmosphereQuality;
-
-    for (const ChildSceneRef& childSceneRef : sceneProject.childScenes) {
-        SceneProject* childScene = project.getScene(childSceneRef.id);
-        if (!childSceneRef.startActive || !childScene || !childScene->scene) continue;
-        const Entity childCamera = project.getGameCamera(childSceneRef.id);
-        if (childCamera == NULL_ENTITY) continue;
-
-        // an inline child was updated and drawn this frame as a layer of the Scene view
-        if (!childScene->expandedInline) {
-            childScene->scene->getSystem<MeshSystem>()->update(0);
-            childScene->scene->getSystem<UISystem>()->update(0);
-            childScene->scene->getSystem<UIDocumentSystem>()->update(0);
-            childScene->scene->getSystem<RenderSystem>()->update(0);
-        }
-        float childCanvasWidth = 0.0f, childCanvasHeight = 0.0f;
-        layerCanvas(childScene, childCamera, childCanvasWidth, childCanvasHeight);
-        layers.push_back({childScene->scene, childCamera, viewRect, false, false, false, childCanvasWidth, childCanvasHeight});
-    }
+    std::vector<Engine::ViewLayer> layers = gameViewLayers(project, sceneProject, width, height);
+    layers.front().atmosphereQuality = gameWindow->getSettings().atmosphereQuality;
 
     // (the Game view's transition preview draws inside it: ScreenTransition::setViewDrawId)
     Engine::drawView(GAME_VIEW_ID, target, layers);
@@ -6423,6 +6372,8 @@ void editor::App::shutdownBackgroundWork() {
     PoseRender::setFrameRequester(nullptr);
     ParticleEffectPreview::setFrameRequester(nullptr);
     pixelart::fx::EffectCapture::setFrameRequester(nullptr);
+    shadercost::ShaderComparison::setFrameRequester(nullptr);
+    shadercost::ShaderComparison::setThumbnailHold(nullptr);
     procmat::ProceduralRun::setFrameRequester(nullptr);
     ProceduralMaterialWindow::setFrameRequester(nullptr);
     vfxedit::uninstallVfxPreviews();
@@ -6443,6 +6394,7 @@ void editor::App::engineViewDestroyed(){
     vfxedit::releaseVfxPreviewGpu();
     ParticleEffectPreview::releaseGpu();
     pixelart::fx::EffectCapture::releaseGpu();
+    shadercost::ShaderComparison::releaseGpu();
     procmat::ProceduralRun::releaseGpu();
     ProceduralMaterialWindow::releaseGpu();
     // Closing during project loading can leave uploads committed before any scene frame
@@ -6569,6 +6521,7 @@ void editor::App::prepareForProjectSwitch() {
     editor::texsynth::projectSwitching();
     // a Procedural Material preview or bake stops: its result belongs to the project it began in
     procmat::ProceduralRun::projectSwitching();
+    shadercost::ShaderComparison::projectSwitching();
     // physics gestures are cancelled, the sessions and the decomposition cache dropped
     physicsPlacementWindow->resetForProjectSwitch();
     projectWindow->cancelThumbnailWork();

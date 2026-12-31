@@ -70,6 +70,8 @@ namespace jasperengine {
 
         using FileReader = std::function<bool(const std::string& path, std::string& content)>;
         using ProgressFn = std::function<void(float progress)>;
+        // Reads or rewrites a stage's SPIR-V before it is translated; false (with what is wrong) fails the build
+        using SpirvFilterFn = std::function<bool(ShaderStageType stage, std::vector<uint32_t>& spirv, std::string& error)>;
 
         static bool isAvailable();
 
@@ -135,15 +137,18 @@ namespace jasperengine {
         // spot lights' masks (SPOT_MASKS_OFF), with a SPOT_MASKS_LEFT_OUT line, and still over them
         // without the 2D lights' shadows (SHADOWS_2D_OFF), with a SHADOWS_2D_LEFT_OUT line. Any
         // variant still over them with the light profiles (u_lightProfiles) is then built without
-        // them (LIGHT_PROFILES_OFF), with a LIGHT_PROFILES_LEFT_OUT line.
+        // them (LIGHT_PROFILES_OFF), with a LIGHT_PROFILES_LEFT_OUT line. filter, when set, gets each
+        // stage's SPIR-V, again for every such rebuild.
         static bool compile(ShaderKey key, ShaderBackend backend, const CustomShaderSources* customSources,
                             ShaderData& out, std::string* error = nullptr, std::string* log = nullptr,
-                            const ProgressFn& progress = {}, const std::function<bool()>& cancelled = {});
+                            const ProgressFn& progress = {}, const std::function<bool()>& cancelled = {},
+                            const SpirvFilterFn& filter = {});
 
         // Compiles a vertex and a fragment source that belong to no variant and include nothing
         // (the passes a Procedural Material generates, S90) for a backend. Fails like compile().
         static bool compileSources(const std::string& vertexSource, const std::string& fragmentSource, ShaderBackend backend,
-                                   ShaderData& out, std::string* error = nullptr, std::string* log = nullptr);
+                                   ShaderData& out, std::string* error = nullptr, std::string* log = nullptr,
+                                   const SpirvFilterFn& filter = {});
         // The SPIR-V words of a fragment source: what the editor's SPIR-V interpreter runs, from
         // the same source a GPU compiles (S90 R11). Works with no graphics device.
         static bool compileFragmentToSpirv(const std::string& fragmentSource, std::vector<uint32_t>& spirv,

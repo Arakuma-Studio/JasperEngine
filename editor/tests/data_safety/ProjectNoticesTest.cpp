@@ -385,7 +385,11 @@ TEST_F(ProjectNoticesTest, AnotherFeaturesNotice) {
     notice.text = "The canvas is wider now.";
     notice.button = "Use The Old Width";
     notice.setting = "graphics.canvas_width";
-    notice.before = [](const YAML::Node& root) { return mcp::Json{{"width", root["canvasWidth"].as<unsigned int>()}}; };
+    notice.before = [](const YAML::Node& root) {
+        // read first: GCC 11 leaks the started initializer list when this throws in it
+        const unsigned int width = root["canvasWidth"].as<unsigned int>();
+        return mcp::Json{{"width", width}};
+    };
     notice.pending = [](const Project& project, const mcp::Json& before) {
         return before.contains("width") && project.settings().getCanvasWidth() != before["width"].get<unsigned int>();
     };

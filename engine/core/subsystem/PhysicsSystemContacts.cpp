@@ -7,6 +7,7 @@
 // them; Physics.ignoreCollision.
 
 #include "PhysicsSystem.h"
+#include "CharacterControllerSystem.h"
 #include "physics/AttachedColliders.h"
 #include "physics/PhysicsVolumes.h"
 #include "component/EffectorComponents.h"
@@ -110,6 +111,7 @@ void PhysicsSystem::refreshListenerMasks(){
         for (size_t i = 0; i < bodies3d->size(); i++){
             refreshListenerMask3D(bodies3d->getEntity(i), bodies3d->getComponentFromIndex(i));
         }
+        characters3D->refreshListenerMasks();
     }else{
         listenerMasksDirty = true;
     }
@@ -1018,10 +1020,12 @@ void PhysicsSystem::processContacts3D(){
         }
         // a body a global handler above destroyed or made again (its exits were sent then);
         // a trigger collider's sensor body counts as its body
-        const RigidbodyComponent* body1 = rigidbodyOf(scene, raw.entity1);
-        const RigidbodyComponent* body2 = rigidbodyOf(scene, raw.entity2);
-        if (!body1 || !body2 || (body1->body != raw.body1 && body1->triggerBody != raw.body1) ||
-                (body2->body != raw.body2 && body2->triggerBody != raw.body2)){
+        // and with a trigger, a CharacterController by its inner body (it has no Rigidbody)
+        const auto counts = [&](Entity entity, const JPH::BodyID& id){
+            const RigidbodyComponent* body = rigidbodyOf(scene, entity);
+            return body ? body->body == id || body->triggerBody == id : raw.sensor && characters3D->isInnerBody(id);
+        };
+        if (!counts(raw.entity1, raw.body1) || !counts(raw.entity2, raw.body2)){
             continue;
         }
         const ColliderKey key1{raw.entity1, raw.collider1};

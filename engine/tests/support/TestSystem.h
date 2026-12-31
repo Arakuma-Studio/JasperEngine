@@ -50,6 +50,9 @@ namespace jasperengine { namespace test {
             return preferredLocales.empty() ? System::getPreferredLocales() : preferredLocales;
         }
         float getScreenDpi() override { return screenDpi; }
+        // every AudioSystem request for the OS's audio focus
+        std::vector<AudioOtherApps> focusRequests;
+        void requestAudioFocus(AudioOtherApps choice) override { focusRequests.push_back(choice); }
         // how often the engine asked for the screen's highest rate
         int maxRefreshRateReads = 0;
         float getMaxRefreshRate() override {
@@ -110,6 +113,8 @@ namespace jasperengine { namespace test {
         bool isUserDataLoaded() override;
         bool editorPlay = false;                  // what isEditor() answers: the editor's Play
         bool isEditor() override { return editorPlay; }
+        bool userDataKept = true;                 // false: the web, when the player plays without the saves
+        bool isUserDataKept() override { return userDataKept; }
 
         void platformLog(const int type, const char* fmt, va_list args) override;
 

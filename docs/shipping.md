@@ -99,10 +99,15 @@ something missing.
   only when its scenes, Build Settings > Shaders or the warm-up list name it, else the game logs
   "Missing shader" and does not draw it. Turn the setting on, add the variant under Shaders, or play
   the scene that makes it and stop. The build cannot tell which variant a script makes, so the warning
-  stays while such scripts ship with the setting off. A prebuilt build keeps the compiler for them. In the editor a build first waits, up to 60 s, for the scenes it
-  draws to load (their objects name the variants they load with), then warns naming what is still
-  loading. The command line's `build` and `export` draw nothing and do not wait: an open scene's
-  variants come from its content, as a closed scene's do, which names the same set.
+  stays while such scripts ship with the setting off. A prebuilt build keeps the compiler for them.
+  With the compiler in the game, the result's notes list what the player's device has to compile while
+  the game runs, such an object missing until its shader is ready: those places, and the variants the
+  build would ship that Build Settings > Shaders excludes. A game without the compiler (the setting off,
+  or Strip Engine Code on and no script that needs it) never makes the excluded ones, and the build warns
+  `W-SHADER-EXCLUDED` naming them; remove the exclusion to ship them. In the editor a build
+  first waits, up to 60 s, for the scenes it draws to load (their objects name the variants they load
+  with), then warns naming what is still loading. The command line's `build` and `export` draw nothing
+  and do not wait: an open scene's variants come from its content, as a closed scene's do, which names the same set.
 - **A scene never saved**, or one with unsaved changes, ships as the editor holds it (`W-SCENE-UNSAVED`;
   Build Settings lists a never-saved one with a **Save...** button). A never-saved scene that is not
   open fails the build.
@@ -216,7 +221,8 @@ the installed ones, with Remove and Install from file.
 
 A web game needs WebGL 2. In a browser that does not offer it the game does not start, and the page says so.
 The page can give its own text or a translation (Project Settings > Player > Web, Head Include):
-`<script>window.jasperengine = {noWebGLText: "..."}</script>`.
+`<script>window.jasperengine = Object.assign(window.jasperengine || {}, {noWebGLText: "..."})</script>`
+(written so, it keeps the page's other texts, `userDataText` of docs/saved-data.md).
 
 From the command line:
 
@@ -900,6 +906,12 @@ payload check and `publish prepare`. Patch And Run is not offered, and Build And
 full, when the player binary changed, no install of this project is recorded on the device, or
 the Android runtime predates Patch And Run. A game's debug overlay can show the patch:
 `System.getBuildInfo().contentPatch` (0 for packaged content) and `contentPatched`.
+
+**Launch options on Android** travel in a system property, which holds 91 bytes and splits at blanks.
+Longer ones, or one with a blank in it (`--scene "Boss Fight"`), go in a file of the app that only the
+app can read; the game takes it once, at the start the editor makes. That needs a Development Build:
+with a release build such options fail the run with an error (before, Android dropped them
+silently), and a release player never looks for the file.
 
 From the command line, `jasperengine-editor build ... --run-device <id|auto|web>` builds and runs
 (Patch And Run for a Development Build when it can; `--no-patch` installs in full) and prints
