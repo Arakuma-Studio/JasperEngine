@@ -294,6 +294,9 @@ An upgraded project's web game draws one pixel for each of the page's, as before
 phones and dense screens. A new project draws at up to 2 a side: **Project Settings > Player > Web > Max Pixel
 Ratio**. A web build of an upgraded project offers it once.
 
+The browser also smooths the edges of a scene without post-processing, which Play and the other platforms do
+not. An upgraded project keeps that; a new one has **Canvas Antialiasing** off, and the scene's MSAA decides.
+
 ## C++ scripts
 
 A C++ script written against origin/main's API (a `ScriptBase` with `DPROPERTY` fields, a

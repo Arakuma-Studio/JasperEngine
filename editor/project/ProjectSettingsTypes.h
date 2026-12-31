@@ -334,6 +334,9 @@ namespace jasperengine::editor{
         // (1): a project made before the setting, whose web game the browser enlarges on dense screens
         static constexpr float NEW_PROJECT_MAX_PIXEL_RATIO = 2.0f, PIXEL_RATIO_LIMIT = 4.0f;
         std::optional<float> maxPixelRatio;
+        // the browser smooths the edges of a scene drawn straight to the canvas, which no other platform does.
+        // Empty (on): a project made before the setting
+        std::optional<bool> canvasAntialiasing;
     };
 
     struct LinuxProjectSettings {

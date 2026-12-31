@@ -598,6 +598,12 @@ EM_JS(int, jasper_web_wheel_notch, (), {
     return web && web.wheelNotch > 0 ? web.wheelNotch : 1;
 });
 
+// the browser smooths the edges a scene draws straight to the canvas (a game older than the setting: yes)
+EM_JS(int, jasper_web_antialias, (), {
+    var web = window.jasperengineWeb;
+    return web && web.antialias === false ? 0 : 1;
+});
+
 // the most canvas pixels a CSS pixel gets; without a value (a project older than the setting) one
 EM_JS(double, jasper_web_max_pixel_ratio, (), {
     var web = window.jasperengineWeb;
@@ -797,8 +803,6 @@ int JasperEngineWeb::init(int argc, char **argv){
     jasper_key_labels_install();
     jasper_pen_install();
 
-    sampleCount = 4;
-
     EmscriptenWebGLContextAttributes attr;
     emscripten_webgl_init_context_attributes(&attr);
     // solid, as the other platforms' windows are: a canvas with alpha shows the page through a
@@ -806,7 +810,8 @@ int JasperEngineWeb::init(int argc, char **argv){
     attr.alpha = jasper_web_transparent_canvas() != 0;
     attr.depth = true;
     attr.stencil = true;
-    attr.antialias = true;
+    attr.antialias = jasper_web_antialias();
+    sampleCount = attr.antialias ? 4 : 1;
     attr.preserveDrawingBuffer = false;
     attr.failIfMajorPerformanceCaveat = false;
     attr.enableExtensionsByDefault = true;

@@ -8851,10 +8851,11 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         // and keeps its scenes' script property values when a default changes (old files follow)
         changedPropertyDefaults = ProjectSettings::newProjectChangedPropertyDefaults;
         // and how its web build behaves: without the keys the canvas was see-through once, a notch of
-        // the wheel is 4 and dense screens get a picture the browser enlarges
+        // the wheel is 4, dense screens get a picture the browser enlarges and edges its antialiasing
         webProjectSettings.transparentCanvas = false;
         webProjectSettings.oneStepPerWheelNotch = true;
         webProjectSettings.maxPixelRatio = WebProjectSettings::NEW_PROJECT_MAX_PIXEL_RATIO;
+        webProjectSettings.canvasAntialiasing = false;
         // Clear the last project path in settings when creating a new temp project (a
         // project elsewhere becomes it when saved below); a tool's process leaves the user's alone
         if (editor::getEditorHost().recordsRecentProjects()) {

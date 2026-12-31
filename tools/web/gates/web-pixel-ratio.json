@@ -1,9 +1,9 @@
 {
-  "description": "tools/test-projects/web-pointer (WEB_PROJECT=web-pointer tools/build.sh web) at a device pixel ratio of 3 with Project Settings > Web > Max Pixel Ratio 2: the canvas has two pixels a side for one of the page's, keeps the CSS size the page gave it, and a drag reaches the game at the place it has without a ratio. No pixel check: the scene is empty.",
+  "description": "tools/test-projects/web-pointer (WEB_PROJECT=web-pointer tools/build.sh web) at a device pixel ratio of 3 with Project Settings > Web > Max Pixel Ratio 2 and Canvas Antialiasing off: the browser smooths no edges, the canvas has two pixels a side for one of the page's, keeps the CSS size the page gave it, and a drag reaches the game at the place it has without a ratio. No pixel check: the scene is empty.",
   "project": "web-pointer",
   "isolated": true,
   "chrome_flags": ["--force-device-scale-factor=3"],
-  "init_script": "window.jasperengineWeb = {maxPixelRatio: 2};",
+  "init_script": "window.jasperengineWeb = {maxPixelRatio: 2, antialias: false};",
   "drags": [
     {"from": [0.25, 0.25], "to": [0.5, 0.5]}
   ],
@@ -12,6 +12,6 @@
     {"text": "[gate] up 1: button 0 at 320,180", "level": "log"}
   ],
   "ordered": true,
-  "eval": "(() => { const c = document.querySelector('canvas'), r = c.getBoundingClientRect(); return 'backing ' + c.width + 'x' + c.height + ' css ' + r.width + 'x' + r.height + ' dpr ' + devicePixelRatio; })()",
-  "eval_expect": ["backing 1280x720 css 640x360 dpr 3"]
+  "eval": "(() => { const c = document.querySelector('canvas'), r = c.getBoundingClientRect(); return 'backing ' + c.width + 'x' + c.height + ' css ' + r.width + 'x' + r.height + ' dpr ' + devicePixelRatio + ' antialias ' + c.getContext('webgl2').getContextAttributes().antialias; })()",
+  "eval_expect": ["backing 1280x720 css 640x360 dpr 3 antialias false"]
 }

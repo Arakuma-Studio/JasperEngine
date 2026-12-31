@@ -116,6 +116,9 @@ TEST(ExportTemplate, WebSettingsReachThePage) {
     EXPECT_EQ(editor::Exporter::webSettingsScript(web), "") << "the page's pixels, what the engine does by itself";
     web.maxPixelRatio = 1.5f;
     EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {maxPixelRatio: 1.5};</script>\n");
+    web.maxPixelRatio = 1.0f;
+    web.canvasAntialiasing = false;
+    EXPECT_EQ(editor::Exporter::webSettingsScript(web), "<script>window.jasperengineWeb = {antialias: false};</script>\n");
 
     TestTempDir dir("web-settings");
     TestTempDir::write(dir / "game/project.yaml", "name: WebSettings\nassetsDir: assets\nluaDir: scripts\nweb:\n  transparentCanvas: true\n");
@@ -142,6 +145,7 @@ TEST(ExportTemplate, WebSettingsReachThePage) {
     EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("transparentCanvas: false"), std::string::npos);
     EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("oneStepPerWheelNotch: true"), std::string::npos);
     EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("maxPixelRatio: 2"), std::string::npos);
+    EXPECT_NE(TestTempDir::read(dir / "created/project.yaml").find("canvasAntialiasing: false"), std::string::npos);
 }
 
 // A project made from a built-in template is a new one: it has what an older project is asked about
@@ -152,7 +156,7 @@ TEST(ExportTemplate, TheProjectTemplatesHaveTheWebSettingsOfANewProject) {
         if (!fs::exists(file)) continue;
         templates++;
         const YAML::Node web = YAML::LoadFile(file.string())["web"];
-        for (const char* key : {"transparentCanvas", "oneStepPerWheelNotch", "maxPixelRatio"}) EXPECT_TRUE(web && web[key]) << file << ": run tools/templates/make_project_templates.py, " << key;
+        for (const char* key : {"transparentCanvas", "oneStepPerWheelNotch", "maxPixelRatio", "canvasAntialiasing"}) EXPECT_TRUE(web && web[key]) << file << ": run tools/templates/make_project_templates.py, " << key;
     }
     EXPECT_GE(templates, 4u);
 }

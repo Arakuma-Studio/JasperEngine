@@ -15,6 +15,6 @@
     {"text": "[gate] up 3: button 0 at 640,360", "level": "log"}
   ],
   "ordered": true,
-  "eval": "'alpha ' + document.querySelector('canvas').getContext('webgl2').getContextAttributes().alpha",
-  "eval_expect": ["alpha false"]
+  "eval": "'alpha ' + document.querySelector('canvas').getContext('webgl2').getContextAttributes().alpha + ' antialias ' + document.querySelector('canvas').getContext('webgl2').getContextAttributes().antialias",
+  "eval_expect": ["alpha false antialias true"]
 }

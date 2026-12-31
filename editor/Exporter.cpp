@@ -6718,6 +6718,7 @@ std::string editor::Exporter::webSettingsScript(const WebProjectSettings& web) {
     if (web.transparentCanvas.value_or(false)) add("transparentCanvas: true");
     if (!web.oneStepPerWheelNotch.value_or(false)) add("wheelNotch: 4");
     if (web.maxPixelRatio.value_or(1.0f) > 1.0f) add("maxPixelRatio: " + YamlNumbers::text(*web.maxPixelRatio));
+    if (!web.canvasAntialiasing.value_or(true)) add("antialias: false");
     return values.empty() ? std::string() : "<script>window.jasperengineWeb = {" + values + "};</script>\n";
 }
 

@@ -1821,6 +1821,9 @@ std::vector<Setting> mcpSettingsTable() {
         add(boolSetting("web.one_step_per_wheel_notch", "One notch of the mouse wheel is 1 in web builds, as on desktop; false (older projects): 4.",
                         [](Project& p) { return p.settings().getWebProjectSettings().oneStepPerWheelNotch.value_or(false); },
                         [](Project& p, bool v) { p.settings().getWebProjectSettings().oneStepPerWheelNotch = v; }));
+        add(boolSetting("web.canvas_antialiasing", "The browser smooths the edges of scenes without post-processing in web builds; false: the scene's MSAA decides, as everywhere else. Older projects: true.",
+                        [](Project& p) { return p.settings().getWebProjectSettings().canvasAntialiasing.value_or(true); },
+                        [](Project& p, bool v) { p.settings().getWebProjectSettings().canvasAntialiasing = v; }));
         {
             Setting s;
             s.key = "web.max_pixel_ratio";
@@ -5486,6 +5489,7 @@ const Placement placements[] = {
     {"web.transparent_canvas", "Player", "Web", "Transparent Canvas", "web alpha see-through background page overlay"},
     {"web.one_step_per_wheel_notch", "Player", "Web", "One Step Per Wheel Notch", "web mouse wheel scroll speed zoom"},
     {"web.max_pixel_ratio", "Player", "Web", "Max Pixel Ratio", "web resolution blurry sharp devicePixelRatio retina phone high dpi"},
+    {"web.canvas_antialiasing", "Player", "Web", "Canvas Antialiasing", "web smooth edges msaa jagged"},
     {"linux.application_name", "Player", "Linux", "App Name", "linux desktop"},
     {"linux.comment", "Player", "Linux", "Comment", "linux desktop"},
     {"linux.categories", "Player", "Linux", "Categories", "linux desktop"},

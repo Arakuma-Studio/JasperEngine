@@ -1364,6 +1364,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_webTransparentCanvas = web.transparentCanvas.value_or(false);
     m_webOneStepPerWheelNotch = web.oneStepPerWheelNotch.value_or(false);
     m_webMaxPixelRatio = web.maxPixelRatio.value_or(1.0f);
+    m_webCanvasAntialiasing = web.canvasAntialiasing.value_or(true);
 
     const LinuxProjectSettings& linuxSettings = project->settings().getLinuxProjectSettings();
     snprintf(m_linuxApplicationNameBuffer, sizeof(m_linuxApplicationNameBuffer), "%s", linuxSettings.applicationName.c_str());
@@ -5815,6 +5816,16 @@ void ProjectSettingsWindow::drawWebSettings() {
                        "projects did, the browser enlarges the picture. Pixel art always draws at the screen's pixels. The Game view shows it on a "
                        "device whose platform is Web.");
     }
+
+    if (settingsui::beginRow("web.canvas_antialiasing")) {
+        if (projectBeginSettingsRow("Canvas Antialiasing", m_webCanvasAntialiasing)) {
+            m_webCanvasAntialiasing = false;
+        }
+        ImGui::Checkbox("##WebCanvasAntialiasing", &m_webCanvasAntialiasing);
+        endSettingsRow("The browser smooths the edges of a scene without post-processing, which Play and the other platforms do not. "
+                       "Off: the scene's MSAA setting decides everywhere. On, what web builds of older projects did, costs memory and "
+                       "GPU time, also in scenes that do not show it.");
+    }
 }
 
 void ProjectSettingsWindow::drawLinuxSettings() {
@@ -7781,6 +7792,7 @@ bool ProjectSettingsWindow::applySettings() {
     if (m_webTransparentCanvas != web.transparentCanvas.value_or(false)) web.transparentCanvas = m_webTransparentCanvas;
     if (m_webOneStepPerWheelNotch != web.oneStepPerWheelNotch.value_or(false)) web.oneStepPerWheelNotch = m_webOneStepPerWheelNotch;
     if (m_webMaxPixelRatio != web.maxPixelRatio.value_or(1.0f)) web.maxPixelRatio = m_webMaxPixelRatio;
+    if (m_webCanvasAntialiasing != web.canvasAntialiasing.value_or(true)) web.canvasAntialiasing = m_webCanvasAntialiasing;
 
     LinuxProjectSettings& linuxSettings = m_project->settings().getLinuxProjectSettings();
     applyOverride(linuxSettings.applicationName, m_linuxApplicationNameBuffer, inheritedName);
