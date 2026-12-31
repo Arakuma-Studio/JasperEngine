@@ -34,6 +34,9 @@
 //
 // --journal configures a 16 KiB Gameplay Journal before the install and logs three entries
 // (test.one, test.two, test.three) before the mode runs.
+//
+// --runs N runs the mode as the Nth engine run of the process, as on Android when the activity is
+// made again: N - 1 runs that end cleanly, then the mode, each on a thread of its own.
 
 #include "diag/CrashHandler.h"
 #include "diag/detail/CrashState.h"
@@ -64,6 +67,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 #if defined(_WIN32)
 #include <windows.h>
 #else
@@ -215,7 +219,7 @@ namespace je_crash_test {
 
 using namespace je_crash_test;
 
-int main(int argc, char** argv) {
+static int run(int argc, char** argv) {
     const char* mode = argument(argc, argv, "--mode");
     const char* out = argument(argc, argv, "--out");
     if (!mode || !out) {
@@ -545,4 +549,21 @@ int main(int argc, char** argv) {
     diag::crash::shutdown();
     Logger::shutdown();
     return 0;
+}
+
+int main(int argc, char** argv) {
+    const char* runs = argument(argc, argv, "--runs");
+    if (!runs) return run(argc, argv);
+    const char* out = argument(argc, argv, "--out");
+    std::vector<std::string> clean = {argv[0], "--mode", "session", "--out", out ? out : ""};
+    if (flag(argc, argv, "--journal")) clean.push_back("--journal");
+    std::vector<char*> cleanArgv;
+    for (std::string& arg : clean) cleanArgv.push_back(arg.data());
+    int result = 0;
+    for (int i = 1; i < std::atoi(runs); i++) {
+        std::thread([&] { result = run(static_cast<int>(cleanArgv.size()), cleanArgv.data()); }).join();
+        if (result != 0) return result;
+    }
+    std::thread([&] { result = run(argc, argv); }).join();
+    return result;
 }
