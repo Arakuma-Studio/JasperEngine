@@ -147,9 +147,16 @@ full-screen pass counts the whole screen.
 | Share of Frame | screen times cycles, as a part of all the shading counted |
 
 **Scope** is the scene, the whole project (every open scene and the project's own shaders, by cycles
-alone) or one shader by name; **GPU** is remembered for you, not for the project. A row's menu forks the
-shader for every GameObject of the row, opens its files, or copies a prompt for an AI agent. The list
-measures again when you save a fork; after moving things in the scene, press **Refresh**.
+alone) or one shader by name; **GPU** is remembered for you, not for the project. A row's menu forks
+the shader for every GameObject of the row, opens its files, compares it with an earlier version, or
+copies a prompt for an AI agent. The list measures again when you save a fork; after moving things
+in the scene, press **Refresh**.
+
+**Compare With...**, in the same menu, tells whether a change to one of the project's own shaders was
+worth it. It compares the files as they are now with a version measured before (one is kept each time
+its cost is measured), with the shader it was copied from, or with the last commit: the pictures of the
+view that differs most and their difference x8, the cycles before and after on each GPU, and a verdict.
+**Restore** puts the earlier version back as one undo step.
 
 **unknown** is not zero: HTML UI and a few other draws cannot be counted yet, and the line above the
 table says how many are left out of the total. Shadow and depth passes and vertex work are not in it.

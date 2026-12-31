@@ -6320,6 +6320,7 @@ void editor::App::engineViewDestroyed(){
     ParticleEffectPreview::releaseGpu();
     pixelart::fx::EffectCapture::releaseGpu();
     shadercost::ShaderComparison::releaseGpu();
+    shaderCostWindow->releaseGpu();
     procmat::ProceduralRun::releaseGpu();
     ProceduralMaterialWindow::releaseGpu();
     // Closing during project loading can leave uploads committed before any scene frame

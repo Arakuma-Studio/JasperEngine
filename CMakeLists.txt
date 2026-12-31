@@ -989,6 +989,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/shadercost/ShaderCostService.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostSettings.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostFindings.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCompareChoices.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostFork.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostList.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostRows.cpp
@@ -1713,6 +1714,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/dialog/BuildProfilesPane.cpp
     ${EDITOR_DIR}/window/dialog/BundlesPane.cpp
     ${EDITOR_DIR}/window/dialog/EditorSettingsWindow.cpp
+    ${EDITOR_DIR}/window/dialog/ShaderCompareDialog.cpp
     ${EDITOR_DIR}/window/dialog/ShaderCostSetupDialog.cpp
     ${EDITOR_DIR}/window/dialog/ProjectSettingsWindow.cpp
     ${EDITOR_DIR}/window/AudioMixerWindow.cpp

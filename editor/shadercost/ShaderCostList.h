@@ -13,6 +13,7 @@
 #include "shadercost/ShaderCostService.h"
 #include "shadercost/ShaderCostTargets.h"
 #include "shadercost/ShaderFrameCost.h"
+#include "shadercost/ShaderVersions.h"
 #include "shadercost/TargetGpu.h"
 
 #include <cstdint>
@@ -96,6 +97,7 @@ namespace jasperengine::editor::shadercost {
         std::unique_ptr<ShaderCoverageRun> coverage;
         std::shared_ptr<ShaderCostJob> job;
         ShaderTargets next;                      // of the job
+        std::vector<std::optional<ShaderVersion>> versions;   // the sources the job measures, in its order
         ShaderTargets shown;
         ShaderCostReport measured;
         FrameCost frame;

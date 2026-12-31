@@ -580,7 +580,7 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 | 2 | Parts B and C: malioc, results, target GPUs, settings UI | nothing |
 | 3 | Part D: `analyze_shader`, Inspector, guide, evals | 2 |
 | 4 | Part E: compare, precision guard, verdict | 3 |
-| 5 | Part F: coverage and the Shader Cost window | 3 |
+| 5 | Part F: coverage and the Shader Cost window, with R35 | 3, 4 |
 | 6 | Part G: budgets, baseline, builds | 5 |
 | 7 | Part H: devices | 4 |
 | 8 | Part I: audit document and issues | 5 |
@@ -642,3 +642,6 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   frame's pixels.
 - **R40:** the project scope lists every open scene's shaders and the project's own, by cycles: scenes that
   are not open are not loaded for it.
+- **R35:** the window keeps a version of each project shader it measures, the eight that weigh most in a
+  list, as `analyze_shader` keeps the ones it returns: that is what Compare With... has to offer besides
+  the shader's origin and the last commit.

@@ -9,6 +9,7 @@
 #include "Project.h"
 #include "TempDir.h"
 #include "project/ProjectSettings.h"
+#include "shadercost/ShaderCompareChoices.h"
 #include "support/EditorTestSupport.h"
 
 #include <gtest/gtest.h>
@@ -180,6 +181,29 @@ TEST_F(ShaderCostListTest, StatesSayWhatIsMissing) {
     list->clear();
     EXPECT_TRUE(list->items().empty());
     EXPECT_FALSE(list->running());
+}
+
+// R35: each measured version is kept, and Compare With... offers the ones the files do not have now
+TEST_F(ShaderCostListTest, AMeasuredVersionCanBeComparedTo) {
+    query.shader = "shaders/Rock";
+    ASSERT_EQ(settled(), ShaderCostList::State::Ready) << list->message();
+    const auto ids = [this]() {
+        std::vector<std::string> ids;
+        for (const CompareChoice& choice : compareChoices(&project, "shaders/Rock", ShaderType::MESH)) ids.push_back(choice.id);
+        return ids;
+    };
+    EXPECT_EQ(ids(), (std::vector<std::string>{"engine", "committed"})) << "the only version is the current one";
+
+    dir.write("game/shaders/Rock.frag", "void main() { discard; }\n");
+    ShaderVersion before;
+    std::string error;
+    const std::vector<std::string> now = ids();
+    ASSERT_EQ(now.size(), 3u);
+    ASSERT_TRUE(ShaderVersions::load(ShaderVersions::folderOf(&project), now.front(), before, error)) << error;
+    EXPECT_EQ(before.files.at("shaders/Rock.frag"), "void main() {}\n");
+    revision++;
+    ASSERT_EQ(settled(), ShaderCostList::State::Ready);
+    EXPECT_EQ(ids(), now) << "the new version is the files' own now";
 }
 
 // Without a graphics device the frame is not counted: the list says so and goes by cycles
