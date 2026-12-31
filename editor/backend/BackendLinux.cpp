@@ -6,6 +6,7 @@
 #include "LinuxPhysicalKeys.h"
 #include "diag/CrashHandler.h"
 #include "diag/HangWatchdog.h"
+#include "thread/ThreadUtil.h"
 #include "EditorHost.h"
 #include "EditorFrame.h"
 #include "GamepadCodesLinux.h"
@@ -18,6 +19,7 @@
 #include "GlxWorkerContext.h"
 #include "renderer/Renderer.h"
 #include "util/DoubleClicks.h"
+#include "util/EditorDiagnostics.h"
 #include "util/PointerGestures.h"
 
 #include "Engine.h"
@@ -64,6 +66,7 @@
 #include <glob.h>
 #include <poll.h>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <unistd.h>
@@ -2767,22 +2770,28 @@ editor::RendererPlatform rendererPlatform() {
 // ends here instead as its crash handler ends it: the reason in the log, on stderr (the line MCP
 // clients and the CLI show) and in a report, the session marker left so the next start reports
 // the session and offers the scenes' Auto Save backups (docs/data-safety.md), and no destructors.
-// Deliberately not done: saving scenes or making new backups (what is modified is in the last
-// Auto Save backup, at most one interval old; a save now would run the editor's code on a dead
-// display, from inside an Xlib call), shutting the engine down, any further X call.
+// The backups are made here, last: they read the scenes in memory and write files, no X call among
+// them, and an editor that cannot finish them still ends, with the previous ones untouched.
+// Deliberately not done: saving scenes, shutting the engine down, any further X call.
 // XSetIOErrorExitHandler (libX11 1.8) would let the editor go on after this, but the build
 // image's libX11 is 1.7 and every window and GL context lives on that display anyway.
 int onDisplayLost(Display* display) {
     const char* name = display ? DisplayString(display) : nullptr;
     const std::string reason = std::string("the X display connection was lost") + (name && *name ? std::string(" (") + name + ")" : std::string());
     Log::error("%s: the editor stops without saving; modified scenes keep their Auto Save backups, offered at the next start", reason.c_str());
-    Logger::flush();
-    // (no signal: a report a reader must not take for one whose stack was lost)
-    const std::filesystem::path report = diag::crash::writeSessionFile(
-        "crash.txt", "reason: " + reason + "\nproduct: JasperEngine Editor\nversion: " + std::string(JASPERENGINE_EDITOR_VERSION) + "\n" +
-        diag::crash::reportTimeLines(true) + "stack: none (no signal: the editor ends itself when the X display is lost, by design)\n");
+    const std::filesystem::path report = editor::EditorDiagnostics::endedBecause(reason);
     std::fprintf(stderr, "JASPERENGINE CRASH: %s report=%s\n", reason.c_str(), report.empty() ? "" : report.parent_path().string().c_str());
     std::fflush(stderr);
+    // (Xlib calls this on the thread that met the error: the scenes are the main thread's)
+    editor::App& app = editor::Backend::getApp();
+    if (app.isMainThread() && !app.isProjectLoading()) {
+        thread::spawnNamed("je-display-end", []() {
+            std::this_thread::sleep_for(std::chrono::seconds(30));
+            std::_Exit(1);
+        }).detach();
+        Log::print("%s", editor::App::unsavedWorkText(app.backUpUnsavedWork()).c_str());
+    }
+    Logger::flush();
     std::_Exit(1);
 }
 

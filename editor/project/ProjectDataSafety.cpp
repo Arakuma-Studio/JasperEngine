@@ -328,32 +328,77 @@ bool editor::Project::isAutosaveDue() const {
     return false;
 }
 
-void editor::Project::Impl::autosaveDocument(SceneProject& sceneProject, BackupKind kind, const fs::path& source, float interval) {
+editor::Project::UnsavedWork editor::Project::backUpUnsavedWork() {
+    UnsavedWork work;
+    std::vector<std::pair<std::string, uint32_t>> handedOver;
+    const bool possible = impl->modelLoaded && !impl->projectPath.empty() && !isEditorTempProject();
+    if (possible) TerrainMapPersistence::get().handOverAll();
+    const auto backUp = [&](SceneProject& sceneProject, BackupKind kind, const fs::path& source) {
+        std::string name = source.empty() ? sceneProject.name : FileUtils::pathToUtf8(source.filename());
+        // (nothing offers a prefab's copy when it opens)
+        if (kind == BackupKind::Prefab) name += " (a copy in .jasperengine/backup/prefabs)";
+        if (possible && impl->autosaveDocument(sceneProject, kind, source, configuredAutosaveInterval(), Impl::AutosaveWhen::Now))
+            handedOver.emplace_back(name, sceneProject.id);
+        else
+            work.lost.push_back(name);
+    };
+    for (SceneProject& sceneProject : impl->scenes) {
+        if (!sceneProject.opened || !sceneProject.scene) continue;
+        if (sceneProject.playState != ScenePlayState::STOPPED) {
+            // what is in memory is the game's; the edited scene went to its backup when Play started
+            const bool started = sceneProject.playStateSnapshot && !sceneProject.playStateSnapshot.IsNull();
+            if (started ? sceneProject.playStateModified : (bool)sceneProject.isModified)
+                handedOver.emplace_back(sceneProject.filepath.empty() ? sceneProject.name : FileUtils::pathToUtf8(sceneProject.filepath.filename()),
+                                        sceneProject.id);
+            continue;
+        }
+        if (sceneProject.isModified)
+            backUp(sceneProject, sceneProject.filepath.empty() ? BackupKind::Untitled : BackupKind::Scene, sceneProject.filepath);
+    }
+    for (const auto& stage : impl->prefabStages) {
+        if (!prefabs().hasUnsavedPrefabStage(stage->sceneProject.id)) continue;
+        if (prefabs().isPrefabStageDegraded(stage->sceneProject.id)) work.lost.push_back(FileUtils::pathToUtf8(stage->assetPath.filename()));
+        else backUp(stage->sceneProject, BackupKind::Prefab, stage->assetPath);
+    }
+    // a disk that does not answer does not keep the editor from ending
+    for (int i = 0; i < 2000 && impl->autosaveWritesInFlight->load() > 0; i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    for (const auto& [name, id] : handedOver) {
+        const std::shared_ptr<Impl::AutosaveScene::Written> written = impl->autosaveScenes[id].written;
+        std::lock_guard<std::mutex> lock(written->mutex);
+        (written->stored ? work.kept : work.lost).push_back(name);
+    }
+    return work;
+}
+
+bool editor::Project::Impl::autosaveDocument(SceneProject& sceneProject, BackupKind kind, const fs::path& source, float interval, AutosaveWhen when) {
     const bool prefab = kind == BackupKind::Prefab;
-    if (!prefab && (!sceneProject.isModified || sceneProject.playState != ScenePlayState::STOPPED)) {
-        return;
+    const bool now = when != AutosaveWhen::Due;
+    if (!prefab && (!sceneProject.isModified || (when != AutosaveWhen::PlayStart && sceneProject.playState != ScenePlayState::STOPPED))) {
+        return false;
     }
     // a scene that did not load completely gets no backup: restoring it would write a file
     // that silently lacks what was dropped
     if (sceneProject.loadReport.dropped() > 0) {
-        return;
+        return false;
     }
     AutosaveScene& state = autosaveScenes[sceneProject.id];
     if (state.interval <= 0.0f) {
         state.interval = interval;
         state.lastWrite = autosaveClock;
-        return;  // the first backup an interval after the first change seen
+        if (!now) return false;  // the first backup an interval after the first change seen
     }
-    if (autosaveClock - state.lastWrite < state.interval) {
-        return;
+    if (!now && autosaveClock - state.lastWrite < state.interval) {
+        return false;
     }
     state.lastWrite = autosaveClock;
 
-    // a backup of this scene still being written: the next tick
-    {
+    // a backup of this scene still being written: the next tick (now: this one is written after it)
+    if (!now) {
         std::lock_guard<std::mutex> lock(state.written->mutex);
         if (state.written->writing) {
-            return;
+            return false;
         }
     }
 
@@ -365,9 +410,9 @@ void editor::Project::Impl::autosaveDocument(SceneProject& sceneProject, BackupK
     try {
         if (prefab) {
             PrefabStage* stage = facade().prefabs().getPrefabStage(sceneProject.id);
-            if (!stage) return;
+            if (!stage) return false;
             root = encodePrefabStage(*stage);
-            if (!root || !root.IsMap()) return;
+            if (!root || !root.IsMap()) return false;
             auto asset = prefabAssets.find(stage->assetPath);
             baseSha1 = asset != prefabAssets.end() ? asset->second.diskSha1 : std::string();
         } else {
@@ -376,7 +421,7 @@ void editor::Project::Impl::autosaveDocument(SceneProject& sceneProject, BackupK
         }
     } catch (const std::exception& e) {
         Out::warning("Auto Save skipped \"%s\": %s", sceneProject.name.c_str(), e.what());
-        return;
+        return false;
     }
     const float seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
     if (seconds > kSlowEncodeSeconds && state.interval < (float)AppSettings::maxAutosaveInterval) {
@@ -398,6 +443,7 @@ void editor::Project::Impl::autosaveDocument(SceneProject& sceneProject, BackupK
     {
         std::lock_guard<std::mutex> lock(written->mutex);
         written->writing = true;
+        written->stored = false;
     }
     std::shared_ptr<std::atomic<int>> inFlight = autosaveWritesInFlight;
     inFlight->fetch_add(1);
@@ -425,11 +471,12 @@ void editor::Project::Impl::autosaveDocument(SceneProject& sceneProject, BackupK
             unchanged = sha1 == written->sha1;
         }
         // only when the bytes differ from the last backup
-        if (!unchanged && SceneBackups::write(project, kind, source, sceneId, text, baseSha1, version)) {
-            std::lock_guard<std::mutex> lock(written->mutex);
-            written->sha1 = sha1;
-        }
+        const bool stored = unchanged || SceneBackups::write(project, kind, source, sceneId, text, baseSha1, version);
+        std::lock_guard<std::mutex> lock(written->mutex);
+        written->stored = stored;
+        if (stored) written->sha1 = sha1;
     }, options);
+    return true;
 }
 
 void editor::Project::Impl::deleteSceneBackup(const SceneProject& sceneProject, const fs::path& previousPath) {
