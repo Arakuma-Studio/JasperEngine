@@ -12,6 +12,7 @@
 // loaded. The engine's input routing, its rendering and the script start-up call it unchanged, and
 // keep their order of systems and events.
 
+#include "component/UIFirstDraw.h"
 #include "ecs/SubSystem.h"
 #include "math/Rect.h"
 #include "render/PipelineState.h"
@@ -20,6 +21,7 @@
 #include "htmlui/HtmlUIRenderStats.h"
 #include "UIDocumentInput.h"
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -41,6 +43,9 @@ namespace jasperengine{
         void renderOffscreen(const Rect&, bool = false) {}
         void renderDeferred() {}
         bool isScreenRenderDeferred() const { return false; }
+        // (no document waits for its images, so the UI components wait for none)
+        void setFirstDraws(uint64_t, bool, uint64_t) {}
+        uint64_t getStartDocumentsWaitSince() const { return UIFirstDraw::NONE; }
         void drawComposite(PipelineType, bool, int = 1, float = 0.0f, float = 0.0f) {}
         void drawComposite(CameraComponent&, Transform&, PipelineType, bool, int = 1, bool = false, float = 0.0f, float = 0.0f) {}
         bool isAllLoaded() const { return true; }
