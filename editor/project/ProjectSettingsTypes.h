@@ -10,6 +10,7 @@
 #include "export/SizeBudgetRow.h"
 #include "platform/WindowsCodeSigning.h"
 #include "render/RenderUtil.h"
+#include "shadercost/TargetGpu.h"
 #include "util/ApplePrivacy.h"
 #include "util/PlatformRules.h"
 #include "vcs/VcsTypes.h"
