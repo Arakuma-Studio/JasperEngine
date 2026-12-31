@@ -1754,6 +1754,7 @@ EM_JS(void, jasper_settings_install, (const char* olderIds), {
             }
         }
         var taken = Module.jasperengineUserData.olderTaken;
+        if (taken === false) return false;
         var names = taken ? [taken] : older;
         for (var n = 0; n < names.length; n++) {
             var name = names[n];

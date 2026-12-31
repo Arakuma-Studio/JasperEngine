@@ -319,7 +319,8 @@
 
   M.jasperengineUserData = {
     // The names this game's earlier builds may have saved under, and what a file of their saves/ is
-    // (jasper_web_older_slot), for the copy in restore(); then the name its slots came from
+    // (jasper_web_older_slot), for the copy in restore(); then the name its slots came from, or will once there is
+    // space for them. false: the copy failed before it knew one, so the settings wait for the next start too
     olderNames: [],
     olderSlot: null,
     olderTaken: null,
@@ -462,6 +463,7 @@
           if (!failure && error.name !== "QuotaExceededError" && !breaks++) return again(error);
           console.error("Saves: cannot copy the older saves of this game (" + (failure || error.message || error.name) +
             "). They stay where they are; the next start tries again");
+          if (!taken) taken = false;
           go();
         }
         function put(path, value) { files.put(value, path); }

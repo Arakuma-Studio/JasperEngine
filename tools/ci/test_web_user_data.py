@@ -1015,6 +1015,7 @@ class WebUserData(unittest.TestCase):
             first, second, _ = run("older_name", OLDER_SAVES, options)
             self.assertEqual((first["told"], own(first["files"]), first["kept"]), ("loaded", {}, True), why)
             self.assertNotIn(MARKER, first["stored"], why)
+            self.assertEqual(first["taken"], "Old" if "full" in options else False, why)
             self.assertEqual(first["said"][-1], f"ERROR Saves: cannot copy the older saves of this game ({why}). They stay where they are; the next start tries again")
             self.assertEqual(len(own(second["files"])), 3, why)
         # the browser ended it once: the same start tries again
@@ -1057,6 +1058,9 @@ class WebUserSettings(unittest.TestCase):
         # the slots came from that name: so do the settings, and from no other
         self.assertEqual(settings(self.OLD, [["get", "volume"]], taken="Older")["out"], ["9"])
         self.assertEqual(settings({"Old/volume": "0.5"}, [["get", "volume"]], taken="Older")["out"], [None])
+        # the copy of the slots failed before a name was chosen: the next start brings both from one name
+        waits = settings(self.OLD, [["get", "volume"]], taken=False)
+        self.assertEqual((waits["out"], waits["stored"]), ([None], self.OLD))
 
     def test_the_games_own_settings_win(self):
         mine = {**self.OLD, "game/lang": "fr"}
