@@ -1020,11 +1020,17 @@ class WebUserData(unittest.TestCase):
             self.assertEqual(len(own(second["files"])), 3, why)
         # the browser ended it once: the same start tries again
         self.assertEqual(len(own(run("older_name", OLDER_SAVES, {"ends": 1})[0]["files"])), 3)
-        damaged = run("older_name", {"Old/saves/s.g1.jsave": "damaged"})[0]
-        self.assertEqual(own(damaged["files"]), {})
-        self.assertIn('every slot file of "Old" is damaged', damaged["said"][0])
         clash = run("older_name", {**OLDER_SAVES, "game": "a file"}, {"once": True})[0]
         self.assertEqual((clash["kept"], own(clash["stored"])), (True, {}))
+
+    def test_a_damaged_older_slot_comes_along_as_it_is(self):
+        # it is damaged at every start: it neither stops the good ones nor chooses the name
+        saves = {"Old/saves/slot1.g1.jsave": "one", "Old/saves/slot2.g5.jsave": "damaged#900", "Older/saves/s.g1.jsave": "older#5", "Older/saves/t.g1.jsave": "damaged"}
+        first = run("older_name", saves)[0]
+        self.assertEqual((own(first["files"]), first["kept"]), ({"s.g1.jsave": "older#5", "t.g1.jsave": "damaged"}, True))
+        self.assertEqual(first["said"][-1], 'Saves: damaged under "Older" already, copied as they are: t.g1.jsave')
+        only = run("older_name", {"Old/saves/s.g1.jsave": "damaged"})[0]
+        self.assertEqual(own(only["files"]), {"s.g1.jsave": "damaged"})
 
     def test_two_tabs_that_start_at_once_copy_older_slots_once(self):
         out = run("older_name_two_tabs", OLDER_SAVES)

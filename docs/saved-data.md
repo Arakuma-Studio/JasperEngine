@@ -193,9 +193,10 @@ throws its copy away names it again each time, and after a rename the players st
   new name yet find their old ones.
 - Slots are copied all together or not at all, once, by one tab. None are when the game has or had `saves/` of its own
   (`.jasperengine-saves` beside it says so): a player who deletes every save does not get old ones back, and a game
-  with saves under both names shows its own. When the copy fails, as in a full storage or when one
-  slot file under any of the older names cannot be read, the game starts without them, and the next start tries again
-  unless the player saved meanwhile. The browser's console says what was copied from which name, or why not.
+  with saves under both names shows its own. When the copy fails, as in a full storage or when the
+  browser does not answer for one of the files, the game starts without them, and the next start tries again unless
+  the player saved meanwhile. A slot file that is damaged stops nothing: it is copied as it is, the console names it,
+  and the game reports it as any damaged slot. The browser's console says what was copied from which name, or why not.
 - Slots name their game since this version. One that names neither this game nor an older name of it is never copied.
   Older slots and settings name none. So names that many games have ("New Project", "My Game", the templates' names, `var`, which a prebuilt
   build makes of a name without a Latin letter) are not looked for, not even when you write them; the build's log says it.

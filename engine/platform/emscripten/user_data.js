@@ -492,15 +492,18 @@
           // (another tab may have been first)
           if (paths.indexOf(home + "/.jasperengine-saves") >= 0) return;
           if (has(home + "/saves")) return mark();
-          var stock = names.map(function (name) { return { name: name, files: [], slots: {}, newest: -1, others: 0 }; }), all = [];
+          var stock = names.map(function (name) { return { name: name, files: [], slots: {}, newest: -1, others: 0, damaged: [] }; }), all = [];
           stock.forEach(function (at) {
             var old = ROOT + "/" + at.name + "/saves/";
             paths.forEach(function (path) { if (path.indexOf(old) === 0 && path.indexOf("/", old.length) < 0) all.push({ at: at, file: path.slice(old.length) }); });
           });
           each(all, function (item, value) {
-            var time = FS.isDir(value.mode) ? -1 : M.jasperengineUserData.olderSlot(item.file, value.contents);
+            if (!value || FS.isDir(value.mode)) return;
+            var time = value.contents ? M.jasperengineUserData.olderSlot(item.file, value.contents) : -3;
             if (time === -2) item.at.others++;
             if (time < 0 && time !== -3) return;
+            // it will be damaged at every start: it chooses no name and comes along as it is, so the game says so
+            if (time === -3) item.at.damaged.push(item.file);
             item.at.files.push(item);
             item.at.slots[item.file.replace(/\.g\d+\.jsave(\.corrupt)?$/, "")] = true;
             item.at.newest = Math.max(item.at.newest, time);
@@ -513,7 +516,6 @@
             if (!have.length) return;
             var from = have.reduce(function (best, at) { return at.newest > best.newest ? at : best; });
             taken = from.name;
-            if (from.newest < 0) return refuse("every slot file of \"" + from.name + "\" is damaged");
             // (a file of the folder's name: another game's data://)
             files.get(home).onsuccess = function (event) {
               var value = event.target.result, count = Object.keys(from.slots).length;
@@ -525,6 +527,7 @@
                 mark(from.name);
                 said.push("Saves: copied " + count + (count === 1 ? " slot" : " slots") + " of \"" + from.name + "\", an older name of this game, to \"" + game + "\"" +
                   (left.length ? "; left alone, with no newer save: " + left.join(", ") : ""));
+                if (from.damaged.length) said.push("Saves: damaged under \"" + from.name + "\" already, copied as they are: " + from.damaged.join(", "));
               });
             };
           });
@@ -537,6 +540,7 @@
             var item = items[i], request = files.get(ROOT + "/" + item.at.name + "/saves/" + item.file);
             request.onerror = function (event) {
               event.preventDefault();
+              // the browser did not answer, which can be another time: without this one the newest save may be missing
               if (done && request.error.name !== "AbortError") refuse("cannot read " + item.file + " of \"" + item.at.name + "\"");
             };
             request.onsuccess = function () {
