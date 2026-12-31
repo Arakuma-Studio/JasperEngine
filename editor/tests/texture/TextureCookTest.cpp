@@ -22,6 +22,7 @@
 #include "terrain/TerrainMapPersistence.h"
 #include "texture/Ktx2.h"
 #include "texture/TextureCookQueue.h"
+#include "texture/TextureCookReport.h"
 #include "texture/TextureCooker.h"
 #include "texture/TextureDecode.h"
 #include "texture/TextureEncoders.h"
@@ -1184,6 +1185,27 @@ namespace {
             queue.update();
         }
     }
+}
+
+TEST(TextureCookReport, AnAndroidBuildInAstcAloneSaysWhatOtherDevicesGet) {
+    const auto row = [](const char* path, TextureFamily family, const char* format, TextureCookStatus status) {
+        TextureReportRow made;
+        made.path = path;
+        made.families[family].status = status;
+        made.families[family].record.format = format;
+        made.families[family].record.diskBytes = 1024 * 1024;
+        return made;
+    };
+    // no ASTC in the mobile family: a device without it draws them as well
+    std::vector<TextureReportRow> rows = {row("mask.png", TextureFamily::Mobile, "R8", TextureCookStatus::Cooked),
+                                          row("rock.png", TextureFamily::Desktop, "BC7", TextureCookStatus::Cooked),
+                                          row("broken.png", TextureFamily::Mobile, "ASTC_6x6", TextureCookStatus::Failed)};
+    EXPECT_EQ(TextureCookReport::astcOnlyNote(rows), "");
+
+    rows.push_back(row("grass.png", TextureFamily::Mobile, "ASTC_4x4", TextureCookStatus::Cooked));
+    EXPECT_NE(TextureCookReport::astcOnlyNote(rows).find("1 texture ships in ASTC alone (1.0 MB)"), std::string::npos) << TextureCookReport::astcOnlyNote(rows);
+    rows.push_back(row("sand.png", TextureFamily::Mobile, "ASTC_6x6", TextureCookStatus::Cooked));
+    EXPECT_NE(TextureCookReport::astcOnlyNote(rows).find("2 textures ship in ASTC alone (2.0 MB)"), std::string::npos) << TextureCookReport::astcOnlyNote(rows);
 }
 
 // #1060: a texture copied into assets/ (scp) was read while it was still being written: the cook

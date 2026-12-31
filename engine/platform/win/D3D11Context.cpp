@@ -4,6 +4,7 @@
 #include "D3D11Context.h"
 
 #include "WindowWin.h"
+#include "player/StartError.h"
 
 #include <d3d11.h>
 #include <dxgi.h>
@@ -74,12 +75,12 @@ namespace {
             result = gDevice->CreateTexture2D(&colorDesc, nullptr, &gRenderTarget);
         }
         if (FAILED(result)) {
-            std::fprintf(stderr, "Error: Could not get the D3D11 back buffer (0x%08lx).\n", result);
+            player::StartError::addf("Error: Could not get the D3D11 back buffer (0x%08lx).", result);
             return false;
         }
         result = gDevice->CreateRenderTargetView(gRenderTarget, nullptr, &gRenderTargetView);
         if (FAILED(result)) {
-            std::fprintf(stderr, "Error: Could not create the D3D11 render target view (0x%08lx).\n", result);
+            player::StartError::addf("Error: Could not create the D3D11 render target view (0x%08lx).", result);
             return false;
         }
 
@@ -94,12 +95,12 @@ namespace {
         depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
         result = gDevice->CreateTexture2D(&depthDesc, nullptr, &gDepthStencil);
         if (FAILED(result)) {
-            std::fprintf(stderr, "Error: Could not create the D3D11 depth-stencil buffer (0x%08lx).\n", result);
+            player::StartError::addf("Error: Could not create the D3D11 depth-stencil buffer (0x%08lx).", result);
             return false;
         }
         result = gDevice->CreateDepthStencilView(gDepthStencil, nullptr, &gDepthStencilView);
         if (FAILED(result)) {
-            std::fprintf(stderr, "Error: Could not create the D3D11 depth-stencil view (0x%08lx).\n", result);
+            player::StartError::addf("Error: Could not create the D3D11 depth-stencil view (0x%08lx).", result);
             return false;
         }
 
@@ -223,7 +224,7 @@ bool D3D11Context::create(const D3D11ContextConfig& config) {
     }
 #endif
     if (FAILED(result)) {
-        std::fprintf(stderr, "Error: Could not create the D3D11 device (0x%08lx).\n", result);
+        player::StartError::addf("Error: Could not create the D3D11 device (0x%08lx).", result);
         return false;
     }
 
