@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace ShaderManifestTest_cpp {
@@ -712,6 +713,42 @@ TEST(ShaderManifest, AForkNamedInTheAssetsDirectoryReadsBelowIt){
     ShaderManifests::setForkAssetsDir("../outside");
     EXPECT_EQ(ShaderManifests::get("shaders/mask"), nullptr) << "a directory out of the asset root is no directory";
     ShaderManifests::setForkAssetsDir("");
+    ShaderManifests::setForkReader(nullptr);
+}
+
+// Two versions of a fork compared in the editor draw under its name: only what draws sees them, on its own thread
+TEST(ShaderManifest, ADrawnForkIsSeenByDrawingAlone){
+    const auto source = [](const std::string& property){
+        return ShaderManifests::SourceReader([property](const std::string& path, std::string& content){
+            if (path != "shaders/drawn.frag")
+                return false;
+            content = "#version 450\n// @shader mesh\n// @property " + property + " range(0, 1) 0.5 \"P\"\nvoid main(){}\n";
+            return true;
+        });
+    };
+    const auto property = []{
+        const std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get("shaders/drawn#RIM");
+        return manifest && !manifest->properties.empty() ? manifest->properties[0].member : std::string();
+    };
+    ShaderManifests::setForkReader(source("of_files"));
+    ShaderManifests::setDrawnFork("shaders/drawn", source("of_version"));
+    EXPECT_EQ(property(), "of_files");
+    {
+        const ShaderManifests::DrawnScope drawing;
+        EXPECT_EQ(property(), "of_version");
+        {
+            const ShaderManifests::DrawnScope nested;
+        }
+        EXPECT_EQ(property(), "of_version");
+        std::string elsewhere;
+        std::thread([&]{ elsewhere = property(); }).join();
+        EXPECT_EQ(elsewhere, "of_files") << "a list made on another thread meanwhile";
+        std::string content;
+        ASSERT_TRUE(ShaderManifests::readForkFile("shaders/drawn.frag", content));
+        EXPECT_NE(content.find("of_files"), std::string::npos);
+        ShaderManifests::setDrawnFork("shaders/drawn", nullptr);
+        EXPECT_EQ(property(), "of_files") << "taken back";
+    }
     ShaderManifests::setForkReader(nullptr);
 }
 

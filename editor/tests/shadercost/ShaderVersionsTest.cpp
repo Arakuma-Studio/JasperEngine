@@ -130,11 +130,15 @@ TEST(ShaderVersions, RestoreIsOneUndoStep) {
     std::string error;
     ASSERT_TRUE(ShaderVersions::current(&project, "shaders/water", ShaderType::MESH, before, error)) << error;
     EXPECT_EQ(before.files.count("shaders/waves.glsl"), 1u) << "with the project's includes";
-    EXPECT_FALSE(ShaderVersions::restore(&project, before, error)) << "nothing to put back";
+    bool changed = true;
+    EXPECT_TRUE(ShaderVersions::restore(&project, before, error, &changed)) << error;
+    EXPECT_FALSE(changed) << "nothing to put back";
+    EXPECT_FALSE(project.getProjectCommandHistory()->canUndo()) << "and no step for it";
 
     dir.write("game/shaders/water.frag", "#version 450\nbroken\n");
     dir.write("game/shaders/waves.glsl", "float other;\n");
-    ASSERT_TRUE(ShaderVersions::restore(&project, before, error)) << error;
+    ASSERT_TRUE(ShaderVersions::restore(&project, before, error, &changed)) << error;
+    EXPECT_TRUE(changed);
     EXPECT_EQ(text(frag), before.files.at("shaders/water.frag"));
     EXPECT_EQ(text(include), "float wave;\n");
     project.getProjectCommandHistory()->undo();

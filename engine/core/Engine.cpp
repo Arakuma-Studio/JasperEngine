@@ -10,6 +10,7 @@
 #include "subsystem/LevelWorldSystem.h"
 #include "subsystem/ParticleSubsystem.h"
 #include "shader/ShaderGlobals.h"
+#include "shader/ShaderManifest.h"
 #include "Log.h"
 #include "log/Logger.h"
 #include "diag/CrashHandler.h"
@@ -3637,6 +3638,7 @@ void Engine::drawView(uint32_t viewId, Framebuffer* target, const std::vector<Vi
 
     drawSemaphore.acquire();
 
+    const ShaderManifests::DrawnScope drawsForks;   // as a scene's own systems do (Scene.cpp)
     JE_PROFILE_SCOPE("Draw View");
     // the frame statistics are the game's: a second view of it adds nothing to them
     const FrameStats gameFrameStats = currentFrameStats;

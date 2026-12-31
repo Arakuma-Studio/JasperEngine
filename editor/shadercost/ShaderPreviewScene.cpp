@@ -26,12 +26,14 @@
 #include "texture/TexturePrepare.h"
 #include "util/Angle.h"
 #include "util/CameraTextureLink.h"
+#include "util/Fnv.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <random>
 #include <vector>
 
 namespace jasperengine::editor::shadercost {
@@ -217,9 +219,10 @@ std::string PreviewView::name() const {
     return text;
 }
 
-void randomizeMaterial(Material& material, const std::string& shader, std::mt19937& random) {
+void randomizeMaterial(Material& material, const std::string& shader, uint32_t seed) {
     const std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get(shader);
     if (!manifest || !manifest->present) {
+        std::mt19937 random(seed);
         const float alpha = material.baseColorFactor.w;
         material.baseColorFactor = Vector4(randomIn(random, 0.0f, 1.0f), randomIn(random, 0.0f, 1.0f), randomIn(random, 0.0f, 1.0f), alpha);
         material.metallicFactor = randomIn(random, 0.0f, 1.0f);
@@ -228,6 +231,8 @@ void randomizeMaterial(Material& material, const std::string& shader, std::mt199
         return;
     }
     for (const ShaderManifestProperty& property : manifest->properties) {
+        // of its own name: a version that lacks another property gets the same values for this one
+        std::mt19937 random(seed ^ fnv1a32(property.member));
         Vector4 value = property.defaultValue;
         switch (property.kind) {
             case ShaderPropertyKind::RANGE: value.x = randomIn(random, property.min, property.max); break;
@@ -328,8 +333,7 @@ struct ShaderPreviewScene::Impl {
         Material material = source.material;
         material.shader = ShaderReference::getBase(shader);
         if (randomValues) {
-            std::mt19937 generator(randomSeed);
-            randomizeMaterial(material, shader, generator);
+            randomizeMaterial(material, shader, randomSeed);
         }
         for (const std::unique_ptr<Mesh>& shape : shapes) {
             shape->setMaterial(material);
@@ -342,6 +346,7 @@ struct ShaderPreviewScene::Impl {
 };
 
 ShaderPreviewScene::ShaderPreviewScene(Project* project, ShaderKey key, const std::string& shader, const PreviewMaterial& material) : impl(std::make_unique<Impl>()) {
+    const ShaderManifests::DrawnScope drawing;   // `shader` may have no files
     Impl& d = *impl;
     d.project = project;
     d.key = key;
@@ -411,6 +416,7 @@ ShaderPreviewScene::ShaderPreviewScene(Project* project, ShaderKey key, const st
 ShaderPreviewScene::~ShaderPreviewScene() = default;
 
 OffscreenDraw ShaderPreviewScene::draw(const PreviewView& view, uint32_t seed, FloatImage& image, std::string& waitingFor) {
+    const ShaderManifests::DrawnScope drawing;
     Impl& d = *impl;
     if (!Engine::isViewLoaded()) {
         waitingFor = "the graphics view";
@@ -476,6 +482,7 @@ OffscreenDraw ShaderPreviewScene::draw(const PreviewView& view, uint32_t seed, F
 }
 
 std::string ShaderPreviewScene::mismatch() const {
+    const ShaderManifests::DrawnScope drawing;
     const std::optional<ShaderKey> drawn = submeshShader(impl->project, impl->scene, impl->mesh(0), 0);
     if (!drawn) return "the preview did not load";
     const uint64_t measured = ShaderPool::getPropertiesFromKey(impl->key), here = ShaderPool::getPropertiesFromKey(*drawn);

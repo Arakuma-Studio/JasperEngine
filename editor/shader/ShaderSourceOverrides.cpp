@@ -33,6 +33,8 @@ bool ShaderSourceOverride::read(const std::string& path, std::string& content) c
 }
 
 void ShaderSourceOverrides::set(const std::string& base, std::shared_ptr<const ShaderSourceOverride> sources) {
+    ShaderManifests::setDrawnFork(base, sources ? [sources](const std::string& path, std::string& content) { return sources->read(path, content); }
+                                                : ShaderManifests::SourceReader());
     OverrideTable& table = overrideTable();
     std::lock_guard<std::mutex> lock(table.mutex);
     if (sources) table.byBase[base] = std::move(sources);
@@ -45,14 +47,6 @@ std::shared_ptr<const ShaderSourceOverride> ShaderSourceOverrides::find(const st
     if (table.byBase.empty()) return nullptr;
     const auto found = table.byBase.find(ShaderReference::getBase(customShader));
     return found == table.byBase.end() ? nullptr : found->second;
-}
-
-bool ShaderSourceOverrides::readFile(const std::string& path, std::string& content) {
-    OverrideTable& table = overrideTable();
-    std::lock_guard<std::mutex> lock(table.mutex);
-    for (const auto& [base, sources] : table.byBase)
-        if (sources->read(path, content)) return true;
-    return false;
 }
 
 size_t ShaderSourceOverrides::count() {

@@ -4,9 +4,10 @@
 #pragma once
 
 // Sources a project shader draws with instead of its files: how Shader Cost draws two versions of one shader in the same
-// state (docs/specs/S108-shader-cost.md R29, R33). ShaderBuilder and the shader manifests ask here first.
+// state (docs/specs/S108-shader-cost.md R29, R33). ShaderBuilder asks here first.
 //
-// - Only what the editor draws follows an override: an export, the shader lists and check_shader read the files.
+// - Only what the editor draws follows an override: an export, the shader lists, check_shader and every other reader of
+//   ShaderManifests read the files. Code that draws outside a scene's systems takes a ShaderManifests::DrawnScope.
 // - An overridden build is never read from or written to the shader disk cache.
 // - A name no file has ("shaders/water~before") works too: a private scene draws it beside the real one.
 //
@@ -36,8 +37,6 @@ namespace jasperengine::editor {
         static void set(const std::string& base, std::shared_ptr<const ShaderSourceOverride> sources);
         // Of a custom shader name, features included; null when it draws its own files
         static std::shared_ptr<const ShaderSourceOverride> find(const std::string& customShader);
-        // The file as the shader overriding it has it; false when none does
-        static bool readFile(const std::string& path, std::string& content);
         static size_t count();
     };
 
