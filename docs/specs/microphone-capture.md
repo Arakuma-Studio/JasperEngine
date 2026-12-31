@@ -87,7 +87,8 @@ Agent UX and Lua
   `autoGainControl` off, so the web records what the other platforms do; on leaves them to the browser.
   Declaring the microphone writes it off. A project.yaml or game.json with a microphone and without the key
   reads as on, and a save keeps it absent until someone chooses: its web game recorded the processed sound (no
-  version bump).
+  version bump). A web build of such a project raises the notice `microphone-voice-processing`
+  (`editor/ProjectNotices.cpp`), whose button chooses off.
 
 Data, exports and privacy
 - **R16** `application.microphoneUsageDescription` in project.yaml, optional, default empty (no
