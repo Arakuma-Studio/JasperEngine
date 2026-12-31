@@ -146,7 +146,9 @@ namespace jasperengine::io {
 
     // Renames (moves) with the publish retry policy: a sharing violation, a permission error
     // or a busy target is retried; anything else (missing source, cross-device) fails at once.
-    // For moves and renames of user files; the Document/Cache durability is ignored.
+    // For moves and renames of user files; the Document/Cache durability is ignored, except with createOnly:
+    // a file or a whole folder then gets a name nothing has yet (file_exists when something does), and a
+    // Document's new directory entry is flushed.
     JASPERENGINE_API bool renameWithRetry(const std::filesystem::path& from, const std::filesystem::path& to,
             const AtomicWriteOptions& options, std::error_code& error);
     JASPERENGINE_API bool renameWithRetry(const std::filesystem::path& from, const std::filesystem::path& to,
@@ -168,8 +170,9 @@ namespace jasperengine::io {
     JASPERENGINE_API const char* writeErrorName(WriteError error);
 
     JASPERENGINE_API int64_t currentProcessId();
-    // False for a process that has exited. Single-process platforms (the browser) know only
-    // themselves: every other pid counts as gone.
+    // Whether a process that can have written this app's files runs: false for one that has exited, and
+    // on Android for another app's. Single-process platforms (the browser) know only themselves: every
+    // other pid counts as gone.
     JASPERENGINE_API bool isProcessRunning(int64_t pid);
     // What tells a process from a later one that got the same number: the boot and the start time.
     // Empty when the system does not tell (another user's process, the browser)

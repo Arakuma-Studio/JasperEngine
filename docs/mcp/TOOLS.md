@@ -4758,13 +4758,15 @@ GPU memory of every image and buffer: estimated bytes (padding not modelled), by
 
 Group: `profiling` (listed once `tool_groups` enables it, callable either way). Hints: read-only, idempotent
 
-What shaders cost on phone GPUs: estimated cycles per pixel, the limiting unit and what to change, from Arm's Mali Offline Compiler. Use it when a material, effect or shader is too slow on phones. By shader, by entity, or (neither) every shader of a scene, by its share of the frame's shading. compare_to: did an edit of a fork make it cheaper with the same look: verdict keep, review or revert. Whether a shader compiles: check_shader. Slow frames: get_frame_times.
+What shaders cost on phone GPUs: estimated cycles per pixel, the limiting unit and what to change, from Arm's Mali Offline Compiler. Use it when a material, effect or shader is too slow on phones. By shader, by entity, or (neither) every shader of a scene, by share of frame shading. compare_to: did an edit of a fork make it cheaper with the same look: verdict keep, review or revert. Whether a shader compiles: check_shader. Slow frames: get_frame_times.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `compare_to` | string |  | A snapshot id of an earlier result, engine (what it was forked from) or committed. |
+| `device` | string |  | With compare_to: also run both on this Android phone (or auto): GPU time and look. |
 | `entity` | integer or string |  |  |
 | `gpus` | array of string |  | Default: the project's. E.g. Mali-G57. |
+| `input_script` | string |  | With device: the .input.json both replay. |
 | `limit` | integer (1..100) |  | Default: `10`. |
 | `scene` | integer or string |  |  |
 | `shader` | string |  | Fork path, library:<name> or built-in spec (mesh:Ult,Uv1). |
@@ -4902,7 +4904,7 @@ No parameters.
 
 Group: `device` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: none), the platform whose quality defaults and tier table apply (auto: the simulated phone's) and the thermal state (device: the machine's). Applies at once while playing.
+Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: the Forced Tier, else the simulated phone's), the platform whose quality defaults and tier table apply (auto: the phone's) and the thermal state (device: the machine's). Applies at once while playing.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

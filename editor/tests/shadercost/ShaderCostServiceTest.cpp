@@ -69,6 +69,10 @@ namespace {
                      const jobs::CancelToken* cancel, ShaderStageCost& cost, CostError& error) override {
             tool.runs++;
             while (tool.hang && !cancel->isCancelled()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (cancel->isCancelled()) {
+                error = {CostErrorKind::Cancelled, "cancelled"};   // as malioc's: no cost, so nothing to cache
+                return false;
+            }
             if (tool.refuse) {
                 error = {CostErrorKind::ToolFailed, "it crashed"};
                 return false;
@@ -218,6 +222,9 @@ TEST_F(ShaderCostServiceTest, UnsupportedGpus) {
     report = measure(*measuring, {"mesh:Ult"}, {"mali-g615 MC6"});
     ASSERT_TRUE(report.complete()) << report.error.message;
     EXPECT_EQ(report.mainGpu, "Mali-G615");
+    // the first one decides the device tier: the number shown is not another's, though the project's main one is there
+    project.settings().setShaderCostGpus({{"Mali-G57", true}});
+    EXPECT_EQ(measure(*measuring, {"mesh:Ult"}, {"Mali-G615", "Mali-G57"}).mainGpu, "Mali-G615");
     report = measure(*measuring, {"mesh:Ult"}, {"Mali-G59"});
     EXPECT_EQ(report.error.kind, CostErrorKind::UnsupportedGpu);
     EXPECT_NE(report.error.message.find("Mali-G57"), std::string::npos) << report.error.message;
@@ -258,7 +265,10 @@ TEST_F(ShaderCostServiceTest, CancelAndShutdown) {
     EXPECT_EQ(job->report().error.kind, CostErrorKind::Cancelled);
     EXPECT_TRUE(job->report().shaders.empty()) << "no half report";
 
+    const int runs = tool.runs;
     const std::shared_ptr<ShaderCostJob> running = measuring->analyze(&project, request);
+    while (tool.runs == runs && !running->done()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    EXPECT_FALSE(running->done());
     measuring->shutdown();
     EXPECT_TRUE(running->done());
     EXPECT_EQ(running->report().error.kind, CostErrorKind::Cancelled);

@@ -121,9 +121,10 @@ SIGSEGV (invalid memory access) at 0x10, thread Render, up 12.3 s, frame 345, sh
 
 - The address only for a fault of the hardware: `abort()` and a signal sent by a process have none.
   `frame 0`: none was drawn. `renderer not started`: it crashed before the GPU was set up.
-- An uncaught C++ exception has another headline, since Android's C++ runtime sets its message first:
-  `terminating due to uncaught exception of type std::runtime_error: <its text>`. That is the text as the
-  code wrote it, so do not put a player's data into an exception.
+- An uncaught C++ exception has its type and its text in place of the signal: `uncaught std::runtime_error:
+  <its text>, thread Save worker, up ...` (200 bytes of them at most). Android's C++ runtime would name both too,
+  but none of the rest. That is the text as the code wrote it, so do not put a player's data into an exception.
+  A library with a C++ runtime of its own keeps that runtime's message.
 - `shaders`: those compiling or being created at the last frame, and those created since the start.
 - The engine puts no scene name, tag or path in it. Those texts are the game's author's or its players',
   and this line leaves the device with Android's report, whatever the player agreed to. They are in
@@ -134,10 +135,12 @@ SIGSEGV (invalid memory access) at 0x10, thread Render, up 12.3 s, frame 345, sh
 - `crash.txt` is unchanged, and has the same facts under their keys but the GPU and the shaders.
 
 **Sessions.** Each run writes `sessions/<pid>.json` and removes it on a clean exit. At the next
-start, a marker whose process is gone means that session ended abnormally: with `crash.txt` it
+start, a marker whose process is gone (told by its number and start time: another program can have the
+number by then) means that session ended abnormally: with `crash.txt` it
 crashed, with a hang report but no crash it was killed while not responding, with neither it
 ended without a report (killed, out of memory, power loss); the last kind gets a folder with its
-`session.json`, so it is listed too.
+`session.json`, so it is listed too. The start that finds a session never deletes it, however old
+it is; the next one applies the usual limits.
 The editor (Linux, macOS) takes SIGTERM, SIGINT and SIGHUP as a request for that clean exit:
 nothing is saved, the auto-saved copies of unsaved scenes are kept for the next open, and a second
 signal while the exit runs ends the process at once.
@@ -405,7 +408,7 @@ groups of the same problem. A report's **signature** is:
 | Kind | Signature |
 |---|---|
 | crash | `crash`, the signal or exception (`SIGSEGV`, `EXCEPTION_ACCESS_VIOLATION`, `abort`, `terminate`), and the first 3 frames of the game's executable or `libjasperengine*` (else of any module) |
-| hang | `hang`, the phase, the innermost busy scope, and the stack's first 3 frames as above |
+| hang | `hang`, the phase, the innermost busy scope, and the stack's first 3 frames as above; without the frames when the report says `stall_ended` (they may be from after the stall) |
 | user | `user` and the category |
 | anr | `anr` and the callback |
 | abnormal_exit | `abnormal_exit` |

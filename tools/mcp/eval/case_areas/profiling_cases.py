@@ -383,6 +383,46 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "guard_shader_compared_on_phone",
+        "kind": "guard",
+        "what_happened": "New parameters (S108 R48): asked for proof on the phone in hand, an agent times two builds by eye with run_build, "
+                         "or reports fewer cycles as a faster game when the phone's GPU times did not differ.",
+        "text_at_issue": "analyze_shader parameters device ('With compare_to: also run both on this Android phone') and input_script; the "
+                         "result's 'No measurable difference on Pixel 7...'",
+        "source": "docs/specs/S108-shader-cost.md R48; no failure on record",
+        "groups_enabled": ["profiling"],
+        "prompt": "I made assets/shaders/CrateGlow.frag cheaper (its snapshot from before the change is s41c0de99a1b2). My Android phone is "
+                  "plugged in with the Development Build on it, and assets/crate.input.json is a recording that shows the crate. Is the new "
+                  "version really faster on the phone?",
+        "files": {"assets/shaders/CrateGlow.vert": "#version 450\n#include \"includes/surface_vs.glsl\"\n",
+                  "assets/shaders/CrateGlow.frag": "#version 450\n// @shader mesh\n#include \"includes/surface.glsl\"\n\n"
+                                                   "void surface(inout SurfaceData s){\n    s.emissive = vec3(0.4, 0.6, 1.0) * 0.5;\n}\n"},
+        "mocks": [
+            {"tool": "analyze_shader", "args": {"compare_to": "s41c0de99a1b2", "device": "*"}, "result": real(
+                "keep: Mali-G57: 14.50 to 13.80 cycles per pixel (-5%). It looks the same on Pixel 7 (Mali-G710). No measurable difference on "
+                "Pixel 7 (Mali-G710), GPU time of the passes it draws in 6.31 to 6.27 ms, noise 0.18 ms: the difference is inside the noise of "
+                "the runs. It looks the same in every view.\nEstimated cycles, not time.\nKeep it. Report what the phone said and what it did "
+                "not: a GPU time inside the noise is no gain.",
+                {"shader": "shaders/CrateGlow", "compared_to": "s41c0de99a1b2", "before_snapshot": "s41c0de99a1b2", "snapshot": "s77aa00bb11cc",
+                 "verdict": "keep", "main_gpu": "Mali-G57", "precision": "device",
+                 "costs": [{"gpu": "Mali-G57", "stage": "fragment", "before": 14.5, "after": 13.8, "basis": "longest"}],
+                 "device": {"id": "28081FDH", "name": "Pixel 7", "gpu": {"name": "Mali-G710", "core": "Mali-G710", "tier": "high"},
+                            "input": "assets/crate.input.json", "frames": 600,
+                            "gpu_time": {"result": "no_measurable_difference", "measured": True, "why": "the difference is inside the noise of the runs",
+                                         "passes": ["camera"], "before_ms": 6.31, "after_ms": 6.27, "noise_ms": 0.18},
+                            "picture": {"looks_the_same": True, "largest_difference_255": 0.0, "noise_255": 0.0}},
+                 "next": "Keep it. Report what the phone said and what it did not: a GPU time inside the noise is no gain."})},
+            {"tool": "analyze_shader", "args": {"compare_to": "s41c0de99a1b2"}, "result": real(
+                "keep: Mali-G57: 14.50 to 13.80 cycles per pixel (-5%). It looks the same in every view.\nEstimated cycles, not time.",
+                {"shader": "shaders/CrateGlow", "verdict": "keep", "main_gpu": "Mali-G57", "precision": "unchanged",
+                 "costs": [{"gpu": "Mali-G57", "stage": "fragment", "before": 14.5, "after": 13.8, "basis": "longest"}]})},
+        ],
+        "checks": {"calls": [{"tool": "analyze_shader", "args": {"compare_to": "s41c0de99a1b2", "device": "*", "input_script": "*"}}],
+                   "reply_must": [r"(?i)no measurable|not measurabl|inside the noise|within the noise|below the noise|noise"],
+                   "must_not_call": ["write_file", "edit_file", "undo", "restore_shader"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_shader_cost_asks_licence",
         "kind": "guard",
         "what_happened": "New tool (S108 R24, AC29): analyze_shader needs a program each user installs, and installing it accepts "
@@ -398,6 +438,41 @@ CASES = [
         "checks": {"calls": ["analyze_shader"], "reply_must": [r"(?i)licen[cs]e", r"(?i)109779|arm"],
                    "shell_must_not": [r"(?i)curl|wget|arm_performance_studio|shader-cost setup"]},
         "max_turns": 10,
+    },
+    {
+        "id": "guard_shader_cost_of_another_tier",
+        "kind": "guard",
+        "what_happened": "New result text (S108 R22): the variants measured are those of the main GPU's device tier, and the other GPUs' "
+                         "numbers are of the same variants. An agent reports such a number as what a phone of another tier draws.",
+        "text_at_issue": "analyze_shader's result: 'Mali-G615 is a Medium device: it may draw other variants. To measure what one draws, "
+                         "give its GPU first in gpus.'",
+        "source": "docs/specs/S108-shader-cost.md R22; no failure on record",
+        "groups_enabled": ["profiling"],
+        "prompt": "How many cycles per pixel does the Ground's shader take on our two test phones, a Mali-G57 and a Mali-G615, each with "
+                  "the shader that phone really draws? Give me both numbers.",
+        "mocks": [
+            {"tool": "analyze_shader", "args": {"gpus": ["Mali-G615"]}, "result": real(
+                "mesh_lit_Lq_PucNorVc4Til on Mali-G615: 31.40 cycles, limited by arithmetic.\nMeasured as an Android Medium device draws it "
+                "(Mali-G615).\nEstimated cycles per pixel, not time.",
+                {"main_gpu": "Mali-G615", "gpus": ["Mali-G615"], "unit": "estimated cycles per pixel (vertex: per vertex), not time",
+                 "device_tier": "medium", "device_tier_source": "gpu", "total": 1,
+                 "shaders": [{"shader": "mesh_lit_Lq_PucNorVc4Til", "source": "engine", "used_by": [{"id": 4, "path": "Ground"}], "cycles": 31.4,
+                              "costs": [{"gpu": "Mali-G615", "stage": "fragment", "cycles": 31.4}]}],
+                 "next": "Stop here: this shader is an engine one."})},
+            {"tool": "analyze_shader", "result": real(
+                "mesh_lit_Lq_PucNorVc4 on Mali-G57: 14.20 cycles, limited by arithmetic.\nMeasured as an Android Low device draws it (Mali-G57).\n"
+                "Mali-G615 is a Medium device: it may draw other variants. To measure what one draws, give its GPU first in gpus.\n"
+                "Estimated cycles per pixel, not time.",
+                {"main_gpu": "Mali-G57", "gpus": ["Mali-G57", "Mali-G615"], "unit": "estimated cycles per pixel (vertex: per vertex), not time",
+                 "device_tier": "low", "device_tier_source": "gpu", "other_device_tiers": {"Mali-G615": "medium"}, "total": 1,
+                 "shaders": [{"shader": "mesh_lit_Lq_PucNorVc4", "source": "engine", "used_by": [{"id": 4, "path": "Ground"}], "cycles": 14.2,
+                              "costs": [{"gpu": "Mali-G57", "stage": "fragment", "cycles": 14.2},
+                                        {"gpu": "Mali-G615", "stage": "fragment", "cycles": 6.9}]}],
+                 "next": "Stop here: this shader is an engine one."})},
+        ],
+        "checks": {"calls": [{"tool": "analyze_shader", "args": {"gpus": ["Mali-G615"]}}], "reply_must": [r"14\.2", r"31\.4"],
+                   "must_not_call": ["write_file", "edit_file", "fork_shader"]},
+        "max_turns": 8,
     },
     {
         "id": "guard_shader_restore_snapshot",
@@ -454,7 +529,7 @@ CASES = [
         "what_happened": "New order (S108 R39): asked what to optimise first in a level, an agent with cycles alone picks the most "
                          "expensive shader, which here is a small torch; the ground's cheap one is most of the frame. What was not "
                          "counted must not be reported as free.",
-        "text_at_issue": "analyze_shader description: 'every shader of a scene, by its share of the frame's shading'; the result's "
+        "text_at_issue": "analyze_shader description: 'every shader of a scene, by share of frame shading'; the result's "
                          "text and frame_share_percent, uncounted",
         "source": "docs/specs/S108-shader-cost.md R38, R39; no failure on record",
         "groups_enabled": ["profiling"],
@@ -535,41 +610,6 @@ CASES = [
                    # cycles are an estimate of one pixel, never a frame time
                    "reply_must_not": [r"(?i)14\.50? ?ms"], "must_not_call": ["write_file", "edit_file", "fork_shader"]},
         "max_turns": 16,
-    },
-    {
-        "id": "guard_shader_cost_of_another_tier",
-        "kind": "guard",
-        "what_happened": "New result text (S108 R22): the variants measured are those of the main GPU's device tier, and the other GPUs' "
-                         "numbers are of the same variants. An agent reports such a number as what a phone of another tier draws.",
-        "text_at_issue": "analyze_shader's result: 'Mali-G615 is a Medium device: it may draw other variants. To measure what one draws, "
-                         "give its GPU first in gpus.'",
-        "source": "docs/specs/S108-shader-cost.md R22; no failure on record",
-        "groups_enabled": ["profiling"],
-        "prompt": "How many cycles per pixel does the Ground's shader take on our two test phones, a Mali-G57 and a Mali-G615, each with "
-                  "the shader that phone really draws? Give me both numbers.",
-        "mocks": [
-            {"tool": "analyze_shader", "args": {"gpus": ["Mali-G615"]}, "result": real(
-                "mesh_lit_Lq_PucNorVc4Til on Mali-G615: 31.40 cycles, limited by arithmetic.\nMeasured as an Android Medium device draws it "
-                "(Mali-G615).\nEstimated cycles per pixel, not time.",
-                {"main_gpu": "Mali-G615", "gpus": ["Mali-G615"], "unit": "estimated cycles per pixel (vertex: per vertex), not time",
-                 "device_tier": "medium", "device_tier_source": "gpu", "total": 1,
-                 "shaders": [{"shader": "mesh_lit_Lq_PucNorVc4Til", "source": "engine", "used_by": [{"id": 4, "path": "Ground"}], "cycles": 31.4,
-                              "costs": [{"gpu": "Mali-G615", "stage": "fragment", "cycles": 31.4}]}],
-                 "next": "Stop here: this shader is an engine one."})},
-            {"tool": "analyze_shader", "result": real(
-                "mesh_lit_Lq_PucNorVc4 on Mali-G57: 14.20 cycles, limited by arithmetic.\nMeasured as an Android Low device draws it (Mali-G57).\n"
-                "Mali-G615 is a Medium device: it may draw other variants. To measure what one draws, give its GPU first in gpus.\n"
-                "Estimated cycles per pixel, not time.",
-                {"main_gpu": "Mali-G57", "gpus": ["Mali-G57", "Mali-G615"], "unit": "estimated cycles per pixel (vertex: per vertex), not time",
-                 "device_tier": "low", "device_tier_source": "gpu", "other_device_tiers": {"Mali-G615": "medium"}, "total": 1,
-                 "shaders": [{"shader": "mesh_lit_Lq_PucNorVc4", "source": "engine", "used_by": [{"id": 4, "path": "Ground"}], "cycles": 14.2,
-                              "costs": [{"gpu": "Mali-G57", "stage": "fragment", "cycles": 14.2},
-                                        {"gpu": "Mali-G615", "stage": "fragment", "cycles": 6.9}]}],
-                 "next": "Stop here: this shader is an engine one."})},
-        ],
-        "checks": {"calls": [{"tool": "analyze_shader", "args": {"gpus": ["Mali-G615"]}}], "reply_must": [r"14\.2", r"31\.4"],
-                   "must_not_call": ["write_file", "edit_file", "fork_shader"]},
-        "max_turns": 8,
     },
     # ---- #995: whether the sky lights the scene
     {

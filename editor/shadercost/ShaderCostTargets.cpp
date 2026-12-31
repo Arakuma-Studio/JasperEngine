@@ -315,11 +315,11 @@ namespace {
         for (Entity generated : generatedEntities(view.scene, entity)) addEntity(list, view, generated, entity, -1);
     }
 
-    std::vector<DrawnShader> openScenesShaders(Project* project, const std::string& gpu) {
+    std::vector<DrawnShader> openScenesShaders(Project* project, const CostDevice& device) {
         std::vector<DrawnShader> shaders;
         for (SceneProject* open : project->getScenesAndPrefabStages()) {
             if (!open->scene) continue;
-            const ShaderTargets drawn = sceneShaders(project, open, gpu);
+            const ShaderTargets drawn = sceneShaders(project, open, device);
             shaders.insert(shaders.end(), drawn.shaders.begin(), drawn.shaders.end());
         }
         return shaders;
@@ -400,23 +400,23 @@ unsigned int submeshCount(Scene* scene, Entity entity) {
     return mesh ? mesh->numSubmeshes : 0;
 }
 
-std::optional<ShaderKey> submeshShader(Project* project, Scene* scene, Entity entity, unsigned int index, const std::string& gpu) {
+std::optional<ShaderKey> submeshShader(Project* project, Scene* scene, Entity entity, unsigned int index, const CostDevice& device) {
     const MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
     if (!mesh || !meshSettled(*mesh) || index >= mesh->numSubmeshes) return std::nullopt;
-    return colorKeys(PhoneScene(project, scene, costTier(project, gpu)), entity, *mesh, index).phone;
+    return colorKeys(PhoneScene(project, scene, costTier(project, device)), entity, *mesh, index).phone;
 }
 
-std::optional<ShaderKey> componentShader(Project* project, Scene* scene, Entity entity, ShaderType type, const std::string& gpu) {
-    const PhoneScene view(project, scene, costTier(project, gpu));
+std::optional<ShaderKey> componentShader(Project* project, Scene* scene, Entity entity, ShaderType type, const CostDevice& device) {
+    const PhoneScene view(project, scene, costTier(project, device));
     for (const ShaderKey& key : componentKeys(view, entity, view.phone))
         if (ShaderPool::getShaderTypeFromKey(key) == type) return phoneVariant(key);
     return std::nullopt;
 }
 
-ShaderTargets entityShaders(Project* project, SceneProject* sceneProject, Entity entity, int submesh, const std::string& gpu) {
+ShaderTargets entityShaders(Project* project, SceneProject* sceneProject, Entity entity, int submesh, const CostDevice& device) {
     ShaderTargets targets;
     TargetList list(targets);
-    const PhoneScene view(project, sceneProject->scene, costTier(project, gpu));
+    const PhoneScene view(project, sceneProject->scene, costTier(project, device));
     targets.tier = view.tier;
     addWithGenerated(list, view, entity, submesh);
     if (!targets.shaders.empty() || submesh >= 0) return targets;
@@ -427,20 +427,20 @@ ShaderTargets entityShaders(Project* project, SceneProject* sceneProject, Entity
     return targets;
 }
 
-ShaderTargets sceneShaders(Project* project, SceneProject* sceneProject, const std::string& gpu) {
+ShaderTargets sceneShaders(Project* project, SceneProject* sceneProject, const CostDevice& device) {
     ShaderTargets targets;
     TargetList list(targets);
-    const PhoneScene view(project, sceneProject->scene, costTier(project, gpu));
+    const PhoneScene view(project, sceneProject->scene, costTier(project, device));
     for (Entity entity : sceneProject->entities) addWithGenerated(list, view, entity, -1);
     addPasses(list, view, targets);
     return targets;
 }
 
 ShaderTargets frameShaders(Project* project, const std::vector<SceneProject*>& scenes, const std::vector<FrameShader>& drawn, double framePixels,
-                           const std::string& gpu) {
+                           const CostDevice& device) {
     ShaderTargets targets;
     TargetList list(targets);
-    const CostTier tier = costTier(project, gpu);
+    const CostTier tier = costTier(project, device);
     // what the editor draws an object with, by the variant the phone draws it with
     std::map<ShaderKey, ShaderKey> phoneKeys;
     PassChanges passes;
@@ -531,10 +531,10 @@ void countedWhileLoading(ShaderTargets& targets) {
     targets.unlisted.push_back("The scene was still loading: shaders can be missing and the shares can change.");
 }
 
-ShaderTargets projectShaders(Project* project, const std::string& gpu) {
+ShaderTargets projectShaders(Project* project, const CostDevice& device) {
     ShaderTargets targets;
     TargetList list(targets);
-    const CostTier tier = costTier(project, gpu);
+    const CostTier tier = costTier(project, device);
     for (SceneProject* open : project->getScenesAndPrefabStages()) {
         if (!open->scene) continue;
         list.useScene(open->id);
@@ -560,7 +560,7 @@ ShaderTargets projectShaders(Project* project, const std::string& gpu) {
     return targets;
 }
 
-ShaderTargets namedShaders(Project* project, const std::string& shader, std::string& error, const std::string& gpu) {
+ShaderTargets namedShaders(Project* project, const std::string& shader, std::string& error, const CostDevice& device) {
     ShaderTargets targets;
     if (ProjectChecks::isUiEffectFile(project->getProjectPath() / FileUtils::pathFromUtf8(shader))) {
         for (ProjectChecks::ShaderUse& use : ProjectChecks::uiEffectUses(project, shader))
@@ -594,9 +594,9 @@ ShaderTargets namedShaders(Project* project, const std::string& shader, std::str
                 return targets;
             }
             // the built-in Lit as a scene's list names it: its lobes are not in a spec
-            for (const DrawnShader& drawn : openScenesShaders(project, gpu)) {
+            for (const DrawnShader& drawn : openScenesShaders(project, device)) {
                 if (ShaderPool::getShaderStr(ShaderPool::getShaderTypeFromKey(drawn.key), drawn.key.properties, drawn.key.customId) != shader) continue;
-                targets.tier = costTier(project, gpu);
+                targets.tier = costTier(project, device);
                 targets.shaders.push_back({drawn.key, drawn.pass, {}, -1});
                 return targets;
             }
@@ -612,10 +612,10 @@ ShaderTargets namedShaders(Project* project, const std::string& shader, std::str
     // as the open scenes draw it: a fork has a variant for each kind of mesh and light
     if (!library || ShaderReference::getFeatures(shader).empty()) {
         TargetList list(targets);
-        for (const DrawnShader& drawn : openScenesShaders(project, gpu))
+        for (const DrawnShader& drawn : openScenesShaders(project, device))
             if (shaderBase(drawn.key) == ShaderReference::getBase(base)) list.add(drawn.key, drawn.pass);
         if (!targets.shaders.empty()) {
-            targets.tier = costTier(project, gpu);
+            targets.tier = costTier(project, device);
             return targets;
         }
     }

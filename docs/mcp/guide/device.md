@@ -20,7 +20,7 @@ The full reference is `docs/device-tiers.md`. This page is what an agent needs t
 
 - `get_device_info`: `gpu`, `backend`, `vendor`, `memory_mb`, `cores`, `detected_tier`, `rule`
   (`device`, `name`, `family`, `vendor`, `heuristic`), `reason`, `tier`, `tier_applied`,
-  `tier_source` (`none`, `simulated`, `set`, `detected`), `platform` (the family whose table
+  `tier_source` (`none`, `simulated`, `forced`, `simulated_phone`, `set`, `detected`), `platform` (the family whose table
   applies), `quality_platform` (the platform whose quality defaults apply), `thermal_state`, `thermal_response`, `thermal_response_enabled`, `recovery_seconds`,
   `low_memory_warnings`, `texture_mip_drop`, `applied_overrides` (`{setting, value | factor |
   extra_mips, source: tier | thermal | memory}`), `lod_bias`, `shadow_lod_bias`, `upload_budget_mb`,
@@ -28,7 +28,8 @@ The full reference is `docs/device-tiers.md`. This page is what an agent needs t
   forced_on}`), `quirks_forced_off`. GPU quirks are driver workarounds that change how a frame is made,
   never what it shows; force one with `JASPERENGINE_GPU_QUIRKS=<name>:on|off` (an editor's environment)
   or a player's `--gpu-quirk`.
-- `set_device_simulation`: `tier` (`auto` applies none), `platform` (`windows`, `macos`,
+- `set_device_simulation`: `tier` (`auto`: the project's `quality.forced_tier` of the platform, else the
+  simulated phone's, else none), `platform` (`windows`, `macos`,
   `linux`, `android`, `ios`, `web`; `auto` is the simulated phone's, else this computer's; `desktop` is this
   computer, `mobile` the simulated phone's, else `android`), `thermal_state` (`device` is the machine's). It is
   an editor preference (not undoable), applied in Play. While playing it replies with
@@ -78,9 +79,11 @@ Check what ran with `get_render_stats {view:"game"}` under `ssao` (`jasper://doc
 5. `screenshot {view: "game"}`; change the tier and compare
 6. `play {action: "stop"}` ends the simulation (the toolbar keeps it for the next Play)
 
-Thermal: with `quality.thermal_response.<family>` on, `set_device_simulation {thermal_state: "serious"}` lowers the render scale by 20%
-and caps the frame rate at 30; `critical` adds the tier below's shadow and post-processing cells.
-Going back to `nominal` recovers one state per 30 s (`recovery_seconds`).
+Thermal: with `quality.thermal_response.<family>` on, `set_device_simulation {thermal_state: "serious"}` applies `quality.thermal_serious.*`,
+`critical` `quality.thermal_critical.*`: `render_scale` (per cent, default 80; 0 leaves it),
+`max_frame_rate` (default 30; 0 caps nothing), `lower_tier` (bool, on at Critical: the tier below's shadow
+and post-processing cells). Going back to `nominal` recovers one state per `quality.recovery_seconds`
+(default 30), and so does a mip lost to a memory warning.
 
 ## Lua
 

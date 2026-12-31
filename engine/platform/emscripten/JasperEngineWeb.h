@@ -169,7 +169,9 @@ public:
     virtual bool vibrate(int milliseconds) override;
     virtual bool hapticFeedback(jasperengine::HapticFeedback type) override;
     virtual float getScreenDpi() override;
+    virtual float getUIScale() override;
     virtual float getRefreshRate() override;
+    virtual double getAudioOutputLatency() override;
     virtual void setKeepScreenOn(bool keepOn) override;
     virtual void applyOrientationPolicy(jasperengine::ScreenOrientation requested, uint8_t allowedMask) override;
     virtual jasperengine::ScreenOrientation getScreenOrientation() override;

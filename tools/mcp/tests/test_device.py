@@ -158,6 +158,19 @@ async def test_device_tier_settings_with_undo(ed: Editor):
     await ed.check_error("set_project_settings", values={low_key: {"sparkle": 1}}, contains="not a cell")
     await ed.check_error("set_project_settings", values={"graphics.upload_budget_mb.mobile": 0})
 
+    # what a hot device does is the project's
+    hot = ("quality.thermal_serious.render_scale", "quality.thermal_serious.max_frame_rate", "quality.thermal_serious.lower_tier",
+           "quality.thermal_critical.render_scale", "quality.thermal_critical.max_frame_rate", "quality.thermal_critical.lower_tier",
+           "quality.recovery_seconds")
+    got = await settings_of(ed, *hot)
+    ed.check_eq([got[k] for k in hot], [80, 30, False, 80, 30, True, 30.0])
+    await ed.call("set_project_settings", values=dict(zip(hot, [0, 45, True, 50, 0, False, 12.5])))
+    got = await settings_of(ed, *hot)
+    ed.check_eq([got[k] for k in hot], [0, 45, True, 50, 0, False, 12.5])
+    ed.check("thermal_critical" in yaml.read_text(), "saved to project.yaml")
+    await ed.check_error("set_project_settings", values={hot[0]: 5}, contains="10 to 100")
+    await ed.call("undo", scope="project")
+
 
 async def test_device_simulation_in_play(ed: Editor):
     ed.require_tools("set_device_simulation", "get_device_info", "play", "wait", "create_entity", "get_post_processing_status",
@@ -257,8 +270,9 @@ async def test_device_simulation_in_play(ed: Editor):
 
 
 async def test_simulated_platform_quality(ed: Editor):
-    """With no tier, Play takes the quality of the simulated platform: iOS apart from Android, a simulated phone's own."""
-    keys = ["graphics.shadow_tier.ios", "graphics.shadow_tier.android"]
+    """Play takes the quality of the simulated platform, iOS apart from Android, and with the tier on auto the
+    project's Forced Tier of that platform, else the simulated phone's own."""
+    keys = ["graphics.shadow_tier.ios", "graphics.shadow_tier.android", "quality.forced_tier.mobile"]
     before = await settings_of(ed, *keys)
     sid = (await ed.call("list_scenes"))["selected_scene_id"]
     await ed.call("set_project_settings", values={keys[0]: "medium", keys[1]: "low"})
@@ -280,7 +294,14 @@ async def test_simulated_platform_quality(ed: Editor):
         await ed.call("configure_game_view", device="iphone_13")
         out = await ed.call("set_device_simulation", platform="auto")
         ed.check_eq(out["quality_platform"], "ios", "the simulated phone's platform")
+        ed.check_eq((out["tier"], out["tier_source"]), ("high", "simulated_phone"), "the tier an iPhone 13 detects")
         ed.check_eq(await shadow_tier(), "medium")
+        await ed.call("play", action="stop")
+        await ed.call("set_project_settings", values={keys[2]: "low"})
+        await ed.call("play", action="start", scene=sid)
+        await ed.call("wait", frames=3)
+        info = await ed.call("get_device_info")
+        ed.check_eq((info["tier"], info["tier_source"]), ("low", "forced"), "the project's Forced Tier, as in an exported game")
     finally:
         await ed.call("play", action="stop")
         await ed.call("configure_game_view", device="none")

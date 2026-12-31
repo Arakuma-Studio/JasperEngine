@@ -3,6 +3,7 @@
 
 #include "System.h"
 #include "PlatformConfig.h"
+#include "io/UserDataHome.h"
 #include "io/UserSettingsStore.h"
 #include "util/Base64.h"
 #include "util/NumberText.h"
@@ -17,6 +18,7 @@
 #include <stdlib.h>
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <thread>
 
 using namespace jasperengine;
@@ -166,6 +168,15 @@ void System::restoreWindow(){
 
 void System::setWindowSize(int width, int height){
     PlatformSupport::noteNoEffect("System.setWindowSize");
+}
+
+void System::setLogicalWindowSize(int width, int height){
+    const float scale = isWindowSizeLogical() ? 1.0f : getUIScale();
+    setWindowSize((int)std::lround(width * scale), (int)std::lround(height * scale));
+}
+
+bool System::isWindowSizeLogical(){
+    return false;
 }
 
 bool System::isWindowResizable(){
@@ -345,8 +356,16 @@ float System::getScreenDpi(){
     return 0.0f;
 }
 
+float System::getUIScale(){
+    return 1.0f;
+}
+
 float System::getRefreshRate(){
     return 60.0f;
+}
+
+double System::getAudioOutputLatency(){
+    return 0.0;
 }
 
 float System::getMaxRefreshRate(){
@@ -499,6 +518,8 @@ void System::installLogSinks(){
         options.userDataPath = getUserDataPath();
     }
     installPlatformLogSinks(options);
+    // what choosing that folder had to say, now that the log has its file
+    userdata::report();
 }
 
 // ---- UserSettings: the base implementation is the XML store of desktop exports and the

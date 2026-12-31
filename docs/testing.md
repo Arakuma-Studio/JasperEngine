@@ -52,6 +52,8 @@ UNIT_SUITE=core tools/build.sh unit-tests                   # one of them (core 
 UNIT_TEST_ARGS='--gtest_filter=Matrix4.*' tools/build.sh unit-tests
 GRAPHIC_BACKEND=vulkan UNIT_SUITE=core tools/build.sh unit-tests   # GPU suites on lavapipe
 GRAPHIC_BACKEND=gles3 UNIT_SUITE=core tools/build.sh unit-tests    # GPU suites in an OpenGL ES 3.2 context (llvmpipe, linux-backends image)
+# the same on a device without float filtering, as many phones are:
+MESA_EXTENSION_OVERRIDE=-GL_OES_texture_float_linear GRAPHIC_BACKEND=gles3 UNIT_SUITE=core UNIT_TEST_ARGS='--gtest_filter=*Terrain*' tools/build.sh unit-tests
 WERROR=1 tools/build.sh unit-tests
 RUN=0 tools/build.sh unit-tests                             # build only
 UNIT_SHARD=1/2 UNIT_SUITE=editor tools/build.sh unit-tests  # shard 1 of 2 of the selected tests
@@ -205,22 +207,27 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
 - The other test projects with a gate: `atmosphere` (S12), `post-fx` (S13), `pcss` (PCSS's two views
   of the shadow atlas in one WebGL2 draw, the Ultra tier's contact hardening) and `terrain`, a
   terrain displaced by a 16-bit heightmap, which WebGL2 and GLES3 cannot sample as R16 (the
-  renderer uploads it as R32F or R16F there). `terrain-edit` runs the op sequences of
+  renderer uploads it as R32F there). `terrain-edit` runs the op sequences of
   `TerrainGolden.*` in WebAssembly and fails when their digest differs from the one the native
   core suite pins (T1 AC5), then raises a hill on a 4097 x 4097 height map as a game does and checks
   that WebGL2 draws it (AC37). `foliage` hashes T5's placement fixture the same way, then fills a new
   ring after a camera jump with one thread, within 4 ms a frame at the p99 (T5 AC1, AC4).
+- `GATE=web-page-scroll` (after `WEB_PROJECT=web-pointer tools/build.sh web`) puts the game on a page
+  that scrolls: the keys the game gets do not move the page, and a button of the page that has the focus keeps its own.
 - `GATE=web-keys-audio` (after `WEB_PROJECT=web-keys-audio tools/build.sh web`) runs Chrome with the
   desktop autoplay policy (`chrome_flags` in the baseline): the page's audio is suspended until the
   first key press (`keys`: trusted CDP key events, `eval_before_input` before them, `eval` after),
   and Meta, ContextMenu and events without a code reach the game as their engine keys.
 - `GATE=web-pointer` (after `WEB_PROJECT=web-pointer tools/build.sh web`) drags mouse presses off a
   canvas smaller than the window (`drags`: trusted CDP mouse events): each release reaches the game
-  once, clamped to the canvas (S93 R2).
+  once, clamped to the canvas (S93 R2). `GATE=web-no-webgl2` runs the same build in a browser that
+  gives no WebGL 2 context: the page says why the game does not start.
 - `GATE=pixel-perfect` (after
-  `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 2 and checks that
+  `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 3 and checks that
   a Pixel Perfect Camera sizes the canvas backing store at its CSS size times `devicePixelRatio` and
-  draws it pixelated (S41 AC13).
+  draws it pixelated (S41 AC13), that `Screen.uiScale` and `Screen.dpi` count the canvas's own pixels with
+  and without the component, and that a Constant Physical Size element keeps its size in CSS pixels;
+  `GATE=pixel-perfect-ratio-1` checks the same size at a ratio of 1.
 
 ### Compiled and prebuilt game builds (MCP, `JASPER_SLOW_BUILD=1`)
 

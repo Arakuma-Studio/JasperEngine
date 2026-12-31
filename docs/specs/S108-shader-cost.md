@@ -253,7 +253,7 @@ The final code measures [V] (limiting unit's cycles, "total"):
 - **R18 A core malioc no longer has** stays in the project, marked "not supported by malioc
   <version>", and is reported as skipped. If it is the main one, the call fails and says how to
   change it. Without malioc installed, the list can still be edited.
-- **R19 Overrides that do not touch the project.** `analyze_shader`'s `gpus`, the CLI's `--gpus`, and
+- **R19 Overrides that do not touch the project.** `analyze_shader`'s `gpus` (its first is the main GPU), the CLI's `--gpus`, and
   the GPU selector of the Shader Cost window (remembered per user).
 
 ### Part D — Seeing the cost (phase 1)
@@ -623,8 +623,8 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 
 ## 10. Deviations
 
-- **R15, R16, R46:** Project Settings has no cycle limits and no "Add From Device" until the PRs that make
-  them work, and the project file has no keys for the limits yet.
+- **R15, R16:** Project Settings has no cycle limits until the PR that makes them work, and the project file has
+  no keys for them yet.
 - **R15:** a list set to exactly the defaults is stored as no key, so the project keeps following them.
 - **R21, R56:** a tooltip cannot be clicked, so the setup opens from an entry of the shader picker's list,
   "Set Up Shader Cost...", that shows only while malioc is missing. Its tooltip says what it enables.
@@ -668,3 +668,22 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 - **R35:** the window keeps a version of each project shader it measures, the eight that weigh most in a
   list, as `analyze_shader` keeps the ones it returns: that is what Compare With... has to offer besides
   the shader's origin and the last commit.
+- **R46:** a Mali older than Bifrost has `core: null` too, with `why_no_core`: malioc measures none.
+- **R46, R48:** launch options with a blank, or over the 91 bytes of an Android property, reach a Development
+  Build in a private file that it reads once (`docs/shipping.md`). Before, they were cut without a word.
+- **R48:** the cycles of a comparison on a phone are of the variants that phone draws, at the GPU and tier its last game
+  logged (R46), before a tier Play simulates; its core is then the main GPU. Not known, or another phone's: the reason
+  `cycles_of_another_phone` and `review`.
+- **R48:** Android only. The iOS Simulator runs on a Mac's GPU, iPhones have no Mali, and a web run has no files to
+  change between two runs.
+- **R48:** a fifth run, with the shader hidden, tells whether the compared frame shows it: two pictures without it
+  are always the same. The pictures have a noise too, A against A and B against B; a version that does not repeat
+  itself is "not comparable", not `revert`.
+- **R48:** the noise is the largest of: what the two runs of a version differ by, the 95% interval of each run's
+  median, and 1%. At most 600 frames are timed, the size of a `--profile-capture`, and the first 10 are not used.
+- **R48:** slower on the phone is `review`, not `revert`: the cycles say otherwise and the clock may have changed.
+- **R48:** `--profile-capture` starts with the input script instead of the first frame, so each run times the same
+  frames, and a capture has the render scale. Runs at different scales are not compared.
+- **R48:** on Android the profiler and `--log-level` never saw the launch options, so nothing was captured there. A
+  Development Build hands them over now.
+- **R53:** those three and the arguments file are runtime code, in Development players only.

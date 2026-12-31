@@ -40,6 +40,7 @@ const char* tierSourceName(CostTier::Source source) {
         case CostTier::Source::Gpu: return "gpu";
         case CostTier::Source::Forced: return "forced";
         case CostTier::Source::Simulated: return "simulated";
+        case CostTier::Source::Device: return "device";
     }
     return "";
 }
@@ -52,7 +53,9 @@ DeviceTier gpuTier(const std::string& gpu, const DeviceSettings& settings) {
     return Device::pickTier(std::nullopt, std::nullopt, true, forced, detection).value_or(detection.tier);
 }
 
-CostTier costTier(Project* project, const std::string& gpu) {
+CostTier costTier(Project* project, const CostDevice& device) {
+    if (device.tier) return {*device.tier, CostTier::Source::Device, device.gpu};
+    const std::string& gpu = device.gpu;
     CostTier tier;
     tier.gpu = gpu.empty() ? mainGpu(effectiveTargetGpus(project->settings().getShaderCostGpus())) : coreFromName(gpu, knownCores({}));
     if (tier.gpu.empty()) tier.gpu = gpu;
@@ -70,7 +73,8 @@ CostTier costTier(Project* project, const std::string& gpu) {
 std::string tierText(const CostTier& tier) {
     const std::string label = DeviceNames::tierLabel(tier.tier);
     switch (tier.source) {
-        case CostTier::Source::Gpu: break;
+        case CostTier::Source::Gpu:
+        case CostTier::Source::Device: break;
         case CostTier::Source::Forced: return "as an Android " + label + " device draws it (the project's Forced Tier)";
         case CostTier::Source::Simulated: return "as an Android " + label + " device draws it (the tier Play runs at)";
     }

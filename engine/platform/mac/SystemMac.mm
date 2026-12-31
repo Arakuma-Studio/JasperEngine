@@ -8,7 +8,7 @@
 #include "KeyCodesMac.h"
 #include "WindowMac.h"
 #include "MacTextInputClient.h"
-#include "io/FileUtils.h"
+#include "io/UserDataHome.h"
 #include "Log.h"
 
 #import <Foundation/Foundation.h>
@@ -106,6 +106,10 @@ void SystemMac::restoreWindow() {
     WindowMac::restore();
 }
 
+bool SystemMac::isWindowSizeLogical() {
+    return true;
+}
+
 void SystemMac::setWindowSize(int width, int height) {
     WindowMac::setSize(width, height);
 }
@@ -184,16 +188,19 @@ std::string SystemMac::getAssetPath() {
 }
 
 // An export (the Exporter defines JASPERENGINE_APP_IDENTIFIER) saves per user, as an app may
-// not write inside its bundle: ~/Library/Application Support/<identifier>. Other builds (a
-// project run from outside the editor, engine tests) keep the working directory.
+// not write inside its bundle: ~/Library/Application Support/<identifier>, with the saves of the
+// game's prebuilt builds (io/UserDataHome.h). Other builds (a prebuilt player, a project run from
+// outside the editor, engine tests) keep the working directory.
 std::string SystemMac::getUserDataPath() {
 #ifdef JASPERENGINE_APP_IDENTIFIER
     static const std::string path = []() {
         NSArray* paths = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES);
         if ([paths count] == 0) return std::string(".");
         NSString* dir = [[paths objectAtIndex:0] stringByAppendingPathComponent:[NSString stringWithUTF8String:JASPERENGINE_APP_IDENTIFIER]];
-        const std::string utf8 = [dir UTF8String];
-        return FileUtils::prepareUserDataFolder(utf8) ? utf8 : std::string(".");
+        // the folder that holds the .app; a bare executable's own
+        NSString* bundle = [[NSBundle mainBundle] bundlePath];
+        if ([[bundle pathExtension] isEqualToString:@"app"]) bundle = [bundle stringByDeletingLastPathComponent];
+        return userdata::openForGame(JASPERENGINE_APP_IDENTIFIER, [dir UTF8String], bundle ? [bundle UTF8String] : "");
     }();
     return path;
 #else
@@ -307,6 +314,10 @@ bool SystemMac::hapticFeedback(HapticFeedback type) {
 
 float SystemMac::getScreenDpi() {
     return HostServices::screenDpi();
+}
+
+float SystemMac::getUIScale() {
+    return HostServices::uiScale();
 }
 
 float SystemMac::getRefreshRate() {

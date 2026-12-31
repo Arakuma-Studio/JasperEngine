@@ -72,7 +72,7 @@ ForkTarget forkTarget(SceneProject* scene, const DrawnShader& drawn) {
 }
 
 std::unique_ptr<ForkShaderCmd> forkCommand(Project* project, SceneProject* scene, const ForkTarget& target, const std::filesystem::path& directory,
-                                           const std::string& name, bool forkIncludes) {
+                                           const std::string& name, bool forkIncludes, const std::function<void(const ForkTarget::Use&)>& materialChanged) {
     if (!scene || !scene->scene || target.kind == ForkTarget::Kind::None) return nullptr;
     const uint32_t sceneId = scene->id;
     std::function<std::unique_ptr<Command>(const std::string&)> pointAt;
@@ -85,13 +85,14 @@ std::unique_ptr<ForkShaderCmd> forkCommand(Project* project, SceneProject* scene
         };
     } else {
         if (target.uses.empty()) return nullptr;
-        pointAt = [project, sceneId, target](const std::string& base) {
+        pointAt = [project, sceneId, target, materialChanged](const std::string& base) {
             auto multi = std::make_unique<MultiPropertyCmd>();
             SceneProject* open = project->getScene(sceneId);
             for (const ForkTarget::Use& use : target.uses) {
                 if (target.kind == ForkTarget::Kind::Material) {
+                    const std::function<void()> changed = materialChanged ? [materialChanged, use]() { materialChanged(use); } : std::function<void()>();
                     multi->addPropertyCmd<std::string>(project, sceneId, use.entity, ComponentType::MeshComponent,
-                                                       "submeshes[" + std::to_string(use.submesh) + "].material.shader", base);
+                                                       "submeshes[" + std::to_string(use.submesh) + "].material.shader", base, changed);
                 } else if (const std::optional<ComponentType> component = shaderComponent(open->scene, use.entity, target.type)) {
                     multi->addPropertyCmd<std::string>(project, sceneId, use.entity, *component, "customShader", base);
                 }

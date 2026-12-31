@@ -982,11 +982,11 @@ local state = Json.readFile("data://garden.json") or {coins = 0, plots = {}}
 
 Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; a prebuilt
 desktop player its working directory (`run_build`'s: the build's folder); desktop Compile
-builds a per-user folder named after Project Settings `application.identifier` (the project
-name when it is the default): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`), Windows
-`%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (older builds saved in the
-working directory: `UserSettings.xml` is copied over once; other files they wrote there are
-not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
+builds a per-user folder named by Project Settings `player.saved_data.save_folder` (the first
+desktop build stores the identifier, else the project's name): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`), Windows
+`%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
+`UserSettings.xml` of the game's prebuilt builds are copied over once; other files they
+wrote are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
 
 Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.remove` store
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.
@@ -994,7 +994,9 @@ The first scene starts once the saved files are restored, however long that take
 reads them. After 3 s the page shows the wait; after 10 s without a file it also offers to play
 without saves: that session stores nothing, its `data://` writes return `nil` and why, and its
 changes to UserSettings end with it. Plain Lua `io` works with `FileData.getSystemPath("data://x")`
-paths, but on Web call `System.syncFileSystem()` after writing.
+paths, but on Web call `System.syncFileSystem()` after writing. `io.open("save.txt", "w")` works in
+Play and on desktop, is gone on the web when the page reloads, and is refused on phones: Play warns
+at the first such write, and a Web, Android or iOS build warns `W-LUA-FILE-LOST` with the script and line.
 
 Data assets (Unity ScriptableObjects) are the `.dataasset` files of 2.4.3; plain data a game only
 reads can also be a JSON file (`Json.readFile("asset://levels/1.json", {allowComments = true})`)
@@ -1093,7 +1095,7 @@ for _, s in ipairs(SaveGame.list()) do Log.print(s.slot .. " " .. s.status) end
 
 `System.getScreenWidth()`, `getScreenHeight()`, `isTouchDevice()`, `isFullscreen()`,
 `requestFullscreen()`, `exitFullscreen()`, `isWindowMaximized()`, `maximizeWindow()`,
-`restoreWindow()`, `setWindowSize(w, h)`, `isWindowResizable()`, `setWindowResizable(b)`,
+`restoreWindow()`, `setWindowSize(w, h [, logical])`, `isWindowResizable()`, `setWindowResizable(b)`,
 `setWindowTitle(s)`, `quit()`, `showVirtualKeyboard(text, options?)` (options
 `{keyboard = "email", enterKey = "send", autocapitalize, autocorrect, secure, multiline, maxLength}`,
 the HTML attribute values), `updateVirtualKeyboardText(text, caret?)`, `hideVirtualKeyboard()`,
@@ -1105,6 +1107,12 @@ the last copy or paste), `getDirSeparator()`, `getAssetPath()`, `getUserDataPath
 `gameplayStartCrazyGames()`, `gameplayStopCrazyGames()`, `loadingStartCrazyGames()`,
 `loadingStopCrazyGames()`. Ads and purchases on Android and iOS: the native bridge
 ([native-bridge.md](native-bridge.md), section 10).
+
+`setWindowSize(w, h)` takes screen pixels on Windows and Linux (`Screen.width` / `height`'s) and points
+on macOS. A window size menu passes `true` third: the size at 100% display scaling, as Project Settings'
+Default Screen Width and Height, the same apparent size on every desktop. It is not limited to the
+screen: at 200% a large size can be larger than it. To save the window's
+size, keep `Screen.width / Screen.uiScale` and give it back with `true`.
 
 Platform services ([platform-services.md](platform-services.md) has the per-platform details):
 
@@ -1133,7 +1141,8 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | `Screen.autorotateToPortrait`, `autorotateToPortraitUpsideDown`, `autorotateToLandscapeLeft`, `autorotateToLandscapeRight` | rw | bools: where `AutoRotation` may turn; applied once at the frame's end (any order); all four off keeps the last set |
 | `Screen.sleepTimeout` | rw | `SleepTimeout.NeverSleep` (-1, keeps the screen on) or `SleepTimeout.SystemSetting` (-2) |
 | `Screen.width`, `Screen.height` | ro | the view's size in pixels (Unity's), read now: they change after a resize or a rotation; 0 before the view exists. Canvas units: `Engine.canvasWidth` / `canvasHeight` |
-| `Screen.dpi`, `Screen.refreshRate` | ro | dots per inch (0 unknown), Hz |
+| `Screen.dpi`, `Screen.refreshRate` | ro | dots per inch (0 unknown; what it measures on each platform: jasper://docs/platform-services), Hz |
+| `Screen.uiScale` | ro | the screen pixels of one logical unit: the display scaling the player set (1 = 100%, 1.5 = 150%), an Android dp, an iOS point, a CSS pixel; in the pixels of `Screen.width` |
 | `Screen.safeArea` | ro `Rect` | the part no notch, rounded corner or home indicator covers: canvas units, top-left origin, extra insets included |
 | `Screen.safeAreaInsets` | ro `EdgeInsets` | canvas units from each canvas edge |
 | `Screen.deviceSafeArea`, `Screen.deviceSafeAreaInsets` | ro | without the extra insets |
@@ -1511,7 +1520,11 @@ copies nothing holds drop; returns how many; a held clip goes at its release), `
 loadType])` (`AudioLoadState.*` of a clip in the cache: a preload turns Loaded or Failed by itself), `isOutputAvailable()` (false without an audio device: sounds still mix, meters still read),
 `getVoiceCount()`, `getDspTime()` (Unity's `AudioSettings.dspTime`: seconds mixed since the output opened, on every
 driver), `getOutputLatency()` (seconds from a mix to the speaker: the mixer's path to Master and the device's buffer as
-its backend reports it; 0 without a device but that path).
+its backend reports it; 0 without a device but that path), `getSystemLatency()` (seconds the system adds after
+it, a Bluetooth headset's 0.1 to 0.3 included, where the system says: iOS, Android 8.1 and later, most browsers; 0 elsewhere,
+and on Android for up to a second after the first call, which starts the measure),
+`outputOffset` (rw seconds, 0; -1 to 1: a player's calibration, which `AudioSource:getPlaybackTime()` takes off too; the
+game saves it, `PlayerPrefs`).
 
 ```lua run
 assert(AudioSystem.getDspTime() >= 0)
@@ -2169,7 +2182,8 @@ nearest, -1 before the first evaluation). Frustum only: no occlusion.
 | `dispose()`, `isValid()` | made in a script's callback: disposed with the script; at most 256 a scene |
 
 `SimulationCulling(scene, entity)` adds the component when missing: rw `enabled`,
-`simulationDistance`, `reducedRateDistance`, `reducedUpdateInterval`, `hysteresis`, `boundsRadius`,
+`simulationDistance`, `reducedRateDistance`, `reducedUpdateInterval` (frames), `reducedUpdateSeconds`
+(the same rate on every device; 0: the frames), `hysteresis`, `boundsRadius`,
 `simulateWhenVisible`, `freezeWhenGroundNotLoaded`, `cullScripts`, `cullAnimator`, `cullPhysics`;
 ro `state` ("full", "reduced", "culled"), `reason` ("none", "distance", "ground_not_loaded"),
 `focusDistance`. Statics: `addFocus(scene, Vector3 | go)` (id), `setFocus(scene, id, Vector3)`,
@@ -4649,6 +4663,7 @@ local near, edge = nav:findClosestEdge(Vector3(0, 0, 0), nil, 5.0)
 | `randomPoint([filter[, options]])` | options `center` + `radius` (reachable within it, not uniform), `sameIslandAs`, `seed`; none: anywhere, uniform by area |
 | `moveAlongSurface(from, to[, filter])` | one step along the surface: hit `position`, `hit` (a wall stopped it), `distance`, `area` |
 | `randomSeed` | rw: restarts the stream (a scene starts at 0x5EED) |
+| `NavigationSystem.webBakeBudget` | rw, ms of a frame (0.5-50, every scene) a web build without threads bakes for; no effect where bakes have threads; Stop restores the project's. Loading screen: raise it once `surface:bakeAsync()` returned true, set the old value back when `surface.isBaking` is false |
 | NavMeshQueryFilter `agentType`, `areaMask`, `setAreaCost(area, cost)`, `getAreaCost(area)`, `resetAreaCost(area)` | costs >= 1; the areas it does not set cost the project's |
 | NavMeshAgent `setAreaCost(area, cost)`, `getAreaCost(area)`, `resetAreaCost(area)` | runtime only (gone at Stop) |
 | NavMeshAgent `calculatePath(target)`, `setPath(path)`, `path`, `steeringTarget`, `isPathStale` | `setPath` takes a path of `calculatePath` (false, and no path, when refused); `path` starts at the agent |
@@ -4982,7 +4997,9 @@ Rigidbody wrappers by index.
 36. **The fixed-step cap follows `Time.maximumDeltaTime`.** A long frame (up to
     `Time.maximumDeltaTime`) at time scale 1 runs all its fixed steps; the old cap of 100 steps a
     frame is now `ceil(maximumDeltaTime / fixedDeltaTime) + 1` (16 at 60 Hz), which a time scale does
-    not raise. A game at a high `Time.timeScale` that drops steps (`Time.droppedFixedSteps`) raises
+    not raise. The fastest time scale that drops no step is `maximumDeltaTime` x the frame rate: 7.5
+    at 30 fps, 15 at 60, so a fast-forward right on a fast device can leave physics behind animations
+    and timers on a slow one. A game that needs more (`Time.droppedFixedSteps` above 0) raises
     `Time.maximumDeltaTime`; `Time.maximumFixedStepsPerFrame` only lowers the cap.
 
 ## 7. Hot reload and editor scripts

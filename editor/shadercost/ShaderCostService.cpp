@@ -280,7 +280,6 @@ std::shared_ptr<ShaderCostJob> ShaderCostService::analyze(Project* project, cons
 
 bool ShaderCostService::chooseGpus(const Plan& plan, const ShaderCostStatus& tool, ShaderCostReport& report) const {
     const std::string version = "Mali Offline Compiler " + tool.detection.install->version;
-    const std::string projectMain = mainGpu(plan.targets);
     for (const std::string& name : plan.gpus) {
         const std::string core = coreFromName(name, tool.gpus);
         if (core.empty()) {
@@ -290,9 +289,10 @@ bool ShaderCostService::chooseGpus(const Plan& plan, const ShaderCostStatus& too
         if (!containsName(report.gpus, core)) report.gpus.push_back(core);
     }
     if (!plan.gpus.empty()) {
-        report.mainGpu = containsName(report.gpus, projectMain) ? projectMain : report.gpus.front();
+        report.mainGpu = report.gpus.front();   // whose device tier the variants are of (costTier)
         return true;
     }
+    const std::string projectMain = mainGpu(plan.targets);
     for (const TargetGpu& target : plan.targets) (containsName(tool.gpus, target.core) ? report.gpus : report.skippedGpus).push_back(target.core);
     if (!containsName(report.gpus, projectMain)) {
         report.error = {CostErrorKind::UnsupportedGpu, "the project's main GPU " + projectMain + " is not supported by " + version +

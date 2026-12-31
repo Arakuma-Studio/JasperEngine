@@ -45,8 +45,9 @@ wider.
 
 **Project Settings > Voxels** can lower them. An export fails naming the volume and the target when a dimension
 is over its limit. A volume whose file in the build is heavier than the target's CPU memory gives the warning
-`W-VOXEL-MEMORY`, with its size and the limit: the build goes on, and that game will not show the volume. At runtime
-an edit that would exceed the memory budget is refused and changes nothing.
+`W-VOXEL-MEMORY`, with its size and the limit: the build goes on, and that game will not show the volume. Play with
+that platform simulated leaves it out too and says why in the Console. At runtime an edit that would exceed the memory
+budget is refused and changes nothing.
 
 ## Lua
 

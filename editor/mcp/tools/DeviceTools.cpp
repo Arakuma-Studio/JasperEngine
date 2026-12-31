@@ -54,7 +54,12 @@ Json deviceInfoJson(McpContext& ctx, std::string& summary){
     const DeviceDetection& detection = Device::getDetection();
     const DeviceSimulation& simulation = Device::getSimulation();
     const bool applied = Device::isTierApplied();
-    const char* source = !applied ? "none" : (simulation.tier ? "simulated" : (Device::isTierSet() ? "set" : "detected"));
+    // the Game view's Tier on Auto: the project's Forced Tier of the platform, else the simulated phone's
+    GameWindow* game = ctx.gameWindow();
+    const bool automatic = game && game->getSettings().deviceTier < 0;
+    const char* source = !applied ? "none" : simulation.tier ? (!automatic ? "simulated"
+                         : QualityResolver::getSettings().forcedTier[(size_t)QualityResolver::getPlatformGroup()] ? "forced" : "simulated_phone")
+                         : Device::isTierSet() ? "set" : "detected";
     const DevicePlatformGroup group = QualityResolver::getPlatformGroup();
 
     Json overrides = Json::array();
@@ -109,7 +114,7 @@ Json deviceInfoJson(McpContext& ctx, std::string& summary){
     }
     info["quirks"] = quirks;
     info["quirks_forced_off"] = GpuQuirks::forcedOffNames();
-    if (GameWindow* game = ctx.gameWindow())
+    if (game)
         info["simulation"] = deviceSimulationJson(game->getSettings());
     // what an agent testing a tier does next, where it is not obvious
     if (!applied && !info["playing"].get<bool>())
@@ -209,8 +214,8 @@ void registerDeviceTools(McpRegistry& registry){
         tool.title = "Set Device Simulation";
         tool.description =
             "Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play "
-            "(auto: none), the platform whose quality defaults and tier table apply (auto: the simulated phone's) and the thermal "
-            "state (device: the machine's). Applies at once while playing.";
+            "(auto: the Forced Tier, else the simulated phone's), the platform whose quality defaults and tier table apply (auto: the phone's) "
+            "and the thermal state (device: the machine's). Applies at once while playing.";
         tool.inputSchema = object({
             {"tier", stringEnum("", {"auto", "low", "medium", "high", "ultra"})},
             {"platform", stringEnum("", {"auto", "windows", "macos", "linux", "android", "ios", "web", "desktop", "mobile"})},

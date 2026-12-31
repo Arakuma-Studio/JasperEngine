@@ -11,6 +11,7 @@
 #include "FoliageBenchScene.h"
 #include "JobsTestSystem.h"
 #include "Engine.h"
+#include "device/Device.h"
 #include "jobs/JobSystem.h"
 #include "terrain/FoliageCull.h"
 #include "terrain/FoliageScatter.h"
@@ -103,6 +104,79 @@ namespace {
         jobs::shutdown();
         jobs::initialize(jobs::Config{});
         return bench::percentile(samples, 0.5);
+    }
+
+    // Frames until a view has everything it shows, under a platform's caps on jobs in flight: after a cut
+    // to a new place, and at the end of two seconds at 30 units a second; and the mean share of the
+    // visible details missing on the way
+    bool fillFrames(bench::Results& results, Platform platform, const std::string& name) {
+        DeviceSimulation simulation;
+        simulation.platform = platform;
+        Scene1 moving("je-bench-fill-" + name);
+        Scene1 full("je-bench-full-" + name);
+        FoliageViewList list, fullList;
+        const auto viewed = [](Scene1& scene, FoliageViewList& into) {
+            Plane planes[6];
+            const FoliageViewRequest request = scene.view(planes);
+            scene.foliage->buildView(into, request);
+        };
+        const auto placeBoth = [&](const Vector3& eye, float yaw) {
+            for (Scene1* scene : {&moving, &full}) {
+                scene->place(eye, yaw);
+                viewed(*scene, scene == &moving ? list : fullList);
+            }
+        };
+        const auto settleFull = [&]() {
+            Device::setSimulation(DeviceSimulation());
+            if (!full.settle()) return false;
+            viewed(full, fullList);
+            Device::setSimulation(simulation);
+            return true;
+        };
+        const auto framesUntilFull = [&](int& details, int& trees) {
+            details = trees = -1;
+            for (int i = 1; i <= 5000 && (details < 0 || trees < 0); i++) {
+                moving.frame(FRAME_SECONDS);
+                viewed(moving, list);
+                moving.foliage->waitForJobs();
+                if (details < 0 && list.detailVisible >= fullList.detailVisible) details = i;
+                if (trees < 0 && list.treesVisible >= fullList.treesVisible) trees = i;
+            }
+            return details > 0 && trees > 0;
+        };
+
+        placeBoth(Vector3(-300.0f, 40.0f, -300.0f), 0.0f);
+        if (!moving.settle() || !settleFull()) return false;
+        moving.markLoadedWithoutDevice();
+        full.markLoadedWithoutDevice();
+
+        int details = 0, trees = 0;
+        placeBoth(Vector3(200.0f, 40.0f, 100.0f), 0.6f);
+        if (!settleFull() || !framesUntilFull(details, trees)) return false;
+        results.add("cut_details_" + name + "_frames", details, "frames");
+        results.add("cut_trees_" + name + "_frames", trees, "frames");
+
+        if (!moving.settle()) return false;
+        double missing = 0.0;
+        int samples = 0;
+        constexpr int MOVE_FRAMES = 120;
+        for (int i = 1; i <= MOVE_FRAMES; i++) {
+            const float yaw = 0.6f;
+            const float along = 30.0f * static_cast<float>(i * FRAME_SECONDS);
+            placeBoth(Vector3(200.0f + std::sin(yaw) * along, 40.0f, 100.0f + std::cos(yaw) * along), yaw);
+            moving.frame(FRAME_SECONDS);
+            viewed(moving, list);
+            moving.foliage->waitForJobs();
+            if (i % 10) continue;
+            if (!settleFull()) return false;
+            missing += 1.0 - static_cast<double>(list.detailVisible) / static_cast<double>(fullList.detailVisible);
+            samples++;
+        }
+        results.add("fast_move_missing_" + name + "_percent", 100.0 * missing / samples, "%");
+        if (!framesUntilFull(details, trees)) return false;
+        results.add("fast_move_details_" + name + "_frames", details, "frames");
+        Device::setSimulation(DeviceSimulation());
+        return true;
     }
 
 }
@@ -207,6 +281,11 @@ int main(int argc, char** argv) {
         bench_scene.foliage->treesChanged(bench_scene.entity, delta);
         if (!bench_scene.settle()) return 1;
         results.add("cells_rebuilt_100_trees", static_cast<double>(stats.treeCellsRebuilt - before), "cells");
+    }
+
+    if (!fillFrames(results, Platform::Android, "mobile") || !fillFrames(results, Platform::Web, "web")) {
+        std::fprintf(stderr, "a view did not fill\n");
+        return 1;
     }
 
     // last: restarting the job system cancels the asset loads it held

@@ -344,6 +344,9 @@ namespace jasperengine::editor {
         std::set<uint32_t> shippedScenes;
         bool prepareBuildProfile();
         bool prepareBuildProfileSettings();
+        // The first desktop build stores the name its players' data folder has, the one this build ships
+        void keepSaveFolder();
+        bool savesInDesktopFolder() const;
         // S103 R22: the drop-in native plugins merged into `settings` (made by prepareBuildProfile on
         // the main thread): what the plugin folders contribute, their Gradle modules and config files
         std::shared_ptr<const NativePluginMerge::Effective> nativePlugins;
@@ -368,6 +371,10 @@ namespace jasperengine::editor {
         // (main thread, the asset index ready); "" when nothing excluded is used
         std::string excludedReference() const;
         void warnExcludedLuaRequires(const fs::path& luaRoot);
+        // the export is for the web, Android or iOS, which keep only data:// (a source export: its backends can be)
+        bool shipsWherePlainFilesAreLost() const;
+        // W-LUA-FILE-LOST: the shipped scripts that write a file outside data:// with Lua's io, in such an export
+        void warnLuaFileWrites();
         // the build's note of the plugins/native data files copyLua() left out (below the Lua root), and a
         // W-NATIVE-PLUGIN-DATA for each that a shipped script names in a string
         void notePluginData(const std::vector<std::string>& files);
@@ -503,11 +510,23 @@ namespace jasperengine::editor {
         // loaded (loadAndCookAllScenes); a source export has no such answer (every module allowed)
         ModuleUsage moduleUsage;
         bool moduleUsageKnown = false;
-        // with Runtime Shader Compilation off, what in the shipped scripts can ask for a shader
-        // variant the export did not cook (ModuleUsage's runtimeshaders evidence); empty with it on
+        // what in the shipped scripts can ask for a shader variant the export did not cook
+        // (ModuleUsage's runtimeshaders evidence)
         std::vector<ModuleEvidence> scriptShaderNeeds;
         // the scenes and prefabs whose components need a module the project's switches turn off
         std::vector<ModuleEvidence> switchedOffContent;
+        // the variants the build would ship if Build Settings > Shaders did not exclude them
+        std::set<ShaderKey> excludedShaderKeys;
+        // The build keeps the runtime shader compiler for what its shader list cannot be sure of: `where`
+        // draws `what`. Nothing when Runtime Shader Compilation is off or the build has the compiler anyway
+        void keepShaderCompiler(const std::string& where, const std::string& what);
+        // why keepShaderCompiler alone keeps it, "" when it does not
+        std::string shaderCompilerDoubt;
+        // Leaves out a compiler kept for a doubt alone, when no player or engine library of this build has
+        // it (`why`): a doubt never stops a build. False when it was not kept for one
+        bool dropShaderCompiler(const std::string& why);
+        // the note of a compiler kept for a doubt, once the player or the engine library is chosen
+        void noteShaderCompiler();
         // the prebuilt build's player: the smallest installed variant with every needed module
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
@@ -650,9 +669,11 @@ namespace jasperengine::editor {
         void warn(const std::string& code, const std::string& message);
         // for the build's report and the Console; a build script that stops on warnings does not stop on it
         void note(const std::string& message);
-        // W-SCRIPT-SHADER-VARIANTS: a compiled game or a source export without the runtime shader
-        // compiler, whose scripts can make objects drawn with variants it may not carry
-        void warnScriptShaderVariants();
+        // the shader variants a game can ask for and the build does not carry: excluded in Build Settings,
+        // or made by scripts. Without the runtime shader compiler they are the warnings W-SHADER-EXCLUDED and
+        // W-SCRIPT-SHADER-VARIANTS, with it a note, as the player's device compiles them (once the player or
+        // the engine library is chosen)
+        void reportUnshippedShaders();
         // W-MODULE-SWITCHED-OFF: a compiled game or a source export without the physics or the navigation
         // its scenes use, which Play and a prebuilt player have
         void warnSwitchedOffModules();
@@ -704,9 +725,13 @@ namespace jasperengine::editor {
         };
         static AppleIdentifiers appleIdentifiersOf(const Project& project, BuildPlatform platform, const std::string& appName);
         // What a Compile build names its per-user data folder after (JASPERENGINE_APP_IDENTIFIER,
-        // System::getUserDataPath; the web's storage prefix): the build settings' Application
+        // System::getUserDataPath; the web's storage prefix): the folder the project stored
+        // (ProjectSettings::getSaveFolderId), before its first desktop build the build settings' Application
         // Identifier, else the project's name when the identifier is the default every project shares
         static std::string desktopDataIdentifier(const Project& settings, const std::string& projectName);
+        // What to know before a release, when the stored folder came from the project's name and the game has an
+        // identifier since: another game of that name shares it. Empty: nothing
+        static std::string saveFolderNotice(const Project& settings);
         // Whether a project file (project-relative) ships in the lua or the assets tree, by the rules
         // copyLua and copyAssets walk with: below the Lua root or the assets root, outside their
         // non-asset top-level folders and the test root, never an editor-only script nor a match of
@@ -762,6 +787,8 @@ namespace jasperengine::editor {
         fs::path prebuiltEngineDir;
         std::vector<std::string> prebuiltModules;
         bool selectEngineLibrary();
+        // EngineLibrary::select; again without a compiler kept for a doubt alone when none has it (`request` too)
+        EngineLibrarySelection selectLibrary(EngineLibraryRequest& request, const EngineLibraryEnvironment& environment);
         // the selection's archive installed (a libs dir's zip, or downloaded with progress and cancel)
         bool installEngineLibrary(EngineLibrarySelection& selection, const EngineLibraryEnvironment& environment, std::string& error);
         // R9: a source export's iOS Xcode project links the archive when the Xcode rule holds

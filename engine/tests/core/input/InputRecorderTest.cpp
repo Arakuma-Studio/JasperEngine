@@ -14,6 +14,7 @@
 #include "component/Transform.h"
 #include "device/Device.h"
 #include "input/InputRecorder.h"
+#include "input/InputScheme.h"
 #include "input/InputScriptRunner.h"
 #include "input/StateHash.h"
 #include "io/FileData.h"
@@ -263,6 +264,24 @@ TEST_F(InputRecorderTest, LookAccelerationReplaysBitForBit){
         EXPECT_EQ(replayed[i].y, live[i].y) << "frame " << i;
     }
     InputActions::unload();
+}
+
+// the replay of a file shows the button icons of the pad that was recorded, not only its name's
+TEST_F(InputRecorderTest, AReplayedPadKeepsItsMaker){
+    std::string error, text;
+    ASSERT_TRUE(InputRecorder::begin(options(), error)) << error;
+    Engine::systemGamepadConnect(0, "Wireless Controller", 0x054c);
+    runFrame();
+    std::shared_ptr<ParsedScript> recorded = stop();
+    ASSERT_TRUE(writeScript(*recorded, text, error)) << error;
+    auto script = std::make_shared<ParsedScript>();
+    ASSERT_TRUE(parseScript(text, *script, error)) << error;
+    Engine::systemGamepadDisconnect(0);
+    Input::resetFrameState();
+    ScriptRunner::start(std::make_shared<ScriptPlayer>(script, PlayerHost(), PlayOptions()));
+    runFrame();
+    EXPECT_EQ(Input::getGamepadName(0), "Wireless Controller");
+    EXPECT_EQ(InputSchemeTracker::familyOfPad(0), GamepadFamily::PlayStation);
 }
 
 TEST_F(InputRecorderTest, ReplayLastsToTheStopFrame){
@@ -805,6 +824,25 @@ TEST_F(InputRecorderTest, SendInputParityEventsGiveTheSameSystemCalls){
     const std::string file = trace(*stop());
     EXPECT_GT(live.size(), 1000u);
     EXPECT_EQ(live, file);
+}
+
+TEST_F(InputRecorderTest, LuaStopSaysThatASessionIsNotKept){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    // (a run without the fix leaves it)
+    std::error_code ec;
+    std::filesystem::remove(FileData::getSystemPath("data://input-recorder-test-not-kept.input.json"), ec);
+    test::TestSystem::get().userDataKept = false;
+    const int status = luaL_dostring(L, R"(
+        assert(InputRecording.start() == true, "start")
+        local path, err = InputRecording.stop("data://input-recorder-test-not-kept.input.json")
+        assert(path == nil and err:find("is not stored", 1, true), tostring(path) .. " " .. tostring(err))
+        assert(File.exists("data://input-recorder-test-not-kept.input.json") == false, "no file")
+    )");
+    test::TestSystem::get().userDataKept = true;
+    EXPECT_EQ(status, LUA_OK) << (status == LUA_OK ? "" : lua_tostring(L, -1));
+    if (status != LUA_OK) lua_pop(L, 1);
+    EXPECT_FALSE(InputRecorder::isRecording());
 }
 
 // InputRecording.stop returns a path a script reads at once: the file is written before stop returns.

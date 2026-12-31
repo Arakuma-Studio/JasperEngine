@@ -5194,7 +5194,7 @@ void PhysicsSystem::fixedUpdate(double dt){
     if (scene->getComponentArray<CharacterControllerComponent>()->size() > 0){
         ensureWorld3D();
     }
-    characters3D->preStep();
+    characters3D->preStep(fixedStep);
     vehicles3D->preStep();
 
     // the world steps for the characters too (their platforms, root motion, inner bodies)
@@ -5622,6 +5622,10 @@ void PhysicsSystem::setRootMotion(Entity entity, const Vector3& worldVelocity, f
 
 bool PhysicsSystem::isCharacterInnerBody(const JPH::BodyID& body) const{
     return characters3D && characters3D->isInnerBody(body);
+}
+
+bool PhysicsSystem::isCarriedCharacterContact(const JPH::BodyID& inner, const JPH::BodyID& ground, float up) const{
+    return characters3D && characters3D->isCarriedContact(inner, ground, up);
 }
 #endif
 

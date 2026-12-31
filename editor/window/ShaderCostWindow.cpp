@@ -110,15 +110,17 @@ void ShaderCostWindow::fork(const shadercost::ShaderCostItem& item){
     const std::string name = manifest && !manifest->name.empty() ? manifest->name : item.users.substr(0, item.users.find(" and "));
     // the dialog answers frames later: the scene and the GameObjects are looked up again
     forkDialog.open(project, target.type, name, [this, sceneId, target](const std::filesystem::path& directory, const std::string& chosen, bool includes){
-        std::unique_ptr<ForkShaderCmd> command = shadercost::forkCommand(project, project->getScene(sceneId), target, directory, chosen, includes);
         InspectorWindow* inspector = Backend::getApp().getInspectorWindow();
+        // the linked .material files follow the undo too: it deletes the copy they name
+        const auto materialChanged = [sceneId](const shadercost::ForkTarget::Use& use){
+            if (InspectorWindow* writer = Backend::getApp().getInspectorWindow()) writer->writeLinkedMaterial(sceneId, use.entity, use.submesh);
+        };
+        std::unique_ptr<ForkShaderCmd> command = shadercost::forkCommand(project, project->getScene(sceneId), target, directory, chosen, includes, materialChanged);
         if (!command || !inspector){
             Backend::getApp().registerAlert("Error", "The scene is no longer available.");
             return;
         }
         inspector->commitShaderFork(sceneId, std::move(command));
-        if (target.kind != shadercost::ForkTarget::Kind::Material) return;
-        for (const shadercost::ForkTarget::Use& use : target.uses) inspector->writeLinkedMaterial(sceneId, use.entity, use.submesh);
     }, nullptr, target.library);
 }
 

@@ -90,34 +90,34 @@ namespace jasperengine::editor::shadercost {
     // The submeshes of a GameObject's mesh, 0 without a mesh
     unsigned int submeshCount(Scene* scene, Entity entity);
 
-    // ---- as a phone of a tier draws it. `gpu`, the last argument: the GPU whose tier it is, "" the project's main one
-    // (costTier). Nothing the editor draws with is changed.
+    // ---- as a phone of a tier draws it. `device`, the last argument: whose tier it is (costTier), without one the
+    // project's main GPU's. Nothing the editor draws with is changed.
 
     // The colour variant submesh `submesh` of a GameObject's loaded mesh draws with; nullopt while the mesh loads
-    std::optional<ShaderKey> submeshShader(Project* project, Scene* scene, Entity entity, unsigned int submesh, const std::string& gpu = {});
+    std::optional<ShaderKey> submeshShader(Project* project, Scene* scene, Entity entity, unsigned int submesh, const CostDevice& device = {});
 
     // The variant a GameObject's UI, points, line, trail or sky component draws with; nullopt without one of that type
-    std::optional<ShaderKey> componentShader(Project* project, Scene* scene, Entity entity, ShaderType type, const std::string& gpu = {});
+    std::optional<ShaderKey> componentShader(Project* project, Scene* scene, Entity entity, ShaderType type, const CostDevice& device = {});
 
     // The colour variants of a GameObject, its extra pass included; a mesh that is not loaded gives the ones it will
     // load with. One that draws nothing itself gives its children's. `submesh` -1: all of them. Its shadow and depth passes are shared with other objects: not listed.
-    ShaderTargets entityShaders(Project* project, SceneProject* sceneProject, Entity entity, int submesh = -1, const std::string& gpu = {});
+    ShaderTargets entityShaders(Project* project, SceneProject* sceneProject, Entity entity, int submesh = -1, const CostDevice& device = {});
     // Every colour variant of a scene's GameObjects (foliage and splines included) and its full-screen passes, once each
-    ShaderTargets sceneShaders(Project* project, SceneProject* sceneProject, const std::string& gpu = {});
+    ShaderTargets sceneShaders(Project* project, SceneProject* sceneProject, const CostDevice& device = {});
     // The shaders of the scenes a frame drew, the first the one asked for, with what each covers: 0 for one the frame did
     // not draw, and a shader the frame drew that no scene lists is added. The frame is the editor's own: what it drew
     // counts for the variant the phone draws in its place, and a pass only the phone has is uncounted
     ShaderTargets frameShaders(Project* project, const std::vector<SceneProject*>& scenes, const std::vector<FrameShader>& drawn, double framePixels,
-                               const std::string& gpu = {});
+                               const CostDevice& device = {});
     // For a frame counted before its scene had loaded: a shader it did not draw may only be late, so its pixels are not
     // known, and the list says that it can change
     void countedWhileLoading(ShaderTargets& targets);
     // The shaders every open scene draws, and the project's own shaders no open scene uses, in their default variant
-    ShaderTargets projectShaders(Project* project, const std::string& gpu = {});
+    ShaderTargets projectShaders(Project* project, const CostDevice& device = {});
     // A fork's path (with or without .vert or .frag), "library:<name>", a UI effect's .frag or a built-in spec
     // ("mesh:Ult,Uv1"). One the open scenes draw gives the variants they draw; else its default one.
     // Empty with `error` when it is none of them.
-    ShaderTargets namedShaders(Project* project, const std::string& shader, std::string& error, const std::string& gpu = {});
+    ShaderTargets namedShaders(Project* project, const std::string& shader, std::string& error, const CostDevice& device = {});
 
     // ---- a scene's meshes and systems for the rest of Shader Cost, so that this source alone includes them
     // (tools/check_fanout.py)
