@@ -147,7 +147,16 @@ uint64_t jasperengine::editor::predictTerrainWorldBytes(const TerrainWorldSettin
     return perTile * std::min<uint64_t>(tiles, static_cast<uint64_t>(terrainWorldPlatformBudget().poolSize));
 }
 
-Entity jasperengine::editor::createTerrainWorld(Project* project, uint32_t sceneId, Entity parent, const TerrainWorldSettings& s, std::string& error) {
+std::string jasperengine::editor::undoTerrainWorldCreate(CommandHistory& history, size_t start, NewWorldFolder& made, std::string error) {
+    while (history.position() > start && history.canUndo() && history.undo()) {}
+    // (a step that could not be undone still uses the world)
+    if (history.position() > start) return error;
+    history.dropRedo();
+    return made.takeBack(std::move(error));
+}
+
+Entity jasperengine::editor::createTerrainWorld(Project* project, uint32_t sceneId, Entity parent, const TerrainWorldSettings& s, std::string& error,
+                                                NewWorldFolder* made) {
     SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
     if (!sceneProject || !sceneProject->scene) {
         error = "The scene is not open.";
@@ -170,9 +179,10 @@ Entity jasperengine::editor::createTerrainWorld(Project* project, uint32_t scene
     }
     CommandHistory* history = CommandHandle::get(sceneId);
     const size_t start = history->mark();
+    NewWorldFolder own;
+    NewWorldFolder& folderMade = made ? *made : own;
     auto fail = [&](const std::string& why) {
-        while (history->position() > start && history->canUndo() && history->undo()) {}
-        error = why;
+        error = undoTerrainWorldCreate(*history, start, folderMade, why);
         return NULL_ENTITY;
     };
     CreateEntityCmd* createCmd = new CreateEntityCmd(project, sceneId, name, EntityCreationType::TERRAIN, parent);
@@ -182,7 +192,7 @@ Entity jasperengine::editor::createTerrainWorld(Project* project, uint32_t scene
     Scene* scene = sceneProject->scene;
     const TerrainComponent* terrain = scene->findComponent<TerrainComponent>(entity);
     const std::vector<float> colours = terrain ? terrainWorldLayerColours(*terrain, scene->findComponent<MeshComponent>(entity)) : std::vector<float>();
-    if (!createWorldFolder(folder, manifest, tiles, error, colours, terrain ? static_cast<int>(terrain->surfaceLayers.size()) : 0)) return fail(error);
+    if (!createWorldFolder(folder, manifest, tiles, error, colours, terrain ? static_cast<int>(terrain->surfaceLayers.size()) : 0, &folderMade)) return fail(error);
     FileUtils::reportWritten(folder);
     const AssetRef ref(assetPath, Guid::parse(manifest.guid));
     if (!history->addCommandNoMerge(new AddComponentCmd(project, sceneId, entity, ComponentType::TerrainWorldComponent)) ||

@@ -22,6 +22,7 @@
 #include "subsystem/CameraControlSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "subsystem/RenderSystem.h"
+#include "support/EngineTestAccess.h"
 #include "util/Angle.h"
 #include "../ecs/EcsTestUtil.h"
 
@@ -36,13 +37,6 @@
 #include <string_view>
 #include <utility>
 #include <vector>
-
-namespace jasperengine {
-    // the delta of the current frame, which a script's move outside the fixed step takes
-    struct EngineTestAccess {
-        static double setDeltatime(double seconds){ return std::exchange(Engine::deltatime, seconds); }
-    };
-}
 
 namespace CharacterControllerTest_cpp {
 
