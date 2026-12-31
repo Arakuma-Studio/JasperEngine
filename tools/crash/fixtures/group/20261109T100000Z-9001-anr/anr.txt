@@ -1,0 +1,18 @@
+JasperEngine ANR report v1
+product: Forest Run
+version: 1.5
+build_id: 9a8b7c6d5e4f30211203f4e5d6c7b8a9
+platform: android-arm64
+time: 2026-11-09T10:00:00Z
+process: com.example.forestrun
+pid: 9001
+exit_reason: ANR
+importance: foreground (100)
+description: user request after error: Input dispatching timed out
+trace: none
+uptime_s: 61
+frame: 3021
+last_frame_age_ms: 4100
+callback: onStart
+callback_ms: 4200
+scene: forest-2

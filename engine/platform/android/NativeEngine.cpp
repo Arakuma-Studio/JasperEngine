@@ -699,6 +699,14 @@ bool NativeEngine::refreshDisplayRotation(){
     return true;
 }
 
+void NativeEngine::refreshDisplayRate(){
+    if (!mJniData.platformClsRef || !mJniData.platformRefreshRate) return;
+    const float rate = getJniEnv()->GetStaticFloatField(mJniData.platformClsRef, mJniData.platformRefreshRate);
+    if (rate == mRefreshRate) return;
+    mRefreshRate = rate;
+    jasperengine::Engine::systemDisplayRateChanged();
+}
+
 void NativeEngine::updateSafeArea(){
     if (!mApp || !mApp->activity || mSurfWidth <= 0 || mSurfHeight <= 0) return;
 
@@ -1000,6 +1008,8 @@ void NativeEngine::setupPlatformJNI(JNIEnv* env){
     mJniData.platformHapticFeedback = withActivity("hapticFeedback", "I)Z");
     mJniData.platformGetScreenDpi = withActivity("getScreenDpi", ")I");
     mJniData.platformGetRefreshRate = withActivity("getRefreshRate", ")F");
+    mJniData.platformGetRefreshRates = withActivity("getRefreshRates", ")[F");
+    mJniData.platformSetPreferredRefreshRate = withActivity("setPreferredRefreshRate", "F)V");
     mJniData.platformIsNaturalPortrait = withActivity("isNaturalPortrait", ")Z");
     mJniData.platformSetOrientationPolicy = withActivity("setOrientationPolicy", "I)V");
 
@@ -1032,6 +1042,11 @@ void NativeEngine::setupPlatformJNI(JNIEnv* env){
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         mJniData.platformTrimMemoryCount = NULL;
+    }
+    mJniData.platformRefreshRate = env->GetStaticFieldID(mJniData.platformClsRef, "refreshRate", "F");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        mJniData.platformRefreshRate = NULL;
     }
     mJniData.platformGetThermalState = withActivity("getThermalState", ")I");
 
@@ -1401,6 +1416,8 @@ void NativeEngine::doFrame() {
     // event comes at the start of this frame's update). During a quarter turn that waits for its
     // surface size Screen holds them for that size (Engine::isOrientationPending)
     updateSafeArea();
+
+    refreshDisplayRate();
 
     // the thermal state and memory warnings since the last frame (spec S56)
     updateDeviceSignals();

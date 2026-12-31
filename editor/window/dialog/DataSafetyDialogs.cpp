@@ -9,6 +9,7 @@
 #include "Out.h"
 #include "Project.h"
 #include "Theme.h"
+#include "window/CodeEditor.h"
 #include "window/ConsoleWindow.h"
 
 #include "imgui.h"
@@ -93,7 +94,7 @@ void DataSafetyDialogs::showRecovery(const SceneBackupInfo& backup) {
         ImGui::Text("\"%s\" has changes from a session that did not close normally (auto-saved %s).",
                     name.c_str(), backup.savedAtClock().c_str());
         EditorModal::message("\"" + name + "\" has changes from a session that did not close normally (auto-saved " + backup.savedAtClock() +
-                             "). Decide Later offers them again the next time the scene opens.");
+                             "). Decide Later offers them again the next time the " + (backup.kind == BackupKind::Code ? "file" : "scene") + " opens.");
         dialogui::endBody();
         switch (dialogui::footer({{"Restore", "yes"}, {"Discard", "no"}, {"Decide Later", "cancel"}})) {
             case 0: {
@@ -104,6 +105,11 @@ void DataSafetyDialogs::showRecovery(const SceneBackupInfo& backup) {
                 Backend::getApp().enqueueMainThreadTask([target, copy, name]() {
                     if (copy.kind == BackupKind::Untitled) {
                         target->restoreUntitledBackup(copy);
+                        return;
+                    }
+                    if (copy.kind == BackupKind::Code) {
+                        CodeEditor* code = Backend::getApp().getCodeEditor();
+                        if (!code || !code->restoreBackup(copy)) Out::error("Could not restore \"%s\" from its auto-saved copy.", name.c_str());
                         return;
                     }
                     const uint32_t sceneId = target->findSceneByPath(target->getProjectPath() / copy.source);
