@@ -216,7 +216,8 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   and Meta, ContextMenu and events without a code reach the game as their engine keys.
 - `GATE=web-pointer` (after `WEB_PROJECT=web-pointer tools/build.sh web`) drags mouse presses off a
   canvas smaller than the window (`drags`: trusted CDP mouse events): each release reaches the game
-  once, clamped to the canvas (S93 R2).
+  once, clamped to the canvas (S93 R2). `GATE=web-no-webgl2` runs the same build in a browser that
+  gives no WebGL 2 context: the page says why the game does not start.
 - `GATE=pixel-perfect` (after
   `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 3 and checks that
   a Pixel Perfect Camera sizes the canvas backing store at its CSS size times `devicePixelRatio` and
