@@ -342,6 +342,10 @@ namespace jasperengine{
         // editor collecting variants and the game loading meshes decide alike
         // (RenderSystem::supportsStochasticTiling).
         bool litStochasticParams = false;
+        // A fork's .frag defines LIT_DIRECTIONAL_VARIANT (definesLitDirectionalVariant): a fork of the
+        // built-in Lit that takes its 'Dlo' variant. Set and read as litStochasticParams
+        // (RenderSystem::supportsDirectionalOnly).
+        bool litDirectionalVariant = false;
         std::vector<ShaderManifestDiagnostic> diagnostics;
 
         // Adds the directives at the top of one source (up to its first line of code; blank,
@@ -426,6 +430,9 @@ namespace jasperengine{
         // a line "#define LIT_STOCHASTIC_PARAMS ..." outside comments: the source names the
         // material's Stochastic Tiling values for includes/pbr.glsl
         static bool definesLitStochasticParams(const std::string& source);
+        // a line "#define LIT_DIRECTIONAL_VARIANT" outside comments: the source compiles with
+        // DIRECTIONAL_LIGHTS_ONLY and draws a scene of directional lights the same
+        static bool definesLitDirectionalVariant(const std::string& source);
         static std::string getLightingModeName(ShaderLightingMode mode);
         static std::string getShaderTypeToken(ShaderType type);
 

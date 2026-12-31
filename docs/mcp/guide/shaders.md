@@ -221,7 +221,12 @@ editable `includes/` folder beside the fork.
   `directional_only`. The first point or spot light switches the scene to the general variant
   until it loads again; meshes still on `Dlo` meanwhile take that light in their ambient. Builds
   ship each `Dlo` variant with its general twin and, unless Light Mode is Per Object, its tiled
-  (`Til`) form. Forks and library shaders never get it.
+  (`Til`) form. A fork of Lit gets it when its `.frag` (the entry point, not an include) has the
+  line `#define LIT_DIRECTIONAL_VARIANT`, as every new fork has; `check_shader` compiles that
+  variant too. Remove the line from a fork whose own point or spot light code does not compile
+  with `DIRECTIONAL_LIGHTS_ONLY`; to an older fork that leaves lighting to
+  `includes/lights.glsl`, add it. Never define `DIRECTIONAL_LIGHTS_ONLY` itself: a point light
+  added later would be drawn as a sun. Library shaders and forks with manifest lines never get it.
 - A mesh played by a Vertex Animator compiles with `HAS_VAT` (variant bits `Vat`, Bones mode
   `Vab` with `HAS_VAT_BONES`), without skinning or morph targets: `mesh.vert` and `depth.vert`
   call `vatEvaluate()` first and read the rest attributes through `vatPosition(a_position)`,

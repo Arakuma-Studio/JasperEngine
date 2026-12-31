@@ -714,9 +714,9 @@ namespace jasperengine{
 		// the built-in Lit, a fork of it defining LIT_STOCHASTIC_PARAMS); a fork made before it
 		// samples plainly, so its depth and G-buffer passes must too
 		bool stochasticShader = true;
-		// the shader is the engine's Lit (empty, or a builtin:lit reference; not a fork or a
-		// library shader): the one 'Dlo' applies to
-		bool builtinLit = true;
+		// the colour shader has the 'Dlo' variant (RenderSystem::supportsDirectionalOnly: the built-in
+		// Lit, a fork of it defining LIT_DIRECTIONAL_VARIANT)
+		bool directionalOnlyShader = true;
 		// S105: a baked receiver submesh (BakedLightingRuntime::isReceiver): the field of MESH bits
 		// 60-61 it asks for (ShaderPool::BakedLighting: 0 none, 2 masks, 3 masks and bounce)
 		uint8_t bakedLighting = 0;
@@ -4844,6 +4844,9 @@ namespace jasperengine{
 		// its own STOCHASTIC feature). Read from the fork's entry point at runtime and by the
 		// editor alike, so a build ships the variants the game asks for.
 		static bool supportsStochasticTiling(const std::string& shader);
+		// Whether a mesh colour shader takes the variant for a scene lit by directional lights alone
+		// ('Dlo', DIRECTIONAL_LIGHTS_ONLY): as supportsStochasticTiling, by LIT_DIRECTIONAL_VARIANT
+		static bool supportsDirectionalOnly(const std::string& shader);
 		// the shader reference is the engine's Lit: empty, or builtin:lit with its variant features
 		static bool isBuiltinLit(const std::string& shader);
 		MeshShaderEnvironment getMeshShaderEnvironment() const;

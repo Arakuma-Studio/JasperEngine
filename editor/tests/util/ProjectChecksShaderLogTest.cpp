@@ -250,6 +250,38 @@ TEST(ProjectChecksShaderForkSlow, PaletteWithoutItsTexturesFails) {
     EXPECT_NE(onErrors.find(expected), std::string::npos) << onErrors;
 }
 
+// a fork of Lit with point shadow code of its own: its variant for a sun alone does not compile, and
+// the check names the line to remove; without that line, or untouched, it passes
+TEST(ProjectChecksShaderForkSlow, LitForkIsCheckedForDirectionalLightsToo) {
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
+    Project* project = shaderForkHeadless().project.get();
+    ASSERT_TRUE(project);
+    const std::string line = "#define LIT_DIRECTIONAL_VARIANT\n";
+    const std::string code = "#if defined(USE_PUNCTUAL) && defined(USE_SHADOWS)\nfloat ownPointFade(){ return pointShadowData.state[0].x; }\n#endif\n";
+    ForksOfTheTest forks;
+    const auto errorsOf = [&](const std::string& name, bool ownPointCode, bool keepLine) {
+        ProjectUtils::ShaderForkPlan plan = ProjectUtils::prepareShaderFork(project, ShaderType::MESH, "shaders", name, false);
+        EXPECT_TRUE(plan.valid) << plan.error;
+        const size_t at = plan.fragContent.find(line);
+        const size_t main = plan.fragContent.find("void main()");
+        EXPECT_NE(at, std::string::npos) << "a fork of Lit has the line";
+        EXPECT_NE(main, std::string::npos);
+        if (at == std::string::npos || main == std::string::npos) return std::string("no fork");
+        if (ownPointCode) plan.fragContent.insert(main, code);
+        if (!keepLine) plan.fragContent.erase(at, line.size());
+        EXPECT_TRUE(ProjectUtils::writeShaderFork(plan));
+        forks.paths.push_back(plan.vertPath);
+        forks.paths.push_back(plan.fragPath);
+        return shaderCheckErrors(plan.base, ShaderType::MESH, ShaderBackend::GLES3);
+    };
+    EXPECT_EQ(errorsOf("lit_untouched", false, true), "");
+    const std::string errors = errorsOf("lit_point_code", true, true);
+    EXPECT_NE(errors.find("shaders/lit_point_code.frag"), std::string::npos) << errors;
+    EXPECT_NE(errors.find("remove its line '#define LIT_DIRECTIONAL_VARIANT'"), std::string::npos) << errors;
+    EXPECT_NE(errors.find("pointShadowData"), std::string::npos) << errors;
+    EXPECT_EQ(errorsOf("lit_point_code_general", true, false), "");
+}
+
 // a line of code above the manifest: the check's findings say why the link failed, and the fix
 TEST(ProjectChecksShaderForkSlow, ManifestBelowTheCodeIsReported) {
     ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
