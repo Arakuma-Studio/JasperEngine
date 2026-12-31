@@ -13,6 +13,7 @@
 
 #include <emscripten/emscripten.h>
 #include <emscripten/heap.h>
+#include <GLES3/gl3.h>
 
 #include "Engine.h"
 #include "device/Device.h"
@@ -832,6 +833,11 @@ int JasperEngineWeb::init(int argc, char **argv){
     EmscriptenWebGLContextAttributes granted;
     if (emscripten_webgl_get_context_attributes(glContext, &granted) == EMSCRIPTEN_RESULT_SUCCESS)
         jasperengine::SystemRender::setSwapchainStencil(granted.stencil);
+    // a WebGL canvas promises 16 bits of depth
+    GLint depthBits = 0;
+    glGetIntegerv(GL_DEPTH_BITS, &depthBits);
+    if (depthBits > 0)
+        jasperengine::SystemRender::setSwapchainDepthBits(depthBits);
 
     // the view is loaded once the project has started (renderLoop): the order of the other
     // platforms, init -> view loaded -> view changed, so Engine.onViewLoaded reaches the game
