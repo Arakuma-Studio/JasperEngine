@@ -694,7 +694,7 @@ const cases = {
     return { told, warned: [warned, a.warnings.length], a: a.files(), stored: stored() };
   },
   // a game whose earlier builds had the names "Old" and "Older": one start after the other, each with what it said
-  async older_name(entries, { full = 0, ends = 0, unread = "", never = [], starts = 3, bare = [], storage = true, once = false } = {}) {
+  async older_name(entries, { full = 0, ends = 0, unread = "", never = [], starts = [1, 1, 1], bare = [], storage = true, once = false } = {}) {
     Object.entries(entries).forEach(([name, text]) => put(name, text));
     bare.forEach((name) => database.set("/datafs/" + name, { timestamp: now(), mode: 33206 }));
     if (unread) unreadable.add("/datafs/" + unread);
@@ -715,7 +715,15 @@ const cases = {
     reads = () => ends > 0 && (ends--, order[0].error = failure("AbortError"), order[0].abort(), true);
     let t = await next();
     if (once) return out;
-    if (never.length) { for (let i = 1; i < starts; i++) await next(); return out; }
+    if (never.length) {
+      for (const start of starts.slice(1)) {
+        // 1: the browser cannot read those; 0: it can, and the storage is full
+        never.forEach((name) => start ? unreadable.add("/datafs/" + name) : unreadable.delete("/datafs/" + name));
+        quota = start ? Infinity : size(database) + 5;
+        await next();
+      }
+      return out;
+    }
     quota = Infinity;
     unreadable.clear();
     t.write(slot(900, "played"), "p"); t.remove(slot(900, "played")); await t.store();
@@ -1045,7 +1053,7 @@ class WebUserData(unittest.TestCase):
         key = "game/\u0001jasperengine:unread"
         # it could be the newest save: two starts copy nothing, and the count is per file
         saves = {"Old/saves/s.g1.jsave": "one#5", "Old/saves/t.g1.jsave": "lost#900", "Older/saves/u.g1.jsave": "older#9"}
-        *waits, third, fourth = run("older_name", saves, {"never": ["Old/saves/t.g1.jsave"], "starts": 4})
+        *waits, third, fourth = run("older_name", saves, {"never": ["Old/saves/t.g1.jsave"], "starts": [1, 1, 1, 1]})
         for number, start in enumerate(waits, 1):
             self.assertEqual((own(start["files"]), start["taken"], start["kept"]), ({}, False, True))
             self.assertEqual(start["notes"], [[key, json.dumps({"Old/saves/t.g1.jsave": number}, separators=(",", ":"))]])
@@ -1053,11 +1061,16 @@ class WebUserData(unittest.TestCase):
         self.assertEqual((own(third["files"]), third["taken"], third["kept"], third["notes"]), ({"u.g1.jsave": "older#9"}, "Older", True, []))
         self.assertEqual(third["said"][0], 'Saves: left out, because the browser could not read them at three starts: t.g1.jsave of "Old"')
         self.assertEqual((own(fourth["files"]), fourth["said"]), (own(third["files"]), []))
+        # one start that can read it begins the count again, also when nothing could be copied then
+        *_, full, again = run("older_name", saves, {"never": ["Old/saves/t.g1.jsave"], "starts": [1, 1, 0, 1]})
+        self.assertIn("QuotaExceededError", full["said"][-1])
+        self.assertEqual((full["notes"], own(again["files"]), MARKER in again["stored"]), ([], {}, False))
+        self.assertEqual(again["notes"], waits[0]["notes"])
         # none of them can be read: no marker, so a name the developer adds later still counts
         last = run("older_name", {"Old/saves/s.g1.jsave": "one"}, {"never": ["Old/saves/s.g1.jsave"]})[-1]
         self.assertEqual((own(last["files"]), last["taken"], MARKER in last["stored"]), ({}, None, False))
         # nothing to count with: every start tries again
-        for start in run("older_name", saves, {"never": ["Old/saves/t.g1.jsave"], "starts": 4, "storage": False}):
+        for start in run("older_name", saves, {"never": ["Old/saves/t.g1.jsave"], "starts": [1, 1, 1, 1], "storage": False}):
             self.assertEqual((own(start["files"]), start["taken"]), ({}, False))
 
     def test_an_older_file_without_contents_that_is_no_save_is_ignored(self):

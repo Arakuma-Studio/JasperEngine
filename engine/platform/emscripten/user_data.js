@@ -489,8 +489,11 @@
             now[file] = (+before[file] || 0) + 1;
             return now[file] < 3;
           });
-          // (without localStorage every start is the first)
-          if (waits.length) try { window.localStorage.setItem(unreadKey, JSON.stringify(now)); } catch (e) {}
+          // (when localStorage does not work or is full, every start is the first)
+          try {
+            if (missing.length) window.localStorage.setItem(unreadKey, JSON.stringify(now));
+            else window.localStorage.removeItem(unreadKey);
+          } catch (e) {}
           return waits;
         }
         function unread(item) { refuse("cannot read " + item.file + " of \"" + item.at.name + "\""); }
