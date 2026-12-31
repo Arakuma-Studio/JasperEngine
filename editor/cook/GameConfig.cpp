@@ -9,6 +9,7 @@
 #include "Project.h"
 #include "render/shadow/ShadowTiers.h"
 #include "terrain/TerrainQuality.h"
+#include "util/CppIdentifier.h"
 #include "util/NativeNeeds.h"
 #include "util/NativePlugins.h"
 #include "voxel/VoxelProjectSettings.h"
@@ -76,7 +77,8 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.title = window.title.empty() ? game.name : window.title;
     game.vsync = settings.settings().isVSyncEnabled();
     const Exporter::WebSaveNames webNames = Exporter::webSaveNames(project, settings, false);
-    game.storageId = webNames.id;
+    // a project without a name is saved under the target's, as before
+    game.storageId = project.getName().empty() && project.settings().getWebSaveFolder().empty() ? toIdentifier(game.name) : webNames.id;
     if (!target.platform || *target.platform == BuildPlatform::Web) game.olderStorageIds = webNames.older;
     game.userDataId = Exporter::desktopDataIdentifier(settings, project.getName());
     game.canvasWidth = settings.settings().getCanvasWidth();

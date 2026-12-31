@@ -204,7 +204,8 @@ throws its copy away names it again each time, and after a rename the players st
   build makes of a name without a Latin letter) are not looked for, not even when you write them; the build's log says it.
 - A file the game writes itself (`data://progress.json`) is under no name: every version of the game finds it, and so do other games
   of the site. Put the game's name in the path.
-- A Build Profile whose Identifier is its own (a demo) has that name when compiled, and no older names of the full game.
+- A compiled web build of a Build Profile whose Save Folder or Identifier is its own (a demo) is another game, as it always was:
+  the name is the profile's Save Folder, else its Identifier, and it looks for no saves of the full game. A prebuilt one shares the full game's saves.
 - A project saved with Save Project As, or made from a template of yours, starts without these keys. In a folder copied by hand
   for another game, delete both lines before its first release.
 

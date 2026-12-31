@@ -20,6 +20,7 @@
 #include "player/PlayerConfig.h"
 #include "project/ProjectSettings.h"
 #include "settings/SettingsRegistry.h"
+#include "util/CppIdentifier.h"
 
 #include <functional>
 #include <memory>
@@ -339,6 +340,41 @@ TEST_F(SaveFolderId, ABuildProfilesWebGameIsAnother) {
     ASSERT_TRUE(settings) << error;
     EXPECT_EQ(web(true, settings.get()), "com.studio.boxdemo<");
     EXPECT_EQ(web(false, settings.get()), "com.studio.box<Box_Quest") << "a prebuilt web build of a profile has always shared the game's";
+}
+
+// What a profile overrides, and the name its compiled web build has always had: the full game's players and the
+// demo's each keep their slots. Before the project's first web build and after it, with a stored Save Folder or none
+TEST_F(SaveFolderId, ABuildProfilesCompiledWebGameKeepsItsName) {
+    struct Case { const char* what; const char* identifier; const char* folder; const char* id; };
+    const std::string names = "name: Box Quest\napplication:\n  identifier: com.studio.box\n";
+    for (const std::string& yaml : {names, names + "saveFolder: Crates\n", names + "webSaveFolder: Box_Quest\nwebSaveFolderBefore: com.studio.box\n",
+                                    names + "saveFolder: Crates\nwebSaveFolder: Crates\nwebSaveFolderBefore: \"com.studio.box,Box_Quest\"\n"}) {
+        open(yaml);
+        const std::string full = web(true);
+        for (const Case& c : {Case{"neither", "", "", ""}, Case{"Save Folder", "", "DemoSaves", "DemoSaves"},
+                              Case{"Identifier", "com.studio.boxdemo", "", "com.studio.boxdemo"}, Case{"both", "com.studio.boxdemo", "DemoSaves", "DemoSaves"}}) {
+            BuildProfile profile;
+            profile.name = "Demo";
+            profile.identifier = c.identifier;
+            if (*c.folder) profile.overrides["player.saved_data.save_folder"] = c.folder;
+            std::vector<BuildWarning> warnings;
+            std::string error;
+            std::shared_ptr<Project> settings = resolveBuildSettings(*project, &profile, warnings, error);
+            ASSERT_TRUE(settings) << error;
+            EXPECT_EQ(web(true, settings.get()), *c.id ? std::string(c.id) + "<" : full) << yaml << "the profile overrides: " << c.what;
+            EXPECT_EQ(web(false, settings.get()), web(false)) << yaml << "prebuilt, the profile overrides: " << c.what;
+        }
+    }
+}
+
+// game.json names it by what the target is called, as before the project stored a name
+TEST_F(SaveFolderId, AProjectWithoutANameSavesUnderTheTargets) {
+    open("name: \"\"\n");
+    editor::cook::GameConfigTarget target;
+    target.fallbackName = "crate-game";
+    EXPECT_EQ(editor::cook::makeGameConfig(*project, target).storageId, toIdentifier("crate-game"));
+    project->settings().setWebSaveFolder("Crates", "");
+    EXPECT_EQ(editor::cook::makeGameConfig(*project, target).storageId, "Crates");
 }
 
 TEST_F(SaveFolderId, OnlyAWebBuildNamesTheWebGameAndACopyStartsWithoutIt) {

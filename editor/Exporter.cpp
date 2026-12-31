@@ -1374,27 +1374,24 @@ std::string editor::Exporter::desktopDataIdentifier(const Project& settings, con
 }
 
 editor::Exporter::WebSaveNames editor::Exporter::webSaveNames(const Project& project, const Project& settings, bool compiled) {
-    const std::string own = webFolderOfNames(settings, project.getName(), compiled);
-    const bool profiles = own != webFolderOfNames(project, project.getName(), compiled);
     WebSaveNames out;
-    std::vector<std::string> older, main;
-    if (const std::string& stored = project.settings().getWebSaveFolder(); !profiles && !stored.empty()) {
+    // a Build Profile with an Identifier or a Save Folder of its own has always had a compiled web game of its own,
+    // and the full game's saves are not its. A prebuilt one is named by the project alone
+    if (const std::string own = desktopDataIdentifier(settings, project.getName()); compiled && own != desktopDataIdentifier(project, project.getName())) {
+        out.id = own;
+        return out;
+    }
+    std::vector<std::string> older;
+    if (const std::string& stored = project.settings().getWebSaveFolder(); !stored.empty()) {
         out.id = stored;
         std::stringstream before(project.settings().getWebSaveFolderBefore());
         for (std::string name; std::getline(before, name, ',');) older.push_back(name);
-    } else if (!profiles) {
-        out.id = compiled ? desktopDataIdentifier(project, project.getName()) : own;
+    } else {
+        out.id = compiled ? desktopDataIdentifier(project, project.getName()) : webFolderOfNames(project, project.getName(), false);
         // the newest first: the game takes the one saved under last, and the first of these when that does not tell
         older = {webFolderOfNames(project, project.getName(), compiled), webFolderOfNames(project, project.getName(), !compiled), project.settings().getSaveFolderId()};
-    } else {
-        out.id = own;
-        older = {webFolderOfNames(settings, project.getName(), !compiled)};
-        // the main game's saves are not the profile's
-        for (const bool method : {false, true}) main.push_back(webFolderOfNames(project, project.getName(), method));
-        main.push_back(project.settings().getWebSaveFolder());
     }
-    std::set<std::string> seen(main.begin(), main.end());
-    seen.insert(out.id);
+    std::set<std::string> seen = {out.id};
     for (const std::string& name : older) {
         if (!isSaveFolderId(name) || !seen.insert(name).second) continue;
         std::string& list = isCommonSaveName(name) ? out.leftOut : out.older;

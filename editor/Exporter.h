@@ -732,7 +732,8 @@ namespace jasperengine::editor {
         static std::string saveFolderNotice(const Project& settings);
         // What a web game's slots and settings are named by in the storage of its site: what its first web build
         // had (ProjectSettings::getWebSaveFolder), whatever the names, the build method or the desktop Save Folder
-        // become. A Build Profile that changes the name its build method uses is another game, as before
+        // become. A compiled build of a Build Profile whose Identifier or Save Folder is its own is another game,
+        // named by the profile's Save Folder, else its Identifier, as before
         struct WebSaveNames {
             std::string id;
             // The other names earlier builds of this game may have saved under, with commas: the other build
