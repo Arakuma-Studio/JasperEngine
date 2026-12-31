@@ -133,8 +133,9 @@ namespace jasperengine {
         // frame's upload budget puts them off, then draws whole. It is laid out, hit and scripted as
         // ever. Before render(), the scene's part: RenderSystem's count of its draws, whether this is
         // the scene's first, and since which draw UI components the scene started with wait
-        // (UIFirstDraw::NONE: none do). The documents of that first draw wait for them too
-        void setFirstDraws(uint64_t drawSerial, bool sceneStarts, uint64_t componentsWaitSince);
+        // (UIFirstDraw::NONE: none do). The documents of that first draw wait for them too; while one of
+        // them is not drawn and the scene lets it (`firstUIUploads`), its images load as SystemRender::FirstUIUploads
+        void setFirstDraws(uint64_t drawSerial, bool sceneStarts, uint64_t componentsWaitSince, bool firstUIUploads);
         // the other way round: since which draw documents of the scene's first one wait for their own
         // images (NONE: none do, or this frame did not render)
         uint64_t getStartDocumentsWaitSince() const;
@@ -191,10 +192,12 @@ namespace jasperengine {
         std::vector<FirstDraw> firstDraws;
         uint64_t drawSerial = 0;
         bool sceneStarts = false;
+        bool firstUIUploads = false;
         uint64_t componentsWaitSince = UIFirstDraw::NONE;
         uint64_t startDocumentsWaitSince = UIFirstDraw::NONE;
         FirstDraw& firstDrawOf(Rml::Element* document);
         void noteStartDocuments();
+        bool isFirstUI() const;
         void holdFirstDraws();
         int sampleCountOverride = 0;   // S92 R19: 0 = the project's preferred count
         // the element a primary button press started on, until the release (RmlUi keeps it private)

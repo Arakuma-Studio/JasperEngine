@@ -245,8 +245,17 @@ namespace jasperengine {
 		// always runs. No limit with a fixed frame delta: its frames follow from the ones before
 		// them, not from the clock
 		static constexpr double FRAME_UPLOAD_MS = 50.0;
+		// ...and here, whatever their bytes, for the UI a scene starts with (SystemRender::FirstUIUploads):
+		// until it is there nothing useful is on screen, and in the budget of a frame of play a menu of
+		// large images comes that many frames later. Far below the 5 s Android gives a game to answer
+		static constexpr double FIRST_UI_UPLOAD_MS = 250.0;
+		static void set_first_ui_uploads(bool on) { m_first_ui_uploads = on; }
+		static bool is_first_ui_uploads() { return m_first_ui_uploads; }
 		// (the tests: a slower device)
+		static double get_frame_upload_ms() { return m_frame_upload_limit_ms; }
 		static void set_frame_upload_ms(double ms) { m_frame_upload_limit_ms = ms; }
+		static double get_first_ui_upload_ms() { return m_first_ui_limit_ms; }
+		static void set_first_ui_upload_ms(double ms) { m_first_ui_limit_ms = ms; }
 		// runs what waits regardless of the budget (shutdown)
 		static void drain();
 
@@ -309,6 +318,8 @@ namespace jasperengine {
 		static double m_frame_queue_ms;
 		static bool m_frame_upload_main;
 		static double m_frame_upload_limit_ms;
+		static double m_first_ui_limit_ms;
+		static bool m_first_ui_uploads;
 		static bool m_frame_upload_full;
 		// the commit count they are of: a view drawn without the queue (the HTML UI's tests) starts anew too
 		static uint64_t m_frame_upload_commit;

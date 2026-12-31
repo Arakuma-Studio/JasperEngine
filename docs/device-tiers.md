@@ -236,6 +236,12 @@ A frame's uploads also stop once they took 50 ms, for a device whose driver or d
 for the bytes. There is no time limit with a fixed frame delta (`Engine.fixedDeltatime`), whose
 frames do not depend on the clock.
 
+The UI a scene starts with may take more: until it is there nothing useful is on screen, and in the
+bytes of a frame of play a menu of large images comes many frames later. The images of its visible UI
+components (Async Loading off) and HTML UI documents load for up to 250 ms a frame, whatever their
+bytes, until that UI is drawn. Nothing else gets more: the rest of the scene keeps to the
+budget, as does all that is shown later, and a pause ends it. Each scene has it for its own UI alone.
+
 A frame can exceed the budget, in bytes and in time, by one upload: the main thread's first of a
 frame always goes, also after the queue used the frame's budget, and an upload or a decode that
 started is not cut short. A single 4096 x 4096 texture (64 MB uncompressed, more with its mips) is

@@ -122,8 +122,24 @@ namespace {
     // a device so slow that any one upload or decode takes the frame's time for them
     class SlowUploads {
     public:
-        SlowUploads(){ SokolCmdQueue::set_frame_upload_ms(1e-6); }
-        ~SlowUploads(){ SokolCmdQueue::set_frame_upload_ms(SokolCmdQueue::FRAME_UPLOAD_MS); }
+        SlowUploads(): frameMs(SokolCmdQueue::get_frame_upload_ms()), firstUIMs(SokolCmdQueue::get_first_ui_upload_ms()){
+            SokolCmdQueue::set_frame_upload_ms(1e-6);
+            SokolCmdQueue::set_first_ui_upload_ms(1e-6);
+        }
+        ~SlowUploads(){
+            SokolCmdQueue::set_frame_upload_ms(frameMs);
+            SokolCmdQueue::set_first_ui_upload_ms(firstUIMs);
+        }
+    private:
+        double frameMs, firstUIMs;
+    };
+
+    // The time the UI a scene starts with has in a frame: enough for all of a test's images, or for one
+    class FirstUITime {
+    public:
+        enum class Time { ALL, ONE_IMAGE };
+        explicit FirstUITime(Time time){ SokolCmdQueue::set_first_ui_upload_ms(time == Time::ALL ? 1e9 : 1e-6); }
+        ~FirstUITime(){ SokolCmdQueue::set_first_ui_upload_ms(SokolCmdQueue::FIRST_UI_UPLOAD_MS); }
     };
 
     // The scene of a main-thread load: `fill` adds what loads, `ready` counts what is made of it.
@@ -420,6 +436,7 @@ TEST(UploadBudgetGpu, AMainThreadLoadSpreadsItsBuffersPastTheBudget){
 // ...and its UI images, each a texture of its own
 TEST(UploadBudgetGpu, AMainThreadLoadSpreadsItsUIImagesPastTheBudget){
     JASPER_REQUIRE_GPU();
+    const FirstUITime firstUI(FirstUITime::Time::ONE_IMAGE);
     std::vector<uint8_t> pixels(kUploadGpuBytes, 0x80);
     std::vector<std::unique_ptr<Image>> images;
     const auto fill = [&](Scene& scene){
@@ -446,6 +463,7 @@ TEST(UploadBudgetGpu, AMainThreadLoadSpreadsItsUIImagesPastTheBudget){
 // when it is uploaded
 TEST(UploadBudgetGpu, AScenesUIAppearsWhole){
     JASPER_REQUIRE_GPU();
+    const FirstUITime firstUI(FirstUITime::Time::ONE_IMAGE);
     const WarmUIStage warm;
     const float timeScale = Engine::getTimeScale();
     for (const float scale : {1.0f, 0.0f}){
@@ -484,6 +502,7 @@ TEST(UploadBudgetGpu, AScenesUIAppearsWhole){
 // drawn a frame or two before the rest. They showed up together, so they appear together
 TEST(UploadBudgetGpu, AUIAppearsWholeWhenItsShaderComesLate){
     JASPER_REQUIRE_GPU();
+    const FirstUITime firstUI(FirstUITime::Time::ONE_IMAGE);
     const std::vector<UIColor> colors{UI_RED, UI_GREEN, UI_BLUE, UI_YELLOW, UI_MAGENTA};
     for (const bool inPlay : {false, true}){
         SCOPED_TRACE(inPlay ? "a UI shown in play" : "the UI a scene starts with");
@@ -546,6 +565,112 @@ TEST(UploadBudgetGpu, AUIAppearsWholeWhenItsShaderComesLate){
     }
 }
 
+// Until the UI a scene starts with is there nothing useful is on screen: its images load for longer than a frame of
+// play gives them, whatever their bytes. The rest of the scene keeps to the budget, in the same frames too
+TEST(UploadBudgetGpu, TheUIASceneStartsWithComesInFewerFrames){
+    JASPER_REQUIRE_GPU();
+    const WarmUIStage warm;
+    const FirstUITime firstUI(FirstUITime::Time::ALL);
+    UIStage stage;
+    std::vector<uint8_t> pixels(kUploadGpuBytes, 0x80);
+    std::vector<std::unique_ptr<Sprite>> sprites;
+    for (int i = 0; i < 3; i++){
+        sprites.push_back(std::make_unique<Sprite>(&stage.scene));
+        sprites.back()->setSize(64, 64);
+        sprites.back()->setPosition((float)i * 70.0f, 100.0f, 0.0f);
+        sprites.back()->setTexture("upload-budget-first-ui-" + std::to_string(i),
+                                   TextureData(kUploadGpuSide, kUploadGpuSide, (unsigned int)kUploadGpuBytes, ColorFormat::RGBA, 4, pixels.data()));
+    }
+    const auto spritesReady = [&](){
+        return std::count_if(sprites.begin(), sprites.end(), [&](const auto& sprite){
+            return stage.scene.getComponent<MeshComponent>(sprite->getEntity()).submeshes[0].material.baseColorTexture.isReady();
+        });
+    };
+    for (const UIColor color : {UI_RED, UI_GREEN, UI_BLUE, UI_YELLOW})
+        stage.image(color);
+    UploadBudgetScope budget(kUploadGpuBytes + kUploadGpuBytes / 2);
+    Engine::setScene(&stage.scene);
+    std::ptrdiff_t made = spritesReady();
+    EXPECT_LE(made, 1);
+    EXPECT_EQ(stage.play({UI_RED, UI_GREEN, UI_BLUE, UI_YELLOW}, 0xFu).size(), 1u) << "the menu came later than its first frame";
+    for (int frame = 0; frame < 100 && made < 3; frame++){
+        const std::ptrdiff_t now = spritesReady();
+        EXPECT_LE(now - made, 1) << "frame " << frame << ": more than the budget of a frame";
+        made = now;
+        test::GpuEnvironment::drawFrames(1);
+    }
+    EXPECT_EQ(made, 3);
+}
+
+// ...and once it is drawn the budget is the one of every frame again
+TEST(UploadBudgetGpu, AfterTheFirstUITheBudgetIsBack){
+    JASPER_REQUIRE_GPU();
+    const WarmUIStage warm;
+    const FirstUITime firstUI(FirstUITime::Time::ALL);
+    const std::vector<UIColor> colors{UI_MAGENTA, UI_CYAN, UI_RED, UI_GREEN, UI_BLUE};
+    UIStage stage;
+    stage.image(UI_MAGENTA);
+    stage.image(UI_CYAN);
+    UploadBudgetScope budget(kUploadGpuBytes + kUploadGpuBytes / 2);
+    Engine::setScene(&stage.scene);
+    EXPECT_EQ(stage.play(colors, 3u).size(), 1u) << "the first UI kept to the budget";
+
+    Image& window = stage.image(UI_RED);
+    stage.image(UI_GREEN, &window);
+    stage.image(UI_BLUE, &window);
+    EXPECT_GE(stage.play(colors, 0x1Fu).size(), 3u) << "a UI shown in play did not";
+}
+
+// ...nor does a scene that goes, or an app that pauses, before that UI is whole leave more than the budget to what
+// loads next
+TEST(UploadBudgetGpu, AFirstUIThatIsNotReachedLeavesTheBudgetAsItIs){
+    JASPER_REQUIRE_GPU();
+    const WarmUIStage warm;
+    const std::vector<UIColor> colors{UI_RED, UI_GREEN, UI_BLUE, UI_YELLOW, UI_MAGENTA};
+    const auto fill = [](UIStage& stage){
+        for (const UIColor color : {UI_RED, UI_GREEN, UI_BLUE, UI_YELLOW})
+            stage.image(color);
+    };
+    UploadBudgetScope budget(kUploadGpuBytes + kUploadGpuBytes / 2);
+    const auto begin = [&](UIStage& stage){
+        const FirstUITime firstUI(FirstUITime::Time::ONE_IMAGE);
+        Engine::setScene(&stage.scene);
+        test::GpuEnvironment::drawFrames(1);
+        EXPECT_EQ(shownColors(colors), 0u);
+    };
+    {
+        SCOPED_TRACE("the scene is unloaded");
+        UIStage next;
+        next.panel(UI_MAGENTA);
+        {
+            UIStage gone;
+            fill(gone);
+            begin(gone);
+        }
+        const FirstUITime firstUI(FirstUITime::Time::ALL);
+        Engine::setScene(&next.scene);
+        next.play(colors, 0x10u);
+        Image& window = next.image();
+        window.setColor(1.0f, 1.0f, 1.0f, 0.0f);
+        for (const UIColor color : {UI_RED, UI_GREEN, UI_BLUE, UI_YELLOW})
+            next.image(color, &window);
+        EXPECT_GE(next.play(colors, 0x1Fu).size(), 4u);
+    }
+    {
+        SCOPED_TRACE("the app pauses");
+        UIStage stage;
+        fill(stage);
+        begin(stage);
+        Engine::systemPause();
+        test::GpuEnvironment::drawFrames(3);
+        const unsigned int before = shownColors(colors);
+        EXPECT_NE(before, 0xFu);
+        Engine::systemResume();
+        const FirstUITime firstUI(FirstUITime::Time::ALL);
+        EXPECT_GE(stage.play(colors, 0xFu).size(), 2u);
+    }
+}
+
 // What fits in one frame's budget is drawn in the frame it always was
 TEST(UploadBudgetGpu, AUIWithinTheBudgetAppearsInItsFirstFrame){
     JASPER_REQUIRE_GPU();
@@ -587,6 +712,7 @@ TEST(UploadBudgetGpu, AUIShownInPlayWaitsForItsOwnImages){
 // and hides nothing that was drawn
 TEST(UploadBudgetGpu, APausedAppShowsTheUIItHas){
     JASPER_REQUIRE_GPU();
+    const FirstUITime firstUI(FirstUITime::Time::ONE_IMAGE);
     const WarmUIStage warm;
     const std::vector<UIColor> colors{UI_MAGENTA, UI_RED, UI_GREEN, UI_BLUE, UI_YELLOW};
     UIStage stage;
@@ -615,6 +741,7 @@ TEST(UploadBudgetGpu, APausedAppShowsTheUIItHas){
 // Nothing waits for an image that does not come, nor for one that is not shown, was changed or is gone
 TEST(UploadBudgetGpu, AUIDoesNotWaitForAnImageThatDoesNotCome){
     JASPER_REQUIRE_GPU();
+    const FirstUITime firstUI(FirstUITime::Time::ONE_IMAGE);
     const WarmUIStage warm;
     const std::vector<UIColor> colors{UI_MAGENTA, UI_RED, UI_GREEN};
     UIStage stage;

@@ -46,6 +46,8 @@ std::atomic<uint64_t> SokolCmdQueue::m_frame_upload_bytes = 0;
 double SokolCmdQueue::m_frame_upload_ms = 0.0;
 double SokolCmdQueue::m_frame_queue_ms = 0.0;
 double SokolCmdQueue::m_frame_upload_limit_ms = SokolCmdQueue::FRAME_UPLOAD_MS;
+double SokolCmdQueue::m_first_ui_limit_ms = SokolCmdQueue::FIRST_UI_UPLOAD_MS;
+bool SokolCmdQueue::m_first_ui_uploads = false;
 bool SokolCmdQueue::m_frame_upload_main = false;
 bool SokolCmdQueue::m_frame_upload_full = false;
 uint64_t SokolCmdQueue::m_frame_upload_commit = 0;
@@ -403,10 +405,16 @@ bool SokolCmdQueue::take_frame_upload(uint64_t bytes)
 	// the main thread's first runs whatever its size and the queue's bytes: a long backlog would
 	// keep a load waiting until it ends
 	const uint64_t spent = m_frame_upload_bytes.load(std::memory_order_relaxed);
-	if (m_frame_upload_main && (spent + bytes > m_upload_budget.load(std::memory_order_relaxed) || frame_upload_time_spent()))
-		m_frame_upload_full = true;
-	if (m_frame_upload_full)
-		return false;
+	if (m_first_ui_uploads){
+		// (what the rest of the scene was refused does not hold it back)
+		if (m_frame_upload_main && frame_upload_time_spent())
+			return false;
+	}else{
+		if (m_frame_upload_main && (spent + bytes > m_upload_budget.load(std::memory_order_relaxed) || frame_upload_time_spent()))
+			m_frame_upload_full = true;
+		if (m_frame_upload_full)
+			return false;
+	}
 	m_frame_upload_main = m_frame_upload_main || bytes > 0;
 	m_frame_upload_bytes.store(spent + bytes, std::memory_order_relaxed);
 	return true;
@@ -431,7 +439,7 @@ void SokolCmdQueue::follow_commits()
 bool SokolCmdQueue::has_frame_upload_room()
 {
 	follow_commits();
-	return !m_frame_upload_full && (!m_frame_upload_main || !frame_upload_time_spent());
+	return (m_first_ui_uploads || !m_frame_upload_full) && (!m_frame_upload_main || !frame_upload_time_spent());
 }
 
 bool SokolCmdQueue::has_frame_upload_time()
@@ -448,7 +456,7 @@ void SokolCmdQueue::add_frame_upload_ms(double ms)
 
 bool SokolCmdQueue::frame_upload_time_spent()
 {
-	return m_frame_upload_ms >= m_frame_upload_limit_ms && Engine::getFixedDeltatime() <= 0.0;
+	return m_frame_upload_ms >= (m_first_ui_uploads ? m_first_ui_limit_ms : m_frame_upload_limit_ms) && Engine::getFixedDeltatime() <= 0.0;
 }
 
 SokolRenderCommand& SokolCmdQueue::push_command(SokolRenderCommand::TYPE::ENUM type)

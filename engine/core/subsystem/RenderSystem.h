@@ -866,7 +866,6 @@ namespace jasperengine{
 		TextureRender* lentTexture(Entity entity, bool* transparent = nullptr) const;
 		bool hasLentTextures() const;
 
-
 		friend class AtmosphereRenderer;
 		// the submesh caches' tests call updateSubmeshBounds from two threads (ModelCapacityGpuTest)
 		friend struct RenderSystemTestAccess;
@@ -1250,6 +1249,8 @@ namespace jasperengine{
 		std::unordered_map<Entity, uint64_t> uiRootsWaitSince;
 		uint64_t uiStartWaitSince = UIFirstDraw::NONE;
 		uint64_t uiWaitFrame = 0;
+		// a frame was drawn without an update (the app paused) since the scene started: its UI showed what it had
+		bool uiStartOver = false;
 		Entity uiRootOf(Entity entity) const;
 		void noteUIWait(Entity entity, UIFirstDraw& firstDraw);
 		// an update brought the loads on in this frame or the last: without one (the app paused)
@@ -5154,6 +5155,10 @@ namespace jasperengine{
 		// the SSR G-buffer pass's reflection probes and slots in the frame's view (get_render_stats)
 		const SSRViewStats& getSSRStats() const;
 
+		// #1365: a visible element of the UI the scene starts with, not drawn yet: its loads may take more of
+		// a frame (SystemRender::FirstUIUploads). Asked for each load, so an unloaded scene, another scene
+		// and what is shown later never have it; a frame drawn while the app is paused ends it too
+		bool isFirstUI(Entity entity, const UIFirstDraw& firstDraw) const;
 		bool isAllLoaded() const;
 		void getLoadCount(size_t& loaded, size_t& total) const;
 		// what is not loaded yet, as "<entity name> (<what>)": what keeps isAllLoaded() false

@@ -132,6 +132,18 @@ namespace jasperengine{
         private:
             std::chrono::steady_clock::time_point start;
         };
+        // main thread: while one lives, what loads is of the UI a scene starts with, not on screen yet
+        // (RenderSystem::isFirstUI), and may take SokolCmdQueue::FIRST_UI_UPLOAD_MS of the frame, whatever
+        // its bytes. Held around such a load alone, so nothing else ever gets it
+        class JASPERENGINE_API FirstUIUploads {
+        public:
+            explicit FirstUIUploads(bool firstUI);
+            ~FirstUIUploads();
+            FirstUIUploads(const FirstUIUploads&) = delete;
+            FirstUIUploads& operator=(const FirstUIUploads&) = delete;
+        private:
+            bool previous;
+        };
         static uint64_t getUploadBudget();
         static uint64_t getUploadToken();
         static bool isUploadTokenComplete(uint64_t token);

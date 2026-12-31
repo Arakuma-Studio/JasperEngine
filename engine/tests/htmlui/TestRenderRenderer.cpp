@@ -22,6 +22,7 @@
 #include "pool/ShaderPool.h"
 #include "render/SystemRender.h"
 #include "shader/ShaderVariantCompiler.h"
+#include "sokol/SokolCmdQueue.h"
 
 #include <RmlUi/Core/MeshUtilities.h>
 
@@ -899,8 +900,12 @@ TEST_F(RenderRendererGpu, DocumentsAppearWholeWithTheScenesUI){
     AsyncImageDecodes async;
     const uint64_t kept = SystemRender::getUploadBudget();
     std::vector<uint8_t> reference;
-    for (const bool paced : {false, true}){
-        SCOPED_TRACE(paced ? "one image a frame" : "no budget");
+    enum class Pace { NO_BUDGET, ONE_IMAGE_A_FRAME, FIRST_UI_WHOLE };
+    for (const Pace pace : {Pace::NO_BUDGET, Pace::ONE_IMAGE_A_FRAME, Pace::FIRST_UI_WHOLE}){
+        const bool paced = pace != Pace::NO_BUDGET;
+        SCOPED_TRACE(!paced ? "no budget" : pace == Pace::ONE_IMAGE_A_FRAME ? "one image a frame" : "the time a scene's first UI has");
+        // (a device so slow that one upload takes that time, or one fast enough for all of them)
+        SokolCmdQueue::set_first_ui_upload_ms(pace == Pace::ONE_IMAGE_A_FRAME ? 1e-6 : 1e9);
         HtmlUIImageCache::get().clear();
         {
             // the UI programs first, and a frame: the engine's first applies the device tier's budget
@@ -916,7 +921,7 @@ TEST_F(RenderRendererGpu, DocumentsAppearWholeWithTheScenesUI){
             Image& image = stage.fixture.add<Image>();
             image.setSize(40, 40);
             image.setPosition(10.0f + 50.0f * (float)i, 200.0f);
-            image.setTexture("upload-hold-" + std::to_string(paced) + std::to_string(i),
+            image.setTexture("upload-hold-" + std::to_string((int)pace) + std::to_string(i),
                              TextureData(UploadHoldStage::SIDE, UploadHoldStage::SIDE, (unsigned int)pixels.size(), ColorFormat::RGBA, 4, pixels.data()));
         }
         stage.page("menu", UploadHoldStage::img(stage.image("a", 220, 30, 30), 10, 10) + UploadHoldStage::img(stage.image("b", 30, 220, 30), 60, 10) +
@@ -931,10 +936,10 @@ TEST_F(RenderRendererGpu, DocumentsAppearWholeWithTheScenesUI){
             frames.push_back(shownAt(start, screen));
         }
         EXPECT_EQ(frames.back(), 0x3Fu) << "the UI never appeared";
-        if (paced){
+        if (pace == Pace::ONE_IMAGE_A_FRAME){
             EXPECT_GE(frames.size(), 3u) << "the images were not spread over frames";
         }else{
-            EXPECT_EQ(frames.size(), 1u) << "what fits in a frame draws in it";
+            EXPECT_EQ(frames.size(), 1u) << "what a frame has the time or the bytes for draws in it";
         }
         for (size_t frame = 0; frame + 1 < frames.size(); frame++)
             EXPECT_EQ(frames[frame], 0u) << "frame " << frame;
@@ -943,19 +948,23 @@ TEST_F(RenderRendererGpu, DocumentsAppearWholeWithTheScenesUI){
                            UploadHoldStage::img(stage.image("d", 220, 220, 30), 300, 10) + "<div style=\"left: 350px; top: 10px; background: #0ff\"></div>");
         const std::vector<std::pair<int, int>> shop{{220, 30}, {320, 30}, {370, 30}};
         unsigned int shown = 0;
-        for (int frame = 0; frame < 100 && shown != 7u; frame++){
+        int shopFrames = 0;
+        for (int frame = 0; frame < 100 && shown != 7u; frame++, shopFrames++){
             GpuEnvironment::drawFrames(1);
             shown = shownAt(shop, screen);
             EXPECT_TRUE(shown == 0u || shown == 7u) << "frame " << frame << " shows " << shown;
             EXPECT_EQ(shownAt(start, screen), 0x3Fu) << "frame " << frame;
         }
         EXPECT_EQ(shown, 7u) << "the page waits for an image that does not come";
+        if (paced)
+            EXPECT_GE(shopFrames, 2) << "a page shown later did not keep to the budget";
         if (!paced)
             reference = screen.rgba;
         else
             EXPECT_EQ(screen.rgba, reference) << "not the image drawn without a budget";
     }
     SystemRender::setUploadBudget(kept);
+    SokolCmdQueue::set_first_ui_upload_ms(SokolCmdQueue::FIRST_UI_UPLOAD_MS);
     // (the broken image's)
     TestSystem::get().clearLogs();
 }

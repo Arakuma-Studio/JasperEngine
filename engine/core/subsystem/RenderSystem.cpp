@@ -1325,6 +1325,7 @@ void RenderSystem::load(){
     // in the first update, and what is made on its draw (an Outline's renders) would never be ready
     if (!loadedSinceDestroy){
         uiStartSerial = uiDrawSerial;
+        uiStartOver = false;
         ssrProbeOverflowWarned = false;
         hasLights = false;
         lightsWithoutLight = false;
@@ -22879,6 +22880,7 @@ void RenderSystem::update(double dt){
             }
             if (!ui.loadCalled){
                 const FirstLoadBudget budget(!uiShown);
+                const SystemRender::FirstUIUploads firstUI(isFirstUI(entity, ui.firstDraw));
                 const uint32_t waitsBefore = Texture::getBudgetWaitCount();
                 loadUI(entity, ui, uiPipelines, isText);
                 // (a Text Mesh is in the world)
@@ -22923,6 +22925,7 @@ void RenderSystem::update(double dt){
             }
             if (!points.loadCalled){
                 const FirstLoadBudget budget(!pointsShown);
+                const SystemRender::FirstUIUploads firstUI(isUIParticle(entity) && isFirstUI(entity, points.firstDraw));
                 const uint32_t waitsBefore = Texture::getBudgetWaitCount();
                 loadPoints(entity, points, uiPipelines);
                 if (!points.firstDraw.drawn && Texture::getBudgetWaitCount() != waitsBefore && transform.visible && isRenderActive(entity, signature) &&
@@ -23132,7 +23135,7 @@ void RenderSystem::drawFramePasses(){
     // (a screen document showing a camera's target waits for drawCameras' render-to-texture round)
     if (renderDocuments){
         const std::shared_ptr<UIDocumentSystem> documents = scene->getSystem<UIDocumentSystem>();
-        documents->setFirstDraws(uiDrawSerial, uiDrawSerial == uiStartSerial, areUIWaitsCurrent() ? uiStartWaitSince : UIFirstDraw::NONE);
+        documents->setFirstDraws(uiDrawSerial, uiDrawSerial == uiStartSerial, areUIWaitsCurrent() ? uiStartWaitSince : UIFirstDraw::NONE, !uiStartOver);
         documents->renderOffscreen(targetViewRect(), true);
     }
 }
@@ -23162,6 +23165,14 @@ void RenderSystem::noteUIWait(Entity entity, UIFirstDraw& firstDraw){
 
 bool RenderSystem::areUIWaitsCurrent() const{
     return SystemRender::getFrameCount() - uiWaitFrame <= 1;
+}
+
+bool RenderSystem::isFirstUI(Entity entity, const UIFirstDraw& firstDraw) const{
+    // (with Async Loading on the project asked for short frames, and what is decoded late shows late)
+    if (uiStartOver || firstDraw.drawn || !(firstDraw.start || uiDrawSerial == uiStartSerial) || Engine::isAsyncLoading())
+        return false;
+    const Transform* transform = scene->findComponent<Transform>(entity);
+    return transform && transform->visible && isRenderActive(entity) && !scene->findComponent<TextMeshComponent>(entity);
 }
 
 bool RenderSystem::holdsUI(Entity entity, UIFirstDraw& firstDraw, bool loaded){
@@ -23275,6 +23286,8 @@ void RenderSystem::render2DShadows(){
 
 void RenderSystem::draw(){
     undrawnFrames = 0;
+    if (uiDrawSerial != uiStartSerial && !areUIWaitsCurrent())
+        uiStartOver = true;
     // the main view's next frame: its fades move on, the last frame's detail level stats are done
     advanceLodView(primaryView.lodView, primaryView.lodClock);
     primaryView.lodStatsDone = primaryView.lodStats;

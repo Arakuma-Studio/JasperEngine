@@ -44,7 +44,7 @@ namespace jasperengine{
         void renderDeferred() {}
         bool isScreenRenderDeferred() const { return false; }
         // (no document waits for its images, so the UI components wait for none)
-        void setFirstDraws(uint64_t, bool, uint64_t) {}
+        void setFirstDraws(uint64_t, bool, uint64_t, bool) {}
         uint64_t getStartDocumentsWaitSince() const { return UIFirstDraw::NONE; }
         void drawComposite(PipelineType, bool, int = 1, float = 0.0f, float = 0.0f) {}
         void drawComposite(CameraComponent&, Transform&, PipelineType, bool, int = 1, bool = false, float = 0.0f, float = 0.0f) {}

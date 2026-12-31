@@ -251,7 +251,9 @@ Out of scope:
   frame's uploads also stop after `SokolCmdQueue::FRAME_UPLOAD_MS`, decodes included, except with a
   fixed frame delta. A UI drawn for the first time waits, whole, for the images that draw needs
   (`RenderSystem::holdsUI`, `HtmlUIContext::holdFirstDraws`; `docs/device-tiers.md` has the rules): it
-  would build up on screen otherwise. Tests: `UploadBudgetGpu`,
+  would build up on screen otherwise. The UI a scene starts with may take `SokolCmdQueue::FIRST_UI_UPLOAD_MS`
+  of a frame whatever its bytes (`SystemRender::FirstUIUploads`, `RenderSystem::isFirstUI`): in the budget
+  alone a menu with 77 MB of images was whole ten frames after the first on mobile. Tests: `UploadBudgetGpu`,
   `RenderRendererGpu.DocumentsAppearWholeWithTheScenesUI`. What an explicit call creates stays in that call:
   routing it through the queue would change every synchronous creation's contract.
 - **R2's "vendor" input**: no backend sokol exposes gives a vendor id; the vendor is read from the

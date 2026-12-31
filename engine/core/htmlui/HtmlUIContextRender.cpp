@@ -189,7 +189,10 @@ bool HtmlUIContext::render(const Rect& viewRect){
     }
     Rml::RenderManager& renderManager = context->GetRenderManager();
     fontEngine.beginContextFrame(renderManager);
-    context->Render();
+    {
+        const SystemRender::FirstUIUploads firstUI(isFirstUI());
+        context->Render();
+    }
     holdFirstDraws();
     const RmlFontEngine::FrameCounters text = fontEngine.takeContextFrame(renderManager);
     renderer->addTextStats(text.glyphsRasterized, text.textRegenerations, text.textEffectFallbacks, text.atlasEvictions);
@@ -223,10 +226,11 @@ void HtmlUIContext::composite(PipelineType colorPipeline, const Rml::Matrix4f& c
     renderer->drawComposite(layer->getColorTexture(), compositePipeline, clipFromQuad, msaaSamples);
 }
 
-void HtmlUIContext::setFirstDraws(uint64_t serial, bool starts, uint64_t waitSince){
+void HtmlUIContext::setFirstDraws(uint64_t serial, bool starts, uint64_t waitSince, bool firstUI){
     drawSerial = serial;
     sceneStarts = starts;
     componentsWaitSince = waitSince;
+    firstUIUploads = firstUI;
 }
 
 uint64_t HtmlUIContext::getStartDocumentsWaitSince() const{
@@ -249,6 +253,12 @@ void HtmlUIContext::noteStartDocuments(){
         if (document && document->IsVisible())
             firstDrawOf(document).state.start = true;
     }
+}
+
+bool HtmlUIContext::isFirstUI() const{
+    return firstUIUploads && std::any_of(firstDraws.begin(), firstDraws.end(), [](const FirstDraw& entry){
+        return entry.document && entry.state.start && !entry.state.drawn && entry.document->IsVisible();
+    });
 }
 
 void HtmlUIContext::holdFirstDraws(){

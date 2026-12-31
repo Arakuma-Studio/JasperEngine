@@ -276,6 +276,14 @@ SystemRender::FrameUploadTimer::~FrameUploadTimer(){
     SokolCmdQueue::add_frame_upload_ms(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
 }
 
+SystemRender::FirstUIUploads::FirstUIUploads(bool firstUI): previous(SokolCmdQueue::is_first_ui_uploads()){
+    SokolCmdQueue::set_first_ui_uploads(firstUI);
+}
+
+SystemRender::FirstUIUploads::~FirstUIUploads(){
+    SokolCmdQueue::set_first_ui_uploads(previous);
+}
+
 uint64_t SystemRender::getUploadBudget(){
     return SokolCmdQueue::get_upload_budget();
 }

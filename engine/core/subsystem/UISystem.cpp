@@ -26,6 +26,7 @@
 #include "component/TextMeshComponent.h"
 #include "component/Transform.h"
 #include "component/UIComponent.h"
+#include "subsystem/RenderSystem.h"
 
 #include <algorithm>
 #include <cctype>
@@ -92,7 +93,7 @@ UISystem::~UISystem(){
     canvasGroupFades.clear();
 }
 
-bool UISystem::createImagePatches(ImageComponent& img, UIComponent& ui, RectTransformComponent& layout){
+bool UISystem::createImagePatches(Entity entity, ImageComponent& img, UIComponent& ui, RectTransformComponent& layout){
     // before the first load, see RenderSystem::loadUI
     ui.texture.setAlphaBorderAuto(true);
 
@@ -106,6 +107,7 @@ bool UISystem::createImagePatches(ImageComponent& img, UIComponent& ui, RectTran
         // frame once this one's uploads and decodes took their time (#1365). One without a size does
         // not wait: its layout takes the texture's
         const bool mayWait = !ui.loaded && !Engine::isAsyncLoading() && !Engine::isAsyncThread() && (layout.width != 0 || layout.height != 0);
+        const SystemRender::FirstUIUploads firstUI(mayWait && scene->getSystem<RenderSystem>()->isFirstUI(entity, ui.firstDraw));
         if (mayWait && !SystemRender::hasFrameUploadTime()){
             ui.patchesWaitedAt = SystemRender::getFrameCount();
             return false;
@@ -2196,7 +2198,7 @@ bool UISystem::createOrUpdatePolygon(PolygonComponent& polygon, UIComponent& ui,
     return true;
 }
 
-bool UISystem::createOrUpdateImage(ImageComponent& img, UIComponent& ui, RectTransformComponent& layout){
+bool UISystem::createOrUpdateImage(Entity entity, ImageComponent& img, UIComponent& ui, RectTransformComponent& layout){
     if (img.needUpdatePatches){
         if (ui.automaticFlipY){
             // no camera yet (a scene drawn before it was loaded): built once it has one
@@ -2207,7 +2209,7 @@ bool UISystem::createOrUpdateImage(ImageComponent& img, UIComponent& ui, RectTra
             changeFlipY(ui, *camera);
         }
 
-        if (createImagePatches(img, ui, layout)){
+        if (createImagePatches(entity, img, ui, layout)){
             img.needUpdatePatches = false;
         }else{
             return false;
@@ -3624,7 +3626,7 @@ void UISystem::createOrUpdateUiComponent(RectTransformComponent& layout, Entity 
 
             if (noGeometry) img.needUpdatePatches = true;
 
-            if (!createOrUpdateImage(img, ui, layout)) pendingImages = true;
+            if (!createOrUpdateImage(entity, img, ui, layout)) pendingImages = true;
 
             // Buttons
             if (signature.test(scene->getComponentId<ButtonComponent>())){
