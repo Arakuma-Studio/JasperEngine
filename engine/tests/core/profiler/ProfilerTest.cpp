@@ -6,6 +6,7 @@
 // .jetrace.json round trip, monitors and the always-on frame-time ring.
 
 #include "jobs/JobSystem.h"
+#include "player/RunControl.h"
 #include "profiler/EngineProfiling.h"
 #include "profiler/FrameTimes.h"
 #include "profiler/Profile.h"
@@ -564,6 +565,35 @@ TEST_F(Profiler, CommandLineCaptureWritesItsFile){
     }
     profiler::engineShutdown();
     EXPECT_TRUE(std::filesystem::exists(path)) << "after 20 loaded frames";
+}
+
+// S108 R48: two runs of one replay are captured over the same frames of it, however long each took to be ready
+TEST_F(Profiler, CommandLineCaptureStartsWithTheReplay){
+    profiler::setEnabled(false);
+    jasperengine::test::TempDir dir;
+    const std::string path = (dir.path() / "replay.jetrace.json").string();
+    player::LaunchOptions options;
+    options.afterReady = true;      // what --input-script sets
+    player::RunControl::configure(options);
+    profiler::engineInit({"game", "--profile-capture=" + path, "--profile-frames", "3"});
+    for (int frame = 0; frame < 10; frame++){
+        nextFrame();
+        player::RunControl::frameDrawn(false, {});
+        profiler::engineFrameEnd(true);    // the scenes are loaded, shaders are still being made
+    }
+    EXPECT_EQ(profiler::activeCapture(), 0u) << "the replay has not begun";
+    nextFrame();
+    player::RunControl::frameDrawn(true, {});
+    profiler::engineFrameEnd(true);
+    EXPECT_NE(profiler::activeCapture(), 0u);
+    for (int frame = 0; frame < 20 && !std::filesystem::exists(path); frame++){
+        nextFrame();
+        player::RunControl::frameDrawn(true, {});
+        profiler::engineFrameEnd(true);
+    }
+    profiler::engineShutdown();
+    player::RunControl::reset();
+    EXPECT_TRUE(std::filesystem::exists(path));
 }
 
 TEST(ProfilerBench, ScopePair){

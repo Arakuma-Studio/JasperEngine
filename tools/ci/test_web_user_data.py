@@ -146,19 +146,29 @@ function tab(broadcast = true, game = "game", opening = null) {
       return new Transaction(page);
     } });
     const answer = () => cb(null, IDBFS.dbs[name]);
-    if (opening && !opening.length) opening.push(answer); else answer();
+    if (page.shut) page.shut.push(answer);
+    else if (opening && !opening.length) opening.push(answer); else answer();
   } };
   new Function("Module", "FS", "IDBFS", "BroadcastChannel", "IDBKeyRange", "document", "console", "setInterval", "clearInterval", "window", source)(
     Module, FS, IDBFS, broadcast ? class extends Channel { constructor() { super(); this.page = page; } } : undefined, { only: (v) => v }, page, { warn: (text) => warnings.push(text) },
     (t) => (timers.add(t), t), (t) => timers.delete(t), { jasperengine: texts && { userDataText: texts } });
-  const api = Module.jasperengineUserData;
+  const api = Module.jasperengineUserData, refused = {};
   let events = 0;
+  const loaded = () => events++, refuse = (path, why) => { refused[path.slice(8)] = why; };
+  // SaveGameStore: a store without an error confirms a save unless that file was refused
+  const confirm = (name) => (told) => {
+    const why = refused[name];
+    delete refused[name];
+    return told === "stored" && why ? "refused: " + why : told;
+  };
   const answer = (start) => Promise.race([new Promise((r) => start((e) => r(e ? e.name : "stored"))), new Promise((r) => setTimeout(() => r("never answered"), 500))]);
   return {
-    FS, warnings, page, events: () => events,
-    open: () => answer((r) => api.restore(game, () => events++, r)),
-    openSlowly: (done) => api.restore(game, () => events++, done),
+    FS, warnings, page, refused, events: () => events,
+    open: () => answer((r) => api.restore(game, loaded, refuse, r)),
+    openSlowly: (done) => api.restore(game, loaded, refuse, done),
     store: () => answer((r) => api.store(r)),
+    confirmed: (name, how = "store") => answer((r) => api[how](r)).then(confirm(name)),
+    ask: (tell) => api.store((e) => tell(e ? e.message : "stored")),
     hide: () => { page.hidden = true; return answer((r) => api.storeClosing(r)); },
     close: () => { api.storeClosing(() => {}); page.dead = true; return settle(); },
     // a tab with an older build: FS.syncfs makes the database equal to the tab's memory
@@ -224,7 +234,7 @@ async function history(seed, log) {
     t[how]().then((told) => {
       answer.came = true;
       if (told === "stored") covers.forEach((note) => note());
-      else if (!t.page.dead && told !== "QuotaExceededError" && !(cleared && told !== "ConstraintError" && told !== "never answered")) wrong.push(t.digits + " " + how + ": " + told);
+      else if (!t.page.dead && told !== "QuotaExceededError" && !(cleared && told !== "never answered")) wrong.push(t.digits + " " + how + ": " + told);
     });
   };
   // SaveGameStore: a number above every known one, Backups Kept 2
@@ -277,6 +287,7 @@ async function history(seed, log) {
   tabs.forEach((t) => { t.page.hidden = false; });
   for (const t of [...tabs, ...tabs]) { store(t); await settle(); }
   answers.forEach(({ t, how, came }) => { if (!came && !t.page.dead) wrong.push(t.digits + " " + how + " was never answered"); });
+  tabs.forEach((t) => Object.keys(t.refused).forEach((path) => wrong.push(path + " was refused")));
   const files = stored();
   if (cleared) return wrong;                // what no open tab held is gone
   deleted.forEach(({ t, path }) => { if (path in files && tabs.includes(t)) wrong.push(path + " was deleted"); });
@@ -444,10 +455,11 @@ const cases = {
       b.FS.utime("/datafs/" + slot(901), 0, a.FS.lstat("/datafs/" + slot(901)).mtime);
       const first = await a.store();
       if (how === "hide") await settle();
-      const told = await b[how]();
+      b.page.hidden = how === "hide";
+      const told = await b.confirmed(slot(901), how === "hide" ? "storeClosing" : "store");
       b.page.hidden = false;
       b.write(slot(905), "from b, later");
-      out.push({ first, told, then: await b.store(), b: b.files(), stored: stored() });
+      out.push({ first, told, then: await b.confirmed(slot(905)), b: b.files(), stored: stored() });
       await a.close(); await b.close(); channels.length = 0; database.clear();
     }
     return out;
@@ -493,7 +505,7 @@ const cases = {
       const again = stored();
       told.push(await a.store()); await settle(); await b.store(); await settle();
       out.push({ told, between, kept, again, then: Object.keys(stored()), b: Object.keys(b.files()) });
-      forget();
+      await settle(); forget();
     }
     return out;
   },
@@ -534,7 +546,7 @@ const cases = {
       if (held) { const words = late; late = null; words.forEach((send) => send()); }
       await settle(); await b.store(); await settle();
       out.push(Object.keys(stored()));
-      forget();
+      await settle(); forget();
     }
     return out;
   },
@@ -549,7 +561,7 @@ const cases = {
       if (stays) { late = null; await a.store(); } else { await a.close(); late = null; words.forEach((send) => send()); }
       await settle(); await b.store(); await settle(); await c.store(); await settle();
       out.push({ stored: Object.keys(stored()), b: Object.keys(b.files()), c: Object.keys(c.files()) });
-      forget();
+      await settle(); forget();
     }
     return out;
   },
@@ -577,33 +589,42 @@ const cases = {
     y.write("y/saves/slot1.g9.jsave", "y"); y.write("later.json", "y");
     // a store that nobody waits for finds the save first
     other.write("y.json", "y"); await other.store(); await settle();
-    const refused = await y.store();
+    const refused = await y.confirmed("y/saves/slot1.g9.jsave");
     y.write("late.json/a", "y"); const then = await y.store();
     x.write("late.json", "x"); await x.close();
     return { told, refused, then, warnings: y.warnings, stored: stored(), next: await nextStart() };
   },
-  // a save written after its tab's store began cannot be stored: the store its writer asked for says so
-  async refused_later(broadcast) {
-    const [a, b] = await pair(broadcast), x = tab(broadcast, "x"), told = [];
-    await x.open();
-    b.write(slot(2), "b"); await b.store();
-    a.write("options.json", "volume");
-    let before = a.store(); a.write(slot(2), "a"); told.push(await before, await a.store());
-    const y = tab(broadcast, "y"); await y.open(); y.write("y.json", "y");
-    x.write("y", "x"); await x.store();
-    before = y.store(); y.write("y/saves/slot1.g1.jsave", "y"); told.push(await before, await y.store());
-    return { told, stored: stored() };
+  // A save that is not stored, `other` one of the same tab that is. It is written: after the store for the
+  // other one began; in the same frame, before that store; and its writer asks only when that store has ended
+  async refused_save(broadcast) {
+    const out = [];
+    for (const clash of ["name", "folder"]) for (const when of ["later", "same frame", "asks late"]) {
+      const [a, b] = await pair(broadcast), x = tab(broadcast, "x"), other = slot(905, "slot2"), mine = clash === "name" ? slot(901) : "blocked/slot1.g9.jsave";
+      await x.open();
+      if (clash === "name") { a.write(mine, "a"); await a.store(); } else { x.write("blocked", "x"); await x.store(); }
+      await settle();
+      b.write(other, "fine");
+      if (when !== "later") b.write(mine, "b");
+      const first = b.confirmed(other);
+      if (when === "later") b.write(mine, "b");
+      if (when === "asks late") await first;
+      const second = b.confirmed(mine), told = [await first, (await second).split(":")[0]];
+      b.write("options.json", "volume"); told.push(await b.store());
+      out.push({ told, other: stored()[other], mine: stored()[mine] === "b" });
+      await settle(); forget();
+    }
+    return out;
   },
-  // two slots saved in one frame: both are written before the store for the first one is asked for
-  async two_saves_at_once(broadcast) {
-    const [a, b] = await pair(broadcast);
-    a.write(slot(901), "a"); await a.store(); await settle();
-    b.write(slot(905, "slot2"), "fine"); b.write(slot(901), "b");
-    const first = b.store(), second = b.store();
-    await first;
-    const told = [await first, await second];
-    b.write("options.json", "volume"); told.push(await b.store());
-    return { told, stored: stored() };
+  // the connection is lost and the database does not open again, until much later
+  async never_opens_again(broadcast) {
+    const [, b] = await pair(broadcast), told = [[], []];
+    b.write(slot(901), "b");
+    const late = b.page.shut = [], seen = [];
+    b.ask((answer) => told[0].push(answer)); b.ask((answer) => told[1].push(answer));
+    for (const ms of [10000, 10000, 20000]) { await pass(ms); seen.push(JSON.stringify(told)); }
+    b.page.shut = null;
+    late.forEach((answer) => answer()); await settle();
+    return { seen, told, stored: stored()[slot(901)], then: await b.store(), after: stored()[slot(901)] };
   },
   // the browser ends the restore after two files, and once more after one; or never lets it end
   async restore_breaks_off(broadcast) {
@@ -788,7 +809,7 @@ class WebUserData(unittest.TestCase):
     def test_a_save_under_a_name_another_tab_used_is_not_told_stored(self):
         for out in self.each("one_name"):
             for one in out:
-                self.assertEqual([one["first"], one["told"], one["then"]], ["stored", "ConstraintError", "stored"])
+                self.assertEqual([one["first"], one["told"], one["then"]], ["stored", "refused: another tab stored another save under this name", "stored"])
                 self.assertEqual(one["stored"], {**OLD, slot(901): "from a", slot(905): "from b, later", "progress.json": "from b"})
                 self.assertEqual(one["b"], one["stored"])
 
@@ -839,21 +860,15 @@ class WebUserData(unittest.TestCase):
     def test_a_file_and_a_folder_of_one_name_are_never_both_stored(self):
         for out in self.each("file_and_folder"):
             self.assertEqual(out["told"], ["stored"] * 4)
-            self.assertEqual([out["refused"], out["then"]], ["ConstraintError", "stored"])
+            self.assertEqual([out["refused"], out["then"]], ["refused: another tab or game of this site has a file data://y", "stored"])
             self.assertEqual(out["stored"], {"save": "x", "x.json": "x", "other.json": "y", "y": "x", "later.json": "y", "late.json/a": "y", "y.json": "y"})
             self.assertEqual(out["next"]["start"], "stored")
             self.assertEqual(out["next"]["files"], out["stored"])
             self.assertEqual(sum("save/slot1.json is not stored" in text for text in out["warnings"]), 1)
 
     def test_a_save_that_is_not_stored_is_told_to_its_own_writer(self):
-        for out in self.each("refused_later"):
-            self.assertEqual(out["told"], ["stored", "ConstraintError"] * 2)
-            self.assertEqual((out["stored"][slot(2)], out["stored"]["y"]), ("b", "x"))
-
-    def test_a_save_refused_beside_a_stored_one_is_not_told_stored(self):
-        for out in self.each("two_saves_at_once"):
-            self.assertEqual(out["told"], ["ConstraintError", "ConstraintError", "stored"])
-            self.assertEqual((out["stored"][slot(901)], out["stored"][slot(905, "slot2")]), ("a", "fine"))
+        for out in self.each("refused_save"):
+            self.assertEqual(out, [{"told": ["stored", "refused", "stored"], "other": "fine", "mine": False}] * 6)
 
     def test_a_restore_that_breaks_off_starts_no_game_with_half_the_files(self):
         for healed, never in self.each("restore_breaks_off"):
@@ -864,6 +879,12 @@ class WebUserData(unittest.TestCase):
             self.assertEqual((healed["told"], healed["files"], healed["store"]), ("loaded", OLD, "stored"))
             self.assertEqual((never["told"], never["files"]), ("the player chose to play without the stored files", {}))
             self.assertNotEqual(never["store"], "stored")
+
+    def test_a_database_that_does_not_open_again_is_told(self):
+        for out in self.each("never_opens_again"):
+            error = "the browser's storage does not open"
+            self.assertEqual(out["seen"], ["[[],[]]", json.dumps([[error], []], separators=(",", ":")), json.dumps([[error], [error]], separators=(",", ":"))])
+            self.assertEqual((out["told"], out["then"], out["after"]), ([[error], [error]], "stored", "b"))
 
     def test_the_wait_does_not_follow_the_computers_clock(self):
         for out in self.each("clock_set_during_the_restore"):

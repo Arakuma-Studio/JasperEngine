@@ -97,7 +97,8 @@ std::string costNext(const CostedShader& shader) {
     }
     const std::vector<CostFinding> findings = costFindings(*shader.fragment);
     const std::string change = findings.empty() ? "Do less work per pixel." : findings.front().change;
-    if (!shader.file.empty()) return "In " + shader.file + ", one change at a time: " + change + " Then call analyze_shader again with shader \"" + shader.name + "\".";
+    if (!shader.file.empty()) return "In " + shader.file + ", one change at a time: " + change + " Then call analyze_shader with shader \"" + shader.name + "\"" +
+                                      (shader.snapshot.empty() ? "." : " and compare_to \"" + shader.snapshot + "\": it says keep or undo.");
     if (!shader.fork.empty()) return "Turn off the features it does not need, else copy it with fork_shader " + shader.fork + " and change the copy: " + change;
     return shader.name + " is an engine pass with no fork: lower the quality of the effect that draws it, or turn the effect off.";
 }

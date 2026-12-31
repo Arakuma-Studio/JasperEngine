@@ -124,6 +124,16 @@ TEST_F(DeviceDifferences, ATierAddsItsOwnCells) {
     EXPECT_EQ(findRow(rows, "particle_budget")->there, "2,000");
 }
 
+// A tier's cap also holds a desktop with vsync, so the row says it
+TEST_F(DeviceDifferences, ATiersFrameCapShowsWithVSync) {
+    project.settings().setVSyncEnabled(true);
+    EXPECT_EQ(findRow(compareDevice(project, {Target::Windows, DeviceTier::Low}), "frame_rate")->there, "The display's");
+    DeviceSettings settings;
+    settings.tier(DevicePlatformGroup::Desktop, DeviceTier::Low).set(DeviceOverride::TargetFrameRate, 30.0f);
+    QualityResolver::setSettings(settings);
+    EXPECT_EQ(findRow(compareDevice(project, {Target::Windows, DeviceTier::Low}), "frame_rate")->there, "At most 30 fps");
+}
+
 // Every frame of the Game view, the panel and the Build window: read once, and again when it matters
 TEST_F(DeviceDifferences, TheLatestAreReadAgainOnlyAfterAChange) {
     const DeviceTarget android{Target::Android, std::nullopt};

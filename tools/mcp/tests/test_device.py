@@ -158,6 +158,19 @@ async def test_device_tier_settings_with_undo(ed: Editor):
     await ed.check_error("set_project_settings", values={low_key: {"sparkle": 1}}, contains="not a cell")
     await ed.check_error("set_project_settings", values={"graphics.upload_budget_mb.mobile": 0})
 
+    # what a hot device does is the project's
+    hot = ("quality.thermal_serious.render_scale", "quality.thermal_serious.max_frame_rate", "quality.thermal_serious.lower_tier",
+           "quality.thermal_critical.render_scale", "quality.thermal_critical.max_frame_rate", "quality.thermal_critical.lower_tier",
+           "quality.recovery_seconds")
+    got = await settings_of(ed, *hot)
+    ed.check_eq([got[k] for k in hot], [80, 30, False, 80, 30, True, 30.0])
+    await ed.call("set_project_settings", values=dict(zip(hot, [0, 45, True, 50, 0, False, 12.5])))
+    got = await settings_of(ed, *hot)
+    ed.check_eq([got[k] for k in hot], [0, 45, True, 50, 0, False, 12.5])
+    ed.check("thermal_critical" in yaml.read_text(), "saved to project.yaml")
+    await ed.check_error("set_project_settings", values={hot[0]: 5}, contains="10 to 100")
+    await ed.call("undo", scope="project")
+
 
 async def test_device_simulation_in_play(ed: Editor):
     ed.require_tools("set_device_simulation", "get_device_info", "play", "wait", "create_entity", "get_post_processing_status",

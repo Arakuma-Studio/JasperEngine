@@ -229,7 +229,8 @@ the installed ones, with Remove and Install from file.
 
 A web game needs WebGL 2. In a browser that does not offer it the game does not start, and the page says so.
 The page can give its own text or a translation (Project Settings > Player > Web, Head Include):
-`<script>window.jasperengine = {noWebGLText: "..."}</script>`.
+`<script>window.jasperengine = Object.assign(window.jasperengine || {}, {noWebGLText: "..."})</script>`
+(written so, it keeps the page's other texts, `userDataText` of docs/saved-data.md).
 
 From the command line:
 
@@ -913,6 +914,12 @@ payload check and `publish prepare`. Patch And Run is not offered, and Build And
 full, when the player binary changed, no install of this project is recorded on the device, or
 the Android runtime predates Patch And Run. A game's debug overlay can show the patch:
 `System.getBuildInfo().contentPatch` (0 for packaged content) and `contentPatched`.
+
+**Launch options on Android** travel in a system property, which holds 91 bytes and splits at blanks.
+Longer ones, or one with a blank in it (`--scene "Boss Fight"`), go in a file of the app that only the
+app can read; the game takes it once, at the start the editor makes. That needs a Development Build:
+with a release build such options fail the run with an error (before, Android dropped them
+silently), and a release player never looks for the file.
 
 From the command line, `jasperengine-editor build ... --run-device <id|auto|web>` builds and runs
 (Patch And Run for a Development Build when it can; `--no-patch` installs in full) and prints

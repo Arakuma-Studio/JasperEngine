@@ -83,6 +83,9 @@ namespace jasperengine::player {
         // logged error (--fail-on-error), else 4 for a screenshot asked for and not written
         static int finish();
 
+        // the frames that count have begun: with --after-ready, --input-script or --command not before the ready frame
+        // (and the last command); a run without these options counts from its first
+        static bool countingFrames();
         // frames counted so far (from the ready frame with --after-ready)
         static uint64_t countedFrames();
 
