@@ -21,9 +21,9 @@
 #   --two-finger-tap    TAP_AFTER seconds (--tap-after, default 10) after the launch, two fingers
 #                       touch the screen together and lift (tools/android-two-finger-tap.sh)
 #   --tap-after SECONDS when --two-finger-tap taps, or --gamepad plugs in
-#   --gamepad           TAP_AFTER seconds after the launch, and not before the ready line, a controller
-#                       is plugged in, presses and is unplugged with a button held, twice
-#                       (tools/android-gamepad.sh)
+#   --gamepad           TAP_AFTER seconds after the launch, and not before the ready line, three controllers
+#                       are plugged in one after the other, each moves every stick, trigger and d-pad
+#                       direction and is unplugged with a button held (tools/android-gamepad.sh)
 #   --relaunch          once the expected lines are in, change the font scale: Android relaunches
 #                       the activity in the same process (the manifest does not handle fontScale),
 #                       and the engine starts again in it. The run then needs a new view (the
