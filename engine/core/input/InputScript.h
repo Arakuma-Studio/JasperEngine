@@ -119,7 +119,7 @@ namespace jasperengine::input {
         TouchEnd,                           // at point, else where the pointer is
         TouchCancel,
         SwipeStart, SwipeMove, SwipeEnd,    // as the drag, with a finger
-        GamepadConnect,                     // device: gamepad, string: name
+        GamepadConnect,                     // device: gamepad, string: name, code: vendor
         GamepadDisconnect,
         GamepadButtonDown, GamepadButtonUp, // code: button
         GamepadAxis,                        // code: axis, value

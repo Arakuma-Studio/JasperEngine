@@ -27,6 +27,8 @@
 //            crashTestParkedA/B/C, "Foreign park" (a raw pthread: no alternate stack, as Mesa's) in
 //            crashTestParkedForeign, "Blocked park" with every signal blocked; then segfaults
 //   headline_fault  (POSIX) segfaults, and again as the headline is logged
+//   throw    (POSIX) an uncaught std::runtime_error on "Save worker", with a terminate handler installed before
+//            the engine's; the abort message and that handler's line go to DIR/abort-message.txt
 //   heap_smash  (Linux, glibc's allocator) parks "Park A", overwrites a freed chunk's free-list links
 //            and allocates: glibc aborts inside malloc ("corrupted ... list") or faults following
 //            the smashed link, with its arena locked either way
@@ -67,6 +69,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -123,6 +126,21 @@ namespace je_crash_test {
     // an Android log call that faults: the memory it needs is what the crash damaged
     void faultingHeadline(const char*) {
         raise(SIGSEGV);
+    }
+
+    // what Android's own terminate handler does with the first abort message set: keep it
+    char abortMessagePath[1024]{};
+    void keepAbortMessage(const char* line) {
+        std::FILE* file = std::fopen(abortMessagePath, "a");
+        if (!file) return;
+        std::fprintf(file, "%s\n", line);
+        std::fclose(file);
+    }
+
+    // a terminate handler the game installed before the engine's
+    void gameTerminate() {
+        keepAbortMessage("the game's handler");
+        std::abort();
     }
 
     char sentinelPath[1024]{};
@@ -292,6 +310,13 @@ static int run(int argc, char** argv) {
         }
     }
 
+#if !defined(_WIN32)
+    if (std::strcmp(mode, "throw") == 0) {
+        const std::string file = (root / "abort-message.txt").string();
+        std::memcpy(abortMessagePath, file.c_str(), std::min(file.size() + 1, sizeof(abortMessagePath) - 1));
+        std::set_terminate(&gameTerminate);
+    }
+#endif
     diag::crash::Config config;
     config.product = "jasperengine-crash-test";
     config.root = root;
@@ -353,6 +378,12 @@ static int run(int argc, char** argv) {
         log("last line before the crash");
         diag::crash::detail::state().headlineForTesting = &faultingHeadline;
         diag::crash::debugCrash("segv");
+        return 1;
+    }
+    if (name == "throw") {
+        diag::crash::detail::state().abortMessageForTesting = &keepAbortMessage;
+        log("last line before the crash");
+        thread::spawnNamed("Save worker", [] { throw std::runtime_error("disk full"); }).join();
         return 1;
     }
     if (name == "chain_after_return") {
