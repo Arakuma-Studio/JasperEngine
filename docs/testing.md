@@ -207,7 +207,8 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   terrain displaced by a 16-bit heightmap, which WebGL2 and GLES3 cannot sample as R16 (the
   renderer uploads it as R32F or R16F there). `terrain-edit` runs the op sequences of
   `TerrainGolden.*` in WebAssembly and fails when their digest differs from the one the native
-  core suite pins (T1 AC5). `foliage` hashes T5's placement fixture the same way, then fills a new
+  core suite pins (T1 AC5), then raises a hill on a 4097 x 4097 height map as a game does and checks
+  that WebGL2 draws it (AC37). `foliage` hashes T5's placement fixture the same way, then fills a new
   ring after a camera jump with one thread, within 4 ms a frame at the p99 (T5 AC1, AC4).
 - `GATE=web-keys-audio` (after `WEB_PROJECT=web-keys-audio tools/build.sh web`) runs Chrome with the
   desktop autoplay policy (`chrome_flags` in the baseline): the page's audio is suspended until the

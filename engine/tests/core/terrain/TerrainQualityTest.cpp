@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <random>
+#include <utility>
 #include <vector>
 
 namespace TerrainQualityTest_cpp {
@@ -396,6 +397,51 @@ TEST(TerrainMacroNormal, MatchesCentralDifferences) {
 
     // capped at 2048 a side
     EXPECT_EQ(macroNormalSize(4097), TERRAIN_MACRO_NORMAL_MAX_SIZE);
+}
+
+// R14: after an edit the rows it reaches, baked from copies of their height rows, make the map a bake of
+// the whole gives; at the height map's resolution and below it
+TEST(TerrainMacroNormal, AnEditBakesItsRows) {
+    for (const int size : {65, 40}) {
+        constexpr int SIDE = 65;
+        std::vector<uint8_t> pixels(static_cast<size_t>(SIDE) * SIDE * 2);
+        for (size_t i = 0; i < pixels.size(); i++) pixels[i] = static_cast<uint8_t>((i * 37) >> 3);
+        MacroNormalSource source;
+        source.pixels = pixels.data();
+        source.width = source.height = SIDE;
+        source.bytesPerChannel = 2;
+        source.terrainSize = 128.0f;
+        source.maxHeight = 20.0f;
+        const auto whole = [&] {
+            std::vector<MacroNormalLevel> levels(1);
+            levels[0].width = levels[0].height = size;
+            levels[0].rg.resize(static_cast<size_t>(size) * size * 2);
+            bakeMacroNormalRows(source, size, size, 0, size, levels[0].rg.data());
+            buildMacroNormalMips(levels);
+            return levels;
+        };
+        for (const auto& [first, end] : {std::pair{0, 3}, std::pair{30, 34}, std::pair{64, 65}}) {
+            std::vector<MacroNormalLevel> edited = whole();
+            for (size_t i = static_cast<size_t>(first) * SIDE * 2; i < static_cast<size_t>(end) * SIDE * 2; i++) pixels[i] = static_cast<uint8_t>(pixels[i] + 91);
+
+            const RowRange rows = macroNormalRowsOf(SIDE, size, first, end);
+            const RowRange read = macroNormalSourceRows(SIDE, size, rows);
+            EXPECT_LT(rows.end - rows.begin, size / 2) << "not the whole map";
+            const std::vector<uint8_t> copy(pixels.begin() + read.begin * SIDE * 2, pixels.begin() + read.end * SIDE * 2);
+            MacroNormalSource part = source;
+            part.pixels = copy.data();
+            part.firstRow = read.begin;
+            part.rows = read.end - read.begin;
+            bakeMacroNormalRows(part, size, size, rows.begin, rows.end, edited[0].rg.data());
+            buildMacroNormalMips(edited, rows);
+
+            const std::vector<MacroNormalLevel> expected = whole();
+            ASSERT_EQ(edited.size(), expected.size());
+            for (size_t l = 0; l < expected.size(); l++) {
+                EXPECT_EQ(edited[l].rg, expected[l].rg) << "size " << size << ", rows " << first << " to " << end << ", level " << l;
+            }
+        }
+    }
 }
 
 }  // namespace TerrainQualityTest_cpp

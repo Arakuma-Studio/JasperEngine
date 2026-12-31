@@ -9874,14 +9874,7 @@ void MeshSystem::update(double dt){
         // made at load and kept readable (the editor makes them when Play starts)
         // (once: both outcomes leave an edit state)
         if (terrain.allowRuntimeEdits && !terrain.editState){
-            // R46: a map too large for this device stays shared; writes refuse with the reason
-            const std::string refusal = terrainRuntimeEditRefusal(terrain);
-            if (refusal.empty()){
-                detachTerrainMapsForRuntime(terrain, entity);
-            }else{
-                terrain.editState = std::make_shared<TerrainEditState>();
-                Log::warn("Terrain %u: Allow Runtime Edits is off on this device: %s", entity, refusal.c_str());
-            }
+            detachTerrainMapsForRuntime(terrain, entity);
         }
 #endif
 
