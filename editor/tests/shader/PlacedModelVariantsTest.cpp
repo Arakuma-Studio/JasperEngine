@@ -18,7 +18,9 @@
 #include "component/InstancedMeshComponent.h"
 #include "component/MeshComponent.h"
 #include "component/ModelComponent.h"
+#include "component/SpriteComponent.h"
 #include "component/TerrainComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "component/Transform.h"
 #include "pool/ShaderPool.h"
 #include "subsystem/MeshSystem.h"
@@ -200,7 +202,7 @@ namespace {
     // the geometry part of a mesh variant, whatever the scene's lights: what the vertex inputs follow
     uint64_t geometryBits(uint64_t properties){
         uint64_t bits = 0;
-        for (int bit : {1, 11, 13, 14, 15, 16, 18, 26}) // Uv1 Txr Ski Mta Mnr Mtg Ist Ifd
+        for (int bit : {1, 11, 13, 14, 15, 16, 18, 26, 49, 50, 51}) // Uv1 Txr Ski Mta Mnr Mtg Ist Ifd Cin Wnd Dth
             bits |= properties & shaderPropertyBit(bit);
         return bits;
     }
@@ -240,11 +242,11 @@ TEST_F(PlacedModel, TheLoaderFlagsLuaCanPassKeepTheSkin){
 TEST_F(PlacedModel, FoliageShipsTheVariantTheChunkAsksFor){
     const fs::path path = writeSkinnedBlendShape(temp.path());
 
-    // what a foliage chunk of the model asks for (MeshSystem::updateFoliageLayer, RenderSystem::loadMesh)
+    // what a detail layer's mesh and a tree's ask for (FoliageSystem, RenderSystem::loadMesh)
     Scene chunkScene;
     const Entity chunk = chunkEntity(chunkScene);
     InstancedMeshComponent instmesh;
-    instmesh.distanceFade = true;
+    instmesh.foliage = true;
     chunkScene.addComponent<InstancedMeshComponent>(chunk, instmesh);
     ASSERT_TRUE(chunkScene.getSystem<MeshSystem>()->loadPlacedModel(chunk, path.string()));
     MeshComponent& mesh = chunkScene.getComponent<MeshComponent>(chunk);
@@ -255,13 +257,18 @@ TEST_F(PlacedModel, FoliageShipsTheVariantTheChunkAsksFor){
     if (MeshSystem::usesTextureRect(submesh))
         submesh.hasTextureRect = true;
     RenderSystem::scanSubmeshAttributes(submesh, buffers);
-    const SubmeshShaderInputs inputs = RenderSystem::getSubmeshShaderInputs(mesh, submesh, nullptr,
-        &chunkScene.getComponent<InstancedMeshComponent>(chunk), false, "");
-    const uint64_t asked = geometryBits(RenderSystem::getSubmeshShaderVariant(MeshShaderEnvironment(), inputs).properties);
+    InstancedMeshComponent& placed = chunkScene.getComponent<InstancedMeshComponent>(chunk);
+    auto asks = [&](bool wind, bool dither, const std::string& sceneShader = ""){
+        placed.foliageWind = wind;
+        placed.foliageDither = dither;
+        const SubmeshShaderInputs inputs = RenderSystem::getSubmeshShaderInputs(mesh, submesh, nullptr, &placed, false, sceneShader);
+        return geometryBits(RenderSystem::getSubmeshShaderVariant(MeshShaderEnvironment(), inputs).properties);
+    };
+    const uint64_t asked = asks(false, false);
     EXPECT_FALSE(asked & shaderPropertyBit(13)) << "the chunk draws no skin";
     EXPECT_FALSE(asked & shaderPropertyBit(14)) << "nor blend shapes";
 
-    // what an export of a terrain with that detail layer ships
+    // what an export of a terrain with that detail layer, then with more, ships
     Scene scene;
     const Entity ground = scene.createEntity();
     scene.addComponent<Transform>(ground, {});
@@ -274,19 +281,101 @@ TEST_F(PlacedModel, FoliageShipsTheVariantTheChunkAsksFor){
     ShaderVariantContent content;
     content.registry = &scene;
     content.entities = {ground};
+    std::string names;
+    auto ships = [&](){
+        std::set<ShaderKey> keys;
+        ShaderVariantCollector::collectScene(&scene, content, {}, keys);
+        std::set<uint64_t> shipped;
+        names.clear();
+        for (ShaderKey key : keys){
+            const uint64_t properties = ShaderPool::getPropertiesFromKey(key);
+            if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || !(properties & shaderPropertyBit(18)))
+                continue;
+            shipped.insert(geometryBits(properties));
+            names += " " + ShaderPool::getShaderStr(ShaderType::MESH, properties, 0);
+        }
+        return shipped;
+    };
+    EXPECT_EQ(ships(), std::set<uint64_t>{asked}) << "the instanced variants shipped:" << names;
+
+    // a layer in the wind, a tree that bends and one that does not; the tree's second level has a model of its own
+    TerrainComponent& planted = scene.getComponent<TerrainComponent>(ground);
+    planted.foliageLayers[0].windBend = 0.5f;
+    TerrainTreePrototype tree;
+    tree.lodMeshes = {AssetRef(path.string())};
+    tree.bendFactor = 0.5f;
+    planted.treePrototypes = {tree, tree};
+    planted.treePrototypes[1].bendFactor = 0.0f;
+    EXPECT_EQ(ships(), (std::set<uint64_t>{asks(true, false), asks(true, true), asks(false, true)})) << "the instanced variants shipped:" << names;
+
+    // a shader of the project that reads no packed instances draws the layer from the matrix columns
+    planted.treePrototypes.clear();
+    planted.foliageLayers[0].windBend = 0.0f;
+    scene.setDefaultCustomShader(ShaderType::MESH, "shaders/own");
+    placed.foliageExpanded = true;
+    EXPECT_EQ(ships(), std::set<uint64_t>{asks(false, false, "shaders/own")}) << "the instanced variants shipped:" << names;
+}
+
+TEST_F(PlacedModel, AnImpostorShipsItsVariants){
+    Scene scene;
+    const Entity ground = scene.createEntity();
+    scene.addComponent<Transform>(ground, {});
+    TerrainComponent terrain;
+    terrain.heightMap = Texture("heightmap.png");
+    TerrainTreePrototype tree;
+    tree.impostorAlbedo = Texture("tree_albedo.png");
+    tree.impostorViews = 8;
+    terrain.treePrototypes = {tree};
+    scene.addComponent<TerrainComponent>(ground, terrain);
+    ShaderVariantContent content;
+    content.registry = &scene;
+    content.entities = {ground};
     std::set<ShaderKey> keys;
     ShaderVariantCollector::collectScene(&scene, content, {}, keys);
-
-    std::set<uint64_t> shipped;
-    std::string names;
+    const uint64_t foliage = ShaderPool::getFoliageProperties(ShaderType::MESH, true, true, true);
+    size_t impostors = 0;
     for (ShaderKey key : keys){
-        const uint64_t properties = ShaderPool::getPropertiesFromKey(key);
-        if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || !(properties & shaderPropertyBit(18)))
-            continue;
-        shipped.insert(geometryBits(properties));
-        names += " " + ShaderPool::getShaderStr(ShaderType::MESH, properties, 0);
+        const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
+        if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && name.find("library:impostor") != std::string::npos){
+            impostors++;
+            EXPECT_EQ(ShaderPool::getPropertiesFromKey(key) & foliage, foliage) << "packed instances, wind and cross-fade";
+        }
     }
-    EXPECT_EQ(shipped, std::set<uint64_t>{asked}) << "the instanced variants shipped:" << names;
+    EXPECT_GT(impostors, 0u);
+}
+
+TEST_F(PlacedModel, AMeshNoFileHoldsIsNamed){
+    Scene scene;
+    std::vector<Entity> entities;
+    auto add = [&](const char* name){
+        const Entity entity = scene.createEntity();
+        scene.setEntityName(entity, name);
+        scene.addComponent<Transform>(entity, {});
+        scene.addComponent<MeshComponent>(entity, {});
+        entities.push_back(entity);
+        return entity;
+    };
+    auto unlisted = [&](){
+        ShaderVariantContent content;
+        content.registry = &scene;
+        content.entities = entities;
+        return ShaderVariantCollector::findUnlistedMesh(content);
+    };
+    // their geometry: a primitive's own, a model's file, a sprite's and a World's generator
+    const Entity box = add("Box");
+    scene.getSystem<MeshSystem>()->createBox(scene.getComponent<MeshComponent>(box));
+    ModelComponent model;
+    model.filename = "tree.glb";
+    scene.addComponent<ModelComponent>(add("Tree"), model);
+    scene.addComponent<SpriteComponent>(add("Sprite"), {});
+    const Entity land = add("Land");
+    TerrainWorldComponent world;
+    world.worldData = AssetRef("Land.terrainworld");
+    scene.addComponent<TerrainComponent>(land, {});
+    scene.addComponent<TerrainWorldComponent>(land, world);
+    EXPECT_EQ(unlisted(), "");
+    add("Filled Later");
+    EXPECT_EQ(unlisted(), "Filled Later");
 }
 
 TEST_F(PlacedModel, ProbingAModelOfManyAnimationsTakesNoSystemEntities){

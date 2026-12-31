@@ -195,6 +195,17 @@ bool editor::Exporter::applyIosEngineLibrary(std::string& xcodeProject, const fs
     return true;
 }
 
+EngineLibrarySelection editor::Exporter::selectLibrary(EngineLibraryRequest& request, const EngineLibraryEnvironment& environment) {
+    const EngineLibrarySelection selection = EngineLibrary::select(request, environment);
+    if (selection.use == EngineLibraryUse::Prebuilt || shaderCompilerDoubt.empty()) return selection;
+    EngineLibraryRequest without = request;
+    without.modules.erase(std::remove(without.modules.begin(), without.modules.end(), "runtimeshaders"), without.modules.end());
+    const EngineLibrarySelection smaller = EngineLibrary::select(without, environment);
+    if (smaller.use != EngineLibraryUse::Prebuilt || !dropShaderCompiler("no prebuilt engine library has it")) return selection;
+    request = without;
+    return smaller;
+}
+
 bool editor::Exporter::selectEngineLibrary() {
     prebuiltEngine = false;
     prebuiltEngineDir.clear();
@@ -209,7 +220,7 @@ bool editor::Exporter::selectEngineLibrary() {
     std::error_code ec;
     const EngineLibraryEnvironment environment = EngineLibraryEnvironment::current(config.engineLibsDir);
     setProgress("Choosing the engine library...", 0.2f);
-    EngineLibrarySelection selection = EngineLibrary::select(request, environment);
+    EngineLibrarySelection selection = selectLibrary(request, environment);
 
     auto record = [this](const EngineLibrarySelection& chosen) {
         std::lock_guard<std::mutex> lock(progressMutex);
@@ -246,6 +257,7 @@ bool editor::Exporter::selectEngineLibrary() {
                 setError("Build cancelled");
                 return false;
             }
+            if (dropShaderCompiler("the engine library " + selection.id + " could not be installed")) return selectEngineLibrary();
             if (config.engineLibrary == EngineLibraryMode::Prebuilt) {
                 record(selection);
                 setError("the prebuilt engine library " + selection.id + " could not be installed: " + error);

@@ -14,6 +14,7 @@
 #include "component/Transform.h"
 #include "device/Device.h"
 #include "input/InputRecorder.h"
+#include "input/InputScheme.h"
 #include "input/InputScriptRunner.h"
 #include "input/StateHash.h"
 #include "io/FileData.h"
@@ -263,6 +264,24 @@ TEST_F(InputRecorderTest, LookAccelerationReplaysBitForBit){
         EXPECT_EQ(replayed[i].y, live[i].y) << "frame " << i;
     }
     InputActions::unload();
+}
+
+// the replay of a file shows the button icons of the pad that was recorded, not only its name's
+TEST_F(InputRecorderTest, AReplayedPadKeepsItsMaker){
+    std::string error, text;
+    ASSERT_TRUE(InputRecorder::begin(options(), error)) << error;
+    Engine::systemGamepadConnect(0, "Wireless Controller", 0x054c);
+    runFrame();
+    std::shared_ptr<ParsedScript> recorded = stop();
+    ASSERT_TRUE(writeScript(*recorded, text, error)) << error;
+    auto script = std::make_shared<ParsedScript>();
+    ASSERT_TRUE(parseScript(text, *script, error)) << error;
+    Engine::systemGamepadDisconnect(0);
+    Input::resetFrameState();
+    ScriptRunner::start(std::make_shared<ScriptPlayer>(script, PlayerHost(), PlayOptions()));
+    runFrame();
+    EXPECT_EQ(Input::getGamepadName(0), "Wireless Controller");
+    EXPECT_EQ(InputSchemeTracker::familyOfPad(0), GamepadFamily::PlayStation);
 }
 
 TEST_F(InputRecorderTest, ReplayLastsToTheStopFrame){

@@ -699,6 +699,15 @@ namespace jasperengine{
             const ContactPairKey3D key{inBody1.GetID().GetIndexAndSequenceNumber(), inBody2.GetID().GetIndexAndSequenceNumber(),
                                        inManifold.mSubShapeID1.GetValue(), inManifold.mSubShapeID2.GetValue()};
             physicsSystem->applyContactOverride3D(key, ioSettings);
+            // the ground that carries a character is not pushed by the character's inner body, which
+            // follows it only after the step; the contact is reported as any other
+            if (physicsSystem->isCarriedCharacterContact(inBody2.GetID(), inBody1.GetID(), inManifold.mWorldSpaceNormal.GetY())){
+                ioSettings.mInvMassScale1 = 0.0f;
+                ioSettings.mInvInertiaScale1 = 0.0f;
+            }else if (physicsSystem->isCarriedCharacterContact(inBody1.GetID(), inBody2.GetID(), -inManifold.mWorldSpaceNormal.GetY())){
+                ioSettings.mInvMassScale2 = 0.0f;
+                ioSettings.mInvInertiaScale2 = 0.0f;
+            }
             physicsSystem->recordDebugContact3D(inManifold);
             // the global events leave out a CharacterController's inner body (hidden)
             const bool shown = !hidden(inBody1, inBody2);
