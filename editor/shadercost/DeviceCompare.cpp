@@ -47,6 +47,7 @@ namespace {
 
     constexpr uint32_t kMostFrames = 600;            // a --profile-capture holds no more
     constexpr uint32_t kFewestFrames = 90;
+    constexpr int kSecondsAway = 3;                  // a phone adb does not find for so long is unplugged
     constexpr uint32_t kFramesAfterCapture = 5;      // the picture's frame, once the timed ones are over
     constexpr const char* kManifestName = "content-manifest.json";
     constexpr const char* kReplayInContent = "assets/je-compare/replay.input.json";
@@ -467,10 +468,10 @@ namespace {
             std::optional<platform::DeviceRunState> state;
             while (true) {
                 state = platform::DeviceRuns::get().state(device.id);
-                if (watch->over() || !state || !state->running || cancelled || std::chrono::steady_clock::now() > until) break;
+                if (watch->over() || !state || !state->running || state->secondsAway >= kSecondsAway || cancelled || std::chrono::steady_clock::now() > until) break;
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
             }
-            const bool ended = !state || !state->running;
+            const bool ended = !state || !state->running, away = state && state->secondsAway >= kSecondsAway;
             platform::DeviceRuns::get().stop(device.id);
             if (cancelled) {
                 error = "cancelled";
@@ -490,7 +491,8 @@ namespace {
                 return false;
             }
             if (!watch->picture || (timed && !watch->captured)) {
-                if (ended) error = "the game was stopped on " + device.name + " before its replay ended";
+                if (away) error = device.name + " was disconnected";
+                else if (ended) error = "the game was stopped on " + device.name + " before its replay ended";
                 else if (state->ready && !watch->replay) error = "the player on " + device.name + " did not take the replay: its Android player runtime is older than this editor. Update it, then " + plan.buildCall();
                 else error = "the replay did not end on " + device.name + " in time" + std::string(state->ready ? "" : ": the game never got ready");
                 return false;

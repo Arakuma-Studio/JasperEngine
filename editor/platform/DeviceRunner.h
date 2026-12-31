@@ -75,6 +75,7 @@ namespace jasperengine::editor::platform {
         size_t errorCount = 0;
         size_t warningCount = 0;
         DeviceGpu gpu;                      // the device's, from the log
+        int secondsAway = 0;                // adb has not found the device for so long (the cable came out); 0: it is there
     };
 
     class DeviceRunner {

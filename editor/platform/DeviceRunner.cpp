@@ -654,6 +654,12 @@ namespace {
                 if ((argsSet || argsFile) && (state().ready || std::chrono::steady_clock::now() - launchedAt > std::chrono::seconds(30))) clearArgs();
                 std::string output;
                 const int code = adb({"shell", "pidof " + devicecmd::shellQuote(appId)}, output, 5000);
+                const bool away = code != 0 && ((output.find("device '") != std::string::npos && output.find("not found") != std::string::npos) ||
+                                                output.find("device offline") != std::string::npos || output.find("no devices/emulators") != std::string::npos);
+                {
+                    std::lock_guard<std::mutex> stateLock(stateMutex);
+                    runState.secondsAway = away ? runState.secondsAway + 1 : 0;
+                }
                 lock.lock();
                 if (stopping) break;
                 std::string pid = deviceLastLine(output);

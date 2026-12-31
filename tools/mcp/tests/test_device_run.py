@@ -56,7 +56,7 @@ with open(os.path.join(state, "calls.jsonl"), "a") as log:
 def flag(name):
     return os.path.exists(os.path.join(state, name))
 # the phone's files: the app's own folder and the shell's
-APP, TMP, REMOTE = os.path.join(state, "app"), os.path.join(state, "tmp"), "/data/local/tmp/jasper"
+APP, TMP, REMOTE = os.path.join(state, "app"), os.path.join(state, "tmp") + "/", "/data/local/tmp/jasper/"
 def on_phone(command):
     import subprocess
     os.makedirs(os.path.join(APP, "files"), exist_ok=True)
@@ -113,6 +113,7 @@ if args[:1] == ["push"]:
         # one file (the remote console's token): kept under its device name
         os.makedirs(os.path.join(state, "pushed_files"), exist_ok=True)
         shutil.copy(args[1], os.path.join(state, "pushed_files", os.path.basename(args[2])))
+        shutil.copy(args[1], args[2].replace(REMOTE, TMP))
         print("pushed")
         sys.exit(0)
     target = os.path.join(state, "pushed", os.path.basename(args[1].rstrip("/")))
@@ -138,7 +139,10 @@ if args[:1] == ["forward"]:
     sys.exit(0)
 if args[:1] == ["logcat"]:
     print("--------- beginning of main")
-    words = json.load(open(os.path.join(state, "device_args"))) if flag("device_args") else []   # what the player takes as it starts
+    words = []
+    if flag("device_args"):   # the player takes them once, as it starts
+        words = json.load(open(os.path.join(state, "device_args")))
+        os.remove(os.path.join(state, "device_args"))
     if flag("console_port"):
         port = open(os.path.join(state, "console_port")).read().strip()
         print("11-20 10:00:00.050  4242  4250 I JasperEngine: Remote console: listening on 127.0.0.1:" + port, flush=True)
@@ -168,9 +172,10 @@ if args[:1] == ["shell"]:
             shutil.copy(os.path.join(state, "pushed_files", pushed.group(0)), target)
             shutil.copy(target, os.path.join(state, "device_args_sent"))
             open(os.path.join(state, "device_args_script"), "w").write(command)
-        elif os.path.exists(target):
+            sys.exit(0)
+        if os.path.exists(target):
             os.remove(target)
-        sys.exit(0)
+        sys.exit(on_phone(command))
     if command.startswith("run-as ") and ".je-remote-console" in command:
         # the app copies the pushed token into its own files folder: what the player then reads
         import re
@@ -598,6 +603,7 @@ async def test_shader_versions_on_the_phone(ed: Editor):
     played.unlink(missing_ok=True)
 
     kept = await compare(ed, **asked)
+    ed.check(played.exists(), f"it ran: {kept}")
     order = json.loads(played.read_text())
     ed.check_eq([order.index(shader) for shader in order], [0, 1, 1, 0, 4], "before, after, after, before, hidden")
     sources = [(ADB_DIR / f"played-{run}.frag").read_text() for run in range(1, 6)]
@@ -618,6 +624,7 @@ async def test_shader_versions_on_the_phone(ed: Editor):
         unplug.unlink()
         (ADB_DIR / "unplugged").unlink(missing_ok=True)
     ed.check({"left_on_device", "device_not_compared"} <= why(lost), f"{lost['reasons']}")
+    ed.check_in("disconnected", lost["device"]["error"])
     ed.check_in(f'run_build {{"device": "{DEVICE}"}}', lost["device"]["left_on_device"])
     await ed.call("run_build", device=DEVICE, seconds=0.5, screenshot=False)
     now = on_the_phone()
