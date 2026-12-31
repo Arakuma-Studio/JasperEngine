@@ -536,6 +536,24 @@ const DeviceDetectionSettings& editor::projectDeviceDetection(const Project& pro
     return project.settings().getDeviceSettings().detection;
 }
 
+std::string editor::simulationDistancePerTier(const DeviceSettings& settings, float distance) {
+    std::string out;
+    for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++) {
+        const DevicePlatformGroup group = (DevicePlatformGroup)g;
+        std::string line;
+        for (int t = 0; t < DEVICE_TIER_COUNT; t++) {
+            const std::optional<float> cell = settings.tier(group, (DeviceTier)t).get(DeviceOverride::SimulationDistance);
+            if (!cell) continue;
+            char text[64];
+            std::snprintf(text, sizeof(text), "%s %.4g m", DeviceNames::tierLabel((DeviceTier)t), std::max(0.0f, distance) * *cell);
+            line += (line.empty() ? "" : ", ") + std::string(text);
+        }
+        if (line.empty()) continue;
+        out += (out.empty() ? "" : "\n") + std::string(DeviceNames::groupLabel(group)) + ": " + line;
+    }
+    return out;
+}
+
 const char* editor::deviceNotShownText() {
     return "Not shown here: the device's speed, driver differences, and features its GPU lacks.";
 }

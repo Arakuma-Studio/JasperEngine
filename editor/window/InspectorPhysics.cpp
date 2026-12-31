@@ -122,6 +122,8 @@
 #include <memory>
 #include "script/ScriptMessages.h"
 #include "component/SimulationCullingComponent.h"
+#include "device/DeviceDifferences.h"
+#include "project/ProjectSettings.h"
 #include "object/SimulationCulling.h"
 
 using namespace jasperengine;
@@ -1936,14 +1938,22 @@ void editor::InspectorWindow::drawPhysicsContacts(SceneProject* sceneProject, En
 
 void editor::InspectorWindow::drawSimulationCullingComponent(ComponentType cpType, SceneProject* sceneProject, std::vector<Entity> entities){
     drawDefaultComponent(cpType, sceneProject, entities);
-    if (sceneProject->playState == ScenePlayState::STOPPED || entities.size() != 1){
+    if (entities.size() != 1){
         return;
     }
-    // what CullingSystem decided this frame (runtime, never saved)
     const SimulationCullingComponent* culling = sceneProject->scene->findComponent<SimulationCullingComponent>(entities[0]);
     if (!culling){
         return;
     }
+    // a device tier of the project may shorten the distance above
+    if (const std::string tiers = simulationDistancePerTier(project->settings().getDeviceSettings(), culling->simulationDistance); !tiers.empty()){
+        textfit::wrappedDisabled(("Simulation Distance by Device Tier\n" + tiers).c_str());
+        ImGui::SetItemTooltip("Project Settings > Quality > Device Tiers > Simulation Distance multiplies the distances of every Simulation Culling");
+    }
+    if (sceneProject->playState == ScenePlayState::STOPPED){
+        return;
+    }
+    // what CullingSystem decided this frame (runtime, never saved)
     ImGui::BeginDisabled();
     ImGui::Text("State: %s", culling->state == SimulationState::Full ? "Full" : (culling->state == SimulationState::Reduced ? "Reduced" : "Culled"));
     ImGui::Text("Reason: %s", culling->reason == SimulationCullReason::None ? "None"
