@@ -79,7 +79,7 @@ TEST(ShaderKey, ShadowsLowStandsInForTheGeneralVariant){
     const uint64_t low = ShaderPool::getShadowsLowProperty();
     EXPECT_EQ(low, uint64_t(1) << 63);
     EXPECT_EQ(ShaderPool::getShaderPropertyName(ShaderType::MESH, 63, true), "Lim");
-    EXPECT_EQ(ShaderPool::getPropertiesFromKey(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, 0x48 | low))), 0x48u);
+    EXPECT_EQ(ShaderPool::getPropertiesFromKey(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, 0x40 | low))), 0x40u);
     const uint64_t general = 0x48 | shaderPropertyBit(4);
     const std::vector<uint64_t> forLow = ShaderPool::getFallbackProperties(ShaderType::MESH, general | low);
     ASSERT_FALSE(forLow.empty());
@@ -94,6 +94,26 @@ TEST(ShaderKey, ShadowsLowStandsInForTheGeneralVariant){
     EXPECT_EQ(forDirectional[0], general);
     EXPECT_EQ(forDirectional[1], directional | low);
     EXPECT_EQ(std::count(forDirectional.begin(), forDirectional.end(), general), 1);
+}
+
+// The same bit without shadows is a scene of one light: only on a lit variant, and the one for several
+// lights stands in for it (its blocks are as large), never the other way round
+TEST(ShaderKey, OneLightNeedsLightsAndNoShadows){
+    const uint64_t one = ShaderPool::getSingleLightProperty();
+    const uint64_t pixelLights = 0x48, vertexLights = 0x40 | shaderPropertyBit(28), shadowed = pixelLights | shaderPropertyBit(4);
+    EXPECT_TRUE(ShaderPool::isSingleLight(pixelLights | one));
+    EXPECT_TRUE(ShaderPool::isSingleLight(vertexLights | one));
+    EXPECT_FALSE(ShaderPool::isSingleLight(shadowed | one)) << "the Low shadow tier's";
+    EXPECT_FALSE(ShaderPool::isSingleLight(pixelLights));
+    for (uint64_t lit : {pixelLights, vertexLights}){
+        const ShaderKey key = ShaderPool::getShaderKey(ShaderType::MESH, lit | one);
+        EXPECT_EQ(ShaderPool::normalizeKey(key), key);
+        const std::vector<uint64_t> fallbacks = ShaderPool::getFallbackProperties(ShaderType::MESH, lit | one);
+        ASSERT_FALSE(fallbacks.empty());
+        EXPECT_EQ(fallbacks.front(), lit);
+        for (uint64_t candidate : ShaderPool::getFallbackProperties(ShaderType::MESH, lit))
+            EXPECT_FALSE(ShaderPool::isSingleLight(candidate));
+    }
 }
 
 TEST(ShaderKey, NormalizeDropsStaleTwoDTangents){

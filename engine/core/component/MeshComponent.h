@@ -133,6 +133,8 @@ namespace jasperengine{
         bool foldedDirectional = false;
         // picked for a directional-only ('Dlo') variant: its point and spot lights went into the SH
         bool directionalOnly = false;
+        // as picked for a mesh drawing the variant of a scene of one light: the others are in the SH
+        bool singleLight = false;
         // docs/specs/baked-probes-and-indirect.md R18, R20: the light probes' blend replaces the scene
         // ambient (ambientSh); what lights.glsl's counts.z carries
         bool environmentFromSh = false;

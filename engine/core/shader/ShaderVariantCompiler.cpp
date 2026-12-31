@@ -407,12 +407,19 @@ void addMeshPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, con
     if (prop & shaderPropertyBit(27)) defs.push_back({"HAS_TERRAIN_PBR", "1"});            // 'Tpb'
     if (prop & shaderPropertyBit(28)) defs.push_back({"USE_VERTEX_LIGHTS", "1"});          // 'Vtl'
     // bits 29-30: capacity tier of the per-object lights blocks ('Lc4', 'L16', neither = 8)
-    defs.push_back({"LIGHT_CAPACITY", (prop & shaderPropertyBit(29)) ? "4" : ((prop & shaderPropertyBit(30)) ? "16" : "8")});
+    const std::string lightCapacity = (prop & shaderPropertyBit(29)) ? "4" : ((prop & shaderPropertyBit(30)) ? "16" : "8");
+    // a scene of one light ('Lim' without shadows): the light loops turn once, the blocks keep their size
+    if (ShaderPool::isSingleLight(prop)){
+        defs.push_back({"LIGHT_CAPACITY", "1"});
+        defs.push_back({"LIGHT_BLOCK_CAPACITY", lightCapacity});
+    }else{
+        defs.push_back({"LIGHT_CAPACITY", lightCapacity});
+    }
     if (prop & shaderPropertyBit(31)) defs.push_back({"USE_POST_COLOR", "1"});          // 'Pcl'
     // a terrain is never deformed (its variant keeps the bit inert)
     if ((prop & shaderPropertyBit(32)) && !(prop & shaderPropertyBit(17))) defs.push_back({"HAS_LATTICE", "1"}); // 'Ltc'
     if (prop & shaderPropertyBit(33)) defs.push_back({"USE_SHADOWS_HQ", "1"});         // 'Shq' (S10; bit 5 is 'Sto')
-    else if (prop & ShaderPool::getShadowsLowProperty()) defs.push_back({"USE_SHADOWS_LOW", "1"}); // 'Lim'
+    else if ((prop & shaderPropertyBit(4)) && (prop & ShaderPool::getShadowsLowProperty())) defs.push_back({"USE_SHADOWS_LOW", "1"}); // 'Lim'
     // includes/vat.glsl: Bones mode ('Vab') wins when a key has both
     if (vat) defs.push_back({"HAS_VAT", "1"});                                              // 'Vat', 'Vab'
     if (vat && (prop & ShaderPool::getVatProperty(ShaderType::MESH, true))) defs.push_back({"HAS_VAT_BONES", "1"}); // 'Vab'

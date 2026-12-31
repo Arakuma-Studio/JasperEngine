@@ -226,6 +226,12 @@ namespace jasperengine{
         // that tier never does, so the same picture there in a shorter shader. A variant without either
         // bit draws the Low and Medium tiers
         static uint64_t getShadowsLowProperty();
+        // the mesh variant bit of a scene with one light ('Lim' too, LIGHT_CAPACITY 1): a lit variant without
+        // shadows (a key with 'Shw' has the Low tier's meaning) whose light loops turn once. Its blocks are
+        // the general variant's, which draws the same
+        static uint64_t getSingleLightProperty();
+        // whether a mesh variant's properties are such a variant's
+        static bool isSingleLight(uint64_t properties);
         // the variant bit of a Vertex Animation (includes/vat.glsl; HAS_VAT, with `bones`
         // HAS_VAT_BONES) of MESH, DEPTH and GBUFFER, 0 for another type; getVatProperties: both
         static uint64_t getVatProperty(ShaderType shaderType, bool bones);

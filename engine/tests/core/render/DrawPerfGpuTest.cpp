@@ -390,6 +390,63 @@ TEST_F(DrawPerfGpu, AForkOfLitDrawsDirectionalOnlyAndAnArrivingPointLight){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// a scene of one light without shadows draws with light loops of one turn ('Lim', LIGHT_CAPACITY 1): the
+// built-in Lit, a fork of it and the library's lit shaders. The image is the one the variant for several
+// lights draws, and a second light added at run time is drawn from its first frame on
+TEST_F(DrawPerfGpu, OneLightDrawsTheSameImageAndASecondOneIsDrawn){
+    JASPER_REQUIRE_GPU();
+    LightingTiers::setLightMode(LightMode::PER_OBJECT);
+    ShaderManifests::setForkReader(readLitFork);
+    ShaderManifests::clearForks();
+    sun(false).setIntensity(0.4f);
+    for (int i = 0; i < 4; i++)
+        box(-1.2f + 1.2f * (float)i, -0.2f + 0.2f * (float)i, 26.0f - 0.5f * (float)i, true).setScale(1.5f);   // the second in the centre
+    const std::vector<std::string> shaders = {"", "shaders/litFork", "library:toon", "library:simple_lit", "library:foliage"};
+    const auto draw = [&](const std::string& shader, bool one){
+        for (const auto& made : boxes){
+            made->setCustomShader(shader);
+            // (the wind moves with the time)
+            if (shader == "library:foliage")
+                made->setShaderUniform("windStrength", 0.0f);
+            else
+                made->removeShaderUniform("windStrength");
+        }
+        settle();
+        const uint64_t properties = boxes[0]->getComponent<MeshComponent>().submeshes[0].shaderProperties;
+        EXPECT_NE(properties & shaderPropertyBit(3), 0u) << "'" << shader << "' is not lit";
+        EXPECT_EQ(ShaderPool::isSingleLight(properties), one) << "'" << shader << "'";
+        return readDrawPerfTarget();
+    };
+    std::vector<std::vector<uint8_t>> one, several, both;
+    for (const std::string& shader : shaders)
+        one.push_back(draw(shader, true));
+
+    // the second light arrives while the last shader's boxes draw the variant of one: in their SH at first
+    const float before = centreLuminance();
+    lights.push_back(std::make_unique<Light>(&scene));
+    Light& second = *lights.back();
+    second.setType(LightType::DIRECTIONAL);
+    second.setDirection(0.3f, -0.4f, -1.0f);
+    second.setIntensity(2.0f);
+    second.setShadows(false);
+    GpuEnvironment::drawFrames(1);
+    EXPECT_GT(centreLuminance(), before + 10.0f) << "the arriving light was not drawn";
+    for (const std::string& shader : shaders)
+        both.push_back(draw(shader, false));
+    // (a disabled light is still one of the scene's: the variants for several lights, one light drawn)
+    second.setEnabled(false);
+    for (const std::string& shader : shaders)
+        several.push_back(draw(shader, false));
+
+    for (size_t i = 0; i < shaders.size(); i++){
+        EXPECT_EQ(differingBytes(one[i], several[i]), 0u) << "'" << shaders[i] << "' draws one light another way";
+        EXPECT_GT(differingBytes(one[i], both[i]), 1000u) << "'" << shaders[i] << "' does not draw the second light";
+    }
+    ShaderManifests::setForkReader(nullptr);
+    ShaderManifests::clearForks();
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 TEST_F(DrawPerfGpu, LightsComingAndGoingReloadNothing){
     JASPER_REQUIRE_GPU();
     // the object lists: under Automatic on Medium and above a point light switches the scene to
