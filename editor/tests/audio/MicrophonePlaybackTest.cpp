@@ -204,7 +204,7 @@ TEST_F(MicrophonePlaybackTest, NothingARealMicrophoneRecordedLeaves) {
 
     // audio_session's microphone result: its fields, none of them samples
     const nlohmann::json report = editor::microphoneReport(Microphone::getStatus());
-    const std::set<std::string> fields = {"declared", "permission", "source", "recording", "seconds", "buffer_seconds", "loop",
+    const std::set<std::string> fields = {"declared", "permission", "needs_settings", "source", "recording", "seconds", "buffer_seconds", "loop",
                                           "position", "sample_rate", "level", "peak", "stop_reason", "clips"};
     std::set<std::string> got;
     for (const auto& [key, value] : report.items()) {

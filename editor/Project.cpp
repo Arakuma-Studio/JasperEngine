@@ -13760,9 +13760,12 @@ editor::Project::Impl::PlayStartupPrepared editor::Project::Impl::preparePlaySta
     // editor that ends before Stop (whatever ends it)
     if (!facade().isEditorTempProject()) {
         for (SceneProject& unsaved : scenes) {
-            if (unsaved.opened && unsaved.scene && unsaved.isModified)
-                autosaveDocument(unsaved, unsaved.filepath.empty() ? BackupKind::Untitled : BackupKind::Scene, unsaved.filepath,
-                                 facade().getAutosaveInterval(unsaved.id), AutosaveWhen::PlayStart);
+            if (!unsaved.opened || !unsaved.scene || !unsaved.isModified) continue;
+            // an older backup does not count for what could not be backed up now (backUpUnsavedWork);
+            // a new record, so that one still being written does not count either
+            if (!autosaveDocument(unsaved, unsaved.filepath.empty() ? BackupKind::Untitled : BackupKind::Scene, unsaved.filepath,
+                                  facade().getAutosaveInterval(unsaved.id), AutosaveWhen::PlayStart))
+                autosaveScenes[unsaved.id].written = std::make_shared<AutosaveScene::Written>();
         }
     }
 

@@ -106,6 +106,10 @@ void SystemMac::restoreWindow() {
     WindowMac::restore();
 }
 
+bool SystemMac::isWindowSizeLogical() {
+    return true;
+}
+
 void SystemMac::setWindowSize(int width, int height) {
     WindowMac::setSize(width, height);
 }
@@ -310,6 +314,10 @@ bool SystemMac::hapticFeedback(HapticFeedback type) {
 
 float SystemMac::getScreenDpi() {
     return HostServices::screenDpi();
+}
+
+float SystemMac::getUIScale() {
+    return HostServices::uiScale();
 }
 
 float SystemMac::getRefreshRate() {

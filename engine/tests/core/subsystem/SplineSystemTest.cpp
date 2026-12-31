@@ -304,6 +304,37 @@ TEST_F(SplineSystemTest, SplineAnimateOnceReachesTheEndAtConstantSpeed){
     system->setPaused(false);
 }
 
+// in a float the frames were rounded: 5 to 6 % fast or slow after nine hours, and standing still after 200
+TEST_F(SplineSystemTest, SplineAnimateKeepsItsSpeedAfterHours){
+    const Entity path = scene->createEntity();
+    scene->addComponent<Transform>(path, {});
+    SplineComponent spline;
+    spline.spline.setKnots(straightKnots(6, 8.0f, 1.0f));
+    scene->addComponent<SplineComponent>(path, spline);
+    const float length = Spline(scene.get(), path).getLength();
+
+    for (const SplineLoop loop : {SplineLoop::Loop, SplineLoop::PingPong}){
+        for (const int fps : {60, 240}){
+            for (const int hours : {9, 18, 200}){
+                const Entity cart = scene->createEntity();
+                scene->addComponent<Transform>(cart, {});
+                SplineAnimateComponent animate;
+                animate.spline = path;
+                animate.duration = 40.0f;
+                animate.loop = loop;
+                scene->addComponent<SplineAnimateComponent>(cart, animate);
+                system->update(0.0);   // awakes: placed at the start
+                // whole trips there and back, so it is at the start again
+                scene->getComponent<SplineAnimateComponent>(cart).elapsed = hours * 3600.0;
+                for (int frame = 0; frame < 10 * fps; frame++) system->update(1.0 / fps);
+                EXPECT_NEAR(scene->getComponent<SplineAnimateComponent>(cart).distance, length * 0.25f, length * 1.0e-3f)
+                    << (loop == SplineLoop::Loop ? "Loop" : "Ping Pong") << " at " << fps << " fps after " << hours << " hours";
+                scene->destroyEntity(cart);
+            }
+        }
+    }
+}
+
 TEST_F(SplineSystemTest, AFlowingChannelAnswersTheWaterQuery){
     const Entity river = road(5, 10.0f, SplineExtrudeShape::Flat);
     SplineExtrudeComponent& extrude = scene->getComponent<SplineExtrudeComponent>(river);

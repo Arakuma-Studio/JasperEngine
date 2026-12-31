@@ -335,7 +335,8 @@ under the GameObject) and every bone under it. The root follows the animation; t
 
 **Colliders** (spheres and capsules on bones, sized with the bone's scale, a capsule's Length between
 its caps' centres) keep every chain out: the head, the body, the legs under a skirt. **Teleport
-Distance** resets a chain whose root jumps farther than that in one frame.
+Distance** resets a chain whose root moves farther than that in 1/60 s: a speed, the same at every
+frame rate (1 m: 60 m/s).
 
 - **Find Chains** adds a chain for each bone named like hair, a ponytail, a tail, an ear, a skirt, a cape,
   cloth, an antenna, a braid or a tassel (not one under another), with the preset its name suggests;

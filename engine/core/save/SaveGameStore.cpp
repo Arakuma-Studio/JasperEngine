@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <fstream>
 #include <mutex>
+#include <random>
 #include <set>
 #include <system_error>
 
@@ -54,6 +55,14 @@ namespace {
         return std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
     }
+
+#if defined(__EMSCRIPTEN__)
+    int64_t (*generationClock)() = nowMs;
+    uint32_t generationTab = std::random_device{}() % 1000;
+#else
+    int64_t (*generationClock)() = nullptr;
+    uint32_t generationTab = 0;
+#endif
 
     const char* platformName(){
         switch (Engine::getPlatform()){
@@ -279,6 +288,7 @@ namespace jasperengine::savegame {
         jobs::JobSystem* queueSystem = nullptr;     // the job system the queue was made on
         uint64_t epoch = 1;
         uint64_t useCounter = 0;
+        uint64_t highestDeleted = 0;    // the highest generation of a deleted slot
 
         std::mutex holdMutex;
         std::condition_variable holdChanged;
@@ -618,7 +628,9 @@ namespace jasperengine::savegame {
         }
 
         void dispatch(Slot& slot, const std::shared_ptr<WriteJob>& job){
-            job->file.generation = ++slot.highest;
+            if (generationClock) slot.highest = nextWebGeneration(std::max(slot.highest, highestDeleted), generationClock(), generationTab);
+            else ++slot.highest;
+            job->file.generation = slot.highest;
             job->folder = resolveFolder();
             job->backups = configuredBackups.load();
             job->epoch = epoch;
@@ -822,6 +834,17 @@ void flushForLifecycle(const char* when){
 
 std::string slotFileName(std::string_view slot, uint64_t generation){
     return std::string(slot) + ".g" + std::to_string(generation) + ".jsave";
+}
+
+uint64_t nextWebGeneration(uint64_t highest, int64_t nowMs, uint32_t tab){
+    // below 2^53, so that a double (a JavaScript number) holds it exactly: a clock past the year 2255 counts as 2255
+    const uint64_t time = static_cast<uint64_t>(std::clamp<int64_t>(nowMs, 0, 9000000000000));
+    return std::max(time, highest / 1000 + 1) * 1000 + tab;
+}
+
+void setGenerationClock(int64_t (*nowMs)(), uint32_t tab){
+    generationClock = nowMs;
+    generationTab = tab;
 }
 
 bool parseSlotFileName(std::string_view name, std::string& slot, uint64_t& generation, bool& corrupt){
@@ -1215,6 +1238,9 @@ SaveError SaveGameStore::remove(std::string_view slotName, std::chrono::millisec
         if (waiting)
             impl->deliver(std::move(waiting->callbacks), makeError(SaveErrorCode::Cancelled, "slot \"" + name + "\" was deleted before this write"));
     }
+    // a new save is above the deleted one also while the clock is behind: a browser tab that closes now
+    // may store the save but not the delete
+    impl->highestDeleted = std::max(impl->highestDeleted, newestGeneration(name));
     std::error_code ec;
     for (const fs::path& path : slotFiles(name)){
         if (!removeSaveFile(path, ec)){
@@ -1228,6 +1254,8 @@ SaveError SaveGameStore::remove(std::string_view slotName, std::chrono::millisec
     impl->edited(name);
     impl->slots.erase(name);
     impl->changed();
+    // the web: the files leave IndexedDB too, else the slot is back at the next start
+    if (System::hasInstance()) System::instance().syncFileSystem();
     return {};
 }
 
@@ -1371,6 +1399,7 @@ void SaveGameStore::reset(){
     impl->folder.clear();
     impl->swept.clear();
     impl->edits.clear();
+    impl->highestDeleted = 0;
     impl->syncWaiters.clear();
     impl->changed();
 }
@@ -1458,6 +1487,18 @@ void SaveGameStore::setStorageEstimate(int64_t used, int64_t quota){
     impl->webStorage.used = used;
     impl->webStorage.quota = quota;
     impl->webStorage.free = used >= 0 && quota >= 0 ? quota - used : -1;
+}
+
+void SaveGameStore::filesChanged(){
+    auto all = scanFolder(impl->resolveFolder());
+    for (auto& entry : impl->slots){
+        const std::map<uint64_t, fs::path>& generations = all[entry.first].generations;
+        if (!generations.empty()) entry.second.highest = std::max(entry.second.highest, generations.rbegin()->first);
+        if (entry.second.pending()) continue;
+        impl->drop(entry.second);
+        impl->edited(entry.first);
+    }
+    impl->changed();
 }
 
 void SaveGameStore::fileSystemSyncStarted(uint64_t sync){

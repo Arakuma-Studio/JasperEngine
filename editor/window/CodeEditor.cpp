@@ -10,6 +10,7 @@
 
 #include "reload/HotReloadService.h"
 #include "DocumentFile.h"
+#include "EditorHost.h"
 
 #include "Backend.h"
 #include "AppSettings.h"
@@ -1415,6 +1416,7 @@ bool editor::CodeEditor::save(EditorInstance& instance) {
         instance.propertyInsertUndoIndex = -1;
         instance.lastWriteTime = fs::last_write_time(fullPath);
         instance.fileHash = hashOfText(instance.editor->GetText());
+        discardBackup(instance);
 
         updateAllProjectSymbols();
         // what reads the file follows now, as with any change on disk: script properties, Lua
@@ -1428,6 +1430,45 @@ bool editor::CodeEditor::save(EditorInstance& instance) {
     } catch (const std::exception&) {
         return false;
     }
+}
+
+void editor::CodeEditor::discardBackup(EditorInstance& instance) {
+    if (!instance.recovered) return;
+    instance.recovered = false;
+    SceneBackups::discard(project->getProjectPath(), BackupKind::Code, instance.filepath);
+}
+
+void editor::CodeEditor::backUpUnsaved(std::vector<std::string>& kept, std::vector<std::string>& lost) {
+    const fs::path projectPath = project->getProjectPath();
+    const bool possible = !projectPath.empty() && !project->isEditorTempProject();
+    for (auto& [key, instance] : editors) {
+        if (!isFileModified(key)) continue;
+        const std::string name = FileUtils::pathToUtf8(instance.filepath.filename());
+        // (a file outside the project has no place beside the project's backups)
+        const bool inside = instance.filepath.is_relative() && !instance.filepath.empty() &&
+                            *instance.filepath.lexically_normal().begin() != "..";
+        const fs::path fullPath = resolveFilepath(instance.filepath);
+        const std::string text = instance.editor->GetText();
+        // of the version the text was made from: over any other, the next start does not offer it
+        std::string onDisk;
+        const std::string baseSha1 = readFile(fullPath, onDisk) && hashOfText(onDisk) == instance.fileHash ?
+            DocumentFiles::fileSha1(fullPath) : std::string();
+        const bool stored = possible && inside &&
+            SceneBackups::write(projectPath, BackupKind::Code, instance.filepath, 0, FileUtils::withLineEndings(fullPath, text), baseSha1, 0);
+        (stored ? kept : lost).push_back(name);
+    }
+}
+
+bool editor::CodeEditor::restoreBackup(const SceneBackupInfo& backup) {
+    auto it = editors.find(toRelativePath(FileUtils::pathToUtf8(backup.source)));
+    std::string text;
+    if (it == editors.end() || !readFile(backup.backup, text)) return false;
+    EditorInstance& instance = it->second;
+    instance.editor->SetTextUndoable(text);
+    instance.isModified = instance.editor->GetTextVersion() != instance.savedTextVersion;
+    instance.recovered = true;
+    Out::info("Restored \"%s\" from its copy of %s; save to keep it.", instance.filepath.generic_string().c_str(), backup.savedAt.c_str());
+    return true;
 }
 
 bool editor::CodeEditor::saveLastFocused(){
@@ -1527,6 +1568,12 @@ void editor::CodeEditor::openFile(const std::string& filepath, bool dockToCentra
     Backend::getApp().addNewCodeWindowToDock(instance.filepath, dockToCentral);
 
     updateAllProjectSymbols();
+
+    // what a session that had to end left of it (backUpUnsaved)
+    if (instance.filepath.is_relative() && !project->getProjectPath().empty()) {
+        const SceneBackupInfo backup = SceneBackups::scan(project->getProjectPath(), instance.filepath, BackupKind::Code);
+        if (backup.status == BackupStatus::Usable) getEditorHost().resolveSceneRecovery(backup);
+    }
 }
 
 void editor::CodeEditor::openFileAt(const std::string& filepath, int line, int column) {
@@ -1745,6 +1792,7 @@ void editor::CodeEditor::closeFile(const std::string& filepath) {
         project->removeTab(TabType::CODE_EDITOR, key);
         project->saveWorkspaceFile();
 
+        discardBackup(it->second);
         editors.erase(it);
     }
 }

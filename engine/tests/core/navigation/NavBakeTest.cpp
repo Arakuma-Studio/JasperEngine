@@ -13,6 +13,7 @@
 
 #include "component/NavMeshObstacleComponent.h"
 #include "htmlui/compat/Hash.h"
+#include "io/AssetIOService.h"
 #include "jobs/JobSystem.h"
 #include "navigation/NavBakeCollector.h"
 #include "navigation/NavBakeScheduler.h"
@@ -20,6 +21,7 @@
 #include "navigation/NavMeshBuilder.h"
 #include "object/navigation/NavMeshAgent.h"
 #include "object/navigation/NavMeshSurface.h"
+#include "script/LuaBinding.h"
 #include "subsystem/RenderSystem.h"
 
 #ifdef JASPERENGINE_PHYSICS_3D
@@ -31,6 +33,8 @@
 #include "navigation/NavDetourSupport.h"
 #include "RecastAssert.h"
 #endif
+
+#include "lua.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -324,6 +328,35 @@ TEST_F(NavBakeTest, ByteIdenticalAcrossThreads){
         EXPECT_EQ(hashes[i], hashes[0]) << "run " << i;
 }
 
+// One step the browser interrupted costs its frame, not the rest of the bake
+TEST_F(NavBakeTest, TimeSlicedRecoversFromOneLongStep){
+    City fixture = city(*scene, 160.0f, 12, 5);
+    auto input = collect(fixture.surface);
+    ASSERT_TRUE(input);
+    ASSERT_GE(input->nonEmptyTiles.size(), 60u);
+    // every look at the clock costs 0.01 ms; the `slow`th look comes 45 ms later
+    const auto framesOf = [&](int slow){
+        int looks = 0;
+        double now = 0.0;
+        nav::NavBakeOptions options;
+        options.mode = nav::NavBakeOptions::Mode::TimeSliced;
+        options.clockMs = [&]{ return now += ++looks == slow ? 45.0 : 0.01; };
+        nav::NavBake bake(input, input->nonEmptyTiles, options);
+        int frames = 0;
+        for (; !bake.isDone() && frames < 10000; frames++)
+            bake.pump(4.0);
+        EXPECT_EQ(bake.getTilesDone(), (int)input->nonEmptyTiles.size());
+        EXPECT_EQ(bake.getSlowestStepMs() > 40.0, slow > 0);
+        return frames;
+    };
+    const int smooth = framesOf(0);
+    ASSERT_GT(smooth, 0);
+    // a frame looks at its start, then four times a step (before, start, end, after): the end of the
+    // second step, the first tile's rasterize
+    const int interrupted = framesOf(1 + 4 + 3);
+    EXPECT_LE(interrupted, smooth + 12) << smooth << " frames without it, " << input->nonEmptyTiles.size() << " tiles";
+}
+
 TEST_F(NavBakeTest, TooLargeRejected){
     // 0.05 m cells over 2 km: 1,600 x 1,600 / 64^2 = 1,563 tiles... the limit is the reference's bits
     plane(*scene, Vector3(), 2000.0f, 2000.0f);
@@ -337,6 +370,59 @@ TEST_F(NavBakeTest, TooLargeRejected){
     EXPECT_EQ(error, "Surface too large: 6250000 tiles \xC3\x97 128 polys; increase cell/tile size or split the surface");
     EXPECT_FALSE(nav->bake(surface, NavBakeMode::FULL, error));
     EXPECT_FALSE(nav->isBaking(surface));
+}
+
+// A loading screen's script raises the budget of a build without threads; the next Play has the project's again
+TEST_F(NavBakeTest, AScriptsWebBakeBudgetHoldsUntilStop){
+    struct OneThread {
+        OneThread(){ restart(0, 0); }
+        ~OneThread(){
+            NavigationSystem::resetSession();
+            restart(jobs::Config{}.workers, -1);
+        }
+        static void restart(int workers, int readers){
+            jobs::Config config;
+            config.workers = workers;
+            AssetIOService::instance().stop();
+            jobs::shutdown();
+            jobs::initialize(config);
+            AssetIOService::instance().start(readers);
+        }
+    } oneThread;
+    ASSERT_TRUE(jobs::system().isSingleThreaded());
+    City fixture = city(*scene, 64.0f, 12, 5);
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    const auto run = [&](const std::string& code){ ASSERT_EQ(luaL_dostring(L, code.c_str()), 0) << lua_tostring(L, -1); };
+    // every look at the clock takes 0.1 ms, so how fast the machine is changes nothing
+    double now = 0.0;
+    nav->setBakeClock([&now]{ return now += 0.1; });
+    const auto framesAt = [&](const std::string& budget){
+        run("NavigationSystem.webBakeBudget = " + budget);
+        std::string error;
+        EXPECT_TRUE(nav->bake(fixture.surface, NavBakeMode::FULL, error)) << error;
+        int frames = 0;
+        for (; nav->isBaking(fixture.surface) && frames < 100000; frames++)
+            nav->update(DT);
+        return frames;
+    };
+    const float project = nav::getSettings().webBakeBudgetMs;
+    run("assert(NavigationSystem.webBakeBudget == " + std::to_string(project) + ", NavigationSystem.webBakeBudget)");
+    const int slow = framesAt("0.5"), fast = framesAt("50");
+    RecordProperty("frames_at_0.5_ms", slow);
+    RecordProperty("frames_at_50_ms", fast);
+    EXPECT_LT(fast * 20, slow) << "the slices do not follow the script's budget: " << slow << " frames at 0.5 ms, " << fast << " at 50 ms";
+    // the range of the project's setting, and no value at all is the project's
+    run("NavigationSystem.webBakeBudget = 1000; assert(NavigationSystem.webBakeBudget == 50)");
+    run("NavigationSystem.webBakeBudget = 0; assert(NavigationSystem.webBakeBudget == 0.5)");
+    run("NavigationSystem.webBakeBudget = 0/0; assert(NavigationSystem.webBakeBudget == " + std::to_string(project) + ")");
+
+    run("NavigationSystem.webBakeBudget = 12");
+    EXPECT_EQ(NavigationSystem::getWebBakeBudget(), 12.0f);
+    EXPECT_EQ(nav::getSettings().webBakeBudgetMs, project) << "the project's setting is not a script's to change";
+    // Play's start and Stop
+    Engine::resetApplicationState();
+    EXPECT_EQ(NavigationSystem::getWebBakeBudget(), project);
 }
 
 // an agent keeps a valid corridor through every tick of a runtime updateTiles (S19 AC11); on a

@@ -109,7 +109,8 @@ const char* backupStatusName(BackupStatus status) {
 }
 
 Json backupJson(const Project* project, const SceneBackupInfo& backup) {
-    const char* kind = backup.kind == BackupKind::Untitled ? "untitled" : backup.kind == BackupKind::Prefab ? "prefab" : "scene";
+    const char* kind = backup.kind == BackupKind::Untitled ? "untitled" : backup.kind == BackupKind::Prefab ? "prefab" :
+                       backup.kind == BackupKind::Code ? "code" : "scene";
     Json item = {
         {"kind", kind},
         {"source", generic(backup.source)},

@@ -26,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -33,6 +34,7 @@
 #include <random>
 #include <sstream>
 #include <thread>
+#include <utility>
 #include "Catalog.h"
 #include "htmlui/HttpClient.h"
 #include "window/widget/InputTextContextMenu.h"
@@ -58,6 +60,7 @@ using mcp::InstanceInfo;
 
 constexpr int DEFAULT_TIMEOUT_SECONDS = 120;
 constexpr int DEFAULT_SPAWN_TIMEOUT_SECONDS = 600;
+constexpr int PROJECT_OPEN_SECONDS = 10;
 constexpr size_t MAX_ATOMIC_LINES = 200;   // the batch tool's limit (CoreTools.cpp)
 
 std::atomic<bool> interruptFlag{false};
@@ -299,6 +302,11 @@ struct Session {
     fs::path editorLog;                // an attached editor's editor.log (beside its settings.yaml), when known
     Catalog catalog;
     bool quiet = false;
+    // the project the calls are for, which the editor compares with its own; empty: whichever is open
+    std::string project;
+    // set while the editor was found by its project and has run nothing yet: what to do when another
+    // project turns out to be open there
+    std::function<void()> openItself;
 
     Session() = default;
     Session(const Session&) = delete;
@@ -431,6 +439,7 @@ void spawn(Session& session, const std::string& project, const char* executableN
         throw;
     }
     session.spawned = client.get();
+    session.project.clear();   // started on it, and nobody else opens another one there
     session.editor = Json{{"url", nullptr}, {"pid", client->pid()}, {"project", project}, {"spawned", true}, {"version", nullptr}};
     if (!session.quiet) {
         std::fprintf(stderr, "[call] started an editor (pid %ld) on %s in %s; it closes after this command and does "
@@ -458,10 +467,23 @@ void spawn(Session& session, const std::string& project, const char* executableN
     throw Failure{error.exitCode, std::string(error.what())};
 }
 
+// No editor has the project open: a one-shot one, which the project's lock keeps from a second writer
+void openOneShot(Session& session, const Options& o, const char* executableName) {
+    if (o.noWait) {
+        throw UsageError("--no-wait needs an editor that stays open: no editor has " + o.project + " open, and a one-shot "
+                         "editor closes after the call, stopping its jobs. Start one with --mcp-port, or drop --no-wait");
+    }
+    spawn(session, o.project, executableName);
+}
+
+// Waits for the session's editor and lists its tools
+void startSession(Session& session, const Options& o);
+
 // Resolves the target (S31 R12) and opens the session: --url, --port, JASPER_MCP_URL,
 // --project (its running editor, else a one-shot spawn), else the only running editor
 void connect(Session& session, const Options& o, const char* executableName) {
     session.quiet = o.quiet;
+    session.project = o.project;
     const std::vector<InstanceInfo> instances = mcp::liveInstances();
     auto byPort = [&](int port) -> const InstanceInfo* {
         for (const InstanceInfo& info : instances) {
@@ -482,11 +504,17 @@ void connect(Session& session, const Options& o, const char* executableName) {
         for (const InstanceInfo& info : instances) {
             if (mcp::sameProjectPath(info.project, o.project)) match = &info;
         }
-        if (match) attach(session, match->port, "/mcp", chooseToken(o, match), match);
-        else if (o.noWait) {
-            throw UsageError("--no-wait needs an editor that stays open: no editor has " + o.project + " open, and a one-shot "
-                             "editor closes after the call, stopping its jobs. Start one with --mcp-port, or drop --no-wait");
-        } else spawn(session, o.project, executableName);
+        if (match) {
+            attach(session, match->port, "/mcp", chooseToken(o, match), match);
+            session.openItself = [&session, o, executableName]() {
+                session.client->close();
+                session.client.reset();
+                session.editorLog.clear();
+                session.catalog = Catalog();
+                openOneShot(session, o, executableName);
+                startSession(session, o);
+            };
+        } else openOneShot(session, o, executableName);
     } else if (instances.size() == 1) {
         attach(session, instances[0].port, "/mcp", chooseToken(o, &instances[0]), &instances[0]);
     } else if (instances.empty()) {
@@ -497,7 +525,10 @@ void connect(Session& session, const Options& o, const char* executableName) {
         for (const InstanceInfo& info : instances) list += "\n" + describeInstance(info);
         throw Failure{Usage, "several editors are running; choose one with --project, --port or --url:" + list};
     }
+    startSession(session, o);
+}
 
+void startSession(Session& session, const Options& o) {
     session.client->interrupted = []() { return interruptFlag.load(); };
     try {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(static_cast<long long>(spawnTimeout()));
@@ -679,12 +710,16 @@ std::string attachedEditorState(const Session& session, bool timedOut) {
     return mcp::lostEditorState(pid.get<int>(), session.editorLog, timedOut ? std::chrono::milliseconds(0) : mcp::kLostEditorExitWait);
 }
 
-Json toolCall(Session& session, const Options& o, const std::string& tool, const Json& args) {
+// ofSession: about something of the editor's own, whichever project is open there (a job this command started)
+Json toolCall(Session& session, const Options& o, const std::string& tool, const Json& args, bool ofSession = false) {
     try {
         Json params = Json{{"name", tool}, {"arguments", args}};
         std::string client = o.client;
         if (const char* env = std::getenv("JASPER_MCP_CLIENT"); client.empty() && env) client = env;
-        if (!client.empty()) params["_meta"] = Json{{"jasper/client", client}};
+        if (!client.empty()) params["_meta"]["jasper/client"] = client;
+        // the editor compares it before it runs anything: an instance file can name a project its editor
+        // no longer has (it crashed, and its process number and port are others' by now)
+        if (!session.project.empty() && !ofSession) params["_meta"]["jasper/project"] = session.project;
         return session.client->request("tools/call", params, o.timeout, progressSink(o));
     } catch (const ClientError& e) {
         if (e.exitCode != Connection || session.spawned || std::string(e.what()).find("interrupted") != std::string::npos) throw;
@@ -768,7 +803,7 @@ CallOutcome waitForJob(Session& session, const Options& o, const std::string& to
             Options brief = o;
             brief.timeout = 10.0;
             try {
-                toolCall(session, brief, "cancel_job", Json{{"job_id", jobId}});
+                toolCall(session, brief, "cancel_job", Json{{"job_id", jobId}}, true);
             } catch (const ClientError&) {
             }
             out.error = why + ": asked the editor to cancel " + label + ", still running" +
@@ -796,7 +831,7 @@ CallOutcome waitForJob(Session& session, const Options& o, const std::string& to
         }
         CallOutcome polled;
         try {
-            polled = outcomeOf(o, "get_job", toolCall(session, poll, "get_job", Json{{"job_id", jobId}}));
+            polled = outcomeOf(o, "get_job", toolCall(session, poll, "get_job", Json{{"job_id", jobId}}, true));
         } catch (const ClientError& e) {
             if (interruptFlag) continue;
             if (std::string(e.what()).find(" timed out after ") != std::string::npos && SteadyClock::now() >= deadline) {
@@ -888,14 +923,58 @@ double replyTimeout(const Session& session, const Options& o, const std::string&
     return own.is_number() ? std::max(o.timeout, own.get<double>() + REPLY_MARGIN_SECONDS) : o.timeout;
 }
 
+// the editor has another project open than --project's, and ran nothing
+bool otherProject(const CallOutcome& out) {
+    return out.exit == ToolError && out.structured.is_object() && out.structured.value("code", Json()) == mcp::OTHER_PROJECT &&
+           out.structured.contains("project");
+}
+
+// After a call that opened another project the session's next calls are for that one
+void followProject(Session& session, const std::string& tool, bool ok, const Json& reply) {
+    if (session.project.empty() || !reply.is_object()) return;
+    if (tool == "batch") {   // a failed one keeps the results of the calls that ran
+        for (const Json& item : reply.value("results", Json::array())) {
+            if (item.is_object()) followProject(session, item.value("tool", std::string()), item.value("ok", false), item.value("structured", Json()));
+        }
+        return;
+    }
+    if (!ok || (tool != "open_project" && tool != "create_project" && tool != "import_project" && tool != "save_project")) return;
+    if (!reply.value("opened", true)) return;   // import_project
+    const Json path = reply.value("path", Json());
+    session.project = path.is_string() ? path.get<std::string>() : std::string();
+}
+
+// One tools/call, run by an editor that has --project open. `before`, when given: the jobs that ran in a
+// one-shot editor before it
+CallOutcome callTool(Session& session, const Options& o, const std::string& tool, const Json& arguments, std::vector<std::string>* before = nullptr) {
+    const SteadyClock::time_point start = SteadyClock::now();
+    if (before && session.spawned) *before = runningJobs(session, o);
+    CallOutcome out = outcomeOf(o, tool, toolCall(session, o, tool, arguments));
+    // a starting editor has its temporary project open for a moment
+    while (otherProject(out) && out.structured["project"].value("temporary", false) && !interruptFlag.load() &&
+           SteadyClock::now() - start < std::chrono::seconds(PROJECT_OPEN_SECONDS)) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        out = outcomeOf(o, tool, toolCall(session, o, tool, arguments));
+    }
+    if (const std::function<void()> openItself = std::exchange(session.openItself, nullptr); openItself && otherProject(out)) {
+        if (!session.quiet) {
+            std::fprintf(stderr, "[call] the editor at %s has %s open now: no editor has %s open\n", session.client->url().c_str(),
+                         out.structured["project"].value("path", std::string()).c_str(), o.project.c_str());
+        }
+        openItself();
+        return callTool(session, o, tool, arguments, before);
+    }
+    followProject(session, tool, out.exit == Ok, out.structured);
+    return out;
+}
+
 // one tool call under the rule
 CallOutcome callAndFinish(Session& session, const Options& o, const std::string& tool, const Json& arguments) {
     const SteadyClock::time_point start = SteadyClock::now();
     std::vector<std::string> before;
-    if (session.spawned && !o.noWait) before = runningJobs(session, o);
     Options request = o;
     request.timeout = replyTimeout(session, o, tool, arguments);
-    CallOutcome out = outcomeOf(o, tool, toolCall(session, request, tool, arguments));
+    const CallOutcome out = callTool(session, request, tool, arguments, o.noWait ? nullptr : &before);
     return finishJobs(session, o, out, {startedJob(tool, out.structured)}, &before, jobDeadline(o, start));
 }
 
@@ -1143,7 +1222,7 @@ int runCall(const std::vector<std::string>& args, const char* executableName) {
         o.watching = tool == "render_ui_frames" && arguments.value("watch", false);
         CallOutcome out;
         if (o.watching) {
-            out = outcomeOf(o, tool, toolCall(session, o, tool, arguments));
+            out = callTool(session, o, tool, arguments);
             const std::string jobId = out.exit == Ok ? startedJob(tool, out.structured) : std::string();
             if (!jobId.empty()) {
                 print(o, out, session.editor);
@@ -1267,11 +1346,10 @@ int runBatch(const std::vector<std::string>& args, const char* executableName) {
         if (o.atomic) {
             const SteadyClock::time_point start = SteadyClock::now();
             std::vector<std::string> before;
-            if (session.spawned && !o.noWait) before = runningJobs(session, o);
             Json calls = Json::array();
             for (const BatchLine& line : lines) calls.push_back(Json{{"tool", line.tool}, {"arguments", line.arguments}});
-            CallOutcome whole = outcomeOf(o, "batch", toolCall(session, o, "batch", Json{{"calls", calls}, {"undo_group", true},
-                                                                                     {"stop_on_error", !o.continueOnError}}));
+            const CallOutcome whole = callTool(session, o, "batch", Json{{"calls", calls}, {"undo_group", true},
+                                                                         {"stop_on_error", !o.continueOnError}}, o.noWait ? nullptr : &before);
             // a batch with a failed call is an error result that keeps its results (#578)
             if ((whole.exit != Ok && whole.exit != ToolError) || !whole.structured.is_object() || !whole.structured.contains("results")) {
                 print(o, whole, session.editor);
@@ -1429,7 +1507,7 @@ int runEditors(const std::vector<std::string>& args, const char* executableName)
 int CallCommand::runCalls(const std::string& project, const std::vector<std::pair<std::string, Json>>& calls, bool continueOnError,
                           std::vector<CallResult>& results, const char* executableName) {
     Options o;
-    o.project = project;
+    o.project = CommandLine::projectArgPath(project).string();
     o.quiet = true;
     o.timeout = 3600.0;
     results.clear();

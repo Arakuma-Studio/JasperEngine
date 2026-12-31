@@ -511,6 +511,16 @@ namespace jasperengine::editor {
         std::vector<ModuleEvidence> scriptShaderNeeds;
         // the scenes and prefabs whose components need a module the project's switches turn off
         std::vector<ModuleEvidence> switchedOffContent;
+        // The build keeps the runtime shader compiler for what its shader list cannot be sure of: `where`
+        // draws `what`. Nothing when Runtime Shader Compilation is off or the build has the compiler anyway
+        void keepShaderCompiler(const std::string& where, const std::string& what);
+        // why keepShaderCompiler alone keeps it, "" when it does not
+        std::string shaderCompilerDoubt;
+        // Leaves out a compiler kept for a doubt alone, when no player or engine library of this build has
+        // it (`why`): a doubt never stops a build. False when it was not kept for one
+        bool dropShaderCompiler(const std::string& why);
+        // the note of a compiler kept for a doubt, once the player or the engine library is chosen
+        void noteShaderCompiler();
         // the prebuilt build's player: the smallest installed variant with every needed module
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
@@ -769,6 +779,8 @@ namespace jasperengine::editor {
         fs::path prebuiltEngineDir;
         std::vector<std::string> prebuiltModules;
         bool selectEngineLibrary();
+        // EngineLibrary::select; again without a compiler kept for a doubt alone when none has it (`request` too)
+        EngineLibrarySelection selectLibrary(EngineLibraryRequest& request, const EngineLibraryEnvironment& environment);
         // the selection's archive installed (a libs dir's zip, or downloaded with progress and cancel)
         bool installEngineLibrary(EngineLibrarySelection& selection, const EngineLibraryEnvironment& environment, std::string& error);
         // R9: a source export's iOS Xcode project links the archive when the Xcode rule holds
@@ -871,6 +883,8 @@ namespace jasperengine::editor {
         // W-LEFT-OUT-REFERENCE: what ships under `shippedAssets` or in the cooked scenes and names a file
         // Asset Stripping left out
         void warnLeftOutReferences(const fs::path& shippedAssets);
+        // W-TEXTURE-SIZE for the vertex animations and skins a build for Android or the web ships
+        void warnAnimationTexturesOverDeviceLimit(const fs::path& shippedAssets);
         // .vert and .frag, and .glsl includes when the game compiles shaders at runtime: what
         // copyCustomShaderSources() ships and copyAssets() leaves to it (S98 REQ-11)
         static bool isShippedShaderSource(const fs::path& path, bool runtimeShaders);

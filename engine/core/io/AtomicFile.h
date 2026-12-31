@@ -170,8 +170,9 @@ namespace jasperengine::io {
     JASPERENGINE_API const char* writeErrorName(WriteError error);
 
     JASPERENGINE_API int64_t currentProcessId();
-    // False for a process that has exited. Single-process platforms (the browser) know only
-    // themselves: every other pid counts as gone.
+    // Whether a process that can have written this app's files runs: false for one that has exited, and
+    // on Android for another app's. Single-process platforms (the browser) know only themselves: every
+    // other pid counts as gone.
     JASPERENGINE_API bool isProcessRunning(int64_t pid);
     // What tells a process from a later one that got the same number: the boot and the start time.
     // Empty when the system does not tell (another user's process, the browser)

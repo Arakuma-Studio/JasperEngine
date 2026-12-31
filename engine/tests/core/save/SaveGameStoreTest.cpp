@@ -28,6 +28,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -585,6 +586,13 @@ TEST_F(SaveGameStoreTest, DeleteDuringAnAsyncReadStaysDeleted){
     EXPECT_TRUE(storeFileNames(dir.path() / "saves").empty());
 }
 
+TEST_F(SaveGameStoreTest, DeleteStoresTheFileSystem){
+    ASSERT_TRUE(writeAndFlush("slot1", R"({"i":1})").ok());
+    const int syncs = test::TestSystem::get().fileSystemSyncs;
+    ASSERT_TRUE(store.remove("slot1").ok());
+    EXPECT_EQ(test::TestSystem::get().fileSystemSyncs, syncs + 1) << "the web's IndexedDB keeps the slot until a store";
+}
+
 // A delete never runs beside a write it could not wait for: that write would publish its
 // generation after the files went, and the slot would come back
 TEST_F(SaveGameStoreTest, DeleteWhileAWriteRunsIsRefused){
@@ -660,6 +668,147 @@ TEST(SaveGameSync, EachSyncConfirmsOnlyTheWritesBeforeIt){
     run(waiters.finished(3, true, "", ""));
     EXPECT_EQ(results.size(), 2u);
     EXPECT_EQ(waiters.waiting(), 1u);
+}
+
+// Another browser tab saved the slot (the web layer loaded its file): the store reads it again and
+// numbers its next write after it
+TEST_F(SaveGameStoreTest, FilesChangedFromOutsideAreReadAndNotOverwritten){
+    ASSERT_TRUE(writeAndFlush("slot1", R"({"v": 1})").ok());
+    ASSERT_EQ(readJson("slot1"), R"({"v":1})");
+    const fs::path folder = dir.path() / "saves";
+    // the other tab's generation 2: made by this store in another folder
+    store.setFolder(dir.path() / "other");
+    ASSERT_TRUE(writeAndFlush("slot1", R"({"v": 1})").ok());
+    ASSERT_TRUE(writeAndFlush("slot1", R"({"v": 2})").ok());
+    store.setFolder(folder);
+    ASSERT_EQ(readJson("slot1"), R"({"v":1})");
+    fs::copy_file(dir.path() / "other" / savegame::slotFileName("slot1", 2), folder / savegame::slotFileName("slot1", 2));
+
+    store.filesChanged();
+    EXPECT_EQ(readJson("slot1"), R"({"v":2})");
+    ASSERT_TRUE(writeAndFlush("slot1", R"({"v": 3})").ok());
+    EXPECT_EQ(storeFileNames(folder), (std::vector<std::string>{savegame::slotFileName("slot1", 1), savegame::slotFileName("slot1", 2),
+                                                                savegame::slotFileName("slot1", 3)}));
+}
+
+// The web numbers a generation by its time: here two "tabs" are two folders, and a file goes from one to
+// the other as user_data.js would load it
+namespace {
+
+class SaveGameWebNumberTest : public SaveGameStoreTest {
+protected:
+    static inline int64_t clock = 0;
+    const fs::path here = dir.path() / "saves";
+    const fs::path there = dir.path() / "other";
+
+    static int64_t readClock(){ return clock; }
+    void SetUp() override {
+        SaveGameStoreTest::SetUp();
+        clock = 1767132000123;
+        web(7);
+    }
+    void TearDown() override {
+        savegame::setGenerationClock(nullptr, 0);
+        SaveGameStoreTest::TearDown();
+    }
+    void web(uint32_t tab){ savegame::setGenerationClock(readClock, tab); }
+    // a build of the game from before: it counts
+    void olderBuild(){ savegame::setGenerationClock(nullptr, 0); }
+    void open(const fs::path& folder){ store.setFolder(folder); }
+    // The generation of the save just written, as SaveGame.read reports it
+    uint64_t save(const std::string& json){
+        EXPECT_TRUE(writeAndFlush("slot1", json).ok());
+        savegame::ReadInfo info;
+        EXPECT_EQ(readJson("slot1", "main", &info), json);
+        EXPECT_TRUE(fs::exists(store.folder() / savegame::slotFileName("slot1", info.generation))) << info.generation;
+        return info.generation;
+    }
+    std::string newestAfterStart(const fs::path& folder){
+        store.setFolder({});
+        store.setFolder(folder);
+        return readJson("slot1");
+    }
+};
+
+}
+
+TEST_F(SaveGameWebNumberTest, TheNumberIsTheTimeAndExact){
+    const uint64_t first = save(R"({"v":1})");
+    EXPECT_EQ(first, 1767132000123007u);
+    std::vector<savegame::BackupInfo> backups;
+    ASSERT_TRUE(store.backups("slot1", backups).ok());
+    ASSERT_EQ(backups.size(), 1u);
+    EXPECT_EQ(backups[0].generation, first);
+    // two writes in one millisecond, and a clock that is centuries off
+    EXPECT_GT(save(R"({"v":2})"), first);
+    clock = std::numeric_limits<int64_t>::max();
+    const uint64_t far = save(R"({"v":3})");
+    EXPECT_GT(save(R"({"v":4})"), far);
+    EXPECT_LT(save(R"({"v":5})"), uint64_t(1) << 53);
+    clock = -5;
+    EXPECT_GT(savegame::nextWebGeneration(0, clock, 7), 0u);
+    EXPECT_NE(savegame::nextWebGeneration(first, 0, 7), savegame::nextWebGeneration(first, 0, 8)) << "two tabs, the clock behind both";
+}
+
+TEST_F(SaveGameWebNumberTest, ASaveIsTheNewestWhenTheClockWentBack){
+    clock += 86400000;                                  // a day ahead while the player saved
+    uint64_t last = save(R"({"v":1})");
+    clock -= 86400000;
+    for (int v = 2; v <= 6; v++){                       // more than Backups Kept: pruning keeps them too
+        const uint64_t number = save("{\"v\":" + std::to_string(v) + "}");
+        EXPECT_GT(number, last);
+        last = number;
+    }
+    EXPECT_EQ(storeFileNames(here).size(), 3u);
+    EXPECT_EQ(newestAfterStart(here), R"({"v":6})");
+    // a slot deleted and saved again: above the deleted one, whose delete the closing tab may not store
+    ASSERT_TRUE(store.remove("slot1").ok());
+    EXPECT_GT(save(R"({"v":7})"), last);
+}
+
+TEST_F(SaveGameWebNumberTest, ASaveIsAboveTheHighNumberOfAnotherTab){
+    open(there);
+    web(8);
+    clock += 86400000;
+    const uint64_t other = save(R"({"tab":"other"})");
+    clock -= 86400000;
+    open(here);
+    web(7);
+    save(R"({"tab":"this"})");
+    ASSERT_LT(store.newestGeneration("slot1"), other);
+    fs::copy_file(there / savegame::slotFileName("slot1", other), here / savegame::slotFileName("slot1", other));
+    store.filesChanged();
+    EXPECT_EQ(readJson("slot1"), R"({"tab":"other"})");
+    // the later save, with the lower number, is a backup
+    std::vector<savegame::BackupInfo> backups;
+    ASSERT_TRUE(store.backups("slot1", backups).ok());
+    ASSERT_EQ(backups.size(), 2u);
+    EXPECT_TRUE(backups[0].generation == other && backups[1].valid);
+    savegame::SlotData backup;
+    ASSERT_TRUE(store.readSlot("slot1", backup, backups[1].generation).ok());
+    ASSERT_EQ(backup.sections.size(), 1u);
+    EXPECT_GT(save(R"({"tab":"this, later"})"), other);
+    EXPECT_EQ(newestAfterStart(here), R"({"tab":"this, later"})");
+}
+
+TEST_F(SaveGameWebNumberTest, OlderAndNewerBuildsTakeTurnsOnOneSlot){
+    olderBuild();
+    for (int v = 1; v <= 5; v++) save("{\"v\":" + std::to_string(v) + "}");
+    EXPECT_EQ(storeFileNames(here), (std::vector<std::string>{"slot1.g3.jsave", "slot1.g4.jsave", "slot1.g5.jsave"}));
+    web(7);
+    EXPECT_EQ(newestAfterStart(here), R"({"v":5})");
+    const uint64_t first = save(R"({"v":6})");
+    olderBuild();
+    EXPECT_EQ(newestAfterStart(here), R"({"v":6})");
+    EXPECT_EQ(save(R"({"v":7})"), first + 1);
+    clock += 1000;
+    web(9);
+    EXPECT_EQ(newestAfterStart(here), R"({"v":7})");
+    const uint64_t last = save(R"({"v":8})");
+    // the three newest by number are left, not by name or age of the build
+    EXPECT_EQ(storeFileNames(here), (std::vector<std::string>{savegame::slotFileName("slot1", first), savegame::slotFileName("slot1", first + 1),
+                                                              savegame::slotFileName("slot1", last)}));
+    EXPECT_EQ(newestAfterStart(here), R"({"v":8})");
 }
 
 // The child of NothingExistsUntilFirstUse (opt-in: it means something only in a process where
