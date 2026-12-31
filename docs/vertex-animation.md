@@ -685,7 +685,8 @@ assets folder, so it must be moved there or exported as `.glb`). See
 - **"Vertex Animation '...' needs a WxH texture, over this device's limit of N: drawing at
   rest".** The payload is taller than this GPU allows: usually a Desktop-preset bake on a phone or
   in a browser. Rebake with the Mobile & Web preset, fewer frames (a lower sample rate) or fewer
-  clips. `check --vat` reports it before you ship (`vat-device-limit`).
+  clips. `check --vat` reports it before you ship (`vat-device-limit`), and a build for Android or the
+  web names the Vertex Animations over 4096 (`W-TEXTURE-SIZE`).
 - **`too_large`.** The bake doesn't fit the preset. Apply the fixes in their order: lower the
   sample rate, turn Normals off, use Bones mode, leave out a clip, or switch to Desktop.
   `memory_high` is the same warning before the limit.

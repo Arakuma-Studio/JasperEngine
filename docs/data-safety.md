@@ -135,20 +135,25 @@ type, never runs in Play, and skips scenes that did not load completely (below).
 - Saving the scene, or closing it without saving, deletes its backup. Quitting normally deletes
   every backup of the session. A crash leaves them.
 - When the editor has to end and cannot ask, it first backs up what is not saved, whatever the
-  interval and with Auto Save off too: scenes and prefabs. That is when the graphics device is
-  reset (a driver restart), when Windows logs off or restarts, on a stop signal (`SIGTERM`), when
-  the X display goes on Linux, and when the MCP client that started the editor goes away. After a
-  graphics reset on Windows a message says what happened; the next start does on every system. A
-  kill (`kill -9`, End Task) leaves no time: the last Auto Save stays.
+  interval and with Auto Save off too: scenes, prefabs and the Code Editor's files
+  (`backup/code/`). That is when the graphics device is reset (a driver restart), when Windows
+  logs off or restarts, on a stop signal (`SIGTERM`), when the X display goes on Linux, and when
+  the MCP client that started the editor goes away. After a graphics reset on Windows a message
+  says what happened; the next start does on every system. A kill (`kill -9`, End Task) leaves no
+  time: the last Auto Save stays.
 - Play backs up first a scene it does not save (one never saved, or one it leaves modified), as it
   was edited, with Auto Save off too: an end during Play does not lose it.
 - A prefab's backup and the temporary project have no offer: the prefab's copy stays in
-  `backup/prefabs/`, and the temporary project has no backups at all. Neither has a file the Code
-  Editor holds unsaved: the message names what could not be kept.
+  `backup/prefabs/`, and the temporary project has no backups at all.
+- A file the Code Editor had unsaved is offered in the same dialog when it opens again. **Restore**
+  puts the text back as an unsaved edit, which Undo takes away.
 - When you open a scene that has a backup from a session that did not close normally,
   **Recover Unsaved Changes** offers **Restore** (the scene takes the backup's content and stays
   modified; save to keep it), **Discard** (asks first, then deletes the backup) or **Decide
   Later** (the saved file opens; the backup is offered again next time).
+- A backup is not offered while the editor that wrote it still runs. That is told by its process
+  number and start time together: after a power loss another program can have the number. A backup of
+  an editor older than this rule has only the number. Quitting deletes only backups this run wrote.
 - A backup counts only for the exact file it was made from (its SHA-1 is recorded, not its
   time). If the file changed since (a `git pull`, another editor), the backup is moved to
   `backup/stale/` with a warning and never offered or deleted automatically.

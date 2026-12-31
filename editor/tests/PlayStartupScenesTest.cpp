@@ -740,6 +740,50 @@ TEST_F(PlaySaves, ASceneChangedOnDiskPlaysUnsaved) {
     EXPECT_EQ(saves.notSaved[0].why, "changed_on_disk");
 }
 
+// A scene that plays unsaved and could not be backed up when Play started: if the editor has to end
+// during Play, its backup from before is older than the edits, so the scene is said to be lost
+TEST(PlayedScene, AnOlderBackupDoesNotCountForWhatPlayStartCouldNotBackUp) {
+    const fs::path dir = tempDir("old-backup");
+    // (a project right in the temporary folder is the editor's own and has no backups)
+    const fs::path file = dir / "Game" / "Main Scene.scene";
+    fs::copy(fs::path(JASPER_TEST_REPO_DIR) / "tools/fixtures/prefab-runtime", dir / "Game", fs::copy_options::recursive);
+    {
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir / "Game", false));
+        if (!project.getScene(project.findSceneByPath(file)) || !project.getScene(project.findSceneByPath(file))->scene) {
+            ASSERT_TRUE(project.loadScene(file, true, false, true));
+        }
+        const uint32_t id = project.findSceneByPath(file);
+        ASSERT_NE(id, NULL_PROJECT_SCENE);
+        ASSERT_TRUE(project.saveSceneNow(id));
+        const std::vector<std::string> main{"Main Scene.scene"};
+        project.getScene(id)->isModified = true;
+        ASSERT_EQ(project.backUpUnsavedWork().kept, main);
+
+        // Play does not save it (another program changed its file) and cannot back it up either
+        std::ofstream(file, std::ios::app | std::ios::binary) << "# edited outside\n";
+        LoadIssue dropped;
+        dropped.fate = LoadIssueFate::Dropped;
+        project.getScene(id)->loadReport.issues.push_back(dropped);
+        std::string message;
+        ASSERT_TRUE(PlaySessionTestAccess::preparePlay(project, id, message)) << message;
+
+        SceneProject* scene = project.getScene(id);
+        ASSERT_TRUE(scene->isModified);
+        scene->playState = ScenePlayState::PLAYING;
+        scene->playStateSnapshot["scene"] = "as edited";
+        scene->playStateModified = true;
+        const Project::UnsavedWork work = project.backUpUnsavedWork();
+        scene->playState = ScenePlayState::STOPPED;
+        scene->playStateSnapshot = YAML::Node();
+        EXPECT_TRUE(work.kept.empty());
+        EXPECT_EQ(work.lost, main);
+        jasperengine::editor::test::closeProject(project);
+    }
+    fs::remove_all(dir);
+}
+
 TEST(PlayedScene, NoSceneLeavesTheProjectWhilePlaying) {
     const fs::path dir = tempDir("removal");
     fs::create_directories(dir / "scenes");
