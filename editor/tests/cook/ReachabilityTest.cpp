@@ -118,10 +118,11 @@ TEST(ReachabilityTest, TenThousandAssetsWithinBudget) {
     if (editor::test::perfSlack() > 0.0) { EXPECT_LE(ms, 50.0 * editor::test::perfSlack()); }
 }
 
+constexpr uint64_t MB = 1ull << 20;
+
 // What each scene needs of the target's memory limits: its own references and its child scenes', not the
-// next level's, and a warning from 80%
+// next level's, and what the export says from 80%
 TEST(SceneMemoryTest, EachSceneAgainstTheTargetsLimits) {
-    constexpr uint64_t MB = 1ull << 20;
     const std::vector<ReachEdge> edges = {
         {"scenes/town.scene", "materials/wall.material", "", "mesh_material_file", ""},
         {"materials/wall.material", "textures/wall.png", "", "material_texture", ""},
