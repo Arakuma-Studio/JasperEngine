@@ -22,7 +22,6 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <random>
 #include <string>
 
 namespace jasperengine {
@@ -77,6 +76,6 @@ namespace jasperengine::editor::shadercost {
     };
 
     // Random values for a material inside the ranges its shader declares (its colours and factors, for one without a manifest)
-    void randomizeMaterial(Material& material, const std::string& shader, std::mt19937& random);
+    void randomizeMaterial(Material& material, const std::string& shader, uint32_t seed);
 
 }

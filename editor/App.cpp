@@ -3031,6 +3031,7 @@ void editor::App::setup() {
     ParticleEffectPreview::setFrameRequester([this]() { requestRedraw(); });
     pixelart::fx::EffectCapture::setFrameRequester([this]() { requestRedraw(); });
     shadercost::ShaderComparison::setFrameRequester([this]() { requestRedraw(); });
+    shadercost::ShaderComparison::setThumbnailHold([this](bool hold) { return !projectWindow || projectWindow->holdThumbnailRenders(hold); });
     procmat::ProceduralRun::setFrameRequester([this]() { requestRedraw(); });
     ProceduralMaterialWindow::setFrameRequester([this]() { requestRedraw(); });
     // the Visual Effect preview renderer: runVfxCheck's source, and the frames its stages and renders need.
@@ -6342,6 +6343,7 @@ void editor::App::shutdownBackgroundWork() {
     ParticleEffectPreview::setFrameRequester(nullptr);
     pixelart::fx::EffectCapture::setFrameRequester(nullptr);
     shadercost::ShaderComparison::setFrameRequester(nullptr);
+    shadercost::ShaderComparison::setThumbnailHold(nullptr);
     procmat::ProceduralRun::setFrameRequester(nullptr);
     ProceduralMaterialWindow::setFrameRequester(nullptr);
     vfxedit::uninstallVfxPreviews();
