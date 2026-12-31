@@ -55,6 +55,8 @@ VERBS = {
     "evaluate",
     # S30: install_player_runtime (the spec's name: a download or a local archive into the runtimes)
     "install",
+    # S108: restore_shader (puts back any kept version, a newer one too: revert_files discards changes to the last commit)
+    "restore",
 }
 
 # Names registered before the verb_noun rule (S31): they keep their names
