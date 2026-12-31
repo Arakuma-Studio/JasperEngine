@@ -417,6 +417,15 @@ ShaderTargets frameShaders(Project* project, const std::vector<SceneProject*>& s
     return targets;
 }
 
+void countedWhileLoading(ShaderTargets& targets) {
+    for (DrawnShader& shader : targets.shaders) {
+        if (!shader.fragments || *shader.fragments > 0.0) continue;
+        shader.fragments.reset();
+        shader.uncounted = "the scene was still loading";
+    }
+    targets.unlisted.push_back("The scene was still loading: shaders can be missing and the shares can change.");
+}
+
 ShaderTargets projectShaders(Project* project) {
     ShaderTargets targets;
     TargetList list(targets);

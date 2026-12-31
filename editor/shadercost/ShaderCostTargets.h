@@ -99,6 +99,9 @@ namespace jasperengine::editor::shadercost {
     // The shaders of the scenes a frame drew, the first the one asked for, with what each covers: 0 for one the frame did
     // not draw, and a shader the frame drew that no scene lists is added
     ShaderTargets frameShaders(Project* project, const std::vector<SceneProject*>& scenes, const std::vector<FrameShader>& drawn, double framePixels);
+    // For a frame counted before its scene had loaded: a shader it did not draw may only be late, so its pixels are not
+    // known, and the list says that it can change
+    void countedWhileLoading(ShaderTargets& targets);
     // The shaders every open scene draws, and the project's own shaders no open scene uses, in their default variant
     ShaderTargets projectShaders(Project* project);
     // A fork's path (with or without .vert or .frag), "library:<name>", a UI effect's .frag or a built-in spec
