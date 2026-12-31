@@ -177,6 +177,8 @@ struct GameViewSettings {
     // the sender-to-listener lines of traced events (EventTrace::setDrawLines)
     bool debugDraw = true;
     bool eventLines = false;
+    // Play as Release: the next Play is no development build (Engine::setPlayAsRelease)
+    bool playAsRelease = false;
     // Preview Atmosphere Quality: -1 the project's, else an AtmosphereQuality (Off..High)
     int atmosphereQuality = -1;
     // Device simulation in Play (spec S56 R5): the Device Tier (-1 Auto: none applies in the
@@ -207,6 +209,7 @@ struct GameViewSettings {
         return aspect == other.aspect && aspectChosen == other.aspectChosen && scale == other.scale && pixelScale == other.pixelScale
             && maximizeOnPlay == other.maximizeOnPlay && showStats == other.showStats && physicsQueries == other.physicsQueries
             && cullingDebug == other.cullingDebug && debugDraw == other.debugDraw && eventLines == other.eventLines
+            && playAsRelease == other.playAsRelease
             && atmosphereQuality == other.atmosphereQuality
             && deviceTier == other.deviceTier && devicePlatform == other.devicePlatform && deviceThermal == other.deviceThermal
             && device == other.device && orientation == other.orientation && language == other.language

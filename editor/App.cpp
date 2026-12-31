@@ -250,6 +250,9 @@
 #include "unity/UnityParticleImport.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
+#include "ProjectNotices.h"
+#include "settings/SettingsRegistry.h"
+#include "settings/SettingsSearch.h"
 #include "project/ProjectCook.h"
 #include "project/ProjectShaders.h"
 #include "organisation/AssetLabels.h"
@@ -2271,6 +2274,26 @@ void editor::App::showUpdateNotice(){
     });
 }
 
+void editor::App::showProjectNotice(){
+    if (dataSafetyDialogs.isShowing()) return;
+    ProjectNotices& notices = project.getNotices();
+    const std::vector<const ProjectNotice*> unanswered = notices.unanswered(project);
+    if (unanswered.empty()) return;
+    const ProjectNotice& notice = *unanswered.front();
+    // the next one takes its place once it is answered
+    const std::string text = unanswered.size() == 1 ? notice.text : "(1 of " + std::to_string(unanswered.size()) + ") " + notice.text;
+    drawNotice("##ProjectNotice", ImVec4(0.36f, 0.27f, 0.08f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION, Theme::Colors::WarningText, text, {
+        {notice.button.c_str(), notice.details, [this, &notices, &notice]() { notices.restore(project, notice.id); }},
+        {"Show Setting", "", [this, &notice]() {
+            const SettingRow* row = SettingsRegistry::get().find(notice.setting);
+            if (!row) return;
+            projectSettingsWindow.open(&project, row->page.c_str());
+            settingsui::requestReveal(notice.setting);
+        }},
+        {"Dismiss", "Not shown to you again; whoever else works on the project still sees it", [this, &notices, &notice]() { notices.dismiss(project, notice.id); }}
+    });
+}
+
 void editor::App::showHangToast(){
     const std::optional<EditorDiagnostics::Toast> toast = EditorDiagnostics::activeToast();
     if (!toast) return;
@@ -3037,6 +3060,7 @@ void editor::App::setup() {
     ParticleEffectPreview::setFrameRequester([this]() { requestRedraw(); });
     pixelart::fx::EffectCapture::setFrameRequester([this]() { requestRedraw(); });
     shadercost::ShaderComparison::setFrameRequester([this]() { requestRedraw(); });
+    shadercost::ShaderComparison::setThumbnailHold([this](bool hold) { return !projectWindow || projectWindow->holdThumbnailRenders(hold); });
     procmat::ProceduralRun::setFrameRequester([this]() { requestRedraw(); });
     ProceduralMaterialWindow::setFrameRequester([this]() { requestRedraw(); });
     // the Visual Effect preview renderer: runVfxCheck's source, and the frames its stages and renders need.
@@ -3522,6 +3546,7 @@ void editor::App::show(){
         showCrashNotice();
         updates::Checker::get().update();
         showUpdateNotice();
+        showProjectNotice();
         mainToolbar->show();
         showFooter();
         showHangToast();
@@ -6349,6 +6374,7 @@ void editor::App::shutdownBackgroundWork() {
     ParticleEffectPreview::setFrameRequester(nullptr);
     pixelart::fx::EffectCapture::setFrameRequester(nullptr);
     shadercost::ShaderComparison::setFrameRequester(nullptr);
+    shadercost::ShaderComparison::setThumbnailHold(nullptr);
     procmat::ProceduralRun::setFrameRequester(nullptr);
     ProceduralMaterialWindow::setFrameRequester(nullptr);
     vfxedit::uninstallVfxPreviews();

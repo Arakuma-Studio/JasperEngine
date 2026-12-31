@@ -1597,7 +1597,7 @@ Let the game run `seconds` (wall clock), `game_seconds`, `frames` (steps a pause
 
 Group: `editor_ux` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Read (no args) or set the Game view toolbar (preferences; no undo): aspect (project = the canvas size), resolution (the game and screenshots render at it), a simulated device, language (editor only), input scheme forced at Play start. Options: jasper://docs/ui.
+Read (no args) or set the Game view toolbar (no undo): aspect (project = canvas size), resolution (game and screenshots use it), simulated device, language (editor only), input scheme at Play start. Options: jasper://docs/ui.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -1619,6 +1619,7 @@ Read (no args) or set the Game view toolbar (preferences; no undo): aspect (proj
 | `physics_debug_contacts` | boolean |  |  |
 | `physics_debug_queries` | boolean |  |  |
 | `pixel_scale` | integer (0..8) |  | Pixel Perfect scale; 0 auto. |
+| `play_as_release` | boolean |  |  |
 | `resolution` |  |  | "WxH", "WxH@dpi", a name, free, or {width, height, dpi, name}. |
 | `safe_area_outline` | boolean |  |  |
 | `scale` | number (1..5) |  |  |
@@ -4757,7 +4758,7 @@ GPU memory of every image and buffer: estimated bytes (padding not modelled), by
 
 Group: `profiling` (listed once `tool_groups` enables it, callable either way). Hints: read-only, idempotent
 
-What shaders cost on phone GPUs: estimated cycles per pixel, the limiting unit and what to change, from Arm's Mali Offline Compiler. Use it when a material, effect or shader is too slow on phones. By shader, by entity, or (neither) every shader of a scene, most expensive first. compare_to: did an edit of a fork make it cheaper with the same look: verdict keep, review or revert. Whether a shader compiles: check_shader. Slow frames: get_frame_times.
+What shaders cost on phone GPUs: estimated cycles per pixel, the limiting unit and what to change, from Arm's Mali Offline Compiler. Use it when a material, effect or shader is too slow on phones. By shader, by entity, or (neither) every shader of a scene, by its share of the frame's shading. compare_to: did an edit of a fork make it cheaper with the same look: verdict keep, review or revert. Whether a shader compiles: check_shader. Slow frames: get_frame_times.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

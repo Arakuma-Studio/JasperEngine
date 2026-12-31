@@ -2500,6 +2500,7 @@ YAML::Node editor::Stream::encodeCharacterController2DComponent(const CharacterC
     node["movingPlatforms"] = controller.movingPlatforms;
     node["categoryBits"] = controller.categoryBits;
     node["maskBits"] = controller.maskBits;
+    node["interpolation"] = rigidbodyInterpolationToString(controller.interpolation);
     // docs/specs/physics-gameplay-volumes.md R16: written only when set, so old files stay as they were
     if (controller.affectedByEffectors) node["affectedByEffectors"] = true;
     if (controller.mass != CharacterController2DComponent().mass) node["mass"] = controller.mass;
@@ -2526,6 +2527,9 @@ CharacterController2DComponent editor::Stream::decodeCharacterController2DCompon
     if (node["categoryBits"]) controller.categoryBits = YamlNumbers::as<uint16_t>(node["categoryBits"]);
     if (node["maskBits"]) controller.maskBits = YamlNumbers::as<uint16_t>(node["maskBits"]);
     if (node["affectedByEffectors"]) controller.affectedByEffectors = YamlNumbers::as<bool>(node["affectedByEffectors"]);
+    // always written: a controller saved before the setting is drawn as it was, on the fixed steps
+    if (node["interpolation"]) controller.interpolation = stringToRigidbodyInterpolation(node["interpolation"].as<std::string>());
+    else if (!oldController) controller.interpolation = RigidbodyInterpolation::NONE;
     if (node["mass"]) controller.mass = YamlNumbers::as<float>(node["mass"]);
     return controller;
 }
@@ -2622,6 +2626,7 @@ YAML::Node editor::Stream::encodeCharacterControllerComponent(const CharacterCon
     node["enhancedEdgeRemoval"] = controller.enhancedEdgeRemoval;
     node["categoryBits"] = controller.categoryBits;
     node["maskBits"] = controller.maskBits;
+    node["interpolation"] = rigidbodyInterpolationToString(controller.interpolation);
     // docs/specs/physics-gameplay-volumes.md R16: written only when set
     if (controller.affectedByEffectors) node["affectedByEffectors"] = true;
     return node;
@@ -2653,6 +2658,9 @@ CharacterControllerComponent editor::Stream::decodeCharacterControllerComponent(
     if (node["categoryBits"]) controller.categoryBits = YamlNumbers::as<uint16_t>(node["categoryBits"]);
     if (node["maskBits"]) controller.maskBits = YamlNumbers::as<uint16_t>(node["maskBits"]);
     if (node["affectedByEffectors"]) controller.affectedByEffectors = YamlNumbers::as<bool>(node["affectedByEffectors"]);
+    // always written: a controller saved before the setting is drawn as it was, on the fixed steps
+    if (node["interpolation"]) controller.interpolation = stringToRigidbodyInterpolation(node["interpolation"].as<std::string>());
+    else if (!oldController) controller.interpolation = RigidbodyInterpolation::NONE;
     return controller;
 }
 

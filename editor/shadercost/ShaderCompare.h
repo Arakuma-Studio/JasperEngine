@@ -163,6 +163,9 @@ namespace jasperengine::editor::shadercost {
         // The editor's frame calls it, outside a render pass; true while a comparison runs
         static bool processFrame();
         static void setFrameRequester(std::function<void()> requester);   // keeps an idle editor drawing
+        // View Scene gives a shader another version's sources under its own name, and the Project window keeps its thumbnails
+        // on disk: held, it starts none; true once none is being drawn
+        static void setThumbnailHold(std::function<bool(bool hold)> hold);
         static void releaseGpu();             // the graphics view goes away: every comparison ends
         static void projectSwitching();
 

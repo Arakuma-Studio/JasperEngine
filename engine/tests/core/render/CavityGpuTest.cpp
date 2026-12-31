@@ -2956,7 +2956,9 @@ TEST_F(CortaoGpu, DisabledBypassedAndTierSuppressedViewsKeepTheAuthoredSettings)
     ASSERT_NE(normals & ShaderPool::getDepthNormalsProperty(), 0u);
     ASSERT_TRUE(ShaderPool::isShaderReady(ShaderType::DEPTH, normals, shaderId));
     QualityResolver::pushState();
-    QualityResolver::setSettings(DeviceSettings());
+    DeviceSettings noSSAO;
+    noSSAO.tier(QualityResolver::getPlatformGroup(), DeviceTier::Low).set(DeviceOverride::SSAO, 0.0f);
+    QualityResolver::setSettings(noSSAO);
     QualityResolver::setTier(DeviceTier::Low);
     EXPECT_TRUE(render());
     EXPECT_FALSE(ao().active);

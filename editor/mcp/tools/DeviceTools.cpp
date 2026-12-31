@@ -116,7 +116,10 @@ Json deviceInfoJson(McpContext& ctx, std::string& summary){
         info["next"] = "set_device_simulation {tier}, then play: the editor applies a tier only in Play";
     else if (Device::getThermalState() >= ThermalState::Serious && !QualityResolver::getSettings().thermalResponse[(size_t)group])
         info["next"] = std::string("the thermal response is off on ") + DeviceNames::group(group) +
-                       ": set_device_simulation {platform: \"mobile\"} or quality.thermal_response." + DeviceNames::group(group);
+                       ", so heat changes nothing: set_project_settings quality.thermal_response." + DeviceNames::group(group);
+    else if (applied && QualityResolver::getSettings().sameQualityCuts(DeviceSettings()))
+        info["next"] = "this project's tiers change nothing: set_project_settings quality.device_preset \"recommended\", or cells of "
+                       "quality.device_tiers." + std::string(DeviceNames::group(group)) + "." + DeviceNames::tier(Device::getTier());
 
     summary = (specs.gpuName.empty() ? std::string("No GPU name") : specs.gpuName) + ": tier " + DeviceNames::tierLabel(Device::getTier()) +
               (applied ? std::string(" (") + source + ", " + std::to_string(overrides.size()) + " override(s) in effect)"

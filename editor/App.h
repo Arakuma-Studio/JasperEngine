@@ -572,6 +572,8 @@ namespace jasperengine::editor{
         void showCrashNotice();
         // "JasperEngine nightly-YYYYMMDD is available" under the menu bar (util/UpdateCheck.h)
         void showUpdateNotice();
+        // What changed for a project an older editor saved, under the menu bar (ProjectNotices.h)
+        void showProjectNotice();
         // "The editor was not responding for 7.4 s (...)" above the footer for 8 s
         void showHangToast();
         void buildDockspace(bool resetLayout = false);
