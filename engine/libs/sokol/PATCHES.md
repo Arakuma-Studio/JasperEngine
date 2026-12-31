@@ -412,7 +412,8 @@ change. Upstream has no call for a part of an image.
   staging buffer until it has run.
 - Vulkan: `vkCmdCopyBufferToImage2` from the frame's stream staging buffer, in the frame's stream command buffer. The
   slot's fence keeps the bytes until that frame is done, and a barrier on each side orders the copies with the
-  frames before and the passes after. False when the staging buffer has no room.
+  frames before and the passes after. False when the staging buffer has no room
+  and no page could be reserved ("Per-frame buffers grow").
 - WebGPU: not written (always false); the engine has no WebGPU backend.
 
 Marked `JasperEngine: region updates (PATCHES.md)`.
