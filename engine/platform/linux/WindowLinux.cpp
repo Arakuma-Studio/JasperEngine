@@ -3,6 +3,8 @@
 
 #include "WindowLinux.h"
 
+#include "player/StartError.h"
+
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
 #include <X11/cursorfont.h>
@@ -251,7 +253,7 @@ bool WindowLinux::create(const WindowLinuxConfig& config) {
         config.depth, InputOutput, config.visual,
         CWColormap | CWBackPixmap | CWBorderPixel | CWEventMask, &attributes);
     if (!gWindow) {
-        std::fprintf(stderr, "Error: Could not create the X window.\n");
+        player::StartError::addf("Error: Could not create the X window.");
         return false;
     }
     gOwnsWindow = true;
