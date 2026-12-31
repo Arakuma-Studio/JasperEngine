@@ -1,0 +1,32 @@
+{
+  "description": "The build of pixel-perfect.json at a device pixel ratio of 1: the Constant Physical Size square is as wide in CSS pixels as at a ratio of 3.",
+  "project": "pixel-perfect",
+  "isolated": true,
+  "chrome_flags": [
+    "--force-device-scale-factor=1"
+  ],
+  "console": [
+    {
+      "text": "[gate] screen_scale canvas uiScale 1.00 dpi 96",
+      "level": "log"
+    },
+    {
+      "text": "[gate] screen_scale pixel_perfect uiScale 1.00 dpi 96",
+      "level": "log"
+    },
+    {
+      "text": "[gate] physical_size canvas 72 points are 96 css px",
+      "level": "log"
+    },
+    {
+      "text": "[gate] physical_size pixel_perfect 72 points are 96 css px",
+      "level": "log"
+    }
+  ],
+  "rgb": [
+    230,
+    30,
+    30
+  ],
+  "tolerance": 24
+}
