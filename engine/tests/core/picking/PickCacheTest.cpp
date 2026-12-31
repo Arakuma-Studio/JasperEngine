@@ -126,6 +126,84 @@ TEST(PickCache, InvalidatedOnReload){
     PickCache::get().release(used);
 }
 
+// The tree of a deleted mesh loses its user at once, with no query after the deletion, and goes
+// 30 s later with nothing else added (an editor whose user stopped working)
+TEST(PickCache, ADeletedMeshLeavesNoTree){
+    PickCache& cache = PickCache::get();
+    Scene scene;
+    Primitive kept(&scene);
+    kept.createSphere(1.0f, 40, 44);
+    auto addSphere = [&](Entity entity, float radius){
+        scene.addComponent<Transform>(entity, {});
+        scene.addComponent<MeshComponent>(entity, {});
+        scene.getSystem<MeshSystem>()->createSphere(scene.getComponent<MeshComponent>(entity), radius, 44, 40);
+        settleScene(scene);
+    };
+    const Entity entity = scene.createEntity();
+    addSphere(entity, 1.0f);
+    const PickCache::EntryPtr keptTree = scene.getPickBvh().meshEntry(kept.getEntity());
+    PickCache::EntryPtr deletedTree = scene.getPickBvh().meshEntry(entity);
+    ASSERT_TRUE(cache.wait(keptTree));
+    ASSERT_TRUE(cache.wait(deletedTree));
+    const uint64_t hash = deletedTree->hash;
+    deletedTree.reset();
+    cache.clearUnused();
+    const PickCacheStats before = cache.stats();
+
+    scene.destroyEntity(entity);
+    EXPECT_EQ(cache.stats().unused, before.unused + 1);
+    // a deletion undone within 30 s finds the tree of its geometry
+    cache.collectDue(std::chrono::steady_clock::now() + std::chrono::seconds(20));
+    EXPECT_EQ(cache.stats().entries, before.entries);
+    cache.collectDue(std::chrono::steady_clock::now() + std::chrono::seconds(40));
+    EXPECT_EQ(cache.stats().entries, before.entries - 1);
+    EXPECT_LT(cache.stats().bytes, before.bytes);
+    EXPECT_FALSE(cache.acquire(hash));
+    EXPECT_EQ(cache.stats().unused, 0u);
+
+    // another mesh under the same id is picked by its own triangles
+    ASSERT_TRUE(scene.recreateEntity(entity));
+    addSphere(entity, 2.0f);
+    const PickCache::EntryPtr newTree = scene.getPickBvh().meshEntry(entity);
+    ASSERT_TRUE(cache.wait(newTree));
+    EXPECT_NE(newTree->hash, hash);
+    const MeshRaycastHit hit = MeshRaycast::raycast(&scene, Vector3(0, 0, 5), Vector3(0, 0, -1), 10.0f);
+    ASSERT_TRUE(hit.hit);
+    EXPECT_NEAR(hit.distance, 3.0f, 0.02f);
+}
+
+// A closed project or scene: no 30 s wait, a queued build is not made any more
+TEST(PickCache, ClearUnusedDropsEveryTreeWithoutAUser){
+    PickCache& cache = PickCache::get();
+    Scene kept;
+    Primitive keptSphere(&kept);
+    keptSphere.createSphere(1.0f, 52, 40);
+    settleScene(kept);
+    const PickCache::EntryPtr keptTree = kept.getPickBvh().meshEntry(keptSphere.getEntity());
+    ASSERT_TRUE(cache.wait(keptTree));
+    uint64_t queuedHash = 0, builtHash = 0;
+    {
+        Scene closed;
+        Primitive built(&closed);
+        built.createSphere(1.0f, 40, 52);
+        Primitive queued(&closed);
+        queued.createSphere(1.0f, 56, 40);
+        settleScene(closed);
+        const PickCache::EntryPtr builtTree = closed.getPickBvh().meshEntry(built.getEntity());
+        ASSERT_TRUE(cache.wait(builtTree));
+        builtHash = builtTree->hash;
+        BackgroundBlocker blocker;
+        queuedHash = closed.getPickBvh().meshEntry(queued.getEntity())->hash;
+    }
+    ASSERT_GE(cache.stats().unused, 2u);
+    Engine::clearUnusedPools();
+    EXPECT_EQ(cache.stats().unused, 0u);
+    EXPECT_FALSE(cache.acquire(builtHash));
+    EXPECT_FALSE(cache.acquire(queuedHash));
+    EXPECT_EQ(cache.acquire(keptTree->hash), keptTree);
+    cache.release(keptTree);
+}
+
 TEST(PickCache, PendingReturnsBoundsAndWaitBuildsInline){
     Scene scene;
     Primitive sphere(&scene);
