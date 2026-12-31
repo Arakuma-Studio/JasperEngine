@@ -656,4 +656,6 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 - **R48:** slower on the phone is `review`, not `revert`: the cycles say otherwise and the clock may have changed.
 - **R48:** `--profile-capture` starts with the input script instead of the first frame, so each run times the same
   frames, and a capture has the render scale. Runs at different scales are not compared.
-- **R53:** those two and the arguments file are runtime code, in Development players only.
+- **R48:** on Android the profiler and `--log-level` never saw the launch options, so nothing was captured there. A
+  Development Build hands them over now.
+- **R53:** those three and the arguments file are runtime code, in Development players only.

@@ -565,6 +565,13 @@ NativeEngine::NativeEngine(struct android_app *app) {
         else if (!problem.empty())
             __android_log_print(ANDROID_LOG_ERROR, "JasperEngine", "Launch arguments ignored: %s", problem.c_str());
     }
+    // the ones the engine reads by itself, as a desktop's main hands them over (--profile, --profile-capture, --log-level): a
+    // Development Build's alone, and without the console's token below
+    std::vector<std::string> engineArgs;
+    if constexpr (jasperengine::player::LAUNCH_ARGS_FILE_READ) {
+        engineArgs = launchArgs;
+        engineArgs.insert(engineArgs.begin(), "game");
+    }
 #if JASPERENGINE_REMOTE_CONSOLE
     // the remote console's token: a file the editor's Build And Run wrote into this app's own
     // files folder with run-as (only this app's user can read it; never a system property, which
@@ -593,7 +600,9 @@ NativeEngine::NativeEngine(struct android_app *app) {
     }
 
     // (the project starts in gameLoop, once the UI thread no longer waits for this one)
-    jasperengine::Engine::systemInit(0, nullptr, system, false);
+    std::vector<char*> engineArgv;
+    for (std::string& arg : engineArgs) engineArgv.push_back(arg.data());
+    jasperengine::Engine::systemInit((int)engineArgv.size(), engineArgv.data(), system, false);
 }
 
 NativeEngine::~NativeEngine() {

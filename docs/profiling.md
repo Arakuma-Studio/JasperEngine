@@ -332,7 +332,8 @@ python3 tools/perf/mesh_bench.py --editor <jasperengine-editor> --project /tmp/m
 
 In a Development player, `--profile-capture <file>` with an input script starts with the script's first frame,
 so two runs of one recording capture the same frames; the capture's `Render scale` monitor is there while
-Dynamic Resolution runs.
+Dynamic Resolution runs. On Android, a Development Build takes `--profile`, `--profile-capture` and `--log-level`
+from its launch options too (`run_build` `args`); write the capture under `/data/data/<package>/files/`.
 
 ## Replaying a recording as a benchmark
 
