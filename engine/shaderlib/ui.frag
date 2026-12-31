@@ -46,6 +46,13 @@ out vec4 g_finalColor;
 #if defined(HAS_FOG) || defined(USE_POST_COLOR)
     #include "includes/output.glsl"
 #endif
+// an image whose colour nothing reads or changes while it is linear: the texture is tinted
+// display-encoded, without its decode
+#if defined(HAS_TEXTURE) && !defined(HAS_FONTATLAS_TEXTURE) && !defined(HAS_FONTATLAS_SDF) && \
+    !defined(HAS_FOG) && !defined(USE_POST_COLOR)
+    #define UNLIT_ENCODED_TINT
+    #include "includes/srgb_tint.glsl"
+#endif
 
 vec4 getVertexColor(){
    vec4 color = vec4(1.0, 1.0, 1.0, 1.0);
@@ -117,13 +124,17 @@ vec4 getSdfColor(){
 #endif
 
 void main() {  
-    #ifdef HAS_FONTATLAS_SDF
+    #if defined(UNLIT_ENCODED_TINT)
+        vec4 color = tintToSRGB(texture(sampler2D(u_uiTexture, u_ui_smp), v_uv1), uiParams.color * getVertexColor());
+    #elif defined(HAS_FONTATLAS_SDF)
         vec4 color = getSdfColor();
     #else
         vec4 color = getBaseColor();
     #endif
 
-    #if defined(HAS_FOG) || defined(USE_POST_COLOR)
+    #if defined(UNLIT_ENCODED_TINT)
+        g_finalColor = color;
+    #elif defined(HAS_FOG) || defined(USE_POST_COLOR)
         // as the built-in Unlit takes them: the fog mixed in, then the display encoding of the
         // draw's blend (postColorEncodeBlended reads it from the pass block of that blend)
         color.rgb = applyFog(color.rgb);
