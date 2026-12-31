@@ -172,6 +172,38 @@ TEST(PickCache, ADeletedMeshLeavesNoTree){
     EXPECT_NEAR(hit.distance, 3.0f, 0.02f);
 }
 
+// A mesh replaced again and again (a model reimported while it is open) leaves no tree behind, with
+// no pick in between: the editor binds the new geometry as it loads
+TEST(PickCache, AReplacedMeshLeavesNoTree){
+    PickCache& cache = PickCache::get();
+    Scene scene;
+    Primitive sphere(&scene);
+    sphere.createSphere(1.0f, 60, 44);
+    settleScene(scene);
+    SceneBvh& bvh = scene.getPickBvh();
+    bvh.setPrepareOnLoad(true);
+    bvh.processPrepareQueue();
+    ASSERT_TRUE(cache.wait(bvh.meshEntry(sphere.getEntity(), false)));
+    cache.clearUnused();
+    const size_t entries = cache.stats().entries;
+
+    for (int i = 1; i <= 3; i++){
+        sphere.createSphere(1.0f + (float)i, 60, 44);
+        settleScene(scene);
+        bvh.markDirty(sphere.getEntity());
+        bvh.processPrepareQueue();
+        const PickCache::EntryPtr tree = bvh.meshEntry(sphere.getEntity(), false);
+        ASSERT_TRUE(cache.wait(tree));
+        EXPECT_EQ(cache.stats().unused, 1u) << "replacement " << i;
+        cache.collectDue(std::chrono::steady_clock::now() + std::chrono::seconds(40 * i));
+        EXPECT_EQ(cache.stats().entries, entries) << "replacement " << i;
+        EXPECT_EQ(cache.stats().unused, 0u) << "replacement " << i;
+    }
+    const MeshRaycastHit hit = MeshRaycast::raycast(&scene, Vector3(0, 0, 9), Vector3(0, 0, -1), 10.0f);
+    ASSERT_TRUE(hit.hit);
+    EXPECT_NEAR(hit.distance, 5.0f, 0.03f);
+}
+
 // A closed project or scene: no 30 s wait, a queued build is not made any more
 TEST(PickCache, ClearUnusedDropsEveryTreeWithoutAUser){
     PickCache& cache = PickCache::get();
