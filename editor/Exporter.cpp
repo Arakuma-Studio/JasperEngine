@@ -1833,9 +1833,8 @@ void editor::Exporter::waitForDrawnScenes() {
             return;
         }
         if (std::chrono::steady_clock::now() > deadline) {
-            Out::warning("Scene '%s' was still loading after 60 s (%s): this build's shaders for it are what its content names "
-                         "and what it had loaded. Build again once the Scene view shows it whole.",
-                         loading.first.c_str(), loading.second.c_str());
+            warn("W-SCENE-STILL-LOADING", "Scene '" + loading.first + "' was still loading after 60 s (" + loading.second +
+                 "): this build's shaders for it are what its content names and what it had loaded. Build again once the Scene view shows it whole.");
             return;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
@@ -1905,7 +1904,7 @@ bool editor::Exporter::filteredShaderWarmup(std::string& list) {
     std::string error = "cannot read " + path.string();
     if (!assetio::readFile(path, text) ||
         !ShaderWarmup::filterString(text, std::vector<ShaderKey>(config.selectedShaderKeys.begin(), config.selectedShaderKeys.end()), list, &error)) {
-        Out::warning("Shader warm-up list not exported: %s", error.c_str());
+        warn("W-SHADER-WARMUP", "Shader warm-up list not exported: " + error);
         return false;
     }
     return true;
@@ -3134,18 +3133,6 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 temporarilyLoaded.push_back(sceneProject.id);
             }
 
-            // A scene that did not load (or that the project only knows by name) is not in this
-            // build as it is now: what it needs comes from its last known list
-            for (const auto& sceneProject : scenes) {
-                if (!sceneProject.filepath.empty() && !sceneProject.scene) {
-                    Out::warning("Scene '%s' (%s) cannot be read: this build uses what it last knew of it, and its shaders may be incomplete.",
-                                 sceneProject.name.c_str(), sceneProject.filepath.generic_string().c_str());
-                }
-            }
-            for (const auto& [position, path] : project->getUnresolvedScenes()) {
-                Out::warning("Scene %s is in the project and cannot be read: it is not in this build.", path.generic_string().c_str());
-            }
-
             // Every FBX model needs its current import before the cook describes it
             imported = imported && project->models().prepareFbxModelsForExport(importError);
 
@@ -3168,10 +3155,11 @@ bool editor::Exporter::loadAndCookAllScenes() {
                                             ") has unsaved changes; it ships as it is in the editor, and its file stays as it was.");
                 }
                 if (project->isSceneSaveGated(&sceneProject)) {
-                    Out::warning("Scene '%s' did not load completely: this build lacks the %zu value(s) this editor could not read.",
-                                 sceneProject.name.c_str(), sceneProject.loadReport.dropped());
+                    warn("W-SCENE-PARTIAL", "Scene '" + sceneProject.name + "' did not load completely: this build lacks the " +
+                         std::to_string(sceneProject.loadReport.dropped()) + " value(s) this editor could not read.");
                 }
-                project->warnPreservedNotInBuild(sceneProject);
+                const std::string unknownComponents = project->preservedNotInBuild(sceneProject);
+                if (!unknownComponents.empty()) warn("W-UNKNOWN-COMPONENTS", unknownComponents);
                 project->scripts().updateSceneCppScripts(&sceneProject);
                 // the shader lists read these after the closed scenes unload; a save used to refresh them
                 std::set<ShaderKey> shaderKeys;
@@ -3220,6 +3208,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 if (bundleScenes.empty()) bundleScenes.insert(0);
                 shippedScenes = std::move(bundleScenes);
             }
+            if (imported && !leaveOutUnreadableScenes(importError)) imported = false;
             // R12: nothing a shipped scene uses is excluded (a game would miss it at runtime)
             if (imported && !contentFilter.empty()) {
                 project->getAssetIndex().waitUntilReady();
@@ -3312,7 +3301,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             }
 
             // S19 R42, S75 R36: the build's navigation warnings and errors (never blocking)
-            logNavigationPreflight(project);
+            for (const std::string& problem : navigationPreflight(project)) warn("W-NAVIGATION", problem);
 
             // S04: the references of the build (its scenes, and the prefabs and materials they
             // use) that resolve to no asset, checked by checkMissingAssets()
@@ -3347,7 +3336,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                         line += "." + referrer.field + ": missing " + std::string(assetTypeName(group.expected)) + " " +
                                 group.lastPath + (group.guid.isNull() ? std::string() : " (GUID " + group.guid.str() + ")");
                         // (a path a source it does not use may have left behind: said, not a reason to stop)
-                        if (referrer.kind == DepEdgeKind::ComponentFile) Out::warning("%s", line.c_str());
+                        if (referrer.kind == DepEdgeKind::ComponentFile) warn("W-MISSING-ASSET", line);
                         else missingBuildReferences.push_back(line);
                     }
                 }
@@ -3422,7 +3411,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 std::vector<std::string> unreadableVertexColors;
                 const std::vector<std::string> vertexColorProblems =
                     vertexColorExportProblems(*project, config.allowMissingAssets ? &unreadableVertexColors : nullptr);
-                for (const std::string& line : unreadableVertexColors) Out::warning("%s", line.c_str());
+                for (const std::string& line : unreadableVertexColors) warn("W-MISSING-ASSET", line);
                 if (imported && !vertexColorProblems.empty()) {
                     importError = vertexColorProblems.front();
                     imported = false;
@@ -3568,11 +3557,11 @@ void editor::Exporter::checkSoundEventClips() {
         std::string error;
         const std::string name = project->normalizeToAssetsRelative(file).generic_string();
         if (!SoundEventDocument::read(file, def, &error)) {
-            Out::warning("Sound Event %s does not read, so it will not play: %s", name.c_str(), error.c_str());
+            warn("W-SOUND-EVENT", "Sound Event " + name + " does not read, so it will not play: " + error);
             continue;
         }
         for (const std::string& problem : SoundEventDocument::problems(project, def)) {
-            if (problem.find("missing clip") != std::string::npos) Out::warning("Sound Event %s: %s", name.c_str(), problem.c_str());
+            if (problem.find("missing clip") != std::string::npos) warn("W-SOUND-EVENT", "Sound Event " + name + ": " + problem);
         }
     }
 }
@@ -3593,7 +3582,7 @@ bool editor::Exporter::checkHtmlUIReferences() {
     const bool ok = checkHtmlUIReferences(project->getProjectPath(), project->getAssetsPath(), documents, errors, warnings);
 
     for (const std::string& warning : warnings) {
-        Out::warning("[HTML UI] %s", warning.c_str());
+        warn("W-HTML-UI", "[HTML UI] " + warning);
     }
     if (ok) {
         return true;
@@ -3670,6 +3659,52 @@ bool editor::Exporter::writeCompiledContent() {
     return writeGameConfig();
 }
 
+// A scene of the build whose file cannot be read. The project lists it and could not load it when it opened (a build
+// from the command line): the build has always gone on without it. The project has it and its file was damaged or
+// deleted since: the build stops, or goes on without it with Allow Missing Assets, as with any other missing asset
+bool editor::Exporter::leaveOutUnreadableScenes(std::string& error) {
+    std::string named;
+    std::vector<uint32_t> unreadable;
+    auto name = [&named](const fs::path& file) { named += (named.empty() ? "" : ", ") + FileUtils::pathToGenericUtf8(file); };
+    for (const SceneProject& scene : project->getScenes()) {
+        if (scene.filepath.empty() || scene.scene || !scene.inBuild || !shipsScene(scene.id)) continue;
+        unreadable.push_back(scene.id);
+        name(scene.filepath);
+    }
+    if (!unreadable.empty() && !config.allowMissingAssets) {
+        error = "Scenes of the build that cannot be read: " + named +
+                ". Restore them or remove them from Scenes In Build, or export without them (Allow Missing Assets).";
+        return false;
+    }
+    // (a Scene List names scenes the project has, and stops the build itself)
+    if (shippedScenes.empty())
+        for (const auto& [position, path] : project->getUnresolvedScenes()) name(path);
+    if (named.empty()) return true;
+    if (!unreadable.empty()) {
+        if (shippedScenes.empty())
+            for (const SceneProject& scene : project->getScenes())
+                if (scene.inBuild) shippedScenes.insert(scene.id);
+        for (uint32_t id : unreadable) shippedScenes.erase(id);
+    }
+    // (an empty set would mean every scene; a project that opened without any has an empty new scene, which is no game)
+    const std::vector<SceneProject>& scenes = project->getScenes();
+    const bool anyLeft = (unreadable.empty() || !shippedScenes.empty()) &&
+            (bundleCook || std::any_of(scenes.begin(), scenes.end(), [this](const SceneProject& scene) {
+                return scene.scene && scene.inBuild && shipsScene(scene.id) && (!scene.filepath.empty() || scene.isModified);
+            }));
+    if (!anyLeft) {
+        error = "No scene of the build can be read: " + named + ". Restore one, or add another to Scenes In Build.";
+        return false;
+    }
+    std::string line = "The build is without the scenes that cannot be read: " + named + ".";
+    const uint32_t chosen = chosenStartScene();
+    const uint32_t start = shippedStartScene();
+    if (const SceneProject* first = project->getScene(start); first && chosen != 0 && start != chosen && !bundleCook)
+        line += " The start scene is not in the build: the game starts with \"" + first->name + "\".";
+    warn("W-SCENE-UNREADABLE", line);
+    return true;
+}
+
 bool editor::Exporter::checkMissingAssets() {
     if (missingBuildReferences.empty()) {
         return true;
@@ -3679,11 +3714,7 @@ bool editor::Exporter::checkMissingAssets() {
         if (config.allowMissingAssets) Out::warning("%s", line.c_str());
         else Out::error("%s", line.c_str());
     }
-    if (config.allowMissingAssets) {
-        Out::warning("Exporting with %zu missing asset reference(s) (Allow Missing Assets)", missingBuildReferences.size());
-        return true;
-    }
-    // the first ones in the error itself: what an agent or a CI log reads of a failed export
+    // the first ones in the message itself: what an agent or a CI log reads of the export
     constexpr size_t shownReferences = 5;
     std::string listed;
     for (size_t i = 0; i < missingBuildReferences.size() && i < shownReferences; i++) {
@@ -3691,6 +3722,11 @@ bool editor::Exporter::checkMissingAssets() {
     }
     if (missingBuildReferences.size() > shownReferences) {
         listed += "\n  (" + std::to_string(missingBuildReferences.size() - shownReferences) + " more)";
+    }
+    if (config.allowMissingAssets) {
+        warn("W-MISSING-ASSET", std::to_string(missingBuildReferences.size()) + " reference(s) of the build point at missing assets, and the "
+             "game runs without them (Allow Missing Assets; listed in the Console, and in Window > Assets > Missing Assets)." + listed);
+        return true;
     }
     setError(std::to_string(missingBuildReferences.size()) + " reference(s) of the build point at missing assets "
              "(listed in the Console, and in Window > Assets > Missing Assets). Fix them, or export anyway." + listed);
@@ -3750,21 +3786,21 @@ bool editor::Exporter::writeDataAssetIndex() {
     for (const auto& [name, info] : index.classes) {
         const fs::path module = project->getLuaPath() / FileUtils::pathFromUtf8(info.module);
         if (!info.assets.empty() && EditorScripts::isEditorOnlyScript(module, project->getProjectPath())) {
-            Out::warning("Data class %s (%s) is an editor script and does not ship: its %zu Data Asset(s) will not load in the game",
-                         name.c_str(), info.module.c_str(), info.assets.size());
+            warn("W-DATA-ASSET", "Data class " + name + " (" + info.module + ") is an editor script and does not ship: its " +
+                 std::to_string(info.assets.size()) + " Data Asset(s) will not load in the game");
         }
     }
     project->getAssetDatabase().forEachAsset([&](const AssetDatabase::AssetInfo& info) {
         if (info.type != AssetType::DataAsset) return;
         const fs::path file = project->getProjectPath() / FileUtils::pathFromUtf8(info.path);
         if (!project->isInsideAssetsPath(file)) {
-            Out::warning("Data Asset %s is outside the assets folder and does not ship", info.path.c_str());
+            warn("W-DATA-ASSET", "Data Asset " + info.path + " is outside the assets folder and does not ship");
             return;
         }
         const std::string className = DataAssets::classOfFile(file);
         if (!index.classes.count(className)) {
-            Out::warning("Data Asset %s names the class '%s', which no Lua module marked ---@dataasset declares: it will not load in the game",
-                         info.path.c_str(), className.c_str());
+            warn("W-DATA-ASSET", "Data Asset " + info.path + " names the class '" + className +
+                 "', which no Lua module marked ---@dataasset declares: it will not load in the game");
         }
     });
     // a project without data classes ships nothing (the game reads no index as none known)
@@ -3792,8 +3828,8 @@ bool editor::Exporter::writeResolvedDataAsset(const fs::path& source, const fs::
         const AssetDatabase::Resolution found = project->getAssetDatabase().resolve(Guid::parse(value["guid"].get<std::string>()), std::string(),
                                                                                     AssetType::Unknown, false);
         if (!found.found()) {
-            Out::warning("%s: %s resolves to no asset; it ships with its path", FileUtils::pathToGenericUtf8(source).c_str(),
-                         value["guid"].get<std::string>().c_str());
+            warn("W-MISSING-ASSET", FileUtils::pathToGenericUtf8(source) + ": " + value["guid"].get<std::string>() +
+                 " resolves to no asset; it ships with its path");
             return;
         }
         value["path"] = project->projectPathToAssetHint(found.path, found.type == AssetType::Prefab ? AssetPathBase::Project : AssetTypes::info(found.type).base);
@@ -3804,7 +3840,7 @@ bool editor::Exporter::writeResolvedDataAsset(const fs::path& source, const fs::
     options.skipIfUnchanged = true;     // a re-export keeps the build cache's file time
     const io::WriteResult written = io::writeFileAtomic(destination, std::string_view(bytes), options);
     if (!written.ok()) {
-        Out::warning("%s ships as it is: %s", FileUtils::pathToGenericUtf8(source).c_str(), written.message.c_str());
+        warn("W-ASSET-UNCOOKED", FileUtils::pathToGenericUtf8(source) + " ships as it is: " + written.message);
         return false;
     }
     return true;
@@ -3845,9 +3881,9 @@ bool editor::Exporter::prepareTitleArt() {
         }
         setDetail("Title Art: rebaking stale outputs");
     }
-    for (const std::string& line : titleLanguages.warnings) Out::warning("%s", line.c_str());
+    for (const std::string& line : titleLanguages.warnings) warn("W-TITLE-ART", line);
     for (const std::string& line : prepared.rebaked) Out::info("Rebaked Title Art %s", line.c_str());
-    for (const std::string& line : prepared.warnings) Out::warning("%s", line.c_str());
+    for (const std::string& line : prepared.warnings) warn("W-TITLE-ART", line);
     if (!prepared.ok) {
         setError(prepared.error);
         return false;
@@ -3930,13 +3966,13 @@ bool editor::Exporter::writeTitleArtRuntime() {
     // the cubes on this worker: seconds of CPU a face size of 1024 takes
     finishTitleArt3DCook(cook3D, cooked3D);
     for (const std::string& line : fonts.shipped) Out::info("Title Art font %s", line.c_str());
-    for (const std::string& line : fonts.warnings) Out::warning("%s", line.c_str());
+    for (const std::string& line : fonts.warnings) warn("W-TITLE-ART", line);
     if (!fonts.ok) {
         setError(fonts.error);
         return false;
     }
     for (const std::string& file : prebaked.written) Out::info("Prebaked Title Art %s", file.c_str());
-    for (const std::string& line : prebaked.warnings) Out::warning("%s", line.c_str());
+    for (const std::string& line : prebaked.warnings) warn("W-TITLE-ART", line);
     if (!prebaked.ok) {
         setError(prebaked.error);
         return false;
@@ -3948,7 +3984,7 @@ bool editor::Exporter::writeTitleArtRuntime() {
     if (cooked3D.meshes || cooked3D.environments) {
         Out::info("Title Art 3D: %zu cooked meshes, %zu environment cubes (%zu KiB)", cooked3D.meshes, cooked3D.environments, cooked3D.bytes / 1024);
     }
-    for (const std::string& line : cooked3D.warnings) Out::warning("%s", line.c_str());
+    for (const std::string& line : cooked3D.warnings) warn("W-TITLE-ART", line);
     if (!cooked3D.ok) {
         setError(cooked3D.error);
         return false;
@@ -4937,8 +4973,8 @@ void editor::Exporter::walkTree(const fs::path& root, const TreeVisitor& visit, 
             // earlier export
             if (isDirectory && !real.empty() && !realOutput.empty() && safewrite::isAtOrBelow(real, realOutput)) {
                 if (leftOutLinks.insert(branch.back() / name).second) {
-                    Out::warning("The folder \"%s\" is left out of the export: it is the export's own folder",
-                                 FileUtils::pathToGenericUtf8(relPath).c_str());
+                    warn("W-EXPORT-FOLDER-SKIPPED", "The folder \"" + FileUtils::pathToGenericUtf8(relPath) +
+                         "\" is left out of the export: it is the export's own folder");
                 }
                 continue;
             }
@@ -4954,15 +4990,17 @@ void editor::Exporter::walkTree(const fs::path& root, const TreeVisitor& visit, 
                 const bool holdsItself = std::any_of(branch.begin(), branch.end(), [&](const fs::path& folder) { return safewrite::isAtOrBelow(folder, real); });
                 if (holdsItself) {
                     if (leftOutLinks.insert(branch.back() / name).second) {
-                        Out::warning("The linked folder \"%s\" is left out of the export: it leads to %s, which holds it, so it would hold itself",
-                                     FileUtils::pathToGenericUtf8(relPath).c_str(), FileUtils::pathToGenericUtf8(real).c_str());
+                        warn("W-LINKED-FOLDER", "The linked folder \"" + FileUtils::pathToGenericUtf8(relPath) +
+                             "\" is left out of the export: it leads to " + FileUtils::pathToGenericUtf8(real) +
+                             ", which holds it, so it would hold itself");
                     }
                     continue;
                 }
                 if (++treeLinksEntered > MAX_LINKS_ENTERED) {
                     if (leftOutLinks.insert(branch.back() / name).second) {
-                        Out::warning("The linked folder \"%s\" is left out of the export: the project's links lead to more than %zu folders",
-                                     FileUtils::pathToGenericUtf8(relPath).c_str(), MAX_LINKS_ENTERED);
+                        warn("W-LINKED-FOLDER", "The linked folder \"" + FileUtils::pathToGenericUtf8(relPath) +
+                             "\" is left out of the export: the project's links lead to more than " + std::to_string(MAX_LINKS_ENTERED) +
+                             " folders");
                     }
                     continue;
                 }
@@ -5194,7 +5232,7 @@ bool editor::Exporter::copyAssets() {
                 setError("Cannot export " + relPath.generic_string() + ": " + why);
                 return stop();
             }
-            for (const std::string& warning : report.warnings) Out::warning("%s: %s", relPath.generic_string().c_str(), warning.c_str());
+            for (const std::string& warning : report.warnings) warn("W-TERRAIN-WORLD", relPath.generic_string() + ": " + warning);
             for (const std::string& limit : report.webLimits)
                 warn("W-TERRAIN-WORLD-WEB-LIMIT", relPath.generic_string() + ": " + limit + ". This build goes on; the compiled web build refuses such a world.");
             return TreeStep::Skip;
@@ -5229,8 +5267,8 @@ bool editor::Exporter::copyAssets() {
                 names += (names.empty() ? "" : ", ") + (lightName.empty() ? "entity " + std::to_string(light) : lightName);
             }
             if (!withoutData.empty()) {
-                Out::warning("%s: %zu light(s) are not baked now and ship without baked data (they draw as Realtime lights): %s",
-                             relPath.generic_string().c_str(), withoutData.size(), names.c_str());
+                warn("W-LIGHT-NOT-BAKED", relPath.generic_string() + ": " + std::to_string(withoutData.size()) +
+                     " light(s) are not baked now and ship without baked data (they draw as Realtime lights): " + names);
             }
             std::error_code sizeError;
             cookedLightBakeSizes["assets/" + relPath.generic_string()] = {relPath.generic_string(), (uint64_t)entry.file_size(sizeError)};
@@ -5269,8 +5307,8 @@ bool editor::Exporter::copyAssets() {
         // Scripts stay in the lua tree; anything else stays here.
         if (luaExportedPaths.count(relPath.lexically_normal())) {
             if (isLuaSourceFile(relPath)) {
-                Out::warning("Asset \"%s\" is left out of the export: the Lua script at the same path takes it",
-                             relPath.generic_string().c_str());
+                warn("W-SAME-PATH", "Asset \"" + relPath.generic_string() +
+                     "\" is left out of the export: the Lua script at the same path takes it");
                 return TreeStep::Skip;
             }
             fs::remove(getExportProjectRoot() / "lua" / relPath, ec);
@@ -5278,8 +5316,8 @@ bool editor::Exporter::copyAssets() {
                 setError("Failed to remove " + relPath.generic_string() + " from the exported lua directory: " + ec.message());
                 return stop();
             }
-            Out::warning("\"%s\" exists in both the Lua and assets directories; only the asset is exported",
-                         relPath.generic_string().c_str());
+            warn("W-SAME-PATH", "\"" + relPath.generic_string() +
+                 "\" exists in both the Lua and assets directories; only the asset is exported");
         }
 
         fs::path destPath = assetsDst / relPath;
@@ -5325,7 +5363,7 @@ bool editor::Exporter::copyAssets() {
         if (Util::isDialogueFile(entry.path().string())) {
             std::string why;
             if (cookDialogue(entry.path(), destPath, relPath.generic_string(), why)) return TreeStep::Skip;
-            Out::warning("%s ships uncooked: %s", relPath.generic_string().c_str(), why.c_str());
+            warn("W-ASSET-UNCOOKED", relPath.generic_string() + " ships uncooked: " + why);
         }
 
         // A bitmap font ships cooked (S51 R34): <name>.jfont next to where it was, which the game
@@ -5342,7 +5380,9 @@ bool editor::Exporter::copyAssets() {
         if (Util::isDataAssetFile(relPath.generic_string()) && writeResolvedDataAsset(entry.path(), destPath)) return TreeStep::Skip;
 
         // a web font ships decoded, at its own path: the stylesheets' url() still name it
-        if (shipWebFontDecoded(entry.path(), destPath)) return TreeStep::Skip;
+        std::string undecoded;
+        if (shipWebFontDecoded(entry.path(), destPath, &undecoded)) return TreeStep::Skip;
+        if (!undecoded.empty()) warn("W-FONT-UNDECODED", undecoded);
 
         // a PNG ships without the editor's own chunks (the sprite normals recipe and paint layer,
         // the texture synthesis recipe: jasper.* text chunks a game never reads); losslessly, the
@@ -5366,7 +5406,7 @@ bool editor::Exporter::cookColorLut(const fs::path& source, const fs::path& dest
     std::string error;
     std::vector<uint8_t> bytes;
     if (!in || !parseCubeLut(text.str(), lut, error) || !writeJlut(lut, bytes)) {
-        Out::warning("%s ships uncooked: %s", source.filename().string().c_str(), error.empty() ? "it could not be read" : error.c_str());
+        warn("W-ASSET-UNCOOKED", source.filename().string() + " ships uncooked: " + (error.empty() ? "it could not be read" : error.c_str()));
         return false;
     }
     fs::path cooked = destination;
@@ -5375,7 +5415,7 @@ bool editor::Exporter::cookColorLut(const fs::path& source, const fs::path& dest
     options.skipIfUnchanged = true;     // a re-export keeps the build cache's file time
     const io::WriteResult written = io::writeFileAtomic(cooked, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), options);
     if (!written.ok()) {
-        Out::warning("%s ships uncooked: %s", source.filename().string().c_str(), written.message.c_str());
+        warn("W-ASSET-UNCOOKED", source.filename().string() + " ships uncooked: " + written.message);
         return false;
     }
     // a .cube left from an earlier export would shadow nothing (the game prefers the .jlut), but
@@ -5415,8 +5455,8 @@ bool editor::Exporter::cookBitmapFont(const fs::path& relPath, const fs::path& d
     ::jasperengine::pixelart::BitmapFontReport report;
     std::shared_ptr<::jasperengine::pixelart::BitmapFont> font = ::jasperengine::pixelart::BitmapFont::load(relPath.generic_string(), &report);
     if (!font) {
-        Out::warning("%s ships uncooked: %s", relPath.generic_string().c_str(),
-                     report.errors.empty() ? "it does not load" : report.errors[0].message.c_str());
+        warn("W-ASSET-UNCOOKED", relPath.generic_string() + " ships uncooked: " +
+             (report.errors.empty() ? "it does not load" : report.errors[0].message.c_str()));
         return false;
     }
     const std::vector<uint8_t> bytes = font->toCooked();
@@ -5426,7 +5466,7 @@ bool editor::Exporter::cookBitmapFont(const fs::path& relPath, const fs::path& d
     options.skipIfUnchanged = true;
     const io::WriteResult written = io::writeFileAtomic(cooked, std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), options);
     if (!written.ok()) {
-        Out::warning("%s ships uncooked: %s", relPath.generic_string().c_str(), written.message.c_str());
+        warn("W-ASSET-UNCOOKED", relPath.generic_string() + " ships uncooked: " + written.message);
         return false;
     }
     std::error_code ec;
@@ -5453,8 +5493,8 @@ bool editor::Exporter::writeResolvedTileset(const fs::path& source, const fs::pa
         if (found.found()) {
             tilesetSource.asset.path = project->projectPathToAssetHint(found.path, AssetPathBase::Assets);
         } else {
-            Out::warning("%s: source %d (%s) resolves to no asset; it ships with its path", FileUtils::pathToGenericUtf8(source).c_str(), tilesetSource.id,
-                         tilesetSource.asset.path.c_str());
+            warn("W-MISSING-ASSET", FileUtils::pathToGenericUtf8(source) + ": source " + std::to_string(tilesetSource.id) + " (" +
+                 tilesetSource.asset.path + ") resolves to no asset; it ships with its path");
         }
         tilesetSource.asset.guid = Guid();
     }
@@ -5463,7 +5503,7 @@ bool editor::Exporter::writeResolvedTileset(const fs::path& source, const fs::pa
     options.skipIfUnchanged = true;     // a re-export keeps the build cache's file time
     const io::WriteResult written = io::writeFileAtomic(destination, std::string_view(bytes), options);
     if (!written.ok()) {
-        Out::warning("%s ships as it is: %s", FileUtils::pathToGenericUtf8(source).c_str(), written.message.c_str());
+        warn("W-ASSET-UNCOOKED", FileUtils::pathToGenericUtf8(source) + " ships as it is: " + written.message);
         return false;
     }
     return true;
@@ -5482,8 +5522,8 @@ bool editor::Exporter::writeResolvedTileRules(const fs::path& source, const fs::
         if (found.found()) {
             layer.tileset.path = project->projectPathToAssetHint(found.path, AssetPathBase::Assets);
         } else {
-            Out::warning("%s: rule layer %s's tileset (%s) resolves to no asset; it ships with its path", FileUtils::pathToGenericUtf8(source).c_str(),
-                         layer.name.c_str(), layer.tileset.path.c_str());
+            warn("W-MISSING-ASSET", FileUtils::pathToGenericUtf8(source) + ": rule layer " + layer.name + "'s tileset (" +
+                 layer.tileset.path + ") resolves to no asset; it ships with its path");
         }
         layer.tileset.guid = Guid();
     }
@@ -5492,7 +5532,7 @@ bool editor::Exporter::writeResolvedTileRules(const fs::path& source, const fs::
     options.skipIfUnchanged = true;     // a re-export keeps the build cache's file time
     const io::WriteResult written = io::writeFileAtomic(destination, std::string_view(bytes), options);
     if (!written.ok()) {
-        Out::warning("%s ships as it is: %s", FileUtils::pathToGenericUtf8(source).c_str(), written.message.c_str());
+        warn("W-ASSET-UNCOOKED", FileUtils::pathToGenericUtf8(source) + " ships as it is: " + written.message);
         return false;
     }
     return true;
@@ -5526,13 +5566,14 @@ bool editor::Exporter::copyPngWithoutEditorChunks(const fs::path& source, const 
     return true;
 }
 
-bool editor::Exporter::shipWebFontDecoded(const fs::path& source, const fs::path& destination) {
+bool editor::Exporter::shipWebFontDecoded(const fs::path& source, const fs::path& destination, std::string* problem) {
     if (!titlefonts::isWebFontFileName(FileUtils::pathToUtf8(source.filename()))) return false;
-    std::string text;
-    if (!assetio::readFile(source, text)) {
-        Out::warning("%s ships undecoded, so the game cannot load it: it could not be read", FileUtils::pathToGenericUtf8(source).c_str());
+    auto undecoded = [&](const std::string& why) {
+        if (problem) *problem = FileUtils::pathToGenericUtf8(source) + " ships undecoded, so the game cannot load it: " + why;
         return false;
-    }
+    };
+    std::string text;
+    if (!assetio::readFile(source, text)) return undecoded("it could not be read");
     const uint8_t* bytes = reinterpret_cast<const uint8_t*>(text.data());
     const titlefonts::FontFileFormat format = titlefonts::sniffFontFormat(bytes, text.size());
     // a plain font named .woff loads as it is
@@ -5547,8 +5588,7 @@ bool editor::Exporter::shipWebFontDecoded(const fs::path& source, const fs::path
         if (written.ok()) return true;
         why = written.message;
     }
-    Out::warning("%s ships undecoded, so the game cannot load it: %s", FileUtils::pathToGenericUtf8(source).c_str(), why.c_str());
-    return false;
+    return undecoded(why);
 }
 
 bool editor::Exporter::cookDialogue(const fs::path& source, const fs::path& destination, const std::string& assetPath, std::string& error) {
@@ -5703,7 +5743,7 @@ void editor::Exporter::warnLeftOutReferences(const fs::path& shippedAssets) {
     try {
         collectedFuture.get();
     } catch (const std::exception& e) {
-        Out::warning("Asset Stripping: what the build names and leaves out was not checked: %s", e.what());
+        warn("W-NOT-CHECKED", "Asset Stripping: what the build names and leaves out was not checked: " + std::string(e.what()));
         return;
     }
     if (leftOut.empty()) return;
@@ -5754,7 +5794,7 @@ void editor::Exporter::warnAssetNameSpelling() {
     try {
         lookedFuture.get();
     } catch (const std::exception& e) {
-        Out::warning("The letter case of the asset names was not checked: %s", e.what());
+        warn("W-NOT-CHECKED", "The letter case of the asset names was not checked: " + std::string(e.what()));
         return;
     }
     constexpr size_t shown = 20;
@@ -5989,7 +6029,7 @@ bool editor::Exporter::copyCppScripts() {
     for (const fs::path& scriptDir : project->scripts().getBuildScriptDirs()) {
         const fs::path relDir = scriptDirRelativePath(scriptDir);
         if (relDir.empty()) {
-            Out::warning("Script directory outside the project is not exported: %s", scriptDir.generic_string().c_str());
+            warn("W-SCRIPT-FOLDER", "Script directory outside the project is not exported: " + scriptDir.generic_string());
             continue;
         }
 
@@ -6055,7 +6095,7 @@ namespace {
     // skips is left out (NativePlugins::isSkippedEntry: a .meta in an Android res/ folder fails the
     // resource compile, a .DS_Store or .meta in a framework breaks its signature's seal); unchanged
     // files keep their time; what `src` no longer has goes
-    bool mirrorNoFollow(const fs::path& root, const fs::path& src, const fs::path& dst, std::string& error) {
+    bool mirrorNoFollow(const fs::path& root, const fs::path& src, const fs::path& dst, std::vector<std::string>& leftOut, std::string& error) {
         std::error_code ec;
         const fs::file_status dstStatus = fs::symlink_status(dst, ec);
         if (fs::exists(dstStatus) && !fs::is_directory(dstStatus)) removeAllNoFollow(dst, ec);
@@ -6076,8 +6116,7 @@ namespace {
                 const fs::path resolved = (target.is_absolute() ? target : from.parent_path() / target).lexically_normal();
                 const fs::path inside = resolved.lexically_relative(root.lexically_normal());
                 if (ec || inside.empty() || *inside.begin() == ".." || !fs::exists(resolved, ec)) {
-                    editor::Out::warning("Native plugins: %s is a link out of plugins/native (or to nothing); it is not exported",
-                                         genericUtf8Path(from).c_str());
+                    leftOut.push_back("Native plugins: " + genericUtf8Path(from) + " is a link out of plugins/native (or to nothing); it is not exported");
                     names.erase(from.filename());
                     continue;
                 }
@@ -6090,7 +6129,7 @@ namespace {
                 if (!linkError) continue;
                 // no links here (Windows without the privilege): the target's content
                 if (fs::is_directory(resolved, ec)) {
-                    if (!mirrorNoFollow(root, resolved, to, error)) return false;
+                    if (!mirrorNoFollow(root, resolved, to, leftOut, error)) return false;
                 } else {
                     std::error_code copyError;
                     fs::copy_file(resolved, to, fs::copy_options::overwrite_existing, copyError);
@@ -6102,7 +6141,7 @@ namespace {
                 continue;
             }
             if (fs::is_directory(status)) {
-                if (!mirrorNoFollow(root, from, to, error)) return false;
+                if (!mirrorNoFollow(root, from, to, leftOut, error)) return false;
             } else if (fs::is_regular_file(status)) {
                 std::error_code copyError;
                 const fs::file_status old = fs::symlink_status(to, copyError);
@@ -6166,10 +6205,12 @@ bool editor::Exporter::copyNativePluginFolders(const fs::path& destination, cons
             const fs::path platformTo = to / platform;
             if (fs::is_directory(fs::symlink_status(platformFrom, ec))) {
                 std::string error;
-                if (!mirrorNoFollow(source, platformFrom, platformTo, error)) {
+                std::vector<std::string> leftOut;
+                if (!mirrorNoFollow(source, platformFrom, platformTo, leftOut, error)) {
                     setError("Failed to copy the native plugins of " + folder + "/" + platform + ": " + error);
                     return false;
                 }
+                for (const std::string& line : leftOut) warn("W-NATIVE-PLUGINS", line);
             } else if (fs::exists(fs::symlink_status(platformTo, ec))) {
                 removeAllNoFollow(platformTo, ec);
             }
@@ -6181,10 +6222,12 @@ bool editor::Exporter::copyNativePluginFolders(const fs::path& destination, cons
         // a real folder only (a link to one is not followed)
         if (fs::is_directory(fs::symlink_status(from, ec))) {
             std::string error;
-            if (!mirrorNoFollow(source, from, to, error)) {
+            std::vector<std::string> leftOut;
+            if (!mirrorNoFollow(source, from, to, leftOut, error)) {
                 setError("Failed to copy the native plugins of " + platform + ": " + error);
                 return false;
             }
+            for (const std::string& line : leftOut) warn("W-NATIVE-PLUGINS", line);
         } else if (fs::exists(fs::symlink_status(to, ec))) {
             // an earlier export's: the project no longer has them
             removeAllNoFollow(to, ec);
@@ -6217,7 +6260,9 @@ bool editor::Exporter::copyMacosNativeSdks(const fs::path& projectRoot, const fs
         const fs::path to = (sdk.embedded ? frameworks : destination) / from.filename();
         (sdk.embedded ? embedded : resources).insert(from.filename());
         if (fs::is_directory(from, ec)) {
-            if (!mirrorNoFollow(scan.root, from, to, error)) return false;
+            std::vector<std::string> leftOut;
+            if (!mirrorNoFollow(scan.root, from, to, leftOut, error)) return false;
+            for (const std::string& line : leftOut) Out::warning("%s", line.c_str());
         } else {
             // an .xcframework's dynamic library that is a file
             fs::create_directories(to.parent_path(), ec);
@@ -6934,7 +6979,8 @@ std::string editor::Exporter::videoUrlScene(const Project& project) {
 
 std::vector<std::string> editor::Exporter::androidManifestPermissions(const Project& project, const AndroidProjectSettings& android,
                                                                       bool development, const fs::path& codeRoot,
-                                                                      const std::vector<fs::path>& codeDirs, bool report) {
+                                                                      const std::vector<fs::path>& codeDirs, bool report,
+                                                                      std::string* undeclaredInternet) {
     // INTERNET: Internet Access "require", the permission ticked, or a network client in the shipped code
     // (Lua, HTML UI Lua, C++ scripts)
     bool internet = android.permissions.count("internet") > 0 || android.internetAccess == AndroidInternetAccess::Require;
@@ -6963,13 +7009,13 @@ std::vector<std::string> editor::Exporter::androidManifestPermissions(const Proj
             // a script setting a Video Player's url, or an HTML <video> of an http(s) URL
             internet = true;
             if (report) Out::info("Android: added INTERNET (a video URL may be played from %s)", script.c_str());
-        } else if (report) {
+        } else if (undeclaredInternet) {
             // a native plugin's own networking is invisible to the scan
             std::error_code pluginError;
             if (fs::is_directory(project.getProjectPath() / "plugins" / "native", pluginError)) {
-                Out::warning("project.yaml:1: warning: Android export without the INTERNET permission: no Lua or C++ uses HTTP or sockets, "
-                             "but the project has native plugins (plugins/native). If they use the network, set "
-                             "Project Settings > Android > Internet Access to Require (android.internet_access: require)");
+                *undeclaredInternet = "Android export without the INTERNET permission: no Lua or C++ uses HTTP or sockets, "
+                                      "but the project has native plugins (plugins/native). If they use the network, set "
+                                      "Project Settings > Android > Internet Access to Require (android.internet_access: require)";
             }
         }
     }
@@ -7146,8 +7192,12 @@ bool editor::Exporter::writeAndroidProjectSettings() {
     // what the build packs and compiles, as it is in the export folder (a file an earlier export
     // left there ships too); not the generated sources, which call Http themselves
     const fs::path exportRoot = getExportProjectRoot();
-    for (const std::string& permission : androidManifestPermissions(*project, android, config.developmentBuild || config.buildType == "Debug",
-                                                                    exportRoot, {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"})) {
+    std::string undeclaredInternet;
+    const std::vector<std::string> permissions =
+        androidManifestPermissions(*project, android, config.developmentBuild || config.buildType == "Debug", exportRoot,
+                                   {exportRoot / "lua", exportRoot / "assets", exportRoot / "scripts"}, true, &undeclaredInternet);
+    if (!undeclaredInternet.empty()) warn("W-ANDROID-INTERNET", undeclaredInternet);
+    for (const std::string& permission : permissions) {
         manifest += "    <uses-permission android:name=\"" + permission + "\" />\n";
         wrotePermission = true;
     }
@@ -7182,8 +7232,7 @@ bool editor::Exporter::writeAndroidProjectSettings() {
         const int requested = PlatformRules::androidRequestedOrientation(presentation.defaultOrientation,
             presentation.effectiveAllowedOrientations(), &unsupported);
         if (unsupported) {
-            Out::warning("Android cannot restrict auto-rotation to the allowed orientations of Player settings; "
-                         "the export allows all four (fullUser)");
+            warn("W-ANDROID-ORIENTATION", "Android cannot restrict auto-rotation to the allowed orientations of Player settings; the export allows all four (fullUser)");
         }
         manifest += std::string("            android:screenOrientation=\"") + PlatformRules::androidManifestOrientation(requested) + "\"\n";
     }
@@ -8259,7 +8308,8 @@ bool editor::Exporter::addNativePluginsToXcode(std::string& xcodeProject, const 
         const bool valid = std::regex_match(target, std::regex("^[0-9]+\\.[0-9]+$"));
         if (!valid || std::stod(target) < 15.0) {
             if (!target.empty() && target != "15.0") {
-                Out::warning("iOS deployment target \"%s\" is not a version of 15.0 or later; the export uses 15.0", target.c_str());
+                warn("W-IOS-DEPLOYMENT-TARGET", "iOS deployment target \"" + target +
+                     "\" is not a version of 15.0 or later; the export uses 15.0");
             }
             target = "15.0";
         }
@@ -8852,7 +8902,7 @@ bool editor::Exporter::writeXcodeBuildSettings(std::string& xcodeProject) {
 
     std::error_code ec;
     if (fs::exists(getExportProjectRoot() / "ProjectBuild.cmake", ec)) {
-        Out::warning("ProjectBuild.cmake applies to CMake builds only; the Xcode workspace ignores it");
+        warn("W-PROJECT-BUILD-FILE", "ProjectBuild.cmake applies to CMake builds only; the Xcode workspace ignores it");
     }
     return true;
 }
@@ -8924,7 +8974,7 @@ bool editor::Exporter::writeAppIcon() {
     int srcWidth = 0, srcHeight = 0, srcChannels = 0;
     unsigned char* srcPixels = stbi_load(iconPath.string().c_str(), &srcWidth, &srcHeight, &srcChannels, 4);
     if (!srcPixels) {
-        Out::warning("Project icon could not be loaded, exporting without icon: %s", iconPath.string().c_str());
+        warn("W-ICON", "Project icon could not be loaded, exporting without icon: " + iconPath.string());
         return false;
     }
 
@@ -8990,7 +9040,8 @@ bool editor::Exporter::writeAppIcon() {
         std::vector<unsigned char> pixels = makeSize(size);
         std::string png;
         if (!stbi_write_png_to_func(appendPng, &png, size, size, 4, pixels.data(), size * 4)) {
-            Out::warning("Failed to encode project icon at %dx%d, exporting without icon", size, size);
+            warn("W-ICON", "Failed to encode project icon at " + std::to_string(size) + "x" + std::to_string(size) +
+                 ", exporting without icon");
             stbi_image_free(srcPixels);
             return false;
         }
@@ -9003,7 +9054,8 @@ bool editor::Exporter::writeAppIcon() {
         const int launcherSize = std::min(maxDimension, 256);
         std::vector<unsigned char> pixels = makeSize(launcherSize);
         if (!stbi_write_png_to_func(appendPng, &launcherPng, launcherSize, launcherSize, 4, pixels.data(), launcherSize * 4)) {
-            Out::warning("Failed to encode project icon at %dx%d, exporting without icon", launcherSize, launcherSize);
+            warn("W-ICON", "Failed to encode project icon at " + std::to_string(launcherSize) + "x" + std::to_string(launcherSize) +
+                 ", exporting without icon");
             stbi_image_free(srcPixels);
             return false;
         }
@@ -9052,7 +9104,7 @@ bool editor::Exporter::writeAppIcon() {
     };
     for (const auto& [name, bytes] : files) {
         if (FileUtils::writeFile(projectRoot / name, std::string(bytes)) == FileUtils::WriteResult::Failed) {
-            Out::warning("Failed to write %s, exporting without icon", name);
+            warn("W-ICON", "Failed to write " + std::string(name) + ", exporting without icon");
             return false;
         }
     }

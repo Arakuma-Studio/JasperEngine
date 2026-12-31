@@ -38,6 +38,7 @@
 #include "sokol_gpu_timer.h"
 #include "sokol_gfx.h"
 #include "sokol_time.h"
+#include "sokol_image_region.h"
 // its backends, where sokol's state is visible
 #include "sokol_gpu_timer_impl.h"
 #include "sokol_async.h"
@@ -175,6 +176,105 @@ extern "C" bool jasperengine_sg_vk_update_image_alone(sg_image img_id, const sg_
     return true;
 #else
     (void)img_id; (void)data;
+    return false;
+#endif
+}
+
+// Rectangles of a usage.region_update image (sokol_image_region.h; PATCHES.md, "Region updates")
+extern "C" bool sgj_update_image_regions(sg_image img_id, const sgj_image_region* regions, int count, const void* data, size_t size){
+    // a copy or a layout change cannot be recorded inside a render pass (Metal, Vulkan), and a write
+    // between two draws of one pass would be ordered differently on each backend
+    SOKOL_ASSERT(!_sg.cur_pass.in_pass);
+    if (!_sg.valid || _sg.cur_pass.in_pass || !regions || count <= 0 || !data || size == 0)
+        return false;
+    _sg_image_t* img = _sg_lookup_image(img_id.id);
+    if (!img || img->slot.state != SG_RESOURCESTATE_VALID || !img->cmn.usage.region_update || !img->cmn.usage.immutable ||
+        img->cmn.type != SG_IMAGETYPE_2D || img->cmn.num_mipmaps != 1 || img->cmn.sample_count != 1 ||
+        _sg_is_compressed_pixel_format(img->cmn.pixel_format))
+        return false;
+    for (int i = 0; i < count; i++){
+        const sgj_image_region& r = regions[i];
+        if (r.x < 0 || r.y < 0 || r.width <= 0 || r.height <= 0 || r.width > img->cmn.width - r.x || r.height > img->cmn.height - r.y || (r.offset & 15) != 0)
+            return false;
+        const size_t bytes = (size_t)_sg_surface_pitch(img->cmn.pixel_format, r.width, r.height, 1);
+        if (r.offset > size || bytes > size - r.offset)
+            return false;
+    }
+    const uint8_t* bytes = (const uint8_t*)data;
+    (void)bytes;    // Metal and Vulkan take the block whole
+#if defined(_SOKOL_ANY_GL)
+    _sg_gl_cache_store_texture_sampler_binding(0);
+    _sg_gl_cache_bind_texture_sampler(0, img->gl.target, img->gl.tex[img->cmn.active_slot], 0);
+    for (int i = 0; i < count; i++){
+        const sgj_image_region& r = regions[i];
+        glTexSubImage2D(img->gl.target, 0, r.x, r.y, r.width, r.height, _sg_gl_teximage_format(img->cmn.pixel_format),
+                        _sg_gl_teximage_type(img->cmn.pixel_format), bytes + r.offset);
+    }
+    _sg_gl_cache_restore_texture_sampler_binding(0);
+    _SG_GL_CHECK_ERROR();
+    return true;
+#elif defined(SOKOL_D3D11)
+    for (int i = 0; i < count; i++){
+        const sgj_image_region& r = regions[i];
+        const D3D11_BOX box = {(UINT)r.x, (UINT)r.y, 0, (UINT)(r.x + r.width), (UINT)(r.y + r.height), 1};
+        _sg_d3d11_UpdateSubresource(_sg.d3d11.ctx, img->d3d11.res, 0, &box, bytes + r.offset,
+                                    (UINT)_sg_row_pitch(img->cmn.pixel_format, r.width, 1), 0);
+    }
+    return true;
+#elif defined(SOKOL_METAL)
+    // one command buffer of its own, committed now: the queue runs it after the frames already
+    // committed, which draw the old texels, and before the passes this frame commits later. It
+    // retains the staging buffer until it has run.
+    id<MTLBuffer> staging = [_sg.mtl.device newBufferWithBytes:data length:(NSUInteger)size options:MTLResourceStorageModeShared];
+    id<MTLCommandBuffer> commandBuffer = [_sg.mtl.cmd_queue commandBuffer];
+    if (staging == nil || commandBuffer == nil){
+        _SG_OBJC_RELEASE(staging);
+        return false;
+    }
+    id<MTLTexture> texture = _sg_mtl_id(img->mtl.tex[img->cmn.active_slot]);
+    id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];
+    for (int i = 0; i < count; i++){
+        const sgj_image_region& r = regions[i];
+        [blit copyFromBuffer:staging
+                sourceOffset:(NSUInteger)r.offset
+           sourceBytesPerRow:(NSUInteger)_sg_row_pitch(img->cmn.pixel_format, r.width, 1)
+         sourceBytesPerImage:(NSUInteger)_sg_surface_pitch(img->cmn.pixel_format, r.width, r.height, 1)
+                  sourceSize:MTLSizeMake((NSUInteger)r.width, (NSUInteger)r.height, 1)
+                   toTexture:texture
+            destinationSlice:0
+            destinationLevel:0
+           destinationOrigin:MTLOriginMake((NSUInteger)r.x, (NSUInteger)r.y, 0)];
+    }
+    [blit endEncoding];
+    [commandBuffer commit];
+    _SG_OBJC_RELEASE(staging);
+    return true;
+#elif defined(SOKOL_VULKAN)
+    // recorded in the frame's stream command buffer, which runs before its passes; the staging
+    // buffer belongs to the frame's slot, whose fence is waited for before it is written again
+    _sg_vk_acquire_frame_command_buffers();
+    if (!_sg.vk.frame.stream_cmd_buf)   // (the wait for the frame's fence failed)
+        return false;
+    const VkDeviceSize start = _sg_vk_shared_buffer_memcpy(&_sg.vk.stage.stream, data, (uint32_t)size);
+    if (start == _SG_VK_SHARED_BUFFER_OVERFLOW_RESULT)
+        return false;
+    VkCommandBuffer cmd_buf = _sg.vk.frame.stream_cmd_buf;
+    _sg_vk_image_barrier(cmd_buf, img, _SG_VK_ACCESS_STAGING);
+    for (int i = 0; i < count; i++){
+        const sgj_image_region& r = regions[i];
+        _SG_STRUCT(VkBufferImageCopy2, region);
+        _SG_STRUCT(VkCopyBufferToImageInfo2, copy_info);
+        _sg_vk_init_vk_image_staging_structs(img, _sg.vk.stage.stream.cur_buf, &region, &copy_info);
+        region.bufferOffset = start + (VkDeviceSize)r.offset;
+        region.imageOffset.x = r.x;
+        region.imageOffset.y = r.y;
+        region.imageExtent.width = (uint32_t)r.width;
+        region.imageExtent.height = (uint32_t)r.height;
+        vkCmdCopyBufferToImage2(cmd_buf, &copy_info);
+    }
+    _sg_vk_image_barrier(cmd_buf, img, _SG_VK_ACCESS_TEXTURE);
+    return true;
+#else
     return false;
 #endif
 }

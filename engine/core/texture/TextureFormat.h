@@ -35,6 +35,16 @@ namespace jasperengine {
         size_t size = 0;
     };
 
+    // a rectangle of a texture written in place (TextureRender::updateRegions): its rows, tightly
+    // packed, start at `offset` of the data given with it, a multiple of 16
+    struct TextureRegion {
+        int x = 0;
+        int y = 0;
+        int width = 0;
+        int height = 0;
+        size_t offset = 0;
+    };
+
     // which formats the device samples with filtering (SystemRender::isTextureFormatSupported)
     struct TextureFormatSupport {
         std::array<bool, kGpuTextureFormatCount> supported{};
