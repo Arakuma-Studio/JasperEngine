@@ -13,6 +13,7 @@
 #include "util/FrameLimiter.h"
 #include "input/TextEntry.h"
 #include "AndroidTextInput.h"
+#include "ProjectStart.h"
 
 struct NativeEngineSavedState {
     bool mHasFocus;
@@ -129,6 +130,8 @@ private:
 
     struct NativeEngineSavedState mState;
 
+    jasperengine::android::ProjectStart mProjectStart;
+
     bool initDisplay();
     bool initSurface();
     bool initContext();
@@ -182,6 +185,8 @@ public:
     JniData& getJniData();
 
     void handleCommand(int32_t cmd);
+    // what the engine and the project hear of a command, once the project has started
+    void handleEngineCommand(int32_t cmd);
 
     void gameLoop();
 
