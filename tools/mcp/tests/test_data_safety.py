@@ -11,7 +11,8 @@
 - test_crash_recovery (AC11): an edit, the Auto Save backup it makes (JE_AUTOSAVE_INTERVAL_TEST=1:
   every 2 s), kill -9, a new editor: open_scene says a backup is there and keeps it; recovery=restore
   brings the edit back, modified; save_scene deletes the backup. A second crash with
-  recovery=discard: the saved state, and no backup left.
+  recovery=discard: the saved state, and no backup left. discard_scene_backup takes the other kinds
+  list_scene_backups names.
 - test_graphics_reset_keeps_unsaved_work: a graphics reset (JASPER_TEST_GRAPHICS_RESET stands for it) right after an
   edit: the editor closes, the edit is in the scene's backup, and the next start says why and restores it.
 - test_every_end_nobody_answered_keeps_unsaved_work: the same reset in Play (the scene as it was edited), SIGTERM and
@@ -26,12 +27,14 @@ from __future__ import annotations
 
 import asyncio
 import fcntl
+import hashlib
 import json
 import os
 import shutil
 import signal
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import harness
@@ -216,6 +219,40 @@ async def has_entity(ed: Editor, scene: str, name: str) -> bool:
     return bool(items)
 
 
+async def discard_every_listed_backup(ed: Editor) -> None:
+    """A script's and a prefab's copy, by the source or the backup path the list gives; one another running
+    editor still works with stays."""
+    folder = ed.project / ".jasperengine" / "backup"
+
+    def leave(kind: str, source: str, name: str, pid: int) -> Path:
+        file = ed.project / source
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text("saved")
+        backup = folder / kind / name
+        backup.parent.mkdir(parents=True, exist_ok=True)
+        backup.write_text("edited")
+        backup.with_name(backup.name + ".json").write_text(json.dumps({
+            "source": source, "base_sha1": hashlib.sha1(b"saved").hexdigest(), "pid": pid, "saved_at_epoch": int(time.time())}))
+        return backup
+
+    gone = 2147483000
+    script = leave("code", "scripts/hero.txt", "scripts/hero.txt.backup", gone)
+    other = leave("code", "scripts/other.txt", "scripts/other.txt.backup", os.getpid())
+    prefab = leave("prefabs", "Bullet.prefab", "Bullet.prefab", gone)
+
+    listed = {b["source"]: b for b in (await ed.call("list_scene_backups"))["backups"]}
+    check(listed["scripts/hero.txt"]["kind"] == "code" and listed["Bullet.prefab"]["kind"] == "prefab", f"listed: {listed}")
+    discarded = await ed.call("discard_scene_backup", scene="scripts/hero.txt")
+    check(discarded["discarded"] and not script.exists(), f"by its source: {discarded}")
+    check((ed.project / "scripts/hero.txt").read_text() == "saved", "the script itself stays")
+    discarded = await ed.call("discard_scene_backup", scene=listed["Bullet.prefab"]["backup"])
+    check(discarded["discarded"] and not prefab.exists(), f"by its backup path: {discarded}")
+    await ed.check_error("discard_scene_backup", scene="scripts/other.txt", contains=f"pid {os.getpid()}")
+    check(other.exists(), "another editor's copy stays")
+    left = [b["source"] for b in (await ed.call("list_scene_backups"))["backups"]]
+    check(left == ["scripts/other.txt"], f"left: {left}")
+
+
 async def test_crash_recovery():
     os.environ["JE_AUTOSAVE_INTERVAL_TEST"] = "1"
     try:
@@ -259,6 +296,7 @@ async def test_crash_recovery():
             check(await has_entity(ed, "Level", "Survivor"), "discarded: what was saved is there")
             check(not backup_of(ed.project, "Level.scene").exists(), "discarded: no backup")
             check(not opened["scene"]["modified"], "discarded: not modified")
+            await discard_every_listed_backup(ed)
     finally:
         os.environ.pop("JE_AUTOSAVE_INTERVAL_TEST", None)
 
