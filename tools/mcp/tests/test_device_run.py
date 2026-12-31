@@ -72,6 +72,8 @@ def play(words):
     played = json.load(open(log)) if os.path.exists(log) else []
     played.append(shader)
     json.dump(played, open(log, "w"))
+    source = os.path.join(content, "assets", "shaders", "Wave.frag")
+    shutil.copy(source, os.path.join(state, "played-%d.frag" % len(played)))
     seen = list(dict.fromkeys(played))
     version = seen.index(shader)   # in the order they came: before, after, hidden
     option = lambda name: words[words.index(name) + 1]
@@ -598,6 +600,8 @@ async def test_shader_versions_on_the_phone(ed: Editor):
     kept = await compare(ed, **asked)
     order = json.loads(played.read_text())
     ed.check_eq([order.index(shader) for shader in order], [0, 1, 1, 0, 4], "before, after, after, before, hidden")
+    sources = [(ADB_DIR / f"played-{run}.frag").read_text() for run in range(1, 6)]
+    ed.check_eq(sources, [stripes(source) for source in (LONG_WAVE, WAVE, WAVE, LONG_WAVE, LONG_WAVE)], "each with its own source, where the game reads its parameters")
     ed.check_eq((kept["verdict"], kept["precision"]), ("keep", "device"), f"{kept}")
     ed.check_eq((kept["device"]["gpu"]["core"], kept["device"]["gpu_time"]["result"]), ("Mali-G57", "faster"), f"{kept['device']}")
     ed.check("faster_on_device" in why(kept), f"{kept['reasons']}")

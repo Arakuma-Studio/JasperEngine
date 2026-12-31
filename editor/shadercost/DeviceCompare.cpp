@@ -268,6 +268,7 @@ struct DeviceComparePlan {
     player::ContentManifest manifest;
     ShaderBackend backend = ShaderBackend::GLES3;
     std::map<std::string, ShaderKey> files;          // the shader's compiled files, content-relative
+    std::map<std::string, std::string> sources;      // its source files the build ships (the game reads its parameters there), by content name
     std::vector<fs::path> roots;                     // of what the build was made from
     std::set<fs::path> own;                          // the shader's files
     std::vector<std::string> cores;
@@ -375,7 +376,12 @@ std::shared_ptr<const DeviceComparePlan> planDeviceCompare(Project* project, con
     plan->roots.push_back(project->getLuaPath());
     ShaderVersion now;
     if (!ShaderVersions::current(project, shader, type, now, error)) return nullptr;
-    for (const auto& [path, content] : now.files) plan->own.insert(ShaderVersions::fileOf(project, shader, path));
+    for (const auto& [path, content] : now.files) {
+        const fs::path file = ShaderVersions::fileOf(project, shader, path);
+        plan->own.insert(file);
+        for (const std::string& name : {path, FileUtils::pathToGenericUtf8(file.lexically_relative(plan->projectDir.lexically_normal()))})
+            if (plan->manifest.files.count("assets/" + name)) plan->sources["assets/" + name] = path;
+    }
     return plan;
 }
 
@@ -525,6 +531,7 @@ namespace {
             std::string why, files;
             std::vector<std::string> changed = {kReplayInContent};
             for (const auto& [name, key] : plan.files) changed.push_back(name);
+            for (const auto& [name, path] : plan.sources) changed.push_back(name);
             const bool restored = platform::DeviceRuns::get().putBack(runRequest(), plan.internalDir, original, changed, why);
             const bool cleaned = runner->discard(original.package, {kCaptureOnPhone, kPictureOnPhone, player::LAUNCH_ARGS_FILE}, files);
             if (restored && cleaned) return true;
@@ -592,7 +599,8 @@ namespace {
                 own[name] = {sha256Hex(bytes), bytes.size()};
                 return written.ok();
             };
-            const std::shared_ptr<ShaderSourceOverride> sources = ShaderVersions::as(version == Version::After ? after : before, plan.shader);
+            const ShaderVersion& written = version == Version::After ? after : before;
+            const std::shared_ptr<ShaderSourceOverride> sources = ShaderVersions::as(written, plan.shader);
             if (version == Version::Hidden)
                 sources->filter = [](ShaderStageType, std::vector<uint32_t>& spirv, std::string& why) {
                     if (drawNothing(spirv)) return true;
@@ -612,14 +620,16 @@ namespace {
                     return false;
                 }
             }
+            for (const auto& [name, path] : plan.sources)
+                if (const auto source = written.files.find(path); source != written.files.end() && !put(name, source->second)) return false;
             if (!put(kReplayInContent, plan.replay)) return false;
             player::ContentManifest manifest = plan.manifest;
             for (const auto& [name, file] : own) manifest.files[name] = file;
             contents[version] = manifest.files;
             const std::string text = manifest.toJson().dump(2) + "\n";
-            const io::WriteResult written = io::writeFileAtomic(folder / kManifestName, text);
-            if (!written.ok()) error = "cannot write the comparison's content: " + written.message;
-            return written.ok();
+            const io::WriteResult saved = io::writeFileAtomic(folder / kManifestName, text);
+            if (!saved.ok()) error = "cannot write the comparison's content: " + saved.message;
+            return saved.ok();
         }
 
         const DeviceComparePlan& plan;

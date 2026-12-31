@@ -459,7 +459,10 @@ void comparePhone(const JobPtr& job, Project* project, const ShaderCompareReport
         return;
     }
     const std::shared_ptr<DeviceComparison> phone = DeviceComparison::start(plan, report->before, report->after, report->tolerance);
-    job->setCancelHandler([phone]() { phone->cancel(); });
+    // not held by the job, which stays in memory once it is done
+    job->setCancelHandler([running = std::weak_ptr<DeviceComparison>(phone)]() {
+        if (const std::shared_ptr<DeviceComparison> held = running.lock()) held->cancel();
+    });
     jasperengine::thread::spawnNamed("je-phone-wait", [phone, job, project, report]() {
         while (!phone->done()) {
             job->setProgress(0.3f + 0.7f * phone->progress(), phone->step());
