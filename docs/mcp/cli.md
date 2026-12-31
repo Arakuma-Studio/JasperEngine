@@ -56,6 +56,8 @@ Options go **before** the tool name; everything after it belongs to the tool (ex
    another project open by then runs nothing (`structured.code: "other_project"`): the CLI goes
    on as if no editor had DIR open. With `--url`, `--port` or `JASPER_MCP_URL` it fails instead
    (exit 1). `get_editor_health` answers without that check: a stuck editor can't tell.
+   After a call that opens another project (`open_project`, `create_project`, `import_project`,
+   `save_project` with a path) the command's next calls name that one.
 3. No target: the only running editor. None: exit 3 ("pass --project to start one"). More
    than one: exit 2, listing them.
 

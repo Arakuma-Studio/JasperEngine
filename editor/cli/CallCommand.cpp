@@ -302,6 +302,8 @@ struct Session {
     fs::path editorLog;                // an attached editor's editor.log (beside its settings.yaml), when known
     Catalog catalog;
     bool quiet = false;
+    // the project the calls are for, which the editor compares with its own; empty: whichever is open
+    std::string project;
     // set while the editor was found by its project and has run nothing yet: what to do when another
     // project turns out to be open there
     std::function<void()> openItself;
@@ -437,6 +439,7 @@ void spawn(Session& session, const std::string& project, const char* executableN
         throw;
     }
     session.spawned = client.get();
+    session.project.clear();   // started on it, and nobody else opens another one there
     session.editor = Json{{"url", nullptr}, {"pid", client->pid()}, {"project", project}, {"spawned", true}, {"version", nullptr}};
     if (!session.quiet) {
         std::fprintf(stderr, "[call] started an editor (pid %ld) on %s in %s; it closes after this command and does "
@@ -480,6 +483,7 @@ void startSession(Session& session, const Options& o);
 // --project (its running editor, else a one-shot spawn), else the only running editor
 void connect(Session& session, const Options& o, const char* executableName) {
     session.quiet = o.quiet;
+    session.project = o.project;
     const std::vector<InstanceInfo> instances = mcp::liveInstances();
     auto byPort = [&](int port) -> const InstanceInfo* {
         for (const InstanceInfo& info : instances) {
@@ -706,7 +710,8 @@ std::string attachedEditorState(const Session& session, bool timedOut) {
     return mcp::lostEditorState(pid.get<int>(), session.editorLog, timedOut ? std::chrono::milliseconds(0) : mcp::kLostEditorExitWait);
 }
 
-Json toolCall(Session& session, const Options& o, const std::string& tool, const Json& args) {
+// ofSession: about something of the editor's own, whichever project is open there (a job this command started)
+Json toolCall(Session& session, const Options& o, const std::string& tool, const Json& args, bool ofSession = false) {
     try {
         Json params = Json{{"name", tool}, {"arguments", args}};
         std::string client = o.client;
@@ -714,7 +719,7 @@ Json toolCall(Session& session, const Options& o, const std::string& tool, const
         if (!client.empty()) params["_meta"]["jasper/client"] = client;
         // the editor compares it before it runs anything: an instance file can name a project its editor
         // no longer has (it crashed, and its process number and port are others' by now)
-        if (!o.project.empty()) params["_meta"]["jasper/project"] = o.project;
+        if (!session.project.empty() && !ofSession) params["_meta"]["jasper/project"] = session.project;
         return session.client->request("tools/call", params, o.timeout, progressSink(o));
     } catch (const ClientError& e) {
         if (e.exitCode != Connection || session.spawned || std::string(e.what()).find("interrupted") != std::string::npos) throw;
@@ -798,7 +803,7 @@ CallOutcome waitForJob(Session& session, const Options& o, const std::string& to
             Options brief = o;
             brief.timeout = 10.0;
             try {
-                toolCall(session, brief, "cancel_job", Json{{"job_id", jobId}});
+                toolCall(session, brief, "cancel_job", Json{{"job_id", jobId}}, true);
             } catch (const ClientError&) {
             }
             out.error = why + ": asked the editor to cancel " + label + ", still running" +
@@ -826,7 +831,7 @@ CallOutcome waitForJob(Session& session, const Options& o, const std::string& to
         }
         CallOutcome polled;
         try {
-            polled = outcomeOf(o, "get_job", toolCall(session, poll, "get_job", Json{{"job_id", jobId}}));
+            polled = outcomeOf(o, "get_job", toolCall(session, poll, "get_job", Json{{"job_id", jobId}}, true));
         } catch (const ClientError& e) {
             if (interruptFlag) continue;
             if (std::string(e.what()).find(" timed out after ") != std::string::npos && SteadyClock::now() >= deadline) {
@@ -924,19 +929,32 @@ bool otherProject(const CallOutcome& out) {
            out.structured.contains("project");
 }
 
-// one tool call under the rule
-CallOutcome callAndFinish(Session& session, const Options& o, const std::string& tool, const Json& arguments) {
+// After a call that opened another project the session's next calls are for that one
+void followProject(Session& session, const std::string& tool, bool ok, const Json& reply) {
+    if (session.project.empty() || !reply.is_object()) return;
+    if (tool == "batch") {   // a failed one keeps the results of the calls that ran
+        for (const Json& item : reply.value("results", Json::array())) {
+            if (item.is_object()) followProject(session, item.value("tool", std::string()), item.value("ok", false), item.value("structured", Json()));
+        }
+        return;
+    }
+    if (!ok || (tool != "open_project" && tool != "create_project" && tool != "import_project" && tool != "save_project")) return;
+    if (!reply.value("opened", true)) return;   // import_project
+    const Json path = reply.value("path", Json());
+    session.project = path.is_string() ? path.get<std::string>() : std::string();
+}
+
+// One tools/call, run by an editor that has --project open. `before`, when given: the jobs that ran in a
+// one-shot editor before it
+CallOutcome callTool(Session& session, const Options& o, const std::string& tool, const Json& arguments, std::vector<std::string>* before = nullptr) {
     const SteadyClock::time_point start = SteadyClock::now();
-    std::vector<std::string> before;
-    if (session.spawned && !o.noWait) before = runningJobs(session, o);
-    Options request = o;
-    request.timeout = replyTimeout(session, o, tool, arguments);
-    CallOutcome out = outcomeOf(o, tool, toolCall(session, request, tool, arguments));
+    if (before && session.spawned) *before = runningJobs(session, o);
+    CallOutcome out = outcomeOf(o, tool, toolCall(session, o, tool, arguments));
     // a starting editor has its temporary project open for a moment
     while (otherProject(out) && out.structured["project"].value("temporary", false) && !interruptFlag.load() &&
            SteadyClock::now() - start < std::chrono::seconds(PROJECT_OPEN_SECONDS)) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        out = outcomeOf(o, tool, toolCall(session, request, tool, arguments));
+        out = outcomeOf(o, tool, toolCall(session, o, tool, arguments));
     }
     if (const std::function<void()> openItself = std::exchange(session.openItself, nullptr); openItself && otherProject(out)) {
         if (!session.quiet) {
@@ -944,8 +962,19 @@ CallOutcome callAndFinish(Session& session, const Options& o, const std::string&
                          out.structured["project"].value("path", std::string()).c_str(), o.project.c_str());
         }
         openItself();
-        return callAndFinish(session, o, tool, arguments);
+        return callTool(session, o, tool, arguments, before);
     }
+    followProject(session, tool, out.exit == Ok, out.structured);
+    return out;
+}
+
+// one tool call under the rule
+CallOutcome callAndFinish(Session& session, const Options& o, const std::string& tool, const Json& arguments) {
+    const SteadyClock::time_point start = SteadyClock::now();
+    std::vector<std::string> before;
+    Options request = o;
+    request.timeout = replyTimeout(session, o, tool, arguments);
+    const CallOutcome out = callTool(session, request, tool, arguments, o.noWait ? nullptr : &before);
     return finishJobs(session, o, out, {startedJob(tool, out.structured)}, &before, jobDeadline(o, start));
 }
 
@@ -1193,7 +1222,7 @@ int runCall(const std::vector<std::string>& args, const char* executableName) {
         o.watching = tool == "render_ui_frames" && arguments.value("watch", false);
         CallOutcome out;
         if (o.watching) {
-            out = outcomeOf(o, tool, toolCall(session, o, tool, arguments));
+            out = callTool(session, o, tool, arguments);
             const std::string jobId = out.exit == Ok ? startedJob(tool, out.structured) : std::string();
             if (!jobId.empty()) {
                 print(o, out, session.editor);
@@ -1317,11 +1346,10 @@ int runBatch(const std::vector<std::string>& args, const char* executableName) {
         if (o.atomic) {
             const SteadyClock::time_point start = SteadyClock::now();
             std::vector<std::string> before;
-            if (session.spawned && !o.noWait) before = runningJobs(session, o);
             Json calls = Json::array();
             for (const BatchLine& line : lines) calls.push_back(Json{{"tool", line.tool}, {"arguments", line.arguments}});
-            CallOutcome whole = outcomeOf(o, "batch", toolCall(session, o, "batch", Json{{"calls", calls}, {"undo_group", true},
-                                                                                     {"stop_on_error", !o.continueOnError}}));
+            const CallOutcome whole = callTool(session, o, "batch", Json{{"calls", calls}, {"undo_group", true},
+                                                                         {"stop_on_error", !o.continueOnError}}, o.noWait ? nullptr : &before);
             // a batch with a failed call is an error result that keeps its results (#578)
             if ((whole.exit != Ok && whole.exit != ToolError) || !whole.structured.is_object() || !whole.structured.contains("results")) {
                 print(o, whole, session.editor);
