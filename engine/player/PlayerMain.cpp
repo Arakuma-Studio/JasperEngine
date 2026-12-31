@@ -21,6 +21,7 @@
 #include "player/PlayerLaunch.h"
 #include "player/PlayerConfig.h"
 #include "player/RunControl.h"
+#include "player/StartError.h"
 #include "util/Sha256.h"
 
 #include <cstdio>
@@ -139,17 +140,20 @@ namespace {
         }
     };
 
-    // what a player tells before it gives up: stderr, and logcat on Android (no stderr there)
-    void report(const std::string& message) {
-        std::fprintf(stderr, "%s\n", message.c_str());
-#if defined(__ANDROID__)
-        __android_log_print(ANDROID_LOG_ERROR, "JasperEngine", "%s", message.c_str());
-#endif
-    }
+    constexpr const char* DAMAGED_CONTENT = "Some of its files are missing or damaged: install it again.";
 
     int failContent(const std::string& message) {
-        report("Content check failed: " + message);
+        StartError::add("Content check failed: " + message);
+        StartError::setAdvice(DAMAGED_CONTENT);
         return EXIT_CONTENT_MISMATCH;
+    }
+
+    // stderr, and logcat on Android (no stderr there)
+    void warn(const std::string& message) {
+        std::fprintf(stderr, "%s\n", message.c_str());
+#if defined(__ANDROID__)
+        __android_log_print(ANDROID_LOG_WARN, "JasperEngine", "%s", message.c_str());
+#endif
     }
 
     // Patch And Run's development content folder of a mobile app's data (Android: files/, iOS:
@@ -195,7 +199,7 @@ namespace {
                 std::fclose(file);
                 return true;
             };
-            access.warn = [](const std::string& message) { report(message); };
+            access.warn = &warn;
             // the packaged manifest's player hash: read only when the folder has a manifest
             const auto packagedSha = []() {
                 std::string text, error;
@@ -251,7 +255,7 @@ namespace {
         }
         if (!ResourcePack::protectedContentError().empty()) {
             // a wrong key: a re-signed APK, content moved to another player, a damaged pack
-            report("This copy of the game has been modified: " + ResourcePack::protectedContentError() + ". Install the game again.");
+            StartError::add("This copy of the game has been modified: " + ResourcePack::protectedContentError() + ". Install the game again.");
             return EXIT_CONTENT_MISMATCH;
         }
         // --verify-content and Patch And Run are Development Build tools, on unprotected content
@@ -268,7 +272,7 @@ namespace {
         // to the packaged content
         if (developmentContent && (!readContent("content-manifest.json", text) || !ContentManifest::parse(text, manifest, error) ||
                                    !checkContent(manifest, runtimePlayerId(), access, options.verifyContent, problems))) {
-            report(std::string("development content in ") + DEVELOPMENT_CONTENT_DIR + " does not match its manifest; using the packaged content");
+            warn(std::string("development content in ") + DEVELOPMENT_CONTENT_DIR + " does not match its manifest; using the packaged content");
             platform.contentRoot = packagedRoot;
             System::setContentPatch(0);
             developmentContent = false;
@@ -281,7 +285,8 @@ namespace {
                                    "--content <folder of the build>");
             if (!ContentManifest::parse(text, manifest, error)) return failContent(error);
             if (!checkContent(manifest, runtimePlayerId(), access, options.verifyContent, problems)) {
-                for (const std::string& problem : problems) report("Content check failed: " + problem);
+                for (const std::string& problem : problems) StartError::add("Content check failed: " + problem);
+                StartError::setAdvice(DAMAGED_CONTENT);
                 return EXIT_CONTENT_MISMATCH;
             }
         }

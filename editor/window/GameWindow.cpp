@@ -41,6 +41,7 @@
 #include "Screen.h"
 #include "util/PlatformRules.h"
 #include "window/DeviceProfiles.h"
+#include "window/DevicePreviewWindow.h"
 #include "Backend.h"
 #include "App.h"
 #include "Theme.h"
@@ -918,30 +919,42 @@ void editor::GameWindow::drawDeviceItems() {
     ImGui::SetItemTooltip("The simulated device's accelerometer (Input.acceleration); pick a device first");
 }
 
-void editor::GameWindow::drawDeviceTierItems() {
-    auto item = [this](const char* name, int& field, int value) {
-        if (ImGui::Selectable(name, field == value)) {
-            field = value;
-            saveSettings();
-        }
-    };
-    ImGui::TextDisabled("Device Tier");
-    item("Auto##tier", settings.deviceTier, -1);
+void editor::GameWindow::simulationItem(const char* name, int& field, int value) {
+    if (ImGui::Selectable(name, field == value)) {
+        field = value;
+        saveSettings();
+    }
+}
+
+void editor::GameWindow::drawDeviceTierChoices() {
+    GameViewSettings automatic = settings;
+    automatic.deviceTier = -1;
+    const DeviceSimulation resolved = gameViewSimulation(automatic, Platform::getSimulation().device, project->settings().getDeviceSettings());
+    simulationItem((std::string("Auto (") + (resolved.tier ? DeviceNames::tierLabel(*resolved.tier) : "None") + ")##tier").c_str(), settings.deviceTier, -1);
     for (int t = 0; t < DEVICE_TIER_COUNT; t++)
-        item((std::string(DeviceNames::tierLabel((DeviceTier)t)) + "##tier").c_str(), settings.deviceTier, t);
-    ImGui::Separator();
-    ImGui::TextDisabled("Platform");
+        simulationItem((std::string(DeviceNames::tierLabel((DeviceTier)t)) + "##tier").c_str(), settings.deviceTier, t);
+}
+
+void editor::GameWindow::drawDevicePlatformItems() {
     const DeviceProfile* device = Platform::getSimulation().device;
     const std::string automatic = std::string("Auto (") + (device ? DeviceNames::platformLabel(profilePlatform(*device)) : "This Computer") + ")##platform";
-    item(automatic.c_str(), settings.devicePlatform, -1);
+    simulationItem(automatic.c_str(), settings.devicePlatform, -1);
     using Target = jasperengine::Platform;
     for (Target platform : {Target::Windows, Target::MacOS, Target::Linux, Target::Android, Target::iOS, Target::Web})
-        item((std::string(DeviceNames::platformLabel(platform)) + "##platform").c_str(), settings.devicePlatform, (int)platform);
+        simulationItem((std::string(DeviceNames::platformLabel(platform)) + "##platform").c_str(), settings.devicePlatform, (int)platform);
+}
+
+void editor::GameWindow::drawDeviceTierItems() {
+    ImGui::TextDisabled("Device Tier");
+    drawDeviceTierChoices();
+    ImGui::Separator();
+    ImGui::TextDisabled("Platform");
+    drawDevicePlatformItems();
     ImGui::Separator();
     ImGui::TextDisabled("Thermal State");
-    item("This Machine##thermal", settings.deviceThermal, -1);
+    simulationItem("This Machine##thermal", settings.deviceThermal, -1);
     for (int t = 0; t < THERMAL_STATE_COUNT; t++)
-        item((std::string(DeviceNames::thermalLabel((ThermalState)t)) + "##thermal").c_str(), settings.deviceThermal, t);
+        simulationItem((std::string(DeviceNames::thermalLabel((ThermalState)t)) + "##thermal").c_str(), settings.deviceThermal, t);
     ImGui::Separator();
     // Unity's Device Simulator: an event, not a state
     if (ImGui::MenuItem("Send Low Memory Warning", nullptr, false, project->isAnyScenePlaying()))
@@ -1351,16 +1364,30 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
 
     // the Device Tier, its platform and the thermal state the game sees (S56)
     const DeviceSimulation tierSimulation = getDeviceSimulation();
-    std::string tierLabel = (tierSimulation.tier ? DeviceNames::tierLabel(*tierSimulation.tier) : "Auto");
+    std::string tierLabel = settings.deviceTier >= 0 ? DeviceNames::tierLabel(*tierSimulation.tier)
+                          : tierSimulation.tier ? std::string("Auto (") + DeviceNames::tierLabel(*tierSimulation.tier) + ")" : std::string("Auto");
     if (settings.devicePlatform >= 0) tierLabel += std::string(" | ") + DeviceNames::platformLabel(*tierSimulation.platform);
     if (tierSimulation.thermal) tierLabel += std::string(" | ") + DeviceNames::thermalLabel(*tierSimulation.thermal);
     const DeviceDetection& detection = Device::getDetection();
     addCombo("##GameDeviceTierCombo", "Device Tier", "Tier: ", tierLabel, Theme::dpi(named ? 260.0f : 130.0f), tierSimulation.tier || tierSimulation.thermal ? 59 : 31, true,
              "Device simulation in Play: the Device Tier whose overrides apply (Project Settings > Quality > Device "
              "Tiers), the platform whose quality the game takes (shadows, lights, fog, foliage, terrain, materials, HTML UI "
-             "edges and its tier table) and the thermal state the game sees. Auto applies no "
-             "tier in the editor; this machine detects " + (detection.detected ? detection.reason : std::string("nothing yet")) + ".",
+             "edges and its tier table) and the thermal state the game sees. Auto applies the project's Forced Tier of the "
+             "platform, else the simulated phone's, else none; this machine detects " + (detection.detected ? detection.reason : std::string("nothing yet")) + ".",
              [this] { drawDeviceTierItems(); });
+
+    // what that changes in the game, counted, before the menu is ever opened; it opens Device Preview
+    const DeviceTarget previewTarget = DevicePreviewWindow::targetOf(*this);
+    const std::string previewLabel = DevicePreviewWindow::summary(
+        previewTarget, previewTarget.isThisComputer() ? 0 : latestDeviceDifferences(*project, previewTarget)->different);
+    add(textfit::buttonWidth(previewLabel.c_str()), previewTarget.isThisComputer() ? 28 : 89, [previewLabel, previewTarget] {
+        if (toggleButton((previewLabel + "##GameDevicePreview").c_str(), !previewTarget.isThisComputer(),
+                         "What the game does differently on another platform or Device Tier (Window > General > Device Preview)"))
+            Backend::getApp().getDevicePreviewWindow()->open();
+        if (UIProbe::enabled()) UIProbe::item("game.devicePreview");
+    }, [previewLabel] {
+        if (ImGui::MenuItem((previewLabel + "...##GameDevicePreview").c_str())) Backend::getApp().getDevicePreviewWindow()->open();
+    });
 
     // the game's window without the focus, in the background or hidden
     {
@@ -1654,16 +1681,7 @@ void editor::GameWindow::drawCustomResolutionPopup() {
 // Device simulation (Unity's Device Simulator): a phone or tablet, how it is turned and the
 // language the game sees. Editor only: builds never see any of it.
 DeviceSimulation editor::GameWindow::getDeviceSimulation() const {
-    DeviceSimulation simulation;
-    if (settings.deviceTier >= 0)
-        simulation.tier = (DeviceTier)std::clamp(settings.deviceTier, 0, DEVICE_TIER_COUNT - 1);
-    if (settings.devicePlatform >= 0)
-        simulation.platform = (jasperengine::Platform)std::clamp(settings.devicePlatform, 0, 5);
-    else if (const DeviceProfile* device = Platform::getSimulation().device)
-        simulation.platform = profilePlatform(*device);
-    if (settings.deviceThermal >= 0)
-        simulation.thermal = (ThermalState)std::clamp(settings.deviceThermal, 0, THERMAL_STATE_COUNT - 1);
-    return simulation;
+    return gameViewSimulation(settings, Platform::getSimulation().device, project->settings().getDeviceSettings());
 }
 
 void editor::GameWindow::drawDevicePopups() {

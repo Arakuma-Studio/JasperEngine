@@ -270,8 +270,9 @@ async def test_device_simulation_in_play(ed: Editor):
 
 
 async def test_simulated_platform_quality(ed: Editor):
-    """With no tier, Play takes the quality of the simulated platform: iOS apart from Android, a simulated phone's own."""
-    keys = ["graphics.shadow_tier.ios", "graphics.shadow_tier.android"]
+    """Play takes the quality of the simulated platform, iOS apart from Android, and with the tier on auto the
+    project's Forced Tier of that platform, else the simulated phone's own."""
+    keys = ["graphics.shadow_tier.ios", "graphics.shadow_tier.android", "quality.forced_tier.mobile"]
     before = await settings_of(ed, *keys)
     sid = (await ed.call("list_scenes"))["selected_scene_id"]
     await ed.call("set_project_settings", values={keys[0]: "medium", keys[1]: "low"})
@@ -293,7 +294,14 @@ async def test_simulated_platform_quality(ed: Editor):
         await ed.call("configure_game_view", device="iphone_13")
         out = await ed.call("set_device_simulation", platform="auto")
         ed.check_eq(out["quality_platform"], "ios", "the simulated phone's platform")
+        ed.check_eq((out["tier"], out["tier_source"]), ("high", "simulated_phone"), "the tier an iPhone 13 detects")
         ed.check_eq(await shadow_tier(), "medium")
+        await ed.call("play", action="stop")
+        await ed.call("set_project_settings", values={keys[2]: "low"})
+        await ed.call("play", action="start", scene=sid)
+        await ed.call("wait", frames=3)
+        info = await ed.call("get_device_info")
+        ed.check_eq((info["tier"], info["tier_source"]), ("low", "forced"), "the project's Forced Tier, as in an exported game")
     finally:
         await ed.call("play", action="stop")
         await ed.call("configure_game_view", device="none")

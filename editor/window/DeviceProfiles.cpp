@@ -4,11 +4,14 @@
 #include "DeviceProfiles.h"
 
 #include "Engine.h"
+#include "device/QualityResolver.h"
 #include "imgui.h"
 #include "util/PlatformRules.h"
 
 #include <algorithm>
 #include <cmath>
+#include <map>
+#include <string>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -17,20 +20,20 @@ namespace {
 
     // iPhones: symmetric landscape insets (both landscapes), no upside-down portrait
     DeviceProfile iphone(const char* id, const char* name, int width, int height, float dpi, float corner,
-                         CutoutShape cutout, Rect cutoutRect, float top, float sideInset, const char* model){
+                         CutoutShape cutout, Rect cutoutRect, float top, float sideInset, const char* model, const char* gpu){
         const EdgeInsets portrait(0, top, 0, 102);
         const EdgeInsets landscape(sideInset, 0, sideInset, 63);
         return DeviceProfile{id, name, "ios", width, height, dpi, 3.0f, corner, cutout, cutoutRect,
-                             portrait, landscape, landscape, portrait, true, false, model};
+                             portrait, landscape, landscape, portrait, true, false, model, gpu};
     }
 
     // Android phones: the cutout is at the top of portrait, so on the left in Unity's
     // LandscapeLeft (turned counter-clockwise) and at the bottom upside down
     DeviceProfile android(const char* id, const char* name, int width, int height, float dpi, float scale, float corner,
-                          CutoutShape cutout, Rect cutoutRect, float top, const char* model){
+                          CutoutShape cutout, Rect cutoutRect, float top, const char* model, const char* gpu){
         return DeviceProfile{id, name, "android", width, height, dpi, scale, corner, cutout, cutoutRect,
                              EdgeInsets(0, top, 0, 0), EdgeInsets(top, 0, 0, 0), EdgeInsets(0, 0, top, 0),
-                             EdgeInsets(0, 0, 0, top), false, true, model};
+                             EdgeInsets(0, 0, 0, top), false, true, model, gpu};
     }
 
 }
@@ -39,24 +42,24 @@ const std::vector<DeviceProfile>& editor::deviceProfiles(){
     // Apple HIG layout and device specifications, Android device cutout reports (safe-area spec 6.6)
     static const std::vector<DeviceProfile> profiles = {
         iphone("iphone_15_pro", "iPhone 15 Pro", 1179, 2556, 460.0f, 165.0f, CutoutShape::Island,
-               Rect(400, 33, 378, 111), 177, 177, "iPhone16,1"),
+               Rect(400, 33, 378, 111), 177, 177, "iPhone16,1", "Apple A17 Pro GPU"),
         iphone("iphone_15_pro_max", "iPhone 15 Pro Max", 1290, 2796, 460.0f, 165.0f, CutoutShape::Island,
-               Rect(456, 33, 378, 111), 177, 177, "iPhone16,2"),
+               Rect(456, 33, 378, 111), 177, 177, "iPhone16,2", "Apple A17 Pro GPU"),
         iphone("iphone_13", "iPhone 13 / 14", 1170, 2532, 460.0f, 142.0f, CutoutShape::Notch,
-               Rect(342, 0, 486, 99), 141, 141, "iPhone14,5"),
+               Rect(342, 0, 486, 99), 141, 141, "iPhone14,5", "Apple A15 GPU"),
         iphone("iphone_x", "iPhone X / XS / 11 Pro", 1125, 2436, 458.0f, 120.0f, CutoutShape::Notch,
-               Rect(249, 0, 627, 90), 132, 132, "iPhone10,3"),
+               Rect(249, 0, 627, 90), 132, 132, "iPhone10,3", "Apple A11 GPU"),
         DeviceProfile{"iphone_se", "iPhone SE (3rd gen)", "ios", 750, 1334, 326.0f, 2.0f, 0.0f, CutoutShape::None,
-                      Rect(0, 0, 0, 0), EdgeInsets(), EdgeInsets(), EdgeInsets(), EdgeInsets(), false, false, "iPhone14,6"},
+                      Rect(0, 0, 0, 0), EdgeInsets(), EdgeInsets(), EdgeInsets(), EdgeInsets(), false, false, "iPhone14,6", "Apple A15 GPU"},
         DeviceProfile{"ipad_pro_11", "iPad Pro 11\"", "ios", 1668, 2388, 264.0f, 2.0f, 36.0f, CutoutShape::None,
                       Rect(0, 0, 0, 0), EdgeInsets(0, 0, 0, 40), EdgeInsets(0, 0, 0, 40), EdgeInsets(0, 0, 0, 40),
-                      EdgeInsets(0, 0, 0, 40), true, true, "iPad8,1"},
+                      EdgeInsets(0, 0, 0, 40), true, true, "iPad8,1", "Apple A12X GPU"},
         android("pixel_8", "Google Pixel 8", 1080, 2400, 428.0f, 2.625f, 100.0f, CutoutShape::PunchHole,
-                Rect(498, 44, 84, 84), 128, "Google Pixel 8"),
+                Rect(498, 44, 84, 84), 128, "Google Pixel 8", "Mali-G715"),
         android("pixel_3_xl", "Google Pixel 3 XL", 1440, 2960, 523.0f, 3.5f, 90.0f, CutoutShape::Notch,
-                Rect(440, 0, 560, 171), 171, "Google Pixel 3 XL"),
+                Rect(440, 0, 560, 171), 171, "Google Pixel 3 XL", "Adreno (TM) 630"),
         android("galaxy_s23", "Samsung Galaxy S23", 1080, 2340, 425.0f, 2.8125f, 90.0f, CutoutShape::PunchHole,
-                Rect(500, 34, 80, 80), 110, "samsung SM-S911B"),
+                Rect(500, 34, 80, 80), 110, "samsung SM-S911B", "Adreno (TM) 740"),
     };
     return profiles;
 }
@@ -75,7 +78,7 @@ namespace {
         return DeviceProfile{"custom", "Custom", "android", width, height, dpi, 1.0f, corner, CutoutShape::None,
                              Rect(0, 0, 0, 0), portrait, editor::rotateInsets(portrait, ScreenOrientation::LandscapeLeft),
                              editor::rotateInsets(portrait, ScreenOrientation::LandscapeRight),
-                             editor::rotateInsets(portrait, ScreenOrientation::PortraitUpsideDown), false, true, "Custom"};
+                             editor::rotateInsets(portrait, ScreenOrientation::PortraitUpsideDown), false, true, "Custom", ""};
     }
 
     DeviceProfile& customProfileStorage(){
@@ -87,6 +90,36 @@ namespace {
 
 jasperengine::Platform editor::profilePlatform(const DeviceProfile& profile){
     return std::string(profile.platform) == "ios" ? jasperengine::Platform::iOS : jasperengine::Platform::Android;
+}
+
+std::optional<DeviceTier> editor::profileTier(const DeviceProfile& profile){
+    if (!profile.gpu[0]) return std::nullopt;
+    // the Game view asks several times a frame, and the tier database is long
+    static std::map<std::string, DeviceTier> tiers;
+    if (auto known = tiers.find(profile.id); known != tiers.end()) return known->second;
+    DeviceSpecs specs;
+    specs.gpuName = profile.gpu;
+    specs.platform = (int)profilePlatform(profile);
+    return tiers[profile.id] = Device::detectTier(specs, GpuTierDatabase::builtIn()).tier;
+}
+
+DeviceSimulation editor::gameViewSimulation(const GameViewSettings& settings, const DeviceProfile* device, const DeviceSettings& project){
+    DeviceSimulation simulation;
+    if (settings.devicePlatform >= 0)
+        simulation.platform = (jasperengine::Platform)std::clamp(settings.devicePlatform, 0, 5);
+    else if (device)
+        simulation.platform = profilePlatform(*device);
+    if (settings.deviceTier >= 0) {
+        simulation.tier = (DeviceTier)std::clamp(settings.deviceTier, 0, DEVICE_TIER_COUNT - 1);
+    } else {
+        const int platform = (int)(simulation.platform ? *simulation.platform : Engine::getPlatform());
+        simulation.tier = project.forcedTier[(size_t)QualityResolver::platformGroupOf(platform)];
+        // a phone shown as another platform says nothing about that platform's devices
+        if (!simulation.tier && device && simulation.platform == profilePlatform(*device)) simulation.tier = profileTier(*device);
+    }
+    if (settings.deviceThermal >= 0)
+        simulation.thermal = (ThermalState)std::clamp(settings.deviceThermal, 0, THERMAL_STATE_COUNT - 1);
+    return simulation;
 }
 
 const DeviceProfile* editor::findDeviceProfile(const std::string& id){

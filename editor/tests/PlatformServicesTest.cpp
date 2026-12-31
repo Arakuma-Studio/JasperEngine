@@ -1276,6 +1276,8 @@ TEST(PlatformRulesTest, AWindowIsEnlargedOnlyAsFarAsItFits) {
         {"higher than the screen at 100%", 800, 1200, 2.0f, 2880, 1000, 800, 1200},
         {"100%", 1920, 1080, 1.0f, 3840, 2160, 1920, 1080},
         {"the screen is unknown", 1920, 1080, 2.0f, 0, 0, 3840, 2160},
+        {"less a taskbar and a window's frame", 1920, 1080, 2.0f, 2850, 1610, 2850, 1603},
+        {"less a frame, the work area unknown", 1920, 1080, 2.0f, -30, -80, 3840, 2160},
     };
     for (const Case& c : cases) {
         const PlatformRules::WindowSize size = PlatformRules::scaledWindowSize(c.width, c.height, c.scale, c.availableWidth, c.availableHeight);

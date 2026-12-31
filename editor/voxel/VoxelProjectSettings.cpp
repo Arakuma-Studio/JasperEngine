@@ -4,9 +4,12 @@
 #include "VoxelProjectSettings.h"
 
 #include "Engine.h"
+#include "cook/VoxelVolumeCook.h"
+#include "device/Device.h"
 #include "subsystem/VoxelSystem.h"
 
 #include <algorithm>
+#include <optional>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -48,6 +51,22 @@ VoxelProjectSettings editor::decodeVoxelProjectSettings(const YAML::Node& node) 
     return settings;
 }
 
+namespace {
+
+    BuildPlatform voxelTargetOf(jasperengine::Platform platform) {
+        switch (platform) {
+            case jasperengine::Platform::Windows: return BuildPlatform::Windows;
+            case jasperengine::Platform::MacOS: return BuildPlatform::MacOS;
+            case jasperengine::Platform::iOS: return BuildPlatform::IOS;
+            case jasperengine::Platform::Android: return BuildPlatform::Android;
+            case jasperengine::Platform::Web: return BuildPlatform::Web;
+            case jasperengine::Platform::Linux: break;
+        }
+        return BuildPlatform::Linux;
+    }
+
+}
+
 VoxelLimits editor::voxelTargetLimits(BuildPlatform target) {
     switch (target) {
         case BuildPlatform::Windows: return voxelPlatformLimits(jasperengine::Platform::Windows);
@@ -70,6 +89,16 @@ VoxelLimits editor::lowerVoxelLimits(const VoxelLimits& base, const VoxelProject
 
 void editor::applyVoxelProjectSettings(const VoxelProjectSettings& settings) {
     setVoxelLimitsOverride(lowerVoxelLimits(voxelPlatformLimits(), settings));
+    // what the simulated platform's game does not load for its memory, Play does not show either: a volume
+    // the open scene holds is loaded already, and its file here is not the one of the build
+    const std::optional<jasperengine::Platform> simulated = Device::getSimulation().platform;
+    if (!simulated) {
+        VoxelAssets::setPlayCheck(nullptr);
+        return;
+    }
+    VoxelAssets::setPlayCheck([target = voxelTargetOf(*simulated), settings](const VoxelAsset& asset, bool runtimeGeneration) {
+        return cook::voxelMemoryProblem(asset, runtimeGeneration, target, settings);
+    });
 }
 
 std::string editor::voxelDimensionProblem(const std::string& volumeName, const voxel::Int3& dimensions, BuildPlatform target,
