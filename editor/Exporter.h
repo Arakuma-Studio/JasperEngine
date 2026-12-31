@@ -497,8 +497,7 @@ namespace jasperengine::editor {
         // loaded; what copyAssets() shipped without some lights' data, and each cooked file's source
         std::map<std::string, cook::LightBakeShipment> lightBakePlan;
         std::vector<BuildReportUnbakedLight> lightsWithoutBakedData;
-        // what the cooks measured, and the textures an asset or a scene loads as others (an atlas's pages,
-        // a terrain's slices)
+        // what the cooks measured, and the textures an asset loads as others (an atlas's or an import's pages)
         AssetMemory assetMemory;
         std::vector<ReachEdge> cookedTextureEdges;
         std::map<std::string, std::pair<std::string, uint64_t>> cookedLightBakeSizes;
@@ -849,7 +848,7 @@ namespace jasperengine::editor {
         std::string buildReportPlatform() const;
         // the platform the build runs on (a source export: this computer's, though it runs on any)
         BuildPlatform targetPlatform() const;
-        // the report's scene memory and device differences, and a warning per scene near a limit
+        // the report's scene memory and device differences, and a warning per kind of memory a scene is near the limit of
         void reportTargetLimits(const std::vector<ReachEdge>& edges, const std::string& assetsPrefix);
         // each file's asset (main thread) and, with the index ready, why each asset ships
         void mapBuildReportAssets();

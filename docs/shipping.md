@@ -365,11 +365,15 @@ packing (not the APK's or a web server's compression). It holds:
 - **Budgets**: each size budget the build met.
 - **Device** (not for a source export): what the game does differently on the build's platform than on
   the computer that built it (the rows of [Device Preview](device-tiers.md)), and **Scene Memory**: what
-  each shipped scene needs of the platform's limits for textures, Terrain Worlds and voxels. From 80% of
-  a limit the export warns, naming the scene, the sizes and the largest asset: `W-TEXTURE-MEMORY` (over
-  the limit some textures are less sharp), `W-TERRAIN-WORLD-MEMORY` (some near tiles keep the far
-  ground), `W-VOXEL-MEMORY` (digging and building are refused). A scene counts with its child scenes and
-  what it references; what a script loads by a name it builds is not seen.
+  each shipped scene needs of the platform's limits for textures, Terrain Worlds and voxels, the nearest
+  its limit first. From 80% of a limit the export warns once for each kind, naming the scene nearest it,
+  the sizes, the largest asset and how many other scenes are near or over: `W-TEXTURE-MEMORY` (over the
+  limit the game shows some textures less sharp; those with no mip maps, with Read/Write on or Streamable
+  off keep their size, so a pixel art game goes over the limit instead), `W-TERRAIN-WORLD-MEMORY` (some near
+  tiles keep the far ground), `W-VOXEL-EDIT-MEMORY` (digging and building are refused; a volume the game
+  does not load at all has `W-VOXEL-MEMORY` and is not counted). A scene counts with its child scenes and
+  what it references; what a script loads by a name it builds is not seen, nor the images HTML UI reads
+  and a terrain's layers, which the texture limit does not count.
 
 **Window > Analysis > Build Report** opens the last export's report (after a restart, the newest of
 the history). **Report** picks another from the history (same platform first); **Compare With...**

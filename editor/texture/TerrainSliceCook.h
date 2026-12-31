@@ -21,8 +21,6 @@ namespace jasperengine::editor {
     // Main thread. Adds the slices of the open scenes' terrains to inputs, written as lossless PNGs under the
     // project's cache, and names in droppedSources the layer sources nothing else reads, which no longer ship.
     // False with error when a scene the project has is not loaded and so cannot be read: its sources stay.
-    // sceneSlices: the slices each scene's terrains and volumes draw with, by the scene's project-relative path.
-    bool gatherTerrainSliceInputs(Project& project, std::map<std::string, TextureCookInputs>& inputs, std::set<std::string>& droppedSources, std::string& error,
-                                  std::map<std::string, std::set<std::string>>* sceneSlices = nullptr);
+    bool gatherTerrainSliceInputs(Project& project, std::map<std::string, TextureCookInputs>& inputs, std::set<std::string>& droppedSources, std::string& error);
 
 }

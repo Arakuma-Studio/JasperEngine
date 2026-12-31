@@ -9,7 +9,6 @@
 #include "subsystem/VoxelSystem.h"
 #include "texture/TerrainDetailBuilder.h"
 #include "texture/CookedTextures.h"
-#include "util/FileUtils.h"
 #include "util/PngWriter.h"
 #include "project/ProjectSettings.h"
 
@@ -46,8 +45,7 @@ namespace {
 
 }
 
-bool editor::gatherTerrainSliceInputs(Project& project, std::map<std::string, TextureCookInputs>& inputs, std::set<std::string>& droppedSources, std::string& error,
-                                      std::map<std::string, std::set<std::string>>* sceneSlices) {
+bool editor::gatherTerrainSliceInputs(Project& project, std::map<std::string, TextureCookInputs>& inputs, std::set<std::string>& droppedSources, std::string& error) {
     if (!project.settings().isCompressTerrainLayers()) return true;
 
     bool allScenesLoaded = true;
@@ -69,7 +67,6 @@ bool editor::gatherTerrainSliceInputs(Project& project, std::map<std::string, Te
             }
         }
     };
-    std::string scenePath;
     // Each slice of one array, under its key: 1 cooked whole, 0 not (its sources ship), -1 error
     const auto cookArray = [&](std::span<const TerrainSurfaceLayer> layers, const terraincore::DetailPlan& plan) -> int {
         bool complete = plan.anySource;
@@ -102,10 +99,6 @@ bool editor::gatherTerrainSliceInputs(Project& project, std::map<std::string, Te
             inputs.emplace(key, std::move(in));
         }
         sourcesOf(layers, complete ? cookedLayerSources : rawSources);
-        if (complete && sceneSlices) {
-            std::set<std::string>& slices = (*sceneSlices)[scenePath];
-            for (const std::string& key : plan.sliceKeys) slices.insert(terraincore::cookedSliceIndexKey(key));
-        }
         return complete ? 1 : 0;
     };
     for (const SceneProject& sceneProject : project.getScenes()) {
@@ -113,7 +106,6 @@ bool editor::gatherTerrainSliceInputs(Project& project, std::map<std::string, Te
             allScenesLoaded = false;
             continue;
         }
-        scenePath = FileUtils::pathToGenericUtf8(project.normalizeToProjectRelative(sceneProject.filepath));
         // T6 R50: a Voxel Volume's array, slot by slot as it draws, keyed as a terrain's, so a linked slot shares its slices
         auto volumes = sceneProject.scene->getComponentArray<VoxelVolumeComponent>();
         for (size_t v = 0; v < volumes->size(); v++) {

@@ -226,6 +226,7 @@ TextureExportResult TextureExport::cookForExport(Project& project, const std::ma
         TextureReportRow& row = rows[versionPath(item)];
         // project-relative, as MCP's report names them
         row.path = in.projectRelative.empty() ? item.assetPath : in.projectRelative;
+        row.asset = item.assetPath;
         if (item.fileValues)
             row.path += " (file values)";
         row.type = in.settings.resolvedType();

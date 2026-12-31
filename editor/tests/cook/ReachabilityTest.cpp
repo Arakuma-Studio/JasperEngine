@@ -10,6 +10,8 @@
 #include "cook/Reachability.h"
 #include "cook/SceneMemory.h"
 #include "support/EditorTestSupport.h"
+#include "texture/TextureCookCache.h"
+#include "texture/TextureData.h"
 
 #include <algorithm>
 #include <chrono>
@@ -134,7 +136,9 @@ TEST(SceneMemoryTest, EachSceneAgainstTheTargetsLimits) {
         {"scenes/cave.scene", "caves/b.voxelvolume", "", "scene_component", ""},
     };
     AssetMemory memory;
-    memory.textures = {{"textures/wall.png", 300 * MB}, {"textures/shop.png", 220 * MB}, {"textures/cave.png", 100 * MB}, {"textures/unused.png", 900 * MB}};
+    // the shop's keeps its size, the others can give most of theirs back
+    memory.textures = {{"textures/wall.png", {300 * MB, 1 * MB}}, {"textures/shop.png", {220 * MB, 220 * MB}},
+                       {"textures/cave.png", {100 * MB, 1 * MB}}, {"textures/unused.png", {900 * MB, 900 * MB}}};
     memory.worlds = {{"worlds/deep.terrainworld", {30 * MB, 32 * MB}}, {"worlds/small.terrainworld", {40 * MB, 128 * MB}}};
     memory.voxels = {{"caves/a.voxelvolume", 30 * MB}, {"caves/b.voxelvolume", 40 * MB}};
     AssetMemoryLimits limits;
@@ -145,26 +149,80 @@ TEST(SceneMemoryTest, EachSceneAgainstTheTargetsLimits) {
     std::map<std::string, BuildReportSceneMemory> byKey;
     for (const BuildReportSceneMemory& row : rows) byKey[row.scene + "|" + row.kind] = row;
     ASSERT_EQ(rows.size(), 5u);
+    for (size_t i = 1; i < rows.size(); i++)
+        EXPECT_GE((double)rows[i - 1].bytes / rows[i - 1].limitBytes, (double)rows[i].bytes / rows[i].limitBytes) << "the nearest its limit first: " << i;
 
     const BuildReportSceneMemory& town = byKey["scenes/town.scene|textures"];
     EXPECT_EQ(town.bytes, 520 * MB) << "with the child scene's, without the next level's";
     EXPECT_EQ(town.largest, "textures/wall.png");
-    EXPECT_STREQ(sceneMemoryWarningCode(town), "W-TEXTURE-MEMORY");
-    const std::string text = sceneMemoryWarning(town, "Android");
+    const std::string text = sceneMemoryText(town, "Android");
     for (const char* part : {"scenes/town.scene", "520.0 MB", "512.0 MB", "Android", "textures/wall.png"}) EXPECT_NE(text.find(part), std::string::npos) << part << ": " << text;
 
+    EXPECT_NE(text.find("less sharp"), std::string::npos) << text;
+    BuildReportSceneMemory pixelArt = town;
+    pixelArt.leastBytes = 515 * MB;
+    const std::string stays = sceneMemoryText(pixelArt, "Android");
+    EXPECT_NE(stays.find("The game goes over the limit"), std::string::npos) << stays;
+    EXPECT_EQ(stays.find("less sharp"), std::string::npos) << "they cannot give it back: " << stays;
+
     EXPECT_EQ(byKey["scenes/shop.scene|textures"].bytes, 220 * MB);
-    EXPECT_TRUE(sceneMemoryWarning(byKey["scenes/shop.scene|textures"], "Android").empty()) << "under 80%";
+    EXPECT_TRUE(sceneMemoryText(byKey["scenes/shop.scene|textures"], "Android").empty()) << "under 80%";
     const BuildReportSceneMemory& world = byKey["scenes/cave.scene|terrain_world"];
     EXPECT_EQ(world.bytes, 30 * MB) << "the world nearest to its own limit, not the sum";
     EXPECT_EQ(world.limitBytes, 32 * MB);
     EXPECT_EQ(world.largest, "worlds/deep.terrainworld");
     EXPECT_EQ(world.overBytes(), 0u);
-    EXPECT_NE(sceneMemoryWarning(world, "Android").find("Over the limit"), std::string::npos) << "warned before it is over";
+    EXPECT_NE(sceneMemoryText(world, "Android").find("Over the limit"), std::string::npos) << "warned before it is over";
     EXPECT_EQ(byKey["scenes/cave.scene|voxels"].bytes, 70 * MB) << "the volumes share one limit";
+
+    // one warning a kind: the scene nearest the limit, and how many others are near or over
+    limits.textures = 110 * MB;
+    const std::vector<SceneMemoryWarning> warnings = sceneMemoryWarnings(sceneMemoryRows(edges, scenes, memory, limits), "Android");
+    ASSERT_EQ(warnings.size(), 3u);
+    EXPECT_EQ(warnings[0].code, "W-TEXTURE-MEMORY");
+    EXPECT_NE(warnings[0].text.find("Scene scenes/town.scene"), std::string::npos) << warnings[0].text;
+    EXPECT_NE(warnings[0].text.find("2 other scenes are near or over"), std::string::npos) << warnings[0].text;
+    EXPECT_EQ(warnings[1].code, "W-TERRAIN-WORLD-MEMORY");
+    EXPECT_EQ(warnings[1].text.find("other scene"), std::string::npos) << warnings[1].text;
+    EXPECT_EQ(warnings[2].code, "W-VOXEL-EDIT-MEMORY") << "not the code of a volume the game leaves out";
 
     limits.textures = 0;
     for (const BuildReportSceneMemory& row : sceneMemoryRows(edges, scenes, memory, limits)) EXPECT_NE(row.kind, "textures") << "no limit, no row";
+}
+
+// As the game's texture pool counts it: only a streamable texture gives levels back, never its last one
+TEST(SceneMemoryTest, ATextureTakesWhatThePoolCounts) {
+    struct Case {
+        const char* name;
+        int side, levels;
+        uint32_t flags;
+        int quality;
+        uint64_t bytes, leastBytes;
+    };
+    // a byte a texel: a full chain of 1024 is 1,398,101 bytes, its first level 1,048,576
+    const auto chain = [](int side, int levels) {
+        uint64_t bytes = 0;
+        for (int level = 0; level < levels; level++) bytes += (uint64_t)std::max(side >> level, 1) * std::max(side >> level, 1);
+        return bytes;
+    };
+    const std::vector<Case> cases = {
+        {"streamable", 1024, 11, TEXTURE_FLAG_STREAMABLE, 0, chain(1024, 11), chain(64, 7)},
+        {"streamable at Half", 1024, 11, TEXTURE_FLAG_STREAMABLE, 1, chain(512, 10), chain(64, 7)},
+        {"Read/Write on, or Streamable off", 1024, 11, TEXTURE_FLAG_CPU_READABLE, 2, chain(1024, 11), chain(1024, 11)},
+        {"pixel art, with no mip maps", 1024, 1, 0, 2, chain(1024, 1), chain(1024, 1)},
+        {"fewer levels than the quality leaves out", 1024, 2, TEXTURE_FLAG_STREAMABLE, 3, chain(512, 1), chain(512, 1)},
+        {"small already", 32, 6, TEXTURE_FLAG_STREAMABLE, 0, chain(32, 6), chain(32, 6)},
+    };
+    for (const Case& c : cases) {
+        TextureCookRecord record;
+        record.width = record.height = c.side;
+        record.levels = c.levels;
+        record.flags = c.flags;
+        record.gpuBytes = chain(c.side, c.levels);
+        const AssetMemory::Texture memory = textureMemoryOf(record, c.quality);
+        EXPECT_NEAR((double)memory.bytes, (double)c.bytes, 1.0) << c.name;
+        EXPECT_NEAR((double)memory.leastBytes, (double)c.leastBytes, 1.0) << c.name;
+    }
 }
 
 }  // namespace ReachabilityTest_cpp

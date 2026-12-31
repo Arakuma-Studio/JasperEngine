@@ -647,7 +647,7 @@ void BuildReportWindow::drawDeviceTab() {
                 ImGui::PushStyleColor(ImGuiCol_PlotHistogram, row.isNearLimit() ? kLargerColor : kSmallerColor);
                 ImGui::ProgressBar(row.limitBytes ? std::min(1.0f, (float)((double)row.bytes / (double)row.limitBytes)) : 1.0f, ImVec2(-FLT_MIN, 0.0f), "");
                 ImGui::PopStyleColor();
-                if (row.isNearLimit()) ImGui::SetItemTooltip("%s", sceneMemoryWarning(row, platform).c_str());
+                if (row.isNearLimit()) ImGui::SetItemTooltip("%s", sceneMemoryText(row, platform).c_str());
                 if (ImGui::TableNextColumn()) table.text(row.largest);
             }
             table.end();

@@ -471,6 +471,7 @@ namespace {
             } else if (top == Frame::MemoryItem){
                 if (pending == "bytes") memory.bytes = value;
                 else if (pending == "limit_bytes") memory.limitBytes = value;
+                else if (pending == "least_bytes") memory.leastBytes = value;
             } else if (top == Frame::ReachItem){
                 reachParts = 100;   // not a string: the entry is dropped
             }
@@ -864,6 +865,7 @@ std::string BuildReport::toText() const{
             w.member("bytes", member); w.number(row.bytes);
             w.member("kind", member); w.string(row.kind);
             w.member("largest", member); w.string(row.largest);
+            if (row.leastBytes){ w.member("least_bytes", member); w.number(row.leastBytes); }
             w.member("limit_bytes", member); w.number(row.limitBytes);
             w.member("scene", member); w.string(row.scene);
             w.out += '}';

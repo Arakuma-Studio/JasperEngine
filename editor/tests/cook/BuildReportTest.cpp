@@ -296,7 +296,7 @@ TEST(BuildReportTest, TextRoundTrips) {
         {"project.yaml", {"", "", "root", ""}},
         {"scenes/Main.scene", {"project.yaml", "project/scenes[0].filepath", "scene_list", ""}},
         {"textures/a\tb.png", {"scenes/Main.scene", "entity:4/SpriteComponent.texture", "scene_component", "Root/\u00c9cran"}}};
-    report.sceneMemory = {{"scenes/Main.scene", "textures", "textures/a\tb.png", 600ull << 20, 512ull << 20}};
+    report.sceneMemory = {{"scenes/Main.scene", "textures", "textures/a\tb.png", 600ull << 20, 512ull << 20, 90ull << 20}};
     report.deviceDifferences = {{"shadow_quality", "Shadow Quality", "Shadows are blurrier", "look", "High", "Low", "graphics.shadow_quality"},
                                 {"water_wakes", "Water Wakes", "Coarser", "look", "256 px", "128 px", ""}};
     const std::string text = report.toText();
@@ -323,6 +323,7 @@ TEST(BuildReportTest, TextRoundTrips) {
     EXPECT_EQ(read.runtimeKept[1].line, 5u);
     ASSERT_EQ(read.sceneMemory.size(), 1u);
     EXPECT_EQ(read.sceneMemory[0].overBytes(), 88ull << 20);
+    EXPECT_EQ(read.sceneMemory[0].leastBytes, 90ull << 20);
     ASSERT_EQ(read.deviceDifferences.size(), 2u);
     EXPECT_EQ(read.deviceDifferences[0].setting, "graphics.shadow_quality");
     EXPECT_EQ(read.deviceDifferences[1].there, "128 px");

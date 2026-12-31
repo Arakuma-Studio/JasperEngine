@@ -557,17 +557,18 @@ Json artifactsJson(const fs::path& dir) {
 }
 
 // How the game differs on the build's platform, short: the rows are in the report. Returns the next step
-// when content can be missing there or a scene is near a memory limit.
+// when a scene is near a memory limit there.
 std::string addDeviceDifferences(const ExportResult& report, Json& result) {
-    if (report.buildReport.empty() || report.deviceDifferences.empty()) return std::string();
-    Json missing = Json::array();
-    for (const BuildReportDeviceDifference& row : report.deviceDifferences) {
-        if (row.kind == "missing") missing.push_back(row.label + ": " + row.here + " -> " + row.there);
+    if (report.buildReport.empty()) return std::string();
+    if (!report.deviceDifferences.empty()) {
+        Json missing = Json::array();
+        for (const BuildReportDeviceDifference& row : report.deviceDifferences) {
+            if (row.kind == "missing") missing.push_back(row.label + ": " + row.here + " -> " + row.there);
+        }
+        result["device_differences"] = {{"count", report.deviceDifferences.size()}, {"can_be_missing", missing}};
     }
-    result["device_differences"] = {{"count", report.deviceDifferences.size()}, {"can_be_missing", missing}};
     const bool memory = std::any_of(report.sceneMemory.begin(), report.sceneMemory.end(), [](const BuildReportSceneMemory& row) { return row.isNearLimit(); });
-    if (missing.empty() && !memory) return std::string();
-    return "get_build_report: device_differences and scene_memory say what is less or missing on this platform, and its setting";
+    return memory ? "get_build_report: scene_memory says which scenes are near or over this platform's memory, and their largest asset" : std::string();
 }
 
 // S99 R10, R11: what the build weighs, and the Download Budget it was held to. Returns the next
@@ -1701,6 +1702,7 @@ bool buildReportInfo(Project* project, const Json& args, Json& data, std::string
         for (const BuildReportSceneMemory& row : report.sceneMemory) {
             if (rows.size() < 50) rows.push_back({{"scene", row.scene}, {"kind", row.kind}, {"bytes", row.bytes}, {"limit_bytes", row.limitBytes}, {"largest", row.largest}});
         }
+        if (rows.size() < report.sceneMemory.size()) data["report"]["scene_memory_count"] = report.sceneMemory.size();
         data["report"]["scene_memory"] = std::move(rows);
     }
     if (!report.deviceDifferences.empty()) {

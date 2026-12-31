@@ -125,6 +125,7 @@ namespace jasperengine::editor {
         std::string kind;           // "textures", "terrain_world", "voxels"
         std::string largest;        // the asset that needs most of it
         uint64_t bytes = 0, limitBytes = 0;
+        uint64_t leastBytes = 0;    // textures: with every one the game may make smaller at its smallest
         uint64_t overBytes() const { return bytes > limitBytes ? bytes - limitBytes : 0; }
         // from 80%: a little more content is over it
         bool isNearLimit() const { return limitBytes && bytes >= limitBytes / 5 * 4; }
@@ -176,7 +177,7 @@ namespace jasperengine::editor {
         std::vector<BuildReportUnbakedLight> lightsWithoutBakedData;
         std::vector<BuildReportAudioCook> audioCook;   // in path order
         // absent when empty: a report from before them, or a source export (no one platform)
-        std::vector<BuildReportSceneMemory> sceneMemory;            // in scene order
+        std::vector<BuildReportSceneMemory> sceneMemory;            // nearest its limit first
         std::vector<BuildReportDeviceDifference> deviceDifferences; // what can be missing first
         BuildReportSigning signing;
         // a web build's download estimate (S99 R10: webDownloadGzipBytes); 0 for other builds

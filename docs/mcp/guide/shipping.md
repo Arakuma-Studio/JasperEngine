@@ -189,7 +189,8 @@ Every export writes `build-report.json` and a copy in the project's history (10 
   `W-SIZE-BUDGET` (or fails with `fail`); the report's `budgets` has the rows.
 - The game looks or plays differently on the build's platform: the report's `device_differences` has both
   values and the project setting of each. A build warns `W-TEXTURE-MEMORY`, `W-TERRAIN-WORLD-MEMORY` or
-  `W-VOXEL-MEMORY` from 80% of the platform's limit; `scene_memory` has each scene's bytes and largest asset.
+  `W-VOXEL-EDIT-MEMORY` from 80% of the platform's limit, for the scene nearest it; `scene_memory` has every
+  scene's bytes and largest asset, the nearest its limit first.
 
 ## Build Profiles (group `shipping`)
 

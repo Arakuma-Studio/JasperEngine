@@ -4351,12 +4351,11 @@ bool editor::Exporter::cookTextures() {
     std::promise<bool> gathered;
     auto gatheredFuture = gathered.get_future();
     std::set<std::string> droppedTerrainSources;
-    std::map<std::string, std::set<std::string>> terrainSlices;
-    editor::getEditorHost().enqueueMainThreadTask([this, &inputs, &gatherError, &gathered, &droppedTerrainSources, &terrainSlices]() {
+    editor::getEditorHost().enqueueMainThreadTask([this, &inputs, &gatherError, &gathered, &droppedTerrainSources]() {
         project->getAssetIndex().waitUntilReady();
         collectFontOnlySources();
         gathered.set_value(TextureExport::gather(*project, inputs, gatherError) &&
-                           gatherTerrainSliceInputs(*project, inputs, droppedTerrainSources, gatherError, &terrainSlices));
+                           gatherTerrainSliceInputs(*project, inputs, droppedTerrainSources, gatherError));
     });
     if (!gatheredFuture.get()) {
         setError("Texture import settings: " + gatherError);
@@ -4424,22 +4423,15 @@ bool editor::Exporter::cookTextures() {
         else setError("Build cancelled");
         return false;
     }
-    for (const auto& [scene, slices] : terrainSlices) {
-        for (const std::string& slice : slices) cookedTextureEdges.push_back({scene, slice, "", "terrain_slice", ""});
-    }
     const DevicePlatformGroup group = QualityResolver::platformGroupOf(static_cast<int>(*deviceTargetOf(targetPlatform()).platform));
     const TextureFamily shown = group == DevicePlatformGroup::Mobile ? TextureFamily::Mobile
                               : group == DevicePlatformGroup::Web ? TextureFamily::Web : TextureFamily::Desktop;
-    // each quality step leaves out a mip level, a quarter of the texels stay
-    const int dropped = std::clamp(settings->settings().getTextureSettings().textureQuality[static_cast<size_t>(group)], 0, 3) * 2;
+    const int quality = settings->settings().getTextureSettings().textureQuality[static_cast<size_t>(group)];
     for (const TextureReportRow& row : result.rows) {
+        // one that ships as its file is read by HTML UI or a terrain's layers, which the limit does not count
         const auto state = row.families.find(shown);
-        if (state == row.families.end()) continue;
-        uint64_t bytes = state->second.record.gpuBytes;
-        // shipped as its file: RGBA8 with its mips
-        if (state->second.status == TextureCookStatus::Source)
-            bytes = static_cast<uint64_t>(state->second.plan.analysis.width) * state->second.plan.analysis.height * 16 / 3;
-        assetMemory.textures[row.path] = bytes >> dropped;
+        if (state != row.families.end() && state->second.status == TextureCookStatus::Cooked)
+            assetMemory.textures[row.asset] += textureMemoryOf(state->second.record, quality);
     }
     // the export log keeps the report
     for (const std::string& line : StringUtils::split(TextureCookReport::toText(result.rows), '\n')) {
@@ -4876,10 +4868,8 @@ void editor::Exporter::reportTargetLimits(const std::vector<ReachEdge>& edges, c
     for (const BuildReportFile& file : buildReport.files)
         if (file.path.rfind("scenes/", 0) == 0 && !file.asset.empty()) scenes.push_back(file.asset);
     buildReport.sceneMemory = sceneMemoryRows(all, scenes, assetMemory, limits);
-    for (const BuildReportSceneMemory& row : buildReport.sceneMemory) {
-        const std::string text = sceneMemoryWarning(row, DeviceNames::platformLabel(*target.platform));
-        if (!text.empty()) warn(sceneMemoryWarningCode(row), text);
-    }
+    for (const SceneMemoryWarning& warning : sceneMemoryWarnings(buildReport.sceneMemory, DeviceNames::platformLabel(*target.platform)))
+        warn(warning.code, warning.text);
 }
 
 void editor::Exporter::mapBuildReportAssets() {
@@ -5466,12 +5456,14 @@ bool editor::Exporter::copyAssets() {
             voxelOptions.hasTarget = config.mode != ExportMode::SourceCode;
             voxelOptions.target = targetPlatform();
             std::string voxelError, voxelWarning;
-            if (!cook::cookVoxelVolumeFile(entry.path(), destPath, relPath.generic_string(), voxelOptions, voxelError, &voxelWarning,
-                                           &assetMemory.voxels[relPath.generic_string()])) {
+            uint64_t voxelBytes = 0;
+            if (!cook::cookVoxelVolumeFile(entry.path(), destPath, relPath.generic_string(), voxelOptions, voxelError, &voxelWarning, &voxelBytes)) {
                 setError(voxelError);
                 return stop();
             }
-            if (!voxelWarning.empty()) warn("W-VOXEL-MEMORY", voxelWarning);
+            // one the game does not load takes no memory there
+            if (voxelWarning.empty()) assetMemory.voxels[relPath.generic_string()] = voxelBytes;
+            else warn("W-VOXEL-MEMORY", voxelWarning);
             return TreeStep::Skip;
         }
 
