@@ -529,11 +529,15 @@ TEST(AndroidPackage, KeepsDownloadedBundlesOutOfAutoBackup) {
     noMarker.erase(noMarker.find("{{BACKUP_RULES}}"), std::string("{{BACKUP_RULES}}").size());
     EXPECT_EQ(manifestOf(true, 36, noMarker).find("jasperengine_"), std::string::npos) << "a runtime of an older editor";
 
-    // the rule files the attributes name, among the player's resources, leave out data://bundles/
+    // the rule files the attributes name, among the player's resources, leave out data://bundles/ and the reports
     const fs::path xml = fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/src/main/res/xml";
     for (const char* name : {"jasperengine_backup_rules.xml", "jasperengine_data_extraction_rules.xml"}) {
         const std::string rules = TestTempDir::read(xml / name);
         EXPECT_NE(rules.find("<exclude domain=\"file\" path=\"bundles/\" />"), std::string::npos) << name << ": " << rules;
+        // nor the crash and ANR reports: a backup would send them off the device by itself
+        size_t excluded = 0;
+        for (size_t at = 0; (at = rules.find("<exclude domain=\"file\" path=\"crash/\" />", at)) != std::string::npos; at++) excluded++;
+        EXPECT_EQ(excluded, std::string(name).find("extraction") != std::string::npos ? 2u : 1u) << name << ": " << rules;
     }
     // the compile route's app manifest names the same files
     const std::string workspace = TestTempDir::read(fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/src/main/AndroidManifest.xml");

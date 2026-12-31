@@ -4703,7 +4703,7 @@ editor::Project::UnsavedWork editor::App::backUpUnsavedWork() {
     // (a project still loading has nothing of the user's yet)
     if (projectLoading) return {};
     Project::UnsavedWork work = project.backUpUnsavedWork();
-    if (codeEditor && codeEditor->hasUnsavedChanges()) work.lost.push_back("the files changed in the Code Editor");
+    if (codeEditor) codeEditor->backUpUnsaved(work.kept, work.lost);
     if (spriteNormalsWindow && spriteNormalsWindow->hasUnsavedPaint()) work.lost.push_back("the Sprite Normal Map window's paint strokes");
     keepSessionBackups = !work.kept.empty() || !work.lost.empty();
     return work;
@@ -7163,7 +7163,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      their existing keys. CORTAO's fullscreen passes use new SSAO and SSAO_BLUR properties.
     // v83: the volumetric fog's slices (S12): FOG_SLICES of a mesh shader's reference, PARTICLES 'Fsl' 16 and
     //      UI 'Fsl' 8, and the slices' march under VOLUMETRIC_FOG's existing key.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v83";
+    // v84: S108's encoded tint (includes/srgb_tint.glsl): the textured unlit mesh, UI, lines and points programs
+    //      under their existing keys; an older cache draws the same at twice the cost.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v84";
 }
 
 void editor::App::pushTabNotificationStyle(){

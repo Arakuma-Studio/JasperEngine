@@ -271,6 +271,10 @@ bool FileUtils::resolve(const std::string& path, bool forWrite, std::string& nor
         error = "the saved files are not restored yet (System.isUserDataLoaded() is false); write later: " + normalized;
         return false;
     }
+    if (forWrite && !System::instance().isUserDataKept()){
+        error = "not stored: the player plays this session without the saved files: " + normalized;
+        return false;
+    }
     systemPath = FileData::getSystemPath(normalized);
     return true;
 }
