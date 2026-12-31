@@ -319,7 +319,7 @@ void editor::ShaderBuilder::requestShutdown() {
 
 // A fork's entry points and every project include they reach, overlaid on the engine library (the variant
 // system is identical for forked shaders); null for a built-in shader. Throws when they do not resolve
-static std::shared_ptr<const CustomSourceSnapshot> customSourcesOf(ShaderKey shaderKey, Project* project){
+static std::shared_ptr<const CustomSourceSnapshot> customSourcesOf(ShaderKey shaderKey, editor::Project* project){
     const uint16_t customId = ShaderPool::getCustomIdFromKey(shaderKey);
     if (customId == 0 || ShaderPool::isLibraryCustomShader(customId))
         return nullptr;

@@ -55,19 +55,18 @@ ForkTarget forkTarget(SceneProject* scene, const DrawnShader& drawn) {
     if (!scene || drawn.entities.empty()) return target;
 
     const Entity first = drawn.entities.front();
-    if (target.type == ShaderType::MESH && !target.library.empty()) {
+    if (drawn.material && !target.library.empty()) {
+        target.kind = ForkTarget::Kind::Material;
         for (Entity entity : drawn.entities)
             for (int submesh : submeshesUsing(scene->scene, entity, target.library)) target.uses.push_back({entity, submesh});
         // the first one's own submesh leads: it is the one named beside the GameObject
         for (size_t i = 0; i < target.uses.size(); i++)
             if (target.uses[i].entity == first && target.uses[i].submesh == drawn.submesh) std::swap(target.uses[0], target.uses[i]);
-        if (!target.uses.empty()) {
-            target.kind = ForkTarget::Kind::Material;
-            return target;
-        }
+    } else {
+        // a mesh whose materials name it keeps them: a copy on the mesh would take its other submeshes too
+        for (Entity entity : drawn.entities)
+            if (shaderComponent(scene->scene, entity, target.type) && (target.library.empty() || submeshesUsing(scene->scene, entity, target.library).empty())) target.uses.push_back({entity, 0});
     }
-    for (Entity entity : drawn.entities)
-        if (shaderComponent(scene->scene, entity, target.type)) target.uses.push_back({entity, 0});
     if (target.uses.empty()) target.kind = ForkTarget::Kind::None;
     return target;
 }

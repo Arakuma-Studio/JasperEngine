@@ -38,6 +38,7 @@ namespace jasperengine::editor::shadercost {
         std::string pass = "color";
         std::vector<Entity> entities;   // empty: a full-screen pass, or a shader asked for by name
         int submesh = -1;               // of the first entity, when it draws a mesh
+        bool material = false;          // that submesh's own material names the shader, not its mesh or its scene
         uint32_t sceneId = 0;           // the entities' scene, when it is not the one asked for (a layer drawn over it)
         // Of a counted frame (frameShaders): the pixels it shades, every overlap counted. nullopt with `uncounted`,
         // why, when they are not known: never zero
@@ -75,6 +76,11 @@ namespace jasperengine::editor::shadercost {
     // The project's fragment file, project-relative; "" for an engine or library shader
     std::string shaderFile(Project* project, ShaderKey key);
 
+    // Every mesh and shader the scene asked for is there
+    bool sceneLoaded(Scene* scene);
+    // The submeshes of a GameObject's mesh, 0 without a mesh
+    unsigned int submeshCount(Scene* scene, Entity entity);
+
     // The colour variant submesh `submesh` of a loaded mesh draws with on a phone (the mobile lobes of the built-in
     // Lit); nullopt while the mesh loads
     std::optional<ShaderKey> submeshShader(Project* project, Scene* scene, const MeshComponent& mesh, unsigned int submesh);
@@ -100,13 +106,9 @@ namespace jasperengine::editor::shadercost {
     // ---- a scene's meshes and systems for the rest of Shader Cost, so that this source alone includes them
     // (tools/check_fanout.py)
 
-    // 0 without a Mesh
-    unsigned int submeshCount(Scene* scene, Entity entity);
     // The submeshes whose material draws with a project or library shader, whatever its features
     std::vector<int> submeshesUsing(Scene* scene, Entity entity, const std::string& shader);
     void updateForDrawing(Scene* scene);
-    // Every mesh, texture and shader it draws with is loaded
-    bool sceneLoaded(Scene* scene);
     void releaseView(Scene* scene, uint32_t viewId);
 
 }
