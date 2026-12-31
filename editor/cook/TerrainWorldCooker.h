@@ -20,17 +20,22 @@ namespace jasperengine::editor {
         int seamRepairs = 0;
         uint64_t compressedBytes = 0;
         std::vector<std::string> warnings;
+        // the web's limits it passes (TerrainWorldWebLimits::Warn)
+        std::vector<std::string> webLimits;
     };
+
+    // R38: what a cook does about the web's limits. A web build of a prebuilt player starts a world past
+    // them, so it is told; the compiled export has always refused one.
+    enum class TerrainWorldWebLimits { None, Warn, Refuse };
 
     class TerrainWorldCooker {
     public:
         // R38: the web's limits on a world's compressed tiles
         static constexpr uint64_t WEB_WARN_BYTES = 64ull << 20;
         static constexpr uint64_t WEB_MAX_BYTES = 96ull << 20;
-        static constexpr int WEB_MAX_TILE_QUADS = 256;
 
-        // destination is the cooked folder (Name.terrainworld under the export's assets)
-        static bool cook(const std::filesystem::path& source, const std::filesystem::path& destination, bool web, TerrainWorldCookReport& report,
+        // destination is the cooked folder (Name.terrainworld under the export's assets).
+        static bool cook(const std::filesystem::path& source, const std::filesystem::path& destination, TerrainWorldWebLimits web, TerrainWorldCookReport& report,
                          std::string& error);
     };
 

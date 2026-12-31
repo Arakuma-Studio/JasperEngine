@@ -123,6 +123,8 @@ namespace jasperengine::htmlui::inspect {
     InspectFlags flagsOf(const Doc& doc, Rml::Element* element);
     // index/parent/depth are left to the caller
     InspectElement describe(const Doc& doc, Refs& refs, Rml::Element* element);
+    // The line boxes of the element's direct text in layout space (HtmlUIAssertions.cpp)
+    std::vector<InspectRect> textLines(Rml::Element* element);
     // the direct text children's text, white space collapsed (untruncated)
     std::string ownText(Rml::Element* element);
 

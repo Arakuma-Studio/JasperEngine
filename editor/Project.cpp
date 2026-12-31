@@ -2893,6 +2893,8 @@ bool editor::ProjectShaders::isRuntimeShadersEnabled() const{
 
 void editor::ProjectSettings::setMobilePbrTier(PbrTier tier){
     this->impl->mobilePbrTier = tier;
+    // a phone or browser simulated in Play draws its materials with it (Device::getQualityPlatform)
+    if (!impl->settingsSnapshot) MaterialPbr::setMobileTier(tier);
 }
 
 PbrTier editor::ProjectSettings::getMobilePbrTier() const{
@@ -4231,6 +4233,7 @@ editor::PlayerSettings editor::ProjectSettings::getPlayerSettings() const{
     settings.keepScreenOn = impl->presentationSettings.keepScreenOn;
     settings.targetFrameRate = impl->presentationSettings.targetFrameRate;
     settings.pauseOnFocusLoss = impl->presentationSettings.pauseOnFocusLoss;
+    settings.runInBackground = impl->presentationSettings.runInBackground;
     settings.dynamicBatching = impl->dynamicBatching;
     settings.defaultLanguage = impl->localizationSettings.effectiveDefault();
     settings.localization = !l10n::findOwners(facade().getProjectPath()).empty();
@@ -4250,9 +4253,27 @@ editor::PlayerSettings editor::ProjectSettings::getPlayerSettings() const{
     return settings;
 }
 
+void editor::Project::Impl::applyPlatformSettings(){
+    const TextureProjectSettings& t = textureSettings;
+    auto row = [&t](size_t g){ return Engine::TexturePlatformDefaults{t.textureQuality[g], t.memoryBudgetMB[g], t.lowMemoryFallback[g]}; };
+    Engine::setTextureDefaults(row(0), row(1), row(2));
+    applyVoxelProjectSettings(voxelSettings);
+}
+
+void editor::Project::applyDeviceSimulation(const DeviceSimulation& simulation){
+    const jasperengine::Platform before = Device::getQualityPlatform();
+    Device::setSimulation(simulation);
+    if (Device::getQualityPlatform() != before) impl->applyPlatformSettings();
+}
+
 void editor::Project::applyPresentationSettings(){
     // what an earlier Play changed (focus, pause, frame rate) does not carry over
+    Engine::setRunInBackgroundDefault(impl->presentationSettings.runInBackground);
     Engine::resetApplicationState();
+    // the simulated device from the first script and asset on, not from the first frame: memory
+    // budgets are read while the scene loads
+    Device::setSimulation(editor::getEditorHost().getDeviceSimulation());
+    impl->applyPlatformSettings();
     editor::Platform::resetPlayRecords();
     Engine::setVSyncCount(impl->vsyncEnabled ? 1 : 0);
     Engine::setDynamicBatchingDefault(impl->dynamicBatching);
@@ -7993,7 +8014,7 @@ void editor::Project::Impl::resetConfigs() {
     physics2DEnabled = ProjectSettings::defaultPhysics2DEnabled;
     physics3DEnabled = ProjectSettings::defaultPhysics3DEnabled;
     runtimeShadersEnabled = ProjectShaders::defaultRuntimeShadersEnabled;
-    mobilePbrTier = ProjectSettings::defaultMobilePbrTier;
+    facade().settings().setMobilePbrTier(ProjectSettings::defaultMobilePbrTier);
     facade().settings().setTagsAndLayers({}, {});
     if (!settingsSnapshot) SortingLayers::reset();
     facade().settings().setLayerCollisionMatrices(allLayersCollide(), allLayersCollide());
@@ -8808,6 +8829,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         resetConfigs();
         // T5 R21, R66: a project made now says what its platforms draw; one without the key is older
         facade().settings().setFoliageQuality(ProjectSettings::newProjectFoliageQuality);
+        // its prebuilt iOS and macOS games take Player's identifier; one without the key keeps the one it shipped with
+        facade().settings().getApplicationSettings().identifierOnApple = true;
         // and keeps its scenes' script property values when a default changes (old files follow)
         changedPropertyDefaults = ProjectSettings::newProjectChangedPropertyDefaults;
         // Clear the last project path in settings when creating a new temp project (a
@@ -8858,6 +8881,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
                 // S98 D3: and it ships what its build references (a project.yaml without the key
                 // ships every asset)
                 assetStripping.mode = AssetStrippingMode::ReferencedOnly;
+                // and shows the whole canvas on every screen
+                facade().settings().setScalingMode(ProjectSettings::newProjectScalingMode);
             }
             facade().refreshTrustedRoots();   // the folder exists now
 
@@ -14483,6 +14508,8 @@ void editor::Project::start(uint32_t sceneId, const std::string& saveFor) {
     shaders().resetPlayShaderGlobals();
     // and CameraShake's one-time warnings (a missing Camera Shaker) say it again in this Play
     CameraShake::resetWarnings();
+    // and a Text's characters its font lacks
+    STBText::resetWarnings();
     CommandHandle::get(sceneId)->beginPlaySession();
     editor::getEditorHost().saveAllCodeEditors();
     editor::getEditorHost().requestScenePlayFocus(sceneId);
@@ -14833,6 +14860,9 @@ void editor::Project::stop(uint32_t sceneId) {
             // simulated focus, pause and rotation end with the Play, as the frame rate a script set
             Engine::resetApplicationState();
             editor::Platform::endPlaySimulation();
+            // edit mode keeps every mip and this computer's voxel limits
+            Engine::setTextureDefaults({}, {}, {});
+            applyVoxelProjectSettings(impl->voxelSettings);
 
             // the game's bundles: the Play trace compared with the bundles' contents (content bundles R41)
             bundleplay::end(*this);

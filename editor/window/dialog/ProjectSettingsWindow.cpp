@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "window/TerrainQualityPanel.h"
+#include "util/CppIdentifier.h"
 #include "util/TextFit.h"
 #include "util/Responsive.h"
 #include "DialogFrame.h"
@@ -112,8 +113,8 @@
 
 namespace jasperengine::editor {
 
-static const char* scalingModeNames[] = { "Fit Width", "Fit Height", "Letterbox", "Crop", "Stretch", "Native", "Integer (Letterbox)", "Integer (Expand)" };
-static const Scaling scalingModeValues[] = { Scaling::FITWIDTH, Scaling::FITHEIGHT, Scaling::LETTERBOX, Scaling::CROP, Scaling::STRETCH, Scaling::NATIVE,
+static const char* scalingModeNames[] = { "Fit Width", "Fit Height", "Expand", "Letterbox", "Crop", "Stretch", "Native", "Integer (Letterbox)", "Integer (Expand)" };
+static const Scaling scalingModeValues[] = { Scaling::FITWIDTH, Scaling::FITHEIGHT, Scaling::EXPAND, Scaling::LETTERBOX, Scaling::CROP, Scaling::STRETCH, Scaling::NATIVE,
                                              Scaling::INTEGER, Scaling::INTEGER_EXPAND };
 static const int scalingModeCount = sizeof(scalingModeValues) / sizeof(scalingModeValues[0]);
 
@@ -1016,6 +1017,7 @@ static void drawScalingPreview(Scaling mode, int canvasWidth, int canvasHeight) 
         case Scaling::FITHEIGHT:
             scaleX = scaleY = vh / baseH;
             break;
+        case Scaling::EXPAND:
         case Scaling::LETTERBOX: {
             float s = (vw / baseW < vh / baseH) ? vw / baseW : vh / baseH;
             scaleX = scaleY = s;
@@ -1240,6 +1242,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_allowedOrientations = presentation.allowedOrientations;
     m_keepScreenOn = presentation.keepScreenOn;
     m_pauseOnFocusLoss = presentation.pauseOnFocusLoss;
+    m_runInBackground = presentation.runInBackground;
     m_targetFrameRate = presentation.targetFrameRate;
 
     const ApplicationSettings& application = project->settings().getApplicationSettings();
@@ -1248,6 +1251,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     snprintf(m_applicationVersionBuffer, sizeof(m_applicationVersionBuffer), "%s", application.version.c_str());
     m_applicationBuild = static_cast<int>(application.build);
     m_allowInsecureHttp = application.allowInsecureHttp;
+    m_identifierOnApple = application.identifierOnApple;
     snprintf(m_microphoneUsageBuffer, sizeof(m_microphoneUsageBuffer), "%s", application.microphoneUsageDescription.c_str());
 
     const WebProjectSettings& web = project->settings().getWebProjectSettings();
@@ -1635,6 +1639,12 @@ std::string ProjectSettingsWindow::inheritedApplicationIdentifier() const {
     return m_applicationIdentifierBuffer[0] ? m_applicationIdentifierBuffer : ApplicationSettings{}.identifier;
 }
 
+std::string ProjectSettingsWindow::prebuiltAppleIdentifier() const {
+    const std::string shared = inheritedApplicationIdentifier();
+    if (m_identifierOnApple && shared != ApplicationSettings{}.identifier) return shared;
+    return "com.jasperengine." + (m_projectNameBuffer[0] ? toIdentifier(m_projectNameBuffer) : std::string("jasperengine-project"));
+}
+
 std::string ProjectSettingsWindow::inheritedApplicationVersion() const {
     return m_applicationVersionBuffer[0] ? m_applicationVersionBuffer : ApplicationSettings{}.version;
 }
@@ -1672,6 +1682,16 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 endSettingsRow("Reverse-DNS id behind the Apple bundle identifiers and the Android package name.");
                 if (!isSharedIdentifierValid(m_applicationIdentifierBuffer)) {
                     textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "Use letters and digits only, for example com.company.game.");
+                }
+            }
+
+            if (settingsui::beginRow("player.identifier_on_apple")) {
+                projectBeginSettingsRow("Use Identifier on iOS and macOS");
+                ImGui::Checkbox("##IdentifierOnApple", &m_identifierOnApple);
+                endSettingsRow("Prebuilt iOS and macOS builds without a Bundle Identifier of their own use it, as an exported source project does. "
+                    "A published app must keep its identifier, since another one is a new app to phones and stores: leave this off for a game that has shipped without it.");
+                if (!m_identifierOnApple) {
+                    textfit::wrappedDisabled(("Prebuilt iOS and macOS builds stay " + prebuiltAppleIdentifier() + ", the identifier they had so far.").c_str());
                 }
             }
 
@@ -2375,6 +2395,16 @@ void ProjectSettingsWindow::drawPresentationSettings() {
             "changes no time scale.");
     }
 
+    if (settingsui::beginRow("player.run_in_background")) {
+        if (projectBeginSettingsRow("Run In Background", m_runInBackground != defaults.runInBackground)) {
+            m_runInBackground = defaults.runInBackground;
+        }
+        ImGui::Checkbox("##RunInBackground", &m_runInBackground);
+        endSettingsRow("Windows, Linux and macOS: the game keeps running while its window is out of focus, minimized or hidden "
+            "(Engine.runInBackground). Off: it pauses there, sound included, as games on phones and the web always do. In Play, "
+            "try it with the Game view's App State menu: the editor's own focus does not pause the game.");
+    }
+
     if (settingsui::beginRow("player.target_frame_rate")) {
         if (projectBeginSettingsRow("Target Frame Rate", m_targetFrameRate != defaults.targetFrameRate)) {
             m_targetFrameRate = defaults.targetFrameRate;
@@ -2401,7 +2431,10 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
         }
 
         if (settingsui::beginRow("graphics.scaling_mode")) {
-            drawComboSetting("Scaling Mode", "##ScalingMode", scalingModeNames, scalingModeCount, m_scalingModeIndex, findScalingIndex(ProjectSettings::defaultScalingMode));
+            drawComboSetting("Scaling Mode", "##ScalingMode", scalingModeNames, scalingModeCount, m_scalingModeIndex, findScalingIndex(ProjectSettings::defaultScalingMode),
+                             "The part of the canvas a screen of another shape shows. Fit Width and Fit Height keep one side: a wider screen cuts a Fit "
+                             "Width canvas. Expand keeps all of it and adds room on the longer side: anchor a button to the "
+                             "screen's edge to keep it there. Letterbox keeps all of it with bars.");
             ImGui::Spacing();
             drawScalingPreview(scalingModeValues[m_scalingModeIndex], m_canvasWidth, m_canvasHeight);
         }
@@ -3540,7 +3573,7 @@ void ProjectSettingsWindow::drawPhysicsSettings() {
                     m_physics3DEnabled = ProjectSettings::defaultPhysics3DEnabled;
                 }
                 ImGui::Checkbox("##Physics3D", &m_physics3DEnabled);
-                endSettingsRow("Jolt-based 3D physics. When off, Jolt is left out of exported builds, along with any Rigidbodies and joints the scenes still use. Play always runs with both backends available.");
+                endSettingsRow("Jolt-based 3D physics. When off, Compile and source builds leave Jolt out, along with any Rigidbodies and joints the scenes still use, and the build warns of them. Play and Prebuilt builds always simulate what the scenes use.");
             }
             if (settingsui::beginRow("physics.queries_hit_triggers")) {
                 if (projectBeginSettingsRow("Queries Hit Triggers", !m_physicsQueries.hitTriggers3D)) {
@@ -3911,7 +3944,7 @@ void ProjectSettingsWindow::drawPhysics2DSettings() {
                     m_physics2DEnabled = ProjectSettings::defaultPhysics2DEnabled;
                 }
                 ImGui::Checkbox("##Physics2D", &m_physics2DEnabled);
-                endSettingsRow("Box2D-based 2D physics. When off, Box2D is left out of exported builds, along with any Rigidbody 2D and joints the scenes still use. Play always runs with both backends available.");
+                endSettingsRow("Box2D-based 2D physics. When off, Compile and source builds leave Box2D out, along with any Rigidbody 2D and joints the scenes still use, and the build warns of them. Play and Prebuilt builds always simulate what the scenes use.");
             }
             if (settingsui::beginRow("physics2d.queries_hit_triggers")) {
                 if (projectBeginSettingsRow("Queries Hit Triggers", !m_physicsQueries.hitTriggers2D)) {
@@ -4126,8 +4159,9 @@ void ProjectSettingsWindow::drawNavigationSettings() {
                     m_navigation.includeInBuilds = true;
                 }
                 ImGui::Checkbox("##NavIncludeInBuilds", &m_navigation.includeInBuilds);
-                endSettingsRow("Recast/Detour in exported builds. Off strips the library: navmesh bakes, queries and agents "
-                    "on navmeshes fail (logged once); NavGrids keep working.");
+                endSettingsRow("Recast/Detour in Compile and source builds. Off strips the library: navmesh bakes, queries and agents "
+                    "on navmeshes fail (logged once), and the build warns of the scenes with one; NavGrids keep working. "
+                    "Prebuilt builds always have it.");
             }
             if (settingsui::beginRow("navigation.crowd_max_agents")) {
                 if (projectBeginSettingsRow("Crowd Max Agents", settings.crowdMaxAgents != defaults.crowdMaxAgents)) {
@@ -5690,8 +5724,8 @@ void ProjectSettingsWindow::drawMacOSSettings() {
     }
 
     if (settingsui::beginRow("macos.bundle_identifier")) {
-        drawOverrideSetting("Bundle Identifier", "##MacOSBundleIdentifier", m_macOSBundleIdentifierBuffer, inheritedApplicationIdentifier(),
-            "CFBundleIdentifier. Empty means the shared identifier.");
+        drawOverrideSetting("Bundle Identifier", "##MacOSBundleIdentifier", m_macOSBundleIdentifierBuffer, prebuiltAppleIdentifier(),
+            "CFBundleIdentifier. Empty: a prebuilt build has the one shown, a source export Player's Application Identifier.");
         drawOverrideWarning(m_macOSBundleIdentifierBuffer, isAppleBundleIdentifierValid,
             "Use letters, digits and hyphens, for example com.company.my-game.");
     }
@@ -5736,8 +5770,8 @@ void ProjectSettingsWindow::drawIOSSettings() {
     }
 
     if (settingsui::beginRow("ios.bundle_identifier")) {
-        drawOverrideSetting("Bundle Identifier", "##IOSBundleIdentifier", m_iosBundleIdentifierBuffer, inheritedApplicationIdentifier(),
-            "CFBundleIdentifier. Empty means the shared identifier.");
+        drawOverrideSetting("Bundle Identifier", "##IOSBundleIdentifier", m_iosBundleIdentifierBuffer, prebuiltAppleIdentifier(),
+            "CFBundleIdentifier. Empty: a prebuilt build has the one shown, a source export Player's Application Identifier.");
         drawOverrideWarning(m_iosBundleIdentifierBuffer, isAppleBundleIdentifierValid,
             "Use letters, digits and hyphens, for example com.company.my-game.");
     }
@@ -7476,6 +7510,7 @@ bool ProjectSettingsWindow::applySettings() {
     presentation.allowedOrientations = m_allowedOrientations ? m_allowedOrientations : PresentationSettings{}.allowedOrientations;
     presentation.keepScreenOn = m_keepScreenOn;
     presentation.pauseOnFocusLoss = m_pauseOnFocusLoss;
+    presentation.runInBackground = m_runInBackground;
     presentation.targetFrameRate = m_targetFrameRate <= 0 ? -1 : std::min(m_targetFrameRate, 1000);
 
     ApplicationSettings& application = m_project->settings().getApplicationSettings();
@@ -7490,6 +7525,13 @@ bool ProjectSettingsWindow::applySettings() {
     }
     application.build = static_cast<unsigned int>(std::max(1, m_applicationBuild));
     application.allowInsecureHttp = m_allowInsecureHttp;
+    // one undoable step of its own: it decides which app a phone and a store see
+    if (m_identifierOnApple != application.identifierOnApple) {
+        auto* command = new ProjectSettingsValuesCmd(m_project, {{"player.identifier_on_apple", mcp::Json(m_identifierOnApple)}},
+                                                     "Change Use Identifier on iOS and macOS");
+        command->setNoMerge();
+        m_project->getProjectCommandHistory()->addCommand(command);
+    }
     // Microphone Usage Description: one undoable step of the project history (it decides what exports declare)
     {
         std::string usage = application.microphoneUsageDescription;

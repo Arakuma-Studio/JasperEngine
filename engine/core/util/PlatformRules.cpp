@@ -4,11 +4,14 @@
 #include "PlatformRules.h"
 
 #include "Engine.h"
+#include "Log.h"
 #include "util/StringUtils.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <mutex>
+#include <set>
 
 using namespace jasperengine;
 
@@ -580,4 +583,103 @@ Vector3 PlatformRules::compensateAcceleration(const Vector3& device, int rotatio
         case 3: return Vector3(device.y, -device.x, device.z);
         default: return device;
     }
+}
+
+namespace {
+
+    constexpr uint8_t ON_WEB = PlatformSupport::bit(Platform::Web);
+    constexpr uint8_t ON_DESKTOPS = PlatformSupport::bit(Platform::Windows) | PlatformSupport::bit(Platform::Linux) | PlatformSupport::bit(Platform::MacOS);
+    constexpr uint8_t ON_PHONES = PlatformSupport::bit(Platform::Android) | PlatformSupport::bit(Platform::iOS);
+
+    std::mutex noteMutex;
+    std::set<std::string, std::less<>>& notedNames(){
+        static std::set<std::string, std::less<>> names;
+        return names;
+    }
+
+}
+
+const std::vector<PlatformSupport::Entry>& PlatformSupport::entries(){
+    static const std::vector<Entry> list = {
+        {"System.maximizeWindow", ON_DESKTOPS, Kind::Effect},
+        {"System.restoreWindow", ON_DESKTOPS, Kind::Effect},
+        {"System.isWindowMaximized", ON_DESKTOPS, Kind::Value},
+        {"System.setWindowSize", ON_DESKTOPS, Kind::Effect},
+        {"System.setWindowResizable", ON_DESKTOPS, Kind::Effect},
+        {"System.isWindowResizable", ON_DESKTOPS, Kind::Value},
+        {"System.setWindowTitle", ON_DESKTOPS | ON_WEB, Kind::Extra},
+        {"System.requestFullscreen", ON_DESKTOPS | ON_WEB, Kind::Effect},
+        {"System.exitFullscreen", ON_DESKTOPS | ON_WEB, Kind::Effect},
+        {"System.isFullscreen", ON_DESKTOPS | ON_WEB, Kind::Value},
+        {"System.quit", static_cast<uint8_t>(ON_DESKTOPS | ON_WEB | bit(Platform::Android)), Kind::Effect},
+        {"Engine.setMousePosition", ON_DESKTOPS, Kind::Effect},
+        {"Engine.runInBackground", ON_DESKTOPS, Kind::Extra},
+        {"Engine.mouseCursor", ON_DESKTOPS | ON_WEB, Kind::Extra},
+        {"Screen.sleepTimeout", static_cast<uint8_t>(0x3F & ~bit(Platform::Linux)), Kind::Effect},
+        {"Screen.cutouts", bit(Platform::Android), Kind::Value},
+        {"System.vibrate", ON_PHONES | ON_WEB, Kind::Extra},
+        {"System.hapticFeedback", static_cast<uint8_t>(ON_PHONES | ON_WEB | bit(Platform::MacOS)), Kind::Extra},
+        {"Input.acceleration", ON_PHONES | ON_WEB, Kind::Value},
+        {"Input.deviceOrientation", ON_PHONES, Kind::Value},
+        {"System.showVirtualKeyboard", ON_PHONES | ON_WEB, Kind::Extra},
+        {"System.hideVirtualKeyboard", ON_PHONES | ON_WEB, Kind::Extra},
+        {"System.updateVirtualKeyboardText", bit(Platform::Android), Kind::Extra},
+        {"System.getAndroidApiLevel", bit(Platform::Android), Kind::Value},
+        {"Device.thermalState", static_cast<uint8_t>(ON_PHONES | bit(Platform::MacOS)), Kind::Value},
+        {"System.initializeCrazyGamesSDK", ON_WEB, Kind::Extra},
+        {"System.showCrazyGamesAd", ON_WEB, Kind::Extra},
+        {"System.happytimeCrazyGames", ON_WEB, Kind::Extra},
+        {"System.gameplayStartCrazyGames", ON_WEB, Kind::Extra},
+        {"System.gameplayStopCrazyGames", ON_WEB, Kind::Extra},
+        {"System.loadingStartCrazyGames", ON_WEB, Kind::Extra},
+        {"System.loadingStopCrazyGames", ON_WEB, Kind::Extra},
+        // Lua's own: they start another program
+        {"io.popen", ON_DESKTOPS, Kind::Effect},
+        {"os.execute", ON_DESKTOPS, Kind::Effect},
+    };
+    return list;
+}
+
+const PlatformSupport::Entry* PlatformSupport::find(std::string_view name){
+    static constexpr std::string_view SYSTEM = "System.";
+    const bool bare = name.find('.') == std::string_view::npos;
+    for (const Entry& entry : entries()){
+        if (entry.name == name) return &entry;
+        if (bare && entry.name.substr(0, SYSTEM.size()) == SYSTEM && entry.name.substr(SYSTEM.size()) == name) return &entry;
+    }
+    return nullptr;
+}
+
+bool PlatformSupport::supports(std::string_view name, Platform platform){
+    const Entry* entry = find(name);
+    return !entry || (entry->platforms & bit(platform)) != 0;
+}
+
+const char* PlatformSupport::platformName(Platform platform){
+    switch (platform){
+        case Platform::Windows: return "Windows";
+        case Platform::Linux: return "Linux";
+        case Platform::MacOS: return "macOS";
+        case Platform::Android: return "Android";
+        case Platform::iOS: return "iOS";
+        case Platform::Web: return "the web";
+    }
+    return "";
+}
+
+void PlatformSupport::noteNoEffect(const char* name){
+    if (!Engine::isDevelopmentBuild() || !System::hasInstance() || System::instance().isEditor()) return;
+    {
+        std::lock_guard<std::mutex> lock(noteMutex);
+        if (!notedNames().emplace(name).second) return;
+    }
+    const Entry* entry = find(name);
+    const auto log = entry && entry->kind == Kind::Extra ? &Log::debug : &Log::warn;
+    log("%s does nothing on %s: System.supports(\"%s\") is false there (said once per run, in development builds)",
+        name, platformName(Engine::getPlatform()), name);
+}
+
+void PlatformSupport::forgetNotes(){
+    std::lock_guard<std::mutex> lock(noteMutex);
+    notedNames().clear();
 }

@@ -483,7 +483,8 @@ jobs:
       - uses: ./.github/actions/ccache-restore
         with:
           lane: project-linux
-          max-size: 0.4G
+          # (0.4G kept a third of the build: 725 of 2,218 compiles hit, 2026-12-30)
+          max-size: 0.9G
           volume-max-size: 2.0G
           toolchain: ${{ steps.image.outputs.tag }}
 
@@ -1227,6 +1228,11 @@ jobs:
         env:
           ABIS: ${{ github.event_name == 'pull_request' && 'ANDROID_ABIS=arm64-v8a ' || '' }}
         run: tools/ci/logged.sh android-build "${ABIS}tools/build.sh android"
+      # the Java the exports ship, on the plain JVM (engine/platform/android/java-bridge/test)
+      - name: Java unit tests
+        run: >-
+          tools/ci/logged.sh android-java-tests "tools/build.sh exec android engine/workspaces/androidstudio/gradlew
+          -p engine/workspaces/androidstudio --no-daemon :jasperbridge:testDebugUnitTest"
 
       - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         if: github.event_name == 'push' && env.JASPER_CCACHE_VOLUME != '1'
@@ -1259,7 +1265,7 @@ jobs:
     name: windows (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.run_windows == 'true'
-    runs-on: ${{ fromJSON(needs.changes.outputs.runs_on)[format('windows-{0}', matrix.part)] || 'windows-latest' }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.runs_on)[format('windows-{0}', matrix.part)] || 'windows-2022' }}
     # a cold editor build (about 230 min, as after a cache-key change) plus the advisory editor-test
     # step's own 75: past the job's limit GitHub cancels the job, and Check counts it red
     timeout-minutes: 330
@@ -1359,9 +1365,10 @@ jobs:
           lane: windows-editor-tests
           status: ${{ steps.editor-tests.outcome }}
           results: build/test-results-editor-tests
-      - name: Call CLI without an editor
+      # the zip users download, made from this build and unpacked: its command line and its GUI program
+      - name: The package starts
         if: matrix.part == 'editor' && env.MAIN_STAGE != 'true'
-        run: tools/ci/windows.sh check-cli
+        run: tools/ci/windows.sh check-package
       # Compile build of a fixture with the editor install already on disk (merged from the former
       # windows-compile job: avoids a second Windows VM, artifact transfer, and waiting on engine legs)
       - name: Compile build of post-processing
@@ -1402,7 +1409,7 @@ jobs:
     name: windows (editor, ahead)
     needs: changes
     if: needs.changes.outputs.windows_ahead == 'true'
-    runs-on: ${{ fromJSON(needs.changes.outputs.runs_on)['windows-editor-ahead'] || 'windows-latest' }}
+    runs-on: ${{ fromJSON(needs.changes.outputs.runs_on)['windows-editor-ahead'] || 'windows-2022' }}
     continue-on-error: true
     timeout-minutes: 60
     steps:

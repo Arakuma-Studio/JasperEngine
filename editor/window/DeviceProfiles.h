@@ -14,6 +14,10 @@
 struct ImDrawList;
 struct ImVec2;
 
+namespace jasperengine {
+    enum class Platform;   // Engine.h
+}
+
 namespace jasperengine::editor {
 
     enum class CutoutShape { None, Notch, Island, PunchHole };
@@ -39,6 +43,8 @@ namespace jasperengine::editor {
     };
 
     const std::vector<DeviceProfile>& deviceProfiles();
+    // whose quality defaults the device takes: iOS or Android
+    jasperengine::Platform profilePlatform(const DeviceProfile& profile);
     // nullptr when there is no profile of that id; "custom" is the Custom device
     const DeviceProfile* findDeviceProfile(const std::string& id);
     // the Custom device's profile (id "custom"), as last set: the Game view's CustomDeviceSettings

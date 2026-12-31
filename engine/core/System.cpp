@@ -16,6 +16,7 @@
 #include <set>
 #include <stdlib.h>
 #include <algorithm>
+#include <cctype>
 #include <thread>
 
 using namespace jasperengine;
@@ -91,7 +92,7 @@ void System::setMouseMode(MouseMode mode){
 }
 
 void System::setMousePosition(float x, float y){
-
+    PlatformSupport::noteNoEffect("Engine.setMousePosition");
 }
 
 int System::getSampleCount(){
@@ -144,11 +145,11 @@ bool System::isFullscreen(){
 }
 
 void System::requestFullscreen(){
-
+    PlatformSupport::noteNoEffect("System.requestFullscreen");
 }
 
 void System::exitFullscreen(){
-
+    PlatformSupport::noteNoEffect("System.exitFullscreen");
 }
 
 bool System::isWindowMaximized(){
@@ -156,15 +157,15 @@ bool System::isWindowMaximized(){
 }
 
 void System::maximizeWindow(){
-
+    PlatformSupport::noteNoEffect("System.maximizeWindow");
 }
 
 void System::restoreWindow(){
-
+    PlatformSupport::noteNoEffect("System.restoreWindow");
 }
 
 void System::setWindowSize(int width, int height){
-
+    PlatformSupport::noteNoEffect("System.setWindowSize");
 }
 
 bool System::isWindowResizable(){
@@ -172,11 +173,11 @@ bool System::isWindowResizable(){
 }
 
 void System::setWindowResizable(bool resizable){
-
+    PlatformSupport::noteNoEffect("System.setWindowResizable");
 }
 
 void System::setWindowTitle(const std::string& title){
-
+    PlatformSupport::noteNoEffect("System.setWindowTitle");
 }
 
 void System::quit(){
@@ -322,15 +323,21 @@ bool System::isEditor(){
     return false;
 }
 
+bool System::isInBackground(bool focused, bool visible){
+    return !focused || !visible;
+}
+
 NetworkReachability System::getInternetReachability(){
     return NetworkReachability::NotReachable;
 }
 
 bool System::vibrate(int milliseconds){
+    PlatformSupport::noteNoEffect("System.vibrate");
     return false;
 }
 
 bool System::hapticFeedback(HapticFeedback type){
+    PlatformSupport::noteNoEffect("System.hapticFeedback");
     return false;
 }
 
@@ -343,7 +350,7 @@ float System::getRefreshRate(){
 }
 
 void System::setKeepScreenOn(bool keepOn){
-
+    if (keepOn) PlatformSupport::noteNoEffect("Screen.sleepTimeout");
 }
 
 void System::applyOrientationPolicy(ScreenOrientation requested, uint8_t allowedMask){
@@ -488,9 +495,10 @@ void System::installLogSinks(){
 
 // ---- UserSettings: the base implementation is the XML store of desktop exports and the
 // editor (UserSettingsStore). Typed values are text in it, written the same in every locale
-// (NumberText); a value that does not read as the type asked for gives the default (warned
-// once per key), never an exception. The typed getters go through hasKey/getStringForKey, so a
-// platform overriding only those (the web) keeps these rules.
+// (NumberText). A getter converts between numbers, booleans and their text the same way on every
+// platform; a value that does not convert gives the default (warned once per key), never an
+// exception. The typed getters go through getStoredText, which reads hasKey/getStringForKey: a
+// platform overrides only what differs in its store.
 
 namespace {
 
@@ -506,6 +514,15 @@ namespace {
                   "(read a key with the type it was written with)", value.c_str(), key, type);
     }
 
+    void warnFraction(const char* key, const std::string& value, long long number){
+        {
+            std::scoped_lock lock(warnedKeysMutex);
+            if (!warnedKeys.insert(key).second) return;
+        }
+        Log::warn("UserSettings: the value \"%s\" of key \"%s\" is read as the integer %lld "
+                  "(read a key with the type it was written with)", value.c_str(), key, number);
+    }
+
     // Older builds wrote floats with the decimal point of the player's locale ("0,500000")
     std::string dottedNumber(const std::string& text){
         const size_t comma = text.find(',');
@@ -515,6 +532,36 @@ namespace {
         std::string dotted = text;
         dotted[comma] = '.';
         return dotted;
+    }
+
+    bool parseNumber(const std::string& text, double& number){
+        return NumberText::parseDouble(dottedNumber(text), number);
+    }
+
+    // what a boolean is stored as, and the words Apple's NSString reads as one
+    bool parseWord(const std::string& text, bool& flag){
+        std::string word = text;
+        std::transform(word.begin(), word.end(), word.begin(), [](unsigned char c){ return static_cast<char>(std::tolower(c)); });
+        flag = word == "true" || word == "yes";
+        return flag || word == "false" || word == "no";
+    }
+
+    // An integer, a number without its fraction (whole: it had none) or a boolean as 1 or 0
+    bool parseWhole(const std::string& text, long long& number, bool& whole){
+        whole = true;
+        if (NumberText::parseInteger(text, number)) return true;
+        double real = 0.0;
+        if (parseNumber(text, real)){
+            const double limit = 9223372036854775808.0;   // 2^63
+            if (!(real > -limit && real < limit)) return false;
+            number = static_cast<long long>(real);
+            whole = static_cast<double>(number) == real;
+            return true;
+        }
+        bool flag = false;
+        if (!parseWord(text, flag)) return false;
+        number = flag ? 1 : 0;
+        return true;
     }
 
 }
@@ -535,53 +582,68 @@ void System::saveUserSettings(){
     UserSettingsStore::instance().save();
 }
 
+bool System::getStoredText(const char *key, SettingType, std::string& text){
+    if (!hasKey(key)) return false;
+    text = getStringForKey(key, "");
+    return true;
+}
+
 bool System::getBoolForKey(const char *key, bool defaultValue){
-    if (!hasKey(key)) return defaultValue;
-    const std::string value = getStringForKey(key, "");
-    if (value == "true" || value == "1") return true;
-    if (value == "false" || value == "0") return false;
+    std::string value;
+    if (!getStoredText(key, SettingType::BOOL, value)) return defaultValue;
+    bool flag = false;
+    double number = 0.0;
+    if (parseWord(value, flag)) return flag;
+    if (parseNumber(value, number)) return number != 0.0;
     warnBadValue(key, value, "a boolean");
     return defaultValue;
 }
 
 int System::getIntegerForKey(const char *key, int defaultValue){
-    if (!hasKey(key)) return defaultValue;
-    const std::string value = getStringForKey(key, "");
+    std::string value;
+    if (!getStoredText(key, SettingType::INTEGER, value)) return defaultValue;
     long long number = 0;
-    if (NumberText::parseInteger(value, number) && number >= std::numeric_limits<int>::min() &&
-            number <= std::numeric_limits<int>::max())
+    bool whole = true;
+    if (parseWhole(value, number, whole) && number >= std::numeric_limits<int>::min() &&
+            number <= std::numeric_limits<int>::max()){
+        if (!whole) warnFraction(key, value, number);
         return static_cast<int>(number);
+    }
     warnBadValue(key, value, "a 32-bit integer");
     return defaultValue;
 }
 
-long System::getLongForKey(const char *key, long defaultValue){
-    if (!hasKey(key)) return defaultValue;
-    const std::string value = getStringForKey(key, "");
+int64_t System::getLongForKey(const char *key, int64_t defaultValue){
+    std::string value;
+    if (!getStoredText(key, SettingType::LONG, value)) return defaultValue;
     long long number = 0;
-    if (NumberText::parseInteger(value, number) && number >= std::numeric_limits<long>::min() &&
-            number <= std::numeric_limits<long>::max())
-        return static_cast<long>(number);
+    bool whole = true;
+    if (parseWhole(value, number, whole)){
+        if (!whole) warnFraction(key, value, number);
+        return static_cast<int64_t>(number);
+    }
     warnBadValue(key, value, "an integer");
     return defaultValue;
 }
 
 float System::getFloatForKey(const char *key, float defaultValue){
-    if (!hasKey(key)) return defaultValue;
-    const std::string value = getStringForKey(key, "");
+    std::string value;
+    if (!getStoredText(key, SettingType::FLOAT, value)) return defaultValue;
+    bool flag = false;
     float number = 0.0f;
-    if (NumberText::parseFloat(dottedNumber(value), number))
-        return number;
+    if (NumberText::parseFloat(dottedNumber(value), number)) return number;
+    if (parseWord(value, flag)) return flag ? 1.0f : 0.0f;
     warnBadValue(key, value, "a float");
     return defaultValue;
 }
 
 double System::getDoubleForKey(const char *key, double defaultValue){
-    if (!hasKey(key)) return defaultValue;
-    const std::string value = getStringForKey(key, "");
+    std::string value;
+    if (!getStoredText(key, SettingType::DOUBLE, value)) return defaultValue;
+    bool flag = false;
     double number = 0.0;
-    if (NumberText::parseDouble(dottedNumber(value), number))
-        return number;
+    if (parseNumber(value, number)) return number;
+    if (parseWord(value, flag)) return flag ? 1.0 : 0.0;
     warnBadValue(key, value, "a number");
     return defaultValue;
 }
@@ -614,7 +676,7 @@ void System::setIntegerForKey(const char *key, int value){
     setStringForKey(key, std::to_string(value));
 }
 
-void System::setLongForKey(const char *key, long value){
+void System::setLongForKey(const char *key, int64_t value){
     setStringForKey(key, std::to_string(value));
 }
 
@@ -655,18 +717,23 @@ void System::showCrazyGamesAd(const std::string& type){
 }
 
 void System::happytimeCrazyGames(){
+    PlatformSupport::noteNoEffect("System.happytimeCrazyGames");
 }
 
 void System::gameplayStartCrazyGames(){
+    PlatformSupport::noteNoEffect("System.gameplayStartCrazyGames");
 }
 
 void System::gameplayStopCrazyGames(){
+    PlatformSupport::noteNoEffect("System.gameplayStopCrazyGames");
 }
 
 void System::loadingStartCrazyGames(){
+    PlatformSupport::noteNoEffect("System.loadingStartCrazyGames");
 }
 
 void System::loadingStopCrazyGames(){
+    PlatformSupport::noteNoEffect("System.loadingStopCrazyGames");
 }
 
 bool System::getSimulatedSafeArea(EdgeInsets& insets){

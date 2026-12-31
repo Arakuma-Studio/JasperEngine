@@ -496,6 +496,8 @@ namespace jasperengine::editor {
         // with Runtime Shader Compilation off, what in the shipped scripts can ask for a shader
         // variant the export did not cook (ModuleUsage's runtimeshaders evidence); empty with it on
         std::vector<ModuleEvidence> scriptShaderNeeds;
+        // the scenes and prefabs whose components need a module the project's switches turn off
+        std::vector<ModuleEvidence> switchedOffContent;
         // the prebuilt build's player: the smallest installed variant with every needed module
         bool selectPlayerVariant();
         // the modules a Compile build compiles: those Project Settings allow, of the needed ones
@@ -625,6 +627,8 @@ namespace jasperengine::editor {
         std::string windowsSigningBlocker() const;
         bool signWindowsBuild(const fs::path& root);
         bool finalizeMacOS();
+        // W-APPLE-IDENTIFIER: the other build method makes another app; -PLACEHOLDER: no identifier was chosen
+        void warnAppleIdentifier(BuildPlatform platform, bool prebuilt);
         bool finalizeWeb();
         bool finalizeAndroid();
         bool finalizeIOS();
@@ -634,9 +638,14 @@ namespace jasperengine::editor {
         bool swapStagingIntoPlace();
         void discardStaging();
         void warn(const std::string& code, const std::string& message);
+        // for the build's report and the Console; a build script that stops on warnings does not stop on it
+        void note(const std::string& message);
         // W-SCRIPT-SHADER-VARIANTS: a compiled game or a source export without the runtime shader
         // compiler, whose scripts can make objects drawn with variants it may not carry
         void warnScriptShaderVariants();
+        // W-MODULE-SWITCHED-OFF: a compiled game or a source export without the physics or the navigation
+        // its scenes use, which Play and a prebuilt player have
+        void warnSwitchedOffModules();
         // ApplePrivacy::compose's warnings ("W-PRIVACY-...: message", else a plugin manifest's) as build warnings
         void warnPrivacy(const std::string& platform, const std::vector<std::string>& warnings);
         // NSUserTrackingUsageDescription in ios.plist_entries or ios.plist_xml
@@ -664,6 +673,8 @@ namespace jasperengine::editor {
         fs::path getExportProjectRoot() const;
         // Canonical directory copyAssets() reads from
         fs::path getAssetsSourceDir() const;
+        // The project's folder as walkTree()'s entries are below it (links resolved, the long form on Windows)
+        fs::path walkedProjectRoot() const;
         static bool shouldSkipExportSupportFile(const fs::path& relativePath);
         static bool isCppHeaderFile(const fs::path& path);
         static bool isCppSourceFile(const fs::path& path);
@@ -675,6 +686,13 @@ namespace jasperengine::editor {
         std::string applicationId() const;
     public:
         static std::string applicationIdOf(const Project& project, BuildPlatform platform, const std::string& appName);
+        // The bundle identifier of an iOS or macOS game by how it is built: a prebuilt player, or Xcode from a source export
+        struct AppleIdentifiers {
+            std::string prebuilt;
+            std::string source;
+            bool placeholder = false;     // nobody chose one: `source` is ApplicationSettings' default
+        };
+        static AppleIdentifiers appleIdentifiersOf(const Project& project, BuildPlatform platform, const std::string& appName);
         // What a Compile build names its per-user data folder after (JASPERENGINE_APP_IDENTIFIER,
         // System::getUserDataPath; the web's storage prefix): the build settings' Application
         // Identifier, else the project's name when the identifier is the default every project shares
@@ -750,6 +768,10 @@ namespace jasperengine::editor {
         // Test hook (JASPER_TEST_EXPORT_HOLD=<path>): waits before the scenes are read while <path> exists
         void holdForTest();
         bool loadAndCookAllScenes();
+        // UI that is on the project's canvas and not on a 20:9, 16:9 or 4:3 screen (util/ScreenShapes.h):
+        // one line per scene, W-UI-SCREEN-SHAPES where the target's
+        // players will meet it and a note elsewhere. Main thread, the scenes loaded
+        void warnScreenShapes();
         // its first step: returns once `waiting` (reloads waiting for their model cook) is 0, or on cancel
         void waitForModelCooks(const std::function<int()>& waiting);
         bool waitForAssetIdentities();
@@ -800,7 +822,9 @@ namespace jasperengine::editor {
         using TreeVisitor = std::function<TreeStep(const fs::directory_entry& entry, const fs::path& relPath, bool isDirectory, const fs::path& real)>;
         // A tree as the editor reaches it (S68 R1, R2): each folder listed, a link of any kind entered
         // as a folder under its own name, so relPath (never canonicalized) is the path a scene or
-        // script reads the file by; real is where the entry is on disk. A link to a folder that holds
+        // script reads the file by; real is where the entry is on disk. entry's path is for the file
+        // system: on Windows the long form (exportfiles::longPath), which is below the long form of a
+        // folder only and opens no name with a '/' in it. A link to a folder that holds
         // it (it would hold itself) is left out with a warning. ec: the root could not be listed.
         // A folder that cannot be read for permission is left out with W-UNREADABLE-FOLDER; any other
         // listing error stops the walk, ec set and the folder in treeListFailure.

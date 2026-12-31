@@ -2290,6 +2290,12 @@ void editor::App::showHangToast(){
         if (ImGui::SmallButton(ICON_FA_XMARK "##CloseHangToast")) {
             EditorDiagnostics::closeToast();
         }
+        // It lies over a panel's controls: a click beside its buttons closes it, so the next one reaches them. The click
+        // does not go through, for it would change a control the user cannot see.
+        const auto& clicked = ImGui::GetIO().MouseClicked;
+        if (ImGui::IsWindowHovered() && !ImGui::IsAnyItemHovered() && std::any_of(std::begin(clicked), std::end(clicked), [](bool down) { return down; })) {
+            EditorDiagnostics::closeToast();
+        }
     }
     ImGui::End();
 }
@@ -4268,6 +4274,10 @@ void editor::App::applyPlayViewSize() {
     Platform::setSizes(gameWindow->getRenderWidth(), gameWindow->getRenderHeight());
 }
 
+DeviceSimulation editor::App::getDeviceSimulation() const {
+    return gameWindow ? gameWindow->getDeviceSimulation() : DeviceSimulation();
+}
+
 void editor::App::setupRecorder() {
     recorder::Host host;
     auto playScene = [this]() -> SceneProject* { return project.getScene(project.getPlaySessionSceneId()); };
@@ -4501,6 +4511,8 @@ void editor::App::updateHubCreation() {
             // the template's project, renamed, saved, with the VCS files (R18; loadProject copied
             // the engine API in)
             project.setName(done.name);
+            // never shipped: Player's identifier on iOS and macOS too (a template may be older than the setting)
+            project.settings().getApplicationSettings().identifierOnApple = true;
             // S42 R21: the New Project form's Base Resolution of a pixel-art template
             if (done.info.pixelArt && done.info.baseWidth > 0 && done.info.baseHeight > 0) {
                 project.settings().setCanvasSize(done.info.baseWidth, done.info.baseHeight);
@@ -4523,6 +4535,7 @@ void editor::App::updateHubCreation() {
             std::error_code ec;
             if (!done.info.startScene.empty() && std::filesystem::exists(start, ec)) project.openScene(start);
             AppSettings::addToRecentProjects(done.dir, true, done.name);
+            gameWindow->startNewProject();
             projectHub.close();
             hubOverTemp = false;
         });
@@ -4612,6 +4625,7 @@ bool editor::App::loadMcpStartupProject(const mcp::McpLaunchOptions& options) {
     // --create: File > New Project + Save Project without the dialogs
     if (project.createProjectAt(options.createDir, options.createName, &error)) {
         std::fprintf(stderr, "[mcp] created project %s at %s\n", project.getName().c_str(), options.createDir.string().c_str());
+        gameWindow->startNewProject();
         return true;
     }
     std::fprintf(stderr, "[mcp] project_unavailable: could not create the project at %s: %s\n",
@@ -4860,6 +4874,10 @@ void editor::App::engineRender(){
         SystemRender::executeQueue();
         return;
     }
+
+    // a camera's Field of View Axis: the editor's own canvas is the Scene view's; in Play the game's is
+    const float designWidth = (float)project.settings().getCanvasWidth(), designHeight = (float)project.settings().getCanvasHeight();
+    Engine::setDesignAspect(project.isAnyScenePlaying() || designHeight <= 0.0f ? 0.0f : designWidth / designHeight);
 
     // S27: the game frame the last editor frame drew, read back before this one updates
     recorder::RecorderSession::get().captureFrame();
@@ -5294,7 +5312,7 @@ void editor::App::renderRunningScene(SceneProject& sceneProject) {
         sceneProject.scene->getSystem<RenderSystem>()->setPreviewAtmosphereQuality(gameWindow->getSettings().atmosphereQuality);
     // and with the Game view's simulated Device Tier, platform family and thermal state (Play
     // stop ends it: Engine::resetApplicationState)
-    Device::setSimulation(gameWindow->getDeviceSimulation());
+    project.applyDeviceSimulation(gameWindow->getDeviceSimulation());
 
     bool viewChanged = activateRunningGame(sceneProject);
 

@@ -110,6 +110,13 @@ something missing.
   error(s). First: scripts/Player.cpp:12: ..."), lists up to 20 in the Build dialog (each opens the
   file at the line; **Copy Errors** copies them) and repeats them at the end of the log. The Console
   counts compiler errors and warnings with its Error and Warning counters.
+- **UI on other screens**: every build checks the UI of its scenes on a 20:9 phone, a 16:9 screen and a
+  4:3 tablet, and names once per scene what is cut there, or (Android and iOS) under a phone's camera
+  cutout: the warning `W-UI-SCREEN-SHAPES` in an Android, iOS or Web build whose UI is off the screen, a
+  note in the others. Window > General > Scene Check lists each element with its fix;
+  Project Settings > Graphics > Scaling Mode **Expand** keeps the whole canvas on every screen; an anchor
+  is what puts a button at a wider screen's edge. The check stops no build by itself; a build
+  script that stops on the listed warnings stops on `W-UI-SCREEN-SHAPES`.
 - **Warnings** of every build are listed when it completes ("Build completed with 2 warning(s)"),
   by the command line, and in MCP's `warnings[]`.
 
@@ -314,6 +321,10 @@ module that its own setting turns off (3D or 2D Physics, Runtime Shader Compilat
 Include in Builds) stays off, and the build warns `W-ALWAYS-INCLUDE-MODULE`, as it does for an id
 that names no module.
 
+The settings that turn physics and navigation off change Compile and source builds only. Such a build warns
+`W-MODULE-SWITCHED-OFF` when a scene or a prefab has components the missing module ran, and names them. Play
+and Prebuilt builds go by what the content uses, whatever those settings say.
+
 ## The Build Report
 
 Every export writes `build-report.json` next to what it builds and keeps a copy in the project's
@@ -412,7 +423,9 @@ in the editor on Windows and macOS, whose disks ignore the case, and is missing 
 Linux or the web, or with its content in a pack. The editor warns once per path, with the file's real name,
 when something loads one. An export lists those its scenes and prefabs, scripts, data files, dialogues and UI
 documents name (`W-ASSET-NAME-SPELLING`, up to 20) and goes on. A path a script puts together while the
-game runs is seen only when the editor loads it.
+game runs is seen only when the editor loads it. The same warning names an accented letter stored in another
+form (`ó` as one character, or as `o` and its accent, which files from a Mac may have): only macOS takes one
+for the other.
 
 **What ships and names a file left out** is a build warning, `W-LEFT-OUT-REFERENCE`, in the export's
 result and the Console: "`Main.scene > Screen > videoplayer.clip` names `assets/video/intro.webm`, which
@@ -588,6 +601,12 @@ Project Settings > Player > Target Platforms records where the game ships; Build
   iOS holds the team id and the export method (development, ad-hoc, app-store). The name, version and
   build it shows are iOS's own in Project Settings, else Player's (macOS and Windows builds do the same);
   `W-APPLE-VERSION-BELOW-1` says when that version is below the 1.0 earlier editors shipped.
+  - Its bundle identifier is iOS > Bundle Identifier, else Player > Application Identifier in an exported
+    source project. A prebuilt build takes Player's too when Player > Use Identifier on iOS and macOS is on, which
+    it is in new projects; in a project older than the setting it stays `com.jasperengine.<project name>`, as it
+    shipped. macOS is the same. Another identifier is another app to a phone and a store, without the saves of
+    the first: `W-APPLE-IDENTIFIER` says when the two build methods differ, with both identifiers, and
+    `W-APPLE-IDENTIFIER-PLACEHOLDER` that nobody chose one.
   - `--ios-simulator` (`ios_simulator` in `build_project`): an unsigned `.app` for the simulator,
     no account needed. Build And Run on a simulator installs and launches it (Running on a device).
   - For a device, no Team ID: the project is compiled and linked for a device and stops before

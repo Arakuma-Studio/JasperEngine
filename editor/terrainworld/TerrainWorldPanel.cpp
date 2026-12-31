@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <vector>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -44,6 +45,8 @@ namespace {
         std::snprintf(text, sizeof(text), "%.1f MiB", static_cast<double>(bytes) / 1048576.0);
         return text;
     }
+
+    constexpr int TILE_QUADS[] = {64, 128, 256, 512, 1024};
 
 }
 
@@ -86,11 +89,10 @@ void CreateTerrainWorldDialog::show() {
     ImGui::SetNextItemWidth(width);
     if (EditorModal::inputText("Asset Path", "asset_path", path, sizeof(path))) settings.assetPath = path;
     int quadsIndex = 0;
-    const int quads[] = {64, 128, 256, 512, 1024};
-    for (int i = 0; i < 5; i++) if (quads[i] == settings.tileQuads) quadsIndex = i;
+    for (int i = 0; i < 5; i++) if (TILE_QUADS[i] == settings.tileQuads) quadsIndex = i;
     ImGui::SetNextItemWidth(width);
     if (EditorModal::combo("Tile Size", "tile_quads", &quadsIndex, {"64 quads", "128 quads", "256 quads", "512 quads", "1024 quads"})) {
-        settings.tileQuads = quads[quadsIndex];
+        settings.tileQuads = TILE_QUADS[quadsIndex];
     }
     ImGui::SetNextItemWidth(width);
     EditorModal::inputFloat("Spacing", "spacing", &settings.spacing, 0.0f, 0.0f, "%.2f m");
@@ -146,6 +148,7 @@ void ConvertTerrainWorldDialog::open(Project* project, uint32_t sceneId, Entity 
     this->source = source;
     SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
     name = sceneProject && sceneProject->scene ? sceneProject->scene->getEntityName(source) + " World" : "Terrain World";
+    tileQuads = 0;
     error.clear();
     isOpen = true;
     justOpened = true;
@@ -172,6 +175,7 @@ void ConvertTerrainWorldDialog::show() {
     Scene* scene = sceneProject ? sceneProject->scene : nullptr;
     TerrainConvertOptions options;
     options.name = name;
+    options.tileQuads = tileQuads;
     TerrainConvertPlan plan;
     std::string why;
     const bool possible = planTerrainConversion(scene, source, options, plan, why);
@@ -181,6 +185,12 @@ void ConvertTerrainWorldDialog::show() {
     ImGui::SetNextItemWidth(width);
     ImGui::BeginDisabled(running);
     if (EditorModal::inputText("Name", "name", text, sizeof(text))) name = text;
+    int quadsIndex = 0;
+    for (int i = 0; i < 5; i++) if (TILE_QUADS[i] == tileQuads) quadsIndex = i + 1;
+    ImGui::SetNextItemWidth(width);
+    if (EditorModal::combo("Tile Size", "tile_quads", &quadsIndex, {"Automatic", "64 quads", "128 quads", "256 quads", "512 quads", "1024 quads"})) {
+        tileQuads = quadsIndex == 0 ? 0 : TILE_QUADS[quadsIndex - 1];
+    }
     ImGui::EndDisabled();
     if (possible) {
         const float side = static_cast<float>(plan.world.tileQuads) * plan.world.spacing;
@@ -480,9 +490,11 @@ void TerrainWorldPanel::show() {
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("A heightmap file into the tiles it covers, as a job you can cancel; one undo step.");
         buttons.nextButton("Repair Seams");
         if (ImGui::Button("Repair Seams")) {
-            int repaired = 0;
-            for (const terraincore::TileCoord& tile : runtime->occupancy().presentTiles()) repaired += runtime->checkSeams(tile, true);
-            message = std::to_string(repaired) + " border samples repaired";
+            std::vector<terraincore::TileCoord> repaired;
+            int samples = 0;
+            std::string why;
+            message = repairTerrainWorldSeams(project, sceneProject->id, entity, {}, repaired, samples, why)
+                          ? std::to_string(samples) + " border samples repaired" : why;
         }
         ImGui::SetItemTooltip("Make neighbouring tiles agree on the heights of the edge they share");
     }

@@ -118,15 +118,11 @@ bool jasperengine::editor::validateTerrainWorldSettings(const TerrainWorldSettin
     lattice.tileQuads = s.tileQuads;
     lattice.spacing = s.spacing;
     if (!terraincore::validateLattice(lattice, &error)) return false;
-    const terraincore::WorldPlatformBudget budget = terrainWorldPlatformBudget();
-    if (s.tileQuads > budget.maxTileQuads) {
-        error = "tile_quads is at most " + std::to_string(budget.maxTileQuads) + " on this platform";
-        return false;
-    }
     if (!(s.maxHeight > 0.0f) || !(s.baseHeight >= 0.0f) || s.baseHeight > s.maxHeight) {
         error = "max_height must be above 0 and base_height between 0 and it";
         return false;
     }
+    const terraincore::WorldPlatformBudget budget = terrainWorldPlatformBudget();
     if (s.gridWidth < 1 || s.gridLength < 1 || s.gridWidth > budget.maxBoxTiles || s.gridLength > budget.maxBoxTiles) {
         error = "the grid is 1 to " + std::to_string(budget.maxBoxTiles) + " tiles a side";
         return false;

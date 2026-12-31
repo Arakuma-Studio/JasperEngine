@@ -1596,11 +1596,11 @@ Let the game run `seconds` (wall clock), `game_seconds`, `frames` (steps a pause
 
 Group: `editor_ux` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Read (no args) or set the Game view toolbar (editor preferences; no undo): aspect (project = the canvas size), resolution (the game and screenshots render at it), a simulated device, orientation, language (editor only), the input scheme forced at Play start. Options: jasper://docs/ui.
+Read (no args) or set the Game view toolbar (preferences; no undo): aspect (project = the canvas size), resolution (the game and screenshots render at it), a simulated device, language (editor only), input scheme forced at Play start. Options: jasper://docs/ui.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `aspect` | `"free"` \| `"project"` \| `"16:9"` \| `"16:10"` \| `"4:3"` \| `"9:16"` |  |  |
+| `aspect` | `"free"` \| `"project"` \| `"21:9"` \| `"20:9"` \| `"16:9"` \| `"16:10"` \| `"4:3"` \| `"9:16"` \| `"9:20"` |  |  |
 | `atmosphere_quality` | `"project"` \| `"off"` \| `"low"` \| `"medium"` \| `"high"` |  |  |
 | `culling_debug` | boolean |  |  |
 | `custom_device` | object |  |  |
@@ -4864,11 +4864,11 @@ No parameters.
 
 Group: `device` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: none), the platform family whose table it reads (auto: mobile with a simulated phone) and the thermal state (device: the machine's). Applies at once while playing.
+Play testing (Game view toolbar, an editor preference, not undoable): the Device Tier whose overrides apply in Play (auto: none), the platform whose quality defaults and tier table apply (auto: the simulated phone's) and the thermal state (device: the machine's). Applies at once while playing.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
-| `platform` | `"auto"` \| `"desktop"` \| `"mobile"` \| `"web"` |  |  |
+| `platform` | `"auto"` \| `"windows"` \| `"macos"` \| `"linux"` \| `"android"` \| `"ios"` \| `"web"` \| `"desktop"` \| `"mobile"` |  |  |
 | `thermal_state` | `"device"` \| `"nominal"` \| `"fair"` \| `"serious"` \| `"critical"` |  |  |
 | `tier` | `"auto"` \| `"low"` \| `"medium"` \| `"high"` \| `"ultra"` |  |  |
 
@@ -5941,7 +5941,7 @@ Creates or edits a .tilerules: values, layers, groups, rules, template (blob_47,
 
 Group: `core`. Hints: destructive
 
-Scene Check of a scene or entity (Level World, Level, Grid); only: visible or selection. References, missing assets, stacked duplicates, zero scale, tilemap rules; empty_objects, reachable when listed. fix [ids, rules, all] previews; output:true applies (one undo step). jasper://docs/tilemaps.
+Scene Check of a scene, entity (Level (World), Grid). References, missing assets, stacked duplicates, zero scale, UI cut on other screens, tilemaps; empty_objects, reachable if listed. fix [ids, rules, all] previews; output:true applies (one undo step). jasper://docs/tilemaps.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -5951,7 +5951,7 @@ Scene Check of a scene or entity (Level World, Level, Grid); only: visible or se
 | `movement` | object {jump_distance, jump_height, mode} |  |  |
 | `only` | `"scene"` \| `"visible"` \| `"selection"` |  | Default: `"scene"`. |
 | `output` | boolean |  |  |
-| `rules` | array of `"references"` \| `"fields"` \| `"bounds"` \| `"coverage"` \| `"collision"` \| `"seams"` \| `"limits"` \| `"missing_asset"` \| `"stacked_duplicates"` \| `"zero_scale"` \| `"empty_objects"` \| `"reachable"` |  |  |
+| `rules` | array of `"references"` \| `"fields"` \| `"bounds"` \| `"coverage"` \| `"collision"` \| `"seams"` \| `"limits"` \| `"missing_asset"` \| `"stacked_duplicates"` \| `"zero_scale"` \| `"screen_shapes"` \| `"empty_objects"` \| `"reachable"` |  |  |
 | `scene` | integer or string |  |  |
 | `start` | integer or string |  |  |
 | `targets` | array of integer or string |  |  |

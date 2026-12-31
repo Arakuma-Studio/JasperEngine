@@ -144,6 +144,12 @@ namespace {
     };
     constexpr int kCameraTypeOrder[] = {v(CameraType::CAMERA_ORTHO), v(CameraType::CAMERA_PERSPECTIVE), v(CameraType::CAMERA_UI)};
 
+    constexpr EnumItem kFieldOfViewAxisItems[] = {
+        {v(FieldOfViewAxis::VERTICAL), "vertical", "Vertical", "FieldOfViewAxis::VERTICAL"},
+        {v(FieldOfViewAxis::HORIZONTAL), "horizontal", "Horizontal", "FieldOfViewAxis::HORIZONTAL"},
+        {v(FieldOfViewAxis::BOTH), "both", "Both Visible", "FieldOfViewAxis::BOTH"},
+    };
+
     constexpr EnumItem kCameraUpdateModeItems[] = {
         {v(CameraUpdateMode::EVERY_FRAME), "every_frame", "Every Frame", "CameraUpdateMode::EVERY_FRAME"},
         {v(CameraUpdateMode::WHEN_VISIBLE), "when_visible", "When Visible", "CameraUpdateMode::WHEN_VISIBLE"},
@@ -999,6 +1005,7 @@ namespace jasperengine::editor::reflect::enums {
     const EnumDesc kAudioSourceState{"AudioSourceState", kAudioSourceStateItems, v(AudioSourceState::Stopped)};
     const EnumDesc kBodyType{"BodyType", kBodyTypeItems, v(BodyType::STATIC)};
     const EnumDesc kCameraType{"CameraType", kCameraTypeItems, v(CameraType::CAMERA_PERSPECTIVE), nullptr, kCameraTypeOrder};
+    const EnumDesc kFieldOfViewAxis{"FieldOfViewAxis", kFieldOfViewAxisItems, v(FieldOfViewAxis::VERTICAL)};
     const EnumDesc kCameraUpdateMode{"CameraUpdateMode", kCameraUpdateModeItems, v(CameraUpdateMode::EVERY_FRAME)};
     const EnumDesc kCascadeSplitMode{"CascadeSplitMode", kCascadeSplitModeItems, v(CascadeSplitMode::AUTO)};
     const EnumDesc kCloudsPreset{"CloudsPreset", kCloudsPresetItems, v(CloudsPreset::CLOUDY)};

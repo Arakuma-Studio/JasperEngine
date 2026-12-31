@@ -146,6 +146,7 @@ namespace jasperengine::editor {
         float addTools(responsive::OverflowBar& bar, bool named, UIDocumentSystem* playedDocuments, uint32_t playedSceneId, float room);
         // Transition ▾ (S48 R40): plays a screen transition over the view, edit mode or Play
         void drawTransitionItems();
+        void drawAppStateItems();
         void drawContent(uint32_t sceneId);
         void createMainCamera(const SceneProject& sceneProject);
         void drawStats(ViewOverlays& overlays, const SceneProject* sceneProject);
@@ -230,6 +231,9 @@ namespace jasperengine::editor {
         // sets them as if picked there (MCP configure_game_view)
         const GameViewSettings& getSettings();
         void applySettings(const GameViewSettings& newSettings);
+        // A project was just made: the view shows its canvas's shape instead of the panel's (Free
+        // Aspect), unless the user chose an aspect before
+        void startNewProject();
         // Maximize On Play (F11, Edit > Maximize On Play, the toolbar): the saved setting, acting
         // at once during Play
         void toggleMaximizeOnPlay();
@@ -237,7 +241,7 @@ namespace jasperengine::editor {
         // the Game view fills the editor now (maximized in the last show())
         bool isMaximizedNow() const { return maximizedShown; }
         // what Play simulates of the device (Device::setSimulation, applied each frame of Play):
-        // the toolbar's Device Tier, platform family (Auto: Mobile with a simulated phone) and
+        // the toolbar's Device Tier, platform (Auto: the simulated phone's, else none) and
         // thermal state
         DeviceSimulation getDeviceSimulation() const;
         // the toolbar's Input Scheme menu: "auto", "keyboard_mouse", "gamepad" or "touch" kept in

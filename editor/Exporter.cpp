@@ -5,10 +5,6 @@
 #include "texture/TerrainSliceCook.h"
 #include "terrain/TerrainMapPersistence.h"
 #include "util/SafeWrite.h"
-#include "component/Joint2DComponent.h"
-#include "component/Joint3DComponent.h"
-#include "component/Rigidbody2DComponent.h"
-#include "component/RigidbodyComponent.h"
 #include "component/ScriptComponent.h"
 #include "Exporter.h"
 
@@ -37,6 +33,7 @@
 #include "audio/SoundEventDocument.h"
 #include "dataasset/DataAssets.h"
 #include "util/ProjectChecks.h"
+#include "util/ScreenShapes.h"
 
 #include "audio/AudioCredits.h"
 #include "audio/AudioImport.h"
@@ -1592,6 +1589,7 @@ void editor::Exporter::runExport() {
     // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
     // shared key holds the modules (D7)
     if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) return;
+    warnSwitchedOffModules();
     if (buildMode && !prepareCacheTarget()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyGenerated()) return;
@@ -1652,6 +1650,9 @@ void editor::Exporter::runExport() {
         if (isCancelled()) { setError("Build cancelled"); return; }
         // Xcode enumerates the cooked resource folders, including the staged notices.
         if (!writeAppleProjectSettings()) return;
+        // a source export is every platform's: one for iOS or macOS has their Metal shaders
+        if (config.selectedBackends.empty() || config.selectedBackends.count(ShaderBackend::MetalMacOS) || config.selectedBackends.count(ShaderBackend::MetalIOS))
+            for (const BuildPlatform platform : {BuildPlatform::IOS, BuildPlatform::MacOS}) warnAppleIdentifier(platform, false);
         if (!collectSourceResourcePack()) return;
     }
 
@@ -1744,10 +1745,10 @@ void editor::Exporter::runExport() {
 // T3 R34: the platforms this export targets, whose terrain tiers the keys and the game take (none: all)
 std::vector<int> editor::Exporter::terrainExportPlatforms() const {
     std::vector<int> platforms;
-    if (config.mode == ExportMode::Desktop) platforms = {static_cast<int>(Platform::Linux)};
-    else if (config.mode == ExportMode::Web) platforms = {static_cast<int>(Platform::Web)};
-    else if (config.mode == ExportMode::Player) {
-        const std::string name = buildPlatformName(config.platform);
+    if (config.mode == ExportMode::Web) platforms = {static_cast<int>(Platform::Web)};
+    else if (config.mode != ExportMode::SourceCode) {
+        // a desktop build is compiled for this computer
+        const std::string name = buildPlatformName(config.mode == ExportMode::Desktop ? hostBuildPlatform() : config.platform);
         for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
             if (name == ProjectSettings::getShadowTierPlatformName(platform)) platforms.push_back(platform);
         }
@@ -1925,6 +1926,11 @@ fs::path editor::Exporter::getAssetsSourceDir() const {
 
     std::error_code ec;
     return fs::weakly_canonical(assetsSrc, ec);
+}
+
+fs::path editor::Exporter::walkedProjectRoot() const {
+    std::error_code ec;
+    return exportfiles::longPath(fs::weakly_canonical(project->getProjectPath(), ec));
 }
 
 std::string editor::Exporter::getAppName() const {
@@ -2907,9 +2913,9 @@ bool editor::Exporter::collectWebArtifacts() {
         if (!copyOrFail(src, config.destinationDir / (page ? std::string("index.html") : appName + ext))) return false;
     }
     // an earlier export's page (before index.html), which would load this build's player as if current
-    std::string foldName = appName;
-    std::transform(foldName.begin(), foldName.end(), foldName.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (foldName != "index" && !removeStale(config.destinationDir / (appName + ".html"))) return false;
+    std::string lowerName = appName;
+    std::transform(lowerName.begin(), lowerName.end(), lowerName.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    if (lowerName != "index" && !removeStale(config.destinationDir / (appName + ".html"))) return false;
 
     if (!copyLicenses()) {
         return false;
@@ -3074,6 +3080,24 @@ bool editor::Exporter::waitForAssetIdentities() {
     return true;
 }
 
+void editor::Exporter::warnScreenShapes() {
+    const std::vector<std::string> platforms = exportPlatformNames();
+    const bool phones = std::any_of(platforms.begin(), platforms.end(), [](const std::string& name) { return name == "android" || name == "ios"; });
+    // A phone, a tablet or a browser on one has these shapes: its players meet UI that is off the screen. On a
+    // computer few do, and what a cutout covers is still on the screen: a note
+    const bool handheld = platforms.size() == 1 && (phones || platforms.front() == "web");
+    for (SceneProject& sceneProject : project->getScenes()) {
+        if (!sceneProject.scene || !sceneProject.inBuild || !shipsScene(sceneProject.id)) continue;
+        const std::vector<screenshapes::Problem> problems = screenshapes::check(project, &sceneProject, phones);
+        if (problems.empty()) continue;
+        const std::string text = screenshapes::summary(sceneProject, problems);
+        if (handheld && std::any_of(problems.begin(), problems.end(), [](const screenshapes::Problem& problem) { return problem.outside(); }))
+            warn("W-UI-SCREEN-SHAPES", text);
+        else
+            note(text);
+    }
+}
+
 bool editor::Exporter::loadAndCookAllScenes() {
     setProgress("Cooking scenes...", 0.1f);
     holdForTest();
@@ -3222,6 +3246,9 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     imported = false;
                 }
             }
+            // the UI on other screens than the canvas's shape; after the cook, which reads the layouts it
+            // tries and puts back
+            if (imported) warnScreenShapes();
             // the C++ scripts the build compiles (scene_scripts.cpp)
             buildCppScripts = project->scripts().getBuildCppScripts();
 
@@ -3284,30 +3311,8 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 lightBakePlan = cook::planLightBakes(bakeScenes);
             }
 
-            // A disabled backend silently drops its components from the build
-            auto warnDroppedPhysics = [&](const char* backend, auto usesBackend) {
-                std::string names;
-                for (const auto& sceneProject : scenes) {
-                    if (sceneProject.scene && usesBackend(sceneProject.scene)) {
-                        names += (names.empty() ? "" : ", ") + sceneProject.name;
-                    }
-                }
-                if (!names.empty()) {
-                    Out::warning("%s Physics is off, so its Rigidbodies and joints are left out of the build. Scenes using them: %s", backend, names.c_str());
-                }
-            };
-            if (!project->settings().isPhysics2DEnabled()) {
-                warnDroppedPhysics("2D", [](Scene* scene) {
-                    return scene->getComponentArray<Rigidbody2DComponent>()->size() > 0 || scene->getComponentArray<Joint2DComponent>()->size() > 0;
-                });
-            }
             // S19 R42, S75 R36: the build's navigation warnings and errors (never blocking)
             logNavigationPreflight(project);
-            if (!project->settings().isPhysics3DEnabled()) {
-                warnDroppedPhysics("3D", [](Scene* scene) {
-                    return scene->getComponentArray<RigidbodyComponent>()->size() > 0 || scene->getComponentArray<Joint3DComponent>()->size() > 0;
-                });
-            }
 
             // S04: the references of the build (its scenes, and the prefabs and materials they
             // use) that resolve to no asset, checked by checkMissingAssets()
@@ -3353,6 +3358,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             // use any)
             moduleUsageKnown = false;
             scriptShaderNeeds.clear();
+            switchedOffContent.clear();
             voxelKeptGenerators.clear();
             voxelTerrainBases.clear();
             tileRulesShipped.clear();
@@ -3421,6 +3427,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     importError = vertexColorProblems.front();
                     imported = false;
                 }
+                switchedOffContent = ModuleUsageDetector::switchedOffContent(shipped, *settings, *project);
                 if (config.mode != ExportMode::SourceCode) {
                     moduleUsage = ModuleUsageDetector::analyze(shipped);
                     moduleUsageKnown = true;
@@ -4341,7 +4348,7 @@ bool editor::Exporter::cookTextures() {
 bool editor::Exporter::writeLocalization() {
     // content-bundles R48: a bundle carries its own String Tables and no others
     const l10n::CookResult cooked = l10n::cookLocalization(project->getProjectPath(), project->settings().getLocalizationSettings(), getExportProjectRoot() / "assets",
-                                                           0, bundleCook ? &bundleCook->stringTables : nullptr);
+                                                           0, bundleCook ? &bundleCook->stringTables : nullptr, project->settings().getUIDefaultFont());
     for (const std::string& line : cooked.warnings) {
         const size_t colon = line.find(": ");
         warn(colon == std::string::npos ? std::string("W-L10N") : line.substr(0, colon), colon == std::string::npos ? line : line.substr(colon + 2));
@@ -5003,7 +5010,8 @@ bool editor::Exporter::copyAssets() {
         Out::info("The assets folder %s does not exist: the build ships no assets", FileUtils::pathToGenericUtf8(assetsSrc).c_str());
         return copyImportedAssets(assetsDst);
     }
-    const fs::path nativePluginsRoot = NativePlugins::root(project->getProjectPath()).lexically_normal();
+    const fs::path walkedProject = walkedProjectRoot();
+    const fs::path nativePluginsRoot = NativePlugins::root(walkedProject).lexically_normal();
     const std::string filterPrefix = contentFilter.empty() ? std::string() : filterPrefixOf(assetsSrc);
 
     // build-size-tools R2: what is not shipped as itself, with its bytes (a folder: each file in it)
@@ -5167,20 +5175,28 @@ bool editor::Exporter::copyAssets() {
         }
 
         // The native plugins' sources and SDKs go into the platform projects (copyNativePlugins)
-        if (!NativePlugins::platformOf(project->getProjectPath(), entry.path()).empty() ||
+        if (!NativePlugins::platformOf(walkedProject, entry.path()).empty() ||
                 entry.path().lexically_normal() == nativePluginsRoot) {
-            return TreeStep::Skip;
+            // (an export of an older editor on Windows copied them here)
+            removeAllNoFollow(assetsDst / relPath, ec);
+            if (!ec) return TreeStep::Skip;
+            setError("Failed to remove " + FileUtils::pathToGenericUtf8(assetsDst / relPath) + ": " + ec.message());
+            return stop();
         }
 
         // T4 R53: a Terrain World ships cooked (world.bin, overview.jtile, its tiles at level 19)
         if (isDirectory && AssetTypes::isFolderAsset(entry.path().filename().string())) {
+            const TerrainWorldWebLimits webLimits = config.mode == ExportMode::Web ? TerrainWorldWebLimits::Refuse
+                : config.mode == ExportMode::Player && config.platform == BuildPlatform::Web ? TerrainWorldWebLimits::Warn : TerrainWorldWebLimits::None;
             TerrainWorldCookReport report;
             std::string why;
-            if (!TerrainWorldCooker::cook(entry.path(), assetsDst / relPath, config.mode == ExportMode::Web, report, why)) {
+            if (!TerrainWorldCooker::cook(entry.path(), assetsDst / relPath, webLimits, report, why)) {
                 setError("Cannot export " + relPath.generic_string() + ": " + why);
                 return stop();
             }
             for (const std::string& warning : report.warnings) Out::warning("%s: %s", relPath.generic_string().c_str(), warning.c_str());
+            for (const std::string& limit : report.webLimits)
+                warn("W-TERRAIN-WORLD-WEB-LIMIT", relPath.generic_string() + ": " + limit + ". This build goes on; the compiled web build refuses such a world.");
             return TreeStep::Skip;
         }
 
@@ -5246,7 +5262,7 @@ bool editor::Exporter::copyAssets() {
 
         // Skip Lua sources already shipped in the lua tree, and editor scripts
         if (isLuaSourceFile(entry.path()) && luaCopiedSources.count(real)) return TreeStep::Skip;
-        if (isLuaSourceFile(entry.path()) && EditorScripts::isEditorOnlyScript(entry.path(), project->getProjectPath())) return TreeStep::Skip;
+        if (isLuaSourceFile(entry.path()) && EditorScripts::isEditorOnlyScript(entry.path(), walkedProject)) return removeStale(assetsDst / relPath) ? TreeStep::Skip : stop();
 
         // A different file at a path the lua tree already has: Android merges both trees
         // into one assets root and fails on the duplicate, so only one of them can ship.
@@ -5279,11 +5295,12 @@ bool editor::Exporter::copyAssets() {
             voxelOptions.hasTarget = config.mode != ExportMode::SourceCode;
             voxelOptions.target = config.mode == ExportMode::Player ? config.platform
                                 : config.mode == ExportMode::Web ? BuildPlatform::Web : hostBuildPlatform();
-            std::string voxelError;
-            if (!cook::cookVoxelVolumeFile(entry.path(), destPath, relPath.generic_string(), voxelOptions, voxelError)) {
+            std::string voxelError, voxelWarning;
+            if (!cook::cookVoxelVolumeFile(entry.path(), destPath, relPath.generic_string(), voxelOptions, voxelError, &voxelWarning)) {
                 setError(voxelError);
                 return stop();
             }
+            if (!voxelWarning.empty()) warn("W-VOXEL-MEMORY", voxelWarning);
             return TreeStep::Skip;
         }
 
@@ -5576,6 +5593,38 @@ void editor::Exporter::warnScriptShaderVariants() {
          "and stop (Stop records them in the warm-up list).");
 }
 
+void editor::Exporter::warnSwitchedOffModules() {
+    // (a prebuilt player has the modules the content uses whatever the switches say: it never comes here)
+    if (switchedOffContent.empty()) return;
+    struct Switch {
+        const char* module;
+        const char* text;
+        const char* remedy;
+    };
+    static const Switch switches[] = {
+        {"physics3d", "3D Physics is off (Project Settings > Physics), so this build leaves out the 3D bodies, joints and colliders of ",
+         "Play and a Prebuilt build do simulate them. Turn 3D Physics on, or remove those components."},
+        {"physics2d", "2D Physics is off (Project Settings > Physics 2D), so this build leaves out the 2D bodies, joints and colliders of ",
+         "Play and a Prebuilt build do simulate them. Turn 2D Physics on, or remove those components."},
+        {"navigation", "Include in Builds is off (Project Settings > Navigation), so this build leaves out the navmeshes of ",
+         "Agents walk on them in Play and in a Prebuilt build. Turn Include in Builds on, or remove the NavMesh Surfaces."}};
+    // a prebuilt engine library can hold a module the project turned off: nothing is lost then
+    const std::vector<std::string> shipped = compiledModules();
+    for (const Switch& off : switches) {
+        if (std::find(shipped.begin(), shipped.end(), off.module) != shipped.end()) continue;
+        constexpr size_t kNamed = 8;
+        std::string where;
+        size_t count = 0;
+        for (const ModuleEvidence& content : switchedOffContent) {
+            if (content.module != off.module) continue;
+            if (++count <= kNamed) where += (where.empty() ? "" : ", ") + content.where + " (" + content.what + ")";
+        }
+        if (count == 0) continue;
+        if (count > kNamed) where += ", +" + std::to_string(count - kNamed) + " more";
+        warn("W-MODULE-SWITCHED-OFF", off.text + where + ". " + off.remedy);
+    }
+}
+
 bool editor::Exporter::isShippedShaderSource(const fs::path& path, bool runtimeShaders) {
     std::string ext = path.extension().string();
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
@@ -5840,6 +5889,7 @@ bool editor::Exporter::copyLua() {
     // same path; Android merges both trees into one and fails the build on duplicates.
     const bool luaRootIsAssetsRoot = (luaSrc == getAssetsSourceDir());
     const std::string luaRoot = project->getAssetRoots().luaDir;
+    const fs::path walkedProject = walkedProjectRoot();
 
     const std::string filterPrefix = contentFilter.empty() ? std::string() : filterPrefixOf(luaSrc);
     bool failed = false;
@@ -5852,8 +5902,13 @@ bool editor::Exporter::copyLua() {
         if (isDirectory) return TreeStep::Enter;
 
         std::error_code ec;
-        if (!entry.is_regular_file(ec) || !luaTreeTakes(entry.path(), relPath, project->getProjectPath(), luaRootIsProjectRoot, luaRootIsAssetsRoot))
-            return TreeStep::Skip;
+        if (!entry.is_regular_file(ec)) return TreeStep::Skip;
+        if (!luaTreeTakes(entry.path(), relPath, walkedProject, luaRootIsProjectRoot, luaRootIsAssetsRoot)) {
+            // (an editor script that an export of an older editor on Windows copied here)
+            if (!isLuaSourceFile(entry.path()) || removeStale(luaDst / relPath)) return TreeStep::Skip;
+            failed = true;
+            return TreeStep::Stop;
+        }
         // nor a file Exclude From Build names (S98 REQ-8; Asset Stripping keeps every Lua source)
         {
             const std::string projectRelative = luaRoot.empty() ? relPath.generic_string() : luaRoot + "/" + relPath.generic_string();

@@ -3358,6 +3358,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (presentation.keepScreenOn != defaults.keepScreenOn) presentationNode["keepScreenOn"] = presentation.keepScreenOn;
         if (presentation.targetFrameRate != defaults.targetFrameRate) presentationNode["targetFrameRate"] = presentation.targetFrameRate;
         if (presentation.pauseOnFocusLoss != defaults.pauseOnFocusLoss) presentationNode["pauseOnFocusLoss"] = presentation.pauseOnFocusLoss;
+        if (presentation.runInBackground != defaults.runInBackground) presentationNode["runInBackground"] = presentation.runInBackground;
         if (presentationNode.size() != 0) root["presentation"] = presentationNode;
     }
 
@@ -3439,6 +3440,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (application.allowInsecureHttp != defaultApplication.allowInsecureHttp) applicationNode["allowInsecureHttp"] = application.allowInsecureHttp;
         if (!application.microphoneUsageDescription.empty()) applicationNode["microphoneUsageDescription"] = application.microphoneUsageDescription;
         if (applicationNode.size() != 0) root["application"] = applicationNode;
+        // a key of the root: an editor from before it keeps what it does not know there, not what is inside
+        // `application`, and without it the project would ship as an older one's app
+        if (application.identifierOnApple) root["appleUsesPlayerIdentifier"] = true;
     }
 
     // The platform nodes below only carry overrides; an omitted key inherits
@@ -4637,6 +4641,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         presentation.allowedOrientations = nodeToOrientationMask(presentationNode["allowedOrientations"], presentation.allowedOrientations);
         if (presentationNode["keepScreenOn"].IsDefined()) presentation.keepScreenOn = YamlNumbers::as<bool>(presentationNode["keepScreenOn"]);
         if (presentationNode["pauseOnFocusLoss"].IsDefined()) presentation.pauseOnFocusLoss = YamlNumbers::as<bool>(presentationNode["pauseOnFocusLoss"]);
+        if (presentationNode["runInBackground"].IsDefined()) presentation.runInBackground = YamlNumbers::as<bool>(presentationNode["runInBackground"]);
         if (presentationNode["targetFrameRate"].IsDefined()) {
             const int fps = YamlNumbers::as<int>(presentationNode["targetFrameRate"]);
             presentation.targetFrameRate = fps <= 0 ? -1 : std::min(fps, 1000);
@@ -4706,6 +4711,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         }
     }
 
+    if (node["appleUsesPlayerIdentifier"].IsDefined())
+        project->settings().getApplicationSettings().identifierOnApple = YamlNumbers::as<bool>(node["appleUsesPlayerIdentifier"]);
     if (node["application"] && node["application"].IsMap()) {
         const YAML::Node& applicationNode = node["application"];
         ApplicationSettings& application = project->settings().getApplicationSettings();

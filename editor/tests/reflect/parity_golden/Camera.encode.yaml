@@ -1,5 +1,5 @@
 # Frozen by ReflectParity (editor/tests/reflect/ReflectParityTest.cpp); JASPER_TEST_UPDATE_GOLDEN=1 rewrites it.
-digest 9ead91c0721eaf14
+digest af2c9bb7f000940c
 --- 0
 enabled: false
 type: camera_ui
@@ -56,6 +56,7 @@ rightClip: 112
 bottomClip: -64
 topClip: 8387.523
 yfov: 113.23949
+fovAxis: horizontal
 aspect: 4657.5933
 nearClip: -88
 farClip: 19.428572
@@ -107,6 +108,7 @@ leftClip: 9187.116
 rightClip: -0.5521744
 topClip: -0.72876906
 yfov: 16.857143
+fovAxis: horizontal
 nearClip: 20
 farClip: 1e-45
 renderToTexture: true
@@ -157,6 +159,7 @@ leftClip: 3e+38
 rightClip: 5734.5376
 bottomClip: 8403.907
 topClip: 62.857143
+fovAxis: horizontal
 aspect: 60
 nearClip: 6070.0493
 farClip: 9
@@ -180,6 +183,7 @@ target: [58, 2446.0107, 1e-45]
 leftClip: 110.42857
 rightClip: 29
 topClip: 4201.9463
+fovAxis: both
 aspect: 73
 nearClip: 2935.3574
 renderToTexture: false

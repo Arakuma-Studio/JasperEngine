@@ -162,6 +162,7 @@ struct CustomDeviceSettings {
 // Game view toolbar state
 struct GameViewSettings {
     int aspect = 0;              // index into the Game view's aspect list (0 = Free Aspect)
+    bool aspectChosen = false;   // picked by the user, Free Aspect too: a new project keeps it
     float scale = 1.0f;          // zoom of the game image
     // S41: a Pixel Perfect Camera's scale k this view forces (0 = Auto, the largest that fits; 1..8)
     int pixelScale = 0;
@@ -179,9 +180,9 @@ struct GameViewSettings {
     // Preview Atmosphere Quality: -1 the project's, else an AtmosphereQuality (Off..High)
     int atmosphereQuality = -1;
     // Device simulation in Play (spec S56 R5): the Device Tier (-1 Auto: none applies in the
-    // editor, else a DeviceTier), its platform family (-1 Auto: Mobile with a simulated phone,
-    // else Desktop; else a DevicePlatformGroup) and the thermal state (-1 the machine's, else a
-    // ThermalState; not saved: a session's test)
+    // editor, else a DeviceTier), the platform whose quality defaults and tier table apply (-1
+    // Auto: the simulated phone's, else this computer's; else a jasperengine::Platform) and the
+    // thermal state (-1 the machine's, else a ThermalState; not saved: a session's test)
     int deviceTier = -1;
     int devicePlatform = -1;
     int deviceThermal = -1;
@@ -203,7 +204,7 @@ struct GameViewSettings {
     CustomDeviceSettings custom{};
 
     bool operator==(const GameViewSettings& other) const {
-        return aspect == other.aspect && scale == other.scale && pixelScale == other.pixelScale
+        return aspect == other.aspect && aspectChosen == other.aspectChosen && scale == other.scale && pixelScale == other.pixelScale
             && maximizeOnPlay == other.maximizeOnPlay && showStats == other.showStats && physicsQueries == other.physicsQueries
             && cullingDebug == other.cullingDebug && debugDraw == other.debugDraw && eventLines == other.eventLines
             && atmosphereQuality == other.atmosphereQuality

@@ -67,7 +67,10 @@ namespace jasperengine{
         float bottomClip = 0;
         float topClip = 10;
 
+        // the vertical angle at the project's own shape (radians): fovAxis says what a screen of another
+        // shape keeps. What is drawn is viewVerticalFov() (camera/FieldOfView.h)
         float yfov = 0.75;
+        FieldOfViewAxis fovAxis = FieldOfViewAxis::VERTICAL;
         float aspect = 1.0;
 
         float nearClip = DEFAULT_ORTHO_NEAR;

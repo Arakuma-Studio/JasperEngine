@@ -145,7 +145,8 @@ const EnumMap<Scaling> scalingModes[] = {
     {"fit_width", Scaling::FITWIDTH}, {"fit_height", Scaling::FITHEIGHT}, {"letterbox", Scaling::LETTERBOX},
     {"crop", Scaling::CROP}, {"stretch", Scaling::STRETCH}, {"native", Scaling::NATIVE},
     // S41: whole-number scales of the canvas
-    {"integer", Scaling::INTEGER}, {"integer_expand", Scaling::INTEGER_EXPAND}};
+    {"integer", Scaling::INTEGER}, {"integer_expand", Scaling::INTEGER_EXPAND},
+    {"expand", Scaling::EXPAND}};
 const EnumMap<TextureStrategy> textureStrategies[] = {
     {"fit", TextureStrategy::FIT}, {"resize", TextureStrategy::RESIZE}, {"none", TextureStrategy::NONE}};
 const EnumMap<PbrTier> pbrTiers[] = {{"full", PbrTier::FULL}, {"reduced", PbrTier::REDUCED}};
@@ -1270,6 +1271,9 @@ std::vector<Setting> mcpSettingsTable() {
                                       "two or more dot-separated parts of letters and digits, each starting with a letter");
             add(s);
         }
+        add(boolField("player.identifier_on_apple", "Prebuilt iOS and macOS builds without their own bundle_identifier use player.identifier, as a source "
+                      "export does. Off (projects older than this setting): com.jasperengine.<project name>. Another identifier is a new app to phones and stores.",
+                      [](Project& p) -> bool& { return p.settings().getApplicationSettings().identifierOnApple; }));
         add(stringSetting("player.version", "Application version (1 to 3 numeric parts, e.g. 1.2.0).",
                           [](Project& p) -> std::string& { return p.settings().getApplicationSettings().version; },
                           [](const std::string& v) { return isNumericVersion(v, 3, 65535); }, "1 to 3 numeric parts, each 0-65535"));
@@ -1330,6 +1334,8 @@ std::vector<Setting> mcpSettingsTable() {
                       [](Project& p) -> bool& { return p.settings().getPresentationSettings().keepScreenOn; }));
         add(boolField("player.pause_on_focus_loss", "Engine.onPauseRequested(reason) fires on a focus loss, an app pause and the gamepad's disconnect while no Is Menu document shows.",
                       [](Project& p) -> bool& { return p.settings().getPresentationSettings().pauseOnFocusLoss; }));
+        add(boolField("player.run_in_background", "Desktops: true = the game keeps running while its window is out of focus or hidden, false = it pauses there, as on phones and the web (which ignore this).",
+                      [](Project& p) -> bool& { return p.settings().getPresentationSettings().runInBackground; }));
         {
             Setting s;
             s.key = "player.target_frame_rate";
@@ -2139,7 +2145,7 @@ std::vector<Setting> mcpSettingsTable() {
             s.key = "graphics.scaling_mode";
             s.type = "enum";
             s.values = enumNames(scalingModes);
-            s.description = "How the canvas maps to the screen.";
+            s.description = "How the canvas maps to the screen; expand keeps all of it on every shape.";
             s.get = [](SettingsContext& ctx) { return Json(enumName(scalingModes, ctx.project()->settings().getScalingMode())); };
             s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
                 Scaling mode;
@@ -3688,7 +3694,7 @@ std::vector<Setting> mcpSettingsTable() {
                 int VoxelProjectSettings::*field;
             };
             const VoxelLimitRow voxelLimitRows[] = {
-                {"voxel.max_dimension", "Voxel Volumes: voxels per axis at most, below the target's 1024, 512 or 256 (0: the target's).", 1024, &VoxelProjectSettings::maxDimension},
+                {"voxel.max_dimension", "Voxel Volumes: voxels per axis at most (0: 1024).", 1024, &VoxelProjectSettings::maxDimension},
                 {"voxel.cpu_budget_mb", "Voxel Volumes: CPU memory of all volumes in MiB, below the target's 256, 64 or 32 (0: the target's).", 256, &VoxelProjectSettings::cpuBudgetMB},
                 {"voxel.mesh_budget_mb", "Voxel Volumes: mesh memory of all volumes in MiB, below the target's 128, 32 or 24 (0: the target's).", 128, &VoxelProjectSettings::meshBudgetMB},
             };
@@ -5315,12 +5321,14 @@ const Placement placements[] = {
     {"player.product_name", "Player", "", "Project Name", "name title"},
     {"player.application_name", "Player", "", "Product Name", "application display name"},
     {"player.identifier", "Player", "", "Application Identifier", "bundle package reverse domain"},
+    {"player.identifier_on_apple", "Player", "", "Use Identifier on iOS and macOS", "bundle identifier prebuilt apple app store"},
     {"player.version", "Player", "", "Version", ""},
     {"player.build", "Player", "", "Build", "build number version code"},
     {"player.default_orientation", "Player", "Resolution and Presentation", "Default Orientation", "orientation portrait landscape auto rotation android ios"},
     {"player.allowed_orientations", "Player", "Resolution and Presentation", "Allowed Orientations for Auto Rotation", "orientation rotation android ios"},
     {"player.keep_screen_on", "Player", "Resolution and Presentation", "Keep Screen On", "sleep timeout screen on"},
     {"player.pause_on_focus_loss", "Player", "Resolution and Presentation", "Pause On Focus Loss", "pause menu focus lost background onPauseRequested"},
+    {"player.run_in_background", "Player", "Resolution and Presentation", "Run In Background", "focus lost alt-tab minimized hidden window pause desktop windows linux macos"},
     {"player.target_frame_rate", "Player", "Resolution and Presentation", "Target Frame Rate", "fps frame rate"},
     {"player.allow_insecure_http", "Player", "Other Settings", "Allow Insecure HTTP", "http cleartext network"},
     {"player.microphone_usage_description", "Player", "Other Settings", "Microphone Usage Description", "microphone record audio voice permission privacy"},
@@ -5438,7 +5446,7 @@ const Placement placements[] = {
     {"sprite_atlas.mode", "2D", "Sprite Atlas", "Mode", "sprite atlas packer pages enabled for builds"},
     {"graphics.canvas_width", "Graphics", "", "Canvas Width", "reference resolution base resolution pixel art"},
     {"graphics.canvas_height", "Graphics", "", "Canvas Height", "reference resolution base resolution pixel art"},
-    {"graphics.scaling_mode", "Graphics", "", "Scaling Mode", "letterbox fit crop stretch integer pixel perfect"},
+    {"graphics.scaling_mode", "Graphics", "", "Scaling Mode", "letterbox fit crop stretch expand integer pixel perfect aspect"},
     {"graphics.pixels_per_unit", "Graphics", "", "Pixels Per Unit", "pixel art ppu sprite tilemap"},
     {"graphics.ui_scale", "Graphics", "UI", "UI Scale", "canvas scaler ui scaling reference resolution match width height constant pixel physical size dpi"},
     {"graphics.texture_strategy", "Graphics", "", "Texture Strategy", "power of two"},

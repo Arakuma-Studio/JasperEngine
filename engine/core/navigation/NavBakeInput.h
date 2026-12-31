@@ -92,6 +92,10 @@ namespace jasperengine::nav {
         static NavBuildConfig derive(const AgentTypeSettings& agent, NavPlane plane, float cellSize, int tileSize,
                                      float minRegionArea, bool carving, float unitScale = 1.0f);
 
+        // the polygons a tile of this many cells a side has room for: half a polygon a cell, rounded
+        // up to a power of two (Detour's poly bits)
+        static int maxPolysOf(int tileSize);
+
         float tileWorldSize() const { return (float)tileSize * cellSize; }
         float borderWorldSize() const { return (float)borderSize * cellSize; }
         uint64_t hash() const;
@@ -181,6 +185,12 @@ namespace jasperengine::nav {
         bool operator<(const NavTileCoord& other) const { return y < other.y || (y == other.y && x < other.x); }
     };
 
+    // Navmesh tiles, both ends included; empty by default
+    struct NavTileWindow {
+        int minX = 0, minY = 0, maxX = -1, maxY = -1;
+        bool contains(int x, int y) const { return x >= minX && x <= maxX && y >= minY && y <= maxY; }
+    };
+
     struct JASPERENGINE_API NavBakeInput {
         NavBuildConfig config;
 
@@ -214,6 +224,9 @@ namespace jasperengine::nav {
         // T4 R25: the tile pool a new navmesh holds at least: a Follow surface's whole region, so
         // that its steps replace tiles in place and never make the navmesh again under its agents
         int reserveTiles = 0;
+        // T4 R25: a step of a Follow surface that bakes only the navmesh tiles within its Radius:
+        // the tiles it baked before and still wants, which updateTiles leaves as they are
+        NavTileWindow keep;
 
         // finalize(): per tile in index order, the triangles that touch it with its border, and
         // the hash of every input of the tile

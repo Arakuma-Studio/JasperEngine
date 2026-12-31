@@ -79,6 +79,8 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <cmath>
 #include <string>
 
@@ -115,7 +117,8 @@ namespace {
         float height;
     };
 
-    // Index 1 is the project's canvas resolution, filled in at runtime
+    // Index 1 is the project's canvas resolution, filled in at runtime. The settings save the
+    // index: a new shape goes at the end, and ASPECT_ORDER says where the menu shows it
     const AspectPreset ASPECT_PRESETS[] = {
         { "Free Aspect", 0.0f, 0.0f },
         { nullptr, 0.0f, 0.0f },
@@ -123,8 +126,13 @@ namespace {
         { "16:10", 16.0f, 10.0f },
         { "4:3", 4.0f, 3.0f },
         { "9:16 Portrait", 9.0f, 16.0f },
+        { "20:9", 20.0f, 9.0f },
+        { "21:9", 21.0f, 9.0f },
+        { "9:20 Portrait", 9.0f, 20.0f },
     };
     constexpr int ASPECT_COUNT = IM_ARRAYSIZE(ASPECT_PRESETS);
+    constexpr int ASPECT_ORDER[] = {0, 1, 7, 6, 2, 3, 4, 5, 8};
+    static_assert(IM_ARRAYSIZE(ASPECT_ORDER) == ASPECT_COUNT);
     constexpr int ASPECT_PROJECT = 1;
 
     constexpr float MIN_SCALE = 1.0f;
@@ -640,6 +648,17 @@ bool editor::GameWindow::isMaximizeOnPlay() {
     return settings.maximizeOnPlay;
 }
 
+void editor::GameWindow::startNewProject() {
+    // the MCP harness's created projects keep the panel's own size (as their flat layout, Project.cpp)
+    const char* flat = std::getenv("JASPER_TEST_FLAT_NEW_PROJECT");
+    if (flat && std::strcmp(flat, "1") == 0) return;
+    loadSettings();
+    if (settings.aspectChosen || settings.aspect != 0) return;
+    settings.aspect = ASPECT_PROJECT;
+    editPassDirty = true;
+    saveSettings();
+}
+
 int editor::GameWindow::getAspectCount() {
     return ASPECT_COUNT;
 }
@@ -799,6 +818,30 @@ namespace {
 
 }
 
+// what the system does to a running game: the same states as send_input {type: "app"}
+void editor::GameWindow::drawAppStateItems() {
+    const bool inBackground = Engine::isPausedByApp();
+    if (ImGui::MenuItem("Lose Focus", nullptr, !Engine::isFocused() && !inBackground, !inBackground)) Platform::simulateFocus(!Engine::isFocused());
+    ImGui::SetItemTooltip("Another window or a system dialog has the focus: onFocus(false). With Project Settings > Player > Run In "
+                          "Background off, a desktop game pauses until it is back");
+    if (ImGui::MenuItem("Send to Background", nullptr, inBackground, !Platform::isViewLostSimulated())) {
+        if (inBackground) {
+            Engine::systemResume();
+            Platform::simulateFocus(true);
+        } else {
+            Engine::systemPause();
+        }
+    }
+    ImGui::SetItemTooltip("The player switches to another app or tab, as on phones and the web: onFocus(false), onPause, and the game "
+                          "stands still. Choose it again to come back: onResume, onFocus(true)");
+    if (ImGui::MenuItem("Hide Window", nullptr, Platform::isGameHiddenSimulated())) Platform::setGameHiddenSimulated(!Platform::isGameHiddenSimulated());
+    ImGui::SetItemTooltip("A minimized desktop window: onVisibilityChanged(false), the game updates without drawing (with Run In Background "
+                          "off it pauses)");
+    ImGui::Separator();
+    if (ImGui::MenuItem("Low Memory Warning")) Engine::systemLowMemory();
+    ImGui::SetItemTooltip("Engine.onLowMemory, then Device.onLowMemory after the engine cleared its caches");
+}
+
 void editor::GameWindow::drawTransitionItems() {
     using namespace jasperengine::pixelart;
     const TransitionDefaults& defaults = ScreenTransition::getDefaults();
@@ -888,9 +931,12 @@ void editor::GameWindow::drawDeviceTierItems() {
         item((std::string(DeviceNames::tierLabel((DeviceTier)t)) + "##tier").c_str(), settings.deviceTier, t);
     ImGui::Separator();
     ImGui::TextDisabled("Platform");
-    item(Platform::getSimulation().device ? "Auto (Mobile)##platform" : "Auto (Desktop)##platform", settings.devicePlatform, -1);
-    for (int g = 0; g < DEVICE_PLATFORM_GROUP_COUNT; g++)
-        item((std::string(DeviceNames::groupLabel((DevicePlatformGroup)g)) + "##platform").c_str(), settings.devicePlatform, g);
+    const DeviceProfile* device = Platform::getSimulation().device;
+    const std::string automatic = std::string("Auto (") + (device ? DeviceNames::platformLabel(profilePlatform(*device)) : "This Computer") + ")##platform";
+    item(automatic.c_str(), settings.devicePlatform, -1);
+    using Target = jasperengine::Platform;
+    for (Target platform : {Target::Windows, Target::MacOS, Target::Linux, Target::Android, Target::iOS, Target::Web})
+        item((std::string(DeviceNames::platformLabel(platform)) + "##platform").c_str(), settings.devicePlatform, (int)platform);
     ImGui::Separator();
     ImGui::TextDisabled("Thermal State");
     item("This Machine##thermal", settings.deviceThermal, -1);
@@ -905,9 +951,10 @@ std::string editor::GameWindow::aspectName(int index) const {
 
 void editor::GameWindow::drawAspectItems() {
     ImGui::SeparatorText("Aspect");
-    for (int i = 0; i < ASPECT_COUNT; i++) {
+    for (const int i : ASPECT_ORDER) {
         if (ImGui::Selectable(aspectName(i).c_str(), settings.resolution.empty() && settings.aspect == i)) {
             settings.aspect = i;
+            settings.aspectChosen = true;
             setResolution("");
             editPassDirty = true;
             saveSettings();
@@ -1108,7 +1155,7 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
         add(width, priority, [id, shown, width, comboFrame, enabled, tooltip, items] {
             ImGui::SetNextItemWidth(width);
             ImGui::BeginDisabled(!enabled);
-            if (ImGui::BeginCombo(id, textfit::line(shown, width - comboFrame).c_str(), ImGuiComboFlags_HeightLarge)) {
+            if (ImGui::BeginCombo(id, textfit::line(shown, width - comboFrame).c_str(), ImGuiComboFlags_HeightLargest)) {
                 items();
                 ImGui::EndCombo();
             }
@@ -1286,7 +1333,7 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
     const int atmosphereIndex = std::clamp(settings.atmosphereQuality + 1, 0, 4);
     addCombo("##GameAtmosphere", "Fog & Clouds", ICON_FA_SMOG " ", atmosphereLabels[atmosphereIndex], Theme::dpi(120.0f), atmosphereIndex ? 58 : 32, true,
              "Preview Atmosphere Quality: the volumetric fog and clouds tier of this view (Project: the project's "
-             "desktop Atmosphere Quality). A script's Engine.setAtmosphereQuality still wins.", [this, atmosphereIndex] {
+             "Atmosphere Quality, in Play the simulated platform's). A script's Engine.setAtmosphereQuality still wins.", [this, atmosphereIndex] {
         for (int i = 0; i < 5; i++) {
             if (ImGui::Selectable(atmosphereLabels[i], atmosphereIndex == i)) {
                 settings.atmosphereQuality = i - 1;
@@ -1299,14 +1346,25 @@ float editor::GameWindow::addTools(responsive::OverflowBar& bar, bool named, UID
     // the Device Tier, its platform and the thermal state the game sees (S56)
     const DeviceSimulation tierSimulation = getDeviceSimulation();
     std::string tierLabel = (tierSimulation.tier ? DeviceNames::tierLabel(*tierSimulation.tier) : "Auto");
-    if (settings.devicePlatform >= 0) tierLabel += std::string(" | ") + DeviceNames::groupLabel(*tierSimulation.group);
+    if (settings.devicePlatform >= 0) tierLabel += std::string(" | ") + DeviceNames::platformLabel(*tierSimulation.platform);
     if (tierSimulation.thermal) tierLabel += std::string(" | ") + DeviceNames::thermalLabel(*tierSimulation.thermal);
     const DeviceDetection& detection = Device::getDetection();
     addCombo("##GameDeviceTierCombo", "Device Tier", "Tier: ", tierLabel, Theme::dpi(named ? 260.0f : 130.0f), tierSimulation.tier || tierSimulation.thermal ? 59 : 31, true,
              "Device simulation in Play: the Device Tier whose overrides apply (Project Settings > Quality > Device "
-             "Tiers), the platform family whose table it reads and the thermal state the game sees. Auto applies no "
+             "Tiers), the platform whose quality the game takes (shadows, lights, fog, foliage, terrain, materials, HTML UI "
+             "edges and its tier table) and the thermal state the game sees. Auto applies no "
              "tier in the editor; this machine detects " + (detection.detected ? detection.reason : std::string("nothing yet")) + ".",
              [this] { drawDeviceTierItems(); });
+
+    // the game's window without the focus, in the background or hidden
+    {
+        const bool playing = project->isPlaySessionActive();
+        const bool away = playing && (!Engine::isFocused() || Engine::isPaused() || Platform::isGameHiddenSimulated());
+        addMenu(ICON_FA_WINDOW_RESTORE "##GameAppState", "##GameAppStateMenu", "App State", away,
+                playing ? "App State: take the focus from the running game, send it to the background or hide its window"
+                        : "App State: take the focus from the running game, send it to the background or hide its window (in Play)",
+                away ? 62 : 29, playing, [this] { drawAppStateItems(); });
+    }
 
     // S48 R40: a screen transition played over the view
     addMenu(ICON_FA_CIRCLE_HALF_STROKE "##GameTransition", "##GameTransitionMenu", "Transition", jasperengine::pixelart::ScreenTransition::isActive(),
@@ -1586,9 +1644,9 @@ DeviceSimulation editor::GameWindow::getDeviceSimulation() const {
     if (settings.deviceTier >= 0)
         simulation.tier = (DeviceTier)std::clamp(settings.deviceTier, 0, DEVICE_TIER_COUNT - 1);
     if (settings.devicePlatform >= 0)
-        simulation.group = (DevicePlatformGroup)std::clamp(settings.devicePlatform, 0, DEVICE_PLATFORM_GROUP_COUNT - 1);
-    else if (Platform::getSimulation().device)
-        simulation.group = DevicePlatformGroup::Mobile;
+        simulation.platform = (jasperengine::Platform)std::clamp(settings.devicePlatform, 0, 5);
+    else if (const DeviceProfile* device = Platform::getSimulation().device)
+        simulation.platform = profilePlatform(*device);
     if (settings.deviceThermal >= 0)
         simulation.thermal = (ThermalState)std::clamp(settings.deviceThermal, 0, THERMAL_STATE_COUNT - 1);
     return simulation;
@@ -2298,7 +2356,7 @@ void editor::GameWindow::drawStats(ViewOverlays& overlays, const SceneProject* s
     if (const DeviceProfile* device = Platform::getSimulation().device)
         in.device = std::string(device->name) + ", " + PlatformRules::orientationName(Platform::getSimulation().orientation);
     in.deviceTier = std::string(Device::isTierApplied() ? DeviceNames::tierLabel(Device::getTier()) : "Auto (none applied)") + " (" +
-                    DeviceNames::groupLabel(QualityResolver::getPlatformGroup()) + ")  Thermal: " + DeviceNames::thermalLabel(Device::getThermalState()) +
+                    DeviceNames::platformLabel(Device::getQualityPlatform()) + ")  Thermal: " + DeviceNames::thermalLabel(Device::getThermalState()) +
                     (QualityResolver::getThermalResponse() >= ThermalState::Serious ? ", responding" : "");
     const Rect safe = Screen::getSafeArea();
     in.safeArea[0] = std::round(safe.getX());

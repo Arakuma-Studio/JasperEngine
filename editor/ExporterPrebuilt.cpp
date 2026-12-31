@@ -123,6 +123,14 @@ void editor::Exporter::warn(const std::string& code, const std::string& message)
     Out::warning("%s: %s", code.c_str(), message.c_str());
 }
 
+void editor::Exporter::note(const std::string& message) {
+    {
+        std::lock_guard<std::mutex> lock(progressMutex);
+        result.notes.push_back(message);
+    }
+    Out::info("%s", message.c_str());
+}
+
 void editor::Exporter::warnPrivacy(const std::string& platform, const std::vector<std::string>& warnings) {
     for (const std::string& warning : warnings) {
         const size_t colon = warning.find(": ");
@@ -225,11 +233,37 @@ std::string editor::Exporter::applicationIdOf(const Project& project, BuildPlatf
         const std::string id = project.settings().getApplicationIdentifier(project.settings().getAndroidProjectSettings().packageName);
         return id.empty() ? "com.jasperengine." + appName : id;
     }
-    if (platform == BuildPlatform::IOS) {
-        const IOSProjectSettings& ios = project.settings().getIOSProjectSettings();
-        return ios.bundleIdentifier.empty() ? "com.jasperengine." + appName : ios.bundleIdentifier;
-    }
+    if (platform == BuildPlatform::IOS) return appleIdentifiersOf(project, platform, appName).prebuilt;
     return "";
+}
+
+Exporter::AppleIdentifiers editor::Exporter::appleIdentifiersOf(const Project& project, BuildPlatform platform, const std::string& appName) {
+    const ProjectSettings& settings = project.settings();
+    const std::string own = platform == BuildPlatform::IOS ? settings.getIOSProjectSettings().bundleIdentifier : settings.getMacOSProjectSettings().bundleIdentifier;
+    AppleIdentifiers ids;
+    ids.source = settings.getApplicationIdentifier(own);
+    ids.placeholder = ids.source == ApplicationSettings{}.identifier;
+    const bool shared = settings.getApplicationSettings().identifierOnApple && !ids.placeholder;
+    ids.prebuilt = !own.empty() || shared ? ids.source : "com.jasperengine." + appName;
+    return ids;
+}
+
+void editor::Exporter::warnAppleIdentifier(BuildPlatform platform, bool prebuilt) {
+    const AppleIdentifiers ids = appleIdentifiersOf(*settings, platform, getAppName());
+    if (ids.prebuilt == ids.source && !ids.placeholder) return;
+    const std::string title = platform == BuildPlatform::IOS ? "iOS" : "macOS";
+    const std::string& mine = prebuilt ? ids.prebuilt : ids.source;
+    const std::string both = title + ": this " + (prebuilt ? "prebuilt build" : "source export") + " is the app " + mine;
+    const std::string other = std::string(prebuilt ? "a source export" : "a prebuilt build") + " of this project is " + (prebuilt ? ids.source : ids.prebuilt);
+    const std::string keep = "Project Settings > " + title + " > Bundle Identifier";
+    if (ids.placeholder) {
+        warn("W-APPLE-IDENTIFIER-PLACEHOLDER", both + (ids.prebuilt == ids.source ? "" : ", and " + other) + ": Player > Application Identifier still has its placeholder, " +
+             ids.source + ". Set your own there before the game first ships; if it is out already, keep its identifier in " + keep);
+        return;
+    }
+    warn("W-APPLE-IDENTIFIER", both + ", and " + other + ". Phones and stores take another identifier for another app, which has none of the first one's saves. To stay " +
+         mine + " whatever the build method, set " + keep + " to it" +
+         (prebuilt ? "; for a game that has not shipped, turn on Player > Use Identifier on iOS and macOS" : ""));
 }
 
 std::string editor::Exporter::applicationId() const {
@@ -1325,7 +1359,8 @@ bool editor::Exporter::finalizeMacOS() {
     const MacOSProjectSettings& mac = settings->settings().getMacOSProjectSettings();
     macBundle.bundleName = settings->settings().getApplicationName(mac.applicationName);
     macBundle.executable = app;
-    macBundle.bundleIdentifier = mac.bundleIdentifier.empty() ? "com.jasperengine." + app : mac.bundleIdentifier;
+    macBundle.bundleIdentifier = appleIdentifiersOf(*settings, BuildPlatform::MacOS, app).prebuilt;
+    warnAppleIdentifier(BuildPlatform::MacOS, true);
     macBundle.version = appleVersion(mac.versionName);
     macBundle.build = ProjectSettings::toAppleVersion(settings->settings().getApplicationBuild(mac.buildNumber));
     macBundle.highDpi = mac.highDpi;
@@ -1600,6 +1635,7 @@ platform::IosProjectSettings editor::Exporter::iosProjectSettings() {
     xcode.appName = getAppName();
     xcode.displayName = settings->settings().getApplicationName(ios.applicationName);
     xcode.bundleIdentifier = applicationId();
+    warnAppleIdentifier(BuildPlatform::IOS, true);
     xcode.version = appleVersion(ios.versionName);
     xcode.build = ProjectSettings::toAppleVersion(settings->settings().getApplicationBuild(ios.buildNumber));
     xcode.teamId = ios.teamId;
@@ -1644,7 +1680,7 @@ bool editor::Exporter::finalizeIOS() {
         Out::info("%s", note.c_str());
     }
     std::lock_guard<std::mutex> lock(progressMutex);
-    result.notes = notes;
+    result.notes.insert(result.notes.end(), notes.begin(), notes.end());
     result.artifacts = artifacts;
     result.executable = artifacts.empty() ? xcode.projectDir : artifacts.front();
     return true;

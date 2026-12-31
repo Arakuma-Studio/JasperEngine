@@ -725,6 +725,7 @@ players)
                                 abi=\$(basename \$tree)
                                 libtree=build/players-build/enginelib-android-\$abi
                                 JASPERENGINE_ANDROID_JOBS=$BUILD_JOBS tools/players/android_enginelib.sh \$tree \$libtree
+                                [[ \$abi != armeabi-v7a ]] || find \$libtree -name '*.a' -exec python3 -I tools/ci/check_armv7_isa.py {} +
                                 python3 tools/players/package_enginelib.py --platform android --arch universal --abi \$abi \
                                     --backend \$backend --flavour \$flavour --variant \$variant --build \$libtree --out $ENGINELIBS_OUT $ENGINELIB_ZIP
                                 rm -rf \$libtree
@@ -1035,6 +1036,10 @@ android)
         echo \"android: $BUILD_JOBS jobs; CMake build folders: \$(cd app && ls -d .cxx/*/*/* 2> /dev/null | tr '\\n' ' ')\"
         cp app/build/outputs/apk/debug/*.apk /src/$APK_DIR/
         python3 /src/tools/ci/check_gradle_warnings.py /src/$APK_DIR/gradle.log
+        # no instruction the ABI's older CPUs lack: the game would die while its library loads
+        if [[ ,${ANDROID_ABIS:-armeabi-v7a}, == *,armeabi-v7a,* ]]; then
+            python3 -I /src/tools/ci/check_armv7_isa.py app/build/intermediates/merged_native_libs/debug
+        fi
     "
     ls -l "$ROOT/$APK_DIR"/*.apk
     ;;

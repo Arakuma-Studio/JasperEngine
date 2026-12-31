@@ -25,7 +25,7 @@ int UserSettings::getIntegerForKey(const char *key){
     return getIntegerForKey(key, 0);
 }
 
-long UserSettings::getLongForKey(const char *key){
+int64_t UserSettings::getLongForKey(const char *key){
     return getLongForKey(key, 0);
 }
 
@@ -53,7 +53,7 @@ int UserSettings::getIntegerForKey(const char *key, int defaultValue){
     return System::instance().getIntegerForKey(key, defaultValue);
 }
 
-long UserSettings::getLongForKey(const char *key, long defaultValue){
+int64_t UserSettings::getLongForKey(const char *key, int64_t defaultValue){
     return System::instance().getLongForKey(key, defaultValue);
 }
 
@@ -83,7 +83,7 @@ void UserSettings::setIntegerForKey(const char *key, int value){
     System::instance().setIntegerForKey(key, value);
 }
 
-void UserSettings::setLongForKey(const char *key, long value){
+void UserSettings::setLongForKey(const char *key, int64_t value){
     if (!storableKey(key, "setLongForKey")) return;
     System::instance().setLongForKey(key, value);
 }
