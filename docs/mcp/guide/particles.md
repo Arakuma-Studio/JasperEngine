@@ -326,7 +326,9 @@ For pixel-art games (docs/particles-pixel.md has the walkthrough).
   rebuilds its path block, a still one does not), constant velocity,
   force and drag, colour and size over lifetime, constant rotation speed, Follow Path, a Grid sheet,
   Pixel Art and the billboard and Pixel renderers; anything else is refused as
-  `analytic_unsupported` with its path. No events.
+  `analytic_unsupported` with its path. No events. Played again after a stop while its particles still
+  live, it starts from its beginning once the last has died (a Simulated one emits on at once);
+  `isEmitting` is true while it waits. For an effect that switches on and off quickly, use Simulated.
 - `preview_particle_effect {path or entity, view: "pixel", scale}`: the run on the project's
   base-pixel grid from the front, cells at an integer scale; its checks add `off_grid` (base pixels
   drawn between grid lines) and S48's `off_palette`, `partial_alpha`, `spill`, `one_shot_end`,

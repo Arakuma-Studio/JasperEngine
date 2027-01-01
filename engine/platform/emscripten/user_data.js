@@ -9,7 +9,8 @@
 //    failed (a full storage) deleted nothing. A file that is missing without a word (a tab with an older
 //    build stored without it, the site's data was cleared) is stored again;
 //  - it loads what other tabs of this game stored, before each store and when it is shown again;
-//  - one readwrite transaction does all of it, and the browser runs those of a site one at a time.
+//  - one readwrite transaction does all of it, and the browser runs those of a site one at a time;
+//  - a store that failed is tried again without waiting for the game's next write.
 // A game whose earlier builds saved under another name has those slots copied before all that (bring).
 (function () {
   var M = typeof Module != "undefined" ? Module : {}, ROOT = "/datafs", FILES = "FILE_DATA";
@@ -23,6 +24,8 @@
   var unusable = {};         // file -> time of the one that could not be loaded or stored: said once
   var unsaved = null;        // why this session stores nothing: the stored files were not loaded, so its own may not replace them
   var running = null, waiting = [], channel = null, game = "", onLoaded = null, onRefused = null;
+  // stores that failed since the last one that did not, whether somebody waited for one of them; the next try's timer
+  var failures = 0, failureTold = false, retrying = null;
 
   // the time of a file in memory, 0 for a folder
   function modified(path) {
@@ -65,6 +68,7 @@
     for (var end = path.lastIndexOf("/"); end > ROOT.length; end = path.lastIndexOf("/", end - 1)) out.push(path.slice(0, end));
     return out;
   }
+  function isHidden() { return typeof document != "undefined" && document.hidden; }
   function isSave(path) { return /\.jsave$/.test(path); }
   function warn(path, time, what) {
     if (unusable[path] === time) return;
@@ -153,7 +157,7 @@
         Object.keys(folders).sort().reverse().forEach(function (path) {
           if (here[path] !== 0 && path in stored && !hasFiles(path)) remove(path);
         });
-        if (typeof document == "undefined" || !document.hidden) Object.keys(stored).forEach(function (path) {
+        if (!isHidden()) Object.keys(stored).forEach(function (path) {
           var time = stored[path], changed = here[path] && here[path] !== known[path];
           if (changed || time === known[path] || time === folders[path] || time === unusable[path] || !wanted(path)) return;
           read(path, function (value) { loaded.push({ path: path, value: value }); });
@@ -161,7 +165,8 @@
         var puts = Object.keys(here).filter(function (path) {
           if (here[path] === 0) return !(path in stored);
           if (isSave(path) && here[path] !== known[path] && path in stored) {
-            onRefused(path, "another tab stored another save under this name");
+            if (unusable[path] !== here[path]) onRefused(path, "another tab stored another save under this name");
+            unusable[path] = here[path];
             read(path, function (value) { loaded.push({ path: path, value: value }); });
             return false;
           }
@@ -266,8 +271,22 @@
 
   function finish(job, error) {
     running = null;
-    job.done.filter(Boolean).forEach(function (done) { done(error); });
+    clearInterval(retrying);
+    failures = error ? failures + 1 : 0;
+    if (error) retry(performance.now() + Math.min(1000 * Math.pow(2, failures - 1), 60000));
+    var asked = job.done.filter(Boolean), told = failureTold;
+    failureTold = !!error && (told || asked.length > 0);
+    asked.forEach(function (done) { done(error, told); });
     if (!running && waiting.length) begin();
+  }
+  // One try at `time`: its failure waits twice as long for the next, up to a minute, as each writes every file
+  // not stored yet. A hidden tab tried when it was hidden, and does again once it is shown
+  function retry(time) {
+    retrying = setInterval(function () {
+      if (performance.now() < time || running || isHidden()) return;
+      clearInterval(retrying);
+      M.jasperengineUserData.store(null);
+    }, 500);
   }
   function begin() {
     running = { done: waiting };
@@ -342,7 +361,7 @@
           (data.stored || []).forEach(function (path) { news[path] = true; });
           // a hidden tab loads it when it is shown again: a browser may freeze it, and a frozen
           // tab with an open transaction would hold back every other tab's stores
-          if (ready && (typeof document == "undefined" || !document.hidden)) M.jasperengineUserData.store(null);
+          if (ready && !isHidden()) M.jasperengineUserData.store(null);
         };
       }
       function end(error) {
@@ -584,7 +603,8 @@
       }
       read();
     },
-    // This tab's changes into IndexedDB, and other tabs' into memory; done(error), or null
+    // This tab's changes into IndexedDB, and other tabs' into memory; done(error, told), or null. `told`: a store
+    // before it failed too, and somebody was told. A failed store is tried again by itself
     store: function (done) {
       if (unsaved) return void (done && done(unsaved));
       waiting.push(done);
@@ -624,7 +644,8 @@
       });
       if (!running || running.done.indexOf(done) < 0) M.jasperengineUserData.store(done);
     },
-    busy: function () { return !!running; },
+    // a store is on its way, or the last one failed: files may not be stored
+    pending: function () { return !!running || failures > 0; },
     // the player plays without the saves, and nothing of this session is to be stored
     declined: function () { return !!unsaved && !!unsaved.declined; }
   };

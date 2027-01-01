@@ -202,8 +202,9 @@ From `jasper-render.md`, with file and line citations there:
   `HAS_AUTO_INSTANCING` ('Aui', MESH bit 41, DEPTH bit 18) `pbrParams` / `depthParams` are a macro over
   the instance attributes, else the uniform block as before. `mesh.vert`, `depth.vert`,
   `surface_vs.glsl` and `surface_depth_vs.glsl` include them, so the built-in Lit and every library
-  shader batch without change. A fork keeps its own block: `linkBatchVariant` sees the block still in
-  the variant's reflection and the submesh draws alone. The variant's uniform slots are mapped to
+  shader batch without change. So does a fork whose vertex stage is the engine's and includes today's
+  `object_params.glsl` (S54, "Who gets levels"), without a depth fork beside it. Another fork draws
+  alone, and `linkBatchVariant` refuses a variant that still has a block of its own. The variant's uniform slots are mapped to
   the source's by name, so slot numbering may differ.
 - **Batch variants are pipeline variants on their own `ObjectRender`s** (`SubmeshBatchVariants::render`,
   `depthRender`, held by `Submesh::batch` only while GPU Instancing is on and the submesh can batch),
