@@ -817,19 +817,20 @@ void ModuleUsageDetector::alwaysIncluded(ModuleScan& scan, const Project& settin
     }
 }
 
-ModuleScan ModuleUsageDetector::collect(Project* project) {
+ModuleScan ModuleUsageDetector::collect(Project* project, const Project* settings) {
+    const Project& build = settings ? *settings : *project;
     ModuleScan scan;
-    scan.stripEngineCode = project->settings().isStripEngineCode();
-    alwaysIncluded(scan, *project, *project);
-    scan.navigationInBuilds = project->settings().getNavigationSettings().includeInBuilds;
+    scan.stripEngineCode = build.settings().isStripEngineCode();
+    alwaysIncluded(scan, build, *project);
+    scan.navigationInBuilds = build.settings().getNavigationSettings().includeInBuilds;
     scan.bundleSigningKey = bundlekeys::hasSigningKey(project->getProjectPath());
-    scan.protectContent = project->settings().isProtectContent();
+    scan.protectContent = build.settings().isProtectContent();
     std::vector<std::string> importProblems;
     scan.audioImportTable = !AudioImportRegistry::collect(*project, importProblems).empty();
-    const DebugSettings::Mode overlay = project->settings().getDebugSettings().overlay;
+    const DebugSettings::Mode overlay = build.settings().getDebugSettings().overlay;
     scan.debugOverlayInBuilds = overlay == DebugSettings::Mode::AllBuilds ||
-                                (overlay == DebugSettings::Mode::Development && project->settings().isDevelopmentBuild());
-    scan.debugDrawInBuilds = project->settings().getDebugSettings().drawEnabled(project->settings().isDevelopmentBuild());
+                                (overlay == DebugSettings::Mode::Development && build.settings().isDevelopmentBuild());
+    scan.debugDrawInBuilds = build.settings().getDebugSettings().drawEnabled(build.settings().isDevelopmentBuild());
     for (const SceneScriptSource& script : project->scripts().getBuildCppScripts())
         if (!script.path.empty()) scan.cppScripts.push_back(script.path.generic_string());
     for (SceneProject& scene : project->getScenes()) {
@@ -878,9 +879,9 @@ ModuleScan ModuleUsageDetector::collect(Project* project) {
     };
     // the files the build ships, by the export's own rule: a native plugin's mocks/ outside the Lua
     // root, an editor script or an Exclude From Build match is the editor's only
-    auto shipped = [project](const std::function<bool(const std::string&)>& matches) {
+    auto shipped = [project, &build](const std::function<bool(const std::string&)>& matches) {
         std::vector<fs::path> files = project->impl->findProjectFiles(matches);
-        files.erase(std::remove_if(files.begin(), files.end(), [project](const fs::path& path) { return !Exporter::shipsProjectFile(*project, path); }),
+        files.erase(std::remove_if(files.begin(), files.end(), [project, &build](const fs::path& path) { return !Exporter::shipsProjectFile(*project, path, &build); }),
                     files.end());
         return files;
     };

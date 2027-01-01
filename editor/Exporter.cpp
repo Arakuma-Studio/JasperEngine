@@ -1350,7 +1350,7 @@ void editor::Exporter::keepWebSaveFolder() {
 bool editor::Exporter::isCompiledBuild() const {
     if (config.mode != ExportMode::Player) return true;
     BuildMethod method = config.method;
-    if (method == BuildMethod::Auto) parseBuildMethod(project->settings().getBuildMethod(), method);
+    if (method == BuildMethod::Auto) parseBuildMethod(settings->settings().getBuildMethod(), method);
     return method == BuildMethod::Compile || (method == BuildMethod::Auto && chooseBuildMethod(project, config, nullptr).method == BuildMethod::Compile);
 }
 
@@ -1715,7 +1715,7 @@ void editor::Exporter::runExport() {
     if (project && config.engineLibrary == EngineLibraryMode::Auto) {
         const char* forced = std::getenv("JASPER_ENGINE_LIBRARY");
         if (!(forced && parseEngineLibraryMode(forced, config.engineLibrary)))
-            parseEngineLibraryMode(project->settings().getEngineLibrary(), config.engineLibrary);
+            parseEngineLibraryMode(settings->settings().getEngineLibrary(), config.engineLibrary);
     }
 
     // a player for a target: prebuilt, or this export's Desktop/Web build (S30 D1); an Android
@@ -1723,7 +1723,7 @@ void editor::Exporter::runExport() {
     if (project && config.mode == ExportMode::Player && !androidCompile) {
         if (config.method == BuildMethod::Auto) {
             BuildMethod saved = BuildMethod::Auto;
-            if (parseBuildMethod(project->settings().getBuildMethod(), saved)) config.method = saved;
+            if (parseBuildMethod(settings->settings().getBuildMethod(), saved)) config.method = saved;
         }
         config.packNativeResources = config.packNativeResources || settings->settings().isPackContent();
         runPlayerBuild();
@@ -2007,9 +2007,16 @@ std::vector<int> editor::Exporter::terrainExportPlatforms() const {
     return platforms;
 }
 
+bool editor::Exporter::cooksHighShadows(ShaderBackend backend) const {
+    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
+        if (ShadowTiers::shipsTo(static_cast<int>(backend), platform) && ShadowTiers::usesHighFilters(shadowTiers[platform])) return true;
+    }
+    return highShadowsAsked;
+}
+
 bool editor::Exporter::leavesOutShadowVariant(uint64_t properties, ShaderBackend backend, const std::function<bool(uint64_t)>& listed) const {
     const uint64_t low = ShaderPool::getShadowsLowProperty();
-    // 'Shw'; the High filters' variants have their own rule (ShadowTiers::cooksHighFilters)
+    // 'Shw'; the High filters' variants have their own rule (cooksHighShadows)
     if (!(properties & shaderPropertyBit(4)) || (properties & ShaderPool::getShadowsHQProperty())) {
         return false;
     }
@@ -2145,43 +2152,57 @@ void editor::Exporter::resolveShaderKeys() {
     auto collectedFuture = collected.get_future();
     editor::getEditorHost().enqueueMainThreadTask([this, &keys, &deadForks, &onlySeen, &collected]() {
         try {
-            highShadowsAsked = project->shaders().buildAsksForHighShadows();
-            const uint32_t qualities = project->shaders().buildShadowQualities();
-            for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
-                shadowTiersReached[platform] = ShaderVariantCollector::reachableShadowTiers(platform, qualities);
-            }
-            if (!config.shaderKeysOverride.empty()) {
-                // an explicit --shader list is the user's word: a fork that can't build fails it
-                for (ShaderKey key : config.shaderKeysOverride) {
-                    keys.insert(ShaderPool::normalizeKey(key));
+            struct ProfileLists {
+                std::vector<SceneProject>& scenes;
+                std::map<uint32_t, std::set<ShaderKey>>& keys;
+                ProfileLists(std::vector<SceneProject>& scenes, std::map<uint32_t, std::set<ShaderKey>>& keys) : scenes(scenes), keys(keys) { swap(); }
+                ~ProfileLists() { swap(); }
+                void swap() {
+                    for (SceneProject& scene : scenes)
+                        if (const auto own = keys.find(scene.id); own != keys.end()) scene.shaderKeys.swap(own->second);
                 }
-            } else {
-                // the list every consumer shares (ProjectShaders::collectBuildShaderKeys): each scene's saved
-                // keys and, where it is loaded, what its objects were loaded with and what its content needs
-                // now (a save writes no loaded state: ProjectShaders::collectSavedShaderKeys); the bundles'
-                // scenes alone when the build makes bundles (content-bundles R4)
-                project->shaders().collectBuildShaderKeys(keys, &deadForks, bundleCook ? &bundleCook->scenes : nullptr, &onlySeen);
-            }
-            if (bundleCook && !bundleCook->base && config.shaderKeysOverride.empty()) {
-                // what every build ships, the additions and the warm-up list are base's (R4)
-                ShaderVariantCollector::addDirectionalOnlyTwins(keys);
-                ShaderVariantCollector::addShadowTierTwins(keys);
-                ShaderVariantCollector::removeExcluded(keys, config.shaderExclusions);
-            } else {
-                if (!config.shaderExclusions.empty()) {
-                    const std::set<ShaderKey> wanted = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, {});
-                    for (ShaderKey key : config.shaderExclusions)
-                        if (wanted.count(ShaderPool::normalizeKey(key))) excludedShaderKeys.insert(ShaderPool::normalizeKey(key));
+            };
+            const ProfileLists lists(project->getScenes(), profileShaderKeys);
+            project->shaders().withSettingsOf(settings ? *settings : *project, [&]() {
+                highShadowsAsked = project->shaders().buildAsksForHighShadows();
+                const uint32_t qualities = project->shaders().buildShadowQualities();
+                for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
+                    shadowTiers[platform] = project->settings().getShadowTier(platform);   // the build's, as game.json has them
+                    shadowTiersReached[platform] = ShaderVariantCollector::reachableShadowTiers(platform, qualities);
                 }
-                std::set<ShaderKey> withoutAdditions;
-                const bool additionsOptional = config.leaveOutBrokenAdditions && !config.shaderAdditions.empty();
-                if (additionsOptional) withoutAdditions = project->shaders().finishBuildShaderKeys(keys, {}, config.shaderExclusions);
-                keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks,
-                                                                config.shaderKeysOverride.empty() ? &onlySeen : nullptr);
-                if (additionsOptional)
-                    std::set_difference(keys.begin(), keys.end(), withoutAdditions.begin(), withoutAdditions.end(),
-                                        std::inserter(optionalShaderKeys, optionalShaderKeys.end()), keys.key_comp());
-            }
+                if (!config.shaderKeysOverride.empty()) {
+                    // an explicit --shader list is the user's word: a fork that can't build fails it
+                    for (ShaderKey key : config.shaderKeysOverride) {
+                        keys.insert(ShaderPool::normalizeKey(key));
+                    }
+                } else {
+                    // the list every consumer shares (ProjectShaders::collectBuildShaderKeys): each scene's saved
+                    // keys and, where it is loaded, what its objects were loaded with and what its content needs
+                    // now (a save writes no loaded state: ProjectShaders::collectSavedShaderKeys); the bundles'
+                    // scenes alone when the build makes bundles (content-bundles R4)
+                    project->shaders().collectBuildShaderKeys(keys, &deadForks, bundleCook ? &bundleCook->scenes : nullptr, &onlySeen);
+                }
+                if (bundleCook && !bundleCook->base && config.shaderKeysOverride.empty()) {
+                    // what every build ships, the additions and the warm-up list are base's (R4)
+                    ShaderVariantCollector::addDirectionalOnlyTwins(keys);
+                    ShaderVariantCollector::addShadowTierTwins(keys);
+                    ShaderVariantCollector::removeExcluded(keys, config.shaderExclusions);
+                } else {
+                    if (!config.shaderExclusions.empty()) {
+                        const std::set<ShaderKey> wanted = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, {});
+                        for (ShaderKey key : config.shaderExclusions)
+                            if (wanted.count(ShaderPool::normalizeKey(key))) excludedShaderKeys.insert(ShaderPool::normalizeKey(key));
+                    }
+                    std::set<ShaderKey> withoutAdditions;
+                    const bool additionsOptional = config.leaveOutBrokenAdditions && !config.shaderAdditions.empty();
+                    if (additionsOptional) withoutAdditions = project->shaders().finishBuildShaderKeys(keys, {}, config.shaderExclusions);
+                    keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks,
+                                                                    config.shaderKeysOverride.empty() ? &onlySeen : nullptr);
+                    if (additionsOptional)
+                        std::set_difference(keys.begin(), keys.end(), withoutAdditions.begin(), withoutAdditions.end(),
+                                            std::inserter(optionalShaderKeys, optionalShaderKeys.end()), keys.key_comp());
+                }
+            });
             collected.set_value();
         } catch (...) {
             collected.set_exception(std::current_exception());
@@ -2472,9 +2493,9 @@ bool editor::Exporter::luaTreeTakes(const fs::path& absolute, const fs::path& re
     return !Util::isProceduralMaterialFile(absolute.string()) && !Util::isPresetFile(absolute.string());
 }
 
-bool editor::Exporter::shipsProjectFile(const Project& project, const fs::path& projectRelative) {
+bool editor::Exporter::shipsProjectFile(const Project& project, const fs::path& projectRelative, const Project* settings) {
     const fs::path projectRoot = project.getProjectPath();
-    if (AssetStrippingPlan::excludedBy(project.settings().getAssetStripping(), FileUtils::pathToGenericUtf8(projectRelative))) return false;
+    if (AssetStrippingPlan::excludedBy((settings ? *settings : project).settings().getAssetStripping(), FileUtils::pathToGenericUtf8(projectRelative))) return false;
     // compared as paths below the project (a linked folder's files are at the paths the walks reach
     // them by); the roots as the walks compare them
     const fs::path absolute = (projectRoot / projectRelative).lexically_normal();
@@ -3498,11 +3519,12 @@ bool editor::Exporter::loadAndCookAllScenes() {
             imported = imported && project->models().prepareFbxModelsForExport(importError);
 
             // this export's terrain tiers (T3 R34), which game.json ships, not the last export's
-            project->cook().beginTerrainExport(terrainExportPlatforms(), project->shaders().prefabTerrainTiers());
+            project->cook().beginTerrainExport(terrainExportPlatforms(), project->shaders().prefabTerrainTiers(), settings);
 
             // The build is what the editor shows (S98 D2): nothing is saved. A scene or a Prefab
             // Mode stage with unsaved changes ships as it is, and says so
             std::vector<std::string> unsavedNotOpen;
+            profileShaderKeys.clear();
             for (size_t i = 0; imported && i < scenes.size(); i++) {
                 SceneProject& sceneProject = scenes[i];
                 if (!sceneProject.inBuild) continue;   // opened without being listed (S98 REQ-28)
@@ -3526,10 +3548,16 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 if (!unknownComponents.empty()) warn("W-UNKNOWN-COMPONENTS", unknownComponents);
                 project->scripts().updateSceneCppScripts(&sceneProject);
                 // the shader lists read these after the closed scenes unload; a save used to refresh them
-                std::set<ShaderKey> shaderKeys;
-                project->shaders().collectSavedShaderKeys(&sceneProject, shaderKeys);
-                project->shaders().dropDeadForkKeys(shaderKeys);
-                sceneProject.shaderKeys = std::move(shaderKeys);
+                const auto sceneShaderKeys = [&]() {
+                    std::set<ShaderKey> shaderKeys;
+                    project->shaders().collectSavedShaderKeys(&sceneProject, shaderKeys);
+                    project->shaders().dropDeadForkKeys(shaderKeys);
+                    return shaderKeys;
+                };
+                sceneProject.shaderKeys = sceneShaderKeys();
+                // a Build Profile's settings give a list of their own, which the project does not keep
+                if (settings != project)
+                    project->shaders().withSettingsOf(*settings, [&]() { profileShaderKeys[sceneProject.id] = sceneShaderKeys(); });
                 sceneProject.shadowQuality = sceneProject.scene->getShadowQuality();
                 sceneProject.terrainTiers = ProjectCook::getTerrainTiersOf(*sceneProject.scene);
             }
@@ -3727,9 +3755,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             tileRulesShipped.clear();
             tileRulesKnown = false;
             if (imported) {
-                ModuleScan shipped = ModuleUsageDetector::collect(project);
-                // Always Include Modules as the build's settings (a Build Profile's) say, and why one is not kept
-                ModuleUsageDetector::alwaysIncluded(shipped, *settings, *project);
+                ModuleScan shipped = ModuleUsageDetector::collect(project, settings);
                 for (const std::string& problem : shipped.alwaysIncludeProblems) warn("W-ALWAYS-INCLUDE-MODULE", problem);
                 // S34 reads what a Build Profile ships: its scenes, and the scripts and documents it
                 // keeps; and the content of the bundles a build ships, their prefabs among it
@@ -3746,7 +3772,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
                         }
                     }
                 }
-                if (project->settings().isCompressTerrainLayers()) {
+                if (settings->settings().isCompressTerrainLayers()) {
                     terrainLayers = std::make_shared<TerrainLayerArrays>();
                     for (const ModuleContent& content : shipped.contents) {
                         const bool ships = !leftOutScenes.count(content.label);
@@ -5466,7 +5492,7 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
     if (buildReport.platform == "web") buildReport.downloadBytesGzip = BuildReport::webDownloadGzipBytes(outputDir);
     // S99 R11: the family's Download Budget; a build over it succeeds with the warning
     ModelFamily family;
-    const uint64_t budget = BuildReport::budgetFamilyOf(buildReport.platform, family) ? BuildReport::budgetBytesOf(project->settings().getDownloadBudgetMB(family)) : 0;
+    const uint64_t budget = BuildReport::budgetFamilyOf(buildReport.platform, family) ? BuildReport::budgetBytesOf(settings->settings().getDownloadBudgetMB(family)) : 0;
     // content-bundles R50: a protected build's report (every shipped path) stays in the build cache,
     // out of the folder that ships
     const fs::path file = (protection ? config.targetDir : outputDir) / BuildReport::kFileName;
@@ -5650,7 +5676,7 @@ bool editor::Exporter::copyAssets() {
         }
     };
     const std::string assetsRoot = project->getAssetRoots().assetsDir;
-    const bool runtimeShaders = project->shaders().isRuntimeShadersEnabled();
+    const bool runtimeShaders = settings->shaders().isRuntimeShadersEnabled();
 
     // References are relative to this directory, so its contents become the export root, linked
     // folders included, at the paths the editor reaches them by
@@ -6295,8 +6321,8 @@ bool editor::Exporter::planAssetStripping() {
         try {
             // BundleClosure already applied stripping and followed Lua patterns and Extra Paths.
             // A second, project-wide walk per cook can discard files only the bundle reaches.
-            strippingPlan = bundleCook ? AssetStrippingPlan::forBundles(project->settings().getAssetStripping(), bundleCook->label(), bundleCook->files)
-                                       : AssetStrippingPlan::make(*project);
+            strippingPlan = bundleCook ? AssetStrippingPlan::forBundles(settings->settings().getAssetStripping(), bundleCook->label(), bundleCook->files)
+                                       : AssetStrippingPlan::make(*project, settings->settings().getAssetStripping());
             planned.set_value();
         } catch (...) {
             planned.set_exception(std::current_exception());
@@ -6346,7 +6372,7 @@ void editor::Exporter::warnLeftOutReferences(const fs::path& shippedAssets) {
             for (const cook::CookedPrefabInfo& prefab : cookedPrefabs) sources[prefab.file] = {prefab.name + ".prefab", prefab.name};
             // what one bundle leaves out another holds: only what the whole project's plan leaves out is in none
             std::optional<AssetStrippingPlan> whole;
-            if (strippingPlan.restricted()) whole = AssetStrippingPlan::make(*project);
+            if (strippingPlan.restricted()) whole = AssetStrippingPlan::make(*project, settings->settings().getAssetStripping());
             const AssetStrippingPlan& plan = whole ? *whole : strippingPlan;
             for (const BuildReportStripped& file : leftOutAssets)
                 if (plan.leftOutReason(file.path) == "unreferenced") leftOut.insert(file.path);
@@ -9885,8 +9911,7 @@ bool editor::Exporter::buildAndSaveShaders() {
             // a project's export cooks the High shadow filters ('Shq') only for the backends of
             // platforms with a High tier or above, unless a scene or a script asks for High itself;
             // elsewhere the game renders Medium at most (RenderSystem::updateShadowTier)
-            if (project && !highShadowsAsked && type == ShaderType::MESH && (props & ShaderPool::getShadowsHQProperty()) &&
-                    !ShadowTiers::cooksHighFilters(static_cast<int>(backend))) {
+            if (project && type == ShaderType::MESH && (props & ShaderPool::getShadowsHQProperty()) && !cooksHighShadows(backend)) {
                 current++;
                 continue;
             }

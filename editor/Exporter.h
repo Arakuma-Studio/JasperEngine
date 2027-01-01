@@ -482,6 +482,10 @@ namespace jasperengine::editor {
         // a scene or a script of the build asks for High shadows itself (resolveShaderKeys): the High
         // filters' variants are cooked for every backend, and game.json says so
         bool highShadowsAsked = false;
+        // the scenes' shader lists under a Build Profile's settings (loadAndCookAllScenes), for resolveShaderKeys
+        std::map<uint32_t, std::set<ShaderKey>> profileShaderKeys;
+        // the build's shadow tier of each platform, a Build Profile's when it sets one
+        std::array<ShadowTier, ShadowTiers::PLATFORM_COUNT> shadowTiers{};
         // the shadow tiers the game can reach on each platform (a bit per ShadowTier; 0: not known)
         std::array<uint32_t, ShadowTiers::PLATFORM_COUNT> shadowTiersReached{};
         // content-bundles: what this cook ships when bundles are made (a bundle export, the files of
@@ -749,6 +753,8 @@ namespace jasperengine::editor {
         void waitForDrawnScenes();
         void resolveShaderKeys();
         std::vector<int> terrainExportPlatforms() const;
+        // Whether the High filters' variants ship for a backend: ShadowTiers::cooksHighFilters as the game answers it
+        bool cooksHighShadows(ShaderBackend backend) const;
         // Whether a shadowed Lit variant is one no platform of the build can draw with on a backend: the
         // Low tier's ('Lim'), or the general one. listed: the build's list has a variant
         bool leavesOutShadowVariant(uint64_t properties, ShaderBackend backend, const std::function<bool(uint64_t)>& listed) const;
@@ -809,7 +815,7 @@ namespace jasperengine::editor {
         // non-asset top-level folders and the test root, never an editor-only script nor a match of
         // Exclude From Build, nothing of plugins/native in the assets tree. What the module scan reads
         // (ModuleUsageDetector::collect); a Build Profile and bundles filter on top of it
-        static bool shipsProjectFile(const Project& project, const fs::path& projectRelative);
+        static bool shipsProjectFile(const Project& project, const fs::path& projectRelative, const Project* settings = nullptr);
         // the modules Project Settings allow (`settings`: the build's settings, a Build Profile's snapshot or
         // the project); Always Include Modules keeps no other (ModuleUsageDetector::alwaysIncluded)
         static std::vector<std::string> settingsModules(const Project& settings, const Project& project);

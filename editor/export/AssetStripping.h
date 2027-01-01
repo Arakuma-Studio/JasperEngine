@@ -63,6 +63,8 @@ namespace jasperengine::editor {
         // Main thread (the dependency index and its overlay of unsaved documents). Under Ship All
         // Assets it runs no closure (REQ-43).
         static AssetStrippingPlan make(Project& project);
+        // under the settings of a build (a Build Profile's)
+        static AssetStrippingPlan make(Project& project, const AssetStrippingSettings& settings);
 
         bool referencedOnly() const { return settings.mode == AssetStrippingMode::ReferencedOnly; }
         // "" when the file ships, else "unreferenced", "excluded: <glob>" or "not in bundle '<name>'"
@@ -97,6 +99,7 @@ namespace jasperengine::editor {
         class Builder {
         public:
             explicit Builder(Project& project);
+            Builder(Project& project, const AssetStrippingSettings& settings);
             ~Builder();
             Builder(const Builder&) = delete;
             Builder& operator=(const Builder&) = delete;

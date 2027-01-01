@@ -2613,22 +2613,35 @@ terraincore::TerrainQuality editor::ProjectSettings::getTerrainQualityTier(int p
     return impl->terrainQualityTiers[platform];
 }
 
-void editor::ProjectCook::beginTerrainExport(const std::vector<int>& platforms, uint32_t prefabTiers){
+namespace {
+    // the terrain tiers a build of these settings ships for the platforms (empty: all of them)
+    uint32_t settingsTerrainTiers(const editor::ProjectSettings& settings, const std::vector<int>& platforms){
+        if (settings.isShipAllTerrainTiers()) return terraincore::TERRAIN_ALL_TIERS;
+        uint32_t mask = 0;
+        for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++){
+            if (platforms.empty() || std::find(platforms.begin(), platforms.end(), platform) != platforms.end())
+                mask |= terraincore::terrainQualityBit(settings.getTerrainQualityTier(platform));
+        }
+        return mask;
+    }
+}
+
+void editor::ProjectCook::beginTerrainExport(const std::vector<int>& platforms, uint32_t prefabTiers, const Project* build){
+    const ProjectSettings& settings = (build ? *build : facade()).settings();
+    const uint32_t tiers = prefabTiers | settingsTerrainTiers(settings, platforms);
     std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
-    impl->terrainExportPlatforms = platforms;
-    impl->terrainExportPrefabTiers = prefabTiers;
+    impl->terrainExportTiers = tiers;
 }
 
 void editor::ProjectCook::endTerrainExport(){
     std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
-    impl->terrainExportPlatforms.reset();
-    impl->terrainExportPrefabTiers = 0;
+    impl->terrainExportTiers.reset();
 }
 
 uint32_t editor::ProjectCook::getGeneratedTerrainTiers() const{
     {
         std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
-        if (!impl->terrainExportPlatforms) return terraincore::TERRAIN_ALL_TIERS;
+        if (!impl->terrainExportTiers) return terraincore::TERRAIN_ALL_TIERS;
     }
     return getShippedTerrainTiers();
 }
@@ -2648,25 +2661,15 @@ uint32_t editor::ProjectCook::getTerrainTiersOf(const EntityRegistry& registry){
 }
 
 uint32_t editor::ProjectCook::getShippedTerrainTiers() const{
-    if (impl->shipAllTerrainTiers || facade().shaders().scriptsMention("setTerrainQuality") || facade().shaders().scriptsMention("terrainQuality")){
+    if (facade().shaders().scriptsMention("setTerrainQuality") || facade().shaders().scriptsMention("terrainQuality")){
         return terraincore::TERRAIN_ALL_TIERS;
     }
-    std::vector<int> platforms;
-    uint32_t mask = 0;
+    std::optional<uint32_t> running;
     {
         std::lock_guard<std::mutex> lock(impl->terrainExportMutex);
-        if (impl->terrainExportPlatforms) platforms = *impl->terrainExportPlatforms;
-        mask = impl->terrainExportPrefabTiers;
+        running = impl->terrainExportTiers;
     }
-    if (platforms.empty()){
-        for (terraincore::TerrainQuality tier : impl->terrainQualityTiers){
-            mask |= terraincore::terrainQualityBit(tier);
-        }
-    }else{
-        for (int platform : platforms){
-            mask |= terraincore::terrainQualityBit(facade().settings().getTerrainQualityTier(platform));
-        }
-    }
+    uint32_t mask = running ? *running : settingsTerrainTiers(facade().settings(), {});
     for (const SceneProject& sceneProject : impl->scenes){
         mask |= sceneProject.scene ? getTerrainTiersOf(*sceneProject.scene) : sceneProject.terrainTiers;
     }

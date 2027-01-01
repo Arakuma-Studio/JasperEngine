@@ -844,7 +844,7 @@ bool editor::Exporter::cookScenes() {
     if (project && !bundleOnly) {
         std::string warning;
         // under assets/: a player reads asset://tests/ on every platform (from the content pack too)
-        const bool includeTests = project->settings().isIncludeTests() || gametests::includeTestsForced();
+        const bool includeTests = settings->settings().isIncludeTests() || gametests::includeTestsForced();
         if (!gametests::exportTests(project->getProjectPath(), config.developmentBuild, includeTests, contentDir / "assets", warning, error)) {
             setError(error);
             return false;

@@ -234,9 +234,12 @@ namespace jasperengine::editor {
         }
 
         // the shader keys an export of `project` builds (no --shader list, no Build Settings overrides)
-        static std::set<ShaderKey> resolveShaderKeys(Exporter& exporter, Project* project) {
+        // (`settings`: a Build Profile's snapshot, here and below; by default the project's)
+        static std::set<ShaderKey> resolveShaderKeys(Exporter& exporter, Project* project, Project* settings = nullptr,
+                                                    const std::set<ShaderKey>& additions = {}) {
+            exporter.config.shaderAdditions = additions;
             exporter.project = project;
-            exporter.settings = project;
+            exporter.settings = settings ? settings : project;
             exporter.resolveShaderKeys();
             return exporter.config.selectedShaderKeys;
         }
@@ -247,9 +250,9 @@ namespace jasperengine::editor {
         // the modules a Compile build of `project` compiles in, its scenes loaded and cooked first; the
         // notes say why
         static std::vector<std::string> compiledModules(Exporter& exporter, Project* project, const std::filesystem::path& targetDir,
-                                                        ExportMode mode = ExportMode::Desktop) {
+                                                        ExportMode mode = ExportMode::Desktop, Project* settings = nullptr) {
             exporter.project = project;
-            exporter.settings = project;
+            exporter.settings = settings ? settings : project;
             exporter.config.mode = mode;
             exporter.config.targetDir = targetDir;
             exporter.resetResult();
@@ -283,9 +286,9 @@ namespace jasperengine::editor {
         // scenes loaded and cooked first; of `keys` instead of what the scenes need. The export's error on failure
         static bool cookShaders(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, const std::set<ShaderBackend>& backends,
                                 const std::set<ShaderKey>& keys, player::PlayerConfig& game, std::string& error,
-                                std::optional<BuildPlatform> platform = {}) {
+                                std::optional<BuildPlatform> platform = {}, Project* settings = nullptr) {
             exporter.project = project;
-            exporter.settings = project;
+            exporter.settings = settings ? settings : project;
             exporter.config.mode = ExportMode::Player;
             if (platform) exporter.config.platform = *platform;
             exporter.config.targetDir = targetDir;
@@ -303,16 +306,25 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // whether a player build whose method the settings choose compiles
+        static bool compiles(Project* project, Project* settings) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.settings = settings;
+            exporter.config.mode = ExportMode::Player;
+            return exporter.isCompiledBuild();
+        }
+
         // a Desktop export's asset copy into targetDir/project/assets; the export's error on failure
         static bool copyAssets(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error,
-                               const std::shared_ptr<const BundleCook>& cook = {}) {
+                               const std::shared_ptr<const BundleCook>& cook = {}, Project* settings = nullptr) {
             exporter.project = project;
-            exporter.settings = project;
+            exporter.settings = settings ? settings : project;
             exporter.config.mode = ExportMode::Desktop;
             exporter.config.assetsDir = project->getAssetsPath();
             exporter.config.targetDir = targetDir;
             exporter.bundleCook = cook;
-            const bool ok = (!cook || exporter.planAssetStripping()) && exporter.copyAssets();
+            const bool ok = ((!cook && !settings) || exporter.planAssetStripping()) && exporter.copyAssets();
             error = exporter.getProgress().errorMessage;
             return ok;
         }

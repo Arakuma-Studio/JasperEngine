@@ -29,6 +29,7 @@
 #include "bundle/LuaApiScan.h"
 #include "component/AudioSourceComponent.h"
 #include "component/ScriptComponent.h"
+#include "Generator.h"
 #include "asset/Guid.h"
 #include "cook/BuildReport.h"
 #include "io/AtomicFile.h"
@@ -431,7 +432,8 @@ void editor::Exporter::runBundleExport() {
     editor::getEditorHost().enqueueMainThreadTask([this, &plan, &planned]() {
         try {
             project->getAssetIndex().waitUntilReady();
-            plan = bundles::plan(*project, contentFilter.empty() ? nullptr : &contentFilter, profileSceneIds());
+            plan = bundles::plan(*project, contentFilter.empty() ? nullptr : &contentFilter, profileSceneIds(), settings->settings().getAssetStripping(),
+                                 settings->settings().getLoadingSettings().sceneId);
             planned.set_value();
         } catch (...) {
             planned.set_exception(std::current_exception());
@@ -507,7 +509,8 @@ bool editor::Exporter::prepareEmbeddedBundles(std::vector<CookedBundle>& embedde
     editor::getEditorHost().enqueueMainThreadTask([this, &plan, &planned]() {
         try {
             project->getAssetIndex().waitUntilReady();
-            plan = bundles::plan(*project, contentFilter.empty() ? nullptr : &contentFilter, profileSceneIds());
+            plan = bundles::plan(*project, contentFilter.empty() ? nullptr : &contentFilter, profileSceneIds(), settings->settings().getAssetStripping(),
+                                 settings->settings().getLoadingSettings().sceneId);
             planned.set_value();
         } catch (...) {
             planned.set_exception(std::current_exception());
