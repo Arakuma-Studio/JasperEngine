@@ -469,6 +469,8 @@ FAILED_LOGS = {"editor.log": "editor-log.txt", "editor.stderr.log": "editor-stde
 FAILED_IMAGE = re.compile(r"[_.-](diff|actual)\.png$")
 FAILED_IMAGE_BYTES = 4 * 1024 * 1024
 FAILED_IMAGES = 6
+# and the output of the newest players run_build started (written as it comes): run-<n>-log.txt
+FAILED_RUNS = 2
 
 
 def _folder_name(label: str) -> str:
@@ -477,12 +479,15 @@ def _folder_name(label: str) -> str:
 
 def save_failed_logs(root: Path, dest: Path, test: str) -> Path | None:
     """Copies the last LOG_TAIL_BYTES of the editor.log and editor.stderr.log in an editor's scratch
-    root to dest/<test>/ (FAILED_LOGS names them), with test.txt naming the test and the newest
+    root to dest/<test>/ (FAILED_LOGS names them) and of its projects' newest FAILED_RUNS run_build
+    logs, with test.txt naming the test and the newest
     FAILED_IMAGES images of a failed comparison (FAILED_IMAGE) of at most FAILED_IMAGE_BYTES each;
     nothing once dest holds SAVED_LOG_BYTES. Returns the folder it made."""
     logs = [(root / name, saved) for name, saved in FAILED_LOGS.items() if (root / name).is_file()]
     if not logs:
         return None
+    runs = sorted(root.glob("*/.jasperengine/logs/run-*.log"), key=lambda p: p.stat().st_mtime)[-FAILED_RUNS:]
+    logs += [(run, f"{run.stem}-log.txt") for run in runs]
     dest.mkdir(parents=True, exist_ok=True)
     if sum(p.stat().st_size for p in dest.rglob("*") if p.is_file()) >= SAVED_LOG_BYTES:
         print(f"[harness] editor logs not saved: {dest} holds {SAVED_LOG_BYTES} bytes already ({test})", file=sys.stderr)

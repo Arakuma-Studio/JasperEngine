@@ -46,6 +46,14 @@ namespace {
 
     int referenceCount = 0;
 
+    int updateDepth = 0;   // HtmlUI::UpdateScope
+
+    // leaked (#1072): the exit handlers may destroy a scene after this would have been
+    std::vector<std::function<void()>>& pendingDestroys(){
+        static auto* pending = new std::vector<std::function<void()>>();
+        return *pending;
+    }
+
 #ifdef JASPERENGINE_HTMLUI_DEBUGGER
     bool debuggerInitialised = false;
 #endif
@@ -224,6 +232,44 @@ bool HtmlUI::isInitialized(){
 
 int HtmlUI::getReferenceCount(){
     return referenceCount;
+}
+
+HtmlUI::UpdateScope::UpdateScope(){
+    updateDepth++;
+}
+
+HtmlUI::UpdateScope::~UpdateScope(){
+    updateDepth--;
+}
+
+bool HtmlUI::isRunning(){
+    return updateDepth > 0 || Rml::IsDispatchingEvent();
+}
+
+void HtmlUI::destroyWhenIdle(std::function<void()> destroy){
+    if (!isRunning()){
+        // (what waits goes first: it may hold what this one destroys)
+        destroyPending();
+        destroy();
+        return;
+    }
+    acquire();
+    pendingDestroys().push_back(std::move(destroy));
+}
+
+void HtmlUI::destroyPending(){
+    // (an unload listener may add to it)
+    while (!pendingDestroys().empty() && !isRunning()){
+        std::vector<std::function<void()>> pending = std::move(pendingDestroys());
+        pendingDestroys().clear();
+        for (std::function<void()>& destroy : pending){
+            destroy();
+            destroy = nullptr;
+        }
+        for (size_t i = 0; i < pending.size(); i++){
+            release();
+        }
+    }
 }
 
 bool HtmlUI::loadFontFace(const std::string& path, bool fallback, const std::string& family, int weight, bool italic){

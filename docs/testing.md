@@ -1924,7 +1924,7 @@ what widened the plan and the plan inputs' commits and when they were published)
 |---|---|
 | `owner` | its own source changed (a test unit, an MCP test file) |
 | `dependency` | it includes what changed (Ninja's deps), or runs, calls or loads it (the coverage map, a tool's name, a path) |
-| `policy` | a rule watches the changed path: a shader's `*Gpu` suites, the compile and game-build files, the save guard, the agent-docs and guide checks |
+| `policy` | a rule watches the changed path: a shader's `*Gpu` suites and the check of the list generated from `mesh.vert`, the compile and game-build files, the save guard, the agent-docs and guide checks |
 | `smoke` | it is one of the 10 quickest files that run code nearly every editor runs, of those a PR shard runs a test of |
 | `full` | the event runs the whole suite (merge queue and advisory run units, a full run, the nightly) |
 | `fallback` | a widening ran the whole suite, and says which (no map, a stale map, a new source, CMake, a test's data, `.github/`) |
@@ -2096,7 +2096,8 @@ it; the next run's `changes` reads it.
   is never read as a build error: a passing test that prints an expected `error: ...` is no failure.
 - **A failed MCP test**: the last 256 KiB of its editor's `editor.log` and `editor.stderr.log` go to
   `mcp-failed-logs/<test>/` of `test-results-mcp-<k>` (`editor-log.txt`, `editor-stderr.txt`, and
-  `test.txt` naming the test; `JASPER_MCP_LOG_DIR`, `save_failed_logs`), with the `*_diff.png` and
+  `test.txt` naming the test; `JASPER_MCP_LOG_DIR`, `save_failed_logs`), with the output of the last two
+  players `run_build` started (`run-<n>-log.txt`) and the `*_diff.png` and
   `*_actual.png` the test wrote to its scratch directory when an image comparison failed, saved when the test fails on the
   file's editor or as the test's own editor closes; at most 16 MiB a shard. A passing test keeps nothing.
   The comment names them under the failure. Its excerpt leaves out the lines the audio backends print on a

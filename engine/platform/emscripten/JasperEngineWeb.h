@@ -105,6 +105,7 @@ public:
     static void storeClosing();
     // The browser's settings of this game, with those of an older name when it has none
     static void openUserSettings();
+    static bool hasUnstoredFiles();
 
     static int init(int argc, char **argv);
     static void changeCanvasSize(int width, int height);

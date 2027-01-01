@@ -4240,6 +4240,41 @@ bool RenderSystem::supportsDirectionalOnly(const std::string& shader){
     return litTakes(shader, &ShaderManifest::litDirectionalVariant);
 }
 
+ForkVertexStage RenderSystem::getVertexStage(const std::string& shader){
+    ForkVertexStage stage;
+    if (shader.empty() || ShaderReference::isBuiltin(shader)){
+        stage.engine = stage.instancing = stage.lodFade = true;
+        return stage;
+    }
+    if (ShaderReference::isLibrary(shader)){
+        stage.reason = "a library shader's vertex stage may move the vertices";
+        return stage;
+    }
+    if (const std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get(shader))
+        return manifest->vertexStage;
+    stage.reason = "its files cannot be read";
+    return stage;
+}
+
+std::string RenderSystem::describeForkLimits(const MeshComponent& mesh, const std::string& sceneMeshShader){
+    std::string noBatches;
+    for (unsigned int i = 0; i < mesh.numSubmeshes; i++){
+        const std::string& shader = getSubmeshShader(mesh, mesh.submeshes[i], sceneMeshShader);
+        if (ShaderReference::isLibrary(shader))
+            continue;
+        const bool fork = !shader.empty() && !ShaderReference::isBuiltin(shader);
+        const std::string limits = fork ? "No detail levels and no GPU Instancing: " : "No detail levels: ";
+        if (!mesh.customDepthShader.empty())
+            return limits + "the Depth Shader may move the vertices.";
+        const ForkVertexStage stage = getVertexStage(shader);
+        if (!stage.engine)
+            return limits + stage.reason + ".";
+        if (!stage.instancing && noBatches.empty())
+            noBatches = "No GPU Instancing: " + ShaderReference::getBase(shader) + ".vert is an engine version from before it.";
+    }
+    return noBatches;
+}
+
 bool RenderSystem::checkPBRTextures(const MeshShaderEnvironment& environment, const SubmeshShaderInputs& inputs){
     bool hasOtherPBRTextures = false;
     // the lit variants sample them: under a scene light, and under a sky or a reflection probe alone
@@ -8899,16 +8934,17 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
     }
 
     // whether the mesh can cross-fade its levels (spec S54 R6): the built-in Mesh and Lit
-    // shaders have the fade variant, a fork or a library shader does not (it snaps); a fade
-    // variant made for other properties goes (prepareSubmeshLodFade asks again)
+    // shaders have the fade variant, and a fork that kept their part of it; another fork and a
+    // library shader do not (they snap); a fade variant made for other properties goes
+    // (prepareSubmeshLodFade asks again)
     mesh.lodFadeCapable = !terrain && mesh.numSubmeshes > 0;
     mesh.lodFadeReady = false;
     for (int i = 0; i < mesh.numSubmeshes; i++){
         Submesh& submesh = mesh.submeshes[i];
-        const bool builtin = submesh.customShaderId == 0 || ShaderReference::isBuiltin(submeshLoads[i].meshShaderSrc);
+        const ForkVertexStage vertexStage = getVertexStage(submeshLoads[i].meshShaderSrc);
         const bool depthBuiltin = submesh.customDepthShaderId == 0;
-        submesh.lodBuiltinShader = builtin && depthBuiltin;
-        mesh.lodFadeCapable = mesh.lodFadeCapable && builtin && depthBuiltin && submesh.primitiveType == PrimitiveType::TRIANGLES;
+        submesh.lodEngineVertices = vertexStage.engine && depthBuiltin;
+        mesh.lodFadeCapable = mesh.lodFadeCapable && vertexStage.lodFade && depthBuiltin && submesh.primitiveType == PrimitiveType::TRIANGLES;
         if (submesh.lodFadeShader && (submesh.lodFadeShaderProperties != (submesh.shaderProperties | ShaderPool::getLodFadeProperty()) ||
                 submesh.lodFadeShaderId != submesh.customShaderId))
             releaseSubmeshLodFade(submesh);
@@ -9865,9 +9901,10 @@ void RenderSystem::updateMeshLods(Entity entity, MeshComponent& mesh, bool rehas
     for (unsigned int i = 0; i < mesh.numSubmeshes; i++){
         Submesh& submesh = mesh.submeshes[i];
 
-        // a fork or library shader may move the vertices (waves, wind, outlines): the geometric
-        // error of a level says nothing about what it draws (spec S54 Decisions)
-        if (!submesh.lodBuiltinShader){
+        // a library shader, or a fork whose vertex stage is not the engine's any more, may move the
+        // vertices (waves, wind, outlines): the geometric error of a level says nothing about what it
+        // draws (spec S54 Decisions, getVertexStage)
+        if (!submesh.lodEngineVertices){
             if (releaseSubmeshLod(submesh))
                 updateMeshLodErrors(mesh);
             continue;
@@ -10689,8 +10726,10 @@ SubmeshBatchVariant RenderSystem::getSubmeshBatchVariant(const MeshComponent& me
     const int vertexInputs = 1 + (inputs.normal ? 1 : 0) + (inputs.tangent ? 1 : 0) + (inputs.texCoord1 ? 1 : 0) +
                              (inputs.texCoord2 ? 1 : 0) + ((inputs.vertexColor3 || inputs.vertexColor4) ? 1 : 0) +
                              (inputs.manifest ? 1 : 0);
-    // the built-in shader and the library's switch their object block (includes/object_params.glsl)
-    const bool colorShader = meshShaderSrc.empty() || ShaderReference::isBuiltin(meshShaderSrc) || ShaderReference::isLibrary(meshShaderSrc);
+    // the built-in shader, the library's and a fork that kept the engine's vertex stage switch their
+    // object block (includes/object_params.glsl); a fork beside a depth fork draws alone
+    const bool forkShader = !meshShaderSrc.empty() && !ShaderReference::isBuiltin(meshShaderSrc) && !ShaderReference::isLibrary(meshShaderSrc);
+    const bool colorShader = !forkShader || (depthShaderSrc.empty() && getVertexStage(meshShaderSrc).instancing);
     if (colorShader && vertexInputs + 10 <= SG_MAX_VERTEX_ATTRIBUTES)
         batch.properties = variant.properties | ShaderPool::getAutoInstancingProperty(ShaderType::MESH);
     const bool depthShader = depthShaderSrc.empty() || ShaderReference::isLibrary(depthShaderSrc);
@@ -26253,6 +26292,8 @@ void RenderSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
     } else if (componentId == scene->getComponentId<MeshComponent>()) {
         MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
         destroyMesh(entity, mesh);
+        // (kept over reloads, as what it is baked from stays; nothing binds it once the mesh is gone)
+        destroyTerrainMacroNormal(entity);
         dropBatchRecord(entity);
         immutableChanges.erase(entity);
         partialUploads.erase(entity);

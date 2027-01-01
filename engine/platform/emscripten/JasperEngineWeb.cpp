@@ -135,13 +135,13 @@ extern "C" {
     }
 
     // sync: the number syncFileSystemNow gave the sync; errName / err: the DOMException's name
-    // ("QuotaExceededError") and message, "" on success. SaveGame completes the writes this sync
-    // covered with its result (quota reaches the game)
+    // ("QuotaExceededError") and message, "" on success; told: a sync before failed too. SaveGame
+    // completes the writes this sync covered with its result (quota reaches the game)
     EMSCRIPTEN_KEEPALIVE
-    void syncfs_callback(int sync, const char* errName, const char* err) {
+    void syncfs_callback(int sync, const char* errName, const char* err, int told) {
         const bool failed = err && err[0];
-	    if (failed) {
-		    jasperengine::Log::error("Failed to save in iDB file system: %s", err);
+	    if (failed && !told) {
+		    jasperengine::Log::error("Failed to save in iDB file system: %s (it is tried again until it works)", err);
 	    }
         if (jasperengine::savegame::SaveGameStore* saves = jasperengine::savegame::SaveGameStore::existing())
             saves->fileSystemSynced(static_cast<uint64_t>(static_cast<uint32_t>(sync)), !failed, errName ? errName : "", err ? err : "");
@@ -1138,10 +1138,15 @@ bool JasperEngineWeb::flushFileSystem(){
 }
 
 // The page is hidden or closing: files written in the last half second (and the settings the pause
-// saved), or a store still on its way, go to IndexedDB without waiting for an answer
+// saved), a store still on its way, or what the last one failed to store, go to IndexedDB without
+// waiting for an answer
 void JasperEngineWeb::storeClosing(){
-    if (enabledIDB && (syncDueTime > 0.0 || EM_ASM_INT({ return Module.jasperengineUserData.busy() ? 1 : 0; })))
+    if (hasUnstoredFiles())
         syncFileSystemNow(true);
+}
+
+bool JasperEngineWeb::hasUnstoredFiles(){
+    return enabledIDB && (syncDueTime > 0.0 || EM_ASM_INT({ return Module.jasperengineUserData.pending() ? 1 : 0; }));
 }
 
 void JasperEngineWeb::syncFileSystemNow(bool closing){
@@ -1156,9 +1161,9 @@ void JasperEngineWeb::syncFileSystemNow(bool closing){
     EM_ASM({
         var sync = $0;
         var userData = Module.jasperengineUserData;
-        ($1 ? userData.storeClosing : userData.store)(function(err) {
-            ccall('syncfs_callback', null, ['number', 'string', 'string'],
-                  [sync, err ? (err.name || "Error") : "", err ? (err.message || err.name || String(err)) : ""]);
+        ($1 ? userData.storeClosing : userData.store)(function(err, told) {
+            ccall('syncfs_callback', null, ['number', 'string', 'string', 'number'],
+                  [sync, err ? (err.name || "Error") : "", err ? (err.message || err.name || String(err)) : "", told ? 1 : 0]);
         });
     }, static_cast<int>(sync), closing ? 1 : 0);
 }
@@ -1299,7 +1304,7 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
         jasperengine::Engine::systemShutdown();
 
         // shutdown also writes files and this loop will not run again
-        if (syncDueTime > 0.0)
+        if (hasUnstoredFiles())
             syncFileSystemNow();
 
         // a page has no process exit code: the run's (R19) is logged for the browser gate

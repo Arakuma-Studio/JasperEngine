@@ -637,6 +637,19 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   answer names. A pass only the editor draws is left out and named, one only the phone draws is unknown.
 - **R22, R34:** a tool of its own, `restore_shader`, puts a snapshot back: `analyze_shader` stays read-only, and
   an edit that is no undo step of the editor has no other way back.
+- **R23, R39:** malioc counts a loop that a uniform ends (Lit's lights, the fog's steps) at its compile-time maximum and
+  its report does not show it, so each build's loops are read from the SPIR-V before it is translated. A loop that a
+  uniform, or a count each pixel reads, ends gives the finding `counted_at_maximum` with the turns; one the reader does
+  not follow gives `loop_count_unknown`. A share is "at most" only when no other shader of the frame is counted that
+  way: else the real share could be higher too, and its text says what it assumes. An agent gets the finding, and no field
+  for the share: evals showed no gain over the sentence the result already has. A turn that a `continue` skips by a
+  uniform is not seen.
+- **R11:** the loops are not in the cache, whose format stays: every measurement compiles the GLSL ES again before it
+  looks for a cached cost, and has them from there.
+- **R34:** when two versions' loops are counted at different turns, their cycles are not compared: a lower maximum
+  makes the count smaller and no pixel cheaper. Spill, threads and the cheapest path decide: worse alone is `revert`,
+  anything else `review` with the reason `loop_maximum_changed`, never `keep`. Fewer turns and still more cycles is
+  `revert`. A maximum that is not known counts as different unless the code that ends the loop is the same.
 - **R27:** only the project's shaders get a snapshot: `engine` names the others' source. An analysis keeps the
   ones of the shaders it returns. The same sources have one id, and measuring them again makes them the newest.
 - **R28:** `view` defaults to `preview` for a mesh shader and to `scene` for the others, which have no sphere or
@@ -668,6 +681,7 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   `max_shader_cycles` holds for it, unless no scene checked has a camera: then `max_frame_cycles` cannot be checked.
 - **R42:** what the frame cannot count and the shaders no list has are said as incomplete beside a met limit,
   and do not fail it. A shader that could not be measured does: its limit cannot be checked.
+- **R42:** a cost counted at a loop's maximum is held to the limit as it is, the worst case, and its text says "at most".
 - **R43, R44, R45:** the command line's `check` and `build` have no graphics device, so with them
   `max_frame_cycles` cannot be checked, which is an error (`check` names `check_render_budgets`) or the build
   action. `max_shader_cycles` is still checked. An editor's build counts the frame.
