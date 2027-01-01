@@ -73,7 +73,7 @@ protected:
     Entity make(ComponentType type) {
         const Entity entity = scene->scene->createEntity();
         scene->entities.push_back(entity);
-        if (type != ComponentType::Transform) ProjectUtils::addEntityComponent(scene->scene, entity, type, scene->entities);
+        ProjectUtils::addEntityComponent(scene->scene, entity, type, scene->entities);
         return entity;
     }
 
@@ -220,6 +220,7 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
             SCOPED_TRACE(std::string(desc->key) + (filled ? ", filled" : ""));
             const size_t takenBefore = taken;
             const Entity entity = make(desc->type);
+            ASSERT_NE(desc->find(scene->scene, entity), nullptr);
             if (filled) fill(desc->body, desc->find(scene->scene, entity));
             std::vector<std::pair<std::string, Json>> properties;
             for (const auto& item : encoded(entity, desc->type)) properties.emplace_back(item.first.Scalar(), McpValues::yamlToJson(item.second));
