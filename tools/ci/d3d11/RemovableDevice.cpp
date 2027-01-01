@@ -121,19 +121,13 @@ HRESULT makeRemovable(UINT flags, const D3D_FEATURE_LEVEL* levels, UINT levelCou
     if (SUCCEEDED(result)) {
         IUnknown* queues[] = {reinterpret_cast<IUnknown*>(queue)};
         result = systemProcedure<PFN_D3D11ON12_CREATE_DEVICE>(L"d3d11.dll", "D3D11On12CreateDevice")(
-            reinterpret_cast<IUnknown*>(removable), flags | static_cast<UINT>(numberFrom("JASPER_ON12_FLAGS", 0)), levels, levelCount, queues, 1, 0, device, context, level);
+            reinterpret_cast<IUnknown*>(removable), flags, levels, levelCount, queues, 1, 0, device, context, level);
         if (SUCCEEDED(result)) removableQueue = queue;
         else ID3D12CommandQueue_Release(queue);
     }
     say("made", result);
-    if (SUCCEEDED(result) && numberFrom("JASPER_ON12_KEEP", 0)) {
-        // the study of device_loss_study.py: the layer's objects are never destroyed
-        ID3D11Device_AddRef(*device);
-        ID3D11DeviceContext_AddRef(*context);
-        ID3D12Device_AddRef(removable);
-    }
     if (SUCCEEDED(result)) {
-        if (!numberFrom("JASPER_ON12_NO_HOOK", 0)) countFrames(*context);
+        countFrames(*context);
     } else {
         ID3D12Device_Release(removable);
         removable = nullptr;

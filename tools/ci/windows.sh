@@ -214,10 +214,7 @@ step_device_loss() {
     ci_msvc
     local game="build/ci-compile-smoke/$(basename "$1")/game-out"
     [[ -d "$game" ]] || { echo "no $game: run tools/ci/windows.sh compile-smoke $1 first" >&2; exit 1; }
-    local status=0
-    "$PY" -I tools/ci/device_loss.py "$(ci_native "$ROOT/$game")" || status=$?
-    "$PY" -I tools/ci/device_loss_study.py "$(ci_native "$ROOT/build/ci-device-loss/game")"
-    return $status
+    "$PY" -I tools/ci/device_loss.py "$(ci_native "$ROOT/$game")"
 }
 
 [[ $# -ge 1 ]] || usage
