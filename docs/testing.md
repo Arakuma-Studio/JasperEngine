@@ -618,7 +618,10 @@ each to the hook once. The rules (limits, no repeats, the summary) are
   unit and HTML UI test binaries for C++ under `engine/` or `editor/` (web for the engine, Android for its own
   code), the gtest suites whose test units include a changed file (Ninja's dependency database:
   a changed `Foo.cpp` counts through `Foo.h` and everything that includes it), and the MCP test
-  files the coverage map ties to the change (below). Everything for the root CMake, `docker/`,
+  files the coverage map ties to the change (below). `engine/tests/support/TestMain.cpp` and the test files it
+  includes (the listeners) run around every test, so a change of one runs every unit and HTML UI test. Another
+  test source without a suite runs by the suites that include its header, or, when none does, runs the
+  test binaries that compile it whole; the plan names the file. Everything for the root CMake, `docker/`,
   `tools/build.sh`, the toolchain and the lockfiles; the whole MCP suite for a change of its harness
   (`harness.py`, `run_tests.py`, `build_cache.py`); nothing for docs. A header under `engine/core` or
   `engine/CMakeLists.txt` also builds the engine with every optional module off
@@ -939,6 +942,11 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
 - `LuaStackCheck` (installed by `TestMain.cpp`): a test that ends with another number of values on the
   engine's Lua stack than it started with fails, with their types; the next test starts from the old
   height. Pop what a C++ helper of the test pushed, also on its early returns.
+- `MainQueueCheck` (installed by `TestMain.cpp`): a test that ends with callbacks of `jobs::postToMain`
+  that no drain ran fails; the check then runs them, so the next test's drain does not. The fixture is gone
+  by then: a crash right after this failure is a callback that used it. Wait for the work that
+  posts them (a SaveGame `flush()` waits for the write, not for its callback), then call
+  `jobs::drainMainQueue()`.
 - `CrashStack` (installed by `TestMain.cpp`, Linux): a fatal signal (SIGSEGV, SIGBUS, SIGILL, SIGFPE,
   SIGABRT) prints `[ CRASH    ] <signal> ... in <Suite.Test>` and the crashing thread's stack, named by
   `addr2line`, to stderr and to `<xml>.crash.txt` beside `--gtest_output`'s XML (CI keeps

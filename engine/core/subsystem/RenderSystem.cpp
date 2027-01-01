@@ -16788,11 +16788,14 @@ void RenderSystem::presentFramebufferToSwapchain(Framebuffer* source){
 void RenderSystem::destroyMesh(Entity entity, MeshComponent& mesh, bool clearAssets){
     // (its draws in batch form are baked again from the mesh it loads next)
     dropBatchRecord(entity);
-    // (an Outline's renders of it are made again on their next draw)
-    releaseOutlineRenders(entity);
     InstancedMeshComponent* instmesh = scene->findComponent<InstancedMeshComponent>(entity);
     TerrainComponent* terrain = scene->findComponent<TerrainComponent>(entity);
     const bool preserveAssets = mesh.needReload && !clearAssets;
+    // (an Outline's renders of it are made again on their next draw)
+    if (preserveAssets)
+        unloadOutlineRenders(entity);
+    else
+        releaseOutlineRenders(entity);
 
     if (!mesh.loaded)
         return;
@@ -26636,6 +26639,19 @@ void RenderSystem::releaseView(uint32_t viewId){
         activeView = &primaryView;
     destroyRenderView(*it->second);
     secondaryViews.erase(it);
+}
+
+void RenderSystem::releaseViewShadows(uint32_t viewId){
+    auto it = secondaryViews.find(viewId);
+    if (it == secondaryViews.end())
+        return;
+    auto release = [](CameraShadows& shadows){
+        if (shadows.ownProjective.isCreated() || shadows.ownPoint.isCreated())
+            shadows.release();
+    };
+    release(it->second->shadows);
+    for (auto& mirror : it->second->mirrors)
+        release(mirror.second->shadows);
 }
 
 // A removed component takes its per-view data along; a removed Transform ends the
