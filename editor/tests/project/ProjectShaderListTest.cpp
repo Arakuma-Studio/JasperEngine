@@ -452,18 +452,27 @@ TEST_F(ProjectShaderList, AVariantOnlyPlayRecordedShipsForLowerTiersToo) {
     EXPECT_EQ(listed(lit | tiles), (std::set<ShaderKey>{mesh(lit | tiles), mesh(lit | low | tiles)})) << "every tier draws from tiles";
     LightingTiers::setLightMode(mode);
 
-    // a phone at the Low tier draws its own form, and a build for it ships that one alone
-    Exporter exporter;
-    player::PlayerConfig game;
-    std::string error;
-    ASSERT_TRUE(ExporterTestAccess::cookShaders(exporter, &project, dir / "phone", {ShaderBackend::GLES3}, listed(lit | filters), game, error,
-                                                BuildPlatform::Android)) << error;
-    std::set<std::string> names;
-    std::error_code ec;
-    for (const fs::directory_entry& entry : fs::directory_iterator(dir / "phone" / "shaders", ec)) {
-        if (entry.path().extension() == ".sdat") names.insert(entry.path().stem().string());
-    }
-    EXPECT_EQ(names, std::set<std::string>{"mesh_PucShwNorLim_glsl300es"});
+    // a phone at the Low tier draws its own form, and a build for it ships that one alone; with a
+    // scene that asks for Medium it ships the general form beside it
+    const std::set<ShaderKey> phone = listed(lit | filters);
+    const auto shipped = [&](const std::string& quality) {
+        std::string scene = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Scene)) + "\n" + sceneText(12, "Closed");
+        scene.insert(scene.find("entities:"), "  shadowQuality: " + quality + "\n");
+        projectShaderListWriteText(dir.path() / "Closed.scene", scene);
+        Exporter exporter;
+        player::PlayerConfig game;
+        std::string error;
+        const fs::path out = dir / ("phone-" + quality);
+        EXPECT_TRUE(ExporterTestAccess::cookShaders(exporter, &project, out, {ShaderBackend::GLES3}, phone, game, error, BuildPlatform::Android)) << error;
+        std::set<std::string> names;
+        std::error_code ec;
+        for (const fs::directory_entry& entry : fs::directory_iterator(out / "shaders", ec)) {
+            if (entry.path().extension() == ".sdat") names.insert(entry.path().stem().string());
+        }
+        return names;
+    };
+    EXPECT_EQ(shipped("auto"), std::set<std::string>{"mesh_PucShwNorLim_glsl300es"});
+    EXPECT_EQ(shipped("medium"), (std::set<std::string>{"mesh_PucShwNorLim_glsl300es", "mesh_PucShwNor_glsl300es"}));
 }
 
 // Build right after Stop: the open scene may still be loaded with such a variant (a light a script added keeps
