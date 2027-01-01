@@ -268,6 +268,13 @@ bool SokolShader::createShader(ShaderData& shaderData){
             usedSamplers.insert(stage->textureSamplerPairs[ts].samplerName);
         }
 
+        // a terrain's height map on a device that cannot filter it: its shader reads the texels as they
+        // are (RenderFeatures::unfilteredHeights), and sokol's validation refuses the format otherwise
+        const bool unfilteredHeights = !sg_query_pixelformat(SG_PIXELFORMAT_R16).filter && !sg_query_pixelformat(SG_PIXELFORMAT_R32F).filter;
+        const auto unfiltered = [unfilteredHeights](const std::string& name, const char* heights){
+            return unfilteredHeights && name == heights;
+        };
+
         // textures
         for (int t = 0; t < stage->textures.size(); t++) {
             if (usedTextures.find(stage->textures[t].name) != usedTextures.end()) {
@@ -275,7 +282,8 @@ bool SokolShader::createShader(ShaderData& shaderData){
 
                 img->stage = shader_stage;
                 img->image_type = textureToSokolType(stage->textures[t].type);
-                img->sample_type = textureSamplerToSokolType(stage->textures[t].samplerType);
+                img->sample_type = unfiltered(stage->textures[t].name, "u_heightMap") ? SG_IMAGESAMPLETYPE_UNFILTERABLE_FLOAT
+                                                                                      : textureSamplerToSokolType(stage->textures[t].samplerType);
                 img->multisampled = false;
                 img->hlsl_register_t_n = stage->textures[t].binding;
                 img->msl_texture_n = stage->textures[t].binding;
@@ -294,7 +302,8 @@ bool SokolShader::createShader(ShaderData& shaderData){
                 sg_shader_sampler* sampler = &shader_desc.samplers[stage->samplers[s].slot];
 
                 sampler->stage = shader_stage;
-                sampler->sampler_type = samplerToSokolType(stage->samplers[s].type);
+                sampler->sampler_type = unfiltered(stage->samplers[s].name, "u_heightMap_smp") ? SG_SAMPLERTYPE_NONFILTERING
+                                                                                               : samplerToSokolType(stage->samplers[s].type);
                 sampler->hlsl_register_s_n = stage->samplers[s].binding;
                 sampler->msl_sampler_n = stage->samplers[s].binding;
                 sampler->wgsl_group1_binding_n = stage->samplers[s].binding;
@@ -330,6 +339,9 @@ bool SokolShader::createShader(ShaderData& shaderData){
             imgsamplerpair->glsl_name = stage->textureSamplerPairs[ts].name.c_str();
         }
     }
+
+    if (!shaderData.stages.empty())
+        shader_desc.label = shaderData.stages[0].name.c_str();
 
     // created off the render thread where the backend allows (spec S32): pending until then
     const sg_shader shader = Engine::isAsyncThread() ? SokolCmdQueue::add_command_make_shader(shader_desc) : SokolAsyncCreate::makeShader(shader_desc);

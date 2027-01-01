@@ -57,6 +57,7 @@ namespace jasperengine {
 
     class System;
     struct TextEntryTraits;
+    enum class AudioOtherApps : int;
 
     // A System for code that runs before the platform made its own (a prebuilt player reads its
     // content and game.json before the window exists): installed only while none is set, and
@@ -293,7 +294,13 @@ namespace jasperengine {
         virtual bool isWindowMaximized();
         virtual void maximizeWindow();
         virtual void restoreWindow();
+        // Windows and Linux: pixels; macOS: points
         virtual void setWindowSize(int width, int height);
+        // the size at 100% display scaling, as Project Settings' Default Screen Width and Height:
+        // setWindowSize with the display's scaling applied, the same apparent size on every desktop
+        void setLogicalWindowSize(int width, int height);
+        // setWindowSize takes logical units already (macOS)
+        virtual bool isWindowSizeLogical();
         virtual bool isWindowResizable();
         virtual void setWindowResizable(bool resizable);
         virtual void setWindowTitle(const std::string& title);
@@ -390,7 +397,15 @@ namespace jasperengine {
 
         // Display: dots per inch of the screen (0 unknown) and its refresh rate in Hz
         virtual float getScreenDpi();
+        // Screen.uiScale: the screen pixels of one logical unit, the scaling the system applies to
+        // its own interface (1 = 100%)
+        virtual float getUIScale();
         virtual float getRefreshRate();
+        // seconds the system says pass between its taking the engine's audio and the speaker
+        // (AudioSystem::getSystemLatency); 0 where it does not say
+        virtual double getAudioOutputLatency();
+        // The highest rate it changes to when the game asks for more (phones); else getRefreshRate
+        virtual float getMaxRefreshRate();
         // Screen.sleepTimeout's platform part: the screen never dims while keepOn
         virtual void setKeepScreenOn(bool keepOn);
         // Screen.orientation / autorotateTo*: a fixed orientation, or AutoRotation within
@@ -451,6 +466,10 @@ namespace jasperengine {
         virtual sg_environment getSokolEnvironment();
         virtual sg_swapchain getSokolSwapchain();
 
+        // TakeOver or LowerOthers: ask the OS for the sound (AudioSystem::setFocus hears what is left of
+        // it); any other value gives it back. Android
+        virtual void requestAudioFocus(AudioOtherApps choice);
+
         virtual void setMouseCursor(CursorType type);
         virtual void setMouseMode(MouseMode mode);
         virtual void setMousePosition(float x, float y);
@@ -464,6 +483,9 @@ namespace jasperengine {
         // The user data directory holds what earlier runs saved there. The web build
         // restores it from IndexedDB after it starts; what is written before that is lost.
         virtual bool isUserDataLoaded();
+        // False: what this session writes to the user data is lost at its end. The web, when the player
+        // chose to play without the saves the browser did not load; data:// writes then fail and say so
+        virtual bool isUserDataKept();
         // A folder of user data the game can download again (data://bundles/) is kept out of the
         // platform's backups: iOS and macOS mark it excluded (Apple's storage guidelines; creating
         // it, so what is written into it later is excluded with it). Elsewhere nothing: Android

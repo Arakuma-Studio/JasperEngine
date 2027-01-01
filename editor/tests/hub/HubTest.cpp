@@ -479,6 +479,7 @@ TEST(ProjectTemplates, CatalogAndSaveAsTemplate) {
         fs::create_directories((project / file).parent_path());
         std::ofstream(project / file) << file;
     }
+    std::ofstream(project / "project.yaml") << "name: Game\nsaveGame:\n  backups: 3\nsaveFolder: com.studio.game\nsaveFolderFromName: true\ncompiledGameBuilt: true\nwebSaveFolder: Game\nwebSaveFolderBefore: Crates\nscenes: []\n";
     const fs::path user = templates::userDirectory(dir.path() / "settings");
     std::string id;
     ASSERT_TRUE(templates::saveProjectAsTemplate(project, user, "My Shooter", "Twin-stick", "Main", {0x89, 'P', 'N', 'G'}, id, error)) << error;
@@ -515,7 +516,10 @@ TEST(ProjectTemplates, CatalogAndSaveAsTemplate) {
     // made into a project: template.json and the thumbnail stay out
     const fs::path made = dir.path() / "New";
     ASSERT_TRUE(templates::materialize(*mine, made, error)) << error;
-    EXPECT_TRUE(fs::exists(made / "project.yaml"));
+    // another game than the template's: its players' saves get a folder of their own
+    std::stringstream madeProject;
+    madeProject << std::ifstream(made / "project.yaml").rdbuf();
+    EXPECT_EQ(madeProject.str(), "name: Game\nsaveGame:\n  backups: 3\nscenes: []\n");
     EXPECT_FALSE(fs::exists(made / templates::kInfoFile));
     EXPECT_FALSE(fs::exists(made / "thumbnail.png"));
     // a target that is not empty is refused, and left as it was

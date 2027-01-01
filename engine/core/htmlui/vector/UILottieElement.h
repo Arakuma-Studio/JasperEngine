@@ -90,6 +90,7 @@ namespace jasperengine {
         void OnUpdate() override;
         void OnRender() override;
         void OnResize() override;
+        void OnContextChange() override;
         void OnAttributeChange(const Rml::ElementAttributes& changed_attributes) override;
         void OnPropertyChange(const Rml::PropertyIdSet& changed_properties) override;
         void ProcessDefaultAction(Rml::Event& event) override;

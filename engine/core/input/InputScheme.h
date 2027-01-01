@@ -51,7 +51,8 @@ namespace jasperengine {
         static void noteTouchEnd(float x, float y, double now);
         static void noteGamepadButton(int gamepad);
         static void noteGamepadAxis(int gamepad, int axis, float previous, float value);
-        static void noteGamepadConnected(int gamepad, const std::string& name);
+        // vendor: the maker's USB number, 0 unknown
+        static void noteGamepadConnected(int gamepad, const std::string& name, int vendor = 0);
         static void noteGamepadDisconnected(int gamepad);
 
         // ---- the frame (Input::beginFrame): applies the window, fires the change once
@@ -70,7 +71,7 @@ namespace jasperengine {
         static GamepadFamily getGamepadFamily();
         // the family of a pad's name (a browser's "Vendor: 054c" first, then the name's words)
         static GamepadFamily familyOf(const std::string& padName);
-        // the family of a connected pad (Generic for an unknown id)
+        // the family of a connected pad (Generic for an unknown id): its maker's USB number first, then its name
         static GamepadFamily familyOfPad(int gamepad);
         // forces the scheme (and the pointer for Touch and Keyboard&Mouse) from the next latch;
         // the evidence is still tracked underneath. nullopt: back to the tracked value

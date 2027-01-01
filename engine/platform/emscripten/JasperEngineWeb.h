@@ -30,10 +30,10 @@ private:
     // when the files written since the last store go to IndexedDB (emscripten_get_now; 0: none)
     static double syncDueTime;
     static bool enabledIDB;
+    static bool declinedIDB;
     static bool loadedIDB;
-    // the project waits for the IndexedDB restore (at most 3 s from startTime, ms)
+    // the project waits for the IndexedDB restore
     static bool projectStarted;
-    static double startTime;
 
     static int screenWidth;
     static int screenHeight;
@@ -80,7 +80,7 @@ private:
     static EM_BOOL renderLoop(double time, void* userdata);
 
     static void unregisterCallbacks();
-    static void syncFileSystemNow();
+    static void syncFileSystemNow(bool closing = false);
 
     static wchar_t toCodepoint(const std::string &u);
     static std::string toUTF8(wchar_t cp);
@@ -96,10 +96,14 @@ public:
 
     JasperEngineWeb();
 
-    static void setEnabledIDB(bool enabledIDB);
+    // declined: the player started without the stored files, so this session stores nothing
+    static void setEnabledIDB(bool enabledIDB, bool declined = false);
     // IndexedDB holds the user data (false: private mode, storage disabled; saves last the session)
     static bool isEnabledIDB() { return enabledIDB; }
     static bool hasProjectStarted() { return projectStarted; }
+    static void storeClosing();
+    // The browser's settings of this game, with those of an older name when it has none
+    static void openUserSettings();
 
     static int init(int argc, char **argv);
     static void changeCanvasSize(int width, int height);
@@ -147,6 +151,7 @@ public:
     virtual bool syncFileSystem() override;
     virtual bool flushFileSystem() override;
     virtual bool isUserDataLoaded() override;
+    virtual bool isUserDataKept() override;
 
     virtual std::string getStringForKey(const char *key, const std::string& defaultValue) override;
     virtual void setStringForKey(const char* key, const std::string& value) override;
@@ -167,7 +172,9 @@ public:
     virtual bool vibrate(int milliseconds) override;
     virtual bool hapticFeedback(jasperengine::HapticFeedback type) override;
     virtual float getScreenDpi() override;
+    virtual float getUIScale() override;
     virtual float getRefreshRate() override;
+    virtual double getAudioOutputLatency() override;
     virtual void setKeepScreenOn(bool keepOn) override;
     virtual void applyOrientationPolicy(jasperengine::ScreenOrientation requested, uint8_t allowedMask) override;
     virtual jasperengine::ScreenOrientation getScreenOrientation() override;

@@ -89,6 +89,10 @@ int UIDocumentSystem::getPreferredSampleCount(){
     return HtmlUIContext::getPreferredSampleCount();
 }
 
+int UIDocumentSystem::autoSampleCount(Platform platform){
+    return HtmlUIContext::autoSampleCount(platform);
+}
+
 void UIDocumentSystem::setHtmlUiRenderOptions(int glyphAtlasMiB, bool sdfPrimitives, bool transformAwareText){
     RmlFontEngine::setAtlasBudgetMiB((size_t)std::max(glyphAtlasMiB, 0));
     const bool primitivesChanged = RmlRenderer::isSdfPrimitives() != sdfPrimitives;
@@ -152,6 +156,16 @@ void UIDocumentSystem::renderDeferred(){
         screen->render(renderState->deferredRect);
         renderState->add(screen);
     }
+}
+
+void UIDocumentSystem::setFirstDraws(uint64_t drawSerial, bool sceneStarts, uint64_t componentsWaitSince, bool firstUIUploads){
+    if (HtmlUIContext* screen = getContext())
+        screen->setFirstDraws(drawSerial, sceneStarts, componentsWaitSince, firstUIUploads);
+}
+
+uint64_t UIDocumentSystem::getStartDocumentsWaitSince() const{
+    const HtmlUIContext* screen = getContext();
+    return screen ? screen->getStartDocumentsWaitSince() : UIFirstDraw::NONE;
 }
 
 bool UIDocumentSystem::isScreenRenderDeferred() const{

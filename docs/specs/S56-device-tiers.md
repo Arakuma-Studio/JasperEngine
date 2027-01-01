@@ -196,13 +196,19 @@ Out of scope:
 - **Thermal Response is a setting per platform family**, off by default.
   macOS reports NSProcessInfo's state (R12) but does not act on it by default ("desktop ... stays
   Nominal" in R6 is Windows, Linux and the web, which have no signal).
-- **Recovery** steps down one state per 30 s spent below the applied state, and any reading at or
+- **What a hot device does is the project's** (`DeviceSettings::thermalSerious`, `thermalCritical`,
+  `recoverySeconds`): one set for all platforms, since only Mobile and macOS report heat; the defaults are
+  R6's numbers. The frame cap, like a tier's Target Frame Rate, also holds with vsync on, where the
+  game's own target frame rate is ignored: it is no choice between the two, and Play under a simulated
+  hot phone shows the rate the phone runs at.
+- **Recovery** steps down one state per Recovery Time (30 s) spent below the applied state, and any reading at or
   above it restarts the wait. Stepping up is immediate. Critical with no tier applied takes High's
   cells (the project's values count as Ultra).
 - **`Device.thermalState` and `onThermalStateChanged` are the platform's state**, so a game can react
   itself; `get_device_info` reports the response's state (`thermal_response`) beside it.
-- **Memory pressure** keeps one more mip off streamed textures for the rest of the run, up to the
-  project's `lowMemoryMips` (0, the default, to 2), clears the pools' unused entries (`Engine::clearUnusedPools`), and fires
+- **Memory pressure** keeps one more mip off streamed textures, up to the project's `lowMemoryMips`
+  (0, the default, to 2), until a Recovery Time passes without a warning (one mip each; a warning after
+  one came back keeps that mip away for the rest of the run), clears the pools' unused entries (`Engine::clearUnusedPools`), and fires
   `Device.onLowMemory` at the next frame (`Engine.onLowMemory` still fires at once, as before).
   Several warnings in one frame are one response. Android counts `onTrimMemory` at RUNNING_LOW and
   above except UI_HIDDEN (not pressure). The web warns when the wasm heap passes 90% of its maximum
@@ -244,8 +250,17 @@ Out of scope:
   frame (`_sg_validate_update_image`, `_sg_validate_image_data`). Splitting would need a sokol patch
   on all five backends. Instead a texture larger than the budget goes alone in its frame (R8's second
   bullet), and cooked textures already stream small-first (S14's progressive tail).
-- **R8's budget covers the queue only**, as R8 says: what loading threads create or update. Textures a
-  scene load creates on the main thread are created in the call that needs them, so they are not
-  paced; routing them through the queue would change every synchronous creation's contract.
+- **R8's budget covers the main thread's scene loads too** (#1365), not the queue only: the first load
+  of a mesh, UI element, points or sky object, and the images of HTML UI documents, take their bytes
+  from the frame's budget and try again next frame past it (`SystemRender::takeFrameUploadBudget`). The
+  main thread's first upload of a frame always goes, so a long backlog of the queue never keeps a load waiting. A
+  frame's uploads also stop after `SokolCmdQueue::FRAME_UPLOAD_MS`, decodes included, except with a
+  fixed frame delta. A UI drawn for the first time waits, whole, for the images that draw needs
+  (`RenderSystem::holdsUI`, `HtmlUIContext::holdFirstDraws`; `docs/device-tiers.md` has the rules): it
+  would build up on screen otherwise. The UI a scene starts with may take `SokolCmdQueue::FIRST_UI_UPLOAD_MS`
+  of a frame whatever its bytes (`SystemRender::FirstUIUploads`, `RenderSystem::isFirstUI`): in the budget
+  alone a menu with 77 MB of images was whole ten frames after the first on mobile. Tests: `UploadBudgetGpu`,
+  `RenderRendererGpu.DocumentsAppearWholeWithTheScenesUI`. What an explicit call creates stays in that call:
+  routing it through the queue would change every synchronous creation's contract.
 - **R2's "vendor" input**: no backend sokol exposes gives a vendor id; the vendor is read from the
   renderer name (and from ANGLE's PCI ids on the web).

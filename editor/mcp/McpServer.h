@@ -355,6 +355,8 @@ namespace jasperengine::editor::mcp {
         bool toolHidden(const McpSession& session, const ToolDef& def) const;
         // The agent guide, saying so when the session is read-only
         std::string instructionsFor(const McpSession& session) const;
+        // A call for a project this editor does not have open fails before anything runs: true when it did
+        bool refuseOtherProject(const CallPtr& call, const std::string& forProject);
         void runOnMainThread(std::function<void()> task);
         // A file picker holds the main thread (EditorFilePicker): what the transports do meanwhile,
         // and, when it opens, what happens to the calls that wait for that thread

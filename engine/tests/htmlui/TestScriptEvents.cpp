@@ -7,10 +7,16 @@
 
 #include "TestScriptCommon.h"
 
+#include "HtmlUIClock.h"
 #include "Input.h"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Input.h>
+
+#include <functional>
 
 using namespace jasperengine;
 using namespace jasperengine::test;
@@ -70,6 +76,204 @@ TEST_F(ScriptEventTest, EventInvalidAfterDispatch){
     EXPECT_FALSE(kept.getTarget().isValid());
     EXPECT_EQ(kept.getEventPhase(), 0);
     kept.preventDefault();   // harmless
+}
+
+// A listener destroys the target of its event: until the event is over, it and the listeners after it read the target as
+// it was, out of the document. They read freed memory once, or the element that had taken its place; and where nothing
+// else watched the target, its observer block went back to RmlUi's pool twice, so elements made later shared one block.
+TEST_F(ScriptEventTest, TheTargetIsReadableAfterAListenerDestroyedIt){
+    enum class Action { Clear, Rebuild, Load };
+    // (RmlUi keeps plain elements in a pool of its own; an img is on the heap; a text right in a flex container can be hit)
+    const std::string markups[] = {"<div class=\"item\" id=\"i1\">one</div>",
+                                   "<img class=\"item\" id=\"i1\" style=\"display: block; width: 60px;\"/>",
+                                   "<div class=\"item\" id=\"i1\" style=\"display: flex;\">flex text</div>"};
+    const char* const names[] = {"div", "img", "flex"};
+    const UIRect rect = document->getElementById("i1").getBoundingClientRect();
+    const int x = (int)(rect.x + 5), y = (int)(rect.y + rect.height / 2);
+    Rml::PointerInput finger;
+    finger.id = 5;
+    finger.type = Rml::PointerType::Touch;
+    finger.position = Rml::Vector2f((float)x, (float)y);
+
+    for (const std::string event : {"click", "mousedown", "mouseup", "mousemove", "pointerdown", "pointerup", "touch click", "touch pointerdown",
+                                    "touch pointerup", "wheel", "transitionend"}){
+        for (const std::string& markup : markups){
+            const std::string kind = names[&markup - markups];
+            for (const Action action : {Action::Rebuild, Action::Clear, Action::Load}){
+                SCOPED_TRACE(event + " on " + kind + ", action " + std::to_string((int)action));
+                const bool touch = event.rfind("touch ", 0) == 0;
+                const std::string type = touch ? event.substr(6) : event;
+                UIElement list = document->getElementById("list");
+                list.setInnerHTML(markup);
+                context()->ProcessMouseMove(x, y + 100, 0);
+                update();
+
+                int calls = 0, reads = 0;
+                std::string id, tag;
+                UIElement before, kept;
+                const uint64_t destroys = list.addEventListener(type, [&](UIEvent& e){
+                    if (++calls > 1)
+                        return;
+                    before = e.getTarget();
+                    ASSERT_TRUE(before.isValid());
+                    id = before.getId();
+                    tag = before.getTagName();
+                    if (action == Action::Load)
+                        document->load("ecs/basic.rml");
+                    else
+                        list.setInnerHTML(action == Action::Rebuild ? markup : "");
+                    EXPECT_FALSE(before.isValid());
+                });
+                // a second listener of the same element, and one further up
+                auto read = [&](UIEvent& e){
+                    if (calls != 1)
+                        return;
+                    reads++;
+                    kept = e.getTarget();
+                    EXPECT_TRUE(kept.isValid());
+                    EXPECT_EQ(kept.getId(), id);
+                    EXPECT_EQ(kept.getTagName(), tag);
+                    EXPECT_EQ(kept.closest(".item").getId(), "i1");
+                    EXPECT_FALSE(kept.closest("#list").isValid());
+                    EXPECT_FALSE(list.contains(kept));
+                    EXPECT_FALSE(kept == document->getElementById("i1"));
+                    EXPECT_TRUE(e.getCurrentTarget().isValid());
+                };
+                const uint64_t second = list.addEventListener(type, read);
+                const uint64_t above = document->getElementById("outer").addEventListener(type, read);
+
+                if (touch){
+                    context()->ProcessPointerDown(finger);
+                    context()->ProcessPointerUp(finger);
+                }else if (type == "transitionend"){
+                    const double started = HtmlUIClock::now();
+                    document->getElementById("i1").setStyle("transition", "opacity 0.1s linear");
+                    update();
+                    document->getElementById("i1").setStyle("opacity", "0.5");
+                    for (int i = 1; i <= 20 && calls == 0; i++){
+                        HtmlUIClock::setFixedTime(started + 0.05 * i);
+                        update();
+                    }
+                    HtmlUIClock::setFixedTime(std::nullopt);
+                }else{
+                    context()->ProcessMouseMove(x, y, 0);
+                    if (type == "wheel")
+                        context()->ProcessMouseWheel(Rml::Vector2f(0, 1), 0);
+                    context()->ProcessMouseButtonDown(0, 0);
+                    context()->ProcessMouseButtonUp(0, 0);
+                }
+                EXPECT_GE(calls, 1);
+                EXPECT_EQ(reads, action == Action::Load ? 0 : 2);
+                EXPECT_FALSE(kept.isValid());
+
+                // each element has a block of its own
+                std::vector<UIElement> made;
+                for (int i = 0; i < 6; i++){
+                    made.push_back(document->createElement("p"));
+                    made.back().setId("made" + std::to_string(i));
+                }
+                for (int i = 0; i < 6; i++)
+                    EXPECT_EQ(made[i].getId(), "made" + std::to_string(i));
+
+                if (action == Action::Load){
+                    ASSERT_TRUE(document->load(documentFile()));
+                    update();
+                }else{
+                    document->getElementById("outer").removeEventListener(above);
+                    list.removeEventListener(destroys);
+                    list.removeEventListener(second);
+                }
+            }
+        }
+    }
+}
+
+// ... also when a script sets the value, outside of any event (a select and a slider wrote to their freed selves then)
+TEST_F(ScriptEventTest, AChangeListenerDestroysTheControlAScriptSets){
+    const char* const controls[] = {"<select id='c'><option value='1'>one</option><option value='2'>two</option></select>",
+                                    "<input id='c' type='range' min='0' max='10' value='1'/>"};
+    for (const char* control : controls){
+        for (const bool load : {false, true}){
+            SCOPED_TRACE(std::string(control).substr(0, 10) + (load ? ", load" : ", clear"));
+            UIElement list = document->getElementById("list");
+            list.setInnerHTML(control);
+            update();
+            UIElement c = document->getElementById("c");
+            ASSERT_TRUE(c.isValid());
+            int calls = 0;
+            c.addEventListener("change", [&](UIEvent&){
+                if (++calls > 1)
+                    return;
+                if (load) document->load("ecs/basic.rml");
+                else list.setInnerHTML("");
+            });
+            c.setValue("2");
+            EXPECT_EQ(calls, 1);
+            EXPECT_FALSE(c.isValid());
+            update();
+            ASSERT_TRUE(document->load(documentFile()));
+            update();
+        }
+    }
+}
+
+// ... and a select removed with its box open and without the focus (no blur closes it) still listened to the document's scrolling
+TEST_F(ScriptEventTest, AnOpenSelectIsRemoved){
+    for (const bool load : {false, true}){
+        SCOPED_TRACE(load ? "load" : "clear");
+        UIElement list = document->getElementById("list");
+        list.setInnerHTML("<select id='c'><option value='1'>one</option><option value='2'>two</option></select>");
+        update();
+        UIElement c = document->getElementById("c");
+        c.click();
+        update();
+        auto* select = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(context()->GetDocument(0)->GetElementById("c"));
+        ASSERT_NE(select, nullptr);
+        ASSERT_TRUE(select->IsSelectBoxVisible());
+        if (load) document->load("ecs/basic.rml");
+        else list.setInnerHTML("");
+        EXPECT_FALSE(c.isValid());
+        update();
+        if (!load)
+            document->getElementById("scroller").dispatchEvent("scroll");
+        ASSERT_TRUE(document->load(documentFile()));
+        update();
+    }
+}
+
+// ... and the gamepad key that moved the focus kept the element the focus came from
+TEST_F(ScriptEventTest, ABlurListenerOfAGamepadKeyLoadsAnotherDocument){
+    UIElement btn = document->getElementById("btn");
+    btn.setStyle("tab-index", "auto");
+    btn.setStyle("nav-down", "#moved");
+    document->getElementById("moved").setStyle("tab-index", "auto");
+    update();
+    btn.focus();
+    int calls = 0;
+    btn.addEventListener("blur", [&](UIEvent&){
+        if (++calls == 1)
+            document->load("ecs/basic.rml");
+    });
+    UIDocumentSystem& system = *scene().getSystem<UIDocumentSystem>();
+    EXPECT_TRUE(system.eventOnGamepadKeyDown(0, GamepadUIKey::DPAD_DOWN, false));
+    EXPECT_EQ(calls, 1);
+    EXPECT_FALSE(btn.isValid());
+    system.eventOnGamepadKeyUp(0, GamepadUIKey::DPAD_DOWN);
+    update();
+}
+
+// ... and the wheel has nothing to scroll then
+TEST_F(ScriptEventTest, AWheelListenerDestroysTheHoveredElement){
+    UIElement list = document->getElementById("list");
+    const UIRect rect = document->getElementById("i1").getBoundingClientRect();
+    context()->ProcessMouseMove((int)(rect.x + 5), (int)(rect.y + 5), 0);
+    int calls = 0;
+    list.addEventListener("wheel", [&](UIEvent&){
+        calls++;
+        list.setInnerHTML("");
+    });
+    EXPECT_TRUE(context()->ProcessMouseWheel(Rml::Vector2f(0, 1), 0));
+    EXPECT_EQ(calls, 1);
 }
 
 TEST_F(ScriptEventTest, MouseFields){
@@ -266,6 +470,298 @@ TEST_F(ScriptEventTest, ListenersFreedWithTheirElements){
     ASSERT_TRUE(document->load("ecs/basic.rml"));
     update();
     EXPECT_TRUE(listLifetime.expired());
+}
+
+// ---- fork patch FX-REMOVE: a listener takes away elements the context is in the middle of (the use after free shows under
+// ASan; what these compare is what differs without it) ----
+
+TEST_F(ScriptEventTest, ATransitionListenerReplacesItsElement){
+    for (const char* replaced : {"list", "outer"}){
+        ASSERT_TRUE(document->load(documentFile()));
+        update();
+        UIElement item = document->getElementById("i1");
+        Rml::ObserverPtr<Rml::Element> observed = context()->GetRootElement()->GetElementById("i1")->GetObserverPtr();
+        int calls = 0;
+        bool aliveInItsUpdate = false;
+        item.addEventListener("transitionrun", [&](UIEvent&){
+            calls++;
+            document->getElementById(replaced).setInnerHTML("<div id='new'>new</div>");
+            aliveInItsUpdate = (bool)observed;
+            EXPECT_FALSE(item.isValid()) << replaced << ": in memory, but not for scripts";
+        });
+        item.setStyle("transition", "height 1s linear");
+        update();
+        item.setStyle("height", "60px");
+        for (int i = 0; i < 3; i++)
+            update();
+        EXPECT_EQ(calls, 1) << replaced;
+        EXPECT_TRUE(aliveInItsUpdate) << replaced << ": destroyed in the middle of its own update";
+        EXPECT_FALSE((bool)observed) << replaced;
+        EXPECT_FALSE(item.isValid()) << replaced;
+        EXPECT_TRUE(document->getElementById("new").isValid()) << replaced;
+    }
+}
+
+TEST_F(ScriptEventTest, AFocusChangeListenerRemovesWhatGetsTheFocus){
+    for (const char* event : {"blur", "focus"}){
+        for (const char* instead : {"", "btn"}){
+            SCOPED_TRACE(std::string(event) + " " + instead);
+            ASSERT_TRUE(document->load(documentFile()));
+            update();
+            UIElement text = document->getElementById("text");
+            UIElement check = document->getElementById("check");
+            bool removed = false;
+            (std::string(event) == "blur" ? text : check).addEventListener(event, [&](UIEvent&){
+                if (removed)
+                    return;
+                removed = true;
+                check.remove();
+                if (instead[0])
+                    document->getElementById(instead).focus();
+            });
+            text.focus();
+            Rml::Element* root = context()->GetRootElement();
+            ASSERT_NE(root->GetElementById("check"), nullptr);
+            EXPECT_FALSE(root->GetElementById("check")->Focus());
+            EXPECT_TRUE(removed);
+            EXPECT_EQ(context()->GetFocusElement(), instead[0] ? root->GetElementById(instead) : nullptr);
+            // on the ancestors of what has the focus only
+            EXPECT_EQ(document->getBody().isPseudoClassSet("focus-within"), instead[0] != 0);
+            EXPECT_EQ(document->getElementById("btn").isPseudoClassSet("focus-within"), instead[0] != 0);
+            EXPECT_FALSE(check.isPseudoClassSet("focus"));
+            EXPECT_FALSE(check.isPseudoClassSet("focus-within"));
+            // (so that no case leaves the next one an element that is gone as the focused one)
+            text.focus();
+        }
+    }
+}
+
+// (without the patch this one fails under ASan only: nothing else tells the freed element from a live one)
+TEST_F(ScriptEventTest, APointerListenerDestroysWhatThePointerEnters){
+    update();
+    Rml::ObserverPtr<Rml::Element> entered = context()->GetRootElement()->GetElementById("tall")->GetObserverPtr();
+    bool wasEntered = false;
+    document->getElementById("moved").addEventListener("pointerout", [&](UIEvent&){
+        wasEntered = context()->GetHoverElement() == entered.get();
+        document->getElementById("scroller").setInnerHTML("");
+    });
+    context()->ProcessMouseMove(60, 310, 0);    // over #moved
+    context()->ProcessMouseMove(50, 220, 0);    // to #tall, which goes
+    EXPECT_TRUE(wasEntered);
+    EXPECT_FALSE((bool)entered);
+    update();
+    context()->ProcessMouseMove(350, 40, 0);
+    Rml::Element* hover = context()->GetHoverElement();
+    EXPECT_TRUE(hover && hover->GetContext() == context());
+}
+
+TEST_F(ScriptEventTest, APointerListenerDetachesWhatThePointerEnters){
+    update();
+    UIElement scroller = document->getElementById("scroller");
+    Rml::ObserverPtr<Rml::Element> entered = context()->GetRootElement()->GetElementById("scroller")->GetObserverPtr();
+    document->getElementById("moved").addEventListener("mouseout", [&](UIEvent&){ scroller.remove(); });
+    context()->ProcessMouseMove(60, 310, 0);    // over #moved
+    context()->ProcessMouseMove(50, 220, 0);    // to #scroller, which goes
+    ASSERT_TRUE(scroller.isValid());
+    EXPECT_FALSE(scroller.isPseudoClassSet("hover")) << "counted as hovered after it left";
+    // destroyed when no script holds it any more: the count of it must not outlive it (ASan: the unload of the document reads it)
+    scroller = UIElement();
+    update();
+    EXPECT_FALSE((bool)entered);
+    ASSERT_TRUE(document->load(documentFile()));
+    update();
+}
+
+TEST_F(ScriptEventTest, APressListenerRemovesWhatIsPressed){
+    // the mouse: the element goes before the press has marked it active
+    update();
+    UIElement button = document->getElementById("btn");
+    button.addEventListener("mousedown", [&](UIEvent&){ button.remove(); });
+    context()->ProcessMouseMove(390, 50, 0);
+    context()->ProcessMouseButtonDown(0, 0);
+    ASSERT_TRUE(button.isValid());
+    EXPECT_TRUE(context()->ProcessMouseLeave()) << "still pressed";
+    context()->ProcessMouseButtonUp(0, 0);
+
+    // a finger: the focus change of the press takes it away
+    ASSERT_TRUE(document->load(documentFile()));
+    update();
+    UIElement text = document->getElementById("text");
+    UIElement scroller = document->getElementById("scroller");
+    text.addEventListener("blur", [&](UIEvent&){ scroller.remove(); });
+    text.focus();
+    Rml::PointerInput finger;
+    finger.id = 7;
+    finger.type = Rml::PointerType::Touch;
+    finger.position = {50, 220};
+    context()->ProcessPointerDown(finger);
+    ASSERT_TRUE(scroller.isValid());
+    EXPECT_FALSE(scroller.getParentElement().isValid());
+    EXPECT_TRUE(context()->ProcessPointerLeave(finger.id)) << "still pressed";
+    context()->ProcessPointerUp(finger);
+}
+
+TEST_F(ScriptEventTest, ADetachListenerRemovesAnotherHoveredElement){
+    for (bool inner : {true, false}){
+        SCOPED_TRACE(inner);
+        ASSERT_TRUE(document->load(documentFile()));
+        update();
+        UIElement label = document->getElementById("label");
+        UIElement button = document->getElementById("btn");
+        const UIRect rect = label.getBoundingClientRect();
+        context()->ProcessMouseMove((int)(rect.left + rect.right) / 2, (int)(rect.top + rect.bottom) / 2, 0);
+        ASSERT_EQ(context()->GetHoverElement(), context()->GetRootElement()->GetElementById("label"));
+        // removing one sends it mouseout, whose listener removes the other
+        UIElement first = inner ? label : button;
+        UIElement second = inner ? button : label;
+        bool removed = false;
+        first.addEventListener("mouseout", [&](UIEvent&){
+            if (!removed){
+                removed = true;
+                second.remove();
+            }
+        });
+        first.remove();
+        EXPECT_TRUE(removed);
+        int left = 0;
+        label.addEventListener("mouseout", [&](UIEvent&){ left++; });
+        button.addEventListener("mouseout", [&](UIEvent&){ left++; });
+        context()->ProcessMouseMove(60, 310, 0);
+        EXPECT_EQ(left, 0) << "an element that is gone was still hovered";
+    }
+}
+
+TEST_F(ScriptEventTest, ADetachListenerRemovesAChildOfWhatIsDetached){
+    for (const char* goes : {"a", "b"}){
+        SCOPED_TRACE(goes);
+        ASSERT_TRUE(document->load(documentFile()));
+        UIElement button = document->getElementById("btn");
+        button.setInnerHTML("<span id='a'>aaa</span><span id='b'>b</span><span id='c'>c</span>");
+        update();
+        UIElement hovered = document->getElementById("a");
+        UIElement gone = document->getElementById(goes);
+        Rml::ObserverPtr<Rml::Element> last = context()->GetRootElement()->GetElementById("c")->GetObserverPtr();
+        const UIRect rect = hovered.getBoundingClientRect();
+        context()->ProcessMouseMove((int)(rect.left + rect.right) / 2, (int)(rect.top + rect.bottom) / 2, 0);
+        ASSERT_EQ(context()->GetHoverElement(), context()->GetRootElement()->GetElementById("a"));
+        // the button's children are detached one by one: the first is sent mouseout
+        int calls = 0;
+        hovered.addEventListener("mouseout", [&](UIEvent&){
+            if (++calls == 1)
+                gone.remove();
+        });
+        button.remove();
+        EXPECT_EQ(calls, 1) << "sent again by the removal in the listener";
+        EXPECT_FALSE(gone.getParentElement().isValid());
+        ASSERT_TRUE((bool)last);
+        EXPECT_EQ(last->GetOwnerDocument(), nullptr) << "a child kept the document it left";
+    }
+}
+
+TEST_F(ScriptEventTest, ADetachListenerDestroysWhatIsDetached){
+    document->getElementById("btn").setInnerHTML("<span id='a'>aaa</span>");
+    update();
+    Rml::Element* button = context()->GetRootElement()->GetElementById("btn");
+    Rml::ObserverPtr<Rml::Element> hovered = context()->GetRootElement()->GetElementById("a")->GetObserverPtr();
+    UIElement label = document->getElementById("a");
+    const UIRect rect = label.getBoundingClientRect();
+    context()->ProcessMouseMove((int)(rect.left + rect.right) / 2, (int)(rect.top + rect.bottom) / 2, 0);
+    ASSERT_EQ(context()->GetHoverElement(), hovered.get());
+    int calls = 0;
+    bool aliveInItsDetach = false;
+    label.addEventListener("mouseout", [&](UIEvent&){
+        if (++calls > 1)
+            return;
+        // (a script's handle of the button is invalid here: only engine code gets to do this)
+        EXPECT_FALSE(document->getElementById("btn").isValid());
+        button->SetInnerRML("");
+        aliveInItsDetach = (bool)hovered;
+    });
+    Rml::ElementPtr removed = button->GetParentNode()->RemoveChild(button);
+    EXPECT_EQ(removed.get(), button);
+    EXPECT_EQ(calls, 1);
+    EXPECT_TRUE(aliveInItsDetach) << "destroyed in the middle of its own detach";
+    EXPECT_FALSE((bool)hovered);
+}
+
+TEST_F(ScriptEventTest, ARemovalListenerDestroysTheParent){
+    struct Case { const char* name; std::function<void(UIElement& parent, UIElement& kid, UIElement& other)> run; };
+    const Case cases[] = {
+        {"remove", [](UIElement&, UIElement& kid, UIElement&){ kid.remove(); }},
+        {"innerHTML", [](UIElement& parent, UIElement&, UIElement&){ parent.setInnerHTML("<b>x</b>"); }},
+        {"outerHTML", [](UIElement&, UIElement& kid, UIElement&){ kid.setOuterHTML("<b>x</b>"); }},
+        {"textContent", [](UIElement& parent, UIElement&, UIElement&){ parent.setTextContent("x"); }},
+        {"replaceChild", [](UIElement& parent, UIElement& kid, UIElement& other){ parent.replaceChild(other, kid); }},
+        {"appendChild", [](UIElement& parent, UIElement& kid, UIElement&){ EXPECT_FALSE(parent.appendChild(kid).isValid()); }},
+        {"insertBefore", [](UIElement& parent, UIElement& kid, UIElement& other){ EXPECT_FALSE(parent.insertBefore(kid, other).isValid()); }},
+    };
+    // the hovered child is sent mouseout as it goes; when the focused one goes, its parent gets the focus
+    for (const char* event : {"mouseout", "blur"}){
+        for (const Case& test : cases){
+            SCOPED_TRACE(std::string(event) + " " + test.name);
+            ASSERT_TRUE(document->load(documentFile()));
+            UIElement outer = document->getElementById("outer");
+            outer.setInnerHTML("<div id='parent'><button id='kid' style='display: block; width: 60px; height: 20px;'>kid</button>"
+                               "<p id='other'>other</p></div>");
+            update();
+            UIElement parent = document->getElementById("parent");
+            UIElement kid = document->getElementById("kid");
+            UIElement other = document->getElementById("other");
+            Rml::ObserverPtr<Rml::Element> observed = context()->GetRootElement()->GetElementById("parent")->GetObserverPtr();
+            if (std::string(event) == "blur"){
+                context()->ProcessMouseMove(350, 340, 0);
+                kid.focus();
+                ASSERT_EQ(context()->GetFocusElement(), context()->GetRootElement()->GetElementById("kid"));
+            }else{
+                const UIRect rect = kid.getBoundingClientRect();
+                context()->ProcessMouseMove((int)(rect.left + rect.right) / 2, (int)(rect.top + rect.bottom) / 2, 0);
+                ASSERT_EQ(context()->GetHoverElement(), context()->GetRootElement()->GetElementById("kid"));
+            }
+            int calls = 0;
+            bool aliveInTheRemoval = false;
+            kid.addEventListener(event, [&](UIEvent&){
+                if (++calls > 1)
+                    return;
+                outer.setInnerHTML("<div id='new'>new</div>");
+                aliveInTheRemoval = (bool)observed;
+            });
+            test.run(parent, kid, other);
+            // (blur comes twice, with the patch or without: the listener's own removal moves the focus again)
+            EXPECT_EQ(calls, std::string(event) == "blur" ? 2 : 1);
+            EXPECT_TRUE(aliveInTheRemoval) << "destroyed in the middle of the removal of its child";
+            EXPECT_FALSE((bool)observed);
+            EXPECT_FALSE(parent.isValid());
+            EXPECT_EQ(outer.getInnerHTML(), "<div id=\"new\">new</div>");
+            update();
+            document->getElementById("text").focus();
+        }
+    }
+}
+
+TEST_F(ScriptEventTest, ADragListenerRemovesWhatTheDragEnters){
+    for (const char* event : {"dragout", "dragdrop"}){
+        SCOPED_TRACE(event);
+        ASSERT_TRUE(document->load(documentFile()));
+        document->getElementById("btn").setStyle("drag", "drag-drop");
+        update();
+        UIElement scroller = document->getElementById("scroller");
+        int removed = 0, sent = 0;
+        document->getElementById("moved").addEventListener("dragout", [&](UIEvent&){
+            removed++;
+            scroller.remove();
+        });
+        context()->ProcessMouseMove(350, 40, 0);
+        context()->ProcessMouseButtonDown(0, 0);
+        context()->ProcessMouseMove(60, 310, 0);    // over #moved
+        context()->ProcessMouseMove(50, 220, 0);    // to #scroller, which goes
+        EXPECT_EQ(removed, 1);
+        scroller.addEventListener(event, [&](UIEvent&){ sent++; });
+        // the drag moves on, or drops at once
+        if (std::string(event) == "dragout")
+            context()->ProcessMouseMove(350, 40, 0);
+        context()->ProcessMouseButtonUp(0, 0);
+        EXPECT_EQ(sent, 0) << "the drag still held the element that is gone";
+    }
 }
 
 // ---- fork patch: Event::PreventDefault ----

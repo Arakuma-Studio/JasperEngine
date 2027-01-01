@@ -449,6 +449,8 @@ struct SplineSystem::BuildJob{
     std::vector<uint64_t> hashes;
     std::vector<uint8_t> rebuild;
     std::vector<ChunkMesh> meshes;
+    // each holds this job until it has run: a consumer removed, or a newer build, drops only the
+    // system's own reference
     std::vector<jobs::Task<void>> tasks;
 
     // Pieces: the layout's inputs (copies, so it may run on a worker), then the poses by path
@@ -1206,8 +1208,7 @@ void SplineSystem::scheduleExtrude(Entity entity, Resolve& resolve, const Spline
                 resolve.extrudeJob = job;
                 finishExtrude(entity, resolve);
             }else{
-                BuildJob* raw = job.get();
-                job->tasks.push_back(jobs::submit([raw](){ raw->buildOnWorld(); },
+                job->tasks.push_back(jobs::submit([job](){ job->buildOnWorld(); },
                                                   {jobs::Lane::Background, jobs::GateClass::Default, "spline-water-world"}));
                 resolve.extrudeJob = job;
             }
@@ -1271,8 +1272,7 @@ void SplineSystem::scheduleExtrude(Entity entity, Resolve& resolve, const Spline
             finishExtrude(entity, resolve);
         }else{
             for (size_t i = 0; i < count; i++){
-                BuildJob* raw = job.get();
-                job->tasks.push_back(jobs::submit([raw, i](){ raw->buildChunk(i); },
+                job->tasks.push_back(jobs::submit([job, i](){ job->buildChunk(i); },
                                                   {jobs::Lane::Background, jobs::GateClass::Default, "spline-water-chunk"}));
             }
             resolve.extrudeJob = job;
@@ -1447,10 +1447,9 @@ void SplineSystem::scheduleExtrude(Entity entity, Resolve& resolve, const Spline
         resolve.extrudeJob = job;
         finishExtrude(entity, resolve);
     }else{
-        BuildJob* raw = job.get();
         for (size_t i = 0; i < count; i++){
             if (!job->rebuild[i]) continue;
-            job->tasks.push_back(jobs::submit([raw, i](){ raw->buildChunk(i); },
+            job->tasks.push_back(jobs::submit([job, i](){ job->buildChunk(i); },
                                               {jobs::Lane::Background, jobs::GateClass::Default, "spline-strip-chunk"}));
         }
         resolve.extrudeJob = job;
@@ -1874,8 +1873,7 @@ void SplineSystem::scheduleInstantiate(Entity entity, Resolve& resolve, const Sp
         job->layoutPieces();
         applyPieces(entity, resolve, *job);
     }else{
-        BuildJob* raw = job.get();
-        job->tasks.push_back(jobs::submit([raw](){ raw->layoutPieces(); },
+        job->tasks.push_back(jobs::submit([job](){ job->layoutPieces(); },
                                           {jobs::Lane::Background, jobs::GateClass::Default, "spline-layout"}));
         resolve.piecesJob = job;
     }
@@ -2135,7 +2133,7 @@ void SplineSystem::updateAnimate(double dt){
         }
         if (!animate.awoken){
             animate.awoken = true;
-            animate.elapsed = 0.0f;
+            animate.elapsed = 0.0;
             animate.completed = false;
             animate.playing = animate.playOnAwake;
             setFollowerDistance(entity, animate.startOffset * Spline(scene, animate.spline).getLength());
@@ -2149,22 +2147,22 @@ void SplineSystem::updateAnimate(double dt){
         if (length <= 0.0f){
             continue;
         }
-        animate.elapsed += static_cast<float>(dt);
+        animate.elapsed += dt;
         const float total = animate.method == SplineAnimateMethod::Duration ? std::max(animate.duration, 1.0e-4f)
                                                                             : length / std::max(animate.speed, 1.0e-4f);
-        const float raw = animate.elapsed / total + animate.startOffset;
+        const double raw = animate.elapsed / total + animate.startOffset;
         float t = 0.0f;
         bool completedNow = false;
         if (animate.loop == SplineLoop::Once){
-            t = std::min(raw, 1.0f);
+            t = static_cast<float>(std::min(raw, 1.0));
             animate.normalizedTime = t;
             t = easeValue(animate.easing, t);
-            completedNow = raw >= 1.0f;
+            completedNow = raw >= 1.0;
         }else if (animate.loop == SplineLoop::Loop){
-            t = raw - std::floor(raw);
+            t = static_cast<float>(raw - std::floor(raw));
             animate.normalizedTime = t;
         }else{
-            const float p = raw - 2.0f * std::floor(raw * 0.5f);
+            const float p = static_cast<float>(raw - 2.0 * std::floor(raw * 0.5));
             t = p <= 1.0f ? p : 2.0f - p;
             animate.normalizedTime = t;
         }
@@ -2237,7 +2235,7 @@ void SplineSystem::setFollowerDistance(Entity follower, float distance){
 void SplineSystem::play(Entity follower){
     if (SplineAnimateComponent* animate = scene->findComponent<SplineAnimateComponent>(follower)){
         if (animate->completed){
-            animate->elapsed = 0.0f;
+            animate->elapsed = 0.0;
             animate->completed = false;
         }
         animate->awoken = true;
@@ -2253,7 +2251,7 @@ void SplineSystem::pause(Entity follower){
 
 void SplineSystem::restart(Entity follower){
     if (SplineAnimateComponent* animate = scene->findComponent<SplineAnimateComponent>(follower)){
-        animate->elapsed = 0.0f;
+        animate->elapsed = 0.0;
         animate->completed = false;
         animate->normalizedTime = animate->startOffset;
         animate->awoken = true;

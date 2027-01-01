@@ -86,10 +86,13 @@ async def test_source_export_ships_cooked_families(ed: Editor):
     ed.check_eq(r["status"], "succeeded", f"{r}")
     log = Path(r["result"]["log_file"]).read_text(errors="replace")
     ed.check_in("Textures: 0 cooked", log)
+    ed.check(any("in ASTC alone" in note for note in r["result"].get("notes", [])), f"the build says what a device without ASTC gets: {r['result'].get('notes')}")
+    # the fixture is from before new projects turned the web's Low-Memory Fallback off
+    ed.check(any("in 16-bit colour" in note for note in r["result"].get("notes", [])), f"the build says what the fallback costs: {r['result'].get('notes')}")
 
 
 async def test_etc2_fallback_and_reserved_name(ed: Editor):
-    await ed.call("set_project_settings", values={"texture.android_etc2_fallback": True})
+    await ed.call("set_project_settings", values={"texture.android_etc2_fallback": True, "texture.low_memory_fallback.web": False})
     await ed.check_error("set_project_settings", values={"texture.default_max_size.web": 300}, contains="power of two")
     got = await ed.call("get_project_settings")
     ed.check_in("texture.android_etc2_fallback", json.dumps(got))
@@ -100,6 +103,8 @@ async def test_etc2_fallback_and_reserved_name(ed: Editor):
     ed.check_eq(etc2["textures/photo.png"]["format"], "ETC2_RGB8")
     manifest = (out / "workspaces" / "androidstudio" / "app" / "src" / "main" / "AndroidManifest.xml").read_text()
     ed.check("supports-gl-texture" not in manifest, "with the ETC2 fallback no store filter")
+    ed.check(not any("in ASTC alone" in note for note in r["result"].get("notes", [])), f"nor the note: {r['result'].get('notes')}")
+    ed.check(not any("in 16-bit colour" in note for note in r["result"].get("notes", [])), f"no web fallback, no note: {r['result'].get('notes')}")
 
     # je-cooked is the export's: a project directory of that name fails the export, naming it
     reserved = ed.project / "assets" / "je-cooked"

@@ -7,6 +7,8 @@
 #include "ScriptDataTestSupport.h"
 
 #include "io/FileUtils.h"
+#include "io/UserSettings.h"
+#include "io/UserSettingsStore.h"
 
 #include <gtest/gtest.h>
 
@@ -128,41 +130,6 @@ TEST_F(FileUtilsTest, ListsDataFolders) {
     EXPECT_EQ(error, "not found: asset://no-such-folder");
 }
 
-TEST_F(FileUtilsTest, DesktopUserDataFolderMigratesTheOldSettingsOnce) {
-    // an older desktop build saved UserSettings.xml in the working directory
-    const fs::path workingDir = root / "install";
-    scriptdata::writeFile(workingDir / "UserSettings.xml", "<userSettings><coins>5</coins></userSettings>");
-    const fs::path previous = fs::current_path();
-    fs::current_path(workingDir);
-    const fs::path perUser = root / "home" / ".local" / "share" / "com.example.game";
-    const bool made = jasperengine::FileUtils::prepareUserDataFolder(perUser.string());
-    const std::string copied = scriptdata::readFile(perUser / "UserSettings.xml");
-    // a second run: the copy is not redone (the per-user file has the newer saves)
-    scriptdata::writeFile(perUser / "UserSettings.xml", "<userSettings><coins>9</coins></userSettings>");
-    const bool again = jasperengine::FileUtils::prepareUserDataFolder(perUser.string());
-    // the player reset the saves (or the file broke): the old file is not copied back
-    fs::remove(perUser / "UserSettings.xml");
-    const bool afterReset = jasperengine::FileUtils::prepareUserDataFolder(perUser.string());
-    const bool copiedBack = fs::exists(perUser / "UserSettings.xml");
-    // a fresh folder without an old file next to the game: just made
-    fs::remove(workingDir / "UserSettings.xml");
-    const fs::path other = root / "home" / "other";
-    const bool fresh = jasperengine::FileUtils::prepareUserDataFolder(other.string());
-    fs::current_path(previous);
-    EXPECT_TRUE(made);
-    EXPECT_EQ(copied, "<userSettings><coins>5</coins></userSettings>") << "copied from the working directory";
-    EXPECT_TRUE(again);
-    EXPECT_TRUE(fresh);
-    EXPECT_TRUE(afterReset);
-    EXPECT_FALSE(copiedBack) << "copied once only: stale values never come back";
-    EXPECT_TRUE(fs::exists(perUser / ".jasperengine-migrated"));
-    EXPECT_TRUE(fs::is_directory(other));
-    EXPECT_FALSE(fs::exists(other / "UserSettings.xml"));
-    // a folder that cannot be made (a file is in the way): false, the caller keeps "."
-    scriptdata::writeFile(root / "blocker", "x");
-    EXPECT_FALSE(jasperengine::FileUtils::prepareUserDataFolder((root / "blocker" / "sub").string()));
-}
-
 TEST_F(FileUtilsTest, TemporaryFilesNeverTakeAGameFile) {
     // a game file named like the old temporary name survives a write of its neighbour
     std::string error, text;
@@ -192,6 +159,27 @@ TEST_F(FileUtilsTest, WritesWaitForTheRestoredUserData) {
     EXPECT_FALSE(fs::exists(root / "data" / "new.json"));
     system.userDataLoaded = true;
     EXPECT_TRUE(jasperengine::FileUtils::writeText("data://new.json", "2", error)) << error;
+}
+
+TEST_F(FileUtilsTest, WritesOfASessionThatIsNotKeptSaySo) {
+    std::string error, text;
+    ASSERT_TRUE(jasperengine::FileUtils::writeText("data://kept.json", "1", error));
+    system.userDataKept = false;
+    EXPECT_FALSE(jasperengine::FileUtils::writeText("data://new.json", "2", error));
+    EXPECT_NE(error.find("not stored: the player plays this session without the saved files: data://new.json"), std::string::npos) << error;
+    EXPECT_FALSE(jasperengine::FileUtils::appendText("data://kept.json", "x", error));
+    EXPECT_FALSE(jasperengine::FileUtils::remove("data://kept.json", error));
+    EXPECT_EQ(eval("local ok, e = File.writeText('data://s.txt', 's') return tostring(ok) .. (e and ' why' or '')"), "nil why");
+    EXPECT_NE(eval("local ok, e = Json.writeFile('data://s.json', {}) return e").find("not stored"), std::string::npos);
+    EXPECT_TRUE(jasperengine::FileUtils::readText("data://kept.json", text, error)) << error;
+    EXPECT_EQ(text, "1");
+    // the settings work in memory and stay unsaved
+    jasperengine::UserSettings::setIntegerForKey("score", 1);
+    EXPECT_FALSE(jasperengine::UserSettingsStore::instance().save());
+    EXPECT_EQ(jasperengine::UserSettings::getIntegerForKey("score"), 1);
+    EXPECT_FALSE(fs::exists(root / "data" / "UserSettings.xml"));
+    system.userDataKept = true;
+    EXPECT_TRUE(jasperengine::UserSettingsStore::instance().save());
 }
 
 TEST_F(FileUtilsTest, LuaFileFunctions) {

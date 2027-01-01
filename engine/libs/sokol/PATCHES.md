@@ -65,6 +65,10 @@ counts them):
     when it is called again to finish.
 
   With sokol_async idle the hooks return nil/false and nothing changes.
+- D3D11: no changed line. `sgj_d3d11_compile` makes the call of `_sg_d3d11_compile_shader` before the creation,
+  which takes the result as the stage's `bytecode`; it is a copy of that call (an update must compare them),
+  because a process that ends leaves a thread in it, which may touch neither `_sg` nor the logger after it; `sgj_d3d11_reset_shader` calls `_sg_d3d11_discard_shader` on
+  a slot whose creation failed.
 
 Status: JasperEngine-specific (upstream has no asynchronous creation API); every sokol update
 re-applies the marked lines.
@@ -290,6 +294,42 @@ Marked `JasperEngine: a frame holds an in-flight count (PATCHES.md)`.
 Status: local; upstream may want it (any sokol user that commits a frame without a pass on Metal).
 Every sokol update re-applies it.
 
+## Per-frame buffers grow
+
+Upstream gives a frame one uniform buffer of a fixed size (`sg_desc.uniform_buffer_size`) on Metal and Vulkan, and on
+Vulkan one stream staging and one descriptor buffer. A frame that needs more loses draws or uploads there and nowhere
+else: GL and D3D11 have no such buffer, so a very heavy scene drew whole on one device and with holes on another.
+
+The patch:
+
+- A frame that fills one of these buffers goes on in another of the same size, a page. A frame slot has its own buffer
+  and up to `_SGJ_FRAME_BUFFER_PAGES - 1` pages.
+- sokol makes no page by itself. The engine reserves it before the block that needs it
+  (`jasperengine_sg_reserve_frame_page`, `sokol.cpp`; `FrameBudget`, `SokolSystem.cpp`), so running out of memory is a
+  refusal it can count and log, not a panic. Without a reserved page sokol behaves as upstream.
+- `sg_flush` in the middle of a frame ends the frame slot, and the rest of the frame starts at the first buffer of the
+  next slot. Reserving a page takes that slot when nothing took it yet, as the upload or pass it is for would. The
+  engine goes on counting the frame, so it reserves a page early after a flush, never late.
+- A page is kept for `_SGJ_FRAME_PAGES_KEPT` frames of its slot after the last one that used it, then freed. The slot's
+  fence (Vulkan) or its count of the in-flight semaphore (Metal) came back many times since.
+- Vulkan, `_sg_vk_shared_buffer_t`: `cur_page` and each slot's `pages`. `_sg_vk_shared_buffer_alloc` moves on to a
+  reserved page. Uniforms are bound by address and staging copies name their buffer, so nothing else changes for them
+  (`_sg_vk_staging_stream_image_data` names it per mip level).
+- Vulkan, descriptors: binding a descriptor buffer drops the sets in use, so `_sg_vk_shared_buffer_alloc` never moves
+  this one. The engine moves it before a draw (`jasperengine_sg_vk_next_descriptor_page`): the new page is bound, the
+  uniform set is written again from `dset_cache`, and the engine applies the bindings again.
+- Metal, `_sg_mtl_backend_t`: `ub_pages`, `cur_ub_page` and `ub_bound_page`. `_sg_mtl_apply_uniforms` moves on to a
+  reserved page and binds it whole (`setVertexBuffer`, `setFragmentBuffer`) for a slot that is bound to another one,
+  where it otherwise sets the offset only. A slot not applied again stays bound to the page its block is in.
+  `_sg_mtl_bind_uniform_buffers` binds the current page at the start of a pass.
+- WebGPU is unchanged (`jasperengine_sg_frame_buffer_pages` is 1 there).
+
+Cost: nothing for a frame that fits, but one comparison a uniform block on Metal.
+
+Marked `JasperEngine: per-frame buffers grow (PATCHES.md)`.
+
+Status: local; upstream may want it. Every sokol update re-applies it.
+
 ## An exit without sg_shutdown on Metal
 
 The hazard:
@@ -379,7 +419,8 @@ change. Upstream has no call for a part of an image.
   staging buffer until it has run.
 - Vulkan: `vkCmdCopyBufferToImage2` from the frame's stream staging buffer, in the frame's stream command buffer. The
   slot's fence keeps the bytes until that frame is done, and a barrier on each side orders the copies with the
-  frames before and the passes after. False when the staging buffer has no room.
+  frames before and the passes after. False when the staging buffer has no room
+  and no page could be reserved ("Per-frame buffers grow").
 - WebGPU: not written (always false); the engine has no WebGPU backend.
 
 Marked `JasperEngine: region updates (PATCHES.md)`.

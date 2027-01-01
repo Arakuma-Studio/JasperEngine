@@ -387,6 +387,7 @@ private:
     static bool soundBrowserAutoplay;
     static bool soundBrowserMatchLoudness;
     static std::filesystem::path hubLastLocation;
+    static std::string shaderCostGpu;
     static float uiScale;
     static bool poseDockGrown;
     static PanelVisibilitySettings panelVisibility;
@@ -552,6 +553,9 @@ public:
     static void setSoundBrowserAutoplay(bool autoplay);
     static bool getSoundBrowserMatchLoudness();
     static void setSoundBrowserMatchLoudness(bool matched);
+    // the GPU the Shader Cost window lists by (S108 R19); "" for each project's main one
+    static const std::string& getShaderCostGpu();
+    static void setShaderCostGpu(const std::string& core);
     // the Project Hub's last parent folder of a new or imported project ("" before any)
     static std::filesystem::path getHubLastLocation();
     static void setHubLastLocation(const std::filesystem::path& location);

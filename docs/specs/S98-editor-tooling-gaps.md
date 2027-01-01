@@ -897,6 +897,10 @@ Avoiding conflicts:
   `JASPERENGINE_COOKED_PATH`; its asset path stays the project's assets folder, so a scene drawing
   the editor's built-in default sky (faces held in memory by the editor) has no sky there. Exports
   ship the faces as before.
+- **REQ-4:** the first desktop build stores one value in `project.yaml`, the name of the players' data folder
+  (`saveFolder`, [saved-data.md](../saved-data.md)): a build that shipped a name nobody recorded would
+  lose the players' saves at the next rename. Later builds write nothing, as after the graphics API that
+  `build_project` and Build Settings remember.
 - **WP-1, REQ-4:** `W-SCENE-UNSAVED` replaces `W-SCENE-NOT-SAVED` (one code for a never-saved scene,
   a modified one and a modified Prefab Mode stage). A build cooks each scene as its file would hold
   it now (encoded and decoded into a scratch scene, `Project::withAuthoredScene`), so what drawing or

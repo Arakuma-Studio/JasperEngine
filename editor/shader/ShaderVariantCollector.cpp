@@ -60,6 +60,7 @@
 #include "component/SplineExtrudeComponent.h"
 #include "subsystem/SplineSystem.h"
 #include "component/TerrainComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "component/VoxelVolumeComponent.h"
 #include "voxel/TransvoxelMesher.h"
 #include "component/TilemapComponent.h"
@@ -91,6 +92,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -394,9 +396,6 @@ namespace {
         return {false, true};
     }
 
-    // the states of the post-processing colour bit (RenderSystem::getPostProcessingTiers) the
-    // scene's variants can be in: its settings' (with what its Post-processing Volumes turn on),
-    // and both when a script changes them
     // The lighting setups a scene can be in: its own content, with any of the build's prefabs
     // spawned in it. A skybox's environment maps light meshes only once they are built, so
     // the setups without them are reachable too (an asynchronous load draws before that).
@@ -573,6 +572,12 @@ namespace {
             buffers.push_back(&mesh.eBuffers[i]);
         }
         return buffers;
+    }
+
+    // whether a Terrain is a World's: a scene that is not running has no TerrainComponent::world yet
+    bool drawsTerrainWorld(EntityRegistry* registry, Entity entity){
+        const TerrainWorldComponent* world = registry->findComponent<TerrainWorldComponent>(entity);
+        return world && !world->worldData.empty();
     }
 
     // The FBX models the probes met without their import since the last takeModelsAwaitingImport
@@ -884,7 +889,7 @@ namespace {
                     }
                 }
                 if (const TerrainComponent* terrain = registry->findComponent<TerrainComponent>(entity)){
-                    collectFoliage(*terrain);
+                    collectFoliage(registry, entity, *terrain);
                 }
                 if (const VoxelVolumeComponent* voxels = registry->findComponent<VoxelVolumeComponent>(entity)){
                     collectVoxelVolume(*voxels);
@@ -985,6 +990,8 @@ namespace {
         std::set<ShaderKey>& keys;
         // where a Title Art Renderer's document is read (its animations' variants)
         const fs::path& projectRoot;
+        // set while a Terrain World's tiles are collected: whether they have holes
+        std::optional<bool> worldTileHoles;
         // a project's and a library's shaders by base reference (readsFogSlices)
         std::map<std::string, bool> fogSliceReaders;
         // S105: the scene's bake, and the receiver field of the submesh being collected (receiverField)
@@ -1083,6 +1090,10 @@ namespace {
                     inputs.terrainHoles = volume.terrainCut == VoxelTerrainCut::Automatic && volume.terrain != NULL_ENTITY
                         && scene->findComponent<TerrainComponent>(volume.terrain) == terrain;
                 }
+            }
+            if (terrain && worldTileHoles){
+                inputs.terrainWorld = true;
+                inputs.terrainHoles = *worldTileHoles;
             }
             inputs.instanced = instmesh || spriteInstancedKeys;
             inputs.tileClamp = tileLayerKeys;
@@ -1236,8 +1247,10 @@ namespace {
             const bool polygon = registry->findComponent<MeshPolygonComponent>(entity) != nullptr;
             meshHasLevels = !(terrain || sprite || tilemap || polygon);
             if (terrain || sprite || tilemap || polygon){
-                // A terrain without a height map is never built, see MeshSystem::createOrUpdateTerrain
-                if (terrain && terrain->heightMap.empty()){
+                // A terrain without a height map is never built (MeshSystem::createOrUpdateTerrain)
+                // but a World's, whose tiles hold the heights
+                const bool world = terrain && drawsTerrainWorld(registry, entity);
+                if (terrain && terrain->heightMap.empty() && !world){
                     return;
                 }
                 std::unique_ptr<MeshComponent> generated = std::make_unique<MeshComponent>(mesh);
@@ -1254,6 +1267,16 @@ namespace {
                 const std::vector<const Buffer*> buffers{&generated->buffer};
                 // The terrain's two submeshes (full and half resolution) share submesh 0's
                 // material (RenderSystem::loadMesh), so they draw with the same variant
+                if (world){
+                    // T4 D14: with holes and without. Only the World's files say whether it has some, and
+                    // a script can dig the first
+                    for (bool holes : {false, true}){
+                        worldTileHoles = holes;
+                        collectSubmesh(*generated, generated->submeshes[0], &buffers, terrain, instmesh, mirror, lattice, vat);
+                    }
+                    worldTileHoles.reset();
+                    return;
+                }
                 const unsigned int submeshes = terrain ? 1 : generated->numSubmeshes;
                 for (unsigned int s = 0; s < submeshes; s++){
                     collectSubmesh(*generated, generated->submeshes[s], &buffers, terrain, instmesh, mirror, lattice, vat);
@@ -1384,27 +1407,61 @@ namespace {
             outlineKeys = outlinedBefore;
         }
 
-        // Terrain foliage: instanced meshes MeshSystem makes from each layer's model, merged
-        // into one mesh, fading out with distance (MeshSystem::updateFoliageLayer)
-        void collectFoliage(const TerrainComponent& terrain){
-            if (terrain.heightMap.empty()){
+        // T5: the meshes FoliageSystem makes as the scene runs for a Terrain's detail layers and trees
+        // (updateDetails, updatePrototypes, updateImpostor), never saved
+        void collectFoliage(EntityRegistry* registry, Entity entity, const TerrainComponent& terrain){
+            if (terrain.heightMap.empty() && !drawsTerrainWorld(registry, entity)){
                 return;
             }
+            meshHasLevels = false;   // foliage picks its levels itself and never cross-fades them
             for (const TerrainFoliageLayer& layer : terrain.foliageLayers){
-                if (layer.meshPath.empty()){
-                    continue;
+                InstancedMeshComponent instmesh;
+                instmesh.foliage = true;
+                instmesh.foliageWind = layer.windBend > 0.0f;
+                collectPlacedModel(layer.meshPath, instmesh, layer.castShadows, true);
+            }
+            for (const TerrainTreePrototype& prototype : terrain.treePrototypes){
+                InstancedMeshComponent instmesh;
+                instmesh.foliage = true;
+                instmesh.foliageDither = true;
+                instmesh.foliageWind = prototype.bendFactor > 0.0f;
+                collectPlacedModel(prototype.meshPath, instmesh, true, false);
+                for (const AssetRef& lod : prototype.lodMeshes){
+                    collectPlacedModel(lod, instmesh, true, false);
                 }
-                const ModelProbe& probe = probeModel(layer.meshPath, true, true);
-                if (!probe.loaded){
-                    continue;
+                if (!prototype.impostorAlbedo.empty() && prototype.impostorViews > 0){
+                    const std::unique_ptr<MeshComponent> mesh = std::make_unique<MeshComponent>();
+                    scene->getSystem<MeshSystem>()->createWall(*mesh, 1.0f, 1.0f, 1);
+                    mesh->submeshes[0].material.shader = "library:impostor";
+                    instmesh.foliageWind = true;
+                    const std::vector<const Buffer*> buffers = meshBuffers(*mesh);
+                    collectSubmesh(*mesh, mesh->submeshes[0], &buffers, nullptr, &instmesh, false);
                 }
-                const std::unique_ptr<MeshComponent> mesh = std::make_unique<MeshComponent>();
-                mesh->castShadows = layer.castShadows;
-                const std::unique_ptr<InstancedMeshComponent> instmesh = std::make_unique<InstancedMeshComponent>();
-                instmesh->distanceFade = true;
-                for (const Submesh& submesh : probe.root){
-                    collectSubmesh(*mesh, submesh, nullptr, nullptr, instmesh.get(), false);
+            }
+        }
+
+        // A model FoliageSystem places. details: a shader of the project that reads no packed instances
+        // draws them from the matrix columns (FoliageSystem's programNeedsExpanded)
+        void collectPlacedModel(const AssetRef& path, InstancedMeshComponent& instmesh, bool castShadows, bool details){
+            if (path.empty()){
+                return;
+            }
+            const ModelProbe& probe = probeModel(path, true, true);
+            if (!probe.loaded){
+                return;
+            }
+            const std::unique_ptr<MeshComponent> mesh = std::make_unique<MeshComponent>();
+            mesh->castShadows = castShadows;
+            mesh->numSubmeshes = (unsigned int)probe.root.size();
+            for (size_t s = 0; s < probe.root.size(); s++){
+                mesh->submeshes[s] = probe.root[s];
+                if (details && !RenderSystem::shaderSupportsCompactInstances(
+                        RenderSystem::getSubmeshShader(*mesh, mesh->submeshes[s], scene->getDefaultCustomShader(ShaderType::MESH)))){
+                    instmesh.foliageExpanded = true;
                 }
+            }
+            for (const Submesh& submesh : probe.root){
+                collectSubmesh(*mesh, submesh, nullptr, nullptr, &instmesh, false);
             }
         }
 
@@ -1627,10 +1684,13 @@ void editor::ShaderVariantCollector::scanUiEffects(const std::string& textIn, bo
 
 void editor::ShaderVariantCollector::addUiEffectKeys(const UiEffectUses& uses, std::set<ShaderKey>& keys){
     fx::EffectRegistry& registry = fx::EffectRegistry::get();
-    auto add = [&](const std::string& name, bool paintForm, bool filterForm){
+    std::function<void(const std::string&, bool, bool)> add = [&](const std::string& name, bool paintForm, bool filterForm){
         const fx::EffectManifest* m = registry.find(name);
         if (!m)
             return;
+        // the stateless effect drawn where the device cannot render to its states
+        if (const fx::EffectManifest* fallback = registry.fallbackOf(*m))
+            add(fallback->name, paintForm, filterForm);
         // a filter effect has the filter form only
         if (m->kind == fx::EffectKind::Filter){
             paintForm = false;
@@ -1869,6 +1929,43 @@ bool editor::ShaderVariantCollector::waitsForModelImports(Scene* scene){
     return false;
 }
 
+std::string editor::ShaderVariantCollector::findUnlistedMesh(const ShaderVariantContent& content){
+    EntityRegistry* registry = content.registry;
+    if (!registry){
+        return "";
+    }
+    // a model's file gives its nodes' geometry
+    std::unordered_set<Entity> modelMeshes;
+    for (Entity entity : content.entities){
+        const ModelComponent* model = registry->isEntityCreated(entity) ? registry->findComponent<ModelComponent>(entity) : nullptr;
+        if (model && !model->filename.empty()){
+            modelMeshes.insert(entity);
+            for (const auto& [nodeIndex, nodeEntity] : model->meshNodesMapping){
+                modelMeshes.insert(nodeEntity);
+            }
+        }
+    }
+    for (Entity entity : content.entities){
+        const MeshComponent* mesh = registry->isEntityCreated(entity) ? registry->findComponent<MeshComponent>(entity) : nullptr;
+        if (!mesh || modelMeshes.count(entity) || !mesh->meshAsset.empty() || !meshBuffers(*mesh).empty()){
+            continue;
+        }
+        // (their generators give the geometry: Collector::collectMeshVariants, collectVoxelVolume, collectSplineExtrude)
+        if (registry->findComponent<SpriteComponent>(entity) || registry->findComponent<TilemapComponent>(entity) ||
+                registry->findComponent<TilemapLayerComponent>(entity) || registry->findComponent<MeshPolygonComponent>(entity) ||
+                registry->findComponent<VoxelVolumeComponent>(entity) ||
+                registry->findComponent<SplineExtrudeComponent>(entity)){
+            continue;
+        }
+        const TerrainComponent* terrain = registry->findComponent<TerrainComponent>(entity);
+        if (terrain && (!terrain->heightMap.empty() || drawsTerrainWorld(registry, entity))){
+            continue;
+        }
+        return registry->getEntityName(entity);
+    }
+    return "";
+}
+
 void editor::ShaderVariantCollector::addBuildRequiredKeys(std::set<ShaderKey>& keys){
     keys.insert(ShaderPool::getShaderKey(ShaderType::HTMLUI_POST, ShaderPool::getHtmlUIPostProperties(HtmlUIPostVariant::PASSTHROUGH)));
 }
@@ -1987,6 +2084,13 @@ void editor::ShaderVariantCollector::collectScene(Scene* scene, const ShaderVari
     }
     QualityResolver::popState();
     addDirectionalOnlyTwins(keys);
+}
+
+void editor::ShaderVariantCollector::collectScenePasses(Scene* scene, std::set<ShaderKey>& keys){
+    ShaderVariantContent nothing;
+    nothing.registry = scene;
+    addSSAOKeys(*scene, keys);
+    collectSceneUnderTier(scene, nothing, {}, keys, {}, false, {}, false, false, false, PbrTier::FULL, terraincore::TERRAIN_ALL_TIERS, false, false, {});
 }
 
 void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const ShaderVariantContent& sceneContent,

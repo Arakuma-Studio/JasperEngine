@@ -15,6 +15,7 @@
 #include "DataModel.h"
 #include "ElementBackgroundBorder.h"
 #include "ElementCascade.h"
+#include "ElementReleaseDeferral.h"
 #include "EventDispatcher.h"
 #include "PluginRegistry.h"
 #include "PseudoElements.h"
@@ -60,8 +61,10 @@ static void DebugVerifyLocaleSetting()
 #endif
 }
 
+static uint64_t last_context_serial = 0;
+
 Context::Context(const String& name, RenderManager* render_manager, TextInputHandler* text_input_handler) :
-	name(name), render_manager(render_manager), text_input_handler(text_input_handler)
+	serial(++last_context_serial), name(name), render_manager(render_manager), text_input_handler(text_input_handler)
 {
 	instancer = nullptr;
 
@@ -121,6 +124,9 @@ Context::~Context()
 	root.reset();
 
 	cursor_proxy.reset();
+
+	// Fork (FX-EVENT): a listener destroys the context of its own event: nothing of it may outlive the render manager.
+	ElementReleaseDeferral::ReleaseAll(this);
 
 	instancer = nullptr;
 }
@@ -206,7 +212,12 @@ bool Context::Update()
 	root->dirty_definition = false;
 	root->dirty_child_definitions = false;
 
-	root->Update(density_independent_pixel_ratio, Vector2f(dimensions));
+	{
+		// Fork (FX-REMOVE): the update sends the transition and animation events, whose listeners may destroy any element
+		// it is in the middle of: such elements live until it ends.
+		const ElementReleaseDeferral deferral(this);
+		root->Update(density_independent_pixel_ratio, Vector2f(dimensions));
+	}
 
 	for (int i = 0; i < root->GetNumChildren(); ++i)
 	{
@@ -719,8 +730,10 @@ bool Context::ProcessMouseButtonDown(int button_index, int key_modifier_state)
 			new_focus = FindFocusElement(hover);
 			if (!pointer_prevented && new_focus && new_focus != focus)
 			{
+				const ObserverPtr<Element> focus_observer = new_focus->GetObserverPtr();
 				if (!new_focus->Focus())
 					return !IsMouseInteracting();
+				new_focus = focus_observer.get();
 			}
 		}
 
@@ -954,6 +967,9 @@ bool Context::ProcessMouseWheel(Vector2f wheel_delta, int key_modifier_state)
 	// Dispatch a mouse scroll event, this gives elements an opportunity to block scrolling from being performed.
 	if (!hover->DispatchEvent(EventId::Mousescroll, scroll_parameters))
 		return false;
+	// Fork (FX-EVENT): a listener destroyed the hovered element, there is nothing to scroll.
+	if (!hover)
+		return true;
 
 	const float unit_scroll_length = UNIT_SCROLL_LENGTH * density_independent_pixel_ratio;
 	const Vector2f scroll_length = wheel_delta * unit_scroll_length;
@@ -1065,39 +1081,29 @@ bool Context::RemoveDataModel(const String& name)
 
 void Context::OnElementDetach(Element* element)
 {
-	auto it_hover = hover_chain.find(element);
-	if (it_hover != hover_chain.end())
+	// Fork (FX-REMOVE): the single pointers are cleared whether or not a chain holds the element: the chains are filled
+	// after the events of a change, whose listeners may bring us here.
+	const bool was_hovered = hover_chain.erase(element) != 0;
+	if (hover == element)
+		hover = nullptr;
+	if (was_hovered)
 	{
+		// (after the erase: a listener that removes this same element brings us here again)
 		Dictionary parameters;
 		GenerateMouseEventParameters(parameters, -1);
 		element->DispatchEvent(EventId::Mouseout, parameters);
-
-		hover_chain.erase(it_hover);
-
-		if (hover == element)
-			hover = nullptr;
 	}
 
-	auto it_active = std::find(active_chain.begin(), active_chain.end(), element);
-	if (it_active != active_chain.end())
-	{
-		active_chain.erase(it_active);
+	active_chain.erase(std::remove(active_chain.begin(), active_chain.end(), element), active_chain.end());
+	if (active == element)
+		active = nullptr;
 
-		if (active == element)
-			active = nullptr;
-	}
+	drag_hover_chain.erase(element);
+	if (drag_hover == element)
+		drag_hover = nullptr;
 
 	if (drag)
 	{
-		auto it = drag_hover_chain.find(element);
-		if (it != drag_hover_chain.end())
-		{
-			drag_hover_chain.erase(it);
-
-			if (drag_hover == element)
-				drag_hover = nullptr;
-		}
-
 		if (drag == element)
 		{
 			// The dragged element is being removed, silently cancel the drag operation
@@ -1185,10 +1191,38 @@ bool Context::OnFocusChange(Element* new_focus, bool focus_visible)
 	}
 
 	// Send out blur/focus events.
+	// Fork (FX-REMOVE): a listener may destroy the element that gets the focus, or take it out of the context: nothing is
+	// focused then, unless the listener focused something else, and the caller must not touch it.
+	const ElementObservers new_elements = ObserveDifference(new_chain, {});
+	const ElementObservers focus_elements = ObserveDifference(new_chain, old_chain);
+	const ObserverPtr<Element> new_focus_observer = new_focus->GetObserverPtr();
+	auto focus_lost = [&]() {
+		if (new_focus_observer && new_focus_observer->GetContext() == this)
+			return false;
+		if (focus == old_focus)
+			focus = nullptr;
+		ElementSet focused;
+		for (Element* focused_element = focus; focused_element; focused_element = focused_element->GetParentNode())
+			focused.insert(focused_element);
+		for (const auto& new_element : new_elements)
+		{
+			if (new_element && focused.count(new_element.get()) == 0)
+				new_element->SetPseudoClass("focus-within", false);
+		}
+		if (new_focus_observer)
+		{
+			new_focus_observer->SetPseudoClass("focus", false);
+			new_focus_observer->SetPseudoClass("focus-visible", false);
+		}
+		return true;
+	};
+
 	Dictionary parameters;
 	SendEvents(old_chain, new_chain, EventId::Blur, parameters);
+	if (focus_lost())
+		return false;
 
-	for (Element* new_element : new_chain)
+	for (Element* new_element = new_focus; new_element; new_element = new_element->GetParentNode())
 		new_element->SetPseudoClass("focus-within", true);
 	new_focus->SetPseudoClass("focus", true);
 	new_focus->SetPseudoClass("focus-visible", focus_visible);
@@ -1196,7 +1230,9 @@ bool Context::OnFocusChange(Element* new_focus, bool focus_visible)
 	if (focus_visible)
 		parameters["focus_visible"] = true;
 
-	SendEvents(new_chain, old_chain, EventId::Focus, parameters);
+	SendEvents(focus_elements, EventId::Focus, parameters);
+	if (focus_lost())
+		return false;
 
 	focus = new_focus;
 
@@ -1333,11 +1369,17 @@ void Context::UpdateHoverChain(Vector2i old_mouse_position, int key_modifier_sta
 		if (drag_started && drag_verbose)
 		{
 			// Send out ondragover and ondragout events as appropriate.
+			const ElementObservers all = ObserveDifference(new_drag_hover_chain, {});
+			const ElementObservers entered = ObserveDifference(new_drag_hover_chain, drag_hover_chain);
 			SendEvents(drag_hover_chain, new_drag_hover_chain, EventId::Dragout, drag_parameters);
-			SendEvents(new_drag_hover_chain, drag_hover_chain, EventId::Dragover, drag_parameters);
+			SendEvents(entered, EventId::Dragover, drag_parameters);
+			// Fork (FX-REMOVE): without the elements a listener destroyed
+			new_drag_hover_chain = StillInContext(all);
 		}
 
-		drag_hover_chain.swap(new_drag_hover_chain);
+		// (a listener may have ended the drag)
+		if (drag)
+			drag_hover_chain.swap(new_drag_hover_chain);
 	}
 }
 
@@ -1665,14 +1707,35 @@ bool Context::IsDragging() const
 
 void Context::SendEvents(const ElementSet& old_items, const ElementSet& new_items, EventId id, const Dictionary& parameters)
 {
+	SendEvents(ObserveDifference(old_items, new_items), id, parameters);
+}
+
+Context::ElementObservers Context::ObserveDifference(const ElementSet& items, const ElementSet& without)
+{
 	// We put our elements in observer pointers in case some of them are deleted during dispatch.
-	ElementObserverList elements;
-	std::set_difference(old_items.begin(), old_items.end(), new_items.begin(), new_items.end(), ElementObserverListBackInserter(elements));
-	for (auto& element : elements)
+	ElementObservers elements;
+	std::set_difference(items.begin(), items.end(), without.begin(), without.end(), ElementObserverListBackInserter(elements));
+	return elements;
+}
+
+void Context::SendEvents(const ElementObservers& elements, EventId id, const Dictionary& parameters)
+{
+	for (const auto& element : elements)
 	{
 		if (element)
 			element->DispatchEvent(id, parameters);
 	}
+}
+
+Context::ElementSet Context::StillInContext(const ElementObservers& elements) const
+{
+	ElementSet result;
+	for (const auto& element : elements)
+	{
+		if (element && element->GetContext() == this)
+			result.insert(element.get());
+	}
+	return result;
 }
 
 void Context::Release()

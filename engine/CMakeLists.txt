@@ -258,6 +258,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     list(APPEND JASPERENGINE_APP_DEFINITIONS "JASPERENGINE_WINDOW_RESIZABLE=${JASPERENGINE_WINDOW_RESIZABLE_VALUE}")
     list(APPEND JASPERENGINE_APP_DEFINITIONS "JASPERENGINE_WINDOW_TITLE=\"${JASPERENGINE_WINDOW_TITLE}\"")
     list(APPEND JASPERENGINE_APP_DEFINITIONS "JASPERENGINE_STORAGE_ID=\"${JASPERENGINE_STORAGE_ID}\"")
+    # Names the web game's earlier builds may have saved under, with commas (an editor export sets it)
+    if(DEFINED JASPERENGINE_OLDER_STORAGE_IDS AND NOT JASPERENGINE_OLDER_STORAGE_IDS STREQUAL "")
+        list(APPEND JASPERENGINE_APP_DEFINITIONS "JASPERENGINE_OLDER_STORAGE_IDS=\"${JASPERENGINE_OLDER_STORAGE_IDS}\"")
+    endif()
     # Only an editor export sets it: desktop builds then save per user
     # (~/.local/share/<id>, %APPDATA%\<id>, ~/Library/Application Support/<id>) instead of in
     # the working directory
@@ -496,6 +500,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
                 -s EXPORTED_FUNCTIONS=\"['_getScreenWidth','_getScreenHeight','_changeCanvasSize','_main','_malloc','_free']\" \
                 -s EXPORTED_RUNTIME_METHODS=\"['ccall', 'cwrap']\" \
                 --pre-js \"${PLATFORM_ROOT}/crash_pre.js\" \
+                --pre-js \"${PLATFORM_ROOT}/user_data.js\" \
                 --shell-file \"${PLATFORM_ROOT}/web/shell.html\" \
                 ${EM_PRELOAD_FILES} \
                 ${EM_ADDITIONAL_LINK_FLAGS} \
@@ -538,6 +543,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
         list(APPEND PLATFORM_SOURCE
             ${PLATFORM_ROOT}/JasperEngineAndroid.cpp
             ${PLATFORM_ROOT}/AndroidMain.cpp
+            ${PLATFORM_ROOT}/ExitInfoAndroid.cpp
             ${PLATFORM_ROOT}/NativeEngine.cpp
         )
 
@@ -1573,7 +1579,9 @@ set(JASPERENGINE_SRCS
     core/player/ContentManifest.cpp
     core/player/DevelopmentContent.cpp
     core/player/Launch.cpp
+    core/player/LaunchArgsFile.cpp
     core/player/LaunchOptions.cpp
+    core/player/StartError.cpp
     core/player/GameRunner.cpp
     core/player/PlayerConfig.cpp
     core/player/PlayerModules.cpp
@@ -1619,6 +1627,7 @@ set(JASPERENGINE_SRCS
     core/device/GpuTierDatabase.cpp
     core/device/GpuTiersData.cpp
     core/device/QualityResolver.cpp
+    core/diag/AnrReport.cpp
     core/diag/CrashHandler.cpp
     core/diag/CrashHandlerPosix.cpp
     core/diag/CrashHandlerWin.cpp
@@ -1866,6 +1875,7 @@ set(JASPERENGINE_SRCS
     core/io/JPak.cpp
     core/bundle/BundlePack.cpp
     core/io/FileUtils.cpp
+    core/io/UserDataHome.cpp
     core/io/ContentFiles.cpp
     core/io/ResourcePack.cpp
     core/io/StrippedAssets.cpp
@@ -2064,6 +2074,7 @@ set(JASPERENGINE_SRCS
     core/render/ObjectRender.cpp
     core/render/RenderCost.cpp
     core/render/ShaderBinaryCache.cpp
+    core/render/ShaderStageCompiler.cpp
     core/render/ShaderRender.cpp
     core/render/SSRProbeSlots.cpp
     core/render/SystemRender.cpp
@@ -2571,6 +2582,7 @@ set(RENDER_SOKOL_SRC
     renders/sokol/SokolShader.cpp
     renders/sokol/SokolCmdQueue.cpp
     renders/sokol/SokolFramebuffer.cpp
+    renders/sokol/SokolDrawCoverage.cpp
     renders/sokol/SokolPassPreview.cpp
     renders/sokol/SokolPassRecorder.cpp
     renders/sokol/SokolTraceHub.cpp
@@ -2640,11 +2652,14 @@ if(JASPERENGINE_TESTS)
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_TEST_CLOCKS)
     set_property(SOURCE core/pool/AnimationClipPool.cpp core/animation/ModelSubClips.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_ANIM_TEST_HOOKS)
+    # the editor's QualityTargetScope (device/QualityResolver.h)
+    set_property(SOURCE core/device/Device.cpp core/device/QualityResolver.cpp
+        APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_QUALITY_TARGET)
     # the editor's Draw Modes (render/ViewDrawMode.h), which the GPU suites draw: on the sources that
     # draw them and the compiler that builds the material channel modes' variant (the headers
     # declare the same whatever the define)
     set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp core/subsystem/RenderSystemBakedLighting.cpp renders/sokol/SokolObject.cpp
-                        core/shader/ShaderVariantCompiler.cpp
+                        core/shader/ShaderVariantCompiler.cpp renders/sokol/SokolDrawCoverage.cpp renders/sokol/SokolSystem.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_VIEW_DRAW_MODES)
     set_property(SOURCE core/debug/RemoteConsole.cpp core/diag/HangStackCapture.cpp core/diag/UserReport.cpp
                         core/io/AssetIOService.cpp core/io/AtomicFile.cpp core/io/watch/FileWatchService.cpp
@@ -2768,6 +2783,7 @@ jasperengine_skip_unity_build(
         core/subsystem/SplineSystem.cpp
         core/util/PostColorLut.cpp
         core/util/SubscriptionOwnerIndex.cpp
+        renders/sokol/SokolDrawCoverage.cpp
         renders/sokol/SokolPassPreview.cpp
         renders/sokol/SokolPassRecorder.cpp)
 jasperengine_target_unity_build(jasperengine)
@@ -3372,8 +3388,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     # edited script or asset relinks instead of shipping the previous bundle (appended after
     # PLATFORM_PROPERTIES, whose LINK_DEPENDS of the crash pre-js would replace them)
     if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
-        # the page (--shell-file) is read at link time too
-        set(EM_PRELOAD_DEPENDS ${PLATFORM_ROOT}/web/shell.html)
+        # the page (--shell-file) and the second pre-js are read at link time too
+        set(EM_PRELOAD_DEPENDS ${PLATFORM_ROOT}/web/shell.html ${PLATFORM_ROOT}/user_data.js)
         foreach(preloadDir assets lua content protected)
             if(EXISTS "${PROJECT_ROOT}/${preloadDir}")
                 jasperengine_glob_escape(preloadGlob "${PROJECT_ROOT}/${preloadDir}")

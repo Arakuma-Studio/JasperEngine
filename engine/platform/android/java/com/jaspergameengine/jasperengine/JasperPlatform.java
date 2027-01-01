@@ -177,6 +177,7 @@ public final class JasperPlatform {
 		final Listeners own = new Listeners();
 		listeners.put(activity, own);
 		updateDisplayRotation(activity, "create");
+		updateRefreshRate(activity);
 		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
 			try {
 				Thermal.register(activity, own);
@@ -227,6 +228,7 @@ public final class JasperPlatform {
 				@Override public void onDisplayRemoved(int displayId) {}
 				@Override public void onDisplayChanged(int displayId) {
 					updateDisplayRotation(activity, "display change");
+					updateRefreshRate(activity);
 					// The activity's Display reports the rotation "corresponding to the activity"
 					// (Display.getRotation), which can reach the activity after this callback: here it
 					// may still be the previous turn. It is read again in onConfigurationChanged (a
@@ -259,6 +261,7 @@ public final class JasperPlatform {
 
 	public static void onResume(Activity activity) {
 		updateDisplayRotation(activity, "resume");
+		updateRefreshRate(activity);
 		Listeners own = listeners.get(activity);
 		if (own != null && own.orientation != null && own.orientation.canDetectOrientation()) {
 			own.orientation.enable();
@@ -407,13 +410,13 @@ public final class JasperPlatform {
 	// ---- application
 
 	@SuppressWarnings("deprecation")
-	private static PackageInfo packageInfo(Activity activity) {
+	static PackageInfo packageInfo(Context context) {
 		try {
-			PackageManager manager = activity.getPackageManager();
+			PackageManager manager = context.getPackageManager();
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-				return manager.getPackageInfo(activity.getPackageName(), PackageManager.PackageInfoFlags.of(0));
+				return manager.getPackageInfo(context.getPackageName(), PackageManager.PackageInfoFlags.of(0));
 			}
-			return manager.getPackageInfo(activity.getPackageName(), 0);
+			return manager.getPackageInfo(context.getPackageName(), 0);
 		} catch (PackageManager.NameNotFoundException e) {
 			return null;
 		}
@@ -564,6 +567,57 @@ public final class JasperPlatform {
 		}
 	}
 
+	// Display.getRefreshRate as the game thread reads it every frame: a phone changes it while the game
+	// runs (adaptive refresh, the battery saver, the rate the game asked for)
+	public static volatile float refreshRate = 0.0f;
+
+	private static void updateRefreshRate(Activity activity) {
+		refreshRate = getRefreshRate(activity);
+	}
+
+	private static ArrayList<Display.Mode> modesAtThisResolution(Display display) {
+		Display.Mode current = display.getMode();
+		ArrayList<Display.Mode> modes = new ArrayList<>();
+		for (Display.Mode mode : display.getSupportedModes()) {
+			if (mode.getPhysicalWidth() == current.getPhysicalWidth()
+					&& mode.getPhysicalHeight() == current.getPhysicalHeight()) modes.add(mode);
+		}
+		return modes;
+	}
+
+	// The rates the screen can change to without another resolution
+	public static float[] getRefreshRates(Activity activity) {
+		try {
+			ArrayList<Display.Mode> modes = modesAtThisResolution(display(activity));
+			float[] rates = new float[modes.size()];
+			for (int i = 0; i < rates.length; i++) rates[i] = modes.get(i).getRefreshRate();
+			return rates;
+		} catch (RuntimeException e) {
+			Log.w(TAG, "the screen's refresh rates: " + e);
+			return new float[0];
+		}
+	}
+
+	// Asks the system for one of getRefreshRates (it may refuse: the battery saver)
+	public static void setPreferredRefreshRate(final Activity activity, final float rate) {
+		activity.runOnUiThread(new Runnable() {
+			@Override public void run() {
+				try {
+					for (Display.Mode mode : modesAtThisResolution(display(activity))) {
+						if (mode.getRefreshRate() != rate) continue;
+						android.view.WindowManager.LayoutParams attributes = activity.getWindow().getAttributes();
+						if (attributes.preferredDisplayModeId == mode.getModeId()) return;
+						attributes.preferredDisplayModeId = mode.getModeId();
+						activity.getWindow().setAttributes(attributes);
+						return;
+					}
+				} catch (RuntimeException e) {
+					Log.w(TAG, "the screen was not asked for " + rate + " Hz: " + e);
+				}
+			}
+		});
+	}
+
 	// whether the device's rotation 0 is a portrait one (phones) rather than a landscape one
 	// (most tablets)
 	@SuppressWarnings("deprecation")
@@ -579,6 +633,17 @@ public final class JasperPlatform {
 		} catch (RuntimeException e) {
 			return true;
 		}
+	}
+
+	// Audio With Other Apps: what is left of the audio focus (jasperengine::AudioFocus), read every frame
+	public static volatile int audioFocus = 0;
+
+	public static void requestAudioFocus(final Activity activity, final int choice) {
+		activity.runOnUiThread(new Runnable() {
+			@Override public void run() {
+				JasperAudioFocus.ask(activity, choice);
+			}
+		});
 	}
 
 	// Screen.orientation / autorotateTo*: an ActivityInfo.SCREEN_ORIENTATION_* constant
@@ -602,14 +667,41 @@ public final class JasperPlatform {
 	// to onRequestPermissionsResult, and the native side reads it back through getMicrophonePermission.
 	private static final int MICROPHONE_REQUEST = 0x4A45;
 	private static final String MICROPHONE_ASKED = "jasperengine.microphone.asked";
+	private static final String MICROPHONE_BLOCKED = "jasperengine.microphone.blocked";
+	// An answer this soon is Android's own: nobody reads and refuses a question in it
+	private static final long NO_QUESTION_MS = 400;
 	private static volatile boolean microphoneRequestPending = false;
+	private static boolean microphoneRationaleBefore;
+	private static long microphoneRequestTime;
+
+	// shouldShowRequestPermissionRationale: refused, and Android still asks
+	private static boolean microphoneRationale(Activity activity) {
+		return androidx.core.app.ActivityCompat.shouldShowRequestPermissionRationale(activity, android.Manifest.permission.RECORD_AUDIO);
+	}
+
+	private static void setMicrophoneBlocked(Activity activity, boolean blocked) {
+		android.content.SharedPreferences preferences = activity.getPreferences(Context.MODE_PRIVATE);
+		if (preferences.getBoolean(MICROPHONE_BLOCKED, false) != blocked) {
+			preferences.edit().putBoolean(MICROPHONE_BLOCKED, blocked).apply();
+		}
+	}
 
 	// 0 undetermined (never asked, or the prompt is up), 1 granted, 2 denied
 	public static int getMicrophonePermission(Activity activity) {
 		if (androidx.core.content.ContextCompat.checkSelfPermission(activity, android.Manifest.permission.RECORD_AUDIO)
-				== PackageManager.PERMISSION_GRANTED) return 1;
+				== PackageManager.PERMISSION_GRANTED) {
+			// granted in the settings; taken back later (unused for months, "Only this time"), Android asks again
+			setMicrophoneBlocked(activity, false);
+			return 1;
+		}
 		if (microphoneRequestPending) return 0;
 		return activity.getPreferences(Context.MODE_PRIVATE).getBoolean(MICROPHONE_ASKED, false) ? 2 : 0;
+	}
+
+	// Denied, and Android answers a request without showing the question
+	public static boolean microphoneNeedsSettings(Activity activity) {
+		return getMicrophonePermission(activity) == 2 && !microphoneRationale(activity)
+				&& activity.getPreferences(Context.MODE_PRIVATE).getBoolean(MICROPHONE_BLOCKED, false);
 	}
 
 	public static void requestMicrophonePermission(final Activity activity) {
@@ -618,6 +710,8 @@ public final class JasperPlatform {
 		activity.runOnUiThread(new Runnable() {
 			@Override public void run() {
 				try {
+					microphoneRationaleBefore = microphoneRationale(activity);
+					microphoneRequestTime = android.os.SystemClock.uptimeMillis();
 					androidx.core.app.ActivityCompat.requestPermissions(activity,
 							new String[] {android.Manifest.permission.RECORD_AUDIO}, MICROPHONE_REQUEST);
 				} catch (RuntimeException e) {
@@ -628,10 +722,18 @@ public final class JasperPlatform {
 		});
 	}
 
-	// MainActivity forwards every result; only the microphone's request is ours
+	// MainActivity forwards every result; only the microphone's request is ours. No rationale after a refusal
+	// means Android asks no more, or that the question was dismissed, which leaves it as it was: it asks no
+	// more when there was a rationale before (this was the second refusal) or when no question was shown.
 	public static void onRequestPermissionsResult(Activity activity, int requestCode) {
 		if (requestCode != MICROPHONE_REQUEST) return;
+		final long took = android.os.SystemClock.uptimeMillis() - microphoneRequestTime;
+		final boolean granted = androidx.core.content.ContextCompat.checkSelfPermission(activity, android.Manifest.permission.RECORD_AUDIO)
+				== PackageManager.PERMISSION_GRANTED;
+		final boolean blocked = !granted && !microphoneRationale(activity) && (microphoneRationaleBefore || took < NO_QUESTION_MS);
+		setMicrophoneBlocked(activity, blocked);
 		activity.getPreferences(Context.MODE_PRIVATE).edit().putBoolean(MICROPHONE_ASKED, true).apply();
 		microphoneRequestPending = false;
+		Log.i(TAG, "microphone permission: " + (granted ? "granted" : blocked ? "denied, Android asks no more" : "denied") + " after " + took + " ms");
 	}
 }

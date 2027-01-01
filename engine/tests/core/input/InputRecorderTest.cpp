@@ -6,20 +6,24 @@
 // state hash. Frames are driven as Engine::systemDraw runs them: the scripts due, the latch, the
 // frame counted, the checkpoints after the update.
 
+#include "BackgroundSlots.h"
 #include "Engine.h"
 #include "Input.h"
+#include "JobsTestUtil.h"
 #include "LogCapture.h"
 #include "Scene.h"
 #include "TestSystem.h"
 #include "component/Transform.h"
 #include "device/Device.h"
 #include "input/InputRecorder.h"
+#include "input/InputScheme.h"
 #include "input/InputScriptRunner.h"
 #include "input/StateHash.h"
 #include "io/FileData.h"
 #include "jobs/JobSystem.h"
 #include "script/LuaBinding.h"
 #include "support/AllocationCounter.h"
+#include "support/EngineTestAccess.h"
 
 #include "input/InputActions.h"
 #include "lua.hpp"
@@ -34,15 +38,6 @@
 #include <limits>
 #include <string>
 #include <utility>
-
-namespace jasperengine {
-    // the frame counter Engine::systemDraw advances after the latch
-    struct EngineTestAccess {
-        static void countGameFrame() { Engine::gameFrames++; Engine::totalGameFrames++; Engine::gameFrameCounted = true; }
-        // a frame's start, before its count (the input latch's callbacks run here)
-        static void beginFrame() { Engine::gameFrameCounted = false; }
-    };
-}
 
 namespace InputRecorderTest_cpp {
 
@@ -263,6 +258,24 @@ TEST_F(InputRecorderTest, LookAccelerationReplaysBitForBit){
         EXPECT_EQ(replayed[i].y, live[i].y) << "frame " << i;
     }
     InputActions::unload();
+}
+
+// the replay of a file shows the button icons of the pad that was recorded, not only its name's
+TEST_F(InputRecorderTest, AReplayedPadKeepsItsMaker){
+    std::string error, text;
+    ASSERT_TRUE(InputRecorder::begin(options(), error)) << error;
+    Engine::systemGamepadConnect(0, "Wireless Controller", 0x054c);
+    runFrame();
+    std::shared_ptr<ParsedScript> recorded = stop();
+    ASSERT_TRUE(writeScript(*recorded, text, error)) << error;
+    auto script = std::make_shared<ParsedScript>();
+    ASSERT_TRUE(parseScript(text, *script, error)) << error;
+    Engine::systemGamepadDisconnect(0);
+    Input::resetFrameState();
+    ScriptRunner::start(std::make_shared<ScriptPlayer>(script, PlayerHost(), PlayOptions()));
+    runFrame();
+    EXPECT_EQ(Input::getGamepadName(0), "Wireless Controller");
+    EXPECT_EQ(InputSchemeTracker::familyOfPad(0), GamepadFamily::PlayStation);
 }
 
 TEST_F(InputRecorderTest, ReplayLastsToTheStopFrame){
@@ -807,6 +820,25 @@ TEST_F(InputRecorderTest, SendInputParityEventsGiveTheSameSystemCalls){
     EXPECT_EQ(live, file);
 }
 
+TEST_F(InputRecorderTest, LuaStopSaysThatASessionIsNotKept){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    // (a run without the fix leaves it)
+    std::error_code ec;
+    std::filesystem::remove(FileData::getSystemPath("data://input-recorder-test-not-kept.input.json"), ec);
+    test::TestSystem::get().userDataKept = false;
+    const int status = luaL_dostring(L, R"(
+        assert(InputRecording.start() == true, "start")
+        local path, err = InputRecording.stop("data://input-recorder-test-not-kept.input.json")
+        assert(path == nil and err:find("is not stored", 1, true), tostring(path) .. " " .. tostring(err))
+        assert(File.exists("data://input-recorder-test-not-kept.input.json") == false, "no file")
+    )");
+    test::TestSystem::get().userDataKept = true;
+    EXPECT_EQ(status, LUA_OK) << (status == LUA_OK ? "" : lua_tostring(L, -1));
+    if (status != LUA_OK) lua_pop(L, 1);
+    EXPECT_FALSE(InputRecorder::isRecording());
+}
+
 // InputRecording.stop returns a path a script reads at once: the file is written before stop returns.
 // The Background lane is held so that no job could write it in between (main wrote it on a job: the
 // read in the same chunk found nothing, and test_lua_input_recording read it 10 frames later)
@@ -816,9 +848,8 @@ TEST_F(InputRecorderTest, LuaStopWritesTheFileBeforeItReturns){
     const std::string systemPath = FileData::getSystemPath("data://input-recorder-test-stop.input.json");
     std::error_code ec;
     std::filesystem::remove(systemPath, ec);
-    jobs::BackgroundGate& gate = jobs::system().getGate();
-    gate.setMaxOverride(1);
-    const bool held = gate.tryAcquire(jobs::GateClass::Default);
+    jasperengine::test::OnlyBackgroundSlot slot(testsupport::hangGuardSeconds());
+    const bool held = slot.held();
     const int status = luaL_dostring(L, R"(
         assert(InputRecording.start() == true, "start")
         local path = InputRecording.stop("data://input-recorder-test-stop.input.json")
@@ -830,10 +861,7 @@ TEST_F(InputRecorderTest, LuaStopWritesTheFileBeforeItReturns){
     if (status != LUA_OK) {
         lua_pop(L, 1);
     }
-    if (held) {
-        gate.release(jobs::GateClass::Default);
-    }
-    gate.setMaxOverride(0);
+    slot.release();
     EXPECT_TRUE(held) << "the Background lane was held";
     EXPECT_EQ(error, "");
     std::filesystem::remove(systemPath, ec);

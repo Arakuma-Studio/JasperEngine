@@ -29,6 +29,7 @@ namespace {
 
     struct MicrophoneState {
         bool declared = false;
+        bool voiceProcessing = false;
         // the platform's, or the test's (setBackendForTesting, feedTestSource) until shutdown
         std::unique_ptr<MicrophoneBackend> backend;
         MicrophoneBuffer buffer;
@@ -91,12 +92,14 @@ namespace {
             feed = newFeed;
             fed = 0;
         }
-        void setPermission(MicrophonePermission newPermission) { permission = newPermission; }
+        void setPermission(MicrophonePermission newPermission, bool canAskAgain) {
+            permission = newPermission;
+            refusedOnce = canAskAgain;
+        }
 
         MicrophonePermission getPermission() override { return permission; }
-        void requestPermission() override {
-            if (permission == MicrophonePermission::Undetermined) permission = MicrophonePermission::Granted;
-        }
+        bool needsSettings() override { return permission == MicrophonePermission::Denied && !refusedOnce; }
+        void requestPermission() override { permission = MicrophonePermission::Granted; }
         std::vector<std::string> getDevices() override { return {"Test Source"}; }
 
         MicrophoneOpenResult open(const std::string&, uint32_t sampleRate, MicrophoneBuffer& target, uint32_t& openedRate, std::string&) override {
@@ -143,6 +146,7 @@ namespace {
 
         Microphone::TestFeed feed;
         MicrophonePermission permission = MicrophonePermission::Granted;
+        bool refusedOnce = false;
         MicrophoneBuffer* buffer = nullptr;
         uint32_t rate = 48000;
         AudioClock clock;
@@ -187,9 +191,21 @@ bool Microphone::isDeclared(){
     return microphoneState().declared;
 }
 
+void Microphone::setVoiceProcessing(bool enabled){
+    microphoneState().voiceProcessing = enabled;
+}
+
+bool Microphone::isVoiceProcessing(){
+    return microphoneState().voiceProcessing;
+}
+
 MicrophonePermission Microphone::getPermission(){
     if (!microphoneState().declared) return MicrophonePermission::NotDeclared;
     return microphoneBackend()->getPermission();
+}
+
+bool Microphone::needsSettings(){
+    return microphoneState().declared && microphoneBackend()->needsSettings();
 }
 
 void Microphone::requestPermission(PermissionCallback callback){
@@ -197,7 +213,9 @@ void Microphone::requestPermission(PermissionCallback callback){
     if (callback) mic.permissionCallbacks.push_back(std::move(callback));
     if (!mic.declared) return;
     MicrophoneBackend* platform = microphoneBackend();
-    if (!mic.asking && platform->getPermission() == MicrophonePermission::Undetermined) {
+    if (mic.asking) return;
+    const MicrophonePermission permission = platform->getPermission();
+    if (permission == MicrophonePermission::Undetermined || (permission == MicrophonePermission::Denied && platform->asksAfterDenial())) {
         mic.asking = true;
         platform->requestPermission();
     }
@@ -382,6 +400,7 @@ Microphone::Status Microphone::getStatus(){
     // read without making a platform layer: asking it is the game's call to make
     status.permission = !mic.declared ? MicrophonePermission::NotDeclared
                       : mic.backend ? mic.backend->getPermission() : MicrophonePermission::Undetermined;
+    status.needsSettings = mic.declared && mic.backend && mic.backend->needsSettings();
     status.source = !mic.backend || mic.sampleRate == 0 ? "none" : mic.backend->isRealDevice() ? "device" : "test";
     status.recording = mic.recording;
     status.seconds = getSeconds();
@@ -473,10 +492,10 @@ void Microphone::feedTestSource(const TestFeed& feed){
     mic.backend = std::make_unique<TestMicrophone>(feed);
 }
 
-void Microphone::setTestPermission(MicrophonePermission permission){
+void Microphone::setTestPermission(MicrophonePermission permission, bool refusedOnce){
     MicrophoneState& mic = microphoneState();
     if (!dynamic_cast<TestMicrophone*>(mic.backend.get())) feedTestSource(TestFeed());
-    static_cast<TestMicrophone*>(mic.backend.get())->setPermission(permission);
+    static_cast<TestMicrophone*>(mic.backend.get())->setPermission(permission, refusedOnce);
 }
 
 bool Microphone::isTestSource(){

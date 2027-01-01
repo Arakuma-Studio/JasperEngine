@@ -34,6 +34,7 @@
 #include "Engine.h"
 #include "audio/AudioMixer.h"
 #include "System.h"
+#include "subsystem/AudioSystem.h"
 #include "Input.h"
 #include "input/InputScheme.h"
 #include "input/TextEntry.h"
@@ -44,6 +45,7 @@
 #include "render/SystemRender.h"
 #include "util/StringUtils.h"
 #include "../common/PlatformDefaults.h"
+#include "player/LaunchArgsFile.h"
 #include "player/PlayerLaunch.h"
 #include "device/Device.h"
 
@@ -395,11 +397,12 @@ static jasperengine::android::GamepadSlots gamepads;
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_jaspergameengine_jasperengine_JasperGamepads_inputDevicesNative(JNIEnv* env, jclass, jintArray ids, jobjectArray names,
-                                                                          jbooleanArray controllers) {
+                                                                          jbooleanArray controllers, jintArray vendors) {
     std::vector<jasperengine::android::InputDeviceInfo> devices(env->GetArrayLength(ids));
     for (jsize i = 0; i < static_cast<jsize>(devices.size()); i++) {
         jasperengine::android::InputDeviceInfo& device = devices[i];
         env->GetIntArrayRegion(ids, i, 1, &device.id);
+        env->GetIntArrayRegion(vendors, i, 1, &device.vendor);
         jboolean controller = JNI_FALSE;
         env->GetBooleanArrayRegion(controllers, i, 1, &controller);
         device.controller = controller == JNI_TRUE;
@@ -554,6 +557,18 @@ NativeEngine::NativeEngine(struct android_app *app) {
         std::istringstream words(property);
         for (std::string word; words >> word;) launchArgs.push_back(word);
     }
+    // the arguments a property cannot carry: a file the editor's Build And Run and run_build wrote into this app's own files
+    // folder with run-as, taken once by a Development player (a release player never looks)
+    {
+        std::vector<std::string> fileArgs;
+        std::string problem;
+        if (jasperengine::player::takeLaunchArgs(mInternalDataPath + "/" + jasperengine::player::LAUNCH_ARGS_FILE, fileArgs, problem))
+            launchArgs.insert(launchArgs.end(), fileArgs.begin(), fileArgs.end());
+        else if (!problem.empty())
+            __android_log_print(ANDROID_LOG_ERROR, "JasperEngine", "Launch arguments ignored: %s", problem.c_str());
+    }
+    // without the console's token below
+    std::vector<std::string> engineArgs = jasperengine::player::engineArgs(launchArgs);
 #if JASPERENGINE_REMOTE_CONSOLE
     // the remote console's token: a file the editor's Build And Run wrote into this app's own
     // files folder with run-as (only this app's user can read it; never a system property, which
@@ -582,7 +597,9 @@ NativeEngine::NativeEngine(struct android_app *app) {
     }
 
     // (the project starts in gameLoop, once the UI thread no longer waits for this one)
-    jasperengine::Engine::systemInit(0, nullptr, system, false);
+    std::vector<char*> engineArgv;
+    for (std::string& arg : engineArgs) engineArgv.push_back(arg.data());
+    jasperengine::Engine::systemInit((int)engineArgv.size(), engineArgv.data(), system, false);
 }
 
 NativeEngine::~NativeEngine() {
@@ -677,6 +694,10 @@ void NativeEngine::updateDeviceSignals(){
             jasperengine::Device::reportLowMemory();
         }
     }
+    if (mJniData.platformAudioFocus) {
+        const int focus = env->GetStaticIntField(mJniData.platformClsRef, mJniData.platformAudioFocus);
+        jasperengine::AudioSystem::setFocus((jasperengine::AudioFocus)std::clamp(focus, 0, (int)jasperengine::AudioFocus::Refused));
+    }
 }
 
 bool NativeEngine::refreshDisplayRotation(){
@@ -697,6 +718,14 @@ bool NativeEngine::refreshDisplayRotation(){
         }
     }
     return true;
+}
+
+void NativeEngine::refreshDisplayRate(){
+    if (!mJniData.platformClsRef || !mJniData.platformRefreshRate) return;
+    const float rate = getJniEnv()->GetStaticFloatField(mJniData.platformClsRef, mJniData.platformRefreshRate);
+    if (rate == mRefreshRate) return;
+    mRefreshRate = rate;
+    jasperengine::Engine::systemDisplayRateChanged();
 }
 
 void NativeEngine::updateSafeArea(){
@@ -834,8 +863,10 @@ void NativeEngine::gameLoop() {
         // the commands sent until now are read: the UI thread goes on while the project starts
         if (!mProjectStart.started()) {
             if (isAnimating()) {
+                jasperengine::android::setProjectStarting(true);
                 mProjectStart.start([] { jasperengine::Engine::systemStartProject(); },
                                     [this](int32_t cmd) { handleEngineCommand(cmd); });
+                jasperengine::android::setProjectStarting(false);
             }
             // (what came meanwhile is read before the first frame: the window may be gone)
             continue;
@@ -1000,6 +1031,8 @@ void NativeEngine::setupPlatformJNI(JNIEnv* env){
     mJniData.platformHapticFeedback = withActivity("hapticFeedback", "I)Z");
     mJniData.platformGetScreenDpi = withActivity("getScreenDpi", ")I");
     mJniData.platformGetRefreshRate = withActivity("getRefreshRate", ")F");
+    mJniData.platformGetRefreshRates = withActivity("getRefreshRates", ")[F");
+    mJniData.platformSetPreferredRefreshRate = withActivity("setPreferredRefreshRate", "F)V");
     mJniData.platformIsNaturalPortrait = withActivity("isNaturalPortrait", ")Z");
     mJniData.platformSetOrientationPolicy = withActivity("setOrientationPolicy", "I)V");
 
@@ -1023,6 +1056,12 @@ void NativeEngine::setupPlatformJNI(JNIEnv* env){
         env->ExceptionClear();
         mJniData.platformSafeAreaInfo = NULL;
     }
+    mJniData.platformRequestAudioFocus = withActivity("requestAudioFocus", "I)V");
+    mJniData.platformAudioFocus = env->GetStaticFieldID(mJniData.platformClsRef, "audioFocus", "I");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        mJniData.platformAudioFocus = NULL;
+    }
     mJniData.platformThermalState = env->GetStaticFieldID(mJniData.platformClsRef, "thermalState", "I");
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
@@ -1032,6 +1071,11 @@ void NativeEngine::setupPlatformJNI(JNIEnv* env){
     if (env->ExceptionCheck()) {
         env->ExceptionClear();
         mJniData.platformTrimMemoryCount = NULL;
+    }
+    mJniData.platformRefreshRate = env->GetStaticFieldID(mJniData.platformClsRef, "refreshRate", "F");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        mJniData.platformRefreshRate = NULL;
     }
     mJniData.platformGetThermalState = withActivity("getThermalState", ")I");
 
@@ -1130,6 +1174,9 @@ bool NativeEngine::initSurface() {
     EGLint stencilSize = 0;
     eglGetConfigAttrib(mEglDisplay, mEglConfig, EGL_STENCIL_SIZE, &stencilSize);
     jasperengine::SystemRender::setSwapchainStencil(stencilSize > 0);
+    EGLint depthSize = 0;
+    if (eglGetConfigAttrib(mEglDisplay, mEglConfig, EGL_DEPTH_SIZE, &depthSize))
+        jasperengine::SystemRender::setSwapchainDepthBits(depthSize);
 
     // create EGL surface
     mEglSurface = eglCreateWindowSurface(mEglDisplay, mEglConfig, mApp->window, NULL);
@@ -1401,6 +1448,8 @@ void NativeEngine::doFrame() {
     // event comes at the start of this frame's update). During a quarter turn that waits for its
     // surface size Screen holds them for that size (Engine::isOrientationPending)
     updateSafeArea();
+
+    refreshDisplayRate();
 
     // the thermal state and memory warnings since the last frame (spec S56)
     updateDeviceSignals();

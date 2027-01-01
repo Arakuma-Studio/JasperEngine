@@ -3,6 +3,7 @@
 #include "Dictionary.h"
 #include "Header.h"
 #include "ID.h"
+#include "ObserverPtr.h"
 #include "ScriptInterface.h"
 
 namespace Rml {
@@ -96,8 +97,9 @@ public:
 protected:
 	Dictionary parameters;
 
-	Element* target_element = nullptr;
-	Element* current_element = nullptr;
+	// Fork (FX-EVENT): watched, what destroys them may not wait for the end of the event (their context goes, too).
+	ObserverPtr<Element> target_element;
+	ObserverPtr<Element> current_element;
 
 private:
 	/// Project the mouse coordinates to the current element to enable

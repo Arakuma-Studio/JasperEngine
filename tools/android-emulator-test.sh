@@ -18,17 +18,23 @@
 #                       (default 20)
 #   --expect-native-crash require our report and the OS tombstone; a deliberate crash passes
 #                       (implies --no-ready: the fixture may crash before its ready line)
+#   --expect-anr        ANR reports (docs/crash-diagnostics.md): launch with debug.jasperengine.scene=anr
+#                       (tools/test-projects/crash-diagnostics stalls its thread) and make Android report
+#                       an ANR, twice: one the game recovers from, one the system ends it for. Two more
+#                       launches must find both stored once and give each to the game's hook once
+#                       (below API 30: none is stored). A run of its own, without the other checks
 #   --two-finger-tap    TAP_AFTER seconds (--tap-after, default 10) after the launch, two fingers
 #                       touch the screen together and lift (tools/android-two-finger-tap.sh)
 #   --tap-after SECONDS when --two-finger-tap taps, or --gamepad plugs in
 #   --gamepad           TAP_AFTER seconds after the launch, and not before the ready line, three controllers
 #                       are plugged in one after the other, each moves every stick, trigger and d-pad
 #                       direction and is unplugged with a button held (tools/android-gamepad.sh)
-#   --relaunch          once the expected lines are in, change the font scale: Android relaunches
-#                       the activity in the same process (the manifest does not handle fontScale),
-#                       and the engine starts again in it. The run then needs a new view (the
+#   --relaunch          once the expected lines are in, turn on bold text: Android relaunches
+#                       the activity in the same process (the manifest does not handle
+#                       font_weight_adjustment, it does handle fontScale), and the engine starts
+#                       again in it. The run then needs a new view (the
 #                       engine's 'Graphics:' line), the process still running and no crash; the
-#                       font scale is restored after. The screenshot is the one before it: the
+#                       setting is restored after. The screenshot is the one before it: the
 #                       relaunched scene is still loading after the new view.
 #   --rotation-check    CppCube only: after any task relaunches, turn to both landscapes and
 #                       back to portrait. Each turn needs Android, the engine and the running
@@ -148,7 +154,7 @@
 # The emulator is headless (-no-window) and renders on the CPU: EMULATOR_GPU (default
 # swangle_indirect: ANGLE on SwiftShader Vulkan, GLES 3.1, the goldens' renderer) is passed to
 # -gpu; swiftshader_indirect is the older GLES 3.0 translator (docs/testing.md, "The emulator's
-# GPU"). The AVD starts from a wiped userdata each run and stops at the end. The APK needs the x86_64 ABI (tools/build.sh android builds
+# GPU"). EMULATOR_VSYNC is the screen's refresh rate (default 60 Hz). The AVD starts from a wiped userdata each run and stops at the end. The APK needs the x86_64 ABI (tools/build.sh android builds
 # every ABI; ANDROID_ABIS=x86_64 only that one). The app is launched with its LAUNCHER intent;
 # the package comes from the APK (aapt2).
 #
@@ -188,7 +194,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
-    sed -n '2,150p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,155p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit 2
 }
 
@@ -225,6 +231,7 @@ GOLDEN=""
 SHADERS_SHIPPED=0
 ORDERED=0
 EXPECT_NATIVE_CRASH=0
+EXPECT_ANR=0
 READY=1
 TIMEOUT=120
 SECONDS_TO_RUN=20
@@ -261,6 +268,7 @@ while [[ $# -gt 0 ]]; do
             shift 2 ;;
         --ordered) ORDERED=1; shift ;;
         --expect-native-crash) EXPECT_NATIVE_CRASH=1; READY=0; shift ;;
+        --expect-anr) EXPECT_ANR=1; READY=0; shift ;;
         --no-ready) READY=0; shift ;;
         --forbid) FORBIDS+=("$2"); shift 2 ;;
         --timeout) TIMEOUT="$2"; shift 2 ;;
@@ -411,9 +419,9 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
     -e APK="$APK_IN" -e BUNDLETOOL="$BUNDLETOOL_IN" -e OUT="/src/$OUT" -e ORDERED="$ORDERED" -e TIMEOUT="$TIMEOUT" -e SECONDS_TO_RUN="$SECONDS_TO_RUN" \
     -e TWO_FINGER_TAP="$TWO_FINGER_TAP" -e TAP_AFTER="$TAP_AFTER" -e GAMEPAD="$GAMEPAD" -e RELAUNCH="$RELAUNCH" -e TASK_RELAUNCH="$TASK_RELAUNCH" -e TASK_RELAUNCH_AFTER="$TASK_RELAUNCH_AFTER" -e TASK_RELAUNCH_AT="$TASK_RELAUNCH_AT" -e PLAIN_START="$PLAIN_START" -e NOTIFY_LEAVE="$NOTIFY_LEAVE" -e VIEW_LOSS="$VIEW_LOSS" -e READY="$READY" -e LOCALE_CHANGE="$LOCALE_CHANGE" \
     -e ROTATION_CHECK="$ROTATION_CHECK" -e IME_AFTER="$IME_AFTER" -e IME_EDITOR_INFO="$IME_EDITOR_INFO" \
-    -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e KILL_AFTER="$KILL_AFTER" -e QUIT_RELAUNCH="$QUIT_RELAUNCH" -e QUIT_AT="$QUIT_AT" -e PROCESS_STAYS="$PROCESS_STAYS" \
+    -e EXPECT_NATIVE_CRASH="$EXPECT_NATIVE_CRASH" -e EXPECT_ANR="$EXPECT_ANR" -e KILL_AFTER="$KILL_AFTER" -e QUIT_RELAUNCH="$QUIT_RELAUNCH" -e QUIT_AT="$QUIT_AT" -e PROCESS_STAYS="$PROCESS_STAYS" \
     -e SCENES="${SCENES[*]+"${SCENES[*]}"}" -e SETPROPS="$SETPROP_LINES" -e PUSHES="$PUSH_LINES" -e SCREENSHOT_ON_PRESENT="$([[ -n "$GOLDEN" ]] || (( SHADERS_SHIPPED )) && echo 1 || echo 0)" \
-    -e GPU="${EMULATOR_GPU:-swangle_indirect}" \
+    -e GPU="${EMULATOR_GPU:-swangle_indirect}" -e VSYNC="${EMULATOR_VSYNC:-60}" \
     -e BOOT_TIMEOUT="${EMULATOR_BOOT_TIMEOUT:-600}" -e MEMORY="${EMULATOR_MEMORY:-3072}" -e CORES="${EMULATOR_CORES:-4}" \
     --tmpfs "/avd:rw,exec,size=${EMULATOR_TMPFS_GB:-10}g,mode=1777" \
     "$IMAGE_ID" bash -euo pipefail -c '
@@ -426,7 +434,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
         echo no | avdmanager --silent create avd --force -n jasper -k "$IMAGE" -d pixel_6 >/dev/null
         log "booting $IMAGE (-gpu $GPU)"
         emulator -avd jasper -no-window -no-audio -no-boot-anim -no-snapshot -wipe-data \
-            -gpu "$GPU" -accel on -memory "$MEMORY" -cores "$CORES" -no-metrics \
+            -gpu "$GPU" -vsync-rate "$VSYNC" -accel on -memory "$MEMORY" -cores "$CORES" -no-metrics \
             > "$OUT/emulator.log" 2>&1 &
         EMULATOR_PID=$!
         cleanup() {
@@ -1165,8 +1173,8 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             if [[ "$RELAUNCH" == 1 && -z "$crashes" ]]; then
                 views="$(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true)"
                 pid="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
-                log "relaunching the activity in the same process (font scale 1.15)"
-                adb shell settings put system font_scale 1.15
+                log "relaunching the activity in the same process (bold text)"
+                adb shell settings put secure font_weight_adjustment 300
                 start=$SECONDS
                 while true; do
                     sleep 2
@@ -1179,7 +1187,7 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
                 done
                 # frames of the new instance before the checks
                 [[ -z "$crashes" ]] && sleep 10
-                adb shell settings put system font_scale 1.0
+                adb shell settings put secure font_weight_adjustment 0
                 after="$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")"
                 if (( $(grep -c "I/JasperEngine: Graphics:" "$DIR/logcat.txt" || true) <= views )); then
                     relaunched="MISSING      a new view after the relaunch (I/JasperEngine: Graphics:)"
@@ -1342,8 +1350,108 @@ docker run --rm ${TTY_FLAGS[@]+"${TTY_FLAGS[@]}"} \
             return $result
         }
 
+        # --expect-anr: three launches. Each start records how the one before ended, so exit-records.txt says when
+        # a start has read the records of the system
+        anr_check() {
+            result=0
+            : > "$OUT/result.txt"
+            verdict() { echo "$1" >> "$OUT/result.txt"; [[ "$1" == found* ]] || result=1; }
+            # until a command succeeds, at most $1 seconds
+            await() {
+                local start=$SECONDS limit="$1"; shift
+                until "$@"; do (( SECONDS - start < limit )) || return 1; sleep 1; done
+            }
+            in_log() { adb logcat -d -v tag | grep -F -- "$1" > /dev/null; }
+            files() { adb shell "run-as $PACKAGE sh -c \"$1\"" 2>/dev/null | tr -d "\r"; }
+            records() { files "cat files/crash/exit-records.txt" | grep -c . || true; }
+            more_records() { (( $(records) > $1 )); }
+            ended() { [[ -z "$(adb shell pidof "$PACKAGE" 2>/dev/null | tr -d "\r")" ]]; }
+            launch() {
+                adb logcat -c
+                adb shell setprop debug.jasperengine.scene "$1"
+                adb shell am start -n "$activity" > /dev/null 2>&1
+            }
+            api="$(adb shell getprop ro.build.version.sdk | tr -d "\r")"
+            activity="$(adb shell cmd package resolve-activity --brief -c android.intent.category.LAUNCHER "$PACKAGE" | tail -1 | tr -d "\r")"
+            adb logcat -G 16M
+
+            # two ANRs: with a dialog that nobody answers the game recovers and is stopped later, then the system may
+            # show none and ends the game itself. The start that follows each stores it, and the hook gets it then or,
+            # when the game stalls first, at the next one: once in all, and not at the fourth
+            hooks=""
+            not_responding="ANR in $PACKAGE"
+            # (older systems name the window, before or without an ANR of the app)
+            (( api < 30 )) && not_responding="Application is not responding: AppWindowToken"
+            for launch in 1 2 3 4; do
+                before="$(records)"
+                mode=run
+                (( launch <= 2 )) && mode=anr
+                adb shell settings put global hide_error_dialogs $(( launch == 2 ))
+                log "launch $launch: $mode (API $api)"
+                launch $mode
+                if [[ $mode == anr ]]; then
+                    await "$TIMEOUT" in_log "the game thread stalls now" || verdict "MISSING      launch $launch: the stall of the fixture"
+                    # leave and return: the UI thread waits for the stalled game in an activity callback, so the game in
+                    # front has no window, and a key with no window to go to for 5 s is an ANR (a touch would be dropped)
+                    adb shell input keyevent KEYCODE_HOME
+                    sleep 1
+                    adb shell am start -n "$activity" > /dev/null 2>&1 &
+                    sleep 2
+                    for key in 1 2 3; do adb shell input keyevent KEYCODE_SPACE > /dev/null 2>&1 & sleep 1; done
+                    if await 60 in_log "$not_responding"; then verdict "found        launch $launch: the ANR of the system"; else verdict "MISSING      launch $launch: the ANR of the system"; fi
+                    # the first: until the game draws again, and says so to the system
+                    if (( launch == 1 )); then await 60 in_log "Engine presented:" || true; sleep 3; else await 45 ended || true; fi
+                else
+                    await "$TIMEOUT" in_log "crash diagnostics: running" || verdict "MISSING      launch $launch: the game running"
+                fi
+                if (( api < 30 )); then sleep 10; elif (( launch > 1 )); then
+                    await 60 more_records "$before" || verdict "MISSING      launch $launch: the exit records read"
+                fi
+                sleep 2
+                adb logcat -d -v threadtime > "$OUT/logcat-launch$launch.txt"
+                adb exec-out screencap -p > "$OUT/launch$launch.png" 2> /dev/null || true
+                files "ls -l files/crash files/crash/reports files/crash/reports/*-anr" > "$OUT/reports-launch$launch.txt"
+                stored="$(files "ls files/crash/reports" | grep -c -e "-anr$" || true)"
+                hooked="$(sed -nE "s/.*hook got anr ([^ :]+):.*/\1/p" "$OUT/logcat-launch$launch.txt" | tr "\n" " ")"
+                hooks+="$hooked"
+                case "$(( api >= 30 ))$launch" in 12) want=1 ;; 13 | 14) want=2 ;; *) want=0 ;; esac
+                if (( stored == want )) && [[ $launch != 4 || -z "$hooked" ]]; then
+                    verdict "found        launch $launch: $stored ANR report(s) stored; to the hook: ${hooked:-none}"
+                else
+                    verdict "MISSING      launch $launch: $stored ANR report(s) stored (want $want); to the hook: ${hooked:-none}"
+                fi
+                adb shell am force-stop "$PACKAGE"
+            done
+            adb shell dumpsys activity exit-info "$PACKAGE" > "$OUT/exit-info.txt" 2>&1 || true
+            given="$(echo $hooks | tr " " "\n" | grep . | sort || true)"
+            in_reports="$(files "ls files/crash/reports" | grep -e "-anr$" | sort || true)"
+            if [[ "$given" == "$in_reports" ]]; then verdict "found        each report given to the hook once"; else verdict "MISSING      each report given to the hook once (got: $hooks)"; fi
+            if (( api >= 30 )); then
+                files "cat files/crash/exit-records.txt" > "$OUT/exit-records.txt"
+                number=0
+                for folder in $(files "ls files/crash/reports" | grep -e "-anr$"); do
+                    number=$((number + 1))
+                    files "cat files/crash/reports/$folder/anr.txt" > "$OUT/anr$number.txt"
+                    files "cat files/crash/reports/$folder/anr-trace.txt" > "$OUT/anr$number-trace.txt"
+                    reason=USER_REQUESTED
+                    (( number == 2 )) && reason=ANR
+                    if grep -q "^exit_reason: $reason$" "$OUT/anr$number.txt" && grep -qE "^callback: (on[A-Z]|surface)" "$OUT/anr$number.txt" &&
+                       grep -q "^\"main\" prio=" "$OUT/anr$number-trace.txt"; then
+                        verdict "found        report $number: $reason, $(grep "^callback: " "$OUT/anr$number.txt"), the main thread in its trace"
+                    else
+                        verdict "MISSING      report $number: exit_reason $reason, a callback, the main thread in its trace"
+                    fi
+                done
+            fi
+            if (( result )); then echo FAIL >> "$OUT/result.txt"; else echo PASS >> "$OUT/result.txt"; fi
+            sed "s/^/android-emulator-test: /" "$OUT/result.txt"
+            return $result
+        }
+
         failed=0
-        if [[ -z "$SCENES" ]]; then
+        if [[ "$EXPECT_ANR" == 1 ]]; then
+            anr_check || failed=1
+        elif [[ -z "$SCENES" ]]; then
             SCENE="" DIR="$OUT" SHOT=screen.png
             run || failed=1
         else

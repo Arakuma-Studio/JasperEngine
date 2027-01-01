@@ -4,12 +4,14 @@
 #include "DeviceRecords.h"
 
 #include "io/AtomicFile.h"
+#include "io/ScopedFileLock.h"
 #include "util/FileUtils.h"
 #include "util/SafeWrite.h"
 #include "yaml-cpp/yaml.h"
 
 #include <fstream>
 #include <iterator>
+#include <mutex>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -20,6 +22,10 @@ namespace fs = std::filesystem;
 
 fs::path DeviceRecords::file(const fs::path& internalDir) {
     return internalDir / "user" / "devices.yaml";
+}
+
+fs::path DeviceRecords::lockFile(const fs::path& internalDir) {
+    return internalDir / "user" / "devices.yaml.lock";
 }
 
 DeviceRecords DeviceRecords::load(const fs::path& internalDir, std::string* warning) {
@@ -39,6 +45,11 @@ DeviceRecords DeviceRecords::load(const fs::path& internalDir, std::string* warn
         }
         if (root["selected"] && root["selected"].IsMap())
             for (const auto& kv : root["selected"]) records.selected[kv.first.as<std::string>()] = kv.second.as<std::string>();
+        if (const YAML::Node gpu = root["lastGpu"]; gpu && gpu.IsMap()) {
+            records.lastGpu.device = gpu["device"].as<std::string>("");
+            records.lastGpu.name = gpu["name"].as<std::string>("");
+            records.lastGpu.tier = gpu["tier"].as<std::string>("");
+        }
         if (root["devices"] && root["devices"].IsMap()) {
             for (const auto& kv : root["devices"]) {
                 const YAML::Node& node = kv.second;
@@ -78,6 +89,13 @@ bool DeviceRecords::save(const fs::path& internalDir, std::string& error) const 
     out << YAML::Key << "selected" << YAML::Value << YAML::BeginMap;
     for (const auto& [platform, id] : selected) out << YAML::Key << platform << YAML::Value << id;
     out << YAML::EndMap;
+    if (!lastGpu.name.empty()) {
+        out << YAML::Key << "lastGpu" << YAML::Value << YAML::BeginMap;
+        out << YAML::Key << "device" << YAML::Value << lastGpu.device;
+        out << YAML::Key << "name" << YAML::Value << lastGpu.name;
+        out << YAML::Key << "tier" << YAML::Value << lastGpu.tier;
+        out << YAML::EndMap;
+    }
     out << YAML::Key << "devices" << YAML::Value << YAML::BeginMap;
     for (const auto& [id, record] : devices) {
         out << YAML::Key << id << YAML::Value << YAML::BeginMap;
@@ -113,6 +131,16 @@ bool DeviceRecords::save(const fs::path& internalDir, std::string& error) const 
         return false;
     }
     return true;
+}
+
+bool DeviceRecords::update(const fs::path& internalDir, const std::function<void(DeviceRecords&)>& change, std::string& error) {
+    static std::mutex mutex;
+    std::lock_guard<std::mutex> lock(mutex);
+    // (a file system without locks has the mutex alone)
+    const io::ScopedFileLock processes(lockFile(internalDir));
+    DeviceRecords records = load(internalDir);
+    change(records);
+    return records.save(internalDir, error);
 }
 
 const DeviceRecord* DeviceRecords::find(const std::string& deviceId) const {

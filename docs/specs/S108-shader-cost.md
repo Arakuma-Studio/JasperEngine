@@ -1,9 +1,10 @@
 # S108 — Shader Cost: Mali Offline Compiler in the editor, and the sRGB fix it found
 
-**Status:** proposal, nothing implemented. Owner decisions so far: every phase is in this spec, the
-engine shader fix (Part A) is part of it, the target GPUs have defaults that a developer can
-change (R14-R19), each user installs malioc themselves, and the editor makes that as easy as it can,
-for a person and for an agent (R20, R24, R56-R60). There is no Mali phone to test on (AC24).
+**Status:** Parts A, B and C are implemented (section 10 has what they leave to later PRs), the rest is
+a proposal. Owner decisions so far: every phase is in this spec, the engine shader fix (Part A) is part
+of it, the target GPUs have defaults that a developer can change (R14-R19), each user installs malioc
+themselves, and the editor makes that as easy as it can, for a person and for an agent (R20, R24,
+R56-R60). There is no Mali phone to test on (AC24).
 
 Labels: **[V]** measured or read in the code on 2026-12-30 (`main` at 8b5bb63f8a, malioc 2026.7),
 **[I]** inferred, to confirm while implementing.
@@ -130,8 +131,10 @@ The unlit path decodes the texture to linear, multiplies by a tint and encodes b
 `pow(pow(t, 2.2) * c, 1/2.2)`. That is `t * pow(c, 1/2.2)`: three `pow` a fragment instead of six,
 and none when the tint is only a uniform.
 
-- **R1** `includes/srgb.glsl` gets `tintToSRGB(vec4 srgbTexel, vec4 linearTint)`, returning
-  `vec4(texel.rgb * linearTosRGB(tint.rgb), texel.a * tint.a)`.
+- **R1** A new `includes/srgb_tint.glsl` has `tintToSRGB(vec4 srgbTexel, vec4 linearTint)`, returning
+  `vec4(texel.rgb * linearTosRGB(tint.rgb), texel.a * tint.a)`. Only the variants of R2 include it: in
+  `includes/srgb.glsl` it would change the preprocessed text of every shader, which `ShaderZeroCost`
+  holds fixed.
 - **R2** These draws use it when **nothing reads or changes the linear colour in between**:
 
   | File | Condition |
@@ -140,15 +143,17 @@ and none when the tint is only a uniform.
   | `ui.frag` | `HAS_TEXTURE`, without a font atlas, `HAS_FOG`, `USE_POST_COLOR` |
   | `lines.frag`, `points.frag` | `HAS_TEXTURE`, without `USE_POST_COLOR` |
 
-  `mesh.frag` states its condition once, as `UNLIT_ENCODED_TINT`. Alpha Clip, LOD fade and vertex
-  color tint keep working: they read only the alpha or belong to the tint.
+  Each file states its condition once, as `UNLIT_ENCODED_TINT`; in `mesh.frag` after
+  `includes/pbr.glsl`, which defines `LIT_STOCHASTIC`. Alpha Clip, LOD fade and vertex color tint keep
+  working: they read only the alpha or belong to the tint.
 - **R3** Every other variant compiles to **the same text as before**, byte for byte.
-- **R4** Project forks are untouched. `getBaseColor()` keeps its meaning, so an older forked
-  `mesh.frag` with the engine's new includes draws as it did.
+- **R4** Project forks are untouched, and so is every existing include. `getBaseColor()` keeps its
+  meaning, so an older forked `mesh.frag` with the engine's new includes draws as it did.
 - **R5** The picture changes by at most 1/255 per channel, for tints from 0 to 1 and above 1.
-- **R6** It applies on all five backends. Nothing is Mali-specific.
+- **R6** It applies on all five backends. Nothing is Mali-specific. The editor's compiled-shader cache
+  gets a new version, or an existing install would keep the old programs.
 
-A prototype on a copy of the shader library gave these numbers [V] (limiting unit's cycles):
+The final code measures [V] (limiting unit's cycles, "total"):
 
 | Variant | G52 | G57 | G615 | Immortalis-G925 |
 |---|---|---|---|---|
@@ -156,12 +161,13 @@ A prototype on a copy of the shader library gave these numbers [V] (limiting uni
 | Sprite, Alpha Clip | 1.58 → 1.04 | 1.50 → 0.75 | 0.75 → 0.38 | 0.75 → 0.38 |
 | Unlit texture, no vertex color | 1.46 → 0.50 | 1.50 → 0.25 | 0.75 → 0.12 | 0.75 → 0.12 |
 | UI image | 1.58 → 0.92 | 1.50 → 0.75 | 0.75 → 0.38 | 0.75 → 0.38 |
-| Textured line | 0.88 → 0.83 | 1.50 → 0.75 | 0.75 → 0.38 | 0.75 → 0.38 |
+| Textured line (a ribbon) | 1.46 → 0.79 | 1.50 → 0.75 | 0.75 → 0.38 | 0.75 → 0.38 |
 | Textured point | 2.13 → 1.54 | 1.75 → 1.09 | 0.88 → 0.50 | 0.88 → 0.50 |
 
-- Sprite with fog, with 2D lights, with post color, UI text and untextured draws came out identical.
+- 159 other variants (each exclusion of R2 alone and in pairs, untextured, UI text, lit) came out byte
+  for byte identical in GLSL ES.
 - A numeric simulation (tints 0 to 1, every 8-bit texel) differed in 0.001% of values, by 1/255.
-  It has not been rendered, and no phone has been timed.
+  AC2 renders it. No phone has been timed.
 - Rejected: `mediump` alone gave nothing on G57 and was worse on G52 (1.46 → 1.70). Encoding the tint
   per vertex is cheaper still, but changes gradients by up to 72/255.
 
@@ -247,7 +253,7 @@ A prototype on a copy of the shader library gave these numbers [V] (limiting uni
 - **R18 A core malioc no longer has** stays in the project, marked "not supported by malioc
   <version>", and is reported as skipped. If it is the main one, the call fails and says how to
   change it. Without malioc installed, the list can still be edited.
-- **R19 Overrides that do not touch the project.** `analyze_shader`'s `gpus`, the CLI's `--gpus`, and
+- **R19 Overrides that do not touch the project.** `analyze_shader`'s `gpus` (its first is the main GPU), the CLI's `--gpus`, and
   the GPU selector of the Shader Cost window (remembered per user).
 
 ### Part D — Seeing the cost (phase 1)
@@ -268,10 +274,15 @@ A prototype on a copy of the shader library gave these numbers [V] (limiting uni
   | `shader` | Fork path, `library:<name>`, or a built-in spec such as `mesh:Ult,Uv1` |
   | `entity`, `submesh` | The variants this object draws |
   | `scene` | With no shader or entity: every shader the scene uses, most expensive first |
-  | `gpus` | Default: the project's |
+  | `gpus` | Default: the project's. The first decides the device tier |
   | `limit` | Rows returned (default 10) |
   | `compare_to`, `view`, `tolerance` | Phase 2, R28 |
 
+  - The variants are those a phone of the main GPU's device tier draws, never the ones of this computer's
+    tier: the engine's own rules run for Android at the tier `gpu_tiers.json` and the project's settings give that
+    GPU. A tier simulated in Play wins. The answer and the Inspector's tooltip say the tier; the tooltip
+    and the Shader Cost window also name the other GPUs that have another. The answer does not: agents measured
+    those GPUs on their own from `device_tier` alone.
   - The text gives the main GPU's cost, the limiting unit and the biggest finding.
     `structuredContent` has the numbers of R9 and a `snapshot` id (R27).
   - `next` names the single best step: fork a built-in, fix the limiting unit, or stop because the
@@ -352,14 +363,28 @@ it from Arm; the editor does everything around that.
   - `scene`: the Game camera with the object's real textures, at a paused frame.
   - The worst view decides, never the average. The random seed changes per run and is reported, so a
     rewrite cannot be tuned to known views.
-- **R31 "Looks the same".** Calibrated in phase 2 on engine scenes; starting values:
+- **R31 "Looks the same".** Calibrated on engine scenes (below):
 
   | Tolerance | Passes when |
   |---|---|
   | `identical` | Largest channel difference ≤ 1/255, or ≤ the measured noise |
-  | `similar` | Mean FLIP ≤ max(0.01, 2x noise), with limits on the 99th percentile and the peak |
+  | `similar` | FLIP: mean ≤ 0.05, 99th percentile ≤ 0.10 and peak ≤ 0.20, each or ≤ 2x its noise |
 
   NaN or infinity always fails. A peak limit exists because a mean hides a small broken area.
+
+  How the `similar` limits were set: the default material of five fixture scenes (`lighting/room`,
+  `lighting/bench`, `atmosphere`, `pbr-extended-export` Lobes, `physics-placement` Room) was forked
+  and changed at its output, then compared in `scene` and in `preview` (not every change in every
+  scene). The range over the worst views:
+
+  | Change | Mean | 99th percentile | Peak |
+  |---|---|---|---|
+  | Not seen: 1% darker, gamma 1.01, 7 bits, dither of 1.5/255 | ≤ 0.046 | ≤ 0.080 | ≤ 0.114 |
+  | Seen: 5% darker | ≥ 0.022 | ≥ 0.122 | ≥ 0.140 |
+  | Seen: gamma 1.1, 4 bits per channel | ≥ 0.046 | ≥ 0.130 | ≥ 0.157 |
+  | Seen: a hole in 0.25% of the pixels | ≥ 0.001 | ≥ 0.000 | ≥ 0.840 |
+
+  Which changes a person sees is a judgement, not a study with people. Only the peak finds the hole.
 - **R32 Not worse elsewhere.** Every GPU of the project is measured. Worse means a cost over 1%
   higher, new spill, or lower occupancy.
 - **R33 Precision guard.** A desktop GPU runs `mediump` as 32-bit [I], so a precision cut can look
@@ -567,7 +592,7 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 | 2 | Parts B and C: malioc, results, target GPUs, settings UI | nothing |
 | 3 | Part D: `analyze_shader`, Inspector, guide, evals | 2 |
 | 4 | Part E: compare, precision guard, verdict | 3 |
-| 5 | Part F: coverage and the Shader Cost window | 3 |
+| 5 | Part F: coverage and the Shader Cost window, with R35 | 3, 4 |
 | 6 | Part G: budgets, baseline, builds | 5 |
 | 7 | Part H: devices | 4 |
 | 8 | Part I: audit document and issues | 5 |
@@ -599,12 +624,86 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 
 ## 10. Deviations
 
-- **R15, R16, R46:** Project Settings has no cycle limits and no "Add From Device" until the PRs that make
-  them work, and the project file has no keys for the limits yet.
 - **R15:** a list set to exactly the defaults is stored as no key, so the project keeps following them.
 - **R21, R56:** a tooltip cannot be clicked, so the setup opens from an entry of the shader picker's list,
   "Set Up Shader Cost...", that shows only while malioc is missing. Its tooltip says what it enables.
-- **R22:** until the snapshots and comparisons of R27 and R28 exist, `analyze_shader` returns no `snapshot` and
-  has no `compare_to`, `view` or `tolerance`.
 - **R22:** every analysis is a job from the start. The call answers with its result when it ends within 50
   seconds, else with the job.
+- **R22:** the tier is a phone's by its GPU's name: its memory, which the engine also reads when it does not know a
+  GPU, is unknown, so such a GPU counts as Medium. Voxel chunks, and Visual Effects whose Render Mode is Auto on a
+  Low tier, are listed as this computer makes them, and the answer says so.
+- **R22, R37:** the frame counted is the editor's own, at its resolution and with its passes. Its counts go to the
+  phone's variant of the same submesh, component or pass; they are not scaled by the tier's render scale, which the
+  answer names. A pass only the editor draws is left out and named, one only the phone draws is unknown.
+- **R22, R34:** a tool of its own, `restore_shader`, puts a snapshot back: `analyze_shader` stays read-only, and
+  an edit that is no undo step of the editor has no other way back.
+- **R27:** only the project's shaders get a snapshot: `engine` names the others' source. An analysis keeps the
+  ones of the shaders it returns. The same sources have one id, and measuring them again makes them the newest.
+- **R28:** `view` defaults to `preview` for a mesh shader and to `scene` for the others, which have no sphere or
+  quad. A UI effect compares with `none` only. A shader drawn as more than 8 variants is compared by GameObject.
+- **R29:** `scene` draws the older version under the shader's own name for some frames. Only drawing sees it
+  (`ShaderManifests::DrawnScope`): shader lists, exports, `check_shader` and the Inspector read the files. The
+  Project window starts no thumbnail meanwhile: it would keep the older version's on disk. Shader time stands still
+  in the whole editor for those frames.
+- **R30:** when the preview draws another variant than the one measured, the verdict is at most `review`. A view
+  that shows nothing of the shader ends the comparison: two empty pictures are always the same.
+- **R31:** `scene` draws into 8 bits, as the game does, so a NaN is seen in `preview` only.
+- **R33:** the rounding is bit maths written into the SPIR-V, not `OpQuantizeToF16`: SPIRV-Cross translates that
+  one to `packHalf2x16`, which GLSL 4.1 does not have, and does not translate it for HLSL. A small draw with a
+  known answer checks it on the editor's own GPU before a comparison believes it. With any reduced precision in
+  the new version both versions are drawn at 16 bits and compared with each other.
+- **R37:** the counts come from a second draw of the frame's recorded draws, each with the variant of its
+  own shader that writes 1 in place of its colour, not from a flat colour: `discard`, moved vertices, depth,
+  stencil and scissor are those of the real draw. The target is 32-bit float (16-bit where a device cannot
+  blend 32), read back in passes of four shaders, so no overdraw saturates it.
+- **R37:** a frame takes a few editor frames: its counting variants are compiled first, and shaders that do not
+  fit in one frame's uniform buffer are counted in the next.
+- **R38:** a scene that is still loading after 20 seconds is counted as it is: a shader that frame did not draw
+  is unknown, not zero, and the answer says so.
+- **R39:** the cost is the fragment shader's. Vertex work is not in the priority, as its count is not in the
+  frame's pixels.
+- **R40:** the project scope lists every open scene's shaders and the project's own, by cycles: scenes that
+  are not open are not loaded for it.
+- **R42:** a scene without a camera draws no world. When its frame has nothing to count, only
+  `max_shader_cycles` holds for it, unless no scene checked has a camera: then `max_frame_cycles` cannot be checked.
+- **R42:** what the frame cannot count and the shaders no list has are said as incomplete beside a met limit,
+  and do not fail it. A shader that could not be measured does: its limit cannot be checked.
+- **R43, R44, R45:** the command line's `check` and `build` have no graphics device, so with them
+  `max_frame_cycles` cannot be checked, which is an error (`check` names `check_render_budgets`) or the build
+  action. `max_shader_cycles` is still checked. An editor's build counts the frame.
+- **R42, R44:** a GPU's limit and its baseline costs are of the variants its phones' Device Tier draws, so a scene is
+  measured once for each tier with a GPU to check. The baseline keeps the tier of each GPU, and a GPU of another tier
+  now is not compared. While Play simulates a tier, a GPU of another one cannot be checked.
+- **R44:** the check is over the scenes of the build, open or not. Its text names the costliest variant of each
+  shader once per GPU, whatever the number of scenes that draw it.
+- **R44:** the baseline keeps the longest path and all of the code, so a loop malioc can no longer bound is
+  compared on the same basis. A variant it does not have, or that nothing draws now, is information, not a
+  failure. `--update-baseline` writes nothing when a shader could not be measured. `--max-regression` with no
+  baseline is an error.
+- **R45:** a build of a content bundle alone is not checked: the game that mounts it is.
+- **R35:** the window keeps a version of each project shader it measures, the eight that weigh most in a
+  list, as `analyze_shader` keeps the ones it returns: that is what Compare With... has to offer besides
+  the shader's origin and the last commit.
+- **R46:** a Mali older than Bifrost has `core: null` too, with `why_no_core`: malioc measures none.
+- **R46, R48:** launch options with a blank, or over the 91 bytes of an Android property, reach a Development
+  Build in a private file that it reads once (`docs/shipping.md`). Before, they were cut without a word.
+- **R48:** the cycles of a comparison on a phone are of the variants that phone draws, at the GPU and tier its last game
+  logged (R46), before a tier Play simulates; its core is then the main GPU. Not known, or another phone's: the reason
+  `cycles_of_another_phone` and `review`.
+- **R48:** Android only. The iOS Simulator runs on a Mac's GPU, iPhones have no Mali, and a web run has no files to
+  change between two runs.
+- **R48:** a fifth run, with the shader hidden, tells whether the compared frame shows it: two pictures without it
+  are always the same. The pictures have a noise too, A against A and B against B; a version that does not repeat
+  itself is "not comparable", not `revert`.
+- **R48:** the noise is the largest of: what the two runs of a version differ by, the 95% interval of each run's
+  median, and 1%. At most 600 frames are timed, the size of a `--profile-capture`, and the first 10 are not used.
+- **R48:** slower on the phone is `review`, not `revert`: the cycles say otherwise and the clock may have changed.
+- **R48:** `--profile-capture` starts with the input script instead of the first frame, so each run times the same
+  frames, and a capture has the render scale. Runs at different scales are not compared.
+- **R48:** on Android the profiler and `--log-level` never saw the launch options, so nothing was captured there. A
+  Development Build hands them over now.
+- **R53:** those three and the arguments file are runtime code, in Development players only.
+- **R49:** the audit measures Play with an Android device of each tier simulated, not the stopped scene, which draws
+  the desktop's variants. The table's part of `docs/perf/shader-cost.md` is generated (`tools/perf/shader_cost.py`).
+- **R50:** `mediump` in Lit and particles gets no issue: it gains nothing worth a change (the document has the
+  numbers).

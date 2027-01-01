@@ -99,10 +99,15 @@ something missing.
   only when its scenes, Build Settings > Shaders or the warm-up list name it, else the game logs
   "Missing shader" and does not draw it. Turn the setting on, add the variant under Shaders, or play
   the scene that makes it and stop. The build cannot tell which variant a script makes, so the warning
-  stays while such scripts ship with the setting off. A prebuilt build keeps the compiler for them. In the editor a build first waits, up to 60 s, for the scenes it
-  draws to load (their objects name the variants they load with), then warns naming what is still
-  loading. The command line's `build` and `export` draw nothing and do not wait: an open scene's
-  variants come from its content, as a closed scene's do, which names the same set.
+  stays while such scripts ship with the setting off. A prebuilt build keeps the compiler for them.
+  With the compiler in the game, the result's notes list what the player's device has to compile while
+  the game runs, such an object missing until its shader is ready: those places, and the variants the
+  build would ship that Build Settings > Shaders excludes. A game without the compiler (the setting off,
+  or Strip Engine Code on and no script that needs it) never makes the excluded ones, and the build warns
+  `W-SHADER-EXCLUDED` naming them; remove the exclusion to ship them. In the editor a build
+  first waits, up to 60 s, for the scenes it draws to load (their objects name the variants they load
+  with), then warns naming what is still loading. The command line's `build` and `export` draw nothing
+  and do not wait: an open scene's variants come from its content, as a closed scene's do, which names the same set.
 - **A scene never saved**, or one with unsaved changes, ships as the editor holds it (`W-SCENE-UNSAVED`;
   Build Settings lists a never-saved one with a **Save...** button). A never-saved scene that is not
   open fails the build.
@@ -117,18 +122,28 @@ something missing.
   Project Settings > Graphics > Scaling Mode **Expand** keeps the whole canvas on every screen; an anchor
   is what puts a button at a wider screen's edge. The check stops no build by itself; a build
   script that stops on the listed warnings stops on `W-UI-SCREEN-SHAPES`.
+- **A script that writes a file with Lua's `io` outside `data://`** gets the warning `W-LUA-FILE-LOST` with its line
+  (`io.open("save.txt", "w")`) in a Web, Android or iOS build: on the web such a file is gone when the page reloads, and phones refuse it. Write with
+  `SaveGame` or `File.writeText("data://...", text)`. A path the script computes is not seen here; Play warns at the first such write.
+  A build script that stops on the listed warnings stops on this one.
 - **Warnings** of every build are listed when it completes ("Build completed with 2 warning(s)"),
   by the command line, and in MCP's `warnings[]`, each with a code: what the build leaves out
   (`W-MODULE-SWITCHED-OFF`, `W-DATA-ASSET`, `W-LINKED-FOLDER`), ships as it is (`W-ASSET-UNCOOKED`,
   `W-FONT-UNDECODED`) or could not check (`W-NOT-CHECKED`) is there, not only in the Console.
+- **A texture that wraps with Clamp to Border** gets a note in a web, Android or iOS build, with the GameObjects
+  that use it: browsers, Android and older iPhones draw it as Clamp to Edge.
 - **A scene that cannot be read** (a damaged or deleted file) is left out with `W-SCENE-UNREADABLE`, which names
   its file and, when it was the start scene, the scene the game starts with instead. This is what a project
   opened with that scene in its list does, as a build from the command line. When the file was damaged or
   deleted after the project opened, the build fails and names it, unless Allow Missing Assets is on.
 
 **D3D11 shaders** ship as bytecode when the build runs on Windows (the game skips compiling them);
-a Windows build made on Linux or macOS ships their HLSL source, which the game compiles when first
-used (the result's note says so).
+a Windows build made on Linux or macOS ships their HLSL source and warns `W-D3D11-SOURCE`. The first
+start on each PC then compiles them, on several threads while the game runs: what uses them appears
+as they are ready, which can take a minute or more in a scene with lights and shadows. A plain
+progress bar shows meanwhile (Project Settings > Player > Shader Loading Bar), or the game's loading
+scene (`docs/rendering/async-shaders.md`). Later starts load the result from the game's
+compiled-shader cache.
 
 ## Building an exported source project
 
@@ -209,6 +224,11 @@ the installed ones, with Remove and Install from file.
 | Android | gles3 | universal (arm64-v8a, armeabi-v7a, x86_64; no 32-bit x86: an old project's x86 is dropped with a warning) | `<Game>.aab`, `<Game>-<abi>.apk` or `<Game>.apk`, signed |
 | iOS | metal | arm64 | the Xcode project; on a Mac with Xcode the `.ipa` (or a simulator `.app`) |
 | Web | gles3 (WebGL 2), single-thread and pthreads | wasm32 | `index.html`, the two players, `content.jpak`, `coi-serviceworker.js` |
+
+A web game needs WebGL 2. In a browser that does not offer it the game does not start, and the page says so.
+The page can give its own text or a translation (Project Settings > Player > Web, Head Include):
+`<script>window.jasperengine = Object.assign(window.jasperengine || {}, {noWebGLText: "..."})</script>`
+(written so, it keeps the page's other texts, `userDataText` of docs/saved-data.md).
 
 From the command line:
 
@@ -297,6 +317,11 @@ navigation meshes. The build finds what the project reaches:
   light capacity, shadow and lit quality are all cooked). HTTP requests and downloads, `Bundles`
   and `SaveGame` are neutral; `Http.getTexture` and a response's `textureData` are not (a texture
   put on a material can select another variant);
+  it also stays, and a note of the build says why, when the shaders the build lists from the scene
+  files may not be all the game draws: a mesh no file holds, or a variant only an open scene or Play
+  drew (Play records them in the warm-up list, `ShaderWarmup.json`: delete it when the game no longer
+  draws them). Without an installed player or engine library that has the compiler, the build leaves
+  it out and the note says so;
 - a dynamic access that can reach anything (`_G`, `_ENV`, `load`, `debug`, `package`, a
   `require` of a computed name), or C++ scripts: every module. Such a name as a table key or in
   its declaration (`{ load = true }`, `local debug = ...`) is no access; its later uses are.
@@ -354,6 +379,18 @@ packing (not the APK's or a web server's compression). It holds:
   Profile's Exclude Paths is the place to drop what you are sure no script loads. When the index
   is still building, the report has no Referenced By data (`W-BUILD-REPORT-INDEX`): export again.
 - **Budgets**: each size budget the build met.
+- **Device** (not for a source export): what the game does differently on the build's platform than on
+  the computer that built it (the rows of [Device Preview](device-tiers.md)), and **Scene Memory**: what
+  each shipped scene needs of the platform's limits for textures, Terrain Worlds and voxels, the nearest
+  its limit first. From 80% of a limit the export has one note for each kind, naming the scene nearest it,
+  the sizes, the largest asset and how many other scenes are near or over. When that scene is over the
+  limit it is a warning instead: `W-TEXTURE-MEMORY` (the game shows some textures less sharp; those
+  with no mip maps, with Read/Write on or Streamable off keep their size, so a pixel art game goes over
+  the limit instead), `W-TERRAIN-WORLD-MEMORY` (some near tiles keep the far ground),
+  `W-VOXEL-EDIT-MEMORY` (digging and building are refused; a volume the game does not load at all has
+  `W-VOXEL-MEMORY` and is not counted). A scene counts with its child scenes and
+  what it references; what a script loads by a name it builds is not seen, nor the images HTML UI reads
+  and a terrain's layers, which the texture limit does not count.
 
 **Window > Analysis > Build Report** opens the last export's report (after a restart, the newest of
 the history). **Report** picks another from the history (same platform first); **Compare With...**
@@ -362,7 +399,7 @@ or **Browse...** for any `build-report.json`; **Clear Comparison** ends it. Comp
 After and Delta to the categories (green smaller, orange larger). The tabs are **Files** (search,
 category filter, sortable columns, Delta when comparing), **Changes** (Added, Removed, Grown,
 Shrunk; a cooked file is matched by its source asset, so a model whose cooked name changed is one
-Grown row), **Unreferenced**, **Left Out** and **Budgets**. Selecting a file shows its **Referenced
+Grown row), **Unreferenced**, **Left Out**, **Budgets** and **Device**. Selecting a file shows its **Referenced
 By** chain; click a step to select that asset. A report from an older editor lists its 25 largest
 files only: its comparison is partial, and its Referenced By answers from the project as it is now.
 
@@ -383,6 +420,9 @@ measured. Over a limit the build warns `W-SIZE-BUDGET` naming the category's thr
 with Fail Build it writes the report and its history entry, then fails (the output folder is kept).
 A content failure stops before the engine is measured, which the message says. Source exports are
 never checked. A Build Profile may override the rows (`player.size_budgets`) for its builds.
+
+An Android or web build can hold its shaders to a limit too: **Project Settings > Quality > Shader Cost >
+When Over Budget** ([profiling.md](profiling.md), "Limits, a baseline and builds").
 
 ```
 jasperengine-editor call get_build_report --compare-to previous
@@ -450,6 +490,12 @@ to Always Include, or clear the reference. It does not see:
   it sees one.
 
 Under Exclude From Build nothing warns: leaving the file out was asked for.
+
+**Animation data larger than many phones and browsers take** (textures of 4096) is `W-TEXTURE-SIZE` in a
+build for Android or the web, and in a source export. It names the shipped Vertex Animations whose texture is
+larger, whose meshes stand still in their rest pose there, and the models with a skin of more joints, which do
+not draw there with OpenGL ES or WebGL. Bake the first with the Mobile & Web preset, a lower sample rate or
+fewer clips; give a skin fewer joints or split it over several models.
 
 A path a Lua script builds at runtime names no file the build can follow, so Referenced Only
 keeps every asset it may name (more ships, never less):
@@ -792,7 +838,7 @@ Windows, Linux and the Web, which show no text. A build then declares it, and on
 | iOS | `NSMicrophoneUsageDescription`, and the session bridge (`plugins/native/ios/JasperEngineMicrophone.m` in the Xcode project): the player links no microphone API of its own |
 | macOS | `NSMicrophoneUsageDescription`, and `com.apple.security.device.audio-input` in the signature's entitlements (the hardened runtime and the App Sandbox give a notarized app silence without it) |
 | Windows, Linux | nothing (Windows' privacy switch can still deny the device: `permission` turns `denied`) |
-| Web | nothing (the browser asks; it needs https or localhost, and `allow="microphone"` on an iframe) |
+| Web | nothing (the browser asks; it needs https or localhost, and `allow="microphone"` on an iframe). **Voice Processing** (Other Settings) decides whether the browser cancels echo, removes noise and evens the volume; off, the sound is unprocessed as on the other platforms. It is on in projects that used the microphone before the setting existed; the editor says so when it builds them for the web |
 
 Without the description a build adds none of these and `Microphone` answers `not_declared`; an
 Android permission list naming `record_audio` without it warns `W-MICROPHONE-UNDECLARED`. A game
@@ -881,6 +927,12 @@ payload check and `publish prepare`. Patch And Run is not offered, and Build And
 full, when the player binary changed, no install of this project is recorded on the device, or
 the Android runtime predates Patch And Run. A game's debug overlay can show the patch:
 `System.getBuildInfo().contentPatch` (0 for packaged content) and `contentPatched`.
+
+**Launch options on Android** travel in a system property, which holds 91 bytes and splits at blanks.
+Longer ones, or one with a blank in it (`--scene "Boss Fight"`), go in a file of the app that only the
+app can read; the game takes it once, at the start the editor makes. That needs a Development Build:
+with a release build such options fail the run with an error (before, Android dropped them
+silently), and a release player never looks for the file.
 
 From the command line, `jasperengine-editor build ... --run-device <id|auto|web>` builds and runs
 (Patch And Run for a Development Build when it can; `--no-patch` installs in full) and prints
@@ -980,6 +1032,7 @@ jasperengine-editor publish deck-rollback
   `apksigner verify`, unsigned macOS arm64 code), copies it into
   `<releasesDir>/<release>/content/<target>`, moves debug symbols to `symbols/<target>` (`.pdb`,
   `.dSYM`, and on Linux the DWARF split off with `objcopy`/`strip` when binutils is installed),
+  leaves out the saves of whoever played the build in its folder (`W-PLAYER-DATA`, [saved-data.md](saved-data.md)),
   checks again and writes `release.json`. A release name is used once.
 
   Release builds of either method already ship stripped. A prebuilt player's symbols come from

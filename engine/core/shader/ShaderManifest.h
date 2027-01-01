@@ -342,6 +342,10 @@ namespace jasperengine{
         // editor collecting variants and the game loading meshes decide alike
         // (RenderSystem::supportsStochasticTiling).
         bool litStochasticParams = false;
+        // A fork's .frag defines LIT_DIRECTIONAL_VARIANT (definesLitDirectionalVariant): a fork of the
+        // built-in Lit that takes its 'Dlo' variant. Set and read as litStochasticParams
+        // (RenderSystem::supportsDirectionalOnly).
+        bool litDirectionalVariant = false;
         std::vector<ShaderManifestDiagnostic> diagnostics;
 
         // Adds the directives at the top of one source (up to its first line of code; blank,
@@ -426,6 +430,9 @@ namespace jasperengine{
         // a line "#define LIT_STOCHASTIC_PARAMS ..." outside comments: the source names the
         // material's Stochastic Tiling values for includes/pbr.glsl
         static bool definesLitStochasticParams(const std::string& source);
+        // a line "#define LIT_DIRECTIONAL_VARIANT" outside comments: the source compiles with
+        // DIRECTIONAL_LIGHTS_ONLY and draws a scene of directional lights the same
+        static bool definesLitDirectionalVariant(const std::string& source);
         static std::string getLightingModeName(ShaderLightingMode mode);
         static std::string getShaderTypeToken(ShaderType type);
 
@@ -541,6 +548,19 @@ namespace jasperengine{
         static void clearForks();
         // Only the forks `which` names (a hot reload of some shader files, S05)
         static void clearForks(const std::function<bool(const std::string& fork)>& which);
+
+        // What drawing alone sees of a fork: two versions compared in the editor (Shader Cost)
+        // draw as one shader, whose files stay what every list, export and check reads. Inside a
+        // DrawnScope get() gives the manifest of these sources; null takes them back
+        static void setDrawnFork(const std::string& base, SourceReader reader);
+        // Around code that draws, on its thread (Scene: each system's work)
+        class JASPERENGINE_API DrawnScope{
+        public:
+            DrawnScope();
+            ~DrawnScope();
+            DrawnScope(const DrawnScope&) = delete;
+            DrawnScope& operator=(const DrawnScope&) = delete;
+        };
 
         // the library shaders the build has, by name, sorted
         static std::vector<std::string> getLibraryShaderNames();

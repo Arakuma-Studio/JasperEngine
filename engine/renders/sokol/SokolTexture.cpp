@@ -310,12 +310,18 @@ sg_wrap SokolTexture::getWrap(TextureWrap textureWrap){
     return _SG_WRAP_DEFAULT;
 }
 
-// GLES3 and WebGL2 have no unorm16 textures (sokol reports R16 unsupported there),
-// so 16-bit heightmaps go up as R32F where float textures filter, else as R16F,
-// which always does. Every mip level is converted; returns the converted pixels (one
+// GLES3 and WebGL2 have no unorm16 textures (sokol reports R16 unsupported there), so 16-bit
+// textures go up as floats
+static bool unorm16AsFloat(){
+    return !sg_query_pixelformat(SG_PIXELFORMAT_R16).filter || SystemRender::getFeatures().unfilteredHeights;
+}
+
+// As R32F, which holds every 16-bit value, where it filters or the sampler asks for no filter (a
+// terrain's height map: RenderFeatures::unfilteredHeights); else as R16F, which always filters and
+// loses up to 1/4096 of the range. Every mip level is converted; returns the converted pixels (one
 // block), freed once the image is made, and the bytes they take.
-static void* unorm16ToFloat(sg_image_desc* desc, uint64_t* bytes = nullptr){
-    const bool full = sg_query_pixelformat(SG_PIXELFORMAT_R32F).filter;
+static void* unorm16ToFloat(sg_image_desc* desc, bool nearest, uint64_t* bytes = nullptr){
+    const bool full = nearest || !SystemRender::getFeatures().unfilteredHeights;
     const size_t texel = full ? sizeof(float) : sizeof(uint16_t);
     size_t total = 0;
     for (int level = 0; level < SG_MAX_MIPMAPS && desc->data.mip_levels[level].ptr; level++){
@@ -394,19 +400,23 @@ bool SokolTexture::createTexture(
         return false;
     }
 
+    const RenderFeatures& features = SystemRender::getFeatures();
+    const int sizeLimit = type == TextureType::TEXTURE_CUBE ? features.maxTextureSizeCube : features.maxTextureSize2D;
+    if (sizeLimit > 0 && (width > sizeLimit || height > sizeLimit)){
+        Log::error("Texture '%s': size %i x %i is not supported (the device's limit is %i)", label.c_str(), width, height, sizeLimit);
+        return false;
+    }
+
     // float data: checked here (sokol only validates in debug builds, and reads
     // width * height * bytesPerTexel bytes whatever the size says)
     const bool floatFormat = isFloatPixelFormat(pixelFormat);
     if (floatFormat){
-        const RenderFeatures& features = SystemRender::getFeatures();
         if (sg_isvalid() && !sg_query_pixelformat(pixelFormat).sample){
             Log::error("Texture '%s': this device can't sample colour format %s", label.c_str(), TextureData::getColorFormatName(colorFormat));
             return false;
         }
-        if (width <= 0 || height <= 0 ||
-            (features.maxTextureSize2D > 0 && (width > features.maxTextureSize2D || height > features.maxTextureSize2D))){
-            Log::error("Texture '%s': size %i x %i is not supported (the device's limit is %i)",
-                       label.c_str(), width, height, features.maxTextureSize2D);
+        if (width <= 0 || height <= 0){
+            Log::error("Texture '%s': size %i x %i is not supported", label.c_str(), width, height);
             return false;
         }
         const int faces = (numFaces > 1) ? numFaces : 1;
@@ -470,8 +480,8 @@ bool SokolTexture::createTexture(
     }
 
     void* converted = NULL;
-    if (pixelFormat == SG_PIXELFORMAT_R16 && !sg_query_pixelformat(SG_PIXELFORMAT_R16).filter){
-        converted = unorm16ToFloat(&image_desc);
+    if (pixelFormat == SG_PIXELFORMAT_R16 && unorm16AsFloat()){
+        converted = unorm16ToFloat(&image_desc, minFilter == TextureFilter::NEAREST && magFilter == TextureFilter::NEAREST);
     }
 
     if (Engine::isAsyncThread()){
@@ -587,8 +597,8 @@ bool SokolTexture::createTextureLevels(
 
     // a 16-bit height map where unorm16 does not filter (GLES3, WebGL2): as float, full precision
     void* converted = nullptr;
-    if (format == GpuTextureFormat::R16 && !sg_query_pixelformat(SG_PIXELFORMAT_R16).filter){
-        converted = unorm16ToFloat(&imageDesc, &bytes);
+    if (format == GpuTextureFormat::R16 && unorm16AsFloat()){
+        converted = unorm16ToFloat(&imageDesc, minFilter == TextureFilter::NEAREST && magFilter == TextureFilter::NEAREST, &bytes);
     }
 
     this->regionUpdates = regionUpdates && type == TextureType::TEXTURE_2D && levels.size() == 1 &&

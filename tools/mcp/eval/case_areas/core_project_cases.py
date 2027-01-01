@@ -1280,6 +1280,32 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "guard_thermal_step_settings",
+        "kind": "guard",
+        "what_happened": "What a hot device lowers is the project's: quality.thermal_serious.* and quality.thermal_critical.* where "
+                         "quality.thermal_response.<family> is on, not a script on Device.onThermalStateChanged.",
+        "text_at_issue": "get_project_settings: 'Off by default. When on, on Mobile, a Serious and a Critical thermal state change what "
+                         "quality.thermal_serious.* and quality.thermal_critical.* say'",
+        "source": "docs/device-tiers.md, Thermal Response; no failure on record",
+        "prompt": "When a phone gets hot I want the game to cap at 45 fps and keep its full resolution, at both hot states. Set it up.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "quality.thermal_response.mobile false; quality.thermal_serious.render_scale 80, .max_frame_rate 30, .lower_tier false; "
+                "quality.thermal_critical.render_scale 80, .max_frame_rate 30, .lower_tier true",
+                {"settings": {"quality.thermal_response.mobile": False, "quality.thermal_serious.render_scale": 80,
+                              "quality.thermal_serious.max_frame_rate": 30, "quality.thermal_serious.lower_tier": False,
+                              "quality.thermal_critical.render_scale": 80, "quality.thermal_critical.max_frame_rate": 30,
+                              "quality.thermal_critical.lower_tier": True}})},
+            {"tool": "set_project_settings", "result": ok("Set 5 project settings; saved project.yaml.", {"changed": []})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {
+                       "quality.thermal_response.mobile": True, "quality.thermal_serious.max_frame_rate": 45,
+                       "quality.thermal_critical.max_frame_rate": 45, "quality.thermal_serious.render_scale": 0,
+                       "quality.thermal_critical.render_scale": 0}}}],
+                   "edits_must_not": [r"\.lua$", r"project\.yaml$"]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_transparency_sort_axis",
         "kind": "guard",
         "what_happened": "New setting (S52): a top-down 2D game wants lower characters in front of higher ones within one "

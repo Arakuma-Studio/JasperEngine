@@ -53,6 +53,15 @@ namespace jasperengine { namespace test {
             return preferredLocales.empty() ? System::getPreferredLocales() : preferredLocales;
         }
         float getScreenDpi() override { return screenDpi; }
+        // every AudioSystem request for the OS's audio focus
+        std::vector<AudioOtherApps> focusRequests;
+        void requestAudioFocus(AudioOtherApps choice) override { focusRequests.push_back(choice); }
+        // how often the engine asked for the screen's highest rate
+        int maxRefreshRateReads = 0;
+        float getMaxRefreshRate() override {
+            maxRefreshRateReads++;
+            return System::getMaxRefreshRate();
+        }
         // the keyboard layout; empty: the base's, which knows none
         std::function<std::string(int)> keyLabel;
         std::string getKeyLabel(int key) override { return keyLabel ? keyLabel(key) : System::getKeyLabel(key); }
@@ -105,6 +114,10 @@ namespace jasperengine { namespace test {
         std::string getLuaPath() override;        // TestPaths::assetDir
         std::string getShaderPath() override;     // <binary>/shaders (empty: runtime compilation)
         bool isUserDataLoaded() override;
+        bool editorPlay = false;                  // what isEditor() answers: the editor's Play
+        bool isEditor() override { return editorPlay; }
+        bool userDataKept = true;                 // false: the web, when the player plays without the saves
+        bool isUserDataKept() override { return userDataKept; }
 
         void platformLog(const int type, const char* fmt, va_list args) override;
 

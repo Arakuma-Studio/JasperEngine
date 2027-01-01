@@ -127,6 +127,10 @@ namespace jasperengine::editor {
                                  bool scriptsSetLight2D = false, bool scriptsAddOutlines = false,
                                  const ScriptedSSAO& scriptedSSAO = {});
 
+        // The full-screen passes a scene's settings draw at the tier QualityResolver holds now (a QualityTargetScope's,
+        // Shader Cost), without the atmosphere's and those its GameObjects decide
+        static void collectScenePasses(Scene* scene, std::set<ShaderKey>& keys);
+
         // The current tier's AO passes, including Classic fallback and lower quality caps.
         static void addSSAOKeys(const Scene& scene, std::set<ShaderKey>& keys, const ScriptedSSAO& scriptedSSAO = {});
         // the UI effect variants of documents (asset-relative .html/.htm/.rml paths) of a project
@@ -180,6 +184,11 @@ namespace jasperengine::editor {
         static size_t takeModelsAwaitingImport(std::vector<std::string>* notImported = nullptr);
         // Whether a loaded scene places an FBX model whose import is still to land (the gate queues it)
         static bool waitsForModelImports(Scene* scene);
+
+        // The first object of `content` with a Mesh whose geometry no file says (an empty mesh a
+        // system or a script fills as the scene runs), so none of its variants is collected: its
+        // name, "" for none
+        static std::string findUnlistedMesh(const ShaderVariantContent& content);
 
     private:
         // collectScene's work under the Device Tier QualityResolver holds now

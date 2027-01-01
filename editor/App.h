@@ -91,6 +91,7 @@ namespace jasperengine::editor{
     class ApplyPaletteDialog;
     class PaletteWindow;
     class PixelArtCheckWindow;
+    class DevicePreviewWindow;
     class SceneCheckWindow;
     class PixelArtCleanupWindow;
     namespace tilemap {
@@ -117,6 +118,7 @@ namespace jasperengine::editor{
     class SpriteNormalsWatcher;
     class JobsMemoryWindow;
     class MeshAuditWindow;
+    class ShaderCostWindow;
     class BuildReportWindow;
     class CrashReportsWindow;
     class AnimationStatisticsWindow;
@@ -328,6 +330,7 @@ namespace jasperengine::editor{
         PaletteWindow* paletteWindow = nullptr;
         PixelArtCheckWindow* pixelArtCheckWindow = nullptr;
         SceneCheckWindow* sceneCheckWindow = nullptr;
+        DevicePreviewWindow* devicePreviewWindow = nullptr;
         PixelArtCleanupWindow* pixelArtCleanupWindow = nullptr;
         tilemap::TilePaletteWindow* tilePaletteWindow = nullptr;
         tilemap::TilesetEditorWindow* tilesetEditorWindow = nullptr;
@@ -349,6 +352,7 @@ namespace jasperengine::editor{
         AssetReferencesWindow* assetReferencesWindow;
         JobsMemoryWindow* jobsMemoryWindow;
         MeshAuditWindow* meshAuditWindow;
+        ShaderCostWindow* shaderCostWindow;
         BuildReportWindow* buildReportWindow;
         CrashReportsWindow* crashReportsWindow;
         AnimationStatisticsWindow* animationStatisticsWindow;
@@ -871,6 +875,9 @@ namespace jasperengine::editor{
         PaletteWindow* getPaletteWindow() const { return paletteWindow; }
         PixelArtCheckWindow* getPixelArtCheckWindow() const { return pixelArtCheckWindow; }
         SceneCheckWindow* getSceneCheckWindow() const { return sceneCheckWindow; }
+        DevicePreviewWindow* getDevicePreviewWindow() const { return devicePreviewWindow; }
+        // Project Settings or Preferences at a setting's page, scrolled to its row; false: no such key
+        bool showSetting(const std::string& key);
         PixelArtCleanupWindow* getPixelArtCleanupWindow() const { return pixelArtCleanupWindow; }
         tilemap::TilePaletteWindow* getTilePaletteWindow() const { return tilePaletteWindow; }
         tilemap::TilesetEditorWindow* getTilesetEditorWindow() const { return tilesetEditorWindow; }
@@ -920,7 +927,7 @@ namespace jasperengine::editor{
         // The system ends the user's session (Windows: log off, shut down, restart) and the process
         // with it, as soon as this returns: what is not saved is backed up
         void systemSessionEnds();
-        // Project::backUpUnsavedWork, and what has no backup to name; the session's backups stay
+        // Project::backUpUnsavedWork and the Code Editor's files; the session's backups stay
         Project::UnsavedWork backUpUnsavedWork();
         // What to tell the user of it
         static std::string unsavedWorkText(const Project::UnsavedWork& work);

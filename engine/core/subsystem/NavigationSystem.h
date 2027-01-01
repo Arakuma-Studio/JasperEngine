@@ -187,13 +187,21 @@ namespace jasperengine{
         // Lands finished bakes and runs time-sliced ones (the editor calls it every frame;
         // fixedUpdate and update do it in a game)
         void processBakes(double budgetMs);
+        // Milliseconds of each frame a web build without threads gives to bakes, in every scene: the project's
+        // Web Bake Budget until a script sets another, and again from Play's Stop. Clamped to 0.5..50 as the
+        // project's is; not finite: the project's. No effect where bakes run on worker threads
+        static void setWebBakeBudget(float milliseconds);
+        static float getWebBakeBudget();
+        static void resetSession();
+        // The clock, in milliseconds, of the next time-sliced bakes; null: the real one (tests set one)
+        void setBakeClock(std::function<double()> clockMs);
         // Recollects the inputs and compares their hashes with the baked tiles' (the stale-bake
         // warning, the export check); -1 when the surface cannot be collected
         int countDirtyTiles(Entity surface, std::string* error = nullptr);
         NavSurfaceStatus getSurfaceStatus(Entity surface);
 
         // ---- Terrain Worlds (T4 R25)
-        // Follow Terrain World Focus from a script: a single-threaded web build follows only then
+        // Follow Terrain World Focus from a script
         void setFollowTerrainWorldFocus(Entity surface, bool follow);
         // what the surface keeps of its Terrain Worlds (its Follow region and last step); null before any
         const nav::NavWorldContext* getTerrainWorldContext(Entity surface) const;
@@ -417,6 +425,7 @@ namespace jasperengine{
         bool areaSyncing = false;
         bool keepBakeData = false;
         bool bakeInBackground = false;
+        std::function<double()> bakeClockMs;
         uint64_t workingTicks = 0;
         uint32_t fixedTick = 0;
         uint64_t pathQueryCount = 0;

@@ -23,7 +23,7 @@
 namespace Rml {
 
 namespace {
-	void SetSVGContent(Element* element, const String& content);
+	bool SetSVGContent(Element* element, const String& content);
 
 	void DirtyInlineSVG(Element* element)
 	{
@@ -160,14 +160,19 @@ namespace {
 		int depth = 0;
 	};
 
-	void SetSVGContent(Element* element, const String& content)
+	/// @return False when a listener of the removals destroyed the element (fork, FX-REMOVE).
+	bool SetSVGContent(Element* element, const String& content)
 	{
-		while (element->GetNumChildren() > 0)
+		const ObserverPtr<Element> self = element->GetObserverPtr();
+		while (self && element->GetNumChildren() > 0)
 			element->RemoveChild(element->GetFirstChild());
+		if (!self)
+			return false;
 		const String wrapped = "<svg-content>" + content + "</svg-content>";
 		StreamMemory stream(reinterpret_cast<const byte*>(wrapped.data()), wrapped.size());
 		SVGContentParser parser(element);
 		parser.Parse(&stream);
+		return true;
 	}
 } // namespace
 
@@ -287,6 +292,14 @@ void ElementSVG::OnResize()
 	svg_dirty = true;
 }
 
+void ElementSVG::OnContextChange()
+{
+	Element::OnContextChange();
+	picture.Clear();
+	handle.reset();
+	svg_dirty = true;
+}
+
 void ElementSVG::OnChildAdd(Element* child)
 {
 	Element::OnChildAdd(child);
@@ -356,7 +369,8 @@ void ElementSVG::SetInnerRML(const String& content)
 	if (!HasAttribute("rmlui-svgdata-id"))
 		SetAttribute("rmlui-svgdata-id", "svgdata:" + CreateString("%lu", internal_id_counter++));
 
-	SetSVGContent(this, content);
+	if (!SetSVGContent(this, content))
+		return;
 	DirtySource();
 	EnsureSourceLoaded();
 }

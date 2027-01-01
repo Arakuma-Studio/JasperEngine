@@ -37,9 +37,14 @@ namespace jasperengine::editor::shadercost {
         std::string file;                       // the project's file to edit; "" for the engine's and the library's
         std::string fork;                       // the fork_shader call that makes one; "" for an engine pass, which has none
         const ShaderStageCost* fragment = nullptr;   // on the main GPU; nullptr: it was not measured
+        std::string snapshot{};                 // of a project shader, to compare its next version with; "" without one
     };
     // The one thing to do next: fix the biggest finding (in a copy, when the shader is the engine's), or stop because
     // the shader is cheap
     std::string costNext(const CostedShader& shader);
+
+    // What to ask an agent to make `target` cheaper: a shader, a GameObject or a scene, as the reader would name it (the
+    // optimize_shader prompt, the Shader Cost window's Copy Agent Prompt)
+    std::string optimizePrompt(const std::string& target);
 
 }

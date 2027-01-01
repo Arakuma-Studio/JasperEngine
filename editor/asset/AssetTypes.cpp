@@ -4,6 +4,7 @@
 #include "AssetTypes.h"
 #include "asset/ExcludedFolders.h"
 #include "io/watch/FileWatcher.h"
+#include "shadercost/ShaderCostBaseline.h"
 
 #include <algorithm>
 #include <cctype>
@@ -223,7 +224,7 @@ bool editor::AssetTypes::isExcludedFile(const fs::path& projectRelative) {
         return false;
     }
     return name == "project.yaml" || name == "CMakeLists.txt" || name == "ProjectBuild.cmake" ||
-           name == "compile_commands.json";
+           name == "compile_commands.json" || name == shadercost::kBaselineFile;
 }
 
 std::vector<std::string> editor::AssetTypes::extensions(AssetType type) {

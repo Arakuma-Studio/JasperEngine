@@ -241,6 +241,21 @@ async def test_notice_after_abnormal_exit():
         ed.check_eq(hooked[1], True, "lastSessionEndedAbnormally")
         ed.check_eq(hooked[2], 1, "still pending after a declining hook")
 
+        # an ANR report (Android's, a system trace of every thread) is given only to a hook that asks
+        anr = root / "reports" / "20261109T100000Z-9001-anr"
+        anr.mkdir()
+        (anr / "anr.txt").write_text("JasperEngine ANR report v1\nversion: 1.5\ntime: 2026-11-09T10:00:00Z\ncallback: onStart\ndescription: timed out\n")
+        asked = (await ed.call("eval_lua", allow_edit_mode=True, code=(
+            "local calls = {} "
+            "Crash.setReportHook(function(r) calls[#calls + 1] = r.kind; return false end) "
+            "local before = #calls "
+            "Crash.setReportHook(function(r) calls[#calls + 1] = r.kind .. ' ' .. r.reason; return false end, {anr = true}) "
+            "return before, calls, #Crash.getPendingReports(), #Crash.getPendingReports({anr = true})")))["values"]
+        ed.check_eq(asked, [0, ["anr ANR in onStart: timed out"], 1, 2], "an ANR report only with {anr = true}")
+        listed = await ed.call("get_crash_reports", kinds=["anr"], include_text=True)
+        ed.check_eq([r["id"] for r in listed["reports"]], [anr.name], "get_crash_reports kinds: anr")
+        ed.check("callback: onStart" in listed["reports"][0]["text"], f"include_text gives anr.txt: {listed['reports'][0]}")
+
         dismissed = await ed.call("dismiss_crash_notice", id=session)
         ed.check_eq(dismissed["notice_open"], False, "Dismiss closes the notice")
         ed.check((root / "reports" / session / "handled").is_file(), "Dismiss writes handled")
@@ -599,7 +614,7 @@ async def test_crash_reports_folder_group(ed: Editor):
     ed.check(texts.get("user.txt", "").startswith("JasperEngine user report v1"), f"and user.txt: {texts}")
     crashes = await ed.call("get_crash_reports", folder=str(root / "reports"), kinds=["crash", "hang"], limit=100)
     ed.check_eq(sorted({r["kind"] for r in crashes["reports"]}), ["crash", "hang"], "two kinds")
-    ed.check_eq(len(crashes["reports"]), 7, "6 crashes and a hang")
+    ed.check_eq(len(crashes["reports"]), 9, "6 crashes and 3 hangs")
 
     missing = root / "nothing-here"
     text = await ed.call("get_crash_reports", folder=str(missing), expect_error=True)
@@ -614,10 +629,10 @@ async def test_crash_reports_folder_group(ed: Editor):
     started = time.monotonic()
     big = await ed.call("get_crash_reports", folder=str(many), group=True)
     elapsed = time.monotonic() - started
-    ed.check_eq(big["reports_read"], 117, "117 folders read")
+    ed.check_eq(big["reports_read"], 156, "156 folders read")
     ed.check_eq(sorted((g["signature"], g["count"]) for g in big["groups"]),
                 sorted((g["signature"], g["count"] * 13) for g in expected["groups"]), "the counts scale")
-    slow = harness.over_budget("get_crash_reports group over 117 folders", {"answer": elapsed}, 0.2)
+    slow = harness.over_budget("get_crash_reports group over 156 folders", {"answer": elapsed}, 0.2)
     ed.check(not slow, f"get_crash_reports group answered in {elapsed:.3f} s")
 
 

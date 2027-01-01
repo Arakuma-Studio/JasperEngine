@@ -414,7 +414,10 @@ namespace {
         ShaderManifests::SourceReader forkReader = readAssetFile;
         // a game's assets directory, project-relative (setForkAssetsDir)
         std::string forkAssetsDir;
+        std::map<std::string, std::shared_ptr<const ShaderManifest>> drawn; // setDrawnFork
     };
+
+    thread_local int drawnScopes = 0;
 
     // a fork file at its path, else below the assets directory: a fork is named by its
     // project-relative path or relative to the assets directory, as the editor finds it
@@ -1914,8 +1917,8 @@ bool ShaderManifest::hasManifestLines(const std::string& source){
     return manifest.present;
 }
 
-bool ShaderManifest::definesLitStochasticParams(const std::string& source){
-    static const std::string name = "LIT_STOCHASTIC_PARAMS";
+// a line "#define <name>" of the source, outside comments
+static bool definesName(const std::string& source, const std::string& name){
     bool inBlockComment = false;
     size_t lineStart = 0;
     while (lineStart <= source.size()){
@@ -1959,6 +1962,14 @@ bool ShaderManifest::definesLitStochasticParams(const std::string& source){
         lineStart = lineEnd + 1;
     }
     return false;
+}
+
+bool ShaderManifest::definesLitStochasticParams(const std::string& source){
+    return definesName(source, "LIT_STOCHASTIC_PARAMS");
+}
+
+bool ShaderManifest::definesLitDirectionalVariant(const std::string& source){
+    return definesName(source, "LIT_DIRECTIONAL_VARIANT");
 }
 
 std::string ShaderManifest::getLightingModeName(ShaderLightingMode mode){
@@ -2330,6 +2341,29 @@ bool ShaderLibraryValues::isFeatureEnabled(const std::vector<std::string>& featu
 
 // ---------------------------------------------------------------- ShaderManifests
 
+namespace {
+
+    // false when the fork's fragment file does not read
+    bool parseFork(const std::string& base, const ShaderManifests::SourceReader& read, ShaderManifest& manifest){
+        std::string vertFile, fragFile, content;
+        ShaderVariantCompiler::getCustomShaderPaths(base, vertFile, fragFile);
+        if (!read(fragFile, content))
+            return false;
+        manifest.parse(content, fragFile);
+        manifest.litStochasticParams = ShaderManifest::definesLitStochasticParams(content);
+        manifest.litDirectionalVariant = ShaderManifest::definesLitDirectionalVariant(content);
+        if (read(vertFile, content)){
+            manifest.parse(content, vertFile);
+            if (manifest.present)
+                manifest.checkVertexHooks(content, vertFile);
+        }
+        if (manifest.present)
+            manifest.checkComplete(fragFile, false);
+        return true;
+    }
+
+}
+
 std::shared_ptr<const ShaderManifest> ShaderManifests::get(const std::string& reference){
     const std::string base = ShaderReference::getBase(reference);
     // Both the empty reference and explicit built-in variants use engine sources
@@ -2339,6 +2373,10 @@ std::shared_ptr<const ShaderManifest> ShaderManifests::get(const std::string& re
 
     ManifestCache& c = cache();
     std::lock_guard<std::mutex> lock(c.mutex);
+    if (drawnScopes > 0){
+        if (auto it = c.drawn.find(base); it != c.drawn.end())
+            return it->second;
+    }
     if (auto it = c.manifests.find(base); it != c.manifests.end())
         return it->second;
 
@@ -2360,21 +2398,9 @@ std::shared_ptr<const ShaderManifest> ShaderManifests::get(const std::string& re
             manifest->checkComplete("engine/shaderlib/" + fragPath, true);
         }
     }else{
-        std::string vertFile, fragFile;
-        ShaderVariantCompiler::getCustomShaderPaths(base, vertFile, fragFile);
-        std::string content;
-        if (readFork(c.forkReader, c.forkAssetsDir, fragFile, content)){
-            found = true;
-            manifest->parse(content, fragFile);
-            manifest->litStochasticParams = ShaderManifest::definesLitStochasticParams(content);
-            if (readFork(c.forkReader, c.forkAssetsDir, vertFile, content)){
-                manifest->parse(content, vertFile);
-                if (manifest->present)
-                    manifest->checkVertexHooks(content, vertFile);
-            }
-            if (manifest->present)
-                manifest->checkComplete(fragFile, false);
-        }
+        found = parseFork(base, [&c](const std::string& path, std::string& content){
+            return readFork(c.forkReader, c.forkAssetsDir, path, content);
+        }, *manifest);
     }
 
     if (!found){
@@ -2407,6 +2433,29 @@ void ShaderManifests::setForkAssetsDir(const std::string& dir){
     c.forkAssetsDir = next;
     // a fork that did not read before may now
     forgetForkManifests(c);
+}
+
+void ShaderManifests::setDrawnFork(const std::string& base, SourceReader reader){
+    std::shared_ptr<ShaderManifest> manifest;
+    if (reader){
+        manifest = std::make_shared<ShaderManifest>();
+        if (!parseFork(base, reader, *manifest))
+            manifest.reset();
+    }
+    ManifestCache& c = cache();
+    std::lock_guard<std::mutex> lock(c.mutex);
+    if (reader)
+        c.drawn[base] = manifest;
+    else
+        c.drawn.erase(base);
+}
+
+ShaderManifests::DrawnScope::DrawnScope(){
+    ++drawnScopes;
+}
+
+ShaderManifests::DrawnScope::~DrawnScope(){
+    --drawnScopes;
 }
 
 bool ShaderManifests::readForkFile(const std::string& path, std::string& content){

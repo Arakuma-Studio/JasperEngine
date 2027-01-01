@@ -9,6 +9,7 @@
 #include "Scene.h"
 #include "Log.h"
 #include "System.h"
+#include "diag/HangWatchdog.h"
 #include "diag/Journal.h"
 #include "profiler/LoadTiming.h"
 #include "profiler/PerfSampler.h"
@@ -23,6 +24,9 @@
 #include "pool/ShaderPool.h"
 #include "render/SystemRender.h"
 #include "render/GpuCreation.h"
+#include "render/ShaderLoadingBar.h"
+#include "render/ShaderStageCompiler.h"
+#include "pixelart/ScreenTransition.h"
 #include "pool/AnimationClipPool.h"
 #include "pool/AnimatorAssetPool.h"
 #include "animation/CompiledController.h"
@@ -71,6 +75,9 @@ bool SceneManager::drawRangeEarlyListed = false;
 #endif
 size_t SceneManager::loadingCount = 0;
 uint64_t SceneManager::loadingShaderWork = 0;
+uint64_t SceneManager::loadingFailedCompiles = 0;
+bool SceneManager::shaderLoadingBarOn = true;
+float SceneManager::shaderLoadingBar = ShaderLoadingBar::HIDDEN;
 bool SceneManager::cancelLeftLoads = false;
 double SceneManager::loadingProgressTime = 0.0;
 float SceneManager::loadingProgress = 0.0f;
@@ -91,8 +98,17 @@ int SceneManager::startingScenes = 0;
 
 namespace {
 
+// the current scene as a hang report and Android's exit record name it (the editor sets its own)
+void nameSceneForReports([[maybe_unused]] uint32_t id) {
+#ifndef JASPERENGINE_EDITOR
+    diag::watchdog::setContext(diag::ContextSlot::Scene, SceneManager::getSceneName(id));
+#endif
+}
+
 // destroyPersistentScene is releasing its scripts: nothing makes a new one meanwhile
 bool destroyingPersistent = false;
+
+ShaderLoadingBar sceneShaderBar;
 
 double sceneLoadNow() {
 #ifdef JASPERENGINE_TEST_CLOCKS
@@ -260,6 +276,7 @@ void SceneManager::runFactory(uint32_t id) {
     }
 
     currentId = id;
+    nameSceneForReports(id);
     // Time.timeSinceLevelLoad counts from this load
     Engine::markLevelLoad();
     const bool nested = factoryRunning;
@@ -389,6 +406,7 @@ void SceneManager::startLoading(uint32_t id) {
     cancelLeftLoads = true;
     // before the factory, so the scripts it builds see isLoading()
     loadingState = LoadingState::Loading;
+    resetShaderLoadingBar();
     runFactory(id);
     resetLoadProgress();
 }
@@ -396,6 +414,7 @@ void SceneManager::startLoading(uint32_t id) {
 void SceneManager::resetLoadProgress() {
     loadingCount = 0;
     loadingShaderWork = getShaderWorkStamp();
+    loadingFailedCompiles = ShaderStageCompiler::getWork().failed;
     loadingProgressTime = sceneLoadNow();
     loadingProgress = 0.0f;
 }
@@ -410,7 +429,7 @@ uint64_t SceneManager::getShaderWorkStamp() {
     // creation that never ends must not hold the load for good
     const GpuCreationStats stats = SystemRender::getGpuCreationStats();
     const uint64_t values[] = {stats.createdShaders, stats.createdPipelines, stats.warmDraws, ShaderPool::getPendingShaderCount(),
-                               stats.pendingPipelines, ShaderPool::getBuilderPendingCount()};
+                               stats.pendingPipelines, ShaderPool::getBuilderPendingCount(), ShaderStageCompiler::getWork().finished};
     uint64_t stamp = 1469598103934665603ull;
     for (uint64_t value : values) stamp = (stamp ^ value) * 1099511628211ull;
     return stamp;
@@ -427,7 +446,30 @@ bool SceneManager::isLoadProgressing(size_t loaded, double now) {
         loadingProgressTime = now;
     }
 
-    return now - loadingProgressTime < loadingTimeout;
+    return now - loadingProgressTime < getLoadPatience();
+}
+
+double SceneManager::getLoadPatience() {
+    const ShaderStageCompiler::Work work = ShaderStageCompiler::getWork();
+    if (work.running == 0 || work.failed != loadingFailedCompiles) return loadingTimeout;
+    return std::max((double)loadingTimeout, SHADER_COMPILE_TIMEOUT);
+}
+
+// what the last load compiled says nothing about the next one, also when the last one was cut off
+void SceneManager::resetShaderLoadingBar() {
+    sceneShaderBar = {};
+    shaderLoadingBar = ShaderLoadingBar::HIDDEN;
+}
+
+void SceneManager::updateShaderLoadingBar() {
+    const bool loading = shaderLoadingBarOn && loadingState == LoadingState::Loading && !loadingSceneShown &&
+                         !pixelart::ScreenTransition::isActive();
+    if (!loading) {
+        resetShaderLoadingBar();
+        return;
+    }
+    shaderLoadingBar = sceneShaderBar.update(sceneLoadNow(), true, ShaderStageCompiler::getWork().running,
+                                             ShaderPool::getCreatedShaderCount(), ShaderPool::getShaderCreationTotal());
 }
 
 #if JASPERENGINE_DRAW_RANGE_CHECK
@@ -523,6 +565,18 @@ float SceneManager::getLoadingTimeout() {
     return loadingTimeout;
 }
 
+void SceneManager::setShaderLoadingBarEnabled(bool enabled) {
+    shaderLoadingBarOn = enabled;
+}
+
+bool SceneManager::isShaderLoadingBarEnabled() {
+    return shaderLoadingBarOn;
+}
+
+float SceneManager::getShaderLoadingBar() {
+    return shaderLoadingBar;
+}
+
 bool SceneManager::isLoading() {
     return pendingId.has_value() || loadingState != LoadingState::None;
 }
@@ -564,8 +618,10 @@ void SceneManager::setCurrentScene(uint32_t id) {
     loadtiming::setSceneLoadActive(true);
     pendingId.reset();
     currentId = id;
+    nameSceneForReports(id);
     Engine::markLevelLoad();
     loadingState = LoadingState::Loading;
+    resetShaderLoadingBar();
     journalLoadStart = sceneLoadNow();
     resetLoadProgress();
 }
@@ -920,6 +976,8 @@ void SceneManager::updateLoading() {
         loadtiming::setSceneLoadActive(loadingState != LoadingState::None || pendingId.has_value() || !additiveLoading.empty());
     }
 
+    updateShaderLoadingBar();
+
     if (loadingState == LoadingState::None) return;
 
     double now = sceneLoadNow();
@@ -953,10 +1011,13 @@ void SceneManager::updateLoading() {
 #endif
         if (loaded < total) {
             if (isLoadProgressing(loaded, now)) return;
+            const ShaderStageCompiler::Work work = ShaderStageCompiler::getWork();
+            const std::string shader = work.running > 0 ? "; shader '" + work.longest + "' is still being compiled" : std::string();
             // not a failure: a load that failed counts as settled; these go on loading, shown
-            Log::warn("SceneManager: '%s' shown with %zu of %zu objects still loading (no progress for %.1f s); they finish in the "
+            Log::warn("SceneManager: '%s' shown with %zu of %zu objects still loading (no progress for %.1f s%s); they finish in the "
                       "background (raise Project Settings > Player > Loading Timeout to wait longer): %s",
-                      getSceneName(currentId).c_str(), total - loaded, total, loadingTimeout, describeStillLoading(total - loaded).c_str());
+                      getSceneName(currentId).c_str(), total - loaded, total, getLoadPatience(), shader.c_str(),
+                      describeStillLoading(total - loaded).c_str());
 #if JASPERENGINE_DRAW_RANGE_CHECK
             logNotLoaded("when the load stalled", loaded, total);
 #endif
@@ -966,6 +1027,7 @@ void SceneManager::updateLoading() {
 #endif
 
         loadingState = LoadingState::Loaded;
+        resetShaderLoadingBar();
         loadtiming::markLoaded();
         {
             const std::string loaded = getSceneName(currentId);
@@ -1144,6 +1206,8 @@ void SceneManager::clearAll() {
     loadingSceneId = 0;
     loadingDelay = 0.0f;
     loadingTimeout = 5.0f;
+    shaderLoadingBarOn = true;
+    resetShaderLoadingBar();
     loadingState = LoadingState::None;
     loadingSceneShown = false;
     loadingHolds = 0;

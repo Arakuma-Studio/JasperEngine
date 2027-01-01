@@ -10,7 +10,8 @@
 //
 // Scattering S (linear radiance) and transmittance T go into RGBA16F targets as they are, or
 // into RGBA8 ones (no float colour targets: GLES3/WebGL2 without EXT_color_buffer_float) as
-// S / (1 + S), decoded by the reader (docs/specs/S12-atmosphere.md R14).
+// sqrt(S / (1 + S)), decoded by the reader, with a dither of one step (docs/specs/S12-atmosphere.md
+// R14): the root gives the dark fog, where the eye sees a step, the finer ones.
 //
 // Every jitter is static per pixel (a 64x64 blue-noise map, no frame index): two frames of a
 // static scene are identical.
@@ -35,15 +36,23 @@ vec2 atmosphereFragmentUV(vec2 invSize){
 // S and T into a target texel: compressed (RGBA8 targets) or as they are
 vec4 atmospherePack(vec3 scattering, float transmittance, float compressed){
     vec3 s = max(scattering, vec3(0.0));
-    if (compressed > 0.5)
-        s = s / (vec3(1.0) + s);
-    return vec4(s, clamp(transmittance, 0.0, 1.0));
+    float t = clamp(transmittance, 0.0, 1.0);
+    if (compressed > 0.5){
+        // interleaved gradient noise, static per pixel; within half a step, so 0 and 1 stay themselves
+        float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        float dither = (noise - 0.5) * 0.998 / 255.0;
+        s = sqrt(s / (vec3(1.0) + s)) + dither;
+        t += dither;
+    }
+    return vec4(s, t);
 }
 
 void atmosphereUnpack(vec4 texel, float compressed, out vec3 scattering, out float transmittance){
     vec3 s = texel.rgb;
-    if (compressed > 0.5)
+    if (compressed > 0.5){
+        s *= s;
         s = s / max(vec3(1.0) - s, vec3(1.0 / 255.0));
+    }
     scattering = s;
     transmittance = texel.a;
 }

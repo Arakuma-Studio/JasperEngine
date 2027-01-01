@@ -23,6 +23,8 @@ public:
     virtual void updateVirtualKeyboardText(const std::wstring& text, int selectionStart, int selectionEnd) override;
     virtual bool keepsVirtualKeyboardText() override;
 
+    virtual void requestAudioFocus(jasperengine::AudioOtherApps choice) override;
+
     virtual void setClipboardText(const std::string& utf8) override;
     virtual std::string getClipboardText() override;
 
@@ -67,7 +69,9 @@ public:
     virtual bool vibrate(int milliseconds) override;
     virtual bool hapticFeedback(jasperengine::HapticFeedback type) override;
     virtual float getScreenDpi() override;
+    virtual float getUIScale() override;
     virtual float getRefreshRate() override;
+    virtual float getMaxRefreshRate() override;
     virtual void setKeepScreenOn(bool keepOn) override;
     virtual void applyOrientationPolicy(jasperengine::ScreenOrientation requested, uint8_t allowedMask) override;
     virtual jasperengine::ScreenOrientation getScreenOrientation() override;

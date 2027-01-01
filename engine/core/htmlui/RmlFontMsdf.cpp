@@ -66,7 +66,8 @@ bool RmlFontMsdf::generate(const FontFace& face, uint32_t glyphIndex, float bold
     const int unitsPerEm = std::max(face.getUnitsPerEm(), 1);
     const double scale = (double)emTexels / (double)unitsPerEm;          // texels per font unit
     const double rangeUnits = (double)distanceRange / scale;             // distance each side, font units
-    const double boldUnits = std::max((double)boldEm, 0.0) * (double)unitsPerEm;
+    // the field dilates to both sides: half the bold on each
+    const double boldUnits = 0.5 * std::max((double)boldEm, 0.0) * (double)unitsPerEm;
     const msdfgen::Shape::Bounds bounds = shape.getBounds();
     if (!(bounds.r > bounds.l) || !(bounds.t > bounds.b))
         return false;
@@ -104,8 +105,10 @@ bool RmlFontMsdf::generate(const FontFace& face, uint32_t glyphIndex, float bold
                 dst[c] = (uint8_t)std::clamp((int)std::lround(texel[c] * 255.0f), 0, 255);
         }
     }
-    out.left = (float)-translate.x;
-    out.bottom = (float)-translate.y;
+    // moved by that half, so the left edge and the bottom stay and the bold is to the right and up, as
+    // RmlFontEffects::embolden puts it: still and moving text, and a still text's outline, are at one place
+    out.left = (float)(boldUnits - translate.x);
+    out.bottom = (float)(boldUnits - translate.y);
     out.right = out.left + (float)((double)width / scale);
     out.top = out.bottom + (float)((double)height / scale);
     return true;

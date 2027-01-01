@@ -64,6 +64,8 @@ namespace jasperengine {
         static HINSTANCE instance();
 
         static void show(bool maximized);
+        // the game ends: out of sight, the pointer free, while the rest is torn down
+        static void hide();
 
         // Process wide, not window specific: the editor's detached viewports are
         // separate top-level windows.
@@ -72,6 +74,9 @@ namespace jasperengine {
         // Desktop scaling of the monitor a window is on, or of the primary one
         // when there is no window yet. 1.0 at 96 DPI.
         static float monitorScale(HWND window);
+        // Largest client area a new window can have on the primary monitor: its
+        // work area (no taskbar) without the window's frame, in pixels.
+        static void availableClientArea(bool resizable, int& width, int& height);
 
         // Client area in pixels, which is what the engine works in
         static void getClientSize(int& width, int& height);

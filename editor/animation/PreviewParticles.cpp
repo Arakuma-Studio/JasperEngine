@@ -6,7 +6,7 @@
 #include "AppSettings.h"
 #include "Scene.h"
 #include "component/ParticleSystemComponent.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "subsystem/ParticleSubsystem.h"
 
 #include <algorithm>
@@ -19,8 +19,7 @@ namespace{
     bool isUnder(Scene* scene, Entity root, Entity entity){
         for (int guard = 0; entity != NULL_ENTITY && guard < 100000; guard++){
             if (entity == root) return true;
-            const Transform* transform = scene->findComponent<Transform>(entity);
-            entity = transform ? transform->parent : NULL_ENTITY;
+            entity = levels::parentOf(scene, entity);
         }
         return false;
     }

@@ -35,6 +35,8 @@ public:
 	/// Destroys a context.
 	virtual ~Context();
 
+	/// A number of its own for every context of the process, from 1 (fork, FX-MOVED): an address may be used again.
+	uint64_t GetSerial() const { return serial; }
 	/// Returns the name of the context.
 	/// @return The context's name.
 	const String& GetName() const;
@@ -361,6 +363,8 @@ protected:
 	void Release() override;
 
 private:
+	uint64_t serial;
+
 	String name;
 	Vector2i dimensions;
 	float density_independent_pixel_ratio = 1.f;
@@ -561,6 +565,13 @@ private:
 
 	// Sends the specified event to all elements in new_items that don't appear in old_items.
 	static void SendEvents(const ElementSet& old_items, const ElementSet& new_items, EventId id, const Dictionary& parameters);
+	// Fork (FX-REMOVE): the elements of 'items' that are not in 'without', observed: taken before the first event of a
+	// change is sent, as its listeners may destroy elements of either chain.
+	using ElementObservers = Vector<ObserverPtr<Element>>;
+	static ElementObservers ObserveDifference(const ElementSet& items, const ElementSet& without);
+	static void SendEvents(const ElementObservers& elements, EventId id, const Dictionary& parameters);
+	// Fork (FX-REMOVE): the observed elements still in this context.
+	ElementSet StillInContext(const ElementObservers& elements) const;
 
 	// Fork (engine-gaps G5, ContextPointer.cpp).
 	void AddHoverRef(Element* element);

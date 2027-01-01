@@ -10,6 +10,7 @@
 #include "support/EditorTestSupport.h"
 
 #include "AppSettings.h"
+#include "io/ScopedFileLock.h"
 #include "platform/DeviceCommands.h"
 #include "platform/DeviceList.h"
 #include "platform/DeviceRecords.h"
@@ -357,6 +358,50 @@ TEST(DevicePatch, DecidesPatchOrNamesWhyNot) {
     EXPECT_FALSE(decidePatch(&record, browser, true, record.playerId, "id1", true).patch);
 }
 
+// S108 R46: the lines a player logs as it starts, as a phone's logcat gave them
+TEST(DeviceGpu, NameAndTierFromTheLog) {
+    const struct {
+        std::vector<const char*> log;
+        const char *name, *tier;
+    } logs[] = {
+        {{"Graphics: gles3; OpenGL ES 3.2 v1.r32p1; Mali-G57 MC2", "Device tier: Mali-G57 MC2, rule name (mali g57 mc2), tier Low (gles3)"},
+         "Mali-G57 MC2", "low"},
+        // the project forces a tier: configured before or after the detection
+        {{"Graphics: vulkan; Vulkan 1.3.128; Mali-G715-Immortalis MC11",
+          "Device tier: Mali-G715-Immortalis MC11, rule name (mali g715 immortalis mc11), tier High (vulkan); not applied, the project forces Medium"},
+         "Mali-G715-Immortalis MC11", "medium"},
+        {{"Device tier: Ultra (Device.setTier or --device-tier)", "Graphics: gles3; OpenGL ES 3.2; Adreno (TM) 740",
+          "Device tier: Adreno (TM) 740, rule name (adreno 740), tier High (gles3)",
+          "Device tier: Low (forced by Project Settings > Quality > Forced Tier)"},
+         "Adreno (TM) 740", "ultra"},
+        {{"Graphics: gles3; OpenGL ES 3.2; PowerVR B-Series BXM-8-256",
+          "Device tier: PowerVR B-Series BXM-8-256, unknown GPU (imgtec), heuristic: 4 GB, 8 cores (assumed), tier Medium (gles3)"},
+         "PowerVR B-Series BXM-8-256", "medium"},
+        // a browser: "Graphics:" has its generic name
+        {{"Graphics: gles3; WebGL 2.0; WebKit WebGL", "Device tier: ANGLE (ARM, Mali-G57 MC2, OpenGL ES 3.2), rule name (mali g57 mc2), tier Low (gles3)"},
+         "ANGLE (ARM, Mali-G57 MC2, OpenGL ES 3.2)", "low"},
+        // a game's own line changes nothing, and neither does an older player that logs no tier
+        {{"Graphics: gles3; OpenGL ES 3.2; Mali-G52", "Graphics: low; shadows off; bloom", "Device tier: my game says so"}, "Mali-G52", ""},
+        {{"Engine ready: every scene loaded"}, "", ""}};
+    for (const auto& log : logs) {
+        DeviceGpu gpu;
+        for (const char* line : log.log) gpu.read(line);
+        EXPECT_EQ(gpu.name(), log.name);
+        EXPECT_EQ(gpu.tier(), log.tier) << log.name;
+    }
+}
+
+// a debug.* property holds 91 bytes, and the player splits it at blanks
+TEST(DeviceCommands, LaunchArgumentsThatFitAProperty) {
+    using devicecmd::fitsLaunchProperty;
+    EXPECT_TRUE(fitsLaunchProperty({}));
+    EXPECT_TRUE(fitsLaunchProperty({"--quit-after", "600", "--fixed-fps", "60"}));
+    EXPECT_TRUE(fitsLaunchProperty({std::string(45, 'a'), std::string(45, 'b')})) << "91 with the blank between them";
+    EXPECT_FALSE(fitsLaunchProperty({std::string(46, 'a'), std::string(45, 'b')}));
+    EXPECT_FALSE(fitsLaunchProperty({"--scene", "Boss Fight"}));
+    EXPECT_FALSE(fitsLaunchProperty({"--", ""}));
+}
+
 TEST(DeviceRecords, RoundTripAndIgnoreANewerFile) {
     TestTempDir dir("device-records");
     DeviceRecords records;
@@ -385,6 +430,26 @@ TEST(DeviceRecords, RoundTripAndIgnoreANewerFile) {
     EXPECT_EQ(read->patch, 2);
     EXPECT_TRUE(read->debuggable);
     EXPECT_EQ(read->content.at("lua/main.lua").size, 20u);
+
+    EXPECT_TRUE(back.lastGpu.name.empty()) << "no phone ran the game yet";
+    // the phone's GPU, from its run's log: the rest of the file stays
+    ASSERT_TRUE(DeviceRecords::update(dir.path(), [](DeviceRecords& r) { r.lastGpu = {"Pixel 7", "Mali-G710 MC10", "medium"}; }, error)) << error;
+    const DeviceRecords with = DeviceRecords::load(dir.path(), &warning);
+    EXPECT_EQ(with.lastGpu.device, "Pixel 7");
+    EXPECT_EQ(with.lastGpu.name, "Mali-G710 MC10");
+    EXPECT_EQ(with.lastGpu.tier, "medium");
+    EXPECT_EQ(with.selected, back.selected);
+    EXPECT_EQ(with.devices.size(), 1u);
+
+    // `jasperengine-editor build --run-device` and an open editor are two processes on one file: a change holds the lock
+    using Lock = io::ScopedFileLock;
+    Lock::Status other = Lock::Status::Failed;
+    ASSERT_TRUE(DeviceRecords::update(dir.path(), [&](DeviceRecords& r) {
+        other = Lock(DeviceRecords::lockFile(dir.path()), Lock::Mode::Exclusive, false).getStatus();
+        r.selected["ios"] = "iPhone";
+    }, error)) << error;
+    EXPECT_EQ(other, Lock::Status::Busy);
+    EXPECT_TRUE(Lock(DeviceRecords::lockFile(dir.path()), Lock::Mode::Exclusive, false).isLocked()) << "and gives it back";
 
     TestTempDir::write(DeviceRecords::file(dir.path()), "formatVersion: 2\ndevices: {}\n");
     const DeviceRecords newer = DeviceRecords::load(dir.path(), &warning);

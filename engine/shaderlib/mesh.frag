@@ -181,6 +181,11 @@ uniform u_fs_pbrParams {
     #define LIT_STOCHASTIC_PARAMS pbrParams.stochastic
 #endif
 
+// In a scene lit by directional lights alone this shader compiles with DIRECTIONAL_LIGHTS_ONLY (no
+// point or spot light code, includes/lights.glsl). The engine looks for this name in a fork's .frag:
+// remove the line from a fork that needs its point or spot light code there too.
+#define LIT_DIRECTIONAL_VARIANT
+
 // Lit reads the camera (eye, ambient, environment, viewport, fog) from its own camera block
 // (includes/lit_frame.glsl, the part of the engine frame block it needs), and its lights
 // from the object's list (includes/lights.glsl): the pixel lights here (USE_PUNCTUAL), the
@@ -255,6 +260,25 @@ const float M_PI = 3.141592653589793;
 // the extended lobes and hex tiling (builtin:lit#PBR_*): their block, maps and hex taps
 #include "includes/pbr_ext_slots.glsl"
 #include "includes/pbr.glsl"
+// an unlit draw whose colour nothing reads or changes while it is linear: the texture is tinted
+// display-encoded, without its decode (Alpha Clip and the LOD fade take the alpha alone)
+#if defined(MATERIAL_UNLIT) && (defined(HAS_UV_SET1) || defined(HAS_UV_SET2)) && \
+    !defined(HAS_FOG) && !defined(USE_LIGHT2D) && !defined(USE_POST_COLOR) && !defined(USE_MIRROR) && \
+    !defined(HAS_TERRAIN) && !defined(HAS_VOXEL) && !defined(MATERIAL_CHANNEL_VIEW) && \
+    !defined(LIT_STOCHASTIC) && !defined(PBR_HEX_ACTIVE)
+    #define UNLIT_ENCODED_TINT
+    #include "includes/srgb_tint.glsl"
+
+    // getBaseColor(), display-encoded
+    vec4 getEncodedBaseColor(){
+        #ifdef LIT_VERTEX_COLOR_TINT
+            vec4 tint = pbrParams.baseColorFactor * LIT_VERTEX_COLOR_TINT;
+        #else
+            vec4 tint = pbrParams.baseColorFactor * getVertexColor();
+        #endif
+        return tintToSRGB(texture(sampler2D(u_baseColorTexture, u_baseColor_smp), getBaseColorUV()), tint);
+    }
+#endif
 #include "includes/brdf.glsl"
 #ifndef MATERIAL_UNLIT
     #include "includes/ibl.glsl"
@@ -386,7 +410,11 @@ void main() {
     #ifdef PBR_HEX_ACTIVE
         pbrHexSetup();
     #endif
-    vec4 baseColor = getBaseColor();
+    #ifdef UNLIT_ENCODED_TINT
+        vec4 baseColor = getEncodedBaseColor();
+    #else
+        vec4 baseColor = getBaseColor();
+    #endif
 
     #if defined(USE_MIRROR) && defined(HAS_UV_SET1)
         // planar reflection: sample the reflection texture by this fragment's
@@ -453,6 +481,8 @@ void main() {
         LOD_FADE_CLIP()
         #ifdef USE_POST_COLOR
             g_finalColor = postColorEncodeBlended(baseColor);
+        #elif defined(UNLIT_ENCODED_TINT)
+            g_finalColor = baseColor;
         #else
             g_finalColor = (vec4(linearTosRGB(baseColor.rgb), baseColor.a));
         #endif

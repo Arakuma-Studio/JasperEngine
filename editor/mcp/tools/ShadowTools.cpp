@@ -16,6 +16,7 @@
 #include "mcp/McpValues.h"
 
 #include "Project.h"
+#include "project/ProjectSettings.h"
 #include "subsystem/RenderSystem.h"
 #include "render/shadow/ShadowTiers.h"
 
@@ -136,7 +137,7 @@ void getShadowStatsTool(const CallPtr& call){
                    {"static", {stats.staticWidth, stats.staticHeight}},
                    {"static_point", {stats.staticPointWidth, stats.staticPointHeight}}}},
         {"memory_bytes", stats.memoryBytes},
-        {"memory_budget_bytes", ShadowTiers::getSettings(stats.tier).memoryBytes},
+        {"memory_budget_bytes", stats.memoryBudgetBytes},
         {"update", stats.frame},
         {"passes", stats.passes},
         {"draw_calls", draws},
@@ -149,6 +150,27 @@ void getShadowStatsTool(const CallPtr& call){
         (stats.hardOnly ? " (hard only)" : "") + ", " + std::to_string(stats.lights.size()) + " shadowed light(s), " +
         std::to_string(stats.passes) + " pass(es), " + std::to_string(totalDraws) + " draw(s), " +
         std::to_string(stats.memoryBytes / (1024 * 1024)) + " MB.";
+    // the platforms whose budget these lights do not fit, whatever this one's is
+    auto lightsJson = [&](const std::vector<uint32_t>& ids){
+        Json out = Json::array();
+        for (uint32_t id : ids)
+            out.push_back(McpRefs::entityJson(sceneProject, (Entity)id));
+        return out;
+    };
+    Json shortage = Json::object();
+    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++){
+        const RenderSystem::ShadowMemoryReport report = render->getShadowMemoryReport(platform);
+        if (report.fit.fits())
+            continue;
+        shortage[ProjectSettings::getShadowTierPlatformName(platform)] = {
+            {"tier", ShadowTiers::getName(report.tier)}, {"budget_bytes", report.budgetBytes}, {"needed_bytes", report.fit.neededBytes},
+            {"smaller", lightsJson(report.fit.reduced)}, {"without", lightsJson(report.fit.dropped)}};
+    }
+    if (!shortage.empty()){
+        result["short_of_memory"] = shortage;
+        result["next"] = "The builds of the short_of_memory platforms draw smaller shadow maps or none for some lights: raise "
+                         "set_project_settings graphics.shadow_memory.<platform> (MiB), or give fewer lights shadows.";
+    }
     call->ok(text, result);
 }
 

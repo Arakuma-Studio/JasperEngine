@@ -224,6 +224,20 @@ async def test_shadow_settings(ed: Editor):
     lua = await ed.call("eval_lua", scene=scene, allow_edit_mode=True, code="return {t = scene.effectiveShadowTier, L = ShadowTier.LOW}")
     ed.check_eq(lua["values"][0]["t"], lua["values"][0]["L"], "Lua effectiveShadowTier")
 
+    # a platform whose shadow memory the lights do not fit is named, whatever this machine's is
+    await ed.call("set_scene_settings", scene=scene, settings={"shadows_quality": "auto"})
+    ed.check("short_of_memory" not in await settle(ed, scene), "every platform has room for one light")
+    await ed.call("set_project_settings", values={"graphics.shadow_memory.android": 1})
+    st = await stats(ed, scene)
+    ed.check_eq(sorted(st["short_of_memory"]), ["android"])
+    android = st["short_of_memory"]["android"]
+    ed.check_eq([android["tier"], android["budget_bytes"], [light["id"] for light in android["smaller"]], android["without"]],
+                ["medium", 1 << 20, [sun], []])
+    ed.check(android["needed_bytes"] > 1 << 20, f"needed {android['needed_bytes']}")
+    ed.check("graphics.shadow_memory" in st["next"], st["next"])
+    await ed.call("set_project_settings", values={"graphics.shadow_memory.android": 0})
+    await ed.call("set_scene_settings", scene=scene, settings={"shadows_quality": "low"})
+
     # undo reverts a light field (one step)
     await ed.call("set_properties", scene=scene, entity=sun, values={"light": {"shadowBias": 3.0}})
     await ed.call("undo")

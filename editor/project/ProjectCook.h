@@ -37,9 +37,12 @@ namespace jasperengine::editor{
         // all three when a script names them or Ship All Terrain Tiers is on. The Exporter names its
         // platforms before its scenes save and main.cpp is written, for that export only: a save or a
         // main.cpp written after it does not follow the last export's target
-        void beginTerrainExport(const std::vector<int>& platforms);
+        // prefabTiers: ProjectShaders::prefabTerrainTiers, what a script can spawn asks for
+        void beginTerrainExport(const std::vector<int>& platforms, uint32_t prefabTiers = 0);
         void endTerrainExport();
         uint32_t getShippedTerrainTiers() const;
+        // the tiers the Quality of the registry's own Terrains names, Auto none: 0 without any
+        static uint32_t getTerrainTiersOf(const EntityRegistry& registry);
         // the tiers the generated main.cpp ships: the running export's, else all (Play draws them all)
         uint32_t getGeneratedTerrainTiers() const;
 

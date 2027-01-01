@@ -288,6 +288,7 @@ STABLE(LineRendererComponent, LineRendererComponent, )
 STABLE(PolygonComponent, PolygonComponent, )
 STABLE(MeshPolygonComponent, MeshPolygonComponent, )
 STABLE(FluidSimulationComponent, FluidSimulationComponent, component.output = FluidOutput::SCREEN; component.curl = 12.5f; component.seed = 7;
+    component.fallbackObject = 14;
     component.backColor = Vector3(0.1f, 0.2f, 0.3f))
 STABLE(LatticeComponent, LatticeComponent, component.resolutionX = 2; component.offsets.assign(18, Vector3(0.25f, 0, 0));
     component.interpolation = LatticeInterpolation::SMOOTH; component.poses.push_back(LatticePose{"bend", component.offsets}))
@@ -306,7 +307,7 @@ STABLE(WaterExcluderComponent, WaterExcluderComponent, component.shape = WaterEx
     component.size = Vector3(2.0f, 1.0f, 6.0f); component.enabled = false)
 STABLE(WaterWakeComponent, WaterWakeComponent, component.foam = 1.5f; component.waves = 0.25f; component.width = 2.0f; component.length = 7.0f)
 STABLE(SimulationCullingComponent, SimulationCullingComponent, component.simulationDistance = 80.0f; component.reducedRateDistance = 30.0f;
-    component.reducedUpdateInterval = 6; component.cullPhysics = false; component.simulateWhenVisible = false)
+    component.reducedUpdateInterval = 6; component.reducedUpdateSeconds = 0.25f; component.cullPhysics = false; component.simulateWhenVisible = false)
 STABLE(DialogueRunnerComponent, DialogueRunnerComponent, component.dialogue = "dialogue/guard.dialogue"; component.startEntry = "greet";
     component.autoStart = true; component.seed = 42)
 STABLE(BuoyancyComponent, BuoyancyComponent, component.columns = BuoyancyColumns::CUSTOM;

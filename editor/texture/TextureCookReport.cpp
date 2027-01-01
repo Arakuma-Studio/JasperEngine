@@ -128,6 +128,22 @@ std::string TextureCookReport::formatBytes(uint64_t bytes){
     return buffer;
 }
 
+std::string TextureCookReport::webLowMemoryNote(const std::vector<TextureReportRow>& rows) {
+    int textures = 0;
+    for (const TextureReportRow& row : rows) {
+        // these two never lose colour depth (TextureFallback's last resort)
+        if (row.type == TextureImportType::Normal || row.type == TextureImportType::SingleChannel) continue;
+        const auto web = row.families.find(TextureFamily::Web);
+        if (web == row.families.end() || web->second.status != TextureCookStatus::Cooked) continue;
+        const std::string& format = web->second.record.format;
+        if (format == textureCodecName(TextureCodec::ETC1S) || format == textureCodecName(TextureCodec::UASTC)) textures++;
+    }
+    if (!textures) return std::string();
+    return "Web: a browser that supports none of the compressed formats draws " + std::to_string(textures) + (textures == 1 ? " texture" : " textures") +
+           " in 16-bit colour, with visible bands in gradients. Project Settings > Texture > Low-Memory Fallback (Web) off keeps full colour "
+           "there, at twice the memory.";
+}
+
 std::string TextureCookReport::infoLine(const TextureCookState& state){
     if (state.status != TextureCookStatus::Cooked){
         std::string line = state.stale ? "stale" : textureCookStatusName(state.status);
@@ -188,4 +204,19 @@ std::vector<std::string> TextureCookReport::problems(const std::vector<TextureRe
         }
     }
     return out;
+}
+
+std::string TextureCookReport::astcOnlyNote(const std::vector<TextureReportRow>& rows) {
+    int textures = 0;
+    uint64_t bytes = 0;
+    for (const TextureReportRow& row : rows) {
+        const auto mobile = row.families.find(TextureFamily::Mobile);
+        if (mobile == row.families.end() || mobile->second.status != TextureCookStatus::Cooked || mobile->second.record.format.rfind("ASTC", 0) != 0) continue;
+        textures++;
+        bytes += mobile->second.record.diskBytes;
+    }
+    if (!textures) return std::string();
+    return "Android: " + std::to_string(textures) + (textures == 1 ? " texture ships" : " textures ship") + " in ASTC alone (" + formatBytes(bytes) +
+           "). Google Play does not offer the game to devices without ASTC, and installed from an APK they hold each texture uncompressed, at "
+           "least 4 times the memory. Project Settings > Texture > Android ETC2 Fallback ships an ETC2 copy for them too, a larger download.";
 }

@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <fstream>
 #include <mutex>
+#include <random>
 #include <set>
 #include <system_error>
 
@@ -54,6 +55,14 @@ namespace {
         return std::chrono::duration_cast<std::chrono::milliseconds>(
             std::chrono::system_clock::now().time_since_epoch()).count();
     }
+
+#if defined(__EMSCRIPTEN__)
+    int64_t (*generationClock)() = nowMs;
+    uint32_t generationTab = std::random_device{}() % 1000;
+#else
+    int64_t (*generationClock)() = nullptr;
+    uint32_t generationTab = 0;
+#endif
 
     const char* platformName(){
         switch (Engine::getPlatform()){
@@ -279,10 +288,18 @@ namespace jasperengine::savegame {
         jobs::JobSystem* queueSystem = nullptr;     // the job system the queue was made on
         uint64_t epoch = 1;
         uint64_t useCounter = 0;
+        uint64_t highestDeleted = 0;    // the highest generation of a deleted slot
 
         std::mutex holdMutex;
         std::condition_variable holdChanged;
         bool held = false;
+
+        // The saves/ this store made and got no save into goes with the last failed write: at the next start an
+        // empty one means that the player deleted every save (io/UserDataHome.h). The worker's write and a
+        // flush's may run at once
+        std::mutex folderMutex;
+        fs::path madeFolder;
+        int writing = 0;
 
         // the web: callbacks of landed writes waiting for the IndexedDB sync
         SyncWaiters syncWaiters;
@@ -523,7 +540,13 @@ namespace jasperengine::savegame {
             appendString(metadata.platform, platformName());
             if (options.hasMeta && options.meta.size() > MAX_METADATA_BYTES)
                 return makeError(SaveErrorCode::TooLarge, "meta of " + std::to_string(options.meta.size()) + " bytes is above 4 KiB");
+            if (const std::string& game = platformConfig().userDataId; !game.empty()) appendString(metadata.game, game);
             std::string metadataBytes = buildMetadata(metadata);
+            if (metadataBytes.size() > MAX_METADATA_BYTES && !metadata.game.empty()){
+                // the game's own meta comes first
+                metadata.game.clear();
+                metadataBytes = buildMetadata(metadata);
+            }
             if (metadataBytes.size() > MAX_METADATA_BYTES)
                 return makeError(SaveErrorCode::TooLarge, "meta and requires of " + std::to_string(metadataBytes.size()) + " bytes are above 4 KiB");
 
@@ -612,7 +635,9 @@ namespace jasperengine::savegame {
         }
 
         void dispatch(Slot& slot, const std::shared_ptr<WriteJob>& job){
-            job->file.generation = ++slot.highest;
+            if (generationClock) slot.highest = nextWebGeneration(std::max(slot.highest, highestDeleted), generationClock(), generationTab);
+            else ++slot.highest;
+            job->file.generation = slot.highest;
             job->folder = resolveFolder();
             job->backups = configuredBackups.load();
             job->epoch = epoch;
@@ -643,7 +668,20 @@ namespace jasperengine::savegame {
         void run(WriteJob& job, const std::function<void()>& beforeDone = nullptr){
             const std::string bytes = buildSaveFile(job.file);
             const fs::path target = job.folder / slotFileName(job.slot, job.file.generation);
+            std::error_code ec;
+            {
+                std::lock_guard<std::mutex> lock(folderMutex);
+                writing++;
+                if (fs::create_directories(job.folder, ec)) madeFolder = job.folder;
+            }
             const io::WriteResult result = io::writeFileAtomic(target, bytes);
+            {
+                std::lock_guard<std::mutex> lock(folderMutex);
+                writing--;
+                if (result.written()) madeFolder.clear();
+                // (a folder with anything in it stays)
+                else if (writing == 0 && !madeFolder.empty() && fs::remove(madeFolder, ec)) madeFolder.clear();
+            }
             SaveError error;
             if (!result.written()){
                 error = makeError(SaveErrorCode::Io, "Couldn't save \"" + job.slot + "\": " + io::describeWriteError(result));
@@ -708,12 +746,12 @@ namespace jasperengine::savegame {
                     dispatch(slot, next);
                 }
             }
-            completeWrite(std::move(job->callbacks), job->result);
+            completeWrite(std::move(job->callbacks), job->result, job->folder / slotFileName(job->slot, job->file.generation));
             changed();
             trimMemory();
         }
 
-        void completeWrite(std::vector<WriteCallback> callbacks, const SaveError& error){
+        void completeWrite(std::vector<WriteCallback> callbacks, const SaveError& error, [[maybe_unused]] const fs::path& file){
 #if defined(__EMSCRIPTEN__)
             if (error.ok()){
                 if (!jasper_web_idb_enabled()){
@@ -725,7 +763,7 @@ namespace jasperengine::savegame {
                     persistRequested = true;
                     jasper_web_storage_persist();
                 }
-                syncWaiters.landed(std::move(callbacks), error);
+                syncWaiters.landed(std::move(callbacks), error, file.lexically_normal().generic_string());
                 if (System::hasInstance()) System::instance().flushFileSystem();
                 return;
             }
@@ -814,8 +852,27 @@ void flushForLifecycle(const char* when){
     storeInstance->flush({}, std::chrono::seconds(2), when);
 }
 
+namespace {
+    // the web, when the player plays without the saves: a write tells by its onComplete, a delete and a flush at once
+    SaveError keptError(){
+        if (!System::hasInstance() || System::instance().isUserDataKept()) return {};
+        return makeError(SaveErrorCode::Unavailable, "the player plays this session without the saved files: nothing of it is stored");
+    }
+}
+
 std::string slotFileName(std::string_view slot, uint64_t generation){
     return std::string(slot) + ".g" + std::to_string(generation) + ".jsave";
+}
+
+uint64_t nextWebGeneration(uint64_t highest, int64_t nowMs, uint32_t tab){
+    // below 2^53, so that a double (a JavaScript number) holds it exactly: a clock past the year 2255 counts as 2255
+    const uint64_t time = static_cast<uint64_t>(std::clamp<int64_t>(nowMs, 0, 9000000000000));
+    return std::max(time, highest / 1000 + 1) * 1000 + tab;
+}
+
+void setGenerationClock(int64_t (*nowMs)(), uint32_t tab){
+    generationClock = nowMs;
+    generationTab = tab;
 }
 
 bool parseSlotFileName(std::string_view name, std::string& slot, uint64_t& generation, bool& corrupt){
@@ -1209,6 +1266,9 @@ SaveError SaveGameStore::remove(std::string_view slotName, std::chrono::millisec
         if (waiting)
             impl->deliver(std::move(waiting->callbacks), makeError(SaveErrorCode::Cancelled, "slot \"" + name + "\" was deleted before this write"));
     }
+    // a new save is above the deleted one also while the clock is behind: a browser tab that closes now
+    // may store the save but not the delete
+    impl->highestDeleted = std::max(impl->highestDeleted, newestGeneration(name));
     std::error_code ec;
     for (const fs::path& path : slotFiles(name)){
         if (!removeSaveFile(path, ec)){
@@ -1222,7 +1282,9 @@ SaveError SaveGameStore::remove(std::string_view slotName, std::chrono::millisec
     impl->edited(name);
     impl->slots.erase(name);
     impl->changed();
-    return {};
+    // the web: the files leave IndexedDB too, else the slot is back at the next start
+    if (System::hasInstance()) System::instance().syncFileSystem();
+    return keptError();
 }
 
 SaveError SaveGameStore::backups(std::string_view slotName, std::vector<BackupInfo>& out){
@@ -1342,7 +1404,7 @@ SaveError SaveGameStore::flush(std::string_view slotName, std::chrono::milliseco
         Log::warn("%s", message.c_str());
         result = makeError(SaveErrorCode::Io, message.substr(10));
     }
-    return result;
+    return result.ok() ? keptError() : result;
 }
 
 void SaveGameStore::unload(std::string_view slotName){
@@ -1365,6 +1427,7 @@ void SaveGameStore::reset(){
     impl->folder.clear();
     impl->swept.clear();
     impl->edits.clear();
+    impl->highestDeleted = 0;
     impl->syncWaiters.clear();
     impl->changed();
 }
@@ -1454,6 +1517,22 @@ void SaveGameStore::setStorageEstimate(int64_t used, int64_t quota){
     impl->webStorage.free = used >= 0 && quota >= 0 ? quota - used : -1;
 }
 
+void SaveGameStore::filesChanged(){
+    auto all = scanFolder(impl->resolveFolder());
+    for (auto& entry : impl->slots){
+        const std::map<uint64_t, fs::path>& generations = all[entry.first].generations;
+        if (!generations.empty()) entry.second.highest = std::max(entry.second.highest, generations.rbegin()->first);
+        if (entry.second.pending()) continue;
+        impl->drop(entry.second);
+        impl->edited(entry.first);
+    }
+    impl->changed();
+}
+
+void SaveGameStore::fileRefused(std::string_view path, std::string_view why){
+    impl->syncWaiters.refused(std::string(path), why);
+}
+
 void SaveGameStore::fileSystemSyncStarted(uint64_t sync){
     impl->syncWaiters.started(sync);
 }
@@ -1472,8 +1551,12 @@ size_t SaveGameStore::fileReads(){
 
 // ================================================================ web syncs
 
-void SyncWaiters::landed(std::vector<WriteCallback> callbacks, const SaveError& result){
-    unsynced.push_back({std::move(callbacks), result});
+void SyncWaiters::landed(std::vector<WriteCallback> callbacks, const SaveError& result, std::string file){
+    unsynced.push_back({std::move(callbacks), result, std::move(file)});
+}
+
+void SyncWaiters::refused(std::string file, std::string_view why){
+    refusals[std::move(file)] = why;
 }
 
 void SyncWaiters::started(uint64_t sync){
@@ -1496,12 +1579,19 @@ std::vector<SyncWaiters::Delivery> SyncWaiters::finished(uint64_t sync, bool ok,
             error = makeError(SaveErrorCode::Io, "the browser could not store the save (" + std::string(errorName) + ": " + std::string(message) + ")");
         for (Delivery& delivery : out) delivery.error = error;
     }
+    for (Delivery& delivery : out){
+        auto refusal = refusals.find(delivery.file);
+        if (refusal == refusals.end()) continue;
+        if (ok) delivery.error = makeError(SaveErrorCode::Io, "the browser did not store the save: " + refusal->second);
+        refusals.erase(refusal);
+    }
     return out;
 }
 
 void SyncWaiters::clear(){
     unsynced.clear();
     syncing.clear();
+    refusals.clear();
 }
 
 size_t SyncWaiters::waiting() const{

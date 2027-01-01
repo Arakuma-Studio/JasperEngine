@@ -13,6 +13,7 @@
 
 #include <emscripten/emscripten.h>
 #include <emscripten/heap.h>
+#include <GLES3/gl3.h>
 
 #include "Engine.h"
 #include "device/Device.h"
@@ -22,7 +23,9 @@
 #include "Log.h"
 #include "render/SystemRender.h"
 #include "PlatformConfig.h"
+#include "io/UserDataHome.h"
 #include "player/RunControl.h"
+#include "save/SaveFormat.h"
 #include "save/SaveGameStore.h"
 #include "util/FrameLimiter.h"
 #include "util/PlatformRules.h"
@@ -40,9 +43,9 @@ std::string JasperEngineWeb::canvas;
 
 double JasperEngineWeb::syncDueTime = 0.0;
 bool JasperEngineWeb::enabledIDB;
+bool JasperEngineWeb::declinedIDB;
 bool JasperEngineWeb::loadedIDB;
 bool JasperEngineWeb::projectStarted = false;
-double JasperEngineWeb::startTime = 0.0;
 
 int JasperEngineWeb::screenWidth;
 int JasperEngineWeb::screenHeight;
@@ -117,16 +120,17 @@ extern "C" {
     }
 
     EMSCRIPTEN_KEEPALIVE 
-    void syncfs_enable_callback(const char* err) {
-        // the game started after the 3 s wait: data:// writes were refused until now (FileUtils),
-        // so the restore replaced nothing the game wrote; what it read before is older
-        if (JasperEngineWeb::hasProjectStarted())
-            jasperengine::Log::warn("user data restored from IndexedDB after the game started; data:// files can be written from now on");
-	    if (!err || err[0]) {
+    void syncfs_enable_callback(const char* err, int declined) {
+        if (declined){
+            jasperengine::Log::warn("the player plays without the saved files the browser did not load: this session stores nothing");
+            JasperEngineWeb::setEnabledIDB(false, true);
+        }else if (!err || err[0]) {
 		    jasperengine::Log::error("Failed to enable IndexedDB: %s", err);
             JasperEngineWeb::setEnabledIDB(false);
 	    }else{
             JasperEngineWeb::setEnabledIDB(true);
+            // the settings of an older name now, before the game reads one: those of the name the slots came from
+            if (!jasperengine::platformConfig().olderStorageIds.empty()) JasperEngineWeb::openUserSettings();
         }
     }
 
@@ -141,6 +145,36 @@ extern "C" {
 	    }
         if (jasperengine::savegame::SaveGameStore* saves = jasperengine::savegame::SaveGameStore::existing())
             saves->fileSystemSynced(static_cast<uint64_t>(static_cast<uint32_t>(sync)), !failed, errName ? errName : "", err ? err : "");
+    }
+
+    // userdata::olderWebSlot of a file under an older name of this game (user_data.js)
+    EMSCRIPTEN_KEEPALIVE
+    double jasper_web_older_slot(const char* name, const char* head, int size) {
+        const jasperengine::PlatformConfig& config = jasperengine::platformConfig();
+        return static_cast<double>(jasperengine::userdata::olderWebSlot(name, std::string_view(head, static_cast<size_t>(size)),
+                                                                        config.storageId + "," + config.olderStorageIds));
+    }
+
+    // files another tab of this game stored were loaded
+    EMSCRIPTEN_KEEPALIVE
+    void jasper_web_user_data_loaded() {
+        if (jasperengine::savegame::SaveGameStore* saves = jasperengine::savegame::SaveGameStore::existing())
+            saves->filesChanged();
+        if (JasperEngineWeb::hasProjectStarted())
+            jasperengine::Engine::systemUserDataChanged();
+    }
+
+    // a store found a save it cannot keep
+    EMSCRIPTEN_KEEPALIVE
+    void jasper_web_save_refused(const char* path, const char* why) {
+        jasperengine::Log::error("The save %s is not stored: %s", path, why);
+        if (jasperengine::savegame::SaveGameStore* saves = jasperengine::savegame::SaveGameStore::existing())
+            saves->fileRefused(path, why);
+    }
+
+    EMSCRIPTEN_KEEPALIVE
+    void jasper_web_page_hidden() {
+        JasperEngineWeb::storeClosing();
     }
 
     // ---- SaveGame (engine/core/save/SaveGameStore.cpp)
@@ -578,14 +612,19 @@ JasperEngineWeb::JasperEngineWeb(){
 
 }
 
-void JasperEngineWeb::setEnabledIDB(bool enabledIDB){
+void JasperEngineWeb::setEnabledIDB(bool enabledIDB, bool declined){
     JasperEngineWeb::enabledIDB = enabledIDB;
+    declinedIDB = declined;
     // the restore from IndexedDB is over, whether it worked or not
     JasperEngineWeb::loadedIDB = true;
 }
 
 bool JasperEngineWeb::isUserDataLoaded(){
     return loadedIDB;
+}
+
+bool JasperEngineWeb::isUserDataKept(){
+    return !declinedIDB;
 }
 
 int JasperEngineWeb::getScreenWidth(){
@@ -610,6 +649,32 @@ bool JasperEngineWeb::isTouchDevice(){
 bool JasperEngineWeb::hasTouchScreen(){
     return EM_ASM_INT({ return (navigator.maxTouchPoints > 0) ? 1 : 0; }) != 0;
 }
+
+// A game on a page that scrolls: from a press on the canvas until one elsewhere, the keys that scroll and
+// the wheel are the game's and do not move the page too. While something else of the page has the focus (a
+// button reached with Tab, a text field) the keys are its own. Shortcuts (Ctrl, Cmd, Alt, function keys)
+// and Ctrl+wheel stay the browser's. The engine's listeners run first
+EM_JS(void, jasper_page_scroll_guard_install, (), {
+    var canvas = Module.canvas;
+    if (!canvas || canvas.jasperScrollGuard) return;
+    canvas.jasperScrollGuard = true;
+    var playing = false;
+    function press(e) { playing = e.target === canvas; }
+    function mine(e) {
+        var active = document.activeElement;
+        return playing && document.hasFocus() && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing &&
+            (!active || active === canvas || active === document.body || active === document.documentElement);
+    }
+    window.addEventListener('mousedown', press, true);
+    window.addEventListener('touchstart', press, true);
+    window.addEventListener('focusin', function(e) { if (e.target === canvas) playing = true; });
+    // Space scrolls at its keypress, which the engine reads: its keydown stays
+    window.addEventListener('keydown', function(e) {
+        if (/^(Arrow(Up|Down|Left|Right)|Page(Up|Down)|Home|End)$/.test(e.key) && mine(e)) e.preventDefault();
+    });
+    window.addEventListener('keypress', function(e) { if (e.key === ' ' && mine(e)) e.preventDefault(); });
+    canvas.addEventListener('wheel', function(e) { if (playing && document.hasFocus() && !e.ctrlKey) e.preventDefault(); }, { passive: false });
+});
 
 // Browsers start an AudioContext only from a user gesture, and miniaudio resumes its devices on
 // touchend and click only, dropping its listeners after the first even when the resume fails. Every
@@ -636,6 +701,18 @@ EM_JS(void, jasper_audio_unlock_install, (), {
     });
 });
 
+// A page writes its own text (or translation) in window.jasperengine = {noWebGLText: "..."}
+EM_JS(void, jasper_web_no_webgl, (), {
+    if (typeof document == 'undefined' || !document.body) return;
+    var box = document.createElement('div');
+    box.id = 'jasperengine-no-webgl';
+    box.style.cssText = 'position:fixed;inset:0;z-index:2147483646;display:flex;align-items:center;justify-content:center;' +
+        'padding:24px;box-sizing:border-box;text-align:center;background:#1a1a1a;color:#ccc;font:16px sans-serif';
+    box.textContent = (window.jasperengine || {}).noWebGLText || 'This game needs WebGL 2, which this browser does not offer now. ' +
+        'Update the browser, turn on hardware acceleration in its settings, close other tabs with games, or try another browser.';
+    document.body.appendChild(box);
+});
+
 int JasperEngineWeb::init(int argc, char **argv){
 
     canvas = "#canvas";
@@ -649,6 +726,7 @@ int JasperEngineWeb::init(int argc, char **argv){
     }
 
     jasper_audio_unlock_install();
+    jasper_page_scroll_guard_install();
 
     emscripten_set_keypress_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, 0, true, key_callback);
     emscripten_set_keydown_callback(EMSCRIPTEN_EVENT_TARGET_WINDOW, 0, true, key_callback);
@@ -714,20 +792,37 @@ int JasperEngineWeb::init(int argc, char **argv){
 
     syncDueTime = 0.0;
     enabledIDB = false;
+    declinedIDB = false;
     loadedIDB = false;
     EM_ASM(
 		FS.mkdir('/datafs');
 		FS.mount(IDBFS, {}, '/datafs');
-		FS.syncfs(true, function(err) {
-			ccall('syncfs_enable_callback', null, ['string'], [err ? err.message : ""]);
-		});
 	);
+    // the slots name the game (SaveGameStore), so no other game of the site takes them for its own
+    jasperengine::platformConfig().userDataId = jasperengine::platformConfig().storageId;
+    // user_data.js restores and stores the folder: tabs of one site keep each other's files
+    EM_ASM({
+        Module.jasperengineUserData.olderNames = UTF8ToString($1).split(',').filter(Boolean);
+        Module.jasperengineUserData.olderSlot = function(name, contents) {
+            var head = contents.subarray(0, $2);
+            return ccall('jasper_web_older_slot', 'number', ['string', 'array', 'number'], [name, head, head.length]);
+        };
+        Module.jasperengineUserData.restore(UTF8ToString($0), function() {
+            ccall('jasper_web_user_data_loaded', null);
+        }, function(path, why) {
+            ccall('jasper_web_save_refused', null, ['string', 'string'], [path, why]);
+        }, function(err) {
+            ccall('syncfs_enable_callback', null, ['string', 'number'], [err ? (err.message || String(err)) : "", err && err.declined ? 1 : 0]);
+        });
+    }, jasperengine::platformConfig().storageId.c_str(), jasperengine::platformConfig().olderStorageIds.c_str(),
+       static_cast<int>(jasperengine::savegame::MAX_HEADER_BYTES));
+    // the page closes without another frame: what is not stored yet goes now
+    EM_ASM(window.addEventListener('pagehide', function() { ccall('jasper_web_page_hidden', null); }););
 
     // the project (main.lua, init(): the first scene) starts once the saved files are restored
     // (renderLoop), so its init reads them
     jasperengine::Engine::systemInit(argc, argv, new JasperEngineWeb(), false);
     projectStarted = false;
-    startTime = emscripten_get_now();
 
     jasper_ime_create();
     jasper_safe_area_create();
@@ -750,12 +845,23 @@ int JasperEngineWeb::init(int argc, char **argv){
     attr.majorVersion = 2;
     attr.minorVersion = 0;
     glContext = emscripten_webgl_create_context(canvas.c_str(), &attr);
+    if (glContext <= 0){
+        // nothing can be drawn, so the game does not start: the player reads why instead of a dark page
+        jasperengine::Log::error("The browser gave no WebGL 2 context: the game cannot start");
+        jasper_web_no_webgl();
+        return 1;
+    }
 
     emscripten_webgl_make_context_current(glContext);
     // stencil is a request: a canvas without it draws what needs it (the Outline) offscreen
     EmscriptenWebGLContextAttributes granted;
     if (emscripten_webgl_get_context_attributes(glContext, &granted) == EMSCRIPTEN_RESULT_SUCCESS)
         jasperengine::SystemRender::setSwapchainStencil(granted.stencil);
+    // a WebGL canvas promises 16 bits of depth
+    GLint depthBits = 0;
+    glGetIntegerv(GL_DEPTH_BITS, &depthBits);
+    if (depthBits > 0)
+        jasperengine::SystemRender::setSwapchainDepthBits(depthBits);
 
     // the view is loaded once the project has started (renderLoop): the order of the other
     // platforms, init -> view loaded -> view changed, so Engine.onViewLoaded reaches the game
@@ -848,9 +954,10 @@ EM_BOOL JasperEngineWeb::visibility_callback(int eventType, const EmscriptenVisi
     if (projectStarted && !pageHidden)
         jasperengine::Engine::systemVisibilityChanged(true);
 
-    // A hidden tab may be closed without another frame: files written in the last half second
-    // (and the settings the pause saved) go to IndexedDB now
-    if (pageHidden && syncDueTime > 0.0)
+    // a hidden tab may be closed without another frame; a tab shown again has what others stored
+    if (pageHidden)
+        storeClosing();
+    else if (enabledIDB)
         syncFileSystemNow();
 
     return EM_FALSE;
@@ -989,10 +1096,17 @@ bool JasperEngineWeb::flushFileSystem(){
     if (enabledIDB)
         syncFileSystemNow();
 
-    return true;
+    return !declinedIDB;
 }
 
-void JasperEngineWeb::syncFileSystemNow(){
+// The page is hidden or closing: files written in the last half second (and the settings the pause
+// saved), or a store still on its way, go to IndexedDB without waiting for an answer
+void JasperEngineWeb::storeClosing(){
+    if (enabledIDB && (syncDueTime > 0.0 || EM_ASM_INT({ return Module.jasperengineUserData.busy() ? 1 : 0; })))
+        syncFileSystemNow(true);
+}
+
+void JasperEngineWeb::syncFileSystemNow(bool closing){
     syncDueTime = 0.0;
 
     // each sync numbered: SaveGame confirms a write only by a sync that started after it landed
@@ -1003,11 +1117,12 @@ void JasperEngineWeb::syncFileSystemNow(){
 
     EM_ASM({
         var sync = $0;
-        FS.syncfs(function(err) {
+        var userData = Module.jasperengineUserData;
+        ($1 ? userData.storeClosing : userData.store)(function(err) {
             ccall('syncfs_callback', null, ['number', 'string', 'string'],
                   [sync, err ? (err.name || "Error") : "", err ? (err.message || err.name || String(err)) : ""]);
         });
-    }, static_cast<int>(sync));
+    }, static_cast<int>(sync), closing ? 1 : 0);
 }
 
 EM_JS_DEPS(jasper_device, "$stringToNewUTF8,$GL");
@@ -1164,13 +1279,10 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
         return EM_TRUE;
 
     if (!projectStarted){
-        // IndexedDB answers in a few milliseconds; a browser that never does (storage
-        // blocked) must not keep the game from starting
-        const bool timedOut = emscripten_get_now() - startTime >= 3000.0;
-        if (!loadedIDB && !timedOut)
-            return EM_TRUE;
+        // IndexedDB answers in a few milliseconds; however long it takes, a game that started without
+        // the saves would be a new player's. user_data.js shows the wait and lets the player end it
         if (!loadedIDB)
-            jasperengine::Log::warn("user data not restored after 3 s; saves may be missing");
+            return EM_TRUE;
         projectStarted = true;
         // the canvas's size: the scripts' init sees the first frame's layout
         jasperengine::Engine::setStartScreenSize(screenWidth, screenHeight);
@@ -1628,31 +1740,100 @@ int JasperEngineWeb::jasperengine_gamepad_button(int button){
 // exists is kept as the tombstone value "\u0001jasperengine:deleted" (a bare key may be another
 // game's, so it is never removed). Older builds wrote "" as their tombstone; those are turned
 // into the new one once ("<storageId>/\u0001jasperengine:v2"), so "" is a value like any other.
+// A game whose earlier builds had another name (PlatformConfig::olderStorageIds) gets every "<older name>/..." key,
+// the markers too, as its own when it has none: all of them or none. The older ones are only read. They come from
+// the name its slots were copied from (user_data.js), else from the first in the list that has some.
 // Typed values use System's text format (the getters and setters of the base class).
 // localStorage is synchronous: there is nothing to save. It can throw (storage disabled, quota):
-// a read then gives the default and a failed write is logged once.
+// a read then gives the default and a failed write is logged once. In a session the player chose to
+// play without the saves, the settings are a copy in memory: they are read and set, and nothing is stored.
 
 // the JS library functions the store uses (stringToNewUTF8 brings malloc in)
 EM_JS_DEPS(jasper_user_settings, "$UTF8ToString,$stringToNewUTF8,$lengthBytesUTF8");
 
-EM_JS(void, jasper_settings_install, (), {
+EM_JS(void, jasper_settings_install, (const char* olderIds), {
     if (Module.jasperSettings) return;
     var SOH = String.fromCharCode(1);
     var TOMBSTONE = SOH + "jasperengine:deleted";
+    var older = UTF8ToString(olderIds).split(",").filter(Boolean);
     var migrated = {};
-    function storage() { try { return window.localStorage; } catch (e) { return null; } }
+    var session = null;
+    function inMemory(ls) {
+        var values = new Map();
+        for (var i = 0; ls && i < ls.length; i++) values.set(ls.key(i), ls.getItem(ls.key(i)));
+        return {
+            get length() { return values.size; },
+            key: function(i) { return Array.from(values.keys())[i]; },
+            getItem: function(k) { return values.has(k) ? values.get(k) : null; },
+            setItem: function(k, value) { values.set(k, value); },
+            removeItem: function(k) { values.delete(k); }
+        };
+    }
+    function storage() {
+        if (session) return session;
+        var ls = null;
+        try { ls = window.localStorage; } catch (e) {}
+        if (Module.jasperengineUserData.declined()) return session = inMemory(ls);
+        return ls;
+    }
     function marker(id, name) { return id + "/" + SOH + "jasperengine:" + name; }
-    function migrate(ls, id) {
-        if (migrated[id]) return;
-        migrated[id] = true;
-        if (ls.getItem(marker(id, "v2")) !== null) return;
-        var prefix = id + "/";
+    function keysOf(ls, id) {
         var keys = [];
         for (var i = 0; i < ls.length; i++) {
             var k = ls.key(i);
-            if (k !== null && k.indexOf(prefix) === 0) keys.push(k);
+            // (`unread` belongs to the saves: user_data.js)
+            if (k !== null && k.indexOf(id + "/") === 0 && k !== marker(id, "unread")) keys.push(k);
         }
-        keys.forEach(function(k) {
+        return keys;
+    }
+    // false: the older settings could not be copied, and nothing of them stays
+    function bringOlder(ls, id) {
+        var own = keysOf(ls, id);
+        var copying = marker(id, "copying");
+        var seen = marker(id, "older");
+        function isNote(k, name) { return k === marker(name, "v2") || k === marker(name, "older"); }
+        // `copying`: a page that ended in the middle left them. `older`: this game has, had or got settings of its
+        // own, so a player who deletes every one gets no old ones back
+        if (own.indexOf(copying) < 0) {
+            if (own.indexOf(seen) >= 0) return true;
+            if (own.some(function(k) { return !isNote(k, id); })) {
+                ls.setItem(seen, "1");
+                return true;
+            }
+        }
+        var taken = Module.jasperengineUserData.olderTaken;
+        if (taken === false) return false;
+        var names = taken ? [taken] : older;
+        for (var n = 0; n < names.length; n++) {
+            var name = names[n];
+            var theirs = keysOf(ls, name);
+            // (with that marker they are half of a copy, whose source is another older name)
+            if (!theirs.some(function(k) { return !isNote(k, name); }) || theirs.indexOf(marker(name, "copying")) >= 0) continue;
+            try {
+                own.forEach(function(k) { if (k !== copying) ls.removeItem(k); });
+                ls.setItem(copying, "1");
+                theirs.forEach(function(k) { ls.setItem(id + k.substring(name.length), ls.getItem(k)); });
+                ls.setItem(seen, "1");
+                ls.removeItem(copying);
+            } catch (e) {
+                keysOf(ls, id).forEach(function(k) { ls.removeItem(k); });
+                console.error("UserSettings: cannot copy the settings of \"" + name + "\" to \"" + id + "\" (" + (e.message || e) + "); this session starts without them");
+                return false;
+            }
+            var count = theirs.filter(function(k) { return k.indexOf(marker(name, "")) !== 0; }).length;
+            if (count) console.info("UserSettings: copied " + count + " settings of \"" + name + "\", an older name of this game, to \"" + id + "\"");
+            return true;
+        }
+        return true;
+    }
+    function migrate(ls, id) {
+        if (migrated[id]) return;
+        migrated[id] = true;
+        // (no key of this game's own yet: the next start tries again, unless the game sets one)
+        if (older.length && !bringOlder(ls, id)) return;
+        if (ls.getItem(marker(id, "v2")) !== null) return;
+        var prefix = id + "/";
+        keysOf(ls, id).forEach(function(k) {
             if (ls.getItem(k) === "" && ls.getItem(k.substring(prefix.length)) !== null) ls.setItem(k, TOMBSTONE);
         });
         ls.setItem(marker(id, "v2"), "1");
@@ -1696,14 +1877,8 @@ EM_JS(void, jasper_settings_install, (), {
             try {
                 var ls = open(id);
                 if (!ls) return 0;
-                var prefix = id + "/";
                 var keep = marker(id, "v2");
-                var keys = [];
-                for (var i = 0; i < ls.length; i++) {
-                    var k = ls.key(i);
-                    if (k !== null && k.indexOf(prefix) === 0 && k !== keep) keys.push(k);
-                }
-                keys.forEach(function(k) { ls.removeItem(k); });
+                keysOf(ls, id).forEach(function(k) { if (k !== keep) ls.removeItem(k); });
                 ls.setItem(marker(id, "cleared"), "1");
                 return 1;
             } catch (e) { return 0; }
@@ -1744,12 +1919,19 @@ namespace {
         static bool installed = false;
         if (!installed){
             installed = true;
-            jasper_settings_install();
+            jasper_settings_install(jasperengine::platformConfig().olderStorageIds.c_str());
         }
         // the export's id (PlatformDefaults) or a player's game.json
         return jasperengine::platformConfig().storageId.c_str();
     }
 
+}
+
+void JasperEngineWeb::openUserSettings(){
+    jasper_settings_has(settingsId(), "");
+}
+
+namespace {
     void settingsWriteFailed(){
         static bool logged = false;
         if (!logged){
@@ -1964,7 +2146,27 @@ bool JasperEngineWeb::hapticFeedback(jasperengine::HapticFeedback type){
 }
 
 float JasperEngineWeb::getScreenDpi(){
-    return (float)EM_ASM_DOUBLE({ return (window.devicePixelRatio || 1) * 96; });
+    // 96 to the CSS pixel, in the canvas's own pixels: Screen.width / Screen.dpi are inches whatever
+    // the backing store is
+    return (float)(webCanvasPixelRatio * 96.0);
+}
+
+float JasperEngineWeb::getUIScale(){
+    // the canvas pixels of a CSS pixel; not devicePixelRatio, which only a pixel art view draws at
+    return (float)webCanvasPixelRatio;
+}
+
+// AudioContext.outputLatency of the engine's running device (miniaudio's); 0 in a browser without it
+double JasperEngineWeb::getAudioOutputLatency(){
+    return EM_ASM_DOUBLE({
+        var ma = window.miniaudio;
+        if (!ma || !ma.devices || !ma.device_state) return 0;
+        for (var i = 0; i < ma.devices.length; ++i) {
+            var device = ma.devices[i];
+            if (device && device.webaudio && device.state === ma.device_state.started) return device.webaudio.outputLatency || 0;
+        }
+        return 0;
+    });
 }
 
 float JasperEngineWeb::getRefreshRate(){

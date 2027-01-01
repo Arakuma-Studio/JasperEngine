@@ -16,6 +16,7 @@
 #include "window/PlayInput.h"
 #include "util/DoubleClicks.h"
 #include "util/PointerGestures.h"
+#include "picking/PickCache.h"
 #include "Log.h"
 #include "Platform.h"
 
@@ -310,6 +311,8 @@ bool EditorFrame::run(EditorFrameState& state){
         loadtiming::onFramePresented();
     }
     renderer->purgeTextures();
+    // an idle editor runs no engine frame: the picking trees of deleted meshes go here
+    PickCache::get().collectDue();
     phase.reset();
     // a frame that drew (the editor window, or only its views: headless, minimized)
     if (frameReady || renderRequested){

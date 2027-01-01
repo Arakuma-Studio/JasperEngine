@@ -789,6 +789,7 @@ bool setupShaderArgs(shadercompiler::args_t& args, ShaderType shaderType, uint64
     }else if (shaderType == ShaderType::HTMLUI_PRIM){
         args.vert_file = "htmlui_prim.vert";
         args.frag_file = "htmlui_prim.frag";
+        if (properties & ShaderPool::getHtmlUIPrimProperties(true)) args.defines.push_back({"HTMLUI_PRIM_SIMPLE", "1"}); // 'Smp'
     }else if (shaderType == ShaderType::HTMLUI_POST){
         args.vert_file = "htmlui_post.vert";
         args.frag_file = "htmlui_post.frag";
@@ -974,6 +975,15 @@ void retainCompilerProcess() {
         return true;
     }();
     (void)retained;
+}
+
+bool filterStages(std::vector<shadercompiler::spirv_t>& stages, const std::vector<shadercompiler::input_t>& inputs,
+                  const ShaderVariantCompiler::SpirvFilterFn& filter, std::string& error) {
+    for (size_t i = 0; filter && i < stages.size(); i++) {
+        if (!filter(mapStageType(inputs[i].stage_type), stages[i].bytecode, error))
+            return false;
+    }
+    return true;
 }
 
 #endif // JASPERENGINE_RUNTIME_SHADERS
@@ -1565,6 +1575,54 @@ bool depthNormalsFreeLocation1(std::string& source, std::string& error){
     return false;
 }
 
+// A whole word of a GLSL source renamed (the preprocessor cannot: it refuses names starting with gl_)
+void renameShaderWord(std::string& source, const std::string& word, const std::string& name){
+    auto inWord = [](char c){ return std::isalnum((unsigned char)c) || c == '_'; };
+    for (size_t at = source.find(word); at != std::string::npos; at = source.find(word, at)){
+        const size_t end = at + word.size();
+        if ((at > 0 && inWord(source[at - 1])) || (end < source.size() && inWord(source[end]))){
+            at = end;
+            continue;
+        }
+        source.replace(at, word.size(), name);
+        at += name.size();
+    }
+}
+
+// Every points variant draws instanced quads (includes/point_quad.glsl), whatever shader it is of
+bool wrapPointsAsQuads(shadercompiler::args_t& args, std::string& error){
+    for (auto& [path, source] : args.fileBuffers){
+        renameShaderWord(source, "gl_PointSize", "pointQuadSize");
+        renameShaderWord(source, "gl_PointCoord", "v_pointQuadCoord");
+    }
+    for (const bool vertex : {true, false}){
+        const std::string& file = vertex ? args.vert_file : args.frag_file;
+        auto source = args.fileBuffers.find(file);
+        if (source == args.fileBuffers.end()){
+            error = "Shader file not found: " + file;
+            return false;
+        }
+        std::string wrapped = source->second;
+        // (without a #version line the declarations go first: the compiler reports its own error)
+        int versionLine = 0;
+        size_t versionEnd = depthNormalsVersionEnd(wrapped, versionLine);
+        if (versionEnd == std::string::npos){
+            versionEnd = 0;
+            versionLine = 0;
+        }
+        // the line numbers of errors stay the file's
+        const std::string line = "#line " + std::to_string(versionLine + 1) + "\n";
+        if (vertex){
+            wrapped.insert(versionEnd, "float pointQuadSize = 1.0;\n#define main pointQuadShadeMain\n" + line);
+            wrapped += "\n#undef main\n#include \"includes/point_quad.glsl\"\nvoid main(){\n    pointQuadShadeMain();\n    pointQuadExpand();\n}\n";
+        }else{
+            wrapped.insert(versionEnd, "in vec2 v_pointQuadCoord;\n" + line);
+        }
+        source->second = wrapped;
+    }
+    return true;
+}
+
 // The compiler arguments of one variant for a backend: entry points, sources and #defines
 // (compile and preprocess). False with an error when the key or its sources are unusable.
 bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShaderSources* customSources,
@@ -1639,6 +1697,9 @@ bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShader
             }
         }
     }
+
+    if (shaderType == ShaderType::POINTS && !wrapPointsAsQuads(args, error))
+        return false;
 
     // S105: the masks read the lightmap coordinate (v_lightmapUV) mesh.vert and surface_vs.glsl
     // write; a vertex stage made before them has none, and draws its Mixed lights as Realtime ones
@@ -1855,7 +1916,7 @@ std::string ShaderVariantCompiler::normalizePreprocessed(const std::string& sour
 }
 
 bool ShaderVariantCompiler::compileSources(const std::string& vertexSource, const std::string& fragmentSource, ShaderBackend backend,
-                                           ShaderData& out, std::string* error, std::string* log){
+                                           ShaderData& out, std::string* error, std::string* log, const SpirvFilterFn& filter){
     auto fail = [&](const std::string& message) {
         if (error)
             *error = message;
@@ -1884,6 +1945,9 @@ bool ShaderVariantCompiler::compileSources(const std::string& vertexSource, cons
     std::vector<shadercompiler::spirv_t> spirvvec(inputs.size());
     if (!shadercompiler::compile_to_spirv(spirvvec, inputs, args))
         return failWithLog("Error compiling to SPIRV");
+    std::string filterError;
+    if (!filterStages(spirvvec, inputs, filter, filterError))
+        return failWithLog(filterError);
     std::vector<shadercompiler::spirvcross_t> spirvcrossvec(inputs.size());
     bool crossCompiled = false;
     try {
@@ -1899,7 +1963,7 @@ bool ShaderVariantCompiler::compileSources(const std::string& vertexSource, cons
         *log = compileLog;
     return true;
 #else
-    (void)vertexSource; (void)fragmentSource; (void)backend; (void)out; (void)log;
+    (void)vertexSource; (void)fragmentSource; (void)backend; (void)out; (void)log; (void)filter;
     return fail("This build has no runtime shader compiler (JASPERENGINE_RUNTIME_SHADERS is off)");
 #endif
 }
@@ -1938,9 +2002,118 @@ bool ShaderVariantCompiler::compileFragmentToSpirv(const std::string& fragmentSo
 #endif
 }
 
+#if defined(JASPERENGINE_RUNTIME_SHADERS) && defined(JE_VIEW_DRAW_MODES)
+namespace {
+
+// compileCounting's edit of a fragment stage: before each return of main, 1 goes into every colour
+// it writes. On the SPIR-V, so it needs no name, no entry point's text and no preprocessor state of
+// the source. False with an error when it writes no float colour.
+bool writeOnesInstead(ShaderStageType stage, std::vector<uint32_t>& spirv, std::string& error){
+    if (stage != ShaderStageType::FRAGMENT)
+        return true;
+    constexpr size_t HEADER = 5;
+    constexpr uint32_t OP_ENTRY_POINT = 15, OP_TYPE_FLOAT = 22, OP_TYPE_VECTOR = 23, OP_TYPE_POINTER = 32, OP_CONSTANT = 43,
+                       OP_CONSTANT_COMPOSITE = 44, OP_FUNCTION = 54, OP_FUNCTION_END = 56, OP_VARIABLE = 59, OP_STORE = 62,
+                       OP_DECORATE = 71, OP_RETURN = 253;
+    constexpr uint32_t DECORATION_BUILT_IN = 11, STORAGE_OUTPUT = 3, ONE = 0x3F800000u;
+    struct Type {
+        uint32_t scalar = 0;   // the float type it is made of
+        uint32_t count = 1;
+    };
+    std::map<uint32_t, Type> floats;               // by type id: a float or a vector of them
+    std::map<uint32_t, uint32_t> outputPointers;   // pointer type -> what it points to
+    std::set<uint32_t> builtIns;
+    std::vector<std::pair<uint32_t, uint32_t>> outputs;   // variable, its type
+    uint32_t mainId = 0;
+    size_t firstFunction = 0;
+
+    if (spirv.size() < HEADER){
+        error = "no SPIR-V";
+        return false;
+    }
+    for (size_t i = HEADER; i < spirv.size() && firstFunction == 0; ){
+        const uint32_t op = spirv[i] & 0xFFFFu;
+        const uint32_t words = spirv[i] >> 16;
+        if (words == 0 || i + words > spirv.size()){
+            error = "malformed SPIR-V";
+            return false;
+        }
+        const uint32_t* at = &spirv[i];
+        if (op == OP_ENTRY_POINT) mainId = at[2];
+        else if (op == OP_DECORATE && words >= 3 && at[2] == DECORATION_BUILT_IN) builtIns.insert(at[1]);
+        else if (op == OP_TYPE_FLOAT && at[2] == 32) floats[at[1]] = {at[1], 1};
+        else if (op == OP_TYPE_VECTOR && floats.count(at[2])) floats[at[1]] = {at[2], at[3]};
+        else if (op == OP_TYPE_POINTER && at[2] == STORAGE_OUTPUT) outputPointers[at[1]] = at[3];
+        else if (op == OP_VARIABLE && at[3] == STORAGE_OUTPUT && !builtIns.count(at[2])){
+            const auto type = outputPointers.find(at[1]);
+            if (type != outputPointers.end() && floats.count(type->second)) outputs.push_back({at[2], type->second});
+        }
+        else if (op == OP_FUNCTION) firstFunction = i;
+        i += words;
+    }
+    if (mainId == 0 || firstFunction == 0 || outputs.empty()){
+        error = "its fragment stage writes no colour";
+        return false;
+    }
+
+    uint32_t nextId = spirv[3];
+    std::vector<uint32_t> constants;
+    std::map<uint32_t, uint32_t> ones;   // by type id
+    std::vector<uint32_t> stores;
+    for (const auto& [variable, type] : outputs){
+        const Type& made = floats[type];
+        if (!ones.count(made.scalar)){
+            ones[made.scalar] = nextId;
+            constants.insert(constants.end(), {(4u << 16) | OP_CONSTANT, made.scalar, nextId++, ONE});
+        }
+        if (!ones.count(type)){
+            ones[type] = nextId;
+            constants.insert(constants.end(), {((3u + made.count) << 16) | OP_CONSTANT_COMPOSITE, type, nextId++});
+            constants.insert(constants.end(), made.count, ones[made.scalar]);
+        }
+        stores.insert(stores.end(), {(3u << 16) | OP_STORE, variable, ones[type]});
+    }
+
+    std::vector<uint32_t> edited(spirv.begin(), spirv.begin() + (long)firstFunction);
+    edited.insert(edited.end(), constants.begin(), constants.end());
+    bool inMain = false;
+    for (size_t i = firstFunction; i < spirv.size(); ){
+        const uint32_t op = spirv[i] & 0xFFFFu;
+        const uint32_t words = spirv[i] >> 16;
+        if (words == 0 || i + words > spirv.size()){
+            error = "malformed SPIR-V";
+            return false;
+        }
+        if (op == OP_FUNCTION) inMain = spirv[i + 2] == mainId;
+        else if (op == OP_FUNCTION_END) inMain = false;
+        else if (op == OP_RETURN && inMain) edited.insert(edited.end(), stores.begin(), stores.end());
+        edited.insert(edited.end(), spirv.begin() + (long)i, spirv.begin() + (long)(i + words));
+        i += words;
+    }
+    edited[3] = nextId;
+    spirv.swap(edited);
+    return true;
+}
+
+} // namespace
+#endif
+
+bool ShaderVariantCompiler::compileCounting(ShaderKey key, ShaderBackend backend, const CustomShaderSources* customSources,
+                                            ShaderData& out, std::string* error, std::string* log){
+#if defined(JASPERENGINE_RUNTIME_SHADERS) && defined(JE_VIEW_DRAW_MODES)
+    return compile(key, backend, customSources, out, error, log, {}, {}, writeOnesInstead);
+#else
+    (void)key; (void)backend; (void)customSources; (void)out; (void)log;
+    if (error)
+        *error = "This build has no counting shaders";
+    return false;
+#endif
+}
+
 bool ShaderVariantCompiler::compile(ShaderKey key, ShaderBackend backend, const CustomShaderSources* customSources,
                                     ShaderData& out, std::string* error, std::string* log,
-                                    const ProgressFn& progress, const std::function<bool()>& cancelled){
+                                    const ProgressFn& progress, const std::function<bool()>& cancelled,
+                                    const SpirvFilterFn& filter){
     auto fail = [&](const std::string& message) {
         if (error)
             *error = message;
@@ -2019,6 +2192,9 @@ bool ShaderVariantCompiler::compile(ShaderKey key, ShaderBackend backend, const 
         spirvvec.resize(inputs.size());
         if (!shadercompiler::compile_to_spirv(spirvvec, inputs, args))
             return "Error compiling to SPIRV";
+        std::string filterError;
+        if (!filterStages(spirvvec, inputs, filter, filterError))
+            return filterError;
 
         if (stopped())
             return "Cancelled";
@@ -2163,7 +2339,7 @@ bool ShaderVariantCompiler::compile(ShaderKey key, ShaderBackend backend, const 
     return true;
 #else
     (void)key; (void)backend; (void)customSources; (void)out; (void)log;
-    (void)report; (void)stopped;
+    (void)report; (void)stopped; (void)filter;
     return fail("This build has no runtime shader compiler (JASPERENGINE_RUNTIME_SHADERS is off)");
 #endif
 }

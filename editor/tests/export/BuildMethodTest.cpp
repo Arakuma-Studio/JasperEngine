@@ -435,6 +435,25 @@ TEST(AndroidPackage, DebuggableOnlyInDevelopmentBuilds) {
     EXPECT_FALSE(platform::androidRuntimeHasDebuggableMarker(dir.path()));
 }
 
+// Project Settings > Audio: an iOS game of a project from before the session settings ignores the silent switch and
+// stops the player's music, and its export says so; either setting chosen ends the message
+TEST(AudioSessionExport, AnOldProjectIsToldAtTheIosExport) {
+    Project project;
+    const std::vector<BuildWarning> warnings = ExporterTestAccess::audioSessionWarnings(&project, BuildPlatform::IOS);
+    ASSERT_EQ(warnings.size(), 1u);
+    EXPECT_EQ(warnings[0].code, "W-IOS-AUDIO-SESSION");
+    EXPECT_TRUE(ExporterTestAccess::audioSessionWarnings(&project, BuildPlatform::Android).empty());
+    AudioSettings audio = project.settings().getAudioSettings();
+    audio.iosSessionCategory = "ambient";
+    project.settings().setAudioSettings(audio);
+    EXPECT_TRUE(ExporterTestAccess::audioSessionWarnings(&project, BuildPlatform::IOS).empty());
+    audio.iosSessionCategory = "default";
+    audio.otherApps = "take_over";
+    project.settings().setAudioSettings(audio);
+    EXPECT_TRUE(ExporterTestAccess::audioSessionWarnings(&project, BuildPlatform::IOS).empty());
+    project.settings().setAudioSettings(AudioSettings());
+}
+
 // A package declares the permissions it is given (Exporter::androidManifestPermissions: the ticked ones and what
 // the code, the settings and a Development Build need, as a Gradle project of the game does: #1133), then the
 // native plugins' extra ones, each once. A Development Build's INTERNET (the remote console's listener,
@@ -529,11 +548,15 @@ TEST(AndroidPackage, KeepsDownloadedBundlesOutOfAutoBackup) {
     noMarker.erase(noMarker.find("{{BACKUP_RULES}}"), std::string("{{BACKUP_RULES}}").size());
     EXPECT_EQ(manifestOf(true, 36, noMarker).find("jasperengine_"), std::string::npos) << "a runtime of an older editor";
 
-    // the rule files the attributes name, among the player's resources, leave out data://bundles/
+    // the rule files the attributes name, among the player's resources, leave out data://bundles/ and the reports
     const fs::path xml = fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/src/main/res/xml";
     for (const char* name : {"jasperengine_backup_rules.xml", "jasperengine_data_extraction_rules.xml"}) {
         const std::string rules = TestTempDir::read(xml / name);
         EXPECT_NE(rules.find("<exclude domain=\"file\" path=\"bundles/\" />"), std::string::npos) << name << ": " << rules;
+        // nor the crash and ANR reports: a backup would send them off the device by itself
+        size_t excluded = 0;
+        for (size_t at = 0; (at = rules.find("<exclude domain=\"file\" path=\"crash/\" />", at)) != std::string::npos; at++) excluded++;
+        EXPECT_EQ(excluded, std::string(name).find("extraction") != std::string::npos ? 2u : 1u) << name << ": " << rules;
     }
     // the compile route's app manifest names the same files
     const std::string workspace = TestTempDir::read(fs::path(JASPER_TEST_REPO_DIR) / "engine/workspaces/androidstudio/app/src/main/AndroidManifest.xml");
@@ -805,7 +828,8 @@ TEST(AndroidMinSdk, AStoredLevelBelowTheFloorLoadsUnchangedAndBuildsAtTheFloor) 
     EXPECT_EQ(androidnative::Configure().minSdk, 24u);
     TestTempDir dir("android-min-sdk");
     fs::create_directories(dir / "old" / "assets");
-    std::ofstream(dir / "old" / "project.yaml") << "name: Old\nassetsDir: assets\nandroid:\n  minSdk: 21\n  targetSdk: 30\n";
+    // (a Save Location, whose reminder would be a desktop build's own warning)
+    std::ofstream(dir / "old" / "project.yaml") << "name: Old\nassetsDir: assets\nsaveLocation: user_folder\nandroid:\n  minSdk: 21\n  targetSdk: 30\n";
     Project project;
     project.setSkipProjectLock(true);
     ASSERT_TRUE(project.loadProject(dir / "old", false));

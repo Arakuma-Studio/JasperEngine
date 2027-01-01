@@ -398,5 +398,6 @@ bool platformDebugCrash(std::string_view mode) {
     if (mode == "pure_call") { je_crash_win::onPureCall(); return true; }
     return false;
 }
+void terminateMessage(const char*) {}
 }
 #endif

@@ -12,9 +12,13 @@
 #include <vector>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <set>
+#include "DisplayRate.h"
 #include "NativeEngine.h"
 #include "Log.h"
 #include "io/AndroidSettingText.h"
+#include "audio/OtherApps.h"
 #include "util/PlatformRules.h"
 #include "util/StringUtils.h"
 
@@ -619,6 +623,16 @@ jasperengine::NetworkReachability JasperEngineAndroid::getInternetReachability()
     return jasperengine::NetworkReachability::NotReachable;
 }
 
+void JasperEngineAndroid::requestAudioFocus(jasperengine::AudioOtherApps choice){
+    JniData& jniData = NativeEngine::getInstance()->getJniData();
+    JNIEnv* env = platformEnv(jniData.platformRequestAudioFocus);
+    if (!env) return;
+    // JasperAudioFocus.NONE, TAKE_OVER, LOWER_OTHERS
+    const jint value = choice == jasperengine::AudioOtherApps::TakeOver ? 1 : choice == jasperengine::AudioOtherApps::LowerOthers ? 2 : 0;
+    env->CallStaticVoidMethod(jniData.platformClsRef, jniData.platformRequestAudioFocus, jniData.gameActivityObjRef, value);
+    clearJavaException(env, "requestAudioFocus");
+}
+
 bool JasperEngineAndroid::vibrate(int milliseconds){
     JniData& jniData = NativeEngine::getInstance()->getJniData();
     JNIEnv* env = platformEnv(jniData.platformVibrate);
@@ -639,6 +653,12 @@ float JasperEngineAndroid::getScreenDpi(){
     return (float)callPlatformInt(NativeEngine::getInstance()->getJniData().platformGetScreenDpi, true, 0);
 }
 
+float JasperEngineAndroid::getUIScale(){
+    // the pixels of one dp
+    const float dpi = getScreenDpi();
+    return dpi > 0.0f ? dpi / 160.0f : 1.0f;
+}
+
 float JasperEngineAndroid::getRefreshRate(){
     JniData& jniData = NativeEngine::getInstance()->getJniData();
     JNIEnv* env = platformEnv(jniData.platformGetRefreshRate);
@@ -646,6 +666,35 @@ float JasperEngineAndroid::getRefreshRate(){
     const jfloat rate = env->CallStaticFloatMethod(jniData.platformClsRef, jniData.platformGetRefreshRate, jniData.gameActivityObjRef);
     if (clearJavaException(env, "getRefreshRate") || rate <= 1.0f) return 60.0f;
     return (float)rate;
+}
+
+static std::vector<double> getRefreshRates(){
+    std::vector<double> rates;
+    JniData& jniData = NativeEngine::getInstance()->getJniData();
+    JNIEnv* env = platformEnv(jniData.platformGetRefreshRates);
+    if (!env) return rates;
+    auto values = static_cast<jfloatArray>(env->CallStaticObjectMethod(jniData.platformClsRef, jniData.platformGetRefreshRates,
+                                                                       jniData.gameActivityObjRef));
+    if (clearJavaException(env, "getRefreshRates") || !values) return rates;
+    std::vector<jfloat> read(env->GetArrayLength(values));
+    env->GetFloatArrayRegion(values, 0, static_cast<jsize>(read.size()), read.data());
+    env->DeleteLocalRef(values);
+    rates.assign(read.begin(), read.end());
+    return rates;
+}
+
+static void setPreferredRefreshRate(float rate){
+    JniData& jniData = NativeEngine::getInstance()->getJniData();
+    JNIEnv* env = platformEnv(jniData.platformSetPreferredRefreshRate);
+    if (!env) return;
+    env->CallStaticVoidMethod(jniData.platformClsRef, jniData.platformSetPreferredRefreshRate, jniData.gameActivityObjRef, (jfloat)rate);
+    clearJavaException(env, "setPreferredRefreshRate");
+}
+
+float JasperEngineAndroid::getMaxRefreshRate(){
+    float highest = getRefreshRate();
+    for (double rate : getRefreshRates()) highest = std::max(highest, (float)rate);
+    return highest;
 }
 
 void JasperEngineAndroid::setKeepScreenOn(bool keepOn){
@@ -689,17 +738,28 @@ jasperengine::DeviceOrientation JasperEngineAndroid::getDeviceOrientation(){
 
 void JasperEngineAndroid::applyFramePacing(const jasperengine::FramePacing& pacing){
     const int fps = pacing.mobileFps > 0 ? pacing.mobileFps : 60;
-    if (SwappyGL_isEnabled()){
-        // Swappy picks the nearest multiple of the display period
+    const double refresh = getRefreshRate();
+    const bool swappy = SwappyGL_isEnabled();
+    if (swappy){
+        // Swappy picks the nearest multiple of the display period, and asks the screen for the rate
         SwappyGL_setSwapIntervalNS((uint64_t)(1000000000.0 / (double)fps));
         NativeEngine::getInstance()->setFallbackPacing(1, 0.0);
-        return;
+    }else{
+        // devices Swappy refuses: a new rate of the screen paces again (refreshDisplayRate). The swap
+        // interval needs the context: systemViewLoaded applies the pacing again once it exists.
+        const std::vector<double> rates = getRefreshRates();
+        static double askedRate = 0.0;
+        const double wanted = jasperengine::android::displayRateFor(fps, refresh, rates, refresh == askedRate);
+        if (wanted != refresh){
+            askedRate = wanted;
+            setPreferredRefreshRate((float)wanted);
+        }
+        const jasperengine::android::FallbackPacing fallback = jasperengine::android::fallbackPacing(fps, refresh);
+        NativeEngine::getInstance()->setFallbackPacing(fallback.swapInterval, fallback.limiterFps);
     }
-    // without Swappy (devices it refuses): the swap interval nearest the rate, and the frame
-    // limiter for what an interval cannot give (45 fps at 60 Hz). The swap interval needs the
-    // context: systemViewLoaded applies the pacing again once it exists.
-    const double refresh = getRefreshRate();
-    const int interval = std::max(1, (int)std::lround(refresh / (double)fps));
-    const double intervalFps = refresh / (double)interval;
-    NativeEngine::getInstance()->setFallbackPacing(interval, std::fabs(intervalFps - (double)fps) > 1.0 ? (double)fps : 0.0);
+    // once each: a screen with adaptive refresh goes back and forth
+    static std::set<std::string> logged;
+    char line[96];
+    snprintf(line, sizeof(line), "Frame rate: %d fps on a %.4g Hz screen%s", fps, refresh, swappy ? "" : ", without Swappy");
+    if (logged.insert(line).second) jasperengine::Log::print("%s", line);
 }

@@ -10,6 +10,9 @@
 #include "LinuxInputRouter.h"
 #include "WindowLinux.h"
 #include "io/FileUtils.h"
+#include "io/UserDataHome.h"
+
+#include <filesystem>
 
 #if defined(SOKOL_VULKAN)
 #include "VulkanContext.h"
@@ -129,19 +132,23 @@ std::string SystemLinux::getAssetPath() {
 #endif
 }
 
-// An export (the Exporter defines JASPERENGINE_APP_IDENTIFIER) saves per user, as the install
-// folder may not be writable: $XDG_DATA_HOME/<identifier>, by default ~/.local/share/<identifier>.
-// Other builds (a project run from outside the editor, engine tests) keep the working directory.
+// An export (the Exporter defines JASPERENGINE_APP_IDENTIFIER) saves per user, as the install folder
+// may not be writable: $XDG_DATA_HOME/<identifier>, by default ~/.local/share/<identifier>, with the
+// saves of the game's prebuilt builds (io/UserDataHome.h); so does a prebuilt player with Save Location: User
+// Folder. Other builds (a project run from outside the editor, engine tests) keep the working directory.
 std::string SystemLinux::getUserDataPath() {
 #ifdef JASPERENGINE_APP_IDENTIFIER
-    static const std::string path = []() {
-        const std::string dir = FileUtils::xdgDataFolder(JASPERENGINE_APP_IDENTIFIER);
-        return !dir.empty() && FileUtils::prepareUserDataFolder(dir) ? dir : std::string(".");
+    const std::string id = userdata::perUserId(JASPERENGINE_APP_IDENTIFIER);
+#else
+    const std::string id = userdata::perUserId("");
+#endif
+    if (id.empty()) return ".";
+    static const std::string path = [&id]() {
+        std::error_code ec;
+        const std::filesystem::path executable = std::filesystem::read_symlink("/proc/self/exe", ec);
+        return userdata::openForGame(id, FileUtils::xdgDataFolder(id), executable.parent_path().string());
     }();
     return path;
-#else
-    return ".";
-#endif
 }
 
 std::string SystemLinux::getLuaPath() {
@@ -208,6 +215,10 @@ bool SystemLinux::hasTouchScreen() {
 
 float SystemLinux::getScreenDpi() {
     return HostServices::screenDpi();
+}
+
+float SystemLinux::getUIScale() {
+    return HostServices::uiScale();
 }
 
 float SystemLinux::getRefreshRate() {

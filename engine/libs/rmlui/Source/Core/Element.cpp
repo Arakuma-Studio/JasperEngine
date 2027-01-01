@@ -25,6 +25,7 @@
 #include "ElementDefinition.h"
 #include "ElementEffects.h"
 #include "ElementMeta.h"
+#include "ElementReleaseDeferral.h"
 #include "ElementStyle.h"
 #include "WillChange.h"
 #include "PseudoElements.h"
@@ -172,6 +173,8 @@ void Element::Update(float dp_ratio, Vector2f vp_dimensions)
 	RMLUI_ZoneText(name.c_str(), name.size());
 #endif
 
+	const ElementDocument* const document = owner_document;
+
 	OnUpdate();
 
 	// The flags are tested here: most elements have no animations, and the calls are not inlined (their early returns
@@ -187,6 +190,11 @@ void Element::Update(float dp_ratio, Vector2f vp_dimensions)
 
 	meta->scroll.Update();
 
+	// Fork (FX-REMOVE): a listener took the element out of its document. It lives until the update ends
+	// (ElementReleaseDeferral), but has nothing to compute its style from.
+	if (owner_document != document)
+		return;
+
 	UpdateProperties(dp_ratio, vp_dimensions);
 	const bool restyle = UpdateAnimationDisplay();
 
@@ -195,6 +203,8 @@ void Element::Update(float dp_ratio, Vector2f vp_dimensions)
 	{
 		HandleAnimationProperty();
 		AdvanceAnimations();
+		if (owner_document != document)
+			return;
 		UpdateProperties(dp_ratio, vp_dimensions);
 	}
 	else if (restyle)
@@ -209,7 +219,7 @@ void Element::Update(float dp_ratio, Vector2f vp_dimensions)
 
 	meta->effects.InstanceEffects();
 
-	for (size_t i = 0; i < children.size(); i++)
+	for (size_t i = 0; i < children.size() && owner_document == document; i++)
 		children[i]->Update(dp_ratio, vp_dimensions);
 
 	if (animations_running && IsVisible(true))
@@ -268,6 +278,23 @@ void Element::Render()
 	// A transparent group draws nothing (it stays in the layout and can be hit).
 	if (computed.opacity() <= 0.f)
 		return;
+
+	// Fork (UB-1): the render interface hears which document is drawn.
+	struct DocumentScope {
+		RenderManager* render_manager;
+		ElementDocument* document;
+		DocumentScope(RenderManager* render_manager, ElementDocument* document) : render_manager(render_manager), document(document)
+		{
+			if (render_manager)
+				render_manager->BeginDocument(document);
+		}
+		~DocumentScope()
+		{
+			if (render_manager)
+				render_manager->EndDocument(document);
+		}
+	};
+	const DocumentScope document_scope(owner_document == this ? GetRenderManager() : nullptr, owner_document);
 
 	UpdateAbsoluteOffsetAndRenderBoxData();
 	// (Only an opacity below 1 makes a leaf; the test is inline, as most elements are opaque.)
@@ -1396,8 +1423,15 @@ void Element::RemoveAttribute(const String& name)
 
 		ElementAttributes changed_attributes;
 		changed_attributes.emplace(name, Variant());
-		OnAttributeChange(changed_attributes);
+		NotifyAttributeChange(changed_attributes);
 	}
+}
+
+void Element::NotifyAttributeChange(const ElementAttributes& changed_attributes)
+{
+	// A new value sends events from inside of a select or a slider, whose listeners may destroy the element.
+	const ElementReleaseDeferral deferral(GetContext());
+	OnAttributeChange(changed_attributes);
 }
 
 Element* Element::GetFocusLeafNode()
@@ -1438,7 +1472,7 @@ void Element::SetAttributes(const ElementAttributes& _attributes)
 	for (auto& pair : _attributes)
 		attributes[pair.first] = pair.second;
 
-	OnAttributeChange(_attributes);
+	NotifyAttributeChange(_attributes);
 }
 
 int Element::GetNumAttributes() const
@@ -1716,8 +1750,15 @@ void Element::SetInnerRML(const String& rml)
 	RMLUI_ZoneScopedC(0x6495ED);
 
 	// Remove all DOM children.
-	while ((int)children.size() > num_non_dom_children)
-		RemoveChild(children.front().get());
+	if ((int)children.size() > num_non_dom_children)
+	{
+		// Fork (FX-REMOVE): the removal of a hovered or focused child sends events, whose listeners may destroy this element.
+		const ObserverPtr<Element> self = GetObserverPtr();
+		while (self && (int)children.size() > num_non_dom_children)
+			RemoveChild(children.front().get());
+		if (!self)
+			return;
+	}
 
 	if (!rml.empty())
 		Factory::InstanceElementText(this, rml);
@@ -2012,6 +2053,9 @@ ElementPtr Element::ReplaceChild(ElementPtr inserted_element, Element* replaced_
 		return nullptr;
 	}
 
+	// Fork (FX-REMOVE): a listener of the removal may destroy this element or the inserted one.
+	const ElementReleaseDeferral deferral(GetContext());
+
 	children.insert(insertion_point, std::move(inserted_element));
 	inserted_element_ptr->SetParent(this);
 
@@ -2033,6 +2077,10 @@ ElementPtr Element::RemoveChild(Element* child)
 		// Add the element to the delete list
 		if (itr->get() == child)
 		{
+			// Fork (FX-REMOVE): the focus change and the detach below send events, whose listeners may destroy this element or
+			// any descendant of the child. (The child's context: the root element of a context has no document.)
+			const ElementReleaseDeferral deferral(child->GetContext());
+
 			Element* ancestor = child;
 			for (int i = 0; i <= ChildNotifyLevels && ancestor; i++, ancestor = ancestor->GetParentNode())
 				ancestor->OnChildRemove(child);
@@ -2315,6 +2363,18 @@ void Element::DirtyBorderTopCut()
 }
 
 void Element::OnDpRatioChange() {}
+
+void Element::OnContextChange()
+{
+	meta->background_border.ReleaseRenderResources();
+	meta->effects.ReleaseRenderResources();
+	if (meta->line_clamp_ellipsis)
+	{
+		meta->line_clamp_ellipsis->geometry.clear();
+		meta->line_clamp_ellipsis->shadows.clear();
+		meta->line_clamp_ellipsis->dirty = true;
+	}
+}
 
 void Element::OnStyleSheetChange() {}
 
@@ -2857,15 +2917,33 @@ void Element::SetOwnerDocument(ElementDocument* document, bool force_set)
 	{
 		// We are detaching from the document and thereby also the context.
 		if (Context* context = owner_document->GetContext())
+		{
+			release_deferral = ElementReleaseDeferral::GetActiveId(context);
+			meta->last_context = context->GetSerial();
 			context->OnElementDetach(this);
+		}
 	}
 
 	// If this element is a document, then never change owner_document, except if forced.
 	if (owner_document != this || force_set)
 	{
 		owner_document = document;
-		for (ElementPtr& child : children)
-			child->SetOwnerDocument(document, false);
+		// Fork (FX-MOVED): what was made for the old context cannot be drawn in this one, nor outlive the old one.
+		if (Context* context = (document && meta->last_context != 0 ? document->GetContext() : nullptr))
+		{
+			if (context->GetSerial() != meta->last_context)
+				OnContextChange();
+			meta->last_context = 0;
+		}
+		// Fork (FX-REMOVE): a detach sends events, whose listeners may remove children of this element.
+		for (size_t i = 0; i < children.size();)
+		{
+			const Element* child = children[i].get();
+			const size_t num_children = children.size();
+			children[i]->SetOwnerDocument(document, false);
+			const bool same_children = children.size() == num_children && children[i].get() == child;
+			i = same_children ? i + 1 : 0;
+		}
 	}
 }
 
@@ -2894,6 +2972,8 @@ void Element::SetDataModel(DataModel* new_data_model)
 
 void Element::Release()
 {
+	if (ElementReleaseDeferral::Defer(this, release_deferral))
+		return;
 	if (instancer)
 		instancer->ReleaseElement(this);
 	else

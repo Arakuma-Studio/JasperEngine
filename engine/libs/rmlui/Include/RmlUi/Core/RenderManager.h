@@ -9,6 +9,7 @@
 namespace Rml {
 
 class Element;
+class ElementDocument;
 class Geometry;
 class CompiledFilter;
 class CompiledShader;
@@ -106,6 +107,10 @@ public:
 	CompiledFilter CompileFilter(const String& name, const Dictionary& parameters);
 	CompiledShader CompileShader(const String& name, const Dictionary& parameters);
 
+	/// Fork (UB-1): RenderInterface::BeginDocument and EndDocument.
+	void BeginDocument(ElementDocument* document);
+	void EndDocument(ElementDocument* document);
+
 	/// A layer covering the region of the top layer (Fork, P7-F2: GetLayerRegion).
 	LayerHandle PushLayer();
 	/// Fork (P7-F2): a layer covering 'region' (window coordinates), which may extend beyond the viewport
@@ -195,6 +200,14 @@ public:
 	void BeginTextureGeneration();
 	void EndTextureGeneration();
 
+	/// Fork (FX-RMOUTLIVED): the render managers that were destroyed (Rml::ReleaseRenderManagers, Rml::Shutdown) while
+	/// resources made with them still existed, an error that is logged. Such a render manager gives everything back to its
+	/// render interface, which may go then, and stays as a shell that draws nothing until its last resource is released:
+	/// they are released into it, not into freed memory or into the next render manager at its address.
+	static int GetNumOutlived();
+	/// Those of the whole run, also the ones that are gone since.
+	static int GetTotalOutlived();
+
 private:
 	void ApplyClipMask(const ClipMaskGeometryList& clip_elements);
 	LayerHandle PushLayerInRegion(Rectanglei region);
@@ -211,6 +224,12 @@ private:
 	void ReleaseAllTextures();
 	void ReleaseAllCompiledGeometry();
 
+	static void Destroy(UniquePtr<RenderManager> render_manager);
+	bool LogOutstandingResources() const;
+	// Of an outlived render manager: a resource of it is about to be released, and was.
+	void LogLateRelease(const char* resource_name);
+	void DestroyIfUnused();
+
 	void ReleaseResource(const CallbackTexture& texture);
 	Mesh ReleaseResource(const Geometry& geometry);
 	void ReleaseResource(const CompiledFilter& filter);
@@ -221,6 +240,7 @@ private:
 		CompiledGeometryHandle handle = {};
 	};
 
+	// Null when outlived by its resources (GetNumOutlived)
 	RenderInterface* render_interface = nullptr;
 
 	StableVector<GeometryData> geometry_list;
@@ -235,6 +255,10 @@ private:
 	bool paint_shortcuts = false;
 	int compiled_filter_count = 0;
 	int compiled_shader_count = 0;
+	// Fork (FX-RMOUTLIVED): their handles, to give them back when the render interface goes first
+	Vector<CompiledFilterHandle> compiled_filters;
+	Vector<CompiledShaderHandle> compiled_shaders;
+	bool late_release_logged = false;
 
 	RenderState state;
 	Vector2i viewport_dimensions;

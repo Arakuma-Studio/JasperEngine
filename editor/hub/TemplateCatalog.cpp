@@ -39,6 +39,19 @@ namespace {
         return true;
     }
 
+    // A project made from a template is another game: the folder the template's game keeps its players' saves
+    // in (project.yaml saveFolder, on the web webSaveFolder) is not its own
+    std::string withoutSaveFolder(const std::string& project) {
+        std::stringstream in(project);
+        std::string out, line;
+        while (std::getline(in, line)) {
+            if (line.rfind("saveFolder:", 0) == 0 || line.rfind("saveFolderFromName:", 0) == 0 || line.rfind("compiledGameBuilt:", 0) == 0 ||
+                line.rfind("webSaveFolder:", 0) == 0 || line.rfind("webSaveFolderBefore:", 0) == 0) continue;
+            out += line + (in.eof() ? "" : "\n");
+        }
+        return out;
+    }
+
     struct Embedded {
         std::string relative;
         const unsigned char* data;
@@ -237,6 +250,11 @@ bool templates::materialize(const ProjectTemplate& info, const fs::path& target,
             return fail("cannot copy " + rel + ": " + ec.message());
         }
         hub::staging::holdForTest();
+    }
+    if (std::string project; readFile(staging / "project.yaml", project)) {
+        const std::string own = withoutSaveFolder(project);
+        if (own != project)
+            if (const io::WriteResult written = io::writeFileAtomic(staging / "project.yaml", own); !written.ok()) return fail(written.message);
     }
     return publish();
 }

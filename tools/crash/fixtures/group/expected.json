@@ -5,12 +5,31 @@
     "(editor/util/CrashGroups.cpp, get_crash_reports group, the Crash Reports window) both pass this file.",
     "Before grouping, the tests copy the folders and set every file's modification time to the folder's",
     "session time plus mtime_offset_seconds: a crash or hang report's time is its file's (CrashHandler",
-    "readReport), a user report's its user.txt time, an abnormal exit's its session id.",
+    "readReport), a user or ANR report's the time in its user.txt or anr.txt, an abnormal exit's its session id.",
     "groups: in output order (most reports first, then the newest last_seen, then the signature);",
     "report_ids newest first. short_names: [symbol as a report or a symbolizer writes it, its frame name]."
   ],
   "mtime_offset_seconds": 30.25,
   "groups": [
+    {
+      "signature": "hang | lua | Spawning enemies",
+      "kind": "hang",
+      "count": 2,
+      "versions": {
+        "1.5": 1,
+        "1.6": 1
+      },
+      "platforms": {
+        "windows-x86_64": 2
+      },
+      "first_seen": "2026-11-10T09:00:30Z",
+      "last_seen": "2026-11-11T09:00:30Z",
+      "report_ids": [
+        "20261111T090000Z-1102",
+        "20261110T090000Z-1101"
+      ],
+      "unresolved": false
+    },
     {
       "signature": "crash | SIGSEGV | forestrun+0x4f2a0 | libjasperengine.so+0x1a000 | forestrun+0x4e100 | build 3f1c9e07b2d84a6c5e91f0a2b7c4d6e8f9a0b1c2",
       "kind": "crash",
@@ -45,6 +64,23 @@
       "report_ids": [
         "20261102T110000Z-2002",
         "20261101T100000Z-1001"
+      ],
+      "unresolved": false
+    },
+    {
+      "signature": "anr | onStart",
+      "kind": "anr",
+      "count": 1,
+      "versions": {
+        "1.5": 1
+      },
+      "platforms": {
+        "android-arm64": 1
+      },
+      "first_seen": "2026-11-09T10:00:00Z",
+      "last_seen": "2026-11-09T10:00:00Z",
+      "report_ids": [
+        "20261109T100000Z-9001-anr"
       ],
       "unresolved": false
     },

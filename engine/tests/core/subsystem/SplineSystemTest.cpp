@@ -23,6 +23,9 @@
 #include "../ecs/EcsTestUtil.h"
 #endif
 
+#include "BackgroundSlots.h"
+#include "support/JobsTestUtil.h"
+
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -77,6 +80,17 @@ namespace {
             extrude.shape = shape;
             scene->addComponent<SplineExtrudeComponent>(entity, extrude);
             return entity;
+        }
+
+        static uint32_t queuedJobs(){
+            return jobs::system().stats().lanes[static_cast<size_t>(jobs::Lane::Background)].queued;
+        }
+
+        // Runs the jobs `slot` held, and has them ended
+        static void runHeldJobs(jasperengine::test::OnlyBackgroundSlot& slot){
+            slot.release();
+            testsupport::SingleBackgroundSlot background;
+            ASSERT_TRUE(background.drain());
         }
 
         uint64_t vertexHash(Entity owner){
@@ -201,6 +215,38 @@ TEST_F(SplineSystemTest, RemovingOrDisablingFreesTheChunks){
     EXPECT_TRUE(system->getGeneratedEntities(owner).empty());
 }
 
+// chunks still queued (or building) on a worker hold the job they write to: what drops it (the consumer
+// removed, a change that builds again) waits for nothing. ASan reports the freed job without that
+TEST_F(SplineSystemTest, ExtrudeRemovedBeforeItsChunksBuild){
+    const Entity owner = road(2000, 10.0f);
+    jasperengine::test::OnlyBackgroundSlot slot(testsupport::hangGuardSeconds());
+    ASSERT_TRUE(slot.held());
+    ASSERT_EQ(queuedJobs(), 0u);
+    system->update(0.016);
+    ASSERT_GT(queuedJobs(), 0u) << "the road is long enough to build on workers";
+    scene->removeComponent<SplineExtrudeComponent>(owner);
+    ASSERT_NO_FATAL_FAILURE(runHeldJobs(slot));
+    system->update(0.016);
+    EXPECT_TRUE(system->getGeneratedEntities(owner).empty());
+}
+
+TEST_F(SplineSystemTest, ANewerBuildReplacesOneWhoseChunksWait){
+    const Entity owner = road(2000, 10.0f);
+    jasperengine::test::OnlyBackgroundSlot slot(testsupport::hangGuardSeconds());
+    ASSERT_TRUE(slot.held());
+    ASSERT_EQ(queuedJobs(), 0u);
+    system->update(0.016);
+    const uint32_t first = queuedJobs();
+    ASSERT_GT(first, 0u) << "the road is long enough to build on workers";
+    scene->getComponent<SplineExtrudeComponent>(owner).width += 1.0f;
+    system->update(0.016);
+    ASSERT_GT(queuedJobs(), first) << "the change builds again";
+    ASSERT_NO_FATAL_FAILURE(runHeldJobs(slot));
+    system->update(0.016);
+    EXPECT_FALSE(system->getExtrudeStats(owner).pending);
+    EXPECT_FALSE(system->getGeneratedEntities(owner).empty());
+}
+
 TEST_F(SplineSystemTest, FillBuildsAClosedPolygonAndRefusesACrossedOne){
     const Entity owner = road(4, 10.0f, SplineExtrudeShape::Fill);
     SplineComponent& spline = scene->getComponent<SplineComponent>(owner);
@@ -302,6 +348,37 @@ TEST_F(SplineSystemTest, SplineAnimateOnceReachesTheEndAtConstantSpeed){
     system->update(0.5);
     EXPECT_EQ(scene->getComponent<Transform>(cart).position, held);
     system->setPaused(false);
+}
+
+// in a float the frames were rounded: 5 to 6 % fast or slow after nine hours, and standing still after 200
+TEST_F(SplineSystemTest, SplineAnimateKeepsItsSpeedAfterHours){
+    const Entity path = scene->createEntity();
+    scene->addComponent<Transform>(path, {});
+    SplineComponent spline;
+    spline.spline.setKnots(straightKnots(6, 8.0f, 1.0f));
+    scene->addComponent<SplineComponent>(path, spline);
+    const float length = Spline(scene.get(), path).getLength();
+
+    for (const SplineLoop loop : {SplineLoop::Loop, SplineLoop::PingPong}){
+        for (const int fps : {60, 240}){
+            for (const int hours : {9, 18, 200}){
+                const Entity cart = scene->createEntity();
+                scene->addComponent<Transform>(cart, {});
+                SplineAnimateComponent animate;
+                animate.spline = path;
+                animate.duration = 40.0f;
+                animate.loop = loop;
+                scene->addComponent<SplineAnimateComponent>(cart, animate);
+                system->update(0.0);   // awakes: placed at the start
+                // whole trips there and back, so it is at the start again
+                scene->getComponent<SplineAnimateComponent>(cart).elapsed = hours * 3600.0;
+                for (int frame = 0; frame < 10 * fps; frame++) system->update(1.0 / fps);
+                EXPECT_NEAR(scene->getComponent<SplineAnimateComponent>(cart).distance, length * 0.25f, length * 1.0e-3f)
+                    << (loop == SplineLoop::Loop ? "Loop" : "Ping Pong") << " at " << fps << " fps after " << hours << " hours";
+                scene->destroyEntity(cart);
+            }
+        }
+    }
 }
 
 TEST_F(SplineSystemTest, AFlowingChannelAnswersTheWaterQuery){

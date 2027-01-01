@@ -52,6 +52,8 @@ UNIT_SUITE=core tools/build.sh unit-tests                   # one of them (core 
 UNIT_TEST_ARGS='--gtest_filter=Matrix4.*' tools/build.sh unit-tests
 GRAPHIC_BACKEND=vulkan UNIT_SUITE=core tools/build.sh unit-tests   # GPU suites on lavapipe
 GRAPHIC_BACKEND=gles3 UNIT_SUITE=core tools/build.sh unit-tests    # GPU suites in an OpenGL ES 3.2 context (llvmpipe, linux-backends image)
+# the same on a device without float filtering, as many phones are:
+MESA_EXTENSION_OVERRIDE=-GL_OES_texture_float_linear GRAPHIC_BACKEND=gles3 UNIT_SUITE=core UNIT_TEST_ARGS='--gtest_filter=*Terrain*' tools/build.sh unit-tests
 WERROR=1 tools/build.sh unit-tests
 RUN=0 tools/build.sh unit-tests                             # build only
 UNIT_SHARD=1/2 UNIT_SUITE=editor tools/build.sh unit-tests  # shard 1 of 2 of the selected tests
@@ -205,22 +207,27 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
 - The other test projects with a gate: `atmosphere` (S12), `post-fx` (S13), `pcss` (PCSS's two views
   of the shadow atlas in one WebGL2 draw, the Ultra tier's contact hardening) and `terrain`, a
   terrain displaced by a 16-bit heightmap, which WebGL2 and GLES3 cannot sample as R16 (the
-  renderer uploads it as R32F or R16F there). `terrain-edit` runs the op sequences of
+  renderer uploads it as R32F there). `terrain-edit` runs the op sequences of
   `TerrainGolden.*` in WebAssembly and fails when their digest differs from the one the native
   core suite pins (T1 AC5), then raises a hill on a 4097 x 4097 height map as a game does and checks
   that WebGL2 draws it (AC37). `foliage` hashes T5's placement fixture the same way, then fills a new
   ring after a camera jump with one thread, within 4 ms a frame at the p99 (T5 AC1, AC4).
+- `GATE=web-page-scroll` (after `WEB_PROJECT=web-pointer tools/build.sh web`) puts the game on a page
+  that scrolls: the keys the game gets do not move the page, and a button of the page that has the focus keeps its own.
 - `GATE=web-keys-audio` (after `WEB_PROJECT=web-keys-audio tools/build.sh web`) runs Chrome with the
   desktop autoplay policy (`chrome_flags` in the baseline): the page's audio is suspended until the
   first key press (`keys`: trusted CDP key events, `eval_before_input` before them, `eval` after),
   and Meta, ContextMenu and events without a code reach the game as their engine keys.
 - `GATE=web-pointer` (after `WEB_PROJECT=web-pointer tools/build.sh web`) drags mouse presses off a
   canvas smaller than the window (`drags`: trusted CDP mouse events): each release reaches the game
-  once, clamped to the canvas (S93 R2).
+  once, clamped to the canvas (S93 R2). `GATE=web-no-webgl2` runs the same build in a browser that
+  gives no WebGL 2 context: the page says why the game does not start.
 - `GATE=pixel-perfect` (after
-  `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 2 and checks that
+  `WEB_PROJECT=pixel-perfect tools/build.sh web`) runs at a device scale factor of 3 and checks that
   a Pixel Perfect Camera sizes the canvas backing store at its CSS size times `devicePixelRatio` and
-  draws it pixelated (S41 AC13).
+  draws it pixelated (S41 AC13), that `Screen.uiScale` and `Screen.dpi` count the canvas's own pixels with
+  and without the component, and that a Constant Physical Size element keeps its size in CSS pixels;
+  `GATE=pixel-perfect-ratio-1` checks the same size at a ratio of 1.
 
 ### Compiled and prebuilt game builds (MCP, `JASPER_SLOW_BUILD=1`)
 
@@ -459,7 +466,8 @@ tools/android-emulator-test.sh build/android/app-debug.apk --seconds 30 --forbid
   the run writes use memory), so a run leaves nothing on the host disk but `--out`. A boot takes
   about 40 s; a whole run about 70 s.
 - `EMULATOR_BOOT_TIMEOUT`, `EMULATOR_MEMORY`, `EMULATOR_CORES` and `JASPER_DOCKER_IMAGE` (a
-  prebuilt emulator image) tune it. `EMULATOR_GPU` is passed to `-gpu` (below).
+  prebuilt emulator image) tune it. `EMULATOR_GPU` is passed to `-gpu` (below), `EMULATOR_VSYNC` is the
+  screen's refresh rate (60; 90 or 120 for a fast phone's).
 - `--setprop NAME=VALUE` sets a system property before each launch. VALUE may hold spaces and
   `: , =` (it reaches the device's shell double-quoted; quotes, `$`, backquotes, backslashes and
   `; | & < > ( )` are refused): the player arguments of a Development build go in
@@ -594,6 +602,12 @@ continue to fail on any native crash.
 The fixture's Lua logs the Gameplay Journal entry `gate.ready` first, so the pulled report folder
 also holds `journal.txt` with it (`native-crash-journal` checks the same on the desktop:
 `jasperengine-crash-test --mode segv --journal`).
+
+ANR reports: the same APK with `--expect-anr`. The fixture stalls its thread, and a return from the
+home screen and a key press make Android report the ANR: once the game recovers, once the system ends
+it. Two more launches must find each stored once, with its trace and the callback it hung in, and give
+each to the hook once. The rules (limits, no repeats, the summary) are
+`engine/tests/core/diag/AnrReportTest.cpp`, on any host.
 
 ## Gates: per commit, then CI
 
@@ -903,6 +917,10 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
 - `PhysicsJobsWait` (installed by `TestMain.cpp`): each test ends with the Jolt job envelopes its 3D
   worlds' steps left queued (`PhysicsSystem::waitForPhysicsJobs`; nothing before a world made the shared
   job system); one left after 10 s fails the test.
+- `OnlyBackgroundSlot` (`BackgroundSlots.h`): holds the shared job system's only Background slot, so
+  that no Background job or asset read starts. It waits for the slot: a worker gives one back only after
+  its job's result is ready, so a job the test waited for can still hold it. A test that takes slots of
+  that gate itself calls `waitForFreeBackgroundSlots` first.
 - `HeapTrimWait` (installed by `TestMain.cpp`): each test ends with the heap trim its scene loads asked
   for (`test::waitForHeapTrim`, unit-test trees); one pending after 10 s fails the test. In the editor
   suite, `editor::test::waitForBackgroundReleases` does the same for what the test handed to
@@ -938,7 +956,8 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
   false and the counts stay 0). `AllocationCountScope` counts the whole process,
   `ThreadAllocationCount` only the calling thread: a zero-allocation test counts the threads its
   work runs on, since others may allocate meanwhile (the logger's drain thread, the workers, the scan of
-  the compiled-shader cache that an earlier GPU test started); `perfSlack()` is the factor wall-clock budgets are
+  the compiled-shader cache that an earlier GPU test started); one that compares the allocations of drawn
+  frames calls `GpuEnvironment::drawRecorderTurn()` before its first count; `perfSlack()` is the factor wall-clock budgets are
   enforced with: `JASPER_TEST_PERF_SLACK`, unset (0) by default and under a sanitizer, where the
   budgets are only printed. `*Bench` suites (`LoggerBench`, `SchedulerBench`, `SignalBench`, S10's
   `ShadowBench`, S03's `AtomicFileBench` Document write), `SchedulerTest.Process10kUnder2ms`, `JobsPriority.BackgroundProgressGuarantee`'s latency and S12's `AtmosphereNoise` bake budgets check

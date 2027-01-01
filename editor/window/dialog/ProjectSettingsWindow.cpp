@@ -7,7 +7,9 @@
 #include "util/Responsive.h"
 #include "DialogFrame.h"
 #include "export/SizeBudget.h"
+#include "platform/DeviceRecords.h"
 #include "shadercost/ShaderCostService.h"
+#include "shadercost/ShaderCostSettings.h"
 #include "component/TerrainComponent.h"
 #include "ProjectSettingsWindow.h"
 #include "buildprofile/BuildProfile.h"
@@ -24,6 +26,7 @@
 #include "settings/SettingsRegistry.h"
 #include "reflect/Reflect.h"
 #include "command/type/ShaderCreationSettingsCmd.h"
+#include "command/type/SaveFolderCmd.h"
 #include "command/type/SaveGameSettingsCmd.h"
 #include "texture/TextureCookReport.h"
 #include "util/FileDialogs.h"
@@ -621,10 +624,31 @@ static void drawSizeBudgetRows(Project* project) {
                                       removed >= 0 ? "Remove Size Budget" : "Edit Size Budgets");
 }
 
+// the GPU of the last phone a game ran on, from devices.yaml: looked at once a second while the row shows
+static const platform::DeviceRecords::LastGpu& lastPhoneGpu(Project* project) {
+    static platform::DeviceRecords::LastGpu gpu;
+    static std::filesystem::path folder;
+    static std::filesystem::file_time_type read;
+    static double nextLook = 0.0;
+    const std::filesystem::path internal = project->getProjectInternalPath();
+    if (internal == folder && ImGui::GetTime() < nextLook) return gpu;
+    nextLook = ImGui::GetTime() + 1.0;
+    std::error_code ec;
+    const std::filesystem::file_time_type written = std::filesystem::last_write_time(platform::DeviceRecords::file(internal), ec);
+    if (internal == folder && !ec && written == read) return gpu;
+    folder = internal;
+    read = written;
+    gpu = ec ? platform::DeviceRecords::LastGpu() : platform::DeviceRecords::load(internal).lastGpu;
+    return gpu;
+}
+
 // Quality > Shader Cost > Target GPUs (S108 R16): every edit is one step of the project history and stores the whole list
 static void drawShaderCostGpus(Project* project) {
     namespace sc = shadercost;
     static ImGuiTextFilter filter;
+    // the limit being typed: applied once, when the field is left
+    static ImGuiID editing = 0;
+    static double editingLimit = 0.0;
     const std::vector<sc::TargetGpu>& stored = project->settings().getShaderCostGpus();
     std::vector<sc::TargetGpu> gpus = sc::effectiveTargetGpus(stored);
     sc::ShaderCostService& service = sc::ShaderCostService::get();
@@ -636,10 +660,30 @@ static void drawShaderCostGpus(Project* project) {
     };
     const char* step = nullptr;
     int removed = -1;
-    if (ImGui::BeginTable("##ShaderCostGpus", 4, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH)) {
+    auto limitCell = [&](const char* id, double& limit, const char* tooltip, const std::string& probe) {
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemWidth(-FLT_MIN);
+        const ImGuiID item = ImGui::GetID(id);
+        double shown = editing == item ? editingLimit : limit;
+        if (ImGui::InputDouble(id, &shown, 0.0, 0.0, "%.6g")) {
+            editing = item;
+            editingLimit = shown;
+        }
+        UIProbe::item(probe);
+        ImGui::SetItemTooltip("%s", tooltip);
+        if (!ImGui::IsItemDeactivatedAfterEdit() || editing != item) return;
+        editing = 0;
+        const double typed = std::clamp(editingLimit, 0.0, sc::kMostLimitCycles);
+        if (typed == limit) return;
+        limit = typed;
+        step = "Edit Shader Cost Limits";
+    };
+    if (ImGui::BeginTable("##ShaderCostGpus", 6, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH)) {
         ImGui::TableSetupColumn("GPU", ImGuiTableColumnFlags_WidthStretch, 1.4f);
         ImGui::TableSetupColumn("Generation", ImGuiTableColumnFlags_WidthStretch, 1.0f);
         ImGui::TableSetupColumn("Main", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight() * 1.6f);
+        ImGui::TableSetupColumn("Max Shader", ImGuiTableColumnFlags_WidthStretch, 0.8f);
+        ImGui::TableSetupColumn("Max Frame", ImGuiTableColumnFlags_WidthStretch, 0.8f);
         ImGui::TableSetupColumn("##remove", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFrameHeight());
         ImGui::TableHeadersRow();
         for (size_t i = 0; i < gpus.size(); i++) {
@@ -662,6 +706,14 @@ static void drawShaderCostGpus(Project* project) {
             }
             ImGui::SetItemTooltip("The GPU that sorts lists and decides which shader is cheaper");
             UIProbe::item("quality.shader_cost.gpus.main." + std::to_string(i));
+            limitCell("##maxShader", gpus[i].maxShaderCycles, "The most cycles per pixel any one fragment shader may cost on this GPU; 0 is no limit",
+                      "quality.shader_cost.gpus.max_shader_cycles." + std::to_string(i));
+            limitCell("##maxFrame", gpus[i].maxFrameCycles,
+                      "The most cycles a frame may cost per screen pixel, every shader it draws added up; 0 is no limit.\n"
+                      "What the GPU has, at best: its clock x its shader cores / (pixels x target FPS). A Mali-G57 MC2 at "
+                      "950 MHz drawing 1920 x 1080 at 60 FPS: 950,000,000 x 2 / (2,073,600 x 60) = 15. Stay well under it: "
+                      "vertices, memory and heat take their part.",
+                      "quality.shader_cost.gpus.max_frame_cycles." + std::to_string(i));
             ImGui::TableNextColumn();
             ImGui::BeginDisabled(gpus.size() == 1);
             if (ImGui::SmallButton(ICON_FA_XMARK)) removed = (int)i;
@@ -680,6 +732,25 @@ static void drawShaderCostGpus(Project* project) {
     ImGui::EndDisabled();
     if (gpus.size() >= sc::kMaxTargetGpus && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("At most %d GPUs", (int)sc::kMaxTargetGpus);
     UIProbe::item("quality.shader_cost.gpus.add");
+    ImGui::SameLine();
+    {
+        const platform::DeviceRecords::LastGpu& phone = lastPhoneGpu(project);
+        const std::string label = phone.device.empty() ? phone.name : phone.device + " has a " + phone.name;
+        std::string why = "Build And Run on a phone first: this adds its GPU";
+        std::optional<std::vector<sc::TargetGpu>> added;
+        if (!phone.name.empty()) {
+            added = sc::addPhoneGpu(phone.name, sc::knownCores(status->gpus), gpus, why);
+            why = label + (added ? "" : ": " + why);
+        }
+        ImGui::BeginDisabled(!added);
+        if (ImGui::SmallButton(ICON_FA_MOBILE_SCREEN " Add From Device")) {
+            gpus = *added;
+            step = "Add Shader Cost GPU";
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", why.c_str());
+        UIProbe::item("quality.shader_cost.gpus.add_from_device");
+    }
     ImGui::SameLine();
     ImGui::BeginDisabled(stored.empty());
     if (ImGui::SmallButton("Reset to Defaults")) applySizeBudgetValue(project, "quality.shader_cost.gpus", nullptr, "Reset Shader Cost GPUs");
@@ -1276,6 +1347,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_htmlUiMsaaIndex = findHtmlUiMsaaIndex(project->settings().getHtmlUiMsaaSamples());
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
         m_shadowTiers[platform] = static_cast<int>(project->settings().getShadowTier(platform));
+        m_shadowMemoryMiB[platform] = project->settings().getShadowMemoryMiB(platform);
     }
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         m_terrainTiers[platform] = static_cast<int>(project->settings().getTerrainQualityTier(platform));
@@ -1354,6 +1426,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     snprintf(m_applicationVersionBuffer, sizeof(m_applicationVersionBuffer), "%s", application.version.c_str());
     m_applicationBuild = static_cast<int>(application.build);
     m_allowInsecureHttp = application.allowInsecureHttp;
+    m_microphoneVoiceProcessing = application.isMicrophoneVoiceProcessing();
     m_identifierOnApple = application.identifierOnApple;
     snprintf(m_microphoneUsageBuffer, sizeof(m_microphoneUsageBuffer), "%s", application.microphoneUsageDescription.c_str());
 
@@ -1442,6 +1515,9 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_threading = project->settings().getThreadingSettings();
     m_shaderCreation = project->shaders().getShaderCreationSettings();
     m_saveGame = project->settings().getSaveGameSettings();
+    m_saveFolderShown = project->settings().getSaveFolderId();
+    m_keepSaveFolder = false;
+    snprintf(m_saveFolderBuffer, sizeof(m_saveFolderBuffer), "%s", m_saveFolderShown.c_str());
     m_htmlUiRender = project->settings().getHtmlUiRenderSettings();
     m_drawSubmission = project->settings().getDrawSubmissionSettings();
     m_transitions = project->settings().getTransitionDefaults();
@@ -1886,10 +1962,12 @@ void ProjectSettingsWindow::drawPlayerSettings() {
             }
 
             if (settingsui::beginRow("player.window_width")) {
-                drawIntSetting("Default Screen Width", "##WindowWidth", m_windowWidth, (int)ProjectSettings::defaultWindowWidth);
+                drawIntSetting("Default Screen Width", "##WindowWidth", m_windowWidth, (int)ProjectSettings::defaultWindowWidth, 1,
+                               "The window at 100% display scaling. A player's 150% or 200% enlarges it, on Windows, macOS and Linux.");
             }
             if (settingsui::beginRow("player.window_height")) {
-                drawIntSetting("Default Screen Height", "##WindowHeight", m_windowHeight, (int)ProjectSettings::defaultWindowHeight);
+                drawIntSetting("Default Screen Height", "##WindowHeight", m_windowHeight, (int)ProjectSettings::defaultWindowHeight, 1,
+                               "The window at 100% display scaling. A player's 150% or 200% enlarges it, on Windows, macOS and Linux.");
             }
 
             if (settingsui::beginRow("player.window_resizable")) {
@@ -1990,6 +2068,14 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 endSettingsRow("Exported games load resources on worker threads. The editor always does.");
             }
 
+            if (settingsui::beginRow("player.shader_loading_bar")) {
+                if (projectBeginSettingsRow("Shader Loading Bar", loading.shaderBar != defaults.shaderBar)) {
+                    loading.shaderBar = defaults.shaderBar;
+                }
+                ImGui::Checkbox("##ShaderLoadingBar", &loading.shaderBar);
+                endSettingsRow("Windows games: a plain progress bar when a scene load has compiled shaders for 2 seconds (the first start). Never over a loading scene.");
+            }
+
             ImGui::EndTable();
         }
 
@@ -2040,7 +2126,8 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 }
                 ImGui::Checkbox("##PlayerCrashEnabled", &m_playerCrash.enabled);
                 endSettingsRow("A crash writes a report folder in the game's user data (crash/reports). Nothing is sent "
-                    "anywhere: Lua Crash.setReportHook gets the pending reports at the next start.");
+                    "anywhere: Lua Crash.setReportHook gets the pending reports at the next start. On Android 11 and later "
+                    "also the system's record of an ANR (not responding).");
             }
 
             ImGui::BeginDisabled(!m_playerCrash.enabled);
@@ -2168,8 +2255,16 @@ void ProjectSettingsWindow::drawPlayerSettings() {
         if (settingsFoldout("Saved Data") && beginSettingsTable("##PlayerSavedDataTable")) {
             const SaveGameSettings defaults;
             for (const reflect::FieldDesc& field : reflect::saveGameSettingsStruct().fields) {
-                const std::string key = std::string("player.saved_data.") + (std::string(field.name) == "backups" ? "backups_kept" : "max_slot_size_mib");
-                if (!settingsui::beginRow(key.c_str())) continue;
+                if (!settingsui::beginRow(saveGameSettingKey(field.name).c_str())) continue;
+                if (field.enumDesc) {
+                    std::vector<const char*> labels;
+                    for (const reflect::EnumItem& item : field.enumDesc->items) labels.push_back(item.label);
+                    int index = reflect::readEnum(field, field.ref(&m_saveGame));
+                    drawComboSetting(field.label, "##SaveLocation", labels.data(), static_cast<int>(labels.size()), index,
+                                     reflect::readEnum(field, field.ref(const_cast<SaveGameSettings*>(&defaults))), field.tooltip);
+                    reflect::writeEnum(field, field.ref(&m_saveGame), std::clamp(index, 0, static_cast<int>(labels.size()) - 1));
+                    continue;
+                }
                 int& value = *static_cast<int*>(field.ref(&m_saveGame));
                 const int base = *static_cast<const int*>(field.ref(const_cast<SaveGameSettings*>(&defaults)));
                 if (projectBeginSettingsRow(field.label, value != base)) value = base;
@@ -2177,6 +2272,23 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 ImGui::InputInt((std::string("##") + field.name).c_str(), &value);
                 value = std::clamp(value, static_cast<int>(field.min), static_cast<int>(field.max));
                 endSettingsRow(field.tooltip ? field.tooltip : "");
+            }
+            if (settingsui::beginRow("player.saved_data.save_folder")) {
+                projectBeginSettingsRow("Save Folder");
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                ImGui::InputTextWithHint("##SaveFolder", Exporter::desktopDataIdentifier(*m_project, m_project->getName()).c_str(),
+                                         m_saveFolderBuffer, sizeof(m_saveFolderBuffer));
+                endSettingsRow("Name of the folder in each player's user data where compiled desktop builds save, and prebuilt ones with Save Location: User Folder. The first desktop build stores it, and it stays when the "
+                               "identifier or the name changes. A change after a release leaves the players' saves in the old folder. Web games do not use it: their first web build stores a "
+                               "name of its own, webSaveFolder in project.yaml. Only a compiled web build of a Build Profile that overrides Save Folder saves there.");
+                if (m_saveFolderBuffer[0] && !isSaveFolderId(m_saveFolderBuffer)) {
+                    textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), "Use letters, digits, . - and _ only.");
+                } else if (m_saveFolderShown == m_saveFolderBuffer && !m_keepSaveFolder) {
+                    if (const std::string notice = Exporter::saveFolderNotice(*m_project); !notice.empty()) {
+                        textfit::wrappedColored(ImVec4(1.0f, 0.5f, 0.0f, 1.0f), notice.c_str());
+                        if (ImGui::Button("Keep This Folder")) m_keepSaveFolder = true;
+                    }
+                }
             }
             ImGui::EndTable();
         }
@@ -2200,6 +2312,19 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 endSettingsRow("Why the game records the player (iOS and macOS show it in their prompt). Set, it also turns the "
                     "microphone on for Android, Windows, Linux and the Web, which show no text: exports add RECORD_AUDIO and "
                     "the Apple usage string. Empty: no microphone anywhere, editor Play included (Microphone answers not_declared).");
+            }
+            if (settingsui::beginRow("player.microphone_voice_processing")) {
+                const bool defaultProcessing = ApplicationSettings{}.isMicrophoneVoiceProcessing();
+                if (projectBeginSettingsRow("Voice Processing", m_microphoneVoiceProcessing != defaultProcessing)) {
+                    m_microphoneVoiceProcessing = defaultProcessing;
+                }
+                // without a microphone there is nothing to process
+                ImGui::BeginDisabled(m_microphoneUsageBuffer[0] == 0);
+                ImGui::Checkbox("##MicrophoneVoiceProcessing", &m_microphoneVoiceProcessing);
+                ImGui::EndDisabled();
+                endSettingsRow("Web: the browser cancels echo, removes noise and evens the volume of the microphone, so Microphone.level "
+                    "reads differently from the other platforms, which never do this. Off: the same unprocessed sound everywhere. "
+                    "On for projects that used the microphone before this setting, as their web games sounded.");
             }
 
             ImGui::EndTable();
@@ -2923,6 +3048,17 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
                     "Ultra adds PCSS contact hardening: two to three times the High filter's shadow lookups per pixel, heavy for phones "
                     "and the web (where a variant with every texture slot used keeps the High filter).");
             }
+            for (int platform : platformOrder) {
+                const std::string key = std::string("graphics.shadow_memory.") + ProjectSettings::getShadowTierPlatformName(platform);
+                if (!settingsui::beginRow(key.c_str())) continue;
+                const std::string label = std::string(platformLabels[platform]) + " Shadow Memory (MiB)";
+                const std::string id = std::string("##ShadowMemory") + platformLabels[platform];
+                drawIntSetting(label.c_str(), id.c_str(), m_shadowMemoryMiB[platform], 0, 0,
+                    "The graphics memory the shadow maps of this platform's builds may take. 0 takes the shadow tier's: Low 16, "
+                    "Medium 48, High 192, Ultra 576. When a scene's lights need more, the least important ones get smaller maps "
+                    "(blockier shadows), then none: the scene's Shadows settings in the Inspector name the platforms where that happens.");
+                m_shadowMemoryMiB[platform] = std::min(m_shadowMemoryMiB[platform], ShadowTiers::MAX_MEMORY_MIB);
+            }
         }
 
         drawShaderCreationSettings();
@@ -3092,11 +3228,29 @@ void ProjectSettingsWindow::drawQualitySettings() {
             }
         }
         drawDeviceTierSettings();
-        if (settingsSection("Shader Cost") && settingsui::beginRow("quality.shader_cost.gpus")) {
-            projectBeginSettingsRow("Target GPUs");
-            drawShaderCostGpus(m_project);
-            endSettingsRow("The phone GPUs shader costs are measured for, with Arm's Mali Offline Compiler (Preferences > External Tools). "
-                           "The defaults were chosen by counting phone models: with your players' devices from Play Console, use those.");
+        if (settingsSection("Shader Cost")) {
+            if (settingsui::beginRow("quality.shader_cost.gpus")) {
+                projectBeginSettingsRow("Target GPUs");
+                drawShaderCostGpus(m_project);
+                endSettingsRow("The phone GPUs shader costs are measured for, with Arm's Mali Offline Compiler (Preferences > External Tools). "
+                               "The defaults were chosen by counting phone models: with your players' devices from Play Console, use those. "
+                               "Max Shader and Max Frame are limits in cycles per pixel, checked by check_render_budgets, by "
+                               "check --shader-cost and by builds.");
+            }
+            if (settingsui::beginRow("quality.shader_cost.build_action")) {
+                const shadercost::BudgetAction stored = m_project->settings().getShaderCostBuildAction();
+                int action = static_cast<int>(stored);
+                if (projectBeginSettingsRow("When Over Budget", stored != shadercost::BudgetAction::Off))
+                    applySizeBudgetValue(m_project, "quality.shader_cost.build_action", "off", "Reset When Over Budget");
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                if (ImGui::Combo("##ShaderCostAction", &action, "Off\0Warn\0Fail Build\0"))
+                    applySizeBudgetValue(m_project, "quality.shader_cost.build_action", shadercost::budgetActionName(static_cast<shadercost::BudgetAction>(action)),
+                                         "Set When Over Budget");
+                UIProbe::item("quality.shader_cost.build_action");
+                endSettingsRow("What an Android or web build does with the limits of the Target GPUs. Off: nothing is measured. Warn: the build "
+                               "finishes with W-SHADER-BUDGET. Fail Build: it stops before its long steps. Limits that cannot be checked, "
+                               "without the Mali Offline Compiler for one, count as over.");
+            }
         }
     });
 }
@@ -3410,7 +3564,8 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
         endSettingsRow("What streamed textures drop to when the system warns that memory is low. Off (the default): nothing changes, only "
                        "unused resources are freed and Device.onLowMemory runs. Half Size: the first warning halves their width and "
                        "height; Quarter Size: a second one halves them again. They look softer, and freeing memory helps the system not "
-                       "close the game.");
+                       "close the game. They sharpen again, step by step, after each Recovery Time without another warning. "
+                       "If a warning comes after they did, that size stays for the rest of the run.");
     }
 
     if (settingsSection("Thermal Response")) {
@@ -3424,10 +3579,48 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
             bool on = d.thermalResponse[g];
             ImGui::Checkbox(("##ThermalResponse" + std::to_string(g)).c_str(), &on);
             d.thermalResponse[g] = on;
-            endSettingsRow("Off (the default): a hot device changes nothing. On: at a Serious thermal state the render scale drops by 20% and the frame rate is "
-                           "capped at 30; at Critical the tier below's shadows and post-processing apply too. It recovers 30 s "
-                           "after the device cools down. Android and iOS report thermal states, macOS too; Windows, Linux and "
-                           "the web stay Nominal.");
+            endSettingsRow("Off (the default): a hot device changes nothing. On: at a Serious and at a Critical thermal state the values "
+                           "below apply. Android and iOS report thermal states, macOS too; Windows, Linux and the web stay Nominal.");
+        }
+        const struct { const char* name; const char* label; DeviceThermalStep& step; const DeviceThermalStep& usual; } steps[] = {
+            {"serious", "Serious", d.thermalSerious, defaults.thermalSerious},
+            {"critical", "Critical", d.thermalCritical, defaults.thermalCritical}};
+        for (const auto& item : steps) {
+            ImGui::PushID(item.name);
+            const std::string key = std::string("quality.thermal_") + item.name + ".";
+            const std::string suffix = std::string(" (") + item.label + ")";
+            if (settingsui::beginRow((key + "render_scale").c_str())) {
+                int& percent = item.step.renderScale;
+                if (projectBeginSettingsRow(("Render Scale %" + suffix).c_str(), percent != item.usual.renderScale)) percent = item.usual.renderScale;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                ImGui::InputInt("##ThermalRenderScale", &percent, 5, 10);
+                percent = std::clamp(percent, 0, 100);
+                if (percent > 0) percent = std::max(percent, DeviceSettings::MIN_THERMAL_RENDER_SCALE);
+                endSettingsRow("How much of its render scale a hot device keeps. 0 leaves the resolution as it is.");
+            }
+            if (settingsui::beginRow((key + "max_frame_rate").c_str())) {
+                int& fps = item.step.maxFrameRate;
+                if (projectBeginSettingsRow(("Max Frame Rate" + suffix).c_str(), fps != item.usual.maxFrameRate)) fps = item.usual.maxFrameRate;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                ImGui::InputInt("##ThermalMaxFrameRate", &fps, 5, 30);
+                fps = std::clamp(fps, 0, DeviceSettings::MAX_THERMAL_FRAME_RATE);
+                endSettingsRow("Frames per second at most on a hot device. 0 caps nothing.");
+            }
+            if (settingsui::beginRow((key + "lower_tier").c_str())) {
+                bool& on = item.step.lowerTier;
+                if (projectBeginSettingsRow(("Lower Tier Effects" + suffix).c_str(), on != item.usual.lowerTier)) on = item.usual.lowerTier;
+                ImGui::Checkbox("##ThermalLowerTier", &on);
+                endSettingsRow("The shadow and post-processing cells of the tier below, from the Device Tiers table, apply on a hot device.");
+            }
+            ImGui::PopID();
+        }
+        if (settingsui::beginRow("quality.recovery_seconds")) {
+            if (projectBeginSettingsRow("Recovery Time (s)", d.recoverySeconds != defaults.recoverySeconds)) d.recoverySeconds = defaults.recoverySeconds;
+            ImGui::SetNextItemWidth(-helpMarkerWidth());
+            ImGui::DragFloat("##RecoverySeconds", &d.recoverySeconds, 1.0f, 0.0f, DeviceSettings::MAX_RECOVERY_SECONDS, "%.0f");
+            d.recoverySeconds = std::clamp(d.recoverySeconds, 0.0f, DeviceSettings::MAX_RECOVERY_SECONDS);
+            endSettingsRow("How long a device has to stay cooler before one state is undone, and how long after the last memory warning the "
+                           "textures of Lower Textures on Low Memory get a mip back.");
         }
     }
 
@@ -3658,7 +3851,8 @@ void ProjectSettingsWindow::drawTextureSettings() {
             bool low = t.lowMemoryFallback[g];
             ImGui::Checkbox(lowId.c_str(), &low);
             t.lowMemoryFallback[g] = low;
-            endSettingsRow("When a GL-family device samples none of a texture's formats: RGB565 / RGBA4444 instead of RGBA8.");
+            endSettingsRow("For a device that supports none of a texture's compressed formats. On: 16-bit colour (RGB565, RGBA4444), "
+                           "with visible bands in gradients. Off: full colour (RGBA8), at twice the memory. OpenGL and WebGL only.");
         }
 
         // the cook cache
@@ -3934,6 +4128,20 @@ void ProjectSettingsWindow::drawAudioSettings() {
                     if (textfit::combo("##AudioIosSession", &session, sessionNames, 4)) audio.iosSessionCategory = sessionValues[session];
                     endSettingsRow("iOS only. Ambient respects the silent switch and mixes with the player's music. "
                                    "Default ignores the switch and interrupts the music.");
+                }
+
+                if (settingsui::beginRow("audio.other_apps")) {
+                    if (projectBeginSettingsRow("Audio With Other Apps", audio.otherApps != defaults.otherApps)) audio.otherApps = defaults.otherApps;
+                    static const char* otherValues[] = {"platform", "mix", "take_over", "lower_others"};
+                    static const char* otherNames[] = {"Platform Default", "Mix", "Take Over", "Lower the Others"};
+                    int other = 0;
+                    for (int i = 0; i < 4; i++) if (audio.otherApps == otherValues[i]) other = i;
+                    ImGui::SetNextItemWidth(-helpMarkerWidth());
+                    if (textfit::combo("##AudioOtherApps", &other, otherNames, 4)) audio.otherApps = otherValues[other];
+                    endSettingsRow("Android and iOS. Mix: the player's music plays along. Take Over: it stops, and the game is silent while another "
+                                   "app has the sound (a call). Lower the Others: it plays quieter while the game is on the screen; on iOS this ignores "
+                                   "the silent switch. Platform Default, for projects from before this setting: Android mixes, iOS does what "
+                                   "iOS Audio Session says.");
                 }
             }
 
@@ -7638,6 +7846,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setHtmlUiMsaaSamples(htmlUiMsaaValues[m_htmlUiMsaaIndex]);
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
         m_project->settings().setShadowTier(platform, static_cast<ShadowTier>(m_shadowTiers[platform]));
+        m_project->settings().setShadowMemoryMiB(platform, m_shadowMemoryMiB[platform]);
     }
     // an old project writes no key until a tier moves from High (T3 R51)
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
@@ -7683,6 +7892,8 @@ bool ProjectSettingsWindow::applySettings() {
     }
     application.build = static_cast<unsigned int>(std::max(1, m_applicationBuild));
     application.allowInsecureHttp = m_allowInsecureHttp;
+    // unchanged, it stays never chosen in a project from before the setting
+    if (m_microphoneVoiceProcessing != application.isMicrophoneVoiceProcessing()) application.microphoneVoiceProcessing = m_microphoneVoiceProcessing;
     // one undoable step of its own: it decides which app a phone and a store see
     if (m_identifierOnApple != application.identifierOnApple) {
         auto* command = new ProjectSettingsValuesCmd(m_project, {{"player.identifier_on_apple", mcp::Json(m_identifierOnApple)}},
@@ -7905,6 +8116,12 @@ bool ProjectSettingsWindow::applySettings() {
     // undoable: the budget and warm draws apply to the editor at once
     if (m_saveGame != m_project->settings().getSaveGameSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new SaveGameSettingsCmd(m_project, m_saveGame));
+    }
+    // (no row edited: one a build stored since the window opened stays)
+    if ((m_keepSaveFolder || m_saveFolderShown != m_saveFolderBuffer) && (!m_saveFolderBuffer[0] || isSaveFolderId(m_saveFolderBuffer))) {
+        m_project->getProjectCommandHistory()->addCommand(new SaveFolderCmd(m_project, m_saveFolderBuffer));
+        m_saveFolderShown = m_saveFolderBuffer;
+        m_keepSaveFolder = false;
     }
     if (m_shaderCreation != m_project->shaders().getShaderCreationSettings()) {
         m_project->getProjectCommandHistory()->addCommand(new ShaderCreationSettingsCmd(m_project, m_shaderCreation));

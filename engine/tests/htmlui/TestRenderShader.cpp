@@ -112,32 +112,73 @@ TEST(HtmlUIShaderTest, CompilesAllBackends){
     }
 }
 
+// HTMLUI_PRIM's two programs (#1891) take the same buffers and blocks on every backend; the simple one
+// has no gradient (no stop table) and no blurred shadow, the general one both
+TEST(HtmlUIShaderTest, PrimSimpleProgramHasNoGradientNorBlur){
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader library";
+    for (ShaderBackend backend : ShaderPool::getShaderBackends()){
+        SCOPED_TRACE(ShaderPool::getShaderBackendName(backend));
+        ShaderData data[2];
+        for (int simple = 0; simple < 2; simple++){
+            std::string error, log;
+            ASSERT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::HTMLUI_PRIM, ShaderPool::getHtmlUIPrimProperties(simple != 0)),
+                                                       backend, nullptr, data[simple], &error, &log)) << error << "\n" << log;
+        }
+        EXPECT_GE(data[0].getTextureIndexByName("u_htmluiStops").first, 0);
+        EXPECT_EQ(data[1].getTextureIndexByName("u_htmluiStops").first, -1);
+        for (const char* name : {"u_htmluiTexture0", "u_htmluiTexture1", "u_htmluiTexture2", "u_htmluiTexture3"})
+            EXPECT_GE(data[1].getTextureIndexByName(name).first, 0) << name;
+        for (const char* name : {"u_vs_htmluiPrim", "u_fs_htmluiClip", "u_fs_htmluiSlots"}){
+            const ShaderUniformBlock* general = findBlock(data[0], name);
+            const ShaderUniformBlock* simple = findBlock(data[1], name);
+            ASSERT_NE(general, nullptr) << name;
+            ASSERT_NE(simple, nullptr) << name;
+            EXPECT_EQ(simple->sizeBytes, general->sizeBytes) << name;
+        }
+        for (const char* name : {"i_a", "i_b", "i_c", "i_d", "i_e", "i_f", "i_params", "i_color", "i_border0", "i_border1", "i_border2", "i_border3"})
+            EXPECT_EQ(data[1].getAttrIndexByName(name), data[0].getAttrIndexByName(name)) << name;
+        // atan() is only the conic gradient's
+        if (backend == ShaderBackend::GLES3){
+            const ShaderStage* general = findStage(data[0], ShaderStageType::FRAGMENT);
+            const ShaderStage* simple = findStage(data[1], ShaderStageType::FRAGMENT);
+            ASSERT_TRUE(general && simple);
+            EXPECT_NE(general->source.find("atan("), std::string::npos);
+            EXPECT_EQ(simple->source.find("atan("), std::string::npos);
+            EXPECT_NE(general->source.find("roundedRectShadow"), std::string::npos);
+            EXPECT_EQ(simple->source.find("roundedRectShadow"), std::string::npos);
+        }
+    }
+}
+
 // the quad's slot (int(v_params.z + 0.5) - 1) indexes u_fs_htmluiSlots' text[4]: every
 // non-constant index into the flattened block is bounded by a min() or clamp()
 TEST(HtmlUIShaderTest, PrimTextSlotIsBoundedOnGles){
     ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader library";
-    ShaderData data;
-    std::string error;
-    std::string log;
-    ASSERT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::HTMLUI_PRIM, 0), ShaderBackend::GLES3, nullptr, data, &error, &log))
-        << error << "\n" << log;
-    const ShaderStage* fragment = findStage(data, ShaderStageType::FRAGMENT);
-    ASSERT_NE(fragment, nullptr);
-    const std::string& source = fragment->source;
+    for (bool simple : {false, true}){
+        SCOPED_TRACE(simple ? "simple" : "general");
+        ShaderData data;
+        std::string error;
+        std::string log;
+        ASSERT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::HTMLUI_PRIM, ShaderPool::getHtmlUIPrimProperties(simple)),
+                                                   ShaderBackend::GLES3, nullptr, data, &error, &log)) << error << "\n" << log;
+        const ShaderStage* fragment = findStage(data, ShaderStageType::FRAGMENT);
+        ASSERT_NE(fragment, nullptr);
+        const std::string& source = fragment->source;
 
-    static const std::regex access("u_fs_htmluiSlots\\[([^\\]]+)\\]");
-    static const std::regex constant("^\\s*[0-9]+\\s*$");
-    int dynamic = 0;
-    for (std::sregex_iterator it(source.begin(), source.end(), access), end; it != end; ++it){
-        const std::string index = (*it)[1].str();
-        if (std::regex_match(index, constant))
-            continue;
-        dynamic++;
-        const std::string expanded = expandIndex(source, index, 4);
-        EXPECT_TRUE(expanded.find("min(") != std::string::npos || expanded.find("clamp(") != std::string::npos)
-            << "an unbounded index into u_fs_htmluiSlots: " << it->str() << " = " << expanded;
+        static const std::regex access("u_fs_htmluiSlots\\[([^\\]]+)\\]");
+        static const std::regex constant("^\\s*[0-9]+\\s*$");
+        int dynamic = 0;
+        for (std::sregex_iterator it(source.begin(), source.end(), access), end; it != end; ++it){
+            const std::string index = (*it)[1].str();
+            if (std::regex_match(index, constant))
+                continue;
+            dynamic++;
+            const std::string expanded = expandIndex(source, index, 4);
+            EXPECT_TRUE(expanded.find("min(") != std::string::npos || expanded.find("clamp(") != std::string::npos)
+                << "an unbounded index into u_fs_htmluiSlots: " << it->str() << " = " << expanded;
+        }
+        EXPECT_GT(dynamic, 0) << "no non-constant index into u_fs_htmluiSlots in the GLES3 source:\n" << source;
     }
-    EXPECT_GT(dynamic, 0) << "no non-constant index into u_fs_htmluiSlots in the GLES3 source:\n" << source;
 }
 
 TEST(HtmlUIShaderTest, ShaderPoolNames){
