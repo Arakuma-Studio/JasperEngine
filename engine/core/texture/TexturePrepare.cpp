@@ -93,7 +93,7 @@ namespace {
     MipChainOptions prepChainOptions(PreparedTexture::Layout layout, const TextureProcessing& p){
         MipChainOptions options;
         options.filter = p.mipFilter;
-        options.wrap = p.type == TextureImportType::Default || p.type == TextureImportType::Normal || p.type == TextureImportType::SingleChannel;
+        options.wrap = !p.clampEdges && (p.type == TextureImportType::Default || p.type == TextureImportType::Normal || p.type == TextureImportType::SingleChannel);
         options.maxLevels = p.mipmaps ? p.mipLimit : 1;
         switch (layout){
             case PreparedTexture::Layout::RGBA8:

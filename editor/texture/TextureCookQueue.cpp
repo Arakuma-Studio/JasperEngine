@@ -295,6 +295,7 @@ TextureCookRequest editor::makeTextureCookRequest(const TextureCookInputs& input
     request.cpuReadable = inputs.inference.cpuReadable;
     request.cpuReason = inputs.inference.cpuReason;
     request.cpuCopy = inputs.inference.cpuCopy;
+    request.clampEdges = inputs.inference.clampEdges;
     request.step = pixelart::cleanup::importCookStep(inputs.pixelCleanupRecipe);
     return request;
 }
@@ -539,6 +540,7 @@ bool TextureCookQueue::processingFor(const std::string& assetPath, TextureProces
             return false;
         out = TextureProcessing();
         out.maxSize = 0;
+        out.clampEdges = true;
         return true;
     }
     TextureProjectSettings projectCopy;
@@ -546,19 +548,25 @@ bool TextureCookQueue::processingFor(const std::string& assetPath, TextureProces
         std::lock_guard<std::mutex> lock(mutex);
         projectCopy = projectSettings;
     }
-    const TextureProcessing resolved = settings.resolve(getViewFamily(), projectCopy).processing();
+    ResolvedTextureSettings resolved = settings.resolve(getViewFamily(), projectCopy);
     if (!painted){
-        out = resolved;
+        // what its references say, as its last plan found it
+        std::lock_guard<std::mutex> lock(mutex);
+        auto it = entries.find({assetPath, viewFamily.load()});
+        resolved.clampEdges = it != entries.end() && it->second.state.plan.resolved.clampEdges;
+        out = resolved.processing();
         return true;
     }
     // A stroke edits these pixels and they are written back to the file: every texel of it, as it is. Max
     // Size, the type and its channel are for the cook, which a build ships; here, only how it is sampled
+    const TextureProcessing sampled = resolved.processing();
     out = TextureProcessing();
     out.maxSize = 0;
-    out.srgb = resolved.srgb;
-    out.mipmaps = resolved.mipmaps;
-    out.mipFilter = resolved.mipFilter;
-    out.keepSourceChannels = resolved.keepSourceChannels;
+    out.srgb = sampled.srgb;
+    out.mipmaps = sampled.mipmaps;
+    out.mipFilter = sampled.mipFilter;
+    out.keepSourceChannels = sampled.keepSourceChannels;
+    out.clampEdges = true;
     return true;
 }
 
@@ -983,6 +991,8 @@ void TextureCookQueue::startJobs(){
                 inputs.inference.cpuReadable = true;
                 inputs.inference.cpuReason = "read on the CPU";
             }
+            // (what an open scene reads on the CPU is a terrain's height or density map: isReadOnCpu)
+            inputs.inference.clampEdges = inputs.inference.clampEdges || job->cpuRead;
             // a face of an open scene's six-file sky, which its saved references may not show yet
             if (job->cpuCopy && !inputs.inference.cpuCopy){
                 inputs.inference.cpuCopy = true;

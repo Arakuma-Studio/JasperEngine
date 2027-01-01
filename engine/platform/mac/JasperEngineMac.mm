@@ -311,6 +311,7 @@ namespace {
     (void)notification;
     [self.frameTimer invalidate];
     self.frameTimer = nil;
+    Engine::systemProcessEnding();
     Engine::systemViewDestroyed();
     Engine::systemShutdown();
 #if defined(SOKOL_VULKAN)

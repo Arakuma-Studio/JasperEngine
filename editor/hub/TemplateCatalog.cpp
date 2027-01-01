@@ -45,7 +45,7 @@ namespace {
         std::stringstream in(project);
         std::string out, line;
         while (std::getline(in, line)) {
-            if (line.rfind("saveFolder:", 0) == 0 || line.rfind("saveFolderFromName:", 0) == 0) continue;
+            if (line.rfind("saveFolder:", 0) == 0 || line.rfind("saveFolderFromName:", 0) == 0 || line.rfind("compiledGameBuilt:", 0) == 0) continue;
             out += line + (in.eof() ? "" : "\n");
         }
         return out;

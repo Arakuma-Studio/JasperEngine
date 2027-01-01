@@ -6,6 +6,7 @@
 // cap, the pinned-clock replay), the per-step pointer and splats, and the passes.
 
 #include "EffectSimulator.h"
+#include "EffectInstancers.h"
 #include "EffectRegistry.h"
 #include "EffectRenderer.h"
 
@@ -117,6 +118,19 @@ namespace {
         return std::clamp(side, 1, st.boxMax);
     }
 
+    bool blendsInto(const EffectManifest& m, int state){
+        for (const EffectPassDef& pass : m.passes)
+            if (pass.state == state && pass.additive)
+                return true;
+        return false;
+    }
+
+    std::string unsupportedStateText(const EffectManifest& m, int state){
+        const EffectStateDef& st = m.states[(size_t)state];
+        return "effect '" + m.name + "' keeps state '" + st.name + "' in " + effectStateFormatName(st.format) + " images this device cannot " +
+               (blendsInto(m, state) ? "blend into" : "render to");
+    }
+
     // how many times a pass runs: x<count> or x<param> (rounded, 1 to 64); 0 when its `if`
     // parameter is 0
     int passRepeats(const EffectInstance& instance, const EffectPassDef& pass){
@@ -174,6 +188,28 @@ bool EffectStatePool::supports(EffectStateFormat format, bool blend){
         case EffectStateFormat::R16F: return f.renderR16F && (!blend || f.blendR16F);
     }
     return false;
+}
+
+bool EffectStatePool::formatFor(EffectStateFormat wanted, bool blend, EffectStateFormat& format){
+    format = wanted;
+    if (supports(format, blend))
+        return true;
+    if (wanted == EffectStateFormat::RGBA32F)
+        format = EffectStateFormat::RGBA16F;
+    else if (wanted == EffectStateFormat::R32F)
+        format = EffectStateFormat::R16F;
+    else
+        return false;
+    return supports(format, blend);
+}
+
+int EffectStatePool::unsupportedState(const EffectManifest& manifest){
+    EffectStateFormat format;
+    for (size_t i = 0; i < manifest.states.size(); i++){
+        if (!formatFor(manifest.states[i].format, blendsInto(manifest, (int)i), format))
+            return (int)i;
+    }
+    return -1;
 }
 
 std::shared_ptr<EffectStateImage> EffectStatePool::acquire(EffectStateFormat format, int width, int height, bool linear, bool repeat){
@@ -382,6 +418,8 @@ bool EffectRenderer::allocateStates(EffectInstance& instance, EffectSimulation& 
     for (size_t i = 0; i < m.states.size(); i++){
         const EffectStateDef& st = m.states[i];
         EffectSimulation::Images& images = next[i];
+        EffectStateFormat format = st.format;
+        EffectStatePool::formatFor(st.format, blendsInto(m, (int)i), format);
         images.width = stateSide(st, instance.areaSize, true);
         images.height = stateSide(st, instance.areaSize, false);
         const bool keep = resample && i < simulation.states.size() && simulation.states[i].width == images.width &&
@@ -391,7 +429,7 @@ bool EffectRenderer::allocateStates(EffectInstance& instance, EffectSimulation& 
             simulation.states[i] = EffectSimulation::Images();
         }else{
             for (int k = 0; k < (st.single ? 1 : 2); k++){
-                images.image[k] = pool.acquire(st.format, images.width, images.height, st.linear, st.repeat);
+                images.image[k] = pool.acquire(format, images.width, images.height, st.linear, st.repeat);
                 if (!images.image[k]){
                     for (auto& allocated : next)
                         for (auto& image : allocated.image)
@@ -405,7 +443,7 @@ bool EffectRenderer::allocateStates(EffectInstance& instance, EffectSimulation& 
             if (resample && st.resample && !st.fixedSize && i < simulation.states.size() && simulation.states[i].image[0]){
                 const EffectSimulation::Images& old = simulation.states[i];
                 PipelineState state;
-                state.target.color = colorFormatOf(st.format);
+                state.target.color = colorFormatOf(format);
                 state.target.depth = DepthStencilFormat::NONE;
                 state.target.sampleCount = 1;
                 state.blend = BlendMode::NONE;
@@ -474,7 +512,7 @@ bool EffectRenderer::runPass(EffectInstance& instance, EffectSimulation& simulat
     }
 
     PipelineState state;
-    state.target.color = colorFormatOf(def.format);
+    state.target.color = colorFormatOf(image.format);
     state.target.depth = DepthStencilFormat::NONE;
     state.target.sampleCount = 1;
     state.blend = pass.additive ? BlendMode::ADDITIVE_PREMULTIPLIED : BlendMode::NONE;
@@ -648,6 +686,22 @@ void EffectRenderer::runWarmStep(EffectInstance& instance, EffectSimulation& sim
     runStep(instance, simulation, drawProgram, filter, warm, false);
 }
 
+void EffectRenderer::useFallback(EffectInstance& instance){
+    const EffectManifest& m = *instance.manifest;
+    if (m.fallback.empty() || !instance.snapshot)
+        return;
+    const int unsupported = EffectStatePool::unsupportedState(m);
+    const EffectManifest* fallback = unsupported >= 0 ? EffectRegistry::get().fallbackOf(m) : nullptr;
+    if (!fallback)
+        return;
+    if (instance.state && !instance.state->fallbackReported){
+        instance.state->fallbackReported = true;
+        EffectRuntime::get().reportStateful(instance.element->GetOwnerDocument(), "HTMLUI-FX-0017",
+                                            unsupportedStateText(m, unsupported) + "; '" + fallback->name + "' is drawn in its place", false);
+    }
+    EffectRuntime::get().replaceManifest(instance, *fallback, fallbackSnapshot(*instance.snapshot, *fallback));
+}
+
 void EffectRenderer::runInitAndWarmup(EffectInstance& instance, EffectSimulation& simulation, Program& drawProgram, RmlFilterContext* filter,
                                       double resetTime){
     runInit(instance, simulation, drawProgram, filter, resetTime);
@@ -670,19 +724,12 @@ bool EffectRenderer::advanceSimulation(EffectInstance& instance, Program& drawPr
     if (simulation.lastAdvanceFrame == frame)
         return simulation.allocated && !simulation.replaying;
     // the device's formats (3.3)
-    for (const EffectStateDef& st : m.states){
-        bool blend = false;
-        for (const EffectPassDef& pass : m.passes)
-            blend = blend || (pass.state == m.stateIndex(st.name) && pass.additive);
-        if (!EffectStatePool::supports(st.format, blend)){
-            if (!simulation.refused){
-                simulation.refused = true;
-                runtime.reportStateful(simulation.document, "HTMLUI-FX-0017",
-                                       "effect '" + m.name + "' keeps state '" + st.name + "' in " + effectStateFormatName(st.format) +
-                                       " images this device cannot " + (blend ? "blend into" : "render to") + "; it is not drawn", true);
-            }
-            return false;
+    if (const int unsupported = EffectStatePool::unsupportedState(m); unsupported >= 0){
+        if (!simulation.refused){
+            simulation.refused = true;
+            runtime.reportStateful(simulation.document, "HTMLUI-FX-0017", unsupportedStateText(m, unsupported) + "; it is not drawn", true);
         }
+        return false;
     }
     if (!filter && clippedOut(instance)){
         simulation.paused = true;

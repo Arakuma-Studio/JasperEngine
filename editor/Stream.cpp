@@ -3720,9 +3720,11 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (saveGameNode.IsMap() && saveGameNode.size()) root["saveGame"] = saveGameNode;
         // keys of their own at the root, not in saveGame: an editor from before them keeps the root keys it does not
         // know when it saves (DocumentFiles::overlayUnknownRootKeys), and without the folder's name a renamed game
-        // would lose its players' saves
+        // would lose its players' saves, without the location show the old ones
         if (!project->settings().getSaveFolderId().empty()) root["saveFolder"] = project->settings().getSaveFolderId();
         if (project->settings().isSaveFolderFromName()) root["saveFolderFromName"] = true;
+        if (project->settings().getSaveGameSettings().location == SaveLocation::UserFolder) root["saveLocation"] = "user_folder";
+        if (project->settings().isCompiledGameBuilt()) root["compiledGameBuilt"] = true;
     }
 
     {
@@ -5051,6 +5053,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             reflect::decode(reflect::saveGameSettingsStruct(), node["saveGame"], &saveGame, ctx);
             saveGame.clamp();
         }
+        if (node["saveLocation"] && node["saveLocation"].as<std::string>("") == "user_folder") saveGame.location = SaveLocation::UserFolder;
         // a project without the node (older ones) gets the defaults
         project->settings().setSaveGameSettings(saveGame);
         std::string saveFolder = node["saveFolder"] ? node["saveFolder"].as<std::string>("") : std::string();
@@ -5060,6 +5063,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             saveFolder.clear();
         }
         project->settings().setSaveFolderId(saveFolder, node["saveFolderFromName"] && node["saveFolderFromName"].as<bool>(false));
+        project->settings().setCompiledGameBuilt(node["compiledGameBuilt"] && node["compiledGameBuilt"].as<bool>(false));
     }
 
     project->settings().setNavigationSettings(decodeNavigationProjectSettings(node["navigation"]));

@@ -87,6 +87,8 @@ namespace jasperengine::player {
         // The id its saves carry on desktops, so that a Compile build of the game knows them (its per-user folder
         // has that name, Exporter::desktopDataIdentifier); "" in a game.json of an older editor
         std::string userDataId;
+        // Player > Saved Data > Save Location on desktops: "user"; "" not chosen
+        std::string saveLocation;
 
         // canvas
         unsigned int canvasWidth = 1000;
