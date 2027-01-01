@@ -314,6 +314,135 @@ TEST_F(ScriptEventTest, AWheelListenerDestroysTheHoveredElement){
     EXPECT_EQ(calls, 1);
 }
 
+// Everything that scrolls on both axes went on with the element after the first axis' scroll event
+TEST_F(ScriptEventTest, AScrollListenerDestroysTheScrolledElement){
+    UIDocumentSystem& system = *scene().getSystem<UIDocumentSystem>();
+    const double started = 100.0;
+    double now = started;
+    auto frames = [&](int count){
+        for (int i = 0; i < count; i++){
+            HtmlUIClock::setFixedTime(now += 0.05);
+            update();
+        }
+    };
+    const std::function<void(UIElement&)> uses[] = {
+        [](UIElement& s){ s.scrollTo(30, 40); },
+        [](UIElement& s){ s.scrollBy(0, 40); },
+        [&](UIElement& s){ s.scrollTo(30, 40, true); frames(10); },
+        [&](UIElement& s){ s.setScrollVelocity(Vector2(0, 400)); frames(10); },
+        [&](UIElement& s){ s.setScrollVelocity(Vector2(400, 400)); frames(10); },
+        [&](UIElement& s){
+            const UIRect r = s.getBoundingClientRect();
+            context()->ProcessMouseMove((int)r.left + 5, (int)r.top + 5, 0);
+            context()->ProcessMouseWheel(Rml::Vector2f(1, 1), 0);
+            frames(10);
+        },
+        [&](UIElement& s){
+            const UIRect r = s.getBoundingClientRect();
+            system.eventOnPointerMove(5, r.left + 80, r.top + 80, 0, true);
+            system.eventOnPointerDown(5, -1, r.left + 80, r.top + 80, 0, true);
+            for (int i = 1; i <= 6; i++){
+                system.eventOnPointerMove(5, r.left + 80 - 10 * i, r.top + 80 - 10 * i, 0, true);
+                frames(1);
+            }
+            system.eventOnPointerUp(5, -1, r.left + 20, r.top + 20, 0, true);
+            frames(10);
+        }};
+    for (size_t i = 0; i < std::size(uses) * 2; i++){
+        const bool elastic = i >= std::size(uses);
+        for (const bool load : {false, true}){
+            SCOPED_TRACE(std::to_string(i % std::size(uses)) + (elastic ? ", elastic" : "") + (load ? ", load" : ", clear"));
+            UIElement list = document->getElementById("list");
+            list.setInnerHTML("<div id='s' style='display: block; width: 100px; height: 100px; overflow: auto;" +
+                              std::string(elastic ? " scroll-movement: elastic;" : "") + "'>"
+                              "<div style='display: block; width: 500px; height: 500px;'></div></div>");
+            frames(1);
+            UIElement s = document->getElementById("s");
+            int calls = 0;
+            s.addEventListener("scroll", [&](UIEvent&){
+                if (++calls > 1)
+                    return;
+                if (load) document->load("ecs/basic.rml");
+                else list.setInnerHTML("");
+            });
+            uses[i % std::size(uses)](s);
+            EXPECT_EQ(calls, 1);
+            EXPECT_FALSE(s.isValid());
+            frames(1);
+            ASSERT_TRUE(document->load(documentFile()));
+            frames(1);
+        }
+    }
+    HtmlUIClock::setFixedTime(std::nullopt);
+}
+
+// One scroll event, after both axes: a listener reads the new position, and what it scrolls to itself stays
+TEST_F(ScriptEventTest, AScrollOnBothAxesSendsOneEvent){
+    UIElement list = document->getElementById("list");
+    list.setInnerHTML("<div id='s' style='display: block; width: 100px; height: 100px; overflow: auto;'>"
+                      "<div style='display: block; width: 500px; height: 500px;'></div></div>");
+    update();
+    UIElement s = document->getElementById("s");
+    std::vector<std::pair<float, float>> seen;
+    bool scrolls = false;
+    s.addEventListener("scroll", [&](UIEvent&){
+        seen.emplace_back(s.getScrollLeft(), s.getScrollTop());
+        document->getElementById("moved").setInnerHTML("another element");
+        if (scrolls)
+            s.scrollTo(5, 6);
+    });
+    using Seen = std::vector<std::pair<float, float>>;
+    s.scrollTo(30, 40);
+    EXPECT_EQ(seen, (Seen{{30.0f, 40.0f}}));
+    s.scrollTo(30, 40);
+    EXPECT_EQ(seen.size(), 1u) << "nothing moved";
+    s.scrollTo(30, 50);
+    EXPECT_EQ(seen.back(), std::make_pair(30.0f, 50.0f));
+    seen.clear();
+    scrolls = true;
+    s.scrollTo(70, 80);
+    EXPECT_EQ(seen, (Seen{{70.0f, 80.0f}, {5.0f, 6.0f}}));
+    EXPECT_FLOAT_EQ(s.getScrollLeft(), 5.0f);
+    EXPECT_FLOAT_EQ(s.getScrollTop(), 6.0f);
+}
+
+// A listener that scrolls on each time gets its events one after the other, a few in each update (they were nested, as deep
+// as the list is long)
+TEST_F(ScriptEventTest, AListenerThatScrollsOnDoesNotNest){
+    UIElement list = document->getElementById("list");
+    list.setInnerHTML("<div id='s' style='display: block; width: 100px; height: 100px; overflow: auto;'>"
+                      "<div style='display: block; width: 50px; height: 20000px;'></div></div>");
+    update();
+    UIElement s = document->getElementById("s");
+    int calls = 0, depth = 0, deepest = 0;
+    float end = 60;
+    s.addEventListener("scroll", [&](UIEvent&){
+        calls++;
+        deepest = std::max(deepest, ++depth);
+        if (s.getScrollTop() < end)
+            s.setScrollTop(s.getScrollTop() + 1);
+        depth--;
+    });
+    s.setScrollTop(1);
+    const int first = calls;
+    EXPECT_GE(first, 2);
+    EXPECT_LT(first, 30) << "one call does not go all the way";
+    update();
+    EXPECT_GT(calls, first) << "the next update goes on";
+    for (int i = 0; i < 60; i++)
+        update();
+    EXPECT_FLOAT_EQ(s.getScrollTop(), 60.0f);
+    EXPECT_EQ(calls, 60) << "an event for each position, and none after the last";
+    EXPECT_EQ(deepest, 1);
+
+    // and one that is gone by then
+    end = 20000;
+    s.setScrollTop(100);
+    list.setInnerHTML("");
+    update();
+    EXPECT_FALSE(s.isValid());
+}
+
 TEST_F(ScriptEventTest, MouseFields){
     UIElement btn = document->getElementById("btn");
     std::vector<int> buttons;
