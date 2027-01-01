@@ -508,14 +508,19 @@ void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, s
             drawn.insert(ShaderPool::normalizeKey(key));
         }
     }
+    std::set<ShaderKey> given = keys;
+    ShaderVariantCollector::addDirectionalOnlyTwins(given);
+    ShaderVariantCollector::addShadowTierTwins(given);
+    std::set<ShaderKey> drawnAlone;
+    std::set_difference(drawn.begin(), drawn.end(), given.begin(), given.end(), std::inserter(drawnAlone, drawnAlone.end()));
     if (onlyDrawn) {
-        std::set<ShaderKey> given = keys;
-        ShaderVariantCollector::addDirectionalOnlyTwins(given);
-        ShaderVariantCollector::addShadowTierTwins(given);
-        std::set_difference(drawn.begin(), drawn.end(), given.begin(), given.end(), std::inserter(*onlyDrawn, onlyDrawn->end()));
+        onlyDrawn->insert(drawnAlone.begin(), drawnAlone.end());
         dropDeadForkKeys(*onlyDrawn);
     }
+    // what the content does not give is known as this computer drew it alone
+    ShaderVariantCollector::addLowerTierTwins(drawnAlone);
     keys.insert(drawn.begin(), drawn.end());
+    keys.insert(drawnAlone.begin(), drawnAlone.end());
     dropDeadForkKeys(keys, deadForks);
 }
 
@@ -545,11 +550,14 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
             std::vector<ShaderKey> warmup;
             // one that does not read is warned about where the export writes it
             if (ShaderWarmup::readShaderKeys(text, warmup)) {
+                std::set<ShaderKey> played;
                 for (ShaderKey key : warmup) {
                     const ShaderKey normalized = ShaderPool::normalizeKey(key);
-                    keys.insert(normalized);
-                    if (onlyPlayed && !given.count(normalized)) onlyPlayed->insert(normalized);
+                    if (!given.count(normalized)) played.insert(normalized);
                 }
+                if (onlyPlayed) onlyPlayed->insert(played.begin(), played.end());
+                ShaderVariantCollector::addLowerTierTwins(played);
+                keys.insert(played.begin(), played.end());
             }
         }
     }
