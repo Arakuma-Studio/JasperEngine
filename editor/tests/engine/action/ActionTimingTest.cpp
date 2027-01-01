@@ -813,6 +813,30 @@ TEST(ActionListenersInClip, AgainAfterARestartOrATimeSetBack) {
     }
 }
 
+// backwards and forwards again calls them again once the clip comes back to before their action's end
+TEST(ActionListenersInClip, AgainAfterTheClipRanBackwards) {
+    for (int kind = 0; kind < 3; kind++) {
+        SCOPED_TRACE(kListenedKinds[kind]);
+        const std::string once = kind == 2 ? "+(-)" : "+-";
+        ListenedClip rewound(kind, 3.0f, false, 0.25f);
+        rewound.clip.start();
+        EXPECT_EQ(rewound.go(20), "S" + once);
+        rewound.clip.setSpeed(-1);
+        EXPECT_EQ(rewound.go(5), "") << "back to after its end";
+        rewound.clip.setSpeed(1);
+        EXPECT_EQ(rewound.go(5), "");
+        rewound.clip.setSpeed(-1);
+        EXPECT_EQ(rewound.go(12), "") << "back to before its end";
+        rewound.clip.setSpeed(1);
+        EXPECT_EQ(rewound.go(12), once);
+        rewound.clip.setSpeed(-1);
+        EXPECT_EQ(rewound.go(30), "") << "back to the clip's start, which holds";
+        rewound.clip.setSpeed(1);
+        EXPECT_EQ(rewound.go(20), once);
+        EXPECT_FLOAT_EQ(rewound.x(), 10.0f);
+    }
+}
+
 // one that is held is not one that ended when it is played on its own afterwards
 TEST(ActionListenersInClip, OnItsOwnAfterTheClip) {
     ListenedClip alone(1, 0.6f);
@@ -943,6 +967,103 @@ TEST(SpriteAnimationInClip, UnevenUpdatesDoNotPlayItAgain) {
         }
         EXPECT_TRUE(std::is_sorted(frames.begin(), frames.end())) << frames;
         EXPECT_EQ(frames.back(), '2');
+    }
+}
+
+// Every place a clip can turn at after it ran backwards, and every time a script can set: how often a
+// one-shot sprite animation plays and a tween calls onStart (+) and onStop (-). Both start at 0.25 s and
+// end at 0.625 s; updates of 0.0625 s
+TEST(ActionInClip, EveryTurnAndEveryTimeSet) {
+    constexpr float kForwards = 1, kBackwards = -1, kStill = 0, kSet = 2;
+    struct Step { float what; float amount; }; // a speed and its updates, or kSet and a time
+    struct Case { const char* name; std::vector<Step> steps; int plays; const char* calls; bool loop = false; };
+    const Case cases[] = {
+        {"turn before its start", {{kForwards, 12}, {kBackwards, 10}, {kForwards, 12}}, 2, "+-+-"},
+        {"turn at its start", {{kForwards, 12}, {kBackwards, 8}, {kForwards, 12}}, 2, "+-+-"},
+        {"turn inside it, after it ended", {{kForwards, 12}, {kBackwards, 4}, {kForwards, 12}}, 1, "+-+-"},
+        {"turn inside it, while it runs", {{kForwards, 7}, {kBackwards, 2}, {kForwards, 14}}, 1, "+-"},
+        {"turn before its start, while it runs", {{kForwards, 5}, {kBackwards, 2}, {kForwards, 14}}, 1, "+-"},
+        {"turn after its end", {{kForwards, 16}, {kBackwards, 4}, {kForwards, 12}}, 1, "+-"},
+        {"rest at 0", {{kForwards, 12}, {kBackwards, 30}, {kForwards, 12}}, 2, "+-+-"},
+        {"rest at 0, stopped there", {{kForwards, 12}, {kBackwards, 16}, {kStill, 8}, {kForwards, 12}}, 2, "+-+-"},
+        {"stopped before its start", {{kForwards, 12}, {kBackwards, 10}, {kStill, 8}, {kForwards, 12}}, 2, "+-+-"},
+        {"stopped after its end", {{kForwards, 16}, {kBackwards, 4}, {kStill, 8}, {kForwards, 12}}, 1, "+-"},
+        {"no turn", {{kForwards, 12}, {kBackwards, 30}, {kStill, 8}}, 1, "+-"},
+        {"two turns", {{kForwards, 12}, {kBackwards, 10}, {kForwards, 12}, {kBackwards, 30}, {kForwards, 12}}, 3, "+-+-+-"},
+        {"a turn, then the next turn of a looping clip", {{kForwards, 12}, {kBackwards, 10}, {kForwards, 28}}, 3, "+-+-+-", true},
+        {"set back to before its start", {{kForwards, 12}, {kSet, 0.125f}, {kForwards, 12}}, 2, "+-+-"},
+        {"set back to 0", {{kForwards, 12}, {kSet, 0}, {kForwards, 14}}, 2, "+-+-"},
+        // (not as a turn there: a time set back inside it starts it from its beginning)
+        {"set back to inside it", {{kForwards, 12}, {kSet, 0.5f}, {kForwards, 12}}, 2, "+-+-"},
+        {"set back to after its end", {{kForwards, 16}, {kSet, 0.75f}, {kForwards, 12}}, 1, "+-"},
+        {"set forwards after its end", {{kForwards, 12}, {kSet, 1.5f}, {kForwards, 12}}, 1, "+-"},
+        {"set forwards over its first start", {{kForwards, 2}, {kSet, 1.5f}, {kForwards, 12}}, 1, "+-"},
+        {"set forwards after it ran back inside it", {{kForwards, 12}, {kBackwards, 4}, {kSet, 1.5f}, {kForwards, 12}}, 1, "+-"},
+        {"set forwards after it ran back past its start", {{kForwards, 12}, {kBackwards, 10}, {kSet, 1.5f}, {kForwards, 12}}, 1, "+-"},
+        {"set back further while it runs backwards", {{kForwards, 16}, {kBackwards, 4}, {kSet, 0.125f}, {kForwards, 12}}, 2, "+-+-"}};
+    for (const Case& c : cases) {
+        SCOPED_TRACE(c.name);
+        SpriteClip clip(c.loop ? 1.0f : 3.0f, false, 0.25f);
+        PositionTween tween(&clip.scene);
+        tween.setAction(Vector3(0, 0, 0), Vector3(10, 0, 0), 0.375f);
+        clip.clip.addActionFrame(0.25f, tween.getEntity(), createTransformTarget(clip.scene));
+        std::string calls, frames;
+        ActionComponent& listened = clip.scene.getComponent<ActionComponent>(tween.getEntity());
+        listened.onStart.add("test", std::function<void()>([&calls]() { calls += "+"; }));
+        listened.onStop.add("test", std::function<void()>([&calls]() { calls += "-"; }));
+        clip.clip.setLoop(c.loop);
+        clip.clip.start();
+        for (const Step& s : c.steps) {
+            if (s.what == kSet) {
+                clip.time() = s.amount;
+                continue;
+            }
+            clip.clip.setSpeed(s.what);
+            frames += clip.go((int)s.amount);
+        }
+        frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
+        std::string plays;
+        for (int i = 0; i < c.plays; i++) plays += "012";
+        EXPECT_EQ(frames, plays);
+        EXPECT_EQ(calls, c.calls);
+    }
+}
+
+// the same inside a nested clip, when the outer clip runs backwards past it
+TEST(SpriteAnimationInClip, NestedClipThatRanBackwardsPlaysItAgain) {
+    // the sprite animation starts at 0.375 s of the outer clip, in a nested clip that starts at 0.25 s
+    struct Case { const char* name; int backwards; const char* shown; };
+    const Case cases[] = {{"to the outer clip's start", 30, "012012"},
+                          {"into the nested clip, before its Start Time", 11, "012012"},
+                          {"into the nested clip, after its Start Time", 8, "012"}};
+    for (const Case& c : cases) for (bool outerFirst : {true, false}) for (float duration : {-1.0f, 5.0f}) {
+        SCOPED_TRACE(std::string(c.name) + (outerFirst ? ", outer updates first" : ", nested updates first") + ", nested duration " + std::to_string(duration));
+        Scene scene;
+        Animation first(&scene), second(&scene);
+        Animation& outer = outerFirst ? first : second;
+        Animation& nested = outerFirst ? second : first;
+        SpriteAnimation sprite(&scene);
+        sprite.setAnimation({0, 1, 2}, {125, 125, 125}, false);
+        nested.addActionFrame(0.125f, sprite.getEntity(), createSpriteTarget(scene));
+        nested.setDuration(duration);
+        outer.addActionFrame(0.25f, nested.getEntity());
+        TranslateTracks track(&scene, {0.0f, 4.0f}, {Vector3(0, 0, 0), Vector3(1, 0, 0)});
+        outer.addActionFrame(0.0f, track.getEntity(), createTransformTarget(scene));
+        outer.start();
+        std::string frames;
+        auto go = [&](int updates) {
+            for (int i = 0; i < updates; i++) {
+                step(scene, 0.0625);
+                frames += std::to_string(scene.getComponent<SpriteAnimationComponent>(sprite.getEntity()).frameIndex);
+            }
+        };
+        go(16);
+        outer.setSpeed(-1);
+        go(c.backwards);
+        outer.setSpeed(1);
+        go(20);
+        frames.erase(std::unique(frames.begin(), frames.end()), frames.end());
+        EXPECT_EQ(frames, c.shown);
     }
 }
 
@@ -1130,6 +1251,20 @@ TEST(ParticleSystemInClip, StartOfTheClip) {
         }
         seek.play(20, true);
         EXPECT_EQ(seek.system.getParticleCount(), 4u) << "seek " << i;
+    }
+}
+
+// a clip that runs backwards to its start, then forwards, plays it again, unless it still plays
+TEST(ParticleSystemInClip, ClipThatRanBackwardsPlaysItAgain) {
+    for (float lifetime : {0.1f, 1.5f}) {
+        SCOPED_TRACE("particles live " + std::to_string(lifetime) + " s");
+        BurstClip rewound(3.0f, lifetime);
+        rewound.clip.start();
+        expectBurstsAt(rewound.play(30), {0});
+        rewound.clip.setSpeed(-1);
+        expectBurstsAt(rewound.play(40), {});
+        rewound.clip.setSpeed(1);
+        expectBurstsAt(rewound.play(40), lifetime < 1 ? std::vector<int>{0} : std::vector<int>{});
     }
 }
 

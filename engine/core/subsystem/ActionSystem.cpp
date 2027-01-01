@@ -64,10 +64,13 @@ void ActionSystem::actionStart(Entity entity, bool newRun){
         if (AnimationComponent* animcomp = scene->findComponent<AnimationComponent>(entity)){
             for (ActionFrame& frame : animcomp->actions){
                 frame.started = false;
+                frame.rewound = false;
             }
             // a new pass: its audio and snapshot frames start again (S40 R20)
             animcomp->pass++;
             animcomp->lastTime = 0;
+            animcomp->rewound = false;
+            animcomp->turnedAt = -1;
         }
 
         KeyframeTracksComponent* keyframe = scene->findComponent<KeyframeTracksComponent>(entity);
@@ -513,23 +516,48 @@ void ActionSystem::animationUpdate(double dt, Entity entity, ActionComponent& ac
     ActionComponent* parent = &action;
     AnimationComponent* anim = &animcomp;
 
-    // a script set the time back within the pass: the actions that had not ended at that time play again
-    const bool setBack = parent->speed >= 0 && parent->timecount + kLoopEndTolerance < anim->lastTime;
+    // a script set the time back within the pass, or the animation runs forwards again after it ran
+    // backwards (whose last step is no time set back): the actions that had not ended at the time it
+    // goes on from play again, one-shots after a turn only if it reached their start (sounds do not)
+    const bool setBack = parent->speed >= 0 && !anim->rewound && parent->timecount + kLoopEndTolerance < anim->lastTime;
+    const bool turned = parent->speed > 0 && !setBack && (anim->rewound || anim->turnedAt >= 0);
+    const float from = turned && anim->turnedAt >= 0 ? anim->turnedAt : parent->timecount;
     anim->lastTime = parent->timecount;
-    for (size_t i = 0; setBack && i < anim->actions.size(); i++){
+    anim->rewound = parent->speed < 0 || (anim->rewound && parent->speed == 0);
+    anim->turnedAt = -1;
+    for (size_t i = 0; i < anim->actions.size(); i++){
         ActionFrame& frame = anim->actions[i];
+        if (!setBack && !turned && !frame.rewound) continue;
         if (frame.action == NULL_ENTITY || !scene->isEntityCreated(frame.action) || isTimelineAudioAction(frame.action)) continue;
         ActionComponent* child = scene->findComponent<ActionComponent>(frame.action);
         if (!child) continue;
-        const float timeDiff = parent->timecount - frame.startTime;
-        const bool again = child->phase + timeDiff * child->speed < getDuration(frame.action);
-        if (again && child->ended){
+        const float timeDiff = from - frame.startTime;
+        const float childTime = child->phase + timeDiff * child->speed;
+        const bool again = childTime < getDuration(frame.action);
+        AnimationComponent* nested = scene->findComponent<AnimationComponent>(frame.action);
+        if (child->ended && again && (setBack || turned)){
             child->state = ActionState::Stopped;
             child->ended = false;
         }
-        AnimationComponent* nested = scene->findComponent<AnimationComponent>(frame.action);
-        if (nested && timeDiff >= 0) nested->lastTime = FLT_MAX;
-        else if (timeDiff < 0 || (again && isOneShotAction(frame.action))) frame.startedPass = anim->pass - 1;
+        if (setBack){
+            frame.rewound = false;
+            if (nested && timeDiff >= 0) nested->lastTime = FLT_MAX;
+            else if (timeDiff < 0 || (again && isOneShotAction(frame.action))) frame.startedPass = anim->pass - 1;
+        }else if (turned && timeDiff <= kLoopEndTolerance){
+            frame.rewound = true;
+        }else if (turned && nested){
+            nested->turnedAt = childTime;
+        }
+        if (frame.rewound && parent->speed > 0 && parent->timecount >= frame.startTime){
+            frame.rewound = false;
+            if (child->ended){
+                // (it went on by itself while the animation was before its start)
+                child->state = ActionState::Stopped;
+                child->ended = false;
+            }
+            if (child->state == ActionState::Stopped && isOneShotAction(frame.action)) frame.startedPass = anim->pass - 1;
+            if (nested) nested->turnedAt = 0;
+        }
     }
 
     // audio and snapshot frames start once per pass, placed inside the frame (S40 R20)
