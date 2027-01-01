@@ -910,6 +910,10 @@ void CharacterControllerSystem::postStep(float dt){
     handleScratch.clear();
     for (const auto& entry : runtimes)
         handleScratch.push_back(entry.first);
+    // in the order they were made: the map's differs between C++ libraries, and one character's move
+    // can stop another's
+    if (handleScratch.size() > 1)
+        std::sort(handleScratch.begin(), handleScratch.end());
 
     for (uint32_t handle : handleScratch){
         auto it = runtimes.find(handle);

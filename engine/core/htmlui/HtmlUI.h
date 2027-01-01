@@ -7,6 +7,7 @@
 #include "Export.h"
 
 #include <cstddef>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,24 @@ namespace jasperengine {
         static void release();
         static bool isInitialized();
         static int getReferenceCount();
+
+        // RmlUi is on the stack: it sends an event or a context updates. A script called from there may
+        // destroy the document, the context or the scene it runs in
+        static bool isRunning();
+        // Runs `destroy` now, or while isRunning() at the next destroyPending(), in this order, with RmlUi kept
+        // initialised until then: what RmlUi goes on with once the script returns stays in memory
+        static void destroyWhenIdle(std::function<void()> destroy);
+        // what destroyWhenIdle kept (nothing while isRunning()): before each scene's documents update, and
+        // before the contexts of a scene go
+        static void destroyPending();
+        // one context's update, for isRunning()
+        class JASPERENGINE_API UpdateScope {
+        public:
+            UpdateScope();
+            ~UpdateScope();
+            UpdateScope(const UpdateScope&) = delete;
+            UpdateScope& operator=(const UpdateScope&) = delete;
+        };
 
         // Public C++ API for fonts until @font-face (phase 2). Path through FileData
         // (project-relative, asset://, data://). family empty = read from the file.

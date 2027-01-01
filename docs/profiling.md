@@ -108,10 +108,10 @@ The panels change no project data; their layout is kept in the editor settings.
 ## Shader cost on phones
 
 What a shader costs on a phone's GPU, without a phone: the Inspector shows, under a material's
-shader, UI, line, point, sky and post-processing shader rows, the variant that object draws with on
-Android, for example **Mali-G57: 1.50 cycles, limited by special functions**. The tooltip has the
-other GPUs, the work registers, the bytes spilled to memory and the share of 16-bit arithmetic. The
-line fills in when the measurement ends and again after you save a fork.
+shader, UI, line, point, sky and post-processing shader rows, the variant an Android phone with your
+main GPU draws that object with, for example **Mali-G57: 1.50 cycles, limited by special functions**.
+The tooltip has the other GPUs, the work registers, the bytes spilled to memory and the share of 16-bit
+arithmetic. The line fills in when the measurement ends and again after you save a fork.
 
 - **Set it up once.** The numbers come from Arm's Mali Offline Compiler, a free program each user
   installs. **Preferences > External Tools > Mali Offline Compiler > Set Up...** shows the steps, and
@@ -121,11 +121,20 @@ line fills in when the measurement ends and again after you save a fork.
   **Add From Device** adds the GPU of the last phone a build ran on. A game started with Build And Run or
   `run_build` names its phone's GPU, and `run_build` returns it as `gpu {name, core, tier}`; `core` is what
   the compiler calls it, `null` for a GPU that is not a Mali or that it does not measure.
+- **The main GPU decides the device tier**, and the tier what is drawn: a Low device lights by object
+  lists, and with the Recommended cuts of **Project Settings > Quality > Device Tiers** it also draws 3D at
+  half resolution and has no SSAO or volumetric fog. The tooltip says it: "as an Android Low device draws
+  it (Mali-G57)". The tier is found by its GPU alone, where a game also looks at the
+  phone's memory if it does not know the GPU; a **Forced Tier** for mobile wins over it, and so does the
+  tier Play simulates. The other GPUs are measured on the same shaders: the tooltip names those of
+  another tier, whose phones may draw others.
 - **Read the number** as an estimate of the shader alone: the cycles one pixel takes in the busiest
   part of the GPU. It is not a frame time, and memory traffic is not in it. A cheap shader that covers
   the screen several times can cost more than an expensive small one: the window below counts that.
 - **"The longest path is unknown"** means a loop has no constant upper bound: the number is then all of
   the code, and compares only with another number of that kind.
+- **"at most"** means a loop is counted at its maximum, because the compiler cannot know the value that ends it
+  sooner: a setting, or the lights that reach a tile. The tooltip has the turns.
 
 | What it says | What usually helps |
 |---|---|
@@ -163,10 +172,17 @@ view that differs most and their difference x8, the cycles before and after on e
 
 **unknown** is not zero: HTML UI and a few other draws cannot be counted yet, and the line above the
 table says how many are left out of the total. Shadow and depth passes and vertex work are not in it.
-The cycles are the worst case. A shader with a loop that a setting limits (volumetric fog, clouds, the lights
-of Lit) is measured with the loop's highest count, so it can cost far less than its share says.
-The shaders are the ones the editor draws the scene with: the device tier of a phone can turn effects off
-or choose another Light Mode, and then the phone draws others.
+The cycles are the worst case. **max** marks a shader with a loop that the scene ends sooner (volumetric fog,
+clouds, the lights of Lit): it is counted at the loop's maximum, so it can cost far less. Point at the
+shader for the turns. A lower maximum makes the count smaller, not a pixel cheaper: **Compare With...** says
+so, and never calls it a gain.
+The shaders are the ones the main GPU's device tier draws, and the pixels are those of the editor's own
+frame, which has the Game view's whole resolution. Where the tier draws 3D at a lower render scale the line says it:
+the UI and full-resolution passes then weigh more on the phone than their share says. It also names the
+passes the tier does not draw, which are not in the list; a pass only the phone draws is unknown.
+Voxel chunks and the live layers of Visual Effects are measured as this computer makes them.
+A stopped scene has only its own GameObjects: what scripts create and a child scene that is not open, such as
+a HUD, is in the list while Play runs.
 
 The same measurement for a script or an agent, by shader, GameObject or whole scene (its shaders, the
 largest share of the frame first):
@@ -208,6 +224,9 @@ jasperengine-editor call --project <dir> analyze_shader --shader shaders/water -
 - The game plays the recording five times: before, after, after, before, and once with the shader hidden. Only
   the shader's compiled files differ between the runs. Without `input_script` it plays by itself for 10 seconds.
   At most the first 600 frames are timed, and a recording needs 95 or more.
+- **The cycles are of that phone too**: of the variants it draws, at the device tier its last game logged, with its
+  GPU as the main one when it is a Mali the compiler measures and no `gpus` are given. When the phone turns out to
+  be another one, the answer says so and is a **review**: compare again.
 - **GPU time**: the median of the passes the shader draws in, for each version, and the **noise**: how far the
   runs of one version are from each other. A difference inside the noise, or a phone whose driver gives no GPU
   times, is reported as **no measurable difference**, never as a gain. A phone raises and lowers its GPU's clock
@@ -222,6 +241,55 @@ jasperengine-editor call --project <dir> analyze_shader --shader shaders/water -
   unplugged, the answer says what it still has and the command that undoes it.
 - Android only, with a Development Build whose content the project still matches: an old one is refused with the
   build command.
+
+### Limits, a baseline and builds
+
+**Project Settings > Quality > Shader Cost** has two limits per target GPU, in cycles; 0 is no limit:
+
+- **Max Shader**: the most any one fragment shader may cost per pixel.
+- **Max Frame**: the most the Game camera's frame may cost per screen pixel, every shader it draws added
+  up (pixels times cycles, divided by the pixels of the screen).
+
+What a GPU has, at best, is its clock x its shader cores / (pixels x target FPS). A Mali-G57 MC2 at 950 MHz
+that draws 1920 x 1080 at 60 FPS has 950,000,000 x 2 / (2,073,600 x 60), about 15 cycles per screen pixel.
+Stay well under it: vertices, memory and heat take their part.
+
+| Where | What it checks |
+|---|---|
+| `check_render_budgets` with platform `mobile` or `web` | one open scene, both limits |
+| `jasperengine-editor check --shader-cost`, also in `check --all` | every scene of the build; Max Shader, and the baseline |
+| an Android or web build, with **When Over Budget** on Warn or Fail Build | every scene that ships, both limits |
+
+- **A limit that cannot be checked is an error, never a pass**: without the Mali Offline Compiler, for a
+  GPU it no longer supports, or for a shader that did not compile. Max Frame needs a graphics device to count
+  pixels, which `jasperengine-editor check` and `jasperengine-editor build` do not have: use
+  `check_render_budgets`, or build from the editor (Build Settings, `build_project`).
+- **No limit set** is one "skipped" line, and starts nothing.
+- What cannot be counted yet (HTML UI and a few other draws) is said as **incomplete** beside a met limit. When
+  the part that is known is over the limit alone, the check fails.
+- A limit is of the worst case. A shader with a loop that the scene ends sooner is checked at the loop's maximum, and
+  the message says **at most**.
+- Each limit is checked against the shaders a phone with that GPU draws: they depend on its Device Tier (a Mali-G57 is
+  a Low device, an Immortalis-G925 a High one). While Play simulates another tier, the limit cannot be checked.
+- Max Frame counts the pixels of a full resolution frame. The message says when the tier draws its 3D smaller.
+- A scene without a camera draws no world, so Max Frame leaves it out when its frame is empty. When no scene that is
+  checked has a camera, Max Frame cannot be checked.
+- **When Over Budget** is Off by default. Warn gives `W-SHADER-BUDGET`; Fail Build stops the build before its
+  long steps. A Build Profile may override both settings.
+
+**The baseline** finds the shader that got more expensive, without choosing a limit:
+
+```sh
+jasperengine-editor check --project <dir> --shader-cost --update-baseline   # writes shader-cost.baseline.json
+jasperengine-editor check --project <dir> --shader-cost                     # exits 1 when a shader rose over 5%
+jasperengine-editor check --project <dir> --shader-cost --max-regression 2
+```
+
+Commit `shader-cost.baseline.json`: it has the version of the Mali Offline Compiler and, one line per shader
+variant, its cycles on each target GPU. A variant that is not in it is listed and not compared, and so is one
+that nothing draws any more: `--update-baseline` adds and removes them. A baseline written by another version of the
+Mali Offline Compiler is "not comparable", a warning: the versions count differently, so write it again. So is a GPU
+whose Device Tier changed since: it draws other variants.
 
 ## In code
 

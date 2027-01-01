@@ -12,9 +12,11 @@ harness itself was stopping; with the tails of its stderr and editor.log.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import io
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -357,6 +359,24 @@ class FailedLogs(unittest.TestCase):
         with unittest.mock.patch.object(harness, "SAVED_LOG_BYTES", 1):
             self.assertIsNone(harness.save_failed_logs(root, self.dest, "test_x.py::test_z"), "the cap")
         self.assertEqual(self.saved(), ["test_x.py_test_y", "test_x.py_test_y-2"])
+
+    def test_the_logs_of_the_players_it_ran(self):
+        root = self.tmp / "scratch"
+        logs = root / "Game" / ".jasperengine" / "logs"
+        logs.mkdir(parents=True)
+        (root / "editor.log").write_text("log\n")
+        for n in (1, 2, 3):
+            (logs / f"run-{n}.log").write_text(f"player {n}\n")
+            os.utime(logs / f"run-{n}.log", (n, n))
+        out = harness.save_failed_logs(root, self.dest, "test_x.py::test_y")
+        self.assertEqual(sorted(p.name for p in out.glob("run-*")), ["run-2-log.txt", "run-3-log.txt"], "the newest")
+        self.assertEqual((out / "run-3-log.txt").read_text(), "player 3\n")
+
+    def test_run_build_answers_before_the_harness_gives_up(self):
+        source = (Path(harness.__file__).parents[2] / "editor/mcp/tools/BuildTools.cpp").read_text()
+        limit = float(re.search(r"PLAYER_ENDED_RUN_SECONDS = ([\d.]+);", source).group(1))
+        wait = inspect.signature(Editor.__init__).parameters["call_timeout"].default
+        self.assertLess(limit + 15, wait, "the limit, then the 15 s run_build takes at most to stop the player")
 
     def test_the_images_of_a_failed_comparison(self):
         root = self.tmp / "scratch"

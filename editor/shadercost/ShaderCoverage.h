@@ -26,7 +26,9 @@ namespace jasperengine::editor::shadercost {
 
     class ShaderCoverageRun {
     public:
-        ShaderCoverageRun(Project* project, uint32_t sceneId);
+        // `gpu`: whose tier the shaders are of, "" for the project's main one (ShaderCostTier.h). The pixels are always
+        // this editor's view, at its own quality and the whole canvas
+        ShaderCoverageRun(Project* project, uint32_t sceneId, std::string gpu = {});
         ~ShaderCoverageRun();
         ShaderCoverageRun(const ShaderCoverageRun&) = delete;
         ShaderCoverageRun& operator=(const ShaderCoverageRun&) = delete;
@@ -52,6 +54,7 @@ namespace jasperengine::editor::shadercost {
 
         Project* project;
         uint32_t sceneId;
+        std::string gpu;
         bool finished = false;
         std::string stepText;
         std::chrono::steady_clock::time_point started;

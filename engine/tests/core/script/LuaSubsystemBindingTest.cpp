@@ -10,6 +10,7 @@
 #include "component/AnimationComponent.h"
 #include "component/Transform.h"
 #include "component/TweenComponent.h"
+#include "subsystem/ActionSystem.h"
 #include "subsystem/AudioSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "script/LuaBinding.h"
@@ -114,6 +115,49 @@ TEST(LuaSubsystems, ActionStartOmittedNewRunIsTrue){
     EXPECT_EQ(runSubsystemLua(L, "subScene:getActionSystem():actionStart(ANIM)"), "");
     // a new run, as C++ actionStart(e): its frames start again
     EXPECT_FALSE(scene.getComponent<AnimationComponent>(animation).actions[0].started);
+}
+
+// a script's onStart and onStop of a tween: once in each turn of the longer clip that plays it
+TEST(LuaSubsystems, ActionListenersInAClip){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+    Scene scene;
+    const Entity tween = scene.createEntity();
+    scene.addComponent<ActionComponent>(tween);
+    scene.addComponent<TweenComponent>(tween);
+    scene.getComponent<TweenComponent>(tween).duration = 0.25f;
+    // a clip turns when all its actions have ended: this one makes it a second long
+    const Entity longer = scene.createEntity();
+    scene.addComponent<ActionComponent>(longer);
+    scene.addComponent<TweenComponent>(longer);
+    scene.getComponent<TweenComponent>(longer).duration = 1.0f;
+    const Entity clip = scene.createEntity();
+    scene.addComponent<ActionComponent>(clip);
+    scene.addComponent<AnimationComponent>(clip);
+    AnimationComponent& animation = scene.getComponent<AnimationComponent>(clip);
+    for (Entity action : {tween, longer}) {
+        ActionFrame frame;
+        frame.action = action;
+        animation.actions.push_back(frame);
+    }
+    animation.loop = true;
+
+    luabridge::setGlobal(L, &scene, "subScene");
+    lua_pushinteger(L, tween); lua_setglobal(L, "TWEEN");
+    lua_pushinteger(L, clip); lua_setglobal(L, "CLIP");
+    EXPECT_EQ(runSubsystemLua(L, R"(
+        CALLS = ""
+        local action = Action(subScene, TWEEN):getActionComponent()
+        action.onStart:add("count", function() CALLS = CALLS .. "+" end)
+        action.onStop:add("count", function() CALLS = CALLS .. "-" end)
+        Action(subScene, CLIP):start()
+    )"), "");
+    for (int i = 0; i < 40; i++) scene.getSystem<ActionSystem>()->update(0.0625);
+    EXPECT_EQ(runSubsystemLua(L, R"(
+        assert(CALLS == "+-+-+-", CALLS)
+        CALLS = nil
+    )"), "");
 }
 
 // #405: the scene clock of game-time shaders: a script sets it and holds it (Scene::setSceneTime,

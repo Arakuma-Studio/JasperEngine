@@ -51,6 +51,9 @@ namespace jasperengine {
         // float levels keep the file's values, for a shader that reads the image as data (@texture ... linear);
         // otherwise they are display-encoded, like every colour the shaders decode
         bool fileValues = false;
+        // the filters read the border texels past an edge, never the opposite edge: an image that does
+        // not tile, whatever its type
+        bool clampEdges = false;
 
         bool operator==(const TextureProcessing& other) const = default;
 
@@ -94,6 +97,12 @@ namespace jasperengine {
         // format of the layout: RGBA8/RGB565/RGBA4 for colour, RG8, R8, R16, RGBA16F/RGB9E5)
         static bool toUncompressed(const PreparedTexture& prepared, GpuTextureFormat format,
                                    std::vector<std::vector<uint8_t>>& levels, std::string& error);
+
+        // The texels x, y, w, h (tightly packed into `out`) of an 8-bit or 16-bit image as prepare() makes
+        // its level 0 when the size rules shrink it to width x height, a rounding step apart at most;
+        // `source` is read under them alone. Not for MipFilter::Nearest
+        static bool shrinkRect(const TextureData& source, const TextureProcessing& processing, int width, int height,
+                               int x, int y, int w, int h, std::vector<uint8_t>& out);
 
         // the size rules alone: maxSize (aspect kept), the strategy, the multiple, squaring
         static void targetSize(int width, int height, const TextureProcessing& processing, int& outWidth, int& outHeight);

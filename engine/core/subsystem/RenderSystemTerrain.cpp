@@ -467,12 +467,12 @@ void RenderSystem::updateTerrainMacroNormal(Entity entity, TerrainComponent& ter
         work->nextRow = work->rows.begin;
         map.work = work;
         if (jobs::hasSystem() && jobs::system().getWorkerCount() > 0){
-            TerrainMacroNormalWork* raw = work.get();
-            work->task = jobs::submit([raw](){
-                terraincore::MacroNormalLevel& level = raw->levels[0];
-                terraincore::bakeMacroNormalRows(raw->source, level.width, level.height, raw->rows.begin, raw->rows.end, level.rg.data());
-                terraincore::buildMacroNormalMips(raw->levels, raw->rows);
-                raw->done.store(true, std::memory_order_release);
+            // the job holds the work: a map switched off (or a scene gone) meanwhile drops only its own reference
+            jobs::submit([work](){
+                terraincore::MacroNormalLevel& level = work->levels[0];
+                terraincore::bakeMacroNormalRows(work->source, level.width, level.height, work->rows.begin, work->rows.end, level.rg.data());
+                terraincore::buildMacroNormalMips(work->levels, work->rows);
+                work->done.store(true, std::memory_order_release);
             }, {jobs::Lane::Background, jobs::GateClass::Default, "terrain-macro-normal"});
             work->threaded = true;
         }

@@ -780,8 +780,8 @@ table):
 
 | Build | `data://bundles/` |
 |---|---|
-| Desktop, prebuilt player | `bundles/` in the working directory the player is started in (Explorer, `run_build` and Build And Run start it in the build's folder) |
-| Desktop, Compile build | `bundles/` in the per-user folder named after the Application Identifier (`%APPDATA%\<id>`, `~/.local/share/<id>`, `~/Library/Application Support/<id>`) |
+| Desktop, prebuilt player, Save Location not chosen | `bundles/` in the working directory the player is started in (Explorer, `run_build` and Build And Run start it in the build's folder) |
+| Desktop, Save Location: User Folder, or a Compile build | `bundles/` in the per-user folder of `player.saved_data.save_folder` (`%APPDATA%\<id>`, `~/.local/share/<id>`, `~/Library/Application Support/<id>`) |
 | Android | the app's internal files, `files/bundles/` |
 | iOS | `Documents/bundles/` |
 | Web | `/datafs/bundles/` in IndexedDB |

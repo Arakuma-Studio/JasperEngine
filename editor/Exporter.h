@@ -103,6 +103,8 @@ namespace jasperengine::editor {
         std::set<ShaderKey> shaderKeysOverride;
         std::set<ShaderKey> shaderAdditions;
         std::set<ShaderKey> shaderExclusions;
+        // One of the additions that does not build is left out with a note, instead of failing the build
+        bool leaveOutBrokenAdditions = false;
         // graphic backends the shaders are compiled for
         std::set<::jasperengine::ShaderBackend> selectedBackends;
         ShaderOutputFormat shaderOutputFormat = ShaderOutputFormat::Header;
@@ -194,6 +196,16 @@ namespace jasperengine::editor {
     // reason when it does not exist, cannot be read or does not validate.
     bool applyBuildProfile(Project& project, const std::string& profileName, ExportConfig& config, std::string& error);
 
+    // What a build takes from the project and from this computer's preferences without being asked, one
+    // place for build_project and the command line's build and export: the content roots not given, Build
+    // Settings > Shaders (an explicit shaderKeysOverride is the whole set) and, where the export compiles,
+    // the compiler kit, the generator, the build jobs and the Emscripten SDK
+    void applyProjectBuildSettings(Project& project, ExportConfig& config);
+
+    // the Graphics API Build Settings remembers for a player of this computer's platform; "" for another
+    // platform or when none was chosen: the platform's first
+    std::string projectPlayerBackend(Project& project, BuildPlatform platform);
+
     // Why a project needs the Compile method (R5); empty: a prebuilt player can build it
     struct BuildMethodChoice {
         BuildMethod method = BuildMethod::Prebuilt;
@@ -260,6 +272,9 @@ namespace jasperengine::editor {
         // ("2 binaries without symbols", "not checked: Development Build"; "" when it did not run)
         std::string symbolCheck;
         size_t symbolCheckedBinaries = 0;
+        // the build failed for want of a player runtime, or in the compiler, the engine library or the
+        // shaders of its Graphics API: other build settings may do (ShippingCommands::buildWithFallback)
+        bool toolsFailed = false;
         // S103 R15: an Android Compile build's route, its template ("cached <fingerprint>" or
         // "built <fingerprint>", the template route's) and the ABIs it built
         AndroidRoute androidRoute = AndroidRoute::None;
@@ -348,9 +363,15 @@ namespace jasperengine::editor {
         std::set<uint32_t> shippedScenes;
         bool prepareBuildProfile();
         bool prepareBuildProfileSettings();
-        // The first desktop build stores the name its players' data folder has, the one this build ships
+        // The first desktop build stores the name its players' data folder has, the one this build ships; the first
+        // compiled one, while Save Location is not chosen, that there was one
         void keepSaveFolder();
+        // Whether the method chosen, or what the project holds, compiles this build (Auto with no player installed
+        // may compile too: runPlayerBuild decides that)
+        bool isCompiledBuild() const;
         bool savesInDesktopFolder() const;
+        // The same for the name a web game saves under
+        void keepWebSaveFolder();
         // S103 R22: the drop-in native plugins merged into `settings` (made by prepareBuildProfile on
         // the main thread): what the plugin folders contribute, their Gradle modules and config files
         std::shared_ptr<const NativePluginMerge::Effective> nativePlugins;
@@ -414,6 +435,7 @@ namespace jasperengine::editor {
         std::set<std::string> cookedTextureSources;
         // the textures larger than many phones and browsers take, as warnTexturesOverDeviceLimit() names them
         std::vector<std::string> texturesOverDeviceLimit;
+        std::vector<std::string> heightMapsOverDeviceLimit;     // those of Terrains
         // S87 R25: the Title Art language sets the build leaves out, and the sidecars it rewrites
         TitleLanguageShipping titleLanguages;
         // S53: the same for models (and the .bin files only they read)
@@ -472,7 +494,7 @@ namespace jasperengine::editor {
         bool cookContent(bool selectPlayer);
         // a bundle cooked alone into the build cache, with what its manifest needs but the files
         bool cookBundle(const BundlePlan& plan, const std::string& name, uint64_t stamp, CookedBundle& out);
-        bool exportBundle(const BundlePlan& plan, const std::string& name, uint64_t stamp, const BundleSigningKey& key);
+        bool exportBundle(CookedBundle& cooked, uint64_t stamp, const BundleSigningKey& key);
         // R11: base and the Include In Build bundles a player build ships, each cooked alone for its
         // manifest, then the build's cook restricted to their union
         bool prepareEmbeddedBundles(std::vector<CookedBundle>& embedded, uint64_t& stamp);
@@ -526,6 +548,8 @@ namespace jasperengine::editor {
         std::vector<ModuleEvidence> switchedOffContent;
         // the variants the build would ship if Build Settings > Shaders did not exclude them
         std::set<ShaderKey> excludedShaderKeys;
+        // the variants only the additions ask for, with ExportConfig::leaveOutBrokenAdditions
+        std::set<ShaderKey> optionalShaderKeys;
         // The build keeps the runtime shader compiler for what its shader list cannot be sure of: `where`
         // draws `what`. Nothing when Runtime Shader Compilation is off or the build has the compiler anyway
         void keepShaderCompiler(const std::string& where, const std::string& what);
@@ -681,6 +705,8 @@ namespace jasperengine::editor {
         void warn(const std::string& code, const std::string& message);
         // for the build's report and the Console; a build script that stops on warnings does not stop on it
         void note(const std::string& message);
+        // ExportResult::toolsFailed, beside setError; false, for a step to return
+        bool toolsFailed();
         // the shader variants a game can ask for and the build does not carry: excluded in Build Settings,
         // or made by scripts. Without the runtime shader compiler they are the warnings W-SHADER-EXCLUDED and
         // W-SCRIPT-SHADER-VARIANTS, with it a note, as the player's device compiles them (once the player or
@@ -739,13 +765,32 @@ namespace jasperengine::editor {
         };
         static AppleIdentifiers appleIdentifiersOf(const Project& project, BuildPlatform platform, const std::string& appName);
         // What a Compile build names its per-user data folder after (JASPERENGINE_APP_IDENTIFIER,
-        // System::getUserDataPath; the web's storage prefix): the folder the project stored
+        // System::getUserDataPath): the folder the project stored
         // (ProjectSettings::getSaveFolderId), before its first desktop build the build settings' Application
         // Identifier, else the project's name when the identifier is the default every project shares
         static std::string desktopDataIdentifier(const Project& settings, const std::string& projectName);
         // What to know before a release, when the stored folder came from the project's name and the game has an
         // identifier since: another game of that name shares it. Empty: nothing
         static std::string saveFolderNotice(const Project& settings);
+        // What a web game's slots and settings are named by in the storage of its site: what its first web build
+        // had (ProjectSettings::getWebSaveFolder), whatever the names, the build method or the desktop Save Folder
+        // become. A compiled build of a Build Profile whose Identifier or Save Folder is its own is another game,
+        // named by the profile's Save Folder, else its Identifier, as before
+        struct WebSaveNames {
+            std::string id;
+            // The other names earlier builds of this game may have saved under, with commas: the other build
+            // method's, and the desktop folder's. The game copies what it finds there (user_data.js)
+            std::string older;
+            // Such a name that many games have (isCommonSaveName): another game of the site may be behind it
+            std::string leftOut;
+        };
+        // `project`: the open one; `settings`: the build's, a Build Profile's snapshot
+        static WebSaveNames webSaveNames(const Project& project, const Project& settings, bool compiled);
+        // A default name, a template's or one of a single character
+        static bool isCommonSaveName(const std::string& id);
+        // The reminder of each desktop build while Save Location is not chosen; hidesSaves: a prebuilt build of a
+        // project that made compiled ones. Empty: it is chosen
+        static std::string saveLocationNotice(const Project& settings, bool hidesSaves);
         // Whether a project file (project-relative) ships in the lua or the assets tree, by the rules
         // copyLua and copyAssets walk with: below the Lua root or the assets root, outside their
         // non-asset top-level folders and the test root, never an editor-only script nor a match of
@@ -870,6 +915,12 @@ namespace jasperengine::editor {
         // R13: the size budgets of the content (content true, right after measureBuildContent) or
         // of the engine and total; false when a fail budget stopped the export (its report written)
         bool checkSizeBudgets(bool content, const fs::path& outputDir, const std::string& method);
+        // Quality > Shader Cost > When Over Budget of an Android or web build, before its long steps; Off starts
+        // nothing. False when it stopped the export
+        bool checkShaderBudgets();
+        // Every build's shader list, then those limits. In this order: a frame limit draws the open scenes, and the
+        // list counts what only a drawn scene has as a doubt that keeps the runtime shader compiler
+        bool resolveShaders();
         std::string buildReportPlatform() const;
         // the platform the build runs on (a source export: this computer's, though it runs on any)
         BuildPlatform targetPlatform() const;

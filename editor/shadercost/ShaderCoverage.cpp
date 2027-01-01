@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <map>
+#include <utility>
 #include <vector>
 
 namespace jasperengine::editor::shadercost {
@@ -140,8 +141,8 @@ struct ShaderCoverageRun::Counting {
     }
 };
 
-ShaderCoverageRun::ShaderCoverageRun(Project* project, uint32_t sceneId):
-    project(project), sceneId(sceneId), stepText("Loading the scene"), started(std::chrono::steady_clock::now()), counting(std::make_unique<Counting>()) {}
+ShaderCoverageRun::ShaderCoverageRun(Project* project, uint32_t sceneId, std::string gpu):
+    project(project), sceneId(sceneId), gpu(std::move(gpu)), stepText("Loading the scene"), started(std::chrono::steady_clock::now()), counting(std::make_unique<Counting>()) {}
 
 ShaderCoverageRun::~ShaderCoverageRun() {
     stop("Stopped.");
@@ -246,7 +247,7 @@ bool ShaderCoverageRun::advance() {
         entry.scene = static_cast<const Scene*>(shader.scene);
         drawn.push_back(std::move(entry));
     }
-    result = frameShaders(project, scenes, drawn, static_cast<double>(width) * height);
+    result = frameShaders(project, scenes, drawn, static_cast<double>(width) * height, gpu);
     if (!loaded) countedWhileLoading(result);
     return true;
 }
@@ -255,7 +256,7 @@ void ShaderCoverageRun::stop(std::string why) {
     if (finished) return;
     end();
     SceneProject* scene = project->getScene(sceneId);
-    result = scene && scene->scene ? sceneShaders(project, scene) : ShaderTargets();
+    result = scene && scene->scene ? sceneShaders(project, scene, gpu) : ShaderTargets();
     result.frameError = why;
 }
 

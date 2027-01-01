@@ -21,6 +21,7 @@
 #include "cook/JPakWriter.h"
 #include "bundle/ContentProtection.h"
 #include "io/JPak.h"
+#include "pool/ShaderPool.h"
 #include "render/shadow/ShadowTiers.h"
 #include "io/AtomicFile.h"
 #include "platform/AndroidPackager.h"
@@ -36,7 +37,9 @@
 #include "publish/Notices.h"
 #include "publish/PayloadValidator.h"
 #include "serialization/CookedScene.h"
+#include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
+#include "subsystem/RenderSystem.h"
 #include "util/FileUtils.h"
 #include "util/ApplePrivacy.h"
 #include "util/NativePlugins.h"
@@ -390,10 +393,12 @@ void editor::Exporter::runPlayerBuild() {
             const std::string toolchain = Generator::checkBuildTools();
             if (!toolchain.empty()) {
                 setError("needs a C++ toolchain (" + choice.reasons.front() + "): " + toolchain);
+                toolsFailed();
                 return;
             }
         } else if (!detectEmsdk(config.emsdkPath).found) {
             setError("needs a C++ toolchain (" + choice.reasons.front() + "): the web build of native code needs emsdk (EMSDK or emcc on PATH)");
+            toolsFailed();
             return;
         }
         config.mode = config.platform == BuildPlatform::Web ? ExportMode::Web : ExportMode::Desktop;
@@ -429,12 +434,14 @@ void editor::Exporter::runPlayerBuild() {
         stagingDir = config.destinationDir;
         // the executable shipped stripped; its symbols (the build tree's symbols/) kept per build
         const fs::path executable = config.destinationDir / (getAppName() + (config.platform == BuildPlatform::Windows ? ".exe" : ""));
-        if (config.mode == ExportMode::Desktop && !keepBuildSymbols(executable)) return;
+        if (config.mode == ExportMode::Desktop && !keepBuildSymbols(executable)) { toolsFailed(); return; }
         if (config.mode == ExportMode::Desktop &&
             !checkReleaseSymbols(releaseBinariesUnder(config.destinationDir), true,
                                  "the link did not split its symbols off into .jasperengine/symbols (JASPERENGINE_SPLIT_SYMBOLS needs objcopy and "
-                                 "strip: install binutils, or use the pinned Linux toolchain), or make a Development Build"))
+                                 "strip: install binutils, or use the pinned Linux toolchain), or make a Development Build")) {
+            toolsFailed();
             return;
+        }
         // (a web build's protected content was packed before its link, into the preloaded data)
         if (protection && config.mode == ExportMode::Web) {
             std::lock_guard<std::mutex> lock(progressMutex);
@@ -466,6 +473,7 @@ void editor::Exporter::runPlayerBuild() {
         else if (config.platform == hostBuildPlatform() && config.method == BuildMethod::Auto)
             error += "; or install a C++ toolchain to compile it (" + Generator::checkBuildTools() + ")";
         setError(error);
+        toolsFailed();
         return;
     }
     if (!runPrebuilt()) {
@@ -762,8 +770,8 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     if (!loadAndCookAllScenes()) return false;
     if (!checkMissingAssets()) return false;
     // (the list first: what it cannot be sure of needs a player with the shader compiler)
-    resolveShaderKeys();
-    if (selectPlayer && !selectPlayerVariant()) return false;
+    if (!resolveShaders()) return false;
+    if (selectPlayer && !selectPlayerVariant()) return toolsFailed();
     reportUnshippedShaders();
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
@@ -791,7 +799,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     if (!writeDataAssetIndex()) return false;
     if (!copyCustomShaderSources()) return false;
     if (cancelled()) return false;
-    if (!buildAndSaveShaders()) return false;
+    if (!buildAndSaveShaders()) return toolsFailed();
     if (!writeEffectLicense()) return false;
     if (cancelled()) return false;
 
@@ -914,6 +922,12 @@ void editor::Exporter::fillGameConfig(player::PlayerConfig& game) {
     // to the assets directory, as the editor finds it too (ProjectShaders::findShaderFile), is read below it
     const std::string assetsDir = project->getAssetRoots().assetsDir;
     if (ShaderVariantCompiler::isSafeRelativePath(assetsDir)) game.shaderForkAssetsDir = assetsDir;
+    // the forks whose vertices are the engine's: the game has none of the includes that tell
+    for (ShaderKey key : config.selectedShaderKeys) {
+        const std::string fork = ShaderReference::getBase(ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key)));
+        if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || fork.empty() || ShaderReference::isLibrary(fork) || ShaderReference::isBuiltin(fork)) continue;
+        if (const ForkVertexStage stage = RenderSystem::getVertexStage(fork); stage.engine) game.engineVertexForks[fork] = stage;
+    }
     // R17: the profile and its Scripting Define Symbols (absent without one)
     if (buildProfile) {
         game.buildProfile = buildProfile->name;

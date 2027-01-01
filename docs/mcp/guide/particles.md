@@ -148,6 +148,7 @@ for a given seed and frame-rate independent.
   `name`: the effect's triggers and Trigger sub-emitters of that name.
 - An action whose Target is the system plays it in an Animation. An effect with Loop off plays once
   there, and once in each turn of a looping Animation; the living particles of the turn before stay.
+  It plays again when the Animation runs backwards past its start and then forwards.
   An Analytic effect starts again only after its last particle has died, so it can skip a turn that is
   shorter than the effect.
 - `get_particle_stats` reports particle_count (sub-emitter children included), time, ticks, the world budget, simulate/render µs,
@@ -325,7 +326,9 @@ For pixel-art games (docs/particles-pixel.md has the walkthrough).
   rebuilds its path block, a still one does not), constant velocity,
   force and drag, colour and size over lifetime, constant rotation speed, Follow Path, a Grid sheet,
   Pixel Art and the billboard and Pixel renderers; anything else is refused as
-  `analytic_unsupported` with its path. No events.
+  `analytic_unsupported` with its path. No events. Played again after a stop while its particles still
+  live, it starts from its beginning once the last has died (a Simulated one emits on at once);
+  `isEmitting` is true while it waits. For an effect that switches on and off quickly, use Simulated.
 - `preview_particle_effect {path or entity, view: "pixel", scale}`: the run on the project's
   base-pixel grid from the front, cells at an integer scale; its checks add `off_grid` (base pixels
   drawn between grid lines) and S48's `off_palette`, `partial_alpha`, `spill`, `one_shot_end`,

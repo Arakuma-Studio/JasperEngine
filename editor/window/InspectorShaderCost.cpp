@@ -13,6 +13,9 @@ namespace jasperengine::editor {
 
 namespace {
 
+    constexpr double kVariantSeconds = 0.25;
+    constexpr size_t kVariantsKept = 64;
+
     void shaderCostTooltip(const std::string& text) {
         ImGui::BeginTooltip();
         ImGui::PushTextWrapPos(ImGui::GetFontSize() * 28.0f);
@@ -25,9 +28,12 @@ namespace {
 
 InspectorShaderCost::InspectorShaderCost(): rows(shadercost::ShaderCostService::get()) {}
 
-void InspectorShaderCost::row(Project* project, const std::function<std::optional<ShaderKey>()>& variant) {
+void InspectorShaderCost::row(Project* project, const Target& target, const std::function<std::optional<ShaderKey>()>& variant) {
     if (!rows.ready(project)) return;
-    const std::optional<ShaderKey> key = variant();
+    if (variants.size() > kVariantsKept) variants.clear();
+    const auto [it, inserted] = variants.try_emplace(target);
+    if (inserted || ImGui::GetTime() - it->second.asked > kVariantSeconds) it->second = {variant(), ImGui::GetTime()};
+    const std::optional<ShaderKey>& key = it->second.key;
     if (!key) return;
     const std::optional<shadercost::ShaderCostRow> shown = rows.row(project, *key, ShaderBuilder::getCustomSourceRevision());
     if (!shown) return;

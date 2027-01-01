@@ -26,11 +26,13 @@
 #include "component/TextMeshComponent.h"
 #include "component/Transform.h"
 #include "component/UIComponent.h"
+#include "subsystem/RenderSystem.h"
 
 #include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <limits>
+#include <optional>
 #include <vector>
 #include "Scene.h"
 #include "Input.h"
@@ -45,6 +47,7 @@
 #include "pixelart/BitmapText.h"
 #include "pixelart/HitStop.h"
 #include "htmlui/HtmlUIClock.h"
+#include "render/SystemRender.h"
 
 using namespace jasperengine;
 
@@ -90,7 +93,7 @@ UISystem::~UISystem(){
     canvasGroupFades.clear();
 }
 
-bool UISystem::createImagePatches(ImageComponent& img, UIComponent& ui, RectTransformComponent& layout){
+bool UISystem::createImagePatches(Entity entity, ImageComponent& img, UIComponent& ui, RectTransformComponent& layout){
     // before the first load, see RenderSystem::loadUI
     ui.texture.setAlphaBorderAuto(true);
 
@@ -100,7 +103,20 @@ bool UISystem::createImagePatches(ImageComponent& img, UIComponent& ui, RectTran
     if ((texWidth == 0 || texHeight == 0) && !ui.texture.empty()){
         // Reuse cached texture metadata when available. Reloading here is only
         // needed for first-time loads, not when resize just rebuilds patches.
+        // With Async Loading off that reads and decodes the file here: a first load waits for the next
+        // frame once this one's uploads and decodes took their time (#1365). One without a size does
+        // not wait: its layout takes the texture's
+        const bool mayWait = !ui.loaded && !Engine::isAsyncLoading() && !Engine::isAsyncThread() && (layout.width != 0 || layout.height != 0);
+        const SystemRender::FirstUIUploads firstUI(mayWait && scene->getSystem<RenderSystem>()->isFirstUI(entity, ui.firstDraw));
+        if (mayWait && !SystemRender::hasFrameUploadTime()){
+            ui.patchesWaitedAt = SystemRender::getFrameCount();
+            return false;
+        }
+        std::optional<SystemRender::FrameUploadTimer> timer;
+        if (mayWait)
+            timer.emplace();
         TextureLoadResult texResult = ui.texture.load();
+        timer.reset();
         if (texResult.state == ResourceLoadState::Finished){
             texWidth = ui.texture.getWidth();
             texHeight = ui.texture.getHeight();
@@ -2182,7 +2198,7 @@ bool UISystem::createOrUpdatePolygon(PolygonComponent& polygon, UIComponent& ui,
     return true;
 }
 
-bool UISystem::createOrUpdateImage(ImageComponent& img, UIComponent& ui, RectTransformComponent& layout){
+bool UISystem::createOrUpdateImage(Entity entity, ImageComponent& img, UIComponent& ui, RectTransformComponent& layout){
     if (img.needUpdatePatches){
         if (ui.automaticFlipY){
             // no camera yet (a scene drawn before it was loaded): built once it has one
@@ -2193,7 +2209,7 @@ bool UISystem::createOrUpdateImage(ImageComponent& img, UIComponent& ui, RectTra
             changeFlipY(ui, *camera);
         }
 
-        if (createImagePatches(img, ui, layout)){
+        if (createImagePatches(entity, img, ui, layout)){
             img.needUpdatePatches = false;
         }else{
             return false;
@@ -3610,7 +3626,7 @@ void UISystem::createOrUpdateUiComponent(RectTransformComponent& layout, Entity 
 
             if (noGeometry) img.needUpdatePatches = true;
 
-            if (!createOrUpdateImage(img, ui, layout)) pendingImages = true;
+            if (!createOrUpdateImage(entity, img, ui, layout)) pendingImages = true;
 
             // Buttons
             if (signature.test(scene->getComponentId<ButtonComponent>())){
@@ -3878,7 +3894,8 @@ void UISystem::update(double dt){
     // reverse Transform order to get sizes
     // iterating over a snapshot because createOrUpdateUiComponent can run user callbacks
     // that add or remove UI entities, reordering the component array
-    std::vector<Entity> layoutEntities;
+    std::vector<Entity> layoutEntities = std::move(layoutOrder);
+    layoutEntities.clear();
     layoutEntities.reserve(layouts->size());
     for (int i = layouts->size()-1; i >= 0; i--){
         layoutEntities.push_back(layouts->getEntity(i));
@@ -4029,6 +4046,7 @@ void UISystem::update(double dt){
             }
         }
     }
+    layoutOrder = std::move(layoutEntities);
 
     for (int i = 0; i < layouts->size(); i++){
         RectTransformComponent& layout = layouts->getComponentFromIndex(i);
