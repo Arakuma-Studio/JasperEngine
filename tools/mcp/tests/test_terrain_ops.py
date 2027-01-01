@@ -119,7 +119,7 @@ async def test_an_edit_of_a_duplicate_names_its_own_maps(ed: Editor):
     sid, land = await new_terrain(ed, "Shared")
     await ed.call("edit_terrain", scene=sid, entity=land, ops=[
         {"op": "raise", "delta": 3, "shape": CIRCLE}, {"op": "paint_layer", "layer": 1, "shape": CIRCLE}])
-    await ed.call("save_scene", scene=sid)
+    await ed.call("save_scene", scene=sid, path="scenes/Shared.scene")
     original = await hashes(ed, sid, land)
 
     async def copy() -> int:
@@ -185,7 +185,7 @@ async def test_an_edit_on_an_assigned_blend_image_keeps_its_layers(ed: Editor):
             ed.check_eq(out.get("created_maps", []), [], f"{what}: the terrain has a blend map")
             ed.check_eq([(item["map"], item["was"]) for item in out.get("own_maps", [])], [("blend:0", path)], what)
             ed.check("files it had are unchanged" in out["next"], f"{what}: next says so: {out['next']}")
-            await ed.call("save_scene", scene=sid)
+            await ed.call("save_scene", scene=sid, path=f"scenes/Weights_{name}_{form}.scene")
             ed.check(image.read_bytes() == png, f"{what}: the image is as it was")
             own = next(p for p in ed.project.rglob("*.png") if p.as_posix().endswith(out["own_maps"][0]["file"]))
             width, height, channels, rows = decode_png(own.read_bytes())
