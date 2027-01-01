@@ -1,0 +1,16 @@
+formatVersion: 3
+name: RenderScaleV3
+canvasWidth: 1280
+canvasHeight: 720
+scalingMode: fitwidth
+device:
+  tiers:
+    mobile:
+      low:
+        render_scale: 0.3
+        ssao: false
+      medium:
+        render_scale: 0.75
+    desktop:
+      low:
+        shadow_quality: 0

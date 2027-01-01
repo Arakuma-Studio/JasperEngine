@@ -22,6 +22,7 @@
 #include "Catalog.h"
 #include "Out.h"
 #include "PostProcessingPresets.h"
+#include "device/DeviceDifferences.h"
 #include "Theme.h"
 #include "imgui_internal.h"
 #include "command/CommandHandle.h"
@@ -46,6 +47,11 @@
 using namespace jasperengine;
 
 namespace {
+
+    bool drawsFixedResolution(const editor::Project& project, const editor::SceneProject* sceneProject) {
+        int width = 0, height = 0;
+        return editor::sceneFixedResolution(project, *sceneProject->scene, width, height);
+    }
 
     using Field = PostProcessingSettings::Field;
     using FT = PostProcessingSettings::FieldType;
@@ -245,7 +251,7 @@ namespace {
             }},
             {"Resolution", {
                 {"Render Scale", nullptr, {{"render_scale", "Render Scale"}},
-                 "Resolution of the 3D scene (0.5-1 of the output), upscaled by the uber pass: the biggest saving on "
+                 "Resolution of the 3D scene (0.1-1 of the output), upscaled by the uber pass: the biggest saving on "
                  "high-density phone screens. UI the main camera draws is part of its image and scales with it; UI drawn "
                  "by a layer scene stays at full resolution. Point sprites keep their size in pixels of the scaled "
                  "image (larger on screen), as with fixed resolution.",
@@ -423,7 +429,7 @@ void editor::InspectorWindow::drawPostProcessingFieldRow(SceneProject* sceneProj
 
     // rows that apply only with some values, and rows inactive because of another effect
     const PostProcessingRowState state = getPostProcessingRowState(
-        settings, f.snakeName, Catalog::getSceneProperty<bool>(sceneProject->scene, "fixed_resolution_enabled"));
+        settings, f.snakeName, drawsFixedResolution(*project, sceneProject));
     if (!state.shown)
         return;
 
@@ -657,7 +663,7 @@ void editor::InspectorWindow::drawPostProcessingPaletteField(SceneProject* scene
 
 void editor::InspectorWindow::drawPostProcessingCost(SceneProject* sceneProject, const PostProcessingSettings& settings){
     const std::vector<PostProcessPass> passes = Catalog::getSceneProperty<std::vector<PostProcessPass>>(sceneProject->scene, "post_process");
-    const bool fixedResolution = Catalog::getSceneProperty<bool>(sceneProject->scene, "fixed_resolution_enabled");
+    const bool fixedResolution = drawsFixedResolution(*project, sceneProject);
     const PostProcessingCost cost = estimatePostProcessingCost(settings, passes, fixedResolution);
 
     const bool open = ImGui::TreeNodeEx("##pp_cost", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth,
@@ -855,7 +861,7 @@ void editor::InspectorWindow::drawScenePostProcessing(SceneProject* sceneProject
                     // an effect another one turns off (FXAA and Sharpen with VHS, Dynamic Resolution
                     // with Fixed Resolution) says so instead of its tier
                     const PostProcessingRowState state = getPostProcessingRowState(
-                        settings, enable.snakeName, Catalog::getSceneProperty<bool>(sceneProject->scene, "fixed_resolution_enabled"));
+                        settings, enable.snakeName, drawsFixedResolution(*project, sceneProject));
                     if (state.inactiveReason.empty()) {
                         inspectornotes::dim("%s", tierTag(effect));
                         if (ImGui::IsItemHovered())

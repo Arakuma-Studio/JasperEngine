@@ -188,9 +188,13 @@ void GpuEnvironment::drawFrames(int count){
     }
 }
 
-void GpuEnvironment::drawRecorderTurn(){
+void GpuEnvironment::drawRecorderTurn(const std::function<void(int)>& beforeFrame){
     // the ring's and the one being recorded
-    drawFrames((int)SokolPassRecorder::COMMIT_RING + 1);
+    for (int i = 0; i < (int)SokolPassRecorder::COMMIT_RING + 1; i++){
+        if (beforeFrame)
+            beforeFrame(i);
+        drawFrames(1);
+    }
 }
 
 Framebuffer& GpuEnvironment::target(){

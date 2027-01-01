@@ -5,7 +5,6 @@
 
 #include "TerrainProjectFixture.h"
 #include "Engine.h"
-#include "System.h"
 #include "component/TerrainComponent.h"
 
 #include "asset/EditedAssetFiles.h"
@@ -15,7 +14,6 @@
 #include "command/type/TerrainTextureEditCmd.h"
 #include "io/AtomicFile.h"
 #include "reload/HotReloadService.h"
-#include "support/SystemTestAccess.h"
 #include "texture/CookedTextures.h"
 #include "texture/TextureCookQueue.h"
 #include "texture/TextureImportSettings.h"
@@ -124,19 +122,6 @@ TEST_F(TerrainMapPersistenceTest, UndoDoesNotEncode) {
     settleFiles();
     EXPECT_EQ(decodedFile(), bytesOf(HEIGHT_MAP));
 }
-
-// relative asset paths are below the project's assets, as the editor's Platform says: a map is read again from its file
-class TerrainAssetsSystem : public System {
-public:
-    explicit TerrainAssetsSystem(std::string assets) : assets(std::move(assets)), previous(SystemTestAccess::swap(this)) {}
-    ~TerrainAssetsSystem() override { SystemTestAccess::swap(previous); }
-    std::string getAssetPath() override { return assets; }
-    int getScreenWidth() override { return 1280; }
-    int getScreenHeight() override { return 720; }
-private:
-    std::string assets;
-    System* previous;
-};
 
 // #1637: another program changed the map's file (a pull)
 class TerrainMapFileChangedTest : public TerrainMapPersistenceTest {

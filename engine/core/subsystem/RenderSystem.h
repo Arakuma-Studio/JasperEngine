@@ -6,6 +6,7 @@
 
 #include "SubSystem.h"
 #include "vfx/VfxSwitch.h"
+#include <algorithm>
 #include <functional>
 #include <optional>
 #include "render/RenderCost.h"
@@ -2317,7 +2318,8 @@ namespace jasperengine{
 		bool loadedBakedDepthTiles = false;
 		// R39: the BAKED lights with a depth tile whose slot draws only casters that are not
 		// contributors, and the bounds of those casters (the last update's)
-		std::unordered_set<Entity> bakedSlotLights;
+		std::vector<Entity> bakedSlotLights;
+		std::vector<Entity> nextBakedSlotLights;	// the storage planShadowSlots fills and swaps in
 		std::vector<AABB> nonContributorCasters;
 		// R31: the engine's own load of the scene's .lightbake (a player's; the editor hands its own
 		// over first): the path it tried, the load in flight, what it loaded
@@ -3063,7 +3065,7 @@ namespace jasperengine{
 		uint64_t getReflectionProbeCaptureFaces() const { return reflectionProbeCaptureFaces; }
 		bool isReflectionProbeReady(Entity probe) const;
 		// R39: whether the light's slot draws only the casters that are not contributors
-		bool isBakedShadowSlot(Entity light) const { return bakedSlotLights.count(light) > 0; }
+		bool isBakedShadowSlot(Entity light) const { return std::find(bakedSlotLights.begin(), bakedSlotLights.end(), light) != bakedSlotLights.end(); }
 		// R55: the submeshes whose variant was built without the baked lighting (past the bind
 		// limits), with their material's name, for the variant_without_baked_lighting finding
 		struct BakedLightingFallback {
@@ -3732,6 +3734,12 @@ namespace jasperengine{
 		// (getVertexColorViewProperties, getMaterialChannelViewProperties); modeName for its warnings
 		ShaderRender* prepareViewVariant(Entity entity, unsigned int submeshIndex, Submesh& submesh, uint64_t viewProperties, const char* modeName);
 		void releaseViewVariants();
+		// the pass draws a shadow debug view of the Scene view (Scene::getShadowDebugView)
+		bool showsShadowDebugView() const;
+		// ... or a baked lighting Draw Mode: what the variant with SHADING_VIEWS draws
+		bool showsShadingView() const;
+		// the submesh's shader has code for it or for the baked Draw Modes (ShaderPool::getShadingViewProperties)
+		static bool hasShadingView(const Submesh& submesh, bool shadowView, bool bakedMode);
 		bool hasMaterialChannelHook(uint16_t customShaderId);
 		LodView shadowLodView(const LightComponent& light, int lightIndex, int cameraIndex, int slot) const;
 		// projective atlas slots the shadow pass of the camera being drawn fills, into shadowSlots
@@ -4713,7 +4721,8 @@ namespace jasperengine{
 		// the Mixed light whose coverage alone the Baked Shadow Mask Draw Mode shows (S105 R69;
 		// NULL_ENTITY: every light's)
 		void setBakedViewLight(Entity light){ bakedViewLight = light; }
-		// a mesh drawn in the Vertex Color or a material channel Draw Mode waits for its view variant
+		// a mesh drawn in the Vertex Color, a material channel or a baked lighting Draw Mode, or in a
+		// shadow debug view, waits for its view variant
 		// (drawn shaded meanwhile)
 		bool isViewVariantPending() const;
 		// the Validate Albedo Draw Mode's range, in sRGB luminance (0-1): below min red, above max blue
@@ -4803,7 +4812,7 @@ namespace jasperengine{
 		CavityStatus getCavityStatus() const { return cavityStatus; }
 		bool isDynamicResolutionRunning() const { return dynamicResolutionRunning; }
 		const DynamicResolutionController& getDynamicResolution() const { return dynamicResolution; }
-		// pins the applied scale (0.5..1) while the uber pass runs; 0 or below releases it
+		// pins the applied scale (0.1..1) while the uber pass runs; 0 or below releases it
 		void setDynamicResolutionOverride(float scale);
 		float getDynamicResolutionOverride() const { return dynamicResolutionOverride; }
 		// GPU milliseconds the controller takes as each frame's measurement (tests); 0 releases
