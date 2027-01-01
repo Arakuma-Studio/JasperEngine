@@ -369,7 +369,9 @@ namespace jasperengine::editor{
         int particleAssetFrame = -10;
         std::map<std::string, DirectionRender> directionRenders;
 
-        MeshPreviewRender shapePreviewRender;
+        // the Geometry Type row's picture: made when a shape is first shown there (a scene with its physics)
+        std::unique_ptr<MeshPreviewRender> shapePreviewRender;
+        MeshPreviewRender& shapePreview();
 
         // for drag and drop textures
         std::set<std::string> hasTextureDrag;

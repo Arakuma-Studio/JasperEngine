@@ -152,6 +152,11 @@ namespace jasperengine::editor {
         // Project identity stored in the clipboard
         static std::string projectKey(const Project* project);
 
+        // Values for a component of a GameObject in its own scene, set by another way than a copy (a tool, a
+        // revert): the references they hold to the scene's GameObjects stay. A clip made without this names
+        // none, and setting it clears them
+        static std::shared_ptr<ComponentClip> valuesClip(Project* project, uint32_t sceneId, Entity entity, ComponentType type, YAML::Node value);
+
         // Full component encode used by Copy Component and for undo (mesh buffers included)
         static YAML::Node encodeComponent(EntityRegistry* registry, Entity entity, ComponentType type);
         // Writes a full component encode over the live component, exactly: a field the encoder

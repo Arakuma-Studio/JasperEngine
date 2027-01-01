@@ -133,6 +133,10 @@ in Unity. Losing the window focus (or an app pause)
 releases every held key, button and gamepad button (their `getKeyUp` fires), cancels the fingers
 and makes a lock `POINTER_PENDING`.
 
+`MouseMode.CONFINED` keeps the pointer visible and inside the window on Windows, Linux and macOS
+(edge scrolling). A browser cannot: there it moves freely and the Console warns once. For the web use
+`CAPTURED` and draw a cursor from `Input.getMouseDelta()`.
+
 **Mouse Delta** (Project Settings > Input, `input.mouse_delta`; at run time `Input.rawMouseDelta`)
 is what `getMouseDelta()` gives while the pointer is locked:
 
