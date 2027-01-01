@@ -469,7 +469,8 @@ TEST_F(DrawPerfGpu, ASecondLightIsDrawnWhileItsLowShadowVariantIsMissing){
     settle();
     const uint64_t oneLight = boxes[0]->getComponent<MeshComponent>().submeshes[0].shaderProperties;
     ASSERT_TRUE(ShaderPool::isSingleLight(oneLight));
-    const std::shared_ptr<ShaderRender> keptOne = ShaderPool::get(ShaderType::MESH, oneLight);
+    // (the variant the box draws, Lit Quality included)
+    const std::shared_ptr<ShaderRender> keptOne = boxes[0]->getComponent<MeshComponent>().submeshes[0].shader;
     const float before = centreLuminance();
 
     lights.push_back(std::make_unique<Light>(&scene));
@@ -481,7 +482,7 @@ TEST_F(DrawPerfGpu, ASecondLightIsDrawnWhileItsLowShadowVariantIsMissing){
     settle();
     const uint64_t several = boxes[0]->getComponent<MeshComponent>().submeshes[0].shaderProperties;
     ASSERT_EQ(several, oneLight & ~ShaderPool::getSingleLightProperty());
-    const std::shared_ptr<ShaderRender> keptSeveral = ShaderPool::get(ShaderType::MESH, several);
+    const std::shared_ptr<ShaderRender> keptSeveral = boxes[0]->getComponent<MeshComponent>().submeshes[0].shader;
     const float both = centreLuminance();
     ASSERT_GT(both, before + 10.0f);
 
