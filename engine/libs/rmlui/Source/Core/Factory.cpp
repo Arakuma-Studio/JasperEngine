@@ -31,6 +31,7 @@
 #include "DecoratorTiledImage.h"
 #include "DecoratorTiledVertical.h"
 #include "ElementHandle.h"
+#include "ElementReleaseDeferral.h"
 #include "Elements/ElementImage.h"
 #include "Elements/ElementLabel.h"
 #include "Elements/ElementTextSelection.h"
@@ -423,6 +424,8 @@ bool Factory::InstanceElementText(Element* parent, const String& in_text)
 
 bool Factory::InstanceElementStream(Element* parent, Stream* stream)
 {
+	// Fork (FX-OPTIONS): a selected option sends 'change' while it is parsed, whose listeners may destroy the parent.
+	const ElementReleaseDeferral deferral(parent->GetContext());
 	XMLParser parser(parent);
 	parser.Parse(stream);
 	return true;
