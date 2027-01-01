@@ -32,7 +32,7 @@ FRAMES = 240        # drawn after the ready frame
 LOSE_AT = 120       # the device's frame it goes at: before the last one whatever the load took
 NO_DEVICE_MS = 2000
 TIMEOUT = 120
-LOG_LINES = 80      # of a failed case, printed
+LOG_LINES = 80      # of a failed case, printed, and of its crash report
 RECOVERED = "The graphics device was made again"
 GIVEN_UP = "The graphics device was lost 4 times within a minute"
 
@@ -67,6 +67,18 @@ class Run:
         for line in self.log.splitlines():
             if "[removable device]" in line:
                 print(f"   {line}", flush=True)
+
+
+def crash_report(log: str) -> list[str]:
+    """The crash report a game wrote, without its module list; nothing when it did not crash."""
+    found = re.search(r"JASPERENGINE CRASH: .* report=(.+)", log)
+    if not found:
+        return []
+    try:
+        text = (Path(found.group(1).strip()) / "crash.txt").read_text(encoding="utf-8", errors="replace")
+    except OSError as problem:
+        return [f"no crash report to read: {problem}"]
+    return text.split("\nmodules:", 1)[0].splitlines()
 
 
 def check(game: Path) -> list[str]:
@@ -108,7 +120,7 @@ def check(game: Path) -> list[str]:
     for run in failed.values():
         lines = run.log.splitlines()
         print(f"-- the log of {run.name}, its last {min(len(lines), LOG_LINES)} of {len(lines)} lines:")
-        for line in lines[-LOG_LINES:]:
+        for line in lines[-LOG_LINES:] + crash_report(run.log)[:LOG_LINES]:
             print(f"   {line}")
     return problems
 
