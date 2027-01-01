@@ -245,6 +245,7 @@ namespace jasperengine::editor {
         // what Play simulates of the device (Device::setSimulation, applied each frame of Play):
         // the toolbar's Device Tier, platform and thermal state (gameViewSimulation)
         DeviceSimulation getDeviceSimulation() const;
+        std::string getDeviceTierNote() const;   // gameViewTierNote
         // the rows of the Tier menu's two choices, for the Device Preview window's menus too
         void drawDeviceTierChoices();
         void drawDevicePlatformItems();

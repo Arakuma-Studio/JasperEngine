@@ -588,7 +588,7 @@ bool DeviceSettings::fromJson(const std::string& text, DeviceSettings& out, std:
                 if (!at->is_object() || !at->contains(number.first))
                     continue;
                 const json& value = (*at)[number.first];
-                if (!value.is_number_integer() || value.get<int>() < 0 || value.get<int>() > DeviceRules::MAX_MEMORY_MB){
+                if (!value.is_number_integer() || value.get<double>() < 0 || value.get<double>() > DeviceRules::MAX_MEMORY_MB){
                     error = std::string("detection.thresholds.") + number.first + " must be a whole number from 0 to 1048576";
                     return false;
                 }

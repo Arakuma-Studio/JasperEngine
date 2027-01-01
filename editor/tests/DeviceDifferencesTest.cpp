@@ -263,4 +263,50 @@ TEST(GameViewSimulation, AutoTakesTheForcedTierThenThePhones) {
     }
 }
 
+// The project's Device Detection rules give the simulated phone its tier, as on a real one; the answer
+// follows an edit
+TEST(GameViewSimulation, AutoFollowsTheProjectsRules) {
+    const DeviceProfile* iphoneX = findDeviceProfile("iphone_x");
+    const DeviceProfile* pixel = findDeviceProfile("pixel_8");
+    ASSERT_TRUE(iphoneX && pixel);
+    const GameViewSettings automatic;
+    const auto tierOf = [&automatic](const DeviceProfile* device, const DeviceSettings& project) {
+        return gameViewSimulation(automatic, device, project).tier;
+    };
+    const DeviceSettings plain;
+    const std::optional<DeviceTier> pixelsOwn = tierOf(pixel, plain);
+    ASSERT_TRUE(pixelsOwn && *pixelsOwn != DeviceTier::Low);
+    ASSERT_EQ(tierOf(iphoneX, plain), DeviceTier::Medium);
+
+    DeviceSettings ruled;
+    ruled.detection.rules.resize(2);
+    ruled.detection.rules[0].gpu = "mali g715";
+    ruled.detection.rules[0].tier = DeviceTier::Low;
+    ruled.detection.rules[1].platform = DeviceRulePlatform::Apple;
+    ruled.detection.rules[1].tier = DeviceTier::Ultra;
+    EXPECT_EQ(tierOf(pixel, ruled), DeviceTier::Low);
+    EXPECT_EQ(tierOf(iphoneX, ruled), DeviceTier::Ultra);
+    EXPECT_EQ(gameViewTierNote(automatic, pixel, ruled), "");
+    EXPECT_EQ(tierOf(pixel, plain), pixelsOwn) << "the rules removed";
+    EXPECT_EQ(tierOf(iphoneX, plain), DeviceTier::Medium) << "the rules removed";
+
+    // the editor does not know the phone's memory: the rule gives it no tier, and the Game view says so
+    DeviceSettings ranged = ruled;
+    ranged.detection.rules.erase(ranged.detection.rules.begin());
+    ranged.detection.rules.resize(2);
+    ranged.detection.rules[1].memoryToMB = 3800;
+    ranged.detection.rules[1].tier = DeviceTier::Low;
+    EXPECT_EQ(tierOf(pixel, ranged), pixelsOwn);
+    EXPECT_NE(gameViewTierNote(automatic, pixel, ranged).find("rule 2"), std::string::npos) << gameViewTierNote(automatic, pixel, ranged);
+    EXPECT_EQ(gameViewTierNote(automatic, iphoneX, ranged), "") << "the rule before it decides";
+    ranged.detection.rules[1].gpu = "adreno";
+    EXPECT_EQ(gameViewTierNote(automatic, pixel, ranged), "") << "another GPU's rule";
+    ranged.detection.rules[1].gpu.clear();
+    ranged.detection.rules[1].tier = *pixelsOwn;
+    EXPECT_EQ(gameViewTierNote(automatic, pixel, ranged), "") << "the tier it has already";
+    ranged.detection.rules[1].tier = DeviceTier::Low;
+    ranged.forcedTier[(size_t)DevicePlatformGroup::Mobile] = DeviceTier::High;
+    EXPECT_EQ(gameViewTierNote(automatic, pixel, ranged), "") << "the Forced Tier decides";
+}
+
 }

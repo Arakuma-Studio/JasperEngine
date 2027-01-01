@@ -226,6 +226,13 @@ TEST(GpuTier, BadProjectRulesAreSkipped){
     ASSERT_TRUE(DeviceSettings::fromJson(settings.toJson(), back, error)) << error;
     EXPECT_EQ(back, settings);
 
+    // 2^32 + 3072, which an int reads as 3072
+    for (const char* const bad : {"4294970368", "1048577", "-1", "30.5"}){
+        DeviceSettings read;
+        EXPECT_FALSE(DeviceSettings::fromJson(std::string(R"({"detection": {"thresholds": {"mobile_low_mb": )") + bad + "}}}", read, error)) << bad;
+        EXPECT_NE(error.find("1048576"), std::string::npos) << error;
+    }
+
     std::vector<std::string> patterns;
     for (const char* const bad : {"", "a,,b", "\\w", "[]", "[9-0]", "[a_b]", "(tm)"})
         EXPECT_FALSE(DeviceRules::parsePatterns(bad, patterns, error)) << bad;

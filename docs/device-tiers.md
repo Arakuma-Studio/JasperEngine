@@ -86,6 +86,11 @@ that never holds because an earlier rule takes its devices says so. In a game a 
 with one error in the log, and the others apply. **Test** shows the tier a device would get, by name,
 memory and cores, and which rule picks it.
 
+The editor's previews follow the rules too: the Game view's simulated phone with its tier on Auto, and the
+tier Shader Cost measures at. They know a phone by its GPU alone. A rule with a memory or core range holds
+for none of them, and where it could give the phone another tier they say so beside it; **Test** takes
+the numbers.
+
 **Unknown Phone**, **Unknown Web GPU** and **Unknown PC** are the thresholds of a GPU neither a rule
 nor the database knows. Their defaults: on phones Low under 3072 MB, Medium under 6144 MB and when no
 memory is reported, else High; in a browser Low under 4096 MB, else Medium; on computers Medium up to
@@ -212,7 +217,7 @@ The Game view toolbar's **Device** menu: Auto, Low, Medium, High or Ultra, a pla
 macOS, Linux, Android, iOS or Web; Auto is the simulated phone's, else this computer's) and a thermal
 state (This Machine, Nominal, Fair, Serious, Critical). In Play the chosen tier's overrides apply, from
 the table of the platform's family. Auto is what an exported game does there: the project's Forced Tier of
-that family, else the tier the simulated phone detects from its GPU, else none. With no tier too, Play takes the quality the project gives that
+that family, else the tier the simulated phone detects from its GPU (the project's Device Detection rules, then the database), else none. With no tier too, Play takes the quality the project gives that
 platform: shadow tier, Light Mode's Automatic, Atmosphere Quality, Foliage Quality and Distance,
 Terrain Quality, Mobile PBR Tier, HTML UI MSAA's Auto and Realtime 3D Quality (`Device::getQualityPlatform`;
 a game always reads its own platform). It is the platform's quality, not its GPU or speed. The Stats

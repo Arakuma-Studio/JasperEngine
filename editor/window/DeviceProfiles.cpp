@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <map>
 #include <string>
 
 using namespace jasperengine;
@@ -92,19 +91,15 @@ jasperengine::Platform editor::profilePlatform(const DeviceProfile& profile){
     return std::string(profile.platform) == "ios" ? jasperengine::Platform::iOS : jasperengine::Platform::Android;
 }
 
-std::optional<DeviceTier> editor::profileTier(const DeviceProfile& profile){
+std::optional<PhoneTier> editor::profileTier(const DeviceProfile& profile, const DeviceDetectionSettings& detection){
     if (!profile.gpu[0]) return std::nullopt;
-    // the Game view asks several times a frame, and the tier database is long
-    static std::map<std::string, DeviceTier> tiers;
-    if (auto known = tiers.find(profile.id); known != tiers.end()) return known->second;
-    DeviceSpecs specs;
-    specs.gpuName = profile.gpu;
-    specs.platform = (int)profilePlatform(profile);
-    return tiers[profile.id] = Device::detectTier(specs, GpuTierDatabase::builtIn()).tier;
+    return detectPhoneTier(profile.gpu, profilePlatform(profile), detection);
 }
 
-DeviceSimulation editor::gameViewSimulation(const GameViewSettings& settings, const DeviceProfile* device, const DeviceSettings& project){
+static DeviceSimulation resolveGameViewSimulation(const GameViewSettings& settings, const DeviceProfile* device, const DeviceSettings& project,
+                                                  int& unsureRule){
     DeviceSimulation simulation;
+    unsureRule = 0;
     if (settings.devicePlatform >= 0)
         simulation.platform = (jasperengine::Platform)std::clamp(settings.devicePlatform, 0, 5);
     else if (device)
@@ -115,11 +110,27 @@ DeviceSimulation editor::gameViewSimulation(const GameViewSettings& settings, co
         const int platform = (int)(simulation.platform ? *simulation.platform : Engine::getPlatform());
         simulation.tier = project.forcedTier[(size_t)QualityResolver::platformGroupOf(platform)];
         // a phone shown as another platform says nothing about that platform's devices
-        if (!simulation.tier && device && simulation.platform == profilePlatform(*device)) simulation.tier = profileTier(*device);
+        if (!simulation.tier && device && simulation.platform == profilePlatform(*device)) {
+            if (const std::optional<PhoneTier> own = profileTier(*device, project.detection)) {
+                simulation.tier = own->tier;
+                unsureRule = own->unsureRule;
+            }
+        }
     }
     if (settings.deviceThermal >= 0)
         simulation.thermal = (ThermalState)std::clamp(settings.deviceThermal, 0, THERMAL_STATE_COUNT - 1);
     return simulation;
+}
+
+DeviceSimulation editor::gameViewSimulation(const GameViewSettings& settings, const DeviceProfile* device, const DeviceSettings& project){
+    int unsureRule = 0;
+    return resolveGameViewSimulation(settings, device, project, unsureRule);
+}
+
+std::string editor::gameViewTierNote(const GameViewSettings& settings, const DeviceProfile* device, const DeviceSettings& project){
+    int unsureRule = 0;
+    resolveGameViewSimulation(settings, device, project, unsureRule);
+    return unsureRule > 0 ? "The simulated phone's tier is from its GPU alone: " + unsureRuleText(unsureRule) + "." : "";
 }
 
 const DeviceProfile* editor::findDeviceProfile(const std::string& id){
