@@ -110,6 +110,45 @@ async def test_one_undo_per_call(ed: Editor):
     ed.check_eq(await hashes(ed, sid, terrain), after, "and redo gives it again")
 
 
+async def test_an_edit_of_a_duplicate_names_its_own_maps(ed: Editor):
+    """A duplicate's maps are the original's files: an edit moves those it writes to files of the duplicate's, and says so"""
+    await ed.call("tool_groups", enable=["splines"])
+    sid, land = await new_terrain(ed, "Shared")
+    await ed.call("edit_terrain", scene=sid, entity=land, ops=[
+        {"op": "raise", "delta": 3, "shape": CIRCLE}, {"op": "paint_layer", "layer": 1, "shape": CIRCLE}])
+    await ed.call("save_scene", scene=sid)
+    original = await hashes(ed, sid, land)
+
+    async def copy() -> int:
+        made = (await ed.call("duplicate_entities", scene=sid, entities=[land]))["created"][0]
+        return made.get("entity_id", made.get("id")) if isinstance(made, dict) else made
+
+    async def files() -> dict:
+        await ed.call("save_scene", scene=sid)
+        return {path: path.read_bytes() for path in ed.project.rglob("terrain_edit_*.png")}
+
+    async def check(out: dict, maps: set, what: str):
+        moved = {item["map"]: item for item in out.get("own_maps", [])}
+        ed.check_eq(set(moved), maps, f"{what} names the maps it moved: {out.get('own_maps')}")
+        for item in moved.values():
+            ed.check(item["file"] != item["was"] and item["file"] in out["next"] and item["was"] in out["next"], f"{what}: next says it: {out['next']}")
+            ed.check(any(path.as_posix().endswith(item["file"]) for path in await files()), f"{what}: {item['file']} is there")
+        ed.check_eq(await hashes(ed, sid, land), original, f"{what} leaves the original as it was")
+
+    before = await files()
+    target = await copy()
+    ops = [{"op": "raise", "delta": 2, "shape": CIRCLE}, {"op": "paint_layer", "layer": 2, "shape": CIRCLE}]
+    await check(await ed.call("edit_terrain", scene=sid, entity=target, ops=ops), {"height", "blend:0"}, "edit_terrain")
+    again = await ed.call("edit_terrain", scene=sid, entity=target, ops=ops)
+    ed.check("own_maps" not in again, f"its own maps are written in place: {again.get('own_maps')}")
+    await check(await ed.call("generate_terrain", scene=sid, entity=await copy(), preset="rolling_hills", seed=3, apply_to=["height"]),
+                {"height"}, "generate_terrain")
+    road = (await ed.call("edit_spline", scene=sid, create={"name": "Road"}, stroke={"points": [[-20, 6, 0], [20, 6, 0]], "tolerance": 0.25}))["entity"]["id"]
+    await check(await ed.call("build_spline", scene=sid, entity=road, terrain={"terrain": await copy()}, apply_terrain=True), {"height"}, "build_spline")
+    after = await files()
+    ed.check_eq({path: after.get(path) for path in before}, before, "the original's files, byte for byte")
+
+
 async def test_next_names_the_fix(ed: Editor):
     sid, terrain = await new_terrain(ed, "Clipped")
     out = await ed.call("edit_terrain", scene=sid, entity=terrain, ops=[{"op": "set_height", "height": 40}])
