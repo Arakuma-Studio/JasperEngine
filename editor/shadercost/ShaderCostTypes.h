@@ -8,6 +8,7 @@
 // shown as "unknown", and never counts as zero.
 
 #include "json.hpp"
+#include "shadercost/LoopLimits.h"
 
 #include <optional>
 #include <string>
@@ -96,6 +97,9 @@ namespace jasperengine::editor::shadercost {
         std::vector<CostProgram> programs;
         std::vector<CostFlag> flags;
         std::vector<std::string> notes;   // the tool's notes and warnings
+        // Not the tool's: the loops of the build that was measured (ShaderCostService), which toJson and so the cache leave
+        // out. nullopt: nobody read them
+        std::optional<std::vector<ShaderLoop>> loops;
 
         // Longest when every program's longest path is known, else Total
         CostBasis basis() const;
@@ -103,6 +107,8 @@ namespace jasperengine::editor::shadercost {
         // Position, then Varying). nullopt when it is unknown on this basis.
         std::optional<double> cost(CostBasis basis) const;
         std::optional<double> cost() const { return cost(basis()); }
+        // The limiting unit's amount on the shortest path, added over the programs; nullopt when it is unknown
+        std::optional<double> cheapest() const;
         // The limiting unit of the costliest program; nullptr when the cost is unknown
         const HardwareUnit* limitingUnit(CostBasis basis) const;
         const HardwareUnit* limitingUnit() const { return limitingUnit(basis()); }
@@ -111,6 +117,14 @@ namespace jasperengine::editor::shadercost {
         std::optional<bool> flag(const std::string& id) const;
         bool operator==(const ShaderStageCost&) const = default;
     };
+
+    // Whether the cycles are what a pixel or vertex costs at most, because a loop is counted at its maximum
+    enum class CostBound {
+        None,     // no such loop
+        AtMost,   // a value of the scene ends a loop sooner (LoopCount::Uniform, PixelCount)
+        Unknown   // a loop's turns are unknown, or the cycles are all the code (CostBasis::Total)
+    };
+    CostBound costBound(const ShaderStageCost& cost);
 
     // R10: about how many operations a unit's cycles are, where the core's width is known. Derived, not reported by
     // the tool: show it beside the cycles and say so.
@@ -122,7 +136,7 @@ namespace jasperengine::editor::shadercost {
 
     // "1.50 cycles", or "unknown"
     std::string cyclesText(const std::optional<double>& cycles);
-    // "1.50 cycles, limited by special functions (pow, sqrt, sin...)"
+    // "1.50 cycles, limited by special functions (pow, sqrt, sin...)", "at most 64.00 cycles, ..." with CostBound::AtMost
     std::string costText(const ShaderStageCost& cost);
 
     enum class CostErrorKind {

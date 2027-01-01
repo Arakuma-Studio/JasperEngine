@@ -15,8 +15,10 @@
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
+#include <filesystem>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <set>
 
 // manifest lines of the library shaders (engine/shaderlib/library), always embedded
@@ -415,6 +417,8 @@ namespace {
         // a game's assets directory, project-relative (setForkAssetsDir)
         std::string forkAssetsDir;
         std::map<std::string, std::shared_ptr<const ShaderManifest>> drawn; // setDrawnFork
+        // a game's answers (setCookedVertexStages); without them the sources give it
+        std::optional<std::map<std::string, ForkVertexStage>> cookedVertexStages;
     };
 
     thread_local int drawnScopes = 0;
@@ -1917,49 +1921,85 @@ bool ShaderManifest::hasManifestLines(const std::string& source){
     return manifest.present;
 }
 
+// the source as EngineVertexSources.gen.inc's hashes take it: a project checked out on Windows has other line ends
+static std::string normalizedShaderSource(const std::string& source){
+    std::string out;
+    out.reserve(source.size());
+    for (size_t i = source.compare(0, 3, "\xEF\xBB\xBF") == 0 ? 3 : 0; i < source.size(); i++){
+        if (source[i] != '\r' || i + 1 >= source.size() || source[i + 1] != '\n')
+            out += source[i];
+    }
+    return out;
+}
+
+// whether a file is one of the engine's versions of mesh.vert or of one of its includes
+static bool isEngineVertexSource(const std::string& key, const std::string& source){
+    static const struct { const char* key; uint64_t hash; } versions[] = {
+        #include "EngineVertexSources.gen.inc"
+    };
+    const std::string text = normalizedShaderSource(source);
+    // (today's, though the list is older than its last change)
+    if (const auto engine = ShaderVariantCompiler::getLibrarySources().find(key);
+            engine != ShaderVariantCompiler::getLibrarySources().end() && normalizedShaderSource(engine->second) == text)
+        return true;
+    const uint64_t hash = ShaderVariantCompiler::hash(text);
+    for (const auto& version : versions){
+        if (version.hash == hash && key == version.key)
+            return true;
+    }
+    return false;
+}
+
+// the source with a blank for each comment, line by line as it was
+static std::string withoutComments(const std::string& source){
+    std::string code;
+    code.reserve(source.size());
+    for (size_t i = 0; i < source.size();){
+        if (source.compare(i, 2, "//") == 0){
+            i = std::min(source.find('\n', i), source.size());
+        }else if (source.compare(i, 2, "/*") == 0){
+            const size_t end = source.find("*/", i + 2);
+            const size_t next = end == std::string::npos ? source.size() : end + 2;
+            code += ' ';
+            code.append((size_t)std::count(source.begin() + i, source.begin() + next, '\n'), '\n');
+            i = next;
+        }else{
+            code += source[i++];
+        }
+    }
+    return code;
+}
+
+// whether the code at a place is the name, and not the start of a longer one
+static bool isNameAt(const std::string& code, size_t at, const std::string& name){
+    const auto inName = [](char c){ return std::isalnum((unsigned char)c) || c == '_'; };
+    const size_t after = at + name.size();
+    return code.compare(at, name.size(), name) == 0 && (after == code.size() || !inName(code[after])) && (at == 0 || !inName(code[at - 1]));
+}
+
 // a line "#define <name>" of the source, outside comments
 static bool definesName(const std::string& source, const std::string& name){
-    bool inBlockComment = false;
-    size_t lineStart = 0;
-    while (lineStart <= source.size()){
-        size_t lineEnd = source.find('\n', lineStart);
-        if (lineEnd == std::string::npos)
-            lineEnd = source.size();
-        // the line without its comments
-        std::string code;
-        for (size_t i = lineStart; i < lineEnd; i++){
-            if (inBlockComment){
-                if (source.compare(i, 2, "*/") == 0){
-                    inBlockComment = false;
-                    i++;
-                }
-                continue;
-            }
-            if (source.compare(i, 2, "//") == 0)
-                break;
-            if (source.compare(i, 2, "/*") == 0){
-                inBlockComment = true;
-                i++;
-                code += ' ';
-                continue;
-            }
-            code += source[i];
-        }
-        // "#", "define", the name and then nothing of a longer name
-        size_t at = code.find_first_not_of(" \t\r");
-        if (at != std::string::npos && code[at] == '#'){
-            at = code.find_first_not_of(" \t", at + 1);
-            if (at != std::string::npos && code.compare(at, 6, "define") == 0){
-                const size_t afterDefine = at + 6;
-                at = code.find_first_not_of(" \t", afterDefine);
-                if (at != std::string::npos && at > afterDefine && code.compare(at, name.size(), name) == 0){
-                    const size_t after = at + name.size();
-                    if (after == code.size() || !(std::isalnum((unsigned char)code[after]) || code[after] == '_'))
-                        return true;
-                }
-            }
-        }
-        lineStart = lineEnd + 1;
+    const std::string code = withoutComments(source);
+    for (size_t line = 0; line < code.size(); line = std::min(code.find('\n', line), code.size() - 1) + 1){
+        size_t at = code.find_first_not_of(" \t\r", line);
+        if (at == std::string::npos || code[at] != '#')
+            continue;
+        at = code.find_first_not_of(" \t", at + 1);
+        if (at == std::string::npos || !isNameAt(code, at, "define"))
+            continue;
+        at = code.find_first_not_of(" \t", at + 6);
+        if (at != std::string::npos && isNameAt(code, at, name))
+            return true;
+    }
+    return false;
+}
+
+// whether the source's code has the name, outside comments
+static bool usesName(const std::string& source, const std::string& name){
+    const std::string code = withoutComments(source);
+    for (size_t at = code.find(name); at != std::string::npos; at = code.find(name, at + 1)){
+        if (isNameAt(code, at, name))
+            return true;
     }
     return false;
 }
@@ -2343,8 +2383,9 @@ bool ShaderLibraryValues::isFeatureEnabled(const std::vector<std::string>& featu
 
 namespace {
 
-    // false when the fork's fragment file does not read
-    bool parseFork(const std::string& base, const ShaderManifests::SourceReader& read, ShaderManifest& manifest){
+    // false when the fork's fragment file does not read. `cooked`: a game's vertex stages (setCookedVertexStages)
+    bool parseFork(const std::string& base, const ShaderManifests::SourceReader& read, ShaderManifest& manifest,
+                   const std::map<std::string, ForkVertexStage>* cooked = nullptr){
         std::string vertFile, fragFile, content;
         ShaderVariantCompiler::getCustomShaderPaths(base, vertFile, fragFile);
         if (!read(fragFile, content))
@@ -2352,10 +2393,19 @@ namespace {
         manifest.parse(content, fragFile);
         manifest.litStochasticParams = ShaderManifest::definesLitStochasticParams(content);
         manifest.litDirectionalVariant = ShaderManifest::definesLitDirectionalVariant(content);
+        const std::string fragment = content;
         if (read(vertFile, content)){
             manifest.parse(content, vertFile);
             if (manifest.present)
                 manifest.checkVertexHooks(content, vertFile);
+            if (cooked){
+                if (auto stage = cooked->find(base); stage != cooked->end())
+                    manifest.vertexStage = stage->second;
+            }else if (manifest.present){
+                manifest.vertexStage.reason = base + " has shader properties of its own, and with them a vertex stage that may move the vertices";
+            }else{
+                manifest.vertexStage = ShaderManifests::findVertexStage(vertFile, content, fragment, read);
+            }
         }
         if (manifest.present)
             manifest.checkComplete(fragFile, false);
@@ -2400,7 +2450,7 @@ std::shared_ptr<const ShaderManifest> ShaderManifests::get(const std::string& re
     }else{
         found = parseFork(base, [&c](const std::string& path, std::string& content){
             return readFork(c.forkReader, c.forkAssetsDir, path, content);
-        }, *manifest);
+        }, *manifest, c.cookedVertexStages ? &*c.cookedVertexStages : nullptr);
     }
 
     if (!found){
@@ -2456,6 +2506,67 @@ ShaderManifests::DrawnScope::DrawnScope(){
 
 ShaderManifests::DrawnScope::~DrawnScope(){
     --drawnScopes;
+}
+
+void ShaderManifests::setCookedVertexStages(std::optional<std::map<std::string, ForkVertexStage>> stages){
+    ManifestCache& c = cache();
+    std::lock_guard<std::mutex> lock(c.mutex);
+    c.cookedVertexStages = std::move(stages);
+    forgetForkManifests(c);
+}
+
+ForkVertexStage ShaderManifests::findVertexStage(const std::string& vertFile, const std::string& vertex, const std::string& fragment,
+                                                 const SourceReader& read){
+    ForkVertexStage stage;
+    if (!isEngineVertexSource("mesh.vert", vertex)){
+        stage.reason = vertFile + " is not the engine's vertex shader";
+        return stage;
+    }
+    // the includes as ShaderVariantCompiler::resolveCustomShaderSources finds them: beside the fork, in
+    // the project, in the engine
+    const std::string root = std::filesystem::path(vertFile).parent_path().generic_string();
+    const auto& library = ShaderVariantCompiler::getLibrarySources();
+    std::set<std::string> visited;
+    // what the engine of today reads differently from an earlier one's copy
+    bool todaysObjectBlock = false;
+    bool todaysFade = false;
+    std::vector<std::string> pending = {vertex};
+    while (!pending.empty()){
+        const std::string source = std::move(pending.back());
+        pending.pop_back();
+        for (const std::string& key : ShaderVariantCompiler::getIncludeKeys(source)){
+            if (!visited.insert(key).second)
+                continue;
+            const auto engine = library.find(key);
+            std::string file = root.empty() ? key : root + "/" + key;
+            std::string content;
+            bool own = false;
+            if (ShaderVariantCompiler::isSafeRelativePath(key)){
+                own = read(file, content);
+                if (!own && file != key){
+                    file = key;
+                    own = read(file, content);
+                }
+            }
+            if (own ? !isEngineVertexSource(key, content) : engine == library.end()){
+                stage.reason = own ? file + ", which the vertex shader includes, is not the engine's" : vertFile + " includes " + key + ", which is missing";
+                return stage;
+            }
+            const bool todays = engine != library.end() && (!own || normalizedShaderSource(content) == normalizedShaderSource(engine->second));
+            todaysObjectBlock = todaysObjectBlock || (todays && key == "includes/object_params.glsl");
+            todaysFade = todaysFade || (todays && key == "includes/lod_fade.glsl");
+            pending.push_back(own ? std::move(content) : engine->second);
+        }
+    }
+    stage.engine = true;
+    // a version from before the include declares the block itself, which a batch has no values for
+    stage.instancing = todaysObjectBlock;
+    // the fragment stage drops the other level's pixels: without its part both levels would draw
+    const std::vector<std::string> fragmentIncludes = ShaderVariantCompiler::getIncludeKeys(fragment);
+    stage.lodFade = todaysObjectBlock && todaysFade && vertex.find("objectLodFade()") != std::string::npos &&
+        std::find(fragmentIncludes.begin(), fragmentIncludes.end(), "includes/lod_fade.glsl") != fragmentIncludes.end() &&
+        usesName(fragment, "LOD_FADE_CLIP");
+    return stage;
 }
 
 bool ShaderManifests::readForkFile(const std::string& path, std::string& content){

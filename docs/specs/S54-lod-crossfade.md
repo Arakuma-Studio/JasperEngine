@@ -245,11 +245,16 @@ would expect, the safest default and the best UX").
   `SimplifyRegularize` for skinned meshes. `kMeshLodRecipe` is 3. `MeshLodSource` now names its
   attributes (`normals`, `uvs`, `skinWeights`) instead of one packed array, which is what caused
   bug 2: S53's cook fills those fields.
-- **Who gets levels.** 3D triangle meshes of the built-in Mesh or Lit shader and depth program.
-  Sprites, tilemaps and polygons (pixel-exact 2D), terrains (CDLOD) and meshes drawn with a fork or
-  library shader keep LOD 0: a custom vertex stage can move the vertices (library water, wind,
+- **Who gets levels.** 3D triangle meshes of the built-in Mesh or Lit shader and depth program, or
+  of a fork whose vertex stage is still the engine's: its `.vert` and every include of it the project
+  copied are, by hash, versions the engine has had (`ShaderManifests::findVertexStage`,
+  `EngineVertexSources.gen.inc`; #1901). Sprites, tilemaps and polygons (pixel-exact 2D), terrains
+  (CDLOD) and meshes drawn with another fork, one with shader properties, or a library shader keep
+  LOD 0: a custom vertex stage can move the vertices (library water, wind,
   outlines), so a geometric error says nothing there; with LOD on by default a flat water plane
-  would otherwise draw two triangles.
+  would otherwise draw two triangles. A fork fades between its levels when its fragment stage has
+  `LOD_FADE_CLIP()`; else it snaps. A game does not ship a fork's includes, so its export writes the
+  answer (`engineVertexForks` in `game.json`; a game without it draws forks at LOD 0).
 - **Fade value and lanes (C3).** A draw's fade is `-k/64` for the level faded from and
   `(64-k)/64` for the level faded to (negative fades out, positive fades in; the magnitude is the
   share of pixels it keeps). It travels in lanes no other reader uses, so the fade variant has its
