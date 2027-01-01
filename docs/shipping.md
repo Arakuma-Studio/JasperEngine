@@ -138,6 +138,8 @@ something missing.
   by the command line, and in MCP's `warnings[]`, each with a code: what the build leaves out
   (`W-MODULE-SWITCHED-OFF`, `W-DATA-ASSET`, `W-LINKED-FOLDER`), ships as it is (`W-ASSET-UNCOOKED`,
   `W-FONT-UNDECODED`) or could not check (`W-NOT-CHECKED`) is there, not only in the Console.
+- **A texture that wraps with Clamp to Border** gets a note in a web, Android or iOS build, with the GameObjects
+  that use it: browsers, Android and older iPhones draw it as Clamp to Edge.
 - **A scene that cannot be read** (a damaged or deleted file) is left out with `W-SCENE-UNREADABLE`, which names
   its file and, when it was the start scene, the scene the game starts with instead. This is what a project
   opened with that scene in its list does, as a build from the command line. When the file was damaged or
@@ -146,9 +148,10 @@ something missing.
 **D3D11 shaders** ship as bytecode when the build runs on Windows (the game skips compiling them);
 a Windows build made on Linux or macOS ships their HLSL source and warns `W-D3D11-SOURCE`. The first
 start on each PC then compiles them, on several threads while the game runs: what uses them appears
-as they are ready, which can take a minute or more in a scene with lights and shadows. A loading
-scene that waits for them covers it (`docs/rendering/async-shaders.md`). Later starts load the
-result from the game's compiled-shader cache.
+as they are ready, which can take a minute or more in a scene with lights and shadows. A plain
+progress bar shows meanwhile (Project Settings > Player > Shader Loading Bar), or the game's loading
+scene (`docs/rendering/async-shaders.md`). Later starts load the result from the game's
+compiled-shader cache.
 
 ## Building an exported source project
 

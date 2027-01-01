@@ -1803,6 +1803,13 @@ void Scene::notifyPickStructure(Signature components){
     }
 }
 
+void Scene::notifyPickRemoved(Entity entity, Signature components){
+    notifyPickStructure(components);
+    if (pickBvh && components.test(getComponentId<MeshComponent>())){
+        pickBvh->dropMesh(entity);
+    }
+}
+
 void Scene::notifyPickDirty(Entity entity){
     if (pickBvh){
         pickBvh->markDirty(entity);

@@ -604,7 +604,7 @@ ResourceResult sceneViewResource(const std::string& uri, const std::map<std::str
     const PickCacheStats cache = PickCache::get().stats();
     Json data = {{"scene", McpRefs::sceneJson(project, *sp)}, {"camera", w3::sceneViewCameraJson(sp)}, {"layout", layoutJson(*sp, view)},
                  {"bookmarks", bookmarksJson(*sp, view)}, {"measures", measures}, {"filters", filterJson(project, *sp)},
-                 {"bvh_cache", {{"built", cache.built}, {"pending", cache.pending}, {"bytes", cache.bytes},
+                 {"bvh_cache", {{"built", cache.built}, {"pending", cache.pending}, {"unused", cache.unused}, {"bytes", cache.bytes},
                                 {"build_ms_total", cache.buildMsTotal}, {"disk_loads", cache.diskLoads}, {"inline_waits", cache.inlineWaits}}}};
     // a click waiting for a mesh's BVH (R33): the status bar's text, null when none
     const std::string waiting = view.pendingStatus(sp->id);

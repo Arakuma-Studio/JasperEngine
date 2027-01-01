@@ -192,6 +192,7 @@ void PickCache::release(const EntryPtr& entry){
         entry->users--;
         if (entry->users == 0){
             entry->released = std::chrono::steady_clock::now();
+            hasUnused.store(true, std::memory_order_relaxed);
         }
     }
 }
@@ -224,21 +225,59 @@ const MeshBvh* PickCache::wait(const EntryPtr& entry){
 
 void PickCache::collectLocked(std::chrono::steady_clock::time_point now){
     const auto keep = std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(DROP_AFTER_SECONDS));
+    bool unusedLeft = false;
     for (auto it = entries.begin(); it != entries.end();){
         const Entry& entry = *it->second;
         // a pending build stays until it finished, so its job never builds for nobody twice
         if (entry.users == 0 && entry.ready.load(std::memory_order_acquire) && now - entry.released > keep){
             it = entries.erase(it);
         }else{
+            unusedLeft = unusedLeft || entry.users == 0;
             ++it;
         }
     }
+    hasUnused.store(unusedLeft, std::memory_order_relaxed);
 }
 
 void PickCache::collect(std::chrono::steady_clock::time_point now){
     std::lock_guard<std::mutex> lock(mutex);
     lastCollect = now;
     collectLocked(now);
+}
+
+void PickCache::collectDue(std::chrono::steady_clock::time_point now){
+    if (!hasUnused.load(std::memory_order_relaxed)){
+        return;
+    }
+    std::lock_guard<std::mutex> lock(mutex);
+    if (now - lastCollect >= std::chrono::seconds(1)){
+        lastCollect = now;
+        collectLocked(now);
+    }
+}
+
+void PickCache::clearUnused(){
+    std::vector<EntryPtr> pending;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (auto it = entries.begin(); it != entries.end();){
+            if (it->second->users > 0){
+                ++it;
+                continue;
+            }
+            if (it->second->task && !it->second->task.isReady()){
+                pending.push_back(it->second);
+            }
+            it = entries.erase(it);
+        }
+        hasUnused.store(false, std::memory_order_relaxed);
+        // a cache emptied on purpose starts collectDue's once-a-second limit again. It matters to a
+        // simulated clock (the tests): in an editor or a game the clock only runs forward
+        lastCollect = {};
+    }
+    for (const EntryPtr& entry : pending){
+        entry->task.cancel();
+    }
 }
 
 void PickCache::clear(){
@@ -263,6 +302,7 @@ PickCacheStats PickCache::stats() const{
     std::lock_guard<std::mutex> lock(mutex);
     result.entries = entries.size();
     for (const auto& entry : entries){
+        if (entry.second->users == 0) result.unused++;
         if (entry.second->ready.load(std::memory_order_acquire)){
             result.built++;
             result.bytes += entry.second->bytes;

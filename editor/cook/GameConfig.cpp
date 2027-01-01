@@ -78,6 +78,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.vsync = settings.settings().isVSyncEnabled();
     game.storageId = toIdentifier(game.name);
     game.userDataId = Exporter::desktopDataIdentifier(settings, project.getName());
+    game.saveLocation = settings.settings().getSaveGameSettings().locationName();
     game.canvasWidth = settings.settings().getCanvasWidth();
     game.canvasHeight = settings.settings().getCanvasHeight();
     game.scaling = settings.settings().getScalingMode();
@@ -92,6 +93,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.loadingDelay = loading.delay;
     game.loadingTimeout = loading.timeout;
     game.asyncLoading = loading.asyncLoading;
+    game.shaderLoadingBar = loading.shaderBar;
     game.particleWorldBudget = settings.settings().getParticleWorldBudget();
     game.maxDecals = settings.settings().getMaxDecals();
     const ThreadingProjectSettings& threading = settings.settings().getThreadingSettings();
