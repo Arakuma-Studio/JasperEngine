@@ -192,7 +192,8 @@ TEST_F(QualityPlatformGpu, ShadowsDrawAtTheSimulatedPlatformsTier){
     Engine::removeScene(&scene);
 }
 
-// What Shader Cost lists for a phone while the computer draws: the variants that phone's tier loads
+// What Shader Cost lists for a phone while the computer draws: the variants that phone's tier loads.
+// Capsule shadows are not in it: no tier decides them, so they are the same on every one.
 TEST_F(QualityPlatformGpu, ATiersVariantsAreKnownBeforeItDraws){
     JASPER_REQUIRE_GPU();
     GpuEnvironment::resetView();
@@ -222,6 +223,9 @@ TEST_F(QualityPlatformGpu, ATiersVariantsAreKnownBeforeItDraws){
     fog.volumetric = true;
     scene.addComponent<FogComponent>(scene.createEntity(), fog);
     scene.setSSAOEnabled(true);
+    PostProcessingSettings post = scene.getPostProcessing();
+    post.vignetteEnabled = true;   // in the objects' shaders, but in the uber pass where a tier scales the image
+    scene.setPostProcessing(post);
     ShadowTiers::setPlatformTier((int)Platform::Android, ShadowTier::HIGH);
     Engine::setScene(&scene);
 
