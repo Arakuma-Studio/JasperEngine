@@ -186,19 +186,25 @@ async def test_a_hidden_second_view_keeps_no_shadow_maps(ed: Editor):
             await ed.call("wait", frames=2)
         ed.fail(f"{what}: {maps}")
 
-    # the Scene view first: until it has a size, the Game view draws the Engine's frame and its maps
-    await ed.call("focus_window", window="scene")
+    # the panel the Game view shares its dock with hides it, the other one leaves it in sight
+    game = (await ed.call("focus_window", window="game"))["rect"]
+    rects = {w: (await ed.call("focus_window", window=w))["rect"] for w in ("console", "scene")}
+    hiding = [w for w, rect in rects.items() if rect == game]
+    ed.check(len(hiding) == 1, f"the Game view at {game} shares one dock: {rects}")
+    beside = next(w for w in rects if w != hiding[0])
+
+    # the Scene view is drawn once first: until it has a size, the Game view draws the Engine's frame and its maps
+    await ed.call("focus_window", window=hiding[0])
     await ed.screenshot("scene")
-    await until(0, "only the Scene view is in sight")
+    await until(0, "the Game view is not in sight")
     await ed.call("focus_window", window="game")
     await until(1, "the Game view has shadow maps of its own")
     before = await ed.screenshot("game")
-    # the Console is docked below: the Game view stays in sight
-    await ed.call("focus_window", window="console")
+    await ed.call("focus_window", window=beside)
     await ed.call("wait", frames=10)
     await until(1, "in sight it keeps them")
-    await ed.call("focus_window", window="scene")
-    await until(0, "behind the Scene view's tab it has none")
+    await ed.call("focus_window", window=hiding[0])
+    await until(0, "behind another tab it has none")
     await ed.call("focus_window", window="game")
     await until(1, "shown again, it has them again")
     after = await ed.screenshot("game")
@@ -206,15 +212,17 @@ async def test_a_hidden_second_view_keeps_no_shadow_maps(ed: Editor):
 
     await ed.call("play", action="start", scene=scene, wait=True)
     try:
-        await until(0, "the game's frame is the Engine's own")
         await ed.call("focus_window", window="scene")
         await until(1, "in Play the Scene view has maps of its own")
-        await ed.call("focus_window", window="game")
-        await until(0, "behind the Game view's tab it has none")
+        await ed.call("configure_game_view", maximize_on_play=True)
+        await until(0, "under the maximized Game view it has none")
+        await ed.call("configure_game_view", maximize_on_play=False)
         await ed.call("focus_window", window="scene")
         await until(1, "shown again, it has them again")
     finally:
+        await ed.call("configure_game_view", maximize_on_play=False)
         await ed.call("play", action="stop")
+    await ed.call("focus_window", window=hiding[0])
     await until(0, "after Stop the Scene view draws the Engine's frame")
 
 
