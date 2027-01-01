@@ -24,9 +24,10 @@ void jasperengine::test::MainQueueCheck::OnTestEnd(const ::testing::TestInfo&){
     const size_t left = jobs::mainQueueSize();
     if (left == 0)
         return;
-    jobs::drainMainQueue();
-    // (OnTestEnd runs before googletest stops counting results as this test's)
+    // (OnTestEnd runs before googletest stops counting results as this test's) Before the drain: a callback
+    // that captured the fixture, which is gone now, may crash, and this message is printed by then
     ADD_FAILURE() << "the test ends with " << left << " callback(s) of jobs::postToMain that no drain ran ("
                   << mainQueueAtTestStart() << " of them from a job that an earlier test left running): wait for the work that posts them, "
                      "then call jobs::drainMainQueue()";
+    jobs::drainMainQueue();
 }

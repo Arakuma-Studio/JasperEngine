@@ -937,7 +937,8 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
   engine's Lua stack than it started with fails, with their types; the next test starts from the old
   height. Pop what a C++ helper of the test pushed, also on its early returns.
 - `MainQueueCheck` (installed by `TestMain.cpp`): a test that ends with callbacks of `jobs::postToMain`
-  that no drain ran fails; the check runs them, so the next test's drain does not. Wait for the work that
+  that no drain ran fails; the check then runs them, so the next test's drain does not. The fixture is gone
+  by then: a crash right after this failure is a callback that used it. Wait for the work that
   posts them (a SaveGame `flush()` waits for the write, not for its callback), then call
   `jobs::drainMainQueue()`.
 - `CrashStack` (installed by `TestMain.cpp`, Linux): a fatal signal (SIGSEGV, SIGBUS, SIGILL, SIGFPE,
