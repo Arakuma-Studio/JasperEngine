@@ -65,6 +65,11 @@ namespace jasperengine::htmlui {
 
         // the device's support for a format (render, and blend for additive passes)
         static bool supports(EffectStateFormat format, bool blend);
+        // The format a state is kept in here: its own, else the half-float one of the same channels in
+        // place of a 32-bit one (OpenGL ES 3 and WebGL2 may render to 16-bit floats only); false: none
+        static bool formatFor(EffectStateFormat wanted, bool blend, EffectStateFormat& format);
+        // the first state of an effect no format of this device can hold (-1: every state has one)
+        static int unsupportedState(const EffectManifest& manifest);
         // tests: formats reported unsupported (bit = (int)EffectStateFormat)
         static void setUnsupportedFormatsForTesting(uint32_t mask);
 

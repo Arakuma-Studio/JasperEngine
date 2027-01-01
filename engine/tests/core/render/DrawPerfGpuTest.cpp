@@ -7,7 +7,7 @@
 // and sorted by distance band and render state, a rigid mesh's bounds ignore a bone palette it
 // holds, the swapchain's pipelines are not made while the frame draws into an engine framebuffer,
 // and a scene lit by directional lights alone draws the built-in Lit's 'Dlo' variant (the same
-// image). Only engine API older than these changes is used: every test here fails without them.
+// image), a fork of today's Lit too. Every test here fails without these changes.
 // glcore and Vulkan.
 
 #include "Engine.h"
@@ -22,6 +22,8 @@
 #include "render/LightingTiers.h"
 #include "pool/ShaderPool.h"
 #include "render/SystemRender.h"
+#include "shader/ShaderManifest.h"
+#include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
 
 #include "GpuEnvironment.h"
@@ -334,6 +336,57 @@ TEST_F(DrawPerfGpu, ArrivingPointLightIsDrawnByDirectionalOnlyMeshes){
     EXPECT_GT(arriving, before + 10.0f) << "the arriving point light was not drawn";
     EXPECT_GT(settled, before + 10.0f);
     LightingTiers::setLightMode(LightMode::AUTOMATIC);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // shaders/litFork: today's Lit, as fork_shader copies it
+    bool readLitFork(const std::string& path, std::string& content){
+        const auto& sources = ShaderVariantCompiler::getLibrarySources();
+        const auto source = path.rfind("shaders/litFork.", 0) == 0 ? sources.find("mesh" + path.substr(path.rfind('.'))) : sources.end();
+        if (source == sources.end())
+            return false;
+        content = source->second;
+        return true;
+    }
+
+}
+
+// an unmodified fork of Lit draws 'Dlo' under a sun, and a point light added at run time, as the
+// built-in Lit does
+TEST_F(DrawPerfGpu, AForkOfLitDrawsDirectionalOnlyAndAnArrivingPointLight){
+    JASPER_REQUIRE_GPU();
+    LightingTiers::setLightMode(LightMode::PER_OBJECT);
+    ShaderManifests::setForkReader(readLitFork);
+    ShaderManifests::clearForks();
+    sun(true).setIntensity(0.4f);
+    for (int i = 0; i < 4; i++)
+        box(-1.8f + 1.2f * (float)i, -0.3f + 0.2f * (float)i, 26.0f - 0.5f * (float)i, true).setScale(1.5f);
+    const auto draw = [&](const std::string& shader, bool directionalOnly){
+        for (const auto& made : boxes)
+            made->setCustomShader(shader);
+        settle();
+        const uint64_t properties = boxes[0]->getComponent<MeshComponent>().submeshes[0].shaderProperties;
+        EXPECT_EQ((properties & DRAW_PERF_DIRECTIONAL_ONLY_BIT) != 0, directionalOnly) << "'" << shader << "'";
+        return readDrawPerfTarget();
+    };
+    const std::vector<uint8_t> builtinSun = draw("", true);
+    EXPECT_EQ(differingBytes(builtinSun, draw("shaders/litFork", true)), 0u) << "the fork draws another image under the sun";
+
+    // the point light arrives while the fork draws 'Dlo'
+    lights.push_back(std::make_unique<Light>(&scene));
+    Light& bulb = *lights.back();
+    bulb.setType(LightType::POINT);
+    bulb.setPosition(0.0f, 1.0f, 28.0f);
+    bulb.setRange(20.0f);
+    bulb.setIntensity(20.0f);
+    settle();
+    const std::vector<uint8_t> forkBulb = draw("shaders/litFork", false);
+    EXPECT_GT(differingBytes(builtinSun, forkBulb), 1000u) << "the arriving point light was not drawn";
+    EXPECT_EQ(differingBytes(forkBulb, draw("", false)), 0u) << "the fork draws the point light another way";
+    ShaderManifests::setForkReader(nullptr);
+    ShaderManifests::clearForks();
     EXPECT_NO_ENGINE_ERRORS();
 }
 

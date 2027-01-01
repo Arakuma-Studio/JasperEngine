@@ -564,22 +564,28 @@ async def test_build_project_bundle(ed: Editor):
 
 
 async def test_run_build_places_bundles(ed: Editor):
-    """R44: run_build bundles copies .jbundle files into the run's data://bundles/ (a prebuilt player's: its working
-    directory, the build's folder) and names that folder, in place of what an earlier run left; a game build names its
-    protection level (R44, R58)"""
+    """R44: run_build bundles copies .jbundle files into the run's data://bundles/ and names that folder, in place of
+    what an earlier run left: the user folder of a new project's game, and of one that has not chosen a Save Location
+    the build's folder; a game build names its protection level (R44, R58)"""
     await bundle_setup(ed)
     out = ed.scratch.root / "bundles-player"
     built = await build(ed, out)
     ed.check_eq(built.get("protection"), "none", "Protect Content is off")
     first = ed.scratch.root / "bonus-linux.jbundle"
     first.write_bytes(b"not a real bundle: the run only needs the file in place")
-    r = await ed.call("run_build", path=str(out), bundles=[str(first)], seconds=2)
-    ed.check_eq(r.get("bundles"), [(out / "bundles" / "bonus-linux.jbundle").as_posix()])
-    ed.check_eq(r.get("bundles_folder"), (out / "bundles").as_posix(), "the result names the folder the player reads")
-    ed.check_eq((out / "bundles" / "bonus-linux.jbundle").read_bytes(), first.read_bytes())
-    r = await ed.call("run_build", path=str(out), bundles=[], seconds=2)
-    ed.check_eq(r.get("bundles"), [])
-    ed.check_eq(sorted(p.name for p in (out / "bundles").iterdir()), [], "the earlier run's file is gone")
+    user_data = json.loads((out / "game.json").read_text())["userData"]
+    ed.check_eq(user_data.get("location"), "user", "a new project's")
+    share = Path(os.environ.get("XDG_DATA_HOME") or ed.scratch.home / ".local" / "share")
+    for bundles in (share / user_data["id"] / "bundles", out / "bundles"):
+        r = await ed.call("run_build", path=str(out), bundles=[str(first)], seconds=2)
+        ed.check_eq(r.get("bundles"), [(bundles / "bonus-linux.jbundle").as_posix()])
+        ed.check_eq(r.get("bundles_folder"), bundles.as_posix(), "the result names the folder the player reads")
+        ed.check_eq((bundles / "bonus-linux.jbundle").read_bytes(), first.read_bytes())
+        r = await ed.call("run_build", path=str(out), bundles=[], seconds=2)
+        ed.check_eq(r.get("bundles"), [])
+        ed.check_eq(sorted(p.name for p in bundles.iterdir()), [], "the earlier run's file is gone")
+        # the same build, as a project's that has not chosen (a name of the same length: the player checks the size)
+        (out / "game.json").write_text((out / "game.json").read_text().replace('"location"', '"notknown"'))
     (ed.scratch.root / "notes.txt").write_text("x")
     await ed.check_error("run_build", path=str(out), bundles=[str(ed.scratch.root / "notes.txt")], contains="is not a .jbundle file")
     await ed.check_error("run_build", device="auto", bundles=[str(first)], contains="drop device")

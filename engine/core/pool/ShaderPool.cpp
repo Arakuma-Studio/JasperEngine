@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <algorithm>
+#include <string_view>
 #include <vector>
 #include <string>
 #include <mutex>
@@ -639,8 +640,18 @@ std::string ShaderPool::getMissingShadersDisplayList() {
 }
 
 
-std::string ShaderPool::getShaderName(const std::string& shaderStr){
-    return shaderStr + "_" + getShaderLangStr();
+namespace {
+    // The points shaders that draw quads: no shader type's name, so no name an older player asks for
+    constexpr std::string_view POINTS_NAME = "points";
+    constexpr std::string_view POINT_QUADS_FILE = "pointquads";
+
+    bool startsWithToken(const std::string& name, std::string_view token){
+        return name.compare(0, token.size(), token) == 0 && (name.size() == token.size() || name[token.size()] == '_');
+    }
+}
+
+std::string ShaderPool::getShaderFileStr(const std::string& shaderStr){
+    return startsWithToken(shaderStr, POINTS_NAME) ? std::string(POINT_QUADS_FILE) + shaderStr.substr(POINTS_NAME.size()) : shaderStr;
 }
 
 std::string ShaderPool::getShaderTypeName(ShaderType shaderType, bool lowerCase){
@@ -1045,8 +1056,8 @@ std::string ShaderPool::getShaderPropertyName(ShaderType shaderType, int bit, bo
             // shader requiring waterexclusion / waterwake in a scene with Water Excluders / Wakes
             case 42: return shortName ? "Wex" : "Water Exclusion";
             case 43: return shortName ? "Wwk" : "Water Wake";
-            // every light of the scene directional (getDirectionalOnlyProperty): the built-in Lit
-            // without the point and spot paths and their resources
+            // every light of the scene directional (getDirectionalOnlyProperty): the built-in Lit,
+            // or a fork that takes it, without the point and spot paths and their resources
             case 44: return shortName ? "Dlo" : "Directional Lights Only";
             // the pixel-snap rule on the vertices (S41, PIXEL_SNAP: includes/pixel_snap.glsl)
             case 45: return shortName ? "Pxs" : "Pixel Snap";
@@ -1624,11 +1635,17 @@ bool ShaderPool::loadPrecompiledShader(ShaderKey shaderKey, const std::string& s
     // already selected the forked source; the embedded key only checks type+props.
     const ShaderKey storageKey = getStorageKey(shaderKey);
 
-    const std::string base64Shd = getBase64Shader(getShaderName(shaderStr));
-    if (!base64Shd.empty() && ShaderDataSerializer::readFromBytes(Base64::decode(base64Shd), storageKey, shaderData)){
-        return true;
-    }
-    return ShaderDataSerializer::readFromFile("shader://"+getShaderName(shaderStr)+".sdat", storageKey, shaderData);
+    auto load = [&](const std::string& fileStr){
+        const std::string name = fileStr + "_" + getShaderLangStr();
+        const std::string base64Shd = getBase64Shader(name);
+        if (!base64Shd.empty() && ShaderDataSerializer::readFromBytes(Base64::decode(base64Shd), storageKey, shaderData)){
+            return true;
+        }
+        return ShaderDataSerializer::readFromFile("shader://"+name+".sdat", storageKey, shaderData);
+    };
+    const std::string fileStr = getShaderFileStr(shaderStr);
+    // (an export from before the points had a file name of their own)
+    return load(fileStr) || (fileStr != shaderStr && load(shaderStr));
 }
 
 ShaderKey ShaderPool::getKeyWithoutFogSlices(ShaderKey key){
@@ -1658,7 +1675,7 @@ std::vector<uint64_t> ShaderPool::getFallbackProperties(ShaderType shaderType, u
     // Ter, Ist, Txr...).
     // ('Wwk' and 'Wex' first: their block and textures are theirs alone, the water draws without
     // wakes or holes; then 'Dlo': the general variant draws a directional-only scene the same, with
-    // the point and spot resources it binds by reflection. 'Dlo' is the built-in Lit's, the water
+    // the point and spot resources it binds by reflection. 'Dlo' is Lit's and its forks', the water
     // bits a manifest shader's: never in one variant. 'Lst' before them all: the smooth 2D light
     // reads the same block. S105's baked lighting first of all: its texture and its members of the
     // lights' block are bound and written by reflection, so its lights then draw as Realtime ones;
@@ -1744,10 +1761,13 @@ std::vector<ShaderKey> ShaderPool::getPrecompiledShaderKeys(){
 
     auto addName = [&](std::string name){
         if (name.size() > suffix.size() && name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0){
+            name.resize(name.size() - suffix.size());
+            if (startsWithToken(name, POINT_QUADS_FILE))
+                name.replace(0, POINT_QUADS_FILE.size(), POINTS_NAME);
             ShaderKey key;
             // forked shaders' names carry their file, not a key: they warm up through a
             // ShaderVariantCollection that names the fork
-            if (parseShaderStr(name.substr(0, name.size() - suffix.size()), key))
+            if (parseShaderStr(name, key))
                 keys.insert(key);
         }
     };

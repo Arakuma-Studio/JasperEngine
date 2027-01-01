@@ -406,6 +406,26 @@ class Units(unittest.TestCase):
             cc.use_root(REAL_ROOT)
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_the_shader_library_runs_the_check_of_its_generated_list(self):
+        # (that one test: its suite's others don't read the library)
+        suite, test = cc.SHADER_LIST_TEST.split(".")
+        source = (REAL_ROOT / "engine/tests/core/shader/ShaderManifestTest.cpp").read_text(encoding="utf-8")
+        self.assertIn(f"TEST({suite}, {test})", source)
+
+        def plan(path):
+            p = cc.Plan()
+            cc.plan_builds([path], p)
+            cc.plan_units(cc.Changes("b", "x", [path]), p, DEPS, DEPS)
+            return p
+        for path in ("engine/shaderlib/mesh.vert", "engine/shaderlib/includes/skinning.glsl"):
+            p = plan(path)
+            self.assertIn(cc.SHADER_LIST_TEST, p.unit_core, path)
+            self.assertNotIn(suite, p.unit_core, path)
+            self.assertEqual(p.unit_reasons["core"][cc.SHADER_LIST_TEST][0], "policy")
+            self.assertIn(cc.SHADER_LIST_TEST, cc.suite_filter(p.unit_core).split(":"))
+        for path in ("engine/shaders/mesh.frag", "engine/core/Bar.h", "docs/testing.md"):
+            self.assertNotIn(cc.SHADER_LIST_TEST, plan(path).unit_core, path)
+
     def test_each_suite_says_why_it_runs(self):
         # (the plan's reasons: the test unit that changed, or that includes what changed)
         why = {}

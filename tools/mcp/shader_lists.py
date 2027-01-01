@@ -25,12 +25,17 @@ def listed(info: dict) -> set[str]:
     return {s["shader"] for s in info["shaders"] if not s.get("excluded")}
 
 
+def listed_name(file_name: str) -> str:
+    """The shader's name in get_build_info: the points shaders' files have one of their own (ShaderPool::getShaderFileStr)."""
+    return re.sub(r"^pointquads(?=_|$)", "points", file_name)
+
+
 async def generated(ed: Editor, out: Path) -> tuple[set[str], dict]:
     """What generate_shaders builds by default, for OpenGL."""
     r = await ed.call("generate_shaders", output_dir=str(out), backends=["opengl"], format="binary", timeout_seconds=1800)
     r = await wait_job(ed, r)
     ed.check_eq(r["status"], "succeeded", f"{r}")
-    return {p.name[:-len("_glsl410.sdat")] for p in out.rglob("*_glsl410.sdat")}, r
+    return {listed_name(p.name[:-len("_glsl410.sdat")]) for p in out.rglob("*_glsl410.sdat")}, r
 
 
 async def exported(ed: Editor, out: Path) -> tuple[set[str], dict]:
@@ -44,7 +49,7 @@ async def exported(ed: Editor, out: Path) -> tuple[set[str], dict]:
     names: set[str] = set()
     for header in headers:
         names |= set(re.findall(r'name == "(.+?)_glsl410"', header.read_text(errors="replace")))
-    return names, r
+    return {listed_name(name) for name in names}, r
 
 
 async def check_lists_match(ed: Editor) -> None:

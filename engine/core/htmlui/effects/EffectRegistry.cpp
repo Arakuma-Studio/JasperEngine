@@ -213,10 +213,27 @@ bool EffectRegistry::loadProjectManifest(const std::string& name, const std::str
         d.length = 0;
         diags.push_back(d);
     }
+    if (!manifest->fallback.empty() && !fallbackOf(*manifest)){
+        EffectDiagnostic d = makeEffectDiagnostic(hc::codes::EffectManifest,
+                                                  "@fallback " + manifest->fallback + " is not a built-in stateless " +
+                                                  effectKindName(manifest->kind) + " effect");
+        d.file = fragPath;
+        d.line = (uint32_t)manifest->line;
+        d.column = 1;
+        d.length = 0;
+        diags.push_back(d);
+    }
     if (diags.size() != before)
         return false;
     out = std::move(manifest);
     return true;
+}
+
+const EffectManifest* EffectRegistry::fallbackOf(const EffectManifest& m) const{
+    if (m.fallback.empty())
+        return nullptr;
+    const EffectManifest* other = find(m.fallback);
+    return other && other->builtin && !other->stateful() && other->kind == m.kind ? other : nullptr;
 }
 
 bool EffectRegistry::declareProjectEffect(const std::string& name, const std::string& fragPath, const std::string& declaredIn, int line,

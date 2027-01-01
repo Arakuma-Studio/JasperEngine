@@ -272,6 +272,7 @@ namespace jasperengine::editor{
         std::vector<SizeBudgetRow> sizeBudgets;
         bool sizeBudgetFail = false;
         std::vector<shadercost::TargetGpu> shaderCostGpus;    // empty: the defaults
+        shadercost::BudgetAction shaderCostBuildAction = shadercost::BudgetAction::Off;
         AssetStrippingSettings assetStripping;
         // Project Settings > Preset Manager (scene-check-presets-build-content R10)
         std::vector<DefaultPreset> presetManager;
@@ -316,6 +317,9 @@ namespace jasperengine::editor{
         SaveGameSettings saveGameSettings;
         std::string saveFolderId;
         bool saveFolderFromName = false;
+        std::string webSaveFolder;
+        std::string webSaveFolderBefore;
+        bool compiledGameBuilt = false;
         AudioSettings audioSettings;
         DebugSettings debugSettings;
         std::unique_ptr<ScriptBreakpoints> scriptBreakpoints;
@@ -923,6 +927,8 @@ namespace jasperengine::editor{
         bool refuseFilesSaveAnywayWritesOver(SceneProject& sceneProject);
         // project.yaml on disk is another program's: the bar asks about it
         bool refuseReplacedProjectFile();
+        // Adds these lines to project.yaml, nothing else of the project's; `what` names them in the log. False: the file stays as it was
+        bool storeRootKeys(const std::vector<std::pair<std::string, std::string>>& added, const std::string& what);
         // The same for the file of an open prefab stage
         bool refuseReplacedPrefabStage(uint32_t sceneId);
         // A prefab with unsaved changes whose file another program wrote: the bar asks about it

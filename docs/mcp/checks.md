@@ -8,6 +8,7 @@ editor running. Both sides call the same code (`editor/util/ProjectChecks.{h,cpp
 
 ```
 jasperengine-editor check --project <dir|project.yaml> [--lua] [--shaders] [--cpp] [--ui] [--textures] [--anims] [--anim-quality] [--vat] [--normals] [--all]
+                          [--shader-cost] [--update-baseline] [--max-regression <percent>]
                           [--files <paths...>] [--format text|json] [--quiet] [--hook]
 ```
 
@@ -26,7 +27,10 @@ jasperengine-editor check --project <dir|project.yaml> [--lua] [--shaders] [--cp
 | `--models` | Models (`.gltf`, `.glb`, `.fbx`, `.obj`): the Model Audit's issues for Desktop, the same codes and text `inspect_models` and Window > Analysis > Mesh Optimization Audit give (a hole in a closed shape, `mesh-open-edges`, is a warning; an open sheet or an open base on the floor is information; a cook that fails is an error). Each cook is read from the project's model cache (`.jasperengine/cache/models/v1`), and an OBJ's surface record too: a model the cache lacks is cooked into it first, with a `models: cooked <path>` line each on stderr and a closing line of how many were read and cooked (atomic writes: an interrupted run leaves no half entry). With `--fail-on warn` its warnings are errors. Not in `--hook` or the default set; in `--all`. |
 | `--pixel-art` | The pixel-art rules of `check_pixel_art` (docs/specs/S42-pixel-art-mode.md) on the saved project: one line per finding, `path[#GameObject]: error\|warning: [rule] message (fix: ...) [PIXELART-<RULE>]` (FAIL is an error, WARN a warning), then the call that fixes (`jasperengine-editor call --project <p> check_pixel_art '{"fix":["all"],"output":true}'`); `--format json` adds the full result as `pixel_art`. In the default set and in `--hook` while the project's Pixel Art Mode is on; given files (`--hook`, `--files`), only the findings of the changed scenes, of the changed images that are pixel art (a meta counts as its image) and of project.yaml. |
 | `--materials` | Procedural Materials (`.procmat`): each graph as a bake reads it (`validate_graph`'s issues, what the bake refuses besides: no Material Output, nothing connected to it, a graph the planner refuses), errors naming the node and the fix; and baked PNGs whose graph changed since or is gone (warnings). The graph half (no PNGs) is in the default set and in `--hook`. |
-| `--all` | All ten. Without `--lua/--shaders/--cpp/--ui/--textures/--anims/--vat/--normals/--all`: `--lua --shaders --ui --textures --anims --vat --normals` (C++ only when asked, since it builds). |
+| `--shader-cost` | What the fragment shaders of the build's scenes cost on the target GPUs (docs/specs/S108-shader-cost.md) against the limits of Project Settings > Quality > Shader Cost and against `shader-cost.baseline.json` (codes below). Loads the project and its scenes and runs Arm's Mali Offline Compiler; with neither a limit nor a baseline it says "skipped" and runs nothing. Not in `--hook` or the default set, and not with `--files`; in `--all`. |
+| `--update-baseline` | `--shader-cost`, and writes `shader-cost.baseline.json` instead of comparing with it. Nothing is written when a shader could not be measured. |
+| `--max-regression <percent>` | `--shader-cost`, with this tolerance over the baseline instead of 5. A missing baseline is then an error. |
+| `--all` | All of them. Without `--lua/--shaders/--cpp/--ui/--textures/--anims/--vat/--normals/--all`: `--lua --shaders --ui --textures --anims --vat --normals` (C++ only when asked, since it builds). |
 | `--files <paths...>` | Only these files: absolute, relative to the current directory, or relative to the project. Lua files are checked one by one; a `.vert`/`.frag` checks its fork (a UI effect `.frag`, the effect); a `.glsl` checks every fork and UI effect (any can include it); a C++ file (`.h .hpp .hh .hxx .cpp .cc .cxx .c .inl`) builds the scripts when `--cpp` is given and is ignored otherwise; an `.html`/`.htm` is converted as a document (its stylesheets, imports, images and fonts with it), a `.css` is checked as the project's documents that load it see it (its findings and its imports'), or on its own when no document loads it. An image is checked as a synthesized texture when it carries a recipe, and as a source otherwise: the project's synthesized textures made from it are checked (an edited example reports the textures to regenerate). An `.anim` is checked as a clip (its references from scenes are checked on whole-project runs only). A `.vat` is checked as a Vertex Animation, a `.vat.glb` as its `.vat`, and any other file as a source: the project's `.vat` files whose recipe read it are checked (an edited model reports the bakes to rebake). An image is also checked as a generated normal map when it has a sprite normals recipe, and as a source otherwise (the normal maps whose recipe names it, found through the cache's index, plus `<stem>_normal.png` / `<stem>_sheet_normal.png` beside it); the scene findings of `--normals` run on whole-project runs only. Files outside the project, in hidden, `build` or `node_modules` directories, deleted, or of other kinds are skipped; when nothing is left, the command returns at once (no engine start). |
 | `--format json` | One JSON object on stdout (below). Default `text`. |
 | `-q`, `--quiet` | No summary line on stderr. |
@@ -85,7 +89,7 @@ when there is a fix, `suggestion`; so do the shader findings of a UI effect (`co
 `vat-source-changed`, `vat-source-missing`, `vat-mesh-mismatch`, `vat-layout-mismatch`, `vat-device-limit`, `vat-invalid`,
 `vat-format`, below), the normal map findings (`normals-*`, below) and the Stochastic Tiling warnings
 (`stochastic-tilted-normal-map`, `stochastic-no-effect`, below) and the water warnings (`water-fork-without-role`,
-`planar-reflection-not-flat`, below); the other findings have exactly the six keys above.
+`planar-reflection-not-flat`, below) and the shader cost findings (`shader-*`, below); the other findings have exactly the six keys above.
 `checked` counts what ran: Lua files, shader forks, C++ scripts, UI files (documents plus the
 stylesheets checked on their own), synthesized textures (`textures`: the PNGs with a recipe whose
 sources were checked), clips (`anims`: the `.anim` files read), Vertex Animations (`vat`: the `.vat` files read), normal maps (`normals`: the PNGs with a recipe plus the normal maps in use checked).
@@ -279,6 +283,21 @@ Tool `vat`, at the `.vat`, `code` the kind and `suggestion` the fix:
 | `vat-format` | warning | an editable field (a clip's `wrap`, `speed`, an event...) the reader repaired, with its JSON path | fix the value |
 
 The CLI that bakes them is `jasperengine-editor bake-vat` (`--help`; `docs/vertex-animation.md`).
+
+## What the shader cost check says
+
+`--shader-cost` (`tool` `shader_cost`, `code` below). `checked.shader_cost` counts the shader variants measured.
+
+| Code | Severity | When |
+|---|---|---|
+| `shader-over-budget` | error | a shader or a frame costs more than a limit; `suggestion` is the `analyze_shader` call |
+| `shader-cost-unchecked` | error | a limit or the baseline cannot be checked: no Mali Offline Compiler, a GPU it does not support, a shader that did not compile, or `max_frame_cycles`, whose pixels only an editor with a graphics device counts (`check_render_budgets`) |
+| `shader-cost-regression` | error | a shader costs more than in the baseline, over the tolerance; the longest path is compared with the longest path, else all of the code with all of the code |
+| `shader-baseline-missing`, `shader-baseline-invalid` | error | `--max-regression` without a baseline; a damaged one |
+| `shader-baseline-not-comparable` | warning | the baseline is of another version of the Mali Offline Compiler: no shader was compared; or of another device tier of a GPU, which is then not compared |
+| `shader-baseline-new`, `shader-baseline-gone` | info | variants and GPUs with nothing to compare with; variants no scene of the build draws now, GPUs that are no target now |
+| `shader-cost-incomplete` | info | what a met limit leaves out |
+| `shader-cost-skipped` | info | no limit is set |
 
 ## What the clip check warns of
 

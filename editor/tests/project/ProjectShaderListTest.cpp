@@ -25,6 +25,7 @@
 #include "serialization/CookedScene.h"
 #include "shader/ShaderBuildTypes.h"
 #include "shader/ShaderSourceOverrides.h"
+#include "shader/ShaderVariantCompiler.h"
 #include "terrain/TerrainQuality.h"
 #include "util/Sha256.h"
 
@@ -412,6 +413,33 @@ TEST_F(ProjectShaderList, ASceneOfHighShadowsShipsTheirFiltersForEveryPlatform) 
     EXPECT_TRUE(high.highShadowFilters);
 }
 
+// A points shader's file, a project's own included, is not called what an older player asks for; the
+// variants keep their name in the lists
+TEST_F(ProjectShaderList, PointsShadersShipUnderAFileNameOfTheirOwn) {
+    fs::create_directories(dir.path() / "assets" / "shaders");
+    projectShaderListWriteText(dir.path() / "assets" / "shaders" / "Dots.vert",
+                               "#version 450\nuniform u_vs_pointsParams {\n    mat4 mvpMatrix;\n    float pointScale;\n} pointsParams;\n"
+                               "in vec3 a_position;\nin float a_pointsize;\n"
+                               "void main() {\n    gl_Position = pointsParams.mvpMatrix * vec4(a_position, 1.0);\n    gl_PointSize = a_pointsize;\n}\n");
+    projectShaderListWriteText(dir.path() / "assets" / "shaders" / "Dots.frag",
+                               "#version 450\nout vec4 g_finalColor;\nvoid main() { g_finalColor = vec4(1.0); }\n");
+    const uint64_t coloured = ShaderPool::getPointsProperties(false, false, true, false);
+    const std::set<ShaderKey> keys = {ShaderPool::getShaderKey(ShaderType::POINTS, coloured),
+                                      ShaderPool::getShaderKey(ShaderType::POINTS, coloured, ShaderPool::registerCustomShader("shaders/Dots")),
+                                      ShaderPool::getShaderKey(ShaderType::SKYBOX, 0)};
+    Exporter exporter;
+    player::PlayerConfig game;
+    std::string error;
+    ASSERT_TRUE(ExporterTestAccess::cookShaders(exporter, &project, dir / "build", {ShaderBackend::GLES3}, keys, game, error)) << error;
+    std::set<std::string> names;
+    std::error_code ec;
+    for (const fs::directory_entry& entry : fs::directory_iterator(dir / "build" / "shaders", ec)) {
+        if (entry.path().extension() == ".sdat") names.insert(entry.path().stem().string());
+    }
+    EXPECT_EQ(names, (std::set<std::string>{"pointquads_Vc4_glsl300es", "pointquads_shaders_Dots_Vc4_glsl300es", "sky_glsl300es"}));
+    EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::POINTS, coloured), "points_Vc4");
+}
+
 // ... and so does a script that names High or Ultra, or sets a level read from elsewhere; one that
 // only names the lower levels does not
 TEST_F(ProjectShaderList, AScriptAsksForHighShadowsWhenItCanSetThem) {
@@ -730,6 +758,28 @@ TEST_F(ProjectShaderList, ADeletedForkLeavesTheList) {
     project.shaders().dropDeadForkKeys(saved, &deadForks);
     EXPECT_EQ(saved, (std::set<ShaderKey>{builtIn}));
     EXPECT_EQ(deadForks, (std::set<std::string>{"shaders/gone"}));
+}
+
+// #1901: a game does not ship a fork's includes, so game.json says which forks kept the engine's vertex
+// shader (their meshes draw detail levels and join GPU Instancing); an edited copied include is enough for no
+TEST_F(ProjectShaderList, GameJsonNamesTheForksWithTheEnginesVertexShader) {
+    const auto& library = ShaderVariantCompiler::getLibrarySources();
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(6);   // Puc, Nor
+    std::set<ShaderKey> keys;
+    for (const std::string fork : {"shaders/lit", "shaders/bones/lit"}) {
+        fs::create_directories((dir.path() / fork).parent_path());
+        projectShaderListWriteText(dir.path() / (fork + ".vert"), library.at("mesh.vert"));
+        projectShaderListWriteText(dir.path() / (fork + ".frag"), library.at("mesh.frag"));
+        keys.insert(ShaderPool::getShaderKey(ShaderType::MESH, lit, ShaderPool::registerCustomShader(fork)));
+    }
+    fs::create_directories(dir.path() / "shaders" / "bones" / "includes");
+    projectShaderListWriteText(dir.path() / "shaders" / "bones" / "includes" / "skinning.glsl", library.at("includes/skinning.glsl") + "\n// edited\n");
+
+    Exporter exporter;
+    player::PlayerConfig game;
+    std::string error;
+    ASSERT_TRUE(ExporterTestAccess::cookShaders(exporter, &project, dir / "build-forks", {ShaderBackend::GLES3}, keys, game, error)) << error;
+    EXPECT_EQ(game.toJson()["engineVertexForks"], (nlohmann::json{{"shaders/lit", {{"instancing", true}, {"lodFade", true}}}}));
 }
 
 }  // namespace ProjectShaderListTest_cpp

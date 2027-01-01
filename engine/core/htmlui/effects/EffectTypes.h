@@ -118,6 +118,9 @@ namespace jasperengine::htmlui {
         int maxSubsteps = 4;
         float replaySeconds = 2.f;             // @replay <seconds>
         std::vector<std::string> reseedParams; // @reseed <param>[, <param>]: a change restarts the simulation
+        // @fallback <effect>: the built-in stateless effect of the same kind drawn in its place where the
+        // device cannot render to its states (parameters of the same name and type keep their values)
+        std::string fallback;
         std::vector<EffectPresetDef> presets;  // @preset (the enum parameter `preset`'s options)
         bool builtin = true;
         // builtin: "effects/<name>.frag" (the library); project: the asset-relative .frag

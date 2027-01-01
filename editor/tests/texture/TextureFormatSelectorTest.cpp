@@ -310,6 +310,15 @@ TEST(TextureFormatSelector, ATextureLargerThanPhonesTakeIsAWarning){
         EXPECT_EQ(warningOf(family, 4096, true), "") << textureFamilyName(family);
     }
     EXPECT_EQ(warningOf(TextureFamily::Desktop, 8192, true), "");
+    // a terrain's height map: its pixels stay in memory, so it is drawn shrunk with or without mips
+    TextureFormatInputs heights = selectorInputs(TextureFamily::Mobile, TextureImportType::Default, false, false, TextureCookQuality::Normal, 8193, 8193);
+    heights.settings.cpuReadable = true;
+    heights.settings.mipmaps = false;
+    heights.sixteenBitSource = true;
+    const TextureFormatChoice choice = TextureFormatSelector::select(heights);
+    ASSERT_FALSE(choice.warnings.empty());
+    EXPECT_NE(choice.warnings.back().find("8193x8193 is larger than many"), std::string::npos) << choice.warnings.back();
+    EXPECT_NE(choice.warnings.back().find("draw it shrunk"), std::string::npos) << choice.warnings.back();
 }
 
 }  // namespace TextureFormatSelectorTest_cpp

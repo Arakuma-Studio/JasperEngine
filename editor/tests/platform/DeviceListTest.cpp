@@ -10,6 +10,7 @@
 #include "support/EditorTestSupport.h"
 
 #include "AppSettings.h"
+#include "io/ScopedFileLock.h"
 #include "platform/DeviceCommands.h"
 #include "platform/DeviceList.h"
 #include "platform/DeviceRecords.h"
@@ -439,6 +440,16 @@ TEST(DeviceRecords, RoundTripAndIgnoreANewerFile) {
     EXPECT_EQ(with.lastGpu.tier, "medium");
     EXPECT_EQ(with.selected, back.selected);
     EXPECT_EQ(with.devices.size(), 1u);
+
+    // `jasperengine-editor build --run-device` and an open editor are two processes on one file: a change holds the lock
+    using Lock = io::ScopedFileLock;
+    Lock::Status other = Lock::Status::Failed;
+    ASSERT_TRUE(DeviceRecords::update(dir.path(), [&](DeviceRecords& r) {
+        other = Lock(DeviceRecords::lockFile(dir.path()), Lock::Mode::Exclusive, false).getStatus();
+        r.selected["ios"] = "iPhone";
+    }, error)) << error;
+    EXPECT_EQ(other, Lock::Status::Busy);
+    EXPECT_TRUE(Lock(DeviceRecords::lockFile(dir.path()), Lock::Mode::Exclusive, false).isLocked()) << "and gives it back";
 
     TestTempDir::write(DeviceRecords::file(dir.path()), "formatVersion: 2\ndevices: {}\n");
     const DeviceRecords newer = DeviceRecords::load(dir.path(), &warning);
