@@ -483,6 +483,22 @@ TEST_F(VehicleTest, TeleportMovesTheWheels){
     EXPECT_TRUE(wheel(c.wheels[0]).isGrounded);
 }
 
+// A wheel on a turned body hangs exactly where its Transform says, not where a trip through the
+// world and back leaves it (that ends on other last digits on arm64)
+TEST_F(VehicleTest, TurnedBodyKeepsTheWheelsPlace){
+    floor();
+    const VehicleCar vehicle = car();
+    Transform& body = scene->getComponent<Transform>(vehicle.body);
+    body.rotation = Quaternion(0.799600303f, 0.0299850106f, 0.599700212f, 0.00999500416f);
+    body.needUpdate = true;
+    scene->getComponent<Transform>(vehicle.wheels[1]).position = Vector3(0.77f, -0.27f, 1.23f);
+    step();
+    const WheelColliderComponent& wheel = scene->getComponent<WheelColliderComponent>(vehicle.wheels[1]);
+    ASSERT_TRUE(wheel.hasRestPose);
+    EXPECT_EQ(wheel.restPosition, Vector3(0.77f, -0.27f, 1.23f));
+    EXPECT_EQ(wheel.restRotation, Quaternion());
+}
+
 // AC-7: two runs of 600 steps with scripted inputs give bit-identical poses
 TEST_F(VehicleTest, ReplayIsBitIdentical){
     auto run = [&](){
