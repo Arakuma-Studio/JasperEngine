@@ -86,7 +86,7 @@ namespace jasperengine::editor{
         size_t memoryBytes() const override;
         std::string failure() const override { return lastError; }
         // The destructor frees bytes and strings; what a hook holds is not known here (S24 R8)
-        bool releaseOffThread() const override { return undoHooks.empty() && largeEdits.empty(); }
+        bool releaseOffThread() const override { return undoHooks.empty() && largeEdits.empty() && !ownMaps; }
 
         // Whether the step is of this World (T4) and changes this tile of it
         bool isOf(Entity world) const { return entity == world; }

@@ -152,32 +152,51 @@ async def test_an_edit_of_a_duplicate_names_its_own_maps(ed: Editor):
     ed.check_eq({path: after.get(path) for path in before}, before, "the original's files, byte for byte")
 
 
-async def test_an_op_on_an_assigned_blend_image_keeps_its_layers(ed: Editor):
+async def test_an_edit_on_an_assigned_blend_image_keeps_its_layers(ed: Editor):
     """A blend image loads in a format only the GPU reads: an op took it for no map, and painted on a blank one"""
     size = 64
-    row = b"\0" + bytes([0, 200, 0, 255]) * size   # layer 1 at 200 / 255 everywhere
+    source = [bytes(c for x in range(size) for c in (x * 3, 200 - y * 2, (x * y) % 50, 255)) for y in range(size)]
 
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-    image = ed.project / "assets" / "weights.png"
-    image.parent.mkdir(exist_ok=True)
-    image.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) +
-                      chunk(b"IDAT", zlib.compress(row * size)) + chunk(b"IEND", b""))
-    before = image.read_bytes()
-    await ed.call("sync_files")
-    sid, terrain = await new_terrain(ed, "Weights")
-    await ed.call("set_terrain_maps", scene=sid, entity=terrain, blendmap={"path": "assets/weights.png"})
-    out = await ed.call("edit_terrain", scene=sid, entity=terrain, ops=[{"op": "paint_layer", "layer": 2, "strength": 1, "shape": CIRCLE}])
-    ed.check_eq(out["created_maps"], [], "the terrain has a blend map")
-    ed.check_eq([(item["map"], item["was"]) for item in out.get("own_maps", [])], [("blend:0", "assets/weights.png")])
-    await ed.call("save_scene", scene=sid)
-    ed.check(image.read_bytes() == before, "the image is as it was")
-    own = next(path for path in ed.project.rglob("*.png") if path.as_posix().endswith(out["own_maps"][0]["file"]))
-    width, height, channels, rows = decode_png(own.read_bytes())
-    ed.check_eq((width, height, channels), (size, size, 4))
-    ed.check_eq(list(rows[0][:4]), [0, 200, 0, 255], "layer 1 is still painted outside the circle")
-    middle = rows[size // 2][size // 2 * 4:size // 2 * 4 + 4]
-    ed.check(middle[2] > 200, f"and layer 2 inside it: {list(middle)}")
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) +
+           chunk(b"IDAT", zlib.compress(b"".join(b"\0" + row for row in source))) + chunk(b"IEND", b""))
+    edits = {
+        "op": ("edit_terrain", {"ops": [{"op": "paint_layer", "layer": 2, "strength": 1, "shape": CIRCLE}]}),
+        "brush": ("sculpt_terrain", {"space": "local", "strokes": [
+            {"mode": "paint_layer", "layer": 2, "size": 8, "strength": 1, "seconds_per_point": 1, "points": [[0, 0]] * 4}]}),
+    }
+    (ed.project / "assets").mkdir(exist_ok=True)
+    for form in ("gpu_only", "rgba8"):
+        for name, (tool, args) in edits.items():
+            what = f"{name}, {form}"
+            path = f"assets/weights_{name}_{form}.png"
+            image = ed.project / path
+            image.write_bytes(png)
+            await ed.call("sync_files")
+            if form == "rgba8":
+                await ed.call("set_texture_import_settings", paths=[path], platform="desktop", settings={"format": "RGBA8"})
+            sid, terrain = await new_terrain(ed, f"Weights {what}")
+            await ed.call("set_terrain_maps", scene=sid, entity=terrain, blendmap={"path": path})
+            report = await ed.call("reimport_textures", paths=[path], platforms=["desktop"])
+            cooked = report["textures"][0]["platforms"]["desktop"]["format"]
+            ed.check((cooked.upper() == "RGBA8") == (form == "rgba8"), f"{what}: the image loads as {cooked}")
+            out = await ed.call(tool, scene=sid, entity=terrain, **args)
+            ed.check_eq(out.get("created_maps", []), [], f"{what}: the terrain has a blend map")
+            ed.check_eq([(item["map"], item["was"]) for item in out.get("own_maps", [])], [("blend:0", path)], what)
+            ed.check("files it had are unchanged" in out["next"], f"{what}: next says so: {out['next']}")
+            await ed.call("save_scene", scene=sid)
+            ed.check(image.read_bytes() == png, f"{what}: the image is as it was")
+            own = next(p for p in ed.project.rglob("*.png") if p.as_posix().endswith(out["own_maps"][0]["file"]))
+            width, height, channels, rows = decode_png(own.read_bytes())
+            ed.check_eq((width, height, channels), (size, size, 4), what)
+            # a texel is a metre, the circle's radius 8 m: every weight past it is the image's
+            middle = (size - 1) / 2
+            outside = [(x, y) for y in range(size) for x in range(size) if (x - middle) ** 2 + (y - middle) ** 2 > 10 ** 2]
+            lost = [(x, y, list(rows[y][x * 4:x * 4 + 4])) for x, y in outside if bytes(rows[y][x * 4:x * 4 + 4]) != source[y][x * 4:x * 4 + 4]]
+            ed.check(not lost, f"{what}: {len(lost)} of {len(outside)} weights outside the circle changed: {lost[:4]}")
+            painted = list(rows[size // 2][size // 2 * 4:size // 2 * 4 + 4])
+            ed.check(painted[2] > 200, f"{what}: layer 2 is painted inside it: {painted}")
 
 
 async def test_next_names_the_fix(ed: Editor):
