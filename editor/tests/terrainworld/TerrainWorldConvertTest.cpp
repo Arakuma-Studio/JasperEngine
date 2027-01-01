@@ -219,6 +219,10 @@ TEST_F(TerrainWorldConvertTest, AssignedImagesConvertAtTheirFilesSize) {
         bool wasAsync;
     } setup(*project);
     giveSurface();
+    const auto texel = [](size_t byte) { return static_cast<unsigned char>((byte * 37 + (byte / 64) * 11) & 0xFF); };
+    giveFileMap(TerrainMapRef(TerrainMapTarget::BlendMap, 0), 64, ColorFormat::RGBA, 4, texel);
+    giveFileMap(TerrainMapRef(TerrainMapTarget::HoleMap), 64, ColorFormat::RED, 1, [](size_t i) { return static_cast<unsigned char>((i / 3) % 2 ? 0 : 255); });
+    giveFileMap(TerrainMapRef(TerrainMapTarget::DensityMap, 0), 64, ColorFormat::RED, 1, texel);
     settleFiles();
     const auto tilesOf = [&](const char* path) {
         TerrainConvertOptions options;
@@ -247,8 +251,7 @@ TEST_F(TerrainWorldConvertTest, AssignedImagesConvertAtTheirFilesSize) {
         fs::create_directories(file.parent_path());
         fs::copy_file(fileOf(map), file);
         TextureImportSettings settings;
-        settings.maxSize = 32;
-        if (map != HEIGHT_MAP) settings.maxSize = 16;
+        settings.maxSize = 32;    // the least there is: each map's file is larger
         SetAssetMetaCmd meta(project.get(), file, TextureImportSettings::metaKey, settings.serialize());
         ASSERT_TRUE(meta.execute());
         texture = Texture(path);
@@ -261,16 +264,29 @@ TEST_F(TerrainWorldConvertTest, AssignedImagesConvertAtTheirFilesSize) {
     for (const auto& [name, bytes] : own) EXPECT_TRUE(assigned.at(name) == bytes) << name << " differs";
 }
 
-// The World a Terrain becomes has all its maps, or the conversion says which one it cannot read
+// The World a Terrain becomes has all its maps, or the conversion says which one it cannot read: a file
+// that is gone and a file that is no image, for each kind of map a World can do without
 TEST_F(TerrainWorldConvertTest, AMapThatCannotBeReadIsNotLeftOut) {
     giveSurface();
-    terrain().blendMaps[0] = Texture("textures/gone.png");
+    const fs::path broken = project->resolveAssetPath("textures/broken.png");
+    fs::create_directories(broken.parent_path());
+    std::ofstream(broken, std::ios::binary) << "not an image";
     const size_t steps = history()->position();
-    const TerrainConvertResult result = convertTerrainNow(project.get(), scene->id, terrainEntity, TerrainConvertOptions());
-    EXPECT_EQ(result.entity, NULL_ENTITY);
-    EXPECT_NE(result.error.find("textures/gone.png"), std::string::npos) << result.error;
-    EXPECT_EQ(history()->position(), steps);
-    EXPECT_TRUE(scene->scene->isEntityActive(terrainEntity));
+    for (const MapId& map : {BLEND_MAP, MapId{MapKind::Hole, 0}, DENSITY_MAP}) {
+        Texture& texture = *terrainMapTexture(terrain(), map);
+        const Texture own = texture;
+        for (const char* path : {"textures/gone.png", "textures/broken.png"}) {
+            SCOPED_TRACE("map kind " + std::to_string(static_cast<int>(map.kind)) + ", " + path);
+            texture = Texture(path);
+            const TerrainConvertResult result = convertTerrainNow(project.get(), scene->id, terrainEntity, TerrainConvertOptions());
+            EXPECT_EQ(result.entity, NULL_ENTITY);
+            EXPECT_NE(result.error.find(path), std::string::npos) << result.error;
+            EXPECT_EQ(history()->position(), steps);
+            EXPECT_TRUE(scene->scene->isEntityActive(terrainEntity));
+            while (history()->position() > steps && history()->undo()) {}
+        }
+        texture = own;
+    }
 }
 
 TEST_F(TerrainWorldConvertTest, RotatedOrScaledSourceIsRefused) {

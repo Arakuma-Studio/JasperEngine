@@ -237,10 +237,11 @@ namespace {
             error = "the Terrain's Height Map is not loaded: open its scene and let it load, then convert again";
             return false;
         }
-        // a map the Terrain has and the World would not get is an error, not a World without it
+        // a map the Terrain has and the World would not get is an error, not a World without it. A texture
+        // whose file failed to load says it is empty(): its path says the Terrain has a map there.
         const auto readOrSay = [&](terraincore::MapId map, ConvertMap& read) {
             const Texture* texture = terrainMapTexture(terrain, map);
-            if (readConvertMap(store, map, read) || !texture || texture->empty()) return true;
+            if (readConvertMap(store, map, read) || !texture || (texture->empty() && texture->getPath(0).empty())) return true;
             error = "the Terrain's map " + texture->getPath(0) + " could not be read; nothing was changed";
             return false;
         };
