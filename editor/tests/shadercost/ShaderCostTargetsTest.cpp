@@ -358,7 +358,7 @@ TEST_F(ShaderCostTargets, AnOlderCopyOfLitIsToldOfTheDirectionalVariant) {
         test.change(row, version);
         const std::optional<CostFinding> missing = directionalVariantMissing(row, version);
         EXPECT_EQ(missing.has_value(), test.told) << test.name;
-        if (missing) EXPECT_NE(missing->change.find("#define LIT_DIRECTIONAL_VARIANT"), std::string::npos) << test.name;
+        EXPECT_EQ(missing && missing->change.find("#define LIT_DIRECTIONAL_VARIANT") != std::string::npos, test.told) << test.name;
         // whatever the files of today draw with
         for (const uint64_t today : {uint64_t{0}, shorter}) {
             ShaderKey key = row.key;
