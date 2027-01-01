@@ -12,7 +12,8 @@ is open and the refusal says what to answer. Nested: the one under it comes back
 - `fields`: what `values` takes, with `name`, `type` (`text`, `path`, `bool`, `int`, `float`, `enum` with
   `options`) and `value`. Only what the dialog draws now: a platform changes the fields below it, so set it first.
 - `error`: why it does not take its current values.
-- `blocks_edits: false`: Project Settings; edits run under it.
+- `blocks_edits: false`: Project Settings, or an alert for the user at the window; edits run under it. Leave the
+  alert to them, and tell them what it says if it concerns your work.
 
 Loading and Creating Project close by themselves: they are not reported and refuse nothing.
 
@@ -24,7 +25,7 @@ Loading and Creating Project close by themselves: they are not reported and refu
 
 A refusal is an error that says what to do, and the dialog stays open: a box on top (answer it with `ok`, then
 answer again), a reason in its body, or a button still greyed out. A box whose only choice is `ok` is dismissed by
-your next edit, which says so.
+your next edit, which says so, except an alert for the user (`blocks_edits: false`).
 
 ## File pickers
 

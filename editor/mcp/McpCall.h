@@ -116,6 +116,7 @@ namespace jasperengine::editor::mcp {
         // session and client notifications are the parent's
         void setParent(const std::shared_ptr<McpCall>& parent) { parentCall = parent; }
         bool nested() const { return !parentCall.expired(); }
+        std::shared_ptr<McpCall> parent() const { return parentCall.lock(); }
         // From a client the MCP window's "Allow changes" switch applies to (HTTP): with
         // changes off, only read-only tools run. Nested calls inherit it.
         void setChangesGated(bool gated) { gatedChanges = gated; }
