@@ -7,6 +7,7 @@
 #include "HtmlUIValueDefinition.h"
 
 #include "Log.h"
+#include "htmlui/HtmlUI.h"
 #include "script/LuaBinding.h"
 
 #include <RmlUi/Core/Context.h>
@@ -16,6 +17,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdlib>
+#include <memory>
 
 using namespace jasperengine;
 
@@ -246,12 +248,18 @@ void HtmlUIDataModelRecord::bindEventName(const std::string& eventName){
     boundEvents.push_back(eventName);
 }
 
-void HtmlUIDataModelRecord::detach(){
+void HtmlUIDataModelRecord::detach(bool contextGoes){
     if (l10nListener >= 0){
         Localization::removeListener(l10nListener);
         l10nListener = -1;
     }
-    if (context){
+    if (context && contextGoes && HtmlUI::isRunning()){
+        // the event sent may be one of this model's, or the update its views': the variables' definitions stay with it
+        auto kept = std::make_shared<std::map<std::string, std::unique_ptr<Rml::VariableDefinition>>>(std::move(definitions));
+        HtmlUI::destroyWhenIdle([target = context, name = name, kept](){
+            target->RemoveDataModel(name);
+        });
+    }else if (context){
         context->RemoveDataModel(name);
     }
     context = nullptr;
