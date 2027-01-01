@@ -45,7 +45,8 @@ namespace jasperengine::editor {
         const char* model;           // System.getDeviceModel() in Play
         const char* gpu;             // as its driver names it: what the Device Tier is detected from
         const char* osVersion;       // System.getOperatingSystemVersion() in Play ("" the computer's)
-        int memoryMiB;               // System.getSystemMemorySize() in Play (0 the computer's)
+        int memoryMiB;               // on the box, what System.getSystemMemorySize() says in Play (0 the computer's). A real phone
+                                     // reports less, so the Device Detection rules (profileTier) never get it
     };
 
     const std::vector<DeviceProfile>& deviceProfiles();
