@@ -441,7 +441,10 @@ void ParticleSubsystem::play(Entity entity){
                 state->runtime.reset(state->seed);
             }
         }
+        const bool waited = state->runtime.waitsToReplay();
         state->runtime.play();
+        if (!waited)
+            seedReplay(entity, *state);
         state->started = true;
         state->running = true;
     }
@@ -494,9 +497,18 @@ void ParticleSubsystem::restart(Entity entity){
     }
 }
 
-bool ParticleSubsystem::restartEmission(Entity entity){
-    particles::ParticleSystemState* state = getState(entity);
-    return !state || state->runtime.restartEmission();
+void ParticleSubsystem::restartEmission(Entity entity){
+    if (particles::ParticleSystemState* state = getState(entity)){
+        state->runtime.restartEmission();
+        seedReplay(entity, *state);
+    }
+}
+
+void ParticleSubsystem::seedReplay(Entity entity, particles::ParticleSystemState& state){
+    if (state.runtime.waitsToReplay() && scene->getComponent<ParticleSystemComponent>(entity).seed == 0 && state.effect->document.seed == 0){
+        state.seed = nextSeed();
+        state.runtime.setReplaySeed(state.seed);
+    }
 }
 
 void ParticleSubsystem::emit(Entity entity, uint32_t count, const particles::EmitOverrides* overrides){

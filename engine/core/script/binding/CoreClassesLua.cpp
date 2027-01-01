@@ -5662,6 +5662,9 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             return touch;
         })
         .addStaticProperty("multiTouchEnabled", &Input::isMultiTouchEnabled, &Input::setMultiTouchEnabled)
+        // Project Settings > Input > Drag Threshold, mm (0: off)
+        .addStaticProperty("dragThreshold", +[]() { return Input::dragThreshold; },
+                           +[](float millimetres) { Input::dragThreshold = millimetres > 0.0f ? std::min(millimetres, Input::maxDragThreshold) : 0.0f; })
         // System.isTouchDevice()
         .addStaticProperty("touchSupported", +[]() { return System::instance().isTouchDevice(); })
         .addStaticFunction("getTouchDown", &Input::getTouchDown)

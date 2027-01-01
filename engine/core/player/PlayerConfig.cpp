@@ -155,6 +155,8 @@ json PlayerConfig::toJson() const {
     out["input"] = {{"deadzone", inputDeadzone}, {"actions", inputActions}};
     if (simulateTouchFromMouse)
         out["input"]["simulateTouchFromMouse"] = true;
+    if (dragThreshold > 0.0f)
+        out["input"]["dragThreshold"] = dragThreshold;
     // (only when set: a game at the defaults keeps its file)
     if (fixedTimestep != PlayerConfig().fixedTimestep || maximumDeltaTime != PlayerConfig().maximumDeltaTime || smoothStartFrames != 0) {
         out["time"] = {{"fixedTimestep", fixedTimestep}, {"maximumDeltaTime", maximumDeltaTime}};
@@ -164,6 +166,9 @@ json PlayerConfig::toJson() const {
         out["scripting"] = {{"sharedModules", true}};
     if (!localization.empty()) out["localization"] = localization;
     if (!shaderForkAssetsDir.empty()) out["shaderForkAssetsDir"] = shaderForkAssetsDir;
+    for (const auto& [fork, stage] : engineVertexForks) {
+        if (stage.engine) out["engineVertexForks"][fork] = {{"instancing", stage.instancing}, {"lodFade", stage.lodFade}};
+    }
     if (gamepadCursor != GamepadCursorSettings()){
         out["input"]["gamepadCursor"] = {{"speed", gamepadCursor.speed}, {"accelerationTime", gamepadCursor.accelerationTime},
                                          {"slowOverControls", gamepadCursor.slowOverControls}, {"scrollSpeed", gamepadCursor.scrollSpeed},
@@ -325,6 +330,15 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         config.startScene = in.value("startScene", 0u);
         config.localization = in.value("localization", std::string());
         config.shaderForkAssetsDir = in.value("shaderForkAssetsDir", std::string());
+        // (an older game.json names none: its forks draw as they did)
+        if (const auto forks = in.find("engineVertexForks"); forks != in.end() && forks->is_object()) {
+            for (const auto& [fork, features] : forks->items()) {
+                ForkVertexStage& stage = config.engineVertexForks[fork];
+                stage.engine = true;
+                stage.instancing = features.value("instancing", false);
+                stage.lodFade = features.value("lodFade", false);
+            }
+        }
         for (const json& scene : in.value("scenes", json::array())) {
             GameScene item;
             item.id = scene.at("id").get<uint32_t>();
@@ -413,6 +427,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.inputDeadzone = input->value("deadzone", config.inputDeadzone);
             config.inputActions = input->value("actions", "");
             config.simulateTouchFromMouse = input->value("simulateTouchFromMouse", false);
+            config.dragThreshold = input->value("dragThreshold", 0.0f);
             if (const auto cursor = input->find("gamepadCursor"); cursor != input->end() && cursor->is_object()){
                 GamepadCursorSettings& c = config.gamepadCursor;
                 c.speed = cursor->value("speed", c.speed);

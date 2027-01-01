@@ -55,6 +55,7 @@
     "input",
     "input.actions",
     "input.deadzone",
+    "input.dragThreshold",
     "layers",
     "lightMode",
     "loading",

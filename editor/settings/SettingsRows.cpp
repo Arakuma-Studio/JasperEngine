@@ -10,6 +10,7 @@
 #include "preset/Preset.h"
 #include "SettingsRegistry.h"
 #include "player/PlayerModules.h"
+#include "Input.h"
 #include "recorder/RecordInput.h"
 
 #include "App.h"
@@ -4071,6 +4072,21 @@ std::vector<Setting> mcpSettingsTable() {
                         "in Play and in desktop and web builds. The Game view's Simulate Touch preference is per user.",
                         [](Project& p) { return p.settings().isSimulateTouchFromMouse(); },
                         [](Project& p, bool v) { p.settings().setSimulateTouchFromMouse(v); }));
+        {
+            Setting s;
+            s.key = "input.drag_threshold";
+            s.type = "number";
+            s.description = "How far a finger moves on the glass, in millimetres (0..20), before the UI drags or scrolls instead of "
+                            "clicking. 0: 4 UI units (3 dp in HTML UI), another distance on every screen. The mouse is not affected.";
+            s.get = [](SettingsContext& ctx) { return Json(std::round(ctx.project()->settings().getDragThreshold() * 1000.0) / 1000.0); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                double v;
+                if (!readNumber(value, 0.0, Input::maxDragThreshold, v, error)) return false;
+                if (apply) ctx.project()->settings().setDragThreshold(static_cast<float>(v));
+                return true;
+            };
+            add(std::move(s));
+        }
 
         // ---- UI (#984)
         {
@@ -5805,6 +5821,7 @@ const Placement placements[] = {
     {"input.actions", "Input", "", "Default Actions Asset", "input actions bindings controls keyboard gamepad touch inputactions"},
     {"input.deadzone", "Input", "", "Default Deadzone", "input stick axis analog gamepad dead zone"},
     {"input.simulate_touch_from_mouse", "Input", "", "Simulate Touch From Mouse", "input touch mouse finger emulate simulate mobile"},
+    {"input.drag_threshold", "Input", "", "Drag Threshold", "input touch finger tap drag scroll distance slop millimetres pixeldragthreshold"},
     {"ui.default_font", "UI", "", "Default Font", "font text default typeface ttf otf tmp"},
     {"ui.keyboard_avoidance", "UI", "", "Keyboard Avoidance", "on-screen soft virtual keyboard covers text field input scroll pan mobile"},
     {"time.fixed_timestep", "Time", "", "Fixed Timestep", "time fixed step fixeddeltatime physics hz rate onfixedupdate"},

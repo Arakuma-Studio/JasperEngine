@@ -1925,7 +1925,7 @@ what widened the plan and the plan inputs' commits and when they were published)
 |---|---|
 | `owner` | its own source changed (a test unit, an MCP test file) |
 | `dependency` | it includes what changed (Ninja's deps), or runs, calls or loads it (the coverage map, a tool's name, a path) |
-| `policy` | a rule watches the changed path: a shader's `*Gpu` suites, the compile and game-build files, the save guard, the agent-docs and guide checks |
+| `policy` | a rule watches the changed path: a shader's `*Gpu` suites and the check of the list generated from `mesh.vert`, the compile and game-build files, the save guard, the agent-docs and guide checks |
 | `smoke` | it is one of the 10 quickest files that run code nearly every editor runs, of those a PR shard runs a test of |
 | `full` | the event runs the whole suite (merge queue and advisory run units, a full run, the nightly) |
 | `fallback` | a widening ran the whole suite, and says which (no map, a stale map, a new source, CMake, a test's data, `.github/`) |

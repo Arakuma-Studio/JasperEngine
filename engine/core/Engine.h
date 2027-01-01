@@ -710,6 +710,9 @@ namespace jasperengine {
         // the same where the image is drawn, over the on-screen keyboard (Screen's Keyboard Avoidance):
         // pointer positions go through this one
         static Rect getDrawnViewRect();
+        // Input::dragThreshold in canvas units on this screen (Screen.dpi); 0 without a threshold or
+        // where the system does not tell the dpi
+        static float getTouchDragDistance();
 
         // The canvas size and view rect scalingMode gives a screen of screenWidth x
         // screenHeight: systemViewChanged's rule, for a view other than the Engine's own

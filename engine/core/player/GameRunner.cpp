@@ -4,6 +4,7 @@
 #include "GameRunner.h"
 
 #include "Engine.h"
+#include "Input.h"
 #include "Log.h"
 #include "Scene.h"
 #include "Screen.h"
@@ -403,6 +404,7 @@ void applySettings(const PlayerConfig& game) {
     Engine::setMaxDeltatime(static_cast<float>(game.maximumDeltaTime));
     Engine::setSmoothStartFrames(game.smoothStartFrames);
     if (game.simulateTouchFromMouse) Engine::setCallTouchInMouseEvent(true);
+    Input::dragThreshold = game.dragThreshold;
     // before the first scene's scripts
     LuaBinding::setSharedScriptModules(game.sharedScriptModules);
     GamepadCursor::setDefaults(game.gamepadCursor);
@@ -499,6 +501,7 @@ void applySettings(const PlayerConfig& game) {
     if (!game.shaderGlobals.empty()) ShaderGlobals::declare(game.shaderGlobals);
     // before any material reads a fork's manifest (an older game.json: the project root)
     ShaderManifests::setForkAssetsDir(game.shaderForkAssetsDir);
+    ShaderManifests::setCookedVertexStages(game.engineVertexForks);
     // Project Settings > Debug, before the first scene (its scripts may read DebugOverlay)
 #if JASPERENGINE_DEVELOPMENT_BUILD || defined(DEBUG)
     Engine::setDevelopmentBuild(true);
