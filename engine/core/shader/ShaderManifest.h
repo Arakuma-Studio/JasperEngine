@@ -7,11 +7,14 @@
 #include "Export.h"
 #include "render/Render.h"
 #include "math/Vector4.h"
+#include "shader/ForkVertexStage.h"
 #include "texture/Material.h"
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -342,6 +345,13 @@ namespace jasperengine{
         // editor collecting variants and the game loading meshes decide alike
         // (RenderSystem::supportsStochasticTiling).
         bool litStochasticParams = false;
+        // A fork's .frag defines LIT_DIRECTIONAL_VARIANT (definesLitDirectionalVariant): a fork of the
+        // built-in Lit that takes its 'Dlo' variant. Set and read as litStochasticParams
+        // (RenderSystem::supportsDirectionalOnly).
+        bool litDirectionalVariant = false;
+        // Set by ShaderManifests::get for forks: from their sources, or in a game from what its export
+        // found (ShaderManifests::setCookedVertexStages)
+        ForkVertexStage vertexStage;
         std::vector<ShaderManifestDiagnostic> diagnostics;
 
         // Adds the directives at the top of one source (up to its first line of code; blank,
@@ -426,6 +436,9 @@ namespace jasperengine{
         // a line "#define LIT_STOCHASTIC_PARAMS ..." outside comments: the source names the
         // material's Stochastic Tiling values for includes/pbr.glsl
         static bool definesLitStochasticParams(const std::string& source);
+        // a line "#define LIT_DIRECTIONAL_VARIANT" outside comments: the source compiles with
+        // DIRECTIONAL_LIGHTS_ONLY and draws a scene of directional lights the same
+        static bool definesLitDirectionalVariant(const std::string& source);
         static std::string getLightingModeName(ShaderLightingMode mode);
         static std::string getShaderTypeToken(ShaderType type);
 
@@ -537,6 +550,14 @@ namespace jasperengine{
         static void setForkAssetsDir(const std::string& dir);
         // Reads a fork file (source or include) with that reader: the runtime compiler's too
         static bool readForkFile(const std::string& path, std::string& content);
+        // A game's: the forks whose vertex stage the export found to be the engine's, by base path. A game
+        // does not ship the includes of a fork, so it never looks itself; one not named is not the engine's.
+        // Without a value the sources say it (the editor)
+        static void setCookedVertexStages(std::optional<std::map<std::string, ForkVertexStage>> stages);
+        // ForkVertexStage of a mesh fork's sources (`read` as ShaderVariantCompiler::resolveCustomShaderSources
+        // finds its includes): the comparison ShaderManifests::get makes once per fork
+        static ForkVertexStage findVertexStage(const std::string& vertFile, const std::string& vertex, const std::string& fragment,
+                                               const SourceReader& read);
         // Forgets the fork manifests (their sources changed); library ones stay
         static void clearForks();
         // Only the forks `which` names (a hot reload of some shader files, S05)
@@ -546,7 +567,8 @@ namespace jasperengine{
         // draw as one shader, whose files stay what every list, export and check reads. Inside a
         // DrawnScope get() gives the manifest of these sources; null takes them back
         static void setDrawnFork(const std::string& base, SourceReader reader);
-        // Around code that draws, on its thread (Scene: each system's work)
+        // Around code that draws, on its thread (Scene: each system's work). Counted per thread: a
+        // job that code starts and that asks for the manifest itself gets the files'
         class JASPERENGINE_API DrawnScope{
         public:
             DrawnScope();

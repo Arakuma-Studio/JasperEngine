@@ -108,6 +108,8 @@ void HtmlDialogElement::ProcessDefaultAction(Rml::Event& event){
     if (key != Rml::Input::KI_ESCAPE)
         return;
     // Escape inside a modal dialog: a cancelable `cancel`, then close
-    if (DispatchEvent("cancel", Rml::Dictionary(), true, false))
+    // (its listener may have removed the dialog)
+    const Rml::ObserverPtr<Rml::Element> alive = GetObserverPtr();
+    if (DispatchEvent("cancel", Rml::Dictionary(), true, false) && alive)
         close();
 }

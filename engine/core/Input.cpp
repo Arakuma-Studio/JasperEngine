@@ -26,6 +26,7 @@ using namespace jasperengine;
 
 double Input::multiTapTime = 0.3;       // UISystem's double-click time
 float Input::multiTapDistance = 24.0f;  // canvas px
+float Input::dragThreshold = 0.0f;      // mm
 
 // The state lives in fixed arrays, so a frame makes no heap allocation: a control's edges are
 // counted in three windows (pending, frame, fixed), and the controls with edges in each window

@@ -37,6 +37,7 @@ struct FluidSystem::State {
         unsigned long outputVersion = 0;
         bool lending = false;           // the entity's Sprite, Image or Mesh shows the output
         std::string lastError;
+        bool fallbackShown = false;     // its Fallback Object was activated (once: scripts may hide it)
     };
 
     std::map<Entity, Entry> entries;
@@ -196,6 +197,7 @@ void FluidSystem::update(double dt){
     if (!scene->isComponentRegistered<FluidSimulationComponent>())
         return;
     auto fluids = scene->getComponentArray<FluidSimulationComponent>();
+    std::vector<Entity> fallbacks;
     for (size_t i = 0; i < fluids->size(); i++){
         const Entity entity = fluids->getEntity(i);
         FluidSimulationComponent& fluid = fluids->getComponentFromIndex(i);
@@ -205,6 +207,11 @@ void FluidSystem::update(double dt){
         trimFluidQueue(fluid.pendingBursts, FLUID_MAX_PENDING_BURSTS);
         if (!fluid.enabled || !scene->isEntityActiveInHierarchy(entity))
             continue;
+        // (not in edit mode, which would save the scene with it active)
+        if (!paused && !entry.fallbackShown && fluid.fallbackObject != NULL_ENTITY && !FluidSimulator::isSupported()){
+            entry.fallbackShown = true;
+            fallbacks.push_back(fluid.fallbackObject);
+        }
         if (!fluid.simulator)
             fluid.simulator = std::make_shared<FluidSimulator>();
 
@@ -289,6 +296,11 @@ void FluidSystem::update(double dt){
         }
         entry.mousePressed = pressed;
     }
+    // after the walk: activating runs scripts, which may add or remove fluids
+    for (const Entity fallback : fallbacks){
+        if (scene->isEntityCreated(fallback))
+            scene->setEntityActive(fallback, true);
+    }
 }
 
 void FluidSystem::renderFluids(){
@@ -316,8 +328,12 @@ void FluidSystem::renderFluids(){
         const std::string& error = fluid.simulator->getError();
         if (!drawn){
             // (shaders building is no error: the fluid starts once they are)
-            if (!error.empty() && error != entry.lastError && error.find("being compiled") == std::string::npos)
-                Log::error("Fluid Simulation '%s': %s", scene->getEntityName(entity).c_str(), error.c_str());
+            if (!error.empty() && error != entry.lastError && error.find("being compiled") == std::string::npos){
+                if (fluid.fallbackObject != NULL_ENTITY && !FluidSimulator::isSupported())
+                    Log::warn("Fluid Simulation '%s': %s; its Fallback Object is shown", scene->getEntityName(entity).c_str(), error.c_str());
+                else
+                    Log::error("Fluid Simulation '%s': %s", scene->getEntityName(entity).c_str(), error.c_str());
+            }
         }else if (!error.empty() && error != entry.lastError){
             // drawn without what it could not make (bloom, sunrays)
             Log::warn("Fluid Simulation '%s': %s", scene->getEntityName(entity).c_str(), error.c_str());

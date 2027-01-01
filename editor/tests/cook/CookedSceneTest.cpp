@@ -2084,4 +2084,42 @@ TEST(RuntimeFields, Generated) {
                                           "jasperengine-editor reflect --emit-runtime-fields engine/core/serialization/RuntimeFields.gen.inc";
 }
 
+// the build's note on Clamp to Border: every texture field of a scene's components is looked at, one
+// line a scene names what uses the wrap mode, and a scene without it says nothing
+TEST(TextureBorderCheck, NamesTheGameObjectsThatClampToBorder) {
+    Scene plain, scene;
+    auto add = [](Scene& to, const std::string& name, TextureWrap wrapU, TextureWrap wrapV) {
+        const Entity entity = to.createEntity();
+        to.setEntityName(entity, name);
+        MeshComponent mesh;
+        mesh.numSubmeshes = 2;
+        Texture texture("wall.png");
+        texture.setWrapU(wrapU);
+        texture.setWrapV(wrapV);
+        mesh.submeshes[1].material.emissiveTexture = texture;
+        to.addComponent<MeshComponent>(entity, mesh);
+        return entity;
+    };
+    const std::vector<Entity> none = {add(plain, "Tiled", TextureWrap::REPEAT, TextureWrap::MIRRORED_REPEAT),
+                                      add(plain, "Edge", TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE)};
+    std::vector<Entity> some = {add(scene, "Tiled", TextureWrap::REPEAT, TextureWrap::REPEAT),
+                                add(scene, "Decal", TextureWrap::CLAMP_TO_BORDER, TextureWrap::CLAMP_TO_BORDER),
+                                add(scene, "Beam", TextureWrap::REPEAT, TextureWrap::CLAMP_TO_BORDER)};
+    // a wrap mode without an image draws nothing with it
+    const Entity bare = scene.createEntity();
+    SkyboxComponent sky;
+    sky.texture.setWrapU(TextureWrap::CLAMP_TO_BORDER);
+    scene.addComponent<SkyboxComponent>(bare, sky);
+    some.push_back(bare);
+
+    editor::ModuleScan scan;
+    scan.contents.push_back({"scene Plain", &plain, none});
+    scan.contents.push_back({"scene Main", &scene, some});
+    const std::vector<std::string> lines = editor::cook::clampToBorderUses(scan);
+    ASSERT_EQ(lines.size(), 1u);
+    EXPECT_EQ(lines[0].rfind("scene Main: a texture of Decal, Beam wraps with Clamp to Border", 0), 0u) << lines[0];
+    EXPECT_TRUE(editor::cook::lacksClampToBorder("web") && editor::cook::lacksClampToBorder("android") && editor::cook::lacksClampToBorder("ios"));
+    EXPECT_FALSE(editor::cook::lacksClampToBorder("windows") || editor::cook::lacksClampToBorder("linux") || editor::cook::lacksClampToBorder("macos"));
+}
+
 }  // namespace cooked_scene_test

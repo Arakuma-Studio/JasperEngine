@@ -33,8 +33,8 @@ namespace jasperengine {
         static constexpr float distanceRange = 12.0f;
         static constexpr float reachEm = distanceRange / emTexels;
 
-        // Safe on any thread (the face is immutable; msdfgen is pure). boldEm dilates the outline
-        // by that share of the em (synthetic bold). False for a glyph without an outline (a space).
+        // Safe on any thread (the face is immutable; msdfgen is pure). boldEm widens the strokes
+        // by that share of the em, to the right and up (synthetic bold). False for a glyph without an outline (a space).
         static bool generate(const FontFace& face, uint32_t glyphIndex, float boldEm, RmlDistanceGlyph& out);
     };
 

@@ -265,6 +265,12 @@ namespace jasperengine{
         // the quality gives what is drawn after the volumetric fog its slices (AtmosphereTier::fogSlices):
         // the fogged variants of transparent surfaces, particles and outlines read them
         bool hasFogSlices() const { return fogSlicesActive; }
+        // The rules update() decides by, for the platform and the device tier in effect now: the quality the volumetric
+        // fog of a look marches at (OFF: it does not, or the look has none), whether clouds draw, and whether that
+        // quality has slices
+        AtmosphereQuality volumetricFogQuality(const FogComponent* fogLook) const;
+        bool drawsClouds() const { return viewQuality() != AtmosphereQuality::OFF; }
+        static bool marchesFogSlices(AtmosphereQuality fogQuality);
         // the slices renderPassTargets marched for a pass, null without; and u_fs_heightFog's values of
         // what is drawn after the volumetric fog with them
         TextureRender* getPassFogSlices() const { return passFogSlices; }

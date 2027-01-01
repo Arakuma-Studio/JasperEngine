@@ -4,7 +4,9 @@
 #include "shadercost/ShaderCostRows.h"
 
 #include "Project.h"
+#include "device/DeviceSettings.h"
 #include "project/ProjectSettings.h"
+#include "shadercost/ShaderCostFindings.h"
 #include "shadercost/ShaderCostSettings.h"
 
 #include <algorithm>
@@ -27,7 +29,7 @@ namespace {
 
 }
 
-std::optional<ShaderCostRow> costRow(const ShaderCostReport& report) {
+std::optional<ShaderCostRow> costRow(const ShaderCostReport& report, const CostTier& tier, const DeviceSettings& settings) {
     if (report.error.kind == CostErrorKind::ToolMissing || report.error.kind == CostErrorKind::ToolDisabled ||
         report.error.kind == CostErrorKind::Cancelled)
         return std::nullopt;
@@ -39,10 +41,11 @@ std::optional<ShaderCostRow> costRow(const ShaderCostReport& report) {
     ShaderCostRow row;
     const ShaderStageCost* main = entry.cost(report.mainGpu, CostStage::Fragment);
     row.text = report.mainGpu + ": " + (main ? costText(*main) : "not measured");
-    row.details = "Estimated GPU cycles per pixel of the variant this object draws with on Android, measured by Mali Offline Compiler " +
+    row.details = "Estimated GPU cycles per pixel, " + tierText(tier) + ", measured by Mali Offline Compiler " +
                   (report.tool ? report.tool->version : std::string()) + ". Not a frame time.\n";
     if (main) {
         if (main->basis() == CostBasis::Total) row.details += "\nThe longest path is unknown: the cycles add up all the code.";
+        if (const std::string text = boundText(costFindings(*main)); !text.empty()) row.details += "\n" + text;
         addStatistic(row.details, *main, kWorkRegisters, "Work registers", "");
         addStatistic(row.details, *main, kSpillBytes, "Spilled to memory", " bytes");
         addStatistic(row.details, *main, kFp16Share, "16-bit arithmetic", "%");
@@ -54,6 +57,7 @@ std::optional<ShaderCostRow> costRow(const ShaderCostReport& report) {
         others += "\n" + gpu + ": " + (cost ? costText(*cost) : "not measured");
     }
     if (!others.empty()) row.details += "\n" + others;
+    if (const std::string text = otherTiersText(tier, report.gpus, settings); !text.empty()) row.details += "\n" + text;
     for (const ShaderCostEntry::Failure& failure : entry.failures)
         row.details += "\n\n" + failure.gpu + ", " + stageName(failure.stage) + ": " + failure.error.message;
     return row;
@@ -80,18 +84,20 @@ std::optional<ShaderCostRow> ShaderCostRows::row(Project* project, ShaderKey key
 
     const std::vector<TargetGpu>& gpus = effectiveTargetGpus(project->settings().getShaderCostGpus());
     const std::string& tool = status->detection.install->version;
+    const CostTier tier = costTier(project);
     Entry& entry = entries[key];
     entry.used = ++clock;
     if (entry.job && entry.job->done()) {
-        entry.shown = costRow(entry.job->report());
+        entry.shown = costRow(entry.job->report(), entry.tier, project->settings().getDeviceSettings());
         entry.job.reset();
         if (!entry.shown) entry.tool.clear();   // no answer (malioc went away): asked again when it is back
     }
-    const bool stale = entry.tool.empty() || entry.revision != sourceRevision || entry.gpus != gpus || entry.tool != tool;
+    const bool stale = entry.tool.empty() || entry.revision != sourceRevision || entry.gpus != gpus || entry.tool != tool || !(entry.tier == tier);
     if (stale && !entry.job) {
         entry.revision = sourceRevision;
         entry.gpus = gpus;
         entry.tool = tool;
+        entry.tier = tier;
         ShaderCostRequest request;
         request.shaders = {key};
         entry.job = service.analyze(project, request);

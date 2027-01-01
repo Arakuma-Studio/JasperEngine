@@ -12,6 +12,7 @@
 #include "shadercost/ShaderCoverage.h"
 #include "shadercost/ShaderCostService.h"
 #include "shadercost/ShaderCostTargets.h"
+#include "shadercost/ShaderCostTier.h"
 #include "shadercost/ShaderFrameCost.h"
 #include "shadercost/ShaderVersions.h"
 #include "shadercost/TargetGpu.h"
@@ -53,6 +54,11 @@ namespace jasperengine::editor::shadercost {
         std::optional<double> fp16;      // percent
         std::optional<double> spill;     // bytes
         std::optional<double> share;     // of the frame's shading, 0 to 1
+        std::string shareSaid;           // the share as a sentence says it (ShaderFrameCost.h, shareText)
+        bool atMost = false;             // the cycles are a maximum
+        bool shareAtMost = false;        // the share too
+        std::string hint;                // what an older copy of Lit lacks (ShaderCostFork.h, directionalVariantMissing)
+        std::string bound;               // what the cycles do not say of its loops (ShaderCostFindings.h, boundText)
         std::string problem;             // why the cycles or the pixels are unknown
     };
 
@@ -89,6 +95,7 @@ namespace jasperengine::editor::shadercost {
         ShaderCostQuery query;
         std::vector<TargetGpu> gpus;
         std::string tool;
+        CostTier tier;
         uint32_t revision = 0;
         bool stale = true;
         State current = State::Running;

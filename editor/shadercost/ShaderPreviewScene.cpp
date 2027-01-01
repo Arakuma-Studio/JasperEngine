@@ -22,6 +22,7 @@
 #include "shadercost/ShaderCostTargets.h"
 #include "subsystem/MeshSystem.h"
 #include "texture/Framebuffer.h"
+#include "texture/MaterialPbr.h"
 #include "texture/TextureData.h"
 #include "texture/TexturePrepare.h"
 #include "util/Angle.h"
@@ -248,14 +249,14 @@ void randomizeMaterial(Material& material, const std::string& shader, uint32_t s
     }
 }
 
-PreviewMaterial previewMaterial(Project* project, ShaderKey key) {
+PreviewMaterial previewMaterial(Project* project, ShaderKey key, const CostDevice& device) {
     PreviewMaterial found;
     for (SceneProject* open : project->getScenesAndPrefabStages()) {
         if (!open->scene) continue;
         for (Entity entity : open->entities) {
             const MeshComponent* mesh = open->scene->findComponent<MeshComponent>(entity);
             for (unsigned int s = 0; mesh && s < mesh->numSubmeshes; s++) {
-                const std::optional<ShaderKey> drawn = submeshShader(project, open->scene, *mesh, s);
+                const std::optional<ShaderKey> drawn = submeshShader(project, open->scene, entity, s, device);
                 if (!drawn || !(*drawn == key)) continue;
                 found.material = mesh->submeshes[s].material;
                 found.uniforms = mesh->shaderUniforms;
@@ -345,7 +346,7 @@ struct ShaderPreviewScene::Impl {
     }
 };
 
-ShaderPreviewScene::ShaderPreviewScene(Project* project, ShaderKey key, const std::string& shader, const PreviewMaterial& material) : impl(std::make_unique<Impl>()) {
+ShaderPreviewScene::ShaderPreviewScene(Project* project, ShaderKey key, const std::string& shader, const PreviewMaterial& material, bool directionalLights) : impl(std::make_unique<Impl>()) {
     const ShaderManifests::DrawnScope drawing;   // `shader` may have no files
     Impl& d = *impl;
     d.project = project;
@@ -364,12 +365,17 @@ ShaderPreviewScene::ShaderPreviewScene(Project* project, ShaderKey key, const st
     d.camera->setTarget(0.0f, 0.0f, 0.0f);
     d.scene->setCamera(d.camera.get());
 
+    const std::vector<std::string> features = ShaderReference::getFeatures(shader);
+    d.scene->setLitQuality(std::find(features.begin(), features.end(), MaterialPbr::LIT_QUALITY_DEFINE) != features.end() ? LitQuality::HIGH : LitQuality::STANDARD);
+
     if (bits & (kLightsBit | kVertexLightsBit)) {
         d.sun = std::make_unique<Light>(d.scene);
         d.sun->setType(LightType::DIRECTIONAL);
         d.sun->setDirection(-0.4f, -0.5f, -0.6f);
         d.sun->setIntensity(3.0f);
         d.sun->setShadows((bits & kShadowsBit) != 0);
+    }
+    if ((bits & (kLightsBit | kVertexLightsBit)) && !directionalLights) {
         d.lamp = std::make_unique<Light>(d.scene);
         d.lamp->setType(LightType::POINT);
         d.lamp->setPosition(1.2f, 1.0f, 1.6f);
@@ -457,8 +463,7 @@ OffscreenDraw ShaderPreviewScene::draw(const PreviewView& view, uint32_t seed, F
             return false;
         }
         const Submesh& submesh = mesh.submeshes[0];
-        const std::optional<ShaderKey> key = submeshShader(d.project, d.scene, mesh, 0);
-        if (key && ShaderPool::isBuildStandIn(ShaderType::MESH, submesh.shaderProperties, ShaderPool::getCustomIdFromKey(*key))) {
+        if (ShaderPool::isBuildStandIn(ShaderType::MESH, submesh.shaderProperties, submesh.customShaderId)) {
             why = "the shader";
             return false;
         }
@@ -481,9 +486,9 @@ OffscreenDraw ShaderPreviewScene::draw(const PreviewView& view, uint32_t seed, F
     return drawn;
 }
 
-std::string ShaderPreviewScene::mismatch() const {
+std::string ShaderPreviewScene::mismatch(const CostDevice& device) const {
     const ShaderManifests::DrawnScope drawing;
-    const std::optional<ShaderKey> drawn = submeshShader(impl->project, impl->scene, impl->mesh(0), 0);
+    const std::optional<ShaderKey> drawn = submeshShader(impl->project, impl->scene, impl->shapes[0]->getEntity(), 0, device);
     if (!drawn) return "the preview did not load";
     const uint64_t measured = ShaderPool::getPropertiesFromKey(impl->key), here = ShaderPool::getPropertiesFromKey(*drawn);
     const std::vector<std::string> measuredFeatures = ShaderReference::getFeatures(impl->shader);

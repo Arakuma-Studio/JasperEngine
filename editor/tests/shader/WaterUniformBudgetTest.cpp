@@ -55,7 +55,7 @@ TEST(WaterUniformBudgetSlow, WorstScenesFitAtEveryLightCapacity){
     inputs.tangent = true;
     inputs.texCoord1 = true;
     inputs.vertexColor4 = true;
-    inputs.builtinLit = false;
+    inputs.directionalOnlyShader = false;
     inputs.manifest = ShaderManifests::get("library:water");
     ASSERT_TRUE(inputs.manifest);
     inputs.lighting = MaterialLighting::PIXEL;

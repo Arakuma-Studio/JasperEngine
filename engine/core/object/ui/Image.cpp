@@ -32,7 +32,7 @@ bool Image::createImage(){
     UIComponent& ui = getComponent<UIComponent>();
     RectTransformComponent& layout = getComponent<RectTransformComponent>();
 
-    return scene->getSystem<UISystem>()->createOrUpdateImage(img, ui, layout);
+    return scene->getSystem<UISystem>()->createOrUpdateImage(entity, img, ui, layout);
 }
 
 bool Image::load(){
