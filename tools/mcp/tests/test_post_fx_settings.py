@@ -92,8 +92,8 @@ async def test_fields_round_trip(ed: Editor):
     # out of range and unknown names change nothing
     await ed.check_error("set_scene_settings", scene=sid, settings={"post_processing.vhs_wobble": 3.0}, contains="2")
     await ed.check_error("set_scene_settings", scene=sid, settings={"post_processing.film_grain_type": "fidelity"}, contains="filmic")
-    await ed.check_error("set_scene_settings", scene=sid, settings={"post_processing.dynamic_resolution_min_scale": 0.25},
-                         contains="0.5")
+    await ed.check_error("set_scene_settings", scene=sid, settings={"post_processing.dynamic_resolution_min_scale": 0.05},
+                         contains="0.1")
     await ed.check_error("set_scene_settings", scene=sid, settings={"post_processing.cavity_world_radius": 6.0}, contains="5")
 
     # reset: no S13 key in the file

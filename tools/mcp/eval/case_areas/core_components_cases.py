@@ -281,6 +281,29 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "bad_list_value_dropped_without_an_error",
+        "kind": "bad",
+        "what_happened": "A list was written as the scene file's encoding without a check: a layer's misspelled texture key, and until "
+                         "then a texture given as a path too, were dropped and the call answered \"Set 1 property\". The value is now "
+                         "refused, naming the field and its form.",
+        "text_at_issue": "set_properties error: 'Nothing was changed: terrain.surfaceLayers[0].albedoTexture on GameObject 12 \"Terrain\": "
+                         "no such field; its fields: pbr, colorTexture, normalTexture, ... uvScale, uvOffset, ...'",
+        "source": "#1981 (found while fixing it)",
+        "prompt": "Give the Terrain (GameObject 12, scene 1) one surface layer with set_properties: its albedoTexture is "
+                  "textures/grass.png, with uvScale [8, 8].",
+        "mocks": [
+            {"tool": "set_properties", "args": {"values": {"terrain": {"surfaceLayers": [{"colorTexture": "textures/grass.png"}]}}},
+             "result": ok("Set 1 property on 1 GameObject(s) (one undo step).", {"entities": [{"id": 12}]})},
+            {"tool": "set_properties", "result": err(
+                "Nothing was changed: terrain.surfaceLayers[0].albedoTexture on GameObject 12 \"Terrain\": no such field; its "
+                "fields: pbr, colorTexture, normalTexture, roughnessTexture, metallicTexture, occlusionTexture, heightTexture, "
+                "colorFactor, uvScale, uvOffset, normalStrength, roughnessFactor, metallicFactor, occlusionStrength, physicsMaterial")},
+        ],
+        "checks": {"calls": [{"tool": "set_properties",
+                              "args": {"values": {"terrain": {"surfaceLayers": [{"colorTexture": "textures/grass.png"}]}}}}]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_muffle_one_source_with_a_group",
         "kind": "bad",
         "what_happened": "S97: muffling one sound (a radio, a voice behind a door) took a new mixer group with a low-pass and "

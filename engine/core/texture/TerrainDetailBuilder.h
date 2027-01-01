@@ -15,6 +15,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -69,10 +70,29 @@ namespace jasperengine::terraincore {
     JASPERENGINE_API bool buildDetailPixels(const TerrainComponent& terrain, const DetailPlan& plan, const DetailBuildOptions& options, DetailPixels& out);
     JASPERENGINE_API bool buildDetailPixels(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan, const DetailBuildOptions& options, DetailPixels& out);
 
-    // One slice's top level, RGBA8, as the exporter hands it to an encoder: the same rule per kind.
-    // false when the slice has no source at all
-    JASPERENGINE_API bool buildDetailSliceTop(const TerrainComponent& terrain, const DetailPlan& plan, int slice, int maxSize, std::vector<uint8_t>& rgba, int& width, int& height);
-    JASPERENGINE_API bool buildDetailSliceTop(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan, int slice, int maxSize, std::vector<uint8_t>& rgba, int& width, int& height);
+    // The slices' top levels, RGBA8, as the exporter hands them to an encoder: the same rule per kind. It
+    // holds one read of the layers' files, so the slices of an array do not each read them all again
+    class JASPERENGINE_API DetailSliceBuilder {
+    public:
+        // reads every file the plan names, on any thread; the layers stay the caller's
+        DetailSliceBuilder(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan);
+        ~DetailSliceBuilder();
+        DetailSliceBuilder(const DetailSliceBuilder&) = delete;
+        DetailSliceBuilder& operator=(const DetailSliceBuilder&) = delete;
+
+        // The size the array takes, the largest of its files: 0 when none could be read
+        int width() const;
+        int height() const;
+        // A file that could not be read: its slice would be a neutral value and not the map
+        bool missingFile() const;
+        // Every slice from now on at this size: the files are resized once
+        void setSize(int width, int height);
+        void buildTop(int slice, std::vector<uint8_t>& rgba) const;
+
+    private:
+        struct State;
+        std::unique_ptr<State> state;
+    };
 
     // What kind a slice is, which decides its mips and its cook: colour, normal or packed surface
     enum class DetailSliceKind : int { COLOR, NORMAL, SURFACE };

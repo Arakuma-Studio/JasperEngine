@@ -101,7 +101,8 @@ something missing.
   save; one that only Build Settings or the warm-up list still names is
   left out with `W-SHADER-FORK-MISSING`. Stop adds the variants of what scripts made during Play
   (also in scenes a load replaced) to the warm-up list (`ShaderWarmup.json`), so the build ships
-  them; it writes no scene file. With **Runtime Shader Compilation** off, a Compile build or a source
+  them, and what a lower tier draws in their place (without the High shadow filters, without
+  Tiled lights and contact shadows, without SSAO); it writes no scene file. With **Runtime Shader Compilation** off, a Compile build or a source
   export whose scripts can make or change what an object draws with (the Strip Engine Code reasons
   below) warns `W-SCRIPT-SHADER-VARIANTS`, naming up to three places: such an object's variant ships
   only when its scenes, Build Settings > Shaders or the warm-up list name it, else the game logs

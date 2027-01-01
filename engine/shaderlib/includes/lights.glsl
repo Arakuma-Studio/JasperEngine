@@ -610,7 +610,14 @@ float lightShadow(int index, vec3 worldPosition, vec3 worldNormal){
     return lightShadowD(index, worldPosition, worldNormal, dpdx, dpdy);
 }
 
-// The shadow debug views of the Scene view (shadowData.header.w): a colour replacing the
+#ifndef SHADING_VIEWS
+// (a fork of Lit made before SHADING_VIEWS calls it in every variant)
+vec4 shadowDebugColor(vec3 worldPosition, vec3 worldNormal){
+    return vec4(0.0);
+}
+#else
+// The shadow debug views of the Scene view (shadowData.header.w; SHADING_VIEWS, the variant the
+// editor alone draws with while one is on, ShaderPool::getShadingViewProperties): a colour replacing the
 // shaded one, alpha 1 when a view is on. 1 cascades (tinted, the blend band hatched), 2 the
 // shadow factor of the main light (grey), 3 the texel density (a checker of its shadow
 // texels), 4 the cache (green skipped, yellow restored, red redrawn this frame). The main
@@ -688,6 +695,7 @@ vec4 shadowDebugColor(vec3 worldPosition, vec3 worldNormal){
     vec3 pathColor = (path < 0.5) ? vec3(0.2, 0.85, 0.25) : ((path < 1.5) ? vec3(0.95, 0.85, 0.15) : vec3(0.95, 0.2, 0.15));
     return vec4(pathColor * (0.35 + 0.65 * factor), 1.0);
 }
+#endif // SHADING_VIEWS
 #endif
 
 #endif // LIGHTS_DECLARED

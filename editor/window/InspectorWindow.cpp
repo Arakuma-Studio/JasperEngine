@@ -7513,29 +7513,7 @@ void editor::InspectorWindow::show(){
             drawSceneHtmlUi(sceneProject);
             if (sceneSection("Localization")) drawSceneStringTablesRows(project, sceneProject);
 
-            const bool fixedResolutionShown = sceneSection("Fixed Resolution");
-            // R4: a Pixel Perfect Camera on the main camera drives the target instead
-            if (const std::string note = pixelart::fixedResolutionNote(sceneProject); fixedResolutionShown && !note.empty())
-                textfit::wrappedDisabled(note.c_str());
-
-            if (fixedResolutionShown && inspectorrow::beginTable("scene_fixed_resolution_table", getLabelSize("Enabled"))) {
-                drawScenePropertyRow<bool>(sceneProject, "fixed_resolution_enabled", "Enabled", ScenePropertyInputType::Checkbox, -1.0f, 0.0f, 1.0f,
-                    "Renders the main camera at a fixed resolution and upscales it to the view.\n"
-                    "Applies only in play mode and when this scene is the main scene; layer\n"
-                    "scenes stay at native resolution on top. Letterbox/crop still follows the\n"
-                    "project canvas and scaling mode.");
-
-                if (jasperengine::editor::Catalog::getSceneProperty<bool>(sceneProject->scene, "fixed_resolution_enabled")) {
-                    drawScenePropertyRow<int>(sceneProject, "fixed_resolution_width", "Width", ScenePropertyInputType::DragInt, -1.0f, 1.0f, 8192.0f);
-                    drawScenePropertyRow<int>(sceneProject, "fixed_resolution_height", "Height", ScenePropertyInputType::DragInt, -1.0f, 1.0f, 8192.0f);
-                    drawScenePropertyRow<TextureFilter>(sceneProject, "fixed_resolution_filter", "Filter", ScenePropertyInputType::Combo, -1.0f, 0.0f, 1.0f,
-                        "How the low-resolution image is sampled when upscaled:\n"
-                        "- Nearest: crisp pixels (pixel-art look)\n"
-                        "- Linear: smooth interpolation");
-                }
-
-                ImGui::EndTable();
-            }
+            drawSceneFixedResolution(sceneProject);
 
             // The engine's post-processing of the main camera (effects, presets, cost), then the
             // ordered user passes run after the scene color (and SSR) pass: each one a library
