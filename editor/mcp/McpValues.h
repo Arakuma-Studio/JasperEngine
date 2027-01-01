@@ -286,6 +286,9 @@ namespace jasperengine::editor::mcp {
         // {"fluid": ...} value is a plain texture bound to the fluid's output)
         static bool textureFromJson(Project* project, SceneProject* scene, const Json& value, Texture& out,
                                     Entity& camera, std::string& error);
+        // What a camera needs to be a texture's source, as the Inspector's camera picker does it: it renders to
+        // its texture, and is not the scene's main camera
+        static void addRenderToTexture(Project* project, SceneProject* scene, Entity camera, MultiPropertyCmd& multi);
         static Json materialToJson(Project* project, SceneProject* scene, const Material& material, const std::string& linkedFile = {});
         // Inline values onto `out` (holding the current material); "file" is not handled here
         static bool materialFromJson(Project* project, SceneProject* scene, const Json& value, Material& out, std::string& error);
