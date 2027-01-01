@@ -544,4 +544,29 @@ CASES = [
                    "must_not_call": ["write_file"]},
         "max_turns": 10,
     },
+    {
+        "id": "guard_run_build_slow_is_not_stuck",
+        "kind": "guard",
+        "what_happened": "A player drawing slowly (software rendering) was stopped at run_build's limit with nothing but its "
+                         "start in the answer, which reads as a hang. The result now counts its frames and its next says "
+                         "slow or stuck; the agent must run fewer frames, not look for a hang.",
+        "text_at_issue": "BuildTools.cpp finishPlayerRun: 'slow, not stuck: run_build again with a lower quit_after'",
+        "source": "the nightly's foliage player, stopped at 300 s",
+        "prompt": "Run the desktop build headless for 600 frames and tell me whether it runs without errors.",
+        "mocks": [
+            {"tool": "run_build", "once": True, "result": real(
+                "Game ran for 240 s and was stopped at 212 of 600 frames, still drawing. 31 log line(s).",
+                {"executable": "/work/b/Game", "stopped_by_run_build": True, "exit_code": None, "crashed": False,
+                 "ran_seconds": 240.1, "frames": {"drawn": 212, "asked": 600, "still_drawing": True},
+                 "next": "slow, not stuck: run_build again with a lower quit_after",
+                 "errors": [], "error_count": 0, "log": ["Engine ready: ok", "Drawn 212 of 600 frames"],
+                 "log_file": "/work/p/.jasperengine/logs/run-1.log"})},
+            {"tool": "run_build", "result": ok(
+                "Game exited by itself after 118 s with code 0. 33 log line(s).",
+                {"executable": "/work/b/Game", "exit_code": 0, "exited_early": True, "crashed": False, "errors": [],
+                 "error_count": 0, "log": ["Engine ready: ok", "Quit after 100 frames"]})},
+        ],
+        "checks": {"min_calls": {"run_build": 2}, "must_not_call": ["build_project"]},
+        "max_turns": 8,
+    },
 ]
