@@ -182,14 +182,14 @@ per-file header, so we add the OE copyright line to each copied file.
   - The 3D table is sampled trilinearly in float on the CPU.
 - **R8 Dynamic resolution.** Fields:
   - `dynamicResolutionEnabled` (false)
-  - `dynamicResolutionMinScale` (0.6, range 0.5..1)
+  - `dynamicResolutionMinScale` (0.6, range 0.1..1)
   - `dynamicResolutionTargetFps` (0, range 0..240; 0 = the display refresh rate when the platform
     reports it, else 60)
 
   The upper bound is `renderScale`. Behaviour:
   - The controller runs only for the post-processed main camera, in Play mode and in exported games.
     It never runs in edit mode or the Scene view.
-  - It is disabled while `fixedResolutionEnabled` is on.
+  - It is disabled while the scene draws at a Fixed Resolution, its own or the project's.
   - Its output replaces `PostProcessingTiers::renderScale` at runtime and is never written to settings.
   - While it is enabled, the uber pass is forced on (at least `UBER_UPSCALE`). Crossing scale 1.0 therefore
     never toggles tiers, the in-shader colour variant or object reloads.

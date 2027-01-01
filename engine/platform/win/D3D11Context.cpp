@@ -41,6 +41,7 @@ namespace {
     int gWidth = 0;
     int gHeight = 0;
     bool gValid = false;
+    bool gDeviceLost = false;
 
     template <typename T>
     void release(T*& object) {
@@ -48,6 +49,15 @@ namespace {
             object->Release();
             object = nullptr;
         }
+    }
+
+    // True when the device is gone: everything made with it is dead
+    bool noteDeviceLost() {
+        const HRESULT reason = gDevice->GetDeviceRemovedReason();
+        if (reason == S_OK) return false;
+        gDeviceLost = true;
+        std::fprintf(stderr, "The D3D11 device was lost (0x%08lx): making it again.\n", reason);
+        return true;
     }
 
     void destroyRenderTarget() {
@@ -61,7 +71,8 @@ namespace {
         gValid = false;
     }
 
-    bool createRenderTarget(int width, int height) {
+    // quiet: a try after a loss (D3D11ContextConfig::again), whose failure is no error to log
+    bool createRenderTarget(int width, int height, bool quiet = false) {
         HRESULT result;
         if (gSwapChain) {
             result = gSwapChain->GetBuffer(
@@ -81,12 +92,12 @@ namespace {
             result = gDevice->CreateTexture2D(&colorDesc, nullptr, &gRenderTarget);
         }
         if (FAILED(result)) {
-            player::StartError::addf("Error: Could not get the D3D11 back buffer (0x%08lx).", result);
+            if (!quiet) player::StartError::addf("Error: Could not get the D3D11 back buffer (0x%08lx).", result);
             return false;
         }
         result = gDevice->CreateRenderTargetView(gRenderTarget, nullptr, &gRenderTargetView);
         if (FAILED(result)) {
-            player::StartError::addf("Error: Could not create the D3D11 render target view (0x%08lx).", result);
+            if (!quiet) player::StartError::addf("Error: Could not create the D3D11 render target view (0x%08lx).", result);
             return false;
         }
 
@@ -101,12 +112,12 @@ namespace {
         depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
         result = gDevice->CreateTexture2D(&depthDesc, nullptr, &gDepthStencil);
         if (FAILED(result)) {
-            player::StartError::addf("Error: Could not create the D3D11 depth-stencil buffer (0x%08lx).", result);
+            if (!quiet) player::StartError::addf("Error: Could not create the D3D11 depth-stencil buffer (0x%08lx).", result);
             return false;
         }
         result = gDevice->CreateDepthStencilView(gDepthStencil, nullptr, &gDepthStencilView);
         if (FAILED(result)) {
-            player::StartError::addf("Error: Could not create the D3D11 depth-stencil view (0x%08lx).", result);
+            if (!quiet) player::StartError::addf("Error: Could not create the D3D11 depth-stencil view (0x%08lx).", result);
             return false;
         }
 
@@ -249,25 +260,35 @@ bool D3D11Context::create(const D3D11ContextConfig& config) {
     }
 #endif
     if (FAILED(result)) {
-        player::StartError::addf("Error: Could not create the D3D11 device (0x%08lx).", result);
+        if (!config.again) player::StartError::addf("Error: Could not create the D3D11 device (0x%08lx).", result);
         return false;
     }
 
     tuneDxgi();
-    return createRenderTarget(width, height);
+    return createRenderTarget(width, height, config.again);
 }
 
 void D3D11Context::destroy() {
     destroyRenderTarget();
+    // D3D11 destroys late: a window takes a new flip model swapchain once the old one is gone
+    if (gDeviceContext) {
+        gDeviceContext->ClearState();
+        gDeviceContext->Flush();
+    }
     release(gSwapChain);
     release(gDeviceContext);
     release(gDevice);
     gWidth = 0;
     gHeight = 0;
+    gDeviceLost = false;
+}
+
+bool D3D11Context::isDeviceLost() {
+    return gDeviceLost;
 }
 
 void D3D11Context::beginFrame() {
-    if (!gDevice) return;
+    if (!gDevice || gDeviceLost) return;
 
     int width = 0;
     int height = 0;
@@ -285,6 +306,7 @@ void D3D11Context::beginFrame() {
         const HRESULT result = gSwapChain->ResizeBuffers(
             gBufferCount, static_cast<UINT>(width), static_cast<UINT>(height), COLOR_FORMAT, 0);
         if (FAILED(result)) {
+            if (noteDeviceLost()) return;
             std::fprintf(stderr, "Error: Could not resize the D3D11 swapchain (0x%08lx).\n", result);
             return;
         }
@@ -299,10 +321,12 @@ void D3D11Context::endFrame() {
     // offscreen: nothing to present, but the frame's commands still go to the GPU
     if (!gSwapChain) {
         gDeviceContext->Flush();
+        noteDeviceLost();
         return;
     }
     const HRESULT result = gSwapChain->Present(static_cast<UINT>(gConfig.swapInterval), 0);
-    if (FAILED(result))
+    // Present can report success on a device that is gone, and take a second over it
+    if (!noteDeviceLost() && FAILED(result))
         std::fprintf(stderr, "Error: Could not present the D3D11 swapchain (0x%08lx).\n", result);
 }
 

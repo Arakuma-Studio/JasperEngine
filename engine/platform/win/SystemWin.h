@@ -12,10 +12,6 @@ namespace jasperengine {
 
     class WinInputRouter;
 
-    // UTF-16 from the wide Win32 entry points (clipboard, IME) to UTF-8.
-    // Unpaired surrogates become U+FFFD.
-    std::string winWideToUtf8(const wchar_t* text, int length);
-
     class SystemWin: public System {
     public:
 

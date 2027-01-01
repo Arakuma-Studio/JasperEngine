@@ -25,17 +25,6 @@
 
 using namespace jasperengine;
 
-std::string jasperengine::winWideToUtf8(const wchar_t* text, int length) {
-    if (!text || length <= 0) return {};
-    const int count = WideCharToMultiByte(
-        CP_UTF8, 0, text, length, nullptr, 0, nullptr, nullptr);
-    if (count <= 0) return {};
-    std::string result(static_cast<size_t>(count), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text, length, result.data(), count,
-                        nullptr, nullptr);
-    return result;
-}
-
 SystemWin::SystemWin(WinInputRouter* router) : router(router) {
 }
 

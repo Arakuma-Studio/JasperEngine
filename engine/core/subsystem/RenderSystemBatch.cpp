@@ -288,6 +288,9 @@ BatchBreak RenderSystem::meshBatchForm(Entity entity, Signature signature, MeshC
     if ((rv().drawMode == ViewDrawMode::LOD_LEVEL || rv().drawMode == ViewDrawMode::OVERDRAW || rv().drawMode == ViewDrawMode::VERTEX_COLOR ||
          isMaterialChannelDrawMode(rv().drawMode) || rv().drawMode == ViewDrawMode::RENDER_COST) && !isDrawModeExempt(entity))
         return BatchBreak::DISABLED;
+    // the shadow debug views and the baked lighting modes draw each object with a variant of its own
+    if (showsShadingView())
+        return BatchBreak::DISABLED;
 #endif
     if (signature.test(scene->getComponentId<InstancedMeshComponent>()) || mesh.spriteInstanced)
         return BatchBreak::INELIGIBLE_INSTANCED;

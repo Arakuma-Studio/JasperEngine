@@ -654,6 +654,7 @@ namespace jasperengine::editor{
         } ssaoCompare;
         // S92: Render Mode and Anti-aliasing (MSAA) of the scene's screen HTML UI documents
         void drawSceneHtmlUi(SceneProject* sceneProject);
+        void drawSceneFixedResolution(SceneProject* sceneProject);
     public:
         // Unity's mask field label: Nothing, Everything, the one layer's name, or Mixed...
         static std::string sceneLayerMaskLabel(uint32_t mask);
