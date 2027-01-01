@@ -597,7 +597,7 @@ TEST_F(TerrainUnreadMapTest, ASavedTerrainStillNamesItsMaps) {
 TEST_F(TerrainUnreadMapTest, TheHeightMapIsReadAgainOnceItsFileIsBack) {
     const auto codes = [&]() {
         std::set<std::string> out;
-        for (const TerrainIssue& issue : TerrainIssues::check(terrain(), 0)) out.insert(issue.code);
+        for (const TerrainIssue& issue : TerrainIssues::check(terrain(), 0, false)) out.insert(issue.code);
         return out;
     };
     ASSERT_NO_FATAL_FAILURE(loseMap(HEIGHT_MAP, true));

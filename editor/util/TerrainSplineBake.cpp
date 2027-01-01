@@ -7,6 +7,7 @@
 #include "TerrainSplineBake.h"
 #include "Out.h"
 #include "command/type/TreeEditCmd.h"
+#include "terrainworld/TerrainWorldEditor.h"
 #include "terrainworld/TerrainWorldTrees.h"
 #include "subsystem/FoliageSystem.h"
 #include "terrain/FoliageRules.h"
@@ -448,6 +449,9 @@ bool editor::TerrainSplineBake::bakeInto(terraincore::TerrainMapStore& store, Pr
     const SplineComponent* spline = scene->findComponent<SplineComponent>(splineEntity);
     if (!terrain || !spline){
         error = !spline ? "The GameObject has no Spline." : "No terrain under the spline.";
+        return false;
+    }
+    if (!terrainMapsAreLive(scene, terrainEntity, error)){
         return false;
     }
     std::vector<spline::SplineStation> route;
