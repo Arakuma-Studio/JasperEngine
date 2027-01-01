@@ -21,6 +21,7 @@
 #include "cook/JPakWriter.h"
 #include "bundle/ContentProtection.h"
 #include "io/JPak.h"
+#include "pool/ShaderPool.h"
 #include "render/shadow/ShadowTiers.h"
 #include "io/AtomicFile.h"
 #include "platform/AndroidPackager.h"
@@ -36,7 +37,9 @@
 #include "publish/Notices.h"
 #include "publish/PayloadValidator.h"
 #include "serialization/CookedScene.h"
+#include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
+#include "subsystem/RenderSystem.h"
 #include "util/FileUtils.h"
 #include "util/ApplePrivacy.h"
 #include "util/NativePlugins.h"
@@ -762,7 +765,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     if (!loadAndCookAllScenes()) return false;
     if (!checkMissingAssets()) return false;
     // (the list first: what it cannot be sure of needs a player with the shader compiler)
-    resolveShaderKeys();
+    if (!resolveShaders()) return false;
     if (selectPlayer && !selectPlayerVariant()) return false;
     reportUnshippedShaders();
     if (cancelled()) return false;
@@ -914,6 +917,12 @@ void editor::Exporter::fillGameConfig(player::PlayerConfig& game) {
     // to the assets directory, as the editor finds it too (ProjectShaders::findShaderFile), is read below it
     const std::string assetsDir = project->getAssetRoots().assetsDir;
     if (ShaderVariantCompiler::isSafeRelativePath(assetsDir)) game.shaderForkAssetsDir = assetsDir;
+    // the forks whose vertices are the engine's: the game has none of the includes that tell
+    for (ShaderKey key : config.selectedShaderKeys) {
+        const std::string fork = ShaderReference::getBase(ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key)));
+        if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || fork.empty() || ShaderReference::isLibrary(fork) || ShaderReference::isBuiltin(fork)) continue;
+        if (const ForkVertexStage stage = RenderSystem::getVertexStage(fork); stage.engine) game.engineVertexForks[fork] = stage;
+    }
     // R17: the profile and its Scripting Define Symbols (absent without one)
     if (buildProfile) {
         game.buildProfile = buildProfile->name;

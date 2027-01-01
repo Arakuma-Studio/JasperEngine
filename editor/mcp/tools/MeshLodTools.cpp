@@ -590,9 +590,11 @@ void finishEntityCapture(const EntityCapturePtr& capture, const std::string& fai
     Json data = {{"entity", capture->entity}, {"source", "renderer"}, {"levels", levels}, {"width", width}, {"height", height},
                  {"units", "mesh"}, {"threshold_px", scene->getMeshLodThreshold()}, {"bias", bias}};
     if (mesh->numLods < 2) {
+        const std::string forkLimits = RenderSystem::describeForkLimits(*mesh, scene->getDefaultMeshShader());
         data["next"] = !scene->isMeshLodEnabled() ? "Mesh LOD is off in this scene: set_scene_settings {settings: {mesh_lod_enabled: true}}."
                      : !mesh->lodEnabled ? "This mesh has LOD off (its lodEnabled)."
-                     : "This mesh has no levels: too few triangles, a 2D mesh, or a custom shader.";
+                     : !forkLimits.empty() ? forkLimits
+                     : "This mesh has no levels: too few triangles, a 2D mesh, or a library shader.";
     } else {
         data["next"] = "Tiles are the Scene view: frame_entity first so the GameObject fills it.";
     }

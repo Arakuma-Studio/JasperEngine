@@ -258,6 +258,10 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     list(APPEND JASPERENGINE_APP_DEFINITIONS "JASPERENGINE_WINDOW_RESIZABLE=${JASPERENGINE_WINDOW_RESIZABLE_VALUE}")
     list(APPEND JASPERENGINE_APP_DEFINITIONS "JASPERENGINE_WINDOW_TITLE=\"${JASPERENGINE_WINDOW_TITLE}\"")
     list(APPEND JASPERENGINE_APP_DEFINITIONS "JASPERENGINE_STORAGE_ID=\"${JASPERENGINE_STORAGE_ID}\"")
+    # Names the web game's earlier builds may have saved under, with commas (an editor export sets it)
+    if(DEFINED JASPERENGINE_OLDER_STORAGE_IDS AND NOT JASPERENGINE_OLDER_STORAGE_IDS STREQUAL "")
+        list(APPEND JASPERENGINE_APP_DEFINITIONS "JASPERENGINE_OLDER_STORAGE_IDS=\"${JASPERENGINE_OLDER_STORAGE_IDS}\"")
+    endif()
     # Only an editor export sets it: desktop builds then save per user
     # (~/.local/share/<id>, %APPDATA%\<id>, ~/Library/Application Support/<id>) instead of in
     # the working directory
@@ -2648,6 +2652,9 @@ if(JASPERENGINE_TESTS)
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_TEST_CLOCKS)
     set_property(SOURCE core/pool/AnimationClipPool.cpp core/animation/ModelSubClips.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_ANIM_TEST_HOOKS)
+    # the editor's QualityTargetScope (device/QualityResolver.h)
+    set_property(SOURCE core/device/Device.cpp core/device/QualityResolver.cpp
+        APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_QUALITY_TARGET)
     # the editor's Draw Modes (render/ViewDrawMode.h), which the GPU suites draw: on the sources that
     # draw them and the compiler that builds the material channel modes' variant (the headers
     # declare the same whatever the define)

@@ -18,9 +18,11 @@
 #include "jobs/JobSystem.h"
 #include "math/Rect.h"
 #include "profiler/Profile.h"
+#include "render/SystemRender.h"
 #include "render/TextureRender.h"
 #include "sprite/SpriteSheetPool.h"
 #include "sprite/SpriteSheetSources.h"
+#include "texture/Texture.h"
 #include "texture/CookedTextures.h"
 #include "texture/Ktx2.h"
 #include "texture/TextureData.h"
@@ -35,6 +37,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <optional>
 #include <span>
 
 #if defined(__APPLE__)
@@ -334,6 +337,12 @@ struct HtmlUIImageCache::Entry {
     size_t bytes = 0;
     int holders = 0;
     uint64_t releasedAt = 0;
+    // the commit (SystemRender::getFrameCount) whose upload budget had no room for it
+    uint64_t waitedAt = UINT64_MAX;
+
+    bool waitsForUpload() const{
+        return !texture && !failed && waitedAt != UINT64_MAX && SystemRender::getFrameCount() - waitedAt <= 3;
+    }
 
     ~Entry(){
         if (texture)
@@ -372,6 +381,10 @@ bool HtmlUIImageCache::Reference::failed() const{
     return entry->failed;
 }
 
+bool HtmlUIImageCache::Reference::waitsForUpload() const{
+    return !entry->texture && !entry->failed && entry->waitedAt == SystemRender::getFrameCount();
+}
+
 void HtmlUIImageCache::Reference::finish(){
     if (entry->source)
         entry->source->result(true);
@@ -392,6 +405,16 @@ TextureRender* HtmlUIImageCache::Reference::texture(){
         Log::error("[HTML UI] %s", decoded->error.empty() ? ("could not load image '" + e.path + "'").c_str() : decoded->error.c_str());
         e.source.reset();
         return nullptr;
+    }
+
+    std::optional<SystemRender::FrameUploadTimer> timer;
+    if (Texture::BudgetedUploads::active()){
+        const uint64_t bytes = (uint64_t)(e.region ? e.width : decoded->width) * (uint64_t)(e.region ? e.height : decoded->height) * 4;
+        if (!SystemRender::takeFrameUploadBudget(bytes)){
+            e.waitedAt = SystemRender::getFrameCount();
+            return nullptr;
+        }
+        timer.emplace();
     }
 
     // the region's texels in their own texture (whole images upload the decode as it is)
@@ -774,7 +797,7 @@ size_t HtmlUIImageCache::getEntryCount() const{
 size_t HtmlUIImageCache::getDecodingCount() const{
     size_t decoding = 0;
     for (const auto& [key, entry] : entries){
-        if (entry->source && !entry->source->pixels && !entry->source->task.isReady())
+        if ((entry->source && !entry->source->pixels && !entry->source->task.isReady()) || entry->waitsForUpload())
             decoding++;
     }
     return decoding;

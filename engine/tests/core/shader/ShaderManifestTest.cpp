@@ -5,13 +5,22 @@
 // docs/shaders) parsed by ShaderManifest, and the ShaderReference strings variants are keyed by.
 
 #include "shader/ShaderManifest.h"
+#include "shader/ShaderVariantCompiler.h"
 #include "util/Color.h"
 #include "shader/ShaderUniforms.h"
+
+#include "TestPaths.h"
 
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -19,6 +28,7 @@
 namespace ShaderManifestTest_cpp {
 
 using namespace jasperengine;
+using namespace jasperengine::test;
 
 namespace {
 
@@ -750,6 +760,205 @@ TEST(ShaderManifest, ADrawnForkIsSeenByDrawingAlone){
         EXPECT_EQ(property(), "of_files") << "taken back";
     }
     ShaderManifests::setForkReader(nullptr);
+}
+
+namespace {
+
+    // a fork's files by path, and what ShaderManifests::findVertexStage says of them
+    struct ForkFiles {
+        std::map<std::string, std::string> files;
+
+        // shaders/lit as fork_shader copies it, with all the includes of its vertex shader when asked
+        explicit ForkFiles(bool includes = false){
+            const auto& library = ShaderVariantCompiler::getLibrarySources();
+            files["shaders/lit.vert"] = library.at("mesh.vert");
+            files["shaders/lit.frag"] = library.at("mesh.frag");
+            for (const auto& [key, source] : library){
+                if (includes && key.rfind("includes/", 0) == 0 && std::filesystem::path(key).extension() == ".glsl")
+                    files["shaders/" + key] = source;
+            }
+        }
+
+        ForkVertexStage find() const{
+            return ShaderManifests::findVertexStage("shaders/lit.vert", files.at("shaders/lit.vert"), files.at("shaders/lit.frag"),
+                [this](const std::string& path, std::string& content){
+                    const auto file = files.find(path);
+                    if (file == files.end())
+                        return false;
+                    content = file->second;
+                    return true;
+                });
+        }
+
+        // a line of code in front of the file's own
+        void edit(const std::string& path){
+            std::string& source = files.at(path);
+            source.insert(source.find('\n') + 1, "const float EDITED = 1.0;\n");
+        }
+    };
+
+    std::string oldLitFork(const std::string& name){
+        std::ifstream in(testPaths().sourceDir + "/fixtures/shader/old_lit_fork/" + name, std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    }
+
+    std::string withWindowsLineEnds(const std::string& source){
+        std::string out;
+        for (char c : source)
+            out += c == '\n' ? std::string("\r\n") : std::string(1, c);
+        return out;
+    }
+
+}
+
+// #1901: a fork whose .vert and copied includes are the engine's keeps detail levels, the cross-fade and
+// GPU Instancing, whatever its fragment shader does
+TEST(ForkVertexStage, AnUntouchedForkIsTheEngines){
+    for (bool includes : {false, true}){
+        ForkFiles fork(includes);
+        fork.files.at("shaders/lit.frag") += "\n// tinted\n";
+        const ForkVertexStage stage = fork.find();
+        EXPECT_TRUE(stage.engine) << stage.reason;
+        EXPECT_TRUE(stage.instancing);
+        EXPECT_TRUE(stage.lodFade);
+        EXPECT_EQ(stage.reason, "");
+        // a project checked out on Windows
+        for (auto& [path, source] : fork.files)
+            source = withWindowsLineEnds(source);
+        const ForkVertexStage windows = fork.find();
+        EXPECT_TRUE(windows.engine && windows.instancing && windows.lodFade) << "CRLF: " << windows.reason;
+    }
+}
+
+// Two versions of a fork that Shader Cost compares: each draws as its own sources say
+TEST(ForkVertexStage, AComparedVersionIsJudgedByItsOwnSources){
+    const auto reader = [](const ForkFiles& fork){
+        return ShaderManifests::SourceReader([files = fork.files](const std::string& path, std::string& content){
+            const auto file = files.find(path);
+            if (file == files.end())
+                return false;
+            content = file->second;
+            return true;
+        });
+    };
+    ForkFiles edited;
+    edited.edit("shaders/lit.vert");
+    ShaderManifests::setForkReader(reader(ForkFiles()));
+    ShaderManifests::setDrawnFork("shaders/lit", reader(edited));
+    EXPECT_TRUE(ShaderManifests::get("shaders/lit")->vertexStage.engine);
+    {
+        const ShaderManifests::DrawnScope drawing;
+        EXPECT_FALSE(ShaderManifests::get("shaders/lit")->vertexStage.engine);
+    }
+    ShaderManifests::setDrawnFork("shaders/lit", nullptr);
+    ShaderManifests::setForkReader(nullptr);
+}
+
+TEST(ForkVertexStage, AnEditOfTheVertexShaderOrACopiedIncludeIsNot){
+    ForkFiles vertex;
+    vertex.edit("shaders/lit.vert");
+    ForkVertexStage stage = vertex.find();
+    EXPECT_FALSE(stage.engine || stage.instancing || stage.lodFade);
+    EXPECT_EQ(stage.reason, "shaders/lit.vert is not the engine's vertex shader");
+
+    ForkFiles include(true);
+    include.edit("shaders/includes/skinning.glsl");
+    stage = include.find();
+    EXPECT_FALSE(stage.engine || stage.instancing || stage.lodFade);
+    EXPECT_EQ(stage.reason, "shaders/includes/skinning.glsl, which the vertex shader includes, is not the engine's");
+
+    // one only the fragment shader reads moves no vertex
+    ForkFiles fragment(true);
+    fragment.edit("shaders/includes/brdf.glsl");
+    EXPECT_TRUE(fragment.find().engine) << fragment.find().reason;
+}
+
+// The two levels of a fade share the pixels by LOD_FADE_CLIP(): a fragment shader without it would draw both
+TEST(ForkVertexStage, WithoutTheFragmentsPartItSnaps){
+    ForkFiles fork;
+    std::string& fragment = fork.files.at("shaders/lit.frag");
+    for (size_t call = fragment.rfind("LOD_FADE_CLIP()"); call != std::string::npos && call > 0; call = fragment.rfind("LOD_FADE_CLIP()", call - 1))
+        fragment.insert(call, "// ");
+    const ForkVertexStage stage = fork.find();
+    EXPECT_TRUE(stage.engine && stage.instancing) << stage.reason;
+    EXPECT_FALSE(stage.lodFade);
+}
+
+TEST(ForkVertexStage, AnEarlierEnginesForkIsTheEnginesToo){
+    ForkFiles fork;
+    fork.files.at("shaders/lit.vert") = oldLitFork("before_terrain_surface.vert");
+    ASSERT_FALSE(fork.files.at("shaders/lit.vert").empty());
+    ASSERT_NE(fork.files.at("shaders/lit.vert"), ShaderVariantCompiler::getLibrarySources().at("mesh.vert"));
+    ForkVertexStage stage = fork.find();
+    EXPECT_TRUE(stage.engine && stage.instancing && stage.lodFade) << stage.reason;
+
+    // one from before includes/object_params.glsl declares the object's values itself: a batch has none for it
+    fork.files.at("shaders/lit.vert") = oldLitFork("own_object_block.vert");
+    ASSERT_FALSE(fork.files.at("shaders/lit.vert").empty());
+    stage = fork.find();
+    EXPECT_TRUE(stage.engine) << stage.reason;
+    EXPECT_FALSE(stage.instancing || stage.lodFade);
+}
+
+// Whoever changes mesh.vert or what it includes: run python3 -I tools/gen_engine_vertex_sources.py, else
+// the forks made until then lose their detail levels with the next change
+TEST(ForkVertexStage, TheListHasTodaysSources){
+    struct Version { const char* key; uint64_t hash; };
+    static const Version versions[] = {
+        #include "shader/EngineVertexSources.gen.inc"
+    };
+    const auto& library = ShaderVariantCompiler::getLibrarySources();
+    std::set<std::string> reached = {"mesh.vert"};
+    std::vector<std::string> pending = {"mesh.vert"};
+    while (!pending.empty()){
+        const std::string key = pending.back();
+        pending.pop_back();
+        std::string source = library.at(key);
+        source.erase(std::remove(source.begin(), source.end(), '\r'), source.end());
+        EXPECT_TRUE(std::any_of(std::begin(versions), std::end(versions), [&](const Version& version){
+            return key == version.key && version.hash == ShaderVariantCompiler::hash(source);
+        })) << "engine/shaderlib/" << key << " is not in EngineVertexSources.gen.inc: run python3 -I tools/gen_engine_vertex_sources.py";
+        for (const std::string& include : ShaderVariantCompiler::getIncludeKeys(source)){
+            if (reached.insert(include).second)
+                pending.push_back(include);
+        }
+    }
+    EXPECT_GT(reached.size(), 10u);
+}
+
+// A game has no includes to compare: it takes what its export wrote, and a fork the export did not name
+// (an older game.json names none) stays without
+TEST(ForkVertexStage, AGameTakesTheExportsAnswer){
+    ForkFiles fork;
+    ShaderManifests::setForkReader([&fork](const std::string& path, std::string& content){
+        const auto file = fork.files.find(path);
+        if (file == fork.files.end())
+            return false;
+        content = file->second;
+        return true;
+    });
+    ShaderManifests::clearForks();
+    ASSERT_TRUE(ShaderManifests::get("shaders/lit"));
+    EXPECT_TRUE(ShaderManifests::get("shaders/lit")->vertexStage.engine);
+
+    ShaderManifests::setCookedVertexStages(std::map<std::string, ForkVertexStage>());
+    EXPECT_FALSE(ShaderManifests::get("shaders/lit")->vertexStage.engine);
+    ForkVertexStage cooked;
+    cooked.engine = cooked.instancing = true;
+    ShaderManifests::setCookedVertexStages(std::map<std::string, ForkVertexStage>{{"shaders/lit", cooked}});
+    EXPECT_TRUE(ShaderManifests::get("shaders/lit")->vertexStage.engine);
+    EXPECT_TRUE(ShaderManifests::get("shaders/lit")->vertexStage.instancing);
+    EXPECT_FALSE(ShaderManifests::get("shaders/lit")->vertexStage.lodFade);
+
+    // the editor's answer comes from the sources again; a fork with shader properties has its own vertex stage
+    ShaderManifests::setCookedVertexStages(std::nullopt);
+    fork.files.at("shaders/lit.frag").insert(0, "// @shader mesh\n// @property cutoff range(0, 1) 0.5 \"Cutoff\"\n");
+    ShaderManifests::clearForks();
+    ASSERT_TRUE(ShaderManifests::get("shaders/lit"));
+    EXPECT_FALSE(ShaderManifests::get("shaders/lit")->vertexStage.engine);
+    EXPECT_NE(ShaderManifests::get("shaders/lit")->vertexStage.reason, "");
+    ShaderManifests::setForkReader(nullptr);
+    ShaderManifests::clearForks();
 }
 
 // S94 F9 (AC9): ShaderLab's custom factors, the 2- and 4-factor forms and blendop=; an unknown

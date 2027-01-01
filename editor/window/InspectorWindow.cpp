@@ -3938,6 +3938,11 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     instancingSettings.help = "Let this mesh draw in one instanced draw with the opaque meshes of the same mesh, material and shader "
                               "while Project Settings > Graphics > GPU Instancing is on (the image stays the same). Turn off to draw it alone.";
     propertyRow(RowPropertyType::Bool, cpType, "allowGpuInstancing", "Allow GPU Instancing", sceneProject, entities, instancingSettings);
+    if (const std::string limits = RenderSystem::describeForkLimits(sceneProject->scene->getComponent<MeshComponent>(entities[0]),
+                                                                    sceneProject->scene->getDefaultMeshShader()); !limits.empty()){
+        inspectorrow::noteRow();
+        inspectorrow::noteDisabled("%s", limits.c_str());
+    }
     RowSettings onTopSettings;
     onTopSettings.help = "Draw this mesh over the world (a held item, a jump scare close to the lens) while its own faces still hide "
                          "each other. Its shadows and the depth effects see it where it is. For opaque meshes.";

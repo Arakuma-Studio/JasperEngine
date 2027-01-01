@@ -95,6 +95,22 @@ namespace jasperengine::editor {
             return ok;
         }
 
+        // a player build's cycle limits (Quality > Shader Cost > When Over Budget): "<code> <message>" of each warning, and
+        // the error of a build it stops
+        static bool checkShaderBudgets(Exporter& exporter, Project* project, BuildPlatform platform, std::vector<std::string>& warnings,
+                                       std::string& error) {
+            exporter.project = project;
+            exporter.settings = project;
+            exporter.config.mode = ExportMode::Player;
+            exporter.config.platform = platform;
+            exporter.resetResult();
+            const bool ok = exporter.checkShaderBudgets();
+            warnings.clear();
+            for (const BuildWarning& warning : exporter.getResult().warnings) warnings.push_back(warning.code + " " + warning.message);
+            error = exporter.getProgress().errorMessage;
+            return ok;
+        }
+
         // what a prebuilt iOS build stages its Xcode project with, and the warnings it gave
         static platform::IosProjectSettings iosProjectSettings(Exporter& exporter, Project* project, std::vector<BuildWarning>& warnings) {
             exporter.project = project;
@@ -203,16 +219,19 @@ namespace jasperengine::editor {
             return exporter.config.selectedShaderKeys;
         }
 
+        // ...and those of the export `exporter` ran last
+        static const std::set<ShaderKey>& shaderKeys(const Exporter& exporter) { return exporter.config.selectedShaderKeys; }
+
         // the modules a Compile build of `project` compiles in, its scenes loaded and cooked first; the
         // notes say why
-        static std::vector<std::string> compiledModules(Exporter& exporter, Project* project, const std::filesystem::path& targetDir) {
+        static std::vector<std::string> compiledModules(Exporter& exporter, Project* project, const std::filesystem::path& targetDir,
+                                                        ExportMode mode = ExportMode::Desktop) {
             exporter.project = project;
             exporter.settings = project;
-            exporter.config.mode = ExportMode::Desktop;
+            exporter.config.mode = mode;
             exporter.config.targetDir = targetDir;
             exporter.resetResult();
-            if (!exporter.loadAndCookAllScenes()) return {exporter.getProgress().errorMessage};
-            exporter.resolveShaderKeys();
+            if (!exporter.loadAndCookAllScenes() || !exporter.resolveShaders()) return {exporter.getProgress().errorMessage};
             exporter.noteShaderCompiler();
             return exporter.compiledModules();
         }

@@ -203,7 +203,8 @@ Licences: their code is MIT. libktx is Apache-2.0, but we do **not** use it (D2)
   - **mobile**: the Android manifest declares `<supports-gl-texture android:name="GL_KHR_texture_compression_astc_ldr"/>`
     unless ETC2 fallback is on, in which case the device loads `android_etc2`. iOS always has ASTC.
   - Last resort on GL-family backends: RGB565 (opaque) / RGBA4444 (alpha) when Project Settings ›
-    Texture › *Low-memory fallback* is on (default on for web, off elsewhere). Otherwise RGBA8.
+    Texture › *Low-memory fallback* is on (off in new projects; a project without the key has it on
+    for web, off elsewhere). Otherwise RGBA8.
     Single-channel and normal textures fall back to R8/RG8.
 
   The first fallback per format logs once, at info level, with the reason.

@@ -69,6 +69,8 @@ namespace {
         JE_FIELD(FluidSimulationComponent, sunrays, .flags = kFluid),
         JE_FIELD(FluidSimulationComponent, sunraysResolution, .flags = kFluid),
         JE_FIELD(FluidSimulationComponent, sunraysWeight, .ops = &ops::FiniteFloat, .flags = kFluidFloat),
+        JE_FIELD(FluidSimulationComponent, fallbackObject, .ops = &ops::Entity, .flags = OmitIfDefault, .label = "Fallback Object",
+                 .tooltip = "An inactive GameObject the game activates on devices that cannot run the fluid."),
     };
 
     // the old one's runtime state (its simulator, what is queued for it) stays; a new seed or

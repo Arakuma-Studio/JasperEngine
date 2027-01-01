@@ -3001,7 +3001,7 @@ Partial update of textures' import settings (type, srgb, max_size, mipmaps, qual
 
 Group: `meshes` (listed once `tool_groups` enables it, callable either way). Hints: read-only
 
-A scene against quality.render_budgets of a platform (triangles, draw calls, mesh memory, download, from its geometry and cooks; mobile/web without one: a default). Over budget is an error listing the offenders (exit 1 from jasperengine-editor call).
+A scene against quality.render_budgets of a platform (triangles, draw calls, mesh memory, download, from its geometry and cooks; mobile/web without one: a default) and, on mobile/web, the cycle limits of quality.shader_cost.gpus. Over budget, or a limit that cannot be checked, is an error listing the offenders (exit 1 from jasperengine-editor call).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

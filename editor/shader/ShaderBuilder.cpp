@@ -23,6 +23,7 @@
 #include <cstring>
 #include <cstdint>
 #include <stdexcept>
+#include <utility>
 
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
@@ -361,7 +362,7 @@ std::function<ShaderData()> editor::ShaderBuilder::countingBuild(ShaderKey shade
 }
 
 ShaderData editor::ShaderBuilder::compileShader(ShaderKey shaderKey, Project* project, ShaderBackend backend, bool trackProgress, bool cancellable,
-                                                const std::shared_ptr<const ShaderSourceOverride>& sources){
+                                                const std::shared_ptr<const ShaderSourceOverride>& sources, const SpirvReader& reader){
     if (cancellable && shutdownRequested) {
         throw std::runtime_error("Shutdown requested");
     }
@@ -392,12 +393,21 @@ ShaderData editor::ShaderBuilder::compileShader(ShaderKey shaderKey, Project* pr
         cancelled = []() { return shutdownRequested.load(); };
     }
 
+    ShaderVariantCompiler::SpirvFilterFn filter = sources ? sources->filter : ShaderVariantCompiler::SpirvFilterFn();
+    if (reader) {
+        filter = [&reader, change = std::move(filter)](ShaderStageType stage, std::vector<uint32_t>& spirv, std::string& why) {
+            if (change && !change(stage, spirv, why)) return false;
+            reader(stage, spirv);
+            return true;
+        };
+    }
+
     ShaderData shaderData;
     std::string error;
     std::string compileLog;
     if (!ShaderVariantCompiler::compile(shaderKey, backend, custom ? &custom->sources : nullptr,
                                         shaderData, &error, &compileLog, progress, cancelled,
-                                        sources ? sources->filter : ShaderVariantCompiler::SpirvFilterFn())) {
+                                        filter)) {
         if (cancellable && shutdownRequested) {
             throw std::runtime_error("Shutdown requested");
         }
@@ -608,12 +618,13 @@ uint32_t editor::ShaderBuilder::getCustomSourceRevision() {
     return customSourceRevision;
 }
 
-ShaderData editor::ShaderBuilder::buildShaderForExport(ShaderKey shaderKey, Project* project, ShaderBackend backend) {
-    return compileShader(shaderKey, project, backend, false, false);
+ShaderData editor::ShaderBuilder::buildShaderForExport(ShaderKey shaderKey, Project* project, ShaderBackend backend, const SpirvReader& reader) {
+    return compileShader(shaderKey, project, backend, false, false, nullptr, reader);
 }
 
-ShaderData editor::ShaderBuilder::buildShaderFrom(ShaderKey shaderKey, ShaderBackend backend, const std::shared_ptr<const ShaderSourceOverride>& sources) {
-    return compileShader(shaderKey, nullptr, backend, false, false, sources);
+ShaderData editor::ShaderBuilder::buildShaderFrom(ShaderKey shaderKey, ShaderBackend backend, const std::shared_ptr<const ShaderSourceOverride>& sources,
+                                                  const SpirvReader& reader) {
+    return compileShader(shaderKey, nullptr, backend, false, false, sources, reader);
 }
 
 bool editor::ShaderBuilder::compileHlslBytecode(ShaderData& shaderData) {

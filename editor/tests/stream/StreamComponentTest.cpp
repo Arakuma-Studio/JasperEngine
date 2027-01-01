@@ -288,6 +288,7 @@ STABLE(LineRendererComponent, LineRendererComponent, )
 STABLE(PolygonComponent, PolygonComponent, )
 STABLE(MeshPolygonComponent, MeshPolygonComponent, )
 STABLE(FluidSimulationComponent, FluidSimulationComponent, component.output = FluidOutput::SCREEN; component.curl = 12.5f; component.seed = 7;
+    component.fallbackObject = 14;
     component.backColor = Vector3(0.1f, 0.2f, 0.3f))
 STABLE(LatticeComponent, LatticeComponent, component.resolutionX = 2; component.offsets.assign(18, Vector3(0.25f, 0, 0));
     component.interpolation = LatticeInterpolation::SMOOTH; component.poses.push_back(LatticePose{"bend", component.offsets}))

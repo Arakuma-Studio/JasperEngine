@@ -22,6 +22,7 @@
 #include "pixelart/ScreenTransition.h"
 #include "debug/DebugOverlay.h"
 #include "render/GpuCreation.h"
+#include "shader/ForkVertexStage.h"
 #include "shader/ShaderGlobals.h"
 #include "util/CanvasScaler.h"
 #include "Log.h"
@@ -84,9 +85,12 @@ namespace jasperengine::player {
         bool runInBackground = true;
         std::string icon;                  // content-relative PNG ("icon.png"), the window icon
         std::string storageId;
+        std::string olderStorageIds;    // PlatformConfig's: a web build of a game that may have had another name
         // The id its saves carry on desktops, so that a Compile build of the game knows them (its per-user folder
         // has that name, Exporter::desktopDataIdentifier); "" in a game.json of an older editor
         std::string userDataId;
+        // Player > Saved Data > Save Location on desktops: "user"; "" not chosen
+        std::string saveLocation;
 
         // canvas
         unsigned int canvasWidth = 1000;
@@ -137,6 +141,9 @@ namespace jasperengine::player {
         // the project's assets directory, project-relative ("assets"; empty: the project root),
         // below which a shader fork named relative to it is read (ShaderManifests::setForkAssetsDir)
         std::string shaderForkAssetsDir;
+        // the mesh shader forks whose vertex stage is the engine's, by base path, as the export found them
+        // (ShaderManifests::setCookedVertexStages); written only when there are any
+        std::map<std::string, ForkVertexStage> engineVertexForks;
         GamepadCursorSettings gamepadCursor;
         nav::NavigationSettings navigation;
         // Project Settings > Voxels (T6 R7): what the project lowers of the platform's limits, 0: nothing

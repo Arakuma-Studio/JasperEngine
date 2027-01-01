@@ -158,6 +158,7 @@
 #include <set>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <optional>
 
 using namespace jasperengine;
@@ -1030,7 +1031,26 @@ bool Engine::isTextureLowMemoryFallback(){
 
 bool Engine::isTextureFormatSupported(const std::string& format){
     GpuTextureFormat parsed;
-    return gpuFormatFromName(format, parsed) && SystemRender::isTextureFormatSupported(parsed);
+    if (!gpuFormatFromName(format, parsed))
+        return false;
+    // Without a view the device cannot be asked: its last answer, and before the first view "no"
+    // (the caller then takes what every device has)
+    static std::mutex mutex;
+    static std::optional<TextureFormatSupport> last;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (viewLoaded || SystemRender::hasTextureFormatSupportOverride()){
+        const TextureFormatSupport support = SystemRender::getTextureFormatSupport();
+        if (viewLoaded)
+            last = support;
+        return support(parsed);
+    }
+    static bool warned = false;
+    if (!last && !warned){
+        warned = true;
+        Log::warn("Engine.isTextureFormatSupported() was asked before the game's view exists, when the device is not known yet: "
+                  "it answers false until then. Ask in a script's start or later, not in init or onEnable");
+    }
+    return last && (*last)(parsed);
 }
 
 void Engine::setTextureDefaults(const TexturePlatformDefaults& desktop, const TexturePlatformDefaults& mobile,
@@ -3785,6 +3805,12 @@ void Engine::restoreScenesGpu(const std::vector<Scene*>& list){
 
 bool Engine::isReleasingScenesGpu(){
     return releasingScenesGpu;
+}
+
+void Engine::systemProcessEnding(){
+    SystemRender::setProcessEnding();
+    savegame::flushForLifecycle("the app quit");
+    UserSettings::save();
 }
 
 void Engine::systemShutdown(){

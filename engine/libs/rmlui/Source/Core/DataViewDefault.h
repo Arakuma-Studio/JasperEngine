@@ -141,7 +141,8 @@ private:
 	String iterator_index_name;
 	ElementAttributes attributes;
 
-	ElementList elements;
+	// Fork (FX-ROWS): observed, as a script may remove a row it finds in the document.
+	Vector<ObserverPtr<Element>> elements;
 };
 
 class DataViewAlias final : public DataView {
