@@ -437,15 +437,26 @@ TEST_F(ScriptEventTest, AScrollListenerDestroysWhatScrollsByItself){
     std::string options;
     for (int i = 0; i < 60; i++)
         options += "<option value='" + std::to_string(i) + "'" + (i == 30 ? " selected" : "") + ">option</option>";
-    const struct { const char* name; std::string html; std::function<void(UIElement&)> use; bool inRender; } cases[] = {
+    int calls = 0, callsInRender = 0;
+    bool rendering = false;
+    const struct { const char* name; std::string html; std::function<void(UIElement&)> use; } cases[] = {
         {"scrollIntoView", "<div style='display: block; height: 100px; overflow: auto;'><div style='display: block; height: 60px; overflow: auto;'>" + tall +
-         "<p id='c'>here</p></div>" + tall + "</div>", [](UIElement& c){ c.scrollIntoView(); }, false},
+         "<p id='c'>here</p></div>" + tall + "</div>", [](UIElement& c){ c.scrollIntoView(); }},
         {"text", "<input id='c' type='text' style='width: 40px;' value='" + std::string(200, 'x') + "'/>",
-         [&](UIElement& c){ select(c, 0, 200); }, false},
+         [&](UIElement& c){ select(c, 0, 200); }},
         {"textarea", "<textarea id='c' style='display: block; width: 40px; height: 30px; white-space: pre;'>" + std::string(200, 'x') + "</textarea>",
-         [&](UIElement& c){ select(c, 0, 200); }, false},
+         [&](UIElement& c){ select(c, 0, 200); }},
         {"select", "<select id='c' style='display: block; width: 100px; height: 20px;'>" + options + "</select>",
-         [this](UIElement& c){ c.click(); update(); GpuEnvironment::drawFrames(1); }, true},
+         [&](UIElement& c){
+            c.click();
+            // (the first frames of a process may draw nothing: its shaders are made)
+            for (int i = 0; i < 200 && calls == 0; i++){
+                update();
+                rendering = true;
+                GpuEnvironment::drawFrames(1);
+                rendering = false;
+            }
+        }},
     };
     for (const auto& test : cases){
         SCOPED_TRACE(test.name);
@@ -458,16 +469,13 @@ TEST_F(ScriptEventTest, AScrollListenerDestroysWhatScrollsByItself){
             select(c, 0, 0);
             update();
         }
-        int calls = 0, callsInRender = 0;
-        bool rendering = false;
+        calls = callsInRender = 0;
         const uint64_t id = list.addEventListener("scroll", [&](UIEvent&){
             calls++;
             callsInRender += rendering;
             list.setInnerHTML("");
         });
-        rendering = test.inRender;
         test.use(c);
-        rendering = false;
         EXPECT_EQ(callsInRender, 0);
         update();
         EXPECT_EQ(calls, 1);
