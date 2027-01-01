@@ -485,6 +485,10 @@ private:
 
 	// Controller for various scroll behavior modes.
 	UniquePtr<ScrollController> scroll_controller; // [not-null]
+	// Fork (FX-SCROLL): elements whose scroll listeners scroll them on each time, they get their next event in the next update.
+	Vector<ObserverPtr<Element>> scroll_events_due;
+	void SendScrollEventNextUpdate(Element* element);
+	void SendDueScrollEvents();
 
 	// Enables cursor handling.
 	bool enable_cursor;
