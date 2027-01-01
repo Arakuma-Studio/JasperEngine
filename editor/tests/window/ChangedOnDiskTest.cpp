@@ -58,6 +58,10 @@
 #include <utility>
 #include <vector>
 
+#ifndef _WIN32
+    #include <unistd.h>
+#endif
+
 namespace jasperengine::editor {
     struct ChangedOnDiskTestAccess {
         static bool commit(InputActionsWindow& window, const InputJson& edit) { return window.commit(edit); }
@@ -213,6 +217,63 @@ namespace {
     };
 
 }
+
+// A streambuf iterator throws on it, and the editor closed: it opens as a file does on Linux and macOS
+TEST_F(ChangedOnDisk, AFolderInAFilesPlaceIsNotRead) {
+    std::string bytes = "before";
+    EXPECT_FALSE(DocumentFiles::readBytes(dir.path(), bytes));
+    EXPECT_EQ(bytes, "before");
+    EXPECT_EQ(DocumentFiles::fileSha1(dir.path()), "");
+}
+
+#ifndef _WIN32
+// Written to but not read: the mode a writer does not refuse by itself (no write permission: read-only)
+class UnreadableOnDisk : public ChangedOnDisk {
+protected:
+    void SetUp() override {
+        ChangedOnDisk::SetUp();
+        if (::geteuid() == 0) GTEST_SKIP() << "root reads every file";
+    }
+    static void forbidReading(const fs::path& file) { fs::permissions(file, fs::perms::owner_write); }
+    static std::string readAgain(const fs::path& file) {
+        fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write);
+        return jasperengine::test::TestTempDir::read(file);
+    }
+};
+
+TEST_F(UnreadableOnDisk, AProjectsSaveLeavesItsFileAndAsks) {
+    const fs::path file = dir.path() / "project.yaml";
+    HotReloadService& bar = HotReloadService::get();
+    bar.startWatching(*project);
+    ASSERT_TRUE(project->saveProjectFile());
+    const std::string theirs = jasperengine::test::TestTempDir::read(file) + "aLaterSetting: 5\n";
+    dir.write(file, theirs);
+    forbidReading(file);
+    EXPECT_FALSE(project->saveProjectFile());
+    EXPECT_TRUE(bar.hasProjectFileChange());
+    EXPECT_EQ(readAgain(file), theirs);
+
+    // Keep Mine writes over it, and one that is gone is written again
+    bar.keepMineProjectFile();
+    EXPECT_TRUE(project->saveProjectFile());
+    fs::remove(file);
+    EXPECT_TRUE(project->saveProjectFile());
+    EXPECT_TRUE(fs::exists(file));
+}
+
+TEST_F(UnreadableOnDisk, AMaterialsSaveLeavesItsFile) {
+    const fs::path file = asset("Rock.material");
+    const std::string theirs = "formatVersion: 1\nmetallicFactor: 0.5\n";
+    dir.write(file, theirs);
+    forbidReading(file);
+    const YAML::Node ours = Stream::encodeMaterial(Material());
+    std::string error;
+    EXPECT_EQ(DocumentFiles::saveMaterial(file, ours, DegradedSavePolicy::Refuse, &error), SaveResult::Failed);
+    EXPECT_NE(error.find("cannot be read"), std::string::npos) << error;
+    EXPECT_EQ(readAgain(file), theirs);
+    EXPECT_EQ(DocumentFiles::saveMaterial(file, ours, DegradedSavePolicy::Refuse, &error), SaveResult::Saved) << error;
+}
+#endif
 
 TEST_F(ChangedOnDisk, AParticleEffectIsReadAgain) {
     const auto write = [](float duration) {

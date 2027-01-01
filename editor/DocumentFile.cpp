@@ -12,7 +12,6 @@
 #include "StreamPreserved.h"
 
 #include <fstream>
-#include <iterator>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
@@ -23,8 +22,16 @@ bool DocumentFiles::readBytes(const fs::path& path, std::string& bytes) {
     std::ifstream in(path, std::ios::binary);
     if (!in)
         return false;
-    bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    return !in.bad();
+    // (read() marks the stream bad on a read error, where a streambuf iterator throws: a folder opens
+    // as a file does on Linux and macOS)
+    std::string read;
+    char block[65536];
+    while (in.read(block, sizeof(block)) || in.gcount() > 0)
+        read.append(block, static_cast<size_t>(in.gcount()));
+    if (in.bad())
+        return false;
+    bytes = std::move(read);
+    return true;
 }
 
 bool DocumentFiles::holds(const fs::path& path, const std::string& text, const std::function<std::string(const std::string&)>& canonical) {
@@ -167,13 +174,22 @@ LoadReport DocumentFiles::materialFileReport(const fs::path& path) {
         StreamLoad::BlockScope block(nullptr, "", document.root, RootKind::Material);
         Stream::decodeMaterial(document.root);
     } catch (const std::exception&) {
-        // unreadable: a new write replaces it, as before
+        // it does not parse: a new write replaces it, as before
     }
     return report;
 }
 
 SaveResult DocumentFiles::saveMaterial(const fs::path& path, const YAML::Node& encodedMaterial, DegradedSavePolicy policy, std::string* error) {
     if (policy == DegradedSavePolicy::Refuse) {
+        std::error_code ec;
+        std::string bytes;
+        if (fs::is_regular_file(path, ec) && !readBytes(path, bytes)) {
+            const std::string message = "\"" + FileUtils::pathToUtf8(path) + "\" is there but cannot be read, so it was not written over. "
+                    "Your changes are still in the editor.";
+            if (error) *error = message;
+            Out::error(message);
+            return SaveResult::Failed;
+        }
         const LoadReport report = materialFileReport(path);
         if (report.dropped() > 0) {
             if (error) {
