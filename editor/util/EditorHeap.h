@@ -14,18 +14,16 @@ namespace jasperengine::editor {
     class EditorHeap {
         public:
             // heaps for all threads together, the main one included (glibc: 8 per core). What one
-            // thread freed, another one can use; an import is as fast as with 40 heaps
+            // thread freed, another one can use; an import is as fast as with 40 heaps. Set as the
+            // process starts, for the editor's own only: the games and tools it starts keep glibc's
             static constexpr int MAX_HEAPS = 4;
-
-            // before the editor starts its workers: with more than 8 heaps made, glibc takes no limit.
-            // For this process only, not for the games and tools it starts
-            static void init();
 
             // less than this to gain: no trim
             static constexpr size_t WORTH_BYTES = size_t(32) << 20;
 
-            // Gives the free pages back to the system. Walks the heap, on any one thread at a time but the main one: a thread that allocates
-            // waits while its part of the heap is walked. True: it trimmed.
+            // Gives the free pages back to the system. Walks the heap, on any one thread at a time but
+            // the main one: a thread that allocates waits while its part of the heap is walked.
+            // True: it trimmed.
             bool trimIfWorth();
 
         private:

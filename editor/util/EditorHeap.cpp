@@ -18,6 +18,12 @@ using namespace jasperengine::editor;
 #if defined(__linux__) && defined(__GLIBC__)
 namespace {
 
+    // Before main() and the other static objects: the one that holds the editor starts the workers, and
+    // with more than 8 heaps made glibc takes no limit
+    __attribute__((constructor(101))) void limitHeaps(){
+        mallopt(M_ARENA_MAX, EditorHeap::MAX_HEAPS);
+    }
+
     // resident memory of the process that is not a file's
     size_t privateBytes(){
         FILE* file = std::fopen("/proc/self/statm", "r");
@@ -38,12 +44,6 @@ namespace {
 
 }
 #endif
-
-void EditorHeap::init(){
-#if defined(__linux__) && defined(__GLIBC__)
-    mallopt(M_ARENA_MAX, MAX_HEAPS);
-#endif
-}
 
 bool EditorHeap::trimIfWorth(){
 #if defined(__linux__) && defined(__GLIBC__)

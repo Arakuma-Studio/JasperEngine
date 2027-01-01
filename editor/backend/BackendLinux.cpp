@@ -20,7 +20,6 @@
 #include "renderer/Renderer.h"
 #include "util/DoubleClicks.h"
 #include "util/EditorDiagnostics.h"
-#include "util/EditorHeap.h"
 #include "util/PointerGestures.h"
 
 #include "Engine.h"
@@ -2934,7 +2933,6 @@ void shutdownX11() {
 editor::App editor::Backend::app;
 
 int editor::Backend::init(int argc, char* argv[]) {
-    EditorHeap::init();
     setEditorHost(&app);
     app.initializeSettings();
 
