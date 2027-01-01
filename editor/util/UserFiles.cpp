@@ -8,7 +8,6 @@
 #include "io/ScopedFileLock.h"
 
 #include <fstream>
-#include <iterator>
 #include <system_error>
 
 using namespace jasperengine;
@@ -27,10 +26,17 @@ namespace {
 
 bool userfiles::read(const std::filesystem::path& file, std::string& text) {
     text.clear();
+    // a folder opens as a file does on Linux and macOS, and a pipe would wait for its writer
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file, ec)) return false;
     std::ifstream in(file, std::ios::binary);
     if (!in) return false;
-    text.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
-    return !in.bad();
+    // (read() marks the stream bad on a read error, where a streambuf iterator throws)
+    char block[16384];
+    while (in.read(block, sizeof(block)) || in.gcount() > 0) text.append(block, static_cast<size_t>(in.gcount()));
+    if (!in.bad()) return true;
+    text.clear();
+    return false;
 }
 
 bool userfiles::write(const std::filesystem::path& file, const std::string& text, std::string* error,

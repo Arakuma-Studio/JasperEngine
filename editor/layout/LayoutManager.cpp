@@ -110,6 +110,8 @@ const std::vector<LayoutManager::CachedPreset>& LayoutManager::cachedPresets() c
         const std::string fileName = it->path().filename().string();
         if (fileName.size() <= std::string(LayoutPresets::FILE_SUFFIX).size() ||
             !fileName.ends_with(LayoutPresets::FILE_SUFFIX)) continue;
+        // a folder is no layout: listed, Delete would remove it
+        if (std::error_code kind; it->is_directory(kind)) continue;
         std::string text;
         LayoutPreset preset;
         if (!userfiles::read(it->path(), text) || !LayoutPresets::parse(text, preset) || preset.name.empty()) {

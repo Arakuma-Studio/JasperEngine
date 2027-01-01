@@ -13,7 +13,7 @@
 
 namespace jasperengine::editor::userfiles {
 
-    // False (text empty) when the file does not exist or cannot be read
+    // False (text empty) when the file does not exist or cannot be read (a folder): never throws for it
     bool read(const std::filesystem::path& file, std::string& text);
 
     // Atomic, under the lock (lockFile, or <file>.lock when empty); unchanged content is not
