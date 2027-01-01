@@ -133,7 +133,8 @@ Undoable (scope project). Read the result: `native_plugins {action: "privacy_man
 `run_build` starts a desktop build. With `quit_after` (frames), `fixed_fps`, `after_ready`
 (count from "Engine ready:"), `headless` (no window) or `screenshot_frame`, the player runs
 itself: it quits after the frames, writes its own frame as the screenshot (no window capture;
-it works headless) and its exit code is the verdict. `screenshots_at` and the timed screenshot are
+it works headless) and its exit code is the verdict. Without `seconds` it is stopped after 240 s;
+`frames` then says how many it drew. `screenshots_at` and the timed screenshot are
 the player's own frames too (`--screenshot-at`, `from: "player"`), never a grab of the screen:
 
 | code | meaning |
