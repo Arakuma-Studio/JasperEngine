@@ -9,15 +9,10 @@
 namespace jasperengine::editor {
 
     // glibc keeps freed blocks for the process, in one heap per worker thread: an import of 40 textures
-    // left up to 600 MB of freed memory in the editor. A Linux editor with glibc has few heaps and gives
-    // their free pages back when the user pauses after work; elsewhere nothing here does anything.
+    // left up to 600 MB of freed memory in the editor. A Linux editor with glibc gives their free pages
+    // back when the user pauses after work; elsewhere nothing here does anything.
     class EditorHeap {
         public:
-            // heaps for all threads together, the main one included (glibc: 8 per core). What one
-            // thread freed, another one can use; an import is as fast as with 40 heaps. Set as the
-            // process starts, for the editor's own only: the games and tools it starts keep glibc's
-            static constexpr int MAX_HEAPS = 4;
-
             // less than this to gain: no trim
             static constexpr size_t WORTH_BYTES = size_t(32) << 20;
 
