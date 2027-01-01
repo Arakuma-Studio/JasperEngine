@@ -761,8 +761,8 @@ int CommandLine::runExportCommand(int argc, char** argv, const char* executableN
 
     ExportConfig config;
     config.targetDir = options.targetDir;
-    config.assetsDir = options.assetsDir.empty() ? project.settings().getAssetsDir() : options.assetsDir;
-    config.luaDir    = options.luaDir.empty()    ? project.settings().getLuaDir()    : options.luaDir;
+    config.assetsDir = options.assetsDir;
+    config.luaDir    = options.luaDir;
     config.startSceneId = resolveStartSceneId(project, options.startScene);
     config.packNativeResources = project.settings().shouldPackNativeResources();
     config.allowMissingAssets = options.allowMissingAssets;
@@ -770,12 +770,7 @@ int CommandLine::runExportCommand(int argc, char** argv, const char* executableN
     config.selectedBackends   = options.backends;
     expandShaderSpecsAgain(options.shaderSpecs, options.shaderKeys);
     config.shaderKeysOverride = options.shaderKeys;
-    // What the Build Settings window adds to and removes from the collected shaders, as an
-    // export from the window does; an explicit --shader list is the whole set
-    if (options.shaderKeys.empty()) {
-        config.shaderAdditions = project.shaders().getShaderOverrides().additions;
-        config.shaderExclusions = project.shaders().getShaderOverrides().exclusions;
-    }
+    applyProjectBuildSettings(project, config);
 
     if (!options.startScene.empty() && config.startSceneId == 0) {
         Out::warning("Start scene not found: %s", options.startScene.c_str());

@@ -30,6 +30,7 @@
 #include "subsystem/WaterSystem.h"
 #include "object/environment/Water.h"
 #include "util/Angle.h"
+#include "math/PortableMath.h"
 #include "component/CameraComponent.h"
 #include "component/SpriteComponent.h"
 #include "sprite/SpriteFrameGeometry.h"
@@ -87,6 +88,22 @@ namespace {
     Vector2 entityWorldScale2D(Scene* scene, Entity entity){
         const Vector3 scale = entityWorldScale(scene, entity);
         return Vector2(scale.x, scale.y);
+    }
+
+    // A 2D body's angle from its Transform and back, as Quaternion::getRoll and fromAngle give them, but
+    // computed here: the C library's functions and arm64's fused multiply-adds end on other last digits,
+    // and a turned body would start elsewhere on each platform
+    float rollRadians(const Quaternion& q){
+        const float ty = 2.0f * q.y, tz = 2.0f * q.z;
+        const float roll = static_cast<float>(portablemath::atan2(ty * q.x + tz * q.w, 1.0f - (ty * q.y + tz * q.z)));
+        return Angle::defaultToRad(Angle::radToDefault(roll));
+    }
+
+    Quaternion rotationOfRoll(float radians){
+        const float half = 0.5f * Angle::defaultToRad(Angle::radToDefault(radians));
+        float sine, cosine;
+        portablemath::sincosToFloat(half, sine, cosine);
+        return Quaternion(cosine, 0.0f, 0.0f, sine);
     }
 #endif
 
@@ -985,7 +1002,7 @@ void PhysicsSystem::updateTransformFromRigidbody2D(Entity entity, Rigidbody2DCom
 
     // Box2D does not own Z, it is kept from the current world position
     Vector3 position(bTransform.p.x * pointsToMeterScale2D, bTransform.p.y * pointsToMeterScale2D, transform->worldPosition.z);
-    Quaternion rotation(Angle::radToDefault(b2Rot_GetAngle(bTransform.q)), Vector3(0, 0, 1));
+    Quaternion rotation = rotationOfRoll(b2Rot_GetAngle(bTransform.q));
 
     // the parts a following body is on its way to stay as the Transform has them
     setTransformWorldPose(scene, *transform, position, rotation, body.followingPosition, body.followingRotation);
@@ -1190,7 +1207,6 @@ void PhysicsSystem::updateRigidbody2DPosition(Signature signature, Entity entity
             float bAngle = b2Rot_GetAngle(bTransform.q);
 
             const b2Vec2 bWorldPosition = {transform.worldPosition.x / pointsToMeterScale2D, transform.worldPosition.y / pointsToMeterScale2D};
-            const float bWorldAngle = Angle::defaultToRad(transform.worldRotation.getRoll());
 
             // Each part (position, angle) the Transform moved since physics and it last agreed
             // moves the body by as much, from where the body really is: a drawn interpolated
@@ -1209,9 +1225,9 @@ void PhysicsSystem::updateRigidbody2DPosition(Signature signature, Entity entity
                 bNewPosition = bTransform.p + (bWorldPosition - bSyncedPosition);
             }
             if (absolute || (body.followingRotation && (!body.followReached || rotationMovedOn))){
-                bNewAngle = bWorldAngle;
+                bNewAngle = rollRadians(transform.worldRotation);
             }else if (rotationMovedOn){
-                bNewAngle = bAngle + b2UnwindAngle(bWorldAngle - Angle::defaultToRad(body.syncedRotation.getRoll()));
+                bNewAngle = bAngle + b2UnwindAngle(rollRadians(transform.worldRotation) - rollRadians(body.syncedRotation));
             }
 
             const bool positionMoved = bNewPosition != bTransform.p;
@@ -1302,7 +1318,7 @@ void PhysicsSystem::finishFollowing2D(Entity entity, Rigidbody2DComponent& body)
         bTransform.p = {transform->worldPosition.x / pointsToMeterScale2D, transform->worldPosition.y / pointsToMeterScale2D};
     }
     if (body.followingRotation){
-        bTransform.q = b2MakeRot(Angle::defaultToRad(transform->worldRotation.getRoll()));
+        bTransform.q = b2MakeRot(rollRadians(transform->worldRotation));
     }
     b2Body_SetTransform(body.body, bTransform.p, bTransform.q);
     body.followReached = true;
@@ -3523,7 +3539,7 @@ bool PhysicsSystem::loadRigidbody2D(Entity entity){
         // init()) finds it there
         if (Transform* transform = scene->findComponent<Transform>(entity)){
             bodyDef.position = {transform->worldPosition.x / pointsToMeterScale2D, transform->worldPosition.y / pointsToMeterScale2D};
-            bodyDef.rotation = b2MakeRot(Angle::defaultToRad(transform->worldRotation.getRoll()));
+            bodyDef.rotation = b2MakeRot(rollRadians(transform->worldRotation));
         }
 
         body.body = b2CreateBody(world2D, &bodyDef);
