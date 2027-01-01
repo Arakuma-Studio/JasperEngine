@@ -3,6 +3,7 @@
 
 #include "shadercost/ShaderCostFindings.h"
 
+#include <algorithm>
 #include <cstdio>
 
 namespace jasperengine::editor::shadercost {
@@ -37,6 +38,21 @@ namespace {
                                                     : "Do fewer operations; use built-in functions such as dot, mix and clamp.";
         }
         return finding;
+    }
+
+    // The loops of one kind, which its cost counts at the maximum: what really decides it, and what no comparison may claim
+    void addCountedAtMaximum(std::vector<CostFinding>& findings, const ShaderStageCost& cost, LoopCount kind, const std::string& end, const std::string& decides) {
+        std::vector<ShaderLoop> loops = boundedLoops(cost.loops);
+        loops.erase(std::remove_if(loops.begin(), loops.end(), [kind](const ShaderLoop& loop) { return loop.count != kind; }), loops.end());
+        if (loops.empty()) return;
+        const bool one = loops.size() == 1;
+        const std::string what = (one ? "a loop ends" : std::to_string(loops.size()) + " loops end") + " at " + end;
+        const bool known = std::any_of(loops.begin(), loops.end(), [](const ShaderLoop& loop) { return loop.maximum.has_value(); });
+        findings.push_back({"counted_at_maximum",
+                            cost.basis() == CostBasis::Longest
+                                ? "The cycles are a maximum: " + what + (one ? " and is" : " and are") + " counted at " + loopTurnsText(loops) + "."
+                                : "The cycles do not say how many turns it takes: " + what + (known ? ", at most " + loopTurnsText(loops) : "") + ".",
+                            decides + " A lower maximum makes the count smaller, not the pixel cheaper; it can free registers."});
     }
 
     bool arithmeticUnit(const HardwareUnit* unit) {
@@ -81,7 +97,23 @@ std::vector<CostFinding> costFindings(const ShaderStageCost& cost) {
         findings.push_back({"uniform_computation", "It computes something from uniforms alone, the same for every pixel or vertex.",
                             "Compute it once on the CPU and pass the result."});
     }
+    addCountedAtMaximum(findings, cost, LoopCount::Uniform, "a uniform", "What the scene sets decides the real cost.");
+    addCountedAtMaximum(findings, cost, LoopCount::PixelCount, "a count that each pixel reads (such as the lights of its tile)",
+                        "The lights that reach each tile decide the real cost.");
+    // all the code: longest_path_unknown says it
+    const std::vector<ShaderLoop> loops = boundedLoops(cost.loops);
+    if (cost.basis() == CostBasis::Longest && (!cost.loops || std::any_of(loops.begin(), loops.end(), [](const ShaderLoop& loop) { return loop.count == LoopCount::Unknown; }))) {
+        findings.push_back({"loop_count_unknown", std::string(cost.loops ? "What ends one of its loops is" : "Its loops are") + " unknown, so the real cost may be lower than the cycles.",
+                            "Compare it with another version of itself, not with another shader."});
+    }
     return findings;
+}
+
+std::string boundText(const std::vector<CostFinding>& findings) {
+    std::string text;
+    for (const CostFinding& finding : findings)
+        if (finding.code == "counted_at_maximum" || finding.code == "loop_count_unknown") text += (text.empty() ? "" : " ") + finding.message;
+    return text;
 }
 
 nlohmann::json toJson(const CostFinding& finding) {
@@ -101,6 +133,19 @@ std::string costNext(const CostedShader& shader) {
                                       (shader.snapshot.empty() ? "." : " and compare_to \"" + shader.snapshot + "\": it says keep or undo.");
     if (!shader.fork.empty()) return "Turn off the features it does not need, else copy it with fork_shader " + shader.fork + " and change the copy: " + change;
     return shader.name + " is an engine pass with no fork: lower the quality of the effect that draws it, or turn the effect off.";
+}
+
+std::string optimizePrompt(const std::string& target) {
+    return
+        "Make " + target + " cheaper on phone GPUs without changing how it looks. Read \"Optimise a shader\" in "
+        "jasper://docs/shaders first.\n"
+        "1. tool_groups {\"enable\": [\"profiling\"]}, then analyze_shader. If the Mali Offline Compiler is missing, ask me about "
+        "Arm's licence and wait for my answer before you install anything.\n"
+        "2. Take the first shader of its list and the next step it gives. Stop if it says the shader is not the problem.\n"
+        "3. Fork it if it is the engine's, analyze it, change one thing, and analyze_shader with compare_to its snapshot. Do what its "
+        "next says: keep the change, or put it back.\n"
+        "4. Stop after three changes without a gain.\n"
+        "5. Report the cycles before and after per GPU, what you changed, and that cycles are an estimate, not a frame time.";
 }
 
 }

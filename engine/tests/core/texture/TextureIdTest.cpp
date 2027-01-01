@@ -173,4 +173,81 @@ TEST(TextureId, ABuildsVersionsOfAFloatImage) {
     }
 }
 
+// An Android build with the ETC2 fallback: a lookup before the view exists (a script's init) must not decide
+// that the device has no ASTC, nor leave its caller without an image
+TEST(TextureId, AndroidChoosesItsTextureSetOnceTheDeviceIsKnown) {
+    IdTestSync sync;
+    // (the GPU suites of this process leave their view loaded)
+    struct WithoutView {
+        const bool loaded = Engine::isViewLoaded();
+        WithoutView() {
+            if (!loaded) return;
+            Engine::systemViewDestroyed();
+            TextureDataPool::cancelShutdown();      // a start before the first view loads textures
+        }
+        ~WithoutView() {
+            if (!loaded) return;
+            Engine::systemViewLoaded();
+            Engine::systemViewChanged();
+        }
+    } withoutView;
+    // one ASTC block of a single colour (a void extent), and an ETC1 block of a grey
+    const std::string astcRed("\xFC\xFD\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x00\x00\x00\x00\xFF\xFF", 16);
+    const std::string etcGrey("\x88\x88\x88\x00\x00\x00\x00\x00", 8);
+    auto cook = [](GpuTextureFormat format, const std::string& block) {
+        Ktx2::WriteDesc desc;
+        desc.format = format;
+        desc.width = desc.height = 4;
+        desc.levels = {std::span<const uint8_t>(reinterpret_cast<const uint8_t*>(block.data()), block.size())};
+        std::vector<uint8_t> out;
+        std::string error;
+        EXPECT_TRUE(Ktx2::write(desc, out, error)) << error;
+        return std::string(out.begin(), out.end());
+    };
+    auto index = [](const char* format) {
+        return std::string("{\"textures\": {\"a/red.png\": {\"file\": \"red.ktx2\", \"width\": 4, \"height\": 4, \"format\": \"") + format + "\"}}}";
+    };
+    const std::string mobile = "assets/je-cooked/mobile/", etc2 = "assets/je-cooked/android_etc2/";
+    testsupport::ScopedContentPack pack(testsupport::ScopedContentPack::Files{
+        {mobile + "index.json", index("ASTC_4x4")}, {mobile + "red.ktx2", cook(GpuTextureFormat::ASTC_4x4, astcRed)},
+        {etc2 + "index.json", index("ETC2_RGB8")}, {etc2 + "red.ktx2", cook(GpuTextureFormat::ETC2_RGB8, etcGrey)}});
+    struct AndroidFamilies {
+        AndroidFamilies() { CookedTextures::setAndroidFamiliesForTesting(true); }
+        ~AndroidFamilies() { CookedTextures::setAndroidFamiliesForTesting(CookedTextures::defaultFamily() == "mobile"); }
+    } android;
+
+    for (const bool astc : {true, false}) {
+        SCOPED_TRACE(astc ? "a device with ASTC" : "a device without ASTC");
+        CookedTextures::reset();
+        SystemRender::setTextureFormatSupportOverride(nullptr);     // no view yet: nothing reads as supported
+        const jasperengine::test::LogCapture log;
+        CookedTextureEntry early;
+        ASSERT_TRUE(CookedTextures::find("a/red.png", early));
+        Texture texture("a/red.png");
+        const TextureLoadResult loaded = texture.load();
+        ASSERT_TRUE(loaded && loaded.data && !loaded.data->at(0).getLevels().empty()) << "the texture asked for early is missing";
+        EXPECT_EQ(loaded.data->at(0).getGpuFormat(), GpuTextureFormat::RGBA8);
+        EXPECT_EQ(loaded.data->at(0).getLevels()[0].data[0], 255);
+        EXPECT_EQ(loaded.data->at(0).getLevels()[0].data[1], 0);
+        EXPECT_FALSE(log.contains("has no ASTC")) << "said before anybody knows";
+
+        TextureFormatSupport support;
+        support.set(GpuTextureFormat::RGBA8, true);
+        support.set(GpuTextureFormat::ETC2_RGB8, true);
+        support.set(GpuTextureFormat::ASTC_4x4, astc);
+        SystemRender::setTextureFormatSupportOverride(&support);
+        CookedTextureEntry entry;
+        ASSERT_TRUE(CookedTextures::find("a/red.png", entry));
+        EXPECT_EQ(entry.format, astc ? "ASTC_4x4" : "ETC2_RGB8");
+        EXPECT_EQ(CookedTextures::activeFamily(), astc ? "mobile" : "android_etc2");
+        // a lost view does not change it
+        SystemRender::setTextureFormatSupportOverride(nullptr);
+        ASSERT_TRUE(CookedTextures::find("a/red.png", entry));
+        EXPECT_EQ(entry.format, astc ? "ASTC_4x4" : "ETC2_RGB8");
+        EXPECT_EQ(CookedTextures::activeFamily(), astc ? "mobile" : "android_etc2");
+        EXPECT_EQ(log.contains("has no ASTC"), !astc);
+        texture.destroy();
+    }
+}
+
 }  // namespace TextureIdTest_cpp

@@ -292,6 +292,14 @@ void ElementSVG::OnResize()
 	svg_dirty = true;
 }
 
+void ElementSVG::OnContextChange()
+{
+	Element::OnContextChange();
+	picture.Clear();
+	handle.reset();
+	svg_dirty = true;
+}
+
 void ElementSVG::OnChildAdd(Element* child)
 {
 	Element::OnChildAdd(child);

@@ -48,6 +48,8 @@ public:
 	void DirtyEffects();
 	// Mark the element data of effects as dirty.
 	void DirtyEffectsData();
+	// Fork (FX-MOVED): releases what was made with a render manager, all of it to be made again.
+	void ReleaseRenderResources();
 
 private:
 	// Releases existing element data of effects, and regenerates it.

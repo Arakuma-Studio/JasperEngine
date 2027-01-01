@@ -36,7 +36,7 @@
 #include "component/ForceFieldComponent.h"
 #include "component/ParticleSystemComponent.h"
 #include "component/RectTransformComponent.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "external/IconsFontAwesome6.h"
 #include "Out.h"
 #include "particles/AnalyticParticles.h"
@@ -1204,8 +1204,7 @@ void editor::InspectorWindow::drawParticleSystemComponent(ComponentType cpType, 
     if (entities.size() == 1) {
         bool inUI = false;
         for (Entity e = entities[0]; e != NULL_ENTITY && !inUI;) {
-            const Transform* tf = scene->findComponent<Transform>(e);
-            e = tf ? tf->parent : NULL_ENTITY;
+            e = levels::parentOf(scene, e);
             inUI = e != NULL_ENTITY && scene->findComponent<RectTransformComponent>(e) != nullptr;
         }
         if (inUI) {

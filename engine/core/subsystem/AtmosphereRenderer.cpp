@@ -41,6 +41,7 @@ TextureRender AtmosphereRenderer::noiseDetail;
 TextureRender AtmosphereRenderer::noiseWeather;
 TextureRender AtmosphereRenderer::blueNoise;
 TextureRender AtmosphereRenderer::empty3D;
+bool AtmosphereRenderer::lowPrecisionLogged = false;
 bool AtmosphereRenderer::forceLowPrecision = std::getenv("JASPERENGINE_ATMOSPHERE_RGBA8") != nullptr;
 
 namespace {
@@ -245,6 +246,13 @@ bool AtmosphereRenderer::useFloatTargets() const{
     return features.renderRGBA16F && features.filterRGBA16F && !forceLowPrecision;
 }
 
+void AtmosphereRenderer::logLowPrecision(){
+    if (lowPrecisionLogged)
+        return;
+    lowPrecisionLogged = true;
+    Log::warn("This device draws into no half-float (RGBA16F) targets: volumetric fog and clouds take dithered 8-bit ones");
+}
+
 AtmosphereQuality AtmosphereRenderer::viewQuality() const{
     // the game's runtime override, else the editor's Game view preview, else the project's
     // tier for this platform
@@ -254,6 +262,16 @@ AtmosphereQuality AtmosphereRenderer::viewQuality() const{
         return (AtmosphereQuality)rs->rv().atmosphereQuality;
     // the device tier may turn the volumetrics off (QualityResolver)
     return QualityResolver::volumetrics(Engine::getAtmosphereQualityDefault());
+}
+
+AtmosphereQuality AtmosphereRenderer::volumetricFogQuality(const FogComponent* fogLook) const{
+    if (!fogLook || fogLook->type != FogType::HEIGHT || !fogLook->volumetric)
+        return AtmosphereQuality::OFF;
+    return AtmosphereTiers::apply(viewQuality(), fogLook->qualityOverride);
+}
+
+bool AtmosphereRenderer::marchesFogSlices(AtmosphereQuality fogQuality){
+    return fogQuality != AtmosphereQuality::OFF && AtmosphereTiers::get(fogQuality).fogSlices > 0;
 }
 
 const char* AtmosphereRenderer::viewQualitySource() const{
@@ -294,9 +312,9 @@ void AtmosphereRenderer::update(double dt, FogComponent* fogLook){
         clouds = &cloudsArray->getComponentFromIndex(0);
 
     depthPrograms = (heightFogActive && fog->volumetric) || clouds;
-    const AtmosphereQuality fogQuality = heightFogActive && fog->volumetric ? AtmosphereTiers::apply(viewQuality(), fog->qualityOverride) : AtmosphereQuality::OFF;
+    const AtmosphereQuality fogQuality = volumetricFogQuality(fog);
     volumetricFogActive = fogQuality != AtmosphereQuality::OFF;
-    fogSlicesActive = volumetricFogActive && AtmosphereTiers::get(fogQuality).fogSlices > 0;
+    fogSlicesActive = marchesFogSlices(fogQuality);
 
     // the Local Volumetric Fog volumes, in world space (only volumetric fog reads them)
     volumes.clear();
@@ -512,7 +530,7 @@ AtmosphereRenderer::PassPlan AtmosphereRenderer::planPass(const CameraComponent&
     const bool skyPass = skyComposite && camera.depthTest;
 
     plan.skyFill = skyPass && fogShown && fog->skyFill && fog->skyFillAngle > 0.0f;
-    if (cloudsShown && quality != AtmosphereQuality::OFF){
+    if (cloudsShown && drawsClouds()){
         const AtmosphereQuality capped = AtmosphereTiers::apply(quality, clouds->qualityOverride);
         const CloudsRendering mode = AtmosphereTiers::resolveClouds(clouds->rendering, capped);
         plan.screenClouds = mainCamera && mode == CloudsRendering::SCREEN;
@@ -1095,6 +1113,8 @@ void AtmosphereRenderer::renderSkyMap(const CameraComponent& camera, const Trans
     targets.skyMapFrame = rs->drawCount + 1;
 
     const bool floatFormat = useFloatTargets();
+    if (!floatFormat)
+        logLowPrecision();
     const int size = std::max(tier.skyMapSize, 16);
     if (targets.skyMapSize != size || targets.compressed == floatFormat){
         for (Framebuffer& map : targets.skyMap)
@@ -1209,6 +1229,8 @@ float AtmosphereRenderer::renderPassTargets(PassPlan& plan, const CameraComponen
     const bool floatFormat = useFloatTargets();
     if (plan.needsDepth()){
         targets.used[0] = true;
+        if (!floatFormat)
+            logLowPrecision();
         if (targets.compressed == floatFormat){
             for (Framebuffer& target : targets.fog)
                 target.destroy();

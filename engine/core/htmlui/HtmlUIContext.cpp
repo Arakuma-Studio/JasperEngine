@@ -27,6 +27,7 @@
 #include "System.h"
 #include "input/InputScheme.h"
 #include "jobs/JobSystem.h"
+#include "diag/CrashHandler.h"
 
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
@@ -35,6 +36,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/Factory.h>
+#include <RmlUi/Core/RenderManager.h>
 
 #include <atomic>
 #include <cmath>
@@ -349,6 +351,7 @@ void HtmlUIContext::destroy(){
         HtmlUIElementRegistry::freeContext(context);
     }
     activeElement.reset();
+    firstDraws.clear();
     touches.clear();
     touchPresses.clear();
 
@@ -367,6 +370,9 @@ void HtmlUIContext::destroy(){
     if (rmlAlive){
         Rml::ReleaseTextures(renderer.get());
         Rml::ReleaseRenderManagers();
+        // an error of the engine that may show much later, as a crash elsewhere: the crash report says it
+        if (const int outlived = Rml::RenderManager::GetTotalOutlived(); outlived > 0)
+            diag::crash::setTag("ui_managers_outlived", std::to_string(outlived));
     }
 
     releaseGpuResources();

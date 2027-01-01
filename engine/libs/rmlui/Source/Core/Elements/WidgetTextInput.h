@@ -83,6 +83,8 @@ public:
 	void OnLayout();
 	/// Called when the parent element's size changes.
 	void OnResize();
+	/// Called when the parent element is attached to another context: its geometry is made again when drawn.
+	void OnContextChange();
 
 protected:
 	enum class CursorMovement { Begin = -4, BeginLine = -3, PreviousWord = -2, Left = -1, Right = 1, NextWord = 2, EndLine = 3, End = 4 };

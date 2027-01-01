@@ -65,6 +65,17 @@ namespace {
         return value ? compareNumber(*value) : "unknown";
     }
 
+    // "-50%", "same", "" without both
+    std::string cyclesChange(const std::optional<double>& before, const std::optional<double>& after) {
+        if (!before || !after) return "";
+        if (*before <= 0.0) return *after > 0.0 ? "new" : "same";
+        const double percent = (*after / *before - 1.0) * 100.0;
+        if (std::fabs(percent) < 0.5) return "same";
+        char text[32];
+        std::snprintf(text, sizeof(text), "%+.0f%%", percent);
+        return text;
+    }
+
     std::string percentChange(double before, double after) {
         if (before <= 0.0) return "";
         char text[32];
@@ -156,9 +167,58 @@ namespace {
         std::string text;
         const auto add = [&text](const std::string& part) { text += (text.empty() ? "" : ", ") + part; };
         if (cost.costWorse) add(compareNumber(cost.before) + " to " + compareNumber(cost.after) + " cycles");
+        if (cost.cheapestWorse) add("its cheapest path takes " + compareNumber(cost.cheapestAfter) + " cycles, " + compareNumber(cost.cheapestBefore) + " before");
         if (cost.spillWorse) add("spills " + compareNumber(cost.spillAfter) + " bytes to memory, " + compareNumber(cost.spillBefore) + " before");
         if (cost.occupancyWorse) add("runs " + compareNumber(cost.occupancyAfter) + "% of its threads at once, " + compareNumber(cost.occupancyBefore) + "% before");
         return costPlace(report, cost) + ": " + text;
+    }
+
+    bool lowerBy1Percent(const std::optional<double>& before, const std::optional<double>& after) {
+        return before && after && *before > *after * kWorseShare + kCostEpsilon;
+    }
+
+    // What of a cost got better, "" for nothing. The cycles count only when both versions' loops take the same turns.
+    std::string betterText(const CompareCost& cost) {
+        std::string text;
+        const auto add = [&text](const std::string& part) { text += (text.empty() ? "" : ", ") + part; };
+        if (cost.turns == LoopTurns::Same && lowerBy1Percent(cost.before, cost.after)) add(compareNumber(cost.before) + " to " + compareNumber(cost.after) + " cycles");
+        if (cost.turns != LoopTurns::Same && lowerBy1Percent(cost.cheapestBefore, cost.cheapestAfter))
+            add("its cheapest path takes " + compareNumber(cost.cheapestAfter) + " cycles, " + compareNumber(cost.cheapestBefore) + " before");
+        if (cost.spillBefore && cost.spillAfter && *cost.spillAfter < *cost.spillBefore)
+            add("spills " + compareNumber(cost.spillAfter) + " bytes to memory, " + compareNumber(cost.spillBefore) + " before");
+        if (cost.occupancyBefore && cost.occupancyAfter && *cost.occupancyAfter > *cost.occupancyBefore)
+            add("runs " + compareNumber(cost.occupancyAfter) + "% of its threads at once, " + compareNumber(cost.occupancyBefore) + "% before");
+        return text;
+    }
+
+    // Loops counted at another maximum on the main GPU: a lower one makes the count smaller and no pixel cheaper, so the
+    // cycles alone are never a gain, and only a review can end what they leave open. `other`: of the main GPU, the
+    // fragment stage first.
+    void decideOtherTurns(const ShaderCompareReport& report, const CompareCost& other, std::vector<CompareReason>& revert, std::vector<CompareReason>& review,
+                          std::vector<CompareReason>& good) {
+        std::string better;
+        bool worse = false, dearer = false, cheaperWithMore = false;
+        for (const CompareCost& cost : report.costs) {
+            if (cost.gpu != report.mainGpu) continue;
+            if (const std::string text = betterText(cost); !text.empty()) better += (better.empty() ? "" : "; ") + costPlace(report, cost) + ": " + text;
+            worse |= cost.worse();
+            dearer |= cost.costWorse && cost.turns == LoopTurns::Fewer;
+            cheaperWithMore |= cost.turns == LoopTurns::More && lowerBy1Percent(cost.before, cost.after);
+        }
+        const std::string cycles = compareNumber(other.before) + " cycles before, " + compareNumber(other.after) + " after";
+        if (dearer) {
+            addReason(revert, "not_cheaper", "Dearer on " + report.mainGpu + ", although its loops are counted at fewer turns: " + cycles + ".");
+            return;
+        }
+        if (worse && better.empty() && !cheaperWithMore) {
+            addReason(revert, "not_cheaper", "Not cheaper on " + report.mainGpu + ": something got worse, and nothing better.");
+            return;
+        }
+        const std::string before = loopTurnsText(other.loopsBefore), after = loopTurnsText(other.loopsAfter);
+        addReason(review, "loop_maximum_changed",
+                  "The cycles of " + costPlace(report, other) + " cannot be compared (" + cycles + "): " +
+                      (before == after ? "what ends its loops changed." : "loops that the scene ends are counted at " + before + " before, " + after + " after."));
+        if (!better.empty()) addReason(good, "better_in_the_rest", "What can be compared got better. " + better + ".");
     }
 
     std::string differenceText(const ShaderCompareReport& report, const CompareImage& image) {
@@ -187,6 +247,12 @@ namespace {
             addReason(revert, "fails_on_device", "The new version does not work on " + phone + ": " + device.failure + ".");
             return;
         }
+        // the phone picks its variants itself: cycles of another phone's say nothing about what it was timed with
+        const bool otherTier = report.tier && !device.tier.empty() && device.tier != DeviceNames::tier(report.tier->tier);
+        const bool otherPhone = report.tier && report.tier->source == CostTier::Source::Device && !device.gpu.empty() && device.gpu != report.tier->gpu;
+        if (otherTier || otherPhone)
+            addReason(review, "cycles_of_another_phone", "The cycles are of the shader " + tierText(*report.tier) + ", not of what " + phone + " draws" +
+                                                             (device.tier.empty() ? "" : " at tier " + device.tier) + ": compare again, its GPU and tier are known now.");
 
         if (!device.pictureProblem.empty()) {
             addReason(review, "device_picture_not_comparable", "The pictures of " + phone + " cannot be compared: " + device.pictureProblem + ".");
@@ -263,7 +329,16 @@ CompareCost compareCost(const std::string& gpu, CostStage stage, size_t variant,
     };
     read(before, cost.before, cost.unitBefore, cost.spillBefore, cost.occupancyBefore);
     read(after, cost.after, cost.unitAfter, cost.spillAfter, cost.occupancyAfter);
-    cost.costWorse = cost.before && cost.after && *cost.after > *cost.before * kWorseShare + kCostEpsilon;
+    if (before && after) cost.turns = compareLoopTurns(before->loops, after->loops);
+    if (cost.turns != LoopTurns::Same) {
+        cost.loopsBefore = boundedLoops(before->loops);
+        cost.loopsAfter = boundedLoops(after->loops);
+        cost.cheapestBefore = before->cheapest();
+        cost.cheapestAfter = after->cheapest();
+        cost.cheapestWorse = lowerBy1Percent(cost.cheapestAfter, cost.cheapestBefore);
+    }
+    // more cycles for fewer turns are more in any case
+    cost.costWorse = (cost.turns == LoopTurns::Same || cost.turns == LoopTurns::Fewer) && lowerBy1Percent(cost.after, cost.before);
     cost.spillWorse = cost.spillBefore && cost.spillAfter && *cost.spillAfter > *cost.spillBefore;
     cost.occupancyWorse = cost.occupancyBefore && cost.occupancyAfter && *cost.occupancyAfter < *cost.occupancyBefore;
     return cost;
@@ -291,8 +366,13 @@ void decide(ShaderCompareReport& report) {
         const std::optional<double> before = report.mainCycles(CostStage::Fragment, false), after = report.mainCycles(CostStage::Fragment, true);
         const std::optional<double> vertexBefore = report.mainCycles(CostStage::Vertex, false), vertexAfter = report.mainCycles(CostStage::Vertex, true);
         const bool same = before && after && std::fabs(*after - *before) <= kCostEpsilon;
+        const auto otherTurns = std::find_if(report.costs.begin(), report.costs.end(), [&report](const CompareCost& cost) {
+            return cost.gpu == report.mainGpu && cost.turns != LoopTurns::Same;
+        });
         if (!before || !after) {
             addReason(revert, "not_cheaper", "The cost on " + report.mainGpu + " is unknown, so nothing says that it is cheaper.");
+        } else if (otherTurns != report.costs.end()) {
+            decideOtherTurns(report, *otherTurns, revert, review, good);
         } else if (*after < *before - kCostEpsilon) {
             addReason(good, "cheaper", report.mainGpu + ": " + compareNumber(before) + " to " + compareNumber(after) + " cycles per pixel" + percentChange(*before, *after) + ".");
         } else if (same && vertexBefore && vertexAfter && *vertexAfter < *vertexBefore - kCostEpsilon) {
@@ -360,6 +440,12 @@ void addDevice(ShaderCompareReport& report, DeviceCompareReport device) {
     }
     report.device = std::move(device);
     decide(report);
+}
+
+std::string changeText(const CompareCost& cost) {
+    // with other loop maximums a percentage would read as a gain
+    const std::string cycles = cost.turns == LoopTurns::Same || cost.costWorse ? cyclesChange(cost.before, cost.after) : "not comparable";
+    return cycles + (cost.spillWorse ? ", spills more" : "") + (cost.occupancyWorse ? ", fewer threads" : "");
 }
 
 std::string verdictText(const ShaderCompareReport& report) {
@@ -651,9 +737,9 @@ struct ShaderComparison::Impl {
                 wanted.shaders.push_back(key);
             }
         }
-        wanted.build = [sources](ShaderKey key) {
+        wanted.build = [sources](ShaderKey key, const SpirvLoopReader& reader) {
             ShaderBuilder builder;
-            return builder.buildShaderFrom(key, ShaderBackend::GLES3, sources->at(key));
+            return builder.buildShaderFrom(key, ShaderBackend::GLES3, sources->at(key), reader);
         };
         revision = ShaderBuilder::getCustomSourceRevision();
         costs = service->analyze(project, wanted);
@@ -863,7 +949,7 @@ struct ShaderComparison::Impl {
             for (Slot of : {Slot::Before, Slot::After, Slot::Before16, Slot::After16})
                 if (guard || of == Slot::Before || of == Slot::After) give(alias(of), sourcesOf(of, alias(of)));
         }
-        if (view == 0 && slot == 0 && scenes.empty()) material = previewMaterial(project, request.shaders[variant]);
+        if (view == 0 && slot == 0 && scenes.empty()) material = previewMaterial(project, request.shaders[variant], tierDevice());
 
         const std::vector<Slot> order = slots();
         const PreviewView what = previewViews()[view];
@@ -875,9 +961,15 @@ struct ShaderComparison::Impl {
         if (buildFailed(alias(drawnBy))) return !cannotDraw(drawnBy);
         if (drawn == OffscreenDraw::Wait) return false;
         lastMove = compareNow();
-        if (now == Slot::Before && result.otherVariant.empty()) result.otherVariant = scene->mismatch();
+        if (now == Slot::Before && result.otherVariant.empty()) result.otherVariant = scene->mismatch(tierDevice());
         if (++slot >= order.size()) compare((request.shaders.size() > 1 ? result.variants[variant] + ", " : "") + what.name());
         return true;
+    }
+
+    // whose device tier the variants are of: the phone's they were asked for, else the first GPU's
+    CostDevice tierDevice() const {
+        if (request.tier && request.tier->source == CostTier::Source::Device) return {request.tier->gpu, request.tier->tier};
+        return request.gpus.empty() ? CostDevice() : CostDevice(request.gpus.front());
     }
 
     // Gives the open scenes the version of the current slot
@@ -998,6 +1090,7 @@ std::shared_ptr<ShaderComparison> ShaderComparison::start(Project* project, cons
     ShaderCompareReport& report = d.result;
     report.comparedTo = request.compareTo;
     report.tolerance = request.tolerance;
+    report.tier = request.tier;
     report.seed = request.seed ? request.seed : std::random_device{}();
     d.lastMove = compareNow();
 
@@ -1151,13 +1244,23 @@ json toJson(const ShaderCompareReport& report) {
     data["reasons"] = json::array();
     for (const CompareReason& reason : report.reasons) data["reasons"].push_back({{"code", reason.code}, {"message", reason.message}});
     data["main_gpu"] = report.mainGpu;
+    if (report.tier) {
+        data["device_tier"] = DeviceNames::tier(report.tier->tier);
+        data["device_tier_source"] = tierSourceName(report.tier->source);
+    }
     data["costs"] = json::array();
     for (const CompareCost& cost : report.costs) {
         json item = {{"gpu", cost.gpu}, {"stage", stageName(cost.stage)}, {"before", number(cost.before)}, {"after", number(cost.after)}, {"basis", basisName(cost.basis)},
                      {"limiting_before", cost.unitBefore}, {"limiting_after", cost.unitAfter}};
         if (report.variants.size() > 1) item["variant"] = report.variants[cost.variant];
+        if (cost.turns != LoopTurns::Same) {
+            item["cycles_comparable"] = false;
+            item["cheapest_path_before"] = number(cost.cheapestBefore);
+            item["cheapest_path_after"] = number(cost.cheapestAfter);
+        }
         if (cost.worse()) {
             item["worse"] = json::array();
+            if (cost.cheapestWorse) item["worse"].push_back("cheapest_path");
             if (cost.costWorse) item["worse"].push_back("cycles");
             if (cost.spillWorse) item["worse"].push_back("spill_bytes");
             if (cost.occupancyWorse) item["worse"].push_back("thread_occupancy");

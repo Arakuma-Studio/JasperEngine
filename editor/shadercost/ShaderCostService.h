@@ -26,6 +26,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -44,12 +45,17 @@ namespace jasperengine::editor::shadercost {
     // The sprite with a texture and a vertex colour: what the setup measures to prove the tool works
     inline constexpr const char* kCheckShader = "mesh:Ult,Uv1,Vc4,Txr";
 
+    // What a build gives each stage's SPIR-V to: its loops say what a cost counts at a maximum (LoopLimits.h). A build that
+    // shows none leaves them unknown.
+    using SpirvLoopReader = std::function<void(ShaderStageType stage, const std::vector<uint32_t>& spirv)>;
+
     struct ShaderCostRequest {
         std::vector<ShaderKey> shaders;     // variants: built-in, library or the project's forks
         std::vector<std::string> specs;     // built-in ones by name, "mesh:Ult,Uv1" (ShaderPool::parseShaderSpec)
-        std::vector<std::string> gpus;      // by any name of R17; empty: the project's target GPUs
+        std::vector<std::string> gpus;      // by any name of R17, the first is the main one; empty: the project's target GPUs
         std::optional<std::string> preferencePath;   // Preferences' path while it is edited; else the saved one
-        std::function<ShaderData(ShaderKey key)> build;   // compiles a shader to GLSL ES from other sources; any thread
+        // Compiles a shader to GLSL ES from other sources, and shows its SPIR-V to `reader` (ShaderBuilder); any thread
+        std::function<ShaderData(ShaderKey key, const SpirvLoopReader& reader)> build;
     };
 
     // One shader of a report
@@ -144,7 +150,7 @@ namespace jasperengine::editor::shadercost {
 
     class ShaderCostService {
     public:
-        using SourceBuilder = std::function<ShaderData(ShaderKey key, Project* project)>;
+        using SourceBuilder = std::function<ShaderData(ShaderKey key, Project* project, const SpirvLoopReader& reader)>;
 
         static ShaderCostService& get();
         // Tests give their own tool; `build` compiles a key to GLSL ES, the shader builder when empty

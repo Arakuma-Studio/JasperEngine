@@ -312,13 +312,17 @@ async def test_texture_link(ed: Editor):
 
 
 async def test_link_follows_copies(ed: Editor):
-    # the fluid and its display copied together: the copy shows the copied fluid
+    # the fluid and its display copied together: the copy shows the copied fluid, and its Fallback
+    # Object is the copied display
+    await ed.call("set_properties", scene=S["scene"], entity=S["bare"], values={KEY: {"fallbackObject": S["display"]}})
+    ed.check_eq((await fluid_values(ed, S["bare"]))["fallbackObject"]["id"], S["display"], "Fallback Object set")
     await ed.call("copy_entities", scene=S["scene"], entities=[S["bare"], S["display"]])
     out = await ed.call("paste_entities", scene=S["scene"])
     made = {c["name"]: c["id"] for c in out["created"]}
     fluid_copy = next(i for n, i in made.items() if n.startswith("Bare"))
     display_copy = next(i for n, i in made.items() if n.startswith("Display"))
     ed.check_eq((await texture_of(ed, display_copy))["fluid"]["id"], fluid_copy, "pasted pair relinked")
+    ed.check_eq((await fluid_values(ed, fluid_copy))["fallbackObject"]["id"], display_copy, "pasted Fallback Object")
 
     # the display alone keeps its fluid (the same scene)
     out = await ed.call("duplicate_entities", scene=S["scene"], entity=S["display"])

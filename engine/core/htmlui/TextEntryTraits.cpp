@@ -189,7 +189,9 @@ void htmlui::runEnterKeyAction(Rml::Element* field, EnterKey key){
                 return;
             }
         }
-        field->Blur();
+        // (a listener of that focus change may have removed the field)
+        if (Rml::Element* still = alive.get())
+            still->Blur();
         return;
     }
     if (key == EnterKey::Done){

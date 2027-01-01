@@ -33,6 +33,12 @@ namespace jasperengine {
                                 // GRADIENT: yw: the gradient's origin in the area's px
         uint8_t color[4];       // premultiplied: the quad's colour, the fill, the shadow's colour
         uint8_t border[4][4];   // BOX: top, right, bottom, left; GRADIENT: the stops' colours
+
+        // a gradient or a blurred shadow: only the general program draws it (htmlui_prim.frag)
+        bool needsGeneral() const{
+            const int mode = (int)params[0];
+            return mode == GRADIENT || ((mode == SHADOW_OUTER || mode == SHADOW_INSET) && params[1] > 0.0f);
+        }
     };
     static_assert(sizeof(HtmlUIPrimitive) == 132 && sizeof(HtmlUIPrimitive) <= 144, "an HTMLUI_PRIM instance is 132 bytes");
     static_assert(alignof(HtmlUIPrimitive) == 4, "HTMLUI_PRIM instances are tightly packed");

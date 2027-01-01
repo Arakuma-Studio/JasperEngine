@@ -7,6 +7,7 @@
 // the total stays under the cap (oldest first), and a clear empties it.
 
 #include "render/ShaderBinaryCache.h"
+#include "render/ShaderStageCompiler.h"
 
 #include "io/AtomicFile.h"
 
@@ -14,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
@@ -247,6 +249,128 @@ TEST(ShaderBinaryCache, AClosedCacheDoesNothing){
     EXPECT_FALSE(cache.write(ShaderBinaryCache::makeKey({"k"}), 1, blob.data(), blob.size()));
     EXPECT_FALSE(cache.contains(ShaderBinaryCache::makeKey({"k"})));
     EXPECT_TRUE(std::filesystem::is_empty(dir.path()));
+}
+
+// Stages compiled on several threads (render/ShaderStageCompiler.h, D3D11): each once, whoever asks
+TEST(ShaderStageCompiler, AStageSharedByProgramsCompilesOnce){
+    std::atomic<int> compiles{0};
+    std::promise<void> release;
+    std::shared_future<void> released = release.get_future().share();
+    ShaderStageCompiler stages;
+    stages.start([&](const ShaderStageCompiler::Stage& stage){
+        compiles++;
+        released.wait();
+        return stage.source == "broken" ? std::vector<uint8_t>() : std::vector<uint8_t>(stage.target.begin(), stage.target.end());
+    }, nullptr, nullptr);
+    std::vector<std::future<ShaderStageCompiler::Result>> asked;
+    for (int i = 0; i < 4; i++)
+        asked.push_back(std::async(std::launch::async, [&]{ return stages.get({"source", "main", "ps_5_0"}); }));
+    std::future<ShaderStageCompiler::Result> other = std::async(std::launch::async, [&]{ return stages.get({"source", "main", "vs_5_0"}); });
+    // the other stage is compiled beside the first, not after it
+    while (compiles.load() < 2)
+        std::this_thread::yield();
+    release.set_value();
+    for (std::future<ShaderStageCompiler::Result>& result : asked){
+        const ShaderStageCompiler::Result got = result.get();
+        ASSERT_TRUE(got.code);
+        EXPECT_EQ(std::string(got.code->begin(), got.code->end()), "ps_5_0");
+        EXPECT_FALSE(got.cached);
+    }
+    EXPECT_TRUE(other.get().code);
+    EXPECT_EQ(compiles.load(), 2);
+    // one that does not compile fails for all its programs, without a compile for each
+    EXPECT_FALSE(stages.get({"broken", "main", "ps_5_0"}).code);
+    EXPECT_FALSE(stages.get({"broken", "main", "ps_5_0"}).code);
+    EXPECT_EQ(compiles.load(), 3);
+}
+
+// A game that closes while the compiler works (tens of seconds, not to be interrupted): its thread is left
+// behind and never comes back, whoever waits for the same stage does, and nothing of it reaches the cache
+TEST(ShaderStageCompiler, AProcessThatEndsDoesNotWaitForTheCompiler){
+    // never destroyed, as the renderer's: the threads left behind stay in them until the test process ends
+    struct Left {
+        ShaderStageCompiler stages;
+        std::promise<void> release;
+        std::shared_future<void> released = release.get_future().share();
+        std::atomic<int> compiles{0}, saves{0}, back{0}, gone{0};
+        std::atomic<bool> waiterGotCode{true};
+    };
+    Left& left = *new Left;
+    left.stages.start([&left](const ShaderStageCompiler::Stage& stage){
+        left.compiles++;
+        left.released.wait();
+        const std::vector<uint8_t> code(stage.source.begin(), stage.source.end());
+        left.back++;
+        left.stages.returned();
+        left.gone++;
+        return code;
+    }, nullptr, [&left](const ShaderCacheKey&, const ShaderStageCompiler::Bytecode&){ left.saves++; });
+
+    const ShaderStageCompiler::Work before = ShaderStageCompiler::getWork();
+    std::thread compiler([&left]{ left.stages.get({"large", "main", "ps_5_0"}); left.gone++; });
+    while (left.compiles.load() < 1)
+        std::this_thread::yield();
+    std::thread waiter([&left]{ left.waiterGotCode = left.stages.get({"large", "main", "ps_5_0"}).code != nullptr; });
+
+    const std::vector<std::thread::id> threads = left.stages.abandon();
+    ASSERT_EQ(threads, std::vector<std::thread::id>{compiler.get_id()}) << "only the thread in the compiler is left behind";
+    compiler.detach();
+    waiter.join();
+    EXPECT_FALSE(left.waiterGotCode.load());
+    EXPECT_FALSE(left.stages.get({"another", "main", "ps_5_0"}).code) << "no compile starts any more";
+    EXPECT_EQ(left.compiles.load(), 1);
+    EXPECT_EQ(ShaderStageCompiler::getWork().running, before.running) << "a load would go on waiting for it";
+
+    // the compiler comes back after all, before the process is gone
+    left.release.set_value();
+    while (left.back.load() < 1)
+        std::this_thread::yield();
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    EXPECT_EQ(left.gone.load(), 0) << "the thread left behind went on";
+    EXPECT_EQ(left.saves.load(), 0);
+    EXPECT_EQ(ShaderStageCompiler::getWork().finished, before.finished);
+}
+
+TEST(ShaderStageCompiler, ALaterRunReadsWhatThisOneCompiled){
+    TempDir dir;
+    int compiles = 0;
+    const auto run = [&](const std::string& compiler, auto&& use){
+        ShaderBinaryCache cache;
+        cache.open(dir.str(), "d3d11", compiler);
+        cache.scan();
+        ShaderStageCompiler stages;
+        stages.start([&](const ShaderStageCompiler::Stage& stage){
+            compiles++;
+            return stage.source == "broken" ? std::vector<uint8_t>() : shaderCacheBlob(100, (uint8_t)compiles);
+        }, &cache, [&](const ShaderCacheKey& key, const ShaderStageCompiler::Bytecode& code){
+            cache.write(key, 0, code->data(), code->size());
+        });
+        use(stages);
+    };
+    std::vector<uint8_t> first;
+    run("compiler 1", [&](ShaderStageCompiler& stages){
+        first = *stages.get({"source", "main", "ps_5_0"}).code;
+        EXPECT_FALSE(stages.get({"broken", "main", "ps_5_0"}).code);
+        EXPECT_EQ(compiles, 2);
+    });
+    run("compiler 1", [&](ShaderStageCompiler& stages){
+        const ShaderStageCompiler::Result read = stages.get({"source", "main", "ps_5_0"});
+        ASSERT_TRUE(read.code);
+        EXPECT_TRUE(read.cached);
+        EXPECT_EQ(*read.code, first);
+        EXPECT_EQ(compiles, 2) << "nothing compiled again";
+        EXPECT_FALSE(stages.get({"broken", "main", "ps_5_0"}).code);
+        EXPECT_EQ(compiles, 3) << "a failure is not kept: a repaired compiler gets its chance";
+        // the device refused the bytes: compiled once more, for every program that has them
+        EXPECT_FALSE(stages.get({"source", "main", "ps_5_0"}, true).cached);
+        EXPECT_FALSE(stages.get({"source", "main", "ps_5_0"}, true).cached);
+        EXPECT_EQ(compiles, 4);
+    });
+    // an updated compiler compiles its own
+    run("compiler 2", [&](ShaderStageCompiler& stages){
+        EXPECT_FALSE(stages.get({"source", "main", "ps_5_0"}).cached);
+        EXPECT_EQ(compiles, 5);
+    });
 }
 
 }

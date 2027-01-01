@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <chrono>
 #include <exception>
+#include <map>
 #include <system_error>
 #include <thread>
 #include <utility>
@@ -27,9 +28,9 @@ namespace {
     // malioc uses one core each; the editor keeps the rest
     constexpr size_t kHelperRuns = 2;
 
-    ShaderData buildGlslEs(ShaderKey key, Project* project) {
+    ShaderData buildGlslEs(ShaderKey key, Project* project, const SpirvLoopReader& reader) {
         ShaderBuilder builder;
-        return builder.buildShaderForExport(key, project, ShaderBackend::GLES3);
+        return builder.buildShaderForExport(key, project, ShaderBackend::GLES3, reader);
     }
 
     std::string shaderCostName(ShaderKey key) {
@@ -65,7 +66,7 @@ struct ShaderCostService::Plan {
     std::vector<std::string> gpus;      // the request's own, as typed
     std::vector<TargetGpu> targets;     // the project's
     CostError error;
-    std::function<ShaderData(ShaderKey key)> build;
+    std::function<ShaderData(ShaderKey key, const SpirvLoopReader& reader)> build;
 };
 
 struct ShaderCostService::Unit {
@@ -73,6 +74,7 @@ struct ShaderCostService::Unit {
     std::string gpu;
     CostStage stage = CostStage::Fragment;
     const std::string* source = nullptr;
+    const std::optional<std::vector<ShaderLoop>>* loops = nullptr;
     ShaderStageCost cost;
     CostError error;
     bool cached = false;
@@ -215,11 +217,17 @@ std::shared_ptr<const ShaderCostStatus> ShaderCostService::lookNow(const ToolSea
 }
 
 void ShaderCostService::look(const ToolSearch& search, bool again) {
-    if (!again) {
-        const std::shared_ptr<const ShaderCostStatus> known = status();
-        if (known->state != ShaderCostStatus::State::Unknown && sameSearch(known->search, search)) return;
-    }
+    const auto known = [this, &search]() {
+        const std::shared_ptr<const ShaderCostStatus> found = status();
+        return found->state != ShaderCostStatus::State::Unknown && sameSearch(found->search, search);
+    };
+    if (!again && known()) return;
     if (lookingNow.exchange(true)) return;
+    // the look that ran until here has the answer
+    if (!again && known()) {
+        lookingNow = false;
+        return;
+    }
     auto task = std::make_shared<ShaderCostTask>();
     start(task, "shader-cost-look", [this, search]() {
         lookNow(search, true);
@@ -274,7 +282,6 @@ std::shared_ptr<ShaderCostJob> ShaderCostService::analyze(Project* project, cons
 
 bool ShaderCostService::chooseGpus(const Plan& plan, const ShaderCostStatus& tool, ShaderCostReport& report) const {
     const std::string version = "Mali Offline Compiler " + tool.detection.install->version;
-    const std::string projectMain = mainGpu(plan.targets);
     for (const std::string& name : plan.gpus) {
         const std::string core = coreFromName(name, tool.gpus);
         if (core.empty()) {
@@ -284,9 +291,10 @@ bool ShaderCostService::chooseGpus(const Plan& plan, const ShaderCostStatus& too
         if (!containsName(report.gpus, core)) report.gpus.push_back(core);
     }
     if (!plan.gpus.empty()) {
-        report.mainGpu = containsName(report.gpus, projectMain) ? projectMain : report.gpus.front();
+        report.mainGpu = report.gpus.front();   // whose device tier the variants are of (costTier)
         return true;
     }
+    const std::string projectMain = mainGpu(plan.targets);
     for (const TargetGpu& target : plan.targets) (containsName(tool.gpus, target.core) ? report.gpus : report.skippedGpus).push_back(target.core);
     if (!containsName(report.gpus, projectMain)) {
         report.error = {CostErrorKind::UnsupportedGpu, "the project's main GPU " + projectMain + " is not supported by " + version +
@@ -358,11 +366,13 @@ void ShaderCostService::run(const Plan& plan, ShaderCostJob& job) {
     parallel.stop = &stop;
     report.shaders.resize(plan.keys.size());
     std::vector<ShaderData> sources(plan.keys.size());
+    std::vector<std::map<ShaderStageType, std::optional<std::vector<ShaderLoop>>>> loops(plan.keys.size());
     jobs::parallelFor(plan.keys.size(), [&](size_t i) {
         report.shaders[i].key = plan.keys[i];
         report.shaders[i].shader = plan.names[i];
         try {
-            sources[i] = plan.build ? plan.build(plan.keys[i]) : build(plan.keys[i], plan.project);
+            const SpirvLoopReader reader = [&loops, i](ShaderStageType stage, const std::vector<uint32_t>& spirv) { loops[i][stage] = shaderLoops(spirv); };
+            sources[i] = plan.build ? plan.build(plan.keys[i], reader) : build(plan.keys[i], plan.project, reader);
         } catch (const std::exception& e) {
             report.shaders[i].error = {CostErrorKind::InvalidShader, plan.names[i] + " does not compile to GLSL ES: " + e.what()};
         }
@@ -380,6 +390,7 @@ void ShaderCostService::run(const Plan& plan, ShaderCostJob& job) {
                     unit.gpu = gpu;
                     unit.stage = wanted;
                     unit.source = &stage.source;
+                    unit.loops = &loops[i][stage.type];
                     units.push_back(std::move(unit));
                 }
             }
@@ -396,7 +407,11 @@ void ShaderCostService::run(const Plan& plan, ShaderCostJob& job) {
         ShaderCostEntry& entry = report.shaders[unit.entry];
         (unit.cached ? report.cachedResults : report.toolRuns)++;
         if (unit.error) entry.failures.push_back({unit.gpu, unit.stage, std::move(unit.error)});
-        else entry.costs.push_back(std::move(unit.cost));
+        else {
+            // from this build, whoever measured it and when: the cache has none
+            unit.cost.loops = *unit.loops;
+            entry.costs.push_back(std::move(unit.cost));
+        }
     }
     job.result = std::move(report);
 }

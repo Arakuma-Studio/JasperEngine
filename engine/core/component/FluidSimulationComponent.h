@@ -13,6 +13,7 @@
 // fluid coordinates: (0,0) bottom-left, (1,1) top-right of the output.
 
 #include "Export.h"
+#include "ecs/Entity.h"
 #include "math/Vector2.h"
 #include "math/Vector3.h"
 
@@ -111,6 +112,10 @@ namespace jasperengine{
         bool sunrays = true;
         unsigned int sunraysResolution = 196;
         float sunraysWeight = 1.0f;
+
+        // a GameObject the running game activates where the device cannot run fluids
+        // (FluidSimulator::isSupported); NULL: nothing is shown in its place
+        Entity fallbackObject = NULL_ENTITY;
 
         // runtime only, not serialized
         std::shared_ptr<FluidSimulator> simulator;

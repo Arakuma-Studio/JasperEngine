@@ -41,6 +41,10 @@ namespace jasperengine { namespace test {
         // maxFrames frames have been drawn too
         static bool runFrames(std::function<bool()> ready, int maxFrames = 300);
         static void drawFrames(int count);
+        // Before the first of the frames whose allocations a test compares: draws until every record of the pass
+        // recorder's ring had a frame like this one. Each allocates in its first such frame, and which frames of
+        // a process those are depends on the tests before.
+        static void drawRecorderTurn();
 
         static Framebuffer& target();
 

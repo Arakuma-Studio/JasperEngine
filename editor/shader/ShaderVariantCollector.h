@@ -139,6 +139,10 @@ namespace jasperengine::editor {
                                  bool scriptsSetLight2D = false, bool scriptsAddOutlines = false,
                                  const ScriptedSSAO& scriptedSSAO = {});
 
+        // The full-screen passes a scene's settings draw at the tier QualityResolver holds now (a QualityTargetScope's,
+        // Shader Cost), without the atmosphere's and those its GameObjects decide
+        static void collectScenePasses(Scene* scene, std::set<ShaderKey>& keys);
+
         // The current tier's AO passes, including Classic fallback and lower quality caps.
         static void addSSAOKeys(const Scene& scene, std::set<ShaderKey>& keys, const ScriptedSSAO& scriptedSSAO = {});
         // the UI effect variants of documents (asset-relative .html/.htm/.rml paths) of a project

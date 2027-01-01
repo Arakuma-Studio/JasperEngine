@@ -6,8 +6,10 @@
 // state hash. Frames are driven as Engine::systemDraw runs them: the scripts due, the latch, the
 // frame counted, the checkpoints after the update.
 
+#include "BackgroundSlots.h"
 #include "Engine.h"
 #include "Input.h"
+#include "JobsTestUtil.h"
 #include "LogCapture.h"
 #include "Scene.h"
 #include "TestSystem.h"
@@ -846,9 +848,8 @@ TEST_F(InputRecorderTest, LuaStopWritesTheFileBeforeItReturns){
     const std::string systemPath = FileData::getSystemPath("data://input-recorder-test-stop.input.json");
     std::error_code ec;
     std::filesystem::remove(systemPath, ec);
-    jobs::BackgroundGate& gate = jobs::system().getGate();
-    gate.setMaxOverride(1);
-    const bool held = gate.tryAcquire(jobs::GateClass::Default);
+    jasperengine::test::OnlyBackgroundSlot slot(testsupport::hangGuardSeconds());
+    const bool held = slot.held();
     const int status = luaL_dostring(L, R"(
         assert(InputRecording.start() == true, "start")
         local path = InputRecording.stop("data://input-recorder-test-stop.input.json")
@@ -860,10 +861,7 @@ TEST_F(InputRecorderTest, LuaStopWritesTheFileBeforeItReturns){
     if (status != LUA_OK) {
         lua_pop(L, 1);
     }
-    if (held) {
-        gate.release(jobs::GateClass::Default);
-    }
-    gate.setMaxOverride(0);
+    slot.release();
     EXPECT_TRUE(held) << "the Background lane was held";
     EXPECT_EQ(error, "");
     std::filesystem::remove(systemPath, ec);

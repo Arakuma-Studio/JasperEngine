@@ -9,6 +9,7 @@
 #include "render/SystemRender.h"
 #include "texture/TexturePrepare.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -64,6 +65,27 @@ namespace {
     }
 }
 
+namespace {
+    // the largest side this device takes (0: unknown)
+    int sizeLimit(int numFaces){
+        const RenderFeatures& features = SystemRender::getFeatures();
+        return numFaces == 6 ? features.maxTextureSizeCube : features.maxTextureSize2D;
+    }
+
+    // A texture over the device's limit whose pixels stay in memory for CPU readers (a terrain's heights and
+    // holes) is shrunk from them, not drawn at a smaller mip, when it has none that fits, and when it is not
+    // drawn tiled: a mip was filtered as if it were, which pulls a terrain's border to the opposite one's height
+    bool shrinksFromPixels(const TextureData& pixels, int limit, TextureWrap wrapU, TextureWrap wrapV){
+        TextureData& data = const_cast<TextureData&>(pixels);
+        const ColorFormat format = data.getColorFormat();
+        if (!data.getData() || (format != ColorFormat::RED && format != ColorFormat::RED16 && !(data.getFlags() & TEXTURE_FLAG_CPU_READABLE)) ||
+            (format != ColorFormat::RED && format != ColorFormat::RED16 && format != ColorFormat::RGBA))
+            return false;
+        return (wrapU == TextureWrap::CLAMP_TO_EDGE && wrapV == TextureWrap::CLAMP_TO_EDGE) ||
+               TextureRender::levelsOverLimit(data.getWidth(), data.getHeight(), limit) >= data.getLevels().size();
+    }
+}
+
 uint32_t TexturePool::getReadyEpoch(){
     return readyEpoch.load(std::memory_order_acquire);
 }
@@ -104,6 +126,22 @@ std::shared_ptr<TextureRender> TexturePool::get(const std::string& id){
 	return NULL;
 }
 
+TextureProcessing TexturePool::pixelProcessing(const TextureData& pixels, int numFaces, TextureFilter minFilter, TextureWrap wrapU, TextureWrap wrapV){
+	TextureData& first = const_cast<TextureData&>(pixels);
+	TextureProcessing processing = TextureProcessing::defaultFor(first, false, numFaces == 6);
+	// mips only when the sampler reads them, as the box filter they replace did
+	processing.mipmaps = !first.getRegionUpdates() &&
+	                     (minFilter == TextureFilter::LINEAR_MIPMAP_LINEAR || minFilter == TextureFilter::LINEAR_MIPMAP_NEAREST ||
+	                      minFilter == TextureFilter::NEAREST_MIPMAP_LINEAR || minFilter == TextureFilter::NEAREST_MIPMAP_NEAREST);
+	const int limit = sizeLimit(numFaces);
+	if (limit > 0 && std::max(first.getWidth(), first.getHeight()) > limit){
+		// (0: no limit of its own)
+		processing.maxSize = processing.maxSize == 0 ? limit : std::min(processing.maxSize, limit);
+		processing.clampEdges = wrapU == TextureWrap::CLAMP_TO_EDGE && wrapV == TextureWrap::CLAMP_TO_EDGE;
+	}
+	return processing;
+}
+
 std::shared_ptr<TextureRender> TexturePool::get(const std::string& id, TextureType type, const std::shared_ptr<std::array<TextureData,6>> &data, TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV){
 	std::shared_ptr<TextureRender> shared;
 	bool stale = false;
@@ -140,7 +178,9 @@ std::shared_ptr<TextureRender> TexturePool::get(const std::string& id, TextureTy
 	// in its own format, through createTexture (its float validation); never the importer's
 	// processing, which takes a decoded float file to HDR RGBA16F
 	bool rawFloat = false;
-	if (first.hasLevels() && first.getFaceCount() == numFaces){
+	const int limit = sizeLimit(numFaces);
+	const bool overLimit = limit > 0 && std::max(first.getWidth(), first.getHeight()) > limit;
+	if (first.hasLevels() && first.getFaceCount() == numFaces && !(overLimit && numFaces == 1 && shrinksFromPixels(first, limit, wrapU, wrapV))){
 		levels = first.getLevels();
 		format = first.getGpuFormat();
 	}else{
@@ -148,7 +188,7 @@ std::shared_ptr<TextureRender> TexturePool::get(const std::string& id, TextureTy
 		bool leveled = true;
 		for (int f = 0; f < numFaces; f++){
 			TextureData& face = data->at(f);
-			leveled = leveled && face.hasLevels() && face.getFaceCount() == 1 && face.getGpuFormat() == first.getGpuFormat() &&
+			leveled = leveled && numFaces > 1 && face.hasLevels() && face.getFaceCount() == 1 && face.getGpuFormat() == first.getGpuFormat() &&
 			          face.getLevels().size() == first.getLevels().size();
 			if (!face.hasPixels()){
 				// Pixel data was released or never populated. Skip the upload so we
@@ -165,14 +205,14 @@ std::shared_ptr<TextureRender> TexturePool::get(const std::string& id, TextureTy
 			for (int f = 0; f < numFaces; f++)
 				faceLevels[f] = data->at(f).getLevels();
 		}else if (!rawFloat){
-			// mips only when the sampler reads them, as the box filter they replace did
-			const bool mipmapped = minFilter == TextureFilter::LINEAR_MIPMAP_LINEAR || minFilter == TextureFilter::LINEAR_MIPMAP_NEAREST ||
-			                       minFilter == TextureFilter::NEAREST_MIPMAP_LINEAR || minFilter == TextureFilter::NEAREST_MIPMAP_NEAREST;
 			std::vector<const TextureData*> faces;
 			for (int f = 0; f < numFaces; f++)
 				faces.push_back(&data->at(f));
-			TextureProcessing processing = TextureProcessing::defaultFor(first, false, numFaces == 6);
-			processing.mipmaps = mipmapped && !first.getRegionUpdates();
+			const TextureProcessing processing = pixelProcessing(first, numFaces, minFilter, wrapU, wrapV);
+			if (overLimit && TextureRender::firstOverLimit(id, first.getWidth(), first.getHeight())){
+				Log::warn("Texture %s: %i x %i is larger than this device's limit of %i, so it is shrunk to it",
+				          id.c_str(), first.getWidth(), first.getHeight(), limit);
+			}
 			PreparedTexture prepared;
 			std::vector<std::vector<uint8_t>> combined;
 			if (!TexturePrepare::prepare(faces, processing, prepared, error) ||

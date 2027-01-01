@@ -174,6 +174,81 @@ TEST(TextSharpness, AnimatingScaleDrawsDistanceGlyphs){
     EXPECT_GE(animating, 0.85 * rest) << "animating " << animating << ", at rest " << rest;
 }
 
+// Synthetic bold weighs the same still and moving: what it adds to a stem is the same from a bitmap and
+// from distance glyphs, before, in and after a scale animation. Regular text is the yardstick: a distance
+// glyph's own difference from a bitmap is in both
+TEST(TextSharpness, SyntheticBoldKeepsItsWeightInAnAnimation){
+    JASPER_REQUIRE_GPU();
+    S16On s16;
+    enum Moment { Before, Moving, After, Moments };
+    struct Weight { double stem[Moments] = {}, ink[Moments] = {}, left[Moments] = {}; };
+    const auto weigh = [](int size, bool bold, Weight& weight){
+        const std::string css = ".label { font-size: " + std::to_string(size) + "px; line-height: 50px; white-space: nowrap; }" +
+                                (bold ? ".label { font-weight: bold; }" : "");
+        RenderTestContext test(width, height);
+        ASSERT_TRUE(test.isValid());
+        Rml::ElementDocument* document = test.loadFromMemory(documentOf(css, "<div id=\"a\" class=\"label\" style=\"transform: scale(1)\">1280 Servers</div>"
+                                                                             "<div id=\"b\" class=\"label\" style=\"top: 120px; transform: scale(1)\">IIIIIIII</div>"),
+                                                             "render/bold-weight.rml");
+        ASSERT_NE(document, nullptr);
+        ASSERT_TRUE(test.renderUntilDrawn());
+        const auto scaleTo = [&](float scale){
+            for (const char* id : {"a", "b"})
+                document->GetElementById(id)->SetProperty("transform", "scale(" + std::to_string(scale) + ")");
+        };
+        const auto read = [&](Moment moment, Rml::ElementText::RasterMode mode){
+            float scale = 0.0f;
+            EXPECT_EQ(textOf(document->GetElementById("a"))->GetRasterMode(scale), mode);
+            EXPECT_EQ(textOf(document->GetElementById("b"))->GetRasterMode(scale), mode);
+            std::vector<uint8_t> screen;
+            ASSERT_TRUE(test.readScreen(screen));
+            const auto coverage = [&](int x, int y){ return (screen[((size_t)y * width + (size_t)x) * 4] - goldenBackground) / (255.0 - goldenBackground); };
+            for (int y = 0; y < 110; y++){
+                for (int x = 0; x < width; x++)
+                    weight.ink[moment] += coverage(x, y);
+            }
+            // across the middle of the stems: their ink, and the place of the first one's left edge
+            const int middle = 120 + 25;
+            double first = 0.0;
+            for (int x = 0; x < width; x++){
+                weight.stem[moment] += coverage(x, middle) / 8.0;
+                first = std::max(first, x < 20 + size / 4 ? coverage(x, middle) : 0.0);
+            }
+            for (int x = 0; x < width; x++){
+                if (coverage(x, middle) >= 0.5 * first){
+                    weight.left[moment] = x + 1.0 - coverage(x, middle) / first;
+                    break;
+                }
+            }
+        };
+        ASSERT_NO_FATAL_FAILURE(read(Before, Rml::ElementText::RasterMode::Bitmap));
+        scaleTo(1.3f);
+        test.renderFrame();
+        HtmlUI::getFontEngine().finishDistanceGlyphsForTesting();
+        scaleTo(1.2f);
+        ASSERT_TRUE(test.renderFrame());
+        scaleTo(1.0f);
+        ASSERT_TRUE(test.renderFrame());
+        ASSERT_NO_FATAL_FAILURE(read(Moving, Rml::ElementText::RasterMode::DistanceField));
+        for (int i = 0; i < 20 && test.renderRequested; i++)
+            ASSERT_TRUE(test.renderFrame());
+        ASSERT_NO_FATAL_FAILURE(read(After, Rml::ElementText::RasterMode::Bitmap));
+    };
+    for (int size : {12, 16, 24, 36}){
+        SCOPED_TRACE(std::to_string(size) + " px");
+        Weight regular, bold;
+        ASSERT_NO_FATAL_FAILURE(weigh(size, false, regular));
+        ASSERT_NO_FATAL_FAILURE(weigh(size, true, bold));
+        ASSERT_GT(regular.stem[Before], 0.3);
+        EXPECT_GT(bold.stem[Before], regular.stem[Before] * 1.2);
+        EXPECT_NEAR(bold.stem[Moving] - regular.stem[Moving], bold.stem[Before] - regular.stem[Before], 0.05);
+        // (a bitmap spreads right and up at once, so its slanted strokes gain a little more)
+        EXPECT_NEAR(bold.ink[Moving] / regular.ink[Moving], bold.ink[Before] / regular.ink[Before], 0.1);
+        EXPECT_NEAR(bold.left[Moving], bold.left[Before], 0.1) << "the left edge stays";
+        EXPECT_NEAR(bold.stem[After], bold.stem[Before], 0.01);
+    }
+}
+
 TEST(TextSharpness, SettleRegeneratesOnce){
     JASPER_REQUIRE_GPU();
     S16On s16;
