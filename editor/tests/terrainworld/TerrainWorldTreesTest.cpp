@@ -479,6 +479,7 @@ TEST_F(TerrainWorldTreesTest, NothingWritesToAWorldThatIsOff) {
             live.end();
             return began;
         }},
+        {"Remove Tree Prototype", [&](std::string& error) { return panel->removePrototype(scene, world, 0, error); }},
     };
     const auto state = [&]() {
         std::vector<uint64_t> out;
@@ -486,6 +487,7 @@ TEST_F(TerrainWorldTreesTest, NothingWritesToAWorldThatIsOff) {
         for (const MapId& map : {HEIGHT_MAP, BLEND_MAP, DENSITY_MAP}) out.push_back(mapHash(images, map));
         const std::shared_ptr<TreeStore> trees = foliage()->getTreeStore(world);
         out.push_back(trees ? trees->size() : 0);
+        out.push_back(component.treePrototypes.size());
         out.push_back(history()->position());
         return out;
     };
@@ -499,6 +501,29 @@ TEST_F(TerrainWorldTreesTest, NothingWritesToAWorldThatIsOff) {
         EXPECT_EQ(state(), before);
         EXPECT_EQ(treesFolderFiles(folder), tiles);
     }
+}
+
+// A prototype goes with all its trees or not at all: one left in a tile would show as the next that takes the id
+TEST_F(TerrainWorldTreesTest, APrototypeStaysWhileATileCannotBeRead) {
+    int changed = 0;
+    std::string error;
+    ASSERT_TRUE(panel->scriptedStroke(scene, world, points({{-12, 16}, {-4, 16}, {4, 16}, {12, 16}}), 8.0f, false, 0, 0.5f, changed, error)) << error;
+    const std::map<std::string, std::string> painted = treesFolderFiles(folder);
+    ASSERT_TRUE(painted.count("tiles/-1_0.jetrees") && painted.count("tiles/0_0.jetrees"));
+    const size_t steps = history()->position();
+    jasperengine::test::TestTempDir::write(folder / "tiles/0_0.jetrees", "not trees");
+    const std::map<std::string, std::string> broken = treesFolderFiles(folder);
+    EXPECT_FALSE(panel->removePrototype(scene, world, 0, error));
+    EXPECT_NE(error.find("0_0.jetrees"), std::string::npos) << error;
+    EXPECT_EQ(scene->scene->getComponent<TerrainComponent>(world).treePrototypes.size(), 1u);
+    EXPECT_EQ(history()->position(), steps);
+    EXPECT_EQ(treesFolderFiles(folder), broken);
+
+    jasperengine::test::TestTempDir::write(folder / "tiles/0_0.jetrees", painted.at("tiles/0_0.jetrees"));
+    ASSERT_TRUE(panel->removePrototype(scene, world, 0, error)) << error;
+    EXPECT_TRUE(scene->scene->getComponent<TerrainComponent>(world).treePrototypes.empty());
+    EXPECT_EQ(history()->position(), steps + 1);
+    for (int x = -1; x <= 0; x++) EXPECT_EQ(treesOfFile(treesFolderFiles(folder), TileCoord(x, 0)).size(), 0u);
 }
 
 // T4 R26: a spline's bake reads the World's own lattice, height and tiles. The bed, the painted band and

@@ -1278,7 +1278,7 @@ void sampleTerrainTool(const CallPtr& call) {
 
     // {world} and issues alone say why a World is off; the rest is read from its tiles
     const int grid = intOr(args, "grid", has(args, "points") || sampleTerrainAsksExtras(args) ? 0 : 9);
-    if (grid >= 2 || has(args, "points") || has(args, "stats") || args.value("hash", false) || args.value("foliage", false)) {
+    if (grid >= 2 || has(args, "points") || has(args, "stats") || boolOr(args, "hash", false) || boolOr(args, "foliage", false)) {
         std::string error;
         if (!terrainMapsAreLive(scene, target.entity, error)) {
             call->fail(error);
@@ -1336,7 +1336,7 @@ void sampleTerrainTool(const CallPtr& call) {
         data["grid"] = {{"size", n}, {"rows_from", "local -z to +z"}, {"columns_from", "local -x to +x"},
                         {"world_heights", rows}, {"min", lo}, {"max", hi}, {"mean", sum / static_cast<float>(n * n)}};
     }
-    if (args.value("foliage", false)) {
+    if (boolOr(args, "foliage", false)) {
         // T5 R55: over T1's region (world or local, as the call's space)
         std::optional<FoliageRegionXZ> region;
         if (has(args, "region")) {
