@@ -253,7 +253,7 @@ The final code measures [V] (limiting unit's cycles, "total"):
 - **R18 A core malioc no longer has** stays in the project, marked "not supported by malioc
   <version>", and is reported as skipped. If it is the main one, the call fails and says how to
   change it. Without malioc installed, the list can still be edited.
-- **R19 Overrides that do not touch the project.** `analyze_shader`'s `gpus`, the CLI's `--gpus`, and
+- **R19 Overrides that do not touch the project.** `analyze_shader`'s `gpus` (its first is the main GPU), the CLI's `--gpus`, and
   the GPU selector of the Shader Cost window (remembered per user).
 
 ### Part D — Seeing the cost (phase 1)
@@ -274,10 +274,15 @@ The final code measures [V] (limiting unit's cycles, "total"):
   | `shader` | Fork path, `library:<name>`, or a built-in spec such as `mesh:Ult,Uv1` |
   | `entity`, `submesh` | The variants this object draws |
   | `scene` | With no shader or entity: every shader the scene uses, most expensive first |
-  | `gpus` | Default: the project's |
+  | `gpus` | Default: the project's. The first decides the device tier |
   | `limit` | Rows returned (default 10) |
   | `compare_to`, `view`, `tolerance` | Phase 2, R28 |
 
+  - The variants are those a phone of the main GPU's device tier draws, never the ones of this computer's
+    tier: the engine's own rules run for Android at the tier `gpu_tiers.json` and the project's settings give that
+    GPU. A tier simulated in Play wins. The answer and the Inspector's tooltip say the tier; the tooltip
+    and the Shader Cost window also name the other GPUs that have another. The answer does not: agents measured
+    those GPUs on their own from `device_tier` alone.
   - The text gives the main GPU's cost, the limiting unit and the biggest finding.
     `structuredContent` has the numbers of R9 and a `snapshot` id (R27).
   - `next` names the single best step: fork a built-in, fix the limiting unit, or stop because the
@@ -626,6 +631,12 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   "Set Up Shader Cost...", that shows only while malioc is missing. Its tooltip says what it enables.
 - **R22:** every analysis is a job from the start. The call answers with its result when it ends within 50
   seconds, else with the job.
+- **R22:** the tier is a phone's by its GPU's name: its memory, which the engine also reads when it does not know a
+  GPU, is unknown, so such a GPU counts as Medium. Voxel chunks, and Visual Effects whose Render Mode is Auto on a
+  Low tier, are listed as this computer makes them, and the answer says so.
+- **R22, R37:** the frame counted is the editor's own, at its resolution and with its passes. Its counts go to the
+  phone's variant of the same submesh, component or pass; they are not scaled by the tier's render scale, which the
+  answer names. A pass only the editor draws is left out and named, one only the phone draws is unknown.
 - **R22, R34:** a tool of its own, `restore_shader`, puts a snapshot back: `analyze_shader` stays read-only, and
   an edit that is no undo step of the editor has no other way back.
 - **R27:** only the project's shaders get a snapshot: `engine` names the others' source. An analysis keeps the
@@ -661,6 +672,9 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 - **R46:** a Mali older than Bifrost has `core: null` too, with `why_no_core`: malioc measures none.
 - **R46, R48:** launch options with a blank, or over the 91 bytes of an Android property, reach a Development
   Build in a private file that it reads once (`docs/shipping.md`). Before, they were cut without a word.
+- **R48:** the cycles of a comparison on a phone are of the variants that phone draws, at the GPU and tier its last game
+  logged (R46), before a tier Play simulates; its core is then the main GPU. Not known, or another phone's: the reason
+  `cycles_of_another_phone` and `review`.
 - **R48:** Android only. The iOS Simulator runs on a Mac's GPU, iPhones have no Mali, and a web run has no files to
   change between two runs.
 - **R48:** a fifth run, with the shader hidden, tells whether the compared frame shows it: two pictures without it

@@ -62,6 +62,13 @@ namespace {
         return instance.snapshot->values[index].f;
     }
 
+    // the integrated clocks' rates, looked up by name once (integrate runs every frame)
+    void readTimeRates(EffectInstance& instance){
+        const std::vector<std::string>& params = instance.manifest->timeParams;
+        for (size_t i = 0; i < 4; i++)
+            instance.timeRates[i] = i < params.size() ? paramNumber(instance, params[i]) : 0.f;
+    }
+
 }
 
 double EffectClock::now(){
@@ -265,9 +272,7 @@ EffectInstance* EffectRuntime::acquire(Rml::Element* element, const EffectManife
     }
     instance->paintArea = paintArea;
     instance->clipToArea = !manifest.boundsGeometry;
-    // the integrated clocks' rates, looked up by name once (integrate runs every frame)
-    for (size_t i = 0; i < manifest.timeParams.size() && i < 4; i++)
-        instance->timeRates[i] = paramNumber(*instance, manifest.timeParams[i]);
+    readTimeRates(*instance);
     EffectInstance* raw = instance.get();
     live[raw] = std::move(instance);
     totals.instancesCreated++;
@@ -275,6 +280,17 @@ EffectInstance* EffectRuntime::acquire(Rml::Element* element, const EffectManife
     totals.liveInstances = live.size();
     frameTotals.liveInstances = live.size();
     return raw;
+}
+
+void EffectRuntime::replaceManifest(EffectInstance& instance, const EffectManifest& manifest,
+                                    std::shared_ptr<const EffectParamsSnapshot> snapshot){
+    instance.manifest = &manifest;
+    instance.snapshot = std::move(snapshot);
+    instance.clipToArea = !manifest.boundsGeometry;
+    readTimeRates(instance);
+    // the renderer asks for the new effect's shader
+    instance.shader.reset();
+    instance.shaderForm = -1;
 }
 
 void EffectRuntime::release(EffectInstance* instance){

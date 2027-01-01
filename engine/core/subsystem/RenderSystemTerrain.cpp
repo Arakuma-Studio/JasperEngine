@@ -234,7 +234,7 @@ bool RenderSystem::prepareTerrainDetailArray(Entity entity, const TerrainCompone
     const std::span<const TerrainSurfaceLayer> layers(terrainComponent.surfaceLayers.data(), layerCount);
 
     const MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
-    const bool wait = !loadsOverFrames || jobs::system().isSingleThreaded() || (mesh && mesh->loaded);
+    const bool wait = !Texture::BudgetedUploads::active() || jobs::system().isSingleThreaded() || (mesh && mesh->loaded);
     if (it == terrainDetailArrays.end()){
         it = terrainDetailArrays.try_emplace(entity).first;
         TerrainDetailArray& entry = it->second;
@@ -323,8 +323,12 @@ void RenderSystem::updateFirstTerrains(uint16_t pipelines){
         if (!mesh || mesh->loaded || mesh->loadFailed)
             continue;
         loading = true;
-        if (!mesh->loadCalled)
-            updateMeshLoad(entity, *mesh, pipelines, scene->findComponent<InstancedMeshComponent>(entity), &terrains->getComponentFromIndex(i), false);
+        if (mesh->loadCalled)
+            continue;
+        const uint32_t waitsBefore = Texture::getBudgetWaitCount();
+        updateMeshLoad(entity, *mesh, pipelines, scene->findComponent<InstancedMeshComponent>(entity), &terrains->getComponentFromIndex(i), false);
+        // (its blend maps may wait for the frame's uploads once the array is there)
+        groundPending = groundPending || Texture::getBudgetWaitCount() != waitsBefore;
     }
     if (loading)
         return;

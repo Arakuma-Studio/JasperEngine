@@ -23,6 +23,7 @@
 #include "render/ShaderRender.h"
 #include "render/SystemRender.h"
 #include "texture/Framebuffer.h"
+#include "texture/Texture.h"
 #include "texture/TextureData.h"
 #include "util/GlyphAtlas.h"
 #include "compat/DiagnosticCodes.h"
@@ -42,6 +43,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 
 using namespace jasperengine;
 
@@ -1086,7 +1088,13 @@ Rml::TextureHandle RmlRenderer::LoadTexture(Rml::Vector2i& texture_dimensions, c
         texture->dead = true;
         texturesWithoutView = true;
     }else{
-        texture->render = image->texture();
+        {
+            // past the frame's upload budget it stays pending until the next draw (#1365)
+            std::optional<Texture::BudgetedUploads> budget;
+            if (!request.sync && !HtmlUIImageCache::decodesSynchronously())
+                budget.emplace();
+            texture->render = image->texture();
+        }
         if (!texture->render && image->pending()){
             pendingImages.insert(texture);
             stats.imagesPending = decodingImageCount();
@@ -1198,12 +1206,18 @@ HtmlUITexture* RmlRenderer::toTexture(Rml::TextureHandle handle){
     // S93 R18: an image whose decode finished is uploaded where it is first drawn; until then it
     // draws nothing and the context renders again next frame (no relayout: its size is known)
     if (texture->kind == HtmlUITexture::Kind::SHARED && !texture->render && !texture->dead && texture->image){
+        std::optional<Texture::BudgetedUploads> budget;
+        if (!HtmlUIImageCache::decodesSynchronously())
+            budget.emplace();
         texture->render = texture->image->texture();
         if (texture->render || texture->image->failed()){
             pendingImages.erase(texture);
             stats.imagesPending = decodingImageCount();
-        }else if (Rml::RenderManager* manager = getRenderManager()){
-            manager->RequestRender();
+        }else{
+            if (inDocument && (pendingDocumentImages.empty() || pendingDocumentImages.back().image != texture->image))
+                pendingDocumentImages.push_back({documentDrawings.size() - 1, texture->image});
+            if (Rml::RenderManager* manager = getRenderManager())
+                manager->RequestRender();
         }
     }
     return texture;
@@ -3789,7 +3803,58 @@ void RmlRenderer::replayCommand(const Command& c){
     }
 }
 
+void RmlRenderer::BeginDocument(Rml::ElementDocument* document){
+    if (!recording)
+        return;
+    documentDrawings.push_back({document, commands.size(), commands.size()});
+    inDocument = true;
+}
+
+void RmlRenderer::EndDocument(Rml::ElementDocument*){
+    if (!inDocument)
+        return;
+    documentDrawings.back().end = commands.size();
+    inDocument = false;
+}
+
+void RmlRenderer::dropDrawing(size_t first, size_t end){
+    int layer = 0;
+    for (size_t i = 0; i < first; i++){
+        if (commands[i].type == CommandType::PUSH_LAYER)
+            layer++;
+        else if (commands[i].type == CommandType::POP_LAYER)
+            layer--;
+    }
+    auto drawsIntoBase = [&layer](const Command& c){
+        switch (c.type){
+        case CommandType::PUSH_LAYER:
+            layer++;
+            return false;
+        case CommandType::POP_LAYER:
+            layer--;
+            return false;
+        case CommandType::GEOMETRY:
+        case CommandType::SHADER:
+        case CommandType::PRIMITIVES:
+            return layer == 0;
+        case CommandType::COMPOSITE:
+            return c.i[1] == 0;
+        default:
+            return false;
+        }
+    };
+    size_t kept = first;
+    for (size_t i = first; i < end; i++){
+        if (!drawsIntoBase(commands[i]))
+            commands[kept++] = commands[i];
+    }
+    commands.erase(commands.begin() + kept, commands.begin() + end);
+}
+
 void RmlRenderer::finishRecording(){
+    documentDrawings.clear();
+    pendingDocumentImages.clear();
+    inDocument = false;
     commands.clear();
     commandMatrices.clear();
     commandFilters.clear();
@@ -3925,6 +3990,9 @@ bool RmlRenderer::beginFrame(RmlRenderTarget& renderTarget, Rml::Vector2i size){
     activeClipScope = -1;
     recordedPushes = 0;
     layerPassStats = LayerPassStats();
+    documentDrawings.clear();
+    pendingDocumentImages.clear();
+    inDocument = false;
     if (recording){
         recordLayers = 1;
         commands.clear();

@@ -133,7 +133,7 @@ bool RenderSystem::prepareVoxelDetailArray(Entity owner, TextureRender*& bound) 
     terraincore::DetailBuildOptions options;
     options.maxSize = maxArraySize(tier);
 
-    bool wait = !loadsOverFrames || jobs::system().isSingleThreaded();
+    bool wait = !Texture::BudgetedUploads::active() || jobs::system().isSingleThreaded();
     auto found = voxelDetailArrays.find(owner);
     if (found != voxelDetailArrays.end()) {
         VoxelDetailArray& cached = found->second;
