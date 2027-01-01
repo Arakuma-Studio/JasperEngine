@@ -1704,6 +1704,18 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
                                             : "open_scene with unsaved: \"discard\" takes the file; save_scene {") +
                                      "allow_data_loss: true} writes over it.");
             }
+        } else if (project && finished && finished->nested()) {
+            finished->giveScenesToBatch();
+        } else if (project && finished && finished->tool() != "open_scene" && !project->isPlaySessionActive() && !project->isAnySceneSaving()) {
+            // what a result says of a scene is of the copy the editor has open
+            for (const uint32_t id : finished->resolvedScenes()) {
+                const SceneProject* open = project->getScene(id);   // (close_scene's is gone)
+                if (!open || project->prefabs().isPrefabStage(id) || !HotReloadService::get().sceneFileChanged(id)) continue;
+                addAgentHint(result, FileUtils::pathToGenericUtf8(project->normalizeToProjectRelative(open->filepath)) +
+                                     " is newer than the copy this result is from: another program changed it. open_scene" +
+                                     (project->hasSceneUnsavedChanges(id) ? " with unsaved: \"discard\" takes the file and drops the copy's unsaved changes."
+                                                                          : " takes the file."));
+            }
         }
         EditorDialogInfo raised;
         if (app.getAlertSerial() == alertSerial || !app.getOpenDialog(raised) || raised.kind != "alert") return;
@@ -1740,7 +1752,7 @@ void McpServer::execute(const CallPtr& call, const ToolDef& def) {
             RunningHandler(std::vector<CallPtr>& s, const CallPtr& c) : stack(s) { stack.push_back(c); }
             ~RunningHandler() { stack.pop_back(); }
         } running(runningHandlers, call);
-        McpRefs::NoteScope refNotes(call->resolveNotes());
+        McpRefs::NoteScope refNotes(call->resolveNotes(), call->resolvedScenes());
         def.handler(call);
     } catch (...) {
         failFromException(call, def.name, std::current_exception());

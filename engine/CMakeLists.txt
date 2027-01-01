@@ -1627,6 +1627,7 @@ set(JASPERENGINE_SRCS
     core/input/InputScriptsOff.cpp
     core/Log.cpp
     core/device/Device.cpp
+    core/device/DeviceRules.cpp
     core/device/DeviceSettings.cpp
     core/device/GpuQuirks.cpp
     core/device/GpuQuirksData.cpp

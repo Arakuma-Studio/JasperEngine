@@ -153,8 +153,8 @@ namespace jasperengine{
         static std::atomic<bool> shutdownRequested;
         // bumped by markSceneSwitch; a first load asked for stamps it (under cacheMutex)
         static uint64_t requestEpoch;
-        // the loads cancelUnaskedLoads or replace() stopped that may still run on a worker (update()
-        // drops them)
+        // the loads cancelUnaskedLoads, replace() or a load in the call stopped that may still run on
+        // a worker (update() drops them)
         static std::vector<std::pair<std::string, PendingTexture>> stoppedBuilds;
 
         static size_t getTextureFaces(std::array<TextureData,6>& data);

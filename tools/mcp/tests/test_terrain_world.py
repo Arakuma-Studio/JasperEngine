@@ -551,6 +551,24 @@ async def test_an_edit_the_world_refuses_says_so(ed: Editor):
     await ed.call("edit_terrain", scene=sid, entity=world, ops=[paint])
     ed.check_eq(plain_images(ed), images_before, "no image file a World does not read")
 
+    # with Auto Add Tiles off the absent tiles stay absent, and both tools say what they left out
+    await ed.call("set_properties", scene=sid, entity=world, values={"terrainworld": {"autoAddTiles": False}})
+    there = tiles(folder)
+    for x in (61, 100):
+        stroke = {"mode": "raise", "points": [[x, 20]], "size": 6, "strength": 1}
+        raised = {"op": "raise", "delta": 2, "shape": {"type": "circle", "center": [x, 20], "radius": 6}}
+        if x == 100:
+            for tool, args in (("sculpt_terrain", {"strokes": [stroke]}), ("edit_terrain", {"ops": [raised]})):
+                message = await ed.check_error(tool, scene=sid, entity=world, **args)
+                ed.check("Auto Add Tiles is off" in message, f"{tool} names what stopped it: {message}")
+            continue
+        out = (await ed.call("sculpt_terrain", scene=sid, entity=world, strokes=[stroke]))["strokes"][0]
+        ed.check_eq([w["code"] for w in out.get("warnings", [])], ["tiles_left_out"], "the stroke says what it left out")
+        out = await ed.call("edit_terrain", scene=sid, entity=world, ops=[raised])
+        ed.check("tiles_left_out" in [w["code"] for w in out["warnings"]], f"so does the op: {out['warnings']}")
+    await ed.call("save_scene", scene=sid)
+    ed.check_eq(tiles(folder), there, "no tile was made")
+
 
 async def test_sample_reads_the_tiles(ed: Editor):
     """A World's paint and holes are its tiles', and a point with no loaded tile says so instead of nothing painted."""

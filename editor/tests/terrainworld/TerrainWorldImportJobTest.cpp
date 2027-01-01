@@ -15,6 +15,7 @@
 #include "reload/HotReloadService.h"
 #include "support/QueuedEditorHost.h"
 #include "component/TerrainWorldComponent.h"
+#include "io/AtomicFile.h"
 #include "mcp/TerrainMaterialInfo.h"
 #include "noise/NoiseGraphRuntime.h"
 #include "noise/TerrainGeneration.h"
@@ -146,7 +147,6 @@ namespace {
             const MapId height{MapKind::Height, 0};
             TerrainWorldRuntime* live = runtime();
             ASSERT_NE(live, nullptr);
-            live->store().options().autoAddTiles = true;
             const int m = live->lattice().heightOrigin();
             EditorTerrainStore store(project.get(), scene->id, scene->scene, world, scene->scene->getComponent<TerrainComponent>(world));
             const TexelRect rect{m + 64 * column + 10, m + 10, 4, 4};
@@ -309,13 +309,6 @@ protected:
         brush.secondsPerPoint = 1.0f;
         brush.textureLayer = layer;
         return window->scriptedStroke(scene->id, world, brush, points, error);
-    }
-
-    // The store with Auto Add Tiles on, as the editor's frames set it from the component: no frame runs here
-    TiledMapStore& growingStore() {
-        TiledMapStore& store = runtime()->store();
-        store.options().autoAddTiles = true;
-        return store;
     }
 
     // The ops by the direct route of edit_terrain
@@ -557,7 +550,7 @@ TEST_F(TerrainWorldBrushTest, AWorldIsNotMissingAHeightMap) {
 
 TEST_F(TerrainWorldBrushTest, AStrokeTheWorldRefusesSaysSo) {
     const MapId height{MapKind::Height, 0};
-    TiledMapStore& store = growingStore();
+    TiledMapStore& store = runtime()->store();
     const std::vector<uint8_t> before = texel(height);
     const auto files = importFolderFiles(folder);
     const size_t steps = history()->position();
@@ -596,11 +589,59 @@ TEST_F(TerrainWorldBrushTest, AStrokeTheWorldRefusesSaysSo) {
     EXPECT_NE(texel(height), before);
 }
 
+// No frame runs here: an edit takes Auto Add Tiles from the component, not from the last frame
+TEST_F(TerrainWorldBrushTest, AnEditTakesAutoAddTilesFromTheComponent) {
+    scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+    std::string error;
+    ASSERT_TRUE(stroke(TerrainBrushMode::Raise, 0, error, {Vector3(100.0f, 0.0f, 20.0f)})) << error;
+    EXPECT_TRUE(runtime()->present(TileCoord(1, 0))) << "the edit that started the World made no tile";
+
+    scene->scene->getComponent<TerrainWorldComponent>(world).autoAddTiles = false;
+    stroke(TerrainBrushMode::Raise, 0, error, {Vector3(-100.0f, 0.0f, 20.0f)});
+    EXPECT_FALSE(runtime()->present(TileCoord(-2, 0))) << "it was turned off before the edit";
+}
+
+// With Auto Add Tiles off a World's absent tiles stay absent, and the edit says so
+TEST_F(TerrainWorldBrushTest, AnEditSaysWhichTilesItLeftOut) {
+    scene->scene->getComponent<TerrainWorldComponent>(world).autoAddTiles = false;
+    const MapId height{MapKind::Height, 0};
+    const std::vector<uint8_t> before = texel(height);
+    TerrainScriptedBrush brush;
+    brush.mode = TerrainBrushMode::Raise;
+    brush.size = 6.0f;
+    brush.strength = 1.0f;
+    size_t leftOut = 0;
+    std::string error;
+    ASSERT_TRUE(window->scriptedStroke(scene->id, world, brush, {Vector3(20.0f, 0.0f, 20.0f), Vector3(61.0f, 0.0f, 20.0f), Vector3(100.0f, 0.0f, 20.0f)},
+                                       error, nullptr, &leftOut)) << error;
+    EXPECT_EQ(leftOut, 1u);
+    EXPECT_NE(texel(height), before);
+
+    const size_t steps = history()->position();
+    EXPECT_FALSE(stroke(TerrainBrushMode::Raise, 0, error, {Vector3(100.0f, 0.0f, 20.0f)}));
+    EXPECT_NE(error.find("Auto Add Tiles is off"), std::string::npos) << error;
+    Op raise;
+    raise.type = OpType::Raise;
+    raise.delta = 2.0f;
+    raise.shape.type = ShapeType::Circle;
+    raise.shape.center = Vector2(100.0f, 20.0f);
+    raise.shape.radius = 6.0f;
+    EXPECT_FALSE(applyOpsToWorld({raise}, error));
+    EXPECT_NE(error.find("Auto Add Tiles is off"), std::string::npos) << error;
+    EXPECT_EQ(history()->position(), steps);
+    EXPECT_FALSE(runtime()->present(TileCoord(1, 0)));
+
+    raise.shape.center = Vector2(61.0f, 20.0f);
+    const TerrainOpResult partly = previewTerrainOps(project.get(), scene, world, {raise}, OpOptions());
+    EXPECT_TRUE(partly.ok) << partly.error;
+    EXPECT_TRUE(partly.hasWarning("tiles_left_out"));
+}
+
 // The same with the button still down: stamps that waited for a later event reach a tile on each side of the
 // World, each fits and both do not, so the write refuses the stroke and the rest of the drag finds none
 TEST_F(TerrainWorldBrushTest, ADragTheWriteRefusesIsTakenBackOnce) {
     const MapId height{MapKind::Height, 0};
-    TiledMapStore& store = growingStore();
+    TiledMapStore& store = runtime()->store();
     store.options().maxBoxTiles = 3;
     window->openForEntity(world, scene->id);
     window->armBrush(TerrainBrushMode::Raise);
@@ -641,7 +682,7 @@ TEST_F(TerrainWorldBrushTest, ADragTheWriteRefusesIsTakenBackOnce) {
 
 // Two ops the World takes one by one, and not together: the list is refused whole
 TEST_F(TerrainWorldBrushTest, OpsThatOnlyFitOneByOneAreRefusedWhole) {
-    TiledMapStore& store = growingStore();
+    TiledMapStore& store = runtime()->store();
     store.options().maxBoxTiles = 3;
     const auto files = importFolderFiles(folder);
     std::vector<Op> ops;
@@ -758,6 +799,213 @@ TEST_F(TerrainWorldImportJobTest, CancelLeavesFolderUntouched) {
     EXPECT_EQ(importFolderFiles(folder), before) << "the world's folder is untouched";
     std::error_code ec;
     EXPECT_TRUE(!fs::exists(stashRoot(), ec) || fs::is_empty(stashRoot(), ec)) << "the job's own tiles are gone";
+}
+
+// What a failed import leaves of the tiles that were there: in the World's folder again, or in the step's
+// own folder with the error that says so
+class TerrainWorldImportFailsTest : public TerrainWorldImportJobTest {
+protected:
+    std::function<fs::space_info(const fs::path&)> space = terrainWorldDiskSpace();
+    static fs::space_info disk(uintmax_t capacity, uintmax_t available) { return fs::space_info{capacity, available, available}; }
+
+    void TearDown() override {
+        io::setAtomicFileFaultInjector({});
+        terrainWorldDiskSpace() = space;
+        TerrainWorldImportJobTest::TearDown();
+    }
+
+    TerrainWorldImportResult import() {
+        TerrainWorldImportResult result;
+        bool called = false;
+        startTerrainWorldImport(project.get(), scene->id, world, plan(), [&](const TerrainWorldImportResult& r) {
+            result = r;
+            called = true;
+        });
+        EXPECT_TRUE(host.runUntil(called));
+        return result;
+    }
+
+    static bool inFolder(const fs::path& root, const fs::path& path) {
+        return FileUtils::pathToGenericUtf8(path).rfind(FileUtils::pathToGenericUtf8(root) + "/", 0) == 0;
+    }
+
+    // Each `step` of a write into the World's folder fails once `good` of them went well
+    void failWrites(const char* step, int good, std::errc code) {
+        io::setAtomicFileFaultInjector([step = std::string(step), good, code, root = folder, done = std::make_shared<int>(0)](std::string_view at, const fs::path& path) {
+            if (!inFolder(root, path) || at != step || (*done)++ < good) return std::error_code();
+            return std::make_error_code(code);
+        });
+    }
+
+    // The folder of a stash that holds every tile there was, byte for byte; empty when none does
+    fs::path keptTiles(const std::map<std::string, std::string>& before) const {
+        std::error_code ec;
+        for (fs::directory_iterator it(stashRoot(), ec), end; !ec && it != end; it.increment(ec)) {
+            std::map<std::string, std::string> kept = importFolderFiles(it->path() / "before");
+            bool all = true;
+            for (const auto& [name, bytes] : before) all = all && (name.rfind("tiles/", 0) != 0 || (kept.count(name) && kept.at(name) == bytes));
+            if (all) return it->path() / "before" / "tiles";
+        }
+        return fs::path();
+    }
+
+    bool nothingStaged() const {
+        std::error_code ec;
+        return !fs::exists(stashRoot(), ec) || fs::is_empty(stashRoot(), ec);
+    }
+};
+
+TEST_F(TerrainWorldImportFailsTest, TilesThatCannotBePutBackAreKept) {
+    const auto before = importFolderFiles(folder);
+    const size_t steps = history()->position();
+    // (two tiles are replaced, the third write fails, and so does every one that would put the two back)
+    failWrites("rename", 2, std::errc::permission_denied);
+    const TerrainWorldImportResult result = import();
+    io::setAtomicFileFaultInjector({});
+    EXPECT_FALSE(result.ok);
+    EXPECT_EQ(history()->position(), steps);
+    ASSERT_NE(importFolderFiles(folder), before) << "the test made no tile fail to go back";
+    const fs::path kept = keptTiles(before);
+    ASSERT_FALSE(kept.empty()) << "the old tiles are gone: " << result.error;
+    EXPECT_NE(result.error.find(FileUtils::pathToUtf8(kept)), std::string::npos) << result.error;
+    EXPECT_EQ(result.error.find("Nothing was changed"), std::string::npos) << result.error;
+    EXPECT_FALSE(fs::exists(kept.parent_path().parent_path() / "after")) << "the import's own tiles stay for nothing";
+
+    // done as the error says, the World is as it was
+    for (const auto& [name, bytes] : importFolderFiles(folder)) {
+        if (before.count(name) && bytes == before.at(name)) continue;
+        EXPECT_NE(result.error.find(name.substr(name.rfind('/') + 1)), std::string::npos) << name << " is not named: " << result.error;
+        if (before.count(name)) fs::copy_file(kept.parent_path() / name, folder / name, fs::copy_options::overwrite_existing);
+        else fs::remove(folder / name);
+    }
+    EXPECT_EQ(importFolderFiles(folder), before);
+}
+
+// The disk fills up after two tiles and the third cannot take its name either. The two go back though nothing
+// can be written any more: the kept files take their names.
+TEST_F(TerrainWorldImportFailsTest, AFullDiskPutsTheTilesBack) {
+    const auto before = importFolderFiles(folder);
+    const auto full = std::make_shared<int>(0), refused = std::make_shared<int>(0);
+    io::setAtomicFileFaultInjector([full, refused, root = folder, written = 0, names = std::vector<fs::path>()](std::string_view step, const fs::path& path) mutable {
+        if (!inFolder(root, path)) return std::error_code();
+        if (step == "write" && ++written > 2) {
+            ++*full;
+            return std::make_error_code(std::errc::no_space_on_device);
+        }
+        if (step == "rename") {
+            if (std::find(names.begin(), names.end(), path) == names.end()) names.push_back(path);
+            if (names.size() >= 3 && path == names[2]) {
+                ++*refused;
+                return std::make_error_code(std::errc::permission_denied);
+            }
+        }
+        return std::error_code();
+    });
+    const TerrainWorldImportResult result = import();
+    io::setAtomicFileFaultInjector({});
+    EXPECT_GE(*full, 2) << "no write failed while the tiles went back";
+    EXPECT_GE(*refused, 1) << "the third tile was replaced";
+    EXPECT_FALSE(result.ok);
+    EXPECT_EQ(importFolderFiles(folder), before) << result.error;
+    EXPECT_NE(result.error.find("Nothing was changed."), std::string::npos) << result.error;
+    EXPECT_TRUE(nothingStaged());
+}
+
+// A disk that fills up while the tiles are replaced does not stop an import whose tiles are all on it already,
+// nor its undo
+TEST_F(TerrainWorldImportFailsTest, AFullDiskDoesNotStopTheSwap) {
+    const auto before = importFolderFiles(folder);
+    ASSERT_TRUE(import().ok);
+    const auto imported = importFolderFiles(folder);
+    ASSERT_TRUE(history()->undo());
+    ASSERT_EQ(importFolderFiles(folder), before);
+
+    const auto full = std::make_shared<int>(0);
+    io::setAtomicFileFaultInjector([full, root = folder](std::string_view step, const fs::path& path) {
+        if (step != "write" || !inFolder(root, path)) return std::error_code();
+        ++*full;
+        return std::make_error_code(std::errc::no_space_on_device);
+    });
+    const TerrainWorldImportResult result = import();
+    EXPECT_TRUE(result.ok) << result.error;
+    EXPECT_GE(*full, 7) << "the tiles were written";
+    EXPECT_EQ(importFolderFiles(folder), imported);
+    const int after = *full;
+    EXPECT_TRUE(history()->undo());
+    EXPECT_EQ(history()->lastUndoProblem(), "");
+    EXPECT_GT(*full, after) << "the old tiles were written";
+    EXPECT_EQ(importFolderFiles(folder), before);
+}
+
+TEST_F(TerrainWorldImportFailsTest, AFailedUndoKeepsTheOldTiles) {
+    const auto before = importFolderFiles(folder);
+    ASSERT_TRUE(import().ok);
+    const auto imported = importFolderFiles(folder);
+    failWrites("rename", 1, std::errc::permission_denied);
+    history()->undo();
+    const std::string problem = history()->lastUndoProblem();
+    io::setAtomicFileFaultInjector({});
+    ASSERT_NE(importFolderFiles(folder), before) << "the undo worked";
+
+    // what it says works
+    ASSERT_TRUE(history()->redo()) << history()->lastRefusal();
+    EXPECT_EQ(importFolderFiles(folder), imported);
+    ASSERT_TRUE(history()->undo()) << history()->lastRefusal();
+    EXPECT_EQ(importFolderFiles(folder), before);
+
+    // and the next step drops the undone one, not the only old tiles there are
+    ASSERT_TRUE(history()->redo());
+    failWrites("rename", 1, std::errc::permission_denied);
+    history()->undo();
+    io::setAtomicFileFaultInjector({});
+    ASSERT_NE(importFolderFiles(folder), before);
+    ASSERT_NO_FATAL_FAILURE(strokeThatOnlyMakesATile(2));
+    ASSERT_FALSE(history()->canRedo());
+    const fs::path kept = keptTiles(before);
+    ASSERT_FALSE(kept.empty()) << "the old tiles are gone: " << problem;
+    EXPECT_NE(problem.find(FileUtils::pathToUtf8(stashRoot())), std::string::npos) << problem;
+    EXPECT_NE(problem.find("Redo"), std::string::npos) << problem;
+}
+
+TEST_F(TerrainWorldImportFailsTest, TheUndoWaitsWhileTheWorldIsOff) {
+    const auto before = importFolderFiles(folder);
+    ASSERT_TRUE(import().ok);
+    const auto turn = [&](bool on) {
+        scene->scene->getComponent<TerrainWorldComponent>(world).enabled = on;
+        scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+        scene->scene->getSystem<TerrainWorldSystem>()->ensureRuntime(world);
+    };
+    turn(false);
+    EXPECT_FALSE(history()->undo()) << "the step left the history without being undone";
+    turn(true);
+    ASSERT_NE(runtime(), nullptr);
+    ASSERT_TRUE(history()->undo());
+    EXPECT_EQ(importFolderFiles(folder), before);
+}
+
+TEST_F(TerrainWorldImportFailsTest, NoRoomIsSaidBeforeAnythingIsWritten) {
+    const auto before = importFolderFiles(folder);
+    constexpr uintmax_t SIZE = uintmax_t(1) << 40;
+    terrainWorldDiskSpace() = [](const fs::path&) { return disk(SIZE, 300 * 1024); };
+    TerrainWorldImportResult result = import();
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.error.find("0.3 MB are free"), std::string::npos) << result.error;
+    EXPECT_NE(result.error.find("need up to "), std::string::npos) << result.error;
+    EXPECT_EQ(importFolderFiles(folder), before);
+    EXPECT_TRUE(nothingStaged());
+
+    // room when it starts and none when its tiles are ready
+    terrainWorldDiskSpace() = [asked = std::make_shared<int>(0)](const fs::path&) { return disk(SIZE, (*asked)++ ? 1024 : SIZE); };
+    result = import();
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.error.find("0.0 MB are free"), std::string::npos) << result.error;
+    EXPECT_EQ(importFolderFiles(folder), before);
+    EXPECT_TRUE(nothingStaged());
+
+    // a mount that does not say how large it is refuses nothing
+    terrainWorldDiskSpace() = [](const fs::path&) { return disk(0, 0); };
+    result = import();
+    EXPECT_TRUE(result.ok) << result.error;
 }
 
 // Generate Terrain makes or replaces a Terrain's one height map, which a World has not: it is refused before
@@ -1459,7 +1707,6 @@ TEST_F(TerrainWorldImportJobTest, StepsUndoAfterTheWorldRestarts) {
     const MapId height{MapKind::Height, 0};
     TerrainWorldRuntime* live = runtime();
     ASSERT_NE(live, nullptr);
-    live->store().options().autoAddTiles = true;
     live->store().options().largeEditTexels = 16;
     const auto before = importFolderFiles(folder);
     const int m = live->lattice().heightOrigin();

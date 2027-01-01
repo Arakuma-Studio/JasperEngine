@@ -6,11 +6,10 @@
 #include "Engine.h"
 #include "Project.h"
 #include "device/Device.h"
+#include "device/PhoneTier.h"
 #include "project/ProjectSettings.h"
 #include "shadercost/ShaderCostSettings.h"
 
-#include <map>
-#include <mutex>
 #include <optional>
 #include <utility>
 
@@ -18,19 +17,8 @@ namespace jasperengine::editor::shadercost {
 
 namespace {
 
-    // the rules are regular expressions, and the Inspector asks every frame
-    DeviceTier detectedTier(const std::string& gpu) {
-        static std::mutex mutex;
-        static std::map<std::string, DeviceTier> known;
-        const std::lock_guard<std::mutex> lock(mutex);
-        const auto [it, inserted] = known.try_emplace(gpu, DeviceTier::Medium);
-        if (inserted) {
-            DeviceSpecs phone;
-            phone.gpuName = gpu;
-            phone.platform = static_cast<int>(Platform::Android);
-            it->second = Device::detectTier(phone, GpuTierDatabase::builtIn()).tier;
-        }
-        return it->second;
+    PhoneTier androidTier(const std::string& gpu, const DeviceSettings& settings) {
+        return detectPhoneTier(gpu, Platform::Android, settings.detection);
     }
 
 }
@@ -48,7 +36,7 @@ const char* tierSourceName(CostTier::Source source) {
 DeviceTier gpuTier(const std::string& gpu, const DeviceSettings& settings) {
     DeviceDetection detection;
     detection.detected = true;
-    detection.tier = detectedTier(gpu);
+    detection.tier = androidTier(gpu, settings).tier;
     const std::optional<DeviceTier>& forced = settings.forcedTier[static_cast<size_t>(DevicePlatformGroup::Mobile)];
     return Device::pickTier(std::nullopt, std::nullopt, true, forced, detection).value_or(detection.tier);
 }
@@ -75,6 +63,7 @@ CostTier costTier(Project* project, const CostDevice& device) {
     const DeviceSettings& settings = project->settings().getDeviceSettings();
     tier.tier = gpuTier(tier.gpu, settings);
     if (settings.forcedTier[static_cast<size_t>(DevicePlatformGroup::Mobile)]) tier.source = CostTier::Source::Forced;
+    else tier.unsureRule = androidTier(tier.gpu, settings).unsureRule;
     return tier;
 }
 
@@ -86,7 +75,7 @@ std::string tierText(const CostTier& tier) {
         case CostTier::Source::Forced: return "as an Android " + label + " device draws it (the project's Forced Tier)";
         case CostTier::Source::Simulated: return "as an Android " + label + " device draws it (the tier Play runs at)";
     }
-    return "as an Android " + label + " device draws it (" + tier.gpu + ")";
+    return "as an Android " + label + " device draws it (" + tier.gpu + (tier.unsureRule > 0 ? "; " + unsureRuleText(tier.unsureRule) : "") + ")";
 }
 
 std::string otherTiersText(const CostTier& tier, const std::vector<std::string>& gpus, const DeviceSettings& settings) {

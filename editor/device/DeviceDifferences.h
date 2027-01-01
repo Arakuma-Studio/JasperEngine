@@ -20,6 +20,7 @@
 namespace jasperengine {
     class Scene;
     enum class Platform;
+    struct DeviceDetectionSettings;
     struct DeviceSimulation;
 }
 
@@ -80,6 +81,9 @@ namespace jasperengine::editor {
     // else the project's (Project Settings > Quality); a width that follows the view is the project
     // canvas's aspect here
     bool sceneFixedResolution(const Project& project, const Scene& scene, int& width, int& height);
+
+    // The project's rules for which device gets which tier (Project Settings > Quality > Device Detection)
+    const DeviceDetectionSettings& projectDeviceDetection(const Project& project);
 
     // What no simulation on this computer shows: said wherever the differences are
     const char* deviceNotShownText();

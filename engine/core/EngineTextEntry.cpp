@@ -104,6 +104,21 @@ void Engine::systemEditorAction(EnterKey key){
     systemKeyUp(D_KEY_ENTER, false, 0);
 }
 
+bool Engine::getTextEntryArea(Rect& field, Rect& caret){
+#if JASPERENGINE_HTMLUI
+    if (const RmlTextInputHandler* handler = RmlTextInputHandler::getActive())
+        return handler->getFieldArea(field, caret);
+#endif
+    const std::vector<Scene*> scenes = getInputScenes(false);
+    for (auto it = scenes.rbegin(); it != scenes.rend(); ++it){
+        if ((*it)->getSystem<UISystem>()->getTypingInputFieldArea(field)){
+            caret = field;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool Engine::getTextEntryFocus(TextEntryTraits& traits, bool& keyboardOpen){
 #if JASPERENGINE_HTMLUI
     if (RmlTextInputHandler::getActive()){
