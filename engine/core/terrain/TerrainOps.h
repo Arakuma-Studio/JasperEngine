@@ -174,6 +174,7 @@ namespace jasperengine::terraincore {
         int op = -1;
         std::string field;      // "ops[2].shape.radius"
         std::string message;
+        bool outside = false;   // only that the shape reaches no texel of the map
     };
 
     // §6 Table 2's codes, nothing else

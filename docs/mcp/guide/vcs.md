@@ -59,7 +59,8 @@ are the `vcs` group: `tool_groups` enable `["vcs"]` lists them.
 - `revert_files` discards files' changes (open scenes reload from the result) and needs
   `confirm: true`. It is one undoable step "Revert N files" in the project history (`undo` scope
   `project` or `timeline` brings the changes back byte for byte). A new file cannot be reverted:
-  delete it.
+  delete it. A revert that fails puts the files back; when its error names files it could not put back,
+  copy them from the folder it names before you revert again.
 - `lock_files` / `unlock_files`: Git LFS locks on `lockable` files (binary assets in new
   projects) or Subversion locks. A file locked by someone else shows `lock: "locked_by_other"`
   and its owner; breaking it is `unlock_files` with `force: true` and `confirm: true`: tell them

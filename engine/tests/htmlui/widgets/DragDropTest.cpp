@@ -276,6 +276,53 @@ TEST_F(TestScriptEvents, DataTransferAutoScrollsNearAViewsEdge){
     HtmlUIClock::reset();
 }
 
+// The update goes on with the element after the events of a drag, and so does a view that scrolls for a script
+TEST_F(TestScriptEvents, DataTransferAndViewsGoOnWithoutTheElementAListenerRemoved){
+    double now = 30.0;
+    auto frame = [&]{
+        HtmlUIClock::setFixedTime(now += 0.05);
+        update();
+    };
+    const UIRect box = document->getElementById("slots").getBoundingClientRect();
+    const Rml::Vector2f overEdge(box.x + 50.0f, box.y + box.height - 4.0f);
+    const struct { const char* name; const char* event; const char* at; const char* removed; std::function<void()> use; } cases[] = {
+        // (at the corner: on both axes)
+        {"auto-scroll", "scroll", "pane", "pane", [&]{
+            const UIRect pane = document->getElementById("pane").getBoundingClientRect();
+            startDrag();
+            move({pane.x + pane.width - 20.0f, pane.y + pane.height - 20.0f});
+            frame();
+            frame();
+        }},
+        {"dragleave", "dragleave", "bag", "slots", [&]{ startDrag(); move(centerOf("bag")); frame(); move(overEdge); frame(); }},
+        {"dragover", "dragover", "slots", "slots", [&]{ startDrag(); move(overEdge); frame(); }},
+        {"scrollToIndex", "scroll", "slots", "slots", [&]{ document->getElementById("slots").getItemsView().scrollToIndex(60, "start"); }},
+        {"activeIndex", "scroll", "slots", "slots", [&]{ document->getElementById("slots").getItemsView().setActiveIndex(60); }},
+    };
+    for (const auto& test : cases){
+        SCOPED_TRACE(test.name);
+        HtmlUIClock::setFixedTime(now);
+        ASSERT_TRUE(document->load("s17/drag.html"));
+        document->getElementById("nope").setInnerHTML("<div id='pane' style='width: 100px; height: 60px; overflow: auto;'>"
+                                                      "<div style='width: 500px; height: 500px;'></div></div>");
+        update();
+        update();
+        UIElement removed = document->getElementById(test.removed);
+        int calls = 0;
+        document->getElementById(test.at).addEventListener(test.event, [&](UIEvent&){
+            calls++;
+            removed.getParentElement().setInnerHTML("");
+        });
+        test.use();
+        EXPECT_EQ(calls, 1);
+        EXPECT_FALSE(removed.isValid());
+        frame();
+        context()->ProcessMouseButtonUp(0, 0);
+        frame();
+    }
+    HtmlUIClock::reset();
+}
+
 // Project Settings > Input > Drag Threshold (fork P7-S): a finger scrolls after that distance on the glass,
 // not after 3 dp (8 dp on a draggable row)
 TEST_F(TestScriptEvents, DataTransferTouchScrollsPastTheDragThreshold){

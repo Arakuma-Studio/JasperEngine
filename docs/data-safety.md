@@ -67,6 +67,11 @@ goes wrong, and the rules code that writes files or adds serialized data follows
 - **Interrupted saves are kept.** When a project opens, temporary files left by a session that
   crashed between writing and renaming are moved to `.jasperengine/backup/orphans/` (they can
   hold the newest copy of a document) and deleted after 7 days.
+- **A version control revert keeps the files it replaces** until its undo step is gone
+  (`.jasperengine/vcs-backup/`). A revert that fails on one file puts the others back (what was staged
+  may not be staged any more). When a file cannot be put back, by that or by Undo, or the revert got no
+  undo step, the message names the files and the folder with their old bytes, `before`. The editor never
+  deletes that folder, also not when the project closes: delete it when you have your files.
 
 ## Scene files and identity
 

@@ -1643,6 +1643,9 @@ void RenderSystem::destroy(){
         destroyTerrainDetailArray(terrainDetailArrays.begin()->first);
     }
     destroyTerrainHoleOverlays();
+    // (after a lost view the scene begins again)
+    groundPending = groundWaited = false;
+    firstTerrains.clear();
 }
 
 void RenderSystem::updateFramebuffer(CameraComponent& camera){
@@ -8024,7 +8027,10 @@ bool RenderSystem::loadTerrainTextures(Entity entity, TerrainComponent& terrain,
 
     // The array comes first: how deep it came out is what decides which blend maps may
     // weight anything, and the white fallback is a single slice.
-    TerrainDetailArray* detail = getTerrainDetailArray(entity, terrain);
+    TerrainDetailArray* detail = NULL;
+    if (!prepareTerrainDetailArray(entity, terrain, detail)){
+        return false;
+    }
     const bool arrayCreated = detail && detail->render.isCreated();
     slotTex = shaderData.getTextureIndex(TextureShaderType::TERRAINDETAIL);
     render.addTexture(slotTex, ShaderStageType::FRAGMENT, arrayCreated ? &detail->render : &emptyArrayWhite);
@@ -8938,9 +8944,27 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         // and its batch variants' (GPU Instancing), which the load does not wait for
         requestSubmeshBatchShaders(mesh, mesh.submeshes[i], shaderInputs, variant, meshShaderSrc, depthShaderSrc);
     }
-    if (!shadersReady || buffersDeferred){
-        // a compiler with nothing to do starts the cross-fade variants now, not after these shaders
-        if (!buffersDeferred && !terrain && scene->isMeshLodCrossFade() && mesh.lodFadeMode == LodFadeMode::CROSS_FADE &&
+    // its layers' images load beside the shaders, not after them
+    bool layersReady = true;
+    if (terrain){
+        TerrainDetailArray* array = NULL;
+        layersReady = prepareTerrainDetailArray(entity, *terrain, array);
+    }
+#if JASPERENGINE_VOXEL
+    if (mesh.voxelTier != 0){
+        TextureRender* array = NULL;
+        layersReady = prepareVoxelDetailArray(mesh.voxelOwner, array);
+    }
+#endif
+    // (also while its shaders are not there: an object's, ready first, would show it for as long as the layers take)
+    if (terrain && (!layersReady || buffersDeferred) && !groundWaited)
+        groundPending = true;
+    // (what waits for the ground has its shaders asked for, and takes none of the frame's uploads)
+    const bool waitsForGround = groundPending && Texture::BudgetedUploads::active();
+    if (!shadersReady || buffersDeferred || !layersReady || waitsForGround){
+        // a compiler with nothing to do starts the cross-fade variants now, not after these shaders (but for a
+        // mesh that waits for the ground: its levels would be uploaded)
+        if (!shadersReady && !buffersDeferred && !waitsForGround && !terrain && scene->isMeshLodCrossFade() && mesh.lodFadeMode == LodFadeMode::CROSS_FADE &&
                 SystemRender::hasIdleShaderCompiler()){
             bool capable = true;
             for (int i = 0; i < mesh.numSubmeshes; i++){
@@ -22792,7 +22816,13 @@ void RenderSystem::update(double dt){
                 objectNeedsUpdate[i] = OBJECT_UPDATE_NONE;
         }, options);
     }
-    for (int i = 0; i < transforms->size(); i++){
+    // the scene's first terrains have their turn before the objects, which may wait for them
+    findFirstTerrains();
+    const int firstCount = (int)firstTerrains.size();
+    for (int n = -firstCount; n < (int)transforms->size(); n++){
+        const int i = n < 0 ? (int)transforms->getIndex(firstTerrains[(size_t)(n + firstCount)]) : n;
+        if (n >= 0 && firstCount != 0 && std::find(firstTerrains.begin(), firstTerrains.end(), transforms->getEntity(i)) != firstTerrains.end())
+            continue;
         Transform& transform = transforms->getComponentFromIndex(i);
 
         const uint8_t needs = objectUpdateStats.scanned ? objectNeedsUpdate[(size_t)i] : (uint8_t)OBJECT_UPDATE_ALL;
@@ -23042,6 +23072,7 @@ void RenderSystem::update(double dt){
                 static const bool timing = std::getenv("JASPER_SHADER_TIMING") != nullptr;
                 const auto l0 = std::chrono::steady_clock::now();
 #endif
+                const uint32_t waitsBefore = Texture::getBudgetWaitCount();
                 const uint64_t poolFullBefore = SystemRender::getResourcePoolExhaustions();
                 const FirstLoadBudget budget(!meshShown);
                 if (!loadMesh(entity, mesh, pipelines, instmesh, terrain) &&
@@ -23051,6 +23082,9 @@ void RenderSystem::update(double dt){
                     mesh.loadFailed = true;
                     mesh.loadCalled = true;
                 }
+                // (its blend maps may wait for the frame's uploads once the layers are there)
+                if (n < 0 && Texture::getBudgetWaitCount() != waitsBefore)
+                    groundPending = true;
 #if JASPERENGINE_PROFILER
                 const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - l0).count();
                 if (timing && ms > 5.0)
@@ -23147,7 +23181,7 @@ void RenderSystem::update(double dt){
             if (points.loaded && points.needReload){
                 destroyPoints(entity, points);
             }
-            if (!points.loadCalled){
+            if (!points.loadCalled && (!groundPending || isUIParticle(entity))){
                 const FirstLoadBudget budget(!pointsShown);
                 const SystemRender::FirstUIUploads firstUI(isUIParticle(entity) && isFirstUI(entity, points.firstDraw));
                 const uint32_t waitsBefore = Texture::getBudgetWaitCount();
@@ -23184,7 +23218,7 @@ void RenderSystem::update(double dt){
             if (lines.loaded && lines.needReload){
                 destroyLines(entity, lines);
             }
-            if (!lines.loadCalled){
+            if (!lines.loadCalled && !groundPending){
                 loadLines(entity, lines, pipelines);
             }
 
@@ -26362,6 +26396,8 @@ void RenderSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
     } else if (componentId == scene->getComponentId<MeshComponent>()) {
         MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
         destroyMesh(entity, mesh);
+        // (its layers' array may be loading, or made, for a mesh that never loaded)
+        destroyTerrainDetailArray(entity);
         // (kept over reloads, as what it is baked from stays; nothing binds it once the mesh is gone)
         destroyTerrainMacroNormal(entity);
         dropBatchRecord(entity);
