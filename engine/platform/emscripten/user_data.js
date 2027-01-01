@@ -174,6 +174,7 @@
             attempt(function () {
               var copied = job.copied = !!copiedFrom(marker), now = scan();
               undone.written = textOf(note);
+              job.note = "";
               addWithout(undone.without, note);
               Object.keys(undone.files).forEach(function (path) {
                 var time = undone.files[path];
@@ -288,7 +289,7 @@
         });
         // in the same transaction as the first thing under this game's name
         var home = ROOT + "/" + game, note = undone && !job.copied && home in stored ? undoneNote() : "";
-        if (note && note !== undone.written) files.put(noteEntry(note), home + UNDONE);
+        if (note && note !== undone.written) files.put(noteEntry(job.note = note), home + UNDONE);
         job.reading = false;
       }
       function settle() {
@@ -321,6 +322,7 @@
           } catch (e) { warn(path, stored[path], "is not loaded (" + (e.message || e) + "); it stays stored"); }
         });
         if (job.copied) undone = null;
+        else if (undone && job.note) undone.written = job.note;
         if (changed) onLoaded();
       }
     });
@@ -544,7 +546,7 @@
       // what the player removed since. A slot that names another game stays
       function bring(db) {
         var names = M.jasperengineUserData.olderNames, home = ROOT + "/" + game, now = new Date();
-        var said = [], failure = null, taken = null, files = null, marked = false, ownOnly = false, own = [], plan = [], without = {};
+        var said = [], failure = null, taken = null, files = null, marked = false, ownOnly = false, own = [], plan = [], without = {}, written = "";
         // how many starts in a row the browser could not read an older file: {"<name>/saves/<file>": starts}
         var unreadKey = game + "/" + String.fromCharCode(1) + "jasperengine:unread";
         // most starts find the marker: they read beside each other, and a tab the browser froze holds none back
@@ -567,6 +569,7 @@
             files.get(home + UNDONE).onsuccess = function (event) {
               var note = event.target.result;
               without = {};
+              written = textOf(note);
               addWithout(without, note);
               then(!!marker && !note, !!note);
             };
@@ -582,7 +585,7 @@
           var error = tx.error || new Error("the browser ended it");
           // no space is no reason to wait; a connection the browser closed is, once
           if (!failure && error.name !== "QuotaExceededError" && !breaks++) return again(error);
-          if (!ownOnly) undone = { files: {}, without: without, written: "", from: taken, plan: taken ? plan : [], why: failure || error.message || error.name };
+          if (!ownOnly) undone = { files: {}, without: without, written: written, from: taken, plan: taken ? plan : [], why: failure || error.message || error.name };
           if (!taken) taken = false;
           go();
         }
@@ -758,7 +761,8 @@
               made[path] = value.timestamp.getTime();
             });
             noteRemoved(here);
-            files.add(noteEntry(undoneNote()), home + UNDONE);
+            // (a note this tab knows of stays: after commit() a failed add would end the transaction, handled or not)
+            if (!undone.written) files.add(noteEntry(undoneNote()), home + UNDONE);
           }
           tx.onabort = function () { sent.forEach(function (path) { delete sending[path]; }); };
           tx.oncomplete = function () {

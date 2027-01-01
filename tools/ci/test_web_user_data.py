@@ -1215,6 +1215,17 @@ class WebUserData(unittest.TestCase):
                                      ["start", "b"], ["look", "b"], ["close", "b"], ["room", None], ["start", "c"], ["look", "c"], ["close", "c"], ["start", "d"], ["look", "d"])
         self.assertEqual([self.slots(look["files"]) for look in everything[1:]], [{}, {}, {}])
 
+    def test_a_first_save_goes_in_beside_a_note_that_is_stored_already(self):
+        """An older file could not be read, so no older slot is shown, and the game stored a file of its own but no save:
+        the note is there and saves/ is not. Then the first save, and the page closes at once"""
+        unread = ["unread", "Old/saves/slot1.g2.jsave"]
+        for between in ([], [["close", "a"], ["start", "a"]]):
+            told, before, left, files = self.older_full(unread, ["start", "a"], ["save", "a", "game/options.json", "o"], ["store", "a"], ["stored"], *between,
+                                                        ["save", "a", slot(900, "mine"), "new"], ["close", "a"], ["stored"], ["unread", ""], ["start", "b"], ["look", "b"])
+            self.assertEqual((told, NOTE in before, self.slots(before)), ("stored", True, {}))
+            self.assertEqual((self.slots(left), NOTE in left), ({"mine": [900]}, True))
+            self.assertEqual(self.slots(files["files"]), {"mine": [900], "slot1": [1, 2], "slot2": [5], "slot3": [6]})
+
     def test_another_games_file_with_this_games_name_is_never_replaced(self):
         """The first save of a page that closes makes this game's folders: not over a file, loaded or not"""
         entries = {**self.FULL, "game": "another game's file"}
