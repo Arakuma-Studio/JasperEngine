@@ -188,7 +188,8 @@ bool editor::TerrainEditWindow::setTerrainHeight(SceneProject* sceneProject, flo
     if (height == before || height <= 0.0f || !std::isfinite(height)){
         return true;
     }
-    if (keepWorldHeights && !sceneProject->scene->findComponent<TerrainWorldComponent>(selectedEntity) && TerrainMapUtils::isUnread(terrain.heightMap)){
+    const bool keepHeights = keepWorldHeights && !sceneProject->scene->findComponent<TerrainWorldComponent>(selectedEntity);
+    if (keepHeights && TerrainMapUtils::isUnread(terrain.heightMap)){
         // its heights cannot follow: once it is read, the surface would have moved
         error = unreadTerrainMapError(MapId{MapKind::Height, 0}, terrain.heightMap.getPath(0));
         return false;
@@ -196,7 +197,7 @@ bool editor::TerrainEditWindow::setTerrainHeight(SceneProject* sceneProject, flo
     CommandHistory* history = CommandHandle::get(sceneProject->id);
     const size_t start = history->mark();
     setTerrainProperty("maxHeight", height);
-    if (keepWorldHeights && !terrain.heightMap.empty()){
+    if (keepHeights && !terrain.heightMap.empty()){
         // the stored 0-1 heights rescale so each texel keeps its metres (clamped at the new top)
         terraincore::Op remap;
         remap.type = terraincore::OpType::RemapHeights;
@@ -252,8 +253,12 @@ void editor::TerrainEditWindow::drawSettingsTool(SceneProject* sceneProject, Ter
         }
         ImGui::DragFloat("##terrain_height", &height, 0.5f, 0.01f, 100000.0f, "%.2f m");
         if (ImGui::IsItemDeactivatedAfterEdit() && !setTerrainHeight(sceneProject, std::max(0.01f, height), error)) Out::error("%s", error.c_str());
-        settingsRow("Keep World Heights", "A new Terrain Height rescales the map so the surface stays where it is.");
+        const bool world = sceneProject->scene->findComponent<TerrainWorldComponent>(selectedEntity) != nullptr;
+        settingsRow("Keep World Heights", world ? "Not for a Terrain World: its tiles keep their heights whatever Terrain Height says."
+                                                : "A new Terrain Height rescales the map so the surface stays where it is.");
+        ImGui::BeginDisabled(world);
         ImGui::Checkbox("##keep_world_heights", &keepWorldHeights);
+        ImGui::EndDisabled();
 
         float resolution = terrain.resolution;
         if (settingsRow("Mesh Resolution", "Mesh cells per root node side.")) setTerrainProperty("resolution", defaults.resolution);
