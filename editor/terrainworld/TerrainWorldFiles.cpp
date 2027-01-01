@@ -23,7 +23,6 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
-#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -350,18 +349,19 @@ bool jasperengine::editor::writeTileFile(const fs::path& folder, const terrainco
     return writeAtomic(folder / terrainWorldTileName(tile.coord), std::string(bytes.begin(), bytes.end()), io::Durability::Document, error);
 }
 
-std::function<uintmax_t(const fs::path&)>& jasperengine::editor::terrainWorldFreeSpace() {
-    static std::function<uintmax_t(const fs::path&)> space = [](const fs::path& folder) {
+std::function<fs::space_info(const fs::path&)>& jasperengine::editor::terrainWorldDiskSpace() {
+    static std::function<fs::space_info(const fs::path&)> space = [](const fs::path& folder) {
         std::error_code ec;
-        const fs::space_info info = fs::space(folder, ec);
-        return ec ? std::numeric_limits<uintmax_t>::max() : info.available;
+        return fs::space(folder, ec);
     };
     return space;
 }
 
 std::string jasperengine::editor::terrainWorldRoomProblem(const fs::path& folder, uintmax_t needed) {
-    const uintmax_t free = terrainWorldFreeSpace()(folder);
-    if (free >= needed) return std::string();
+    // (an error gives the largest number for each; a disk of no size at all is a mount that does not say)
+    const fs::space_info space = terrainWorldDiskSpace()(folder);
+    const uintmax_t free = space.available;
+    if (space.capacity == 0 || free >= needed) return std::string();
     const auto megabytes = [](uintmax_t bytes) {
         char text[32];
         std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));

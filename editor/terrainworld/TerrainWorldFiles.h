@@ -46,10 +46,10 @@ namespace jasperengine::editor {
     // The same of a tile file kept elsewhere (an import's). On a full disk it still works where the two
     // folders share one: the kept file takes the tile's name. The kept file stays either way.
     bool placeTileFile(const std::filesystem::path& folder, terraincore::TileCoord tile, const std::filesystem::path& from, std::string& error);
-    // Why `needed` more bytes do not fit on the disk of `folder`, in numbers; empty when they do
+    // Why `needed` more bytes do not fit on the disk of `folder`, in numbers; empty when they do or nobody knows
     std::string terrainWorldRoomProblem(const std::filesystem::path& folder, uintmax_t needed);
-    // The free bytes that asks for; a test puts its own here
-    std::function<uintmax_t(const std::filesystem::path&)>& terrainWorldFreeSpace();
+    // What that asks the disk with; a test puts its own here
+    std::function<std::filesystem::space_info(const std::filesystem::path&)>& terrainWorldDiskSpace();
     // R27: T5's tree file of a tile (tiles/x_z.jetrees), atomically, or removed
     bool writeTreeBytes(const std::filesystem::path& folder, terraincore::TileCoord tile, const std::string& bytes, std::string& error);
     bool removeTreeFile(const std::filesystem::path& folder, terraincore::TileCoord tile, std::string& error);

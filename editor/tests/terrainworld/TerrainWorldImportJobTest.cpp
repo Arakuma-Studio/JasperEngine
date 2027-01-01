@@ -34,7 +34,6 @@
 #include <algorithm>
 #include <fstream>
 #include <functional>
-#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -569,11 +568,12 @@ TEST_F(TerrainWorldImportJobTest, CancelLeavesFolderUntouched) {
 // own folder with the error that says so
 class TerrainWorldImportFailsTest : public TerrainWorldImportJobTest {
 protected:
-    std::function<uintmax_t(const fs::path&)> space = terrainWorldFreeSpace();
+    std::function<fs::space_info(const fs::path&)> space = terrainWorldDiskSpace();
+    static fs::space_info disk(uintmax_t capacity, uintmax_t available) { return fs::space_info{capacity, available, available}; }
 
     void TearDown() override {
         io::setAtomicFileFaultInjector({});
-        terrainWorldFreeSpace() = space;
+        terrainWorldDiskSpace() = space;
         TerrainWorldImportJobTest::TearDown();
     }
 
@@ -699,7 +699,8 @@ TEST_F(TerrainWorldImportFailsTest, TheUndoWaitsWhileTheWorldIsOff) {
 
 TEST_F(TerrainWorldImportFailsTest, NoRoomIsSaidBeforeAnythingIsWritten) {
     const auto before = importFolderFiles(folder);
-    terrainWorldFreeSpace() = [](const fs::path&) { return uintmax_t(300 * 1024); };
+    constexpr uintmax_t SIZE = uintmax_t(1) << 40;
+    terrainWorldDiskSpace() = [](const fs::path&) { return disk(SIZE, 300 * 1024); };
     TerrainWorldImportResult result = import();
     EXPECT_FALSE(result.ok);
     EXPECT_NE(result.error.find("0.3 MB are free"), std::string::npos) << result.error;
@@ -708,15 +709,17 @@ TEST_F(TerrainWorldImportFailsTest, NoRoomIsSaidBeforeAnythingIsWritten) {
     EXPECT_TRUE(nothingStaged());
 
     // room when it starts and none when its tiles are ready
-    terrainWorldFreeSpace() = [asked = std::make_shared<int>(0)](const fs::path&) { return (*asked)++ ? uintmax_t(1024) : std::numeric_limits<uintmax_t>::max(); };
+    terrainWorldDiskSpace() = [asked = std::make_shared<int>(0)](const fs::path&) { return disk(SIZE, (*asked)++ ? 1024 : SIZE); };
     result = import();
     EXPECT_FALSE(result.ok);
     EXPECT_NE(result.error.find("0.0 MB are free"), std::string::npos) << result.error;
     EXPECT_EQ(importFolderFiles(folder), before);
     EXPECT_TRUE(nothingStaged());
 
-    terrainWorldFreeSpace() = space;
-    EXPECT_TRUE(import().ok);
+    // a mount that does not say how large it is refuses nothing
+    terrainWorldDiskSpace() = [](const fs::path&) { return disk(0, 0); };
+    result = import();
+    EXPECT_TRUE(result.ok) << result.error;
 }
 
 // Generate Terrain makes or replaces a Terrain's one height map, which a World has not: it is refused before
