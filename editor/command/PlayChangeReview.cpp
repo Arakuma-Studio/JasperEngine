@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "PlayChangeReview.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 
 #include "Project.h"
 #include "command/CommandGroup.h"
@@ -186,9 +186,7 @@ void editor::KeepContext::addCreated(Entity root){
     row.kind = KeepRow::Kind::Created;
     row.entity = root;
     row.playValue = "Created";
-    if (Transform* transform = scene->findComponent<Transform>(root)){
-        row.parent = transform->parent;
-    }
+    row.parent = levels::parentOf(scene, root);
     if (!clip){
         row.keepable = false;
         row.reason = "It can't be copied (a part of a model or a control)";

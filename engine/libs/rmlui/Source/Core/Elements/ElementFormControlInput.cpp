@@ -80,6 +80,13 @@ void ElementFormControlInput::OnResize()
 	type->OnResize();
 }
 
+void ElementFormControlInput::OnContextChange()
+{
+	ElementFormControl::OnContextChange();
+	RMLUI_ASSERT(type);
+	type->OnContextChange();
+}
+
 void ElementFormControlInput::OnLayout()
 {
 	RMLUI_ASSERT(type);
