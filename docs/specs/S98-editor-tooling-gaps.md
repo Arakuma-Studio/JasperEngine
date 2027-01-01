@@ -354,6 +354,8 @@ Counts: 4 FIXED, 15 PARTIAL, 18 MISSING (3 of them owned by S94/S96), 7 GAME-SID
   - Shader keys a Play session drew with, which the scenes' static collection lacks, are merged into
     the project's shader warm-up list (`ShaderWarmup.json`, S32). That happens whatever
     `recordDuringPlay` says.
+  - So are the variants the session's objects can draw with on another device or tier, marked
+    `shipOnly`: builds ship them, and the replay at a game's start leaves them out.
   - The list is sorted and written (AtomicFile) only when it gains a key.
   - Builds read those keys whatever `includeInBuilds` says, because they replace what the scene
     files used to hold. `includeInBuilds` keeps governing warm-up at startup.

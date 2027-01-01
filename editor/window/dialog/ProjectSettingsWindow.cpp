@@ -3128,7 +3128,12 @@ void ProjectSettingsWindow::drawShaderCreationSettings() {
             ctx.projectPtr = m_project;
             const mcp::Json counts = row && row->get ? row->get(ctx) : mcp::Json();
             projectBeginSettingsRow("Warm-up List");
-            ImGui::Text("%d shaders, %d pipelines", counts.value("shaders", 0), counts.value("pipelines", 0));
+            const int shipOnly = counts.value("ship_only", 0);
+            if (shipOnly > 0) {
+                ImGui::Text("%d shaders (%d only shipped), %d pipelines", counts.value("shaders", 0), shipOnly, counts.value("pipelines", 0));
+            } else {
+                ImGui::Text("%d shaders, %d pipelines", counts.value("shaders", 0), counts.value("pipelines", 0));
+            }
             ImGui::SameLine();
             if (ImGui::SmallButton("Clear##ShaderWarmup")) {
                 const CommandDef* clear = CommandCatalog::editor().find("assets.clearShaderWarmup");

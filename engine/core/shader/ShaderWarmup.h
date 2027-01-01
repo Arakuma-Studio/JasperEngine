@@ -24,7 +24,8 @@ namespace jasperengine {
     // Format (version 1): {"version":1, "family":"gl"|"modern", "shaders":[{"key","custom"}],
     // "pipelines":[{"shader":<index>, "desc":{...}}]}. A key is the storage key's text (a fork's
     // session id stripped), "custom" the fork's base path; "desc" is SokolPipelineRecord's JSON.
-    // A shader may have no pipeline (a variant the editor's Play drew with, S98 REQ-27). Written
+    // A shader may have no pipeline (a variant the editor's Play drew with, S98 REQ-27), and
+    // "shipOnly":true when no Play drew with it (addShaderKeys). Written
     // sorted (shaders by key and custom, pipelines by shader and desc), so the same entries give the
     // same file whatever order they were found in.
     // Main thread, except the recorder, which only queues, and readShaderKeys and filterString,
@@ -42,8 +43,10 @@ namespace jasperengine {
         // adds the entries of another list's text that are not in this one
         static bool mergeFromString(const std::string& text, std::string* error = nullptr);
         // adds the variants not in the list, without pipelines; how many were added (a key of a
-        // fork this session does not know is skipped)
-        static size_t addShaderKeys(const std::vector<ShaderKey>& keys);
+        // fork this session does not know is skipped). shipOnly: variants the game may draw on another
+        // device, which a build ships and no replay makes (a start would compile them all); one drawn
+        // since is replayed as the others
+        static size_t addShaderKeys(const std::vector<ShaderKey>& keys, bool shipOnly = false);
         static void clear();
         static size_t getShaderCount();
         static size_t getPipelineCount();
@@ -51,10 +54,12 @@ namespace jasperengine {
         // the variants' keys (forks registered in this session); the export ships them
         static std::vector<ShaderKey> getShaderKeys();
         // the variants' keys of a list's text, leaving the list loaded now as it is (any thread: a
-        // build's shader list reads the file during Play's replay); false with *error as loadFromString
-        static bool readShaderKeys(const std::string& text, std::vector<ShaderKey>& keys, std::string* error = nullptr);
+        // build's shader list reads the file during Play's replay); false with *error as loadFromString.
+        // shipOnly, when given: those no replay makes, which `keys` has too
+        static bool readShaderKeys(const std::string& text, std::vector<ShaderKey>& keys, std::string* error = nullptr,
+                                   std::vector<ShaderKey>* shipOnly = nullptr);
         // a list's text without the variants (and their pipelines) not in `keep` (the export's
-        // selection), leaving the list loaded now as it is (any thread: the export's worker, while
+        // selection) and the shipOnly ones, leaving the list loaded now as it is (any thread: the export's worker, while
         // the main thread's update() reads the loaded one); false with *error as loadFromString
         static bool filterString(const std::string& text, const std::vector<ShaderKey>& keep, std::string& out, std::string* error = nullptr);
 

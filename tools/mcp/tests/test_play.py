@@ -570,7 +570,14 @@ async def test_stop_writes_no_scene(ed: Editor):
     await play_once()
     ed.check(warmup.read_bytes() == listed, "a second identical Play leaves ShaderWarmup.json as it was")
     ed.check_eq(scene_files(), before, "nor any .scene file")
-    ed.check(any("PBR_CLEARCOAT" in n for n in await build_names()), "the build ships the variant")
+    shipped = set(await build_names())
+    ed.check(any("PBR_CLEARCOAT" in n for n in shipped), "the build ships the variant")
+    # and every other form another device, tier or light draws it with, as for an object of the scene
+    placed = (await ed.call("create_entity", scene=played, type="sphere", name="Placed"))["entity"]["id"]
+    await ed.call("set_properties", scene=played, entity=placed,
+                  values={"mesh": {"submeshes[0].material": {"pbr": {"clearcoat": {"enabled": True, "factor": 1.0}}}}})
+    missing = sorted(set(await build_names()) - shipped)
+    ed.check(not missing, f"placing the same sphere adds no variant to the build: {missing[:8]} ({len(missing)})")
 
 
 TILE_OBJ = ("mtllib Tile.mtl\no Tile\nusemtl tile\nv -8 0 8\nv 8 0 8\nv 8 0 -8\nv -8 0 -8\nvt 0 1\nvt 1 1\nvt 1 0\nvt 0 0\n"

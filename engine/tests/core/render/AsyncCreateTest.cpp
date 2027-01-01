@@ -444,6 +444,79 @@ TEST(ShaderWarmup, AddsVariantsWithoutPipelines){
     ShaderWarmup::clear();
 }
 
+TEST(ShaderWarmup, AVariantToShipAloneStaysOutOfTheGamesList){
+    // what a script's object can draw with on another device: a build ships it, no start makes it
+    const ShaderKey drawn = ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(6)));
+    const ShaderKey other = ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(6) | shaderPropertyBit(7)));
+    ShaderWarmup::clear();
+    ShaderWarmup::addShaderKeys({drawn});
+    EXPECT_EQ(ShaderWarmup::addShaderKeys({drawn, other}, true), 1u);
+    const auto shipOnly = [](const std::string& text){
+        std::vector<ShaderKey> keys, alone;
+        EXPECT_TRUE(ShaderWarmup::readShaderKeys(text, keys, nullptr, &alone));
+        EXPECT_EQ(keys.size(), 2u) << "a build ships both";
+        return alone;
+    };
+    std::string text = ShaderWarmup::saveToString();
+    EXPECT_EQ(shipOnly(text), std::vector<ShaderKey>{other}) << "one Play drew with stays one to make";
+
+    std::string game, error;
+    ASSERT_TRUE(ShaderWarmup::filterString(text, {drawn, other}, game, &error)) << error;
+    std::vector<ShaderKey> replayed;
+    ASSERT_TRUE(ShaderWarmup::readShaderKeys(game, replayed, &error)) << error;
+    EXPECT_EQ(replayed, std::vector<ShaderKey>{drawn});
+
+    // drawn since: made like the others, and a later Stop that lists it again changes nothing
+    ASSERT_TRUE(ShaderWarmup::loadFromString(text, &error)) << error;
+    EXPECT_EQ(ShaderWarmup::addShaderKeys({other}), 0u);
+    text = ShaderWarmup::saveToString();
+    EXPECT_TRUE(shipOnly(text).empty());
+    ShaderWarmup::addShaderKeys({other}, true);
+    EXPECT_EQ(ShaderWarmup::saveToString(), text);
+    ShaderWarmup::clear();
+}
+
+TEST(ShaderWarmup, TheMarkOfAVariantToShipAloneIsOptionalAndKept){
+    const ShaderKey drawn = ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(6)));
+    const ShaderKey other = ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(6) | shaderPropertyBit(7)));
+    const auto listOf = [](const std::string& shaders){ return R"({"version":1,"family":"gl","shaders":[)" + shaders + R"(],"pipelines":[]})"; };
+    const auto entry = [](ShaderKey key, const std::string& mark){
+        return R"({"key":")" + ShaderPool::getShaderKeyText(ShaderPool::getStorageKey(key)) + R"(","custom":"")" + mark + "}";
+    };
+    const auto shipOnly = [](const std::string& text){
+        std::vector<ShaderKey> keys, alone;
+        EXPECT_TRUE(ShaderWarmup::readShaderKeys(text, keys, nullptr, &alone));
+        return alone;
+    };
+    // a list from before the mark: every variant is one a game makes, and the file is written without it
+    std::string error;
+    ASSERT_TRUE(ShaderWarmup::loadFromString(listOf(entry(drawn, "") + "," + entry(other, "")), &error)) << error;
+    std::string text = ShaderWarmup::saveToString();
+    EXPECT_TRUE(shipOnly(text).empty());
+    EXPECT_EQ(text.find("shipOnly"), std::string::npos) << text;
+    std::string game;
+    ASSERT_TRUE(ShaderWarmup::filterString(text, {drawn, other}, game, &error)) << error;
+    std::vector<ShaderKey> replayed;
+    ASSERT_TRUE(ShaderWarmup::readShaderKeys(game, replayed, &error)) << error;
+    EXPECT_EQ(replayed.size(), 2u);
+    // anything but true is no mark
+    EXPECT_TRUE(shipOnly(listOf(entry(other, R"(,"shipOnly":false)"))).empty());
+    EXPECT_TRUE(shipOnly(listOf(entry(other, R"(,"shipOnly":"yes")"))).empty());
+
+    // the mark goes through a save, and through a Play that recorded other variants
+    const std::string marked = listOf(entry(other, R"(,"shipOnly":true)"));
+    ASSERT_TRUE(ShaderWarmup::loadFromString(marked, &error)) << error;
+    ASSERT_TRUE(ShaderWarmup::mergeFromString(listOf(entry(drawn, "")), &error)) << error;
+    text = ShaderWarmup::saveToString();
+    EXPECT_EQ(shipOnly(text), std::vector<ShaderKey>{other});
+    ASSERT_TRUE(ShaderWarmup::loadFromString(text, &error)) << error;
+    EXPECT_EQ(ShaderWarmup::saveToString(), text);
+    // one that recorded this variant takes it off
+    ASSERT_TRUE(ShaderWarmup::mergeFromString(listOf(entry(other, "")), &error)) << error;
+    EXPECT_TRUE(shipOnly(ShaderWarmup::saveToString()).empty());
+    ShaderWarmup::clear();
+}
+
 TEST(ShaderWarmup, SavesTheSameBytesWhateverTheOrderFound){
     // a committed ShaderWarmup.json changes only when an entry is new, not with the order a
     // session found its entries in

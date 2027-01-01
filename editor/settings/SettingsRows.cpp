@@ -6321,19 +6321,25 @@ void registerBuiltinSettings(SettingsRegistry& registry) {
         [](SettingsContext& ctx) {
             // the file as saved (a recording in progress is merged into it when Play stops)
             const std::filesystem::path path = ctx.project()->shaders().getShaderWarmupPath();
-            size_t shaders = 0, pipelines = 0;
+            size_t shaders = 0, pipelines = 0, shipOnly = 0;
             std::ifstream file(path, std::ios::binary);
             if (file) {
                 std::stringstream text;
                 text << file.rdbuf();
                 const Json list = Json::parse(text.str(), nullptr, false);
                 if (list.is_object()) {
-                    shaders = list.value("shaders", Json::array()).size();
+                    const Json entries = list.value("shaders", Json::array());
+                    shaders = entries.size();
+                    for (const Json& entry : entries) {
+                        const auto marked = entry.is_object() ? entry.find("shipOnly") : entry.end();
+                        if (entry.is_object() && marked != entry.end() && *marked == true) shipOnly++;
+                    }
                     pipelines = list.value("pipelines", Json::array()).size();
                 }
             }
-            return Json{{"shaders", shaders}, {"pipelines", pipelines}, {"path", path.filename().string()}};
-        }, "The shader variants and pipelines Play recorded (ShaderWarmup.json next to project.yaml); Clear empties it."));
+            return Json{{"shaders", shaders}, {"ship_only", shipOnly}, {"pipelines", pipelines}, {"path", path.filename().string()}};
+        }, "The shader variants and pipelines Play recorded (ShaderWarmup.json next to project.yaml); Clear empties it. Those only "
+           "shipped are what script-made objects can draw with on other devices: builds have them, a game does not make them at its start."));
     addOrAbort(registry, uiRow("player.start_scene", "Player", "Splash and Loading", "Start Scene", "first scene build",
         [](SettingsContext& ctx) {
             const SceneProject* scene = ctx.project()->getScene(ctx.project()->getStartSceneId());
