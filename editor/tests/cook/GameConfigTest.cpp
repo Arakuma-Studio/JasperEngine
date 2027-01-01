@@ -213,6 +213,7 @@ TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     project.settings().getPresentationSettings().targetFrameRate = 30;
     project.settings().getPresentationSettings().keepScreenOn = false;
     project.settings().getApplicationSettings().allowInsecureHttp = true;
+    project.settings().getLoadingSettings().shaderBar = false;
 
     editor::cook::GameConfigTarget target;
     target.fallbackName = "game";
@@ -241,6 +242,7 @@ TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     EXPECT_EQ(game.targetFrameRate, 30);
     EXPECT_FALSE(game.keepScreenOn);
     EXPECT_TRUE(game.allowInsecureHttp);
+    EXPECT_FALSE(game.shaderLoadingBar);
     // a source export's native plugins go per target: none here
     EXPECT_TRUE(game.nativePlatformOnly.empty());
     EXPECT_EQ(game.uiDefaultFont, "fonts/Title.ttf") << "Project Settings > UI > Default Font";
