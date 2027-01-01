@@ -4583,6 +4583,7 @@ void editor::App::updateHubCreation() {
             models.collapseSingleRoot = true;
             project.models().setModelSettings(models);
             project.settings().applyNewProjectSaveLocation();
+            project.settings().applyNewProjectWebSaveFolder(done.name);
             project.saveProject();
             project.writeVersionControlMetadata();
             const std::filesystem::path start = done.dir / (done.info.startScene + ".scene");

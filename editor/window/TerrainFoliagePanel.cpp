@@ -4,6 +4,7 @@
 #include "window/TerrainFoliagePanel.h"
 
 #include "Backend.h"
+#include "Out.h"
 #include "component/MeshComponent.h"
 #include "App.h"
 #include "Project.h"
@@ -14,6 +15,7 @@
 #include "component/InstancedMeshComponent.h"
 #include "component/ModelComponent.h"
 #include "component/TerrainComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "foliage/FoliageOpRunner.h"
 #include "terrain/TerrainOverlay.h"
 #include "foliage/TreeDataFile.h"
@@ -208,32 +210,33 @@ void editor::TerrainFoliagePanel::addPrototype(SceneProject* sceneProject, Entit
     }
 }
 
-void editor::TerrainFoliagePanel::removePrototype(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain, int index) {
-    if (index < 0 || index >= static_cast<int>(terrain.treePrototypes.size())) return;
+bool editor::TerrainFoliagePanel::removePrototype(SceneProject* sceneProject, Entity entity, int index, std::string& error) {
+    TerrainComponent& terrain = sceneProject->scene->getComponent<TerrainComponent>(entity);
+    if (index < 0 || index >= static_cast<int>(terrain.treePrototypes.size())) return false;
     FoliageSystem* foliage = sceneProject->scene->getSystem<FoliageSystem>().get();
     const uint32_t id = terrain.treePrototypes[index].id;
 
     // one undo step: the records go with their prototype
     CommandHistory* history = CommandHandle::get(sceneProject->id);
     const size_t start = history->mark();
-    if (terrain.world) {
+    if (sceneProject->scene->findComponent<TerrainWorldComponent>(entity)) {
         // T4 R27: every tile's, those out of memory too
         TerrainWorldTreeEdit edit(project, sceneProject->id, entity);
         for (const terraincore::TileCoord& tile : edit.presentTiles()) {
-            const terraincore::TreeStore* store = edit.trees(tile);
-            if (!store) continue;
+            const terraincore::TreeStore* store = edit.trees(tile, &error);
+            if (!store) {
+                // its trees would stay, and show as the next prototype that takes the id
+                edit.revert();
+                error += "; nothing was changed.";
+                return false;
+            }
             std::vector<uint32_t> removed;
             for (const terraincore::TreeRecord& record : store->records()) {
                 if (record.prototypeId == id) removed.push_back(record.id);
             }
             if (!removed.empty()) edit.apply(tile, removed, {});
         }
-        std::string error;
-        if (!edit.commit("Erase Trees (" + sceneProject->scene->getEntityName(entity) + ")", &error)) {
-            history->groupSince(start, "Remove Tree Prototype");
-            bakeStatus = error;
-            return;
-        }
+        if (!edit.commit("Erase Trees (" + sceneProject->scene->getEntityName(entity) + ")", &error)) return false;
     } else if (std::shared_ptr<terraincore::TreeStore> store = foliage->getTreeStore(entity)) {
         std::vector<uint32_t> removed;
         for (const terraincore::TreeRecord& record : store->records()) {
@@ -250,6 +253,7 @@ void editor::TerrainFoliagePanel::removePrototype(SceneProject* sceneProject, En
     setPrototypes(sceneProject, entity, prototypes, "Remove Tree Prototype");
     history->groupSince(start, "Remove Tree Prototype");
     prototype = std::clamp(prototype, 0, std::max(0, static_cast<int>(prototypes.size()) - 1));
+    return true;
 }
 
 void editor::TerrainFoliagePanel::drawPrototypeGrid(SceneProject* sceneProject, Entity entity, TerrainComponent& terrain) {
@@ -308,8 +312,9 @@ void editor::TerrainFoliagePanel::drawPrototypeGrid(SceneProject* sceneProject, 
     // removing asks when instances exist
     if (removeIndex >= 0) {
         // a World's trees are in tiles out of memory too: it always asks
-        uint64_t count = terrain.world ? 1 : 0;
-        if (!terrain.world && removeIndex < static_cast<int>(terrain.treePrototypes.size())) {
+        const bool world = sceneProject->scene->findComponent<TerrainWorldComponent>(entity) != nullptr;
+        uint64_t count = world ? 1 : 0;
+        if (!world && removeIndex < static_cast<int>(terrain.treePrototypes.size())) {
             if (std::shared_ptr<terraincore::TreeStore> store = foliage->getTreeStore(entity)) {
                 for (const terraincore::TreeRecord& record : store->records()) {
                     if (record.prototypeId == terrain.treePrototypes[removeIndex].id) count++;
@@ -317,7 +322,8 @@ void editor::TerrainFoliagePanel::drawPrototypeGrid(SceneProject* sceneProject, 
             }
         }
         if (count == 0) {
-            removePrototype(sceneProject, entity, terrain, removeIndex);
+            bakeStatus.clear();
+            removePrototype(sceneProject, entity, removeIndex, bakeStatus);
             removeIndex = -1;
         } else {
             ImGui::OpenPopup("Remove Tree Prototype");
@@ -327,7 +333,8 @@ void editor::TerrainFoliagePanel::drawPrototypeGrid(SceneProject* sceneProject, 
         EditorModal::message("Remove this prototype's trees on the Terrain with it?");
         ImGui::TextWrapped("Remove this prototype's trees on the Terrain with it?");
         if (EditorModal::button("Remove", "ok")) {
-            removePrototype(sceneProject, entity, terrain, removeIndex);
+            bakeStatus.clear();
+            removePrototype(sceneProject, entity, removeIndex, bakeStatus);
             removeIndex = -1;
             ImGui::CloseCurrentPopup();
         }
@@ -788,7 +795,9 @@ void editor::TerrainFoliagePanel::drawConvert(SceneProject* sceneProject, Entity
             hostParam.text = key;
             op.params.fields.emplace_back("host", std::move(hostParam));
             request.ops.push_back(std::move(op));
-            FoliageOpRunner::start(project, std::move(request), nullptr);
+            FoliageOpRunner::start(project, std::move(request), [](const FoliageOpRunner::Outcome& outcome) {
+                if (!outcome.error.empty()) Out::error("Convert Placed Instances: %s", outcome.error.c_str());
+            });
         }
         ImGui::EndDisabled();
         ImGui::PopID();
@@ -906,7 +915,7 @@ bool editor::TerrainFoliagePanel::beginStroke(SceneProject* sceneProject, Entity
     strokeStatus.clear();
     worldStroke.reset();
     strokeName = std::string(strokeErase ? "Erase Trees (" : "Paint Trees (") + sceneProject->scene->getEntityName(entity) + ")";
-    if (sceneProject->scene->getComponent<TerrainComponent>(entity).world) {
+    if (sceneProject->scene->findComponent<TerrainWorldComponent>(entity)) {
         worldStroke = std::make_unique<TerrainWorldTreeEdit>(project, sceneProject->id, entity);
         if (!worldStroke->runtime()) {
             strokeStatus = worldStroke->error();
@@ -1183,7 +1192,7 @@ bool editor::TerrainFoliagePanel::pickPrototype(SceneProject* sceneProject, Enti
             }
         }
     };
-    if (terrain.world) {
+    if (scene->findComponent<TerrainWorldComponent>(entity)) {
         // T4 R27: the tiles round the point, each in its own frame
         TerrainWorldTreeEdit edit(project, sceneProject->id, entity);
         for (const terraincore::TileCoord& tile : edit.tilesIn(local.x - radius, local.z - radius, local.x + radius, local.z + radius)) {

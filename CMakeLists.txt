@@ -1266,6 +1266,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/util/ShaderHeaderBuilder.cpp
     ${EDITOR_DIR}/util/BidiText.cpp
     ${EDITOR_DIR}/util/CrashHandler.cpp
+    ${EDITOR_DIR}/util/EditorHeap.cpp
     ${EDITOR_DIR}/util/CrashGroups.cpp
     ${EDITOR_DIR}/util/EditorDiagnostics.cpp
     ${EDITOR_DIR}/util/UpdateCheck.cpp
@@ -1623,6 +1624,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/window/PrefabStageBar.cpp
     ${EDITOR_DIR}/window/ExternalChangeBar.cpp
     ${EDITOR_DIR}/device/DeviceDifferences.cpp
+    ${EDITOR_DIR}/device/PhoneTier.cpp
     ${EDITOR_DIR}/window/DeviceProfiles.cpp
     ${EDITOR_DIR}/window/DevicePreviewWindow.cpp
     ${EDITOR_DIR}/window/CanvasScalerFields.cpp

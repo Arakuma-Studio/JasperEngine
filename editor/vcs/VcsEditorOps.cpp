@@ -16,20 +16,6 @@ namespace jasperengine::editor::vcs {
 
 namespace fs = std::filesystem;
 
-namespace {
-
-    bool copyFileBytes(const fs::path& from, const fs::path& to, std::string& error) {
-        std::error_code ec;
-        fs::create_directories(to.parent_path(), ec);
-        if (!fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec)) {
-            error = "could not back up " + from.string() + ": " + ec.message();
-            return false;
-        }
-        return true;
-    }
-
-}
-
 std::vector<RepoPath> withChangedMetas(const VcsSnapshot& snapshot, const std::vector<RepoPath>& keys) {
     std::vector<RepoPath> out;
     std::set<RepoPath, PathKeyLess> seen;
@@ -98,50 +84,37 @@ void revertFiles(Project& project, const std::vector<fs::path>& files, std::func
         const VcsChange* change = snapshot.find(key);
         if (change && change->renamed() && !change->oldPath.empty()) targets.push_back(change->oldPath);
     }
-    struct Plan {
-        fs::path backup;
-        std::vector<RevertFilesCmd::File> files;
-        std::vector<RepoPath> keys;
-    };
-    auto plan = std::make_shared<Plan>();
-    plan->backup = RevertFilesCmd::newBackupDir(project);
-    plan->keys = targets;
-    for (const RepoPath& key : targets) {
-        RevertFilesCmd::File file;
-        file.path = service.toAbsolute(key);
-        plan->files.push_back(file);
-    }
+    std::vector<RevertBackup::File> reverting;
+    for (const RepoPath& key : targets) reverting.push_back({service.toAbsolute(key), key});
+    auto backup = std::make_shared<RevertBackup>(project, service.repoRoot(), std::move(reverting));
     const size_t reverted = keys.size();
     Project* owner = &project;
     service.run("Reverting " + std::to_string(reverted) + (reverted == 1 ? " file..." : " files..."),
-        [plan](IVcsProvider& provider, const jobs::CancelToken&) {
+        [backup, targets](IVcsProvider& provider, const jobs::CancelToken&) {
             // the copies first: a revert that cannot be undone never runs
             std::string error;
-            for (size_t i = 0; i < plan->files.size(); i++) {
-                RevertFilesCmd::File& file = plan->files[i];
-                std::error_code ec;
-                file.before = fs::exists(file.path, ec);
-                if (file.before && !copyFileBytes(file.path, RevertFilesCmd::copyPath(plan->backup, false, i), error)) {
-                    fs::remove_all(plan->backup, ec);
-                    return VcsResult::failure(error);
-                }
+            if (!backup->copy(false, error)) {
+                backup->remove();
+                return VcsResult::failure(error + ". No file was changed.");
             }
-            VcsResult result = provider.revert(plan->keys);
-            std::error_code ec;
+            VcsResult result = provider.revert(targets);
             if (!result.ok) {
-                fs::remove_all(plan->backup, ec);
-                return result;
-            }
-            for (size_t i = 0; i < plan->files.size(); i++) {
-                RevertFilesCmd::File& file = plan->files[i];
-                file.after = fs::exists(file.path, ec);
-                if (file.after && !copyFileBytes(file.path, RevertFilesCmd::copyPath(plan->backup, true, i), error)) {
-                    return VcsResult::failure("reverted, but " + error);
+                // it can have reverted some of them before it failed: those go back
+                std::vector<fs::path> changed;
+                const std::vector<size_t> left = backup->put(false, changed, error);
+                result.message += result.message.empty() || result.message.back() == '.' ? "" : ".";
+                if (!left.empty()) {
+                    result.message += backup->leftText(left);
+                    return result;
                 }
+                result.message += changed.empty() ? " No file was changed." : " The files it had reverted were put back.";
+                backup->remove();
+            } else if (!backup->copy(true, error)) {
+                return VcsResult::failure("The files are reverted, but without an undo step: " + error + "." + backup->keptText());
             }
             return result;
         },
-        [owner, plan, reverted, done](const VcsResult& result) {
+        [owner, backup, reverted, done](const VcsResult& result) {
             if (!result.ok) {
                 Out::error("Revert failed: %s", result.message.c_str());
                 if (done) done(result, std::string());
@@ -150,10 +123,10 @@ void revertFiles(Project& project, const std::vector<fs::path>& files, std::func
             // git's writes reach the watcher before the reload, so no "changed on disk" bar
             // comes after it
             FileWatchService::get().flush(std::chrono::milliseconds(1000));
-            auto* command = new RevertFilesCmd(owner, plan->backup, plan->files, reverted);
+            auto* command = new RevertFilesCmd(owner, *backup, reverted);
             const std::string name = command->describe();
             if (!owner->getProjectCommandHistory()->addCommand(command)) {
-                const std::string message = "Reverted, but the step could not be recorded: " + CommandHistory::lastBusyRefusal();
+                const std::string message = "The files are reverted, but without an undo step: " + CommandHistory::lastBusyRefusal() + "." + backup->keptText();
                 Out::warning("%s", message.c_str());
                 if (done) done(VcsResult::failure(message), std::string());
                 return;

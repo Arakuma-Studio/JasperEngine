@@ -502,6 +502,8 @@ namespace jasperengine{
         // The size the scene's main camera draws at: its own Fixed Resolution (width 0: the view's aspect;
         // height 0: the view's own resolution, whatever the project says), else the project's. False: the view's
         bool resolveFixedResolution(unsigned int& width, unsigned int& height, TextureFilter& filter) const;
+        // the same in another view than the game's (an editor preview has a shape of its own)
+        bool resolveFixedResolution(const Rect& view, unsigned int& width, unsigned int& height, TextureFilter& filter) const;
 
         void setLightState(LightState state);
         LightState getLightState() const;

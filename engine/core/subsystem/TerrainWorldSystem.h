@@ -103,6 +103,7 @@ namespace jasperengine {
         };
 
         void syncRuntimes();
+        static void applyTileOptions(TerrainWorldRuntime& runtime, const TerrainWorldComponent& component);
         void updateFocuses(TerrainWorldRuntime& runtime, const TerrainWorldComponent& component);
         void syncFoliage(Entity entity, TerrainWorldRuntime& runtime);
         void releaseFoliage(Entity entity);

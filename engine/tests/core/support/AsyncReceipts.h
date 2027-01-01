@@ -115,7 +115,8 @@ namespace jasperengine::test {
     JASPERENGINE_API void setGlCreationStepDelayMs(int ms);
     JASPERENGINE_API GlCreationSteps getGlCreationSteps();
 
-    // Called at the start of each async file decode, before the worker makes the pixels.
+    // Called at the start of each async file decode, before the worker makes the pixels. The array of a
+    // terrain's or a volume's layers is one decode, `path` the key of its first slice (the image in it).
     JASPERENGINE_API void setTextureDecodeHook(std::function<void(const std::string& path)> hook);
 
     // The encoder posts its result to main. Main can draw the next frame once it has posted.

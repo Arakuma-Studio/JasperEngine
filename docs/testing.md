@@ -94,8 +94,8 @@ every background mesh BVH build pending that long (the wait runs on a blocking t
 Background gate slot other loads queue for). With `JASPER_PICK_BUILD_DELAY_MS=until-wait`, only
 a blocking ray can claim the queued build. The MCP tests use this for the Scene view's waiting
 click and refused drop (`tools/mcp/tests/test_scene_view*.py`).
-`JASPER_TEXTURE_LOAD_DELAY_MS=<ms>` holds every async texture decode that long, a load's and the one of a
-hot reload or a cook's swap: a screenshot must then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
+`JASPER_TEXTURE_LOAD_DELAY_MS=<ms>` holds every async texture decode that long, a load's, the one of a
+hot reload or a cook's swap, and that of a terrain's layers: a screenshot must then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
 `JASPER_TEST_CAPTURE_LOAD_LIMIT_MS=<ms>` replaces the 30 s a contact sheet capture waits for its target's
 sprites and models to load before it fails naming them (same test).
 `JASPER_COVERED_FRAMES=none|fixed` turns the creation budget of frames under a held screen transition cover off, or
@@ -1141,7 +1141,7 @@ the option errors.
 | `JASPERENGINE_UNITY_BUILD` | OFF | unity builds of our own targets, 16 sources per unit |
 | `JASPERENGINE_PCH` | ON (editor tree), OFF (`engine/`) | precompiled headers of our own targets, GCC and Clang (below) |
 | `JASPERENGINE_LINKER` | AUTO | lld for Debug and RelWithDebInfo builds that ship nothing; `DEFAULT`, `LLD`, `MOLD`, `GOLD` |
-| `JASPERENGINE_DEBUG_INFO` | `full` (a first configure: the environment's `JASPERENGINE_DEBUG_INFO`) | `lines`: line tables only wherever the tree has debug information (below) |
+| `JASPERENGINE_DEBUG_INFO` | `full`, `lines` with `JASPERENGINE_SANITIZE` (a first configure: the environment's `JASPERENGINE_DEBUG_INFO`) | `lines`: line tables only wherever the tree has debug information (below) |
 | `JASPERENGINE_VENDORED_UNITY` | ON, OFF for a shipped game | Jolt unity-built |
 
 `engine/CMakeLists.txt` is also the top-level file of every exported game, so all of these default
@@ -1195,6 +1195,7 @@ Clang), `-O1` in Debug (at `-O0` the editor test binary's instrumentation data a
 2 GB that x86-64's small code model reaches, and it did not link; GCC's ASan pads and describes
 every UBSan check's record, and the pointer-overflow checks, about a third of them, took it past again
 at `-O1`), and defines `JASPERENGINE_SANITIZE_ADDRESS`, `_UNDEFINED` and `_THREAD` so tests can relax time budgets.
+The objects have line tables only unless `JASPERENGINE_DEBUG_INFO=full` is set ("Build speed").
 `thread` with `address` is a configure error, as are `thread` and `undefined` on MSVC and any
 sanitizer on Emscripten, Android or iOS. On MSVC, `address` switches to the DLL runtime, drops `/RTC1`,
 links with `/INCREMENTAL:NO`, defines `_DISABLE_STL_ANNOTATION`, and copies
@@ -1326,11 +1327,14 @@ edit rebuilds of one tree, with the host's load recorded) and `tools/perf/build_
   sanitizer reports still name each frame's function, file and line (the logger's backtraces use the
   dynamic symbols, `dladdr`); a debugger sees no types or local variables. CI builds every tree with
   it (`JASPERENGINE_DEBUG_INFO=lines` in `ci.yml`; `tools/build.sh` passes `-DJASPERENGINE_DEBUG_INFO`
-  to each tree it configures, `full` when unset, and the variable into the image, where the games the
+  to each tree it configures, `full` when unset without `SANITIZE`, and the variable into the image, where the games the
   editor configures take it as their default; `tools/smoke-test.sh` passes it too), so the lanes'
-  ccache entries fit the budget ("CI"). Nothing else sets it: local builds, `build-release.yml`'s
-  editors and players, and the games users export keep full debug information. Set it to reproduce
-  a lane exactly.
+  ccache entries fit the budget ("CI"). A sanitizer build has it by default, also outside CI
+  (`tools/run-sanitizer-tests.sh` too): with full debug information the ASan editor test binary does
+  not link, its debug sections pass the 4 GB that DWARF's 32-bit offsets reach. Nothing else sets it:
+  other local builds, `build-release.yml`'s editors and players, and the games users export keep full
+  debug information. Set it to reproduce a lane exactly, or to `full` to see types and local
+  variables in a debugger.
 - **Linker** (`JASPERENGINE_LINKER=AUTO`): lld (the Linux image installs it) for Debug and
   RelWithDebInfo builds that ship nothing, where GNU ld spent 20-53 s per link; Release builds,
   the editor release and every shipped game keep the toolchain's linker.
