@@ -37,6 +37,8 @@ namespace jasperengine::editor {
     // False with error when the terrain names a file for the map and it could not be read: a blank one would take
     // its place. An edit asks for all the maps it makes before it makes the first
     bool canMakeTerrainMap(Project* project, SceneProject* scene, Entity entity, terraincore::MapId map, std::string& error);
+    // What it and the Terrain window say of such a map
+    std::string unreadTerrainMapError(terraincore::MapId map, const std::string& path);
     // Makes the blank map at once, so the edit has a map to write; keepTerrainMadeMap adds the step that keeps it.
     // False with error, nothing made, when it cannot (canMakeTerrainMap)
     bool makeTerrainBlankMap(Project* project, SceneProject* scene, Entity entity, terraincore::MapId map, const terraincore::MapFormat& format,

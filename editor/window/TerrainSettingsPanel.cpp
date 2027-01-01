@@ -162,11 +162,10 @@ void editor::TerrainEditWindow::drawIssuesBanner(SceneProject* sceneProject, Ter
             std::string error;
             switch (issue.fix){
                 case TerrainIssueFix::CreateTerrain:
-                    createMapForTarget(TerrainMapTarget::HeightMap, heightMapResolution, heightMapResolution);
+                    if (!createMapForTarget(TerrainMapTarget::HeightMap, heightMapResolution, heightMapResolution, error)) Out::error("%s", error.c_str());
                     break;
                 case TerrainIssueFix::RetryLoad:
-                    terrain.heightMapLoaded = false;
-                    terrain.needUpdateTerrain = true;
+                    TerrainMapUtils::readAgain(sceneProject, selectedEntity, TerrainMapTarget::HeightMap);
                     break;
                 case TerrainIssueFix::RetryWrite:
                     TerrainMapFileWriter::get().flushAll();
@@ -192,6 +191,11 @@ bool editor::TerrainEditWindow::setTerrainHeight(SceneProject* sceneProject, flo
     const float before = terrain.maxHeight;
     if (height == before || height <= 0.0f || !std::isfinite(height)){
         return true;
+    }
+    if (keepWorldHeights && !sceneProject->scene->findComponent<TerrainWorldComponent>(selectedEntity) && TerrainMapUtils::isUnread(terrain.heightMap)){
+        // its heights cannot follow: once it is read, the surface would have moved
+        error = unreadTerrainMapError(MapId{MapKind::Height, 0}, terrain.heightMap.getPath(0));
+        return false;
     }
     CommandHistory* history = CommandHandle::get(sceneProject->id);
     const size_t start = history->mark();
@@ -278,10 +282,24 @@ void editor::TerrainEditWindow::drawSettingsTool(SceneProject* sceneProject, Ter
         for (size_t i = 0; i < terrain.foliageLayers.size(); i++) maps.push_back({MapId{MapKind::Density, static_cast<int>(i)}, "Details " + std::to_string(i)});
         for (const auto& [map, name] : maps){
             const terraincore::MapFormat format = store.format(map);
-            if (!format.exists) continue;
-            settingsRow(name.c_str());
             Texture* texture = terrainMapTexture(terrain, map);
             const std::string file = texture ? texture->getPath(0) : std::string();
+            if (!terrain.world && texture && TerrainMapUtils::isUnread(*texture)){
+                settingsRow(name.c_str(), "The map's file could not be read. Put it back and read it again, or remove the map.");
+                ImGui::PushID(name.c_str());
+                ImGui::BeginGroup();
+                ImGui::PushStyleColor(ImGuiCol_Text, severityColor(TerrainIssueSeverity::Error));
+                ImGui::TextWrapped("Could not be read: %s", file.c_str());
+                ImGui::PopStyleColor();
+                if (ImGui::SmallButton("Retry")) TerrainMapUtils::readAgain(sceneProject, selectedEntity, TerrainMapUtils::refOfMap(map));
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Remove")) deleteMapForTarget(TerrainMapUtils::refOfMap(map));
+                ImGui::EndGroup();
+                ImGui::PopID();
+                continue;
+            }
+            if (!format.exists) continue;
+            settingsRow(name.c_str());
             char size[64];
             std::snprintf(size, sizeof(size), "%d x %d, %d-bit", format.bounds.w, format.bounds.h, format.bitsPerChannel);
             ImGui::BeginGroup();
@@ -457,7 +475,7 @@ bool editor::TerrainEditWindow::resizeTerrainMap(Project* project, SceneProject*
                                                  int height, std::string& error){
     TerrainComponent& terrain = sceneProject->scene->getComponent<TerrainComponent>(entity);
     Texture* texture = TerrainMapUtils::findTexture(terrain, ref);
-    if (!texture || texture->empty()){
+    if (!texture || !TerrainMapUtils::hasMap(*texture)){
         error = "The terrain has no such map to resize.";
         return false;
     }
@@ -525,8 +543,8 @@ bool editor::TerrainEditWindow::importRawFile(SceneProject* sceneProject, std::s
     const terraincore::MapFormat format = store.format(MapId{MapKind::Height, 0});
     // R61: another size is a new map (the structural path); the same size is a delta
     if (!format.exists || format.bounds.w != p.width || format.bounds.h != p.height){
-        if (!createMapForTarget(TerrainMapTarget::HeightMap, p.width, p.height)){
-            error = "A " + std::to_string(p.width) + " x " + std::to_string(p.height) + " height map could not be made.";
+        if (!createMapForTarget(TerrainMapTarget::HeightMap, p.width, p.height, error)){
+            if (error.empty()) error = "A " + std::to_string(p.width) + " x " + std::to_string(p.height) + " height map could not be made.";
             rollback();
             return false;
         }
