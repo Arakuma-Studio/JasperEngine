@@ -30,7 +30,7 @@ namespace jasperengine {
         bool srgb = true;
         TextureAlphaSource alphaSource = TextureAlphaSource::Input;
         bool alphaIsTransparency = false;   // alpha borders bled (fixAlphaBorder) on every level
-        int maxSize = 16384;
+        int maxSize = 16384;                // 0: no limit, and in the pool the image as its file holds it (no strategy, its channels)
         MipFilter resizeFilter = MipFilter::Mitchell;
         bool mipmaps = true;
         MipFilter mipFilter = MipFilter::Mitchell;

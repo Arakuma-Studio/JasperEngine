@@ -136,8 +136,11 @@ something missing.
   deleted after the project opened, the build fails and names it, unless Allow Missing Assets is on.
 
 **D3D11 shaders** ship as bytecode when the build runs on Windows (the game skips compiling them);
-a Windows build made on Linux or macOS ships their HLSL source, which the game compiles when first
-used (the result's note says so).
+a Windows build made on Linux or macOS ships their HLSL source and warns `W-D3D11-SOURCE`. The first
+start on each PC then compiles them, on several threads while the game runs: what uses them appears
+as they are ready, which can take a minute or more in a scene with lights and shadows. A loading
+scene that waits for them covers it (`docs/rendering/async-shaders.md`). Later starts load the
+result from the game's compiled-shader cache.
 
 ## Building an exported source project
 
@@ -373,6 +376,18 @@ packing (not the APK's or a web server's compression). It holds:
   Profile's Exclude Paths is the place to drop what you are sure no script loads. When the index
   is still building, the report has no Referenced By data (`W-BUILD-REPORT-INDEX`): export again.
 - **Budgets**: each size budget the build met.
+- **Device** (not for a source export): what the game does differently on the build's platform than on
+  the computer that built it (the rows of [Device Preview](device-tiers.md)), and **Scene Memory**: what
+  each shipped scene needs of the platform's limits for textures, Terrain Worlds and voxels, the nearest
+  its limit first. From 80% of a limit the export has one note for each kind, naming the scene nearest it,
+  the sizes, the largest asset and how many other scenes are near or over. When that scene is over the
+  limit it is a warning instead: `W-TEXTURE-MEMORY` (the game shows some textures less sharp; those
+  with no mip maps, with Read/Write on or Streamable off keep their size, so a pixel art game goes over
+  the limit instead), `W-TERRAIN-WORLD-MEMORY` (some near tiles keep the far ground),
+  `W-VOXEL-EDIT-MEMORY` (digging and building are refused; a volume the game does not load at all has
+  `W-VOXEL-MEMORY` and is not counted). A scene counts with its child scenes and
+  what it references; what a script loads by a name it builds is not seen, nor the images HTML UI reads
+  and a terrain's layers, which the texture limit does not count.
 
 **Window > Analysis > Build Report** opens the last export's report (after a restart, the newest of
 the history). **Report** picks another from the history (same platform first); **Compare With...**
@@ -381,7 +396,7 @@ or **Browse...** for any `build-report.json`; **Clear Comparison** ends it. Comp
 After and Delta to the categories (green smaller, orange larger). The tabs are **Files** (search,
 category filter, sortable columns, Delta when comparing), **Changes** (Added, Removed, Grown,
 Shrunk; a cooked file is matched by its source asset, so a model whose cooked name changed is one
-Grown row), **Unreferenced**, **Left Out** and **Budgets**. Selecting a file shows its **Referenced
+Grown row), **Unreferenced**, **Left Out**, **Budgets** and **Device**. Selecting a file shows its **Referenced
 By** chain; click a step to select that asset. A report from an older editor lists its 25 largest
 files only: its comparison is partial, and its Referenced By answers from the project as it is now.
 

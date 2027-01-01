@@ -1960,6 +1960,7 @@ for _, pass in ipairs(Profiler.frameStats().gpuPasses or {}) do Log.info(pass.na
 local garbage = Profiler.frameStats().gcAllocBytes -- while recording: the Lua memory the last frame allocated
 local load = Profiler.lastLoadTiming()       -- {kind, scene, firstFrameMs, totalMs?, mainStallMs?, settledMs?, phases?} or nil
 local r = scene:getRenderStats()             -- by pass: mainDrawCalls, shadowDrawCalls, mainTriangles, instancedDraws...
+                                             -- msaaRequested, msaaSamples: MSAA asked for, and what the device draws with
 ```
 
 - Samples nest. An `endSample` without its `beginSample` is ignored (logged once). An error in

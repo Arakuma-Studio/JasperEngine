@@ -991,6 +991,10 @@ Setting projectNoticeSetting(const std::string& id) {
             error = "the project has no open notice \"" + id + "\"";
             return false;
         }
+        if (value == "restore" && ProjectNotices::find(id)->button.empty()) {
+            error = "this notice has nothing to restore: dismiss it";
+            return false;
+        }
         if (!apply) return true;
         return value == "restore" ? notices.restore(*ctx.project(), id) : notices.dismiss(*ctx.project(), id);
     };

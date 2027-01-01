@@ -16,8 +16,8 @@ using namespace jasperengine;
 using namespace jasperengine::editor;
 
 namespace {
-    // Recollect closed scenes whose transparent surfaces miss the volumetric fog's slices (FOG_SLICES).
-    constexpr int CACHE_VERSION = 4;
+    // Read closed scenes again for the tiers their Terrains' own Quality asks for (terrainTiers).
+    constexpr int CACHE_VERSION = 5;
 }
 
 const ShaderListCache::Entry* ShaderListCache::find(const std::string& scene) const {
@@ -60,6 +60,7 @@ bool ShaderListCache::load(const std::filesystem::path& file) {
             entry.context = node["context"].as<std::string>();
             for (ShaderKey key : Stream::decodeShaderKeys(node["keys"])) entry.keys.insert(key);
             if (node["prefabs"]) entry.prefabs = node["prefabs"].as<std::vector<std::string>>();
+            if (node["terrainTiers"]) entry.terrainTiers = node["terrainTiers"].as<std::uint32_t>();
             read[item.first.as<std::string>()] = std::move(entry);
         }
         entries = std::move(read);
@@ -86,6 +87,7 @@ bool ShaderListCache::write(const std::filesystem::path& file, const std::map<st
         node["context"] = entry.context;
         node["keys"] = Stream::encodeShaderKeys(entry.keys);
         if (!entry.prefabs.empty()) node["prefabs"] = entry.prefabs;
+        if (entry.terrainTiers) node["terrainTiers"] = entry.terrainTiers;
         scenes[scene] = node;
     }
     root["scenes"] = scenes;
