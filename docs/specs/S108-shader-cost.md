@@ -624,8 +624,6 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 
 ## 10. Deviations
 
-- **R15, R16:** Project Settings has no cycle limits until the PR that makes them work, and the project file has
-  no keys for them yet.
 - **R15:** a list set to exactly the defaults is stored as no key, so the project keeps following them.
 - **R21, R56:** a tooltip cannot be clicked, so the setup opens from an entry of the shader picker's list,
   "Set Up Shader Cost...", that shows only while malioc is missing. Its tooltip says what it enables.
@@ -666,6 +664,23 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   frame's pixels.
 - **R40:** the project scope lists every open scene's shaders and the project's own, by cycles: scenes that
   are not open are not loaded for it.
+- **R42:** a scene without a camera draws no world. When its frame has nothing to count, only
+  `max_shader_cycles` holds for it, unless no scene checked has a camera: then `max_frame_cycles` cannot be checked.
+- **R42:** what the frame cannot count and the shaders no list has are said as incomplete beside a met limit,
+  and do not fail it. A shader that could not be measured does: its limit cannot be checked.
+- **R43, R44, R45:** the command line's `check` and `build` have no graphics device, so with them
+  `max_frame_cycles` cannot be checked, which is an error (`check` names `check_render_budgets`) or the build
+  action. `max_shader_cycles` is still checked. An editor's build counts the frame.
+- **R42, R44:** a GPU's limit and its baseline costs are of the variants its phones' Device Tier draws, so a scene is
+  measured once for each tier with a GPU to check. The baseline keeps the tier of each GPU, and a GPU of another tier
+  now is not compared. While Play simulates a tier, a GPU of another one cannot be checked.
+- **R44:** the check is over the scenes of the build, open or not. Its text names the costliest variant of each
+  shader once per GPU, whatever the number of scenes that draw it.
+- **R44:** the baseline keeps the longest path and all of the code, so a loop malioc can no longer bound is
+  compared on the same basis. A variant it does not have, or that nothing draws now, is information, not a
+  failure. `--update-baseline` writes nothing when a shader could not be measured. `--max-regression` with no
+  baseline is an error.
+- **R45:** a build of a content bundle alone is not checked: the game that mounts it is.
 - **R35:** the window keeps a version of each project shader it measures, the eight that weigh most in a
   list, as `analyze_shader` keeps the ones it returns: that is what Compare With... has to offer besides
   the shader's origin and the last commit.
