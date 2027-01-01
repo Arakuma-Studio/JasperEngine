@@ -405,17 +405,17 @@ TEST_F(SaveGameStoreTest, AFlushLeavesNoLandingForALaterDrain){
     jobs::drainMainQueue();
 }
 
-// A slow disk at quit: past the limit no further slot is begun, and the error names it
+// A slow disk at quit: past the limit no further slot is begun, and the error names it. Any other flush writes them
 TEST_F(SaveGameStoreTest, AFlushPastItsLimitBeginsNoFurtherSlot){
     store.setHold(true);
     for (const char* slot : {"slot1", "slot2"})
         ASSERT_TRUE(store.write(slot, "main", storePayload(R"({"a":1})"), savegame::WriteOptions(), nullptr).ok());
-    const savegame::SaveError late = store.flush({}, std::chrono::milliseconds(0), "the app quit");
+    const savegame::SaveError late = store.flush({}, std::chrono::milliseconds(0), "the app quit", savegame::PastLimit::LeaveTheRest);
     EXPECT_EQ(late.code, savegame::SaveErrorCode::Io);
     EXPECT_NE(late.message.find("\"slot2\" was not written before the app quit"), std::string::npos) << late.message;
     EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot1.g1.jsave"));
     EXPECT_FALSE(fs::exists(dir.path() / "saves" / "slot2.g1.jsave"));
-    EXPECT_TRUE(store.flush().ok());
+    EXPECT_TRUE(store.flush({}, std::chrono::milliseconds(0)).ok());
     EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot2.g1.jsave"));
 }
 
@@ -926,7 +926,7 @@ TEST(SaveGameStore, DISABLED_NothingExistsUntilFirstUseChild){
     ASSERT_EQ(savegame::SaveGameStore::existing(), nullptr);
     {
         testsupport::ThreadAllocationCount allocations;
-        for (int i = 0; i < 100; i++) savegame::flushForLifecycle("the app paused");
+        for (int i = 0; i < 100; i++) savegame::flushForLifecycle("the app paused", savegame::PastLimit::WriteTheRest);
         EXPECT_EQ(allocations.count(), 0u) << "the hooks test one pointer";
     }
     Engine::systemPause();

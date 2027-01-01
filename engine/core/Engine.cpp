@@ -3819,7 +3819,8 @@ bool Engine::isReleasingScenesGpu(){
 
 void Engine::systemProcessEnding(){
     SystemRender::setProcessEnding();
-    savegame::flushForLifecycle("the app quit");
+    // (nothing comes after it)
+    savegame::flushForLifecycle("the app quit", savegame::PastLimit::WriteTheRest);
     UserSettings::save();
 }
 
@@ -3835,7 +3836,7 @@ void Engine::systemShutdown(){
 
     Engine::onShutdown.call();
     // what the game queued in SaveGame (its onShutdown handlers too) lands before anything goes
-    savegame::flushForLifecycle("the app quit");
+    savegame::flushForLifecycle("the app quit", savegame::PastLimit::LeaveTheRest);
 
 #if JASPERENGINE_AUDIO_CAPTURE
     // a player's capture ends with the run; its voices are still in their scenes
@@ -3887,7 +3888,7 @@ void Engine::systemShutdown(){
     {
         using namespace std::chrono;
         const auto end = steady_clock::now() + seconds(1);
-        savegame::flushForLifecycle("the app quit", seconds(1));
+        savegame::flushForLifecycle("the app quit", savegame::PastLimit::LeaveTheRest, seconds(1));
         diag::userreport::finishWrites(std::max(milliseconds(0), duration_cast<milliseconds>(end - steady_clock::now())));
     }
 
@@ -3920,7 +3921,7 @@ void Engine::systemShutdown(){
 #endif
     jobs::shutdown();
     // a save whose flush ran out of time above and whose job was cancelled with the others is written here
-    savegame::flushForLifecycle("the app quit", std::chrono::seconds(1));
+    savegame::flushForLifecycle("the app quit", savegame::PastLimit::LeaveTheRest, std::chrono::seconds(1));
     // nothing posted by this run is left for the next one in the same process (Android)
     jobs::clearMainQueue();
 
@@ -4038,8 +4039,9 @@ void Engine::applyPause(){
     cancelAllUIPointers();
 
     // a paused app may be killed without another call (after the handlers, which may set some):
-    // the saves first, then the PlayerPrefs
-    savegame::flushForLifecycle("the app paused");
+    // the saves first, then the PlayerPrefs. Every slot, past the limit too: a slot's second write waits
+    // for a frame, and so does each one on the web without threads, and no frame comes while it is paused
+    savegame::flushForLifecycle("the app paused", savegame::PastLimit::WriteTheRest);
     UserSettings::save();
 }
 

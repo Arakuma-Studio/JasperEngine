@@ -848,9 +848,9 @@ uint32_t gameDataVersion(){
     return dataVersion.load();
 }
 
-void flushForLifecycle(const char* when, std::chrono::milliseconds limit){
+void flushForLifecycle(const char* when, PastLimit pastLimit, std::chrono::milliseconds limit){
     if (!storeInstance) return;
-    storeInstance->flush({}, limit, when);
+    storeInstance->flush({}, limit, when, pastLimit);
 }
 
 namespace {
@@ -1384,7 +1384,7 @@ SaveError SaveGameStore::corrupt(std::string_view slotName, CorruptMode mode, st
     return {};
 }
 
-SaveError SaveGameStore::flush(std::string_view slotName, std::chrono::milliseconds limit, const char* when){
+SaveError SaveGameStore::flush(std::string_view slotName, std::chrono::milliseconds limit, const char* when, PastLimit pastLimit){
     const auto deadline = std::chrono::steady_clock::now() + limit;
     SaveError result;
     std::vector<std::string> names;
@@ -1393,8 +1393,8 @@ SaveError SaveGameStore::flush(std::string_view slotName, std::chrono::milliseco
     std::string abandoned;
     for (const std::string& name : names){
         SaveError error;
-        // (a slow disk: past the limit no further slot is begun; each is written whole or not at all)
-        const bool late = &name != &names.front() && std::chrono::steady_clock::now() >= deadline;
+        // (a slow disk; a slot is written whole or not at all)
+        const bool late = pastLimit == PastLimit::LeaveTheRest && &name != &names.front() && std::chrono::steady_clock::now() >= deadline;
         if (late || !impl->flushSlot(name, deadline, error)){
             abandoned += (abandoned.empty() ? "\"" : ", \"") + name + "\"";
             continue;

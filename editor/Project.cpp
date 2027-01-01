@@ -15011,7 +15011,7 @@ void editor::Project::stop(uint32_t sceneId) {
             // the saves of the Play (its onDestroy's too) are written; then what they, its reports and its
             // posts would call goes without being called, as MainThreadQueue's tasks: a save's completion
             // came a frame later, into the unloaded library or into Edit mode
-            savegame::flushForLifecycle("Play stopped");
+            savegame::flushForLifecycle("Play stopped", savegame::PastLimit::LeaveTheRest);
             jasperengine::GameCallbacks::endAll();
             jasperengine::jobs::dropGamePosts();
 
@@ -15075,7 +15075,7 @@ void editor::Project::stop(uint32_t sceneId) {
 
             // what the game queued in SaveGame and stored in UserSettings / PlayerPrefs is on disk
             // when Play has stopped; the Saved Data window's marks of this Play end
-            savegame::flushForLifecycle("Play stopped");
+            savegame::flushForLifecycle("Play stopped", savegame::PastLimit::LeaveTheRest);
             // (and the images go: the next Play may have another SaveGame.version and migrations)
             if (savegame::SaveGameStore* saves = savegame::SaveGameStore::existing()){
                 saves->clearSessionMarks();
