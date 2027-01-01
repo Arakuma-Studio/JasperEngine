@@ -76,6 +76,8 @@ namespace jasperengine { namespace test {
         // a window with nothing to draw into (minimized), on any backend: the swapchain reported
         // invalid with its size and formats still set, as VulkanContext and D3D11Context report it
         bool swapchainInvalid = false;
+        // GL: the framebuffer object that is the window, for a test that reads what the window shows
+        uint32_t windowFramebuffer = 0;
         sg_swapchain getSokolSwapchain() override;
 
 #if defined(SOKOL_VULKAN) && defined(JASPER_TEST_HAS_GPU)

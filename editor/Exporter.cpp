@@ -141,6 +141,7 @@
 #include "asset/ExcludedFolders.h"
 
 #include <algorithm>
+#include <cassert>
 #include <chrono>
 #include <thread>
 #include <array>
@@ -3403,6 +3404,7 @@ void editor::Exporter::warnScreenShapes() {
 }
 
 void editor::Exporter::warnKeyboardCoversFields() {
+    assert(editor::getEditorHost().isMainThread() && "it lays out scenes the user may have open");
     const bool phone = config.mode == ExportMode::Player && (config.platform == BuildPlatform::Android || config.platform == BuildPlatform::IOS);
     if (!phone || project->settings().isUIKeyboardAvoidanceSet()) return;
     for (SceneProject& sceneProject : project->getScenes()) {
