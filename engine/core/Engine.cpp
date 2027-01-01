@@ -5629,7 +5629,6 @@ void Engine::systemGamepadDisconnect(int gamepad){
     // the pad that holds the Gamepad scheme went: Pause On Focus Loss asks after the event
     const bool schemePad = InputSchemeTracker::getCurrent() == InputScheme::Gamepad && InputSchemeTracker::getLastGamepad() == gamepad;
     Input::removeGamepad(gamepad);
-    InputSchemeTracker::noteGamepadDisconnected(gamepad);
     Engine::onGamepadDisconnect.call(gamepad);
     if (schemePad)
         requestPause("gamepad_disconnected");
