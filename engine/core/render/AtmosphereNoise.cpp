@@ -288,7 +288,8 @@ namespace {
 }
 
 struct AtmosphereNoise::State{
-    std::vector<float> values[3];
+    // the bake's floats, written by its items before they are read (so not cleared); gone once ready
+    std::unique_ptr<float[]> values[3];
     std::vector<uint8_t> bytes[3];
     // per item: min and max of each channel
     float itemMin[ITEMS][4];
@@ -298,11 +299,12 @@ struct AtmosphereNoise::State{
     // 0 not started, 1 sampling, 2 normalising, 3 ready
     std::atomic<int> phase{0};
 
-    State(){
+    // 7 MB, when the bake starts: most scenes have no clouds and no fog noise
+    void allocate(){
         for (int v = 0; v < 3; v++){
             const size_t size = (size_t)volumeSize((Volume)v);
             const size_t texels = (v == VOLUME_WEATHER) ? size * size : size * size * size;
-            values[v].resize(texels * 4);
+            values[v].reset(new float[texels * 4]);
             bytes[v].resize(texels * 4);
         }
     }
@@ -310,7 +312,7 @@ struct AtmosphereNoise::State{
     void sampleItem(int item){
         const ItemRange range = itemRange(item);
         const int size = volumeSize(range.volume);
-        float* out = values[range.volume].data();
+        float* out = values[range.volume].get();
         float lo[4] = {1e10f, 1e10f, 1e10f, 1e10f};
         float hi[4] = {-1e10f, -1e10f, -1e10f, -1e10f};
         for (size_t i = range.first; i < range.first + range.count; i++){
@@ -357,7 +359,7 @@ struct AtmosphereNoise::State{
 
     void normaliseItem(int item){
         const ItemRange range = itemRange(item);
-        const float* in = values[range.volume].data();
+        const float* in = values[range.volume].get();
         uint8_t* out = bytes[range.volume].data();
         const int channels = normalisedChannels(range.volume);
         for (size_t i = range.first; i < range.first + range.count; i++){
@@ -372,7 +374,7 @@ struct AtmosphereNoise::State{
 
     void releaseValues(){
         for (int v = 0; v < 3; v++){
-            std::vector<float>().swap(values[v]);
+            values[v].reset();
         }
     }
 };
@@ -420,6 +422,7 @@ void AtmosphereNoise::start(bool threaded){
     int expected = 0;
     if (!state->phase.compare_exchange_strong(expected, 1))
         return;
+    state->allocate();
     this->threaded = threaded;
     nextItem = 0;
     startedAt = nowMilliseconds();

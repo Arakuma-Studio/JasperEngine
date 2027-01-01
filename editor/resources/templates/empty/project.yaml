@@ -3,6 +3,7 @@ name: Empty
 canvasWidth: 1280
 canvasHeight: 720
 scalingMode: expand
+uiKeyboardAvoidance: true
 textureStrategy: none
 vsync: true
 foliageQuality:
@@ -39,7 +40,7 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 2508074760
+startSceneId: 3853164621
 saveLocation: user_folder
 texture:
   platforms:
@@ -56,4 +57,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 7e7c85bda220b0fcb9cb1bfae8706748
+    filepathGuid: c7f81f695ba271f2c033beb16d9821bf

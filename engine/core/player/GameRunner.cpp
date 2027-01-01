@@ -391,6 +391,7 @@ void applySettings(const PlayerConfig& game) {
     if (game.defaultFilterPoint) Engine::setDefaultTextureFilter(TextureFilter::NEAREST);
     pixelart::BitmapTextCache::get().setBudgetMiB(game.bitmapTextCacheMiB);
     UISystem::setDefaultFont(game.uiDefaultFont);
+    Screen::setKeyboardAvoidance(game.uiKeyboardAvoidance);
     if (game.canvasScaler != CanvasScalerSettings()) Engine::setDefaultCanvasScaler(game.canvasScaler);
     Engine::setTextureStrategy(game.textureStrategy);
     Engine::setAtmosphereQualityDefaults(game.atmosphereQuality[0], game.atmosphereQuality[1], game.atmosphereQuality[2]);

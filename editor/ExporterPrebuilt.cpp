@@ -776,6 +776,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     if (cancelled()) return false;
     if (!planAssetStripping()) return false;
     warnAssetNameSpelling();
+    warnKeyboardCoversFields();
     warnIosAudioSession();
     if (cancelled()) return false;
     if (!copyLua()) return false;

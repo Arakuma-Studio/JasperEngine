@@ -16,6 +16,7 @@
 #include "asset/FileOpsTestProject.h"
 #include "component/ButtonComponent.h"
 #include "component/ImageComponent.h"
+#include "component/InputFieldComponent.h"
 #include "component/LayoutGroupComponent.h"
 #include "component/RectTransformComponent.h"
 #include "component/SafeAreaComponent.h"
@@ -24,6 +25,7 @@
 #include "component/UIDocumentComponent.h"
 #include "project/ProjectSettings.h"
 #include "subsystem/UISystem.h"
+#include "support/ExporterTestAccess.h"
 #include "tilemap/LevelCheck.h"
 #include "util/ScreenShapes.h"
 
@@ -31,6 +33,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -258,6 +261,64 @@ TEST_F(ScreenShapes, TheSceneCheckAndTheExportNameTheElement) {
               "Scene \"Hud\": 1 element is outside the screen at 20:9 (\"Play\"); 1 element is under a phone's camera cutout or rounded corners at "
               "20:9 (\"Corner\"). Open it and run Window > General > Scene Check to see each one");
     EXPECT_EQ(screenshapes::summary(*hud, {}), "");
+}
+
+// A 20:9 phone lying shows 576 of the 720 units, its keyboard covers them from about 265 down
+TEST_F(ScreenShapes, APhonesKeyboardCoversALowTextField) {
+    button("Send", size(200, 80, AnchorPreset::BOTTOM_LEFT));
+    hud->scene->addComponent<InputFieldComponent>(element("Name", size(300, 40), Vector3(100, 100, 0)), {});
+    settle();
+    EXPECT_EQ(screenshapes::fieldUnderKeyboard(project.get(), hud), "") << "the keyboard covers a button and no field";
+    const Entity chat = element("Chat", size(300, 40, AnchorPreset::BOTTOM_LEFT));
+    hud->scene->addComponent<InputFieldComponent>(chat, {});
+    settle();
+    EXPECT_EQ(screenshapes::fieldUnderKeyboard(project.get(), hud), "\"Chat\" in scene \"Hud\"");
+    hud->scene->setEntityActive(chat, false);
+    EXPECT_EQ(screenshapes::fieldUnderKeyboard(project.get(), hud), "") << "not shown";
+}
+
+// An old project's first phone build names the field; a choice, either one, ends the message
+TEST_F(ScreenShapes, APhonesBuildTellsOfACoveredFieldUntilTheProjectChooses) {
+    jasperengine::test::TestSystem::get().setAssetPath(abs("assets").string());
+    std::filesystem::create_directories(abs("assets/ui"));
+    const auto page = [&](const std::string& name, const std::string& fields) {
+        std::ofstream(abs("assets/ui/" + name + ".html"), std::ios::binary)
+            << "<!DOCTYPE html><html><head><style>input { position: absolute; left: 100px; width: 300px; height: 40px; }"
+               "#top { top: 60px; } #low { bottom: 20px; }</style></head><body>" << fields << "</body></html>";
+        const Entity entity = hud->scene->createUserEntity();
+        hud->scene->setEntityName(entity, name);
+        hud->scene->addComponent<Transform>(entity, {});
+        UIDocumentComponent document;
+        document.filename = "ui/" + name + ".html";
+        hud->scene->addComponent<UIDocumentComponent>(entity, document);
+        hud->entities.push_back(entity);
+    };
+    page("Menu", "<input type=\"text\" id=\"top\"><input type=\"range\" id=\"low\">");
+    hud->inBuild = true;
+    project->settings().setUIKeyboardAvoidance(std::nullopt);
+    const auto warnings = [&](BuildPlatform platform) { return ExporterTestAccess::keyboardWarnings(project.get(), platform); };
+    EXPECT_TRUE(warnings(BuildPlatform::Android).empty()) << "a slider opens no keyboard, and the text field is above it";
+
+    // a page that is not there or breaks off is passed over, and a page's script does not run
+    page("Broken", "<input type=\"text\" id=\"");
+    page("Gone", "<input type=\"text\" id=\"low\">");
+    std::filesystem::remove(abs("assets/ui/Gone.html"));
+    page("Login", "<input type=\"password\" id=\"low\"><script type=\"text/lua\">document:getElementById('low'):remove()</script>");
+    hud->isModified = false;
+    const std::string saved = YAML::Dump(Stream::encodeSceneProject(project.get(), hud));
+    for (const BuildPlatform platform : {BuildPlatform::Android, BuildPlatform::IOS}) {
+        const std::vector<BuildWarning> told = warnings(platform);
+        ASSERT_EQ(told.size(), 1u);
+        EXPECT_EQ(told[0].code, "W-KEYBOARD-COVERS-FIELDS");
+        EXPECT_NE(told[0].message.find("#low of \"Login\" in scene \"Hud\""), std::string::npos) << told[0].message;
+    }
+    EXPECT_FALSE(hud->isModified);
+    EXPECT_EQ(YAML::Dump(Stream::encodeSceneProject(project.get(), hud)), saved);
+    EXPECT_TRUE(warnings(BuildPlatform::Linux).empty());
+    for (const bool choice : {false, true}) {
+        project->settings().setUIKeyboardAvoidance(choice);
+        EXPECT_TRUE(warnings(BuildPlatform::Android).empty());
+    }
 }
 
 // Every export runs it on every scene

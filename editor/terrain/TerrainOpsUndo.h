@@ -46,6 +46,10 @@ namespace jasperengine::editor {
     bool keepTerrainMadeMap(Project* project, SceneProject* scene, Entity entity, const TerrainMadeMap& made,
                             const terraincore::TerrainMapStore& edited, const std::string& stepName, std::string& error);
 
+    // A Terrain World's map is its tiles' sections: making a missing one writes nothing, so the edit's tile
+    // delta holds all of the edit, and its undo leaves a map no tile has. store: the World's. False with error
+    bool ensureTerrainWorldMap(terraincore::TerrainMapStore& store, terraincore::MapId map, std::string& error);
+
     // The list as a dry run: what it would change, the maps it would make and remove
     terraincore::TerrainOpResult previewTerrainOps(Project* project, SceneProject* scene, Entity entity, const std::vector<terraincore::Op>& ops,
                                                const terraincore::OpOptions& options);
@@ -57,6 +61,11 @@ namespace jasperengine::editor {
                                  const terraincore::OpOptions& options, const terraincore::TerrainOpResult& preview, const std::string& stepName,
                                  terraincore::TerrainOpResult& reported, std::string& error);
 
+    // R69: whether the list runs as a job on a copy of the maps: one that visits many texels. Never on a Terrain
+    // World: its maps span every place a tile could be, so a copy is mostly tiles it does not have, in a frame
+    // that is not the World's. applyTerrainOpsWithUndo edits its tiles, and OpOptions::worldEditBytes bounds that
+    bool terrainOpsNeedJob(SceneProject* scene, Entity entity, const std::vector<terraincore::Op>& ops);
+
     // R69: a copy of a terrain's maps a job edits off the main thread, with the hash of each map
     // when it was taken (the commit refuses when the terrain changed meanwhile). The overlay over
     // the copy holds the job's changes.
@@ -65,6 +74,7 @@ namespace jasperengine::editor {
         std::unique_ptr<terraincore::OverlayMapStore> overlay;
         std::vector<std::pair<terraincore::MapId, uint64_t>> hashes;
     };
+    // Null for a Terrain World
     std::shared_ptr<TerrainOpsSnapshot> snapshotTerrainMaps(Project* project, SceneProject* scene, Entity entity);
 
     // The job's changes as the same undo steps applyTerrainOpsWithUndo makes; false with error

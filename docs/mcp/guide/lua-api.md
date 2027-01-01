@@ -332,6 +332,7 @@ Engine events (names valid for `RegisterEngineEvent`; handler arguments in order
 | `onBack` | `source` | Back that no menu document took ([html-ui.md](html-ui.md) "Back and menus"); one subscriber takes it. The engine never calls a script's `onBack` by name: the game's one handler subscribes through `Engine.onBack` and calls what it routes to |
 | `onVisibilityChanged` | `visible` | the window was hidden or shown again (minimized, unmapped, fully covered on macOS; a hidden web page): a hidden desktop game updates without drawing ([platform-services.md](platform-services.md)) |
 | `onOrientationChanged` | `orientation` (`ScreenOrientation`) | the interface rotated, after `onCanvasChanged` |
+| `onKeyboardAreaChanged` | none | `Screen.keyboardArea` changed: the on-screen keyboard opened, closed or changed its height |
 | `onSafeAreaChanged` | none | `Screen.safeArea` changed (rotation, platform insets, `Screen.setExtraInsets`), after `onCanvasChanged` / `onOrientationChanged` |
 | `onLowMemory` | none | the system is short of memory (Android, iOS); `Device.onLowMemory` follows at the next frame, after the engine cleared its caches |
 | `onUserDataChanged` | none | web only: another browser tab of the game stored files under `data://` and this tab has loaded them; read a save again before writing over it |
@@ -1154,6 +1155,8 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | `Screen.extraInsets` | ro `EdgeInsets` | canvas units |
 | `Screen.setExtraInsets(l, t, r, b [, unit])` | fn | space kept free (a banner): `unit` `"canvas"` (default) or `"pixels"`; persists across scene loads |
 | `Screen.clearExtraInsets()` | fn | |
+| `Screen.keyboardArea` | ro `Rect` | what the on-screen keyboard covers, canvas units; all 0 when none is open |
+| `Screen.keyboardAvoidance` | rw | bool: the image moves up while the keyboard covers the focused text field (jasper://docs/safe-area) |
 
 Safe areas: the Safe Area component, HTML `env(safe-area-inset-*)`, editor device simulation:
 jasper://docs/safe-area.

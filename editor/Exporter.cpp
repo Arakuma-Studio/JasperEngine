@@ -3402,6 +3402,20 @@ void editor::Exporter::warnScreenShapes() {
     }
 }
 
+void editor::Exporter::warnKeyboardCoversFields() {
+    const bool phone = config.mode == ExportMode::Player && (config.platform == BuildPlatform::Android || config.platform == BuildPlatform::IOS);
+    if (!phone || project->settings().isUIKeyboardAvoidanceSet()) return;
+    for (SceneProject& sceneProject : project->getScenes()) {
+        if (!sceneProject.scene || !sceneProject.inBuild || !shipsScene(sceneProject.id)) continue;
+        const std::string field = screenshapes::fieldUnderKeyboard(project, &sceneProject);
+        if (field.empty()) continue;
+        warn("W-KEYBOARD-COVERS-FIELDS", "a phone's on-screen keyboard covers a text field while the player types (" + field +
+             "). Project Settings > UI > Keyboard Avoidance moves the image above it. It is new, on in new projects and off in this one, "
+             "which plays as before; turn it on, or off to keep it so without this message");
+        return;
+    }
+}
+
 bool editor::Exporter::loadAndCookAllScenes() {
     setProgress("Cooking scenes...", 0.1f);
     holdForTest();
@@ -3551,6 +3565,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             // the UI on other screens than the canvas's shape; after the cook, which reads the layouts it
             // tries and puts back
             if (imported) warnScreenShapes();
+            if (imported) warnKeyboardCoversFields();
             // the C++ scripts the build compiles (scene_scripts.cpp)
             buildCppScripts = project->scripts().getBuildCppScripts();
 
@@ -3664,6 +3679,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             switchedOffContent.clear();
             voxelKeptGenerators.clear();
             voxelTerrainBases.clear();
+            terrainLayers.reset();
             tileRulesShipped.clear();
             tileRulesKnown = false;
             if (imported) {
@@ -3673,8 +3689,8 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 for (const std::string& problem : shipped.alwaysIncludeProblems) warn("W-ALWAYS-INCLUDE-MODULE", problem);
                 // S34 reads what a Build Profile ships: its scenes, and the scripts and documents it
                 // keeps; and the content of the bundles a build ships, their prefabs among it
+                std::set<std::string> leftOutScenes;
                 if (buildProfile || bundleCook) {
-                    std::set<std::string> leftOutScenes;
                     for (const SceneProject& scene : scenes)
                         if (!shipsScene(scene.id)) leftOutScenes.insert("scene " + scene.name);
                     if (bundleCook) {
@@ -3685,6 +3701,21 @@ bool editor::Exporter::loadAndCookAllScenes() {
                                 leftOutScenes.insert(content.label);
                         }
                     }
+                }
+                if (project->settings().isCompressTerrainLayers()) {
+                    terrainLayers = std::make_shared<TerrainLayerArrays>();
+                    for (const ModuleContent& content : shipped.contents) {
+                        const bool ships = !leftOutScenes.count(content.label);
+                        // another bundle of the game may read a map this one ships: its terrains count too
+                        if (ships || bundleCook) terrainLayers->collect(content, ships);
+                    }
+                    // a scene never saved ships as the editor has it, and the scan leaves it out
+                    for (const SceneProject& scene : scenes) {
+                        if (scene.filepath.empty() && scene.scene && scene.inBuild && shipsScene(scene.id))
+                            terrainLayers->collect({"scene " + scene.name, scene.scene, scene.entities}, true);
+                    }
+                }
+                if (buildProfile || bundleCook) {
                     auto outsideBundles = [this](const std::string& path) {
                         return bundleCook && !bundleCook->files.count(FileUtils::pathToGenericUtf8(FileUtils::pathFromUtf8(path).lexically_normal()));
                     };
@@ -4605,6 +4636,16 @@ bool editor::Exporter::gatherSpriteAtlases(const std::vector<std::string>& platf
     return true;
 }
 
+void editor::Exporter::noteUncompressedTerrains(const std::vector<std::string>& terrains) {
+    if (terrains.empty()) return;
+    constexpr size_t kNamed = 5;
+    std::string names;
+    for (size_t i = 0; i < terrains.size() && i < kNamed; i++) names += (i ? "; " : "") + terrains[i];
+    if (terrains.size() > kNamed) names += "; +" + std::to_string(terrains.size() - kNamed) + " more";
+    note("Compress Terrain Layers has no effect on " + std::to_string(terrains.size()) + " terrain(s), whose layer maps ship uncompressed: " + names +
+         ". It compresses a terrain with 3, 6, 9 or 12 layers that each have a color map");
+}
+
 bool editor::Exporter::cookTextures() {
     if (!gatherImportedAssets()) return false;
     setProgress("Cooking textures...", 0.33f);
@@ -4625,12 +4666,18 @@ bool editor::Exporter::cookTextures() {
     std::string gatherError;
     std::promise<bool> gathered;
     auto gatheredFuture = gathered.get_future();
-    std::set<std::string> droppedTerrainSources;
-    editor::getEditorHost().enqueueMainThreadTask([this, &inputs, &gatherError, &gathered, &droppedTerrainSources]() {
+    std::set<std::string> scriptTerrainSources;
+    editor::getEditorHost().enqueueMainThreadTask([this, &inputs, &gatherError, &gathered, &scriptTerrainSources]() {
         project->getAssetIndex().waitUntilReady();
         collectFontOnlySources();
-        gathered.set_value(TextureExport::gather(*project, inputs, gatherError) &&
-                           gatherTerrainSliceInputs(*project, inputs, droppedTerrainSources, gatherError));
+        if (terrainLayers) {
+            // a prefab the build leaves out needs neither slices nor its maps
+            std::erase_if(terrainLayers->arrays, [this](const TerrainLayerArray& array) {
+                return !bundleCook && array.content.rfind("prefab ", 0) == 0 && !strippingPlan.leftOutReason(array.content.substr(7)).empty();
+            });
+            scriptTerrainSources = terrainSourcesOfScripts(*project, *terrainLayers);
+        }
+        gathered.set_value(TextureExport::gather(*project, inputs, gatherError));
     });
     if (!gatheredFuture.get()) {
         setError("Texture import settings: " + gatherError);
@@ -4647,6 +4694,18 @@ bool editor::Exporter::cookTextures() {
     for (auto it = inputs.begin(); it != inputs.end();) {
         if (!strippingPlan.leftOutReason(it->second.projectRelative).empty()) it = inputs.erase(it);
         else ++it;
+    }
+    // T3 R16: the slices of the shipped terrains' layers. After what the build leaves out, which knows the
+    // project's files and not these
+    TerrainSliceCook terrainSlices;
+    if (terrainLayers) {
+        if (!gatherTerrainSliceInputs(*project, *terrainLayers, scriptTerrainSources, inputs, terrainSlices, gatherError)) {
+            setError("Terrain layers: " + gatherError);
+            return false;
+        }
+        // a source they replace is not cooked beside them
+        for (const auto& [source, slices] : terrainSlices.replacements) inputs.erase(source);
+        noteUncompressedTerrains(terrainSlices.uncooked);
     }
     // S45: the export family's atlases cook under their je-imported/ path (R16: lossless pages as
     // S14 quality none, RGBA8 + Zstandard; the others as the project's sprites); a packed texture
@@ -4756,8 +4815,8 @@ bool editor::Exporter::cookTextures() {
         if (!text.empty()) note(text);
     }
     cookedTextureSources = result.cookedSources;
-    // T3 R16: the layer sources the array slices replace
-    cookedTextureSources.insert(droppedTerrainSources.begin(), droppedTerrainSources.end());
+    // the slices are no files of the project: copyAssets() leaves out a layer's source only when all of them ship
+    cookedTextureSources.merge(replacedTerrainSources(terrainSlices, result.cookedSources));
     return true;
 }
 

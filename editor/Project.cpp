@@ -8092,6 +8092,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().settings().setPixelsPerUnit(ProjectSettings::defaultPixelsPerUnit);
     facade().settings().setBitmapTextCacheMiB(0);
     facade().settings().setUIDefaultFont("");
+    uiKeyboardAvoidance.reset();
     facade().settings().setHtmlUiRenderSettings(HtmlUiRenderSettings());
     facade().settings().setDrawSubmissionSettings(DrawSubmissionSettings());
     facade().settings().setTransitionDefaults(jasperengine::pixelart::TransitionDefaults());
@@ -9044,6 +9045,8 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
             // and its scenes sweep fast bodies against chains and against each other (owner decision
             // 2026-12-05): every scene it makes, the first one below included
             facade().settings().setPhysics2DNewSceneSettings({true, true});
+            // ... and moves the image so the on-screen keyboard does not cover the field being typed in
+            facade().settings().setUIKeyboardAvoidance(true);
             // ... and places a model of many clips without an Animation entity per clip (S77 R38)
             modelSettings.animationEntities = AnimationEntitiesMode::Auto;
             // ... and keeps the node hierarchy of the models placed in it (S94 F44)
@@ -14176,6 +14179,7 @@ void editor::Project::Impl::runPlayStartup(const std::shared_ptr<PlaySession>& s
                 Engine::setMaxDeltatime(static_cast<float>(maximumDeltaTime));
                 Engine::setSmoothStartFrames(smoothStartFrames);
                 Engine::setCallTouchInMouseEvent(simulateTouchFromMouse);
+                Screen::setKeyboardAvoidance(uiKeyboardAvoidance.value_or(false));
                 Input::dragThreshold = dragThreshold.value_or(0.0f);
                 // Visual Effects > Reduce Flashing, as a game's start sets it (VFX R35)
                 VisualEffect::setReduceFlashing(vfxReduceFlashing);

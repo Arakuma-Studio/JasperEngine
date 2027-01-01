@@ -75,6 +75,13 @@ namespace jasperengine::editor {
     // screen = false: the outline only (Device Overlay off, Safe Area on)
     void rasterizeDeviceOverlay(uint8_t* rgba, int w, int h, const DeviceProfile& profile, ScreenOrientation orientation,
                                 bool safeAreaOutline, const Rect* safeRect = nullptr, bool screen = true);
+    // The on-screen keyboard's height in an orientation, as a share of the screen's (an iPhone's: 0.4
+    // upright, 0.54 on its side)
+    float profileKeyboardHeight(ScreenOrientation orientation);
+    // Keyboard Avoidance over a game image: it goes `shift` rows up, and the keyboard covers the rows from
+    // keyboardTop down. RGBA rows top first (MCP screenshots); the Game view draws the same with ImGui
+    void rasterizeKeyboard(uint8_t* rgba, int w, int h, int shift, int keyboardTop);
+    void drawKeyboard(ImDrawList* drawList, ImVec2 min, ImVec2 max);
     // The same over the Game view's image (ImGui)
     void drawDeviceOverlay(ImDrawList* drawList, ImVec2 min, ImVec2 max, const DeviceProfile& profile, ScreenOrientation orientation,
                            bool safeAreaOutline, const Rect* safeRect = nullptr, bool screen = true);

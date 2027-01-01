@@ -228,6 +228,9 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   draws it pixelated (S41 AC13), that `Screen.uiScale` and `Screen.dpi` count the canvas's own pixels with
   and without the component, and that a Constant Physical Size element keeps its size in CSS pixels;
   `GATE=pixel-perfect-ratio-1` checks the same size at a ratio of 1.
+- `GATE=pixel-perfect-keyboard` and `GATE=pixel-perfect-keyboard-ratio-1` run that build at a device
+  scale factor of 3 and 1 with a simulated on-screen keyboard: `Screen.keyboardArea` covers the same
+  share of the canvas in both, with the Pixel Perfect Camera and once it is off.
 
 ### Compiled and prebuilt game builds (MCP, `JASPER_SLOW_BUILD=1`)
 
@@ -1618,6 +1621,12 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   they meet in the middle and each finds the rest there. The editor job is unchanged and still builds
   everything. No job needs the second one and `Check` does not know it: late, failed or cancelled, it only
   leaves the editor job as slow as it was.
+- **A lost graphics device on Windows** (`tools/ci/device_loss.py`, the editor job's last step): the
+  Direct3D 11 game its Compile build made runs with a `d3d11.dll` beside it (`tools/ci/d3d11/`) whose
+  device answers from a given frame on as one that Windows removed, for that game alone, as a driver
+  restart removes it for every program.
+  It must go on with the same picture, without counting the time it had no device, and give up at the 4th
+  loss within a minute. Its frames are drawn offscreen: a window's swapchain is checked by hand.
 - **macOS in the merge queue** builds and tests for any change the macOS build compiles or links
   (`tools/ci/plan_lanes.py` `macos_inputs`), and the lane's reason names the first such path:
   - `MACOS_PATHS`, what an Apple build alone reads: `APPLE_INPUTS`, Objective-C sources (`*.mm`, `*.m`),
