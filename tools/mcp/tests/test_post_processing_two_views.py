@@ -185,12 +185,15 @@ async def test_a_hidden_game_view_keeps_no_shadow_maps(ed: Editor):
             await ed.call("wait", frames=2)
         ed.fail(f"{what}: {maps}")
 
-    await ed.call("focus_window", window="scene")
     await ed.call("focus_window", window="game")
-    await until(1, "the Game view beside the Scene view has shadow maps of its own")
+    await until(1, "the Game view has shadow maps of its own")
     before = await ed.screenshot("game")
+    # the Console is docked below: the Game view stays in sight
     await ed.call("focus_window", window="console")
-    await until(0, "behind the Console the Game view has none")
+    await ed.call("wait", frames=10)
+    await until(1, "in sight it keeps them")
+    await ed.call("focus_window", window="scene")
+    await until(0, "behind the Scene view's tab it has none")
     await ed.call("focus_window", window="game")
     await until(1, "shown again, it has them again")
     after = await ed.screenshot("game")
