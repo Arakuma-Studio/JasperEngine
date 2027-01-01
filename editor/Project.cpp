@@ -6346,6 +6346,8 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
             });
         }
 
+        if (loadSceneData) impl->notices.raise(*this, "character-interpolation-none");
+
         // The path answers again, so it is no longer one the project only knows by
         // name. Reordering invalidates targetScene, which must not be used after.
         const fs::path loadedPath = targetScene->filepath;
@@ -9627,6 +9629,7 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         impl->projectLoadReport = std::move(projectReport);
         logLoadReport(impl->projectLoadReport);
         impl->notices.load(*this, projectDocument.migration.versionRead, projectNode);
+        impl->notices.raise(*this, "character-interpolation-none");
         setUnresolvedSceneStates(workspace.statesForUnresolvedScenes(this));
 
         // unlike the other settings it applies while editing too, textures are shared with Play

@@ -390,6 +390,9 @@ namespace jasperengine{
         static TextureRender blueNoise;
         static TextureRender empty3D;
         static bool forceLowPrecision;
+        // the 8-bit targets are named in the log once
+        static bool lowPrecisionLogged;
+        static void logLowPrecision();
 
         // the frame's per-pass data: the packed depth of the pass (the volumetric composite's
         // full-resolution depth) and the reduced depth level the fog marched against

@@ -701,3 +701,7 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 - **R48:** on Android the profiler and `--log-level` never saw the launch options, so nothing was captured there. A
   Development Build hands them over now.
 - **R53:** those three and the arguments file are runtime code, in Development players only.
+- **R49:** the audit measures Play with an Android device of each tier simulated, not the stopped scene, which draws
+  the desktop's variants. The table's part of `docs/perf/shader-cost.md` is generated (`tools/perf/shader_cost.py`).
+- **R50:** `mediump` in Lit and particles gets no issue: it gains nothing worth a change (the document has the
+  numbers).

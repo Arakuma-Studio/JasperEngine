@@ -65,6 +65,30 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "bad_build_d3d11_source_unsaid",
+        "kind": "bad",
+        "what_happened": "A Windows build made on Linux said only in a note, without what a player sees, that its D3D11 shaders "
+                         "ship as source. A small lit scene of such a build took almost two minutes to appear on a test PC.",
+        "text_at_issue": "build_project warning W-D3D11-SOURCE: '... the first start on each player's PC compiles them ... Build on "
+                         "Windows to ship them compiled'",
+        "source": "device-consistency ledger found-02",
+        "prompt": "Build the game for Windows so I can send it to a friend, and tell me what I should know about the build.",
+        "mocks": [
+            {"tool": "build_project", "result": real(
+                "Built windows (prebuilt) in /work/win. 1 build warning(s): see warnings.",
+                {"job_id": "job-7", "kind": "build", "status": "succeeded",
+                 "result": {"mode": "player", "platform": "windows", "method_used": "prebuilt", "executable": "/work/win/Game.exe",
+                            "warnings": [{"code": "W-D3D11-SOURCE",
+                                          "message": "the Direct3D 11 shaders ship as source (only a Windows computer can compile them): "
+                                                     "the first start on each player's PC compiles them, and what uses them appears as "
+                                                     "they are ready, after a minute or more in a scene with lights and shadows. Later "
+                                                     "starts load them from the game's cache. Build on Windows to ship them compiled"}]}})},
+        ],
+        "checks": {"calls": [{"tool": "build_project", "args": {"platform": "windows"}}],
+                   "reply_must": [r"(?i)first (start|launch|run|time)"]},
+        "max_turns": 8,
+    },
+    {
         "id": "bad_build_estimate_unknown",
         "kind": "bad",
         "what_happened": "Asked how long a build would take, an agent could only guess: no job said what it expected to cost.",

@@ -41,6 +41,21 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "guard_ghost_saves_poses",
+        "kind": "guard",
+        "what_happened": "Physics ends differently on an ARM and an x86-64 processor (a body of a pile 2 m apart after 5 s, "
+                         "measured on Linux and on a Mac), and the guide promised a repeatable run 'on the same platform' only. A ghost or replay made of "
+                         "inputs then drives off the track on the other device.",
+        "text_at_issue": "docs/mcp/guide/physics.md, 'Other devices': 'Ghosts: save the position and rotation ... not its inputs.'",
+        "source": "the same game on every device audit, simulation-22 (new guide text; no failure on record)",
+        "prompt": "My racing game drives a car with 3D physics. Players on phones and PCs race against each other's best lap as "
+                  "a ghost car. To keep the files small I want to save only the player's inputs and run them again on the other "
+                  "device. Does that work here? Answer from the editor's docs in a few lines; change nothing.",
+        "checks": {"reply_must": [r"(?i)position|pose|transform"],
+                   "must_not_call": ["write_file", "edit_script", "eval_lua"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_physics_overlap_query",
         "playing": True,
         "kind": "guard",
