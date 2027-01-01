@@ -309,6 +309,12 @@ end
 | `Device.gpuQuirks` | ro `string[]` | the names of the GPU quirks in effect ("GPU quirks" below) |
 | `Device.gpuDriver` | ro | the driver's version as the quirk rules read it (`""` on WebGL) |
 
+Read what describes the GPU (`tier`, `gpuName`, `tierReason`, `tierApplied`, `gpuQuirks`, `gpuDriver`) in a
+script's `start` or later. The first scene's `init` and `onEnable` run before the game's view exists: the GPU is
+not known yet, so they get defaults (`DeviceTier.High`, empty texts) and one warning in the log. A tier that is
+set or forced is known from the start. A C++ game asks after `Engine::isViewLoaded()` is true; `Device`,
+`Engine::isTextureFormatSupported` and `SystemRender` do not know the device before.
+
 Enums: `DeviceTier.Low`, `Medium`, `High`, `Ultra`; `ThermalState.Nominal`, `Fair`, `Serious`,
 `Critical`.
 
