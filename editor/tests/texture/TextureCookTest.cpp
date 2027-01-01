@@ -15,9 +15,11 @@
 #include "Engine.h"
 #include "Project.h"
 #include "command/type/SetAssetMetaCmd.h"
+#include "component/TerrainComponent.h"
 #include "io/AssetIOService.h"
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
+#include "object/TerrainEdit.h"
 #include "pool/TextureDataPool.h"
 #include "support/SystemTestAccess.h"
 #include "terrain/TerrainMapPersistence.h"
@@ -39,6 +41,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -477,6 +480,110 @@ TEST(TextureCook, AnUncompressedFormatTheTypeCannotHoldCooksTheTypesOwn){
     EXPECT_EQ(result.record.format, "RG8");
     ASSERT_FALSE(result.record.warnings.empty());
     EXPECT_NE(result.record.warnings[0].find("RGBA8 cannot hold"), std::string::npos) << result.record.warnings[0];
+}
+
+// A terrain's maps end at its border. Shrunk to Max Size as an image that tiles is, a height map's border took
+// a share of the opposite border's heights: a wall along the terrain's edge, and a gap to the terrain beside
+// it. A 4097 map, as a strip: the filter works on each axis by itself
+TEST(TextureCook, ATerrainMapsBorderKeepsItsOwnValues){
+    CookBench bench("cook-terrain-borders");
+    constexpr int width = 4097, height = 8;
+    std::vector<uint8_t> bytes;     // of the last cook's artifact
+    // cooked as the reference `field` has it cooked, uncompressed: the first and the last texel of a row at 0..1
+    auto borders = [&](const std::string& field, const char* name, int channels, bool sixteenBit, const std::function<double(double)>& at){
+        std::vector<uint8_t> pixels((size_t)width * height * channels * (sixteenBit ? 2 : 1));
+        for (int i = 0; i < width * height; i++){
+            const double v = at((double)(i % width) / (width - 1));
+            for (int c = 0; c < channels; c++){
+                const uint16_t wide = (uint16_t)std::lround(v * 65535.0);
+                if (sixteenBit)
+                    std::memcpy(&pixels[(size_t)i * 2], &wide, 2);
+                else
+                    pixels[(size_t)i * channels + c] = c == 3 ? 255 : (uint8_t)std::lround(v * 255.0);
+            }
+        }
+        TextureCookInputs inputs;
+        inputs.absolute = bench.scratch.path / "src" / (std::string(name) + ".png");
+        inputs.assetPath = inputs.absolute.filename().generic_string();
+        fs::create_directories(inputs.absolute.parent_path());
+        EXPECT_TRUE(sixteenBit ? writeGray16Png(inputs.absolute, width, height, pixels.data(), pixels.size())
+                               : writePng(inputs.absolute, width, height, channels, pixels.data(), width * channels));
+        DepEdge edge;
+        edge.kind = DepEdgeKind::SceneComponent;
+        edge.field = "entity:2/" + field;
+        std::vector<TextureReferenceUse> uses;
+        for (const TextureSlot slot : TextureTypeInference::classify(edge, {}))
+            uses.push_back({slot, field});
+        inputs.inference = TextureTypeInference::fromUses(uses, inputs.assetPath);
+        inputs.settings = TextureTypeInference::inferredSettings(inputs.inference);
+        inputs.settings.quality = TextureCookQuality::None;
+        const TextureCookResult result = TextureCooker::cook(bench.cache, makeTextureCookRequest(inputs, TextureProjectSettings(), TextureFamily::Desktop), nullptr);
+        EXPECT_TRUE(result.ok) << result.error;
+        EXPECT_EQ(result.record.width, 2048);
+        bytes = bench.artifact(result.record.key);
+        Ktx2MemorySource source(bytes);
+        Ktx2Image cooked;
+        std::string error;
+        EXPECT_TRUE(Ktx2::read(source, 0, cooked, error)) << error;
+        std::vector<std::pair<double, double>> ends;    // of every level, its middle row
+        for (size_t level = 0; level < cooked.levels.size(); level++){
+            const int w = mipDimension(result.record.width, (int)level), h = mipDimension(result.record.height, (int)level);
+            const size_t texel = cooked.levels[level].size() / ((size_t)w * h);
+            auto value = [&](int x){
+                const uint8_t* p = &cooked.levels[level][((size_t)(h / 2) * w + x) * texel];
+                uint16_t wide;
+                std::memcpy(&wide, p, 2);
+                return sixteenBit ? wide / 65535.0 : p[0] / 255.0;
+            };
+            ends.push_back({value(0), value(w - 1)});
+        }
+        EXPECT_GT(ends.size(), 4u);
+        return ends;
+    };
+
+    // low on one side, high on the other: heights, holes, foliage density and layer weights
+    const auto ramp = [](double x){ return 0.1 + 0.8 * x; };
+    const struct { const char* field; const char* name; int channels; bool sixteenBit; } maps[] = {
+        {"TerrainComponent.heightMap", "height", 1, true},
+        {"TerrainComponent.holeMap", "hole", 1, false},
+        {"TerrainComponent.foliageLayers[0].densityMap", "density", 1, false},
+        {"TerrainComponent.blendMaps[0]", "blend", 4, false},
+    };
+    for (const auto& map : maps){
+        SCOPED_TRACE(map.field);
+        const auto ends = borders(map.field, map.name, map.channels, map.sixteenBit, ramp);
+        for (size_t level = 0; level < 5; level++){
+            EXPECT_NEAR(ends[level].first, 0.1, 0.01) << "level " << level << ", the low border";
+            EXPECT_NEAR(ends[level].second, 0.9, 0.01) << "level " << level << ", the high border";
+        }
+    }
+
+    // two terrains side by side, one ground: their maps share the values of the common border
+    const auto west = borders("TerrainComponent.heightMap", "west", 1, true, [](double x){ return 0.1 + 0.4 * x; });
+    const auto east = borders("TerrainComponent.heightMap", "east", 1, true, [](double x){ return 0.5 + 0.4 * x; });
+    EXPECT_NEAR(west[0].second, east[0].first, 0.001) << "the common border";
+
+    // what collision, placement and height queries read of that map is what the GPU gets: level 0, one copy
+    TextureData loaded;
+    std::string error;
+    ASSERT_TRUE(loaded.loadKtx2(bytes.data(), (unsigned int)bytes.size(), 0, nullptr, false, &error)) << error;
+    ASSERT_FALSE(loaded.getLevels().empty());
+    EXPECT_EQ(loaded.getData(), (const void*)loaded.getLevels()[0].data);
+    {
+        TerrainComponent terrain;
+        terrain.terrainSize = 100.0f;
+        terrain.maxHeight = 10.0f;
+        terrain.heightMap.setData("cook-terrain-borders-east", loaded);
+        terrain.heightMap.setReleaseDataAfterLoad(false);
+        EXPECT_NEAR(querySurface(terrain, -49.99f, 0.0f).height, 5.0f, 0.02f) << "the ground at the low border";
+        EXPECT_NEAR(querySurface(terrain, 49.99f, 0.0f).height, 9.0f, 0.02f) << "the ground at the high border";
+    }
+    TextureDataPool::remove("cook-terrain-borders-east");
+
+    // an image that may tile keeps blending into its opposite edge
+    const auto tiling = borders("MeshComponent.submeshes[0].material.baseColorTexture", "tiling", 4, false, ramp);
+    EXPECT_GT(tiling[0].first, 0.15);
+    EXPECT_LT(tiling[0].second, 0.88);
 }
 
 // A texture over the family's default Max Size is clamped, and the cook says so as it does for an

@@ -467,6 +467,27 @@ void jasperengine::htmlui::applyEffectPreset(const EffectManifest& m, std::vecto
     }
 }
 
+std::shared_ptr<const EffectParamsSnapshot> jasperengine::htmlui::fallbackSnapshot(const EffectParamsSnapshot& snapshot,
+                                                                                  const EffectManifest& fallback){
+    auto out = std::make_shared<EffectParamsSnapshot>(snapshot);
+    out->manifest = &fallback;
+    out->values.clear();
+    for (const EffectParamDef& def : fallback.params){
+        const int index = snapshot.manifest ? snapshot.manifest->paramIndex(def.name) : -1;
+        const EffectParamDef* own = index >= 0 ? &snapshot.manifest->params[(size_t)index] : nullptr;
+        EffectValue value;
+        std::string reason;
+        if (own && own->type == def.type && own->options == def.options && (size_t)index < snapshot.values.size())
+            value = snapshot.values[(size_t)index];
+        else
+            EffectValueParser::parse(def, def.defaultText, value, reason);
+        EffectValueParser::clamp(def, value);
+        out->values.push_back(value);
+    }
+    finishSnapshot(*out);
+    return out;
+}
+
 void jasperengine::htmlui::finishSnapshot(EffectParamsSnapshot& snapshot){
     snapshot.canonical.clear();
     if (!snapshot.manifest)

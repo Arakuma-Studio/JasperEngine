@@ -305,6 +305,11 @@ Matrix4 worldMatrixOf(Scene* scene, Entity entity) {
     return transform ? transform->modelMatrix : Matrix4();
 }
 
+Entity parentOf(EntityRegistry* registry, Entity entity) {
+    const Transform* transform = registry ? registry->findComponent<Transform>(entity) : nullptr;
+    return transform ? transform->parent : NULL_ENTITY;
+}
+
 Vector3 localPositionOf(EntityRegistry* registry, Entity entity) {
     const Transform* transform = registry ? registry->findComponent<Transform>(entity) : nullptr;
     return transform ? transform->position : Vector3(0.0f, 0.0f, 0.0f);

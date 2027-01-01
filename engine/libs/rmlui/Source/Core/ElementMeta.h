@@ -30,6 +30,8 @@ struct ElementMeta {
 	// area, the viewport), relative to the offset parent's border box; set by the box that formats it
 	// (ContainerBox::ClosePositionedElements).
 	std::optional<Rectanglef> containing_block_override;
+	// While the element is detached: the context it was in (Context::GetSerial, fork FX-MOVED), 0 for none.
+	uint64_t last_context = 0;
 	// The pseudo-elements the element generates, by type: ::before, ::after, ::marker (phase 3, cascade: PseudoElements).
 	Element* pseudo_elements[3] = {nullptr, nullptr, nullptr};
 	// The line-clamp ellipsis the element draws as a block container (fork, phase 6, P6-L1; LineClampEllipsis.h).

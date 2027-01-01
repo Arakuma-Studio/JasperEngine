@@ -427,9 +427,11 @@ namespace jasperengine::editor{
         void refuseFilesSaveAllWritesOver();
         // Keep Mine: the next save writes over project.yaml as it is on disk now
         void keepProjectFile();
-        // Stores the game's save folder (ProjectSettings::getSaveFolderId) in project.yaml, that one value
-        // alone: a build writes none of the project's unsaved changes. False: the file stays as it was (said in the log)
-        bool storeSaveFolderId(const std::string& id, bool fromName);
+        // Stores the game's save folder (ProjectSettings::getSaveFolderId), when it has none yet, and that a compiled
+        // build was made (isCompiledGameBuilt) in project.yaml, in one write and nothing else: a build writes none of
+        // the project's unsaved changes, and one that has nothing new to say not at all. True: the folder is stored now;
+        // a file that cannot be written stays as it was (said in the log) and fails no build
+        bool storeSaveFolder(const std::string& id, bool fromName, bool compiled);
         // Per-user editor state (.jasperengine/user/workspace.yaml), never project.yaml
         bool saveWorkspaceFile();
         // The next load opens the project without the scenes its workspace had open (the

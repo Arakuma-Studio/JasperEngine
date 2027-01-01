@@ -19,6 +19,7 @@
 #include "Project.h"
 #include "Scene.h"
 #include "Stream.h"
+#include "Workspace.h"
 #include "audio/AudioMeter.h"
 #include "audio/AudioMixer.h"
 #include "audio/AudioMixerDocument.h"
@@ -35,6 +36,7 @@
 #include "Engine.h"
 #include "player/PlayerConfig.h"
 #include "pool/SoundPool.h"
+#include "project/ProjectSettings.h"
 #include "reflect/Reflect.h"
 #include "subsystem/ActionSystem.h"
 #include "subsystem/AudioSystem.h"
@@ -1360,7 +1362,7 @@ TEST_F(AudioSourceTest, ClockedVoicesStartAsFarApartAsTheFramesThatPlayedThem) {
 
 // ---- B11: a game's global volume ends with its Play ---------------------------------------------
 
-TEST_F(AudioSourceTest, PlayStartAndStopRestoreTheGlobalVolume) {
+TEST_F(AudioSourceTest, PlayStartAndStopRestoreWhatAScriptSet) {
     AudioSource sound = source();
     sound.play();
     step(0.02);
@@ -1372,6 +1374,16 @@ TEST_F(AudioSourceTest, PlayStartAndStopRestoreTheGlobalVolume) {
         EXPECT_FLOAT_EQ(AudioSystem::getGlobalVolume(), 1.0f) << (starting ? "Play start" : "Play stop");
         EXPECT_FLOAT_EQ(soloud().getGlobalVolume(), 1.0f);
     }
+    // AudioSystem.otherApps goes back to the project's choice
+    AudioSettings audio = project.settings().getAudioSettings();
+    audio.otherApps = "lower_others";
+    project.settings().setAudioSettings(audio);
+    for (bool starting : {false, true}) {
+        AudioSystem::setOtherApps(AudioOtherApps::TakeOver);
+        project.resetPlayAudio(starting);
+        EXPECT_EQ(AudioSystem::getOtherApps(), AudioOtherApps::LowerOthers) << (starting ? "Play start" : "Play stop");
+    }
+    project.settings().setAudioSettings(AudioSettings());
 }
 
 // ---- B13: an exported game keeps a saved Paused state --------------------------------------------
@@ -1889,6 +1901,22 @@ TEST(NewProjectAudioTest, TheMixerIsTheSpecsAndATemplatesAudioNodeIsLeftAlone) {
     EXPECT_FALSE(fs::exists(dir / "assets" / "audio"));
     EXPECT_EQ(YAML::LoadFile((dir / "project.yaml").string())["audio"]["maxVoices"].as<int>(), 12);
     fs::remove_all(dir);
+}
+
+TEST(NewProjectAudioTest, OtherAppsIsStoredAndAnOldProjectHasNone) {
+    Project project;
+    EXPECT_FALSE(Stream::encodeProject(&project)["audio"]["otherApps"]) << "never chosen: nothing is written";
+    AudioSettings audio;
+    audio.otherApps = "take_over";
+    project.settings().setAudioSettings(audio);
+    const std::string yaml = YAML::Dump(Stream::encodeProject(&project));
+    Project loaded;
+    Stream::decodeProject(&loaded, YAML::Load(yaml), Workspace());
+    EXPECT_EQ(loaded.settings().getAudioSettings().otherApps, "take_over") << yaml;
+    Project old;
+    Stream::decodeProject(&old, YAML::Load("name: Old\n"), Workspace());
+    EXPECT_EQ(old.settings().getAudioSettings().otherApps, "platform");
+    EXPECT_EQ(AudioSystem::getOtherApps(), AudioOtherApps::PlatformDefault);
 }
 
 // S40 + S39: a timeline's Mixer Snapshot action and a music switch asking for other snapshots in one

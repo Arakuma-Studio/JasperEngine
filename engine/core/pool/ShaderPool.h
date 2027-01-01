@@ -260,8 +260,9 @@ namespace jasperengine{
         // shadows) and 'Oit' (an alpha-blended submesh's OIT accumulation render)
         enum class LightingFeature { TILED_LIGHTS, CAPSULE_SHADOWS, CONTACT_SHADOWS, OIT };
         static uint64_t getLightingProperty(LightingFeature feature);
-        // MESH's 'Dlo': the built-in Lit of a scene whose lights are all directional
-        // (DIRECTIONAL_LIGHTS_ONLY: no point or spot path, spot mask or point shadow resources)
+        // MESH's 'Dlo': the built-in Lit, or a fork of it that takes it (RenderSystem::supportsDirectionalOnly),
+        // of a scene whose lights are all directional (DIRECTIONAL_LIGHTS_ONLY: no point or spot path,
+        // spot mask or point shadow resources)
         static uint64_t getDirectionalOnlyProperty();
         // MESH's 'Lst': the scene's Light Steps on a 2D-lit variant (LIGHT2D_STEPS, S78 R3; the
         // count is u_fs_lighting2d's atlasInfo.z)
@@ -392,10 +393,13 @@ namespace jasperengine{
         // fontAtlasSdf: a Text with outline or shadow (with fontAtlasTexture only)
         static uint64_t getUIProperties(bool texture, bool fontAtlasTexture, bool vertexColorVec3, bool vertexColorVec4, bool fontAtlasSdf = false);
         static uint64_t getHtmlUIProperties(bool texture);
+        // HTMLUI_PRIM: the general program, or the simple one without gradients and blurred shadows
+        static uint64_t getHtmlUIPrimProperties(bool simple);
         // HTMLUI_POST: one property bit per (exclusive) variant
         static uint64_t getHtmlUIPostProperties(HtmlUIPostVariant variant);
         // every built-in variant an HTML UI document draws with (export and Build Settings
-        // lists): HTMLUI untextured and textured, HTMLUI_GRADIENT, the seven HTMLUI_POST
+        // lists): HTMLUI untextured and textured, HTMLUI_GRADIENT, both HTMLUI_PRIM, the
+        // HTMLUI_POST ones
         static std::vector<std::pair<ShaderType, uint64_t>> getHtmlUIVariants();
         // what a Video Player draws with: the HTMLUI_POST Yuv conversion and Passthrough blit
         static std::vector<std::pair<ShaderType, uint64_t>> getVideoPlayerVariants();
