@@ -326,9 +326,14 @@ TEST_F(RevertFilesTest, RedoThenUndoTriesAFailedUndoAgain) {
 
 // Its copy's path is longer than Windows' MAX_PATH where the file's own is not (only there can this fail)
 TEST_F(RevertFilesTest, AFileDeepInTheProjectHasItsCopies) {
+    // 225 characters: a temporary file beside it still fits (.<name>.<pid>-<n>.je-tmp), and the copy's path
+    // is at least 50 longer (.jasperengine/vcs-backup/<time>-<pid>-<n>/before)
+    constexpr size_t LENGTH = 225;
     std::string deep = "assets/";
-    while ((dir / deep).native().size() < 190) deep += "a-deep-folder/";
-    deep += "a.txt";
+    while ((dir / deep).native().size() < 200) deep += "a-deep-folder/";
+    ASSERT_LT((dir / deep).native().size() + 4, LENGTH) << "the temp folder's own path is too long for this case";
+    deep += std::string(LENGTH - 4 - (dir / deep).native().size(), 'a') + ".txt";
+    ASSERT_EQ((dir / deep).native().size(), LENGTH);
     writeFile(dir / deep, "HEAD of it");
     box.gitOk(dir, {"add", "-A"});
     box.gitOk(dir, {"commit", "-q", "-m", "a deep file"});
