@@ -17,6 +17,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cstdio>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <memory>
@@ -102,6 +103,40 @@ namespace {
             const auto start = std::chrono::steady_clock::now();
             steps();
             slowSave = std::chrono::steady_clock::now() - start >= settleTime();
+        }
+        // A copy in progress: writes `file` bit by bit until the watcher reported what `until` looks for,
+        // then ends it; the size it has then. `begun` runs after the first bytes. A pause as long as the
+        // watcher needs to settle counts as a slow save.
+        size_t writeUntil(const fs::path& file, const std::function<bool(const FileChange&)>& until, const std::function<void()>& begun) {
+            size_t size = 0;
+            auto last = std::chrono::steady_clock::now();
+            const auto guard = last + hangGuard();
+            auto longest = std::chrono::steady_clock::duration::zero();
+            std::ofstream out(file, std::ios::binary | std::ios::trunc);
+            auto write = [&](const std::string& text) {
+                out << text;
+                out.flush();
+                size += text.size();
+                const auto now = std::chrono::steady_clock::now();
+                longest = std::max(longest, now - last);
+                last = now;
+            };
+            write("0123456789");
+            if (begun) begun();
+            for (bool reported = false; !reported;) {
+                write("0123456789");
+                if (last >= guard) {
+                    ADD_FAILURE() << "the watcher reported nothing";
+                    break;
+                }
+                std::unique_lock<std::mutex> lock(mutex);
+                reported = jobs::detail::timedWait(changesReady, lock, fileWatcherMs(5), [&]() { return std::any_of(changes.begin(), changes.end(), until); });
+            }
+            write("the end");
+            out.close();
+            longest = std::max(longest, std::chrono::steady_clock::now() - last);
+            slowSave = longest >= settleTime();
+            return size;
         }
         // Wait for the backend's own notification, then drain its receipt to include duplicates.
         std::vector<FileChange> collect(size_t expected) {
@@ -302,6 +337,48 @@ TEST_P(FileWatcherTests, NewDirPopulatedBeforeWatch) {
     EXPECT_EQ(got.size(), ofTheFiles) << fileWatcherDescribe(got);
 }
 
+// A copy into a new folder that takes longer than the folder needs to settle: the folder is reported
+// while the file is still being written, the file once, when it is finished
+TEST_P(FileWatcherTests, AFileStillBeingWrittenInANewFolderIsReportedOnce) {
+    startWatching(true);
+    const fs::path folder = dir.path / "fresh";
+    fs::create_directories(folder);
+    const size_t size = writeUntil(folder / "big.bin", [&](const FileChange& c) { return c.path == folder; }, {});
+    std::vector<FileChange> got = collect(2);
+    EXPECT_EQ(countKind(got, FileChangeKind::Added, true), 1u) << fileWatcherDescribe(got);
+    got.erase(std::remove_if(got.begin(), got.end(), [&](const FileChange& c) { return c.path == folder; }), got.end());
+    ASSERT_NO_FATAL_FAILURE(expectSaved(got, folder / "big.bin", FileChangeKind::Added, size, size, {FileChangeKind::Added, FileChangeKind::Modified}));
+}
+
+// The same when the watcher lost its events to an overflow, which a large copy causes: its rescan
+TEST_P(FileWatcherTests, AFileStillBeingWrittenDuringARescanIsReportedOnce) {
+    startWatching();
+    const fs::path file = dir.path / "big.bin";
+    service.setSuppressDeliveryForTesting(true);
+    const size_t size = writeUntil(file, [](const FileChange& c) { return c.kind == FileChangeKind::Rescan; }, [&]() {
+        service.flush(hangGuard());   // the events so far are dropped
+        service.injectOverflowForTesting();
+        service.setSuppressDeliveryForTesting(false);
+    });
+    std::vector<FileChange> got = collect(2);
+    got.erase(std::remove_if(got.begin(), got.end(), [](const FileChange& c) { return c.kind == FileChangeKind::Rescan; }), got.end());
+    ASSERT_NO_FATAL_FAILURE(expectSaved(got, file, FileChangeKind::Added, size, size, {FileChangeKind::Added, FileChangeKind::Modified}));
+}
+
+// One rename brings the folder and everything in it, finished
+TEST_P(FileWatcherTests, AFolderMovedInFromOutsideBringsItsFiles) {
+    WatchTempDir elsewhere;
+    for (int i = 0; i < 50; i++) writeText(elsewhere.path / "pack" / (i % 2 ? "sub" : "") / ("f" + std::to_string(i) + ".png"), "x" + std::to_string(i));
+    startWatching(true);
+    std::error_code ec;
+    fs::rename(elsewhere.path / "pack", dir.path / "pack", ec);
+    ASSERT_FALSE(ec) << ec.message();
+    const std::vector<FileChange> got = collect(52);
+    EXPECT_EQ(countKind(got, FileChangeKind::Added, true), 2u) << fileWatcherDescribe(got);
+    EXPECT_EQ(countKind(got, FileChangeKind::Added, false), 50u) << fileWatcherDescribe(got);
+    EXPECT_EQ(got.size(), 52u) << fileWatcherDescribe(got);
+}
+
 TEST_P(FileWatcherTests, OverflowEmitsRescan) {
     startWatching(true);
     // 5,000 writes whose events are lost (the backend drops them, as an overflow would)
@@ -317,9 +394,9 @@ TEST_P(FileWatcherTests, OverflowEmitsRescan) {
         }));
     }
     EXPECT_GE(service.stats().overflows, 1u);
-    // the rescan turned the lost writes into ordinary changes, and the index is the disk
-    EXPECT_TRUE(service.indexMatchesDiskForTesting());
+    // the rescan turned the lost writes into ordinary changes, and once they settled the index is the disk
     ASSERT_TRUE(service.flush(timeLimit(fileWatcherMs(5000))));
+    EXPECT_TRUE(service.indexMatchesDiskForTesting());
     const std::vector<FileChange> got = take();
     EXPECT_EQ(countKind(got, FileChangeKind::Added, false), 5000u);
 }

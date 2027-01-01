@@ -124,6 +124,20 @@ void FileChangeCoalescer::add(const watch::RawEvent& event, Clock::time_point no
     }
 }
 
+void FileChangeCoalescer::found(const fs::path& path, const watch::PathStat& stat, Clock::time_point now) {
+    const std::string key = watch::pathToUtf8(path.lexically_normal());
+    if (key.empty()) return;
+    auto pending = entries.find(key);
+    // (a removal that is pending missed the event of the file's return)
+    if (pending != entries.end() && pending->second.state != State::Removed && pending->second.state != State::MovedFrom) return;
+    created(key, false, now);
+    Entry& entry = entries[key];
+    entry.last = now - settings.quiet;
+    entry.sampled = true;
+    entry.sample = stat;
+    entry.sampledAt = now;
+}
+
 void FileChangeCoalescer::created(const std::string& key, bool directory, Clock::time_point now) {
     auto it = entries.find(key);
     if (it == entries.end()) {

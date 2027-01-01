@@ -131,7 +131,8 @@ Licence: MIT. Copied files keep their copyright header, and we add a `NOTICE.md`
   per known file under it. The service expands these from its `ProjectFileIndex`, the path →
   {size, mtime, identity} index built on a background-lane job (S06) at start. When a directory
   is created, its contents are scanned right after the watch is added, so files written before
-  the watch existed still produce `Added`.
+  the watch existed still produce `Added`. A file found there, or by R6's rescan, settles as R4
+  says: a copy can still be writing it.
 - **R6** Overflow is never silent: inotify `IN_Q_OVERFLOW`, RDCW zero-byte or
   `ERROR_NOTIFY_ENUM_DIR` results, and FSEvents `MustScanSubDirs`/`UserDropped`/`KernelDropped`.
   Each one emits `Rescan(dir)`. The service answers it with a stat-diff of that subtree against
