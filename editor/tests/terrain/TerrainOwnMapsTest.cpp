@@ -137,6 +137,26 @@ namespace {
             return ok;
         }
 
+        // (0: at the size of the map that is there)
+        bool generate(int resolution, std::string& error) {
+            GenerationRequest request;
+            graph::LoadReport report;
+            request.graph = graph::load(TerrainPresets::json("plains"), report);
+            request.displayName = "Plains";
+            request.seed = 3;
+            request.resolution = resolution;
+            request.applyTo.layers = request.applyTo.density = false;
+            editor::test::QueuedEditorHost host;
+            editor::test::HostScope scope(host);
+            bool done = false, ok = false;
+            const auto run = TerrainGeneration::start(project.get(), scene->id, terrainEntity, std::move(request), [&](const GenerationResult& result) {
+                error = result.error;
+                ok = result.ok;
+                done = true;
+            });
+            return host.runUntil(done) && ok;
+        }
+
         std::vector<Writer> writers() {
             static const char* OPS = R"([
                 {"op": "raise", "delta": 3, "shape": {"type": "circle", "center": [0, 0], "radius": 12}},
@@ -183,23 +203,7 @@ namespace {
                     });
                     return host.runUntil(done) && error.empty();
                 }},
-                {"Generate", {HEIGHT_MAP}, [this](std::string& error) {
-                    GenerationRequest request;
-                    graph::LoadReport report;
-                    request.graph = graph::load(TerrainPresets::json("plains"), report);
-                    request.displayName = "Plains";
-                    request.seed = 3;
-                    request.applyTo.layers = request.applyTo.density = false;
-                    editor::test::QueuedEditorHost host;
-                    editor::test::HostScope scope(host);
-                    bool done = false, ok = false;
-                    const auto run = TerrainGeneration::start(project.get(), scene->id, terrainEntity, std::move(request), [&](const GenerationResult& result) {
-                        error = result.error;
-                        ok = result.ok;
-                        done = true;
-                    });
-                    return host.runUntil(done) && ok;
-                }},
+                {"Generate", {HEIGHT_MAP}, [this](std::string& error) { return generate(0, error); }},
             };
         }
 
@@ -305,6 +309,86 @@ TEST_F(TerrainOwnMapsTest, ADuplicateLeavesTheOriginalsMapsAlone) {
         SCOPED_TRACE(writer.name);
         for (const terraincore::MapId& map : {HEIGHT_MAP, HOLE_MAP, BLEND_MAP, DENSITY_MAP}) ASSERT_NO_FATAL_FAILURE(shareMap(map));
         ASSERT_NO_FATAL_FAILURE(expectOwnFiles(writer));
+    }
+}
+
+// Another size is a new map in a file of its own: the one it replaces, whoever's it is, keeps its file
+TEST_F(TerrainOwnMapsTest, GenerateAtAnotherSizeReplacesTheMap) {
+    constexpr int OTHER_SIDE = 33;
+    const std::pair<const char*, std::function<void()>> cases[] = {
+        {"its own map", [&]() {
+            giveFileMap(TerrainMapRef(TerrainMapTarget::HeightMap), SIDE, ColorFormat::RED16, 1, [](size_t i) { return valueAt(HEIGHT_MAP, i); });
+        }},
+        {"an assigned image", [&]() { assignImage(HEIGHT_MAP); }},
+        {"the map of a duplicate", [&]() { shareMap(HEIGHT_MAP); }},
+    };
+    for (const auto& [name, give] : cases) {
+        SCOPED_TRACE(name);
+        ASSERT_NO_FATAL_FAILURE(give());
+        settleFiles();
+        const std::string path = texture(HEIGHT_MAP).getPath(0);
+        const fs::path file = fileOf(HEIGHT_MAP);
+        const Bytes stored = fileBytes(file), shown = bytesOf(HEIGHT_MAP);
+        const size_t position = history()->position();
+
+        std::string error;
+        ASSERT_TRUE(generate(OTHER_SIDE, error)) << error;
+        EXPECT_EQ(history()->position(), position + 1) << "one undo step";
+        settleFiles();
+        const std::string made = texture(HEIGHT_MAP).getPath(0);
+        const Bytes generated = bytesOf(HEIGHT_MAP);
+        madeIds.push_back(texture(HEIGHT_MAP).getId());
+        EXPECT_NE(made, path);
+        EXPECT_TRUE(isOwn(HEIGHT_MAP)) << made;
+        EXPECT_EQ(texture(HEIGHT_MAP).getData().getWidth(), OTHER_SIDE);
+        EXPECT_TRUE(decoded(fileOf(HEIGHT_MAP)) == generated);
+        EXPECT_TRUE(fileBytes(file) == stored) << "the edit wrote " << path;
+
+        for (const bool collected : {false, true}) {
+            SCOPED_TRACE(collected ? "the unused map was collected" : "the map is there");
+            ASSERT_TRUE(history()->undo()) << history()->lastRefusal();
+            settleFiles();
+            EXPECT_EQ(texture(HEIGHT_MAP).getPath(0), path);
+            EXPECT_TRUE(bytesOf(HEIGHT_MAP) == shown);
+            EXPECT_TRUE(fileBytes(file) == stored) << "the undo wrote " << path;
+            // (the collector a scene save runs)
+            if (collected) ASSERT_TRUE(TerrainEditWindow::cleanUnusedTerrainMaps(project.get()));
+            ASSERT_TRUE(history()->redo()) << history()->lastRefusal();
+            settleFiles();
+            EXPECT_EQ(texture(HEIGHT_MAP).getPath(0), made);
+            EXPECT_TRUE(bytesOf(HEIGHT_MAP) == generated);
+            EXPECT_TRUE(decoded(fileOf(HEIGHT_MAP)) == generated);
+            EXPECT_TRUE(fileBytes(file) == stored) << "the redo wrote " << path;
+        }
+        ASSERT_TRUE(history()->undo());
+    }
+}
+
+// A map whose file nothing can read is not one the terrain lacks: no blank map takes its place
+TEST_F(TerrainOwnMapsTest, AMapThatCannotBeReadIsNotReplaced) {
+    const std::pair<terraincore::MapId, std::function<bool(std::string&)>> cases[] = {
+        {HEIGHT_MAP, [this](std::string& error) { return generate(33, error); }},
+        {BLEND_MAP, writers().front().edit},
+    };
+    for (const auto& [map, edit] : cases) {
+        SCOPED_TRACE(terraincore::mapIdName(map));
+        const std::string path = "textures/broken_" + std::to_string(static_cast<int>(map.kind)) + ".png";
+        const fs::path file = project->resolveAssetPath(path);
+        fs::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << "not an image";
+        const Bytes stored = fileBytes(file);
+        ASSERT_NO_FATAL_FAILURE(assignImage(HEIGHT_MAP));
+        TerrainMapUtils::ensureMapSlot(terrain(), TerrainMapUtils::refOfMap(map));
+        texture(map) = Texture(path);
+        const size_t position = history()->position();
+        std::string error;
+        EXPECT_FALSE(edit(error));
+        EXPECT_NE(error.find(path), std::string::npos) << error;
+        EXPECT_EQ(texture(map).getPath(0), path);
+        EXPECT_TRUE(fileBytes(file) == stored);
+        EXPECT_EQ(history()->position(), position);
+        EXPECT_TRUE(texture(HOLE_MAP).empty()) << "a map made before the refusal stayed";
+        EXPECT_TRUE(texture(DENSITY_MAP).empty()) << "a map made before the refusal stayed";
     }
 }
 

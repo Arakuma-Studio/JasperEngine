@@ -24,6 +24,24 @@ using namespace jasperengine::editor;
 using terraincore::MapId;
 using terraincore::MapKind;
 
+namespace {
+    std::string kindName(MapId map) {
+        return map.kind == MapKind::Height ? "height" : map.kind == MapKind::Hole ? "hole" : map.kind == MapKind::Blend ? "blend" : "density";
+    }
+}
+
+bool editor::canMakeTerrainMap(Project* project, SceneProject* scene, Entity entity, MapId map, std::string& error) {
+    TerrainComponent& terrain = scene->scene->getComponent<TerrainComponent>(entity);
+    const Texture* texture = terrainMapTexture(terrain, map);
+    const std::string path = texture ? texture->getPath(0) : std::string();
+    // (a map that was read is one Generate replaces at another size)
+    if (path.empty() || EditorTerrainStore(project, scene->id, scene->scene, entity, terrain).format(map).exists) return true;
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(project->resolveAssetPath(path), ec)) return true;
+    error = "The terrain's " + kindName(map) + " map " + path + " could not be read: nothing was changed. The Console says why.";
+    return false;
+}
+
 bool editor::makeTerrainBlankMap(Project* project, SceneProject* scene, Entity entity, MapId map, const terraincore::MapFormat& format, TerrainMadeMap& made,
                                  std::string& error) {
     made.map = map;
@@ -31,14 +49,9 @@ bool editor::makeTerrainBlankMap(Project* project, SceneProject* scene, Entity e
     TerrainComponent& terrain = scene->scene->getComponent<TerrainComponent>(entity);
     TerrainMapUtils::ensureMapSlot(terrain, made.ref);
     Texture* texture = TerrainMapUtils::findTexture(terrain, made.ref);
-    const std::string kind = map.kind == MapKind::Height ? "height" : map.kind == MapKind::Hole ? "hole" : map.kind == MapKind::Blend ? "blend" : "density";
-    error = "The " + kind + " map could not be made.";
+    error = "The " + kindName(map) + " map could not be made.";
     if (!texture) return false;
-    std::error_code ec;
-    if (!texture->getPath(0).empty() && std::filesystem::is_regular_file(project->resolveAssetPath(texture->getPath(0)), ec)) {
-        error = "The terrain's " + kind + " map " + texture->getPath(0) + " could not be read: nothing was changed. The Console says why.";
-        return false;
-    }
+    if (!canMakeTerrainMap(project, scene, entity, map, error)) return false;
     made.before = TerrainMapUtils::captureSnapshot(project, *texture, true);
     TerrainMapSnapshot& blank = made.blank;
     blank.empty = false;
@@ -91,6 +104,9 @@ bool editor::applyTerrainOpsWithUndo(Project* project, SceneProject* scene, Enti
     CommandHistory* history = CommandHandle::get(scene->id);
     Scene* engineScene = scene->scene;
 
+    for (const MapId& map : preview.createdMaps) {
+        if (!canMakeTerrainMap(project, scene, entity, map, error)) return false;
+    }
     std::vector<TerrainMadeMap> made;
     std::vector<MapId> madeIds;
     for (const MapId& map : preview.createdMaps) {
@@ -183,7 +199,7 @@ bool editor::commitTerrainOpsWithUndo(Project* project, SceneProject* scene, Ent
         EditorTerrainStore live(project, scene->id, engineScene, entity, engineScene->getComponent<TerrainComponent>(entity));
         for (const auto& [map, hash] : snapshot.hashes) {
             if (!live.format(map).exists || terraincore::mapHash(live, map) != hash) {
-                error = "The terrain changed while the job ran (" + std::string(map.kind == MapKind::Height ? "height" : map.kind == MapKind::Hole ? "hole" : map.kind == MapKind::Blend ? "blend" : "density") +
+                error = "The terrain changed while the job ran (" + kindName(map) +
                         " map): nothing was applied. Call edit_terrain again.";
                 return false;
             }
