@@ -1373,6 +1373,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_simulateTouchFromMouse = project->settings().isSimulateTouchFromMouse();
     m_dragThreshold.reset();
     if (project->settings().isDragThresholdChosen()) m_dragThreshold = project->settings().getDragThreshold();
+    m_linuxTouch = project->settings().getLinuxTouch();
     m_fixedTimestep = project->settings().getFixedTimestep();
     m_maximumDeltaTime = project->settings().getMaximumDeltaTime();
     m_smoothStartFrames = project->settings().getSmoothStartFrames();
@@ -4471,6 +4472,16 @@ void ProjectSettingsWindow::drawInputSettings() {
                 endSettingsRow("How far a finger moves on the glass before the UI drags or scrolls instead of clicking, from the "
                     "screen's dpi: the same distance on a phone and on a tablet. Off: 4 UI units (3 dp in HTML UI), which on a "
                     "phone is a fraction of a millimetre. New projects use 1.3 mm. The mouse is not affected.");
+            }
+
+            if (settingsui::beginRow("input.linux_touch")) {
+                if (projectBeginSettingsRow("Touch Screens on Linux", m_linuxTouch != LinuxTouch::NotChosen)) m_linuxTouch = LinuxTouch::NotChosen;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                int touch = (int)m_linuxTouch;
+                if (ImGui::Combo("##LinuxTouch", &touch, "Not Chosen (Mouse Click)\0Mouse Click\0Touches\0")) m_linuxTouch = (LinuxTouch)touch;
+                endSettingsRow("What a Linux build gets from a touch screen. Touches: every finger, as on Windows and phones. "
+                    "Mouse Click: the first finger is the mouse, for a game that only listens to the mouse. A project that "
+                    "chose neither keeps the mouse click, and its Linux export says so.");
             }
 
             if (settingsui::beginRow("input.rebinding_overrides")) {
@@ -7964,6 +7975,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setInputDeadzone(m_inputDeadzone);
     m_project->settings().setSimulateTouchFromMouse(m_simulateTouchFromMouse);
     m_project->settings().setDragThreshold(m_dragThreshold);
+    m_project->settings().setLinuxTouch(m_linuxTouch);
     m_project->settings().setFixedTimestep(m_fixedTimestep);
     m_project->settings().setMaximumDeltaTime(m_maximumDeltaTime);
     m_project->settings().setSmoothStartFrames(m_smoothStartFrames);
