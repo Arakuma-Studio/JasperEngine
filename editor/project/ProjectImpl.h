@@ -156,6 +156,7 @@ namespace jasperengine::editor{
         float inputDeadzone = 0.15f;
         // Input > Simulate Touch From Mouse: Engine::callTouchInMouseEvent at the game's start and Play's
         bool simulateTouchFromMouse = false;
+        std::optional<float> dragThreshold;
         // Time: the fixed step and the frame delta cap, set before init in games and at Play start
         double fixedTimestep = 1.0 / 60.0;
         double maximumDeltaTime = 0.25;

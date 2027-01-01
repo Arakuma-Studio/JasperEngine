@@ -1,4 +1,5 @@
 #include "EventDispatcher.h"
+#include "../../Include/RmlUi/Core/Core.h"
 #include "../../Include/RmlUi/Core/Element.h"
 #include "../../Include/RmlUi/Core/Event.h"
 #include "../../Include/RmlUi/Core/EventListener.h"
@@ -9,6 +10,19 @@
 #include <limits>
 
 namespace Rml {
+
+// Fork (FX-DISPATCH): the DispatchEvent calls on the stack (main thread, as every Rml element).
+static int dispatch_depth = 0;
+
+struct DispatchScope : NonCopyMoveable {
+	DispatchScope() { dispatch_depth++; }
+	~DispatchScope() { dispatch_depth--; }
+};
+
+bool IsDispatchingEvent()
+{
+	return dispatch_depth > 0;
+}
 
 bool operator==(EventListenerEntry a, EventListenerEntry b)
 {
@@ -151,6 +165,7 @@ bool EventDispatcher::DispatchEvent(Element* target_element, const EventId id, c
 		return false;
 
 	auto previous_sort_value = std::numeric_limits<int>::max();
+	const DispatchScope dispatch_scope;
 
 	// Process the event in each listener.
 	for (const auto& listener_desc : listeners)

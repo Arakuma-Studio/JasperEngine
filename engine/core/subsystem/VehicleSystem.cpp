@@ -161,9 +161,16 @@ void VehicleSystem::refreshRestPose(Entity wheelEntity, WheelColliderComponent& 
     }
     physics->resolveTransformWorldPose(body);
     physics->resolveTransformWorldPose(wheelEntity);
-    const Quaternion toBody = bodyTransform->worldRotation.inverse();
-    wheel.restPosition = toBody * (transform->worldPosition - bodyTransform->worldPosition);
-    wheel.restRotation = toBody * transform->worldRotation;
+    if (transform->parent == body && bodyTransform->parent == NULL_ENTITY){
+        // already in the body's space. Through the world a turned body's wheel would come back with
+        // other last digits, and not the same ones on arm64 as on x86-64
+        wheel.restPosition = bodyTransform->scale * transform->position;
+        wheel.restRotation = transform->rotation;
+    }else{
+        const Quaternion toBody = bodyTransform->worldRotation.inverse();
+        wheel.restPosition = toBody * (transform->worldPosition - bodyTransform->worldPosition);
+        wheel.restRotation = toBody * transform->worldRotation;
+    }
     wheel.restScale = transform->worldScale;
     wheel.hasRestPose = true;
     wheel.hasWrittenPose = false;

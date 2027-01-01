@@ -533,6 +533,9 @@ std::string editor::Generator::physicsCompileDefinitions() {
 #ifdef JPH_PROFILE_ENABLED
     definitions += " JPH_PROFILE_ENABLED";
 #endif
+#ifdef JPH_CROSS_PLATFORM_DETERMINISTIC
+    definitions += " JPH_CROSS_PLATFORM_DETERMINISTIC";
+#endif
 #ifdef JPH_DOUBLE_PRECISION
     definitions += " JPH_DOUBLE_PRECISION";
 #endif

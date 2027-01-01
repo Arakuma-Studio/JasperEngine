@@ -513,9 +513,10 @@ namespace jasperengine{
         uint16_t lodFadeShaderId = 0;
         bool lodFadeChecked = false;
         bool lodFadeRefused = false;
-        // set at load: it draws with the built-in Mesh or Lit shader and depth program (only
-        // those get detail levels: another vertex stage may move the vertices)
-        bool lodBuiltinShader = true;
+        // set at load: its vertices are the engine's, with the built-in Mesh or Lit shader or a fork
+        // that kept their vertex stage, and the built-in depth program (only those get detail
+        // levels: another vertex stage may move the vertices, RenderSystem::getVertexStage)
+        bool lodEngineVertices = true;
 
         // the material's extra pass as loaded (null: none, nothing allocated)
         std::shared_ptr<SubmeshExtraPass> extraPass;

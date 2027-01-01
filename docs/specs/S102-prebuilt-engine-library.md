@@ -829,8 +829,8 @@ with measurements.
   engine alone: 57,652,024 linked against the archive against 51,856,008 compiled with ThinLTO (+3.48 MB of code that only
   cross-module optimisation removes, +2.26 MB of unwind and exception tables of the 28,854 functions it keeps out of line).
   So a Release (not Development) build that linked a prebuilt library carries a note in its result (build_project's
-  `notes`, the Build window, the CLI's `note:` lines; a note, not a warning, so the default route does not fail a project
-  that fails on warnings), written with its build report (`Exporter::writeBuildReport`, every Compile route: desktop, web,
+  `notes`, the Build window, the CLI's `note:` lines; a note, not a warning, so the default route does not stop a build
+  script that stops on a warning), written with its build report (`Exporter::writeBuildReport`, every Compile route: desktop, web,
   Android and the iOS Xcode export): the archive's modules the game does not need, by name, the missing optimisation
   across the engine (the figure is this one measurement), and Compile Locally with its cost. And the nightly's
   prebuilt-enginelib-android job links the engine alone against each full archive and holds the stripped library within
