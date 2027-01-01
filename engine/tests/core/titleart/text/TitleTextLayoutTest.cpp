@@ -416,7 +416,8 @@ TEST_F(TitleTextLayoutTest, Budget) {
     }
     std::printf("[ budget   ] 64 CJK glyphs, two fallback fonts: %.3f ms, cached %.3f ms\n", ms, cachedMs);
     // a wall-clock budget: enforced where perfSlack() asks for it (the benchmark run); the
-    // cached layout's being the cheaper is a ratio, checked everywhere
+    // cached layout's being the cheaper is a ratio, checked everywhere: about a tenth, where a layout
+    // built again with only its outlines kept costs nearly as much as a new one
     if (const double slack = testsupport::perfSlack(); slack > 0.0) {
 #ifdef NDEBUG
         EXPECT_LE(ms, 6.0 * slack);
@@ -424,7 +425,7 @@ TEST_F(TitleTextLayoutTest, Budget) {
         EXPECT_LE(ms, 60.0 * slack);
 #endif
     }
-    EXPECT_LT(cachedMs, ms);
+    EXPECT_LT(cachedMs, ms * 0.5);
 }
 
 }  // namespace TitleTextLayoutTest_cpp
