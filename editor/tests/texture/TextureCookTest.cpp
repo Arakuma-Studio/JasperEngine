@@ -531,9 +531,11 @@ TEST(TextureCook, ATerrainMapsBorderKeepsItsOwnValues){
             const size_t texel = cooked.levels[level].size() / ((size_t)w * h);
             auto value = [&](int x){
                 const uint8_t* p = &cooked.levels[level][((size_t)(h / 2) * w + x) * texel];
+                if (!sixteenBit)
+                    return p[0] / 255.0;
                 uint16_t wide;
                 std::memcpy(&wide, p, 2);
-                return sixteenBit ? wide / 65535.0 : p[0] / 255.0;
+                return wide / 65535.0;
             };
             ends.push_back({value(0), value(w - 1)});
         }

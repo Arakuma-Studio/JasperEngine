@@ -619,6 +619,7 @@ void sculptTerrainTool(const CallPtr& call) {
     const bool world = stringOr(args, "space", "world") != "local";
 
     UndoStep step(target.sceneId());
+    const TerrainMapFiles files = terrainMapFiles(scene, target.entity);
     Json results = Json::array();
     for (size_t s = 0; s < args["strokes"].size(); s++) {
         const Json& item = args["strokes"][s];
@@ -716,9 +717,11 @@ void sculptTerrainTool(const CallPtr& call) {
         results.push_back(result);
     }
     step.commit();
+    Json out{{"terrain", entityJson(target, target.entity)}, {"strokes", results}, {"changed", step.changed()}};
+    addOwnMaps(out, scene, target.entity, files);
     call->ok("Applied " + std::to_string(results.size()) + " brush stroke(s) to \"" + scene->getEntityName(target.entity) +
              "\" as one undo step.",
-             Json{{"terrain", entityJson(target, target.entity)}, {"strokes", results}, {"changed", step.changed()}});
+             out);
 }
 
 // set_terrain_maps: generated or assigned height/blend maps and surface layer textures, one undo step

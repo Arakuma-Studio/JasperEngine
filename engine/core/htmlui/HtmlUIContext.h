@@ -60,6 +60,8 @@ namespace jasperengine {
         bool processMouseButtonDown(int button, int modifiers);
         bool processMouseButtonUp(int button, int modifiers);
         bool processMouseLeave();
+        // how far a finger moves (context px) before it scrolls; 0: RmlUi's own distances
+        void setTouchSlop(float pixels);
         // ui-multitouch D6: the mouse's held buttons let go without a click or drop (pointercancel)
         void processMouseCancel();
         // true when the hovered/active element blocks the pointer: an element inside a
