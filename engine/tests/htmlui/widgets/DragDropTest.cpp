@@ -276,6 +276,60 @@ TEST_F(TestScriptEvents, DataTransferAutoScrollsNearAViewsEdge){
     HtmlUIClock::reset();
 }
 
+// A listener of a drag's events may end the drag, or begin the next one: what sent the event stops there
+TEST_F(TestScriptEvents, DataTransferEndsInsideItsOwnEvents){
+    using htmlui::DragDropSession;
+    auto begin = [&]{ return DragDropSession::begin(rml("src"), {}, "move"); };
+    const struct { const char* name; const char* event; const char* on; std::function<void()> use; } cases[] = {
+        {"over, dragenter", "dragenter", "nope", [&]{ begin(); DragDropSession::over(rml("nope")); }},
+        {"over, dragover", "dragover", "nope", [&]{ begin(); DragDropSession::over(rml("nope")); }},
+        {"over, dragleave", "dragleave", "nope", [&]{ begin(); DragDropSession::over(rml("nope")); DragDropSession::over(rml("bag")); }},
+        {"over, drag", "drag", "src", [&]{ begin(); DragDropSession::over(rml("nope")); }},
+        {"drop, drop", "drop", "trash", [&]{ begin(); DragDropSession::drop(rml("trash")); }},
+        {"drop, dragenter", "dragenter", "trash", [&]{ begin(); DragDropSession::drop(rml("trash")); }},
+        {"cancel, dragleave", "dragleave", "nope", [&]{ begin(); DragDropSession::over(rml("nope")); DragDropSession::cancel(); }},
+        {"cancel, dragend", "dragend", "src", [&]{ begin(); DragDropSession::cancel(); }},
+        {"pointer, dragenter", "dragenter", "nope", [&]{ startDrag(); move(centerOf("nope")); }},
+        {"pointer, dragover", "dragover", "nope", [&]{ startDrag(); move(centerOf("nope")); }},
+    };
+    document->getElementById("trash").addEventListener("dragover", [](UIEvent& event){ event.preventDefault(); });
+    for (const auto& test : cases){
+        for (const bool next : {false, true}){
+            SCOPED_TRACE(std::string(test.name) + (next ? ", begins the next" : ", cancels"));
+            UIElement on = document->getElementById(test.on);
+            int calls = 0, ends = 0;
+            bool ended = false;
+            const uint64_t listener = on.addEventListener(test.event, [&](UIEvent&){
+                // (begin sends the source a drag)
+                if (ended || (std::string(test.event) == "drag" && ++calls == 1))
+                    return;
+                ended = true;
+                if (next){
+                    EXPECT_TRUE(begin());
+                }else{
+                    DragDropSession::cancel();
+                }
+            });
+            const uint64_t end = document->getElementById("src").addEventListener("dragend", [&](UIEvent&){ ends++; });
+            test.use();
+            EXPECT_TRUE(ended);
+            EXPECT_EQ(ends, 1);
+            EXPECT_EQ(DragDropSession::programmaticActive(), next);
+            EXPECT_EQ(rml("src")->IsClassSet("htmlui-drag-source"), next);
+            for (const char* id : {"nope", "bag", "trash"}){
+                EXPECT_FALSE(rml(id)->IsClassSet("htmlui-drop-allowed")) << id;
+                EXPECT_FALSE(rml(id)->IsClassSet("htmlui-drop-denied")) << id;
+            }
+            on.removeEventListener(listener);
+            document->getElementById("src").removeEventListener(end);
+            DragDropSession::cancel();
+            context()->ProcessMouseButtonUp(0, 0);
+            update();
+            update();
+        }
+    }
+}
+
 // The update goes on with the element after the events of a drag, and so does a view that scrolls for a script
 TEST_F(TestScriptEvents, DataTransferAndViewsGoOnWithoutTheElementAListenerRemoved){
     double now = 30.0;
