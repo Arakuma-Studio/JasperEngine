@@ -1193,6 +1193,10 @@ namespace jasperengine {
         // releaseScenesGpu does, by the caller that holds the draw lock when it must
         static void releaseSceneGpuOfLostContext(Scene* scene);
         static void systemShutdown();
+        // A desktop game's window closed and its process ends, before systemViewDestroyed and
+        // systemShutdown: what the game has stored so far is written before anything is torn down, and
+        // the teardown does not wait for a shader that compiles
+        static void systemProcessEnding();
 
         // The app goes to the background (pause) and comes back (resume). Idempotent: a
         // second pause or resume in a row does nothing. Leaving, a focused app loses focus

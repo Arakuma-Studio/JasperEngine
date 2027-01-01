@@ -51,6 +51,9 @@ namespace jasperengine {
         // float levels keep the file's values, for a shader that reads the image as data (@texture ... linear);
         // otherwise they are display-encoded, like every colour the shaders decode
         bool fileValues = false;
+        // the filters read the border texels past an edge, never the opposite edge: an image that does
+        // not tile, whatever its type
+        bool clampEdges = false;
 
         bool operator==(const TextureProcessing& other) const = default;
 

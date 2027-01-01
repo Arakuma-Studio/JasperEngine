@@ -3797,6 +3797,12 @@ bool Engine::isReleasingScenesGpu(){
     return releasingScenesGpu;
 }
 
+void Engine::systemProcessEnding(){
+    SystemRender::setProcessEnding();
+    savegame::flushForLifecycle("the app quit");
+    UserSettings::save();
+}
+
 void Engine::systemShutdown(){
     loadtiming::abandonLoad();
 #ifndef JASPERENGINE_EDITOR

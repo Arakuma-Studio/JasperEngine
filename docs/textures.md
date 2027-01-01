@@ -104,6 +104,9 @@ or RGBA8 with Zstandard (a float source: RGBA16F, which the CPU reads as floats)
 a texture an open scene's terrain reads on the CPU is cooked so while it does, as an export
 would, even if it was cooked as a colour texture before; its import settings do not change. Cube
 maps that light the scene (IBL) also get a 256 px RGBA8 copy.
+A terrain's height, hole, blend and density maps end at their border: shrunk to Max Size and in their
+mips, their filter repeats the border's texels, where an image that may tile (default, normal,
+single_channel) reads the opposite edge. The references decide this at each cook; nothing is stored.
 Files only read from their source by their references (HTML UI images, terrain surface layers)
 are not cooked; when some reference reads the source, the export ships it next to the cooks. A
 glTF's external images are cooked by the slots its materials sample them with (normal, occlusion,

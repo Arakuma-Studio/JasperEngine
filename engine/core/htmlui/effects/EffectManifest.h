@@ -38,6 +38,7 @@ namespace jasperengine::htmlui {
     //   // @rate       <hz> [max <substeps>]
     //   // @replay     <seconds>
     //   // @reseed     <param>[, <param>]
+    //   // @fallback   <effect>                                 (a built-in stateless effect of the same kind)
     //   // @preset     <option> <param> <value>[, <param> <value>...]   (options of the enum parameter `preset`)
     //   <scaled> := <param>[*<number>][+<number>px] | <number>px
     //

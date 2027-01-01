@@ -9,10 +9,9 @@
 #include "InspectorWindow.h"
 #include "InspectorNotes.h"
 #include "InspectorRows.h"
-#include "component/MeshComponent.h"
+#include "tilemap/TilemapMeshAccess.h"
 #include "object/spline/Spline.h"
 #include "component/Transform.h"
-#include "component/MeshComponent.h"
 
 #include "App.h"
 #include "Backend.h"
@@ -576,7 +575,7 @@ void editor::InspectorWindow::drawSplineExtrudeComponent(ComponentType cpType, S
         ImGui::EndDisabled();
     }
 
-    if (!scene->findComponent<MeshComponent>(entity)){
+    if (!tilemapmesh::hasMesh(scene, entity)){
         editor::inspectornotes::warning("Spline Extrude draws with this GameObject's Mesh (material, shadows): add a Mesh.");
     }
     if (!scene->findComponent<SplineComponent>(entity)){

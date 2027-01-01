@@ -1917,8 +1917,8 @@ bool ShaderManifest::hasManifestLines(const std::string& source){
     return manifest.present;
 }
 
-bool ShaderManifest::definesLitStochasticParams(const std::string& source){
-    static const std::string name = "LIT_STOCHASTIC_PARAMS";
+// a line "#define <name>" of the source, outside comments
+static bool definesName(const std::string& source, const std::string& name){
     bool inBlockComment = false;
     size_t lineStart = 0;
     while (lineStart <= source.size()){
@@ -1962,6 +1962,14 @@ bool ShaderManifest::definesLitStochasticParams(const std::string& source){
         lineStart = lineEnd + 1;
     }
     return false;
+}
+
+bool ShaderManifest::definesLitStochasticParams(const std::string& source){
+    return definesName(source, "LIT_STOCHASTIC_PARAMS");
+}
+
+bool ShaderManifest::definesLitDirectionalVariant(const std::string& source){
+    return definesName(source, "LIT_DIRECTIONAL_VARIANT");
 }
 
 std::string ShaderManifest::getLightingModeName(ShaderLightingMode mode){
@@ -2343,6 +2351,7 @@ namespace {
             return false;
         manifest.parse(content, fragFile);
         manifest.litStochasticParams = ShaderManifest::definesLitStochasticParams(content);
+        manifest.litDirectionalVariant = ShaderManifest::definesLitDirectionalVariant(content);
         if (read(vertFile, content)){
             manifest.parse(content, vertFile);
             if (manifest.present)

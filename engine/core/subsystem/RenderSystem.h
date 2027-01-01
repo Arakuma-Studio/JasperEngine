@@ -565,7 +565,7 @@ namespace jasperengine{
 		bool contactShadows = false;
 		bool oit = false;
 		// every Light component of the scene is Directional (enabled or not, so a flashlight
-		// switched on keeps the variant): the built-in Lit's 'Dlo' variant
+		// switched on keeps the variant): the 'Dlo' variant of Lit and of the forks that take it
 		bool directionalLightsOnly = false;
 		// S99: the scene has an Area Light / a light with an IES Profile (enabled or not): the
 		// built-in Lit's pixel-lit variants take USE_AREA_LIGHTS / USE_IES (in their builtin:lit
@@ -714,9 +714,9 @@ namespace jasperengine{
 		// the built-in Lit, a fork of it defining LIT_STOCHASTIC_PARAMS); a fork made before it
 		// samples plainly, so its depth and G-buffer passes must too
 		bool stochasticShader = true;
-		// the shader is the engine's Lit (empty, or a builtin:lit reference; not a fork or a
-		// library shader): the one 'Dlo' applies to
-		bool builtinLit = true;
+		// the colour shader has the 'Dlo' variant (RenderSystem::supportsDirectionalOnly: the built-in
+		// Lit, a fork of it defining LIT_DIRECTIONAL_VARIANT)
+		bool directionalOnlyShader = true;
 		// S105: a baked receiver submesh (BakedLightingRuntime::isReceiver): the field of MESH bits
 		// 60-61 it asks for (ShaderPool::BakedLighting: 0 none, 2 masks, 3 masks and bounce)
 		uint8_t bakedLighting = 0;
@@ -2328,6 +2328,8 @@ namespace jasperengine{
 		FogComponent* frameFog = nullptr;
 		// fs_fog and the atmosphere's fog from a look
 		void applyFogLook(FogComponent* look);
+		// the frame's look; the scene's Fog as it is before a frame resolved one
+		const FogComponent* currentFogLook() const;
 		// the look of a view drawn from `camera`: the frame's, or its resolve there (Fog Zones)
 		FogComponent* viewFogLook(const Vector3& camera);
 #ifdef JASPERENGINE_EDITOR
@@ -2956,6 +2958,13 @@ namespace jasperengine{
 		// what the variants take this update (Light Mode, capsule and contact shadows, OIT): a
 		// change reloads them
 		void updateLightingFeatures();
+		// the lights' part of it, for the platform and the device tier in effect now
+		struct LightingVariants {
+			bool tiled = false;
+			bool capsules = false;
+			bool contact = false;
+		};
+		LightingVariants resolveLightingVariants() const;
 		// after the scene lights: the Capsules Only meshes, the nearest casters' capsules and the
 		// lights taking capsule and contact shadows (their spot_shadow.w bits 12 and 13)
 		void updateLightingOcclusion(const Transform& mainCameraTransform);
@@ -3129,6 +3138,9 @@ namespace jasperengine{
 		Vector4 skyEnvironment(TextureRender*& prefiltered);
 		// the quality tier of this update and its settings
 		void updateShadowTier();
+		// what it decides by, for the platform and the device tier in effect now
+		ShadowTier resolveShadowTier() const;
+		bool usesHighShadowFilters(ShadowTier tier) const;
 		const ShadowTierSettings& shadowTierSettings() const;
 		// the slots of the shadow-casting lights (importance, sticky, packed) and their atlases
 		void planShadowSlots(int numLights);
@@ -4876,9 +4888,18 @@ namespace jasperengine{
 		// its own STOCHASTIC feature). Read from the fork's entry point at runtime and by the
 		// editor alike, so a build ships the variants the game asks for.
 		static bool supportsStochasticTiling(const std::string& shader);
+		// Whether a mesh colour shader takes the variant for a scene lit by directional lights alone
+		// ('Dlo', DIRECTIONAL_LIGHTS_ONLY): as supportsStochasticTiling, by LIT_DIRECTIONAL_VARIANT
+		static bool supportsDirectionalOnly(const std::string& shader);
 		// the shader reference is the engine's Lit: empty, or builtin:lit with its variant features
 		static bool isBuiltinLit(const std::string& shader);
 		MeshShaderEnvironment getMeshShaderEnvironment() const;
+		// The same scene on the platform and device tier in effect now (the editor's QualityTargetScope): what the
+		// meshes load with once an update saw that tier. Reads the loaded scene; changes nothing.
+		MeshShaderEnvironment resolveMeshShaderEnvironment() const;
+		// Its post-processing there, and the fog and cloud passes its Game camera draws
+		PostProcessingTiers resolvePostProcessingTiers() const;
+		std::vector<ShaderType> resolveAtmospherePasses() const;
 		// capacity tier (4, 8 or 16 lights) of the per-object lights blocks for a scene's
 		// maxLightsPerObject: the light-capacity bits of every lit mesh variant
 		static int getLightCapacity(int maxLightsPerObject);
@@ -5010,7 +5031,11 @@ namespace jasperengine{
 		// (with the shadow/depth and SSR G-buffer passes), UI, points, lines or sky. A
 		// forked shader also lists the built-in variant it falls back to. For warming
 		// them up before the entity shows (ShaderVariantCollection::addEntityVariants).
-		void getShaderVariants(Entity entity, std::vector<ShaderKey>& keys);
+		// `environment`: as it would draw there (resolveMeshShaderEnvironment); null: here.
+		void getShaderVariants(Entity entity, std::vector<ShaderKey>& keys, const MeshShaderEnvironment* environment = nullptr);
+		// The variant a loaded submesh, or its extra pass, takes in an environment
+		SubmeshShaderVariant getLoadedSubmeshVariant(Entity entity, const MeshComponent& mesh, unsigned int index,
+		                                             const MeshShaderEnvironment& environment, bool extraPass = false) const;
 
 		// Logs what the loaded meshes hold on the GPU: submeshes, extra passes (none for a
 		// submesh without one), generated smoothed-normal buffers and the live pipelines of
