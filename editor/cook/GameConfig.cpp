@@ -92,6 +92,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.loadingDelay = loading.delay;
     game.loadingTimeout = loading.timeout;
     game.asyncLoading = loading.asyncLoading;
+    game.shaderLoadingBar = loading.shaderBar;
     game.particleWorldBudget = settings.settings().getParticleWorldBudget();
     game.maxDecals = settings.settings().getMaxDecals();
     const ThreadingProjectSettings& threading = settings.settings().getThreadingSettings();
