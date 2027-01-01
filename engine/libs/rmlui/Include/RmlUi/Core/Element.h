@@ -428,6 +428,10 @@ public:
 	/// Sets the top scroll offset of the element.
 	/// @param[in] scroll_top The element's new top scroll offset.
 	void SetScrollTop(float scroll_top);
+	/// Fork (FX-SCROLL): sets both scroll offsets and then sends one scroll event, as browsers do. Its listeners may scroll
+	/// the element on, or destroy it: do not use the element after this call without checking it.
+	/// @param[in] offset The new left and top scroll offsets. An axis that keeps its offset is left alone.
+	void SetScrollOffset(Vector2f offset);
 	/// Fork (S93 R9): how far past its scroll range a scroll container draws its content (px, per axis: negative before the
 	/// start, positive past the end), on top of the scroll offset: the elastic or unrestricted overscroll of drag scrolling
 	/// (ScrollPhysics). The scroll offset stays within its range; 0 for a clamped container.
@@ -804,6 +808,11 @@ private:
 	void DirtyFontFaceRecursive();
 
 	void ClampScrollOffset();
+	/// (fork, FX-SCROLL) Sets the scroll offset of one axis without the event. Returns true when it changed.
+	bool SetScrollOffsetAxis(bool horizontal, float offset);
+	/// (fork, FX-SCROLL) Sends the scroll event. Called from a listener of this very event, it marks the element and the event is
+	/// sent again after the listeners, so that a listener that scrolls on does not nest.
+	void SendScrollEvent();
 	void ClampScrollOffsetRecursive();
 
 	/// Start a user animation, replacing any user animation or transition of the same property. If start_value is null, the element's current
@@ -925,6 +934,9 @@ private:
 	Vector2f scroll_offset;
 	// Fork (S93 R9): SetScrollOverscroll, added to the scroll offset of its logical children.
 	Vector2f scroll_overscroll;
+	// Fork (FX-SCROLL): SendScrollEvent is under way, and has to send (another) event.
+	bool sending_scroll_event = false;
+	bool scroll_event_due = false;
 
 	// The size of the element.
 	struct PositionedBox {

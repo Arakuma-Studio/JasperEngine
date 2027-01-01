@@ -2344,11 +2344,17 @@ void MeshSystem::cancelAsyncModelLoadByKey(const std::string& key){
 }
 
 void MeshSystem::collectUnclaimedAsyncModelLoads(){
-    const std::string scenePrefix = getAsyncModelLoadScenePrefix(scene);
+    std::string scenePrefix;
     std::vector<std::string> unclaimed;
     {
         std::lock_guard<std::mutex> lock(getAsyncModelMutex());
         auto& pendingModelLoads = getPendingModelLoads();
+        // every frame comes here: without a load there is no key to build
+        if (pendingModelLoads.empty()) {
+            unclaimedLoadFrames.clear();
+            return;
+        }
+        scenePrefix = getAsyncModelLoadScenePrefix(scene);
         // counts restart for a load taken (or cancelled) and started again
         for (auto it = unclaimedLoadFrames.begin(); it != unclaimedLoadFrames.end();) {
             auto pending = pendingModelLoads.find(it->first);

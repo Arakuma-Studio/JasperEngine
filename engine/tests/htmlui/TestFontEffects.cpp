@@ -24,9 +24,11 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <numeric>
 #include <set>
 #include <string>
 #include <vector>
@@ -141,10 +143,10 @@ namespace {
         }
 
         Generated generate(Rml::FontFaceHandle face, Rml::FontEffectsHandle effects, const std::string& text,
-                           float opacity = 1.0f, Rml::Context* target = nullptr){
+                           float opacity = 1.0f, Rml::Context* target = nullptr, float x = 10.0f){
             Generated out;
             Rml::TextShapingContext shaping{language};
-            out.width = engine.GenerateString((target ? target : context)->GetRenderManager(), face, effects, text, Rml::Vector2f(10, 50),
+            out.width = engine.GenerateString((target ? target : context)->GetRenderManager(), face, effects, text, Rml::Vector2f(x, 50),
                                               Rml::ColourbPremultiplied(255, 255, 255, 255), opacity, shaping, out.meshes);
             return out;
         }
@@ -152,6 +154,37 @@ namespace {
         int width(Rml::FontFaceHandle face, const std::string& text){
             Rml::TextShapingContext shaping{language};
             return engine.GetStringWidth(face, text, shaping);
+        }
+
+        // one glyph of a generated text as its atlas page holds it: where its quad is and its rows of coverage, px of the page
+        struct Ink {
+            int left = 0, top = 0, width = 0, height = 0;
+            std::vector<float> coverage;
+        };
+        Ink ink(const Generated& text, size_t quad){
+            Ink out;
+            if (text.meshes.size() != 1 || quad >= text.quads())
+                return out;
+            Rml::Mesh copy = text.meshes[0].mesh;
+            Rml::Geometry geometry = context->GetRenderManager().MakeGeometry(std::move(copy));
+            recording.beginFrame();
+            geometry.Render(Rml::Vector2f(0, 0), text.meshes[0].texture);
+            const RecordingRenderInterface::Texture* page = recording.getDraws().empty() ? nullptr : recording.getTexture(recording.getDraws()[0].texture);
+            if (!page)
+                return out;
+            const float scale = engine.getRasterScale();
+            out.left = (int)std::lround(text.vertex(0, quad, 0).position.x * scale);
+            out.top = (int)std::lround(text.vertex(0, quad, 0).position.y * scale);
+            out.width = (int)std::lround(text.texels(0, quad).x);
+            out.height = (int)std::lround(text.texels(0, quad).y);
+            const Rml::Vector2f from = text.vertex(0, quad, 0).tex_coord * (float)RmlFontEngine::pageSize;
+            for (int y = 0; y < out.height; y++){
+                for (int x = 0; x < out.width; x++){
+                    const size_t pixel = ((size_t)std::lround(from.y) + (size_t)y) * (size_t)page->dimensions.x + (size_t)std::lround(from.x) + (size_t)x;
+                    out.coverage.push_back((float)page->pixels[pixel * 4 + 3] / 255.0f);
+                }
+            }
+            return out;
         }
 
         // coverage size of one glyph of the built-in Roboto at a font size
@@ -394,14 +427,28 @@ TEST_F(RmlFontEffectsTest, EmboldenBitmap){
                                               20, 20, 0};
     EXPECT_EQ(column, expected);
 
+    // three quarters of a pixel: that share of what a whole one adds, over any coverage already there
+    std::vector<unsigned char> part{200, 40};
+    w = 2; h = 1; yoff = -1;
+    RmlFontEffects::embolden(part, w, h, yoff, 0.75f);
+    EXPECT_EQ(w, 3);
+    EXPECT_EQ(h, 2);
+    EXPECT_EQ(yoff, -2);
+    const std::vector<unsigned char> expectedPart{150, 120, 23,
+                                                  200, 160, 30};
+    EXPECT_EQ(part, expectedPart);
+
     // nothing to do
     std::vector<unsigned char> none;
     w = 0; h = 0; yoff = 0;
     RmlFontEffects::embolden(none, w, h, yoff, 3);
     EXPECT_EQ(w, 0);
 
-    EXPECT_FLOAT_EQ(RmlFontEffects::boldStrength(12), 1.0f);
-    EXPECT_FLOAT_EQ(RmlFontEffects::boldStrength(48), 2.0f);
+    // Skia's fake bold: 1/24 of the size up to 9 px, 1/32 from 36 px on
+    EXPECT_FLOAT_EQ(RmlFontEffects::boldStrength(6), 0.25f);
+    EXPECT_NEAR(RmlFontEffects::boldStrength(12), 0.486f, 0.001f);
+    EXPECT_NEAR(RmlFontEffects::boldStrength(24), 0.861f, 0.001f);
+    EXPECT_FLOAT_EQ(RmlFontEffects::boldStrength(48), 1.5f);
 }
 
 TEST_F(RmlFontEffectsTest, SyntheticBold){
@@ -440,6 +487,96 @@ TEST_F(RmlFontEffectsTest, SyntheticBold){
     for (const FontFace* face : chain)
         scales.push_back(face->scaleForEmSize(48.0f));
     EXPECT_EQ(width(real, "Hello"), (int)std::lround(TextShaper::measure(chain, scales, codepoints, 0, codepoints.size(), ShapeOptions())));
+}
+
+// Synthetic bold changes the ink only: the widths RmlUi lays out with and the places of the glyphs are
+// the regular text's, at every size and raster scale
+TEST_F(RmlFontEffectsTest, SyntheticBoldKeepsTheLayout){
+    for (int size : {12, 16, 24, 36}){
+        const Rml::FontFaceHandle regular = handle("Roboto", size);
+        const Rml::FontFaceHandle bold = handle("Roboto", size, Rml::Style::FontWeight::Bold);
+        EXPECT_EQ(engine.GetFontMetrics(bold).line_spacing, engine.GetFontMetrics(regular).line_spacing);
+        for (float scale : {0.5f, 0.75f, 1.0f, 2.0f}){
+            engine.setRasterScale(scale);
+            for (const char* text : {"1280", "Servers", "Drag items to rearrange your gear."}){
+                SCOPED_TRACE(std::string(text) + ", " + std::to_string(size) + " px at " + std::to_string(scale));
+                EXPECT_EQ(width(bold, text), width(regular, text));
+                const Generated r = generate(regular, 0, text);
+                const Generated b = generate(bold, 0, text);
+                EXPECT_EQ(b.width, r.width);
+                ASSERT_EQ(r.meshes.size(), 1u);
+                ASSERT_EQ(b.meshes.size(), 1u);
+                ASSERT_EQ(b.quads(), r.quads());
+                for (size_t i = 0; i < r.quads(); i++){
+                    // the left edge and the bottom stay, the ink grows right and up
+                    EXPECT_EQ(b.vertex(0, i, 3).position.x, r.vertex(0, i, 3).position.x);
+                    EXPECT_FLOAT_EQ(b.vertex(0, i, 3).position.y, r.vertex(0, i, 3).position.y);
+                }
+            }
+        }
+    }
+}
+
+// What synthetic bold adds to a stem is Chromium's share of the font size, and shrinks and grows with the
+// text on the screen: no whole pixel at least
+TEST_F(RmlFontEffectsTest, SyntheticBoldFollowsTheSizeAndTheRasterScale){
+    struct Case { int size; float added; };   // px of the page at raster scale 1
+    for (const Case c : {Case{12, 0.486f}, Case{16, 0.623f}, Case{24, 0.861f}, Case{36, 1.125f}}){
+        const Rml::FontFaceHandle regular = handle("Roboto", c.size);
+        const Rml::FontFaceHandle bold = handle("Roboto", c.size, Rml::Style::FontWeight::Bold);
+        for (float scale : {0.5f, 0.75f, 1.0f, 1.5f, 2.0f}){
+            SCOPED_TRACE(std::to_string(c.size) + " px at " + std::to_string(scale));
+            engine.setRasterScale(scale);
+            const Ink thin = ink(generate(regular, 0, "I"), 0), thick = ink(generate(bold, 0, "I"), 0);
+            ASSERT_GT(thin.height, 0);
+            ASSERT_GT(thick.height, 0);
+            const auto stem = [](const Ink& glyph){ return &glyph.coverage[(size_t)(glyph.height / 2) * (size_t)glyph.width]; };
+            const float thinInk = std::accumulate(stem(thin), stem(thin) + thin.width, 0.0f);
+            const float thickInk = std::accumulate(stem(thick), stem(thick) + thick.width, 0.0f);
+            // as covered as the stem's fullest px: a stem thinner than a px fills none
+            const float fullest = *std::max_element(stem(thin), stem(thin) + thin.width);
+            EXPECT_NEAR((thickInk - thinInk) / fullest, c.added * scale, 0.05f);
+        }
+    }
+}
+
+// The digits of small bold text stay apart: the space between them is the regular face's, and one whole
+// pixel of bold closed it ("1280" at 12 px, or at 16 px in a UI drawn at 0.75 of its size)
+TEST_F(RmlFontEffectsTest, SyntheticBoldDigitsStayApart){
+    struct Case { int size; float scale; };
+    for (const Case c : {Case{12, 1.0f}, Case{16, 0.75f}, Case{24, 0.5f}, Case{16, 1.0f}}){
+        SCOPED_TRACE(std::to_string(c.size) + " px at " + std::to_string(c.scale));
+        engine.setRasterScale(c.scale);
+        // from x 16 on, a whole px of the page at each of these scales
+        const Generated text = generate(handle("Roboto", c.size, Rml::Style::FontWeight::Bold), 0, "1280", 1.0f, nullptr, 16.0f);
+        const Ink two = ink(text, 1), eight = ink(text, 2);
+        ASSERT_GT(two.height, 0);
+        ASSERT_GT(eight.height, 0);
+        // the dark left between the last stroke of the "2" and the first of the "8", in the tightest row
+        float tightest = 100.0f;
+        for (int y = std::max(two.top, eight.top); y < std::min(two.top + two.height, eight.top + eight.height); y++){
+            const float* a = &two.coverage[(size_t)(y - two.top) * (size_t)two.width];
+            const float* b = &eight.coverage[(size_t)(y - eight.top) * (size_t)eight.width];
+            const float peakA = *std::max_element(a, a + two.width), peakB = *std::max_element(b, b + eight.width);
+            if (std::min(peakA, peakB) < 0.3f)
+                continue;
+            int last = two.width - 1, first = 0;
+            while (a[last] < 0.6f * peakA)
+                last--;
+            while (b[first] < 0.6f * peakB)
+                first++;
+            float dark = 0.0f;
+            for (int x = two.left + last; x <= eight.left + first; x++){
+                const float fromTwo = (x < two.left + two.width) ? a[x - two.left] : 0.0f;
+                const float fromEight = (x >= eight.left) ? b[x - eight.left] : 0.0f;
+                const float drawn = 1.0f - (1.0f - fromTwo) * (1.0f - fromEight);
+                dark += std::max(0.0f, 1.0f - drawn / std::min(peakA, peakB));
+            }
+            tightest = std::min(tightest, dark);
+        }
+        EXPECT_GT(tightest, 0.3f);
+        EXPECT_LT(tightest, 100.0f);
+    }
 }
 
 TEST_F(RmlFontEffectsTest, SyntheticItalic){

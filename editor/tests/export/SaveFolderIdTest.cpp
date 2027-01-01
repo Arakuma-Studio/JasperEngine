@@ -15,11 +15,15 @@
 #include "Stream.h"
 #include "StreamSchema.h"
 #include "buildprofile/BuildProfile.h"
+#include "command/type/SaveGameSettingsCmd.h"
 #include "cook/GameConfig.h"
+#include "hub/TemplateCatalog.h"
 #include "player/PlayerConfig.h"
 #include "project/ProjectSettings.h"
 #include "settings/SettingsRegistry.h"
+#include "util/CppIdentifier.h"
 
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -34,29 +38,37 @@ using namespace jasperengine::editor::test;
 namespace {
 
     const std::string FOLDER_LINE = "saveFolder: \"com.studio.game\"\n";
+    const std::string COMPILED_LINE = "compiledGameBuilt: true\n";
 
     class SaveFolderId : public FileOpsProjectTest {
     protected:
-        // A build that ends at its first check, the folder it may not write to: what it stores is stored before
+        // A build that ends at its first check, the folder it may not write to: what it stores is stored before.
+        // A player build says its warnings after that check, so it ends at the next, a graphics API there is not
         // Returns the warnings about the folder
         std::vector<std::string> build(ExportMode mode = ExportMode::Desktop, BuildPlatform platform = hostBuildPlatform()) {
             Exporter exporter;
             ExportConfig config;
             config.mode = mode;
             config.platform = platform;
-            config.targetDir = config.destinationDir = project->getProjectPath() / "assets";
+            config.targetDir = config.destinationDir = mode == ExportMode::Player ? outside.path() / "build" : project->getProjectPath() / "assets";
+            if (mode == ExportMode::Player) config.graphicBackend = "none";
             EXPECT_FALSE(exporter.exportProject(project.get(), config));
             std::vector<std::string> warnings;
-            for (const BuildWarning& warning : exporter.getResult().warnings)
+            reminder.clear();
+            for (const BuildWarning& warning : exporter.getResult().warnings) {
                 if (warning.code == "W-SAVE-FOLDER-NAME") warnings.push_back(warning.message);
+                if (warning.code == "W-SAVE-LOCATION") reminder = warning.message;
+            }
             return warnings;
         }
+        jasperengine::test::TempDir outside;
+        std::string reminder;   // the last build's W-SAVE-LOCATION
         // As set_project_settings and the window do
-        bool set(const std::string& folder) {
+        bool set(const std::string& folder, const char* key = "save_folder") {
             SettingsContext context;
             context.projectPtr = project.get();
             std::string error;
-            return SettingsRegistry::get().find("player.saved_data.save_folder")->set(context, mcp::Json(folder), true, error);
+            return SettingsRegistry::get().find(std::string("player.saved_data.") + key)->set(context, mcp::Json(folder), true, error);
         }
         void reload() {
             closeProject(*project);
@@ -66,6 +78,22 @@ namespace {
         }
         // What a compiled build is built with, and what game.json tells a prebuilt player
         std::string compiled() const { return Exporter::desktopDataIdentifier(*project, project->getName()); }
+        // What the slots and settings of a web build are named by, and the names it looks for
+        std::string web(bool compiledBuild, Project* settings = nullptr) const {
+            const Exporter::WebSaveNames names = Exporter::webSaveNames(*project, settings ? *settings : *project, compiledBuild);
+            if (!compiledBuild) {
+                editor::cook::GameConfigTarget target;
+                target.platform = BuildPlatform::Web;
+                target.settings = settings;
+                const player::PlayerConfig game = editor::cook::makeGameConfig(*project, target);
+                EXPECT_EQ(game.storageId + "<" + game.olderStorageIds, names.id + "<" + names.older) << "game.json says the same";
+            }
+            return names.id + "<" + names.older;
+        }
+        void open(const std::string& yaml) {
+            dir.write("project.yaml", yaml);
+            reload();
+        }
         std::string prebuilt() const {
             editor::cook::GameConfigTarget target;
             target.fallbackName = "game";
@@ -106,16 +134,16 @@ TEST_F(SaveFolderId, NoLaterNameMovesThePlayersSaves) {
     }
 }
 
-// A build writes that one value: not the project's unsaved changes, nor the file's comments and line ends
-TEST_F(SaveFolderId, ABuildWritesThatValueAlone) {
+// A build writes its own values: not the project's unsaved changes, nor the file's comments and line ends
+TEST_F(SaveFolderId, ABuildWritesItsOwnValuesAlone) {
     struct Case { std::string before, after; };
     const std::string head = "# mine\nname: Game\napplication:\n  identifier: com.studio.game\n";
-    for (const Case& c : {Case{head, head + FOLDER_LINE},
-                          Case{"saveGame:\n    backups: 3   # few\n" + head + "saveGameNotes: x", "saveGame:\n    backups: 3   # few\n" + head + "saveGameNotes: x\n" + FOLDER_LINE},
+    for (const Case& c : {Case{head, head + FOLDER_LINE + COMPILED_LINE},
+                          Case{"saveGame:\n    backups: 3   # few\n" + head + "saveGameNotes: x", "saveGame:\n    backups: 3   # few\n" + head + "saveGameNotes: x\n" + FOLDER_LINE + COMPILED_LINE},
                           Case{"{name: Game, application: {identifier: com.studio.game}}\n", "{name: Game, application: {identifier: com.studio.game}}\n"}}) {
         dir.write("project.yaml", c.before);
         reload();
-        project->settings().setSaveGameSettings({5, 8});
+        project->settings().setSaveGameSettings({.backups = 5});
         build();
         EXPECT_EQ(text("project.yaml"), c.after);
         EXPECT_EQ(project->settings().getSaveFolderId(), "com.studio.game");
@@ -134,7 +162,7 @@ TEST_F(SaveFolderId, AnOlderEditorsSaveKeepsTheName) {
     dir.write("project.yaml", before);
     reload();
     build();
-    EXPECT_EQ(text("project.yaml"), before + "saveFolder: \"Same_20Name\"\nsaveFolderFromName: true\n");
+    EXPECT_EQ(text("project.yaml"), before + "saveFolder: \"Same_20Name\"\nsaveFolderFromName: true\n" + COMPILED_LINE);
     ASSERT_TRUE(project->saveProjectFile());
     // its save: this editor's without the two, over the file that has them. A Material's root knows neither
     YAML::Node older = Stream::encodeProject(project.get());
@@ -171,8 +199,9 @@ TEST_F(SaveFolderId, AFileAnotherProgramChangedIsLeftAlone) {
 TEST_F(SaveFolderId, OnlyADesktopBuildStoresIt) {
     const std::string before = text("project.yaml");
     build(ExportMode::Player, BuildPlatform::Android);
-    build(ExportMode::Player, BuildPlatform::Web);
     EXPECT_EQ(text("project.yaml"), before);
+    build(ExportMode::Player, BuildPlatform::Web);
+    EXPECT_EQ(text("project.yaml").find("\nsaveFolder"), std::string::npos) << "a web build stores the web's name alone";
     build(ExportMode::Player, BuildPlatform::Windows);
     EXPECT_NE(text("project.yaml"), before);
 }
@@ -184,7 +213,7 @@ TEST_F(SaveFolderId, AFolderNamedAfterTheProjectIsAskedAbout) {
     dir.write("project.yaml", before);
     reload();
     EXPECT_TRUE(build().empty());
-    EXPECT_EQ(text("project.yaml"), before + "saveFolder: \"Same_20Name\"\nsaveFolderFromName: true\n");
+    EXPECT_EQ(text("project.yaml"), before + "saveFolder: \"Same_20Name\"\nsaveFolderFromName: true\n" + COMPILED_LINE);
     reload();
     EXPECT_TRUE(build().empty()) << "no identifier: nothing to choose";
     project->settings().getApplicationSettings().identifier = "com.studio.game";
@@ -255,11 +284,278 @@ TEST_F(SaveFolderId, ABuildProfilesOwnIdentifierKeepsAFolderOfItsOwn) {
     EXPECT_EQ(project->settings().getSaveFolderId(), "com.studio.game");
 }
 
+// ---- the name a web game saves under (webSaveFolder)
+
+// Each case: the project, the build, what both build methods use from then on, whatever is renamed
+TEST_F(SaveFolderId, AWebGameKeepsTheNameOfItsFirstWebBuild) {
+    struct Case { const char* yaml; ExportMode mode; const char* names; };
+    const std::vector<std::pair<std::string, std::function<void(Project&)>>> changes = {
+        {"nothing", [](Project&) {}},
+        {"Save Folder", [](Project& p) { p.settings().setSaveFolderId("com.studio.other"); }},
+        {"Save Folder cleared", [](Project& p) { p.settings().setSaveFolderId(""); }},
+        {"Player > Identifier", [](Project& p) { p.settings().getApplicationSettings().identifier = "com.publisher.other"; }},
+        {"Product Name", [](Project& p) { p.settings().getApplicationSettings().name = "Other"; }},
+        {"the project's name", [](Project& p) { p.setName("Other Name"); }},
+    };
+    for (const Case& c : {Case{"name: Box Quest\n", ExportMode::Player, "Box_Quest<Box_20Quest"}, Case{"name: Box Quest\n", ExportMode::Web, "Box_20Quest<Box_Quest"},
+                          Case{"name: Box Quest\napplication:\n  identifier: com.studio.box\n", ExportMode::Player, "Box_Quest<com.studio.box"},
+                          Case{"name: Box Quest\napplication:\n  identifier: com.studio.box\n", ExportMode::Web, "com.studio.box<Box_Quest"},
+                          // renamed after its first desktop build, which stored the older name
+                          Case{"name: Box Quest\nsaveFolder: Crates\n", ExportMode::Web, "Crates<Box_20Quest,Box_Quest"},
+                          Case{"name: Box Quest\nsaveFolder: Crates\napplication:\n  identifier: com.studio.box\n", ExportMode::Web, "Crates<com.studio.box,Box_Quest"},
+                          Case{"name: Box Quest\nsaveFolder: Crates\n", ExportMode::Player, "Box_Quest<Box_20Quest,Crates"},
+                          Case{"name: Quest\n", ExportMode::Player, "Quest<"}}) {
+        open(c.yaml);
+        EXPECT_EQ(web(c.mode == ExportMode::Web), c.names) << "what this build ships before anything is stored";
+        build(c.mode, BuildPlatform::Web);
+        const std::string stored = text("project.yaml");
+        EXPECT_EQ(stored.rfind(c.yaml, 0), 0u) << stored;
+        EXPECT_EQ(stored.find("compiledGameBuilt"), std::string::npos) << "only a desktop build says that\n" << stored;
+        EXPECT_EQ(reminder, "") << "nor does Save Location matter to a web game";
+        for (const auto& [what, change] : changes) {
+            open(stored);
+            change(*project);
+            for (const bool compiledBuild : {false, true}) EXPECT_EQ(web(compiledBuild), c.names) << c.yaml << what;
+            build(ExportMode::Web, BuildPlatform::Web);
+            build(ExportMode::Player, BuildPlatform::Web);
+            ASSERT_TRUE(project->saveProjectFile()) << what;
+            reload();
+            for (const bool compiledBuild : {false, true}) EXPECT_EQ(web(compiledBuild), c.names) << c.yaml << what << ", built, saved and opened again";
+        }
+    }
+}
+
+// Another game of the site may be behind a name that many games have
+TEST_F(SaveFolderId, ACommonOlderNameIsNotLookedFor) {
+    open("name: My Game\napplication:\n  identifier: com.studio.box\n");
+    EXPECT_EQ(web(true), "com.studio.box<");
+    EXPECT_EQ(web(false), "My_Game<com.studio.box") << "the game's own name stays, whatever it is";
+    open("name: \"\xE5\x86\x92\xE9\x99\xBA\"\n");
+    EXPECT_EQ(web(true), "_E5_86_92_E9_99_BA<") << "every prebuilt game named without a Latin letter is \"var\"";
+    open("name: Box\nwebSaveFolder: Box\nwebSaveFolderBefore: \"New_Project,../up,Crates,Box\"\n");
+    EXPECT_EQ(web(true), "Box<Crates") << "nor one written by hand";
+    for (const char* common : {"", "A", "_", "a_20", "New_Project", "New_20Project", "com.yourcompany.project", "JasperEngine", "jasperengine_project", "var"})
+        EXPECT_TRUE(Exporter::isCommonSaveName(common)) << common;
+    for (const hub::ProjectTemplate& t : hub::templates::all(dir.path() / "no templates")) EXPECT_TRUE(Exporter::isCommonSaveName(t.name)) << t.name;
+    for (const char* own : {"Box_Quest", "com.studio.game", "_E5_86_92_E9_99_BA", "Demolition"}) EXPECT_FALSE(Exporter::isCommonSaveName(own)) << own;
+}
+
+// A demo that a Build Profile names keeps a name of its own, and never the full game's slots
+TEST_F(SaveFolderId, ABuildProfilesWebGameIsAnother) {
+    open("name: Box Quest\napplication:\n  identifier: com.studio.box\nwebSaveFolder: com.studio.box\nwebSaveFolderBefore: Box_Quest\n");
+    BuildProfile profile;
+    profile.name = "Demo";
+    profile.identifier = "com.studio.boxdemo";
+    std::vector<BuildWarning> warnings;
+    std::string error;
+    std::shared_ptr<Project> settings = resolveBuildSettings(*project, &profile, warnings, error);
+    ASSERT_TRUE(settings) << error;
+    EXPECT_EQ(web(true, settings.get()), "com.studio.boxdemo<");
+    EXPECT_EQ(web(false, settings.get()), "com.studio.box<Box_Quest") << "a prebuilt web build of a profile has always shared the game's";
+}
+
+// What a profile overrides, and the name its compiled web build has always had: the full game's players and the
+// demo's each keep their slots. Before the project's first web build and after it, with a stored Save Folder or none
+TEST_F(SaveFolderId, ABuildProfilesCompiledWebGameKeepsItsName) {
+    struct Case { const char* what; const char* identifier; const char* folder; const char* id; };
+    const std::string names = "name: Box Quest\napplication:\n  identifier: com.studio.box\n";
+    for (const std::string& yaml : {names, names + "saveFolder: Crates\n", names + "webSaveFolder: Box_Quest\nwebSaveFolderBefore: com.studio.box\n",
+                                    names + "saveFolder: Crates\nwebSaveFolder: Crates\nwebSaveFolderBefore: \"com.studio.box,Box_Quest\"\n"}) {
+        open(yaml);
+        const std::string full = web(true);
+        for (const Case& c : {Case{"neither", "", "", ""}, Case{"Save Folder", "", "DemoSaves", "DemoSaves"},
+                              Case{"Identifier", "com.studio.boxdemo", "", "com.studio.boxdemo"}, Case{"both", "com.studio.boxdemo", "DemoSaves", "DemoSaves"}}) {
+            BuildProfile profile;
+            profile.name = "Demo";
+            profile.identifier = c.identifier;
+            if (*c.folder) profile.overrides["player.saved_data.save_folder"] = c.folder;
+            std::vector<BuildWarning> warnings;
+            std::string error;
+            std::shared_ptr<Project> settings = resolveBuildSettings(*project, &profile, warnings, error);
+            ASSERT_TRUE(settings) << error;
+            EXPECT_EQ(web(true, settings.get()), *c.id ? std::string(c.id) + "<" : full) << yaml << "the profile overrides: " << c.what;
+            EXPECT_EQ(web(false, settings.get()), web(false)) << yaml << "prebuilt, the profile overrides: " << c.what;
+        }
+    }
+}
+
+// game.json names it by what the target is called, as before the project stored a name
+TEST_F(SaveFolderId, AProjectWithoutANameSavesUnderTheTargets) {
+    // (one loaded without a name is called like its folder)
+    project->setName("");
+    editor::cook::GameConfigTarget target;
+    target.fallbackName = "crate-game";
+    EXPECT_EQ(editor::cook::makeGameConfig(*project, target).storageId, toIdentifier("crate-game"));
+    project->settings().setWebSaveFolder("Crates", "");
+    EXPECT_EQ(editor::cook::makeGameConfig(*project, target).storageId, "Crates");
+}
+
+TEST_F(SaveFolderId, OnlyAWebBuildNamesTheWebGameAndACopyStartsWithoutIt) {
+    build(ExportMode::Desktop);
+    build(ExportMode::Player, BuildPlatform::Android);
+    EXPECT_EQ(project->settings().getWebSaveFolder(), "");
+    build(ExportMode::Web, BuildPlatform::Web);
+    const std::string original = text("project.yaml"), name = project->settings().getWebSaveFolder();
+    ASSERT_NE(name, "");
+    EXPECT_NE(original.find("\nwebSaveFolder: \"" + name + "\""), std::string::npos) << original;
+    jasperengine::test::TempDir other;
+    ASSERT_TRUE(project->saveProjectToPath(other.path() / "Copy"));
+    EXPECT_EQ(project->settings().getWebSaveFolder() + project->settings().getWebSaveFolderBefore(), "");
+    EXPECT_EQ(other.read("Copy/project.yaml").find("webSaveFolder"), std::string::npos);
+    EXPECT_EQ(text("project.yaml"), original);
+}
+
+// Save Location: a project from before it stays where it is and hears about it at each desktop build, whatever the
+// method; the choice is one undo step and reaches the game
+TEST_F(SaveFolderId, SaveLocationIsRemindedOfUntilItIsChosen) {
+    const auto location = [&]() {
+        editor::cook::GameConfigTarget target;
+        target.fallbackName = "game";
+        const auto game = editor::cook::makeGameConfig(*project, target).toJson();
+        player::PlayerConfig read;
+        std::string error;
+        EXPECT_TRUE(player::PlayerConfig::fromJson(game, read, error)) << error;
+        EXPECT_EQ(game.at("userData").contains("location"), !read.saveLocation.empty()) << "not chosen: the game.json of before the setting";
+        return read.saveLocation;
+    };
+    for (const char* method : {"prebuilt", "compile", "auto"}) {
+        project->settings().setBuildMethod(method);
+        for (int time = 0; time < 2; time++) {
+            build();
+            EXPECT_NE(reminder, "") << method;
+        }
+    }
+    build(ExportMode::Player, BuildPlatform::Android);
+    EXPECT_EQ(reminder, "");
+    build(ExportMode::Web);
+    EXPECT_EQ(reminder, "");
+
+    EXPECT_EQ(location(), "");
+    EXPECT_FALSE(set("game_folder", "save_location"));
+    ASSERT_TRUE(set("user_folder", "save_location"));
+    EXPECT_EQ(location(), "user");
+    ASSERT_TRUE(history().undo());
+    EXPECT_EQ(location(), "");
+    ASSERT_TRUE(history().redo());
+    build();
+    EXPECT_EQ(reminder, "");
+    ASSERT_TRUE(project->saveProjectFile());
+    EXPECT_NE(text("project.yaml").find("\nsaveLocation: user_folder"), std::string::npos) << "at the root, where an older editor's save keeps it";
+    reload();
+    EXPECT_EQ(location(), "user");
+    build();
+    EXPECT_EQ(reminder, "");
+    ASSERT_TRUE(set("not_chosen", "save_location"));
+    ASSERT_TRUE(project->saveProjectFile());
+    reload();
+    EXPECT_EQ(location(), "") << "the file does not bring it back";
+}
+
+TEST_F(SaveFolderId, AProjectMadeNowUsesTheUserFolder) {
+    EXPECT_EQ(project->settings().getSaveGameSettings().location, SaveLocation::NotChosen) << "one that is opened";
+    jasperengine::test::TempDir other;
+    Project made;
+    made.setSkipProjectLock(true);
+    std::string error;
+    ASSERT_TRUE(made.createProjectAt(other.path() / "New", "New", &error)) << error;
+    EXPECT_EQ(made.settings().getSaveGameSettings().location, SaveLocation::UserFolder);
+    EXPECT_NE(other.read("New/project.yaml").find("\nsaveLocation: user_folder"), std::string::npos) << other.read("New/project.yaml");
+    closeProject(made);
+}
+
+// The build that compiles first says so in project.yaml, in the one write that stores the folder when that is due
+// too, so that a prebuilt build can say whose saves it hides. No later build writes the file again
+TEST_F(SaveFolderId, APrebuiltBuildAfterACompiledOneSaysWhoseSavesItHides) {
+    const std::string head = "name: Game\napplication:\n  identifier: com.studio.game\n";
+    const auto open = [&](const std::string& yaml) {
+        dir.write("project.yaml", yaml);
+        reload();
+    };
+    const auto method = [&](const char* name) { project->settings().setBuildMethod(name); };
+    open(head);
+    method("prebuilt");
+    build(ExportMode::Player);
+    EXPECT_EQ(text("project.yaml"), head + FOLDER_LINE);
+    const std::string general = reminder;
+    EXPECT_NE(general, "");
+    EXPECT_EQ(general.find("compiled builds, which"), std::string::npos) << general;
+    method("compile");
+    build(ExportMode::Player);
+    EXPECT_EQ(text("project.yaml"), head + FOLDER_LINE + COMPILED_LINE) << "a folder stored before";
+    EXPECT_EQ(reminder, general);
+
+    open(head);
+    method("compile");
+    build(ExportMode::Player);
+    const std::string both = head + FOLDER_LINE + COMPILED_LINE;
+    EXPECT_EQ(text("project.yaml"), both);
+    // compared as counts: gtest printing a time_point needs std::format, missing at the macOS deployment target
+    const auto writtenAt = [&] {
+        return static_cast<long long>(std::filesystem::last_write_time(dir.path() / "project.yaml").time_since_epoch().count());
+    };
+    const long long written = writtenAt();
+    build(ExportMode::Player);
+    reload();
+    method("prebuilt");
+    build(ExportMode::Player);
+    EXPECT_NE(reminder.find("compiled builds, which"), std::string::npos) << reminder;
+    EXPECT_EQ(writtenAt(), written);
+    // a save of the project keeps it, a copy starts without it
+    ASSERT_TRUE(project->saveProjectFile());
+    EXPECT_NE(text("project.yaml").find("compiledGameBuilt: true"), std::string::npos);
+    jasperengine::test::TempDir other;
+    ASSERT_TRUE(project->saveProjectToPath(other.path() / "Copy"));
+    EXPECT_EQ(other.read("Copy/project.yaml").find("compiledGameBuilt"), std::string::npos);
+    build(ExportMode::Player);
+    EXPECT_EQ(reminder, general);
+}
+
+// No build fails, nor says it twice, when that cannot be written: the reminder is the general one then
+TEST_F(SaveFolderId, AFileThatCannotSayItLeavesTheGeneralReminder) {
+    const std::string flow = "{name: Game, saveFolder: com.studio.game}\n";
+    dir.write("project.yaml", flow);
+    reload();
+    project->settings().setBuildMethod("compile");
+    build(ExportMode::Player);
+    EXPECT_EQ(text("project.yaml"), flow);
+    EXPECT_NE(reminder, "");
+    // User Folder chosen: nothing is left to say, so nothing is stored
+    dir.write("project.yaml", "name: Game\nsaveLocation: user_folder\n" + FOLDER_LINE);
+    reload();
+    const std::string chosen = text("project.yaml");
+    project->settings().setBuildMethod("compile");
+    build(ExportMode::Player);
+    EXPECT_EQ(text("project.yaml"), chosen);
+}
+
+// The other two rows of Player > Saved Data: a value back at its default is not written, and the one the file had
+// does not come back in its place
+TEST_F(SaveFolderId, SavedDataBackAtItsDefaultStaysThere) {
+    const SaveGameSettings defaults;
+    struct Case { std::string lines; SaveGameSettings stored; };
+    for (const Case& c : {Case{"  backups: 5\n", {.backups = 5}}, Case{"  maxSlotMiB: 16\n", {.maxSlotMiB = 16}},
+                          Case{"  backups: 5\n  maxSlotMiB: 16\n", {.backups = 5, .maxSlotMiB = 16}}}) {
+        dir.write("project.yaml", "name: Game\nsaveGame:\n" + c.lines);
+        reload();
+        ASSERT_TRUE(project->settings().getSaveGameSettings() == c.stored) << c.lines;
+        ASSERT_TRUE(project->saveProjectFile());
+        reload();
+        EXPECT_TRUE(project->settings().getSaveGameSettings() == c.stored) << "a save keeps\n" << c.lines;
+        project->settings().setSaveGameSettings(defaults);
+        ASSERT_TRUE(project->saveProjectFile());
+        reload();
+        EXPECT_TRUE(project->settings().getSaveGameSettings() == defaults) << "back in the file:\n" << text("project.yaml");
+    }
+}
+
 TEST_F(SaveFolderId, ABrokenIdIsNotUsed) {
     for (const char* broken : {"../other", "..", "a b", ""}) {
         dir.write("project.yaml", "name: Game\nsaveFolder: \"" + std::string(broken) + "\"\n");
         reload();
         EXPECT_EQ(compiled(), "Game") << broken;
+        dir.write("project.yaml", "name: Quest\nwebSaveFolder: \"" + std::string(broken) + "\"\n");
+        reload();
+        EXPECT_EQ(web(true), "Quest<") << broken;
     }
 }
 

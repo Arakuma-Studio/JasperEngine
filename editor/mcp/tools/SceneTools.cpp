@@ -6,6 +6,7 @@
 #include "registry/TagManager.h"
 #include "McpTools.h"
 #include "component/CameraComponent.h"
+#include "render/RenderScale.h"
 #include "device/QualityResolver.h"
 #include "shader/ShaderGlobals.h"
 
@@ -19,6 +20,7 @@
 
 #include "DocumentFile.h"
 #include "PostProcessingPresets.h"
+#include "device/DeviceDifferences.h"
 #include "PostProcessingProfileAssets.h"
 #include "Project.h"
 #include "SceneBackup.h"
@@ -1207,9 +1209,9 @@ const std::vector<SceneSetting>& sceneSettings() {
          "constant_pixel_size|scale_with_screen_size|constant_physical_size, reference: [w,h], match_mode: "
          "match_width_or_height|expand|shrink, match: 0..1, scale_factor, physical_unit, fallback_dpi}; fields given "
          "override the project default (use_project_default false)"},
-        {"fixed_resolution_enabled", SettingKind::Bool, "render at a fixed resolution, then scale"},
-        {"fixed_resolution_width", SettingKind::Int, "fixed resolution width (>= 1)"},
-        {"fixed_resolution_height", SettingKind::Int, "fixed resolution height (>= 1)"},
+        {"fixed_resolution_enabled", SettingKind::Bool, "render at this scene's fixed resolution, then scale; false: quality.fixed_resolution's (get_project_settings), off by default"},
+        {"fixed_resolution_width", SettingKind::Int, "fixed resolution width; 0 follows the view's aspect"},
+        {"fixed_resolution_height", SettingKind::Int, "fixed resolution height; 0 draws at the view's own resolution"},
         {"fixed_resolution_filter", SettingKind::Filter, "fixed resolution upscale filter: nearest, linear"},
         {"default_mesh_shader", SettingKind::String, "library:<name> or forked shader base path for meshes (\"\" built-in)"},
         {"default_ui_shader", SettingKind::String, "library:<name> or forked shader base path for UI (\"\" built-in)"},
@@ -1705,7 +1707,8 @@ Command* buildSettingCommand(Project* project, SceneProject* scene, const SceneS
                 field && (value.get<double>() < field->minValue || value.get<double>() > field->maxValue)) {
                 return expect(std::to_string((int)field->minValue) + " to " + std::to_string((int)field->maxValue));
             }
-            if (name.rfind("fixed_resolution_", 0) == 0 && value.get<int>() < 1) return expect("at least 1");
+            if (name.rfind("fixed_resolution_", 0) == 0 && (value.get<double>() < 0 || value.get<double>() > DeviceSettings::MAX_FIXED_RESOLUTION))
+                return expect("0 to " + std::to_string(DeviceSettings::MAX_FIXED_RESOLUTION));
             if (name == "max_lights_per_object" && (value.get<int>() < 1 || value.get<int>() > 16)) return expect("1 to 16");
             if (name == "physics_2d_sub_steps" && (value.get<int>() < 1 || value.get<int>() > 16)) return expect("1 to 16");
             if (name == "max_planar_reflections" && (value.get<int>() < 1 || value.get<int>() > 4)) return expect("1 to 4");
@@ -2199,8 +2202,9 @@ Json postProcessingCostToJson(const PostProcessingCost& cost) {
                 {"notes", cost.notes}};
 }
 
-PostProcessingCost sceneCost(Scene* scene, const PostProcessingSettings& settings) {
-    return estimatePostProcessingCost(settings, scene->getPostProcessPasses(), Catalog::getSceneProperty<bool>(scene, "fixed_resolution_enabled"));
+PostProcessingCost sceneCost(const Project& project, Scene* scene, const PostProcessingSettings& settings) {
+    int width = 0, height = 0;
+    return estimatePostProcessingCost(settings, scene->getPostProcessPasses(), sceneFixedResolution(project, *scene, width, height));
 }
 
 std::string costText(const PostProcessingCost& cost) {
@@ -2267,7 +2271,7 @@ void listPostProcessingPresetsTool(const CallPtr& call) {
     }
     const PostProcessingSettings settings = scene->scene->getPostProcessing();
     const PostProcessingPreset* matched = matchPostProcessingPreset(settings, project, &scene->scene->getPostProcessPasses());
-    const PostProcessingCost cost = sceneCost(scene->scene, settings);
+    const PostProcessingCost cost = sceneCost(*project, scene->scene, settings);
     Json current = {{"scene_id", scene->id}, {"preset", matched ? Json(matched->id) : Json(nullptr)},
                     {"settings", postProcessingToJson(settings, project)}, {"cost", postProcessingCostToJson(cost)}};
     text += "\nScene \"" + scene->name + "\": " + (matched ? "preset " + matched->id : std::string("custom settings")) +
@@ -2634,7 +2638,7 @@ void applyPostProcessingPresetTool(const CallPtr& call) {
         return;
     }
     SceneProject* updated = project->getScene(sceneId);
-    const PostProcessingCost cost = sceneCost(updated->scene, updated->scene->getPostProcessing());
+    const PostProcessingCost cost = sceneCost(*project, updated->scene, updated->scene->getPostProcessing());
     Json result{{"scene_id", sceneId}, {"preset", preset->id},
                 {"settings", postProcessingToJson(updated->scene->getPostProcessing(), project)},
                 {"cost", postProcessingCostToJson(cost)}};
@@ -2746,7 +2750,7 @@ void getPostProcessingStatusTool(const CallPtr& call) {
     for (int bit = 0; bit < count && bit < 32; bit++) {
         if (tiers.uberFeatures & (1u << bit)) features.push_back(ShaderPool::getShaderPropertyName(ShaderType::BLIT, bit, false));
     }
-    const PostProcessingCost cost = sceneCost(scene->scene, passBase);
+    const PostProcessingCost cost = sceneCost(*project, scene->scene, passBase);
     Json passes = Json::array();
     for (const PostProcessingCostPass& pass : cost.engine.passes) {
         passes.push_back({{"label", pass.label}, {"count", pass.count}, {"screens", McpValues::number(pass.area)},
@@ -2888,7 +2892,7 @@ void setPostProcessingDebugTool(const CallPtr& call) {
     bool releaseTime = false, releaseScale = false, releaseGpu = false;
     const bool hasTime = read("time_seconds", 0.0, 1e6, time, releaseTime);
     if (call->completed()) return;
-    const bool hasScale = read("force_render_scale", 0.5, 1.0, scale, releaseScale);
+    const bool hasScale = read("force_render_scale", MIN_RENDER_SCALE, 1.0, scale, releaseScale);
     if (call->completed()) return;
     const bool hasGpu = read("fake_gpu_ms", 0.01, 1000.0, gpuMs, releaseGpu);
     if (call->completed()) return;
@@ -3203,7 +3207,7 @@ void registerSceneTools(McpRegistry& registry) {
         tool.title = "Set Post-processing Debug";
         tool.description =
             "Editor-only, unsaved pins for deterministic captures: time_seconds (the uber effects' time: grain, VHS, "
-            "film damage), force_render_scale (0.5..1, in Play), fake_gpu_ms (GPU time fed to dynamic resolution). "
+            "film damage), force_render_scale (0.1..1, in Play), fake_gpu_ms (GPU time fed to dynamic resolution). "
             "A number pins, null releases, absent keeps. Stop or Pause releases the scale and GPU pins.";
         auto nullableNumber = [](const std::string& description) {
             Json value = number(description);
@@ -3213,7 +3217,7 @@ void registerSceneTools(McpRegistry& registry) {
         tool.inputSchema = object({
             {"scene", sceneRef()},
             {"time_seconds", nullableNumber("Seconds, or null: live.")},
-            {"force_render_scale", nullableNumber("0.5..1, or null: the controller's / the settings'.")},
+            {"force_render_scale", nullableNumber("0.1..1, or null: the controller's / the settings'.")},
             {"fake_gpu_ms", nullableNumber("Milliseconds, or null: measured.")}
         });
         tool.annotations.idempotent = true;

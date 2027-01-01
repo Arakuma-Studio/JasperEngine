@@ -133,6 +133,8 @@ namespace jasperengine{
         static void restoreBudgets();
         // (tests) RenderFeatures::unfilteredHeights as on a device that cannot filter them
         static void simulateUnfilteredHeights(bool simulate);
+        // (tests) RenderFeatures::maxTextureSize2D as on a device that takes no larger ones (0: this device's)
+        static void simulateMaxTextureSize(int size);
         // (tests, Vulkan) sokol's own count of the frame being recorded in a per-frame buffer
         // (0 stream staging, 1 uniforms, 2 descriptors) and its size; false on other backends
         static bool getVulkanFrameBufferUsage(int which, uint64_t& used, uint64_t& size);

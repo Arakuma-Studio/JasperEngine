@@ -19,6 +19,7 @@
 #include "component/Transform.h"
 #include "component/UIComponent.h"
 #include "object/Camera.h"
+#include "object/Light.h"
 #include "object/Primitive.h"
 #include "object/PixelPerfectCamera.h"
 #include "object/Sprite.h"
@@ -34,6 +35,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -490,6 +492,171 @@ TEST_F(ShaderVariantTest, MaterialChannelViewKeepsTheBaseBindings){
     ASSERT_TRUE(ShaderVariantCompiler::preprocess(ShaderPool::getShaderKey(ShaderType::MESH, unlit | view, libraryId), ShaderBackend::GLCore, &sources,
                                                   vertex, fragment, &error)) << error;
     EXPECT_NE(fragment.find("0.25, 0.28, 0.33"), std::string::npos) << "library:sprite draws the stand-in";
+}
+
+// Points are quads on every backend: Direct3D 11 has no point size and no point coordinate, so a points
+// shader compiled as written drew 1 pixel dots of one colour there. The engine's, the library's and a
+// project's own (written with gl_PointSize and gl_PointCoord, as the ones made before the quads are)
+TEST_F(ShaderVariantTest, PointsUseNoPointSizeAndNoPointCoordinate){
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
+    const std::map<std::string, std::string> project = {
+        {"shaders/mine.vert", "// a comment first\n#version 450\n"
+                              "uniform u_vs_pointsParams {\n    mat4 mvpMatrix;\n    float pointScale;\n} pointsParams;\n"
+                              "in vec3 a_position;\nin float a_pointsize;\nin vec4 a_color;\nout vec4 v_tint;\n"
+                              "void main() {\n    v_tint = a_color;\n    gl_Position = pointsParams.mvpMatrix * vec4(a_position, 1.0);\n"
+                              "    gl_PointSize = a_pointsize * pointsParams.pointScale / gl_Position.w;\n}\n"},
+        {"shaders/mine.frag", "#version 450\nin vec4 v_tint;\nout vec4 g_finalColor;\n#include \"round.glsl\"\n"
+                              "void main() { g_finalColor = vec4(v_tint.rgb, v_tint.a * roundness()); }\n"},
+        {"shaders/round.glsl", "float roundness() { return 1.0 - step(0.5, distance(gl_PointCoord, vec2(0.5))); }\n"}};
+    const auto readProject = [&project](const std::string& path, std::string& content){
+        const auto file = project.find(path);
+        if (file == project.end())
+            return false;
+        content = file->second;
+        return true;
+    };
+    struct Case { const char* reference; uint64_t properties; };
+    const Case cases[] = {{"", ShaderPool::getPointsProperties(false, false, true, false)},
+                          {"", ShaderPool::getPointsProperties(true, false, true, true)},
+                          {"library:particle", ShaderPool::getPointsProperties(true, false, true, false)},
+                          {"shaders/mine", ShaderPool::getPointsProperties(false, false, true, false)}};
+    for (const Case& points : cases){
+        const std::string reference = points.reference;
+        CustomShaderSources sources;
+        uint16_t customId = 0;
+        if (!reference.empty()){
+            customId = ShaderPool::registerCustomShader(reference);
+            sources = ShaderVariantCompiler::resolveCustomShaderSources(reference, readProject, ShaderType::POINTS);
+        }
+        const ShaderKey key = ShaderPool::getShaderKey(ShaderType::POINTS, points.properties, customId);
+        for (const ShaderBackend backend : ShaderPool::getShaderBackends()){
+            SCOPED_TRACE((reference.empty() ? "built-in" : reference) + " " + ShaderPool::getShaderLangStr(backend) + " " + std::to_string(points.properties));
+            ShaderData data;
+            std::string error, log;
+            ASSERT_TRUE(ShaderVariantCompiler::compile(key, backend, reference.empty() ? nullptr : &sources, data, &error, &log)) << error << "\n" << log;
+            EXPECT_GE(data.getAttrIndex(AttributeType::PARTICLECORNER), 0) << "no quad corner";
+            EXPECT_GE(data.getUniformBlockIndexByName("u_vs_pointQuadParams"), 0) << "the pixels of the viewport";
+            for (const ShaderStage& stage : data.stages){
+                for (const char* point : {"gl_PointSize", "gl_PointCoord", "point_size", "point_coord"})
+                    EXPECT_EQ(stage.source.find(point), std::string::npos) << point << "\n" << stage.source;
+            }
+            // a size under 1 pixel still draws one, also when the shader does not say so
+            if (backend == ShaderBackend::D3D11) {
+                EXPECT_NE(data.stages[0].source.find("max("), std::string::npos) << data.stages[0].source;
+            }
+        }
+    }
+}
+
+// #1892: the code of the shadow debug views and of the baked Draw Modes (SHADING_VIEWS) is in the Scene
+// view's variant alone: what a build ships (Lit, a painted Terrain, a baked receiver) has none of it, on
+// every backend, and a scene saved with a view on collects no view variant. The view variant keeps its
+// base's bindings. A fork made before SHADING_VIEWS calls both in every variant and still compiles
+TEST_F(ShaderVariantTest, ShadingViewsAreInTheirViewVariantAlone){
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
+    const uint64_t view = ShaderPool::getShadingViewProperties();
+    EXPECT_TRUE(ShaderPool::isShadingView(view));
+    EXPECT_EQ(ShaderPool::getMaterialChannel(view), -1) << "it shows no material channel";
+    EXPECT_FALSE(ShaderPool::isShadingView(ShaderPool::getMaterialChannelViewProperties(8)));
+    EXPECT_FALSE(ShaderPool::isShadingView(ShaderPool::getVertexColorViewProperties(4)));
+
+    MeshShaderEnvironment environment;
+    environment.lights = true;
+    environment.shadows = true;
+    environment.directionalLightsOnly = true;
+    environment.lightCapacity = 4;
+    SubmeshShaderInputs lit;
+    lit.texCoord1 = true;
+    lit.normal = true;
+    lit.tangent = true;
+    lit.lighting = MaterialLighting::PIXEL;
+    SubmeshShaderInputs terrain = lit;
+    terrain.tangent = false;
+    terrain.terrain = true;
+    terrain.terrainBlendMaps = true;
+    terrain.terrainSurface = true;
+    SubmeshShaderInputs masks = lit;
+    masks.texCoord2 = true;
+    masks.bakedLighting = (uint8_t)ShaderPool::BakedLighting::MASKS;
+    SubmeshShaderInputs bounce = masks;
+    bounce.bakedLighting = (uint8_t)ShaderPool::BakedLighting::MASKS_AND_BOUNCE;
+    MeshShaderEnvironment anyLights = environment;
+    anyLights.directionalLightsOnly = false;
+    struct Base{ const char* name; MeshShaderEnvironment environment; SubmeshShaderInputs inputs; bool baked; };
+    const Base bases[] = {{"Lit", environment, lit, false}, {"Lit with any lights", anyLights, lit, false}, {"terrain", environment, terrain, false},
+                          {"baked masks", anyLights, masks, true}, {"baked masks and bounce", anyLights, bounce, true}};
+
+    // Lit as a fork made before this had it: the calls in every variant
+    CustomShaderSources oldFork;
+    oldFork.valid = true;
+    oldFork.vertFile = "shaders/oldLit.vert";
+    oldFork.fragFile = "shaders/oldLit.frag";
+    oldFork.files[oldFork.vertFile] = ShaderVariantCompiler::getLibrarySources().at("mesh.vert");
+    std::string source = ShaderVariantCompiler::getLibrarySources().at("mesh.frag");
+    int calls = 0;
+    const std::string guard = "defined(SHADING_VIEWS) && ";
+    for (size_t at = source.find(guard); at != std::string::npos; at = source.find(guard)){
+        source.erase(at, guard.size());
+        calls++;
+    }
+    EXPECT_EQ(calls, 2) << "the shadow debug views' and the baked modes' calls";
+    oldFork.files[oldFork.fragFile] = source;
+    const uint16_t forkId = ShaderPool::registerCustomShader("shaders/oldLit");
+
+    for (const Base& base : bases){
+        const uint64_t properties = RenderSystem::getSubmeshShaderVariant(base.environment, base.inputs).properties;
+        ASSERT_EQ(ShaderPool::getBakedLighting(properties) != ShaderPool::BakedLighting::NONE, base.baked) << base.name;
+        for (const CustomShaderSources* sources : {(const CustomShaderSources*)nullptr, (const CustomShaderSources*)&oldFork}){
+            for (ShaderBackend backend : ShaderPool::getShaderBackends()){
+                const std::string name = std::string(base.name) + (sources ? ", old fork " : " ") + ShaderPool::getShaderStr(ShaderType::MESH, properties) +
+                                         " (" + ShaderPool::getShaderLangStr(backend) + ")";
+                auto compile = [&](uint64_t bits, ShaderData& data){
+                    std::string error, log;
+                    const bool compiled = ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::MESH, bits, sources ? forkId : 0), backend,
+                                                                         sources, data, &error, &log);
+                    EXPECT_TRUE(compiled) << name << ": " << error << "\n" << log;
+                    return compiled;
+                };
+                auto fragment = [](const ShaderData& data){
+                    for (const ShaderStage& stage : data.stages){
+                        if (stage.type == ShaderStageType::FRAGMENT)
+                            return stage.source;
+                    }
+                    return std::string();
+                };
+                auto has = [&](const ShaderData& data, const std::string& text){
+                    return fragment(data).find(text) != std::string::npos;
+                };
+                ShaderData shaded, viewed;
+                if (!compile(properties, shaded) || !compile(properties | view, viewed))
+                    continue;
+                EXPECT_TRUE(RenderSystem::sameLodFadeBindings(shaded, viewed)) << name << " binds other slots than its base\nbase:\n"
+                                                                                 << describeBindings(shaded) << "view:\n" << describeBindings(viewed);
+                EXPECT_EQ(ShaderVariantCompiler::checkResourceBudget(viewed), "") << name;
+                if (backend != ShaderBackend::GLES3 && backend != ShaderBackend::GLCore)
+                    continue;
+                // (an old fork's calls stay, of functions that return nothing)
+                if (!sources){
+                    EXPECT_FALSE(has(shaded, "shadowDebugColor")) << name;
+                    EXPECT_FALSE(has(shaded, "bakedLightingViewColor")) << name;
+                }
+                EXPECT_LT(fragment(shaded).size() + 1000, fragment(viewed).size()) << name << " holds the views' code";
+                EXPECT_TRUE(has(viewed, "shadowDebugColor")) << name;
+                EXPECT_EQ(has(viewed, "bakedLightingViewColor"), base.baked) << name;
+            }
+        }
+    }
+
+    Scene scene;
+    Primitive box(&scene);
+    box.createBox(1.0f, 1.0f, 1.0f);
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    sun.setShadows(true);
+    scene.setShadowDebugView(ShadowDebugView::CASCADES);
+    const std::set<ShaderKey> keys = collect(scene);
+    EXPECT_GT(withBits(keys, ShaderType::MESH, shaderPropertyBit(4)), 0u) << "no shadowed variant:" << names(keys);
+    EXPECT_EQ(withBits(keys, ShaderType::MESH, view), 0u) << names(keys);
 }
 
 }  // namespace ShaderVariantTest_cpp

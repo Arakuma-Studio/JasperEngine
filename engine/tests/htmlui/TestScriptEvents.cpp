@@ -17,6 +17,9 @@
 #include <RmlUi/Core/Input.h>
 
 #include <functional>
+#include <map>
+#include <string>
+#include <vector>
 
 using namespace jasperengine;
 using namespace jasperengine::test;
@@ -241,6 +244,44 @@ TEST_F(ScriptEventTest, AnOpenSelectIsRemoved){
     }
 }
 
+// ... and a select that takes its options in (from markup, or at the first use after appendChild) sends change for a selected one
+TEST_F(ScriptEventTest, AChangeListenerDestroysTheSelectThatTakesItsOptions){
+    const char* const filled = "<select id='c'><option value='1'>one</option><option value='2' selected>two</option></select>";
+    const std::function<void(UIElement&)> uses[] = {
+        [&](UIElement& list){ list.setInnerHTML(filled); },
+        [](UIElement& list){ list.querySelector("select").setValue("1"); },
+        [](UIElement& list){ list.querySelector("select").getBoundingClientRect(); },
+        [this](UIElement&){ update(); }};
+    for (size_t i = 0; i < std::size(uses); i++){
+        for (const bool load : {false, true}){
+            SCOPED_TRACE(std::to_string(i) + (load ? ", load" : ", clear"));
+            UIElement list = document->getElementById("list");
+            if (i > 0){
+                list.setInnerHTML("<select id='c'></select>");
+                update();
+                UIElement option = document->createElement("option");
+                option.setAttribute("selected", "");
+                option.setAttribute("value", "2");
+                list.querySelector("select").appendChild(option);
+            }
+            int calls = 0;
+            const uint64_t listener = list.addEventListener("change", [&](UIEvent&){
+                if (++calls > 1)
+                    return;
+                if (load) document->load("ecs/basic.rml");
+                else list.setInnerHTML("");
+            });
+            uses[i](list);
+            update();
+            EXPECT_GE(calls, 1);
+            if (!load)
+                list.removeEventListener(listener);
+            ASSERT_TRUE(document->load(documentFile()));
+            update();
+        }
+    }
+}
+
 // ... and the gamepad key that moved the focus kept the element the focus came from
 TEST_F(ScriptEventTest, ABlurListenerOfAGamepadKeyLoadsAnotherDocument){
     UIElement btn = document->getElementById("btn");
@@ -262,6 +303,47 @@ TEST_F(ScriptEventTest, ABlurListenerOfAGamepadKeyLoadsAnotherDocument){
     update();
 }
 
+// ... but it cannot go back into the document: the insertion says so, and names what to do instead
+TEST_F(ScriptEventTest, ADestroyedTargetIsNotInsertedAgain){
+    UIElement list = document->getElementById("list");
+    UIElement outer = document->getElementById("outer");
+    enum Call { Append, InsertBefore, Replace };
+    const char* const names[] = {"appendChild", "insertBefore", "replaceChild"};
+    for (const Call call : {Append, InsertBefore, Replace}){
+        SCOPED_TRACE(names[call]);
+        list.setInnerHTML("<div class=\"item\" id=\"i1\">one</div>");
+        UIElement place = document->createElement("p");
+        outer.appendChild(place);
+        update();
+        int calls = 0;
+        const uint64_t destroys = list.addEventListener("click", [&](UIEvent&){ list.setInnerHTML(""); });
+        const uint64_t inserts = list.addEventListener("click", [&](UIEvent& e){
+            calls++;
+            UIElement target = e.getTarget();
+            ASSERT_TRUE(target.isValid());
+            TestSystem::get().clearLogs();
+            UIElement result = call == Append ? outer.appendChild(target)
+                             : call == InsertBefore ? outer.insertBefore(target, place) : outer.replaceChild(target, place);
+            EXPECT_FALSE(result.isValid());
+            EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR, std::string("UIElement::") + names[call] + ": the new child was destroyed"), 1u);
+            EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 1u);
+            // what the line advises
+            UIElement copy = target.cloneNode(true);
+            EXPECT_TRUE(outer.appendChild(copy).isValid());
+            EXPECT_EQ(copy.getTextContent(), "one");
+            copy.remove();
+        });
+        document->getElementById("i1").click();
+        EXPECT_EQ(calls, 1);
+        EXPECT_TRUE(place.getParentElement() == outer);
+        EXPECT_FALSE(document->getElementById("i1").isValid());
+        list.removeEventListener(destroys);
+        list.removeEventListener(inserts);
+        place.remove();
+        update();
+    }
+}
+
 // ... and the wheel has nothing to scroll then
 TEST_F(ScriptEventTest, AWheelListenerDestroysTheHoveredElement){
     UIElement list = document->getElementById("list");
@@ -274,6 +356,135 @@ TEST_F(ScriptEventTest, AWheelListenerDestroysTheHoveredElement){
     });
     EXPECT_TRUE(context()->ProcessMouseWheel(Rml::Vector2f(0, 1), 0));
     EXPECT_EQ(calls, 1);
+}
+
+// Everything that scrolls on both axes went on with the element after the first axis' scroll event
+TEST_F(ScriptEventTest, AScrollListenerDestroysTheScrolledElement){
+    UIDocumentSystem& system = *scene().getSystem<UIDocumentSystem>();
+    const double started = 100.0;
+    double now = started;
+    auto frames = [&](int count){
+        for (int i = 0; i < count; i++){
+            HtmlUIClock::setFixedTime(now += 0.05);
+            update();
+        }
+    };
+    const std::function<void(UIElement&)> uses[] = {
+        [](UIElement& s){ s.scrollTo(30, 40); },
+        [](UIElement& s){ s.scrollBy(0, 40); },
+        [&](UIElement& s){ s.scrollTo(30, 40, true); frames(10); },
+        [&](UIElement& s){ s.setScrollVelocity(Vector2(0, 400)); frames(10); },
+        [&](UIElement& s){ s.setScrollVelocity(Vector2(400, 400)); frames(10); },
+        [&](UIElement& s){
+            const UIRect r = s.getBoundingClientRect();
+            context()->ProcessMouseMove((int)r.left + 5, (int)r.top + 5, 0);
+            context()->ProcessMouseWheel(Rml::Vector2f(1, 1), 0);
+            frames(10);
+        },
+        [&](UIElement& s){
+            const UIRect r = s.getBoundingClientRect();
+            system.eventOnPointerMove(5, r.left + 80, r.top + 80, 0, true);
+            system.eventOnPointerDown(5, -1, r.left + 80, r.top + 80, 0, true);
+            for (int i = 1; i <= 6; i++){
+                system.eventOnPointerMove(5, r.left + 80 - 10 * i, r.top + 80 - 10 * i, 0, true);
+                frames(1);
+            }
+            system.eventOnPointerUp(5, -1, r.left + 20, r.top + 20, 0, true);
+            frames(10);
+        }};
+    for (size_t i = 0; i < std::size(uses) * 2; i++){
+        const bool elastic = i >= std::size(uses);
+        for (const bool load : {false, true}){
+            SCOPED_TRACE(std::to_string(i % std::size(uses)) + (elastic ? ", elastic" : "") + (load ? ", load" : ", clear"));
+            UIElement list = document->getElementById("list");
+            list.setInnerHTML("<div id='s' style='display: block; width: 100px; height: 100px; overflow: auto;" +
+                              std::string(elastic ? " scroll-movement: elastic;" : "") + "'>"
+                              "<div style='display: block; width: 500px; height: 500px;'></div></div>");
+            frames(1);
+            UIElement s = document->getElementById("s");
+            int calls = 0;
+            s.addEventListener("scroll", [&](UIEvent&){
+                if (++calls > 1)
+                    return;
+                if (load) document->load("ecs/basic.rml");
+                else list.setInnerHTML("");
+            });
+            uses[i % std::size(uses)](s);
+            EXPECT_EQ(calls, 1);
+            EXPECT_FALSE(s.isValid());
+            frames(1);
+            ASSERT_TRUE(document->load(documentFile()));
+            frames(1);
+        }
+    }
+    HtmlUIClock::setFixedTime(std::nullopt);
+}
+
+// One scroll event, after both axes: a listener reads the new position, and what it scrolls to itself stays
+TEST_F(ScriptEventTest, AScrollOnBothAxesSendsOneEvent){
+    UIElement list = document->getElementById("list");
+    list.setInnerHTML("<div id='s' style='display: block; width: 100px; height: 100px; overflow: auto;'>"
+                      "<div style='display: block; width: 500px; height: 500px;'></div></div>");
+    update();
+    UIElement s = document->getElementById("s");
+    std::vector<std::pair<float, float>> seen;
+    bool scrolls = false;
+    s.addEventListener("scroll", [&](UIEvent&){
+        seen.emplace_back(s.getScrollLeft(), s.getScrollTop());
+        document->getElementById("moved").setInnerHTML("another element");
+        if (scrolls)
+            s.scrollTo(5, 6);
+    });
+    using Seen = std::vector<std::pair<float, float>>;
+    s.scrollTo(30, 40);
+    EXPECT_EQ(seen, (Seen{{30.0f, 40.0f}}));
+    s.scrollTo(30, 40);
+    EXPECT_EQ(seen.size(), 1u) << "nothing moved";
+    s.scrollTo(30, 50);
+    EXPECT_EQ(seen.back(), std::make_pair(30.0f, 50.0f));
+    seen.clear();
+    scrolls = true;
+    s.scrollTo(70, 80);
+    EXPECT_EQ(seen, (Seen{{70.0f, 80.0f}, {5.0f, 6.0f}}));
+    EXPECT_FLOAT_EQ(s.getScrollLeft(), 5.0f);
+    EXPECT_FLOAT_EQ(s.getScrollTop(), 6.0f);
+}
+
+// A listener that scrolls on each time gets its events one after the other, a few in each update (they were nested, as deep
+// as the list is long)
+TEST_F(ScriptEventTest, AListenerThatScrollsOnDoesNotNest){
+    UIElement list = document->getElementById("list");
+    list.setInnerHTML("<div id='s' style='display: block; width: 100px; height: 100px; overflow: auto;'>"
+                      "<div style='display: block; width: 50px; height: 20000px;'></div></div>");
+    update();
+    UIElement s = document->getElementById("s");
+    int calls = 0, depth = 0, deepest = 0;
+    float end = 60;
+    s.addEventListener("scroll", [&](UIEvent&){
+        calls++;
+        deepest = std::max(deepest, ++depth);
+        if (s.getScrollTop() < end)
+            s.setScrollTop(s.getScrollTop() + 1);
+        depth--;
+    });
+    s.setScrollTop(1);
+    const int first = calls;
+    EXPECT_GE(first, 2);
+    EXPECT_LT(first, 30) << "one call does not go all the way";
+    update();
+    EXPECT_GT(calls, first) << "the next update goes on";
+    for (int i = 0; i < 60; i++)
+        update();
+    EXPECT_FLOAT_EQ(s.getScrollTop(), 60.0f);
+    EXPECT_EQ(calls, 60) << "an event for each position, and none after the last";
+    EXPECT_EQ(deepest, 1);
+
+    // and one that is gone by then
+    end = 20000;
+    s.setScrollTop(100);
+    list.setInnerHTML("");
+    update();
+    EXPECT_FALSE(s.isValid());
 }
 
 // A listener of 'change' or 'focus' that raises its event again every time: it recursed until the stack ended (C++), or
@@ -889,6 +1100,171 @@ TEST_F(ScriptEventTest, ADragListenerRemovesWhatTheDragEnters){
 }
 
 // ---- fork patch: Event::PreventDefault ----
+
+// (fork patch FX-TEXTHIT) the element a text is in is hit, as in a browser. A text directly in a flex or grid container has a
+// box of its own, which starts at its baseline: the lower half of the line hit the text
+TEST_F(ScriptEventTest, ATextIsNoTargetOfItsOwn){
+    const std::vector<std::string> events = {"mouseover", "mouseout", "mousemove", "mousedown", "mouseup", "click", "wheel",
+                                             "pointerover", "pointerout", "pointermove", "pointerdown", "pointerup"};
+    // (the page's end sends events too)
+    UIElement outer, box;
+    std::map<std::string, int> atBox, atOuter;
+    for (const char* display : {"block", "flex", "inline-flex", "grid"}){
+        SCOPED_TRACE(display);
+        ASSERT_TRUE(document->load(documentFile()));
+        update();
+        outer = document->getElementById("scroller");
+        // the text is in the middle of its 100 x 50 container, with room around it
+        outer.setInnerHTML(std::string("<div id='box' style='display: ") + display +
+                           "; width: 60px; height: 20px; padding: 15px 20px;'>text</div>");
+        GpuEnvironment::drawFrames(2);
+        box = document->getElementById("box");
+        atBox.clear();
+        atOuter.clear();
+        for (const std::string& type : events){
+            box.addEventListener(type, [&, type](UIEvent& event){
+                atBox[type]++;
+                EXPECT_TRUE(event.getTarget() == box) << type << " of " << event.getTarget().getTagName();
+                EXPECT_TRUE(event.getCurrentTarget() == box) << type;
+            });
+            outer.addEventListener(type, [&, type](UIEvent& event){
+                // (it is entered and left itself as well)
+                if (event.getTarget() == outer)
+                    return;
+                atOuter[type]++;
+                EXPECT_TRUE(event.getTarget() == box) << type << " of " << event.getTarget().getTagName();
+                EXPECT_TRUE(event.getCurrentTarget() == outer) << type;
+            });
+        }
+
+        context()->ProcessMouseMove(5, 205, 0);     // the padding
+        context()->ProcessMouseMove(30, 222, 0);    // the text
+        context()->ProcessMouseMove(30, 233, 0);    // its lower part
+        EXPECT_EQ(context()->GetHoverElement()->GetId(), "box");
+        EXPECT_TRUE(box.isPseudoClassSet("hover"));
+        EXPECT_EQ(atBox["mouseover"], 1) << "the text is entered on its own";
+        EXPECT_EQ(atBox["mouseout"], 0);
+        EXPECT_EQ(atBox["mousemove"], 3);
+        context()->ProcessMouseButtonDown(0, 0);
+        EXPECT_TRUE(box.isPseudoClassSet("active"));
+        context()->ProcessMouseButtonUp(0, 0);
+        context()->ProcessMouseWheel(Rml::Vector2f(0.0f, 1.0f), 0);
+        context()->ProcessMouseLeave();
+
+        Rml::PointerInput finger;
+        finger.id = 7;
+        finger.type = Rml::PointerType::Touch;
+        finger.position = {30, 233};
+        context()->ProcessPointerDown(finger);
+        EXPECT_TRUE(box.isPseudoClassSet("active"));
+        context()->ProcessPointerUp(finger);
+        for (const char* type : {"mousedown", "mouseup", "click", "pointerdown", "pointerup"})
+            EXPECT_EQ(atBox[type], 2) << type;
+        EXPECT_EQ(atBox["wheel"], 1);
+        EXPECT_EQ(atBox, atOuter) << "an event did not reach the element above";
+
+        // none of it is hit when its element is not
+        box.setStyle("pointer-events", "none");
+        update();
+        context()->ProcessMouseMove(31, 233, 0);
+        EXPECT_EQ(context()->GetHoverElement()->GetId(), "scroller");
+        context()->ProcessMouseLeave();
+
+        // nor is what is below its container
+        box.setStyle("pointer-events", "auto");
+        box.setStyle("padding", "0px");
+        GpuEnvironment::drawFrames(1);
+        context()->ProcessMouseMove(10, 210, 0);
+        EXPECT_EQ(context()->GetHoverElement()->GetId(), "box");
+        context()->ProcessMouseMove(10, 225, 0);
+        EXPECT_EQ(context()->GetHoverElement()->GetId(), "scroller");
+        context()->ProcessMouseLeave();
+    }
+}
+
+// (FX-TEXTHIT) ... also where the text of a flex or grid container overflows it: hovered, pressed and dropped on where the
+// text is drawn, over what is under it. The overflow of a block's text is not hit, unlike in a browser: what is under it is,
+// as in the games made with that
+TEST_F(ScriptEventTest, AnOverflowingTextHitsItsElement){
+    for (const char* display : {"block", "flex", "inline-flex", "grid"}){
+        SCOPED_TRACE(display);
+        const bool item = std::string(display) != "block";
+        ASSERT_TRUE(document->load(documentFile()));
+        document->getElementById("btn").setStyle("drag", "drag-drop");
+        // the text runs over the upper half of the neighbour
+        document->getElementById("scroller").setInnerHTML(std::string("<div id='under' style='margin-left: 20px; width: 70px; height: 40px;'></div>"
+            "<div style='margin-top: -40px; width: 10px;'><div id='box' style='display: ") + display +
+            "; width: 10px; height: 20px; white-space: nowrap;'>overflowing</div></div>");
+        UIElement box = document->getElementById("box");
+        UIElement under = document->getElementById("under");
+        std::map<std::string, int> atBox, atUnder;
+        for (const std::string& type : std::vector<std::string>{"mousedown", "click", "pointerdown", "dragdrop"}){
+            box.addEventListener(type, [&, type](UIEvent& event){ atBox[type]++; EXPECT_TRUE(event.getTarget() == box); });
+            under.addEventListener(type, [&, type](UIEvent& event){ atUnder[type]++; EXPECT_TRUE(event.getTarget() == under); });
+        }
+        // (a text has the size it was drawn at)
+        GpuEnvironment::drawFrames(2);
+        UIElement hit = item ? box : under, other = item ? under : box;
+
+        for (const int y : {206, 214}){
+            SCOPED_TRACE(y);
+            context()->ProcessMouseMove(50, y, 0);
+            EXPECT_EQ(context()->GetHoverElement()->GetId(), hit.getId());
+            EXPECT_TRUE(hit.isPseudoClassSet("hover"));
+            EXPECT_FALSE(other.isPseudoClassSet("hover"));
+            context()->ProcessMouseButtonDown(0, 0);
+            EXPECT_TRUE(hit.isPseudoClassSet("active"));
+            EXPECT_FALSE(other.isPseudoClassSet("active"));
+            context()->ProcessMouseButtonUp(0, 0);
+            EXPECT_FALSE(hit.isPseudoClassSet("active"));
+        }
+        Rml::PointerInput finger;
+        finger.id = 7;
+        finger.type = Rml::PointerType::Touch;
+        finger.position = {50, 214};
+        context()->ProcessPointerDown(finger);
+        EXPECT_TRUE(hit.isPseudoClassSet("active"));
+        EXPECT_FALSE(other.isPseudoClassSet("active"));
+        context()->ProcessPointerUp(finger);
+
+        // a drag drops on it there
+        context()->ProcessMouseMove(350, 40, 0);
+        context()->ProcessMouseButtonDown(0, 0);
+        context()->ProcessMouseMove(300, 100, 0);
+        context()->ProcessMouseMove(50, 214, 0);
+        context()->ProcessMouseButtonUp(0, 0);
+        std::map<std::string, int>& atHit = item ? atBox : atUnder;
+        EXPECT_EQ(atHit["mousedown"], 3);
+        EXPECT_EQ(atHit["click"], 3);
+        EXPECT_EQ(atHit["dragdrop"], 1);
+        EXPECT_TRUE((item ? atUnder : atBox).empty());
+
+        // just below the text its neighbour is pressed (the box of a flex text reached down there)
+        context()->ProcessMouseMove(50, 226, 0);
+        EXPECT_EQ(context()->GetHoverElement()->GetId(), "under");
+        const int presses = atUnder["mousedown"];
+        context()->ProcessMouseButtonDown(0, 0);
+        EXPECT_TRUE(under.isPseudoClassSet("active"));
+        EXPECT_FALSE(box.isPseudoClassSet("active"));
+        context()->ProcessMouseButtonUp(0, 0);
+        EXPECT_EQ(atUnder["mousedown"], presses + 1);
+
+        // and where the text is clipped, or its element takes no pointer
+        const auto hovered = [&](int x, int y){
+            context()->ProcessMouseMove(x, y, 0);
+            return context()->GetHoverElement()->GetId();
+        };
+        box.setStyle("overflow", "hidden");
+        GpuEnvironment::drawFrames(1);
+        EXPECT_EQ(hovered(50, 214), "under");
+        EXPECT_EQ(hovered(5, 214), "box");
+        box.setStyle("overflow", "visible");
+        box.setStyle("pointer-events", "none");
+        GpuEnvironment::drawFrames(1);
+        EXPECT_EQ(hovered(50, 214), "under");
+        context()->ProcessMouseLeave();
+    }
+}
 
 TEST_F(ScriptEventTest, PreventDefaultKeepsCheckboxUnchecked){
     UIElement check = document->getElementById("check");

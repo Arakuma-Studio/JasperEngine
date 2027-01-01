@@ -158,6 +158,7 @@
 #include <set>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <optional>
 
 using namespace jasperengine;
@@ -537,6 +538,11 @@ std::vector<Scene*> Engine::getSceneLayers(){
     return getScenesSnapshot();
 }
 
+void Engine::getSceneLayers(std::vector<Scene*>& out){
+    std::lock_guard<std::mutex> lock(sceneListMutex());
+    out.assign(sceneList().begin(), sceneList().end());
+}
+
 void Engine::addSceneLayer(Scene* scene){
     if (Engine::isAsyncThread())
         drawSemaphore.acquire();
@@ -567,6 +573,9 @@ void Engine::executeSceneOnce(Scene* scene) {
 
 #ifdef JASPERENGINE_EDITOR
 void Engine::executePreviewOnce(Scene* scene) {
+    // the project's Fixed Resolution is the game's
+    if (scene)
+        scene->getSystem<RenderSystem>()->setDisableFixedResolution(true);
     addOneTimeScene(scene, true);
 }
 #endif
@@ -1030,7 +1039,26 @@ bool Engine::isTextureLowMemoryFallback(){
 
 bool Engine::isTextureFormatSupported(const std::string& format){
     GpuTextureFormat parsed;
-    return gpuFormatFromName(format, parsed) && SystemRender::isTextureFormatSupported(parsed);
+    if (!gpuFormatFromName(format, parsed))
+        return false;
+    // Without a view the device cannot be asked: its last answer, and before the first view "no"
+    // (the caller then takes what every device has)
+    static std::mutex mutex;
+    static std::optional<TextureFormatSupport> last;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (viewLoaded || SystemRender::hasTextureFormatSupportOverride()){
+        const TextureFormatSupport support = SystemRender::getTextureFormatSupport();
+        if (viewLoaded)
+            last = support;
+        return support(parsed);
+    }
+    static bool warned = false;
+    if (!last && !warned){
+        warned = true;
+        Log::warn("Engine.isTextureFormatSupported() was asked before the game's view exists, when the device is not known yet: "
+                  "it answers false until then. Ask in a script's start or later, not in init or onEnable");
+    }
+    return last && (*last)(parsed);
 }
 
 void Engine::setTextureDefaults(const TexturePlatformDefaults& desktop, const TexturePlatformDefaults& mobile,
@@ -3787,6 +3815,12 @@ bool Engine::isReleasingScenesGpu(){
     return releasingScenesGpu;
 }
 
+void Engine::systemProcessEnding(){
+    SystemRender::setProcessEnding();
+    savegame::flushForLifecycle("the app quit");
+    UserSettings::save();
+}
+
 void Engine::systemShutdown(){
     loadtiming::abandonLoad();
 #ifndef JASPERENGINE_EDITOR
@@ -4332,6 +4366,18 @@ namespace {
         y = std::min(std::max(y, 0.0f), canvas.y);
     }
 
+}
+
+float Engine::getTouchDragDistance(){
+    if (!(Input::dragThreshold > 0.0f) || viewRect.getWidth() <= 0 || viewRect.getHeight() <= 0)
+        return 0.0f;
+    const float dpi = System::instance().getScreenDpi();
+    if (!(dpi > 0.0f) || !std::isfinite(dpi))
+        return 0.0f;
+    const Vector2 canvas = pointerCanvasSize();
+    // a stretched canvas has two scales: the one with more units to the millimetre
+    const float unitsPerPixel = std::max(canvas.x / viewRect.getWidth(), canvas.y / viewRect.getHeight());
+    return Input::dragThreshold / 25.4f * dpi * unitsPerPixel;
 }
 
 bool Engine::transformCoordPos(float& x, float& y){
@@ -5880,7 +5926,8 @@ bool Engine::isPauseOnFocusLoss(){
 }
 
 void Engine::getUINavigationWants(bool& gamepad, bool& keyboard){
-    const std::vector<Scene*> scenes = getScenesSnapshot();
+    static thread_local std::vector<Scene*> scenes;   // asked every frame
+    getSceneLayers(scenes);
     // a selected Button (the component UI's menu, or one its history gives back); no callbacks here
     keyboard = false;
     for (Scene* scene : scenes){
@@ -5906,7 +5953,9 @@ bool Engine::wantsKeyboardNavigation(){
 }
 
 bool Engine::isTextInputFocused(){
-    for (Scene* scene : getInputScenes(false)){
+    static thread_local std::vector<Scene*> scenes;   // asked every frame
+    getInputScenesTopFirst(scenes);
+    for (Scene* scene : scenes){
         if (canSendUIEvents(scene) && scene->getSystem<UISystem>()->isInputFieldFocused())
             return true;
         if (canSendDocumentEvents(scene) && scene->getSystem<UIDocumentSystem>()->hasFocusedTextInput())

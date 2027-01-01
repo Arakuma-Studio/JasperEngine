@@ -1,4 +1,4 @@
-formatVersion: 3
+formatVersion: 4
 name: Pixel FX Game
 canvasWidth: 320
 canvasHeight: 180
@@ -12,6 +12,7 @@ foliageQuality:
 htmlUiMsaaSamples: 4
 notices:
   - id: device-quality-off
+  - id: drag-threshold
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true

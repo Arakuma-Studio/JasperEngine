@@ -134,7 +134,9 @@ namespace jasperengine{
         // the l10n transform in the register of constructor's context, once (game-ui-localization.md R15)
         static void addL10nTransform(Rml::DataModelConstructor& constructor);
         void bindEventName(const std::string& eventName);
-        void detach();   // Context::RemoveDataModel
+        // Context::RemoveDataModel. contextGoes: the context goes too, so while RmlUi runs its model stays until it goes
+        // (HtmlUI::destroyWhenIdle), and this record can be attached to another context at once
+        void detach(bool contextGoes = false);
 
         // data-event callbacks running (a model removed by one is destroyed after it returns)
         static int dispatchingEvents;

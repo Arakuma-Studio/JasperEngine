@@ -99,7 +99,7 @@ TEST(Light2DSteps, VariantTakesLstOnlyWithTheLight2DPath){
     SubmeshShaderInputs library = sprite;
     library.manifest = ShaderManifests::get("library:sprite");
     ASSERT_TRUE(library.manifest);
-    library.builtinLit = false;
+    library.directionalOnlyShader = false;
     EXPECT_NE(propertiesOf(stepped, library) & lst, 0u);
     EXPECT_EQ(propertiesOf(lights2D, library) & lst, 0u);
 }
@@ -146,7 +146,7 @@ TEST(Light2DAmbient, UnlitVariantsTakeTheLightPathWithoutLights){
     SubmeshShaderInputs library = sprite;
     library.manifest = ShaderManifests::get("library:sprite");
     ASSERT_TRUE(library.manifest);
-    library.builtinLit = false;
+    library.directionalOnlyShader = false;
     EXPECT_NE(propertiesOf(tinted, library) & kLight2D, 0u) << "library:sprite";
 
     SubmeshShaderInputs unlitByChoice = sprite;

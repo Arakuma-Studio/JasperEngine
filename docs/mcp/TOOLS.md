@@ -721,12 +721,12 @@ Set the scene's main camera (the game renders through it) to a GameObject with a
 
 Group: `rendering_fx` (listed once `tool_groups` enables it, callable either way). Hints: idempotent
 
-Editor-only, unsaved pins for deterministic captures: time_seconds (the uber effects' time: grain, VHS, film damage), force_render_scale (0.5..1, in Play), fake_gpu_ms (GPU time fed to dynamic resolution). A number pins, null releases, absent keeps. Stop or Pause releases the scale and GPU pins.
+Editor-only, unsaved pins for deterministic captures: time_seconds (the uber effects' time: grain, VHS, film damage), force_render_scale (0.1..1, in Play), fake_gpu_ms (GPU time fed to dynamic resolution). A number pins, null releases, absent keeps. Stop or Pause releases the scale and GPU pins.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `fake_gpu_ms` | number or null |  | Milliseconds, or null: measured. |
-| `force_render_scale` | number or null |  | 0.5..1, or null: the controller's / the settings'. |
+| `force_render_scale` | number or null |  | 0.1..1, or null: the controller's / the settings'. |
 | `scene` | integer or string |  |  |
 | `time_seconds` | number or null |  | Seconds, or null: live. |
 
@@ -3001,7 +3001,7 @@ Partial update of textures' import settings (type, srgb, max_size, mipmaps, qual
 
 Group: `meshes` (listed once `tool_groups` enables it, callable either way). Hints: read-only
 
-A scene against quality.render_budgets of a platform (triangles, draw calls, mesh memory, download, from its geometry and cooks; mobile/web without one: a default). Over budget is an error listing the offenders (exit 1 from jasperengine-editor call).
+A scene against quality.render_budgets of a platform (triangles, draw calls, mesh memory, download, from its geometry and cooks; mobile/web without one: a default) and, on mobile/web, the cycle limits of quality.shader_cost.gpus. Over budget, or a limit that cannot be checked, is an error listing the offenders (exit 1 from jasperengine-editor call).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|

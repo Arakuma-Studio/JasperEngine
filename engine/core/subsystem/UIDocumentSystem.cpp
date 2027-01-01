@@ -85,12 +85,23 @@ void UIDocumentSystem::load(){
 }
 
 void UIDocumentSystem::destroyContext(){
+    // a script may have destroyed a context of this scene in an event: that one goes first
+    HtmlUI::destroyPending();
     textureDestroyAll();
     scriptContextDestroying();
     reloadContextDestroyed();
+    if (context && HtmlUI::isRunning()){
+        // a script destroys the scene in an event: the context goes later, its documents stop here
+        std::vector<Rml::ElementDocument*> loaded;
+        for (const auto& pair : documents)
+            loaded.push_back(pair.second);
+        documents.clear();
+        for (Rml::ElementDocument* document : loaded)
+            context->unloadDocument(document);
+    }
     documents.clear();
     safeAreaApplied.clear();
-    inputState.reset();
+    inputClear();
     // the context's documents go: the cursor overlay with them
     cursorOverlay = nullptr;
     cursorOverlayImage = nullptr;
@@ -101,10 +112,12 @@ void UIDocumentSystem::destroyContext(){
         cursorEntities.clear();
         bumpMenuRevision();
     }
-    if (context)
+    if (context){
         contextScenes().erase(context->getRmlContext());
-    delete context;
-    context = nullptr;
+        UIDocumentContext* going = context;
+        context = nullptr;
+        HtmlUI::destroyWhenIdle([going](){ delete going; });
+    }
     if (acquired){
         HtmlUI::release();
         acquired = false;
@@ -189,6 +202,8 @@ void UIDocumentSystem::destroyAllContexts(){
     for (Scene* owner : scenes){
         owner->getSystem<UIDocumentSystem>()->destroy();
     }
+    // those of a scene that was destroyed in one of its events are in no map
+    HtmlUI::destroyPending();
 }
 
 void UIDocumentSystem::addRuntimeEntity(Entity entity){
@@ -355,6 +370,9 @@ void UIDocumentSystem::setInputFlagsApplied(Entity entity, UIDocumentComponent& 
 void UIDocumentSystem::update(double dt){
     (void)dt;
 
+    // the contexts scripts destroyed in one of their events: RmlUi is not on the stack here
+    HtmlUI::destroyPending();
+
     // anime on the UI clock, before RmlUi's update (idempotent per frame: every scene calls it)
     AnimEngine::instance().tick(HtmlUIClock::now());
     // S93: prewarmed glyphs placed within their budget, fallback glyphs reported (once per frame)
@@ -386,12 +404,16 @@ void UIDocumentSystem::update(double dt){
 
     // p2-html: <script type="text/lua"> of the documents loaded above, before the layout
     compatRunScripts();
+    // (one of them may destroy the scene)
+    if (!context)
+        return;
 
     // control characters that came without their key down this frame, before the layout
     updateInput();
     // the elements pinned over GameObjects, where those are now
     updateWorldAnchors(false);
-    context->update();
+    if (context)
+        context->update();
     textureUpdate();
     scriptUpdate();
     // <particle-system> elements a script detached (with an ancestor too) get no update: their
@@ -845,11 +867,15 @@ bool UIDocumentSystem::loadDocumentNow(Entity entity){
     applyComponent(entity, *document);
     updateSafeAreaProperties();
     // style and layout, so elements and their boxes can be queried right away
-    context->update();
+    // (a listener called by any of this may destroy the scene)
+    if (context)
+        context->update();
     textureUpdate();
-    compatRunScripts();   // p2-html: its <script type="text/lua">
+    if (context)
+        compatRunScripts();   // p2-html: its <script type="text/lua">
 
-    return document->loaded;
+    document = scene->findComponent<UIDocumentComponent>(entity);
+    return document && document->loaded;
 }
 
 bool UIDocumentSystem::isDocumentLoaded(Entity entity) const{

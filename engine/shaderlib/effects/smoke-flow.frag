@@ -20,6 +20,7 @@
 // @step       project vel
 // @step       advect-vel vel
 // @step       advect-dye dye
+// @fallback   cursor-trail
 // @suggest-for cursor-smoke smoke-trail
 // @param      colors palette "#e29c8b #d517f9" -- Colours of the smoke from fresh to aged
 // @param      intensity number 1 0.1 2 -- How much smoke the moving pointer emits

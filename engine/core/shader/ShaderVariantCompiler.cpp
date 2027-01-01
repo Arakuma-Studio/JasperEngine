@@ -442,7 +442,7 @@ void addMeshPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, con
     // V1 R102: the Vertex Color Draw Mode's view of the variant ('Vcv', 'Vcs', 'Vk1', 'Vk2'; its
     // main is wrapped, prepareVariantArgs): -1 the colour, 0-3 one channel (R, G, B, A). With
     // 'Mcv' the same bits are the material channel view's
-    if ((prop & ShaderPool::getVertexColorViewProperties(0)) && ShaderPool::getMaterialChannel(prop) < 0) {
+    if ((prop & ShaderPool::getVertexColorViewProperties(0)) && !(prop & shaderPropertyBit(63))) {
         defs.push_back({"VERTEX_COLOR_VIEW", "1"});
         int channel = -1;
         if (prop & shaderPropertyBit(57))
@@ -454,6 +454,9 @@ void addMeshPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, con
     // 56-59; its main is wrapped, prepareVariantArgs): 0 Unlit .. 8 Validate Albedo
     if (ShaderPool::getMaterialChannel(prop) >= 0)
         defs.push_back({"MATERIAL_CHANNEL_VIEW", std::to_string(ShaderPool::getMaterialChannel(prop))});
+    // the shadow debug views and the baked lighting Draw Modes, of the editor alone
+    if (ShaderPool::isShadingView(prop))
+        defs.push_back({"SHADING_VIEWS", "1"});
 #endif
     // S105 R57: a baked receiver's shadow masks ('Bk2'), with its bounce light ('Bk1' too; prepareVariantArgs
     // drops both for a vertex stage without the lightmap coordinate), the moving objects' depth tiles
@@ -1575,6 +1578,54 @@ bool depthNormalsFreeLocation1(std::string& source, std::string& error){
     return false;
 }
 
+// A whole word of a GLSL source renamed (the preprocessor cannot: it refuses names starting with gl_)
+void renameShaderWord(std::string& source, const std::string& word, const std::string& name){
+    auto inWord = [](char c){ return std::isalnum((unsigned char)c) || c == '_'; };
+    for (size_t at = source.find(word); at != std::string::npos; at = source.find(word, at)){
+        const size_t end = at + word.size();
+        if ((at > 0 && inWord(source[at - 1])) || (end < source.size() && inWord(source[end]))){
+            at = end;
+            continue;
+        }
+        source.replace(at, word.size(), name);
+        at += name.size();
+    }
+}
+
+// Every points variant draws instanced quads (includes/point_quad.glsl), whatever shader it is of
+bool wrapPointsAsQuads(shadercompiler::args_t& args, std::string& error){
+    for (auto& [path, source] : args.fileBuffers){
+        renameShaderWord(source, "gl_PointSize", "pointQuadSize");
+        renameShaderWord(source, "gl_PointCoord", "v_pointQuadCoord");
+    }
+    for (const bool vertex : {true, false}){
+        const std::string& file = vertex ? args.vert_file : args.frag_file;
+        auto source = args.fileBuffers.find(file);
+        if (source == args.fileBuffers.end()){
+            error = "Shader file not found: " + file;
+            return false;
+        }
+        std::string wrapped = source->second;
+        // (without a #version line the declarations go first: the compiler reports its own error)
+        int versionLine = 0;
+        size_t versionEnd = depthNormalsVersionEnd(wrapped, versionLine);
+        if (versionEnd == std::string::npos){
+            versionEnd = 0;
+            versionLine = 0;
+        }
+        // the line numbers of errors stay the file's
+        const std::string line = "#line " + std::to_string(versionLine + 1) + "\n";
+        if (vertex){
+            wrapped.insert(versionEnd, "float pointQuadSize = 1.0;\n#define main pointQuadShadeMain\n" + line);
+            wrapped += "\n#undef main\n#include \"includes/point_quad.glsl\"\nvoid main(){\n    pointQuadShadeMain();\n    pointQuadExpand();\n}\n";
+        }else{
+            wrapped.insert(versionEnd, "in vec2 v_pointQuadCoord;\n" + line);
+        }
+        source->second = wrapped;
+    }
+    return true;
+}
+
 // The compiler arguments of one variant for a backend: entry points, sources and #defines
 // (compile and preprocess). False with an error when the key or its sources are unusable.
 bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShaderSources* customSources,
@@ -1650,6 +1701,9 @@ bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShader
         }
     }
 
+    if (shaderType == ShaderType::POINTS && !wrapPointsAsQuads(args, error))
+        return false;
+
     // S105: the masks read the lightmap coordinate (v_lightmapUV) mesh.vert and surface_vs.glsl
     // write; a vertex stage made before them has none, and draws its Mixed lights as Realtime ones
     if (shaderType == ShaderType::MESH && (properties & ShaderPool::getBakedLightingMask()) &&
@@ -1681,7 +1735,7 @@ bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShader
     // the fragment stage draws that colour, its own main left behind a test no fragment passes,
     // so the view variant keeps every block, texture and sampler of its base at the same slots
     // (the draw keeps the base's bindings, RenderSystem::sameLodFadeBindings)
-    if (shaderType == ShaderType::MESH && (properties & ShaderPool::getVertexColorViewProperties(0)) && ShaderPool::getMaterialChannel(properties) < 0){
+    if (shaderType == ShaderType::MESH && (properties & ShaderPool::getVertexColorViewProperties(0)) && !(properties & shaderPropertyBit(63))){
         if (properties & ShaderPool::getLightingProperty(ShaderPool::LightingFeature::OIT)){
             error = "The Vertex Color Draw Mode has no Order Independent transparency variant";
             return false;

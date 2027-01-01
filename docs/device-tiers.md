@@ -74,7 +74,7 @@ Settings window focused, MCP `undo` scope `project`).
 
 | Row | Cell | Applied as |
 |---|---|---|
-| Render Scale | 0.5..1 | at most (also the dynamic resolution's maximum) |
+| Render Scale | 0.1..1 | at most (also the dynamic resolution's maximum) |
 | MSAA | Off, 2x, 4x | at most |
 | Shadow Quality | Low..Ultra | the shadow tier at most |
 | Shadow Distance | metres | at most |
@@ -97,6 +97,25 @@ Every cell is empty by default, on every platform.
 A few automatic choices follow the device's tier themselves, not this table: the lighting's
 (Light Mode Automatic, contact shadows, the filtering of baked shadows), a Visual Effect whose Render
 Mode is Auto (its bake on Low, when it has one) and Title Art's automatic quality.
+
+### Fixed Resolution
+
+**Project Settings > Quality > Fixed Resolution** draws every scene at the same resolution on every
+device; off by default:
+
+- **Height**: this many pixels high, as wide as the screen's shape asks for (720 on a 2400 x 1080
+  screen: 1600 x 720).
+- **Width x Height**: this exact size.
+
+The picture is stretched to the screen (**Fixed Resolution Filter**: Linear, or Nearest for crisp
+pixels), and the main camera's UI is drawn at that size too; scene layers stay at the screen's own
+resolution on top. It wins over every Render Scale: neither a tier, nor heat, nor dynamic resolution
+changes it. A size over 8192, or over the largest texture the device takes, is drawn smaller in the same
+shape. A scene decides for itself in the Inspector's **Fixed Resolution > Resolution**: Project
+Default, Off (the screen's own resolution), or Custom. A script changes it for the rest of the run,
+for a graphics menu: `Device.setFixedResolution(0, 720)`, `Device.setFixedResolution(0, 0)` for the
+screen's own, `Device.resetFixedResolution()` for the project's. It applies in Play and in builds, not
+in the Scene view. Agents: `quality.fixed_resolution.height`, `.width` and `.filter`.
 
 ### The Recommended preset
 
@@ -219,6 +238,15 @@ family's Thermal Response on:
 These are the defaults; every value is the project's (`quality.thermal_serious.render_scale`,
 `.max_frame_rate`, `.lower_tier`, and `quality.thermal_critical.*`), one set for all platforms.
 
+A render scale went no lower than 0.5 before, and now goes to 0.1. A scene from before that says less
+(only a hand edit could) keeps the 0.5 it drew at, as does a tier's cell in project.yaml. A script
+that asked for less than 0.5 got 0.5 before, and now gets what it asks for. In the same way a scene's Fixed
+Resolution with a width of 0 was off before: an old scene stays off, and a script that sets that width now
+gets the view's aspect (a height of 0 is off).
+
+**Lowest Render Scale %** (`quality.thermal_min_render_scale`, 50): heat lowers no render scale under it, and
+one a scene or a tier already has lower stays as it is.
+
 **Recovery Time** (`quality.recovery_seconds`, 30 s): a state steps down one level after that long spent
 below it; heating up again restarts the wait. Stepping up is immediate.
 
@@ -257,17 +285,55 @@ MB on desktops, 8 on mobile, 6 on the web) is how much of their data a frame upl
 - a second update of the same resource in one frame waits for the next (sokol's rule);
 - the cleanups that free a load's pixels run after the upload that reads them.
 
-A mesh loaded on the main thread (Async Loading off, the players' default) makes its textures
-within the same bytes of the frame, the queue's uploads counted first: past them the mesh's load
-waits for the next frame, as for a texture still loading, so a scene's first frame does not
-upload every texture at once. The frame's first texture goes whatever its size.
+Objects loaded on the main thread (Async Loading off, the players' default) share the frame's
+bytes, the queue's uploads counted first: the textures and buffers of the meshes, the textures of
+the UI elements, points and sky, and the images of HTML UI documents. Past them an object's load
+waits for the next frame, as for a texture still loading, and the files of the textures that wait
+are not read or decoded either, so a scene's first frame does not make everything at once (an Image
+whose Rect Transform has no size still decodes at once: its layout takes the texture's). The main
+thread's first upload of a frame goes whatever its size and whatever the queue uploaded: an object
+spawned while something else streams for seconds still loads, one upload a frame. What another object
+already has on the GPU (a second copy of a model) needs no upload and does not wait.
+
+A frame's uploads also stop once they took 50 ms, for a device whose driver or decodes are too slow
+for the bytes. There is no time limit with a fixed frame delta (`Engine.fixedDeltatime`), whose
+frames do not depend on the clock.
+
+The UI a scene starts with may take more: until it is there nothing useful is on screen, and in the
+bytes of a frame of play a menu of large images comes many frames later. The images of its visible UI
+components (Async Loading off) and HTML UI documents load for up to 250 ms a frame, whatever their
+bytes, until that UI is drawn; a document also gets the images it was drawn without, because they were
+still being decoded, that way. Nothing else gets more: the rest of the scene keeps to the
+budget, as does all that is shown later, and a pause ends it. Each scene has it for its own UI alone.
+The longest upload of a frame does not count against the 250 ms: some drivers wait in it for what the
+GPU still draws, and the frame has that wait whether it uploads more or not.
+
+A frame can exceed the budget, in bytes and in time, by one upload: the main thread's first of a
+frame always goes, also after the queue used the frame's budget, and an upload or a decode that
+started is not cut short. A single 4096 x 4096 texture (64 MB uncompressed, more with its mips) is
+such a frame whatever the budget: compress it, or stream it.
+
+A UI appears whole: its images spread over frames, nothing of it is drawn before the ones it started
+with are uploaded. The UI components and the HTML UI documents a scene starts with wait for each
+other. What is shown or created later waits for its own images only: those of its root, the top object of the
+UI's hierarchy (an ordinary GameObject above it is not part of it), or the UI Document's. Only the drawing waits: layout, input, events and scripts go on, and a UI whose images
+fit in one frame's budget is drawn in its first frame. Nothing waits for an image that is missing or
+broken, is not visible, was changed or removed, or is still decoding on a loading thread. A paused app loads
+nothing, so its UI components are drawn with the images they have, and the rest come after the resume;
+the scene behind the UI, Text Meshes and documents in the world or in a texture
+do not wait for it either. What was drawn once stays: an image a script sets later comes when it is
+uploaded.
+
+An object on screen that loads again (a setting that changes its shaders) does so whole in one
+frame, whatever the budget, so it does not disappear.
 
 A monotonic readiness token (`SystemRender::getUploadToken`, `isUploadTokenComplete`) says when
 everything queued so far has run. `Engine::areScenesLoaded` and the editor's screenshots wait for
 the queue to be empty. An empty queue costs nothing.
 
-Textures the main thread creates directly (most scene loads) are not paced: they are created
-in the call that needs them. sokol-gfx creates an image from all its mips at once and updates every
+What an explicit call creates (`mesh:load()`), render targets, and the textures a draw makes for
+itself (particles, terrain detail arrays, baked lighting) are not paced: they are created in the
+call that needs them. sokol-gfx creates an image from all its mips at once and updates every
 mip together, so a large texture is not split per mip; progressive cooked textures (S14) already
 arrive small first.
 
@@ -304,10 +370,17 @@ end
 | `Device.tierForced` | ro | whether the tier is the project's Forced Tier, not the detected one |
 | `Device.thermalState` | ro `ThermalState` | the platform's state |
 | `Device.setTier(tier)`, `Device.resetTier()` | fn | a tier for the rest of the run, and back |
+| `Device.setFixedResolution(width, height)`, `Device.resetFixedResolution()` | fn | a graphics menu's resolution for the rest of the run (width 0: the view's aspect; height 0: the view's own resolution), and back to the project's; a scene's own Fixed Resolution stays |
 | `Device.onThermalStateChanged` | event | `function(state)` |
 | `Device.onLowMemory` | event | after the caches were cleared |
 | `Device.gpuQuirks` | ro `string[]` | the names of the GPU quirks in effect ("GPU quirks" below) |
 | `Device.gpuDriver` | ro | the driver's version as the quirk rules read it (`""` on WebGL) |
+
+Read what describes the GPU (`tier`, `gpuName`, `tierReason`, `tierApplied`, `gpuQuirks`, `gpuDriver`) in a
+script's `start` or later. The first scene's `init` and `onEnable` run before the game's view exists: the GPU is
+not known yet, so they get defaults (`DeviceTier.High`, empty texts) and one warning in the log. A tier that is
+set or forced is known from the start. A C++ game asks after `Engine::isViewLoaded()` is true; `Device`,
+`Engine::isTextureFormatSupported` and `SystemRender` do not know the device before.
 
 Enums: `DeviceTier.Low`, `Medium`, `High`, `Ultra`; `ThermalState.Nominal`, `Fair`, `Serious`,
 `Critical`.

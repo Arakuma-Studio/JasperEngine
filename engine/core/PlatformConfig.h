@@ -26,9 +26,16 @@ namespace jasperengine {
         std::string appId = "JasperEngine";
         // the web build's saved-keys prefix
         std::string storageId = "JasperEngine";
-        // A desktop game's id, which its saves carry: a prebuilt player's from game.json (userData.id), a Compile
-        // build's the one built in (JASPERENGINE_APP_IDENTIFIER), whose per-user folder it names. Empty: none
+        // The other names the web game's earlier builds may have saved under, with commas: their slots and
+        // settings are copied once when there are none under storageId (docs/saved-data.md)
+        std::string olderStorageIds;
+        // The game's id, which its saves carry. On desktops a prebuilt player's from game.json (userData.id), a
+        // Compile build's the one built in (JASPERENGINE_APP_IDENTIFIER), whose per-user folder it names; on the
+        // web storageId. Empty: none
         std::string userDataId;
+        // Player > Saved Data > Save Location (game.json's userData.location): "user", a prebuilt player saves
+        // in the per-user folder too; "" (not chosen), in the folder it is started in
+        std::string saveLocation;
         // a PNG the window and taskbar icon is set from at start (a player's content icon.png;
         // empty: the platform's built-in or none)
         std::string iconPath;

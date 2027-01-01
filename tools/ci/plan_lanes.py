@@ -267,6 +267,7 @@ WINDOWS_LANE_INPUTS = ("engine/*", "editor/*", "libs/*", "CMakeLists.txt", "CMak
                        "tools/ci/check-notices.py", "tools/ci/check-windows-imports.py", "tools/ci/check-call-cli.py",
                        "tools/ci/check-editor-start.py", "tools/ci/check-console-launcher.py",
                        "tools/ci/compile-smoke.sh", "tools/fixtures/post-processing/*", "tools/ci/gtest-gate.py",
+                       "tools/ci/device_loss.py", "tools/ci/d3d11/*", "tools/mcp/pngdiff.py",
                        "tools/ci/unit_split.py", ".github/actions/report/*", ".github/actions/ccache-*")
 # windows engine-glcore builds `cmake -S engine` + core tests (which also compiles editor/procmat/*): an
 # editor-only change outside editor/procmat/* cannot affect engine-glcore.
