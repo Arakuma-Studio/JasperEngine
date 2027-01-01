@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../../../Include/RmlUi/Core/EventListener.h"
+#include "../../../Include/RmlUi/Core/ObserverPtr.h"
 
 namespace Rml {
 
@@ -69,6 +70,8 @@ public:
 
 	/// Processes the incoming event.
 	void ProcessEvent(Event& event) override;
+	/// (fork, FX-ROWS) A document that goes first takes the scroll listener along, before its elements.
+	void OnDetach(Element* element) override;
 
 	/// Shows the selection box.
 	void ShowSelectBox();
@@ -85,6 +88,8 @@ private:
 
 	// Parent element that holds this widget
 	ElementFormControl* parent_element;
+	// The document the scroll listener is attached to while the box is open (fork, FX-ROWS: the select may leave it first).
+	ObserverPtr<Element> scroll_document;
 
 	// The elements making up the drop-down process.
 	Element* button_element;

@@ -36,17 +36,6 @@ namespace {
         return text;
     }
 
-    // "-50%", "same", "" without both
-    std::string changeCell(const std::optional<double>& before, const std::optional<double>& after) {
-        if (!before || !after) return "";
-        if (*before <= 0.0) return *after > 0.0 ? "new" : "same";
-        const double percent = (*after / *before - 1.0) * 100.0;
-        if (std::fabs(percent) < 0.5) return "same";
-        char text[32];
-        std::snprintf(text, sizeof(text), "%+.0f%%", percent);
-        return text;
-    }
-
     struct VerdictLook {
         const char* icon;
         const char* title;
@@ -64,13 +53,14 @@ namespace {
 
 }
 
-void ShaderCompareDialog::open(Project* target, const std::string& name, std::vector<ShaderKey> keys, uint32_t scene) {
+void ShaderCompareDialog::open(Project* target, const std::string& name, std::vector<ShaderKey> keys, uint32_t scene, bool onlyDirectional) {
     if (windowOpen || keys.empty()) return;
     project = target;
     shader = name;
     variants = std::move(keys);
     if (variants.size() > shadercost::kCompareVariants) variants.resize(shadercost::kCompareVariants);
     sceneId = scene;
+    directionalLights = onlyDirectional;
     choices = shadercost::compareChoices(project, shader, ShaderPool::getShaderTypeFromKey(variants.front()));
     choice = 0;
     problem.clear();
@@ -81,6 +71,7 @@ void ShaderCompareDialog::open(Project* target, const std::string& name, std::ve
 void ShaderCompareDialog::start() {
     shadercost::ShaderCompareRequest request;
     request.shaders = variants;
+    request.directionalLights = directionalLights;
     request.compareTo = choices[static_cast<size_t>(choice)].id;
     request.sceneId = sceneId;
     request.tolerance = tolerance == 1 ? shadercost::ImageTolerance::Similar : shadercost::ImageTolerance::Identical;
@@ -197,10 +188,11 @@ void ShaderCompareDialog::drawCosts(const shadercost::ShaderCompareReport& repor
         cell(cost.stage == shadercost::CostStage::Fragment ? "pixel" : "vertex");
         cell(cyclesCell(cost.before));
         cell(cyclesCell(cost.after));
-        const bool cheaper = cost.before && cost.after && *cost.after < *cost.before * 0.995;
+        const bool counted = cost.turns == shadercost::LoopTurns::Same;
+        const bool cheaper = counted && cost.before && cost.after && *cost.after < *cost.before * 0.995;
         if (cost.worse()) ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::ErrorText);
         else if (cheaper) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
-        cell(changeCell(cost.before, cost.after) + (cost.spillWorse ? ", spills more" : "") + (cost.occupancyWorse ? ", fewer threads" : ""));
+        cell(shadercost::changeText(cost));
         if (cost.worse() || cheaper) ImGui::PopStyleColor();
         cell(cost.unitBefore == cost.unitAfter || cost.unitBefore.empty() ? cost.unitAfter : cost.unitBefore + ", then " + cost.unitAfter);
     }
@@ -229,6 +221,9 @@ void ShaderCompareDialog::drawResult(const shadercost::ShaderCompareReport& repo
         }
         ImGui::Bullet();
         ImGui::TextWrapped("%s", reason.message.c_str());
+        if (reason.code == "loop_maximum_changed")
+            ImGui::TextWrapped("If a lower maximum is the whole edit, it saves nothing while the scene's own value stays within it. "
+                               "Compare again with the old maximum to see what a turn costs.");
     }
     EditorModal::message(shadercost::verdictText(report));
     ImGui::Spacing();

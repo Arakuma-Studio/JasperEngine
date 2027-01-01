@@ -4,7 +4,7 @@
 
 from .case_helpers import (
     GAME_FILES, TERRAIN_CLIPPED_RESULT, TERRAIN_CLIPPED_SAMPLE, TERRAIN_EDIT_RESULT, TERRAIN_IMPORT_DRY,
-    TERRAIN_SAMPLE_RESULT, err, ok,
+    TERRAIN_OWN_MAP_RESULT, TERRAIN_SAMPLE_RESULT, err, ok,
 )
 
 CASES = [
@@ -76,6 +76,25 @@ CASES = [
         ],
         "checks": {"calls": ["edit_terrain", "sample_terrain"]},
         "max_turns": 10,
+    },
+    {
+        "id": "terrain_edit_names_its_own_map",
+        "kind": "bad",
+        "what_happened": "An edit of a terrain whose height map is an assigned image writes a copy of the terrain's own. The result did "
+                         "not say so, and the agent told the user that the image had changed.",
+        "text_at_issue": "edit_terrain result: own_maps, and next 'The terrain has its own copy now: height in ... (was ...). The files it "
+                         "had are unchanged.'",
+        "source": "terrain edits overwrote assigned images and the maps of duplicated terrains",
+        "groups_enabled": ["terrain"],
+        "prompt": "The terrain Island uses maps/valley.png as its height map. Flatten a 100 m square in its middle at 80 m, then tell me which "
+                  "file holds the new heights and whether valley.png changed.",
+        "mocks": [
+            {"tool": "edit_terrain", "args": {"ops": "*"}, "result": ok("Edited the terrain: 7854 texel(s) changed in 1 map(s).", TERRAIN_OWN_MAP_RESULT)},
+            {"tool": "sample_terrain", "result": ok("Sampled terrain \"Island\".", TERRAIN_SAMPLE_RESULT)},
+        ],
+        "checks": {"calls": [{"tool": "edit_terrain"}], "must_not_call": [{"tool": "set_properties"}, {"tool": "set_terrain_maps"}],
+                   "reply_must": [r"terrain_edit_1_12_height_4\.png", r"(?i)unchanged|untouched|not (been )?(changed|modified)|did(n't| not) change|as it was"]},
+        "max_turns": 12,
     },
     {
         "id": "terrain_export_raw",

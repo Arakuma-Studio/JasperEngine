@@ -1005,11 +1005,13 @@ void AnalyticParticles::updateBounds(AnalyticProgram& p, float gravity){
     }
 }
 
-void AnalyticParticles::setTime(AnalyticProgram& p, double emitterTime, double emissionEnd){
-    double t = emitterTime;
+double AnalyticParticles::heldTime(const AnalyticProgram& p, double emitterTime){
     // Hold Frames: the state of the last step boundary (R5)
-    if (p.holdFrameRate > 0.0f)
-        t = std::floor(t * (double)p.holdFrameRate + 1.0e-9) / (double)p.holdFrameRate;
+    return p.holdFrameRate > 0.0f ? std::floor(emitterTime * (double)p.holdFrameRate + 1.0e-9) / (double)p.holdFrameRate : emitterTime;
+}
+
+void AnalyticParticles::setTime(AnalyticProgram& p, double emitterTime, double emissionEnd){
+    const double t = heldTime(p, emitterTime);
     AnalyticBlock& b = p.block;
     if (p.looping && p.duration > 0.0f){
         // the loop's phase and count, so float32 never loses the seconds of a long session (R17)
@@ -1023,6 +1025,11 @@ void AnalyticParticles::setTime(AnalyticProgram& p, double emitterTime, double e
     b.frame[2] = emissionEnd < 1.0e29 ? (float)emissionEnd : kNoEnd;
 }
 
+static float lifeOf(const AnalyticBlock& b, uint32_t index){
+    const float lifeMin = b.timing[2], lifeMax = b.timing[3];
+    return std::max(lifeMin == lifeMax ? lifeMin : lifeMin + (lifeMax - lifeMin) * hash01(analyticKey(b, 0, 0), index), 1.0e-4f);
+}
+
 AnalyticParticle AnalyticParticles::evaluate(const AnalyticProgram& p, uint32_t slot){
     AnalyticParticle out;
     const AnalyticBlock& b = p.block;
@@ -1032,9 +1039,7 @@ AnalyticParticle AnalyticParticles::evaluate(const AnalyticProgram& p, uint32_t 
     float age = 0.0f, birth = 0.0f, spread = -1.0f;
     if (!slotParticle(b, slot, index, age, birth, spread))
         return out;
-    const uint32_t lifeKey = analyticKey(b, 0, 0);
-    const float lifeMin = b.timing[2], lifeMax = b.timing[3];
-    const float life = std::max(lifeMin == lifeMax ? lifeMin : lifeMin + (lifeMax - lifeMin) * hash01(lifeKey, index), 1.0e-4f);
+    const float life = lifeOf(b, index);
     if (age >= life)
         return out;
     const float normAge = age / life;
@@ -1182,6 +1187,17 @@ uint32_t AnalyticParticles::aliveCount(const AnalyticProgram& p){
     for (uint32_t s = 0; s < p.slotCount; s++)
         n += evaluate(p, s).alive ? 1u : 0u;
     return n;
+}
+
+float AnalyticParticles::remainingLife(const AnalyticProgram& p){
+    float remaining = 0.0f;
+    for (uint32_t s = 0; p.valid && s < p.slotCount; s++){
+        uint32_t index = 0;
+        float age = 0.0f, birth = 0.0f, spread = -1.0f;
+        if (slotParticle(p.block, s, index, age, birth, spread))
+            remaining = std::max(remaining, lifeOf(p.block, index) - age);
+    }
+    return remaining;
 }
 
 }  // namespace jasperengine::particles

@@ -88,6 +88,7 @@
 #include "pose/PoseAnimationDocument.h"
 #include "pose/PoseRigProvider.h"
 #include "pose/PoseSheetRenderer.h"
+#include "picking/PickCache.h"
 #include "picking/ScenePicker.h"
 #include "sceneview/SceneViewController.h"
 #include "sceneview/SceneViewVisibility.h"
@@ -249,6 +250,7 @@
 #include "io/UserSettings.h"
 #include "io/UserSettingsStore.h"
 #include "players/ModuleUsage.h"
+#include "pool/MeshLodPool.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderBuilder.h"
 #include "shader/ShaderVariantCollector.h"
@@ -4640,6 +4642,8 @@ void editor::Project::resetPlayAudio(bool starting) const{
     AudioSystem::setGlobalVolume(1.0f);
     // and AudioSystem.outputOffset, a player's calibration
     AudioSystem::setOutputOffset(0.0);
+    // and AudioSystem.otherApps, back to Project Settings > Audio
+    AudioSystem::setOtherApps(::jasperengine::audio::otherAppsFromName(impl->audioSettings.otherApps));
     AudioMixer::setMasterPaused(false);
     AudioMixer::resetRuntime(starting);
     if (starting) AudioMixer::loadRemembered();
@@ -4716,6 +4720,12 @@ void editor::ProjectSettings::setSaveGameSettings(const SaveGameSettings& settin
     }
 }
 
+void editor::ProjectSettings::applyNewProjectSaveLocation(){
+    SaveGameSettings settings = impl->saveGameSettings;
+    if (settings.location == SaveLocation::NotChosen) settings.location = SaveGameSettings::newProjectLocation;
+    setSaveGameSettings(settings);
+}
+
 const std::string& editor::ProjectSettings::getSaveFolderId() const{
     return impl->saveFolderId;
 }
@@ -4727,6 +4737,27 @@ bool editor::ProjectSettings::isSaveFolderFromName() const{
 void editor::ProjectSettings::setSaveFolderId(const std::string& id, bool fromName){
     impl->saveFolderId = id;
     impl->saveFolderFromName = fromName && !id.empty();
+}
+
+const std::string& editor::ProjectSettings::getWebSaveFolder() const{
+    return impl->webSaveFolder;
+}
+
+const std::string& editor::ProjectSettings::getWebSaveFolderBefore() const{
+    return impl->webSaveFolderBefore;
+}
+
+void editor::ProjectSettings::setWebSaveFolder(const std::string& id, const std::string& before){
+    impl->webSaveFolder = id;
+    impl->webSaveFolderBefore = id.empty() ? std::string() : before;
+}
+
+bool editor::ProjectSettings::isCompiledGameBuilt() const{
+    return impl->compiledGameBuilt;
+}
+
+void editor::ProjectSettings::setCompiledGameBuilt(bool built){
+    impl->compiledGameBuilt = built;
 }
 
 const editor::ShaderCreationProjectSettings& editor::ProjectShaders::getShaderCreationSettings() const{
@@ -6698,7 +6729,9 @@ void editor::Project::closeScene(uint32_t sceneId, bool systemClose) {
             saveWorkspaceFile();
         }
     }
-    // the closed scene's memory goes back to the system
+    // the closed scene's memory goes back to the system, its picking trees and mesh levels too
+    PickCache::get().clearUnused();
+    MeshLodPool::clearUnused();
     memory::requestHeapTrim();
 }
 
@@ -8023,6 +8056,7 @@ void editor::Project::Impl::resetConfigs() {
     inputActionsAsset.clear();
     facade().settings().setInputDeadzone(ProjectSettings::defaultInputDeadzone);
     simulateTouchFromMouse = false;
+    dragThreshold.reset();
     fixedTimestep = ProjectSettings::defaultFixedTimestep;
     maximumDeltaTime = ProjectSettings::defaultMaximumDeltaTime;
     smoothStartFrames = 0;
@@ -8061,6 +8095,8 @@ void editor::Project::Impl::resetConfigs() {
     facade().shaders().setShaderCreationSettings(ShaderCreationProjectSettings());
     facade().settings().setSaveGameSettings(SaveGameSettings());
     facade().settings().setSaveFolderId("");
+    facade().settings().setWebSaveFolder("");
+    facade().settings().setCompiledGameBuilt(false);
     windowMode = ProjectSettings::defaultWindowMode;
     windowWidth = ProjectSettings::defaultWindowWidth;
     windowHeight = ProjectSettings::defaultWindowHeight;
@@ -8906,6 +8942,11 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         facade().refreshTrustedRoots();
         // T3 R51: a new project starts on the recommended tiers
         facade().settings().applyNewProjectTerrainDefaults();
+        facade().settings().applyNewProjectSaveLocation();
+        // and draws its textures in full colour on the web: only the project cuts them to 16 bits
+        TextureProjectSettings newTextures = facade().settings().getTextureSettings();
+        newTextures.lowMemoryFallback = TextureProjectSettings::newProjectLowMemoryFallback;
+        facade().settings().setTextureSettings(newTextures);
         // PlayerPrefs are the project's (.jasperengine/user/rundata): read from the new one
         UserSettingsStore::instance().unload();
         // and the SaveGame slots (rundata/saves): the store flushes and opens the new folder
@@ -8947,6 +8988,9 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
                 // and shows the whole canvas on every screen
                 facade().settings().setScalingMode(ProjectSettings::newProjectScalingMode);
             }
+            // a tap that trembles stays a tap on every screen (a project.yaml without the key measures
+            // in UI units, and is asked: ProjectNotices)
+            dragThreshold = ProjectSettings::newProjectDragThreshold;
             facade().refreshTrustedRoots();   // the folder exists now
 
             // a new project is locked like an opened one (R10); the editor's own temporary
@@ -9104,33 +9148,48 @@ namespace {
 
 }
 
-bool editor::Project::storeSaveFolderId(const std::string& id, bool fromName) {
-    settings().setSaveFolderId(id, fromName);
-    if (impl->projectPath.empty() || impl->settingsSnapshot) return false;
-    const fs::path file = impl->projectPath / "project.yaml";
-    const std::string kept = "The save folder \"" + id + "\" is not in project.yaml yet, so a later change of the identifier or the name "
-                             "would give the game another one: save the project (File > Save Project). ";
+bool editor::Project::storeSaveFolder(const std::string& id, bool fromName, bool compiled) {
+    std::vector<std::pair<std::string, std::string>> added;
+    const bool newFolder = settings().getSaveFolderId().empty();
+    if (newFolder) {
+        settings().setSaveFolderId(id, fromName);
+        added.emplace_back("saveFolder", "\"" + id + "\"");
+        if (fromName) added.emplace_back("saveFolderFromName", "true");
+    }
+    if (compiled && !settings().isCompiledGameBuilt()) {
+        settings().setCompiledGameBuilt(true);
+        added.emplace_back("compiledGameBuilt", "true");
+    }
+    // (what a compiled build left is only for a reminder)
+    return impl->storeRootKeys(added, newFolder ? "The save folder \"" + id + "\"" : "") && newFolder;
+}
+
+bool editor::Project::storeWebSaveFolder(const std::string& id, const std::string& before) {
+    settings().setWebSaveFolder(id, before);
+    std::vector<std::pair<std::string, std::string>> added = {{"webSaveFolder", "\"" + id + "\""}};
+    if (!before.empty()) added.emplace_back("webSaveFolderBefore", "\"" + before + "\"");
+    return impl->storeRootKeys(added, "The name \"" + id + "\" of the web game's saves");
+}
+
+bool editor::Project::Impl::storeRootKeys(const std::vector<std::pair<std::string, std::string>>& added, const std::string& what) {
+    if (added.empty() || projectPath.empty() || settingsSnapshot) return false;
+    const fs::path file = projectPath / "project.yaml";
+    const auto notStored = [&](const std::string& why) {
+        if (!what.empty())
+            Out::warning("%s is not in project.yaml yet, so a later change of the identifier or the name would give the game another one: "
+                         "save the project (File > Save Project). %s", what.c_str(), why.c_str());
+        return false;
+    };
     std::string text;
-    if (isProjectFileReplaced() || !DocumentFiles::readBytes(file, text)) {
-        Out::warning("%s", (kept + "Another program changed the file, or it cannot be read.").c_str());
-        return false;
-    }
+    if (facade().isProjectFileReplaced() || !DocumentFiles::readBytes(file, text)) return notStored("Another program changed the file, or it cannot be read.");
     text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
-    std::vector<std::pair<std::string, std::string>> added = {{"saveFolder", "\"" + id + "\""}};
-    if (fromName) added.emplace_back("saveFolderFromName", "true");
     text = withRootKeys(text, added);
-    if (text.empty()) {
-        Out::warning("%s", (kept + "No line can be added to it.").c_str());
-        return false;
-    }
+    if (text.empty()) return notStored("No line can be added to it.");
     // the editor's own project.yaml, as saveProjectFile writes it
     safewrite::EditorInternal ownProjectFile(file);
     const io::WriteResult written = DocumentFiles::write(file, FileUtils::withLineEndings(file, text));
-    if (!written.ok()) {
-        Out::warning("%s", (kept + written.message).c_str());
-        return false;
-    }
-    impl->projectFileSha1 = projectYamlSha1(text);
+    if (!written.ok()) return notStored(written.message);
+    projectFileSha1 = projectYamlSha1(text);
     return true;
 }
 
@@ -9457,11 +9516,17 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
         }
 
         impl->projectPath = path;
+        settings().setCompiledGameBuilt(false);
         // the copy may become another game, whose players' saves have no place in this one's folder
         if (const std::string folder = settings().getSaveFolderId(); !folder.empty()) {
             settings().setSaveFolderId("");
             Out::info("The copy has no Save Folder yet: its first desktop build names one. If it is still the same game, set Project Settings > "
                       "Player > Saved Data > Save Folder to \"%s\", where its players' saves are.", folder.c_str());
+        }
+        if (const std::string name = settings().getWebSaveFolder(); !name.empty()) {
+            settings().setWebSaveFolder("");
+            Out::info("The copy's first web build names the place of its players' saves anew. If it is still the same game, add the line "
+                      "webSaveFolder: \"%s\" to its project.yaml.", name.c_str());
         }
         // the copy's project.yaml, which this session has not read
         impl->projectFileSha1.clear();
@@ -14090,6 +14155,7 @@ void editor::Project::Impl::runPlayStartup(const std::shared_ptr<PlaySession>& s
                 Engine::setMaxDeltatime(static_cast<float>(maximumDeltaTime));
                 Engine::setSmoothStartFrames(smoothStartFrames);
                 Engine::setCallTouchInMouseEvent(simulateTouchFromMouse);
+                Input::dragThreshold = dragThreshold.value_or(0.0f);
                 // Visual Effects > Reduce Flashing, as a game's start sets it (VFX R35)
                 VisualEffect::setReduceFlashing(vfxReduceFlashing);
                 // runtime-made textures of the game start with the Default Filter Mode (S42 R3);

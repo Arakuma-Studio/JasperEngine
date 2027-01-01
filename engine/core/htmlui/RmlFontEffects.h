@@ -65,12 +65,19 @@ namespace jasperengine {
         // document pixels. False when the effect skips the glyph.
         static bool offset(const Rml::FontEffect& effect, const Rml::FontGlyph& glyph, Rml::Vector2i& origin);
 
-        // Synthetic bold strength in document pixels for a font size: max(1, size / 24)
+        // Synthetic bold strength in document pixels for a font size, Chromium's (Skia's fake bold): 1/24
+        // of the size up to 9 px, 1/32 from 36 px on, in between in proportion. Never at least a pixel: the
+        // advances stay the regular face's, so what small text gains it takes from the space between letters
         static float boldStrength(int size);
+        // That strength in the px of a glyph's bitmap, in 1/16 px steps (a glyph's key): it shrinks
+        // with the text, a whole px at least would close the gaps of small text
+        static constexpr int boldStepsPerPixel = 16;
+        static int boldSteps(float strength, float scale);
         // Synthetic bold on a coverage bitmap: every pixel spreads `strength` pixels right and
         // up (the direction of FreeType's FT_Bitmap_Embolden, so the baseline and the left edge
-        // stay), the bitmap grows by `strength` both ways and its top moves up (yoff)
-        static void embolden(std::vector<unsigned char>& coverage, int& width, int& height, int& yoff, int strength);
+        // stay), the bitmap grows by `strength` both ways and its top moves up (yoff). A part of a
+        // pixel is that share of the coverage a whole one would add
+        static void embolden(std::vector<unsigned char>& coverage, int& width, int& height, int& yoff, float strength);
     };
 
 }

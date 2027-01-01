@@ -279,6 +279,23 @@ void Element::Render()
 	if (computed.opacity() <= 0.f)
 		return;
 
+	// Fork (UB-1): the render interface hears which document is drawn.
+	struct DocumentScope {
+		RenderManager* render_manager;
+		ElementDocument* document;
+		DocumentScope(RenderManager* render_manager, ElementDocument* document) : render_manager(render_manager), document(document)
+		{
+			if (render_manager)
+				render_manager->BeginDocument(document);
+		}
+		~DocumentScope()
+		{
+			if (render_manager)
+				render_manager->EndDocument(document);
+		}
+	};
+	const DocumentScope document_scope(owner_document == this ? GetRenderManager() : nullptr, owner_document);
+
 	UpdateAbsoluteOffsetAndRenderBoxData();
 	// (Only an opacity below 1 makes a leaf; the test is inline, as most elements are opaque.)
 	if (computed.opacity() < 1.f || opacity_leaf)
@@ -1406,8 +1423,15 @@ void Element::RemoveAttribute(const String& name)
 
 		ElementAttributes changed_attributes;
 		changed_attributes.emplace(name, Variant());
-		OnAttributeChange(changed_attributes);
+		NotifyAttributeChange(changed_attributes);
 	}
+}
+
+void Element::NotifyAttributeChange(const ElementAttributes& changed_attributes)
+{
+	// A new value sends events from inside of a select or a slider, whose listeners may destroy the element.
+	const ElementReleaseDeferral deferral(GetContext());
+	OnAttributeChange(changed_attributes);
 }
 
 Element* Element::GetFocusLeafNode()
@@ -1448,7 +1472,7 @@ void Element::SetAttributes(const ElementAttributes& _attributes)
 	for (auto& pair : _attributes)
 		attributes[pair.first] = pair.second;
 
-	OnAttributeChange(_attributes);
+	NotifyAttributeChange(_attributes);
 }
 
 int Element::GetNumAttributes() const
@@ -1533,18 +1557,8 @@ float Element::GetScrollLeft()
 
 void Element::SetScrollLeft(float scroll_left)
 {
-	// 'overflow: clip' is not a scroll container: it cannot be scrolled, not even by script.
-	if (meta->computed_values.overflow_x() == Style::Overflow::Clip)
-		scroll_left = 0.f;
-	const float new_offset = Math::Round(Math::Clamp(scroll_left, 0.0f, GetScrollWidth() - GetClientWidth()));
-	if (new_offset != scroll_offset.x)
-	{
-		scroll_offset.x = new_offset;
-		meta->scroll.UpdateScrollbar(ElementScroll::HORIZONTAL);
-		DirtyAbsoluteOffset();
-
-		DispatchEvent(EventId::Scroll, Dictionary());
-	}
+	if (SetScrollOffsetAxis(true, scroll_left))
+		SendScrollEvent();
 }
 
 float Element::GetScrollTop()
@@ -1554,17 +1568,61 @@ float Element::GetScrollTop()
 
 void Element::SetScrollTop(float scroll_top)
 {
-	if (meta->computed_values.overflow_y() == Style::Overflow::Clip)
-		scroll_top = 0.f;
-	const float new_offset = Math::Round(Math::Clamp(Math::Round(scroll_top), 0.0f, GetScrollHeight() - GetClientHeight()));
-	if (new_offset != scroll_offset.y)
-	{
-		scroll_offset.y = new_offset;
-		meta->scroll.UpdateScrollbar(ElementScroll::VERTICAL);
-		DirtyAbsoluteOffset();
+	if (SetScrollOffsetAxis(false, scroll_top))
+		SendScrollEvent();
+}
 
+void Element::SetScrollOffset(Vector2f offset)
+{
+	bool scrolled = false;
+	if (offset.x != scroll_offset.x)
+		scrolled = SetScrollOffsetAxis(true, offset.x);
+	if (offset.y != scroll_offset.y)
+		scrolled = SetScrollOffsetAxis(false, offset.y) || scrolled;
+	if (scrolled)
+		SendScrollEvent();
+}
+
+void Element::SendScrollEvent()
+{
+	// Events of one call, for a listener that scrolls the element on each time. The next update goes on from there.
+	constexpr int MaxEvents = 10;
+
+	scroll_event_due = true;
+	if (sending_scroll_event)
+		return;
+	const ObserverPtr<Element> self = GetObserverPtr();
+	Context* const context = GetContext();
+	sending_scroll_event = true;
+	for (int i = 0; scroll_event_due && i < MaxEvents; i++)
+	{
+		scroll_event_due = false;
 		DispatchEvent(EventId::Scroll, Dictionary());
+		if (!self)
+			return;
+		if (GetContext() != context)
+			scroll_event_due = false;
 	}
+	sending_scroll_event = false;
+	if (scroll_event_due && context)
+		context->SendScrollEventNextUpdate(this);
+}
+
+bool Element::SetScrollOffsetAxis(bool horizontal, float offset)
+{
+	const ComputedValues& computed = meta->computed_values;
+	// 'overflow: clip' is not a scroll container: it cannot be scrolled, not even by script.
+	if ((horizontal ? computed.overflow_x() : computed.overflow_y()) == Style::Overflow::Clip)
+		offset = 0.f;
+	const float max_offset = (horizontal ? GetScrollWidth() - GetClientWidth() : GetScrollHeight() - GetClientHeight());
+	offset = Math::Round(Math::Clamp(horizontal ? offset : Math::Round(offset), 0.0f, max_offset));
+	float& current = (horizontal ? scroll_offset.x : scroll_offset.y);
+	if (offset == current)
+		return false;
+	current = offset;
+	meta->scroll.UpdateScrollbar(horizontal ? ElementScroll::HORIZONTAL : ElementScroll::VERTICAL);
+	DirtyAbsoluteOffset();
+	return true;
 }
 
 void Element::SetScrollOverscroll(Vector2f overscroll)
@@ -1923,8 +1981,7 @@ void Element::ScrollTo(Vector2f offset, ScrollBehavior behavior)
 		}
 	}
 
-	SetScrollLeft(offset.x);
-	SetScrollTop(offset.y);
+	SetScrollOffset(offset);
 }
 
 Element* Element::AppendChild(ElementPtr child, bool dom_element)
@@ -2339,6 +2396,18 @@ void Element::DirtyBorderTopCut()
 }
 
 void Element::OnDpRatioChange() {}
+
+void Element::OnContextChange()
+{
+	meta->background_border.ReleaseRenderResources();
+	meta->effects.ReleaseRenderResources();
+	if (meta->line_clamp_ellipsis)
+	{
+		meta->line_clamp_ellipsis->geometry.clear();
+		meta->line_clamp_ellipsis->shadows.clear();
+		meta->line_clamp_ellipsis->dirty = true;
+	}
+}
 
 void Element::OnStyleSheetChange() {}
 
@@ -2883,6 +2952,7 @@ void Element::SetOwnerDocument(ElementDocument* document, bool force_set)
 		if (Context* context = owner_document->GetContext())
 		{
 			release_deferral = ElementReleaseDeferral::GetActiveId(context);
+			meta->last_context = context->GetSerial();
 			context->OnElementDetach(this);
 		}
 	}
@@ -2891,6 +2961,13 @@ void Element::SetOwnerDocument(ElementDocument* document, bool force_set)
 	if (owner_document != this || force_set)
 	{
 		owner_document = document;
+		// Fork (FX-MOVED): what was made for the old context cannot be drawn in this one, nor outlive the old one.
+		if (Context* context = (document && meta->last_context != 0 ? document->GetContext() : nullptr))
+		{
+			if (context->GetSerial() != meta->last_context)
+				OnContextChange();
+			meta->last_context = 0;
+		}
 		// Fork (FX-REMOVE): a detach sends events, whose listeners may remove children of this element.
 		for (size_t i = 0; i < children.size();)
 		{

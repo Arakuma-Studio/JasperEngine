@@ -108,8 +108,8 @@ only a phone's camera cutout covers, in `notes`:
 fork left out), `W-UNREADABLE-FOLDER`, `W-SCRIPT-SHADER-VARIANTS` (`graphics.runtime_shaders` off and
 a script can make objects whose shader variants the build may lack: `next` names the three fixes),
 `W-SCENE-UNREADABLE` (built without a scene whose file cannot be read; a file damaged since the project opened fails the build without `allow_missing_assets`),
-and one code for each other thing left out or shipped as it is; a note when D3D11 shaders ship as HLSL source (built off
-Windows). A failed build's message names what failed: the file a copy or write could not make, or
+`W-D3D11-SOURCE` (built off Windows: a player's first start compiles the shaders; tell the user), and one
+code for each other thing left out or shipped as it is. A failed build's message names what failed: the file a copy or write could not make, or
 the first compiler error (`errors[]` lists them with file and line). `output_dir` inside the
 project (or its assets or Lua folder) is refused, except below a hidden folder or `build/`. A web
 build's page is `index.html`.
@@ -133,7 +133,8 @@ Undoable (scope project). Read the result: `native_plugins {action: "privacy_man
 `run_build` starts a desktop build. With `quit_after` (frames), `fixed_fps`, `after_ready`
 (count from "Engine ready:"), `headless` (no window) or `screenshot_frame`, the player runs
 itself: it quits after the frames, writes its own frame as the screenshot (no window capture;
-it works headless) and its exit code is the verdict. `screenshots_at` and the timed screenshot are
+it works headless) and its exit code is the verdict. Without `seconds` it is stopped after 240 s;
+`frames` then says how many it drew. `screenshots_at` and the timed screenshot are
 the player's own frames too (`--screenshot-at`, `from: "player"`), never a grab of the screen:
 
 | code | meaning |
@@ -188,6 +189,9 @@ Every export writes `build-report.json` and a copy in the project's history (10 
 - Size budgets: `set_project_settings {values: {"player.size_budgets": [{platform, category,
   limit_mb}], "player.size_budget_action": "warn"|"fail"}}`. Over a limit the build warns
   `W-SIZE-BUDGET` (or fails with `fail`); the report's `budgets` has the rows.
+- Shader budgets of Android and web builds: `quality.shader_cost.build_action` `off` (default), `warn`
+  (`W-SHADER-BUDGET`) or `fail`, over the cycle limits of `quality.shader_cost.gpus`. The same check
+  alone: `check_render_budgets` with platform `mobile`.
 - The game looks or plays differently on the build's platform: the report's `device_differences` has both
   values and the project setting of each. A build warns `W-TEXTURE-MEMORY`, `W-TERRAIN-WORLD-MEMORY` or
   `W-VOXEL-EDIT-MEMORY` for the scene furthest over the platform's limit; from 80% of it, the same text is in `notes`.

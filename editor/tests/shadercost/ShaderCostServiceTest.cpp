@@ -10,7 +10,10 @@
 #include "TempDir.h"
 #include "pool/ShaderPool.h"
 #include "project/ProjectSettings.h"
+#include "shader/ShaderBuilder.h"
+#include "shader/ShaderVariantCompiler.h"
 #include "shadercost/MaliocProvider.h"
+#include "shadercost/ShaderCostFindings.h"
 
 #include <gtest/gtest.h>
 
@@ -19,6 +22,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -96,7 +100,7 @@ namespace {
     };
 
     // The GLSL ES of a key is its number, so two keys differ and one key never does
-    ShaderData fakeSource(ShaderKey key, Project*) {
+    ShaderData fakeSource(ShaderKey key, Project*, const SpirvLoopReader&) {
         if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::DEPTH) throw std::runtime_error("syntax error");
         ShaderData data;
         for (ShaderStageType type : {ShaderStageType::VERTEX, ShaderStageType::FRAGMENT}) {
@@ -173,6 +177,36 @@ TEST_F(ShaderCostServiceTest, SameShaderRunsOnce) {
     EXPECT_EQ(report.shaders.front().costs.front().toolVersion, "2026.8.0");
 }
 
+// The loops are of the build that asks, never of the cache: a cost kept from before they were read has them too, and
+// malioc does not run for them
+TEST_F(ShaderCostServiceTest, ACachedCostHasTheLoopsOfItsShader) {
+    const auto findings = [this](ShaderCostService& with) {
+        const ShaderCostReport report = measure(with, {"mesh:Ult"}, {"Mali-G57"});
+        std::vector<std::string> codes;
+        if (const ShaderStageCost* cost = report.shaders.front().cost("Mali-G57", CostStage::Fragment))
+            for (const CostFinding& finding : costFindings(*cost)) codes.push_back(finding.code);
+        return codes;
+    };
+    EXPECT_EQ(findings(*service()), (std::vector<std::string>{"limited_by_texture", "loop_count_unknown"})) << "a builder that shows no SPIR-V";
+    ASSERT_EQ(tool.runs, 2);
+
+    ShaderCostService reading(std::make_unique<FakeProvider>(tool), [](ShaderKey key, Project* project, const SpirvLoopReader& reader) {
+        std::vector<uint32_t> spirv;
+        std::string error, log;
+        EXPECT_TRUE(ShaderVariantCompiler::compileFragmentToSpirv("#version 450\nuniform u_fs_scene { vec4 count; } scene;\nout vec4 g_finalColor;\n"
+                                                                  "void main() { float sum = 0.0; for (int i = 0; i < 8; i++) { if (i >= int(scene.count.x)) break; "
+                                                                  "sum += float(i); } g_finalColor = vec4(sum); }\n", spirv, &error, &log)) << error << log;
+        reader(ShaderStageType::FRAGMENT, spirv);
+        return fakeSource(key, project, reader);
+    });
+    EXPECT_EQ(findings(reading), (std::vector<std::string>{"limited_by_texture", "counted_at_maximum"}));
+    EXPECT_EQ(tool.runs, 2) << "from the cache";
+
+    // the format every version before had: a new one would measure all of a project's shaders again
+    EXPECT_EQ(ShaderCostCache::key(CostStage::Fragment, "void main() {}", "Mali-G57", ToolInstall{{}, "path", "2026.7.0", "39474b"}),
+              "c3c0d8bcf45ac53c430d8ac2c8566533126ccfad3888e76f426ff6ecad66db0c");
+}
+
 TEST_F(ShaderCostServiceTest, OneRunForTwoRequestsAtOnce) {
     std::unique_ptr<ShaderCostService> both = service();
     ShaderCostRequest request;
@@ -222,6 +256,9 @@ TEST_F(ShaderCostServiceTest, UnsupportedGpus) {
     report = measure(*measuring, {"mesh:Ult"}, {"mali-g615 MC6"});
     ASSERT_TRUE(report.complete()) << report.error.message;
     EXPECT_EQ(report.mainGpu, "Mali-G615");
+    // the first one decides the device tier: the number shown is not another's, though the project's main one is there
+    project.settings().setShaderCostGpus({{"Mali-G57", true}});
+    EXPECT_EQ(measure(*measuring, {"mesh:Ult"}, {"Mali-G615", "Mali-G57"}).mainGpu, "Mali-G615");
     report = measure(*measuring, {"mesh:Ult"}, {"Mali-G59"});
     EXPECT_EQ(report.error.kind, CostErrorKind::UnsupportedGpu);
     EXPECT_NE(report.error.message.find("Mali-G57"), std::string::npos) << report.error.message;
@@ -325,6 +362,32 @@ TEST(ShaderCostRealTool, DISABLED_SpriteOnEveryDefaultGpu) {
     for (const GpuCore& core : builtinCores()) {
         const std::vector<std::string>& gpus = service.status()->gpus;
         EXPECT_NE(std::find(gpus.begin(), gpus.end(), core.name), gpus.end()) << core.name;
+    }
+}
+
+// The cost reads the SPIR-V of the very build an export ships: looking at it changes nothing
+TEST(ShaderCostSource, ReadingAShaderLeavesItsBytes) {
+    ShaderKey lit;
+    std::string error;
+    ASSERT_TRUE(ShaderPool::parseShaderSpec("mesh:Puc,Uv1,Nor,Txr", lit, &error)) << error;
+    const auto bytes = [](const ShaderData& data) {
+        std::vector<std::string> all;
+        for (const ShaderStage& stage : data.stages) {
+            all.push_back(stage.source);
+            if (stage.bytecode.data) all.emplace_back(reinterpret_cast<const char*>(stage.bytecode.data), stage.bytecode.size);
+        }
+        return all;
+    };
+    for (ShaderBackend backend : {ShaderBackend::GLES3, ShaderBackend::GLCore, ShaderBackend::D3D11, ShaderBackend::MetalMacOS, ShaderBackend::MetalIOS, ShaderBackend::Vulkan}) {
+        std::map<ShaderStageType, std::vector<uint32_t>> seen;
+        ShaderBuilder builder;
+        const ShaderData plain = builder.buildShaderForExport(lit, nullptr, backend);
+        const ShaderData read = builder.buildShaderForExport(lit, nullptr, backend, [&seen](ShaderStageType stage, const std::vector<uint32_t>& spirv) { seen[stage] = spirv; });
+        ASSERT_EQ(plain.stages.size(), 2u);
+        EXPECT_EQ(bytes(read), bytes(plain)) << ShaderPool::getShaderLangStr(backend);
+        ASSERT_EQ(seen.size(), 2u);
+        // the lights of Lit, which the scene counts
+        EXPECT_NE(shaderLoopCount(shaderLoops(seen[ShaderStageType::FRAGMENT])), LoopCount::Constant);
     }
 }
 

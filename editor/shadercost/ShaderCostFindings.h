@@ -27,9 +27,12 @@ namespace jasperengine::editor::shadercost {
         bool operator==(const CostFinding&) const = default;
     };
 
-    // The findings of one stage on one GPU, the one to fix first at the front. Unknown numbers give none.
+    // The findings of one stage on one GPU, the one to fix first at the front and what the cycles do not say at the end.
+    // Unknown numbers give none; unknown loops do.
     std::vector<CostFinding> costFindings(const ShaderStageCost& cost);
     nlohmann::json toJson(const CostFinding& finding);
+    // What the cycles do not say, in one text: the messages of counted_at_maximum and loop_count_unknown; "" for none
+    std::string boundText(const std::vector<CostFinding>& findings);
 
     // The shader a next step is about
     struct CostedShader {
@@ -38,6 +41,7 @@ namespace jasperengine::editor::shadercost {
         std::string fork;                       // the fork_shader call that makes one; "" for an engine pass, which has none
         const ShaderStageCost* fragment = nullptr;   // on the main GPU; nullptr: it was not measured
         std::string snapshot{};                 // of a project shader, to compare its next version with; "" without one
+        std::optional<CostFinding> first{};     // what comes before the findings of its cost
     };
     // The one thing to do next: fix the biggest finding (in a copy, when the shader is the engine's), or stop because
     // the shader is cheap

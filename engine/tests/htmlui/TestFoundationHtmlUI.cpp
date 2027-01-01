@@ -151,7 +151,8 @@ TEST(HtmlUILifecycleTest, ResourcesOutliveTheirRenderManager){
     }
 }
 
-// ... and none stays behind: documents loaded and dropped, each time with an element that moved on to another context
+// ... and none stays behind: documents loaded and dropped, each time with a geometry held longer and an element that moved on to
+// another context (which itself holds nothing of the first one, fork patch FX-MOVED)
 TEST(HtmlUILifecycleTest, OutlivedRenderManagersDoNotPileUp){
     const char* drawn = "<rml><head></head><body style=\"display: block; width: 100px; height: 50px;\">"
                         "<div id=\"moved\" style=\"display: block; width: 40px; height: 20px; border: 3px #ff0000; border-radius: 4px; "
@@ -163,7 +164,6 @@ TEST(HtmlUILifecycleTest, OutlivedRenderManagersDoNotPileUp){
     Rml::ElementDocument* host = stays->LoadDocumentFromMemory(emptyDocument, "host.rml");
     ASSERT_NE(host, nullptr);
     host->Show();
-    int most = 0;
     for (int i = 0; i < 1000; i++){
         CountingRenderInterface recording;
         Rml::Context* context = Rml::CreateContext("goes", Rml::Vector2i(320, 200), &recording);
@@ -176,17 +176,21 @@ TEST(HtmlUILifecycleTest, OutlivedRenderManagersDoNotPileUp){
         ASSERT_GT(recording.live(), 0u);
         Rml::Element* moved = document->GetElementById("moved");
         Rml::Element* child = host->AppendChild(moved->GetParentNode()->RemoveChild(moved));
+        Rml::Mesh mesh;
+        Rml::MeshUtilities::GenerateQuad(mesh, Rml::Vector2f(0, 0), Rml::Vector2f(10, 10), Rml::ColourbPremultiplied(255));
+        Rml::Geometry held;
+        if (i % 2)
+            held = context->GetRenderManager().MakeGeometry(std::move(mesh));
         Rml::RemoveContext("goes");
         Rml::ReleaseRenderManagers();
         ASSERT_EQ(recording.live(), 0u);
-        most = std::max(most, Rml::RenderManager::GetNumOutlived());
-        ASSERT_LE(Rml::RenderManager::GetNumOutlived(), 1);
+        ASSERT_EQ(Rml::RenderManager::GetNumOutlived(), i % 2);
         stays->Update();
         stays->Render();
         host->RemoveChild(child);
+        held.Release();
         ASSERT_EQ(Rml::RenderManager::GetNumOutlived(), 0) << "visit " << i;
     }
-    EXPECT_EQ(most, 1) << "the moved element holds nothing of its first context: the test shows nothing";
     Rml::RemoveContext("stays");
     HtmlUI::release();
     ASSERT_FALSE(HtmlUI::isInitialized());

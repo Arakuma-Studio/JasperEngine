@@ -12,6 +12,8 @@
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Input.h>
 
 #include <functional>
@@ -189,6 +191,118 @@ TEST_F(ScriptEventTest, TheTargetIsReadableAfterAListenerDestroyedIt){
     }
 }
 
+// ... also when a script sets the value, outside of any event (a select and a slider wrote to their freed selves then)
+TEST_F(ScriptEventTest, AChangeListenerDestroysTheControlAScriptSets){
+    const char* const controls[] = {"<select id='c'><option value='1'>one</option><option value='2'>two</option></select>",
+                                    "<input id='c' type='range' min='0' max='10' value='1'/>"};
+    for (const char* control : controls){
+        for (const bool load : {false, true}){
+            SCOPED_TRACE(std::string(control).substr(0, 10) + (load ? ", load" : ", clear"));
+            UIElement list = document->getElementById("list");
+            list.setInnerHTML(control);
+            update();
+            UIElement c = document->getElementById("c");
+            ASSERT_TRUE(c.isValid());
+            int calls = 0;
+            c.addEventListener("change", [&](UIEvent&){
+                if (++calls > 1)
+                    return;
+                if (load) document->load("ecs/basic.rml");
+                else list.setInnerHTML("");
+            });
+            c.setValue("2");
+            EXPECT_EQ(calls, 1);
+            EXPECT_FALSE(c.isValid());
+            update();
+            ASSERT_TRUE(document->load(documentFile()));
+            update();
+        }
+    }
+}
+
+// ... and a select removed with its box open and without the focus (no blur closes it) still listened to the document's scrolling
+TEST_F(ScriptEventTest, AnOpenSelectIsRemoved){
+    for (const bool load : {false, true}){
+        SCOPED_TRACE(load ? "load" : "clear");
+        UIElement list = document->getElementById("list");
+        list.setInnerHTML("<select id='c'><option value='1'>one</option><option value='2'>two</option></select>");
+        update();
+        UIElement c = document->getElementById("c");
+        c.click();
+        update();
+        auto* select = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(context()->GetDocument(0)->GetElementById("c"));
+        ASSERT_NE(select, nullptr);
+        ASSERT_TRUE(select->IsSelectBoxVisible());
+        if (load) document->load("ecs/basic.rml");
+        else list.setInnerHTML("");
+        EXPECT_FALSE(c.isValid());
+        update();
+        if (!load)
+            document->getElementById("scroller").dispatchEvent("scroll");
+        ASSERT_TRUE(document->load(documentFile()));
+        update();
+    }
+}
+
+// ... and a select that takes its options in (from markup, or at the first use after appendChild) sends change for a selected one
+TEST_F(ScriptEventTest, AChangeListenerDestroysTheSelectThatTakesItsOptions){
+    const char* const filled = "<select id='c'><option value='1'>one</option><option value='2' selected>two</option></select>";
+    const std::function<void(UIElement&)> uses[] = {
+        [&](UIElement& list){ list.setInnerHTML(filled); },
+        [](UIElement& list){ list.querySelector("select").setValue("1"); },
+        [](UIElement& list){ list.querySelector("select").getBoundingClientRect(); },
+        [this](UIElement&){ update(); }};
+    for (size_t i = 0; i < std::size(uses); i++){
+        for (const bool load : {false, true}){
+            SCOPED_TRACE(std::to_string(i) + (load ? ", load" : ", clear"));
+            UIElement list = document->getElementById("list");
+            if (i > 0){
+                list.setInnerHTML("<select id='c'></select>");
+                update();
+                UIElement option = document->createElement("option");
+                option.setAttribute("selected", "");
+                option.setAttribute("value", "2");
+                list.querySelector("select").appendChild(option);
+            }
+            int calls = 0;
+            const uint64_t listener = list.addEventListener("change", [&](UIEvent&){
+                if (++calls > 1)
+                    return;
+                if (load) document->load("ecs/basic.rml");
+                else list.setInnerHTML("");
+            });
+            uses[i](list);
+            update();
+            EXPECT_GE(calls, 1);
+            if (!load)
+                list.removeEventListener(listener);
+            ASSERT_TRUE(document->load(documentFile()));
+            update();
+        }
+    }
+}
+
+// ... and the gamepad key that moved the focus kept the element the focus came from
+TEST_F(ScriptEventTest, ABlurListenerOfAGamepadKeyLoadsAnotherDocument){
+    UIElement btn = document->getElementById("btn");
+    btn.setStyle("tab-index", "auto");
+    btn.setStyle("nav-down", "#moved");
+    document->getElementById("moved").setStyle("tab-index", "auto");
+    update();
+    btn.focus();
+    int calls = 0;
+    btn.addEventListener("blur", [&](UIEvent&){
+        if (++calls == 1)
+            document->load("ecs/basic.rml");
+    });
+    UIDocumentSystem& system = *scene().getSystem<UIDocumentSystem>();
+    EXPECT_TRUE(system.eventOnGamepadKeyDown(0, GamepadUIKey::DPAD_DOWN, false));
+    EXPECT_EQ(calls, 1);
+    EXPECT_FALSE(btn.isValid());
+    system.eventOnGamepadKeyUp(0, GamepadUIKey::DPAD_DOWN);
+    update();
+}
+
 // ... but it cannot go back into the document: the insertion says so, and names what to do instead
 TEST_F(ScriptEventTest, ADestroyedTargetIsNotInsertedAgain){
     UIElement list = document->getElementById("list");
@@ -242,6 +356,135 @@ TEST_F(ScriptEventTest, AWheelListenerDestroysTheHoveredElement){
     });
     EXPECT_TRUE(context()->ProcessMouseWheel(Rml::Vector2f(0, 1), 0));
     EXPECT_EQ(calls, 1);
+}
+
+// Everything that scrolls on both axes went on with the element after the first axis' scroll event
+TEST_F(ScriptEventTest, AScrollListenerDestroysTheScrolledElement){
+    UIDocumentSystem& system = *scene().getSystem<UIDocumentSystem>();
+    const double started = 100.0;
+    double now = started;
+    auto frames = [&](int count){
+        for (int i = 0; i < count; i++){
+            HtmlUIClock::setFixedTime(now += 0.05);
+            update();
+        }
+    };
+    const std::function<void(UIElement&)> uses[] = {
+        [](UIElement& s){ s.scrollTo(30, 40); },
+        [](UIElement& s){ s.scrollBy(0, 40); },
+        [&](UIElement& s){ s.scrollTo(30, 40, true); frames(10); },
+        [&](UIElement& s){ s.setScrollVelocity(Vector2(0, 400)); frames(10); },
+        [&](UIElement& s){ s.setScrollVelocity(Vector2(400, 400)); frames(10); },
+        [&](UIElement& s){
+            const UIRect r = s.getBoundingClientRect();
+            context()->ProcessMouseMove((int)r.left + 5, (int)r.top + 5, 0);
+            context()->ProcessMouseWheel(Rml::Vector2f(1, 1), 0);
+            frames(10);
+        },
+        [&](UIElement& s){
+            const UIRect r = s.getBoundingClientRect();
+            system.eventOnPointerMove(5, r.left + 80, r.top + 80, 0, true);
+            system.eventOnPointerDown(5, -1, r.left + 80, r.top + 80, 0, true);
+            for (int i = 1; i <= 6; i++){
+                system.eventOnPointerMove(5, r.left + 80 - 10 * i, r.top + 80 - 10 * i, 0, true);
+                frames(1);
+            }
+            system.eventOnPointerUp(5, -1, r.left + 20, r.top + 20, 0, true);
+            frames(10);
+        }};
+    for (size_t i = 0; i < std::size(uses) * 2; i++){
+        const bool elastic = i >= std::size(uses);
+        for (const bool load : {false, true}){
+            SCOPED_TRACE(std::to_string(i % std::size(uses)) + (elastic ? ", elastic" : "") + (load ? ", load" : ", clear"));
+            UIElement list = document->getElementById("list");
+            list.setInnerHTML("<div id='s' style='display: block; width: 100px; height: 100px; overflow: auto;" +
+                              std::string(elastic ? " scroll-movement: elastic;" : "") + "'>"
+                              "<div style='display: block; width: 500px; height: 500px;'></div></div>");
+            frames(1);
+            UIElement s = document->getElementById("s");
+            int calls = 0;
+            s.addEventListener("scroll", [&](UIEvent&){
+                if (++calls > 1)
+                    return;
+                if (load) document->load("ecs/basic.rml");
+                else list.setInnerHTML("");
+            });
+            uses[i % std::size(uses)](s);
+            EXPECT_EQ(calls, 1);
+            EXPECT_FALSE(s.isValid());
+            frames(1);
+            ASSERT_TRUE(document->load(documentFile()));
+            frames(1);
+        }
+    }
+    HtmlUIClock::setFixedTime(std::nullopt);
+}
+
+// One scroll event, after both axes: a listener reads the new position, and what it scrolls to itself stays
+TEST_F(ScriptEventTest, AScrollOnBothAxesSendsOneEvent){
+    UIElement list = document->getElementById("list");
+    list.setInnerHTML("<div id='s' style='display: block; width: 100px; height: 100px; overflow: auto;'>"
+                      "<div style='display: block; width: 500px; height: 500px;'></div></div>");
+    update();
+    UIElement s = document->getElementById("s");
+    std::vector<std::pair<float, float>> seen;
+    bool scrolls = false;
+    s.addEventListener("scroll", [&](UIEvent&){
+        seen.emplace_back(s.getScrollLeft(), s.getScrollTop());
+        document->getElementById("moved").setInnerHTML("another element");
+        if (scrolls)
+            s.scrollTo(5, 6);
+    });
+    using Seen = std::vector<std::pair<float, float>>;
+    s.scrollTo(30, 40);
+    EXPECT_EQ(seen, (Seen{{30.0f, 40.0f}}));
+    s.scrollTo(30, 40);
+    EXPECT_EQ(seen.size(), 1u) << "nothing moved";
+    s.scrollTo(30, 50);
+    EXPECT_EQ(seen.back(), std::make_pair(30.0f, 50.0f));
+    seen.clear();
+    scrolls = true;
+    s.scrollTo(70, 80);
+    EXPECT_EQ(seen, (Seen{{70.0f, 80.0f}, {5.0f, 6.0f}}));
+    EXPECT_FLOAT_EQ(s.getScrollLeft(), 5.0f);
+    EXPECT_FLOAT_EQ(s.getScrollTop(), 6.0f);
+}
+
+// A listener that scrolls on each time gets its events one after the other, a few in each update (they were nested, as deep
+// as the list is long)
+TEST_F(ScriptEventTest, AListenerThatScrollsOnDoesNotNest){
+    UIElement list = document->getElementById("list");
+    list.setInnerHTML("<div id='s' style='display: block; width: 100px; height: 100px; overflow: auto;'>"
+                      "<div style='display: block; width: 50px; height: 20000px;'></div></div>");
+    update();
+    UIElement s = document->getElementById("s");
+    int calls = 0, depth = 0, deepest = 0;
+    float end = 60;
+    s.addEventListener("scroll", [&](UIEvent&){
+        calls++;
+        deepest = std::max(deepest, ++depth);
+        if (s.getScrollTop() < end)
+            s.setScrollTop(s.getScrollTop() + 1);
+        depth--;
+    });
+    s.setScrollTop(1);
+    const int first = calls;
+    EXPECT_GE(first, 2);
+    EXPECT_LT(first, 30) << "one call does not go all the way";
+    update();
+    EXPECT_GT(calls, first) << "the next update goes on";
+    for (int i = 0; i < 60; i++)
+        update();
+    EXPECT_FLOAT_EQ(s.getScrollTop(), 60.0f);
+    EXPECT_EQ(calls, 60) << "an event for each position, and none after the last";
+    EXPECT_EQ(deepest, 1);
+
+    // and one that is gone by then
+    end = 20000;
+    s.setScrollTop(100);
+    list.setInnerHTML("");
+    update();
+    EXPECT_FALSE(s.isValid());
 }
 
 TEST_F(ScriptEventTest, MouseFields){

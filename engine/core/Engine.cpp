@@ -158,6 +158,7 @@
 #include <set>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <optional>
 
 using namespace jasperengine;
@@ -1030,7 +1031,26 @@ bool Engine::isTextureLowMemoryFallback(){
 
 bool Engine::isTextureFormatSupported(const std::string& format){
     GpuTextureFormat parsed;
-    return gpuFormatFromName(format, parsed) && SystemRender::isTextureFormatSupported(parsed);
+    if (!gpuFormatFromName(format, parsed))
+        return false;
+    // Without a view the device cannot be asked: its last answer, and before the first view "no"
+    // (the caller then takes what every device has)
+    static std::mutex mutex;
+    static std::optional<TextureFormatSupport> last;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (viewLoaded || SystemRender::hasTextureFormatSupportOverride()){
+        const TextureFormatSupport support = SystemRender::getTextureFormatSupport();
+        if (viewLoaded)
+            last = support;
+        return support(parsed);
+    }
+    static bool warned = false;
+    if (!last && !warned){
+        warned = true;
+        Log::warn("Engine.isTextureFormatSupported() was asked before the game's view exists, when the device is not known yet: "
+                  "it answers false until then. Ask in a script's start or later, not in init or onEnable");
+    }
+    return last && (*last)(parsed);
 }
 
 void Engine::setTextureDefaults(const TexturePlatformDefaults& desktop, const TexturePlatformDefaults& mobile,
@@ -2103,6 +2123,7 @@ void Engine::clearUnusedPools(){
     AnimationClipPool::clearUnused();
     AnimatorAssetPool::clearUnused();
     PhysicsMaterialPool::clearUnused();
+    PickCache::get().clearUnused();
 }
 
 void Engine::removeSubscriptionsByTag(const std::string& substring) {
@@ -3103,6 +3124,8 @@ void Engine::runFrame(bool draw){
     // memory the last-but-one frame allocated per frame goes back now
     memory::frameArena().beginFrame();
     frameIndex++;
+    // the picking trees of meshes gone 30 s ago
+    PickCache::get().collectDue();
     // job results posted for the main thread, then (single-thread mode) the queued jobs:
     // everything urgent, Background work for the pump budget
     jobs::drainMainQueue();
@@ -3784,6 +3807,12 @@ bool Engine::isReleasingScenesGpu(){
     return releasingScenesGpu;
 }
 
+void Engine::systemProcessEnding(){
+    SystemRender::setProcessEnding();
+    savegame::flushForLifecycle("the app quit");
+    UserSettings::save();
+}
+
 void Engine::systemShutdown(){
     loadtiming::abandonLoad();
 #ifndef JASPERENGINE_EDITOR
@@ -4329,6 +4358,18 @@ namespace {
         y = std::min(std::max(y, 0.0f), canvas.y);
     }
 
+}
+
+float Engine::getTouchDragDistance(){
+    if (!(Input::dragThreshold > 0.0f) || viewRect.getWidth() <= 0 || viewRect.getHeight() <= 0)
+        return 0.0f;
+    const float dpi = System::instance().getScreenDpi();
+    if (!(dpi > 0.0f) || !std::isfinite(dpi))
+        return 0.0f;
+    const Vector2 canvas = pointerCanvasSize();
+    // a stretched canvas has two scales: the one with more units to the millimetre
+    const float unitsPerPixel = std::max(canvas.x / viewRect.getWidth(), canvas.y / viewRect.getHeight());
+    return Input::dragThreshold / 25.4f * dpi * unitsPerPixel;
 }
 
 bool Engine::transformCoordPos(float& x, float& y){

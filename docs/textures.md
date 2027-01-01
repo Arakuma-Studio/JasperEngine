@@ -19,6 +19,11 @@ How JasperEngine turns texture files into what each platform's GPU samples (spec
    `assets/je-cooked/<family>/<k>.ktx2` with `index.json`; the sources they replace stay out.
 5. **The runtime** looks a texture path up in its family's `index.json`; anything not there (user
    files, svg, ktx2, files only read from their source) loads raw.
+6. **A device's size limit** (4096 on many phones and browsers): a larger cooked texture is drawn at
+   its first mip that fits, and pixels a script made and a terrain's height map are shrunk to it, with
+   one line in the log. Collision and height queries keep the full height map. Any other texture
+   without mip maps is not drawn. The Inspector warns about a mobile or web cook past 4096, and a
+   build for phones or browsers names those textures, import pages included, in `W-TEXTURE-SIZE`.
 
 ## Source formats
 
@@ -100,6 +105,9 @@ or RGBA8 with Zstandard (a float source: RGBA16F, which the CPU reads as floats)
 a texture an open scene's terrain reads on the CPU is cooked so while it does, as an export
 would, even if it was cooked as a colour texture before; its import settings do not change. Cube
 maps that light the scene (IBL) also get a 256 px RGBA8 copy.
+A terrain's height, hole, blend and density maps end at their border: shrunk to Max Size and in their
+mips, their filter repeats the border's texels, where an image that may tile (default, normal,
+single_channel) reads the opposite edge. The references decide this at each cook; nothing is stored.
 Files only read from their source by their references (HTML UI images, terrain surface layers)
 are not cooked; when some reference reads the source, the export ships it next to the cooks. A
 glTF's external images are cooked by the slots its materials sample them with (normal, occlusion,
@@ -176,9 +184,11 @@ cook BC as always.
   UASTC colour to ASTC 4x4 > BC7 > ETC2 > BC3/BC1, normal maps to BC5 > EAC RG11 > ASTC 4x4
   (UASTC) > RG8, single channel to BC4 > EAC R11 > ASTC 4x4 (UASTC) > R8, HDR to BC6H > RGB9E5 >
   RGBA16F, then uncompressed (every WebGL2 device with ASTC or BPTC has ETC2 or S3TC too, so ETC1S
-  has no ASTC or BC7 entry and the web transcoder carries no tables for them); Android without ASTC loads `android_etc2` when the export carries it. With the
-  low-memory fallback on (web by default) the last resort is RGB565 / RGBA4444. The first
-  fallback of each format logs once.
+  has no ASTC or BC7 entry and the web transcoder carries no tables for them); Android without ASTC loads `android_etc2` when the export carries it. The last
+  resort is RGBA8, or with **Project Settings > Texture > Low-Memory Fallback** on RGB565 /
+  RGBA4444: half the memory, with visible bands in gradients. New projects have it off on every
+  platform; a project.yaml without the key has it on for the web, and its web builds say so in
+  their notes. The first fallback of each format logs once.
 - **Quality and budget**: `Engine.setTextureQuality(0..3)` drops the top mips of streamable
   textures; `Engine.setTextureMemoryBudget(mb)` (desktop 0 = unlimited, mobile 512, web 384 by
   default) drops one more mip from the largest streamable texture until the resident bytes fit

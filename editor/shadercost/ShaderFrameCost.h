@@ -22,6 +22,10 @@ namespace jasperengine::editor::shadercost {
         std::optional<double> fragments;   // pixels shaded; nullopt: not counted, or no frame was
         std::optional<double> work;        // fragments x cycles
         std::optional<double> share;       // of `work` over every row that has one, 0 to 1
+        CostBound bound = CostBound::None;        // of the cycles
+        // Of the share. AtMost only while no other row's work is a maximum too, which would leave this one more; without
+        // one the share is at least what it says
+        CostBound shareBound = CostBound::None;
 
         bool unknown() const { return !work; }
     };
@@ -44,7 +48,13 @@ namespace jasperengine::editor::shadercost {
     // `targets` are what `report` was asked for, in its order (request.shaders). `gpu`: one of the report's, "" its main
     FrameCost frameCost(const ShaderTargets& targets, const ShaderCostReport& report, const std::string& gpu = {});
 
+    // "34% of the frame's shading", "at most 34% of the frame's shading"; "" without a share
+    std::string shareText(const FrameCostRow& row);
     // "34% of the frame's shading, 120% of the screen", "not on screen", "unknown: <why>"
     std::string frameShareText(const FrameCost& cost, const FrameCostRow& row, const DrawnShader& drawn);
+
+    // How the tier's frame differs from the counted one: its render scale, the passes it does not draw. A sentence each,
+    // "" when nothing does
+    std::string tierFrameText(const ShaderTargets& targets);
 
 }

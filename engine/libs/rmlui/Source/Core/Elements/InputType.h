@@ -36,6 +36,9 @@ public:
 	/// Called every time the host element is layed out.
 	virtual void OnLayout();
 
+	/// Called when the host element is attached to another context.
+	virtual void OnContextChange();
+
 	/// Checks for necessary functional changes in the control as a result of changed attributes.
 	/// @param[in] changed_attributes The list of changed attributes.
 	/// @return True if no layout is required, false if the layout needs to be dirtied.

@@ -168,6 +168,7 @@ protected:
 	bool GetPaintBounds(Rectanglef& out_bounds) override;
 
 	void OnPropertyChange(const PropertyIdSet& properties) override;
+	void OnContextChange() override;
 
 	void GetRML(String& content) override;
 

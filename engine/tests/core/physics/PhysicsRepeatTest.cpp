@@ -1,9 +1,8 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The same scene and the same inputs per fixed step end in the same state, bit for bit, on the same
-// build (docs/mcp/guide/physics.md, "Repeatable runs"), whatever thread runs the step's jobs. The
-// hashes are printed ([repeat] lines): two CPUs' can be held against each other.
+// The same scene and the same inputs per fixed step end in the same state, bit for bit, on every run,
+// thread count and processor (docs/mcp/guide/physics.md, "Repeatable runs").
 
 #ifdef JASPERENGINE_PHYSICS_3D
 
@@ -13,6 +12,7 @@
 #include "component/BuoyancyComponent.h"
 #include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
+#include "component/EffectorComponents.h"
 #include "component/MeshComponent.h"
 #include "component/Rigidbody2DComponent.h"
 #include "component/RigidbodyComponent.h"
@@ -32,7 +32,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace PhysicsRepeatTest_cpp {
@@ -45,9 +47,14 @@ namespace {
     constexpr int REPEAT_STEPS = 300;
 
     // one hash for each part of the engine that moves bodies
-    enum RepeatPart { CRATES, CAR, CHARACTER, FLOATS, PILE_2D, CHARACTER_2D, REPEAT_PARTS };
-    const char* const REPEAT_NAMES[REPEAT_PARTS] = {"crates", "car", "character", "floats", "pile2D", "character2D"};
+    enum RepeatPart { CRATES, CAR, CHARACTER, FLOATS, PILE_2D, CHARACTER_2D, PUSHED_2D, TURNED_CAR, WHEELS, REPEAT_PARTS };
+    const char* const REPEAT_NAMES[REPEAT_PARTS] = {"crates", "car", "character", "floats", "pile2D", "character2D", "pushed2D", "turnedCar", "wheels"};
     using RepeatHashes = std::array<uint64_t, REPEAT_PARTS>;
+
+    // Where the run ends on every processor. Red: main on arm64 (crates, floats, pile2D, character2D and turnedCar)
+    // The wheels have none: their drawn poses, which move nothing, differ in the last digits on arm64
+    const uint64_t REPEAT_EXPECTED[WHEELS] = {0x1c7823a72f0f9b86ull, 0xb80e6fd011a152d7ull, 0xc55adf719ade278dull, 0x86f956f552512066ull,
+                                              0x3d34b5547cf06712ull, 0xe1f3060a2232e90eull, 0x38a65bb992ac9854ull, 0xa222fe75ea72259cull};
 
     struct RepeatScene {
         std::unique_ptr<Scene> scene = std::make_unique<Scene>();
@@ -88,23 +95,23 @@ namespace {
             }
         }
 
-        void car() {
-            const Entity body = box(Vector3(40.0f, 1.0f, 0.0f), Quaternion(), Vector3(1.5f, 0.5f, 3.5f), BodyType::DYNAMIC);
+        void car(RepeatPart part, const Vector3& position, const Quaternion& rotation, const Vector3& wheels) {
+            const Entity body = box(position, rotation, Vector3(1.5f, 0.5f, 3.5f), BodyType::DYNAMIC);
             RigidbodyComponent& rigidbody = scene->getComponent<RigidbodyComponent>(body);
             rigidbody.automaticMass = false;
             rigidbody.mass = 1500.0f;
-            parts[CAR].push_back(body);
+            parts[part].push_back(body);
             for (int i = 0; i < 4; i++) {
                 const Entity wheel = test::makeTransformEntity(*scene, body);
                 Transform& transform = scene->getComponent<Transform>(wheel);
-                transform.position = Vector3(i % 2 ? 0.75f : -0.75f, -0.25f, i < 2 ? 1.25f : -1.25f);
+                transform.position = Vector3(i % 2 ? wheels.x : -wheels.x, wheels.y, i < 2 ? wheels.z : -wheels.z);
                 transform.needUpdate = true;
                 WheelColliderComponent component;
                 component.radius = 0.35f;
                 component.motorTorque = 400.0f;
                 component.steerAngle = i < 2 ? 12.0f : 0.0f;
                 scene->addComponent<WheelColliderComponent>(wheel, component);
-                parts[CAR].push_back(wheel);
+                if (part == CAR) parts[WHEELS].push_back(wheel);
             }
         }
 
@@ -143,10 +150,11 @@ namespace {
             }
         }
 
-        Entity shape2D(const Vector2& position, Collider2DType kind, const Vector2& size, BodyType type) {
+        Entity shape2D(const Vector2& position, Collider2DType kind, const Vector2& size, BodyType type, const Quaternion& rotation = Quaternion()) {
             const Entity entity = test::makeTransformEntity(*scene);
             Transform& transform = scene->getComponent<Transform>(entity);
             transform.position = Vector3(position.x, position.y, 0.0f);
+            transform.rotation = rotation;
             transform.needUpdate = true;
             Rigidbody2DComponent rigidbody;
             rigidbody.type = type;
@@ -170,7 +178,20 @@ namespace {
             const Collider2DType kinds[3] = {Collider2DType::POLYGON, Collider2DType::CIRCLE, Collider2DType::CAPSULE};
             for (int i = 0; i < 60; i++) {
                 const Vector2 at(static_cast<float>(i % 6) * 72.0f + static_cast<float>(i / 6) * 9.0f, 48.0f + static_cast<float>(i / 6) * 80.0f);
-                parts[PILE_2D].push_back(shape2D(at, kinds[i % 3], Vector2(48.0f, 40.0f), BodyType::DYNAMIC));
+                const Quaternion turned = Quaternion(1.0f, 0.0f, 0.0f, 0.125f * static_cast<float>(i % 8)).normalized();
+                parts[PILE_2D].push_back(shape2D(at, kinds[i % 3], Vector2(48.0f, 40.0f), BodyType::DYNAMIC, turned));
+            }
+            // an Area Effector 2D throws two turned boxes over the ground
+            const Entity area = shape2D(Vector2(3000.0f, 640.0f), Collider2DType::POLYGON, Vector2(1280.0f, 1280.0f), BodyType::STATIC);
+            scene->getComponent<Rigidbody2DComponent>(area).colliders[0].sensor = true;
+            AreaEffector2DComponent effector;
+            effector.useGlobalAngle = true;
+            effector.forceAngle = 37.0f;
+            effector.forceMagnitude = 30.0f;
+            scene->addComponent<AreaEffector2DComponent>(area, effector);
+            for (int i = 0; i < 2; i++) {
+                const Quaternion turned = Quaternion(1.0f, 0.0f, 0.0f, 0.25f + 0.25f * static_cast<float>(i)).normalized();
+                parts[PUSHED_2D].push_back(shape2D(Vector2(2600.0f + 200.0f * static_cast<float>(i), 100.0f), Collider2DType::POLYGON, Vector2(64.0f, 64.0f), BodyType::DYNAMIC, turned));
             }
             parts[CHARACTER_2D].push_back(shape2D(Vector2(-1000.0f, 32.0f), Collider2DType::POLYGON, Vector2(64.0f, 64.0f), BodyType::DYNAMIC));
             const Entity entity = test::makeTransformEntity(*scene);
@@ -233,10 +254,11 @@ namespace {
         Engine::setFixedDeltatime(REPEAT_DT);
         RepeatScene scene(callingThread);
         scene.crates();
-        scene.car();
+        scene.car(CAR, Vector3(40.0f, 1.0f, 0.0f), Quaternion(), Vector3(0.75f, -0.25f, 1.25f));
         scene.floats();
         scene.character();
         scene.flat();
+        scene.car(TURNED_CAR, Vector3(100.0f, 1.0f, 0.0f), Quaternion(0.799600303f, 0.0299850106f, 0.599700212f, 0.00999500416f), Vector3(0.77f, -0.27f, 1.23f));
         scene.run();
         const Vector3 car = scene.scene->getComponent<Transform>(scene.parts[CAR][0]).position;
         const Vector3 walker = scene.scene->getComponent<Transform>(scene.parts[CHARACTER].back()).position;
@@ -249,7 +271,7 @@ namespace {
 
 }
 
-TEST(PhysicsRepeat, TheSameInputsEndInTheSameStateOnEveryRunAndThreadCount) {
+TEST(PhysicsRepeat, TheSameInputsEndInTheSameStateOnEveryRunThreadCountAndProcessor) {
     const float updateTime = Engine::getUpdateTime();
     Engine::setUpdateTime(REPEAT_DT);
     const RepeatHashes jobs = repeatRun(false);
@@ -261,8 +283,33 @@ TEST(PhysicsRepeat, TheSameInputsEndInTheSameStateOnEveryRunAndThreadCount) {
         std::printf("[repeat] %s %016llx\n", REPEAT_NAMES[part], static_cast<unsigned long long>(jobs[part]));
         EXPECT_EQ(jobs[part], again[part]) << REPEAT_NAMES[part] << ": a second run";
         EXPECT_EQ(jobs[part], alone[part]) << REPEAT_NAMES[part] << ": the jobs on the calling thread";
+        if (part < WHEELS) {
+            EXPECT_EQ(jobs[part], REPEAT_EXPECTED[part]) << REPEAT_NAMES[part] << ": not where other processors end";
+        }
     }
 }
+
+#ifdef JASPER_TEST_COMPILE_COMMANDS
+// The flag on the compile lines the build made: a CMakeLists.txt that sets it too late, or for other targets, fails here
+TEST(PhysicsRepeat, TheLibrariesAreCompiledWithoutFusedMultiplyAdds) {
+    std::ifstream file(JASPER_TEST_COMPILE_COMMANDS);
+    int box2d = 0, jolt = 0;
+    for (std::string line; std::getline(file, line);) {
+        if (line.find("\"command\"") == std::string::npos) continue;
+        const bool isBox2D = line.find("CMakeFiles/box2d.dir/") != std::string::npos, isJolt = line.find("CMakeFiles/joltphysics.dir/") != std::string::npos;
+        if (!isBox2D && !isJolt) continue;
+        (isBox2D ? box2d : jolt)++;
+        const size_t last = line.rfind("-ffp-contract=");
+        EXPECT_TRUE(last != std::string::npos && line.compare(last, 18, "-ffp-contract=off ") == 0) << line;
+        EXPECT_EQ(line.find("-ffast-math"), std::string::npos) << line;
+        if (isJolt) {
+            EXPECT_NE(line.find("JPH_CROSS_PLATFORM_DETERMINISTIC"), std::string::npos) << line;
+        }
+    }
+    EXPECT_GT(box2d, 30);
+    EXPECT_GT(jolt, 0);
+}
+#endif
 
 }  // namespace PhysicsRepeatTest_cpp
 

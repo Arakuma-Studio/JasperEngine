@@ -4582,6 +4582,7 @@ void editor::App::updateHubCreation() {
             // S94 F51: and imports an FBX of one top node as Unity does (Preserve Hierarchy off)
             models.collapseSingleRoot = true;
             project.models().setModelSettings(models);
+            project.settings().applyNewProjectSaveLocation();
             project.saveProject();
             project.writeVersionControlMetadata();
             const std::filesystem::path start = done.dir / (done.info.startScene + ".scene");
@@ -5747,11 +5748,7 @@ void editor::App::renderGameViewPass(SceneProject& sceneProject) {
         childScene->getSystem<RenderSystem>()->update(0);
     }
     sceneRender->updateRenderSystem();
-    // the Game view's atmosphere: the scene's fog and clouds whatever the Scene view's toggles
-    // show, at its Preview Atmosphere Quality
     RenderSystem* renderSystem = sceneProject.scene->getSystem<RenderSystem>().get();
-    renderSystem->setDisableFog(false);
-    renderSystem->setDisableClouds(false);
     renderSystem->setPreviewAtmosphereQuality(gameWindow->getSettings().atmosphereQuality);
 
     // the Game view's transition preview: this frame is the game's, the Engine draws it over the scenes
@@ -7176,7 +7173,11 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      under their existing keys; an older cache draws the same at twice the cost.
     // v85: a terrain's vertex, depth and G-buffer programs read its heights unfiltered where the device cannot
     //      filter them (heightRead in u_vs_terrainParams), under their existing keys.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v85";
+    // v87: the atmosphere's RGBA8 targets hold a square root and are dithered (atmospherePack,
+    //      heightFogSlice), under the existing keys of the passes that write and read them.
+    // v88: every points variant draws instanced quads (includes/point_quad.glsl), a project's fork too: an older
+    //      cache draws point primitives, 1 pixel wide on Direct3D 11.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v88";
 }
 
 void editor::App::pushTabNotificationStyle(){

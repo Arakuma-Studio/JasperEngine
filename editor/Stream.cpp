@@ -2936,6 +2936,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     // their defaults
     if (project->settings().isSimulateTouchFromMouse())
         root["simulateTouchFromMouse"] = true;
+    if (project->settings().isDragThresholdChosen())
+        root["dragThreshold"] = project->settings().getDragThreshold();
     if (project->settings().getFixedTimestep() != ProjectSettings::defaultFixedTimestep || project->settings().getMaximumDeltaTime() != ProjectSettings::defaultMaximumDeltaTime ||
         project->settings().getSmoothStartFrames() != 0) {
         YAML::Node time;
@@ -3016,8 +3018,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     if (const YAML::Node notices = project->getNotices().encode(*project); notices.IsSequence())
         root["notices"] = notices;
     // written only when the project chose its own: without it the engine's defaults apply
-    if (!project->settings().getShaderCostGpus().empty())
-        root["shaderCost"] = shadercost::encodeShaderCostSettings(project->settings().getShaderCostGpus());
+    if (const YAML::Node shaderCost = shadercost::encodeShaderCostSettings(project->settings().getShaderCostGpus(), project->settings().getShaderCostBuildAction());
+        shaderCost.IsMap())
+        root["shaderCost"] = shaderCost;
     {
         const HtmlUiRenderSettings& htmlUiRender = project->settings().getHtmlUiRenderSettings();
         root["htmlUiGlyphAtlasMiB"] = htmlUiRender.glyphAtlasMiB;
@@ -3658,6 +3661,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (loading.delay != defaults.delay) loadingNode["delay"] = loading.delay;
         if (loading.timeout != defaults.timeout) loadingNode["timeout"] = loading.timeout;
         if (loading.asyncLoading != defaults.asyncLoading) loadingNode["asyncLoading"] = loading.asyncLoading;
+        if (loading.shaderBar != defaults.shaderBar) loadingNode["shaderBar"] = loading.shaderBar;
         if (loadingNode.size()) root["loading"] = loadingNode;
     }
 
@@ -3717,9 +3721,13 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (saveGameNode.IsMap() && saveGameNode.size()) root["saveGame"] = saveGameNode;
         // keys of their own at the root, not in saveGame: an editor from before them keeps the root keys it does not
         // know when it saves (DocumentFiles::overlayUnknownRootKeys), and without the folder's name a renamed game
-        // would lose its players' saves
+        // would lose its players' saves, without the location show the old ones
         if (!project->settings().getSaveFolderId().empty()) root["saveFolder"] = project->settings().getSaveFolderId();
         if (project->settings().isSaveFolderFromName()) root["saveFolderFromName"] = true;
+        if (!project->settings().getWebSaveFolder().empty()) root["webSaveFolder"] = project->settings().getWebSaveFolder();
+        if (!project->settings().getWebSaveFolderBefore().empty()) root["webSaveFolderBefore"] = project->settings().getWebSaveFolderBefore();
+        if (project->settings().getSaveGameSettings().location == SaveLocation::UserFolder) root["saveLocation"] = "user_folder";
+        if (project->settings().isCompiledGameBuilt()) root["compiledGameBuilt"] = true;
     }
 
     {
@@ -3995,6 +4003,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
 
     {
         project->settings().setSimulateTouchFromMouse(node["simulateTouchFromMouse"].IsDefined() && node["simulateTouchFromMouse"].as<bool>(false));
+        project->settings().setDragThreshold(node["dragThreshold"].IsDefined() ? std::optional<float>(decodeFinite(node["dragThreshold"], 0.0f)) : std::nullopt);
         const YAML::Node time = node["time"];
         const bool timeMap = time.IsDefined() && time.IsMap();
         // out of range (a hand edit): the default, as Project Settings > Time accepts no other
@@ -4104,6 +4113,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->settings().setDeviceSettings(device);
     }
     project->settings().setShaderCostGpus(shadercost::decodeShaderCostSettings(node["shaderCost"]));
+    project->settings().setShaderCostBuildAction(shadercost::decodeShaderCostBuildAction(node["shaderCost"]));
 
     // S16: projects saved before them take the defaults
     {
@@ -4969,6 +4979,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         loading.delay = std::max(0.0f, decodeFinite(loadingNode["delay"], loading.delay));
         loading.timeout = std::max(0.0f, decodeFinite(loadingNode["timeout"], loading.timeout));
         if (loadingNode["asyncLoading"]) loading.asyncLoading = YamlNumbers::as<bool>(loadingNode["asyncLoading"]);
+        if (loadingNode["shaderBar"]) loading.shaderBar = YamlNumbers::as<bool>(loadingNode["shaderBar"]);
     }
 
     {
@@ -5046,6 +5057,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             reflect::decode(reflect::saveGameSettingsStruct(), node["saveGame"], &saveGame, ctx);
             saveGame.clamp();
         }
+        if (node["saveLocation"] && node["saveLocation"].as<std::string>("") == "user_folder") saveGame.location = SaveLocation::UserFolder;
         // a project without the node (older ones) gets the defaults
         project->settings().setSaveGameSettings(saveGame);
         std::string saveFolder = node["saveFolder"] ? node["saveFolder"].as<std::string>("") : std::string();
@@ -5055,6 +5067,13 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             saveFolder.clear();
         }
         project->settings().setSaveFolderId(saveFolder, node["saveFolderFromName"] && node["saveFolderFromName"].as<bool>(false));
+        std::string webSaveFolder = node["webSaveFolder"] ? node["webSaveFolder"].as<std::string>("") : std::string();
+        if (!webSaveFolder.empty() && !isSaveFolderId(webSaveFolder)) {
+            Out::warning("project.yaml: webSaveFolder \"%s\" is no such name (letters, digits, . - _) and is not used: the next web build names one", webSaveFolder.c_str());
+            webSaveFolder.clear();
+        }
+        project->settings().setWebSaveFolder(webSaveFolder, node["webSaveFolderBefore"] ? node["webSaveFolderBefore"].as<std::string>("") : std::string());
+        project->settings().setCompiledGameBuilt(node["compiledGameBuilt"] && node["compiledGameBuilt"].as<bool>(false));
     }
 
     project->settings().setNavigationSettings(decodeNavigationProjectSettings(node["navigation"]));

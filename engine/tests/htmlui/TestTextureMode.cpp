@@ -10,6 +10,7 @@
 #include "component/CameraComponent.h"
 
 #include "diag/detail/CrashState.h"
+#include "HtmlUI.h"
 #include "HtmlUIClock.h"
 #include "HtmlUIContext.h"
 #include "RmlRenderer.h"
@@ -20,6 +21,7 @@
 #include "component/UIDocumentComponent.h"
 #include "object/Camera.h"
 #include "object/Primitive.h"
+#include "object/ui/HtmlUIEventListener.h"
 #include "object/ui/Image.h"
 #include "object/ui/UIDataTransfer.h"
 #include "object/ui/UIDocument.h"
@@ -152,8 +154,8 @@ TEST_F(TextureModeTest, SharedSheetDecoratorsPerRenderManager){
     (void)screen;
 }
 
-// (fork patch FX-REMOVE) the elements a listener destroys during an update live until it ends, but not those of another
-// document's context: they go before its render manager (ASan: their geometry and textures are released into it)
+// (fork patch FX-REMOVE) the elements a listener destroys during an update live until it ends, those of another document's
+// context too, and with them that context: they go before its render manager (ASan: their geometry is released into it)
 TEST_F(TextureModeTest, AListenerOfTheScreenDocumentUnloadsTheTextureOne){
     Primitive& surface = wall(0, 0, 0);
     UIDocument texture = textureDocument("p1/shared_shadow.rml", surface.getEntity(), 256, 256, 1.0f);
@@ -164,7 +166,7 @@ TEST_F(TextureModeTest, AListenerOfTheScreenDocumentUnloadsTheTextureOne){
     Rml::ObserverPtr<Rml::Element> removed = element(texture.getEntity(), "box")->GetObserverPtr();
 
     int calls = 0;
-    bool aliveAfterItsContext = true;
+    size_t contexts = 0;
     UIElement box = screen.getElementById("box");
     box.addEventListener("transitionrun", [&](UIEvent&){
         calls++;
@@ -172,19 +174,21 @@ TEST_F(TextureModeTest, AListenerOfTheScreenDocumentUnloadsTheTextureOne){
         texture.getComponent<UIDocumentComponent>().renderMode = UIDocumentRenderMode::SCREEN;
         texture.load("p1/shared_shadow.rml");
         EXPECT_EQ(system().getTextureContext(texture.getEntity()), nullptr);
-        aliveAfterItsContext = (bool)removed;
+        contexts = HtmlUI::getContextCount();
+        EXPECT_FALSE(removed && contexts < 2) << "the element outlives its context";
     });
     box.setStyle("transition", "height 1s linear");
     GpuEnvironment::drawFrames(1);
     box.setStyle("height", "60px");
     GpuEnvironment::drawFrames(3);
     EXPECT_EQ(calls, 1);
-    EXPECT_FALSE(aliveAfterItsContext);
+    EXPECT_FALSE(removed);
+    EXPECT_EQ(HtmlUI::getContextCount(), 1u);
     EXPECT_EQ(system().getTextureContext(texture.getEntity()), nullptr);
 }
 
-// (fork patch FX-EVENT) what a listener destroys lives until its event is over, but not longer than its context (a texture
-// document has one of its own): it goes before the render manager then
+// (fork patch FX-EVENT) what a listener destroys lives until its event is over; its context, when it goes too, until the
+// next update (a texture document has one of its own)
 TEST_F(TextureModeTest, AListenerOfAScriptsEventDestroysItsTextureDocument){
     Primitive& surface = wall(0, 0, 0);
     UIDocument texture = textureDocument("p1/shared_shadow.rml", surface.getEntity(), 256, 256, 1.0f);
@@ -195,24 +199,225 @@ TEST_F(TextureModeTest, AListenerOfAScriptsEventDestroysItsTextureDocument){
     Rml::ObserverPtr<Rml::Element> removed = element(entity, "box")->GetObserverPtr();
 
     int calls = 0;
-    bool aliveAfterItsContext = true;
     box.addEventListener("done", [&](UIEvent& event){
         calls++;
         scene().destroyEntity(entity);
         EXPECT_EQ(system().getTextureContext(entity), nullptr);
-        aliveAfterItsContext = (bool)removed;
         EXPECT_FALSE(event.getTarget().isValid());
     });
-    box.addEventListener("done", [&](UIEvent&){ calls++; });
+    // (the event goes on, as in the DOM; its document is gone)
+    box.addEventListener("done", [&](UIEvent& event){
+        calls++;
+        EXPECT_FALSE(event.getTarget().isValid());
+    });
     box.dispatchEvent("done");
-    EXPECT_EQ(calls, 1);
-    EXPECT_FALSE(aliveAfterItsContext);
+    EXPECT_EQ(calls, 2);
+    EXPECT_TRUE(removed);
     GpuEnvironment::drawFrames(2);
+    EXPECT_FALSE(removed);
 }
 
-// (fork patch FX-RMOUTLIVED) an element that was drawn in one context and is moved into another keeps what it was drawn with;
-// when the first context goes, that is released into its own render manager, not into the freed one (ASan) or into the next
-// context's at its address
+// A listener destroys the document, the context or the scene it is in: RmlUi and the input dispatch go on with that context
+// when the listener returns, so it stays until the next update (ASan: use after free in each case before), out of use
+TEST_F(TextureModeTest, AListenerDestroysTheContextItIsIn){
+    enum class Action { SwitchMode, RemoveComponent, DestroyEntity, DestroyScene };
+    struct Case { bool texture; Action action; std::vector<std::string> events; };
+    const std::vector<std::string> all = {"transitionrun", "mouseover", "mousedown", "click", "pointerdown", "keydown", "mouseleave",
+                                          "mouseout", "blur"};
+    // (input dispatch and system updates queue the removal of a component or an entity: only an event the script itself
+    // causes reaches the context)
+    const Case cases[] = {{true, Action::SwitchMode, all}, {true, Action::RemoveComponent, {"mouseout", "blur"}},
+                          {true, Action::DestroyEntity, {"mouseout", "blur"}}, {true, Action::DestroyScene, all},
+                          {false, Action::SwitchMode, {"click", "mouseout"}}, {false, Action::DestroyScene, all}};
+    const char* const actionNames[] = {"SwitchMode", "RemoveComponent", "DestroyEntity", "DestroyScene"};
+
+    for (const Case& test : cases){
+        for (const std::string& event : test.events){
+            SCOPED_TRACE(std::string(test.texture ? "texture " : "screen ") + actionNames[(int)test.action] + " in " + event);
+            fixture.reset();
+            ASSERT_EQ(HtmlUI::getContextCount(), 0u);
+            SetUp();
+            Primitive& surface = wall(0, 0, 0);
+            UIDocument document = test.texture ? textureDocument("p1/texture_input.rml", surface.getEntity(), 256, 256, 1.0f)
+                                               : fixture->addDocument("p1/texture_input.rml");
+            const Entity entity = document.getEntity();
+            ASSERT_TRUE(fixture->waitUntilLoaded());
+            UIElement parent = document.getElementById("tl");
+            parent.setInnerHTML("<button id='kid' style='display: block; width: 100%; height: 100%;'>kid</button>");
+            GpuEnvironment::drawFrames(2);
+            UIElement kid = document.getElementById("kid");
+            ASSERT_TRUE(kid.isValid());
+
+            int calls = 0, later = 0;
+            kid.addEventListener(event, [&](UIEvent&){
+                if (++calls > 1)
+                    return;
+                const size_t contexts = HtmlUI::getContextCount();
+                switch (test.action){
+                    case Action::SwitchMode:
+                        document.getComponent<UIDocumentComponent>().renderMode =
+                            test.texture ? UIDocumentRenderMode::SCREEN : UIDocumentRenderMode::TEXTURE;
+                        document.load("p1/shared_shadow.rml");
+                        break;
+                    case Action::RemoveComponent: document.removeComponent<UIDocumentComponent>(); break;
+                    case Action::DestroyEntity: scene().destroyEntity(entity); break;
+                    case Action::DestroyScene: scene().destroy(); break;
+                }
+                EXPECT_GE(HtmlUI::getContextCount(), contexts) << "the listener's context is gone while its event is sent";
+                EXPECT_FALSE(kid.isValid());
+            });
+            // nothing more reaches the destroyed document (the event the listener is in goes on to the parent, as in the DOM)
+            for (const std::string type : {"mousemove", "mousedown", "mouseup", "pointerup", "keydown"}){
+                if (type != event)
+                    parent.addEventListener(type, [&](UIEvent&){ if (calls > 0 && !kid.isValid()) later++; });
+            }
+
+            // through the engine's input entry points
+            auto input = [&](PointerPhase phase, bool away = false, bool touch = false){
+                Vector2 at(away ? 600.0f : 40.0f, away ? 20.0f : 40.0f);
+                if (test.texture)
+                    at = project(scene(), away ? Vector3(4, 0, 0) : Vector3(-0.5f, 0.5f, 0));
+                const int id = touch ? 5 : 0, button = touch ? -1 : D_MOUSE_BUTTON_LEFT;
+                if (phase == PointerPhase::DOWN) system().eventOnPointerDown(id, button, at.x, at.y, 0, touch);
+                else if (phase == PointerPhase::UP) system().eventOnPointerUp(id, button, at.x, at.y, 0, touch);
+                else system().eventOnPointerMove(id, at.x, at.y, 0, touch);
+            };
+            if (event == "transitionrun"){
+                kid.setStyle("transition", "opacity 1s linear");
+                GpuEnvironment::drawFrames(1);
+                kid.setStyle("opacity", "0.5");
+                for (int i = 0; i < 10 && calls == 0; i++)
+                    GpuEnvironment::drawFrames(1);
+            }else if (event == "pointerdown"){
+                input(PointerPhase::DOWN, false, true);
+                input(PointerPhase::UP, false, true);
+            }else if (event == "blur"){
+                kid.focus();
+                parent.setInnerHTML("");
+            }else{
+                input(PointerPhase::MOVE);
+                if (event == "mouseout"){
+                    parent.setInnerHTML("");
+                }else if (event == "mouseleave"){
+                    input(PointerPhase::MOVE, true);
+                }else if (event != "mouseover"){
+                    // (the press gives a texture document the keys)
+                    input(PointerPhase::DOWN);
+                    input(PointerPhase::UP);
+                    if (event == "keydown"){
+                        kid.focus();
+                        system().eventOnKeyDown(D_KEY_A, false, 0);
+                    }
+                }
+            }
+            ASSERT_GE(calls, 1);
+
+            if (test.action == Action::DestroyScene && event != "transitionrun"){
+                EXPECT_EQ(system().getContext(), nullptr);
+                EXPECT_EQ(system().getTextureContext(entity), nullptr);
+                input(PointerPhase::MOVE);
+                input(PointerPhase::DOWN);
+                input(PointerPhase::UP);
+                system().eventOnKeyDown(D_KEY_A, false, 0);
+            }
+            EXPECT_EQ(later, 0);
+            // the next update, of any scene, lets it go
+            if (test.action == Action::DestroyScene)
+                Engine::removeScene(&scene());
+            SceneFixture other;
+            other.addDocument("p1/shared_shadow.rml");
+            GpuEnvironment::drawFrames(2);
+            const size_t own = test.action == Action::DestroyScene ? 0u : (test.texture ? 1u : 2u);
+            EXPECT_EQ(HtmlUI::getContextCount(), own + 1u);
+        }
+    }
+}
+
+// ... and so does its data model, whose own callback is running then; the model itself goes along to the new context
+TEST_F(TextureModeTest, ADataModelCallbackDestroysTheContextItIsIn){
+    for (const bool destroyScene : {false, true}){
+        SCOPED_TRACE(destroyScene ? "scene" : "render mode");
+        fixture.reset();
+        SetUp();
+        Primitive& surface = wall(0, 0, 0);
+        UIDocument document = textureDocument("p1/script_model.rml", surface.getEntity(), 256, 256, 1.0f);
+        UIValue initial = UIValue::object();
+        initial["gold"] = 10;
+        initial["items"] = UIValue::array();
+        UIValue item = UIValue::object();
+        item["name"] = "Sword";
+        item["price"] = 5;
+        initial["items"].push(item);
+        initial["text"] = "abc";
+        initial["flag"] = false;
+        UIDataModel model = document.createDataModel("shop", initial);
+        ASSERT_TRUE(fixture->waitUntilLoaded());
+        GpuEnvironment::drawFrames(1);
+        int calls = 0;
+        model.bindEvent("buy", [&](UIEvent&, const std::vector<UIValue>& arguments){
+            calls++;
+            const size_t contexts = HtmlUI::getContextCount();
+            if (destroyScene){
+                scene().destroy();
+            }else{
+                document.getComponent<UIDocumentComponent>().renderMode = UIDocumentRenderMode::SCREEN;
+                document.load("p1/script_model.rml");
+            }
+            EXPECT_EQ(HtmlUI::getContextCount(), contexts);
+            EXPECT_EQ(arguments.size(), 1u);
+        });
+        UIElement row = document.querySelector(".row");
+        ASSERT_TRUE(row.isValid());
+        row.click();
+        EXPECT_EQ(calls, 1);
+        if (destroyScene)
+            continue;
+        model.set("gold", 11);
+        GpuEnvironment::drawFrames(2);
+        EXPECT_EQ(HtmlUI::getContextCount(), 1u);
+        EXPECT_EQ(document.getElementById("gold").getTextContent(), "11");
+        document.querySelector(".row").click();
+        EXPECT_EQ(calls, 2);
+    }
+}
+
+// What waits for the next update is freed when none comes: by the scene's own end, and by the engine's shutdown, after which
+// RmlUi starts again
+TEST_F(TextureModeTest, ScenesDestroyedByTheirListenersLeaveNothing){
+    fixture.reset();
+    ASSERT_EQ(HtmlUI::getReferenceCount(), 0);
+    const size_t listeners = HtmlUIEventListener::liveCount();
+    for (int visit = 0; visit < 20; visit++){
+        SCOPED_TRACE("visit " + std::to_string(visit));
+        SetUp();
+        Primitive& surface = wall(0, 0, 0);
+        UIDocument texture = textureDocument("p1/shared_shadow.rml", surface.getEntity(), 64, 64, 1.0f);
+        UIDocument screen = fixture->addDocument("p1/shared_shadow.rml");
+        ASSERT_TRUE(fixture->waitUntilLoaded());
+        ASSERT_TRUE(screen.getElementById("box").isValid());
+        ASSERT_EQ(HtmlUI::getContextCount(), 2u);
+        int calls = 0;
+        for (UIDocument* document : {&texture, &screen}){
+            document->getElementById("box").addEventListener("click", [&](UIEvent&){
+                calls++;
+                scene().destroy();
+            });
+        }
+        (visit % 2 ? texture : screen).getElementById("box").click();
+        EXPECT_EQ(calls, 1);
+        if (visit % 4 < 2)
+            UIDocumentSystem::destroyAllContexts();   // Engine::systemShutdown
+        else
+            fixture.reset();
+        EXPECT_EQ(HtmlUI::getContextCount(), 0u);
+        EXPECT_EQ(HtmlUI::getReferenceCount(), 0);
+        EXPECT_EQ(HtmlUIEventListener::liveCount(), listeners);
+        fixture.reset();
+    }
+}
+
+// (fork patches FX-RMOUTLIVED, FX-MOVED) an element that was drawn in one context and is moved into another: what it was drawn
+// with is released into its own render manager, not into the freed one (ASan) or into the next context's at its address
 TEST_F(TextureModeTest, AMovedElementOutlivesTheContextThatDrewIt){
     std::string many;
     for (int i = 0; i < 300; i++)
@@ -252,9 +457,42 @@ TEST_F(TextureModeTest, AMovedElementOutlivesTheContextThatDrewIt){
     Screen after;
     ASSERT_TRUE(capture(after, 2));
     EXPECT_TRUE(after.rgba == before.rgba) << "the screen document draws as before";
-    // (each render manager that goes with resources left is an error in the log)
-    EXPECT_GT(TestSystem::get().countLogs(D_LOG_ERROR, "Leaking"), 0u) << "nothing outlived its context: the test shows nothing";
+    // (FX-MOVED: it takes nothing of the first render manager along)
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR, "Leaking"), 0u);
+}
+
+// (fork patch FX-MOVED) an element that was drawn in one document and goes to the document of another context drops what the first
+// one's render manager made, before that one goes, and is drawn in its new document as if it had been made there
+TEST_F(TextureModeTest, AMovedElementIsDrawnInItsNewContext){
+    const std::string page = "p1/moved_elements.html";
+    UIDocument screen = fixture->addDocument(page);
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    Screen made;
+    ASSERT_TRUE(capture(made, 3));
+    screen.getElementById("content").remove();
+    Screen empty;
+    ASSERT_TRUE(capture(empty, 2));
+    ASSERT_FALSE(empty.rgba == made.rgba);
+
+    Primitive& surface = wall(0, 0, 0);
+    UIDocument first = textureDocument(page, surface.getEntity(), 640, 360, 1.0f);
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    GpuEnvironment::drawFrames(3);
+    // (a text field makes its caret and its selection when it has the focus)
+    first.getElementById("field").focus();
+    GpuEnvironment::drawFrames(2);
+    first.getElementById("field").blur();
     TestSystem::get().clearLogs();
+    ASSERT_TRUE(screen.getElementById("stage").appendChild(first.getElementById("content")).isValid());
+    first.removeComponent<UIDocumentComponent>();
+    GpuEnvironment::drawFrames(1);
+    ASSERT_EQ(system().getTextureContext(first.getEntity()), nullptr);
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR, "Leaking"), 0u) << "something of the old render manager is still held";
+
+    surface.setVisible(false);
+    Screen moved;
+    ASSERT_TRUE(capture(moved, 3));
+    EXPECT_TRUE(moved.rgba == made.rgba) << "moved, it is not drawn as made here";
 }
 
 // ... and crash.txt has how often that happened, as the crash it may lead to shows later and somewhere else

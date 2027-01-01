@@ -93,9 +93,13 @@ void ShaderCostWindow::compare(const shadercost::ShaderCostItem& item){
     const shadercost::DrawnShader& clicked = list.targets().shaders[item.shader];
     // every variant of the shader in the list: a change to its files is a change to all of them
     std::vector<ShaderKey> variants{clicked.key};
-    for (const shadercost::DrawnShader& drawn : list.targets().shaders)
-        if (!(drawn.key == clicked.key) && drawn.key.type == clicked.key.type && shadercost::shaderBase(drawn.key) == item.name) variants.push_back(drawn.key);
-    compareDialog.open(project, item.name, std::move(variants), sceneOf(item));
+    bool directionalLights = clicked.directionalLights;
+    for (const shadercost::DrawnShader& drawn : list.targets().shaders){
+        if (drawn.key == clicked.key || drawn.key.type != clicked.key.type || shadercost::shaderBase(drawn.key) != item.name) continue;
+        variants.push_back(drawn.key);
+        directionalLights = directionalLights && drawn.directionalLights;
+    }
+    compareDialog.open(project, item.name, std::move(variants), sceneOf(item), directionalLights);
 }
 
 void ShaderCostWindow::releaseGpu(){
@@ -181,11 +185,16 @@ void ShaderCostWindow::drawSummary(){
         text = std::to_string(list.items().size()) + " shaders on " + cost.gpu + ", by cycles per pixel.";
         if (!list.targets().frameError.empty()) text += " Their share of the frame is unknown: " + list.targets().frameError;
     }
+    if (const std::optional<shadercost::CostTier>& tier = list.targets().tier){
+        text += " Measured " + shadercost::tierText(*tier) + ".";
+        for (const std::string& note : {shadercost::otherTiersText(*tier, {cost.gpu}, project->settings().getDeviceSettings()), shadercost::tierFrameText(list.targets())})
+            if (!note.empty()) text += " " + note;
+    }
     for (const std::string& unlisted : list.targets().unlisted) text += " " + unlisted;
     if (list.running()) text += " (" + list.message() + "...)";
     ImGui::TextWrapped("%s", text.c_str());
     ImGui::SetItemTooltip("Estimated GPU cycles from the shaders' code, not time. Vertex shaders, shadows and depth passes are not in it.\n"
-                          "The shaders are the ones the editor draws with: a phone's device tier can choose others.");
+                          "The shaders are the ones a phone with the main GPU draws, by its device tier (Project Settings > Quality).");
 }
 
 void ShaderCostWindow::sortItems(std::vector<const shadercost::ShaderCostItem*>& items) const {
@@ -258,7 +267,7 @@ void ShaderCostWindow::drawTable(){
     if (!table.begin(flags)) return;
     if (ImGui::TableGetHoveredRow() == 0 && (ImGui::TableGetColumnFlags(COST_SHARE) & ImGuiTableColumnFlags_IsHovered))
         ImGui::SetTooltip("Its pixels times its cycles, as a part of all the shading counted.\n"
-                          "The cycles are the worst case: a shader with a loop that a setting limits, such as volumetric fog, can cost far less.");
+                          "The cycles are the worst case. With \"max\" a loop is counted at its maximum: point at the shader for the turns.");
     if (const ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs(); sort && sort->SpecsCount > 0){
         sortColumn = sort->Specs[0].ColumnIndex;
         sortAscending = sort->Specs[0].SortDirection == ImGuiSortDirection_Ascending;
@@ -274,11 +283,11 @@ void ShaderCostWindow::drawTable(){
                 case COST_SHADER: return item->name;
                 case COST_USERS: return item->users;
                 case COST_SCREEN: return counted ? costNumber(item->screen, costPercentFormat(item->screen), 100.0) : "";
-                case COST_CYCLES: return costNumber(item->cycles, "%.2f");
+                case COST_CYCLES: return costNumber(item->cycles, item->atMost ? "%.2f max" : "%.2f");
                 case COST_LIMIT: return item->limitedBy;
                 case COST_FP16: return costNumber(item->fp16, "%.0f%%");
                 case COST_SPILL: return !item->spill ? "unknown" : *item->spill > 0.0 ? costNumber(item->spill, "%.0f bytes") : "none";
-                case COST_SHARE: return counted ? costNumber(item->share, costPercentFormat(item->share), 100.0) : "";
+                case COST_SHARE: return counted ? costNumber(item->share, costPercentFormat(item->share), 100.0) + (item->shareAtMost ? " max" : "") : "";
                 default: return "";
             }
         };
@@ -290,8 +299,16 @@ void ShaderCostWindow::drawTable(){
         ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick);
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) selectUser(*item);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)){
-            if (!item->problem.empty()) ImGui::SetTooltip("%s\n%s", item->name.c_str(), item->problem.c_str());
-            else if (cut && !table.anyLeftOut()) ImGui::SetTooltip("%s", item->name.c_str());
+            std::string note;
+            for (const std::string* part : {&item->problem, &item->hint, &item->bound})
+                if (!part->empty()) note += (note.empty() ? "" : "\n") + *part;
+            if (!note.empty()){
+                ImGui::BeginTooltip();
+                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 35.0f);
+                ImGui::Text("%s\n%s", item->name.c_str(), note.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            } else if (cut && !table.anyLeftOut()) ImGui::SetTooltip("%s", item->name.c_str());
         }
         if (ImGui::BeginPopupContextItem("##cost_row")){
             drawRowMenu(*item);
