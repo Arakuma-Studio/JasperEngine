@@ -42,7 +42,7 @@
 ---stays false, and frameStats still works.
 ---@class Profiler
 ---@field enabled boolean # whether the profiler records (setting it starts or stops recording)
----@field gpuTiming boolean # times every render pass on the GPU while true; stays false where the backend or a release build has no GPU timer
+---@field gpuTiming boolean # times every render pass on the GPU while true; stays false where the backend or a release build has no GPU timer, and in the first scene's init (set it in start or later)
 Profiler = {}
 
 ---Opens a sample; close it with Profiler.endSample (samples nest)

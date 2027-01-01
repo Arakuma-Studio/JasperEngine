@@ -33,6 +33,11 @@ void InputTypeText::OnResize()
 	widget->OnResize();
 }
 
+void InputTypeText::OnContextChange()
+{
+	widget->OnContextChange();
+}
+
 void InputTypeText::OnLayout()
 {
 	widget->OnLayout();

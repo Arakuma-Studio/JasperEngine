@@ -52,7 +52,7 @@ namespace jasperengine::editor{
     struct TextureProjectSettings;
     struct TitleArtProjectSettings;   // editor/titleart/TitleArtSettings.h
     struct VoxelProjectSettings;
-    namespace shadercost { struct TargetGpu; }   // editor/shadercost/TargetGpu.h
+    namespace shadercost { struct TargetGpu; enum class BudgetAction; }   // editor/shadercost/TargetGpu.h
     enum class BuildPlatform;   // editor/ShippingTypes.h
     enum class ModelFamily : uint8_t;
     enum class TextureFilterMode : uint8_t;
@@ -303,6 +303,8 @@ namespace jasperengine::editor{
         // the recommended tiers a new project starts with: Windows, Linux, macOS High, Web Medium,
         // Android and iOS Low, and Compress Terrain Layers on
         void applyNewProjectTerrainDefaults();
+        // Save Location of a project made now, unless its template chose one (SaveGameSettings::newProjectLocation)
+        void applyNewProjectSaveLocation();
 
         // lower-case platform names of the setting: macos, ios, web, android, linux, windows
         static const char* getShadowTierPlatformName(int platform);
@@ -483,6 +485,9 @@ namespace jasperengine::editor{
         // Quality > Shader Cost (S108 R15): empty follows the defaults (shadercost::effectiveTargetGpus)
         const std::vector<shadercost::TargetGpu>& getShaderCostGpus() const;
         void setShaderCostGpus(const std::vector<shadercost::TargetGpu>& gpus);
+        // When Over Budget of Android and web builds (R45), Off by default
+        shadercost::BudgetAction getShaderCostBuildAction() const;
+        void setShaderCostBuildAction(shadercost::BudgetAction action);
         const AssetStrippingSettings& getAssetStripping() const;
         void setAssetStripping(const AssetStrippingSettings& settings);
         const std::vector<DefaultPreset>& getPresetManager() const;
@@ -597,6 +602,15 @@ namespace jasperengine::editor{
         // game of that name has the same folder (Exporter::saveFolderNotice)
         bool isSaveFolderFromName() const;
         void setSaveFolderId(const std::string& id, bool fromName = false);
+        // The name the game's web builds save under, kept from the first one on, and the names earlier ones may
+        // have had, with commas (Exporter::webSaveNames). "": no web build yet
+        const std::string& getWebSaveFolder() const;
+        const std::string& getWebSaveFolderBefore() const;
+        void setWebSaveFolder(const std::string& id, const std::string& before = std::string());
+        // A compiled desktop build was made while Save Location was not chosen: players may have saves in the user
+        // folder, which a prebuilt build does not show (Exporter::saveLocationNotice)
+        bool isCompiledGameBuilt() const;
+        void setCompiledGameBuilt(bool built);
 
         const LoadingSettings& getLoadingSettings() const;
 

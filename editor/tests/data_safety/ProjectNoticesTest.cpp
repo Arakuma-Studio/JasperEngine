@@ -12,6 +12,7 @@
 #include "ProjectNotices.h"
 #include "StreamMigrations.h"
 #include "command/CommandHistory.h"
+#include "component/CharacterControllerComponent.h"
 #include "device/DeviceSettings.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectSettingsTypes.h"
@@ -359,6 +360,83 @@ TEST_F(ProjectNoticesTest, AWebBuildTellsOfTheMicrophonesVoiceProcessing) {
         build(project, BuildPlatform::Web);
         EXPECT_TRUE(shown(project).empty()) << application;
     }
+}
+
+// A Character Controller saved before it had an Interpolation is drawn on the fixed steps while the
+// scene draws its Rigidbodies between them: told once such a scene is loaded, with no button
+TEST_F(ProjectNoticesTest, ACharacterDrawnOnTheStepsAmongSmoothBodies) {
+    const Ids judder{"character-interpolation-none"};
+    const auto writeScene = [this](const std::string& settings, const std::string& controller) {
+        std::ofstream(dir.path() / "Main.scene", std::ios::binary)
+            << "formatVersion: 13\nid: 4478\nname: Main\nscene:\n  backgroundColor: [0, 0, 0, 1]\n" << settings
+            << "sceneType: scene_3d\nmainCamera: 0\nentities:\n  - type: Entity\n    entity: 1001\n    name: Player\n    components:\n"
+               "      transform:\n        position: [0, 0, 0]\n      charactercontroller:\n        radius: 0.5\n" << controller;
+    };
+    const std::string noScene = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Judder\n";
+    writeProject(noScene);
+    const auto shownWith = [&](const std::string& settings, const std::string& controller) {
+        writeScene(settings, controller);
+        Project project;
+        project.setSkipProjectLock(true);
+        EXPECT_TRUE(project.loadProject(dir.path(), false));
+        EXPECT_TRUE(shown(project).empty()) << "no scene is loaded";
+        EXPECT_TRUE(project.loadScene(dir.path() / "Main.scene", true, true, true));
+        return shown(project);
+    };
+    EXPECT_EQ(shownWith("", ""), judder) << "an old scene's";
+    EXPECT_EQ(shownWith("", "        interpolation: scene\n"), Ids{});
+    EXPECT_EQ(shownWith("  physicsInterpolation: false\n", ""), Ids{}) << "nothing is smooth there";
+
+    // project.yaml is the same whether the scene was loaded at the save or not, and loses the notice an
+    // earlier build wrote there
+    writeScene("", "");
+    std::ofstream(dir.path() / "First.scene", std::ios::binary)
+        << "formatVersion: 13\nid: 4479\nname: First\nscene:\n  backgroundColor: [0, 0, 0, 1]\nsceneType: scene_3d\nmainCamera: 0\nentities: []\n";
+    writeProject(noScene + "scenes:\n  - filepath: First.scene\n    id: 4479\n  - filepath: Main.scene\n    id: 4478\n"
+                           "notices:\n  - {id: character-interpolation-none}\n");
+    {
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        ASSERT_EQ(project.getScene(4478)->scene, nullptr);
+        EXPECT_TRUE(shown(project).empty());
+        ASSERT_TRUE(project.saveProjectFile());
+        const std::string notLoaded = readProject();
+        EXPECT_FALSE(YAML::Load(notLoaded)["notices"].IsDefined()) << notLoaded;
+        ASSERT_TRUE(project.loadScene(dir.path() / "Main.scene", true, false));
+        ASSERT_EQ(shown(project), judder);
+        ASSERT_TRUE(project.saveProjectFile());
+        EXPECT_EQ(readProject(), notLoaded);
+        EXPECT_EQ(shown(project), judder) << "a save answers nothing";
+    }
+
+    // the scene is open when the project loads
+    writeProject(noScene + "scenes:\n  - filepath: Main.scene\n    id: 4478\n    opened: true\n");
+    fs::remove_all(dir.path() / ".jasperengine");
+    {
+        Project project;
+        project.setSkipProjectLock(true);
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        ASSERT_EQ(shown(project), judder);
+        EXPECT_FALSE(project.getNotices().restore(project, judder[0])) << "it has no button";
+        EXPECT_EQ(ProjectNotices::agentText(*ProjectNotices::find(judder[0])).find("restore"), std::string::npos);
+
+        // set: gone, and back when that is undone
+        Scene* scene = project.getScene(4478)->scene;
+        CharacterControllerComponent& controller = scene->getComponent<CharacterControllerComponent>(project.getScene(4478)->entities.front());
+        controller.interpolation = RigidbodyInterpolation::SCENE;
+        EXPECT_TRUE(shown(project).empty());
+        controller.interpolation = RigidbodyInterpolation::NONE;
+        EXPECT_EQ(shown(project), judder);
+        ASSERT_TRUE(project.getNotices().dismiss(project, judder[0]));
+        ASSERT_TRUE(project.saveProjectFile());
+        EXPECT_FALSE(YAML::Load(readProject())["notices"].IsDefined()) << readProject();
+    }
+    Project again;
+    again.setSkipProjectLock(true);
+    ASSERT_TRUE(again.loadProject(dir.path(), false));
+    ASSERT_NE(again.getScene(4478)->scene, nullptr);
+    EXPECT_TRUE(shown(again).empty()) << "dismissed for good";
 }
 
 // Another feature's notice: its own format, what it stores and its button; one this editor does not know

@@ -237,6 +237,9 @@ namespace jasperengine {
         void RenderToClipMaskShape(Rml::ClipMaskOperation operation, Rml::CompiledGeometryHandle geometry, Rml::Vector2f translation,
                                    const Rml::ClipShape& shape) override;
         void SetTransform(const Rml::Matrix4f* transform) override;
+        // fork UB-1: the commands between them are the document's (getDocumentDrawings)
+        void BeginDocument(Rml::ElementDocument* document) override;
+        void EndDocument(Rml::ElementDocument* document) override;
         Rml::LayerHandle PushLayer() override;
         // fork P7-F2: a layer covering region (document px) beyond the viewport, a region layer of
         // RmlRenderTarget (an ordinary layer when it covers no more than the viewport: region is
@@ -445,6 +448,8 @@ namespace jasperengine {
         // passes asked for (benchmarks: what the draws that are not runs are)
         struct EffectCounts { uint32_t shaders = 0, composites = 0, filters = 0, clipMasks = 0; };
         EffectCounts getLastEffectCounts() const { return effectCounts; }
+        // the last frame's draws of instances with HTMLUI_PRIM's simple program (tests, benchmarks)
+        uint32_t getLastSimplePrimDraws() const { return simplePrimDraws; }
         // the font engine's per-frame text counters, added to this frame's statistics
         void addTextStats(uint32_t glyphsRasterized, uint32_t textRegenerations, uint32_t textEffectFallbacks, uint32_t atlasEvictions);
         // sokol ids of every buffer and image the renderer owns right now
@@ -502,6 +507,22 @@ namespace jasperengine {
         uint64_t signatureOf(size_t first, size_t end, Rml::Vector2i origin, uint32_t& live);
         // the commands recorded so far in this frame (a range's end)
         size_t getRecordedCommandCount() const { return commands.size(); }
+        // #1365: what the frame being recorded draws of each document, in paint order, and the images
+        // it could not draw yet (decoding, or waiting for the frame's upload budget)
+        struct DocumentDrawing {
+            Rml::ElementDocument* document;
+            size_t first, end;   // its commands
+        };
+        struct PendingDocumentImage {
+            size_t drawing;      // in getDocumentDrawings()
+            std::shared_ptr<HtmlUIImageCache::Reference> image;
+        };
+        const std::vector<DocumentDrawing>& getDocumentDrawings() const { return documentDrawings; }
+        const std::vector<PendingDocumentImage>& getPendingDocumentImages() const { return pendingDocumentImages; }
+        // Leaves the recorded commands [first, end) out of the image: what they draw into the base
+        // layer goes. The layers they draw stay, whose content RmlUi keeps (a box shadow's texture).
+        // The ranges after it move: from the last document to the first
+        void dropDrawing(size_t first, size_t end);
         // R1: a recorded frame whose signature equals the last drawn frame's, with no live source,
         // into the same target, is not replayed (stats.framesKept 1, nothing drawn or uploaded):
         // the target keeps its image and its composite tiles. Tests: false draws every frame (not a
@@ -766,7 +787,7 @@ namespace jasperengine {
         void flushPendingReleases();
 
         bool loadPrograms();
-        bool loadPrimObject();
+        bool loadPrimObjects();
         void destroyPipelineObjects();
         void abortFrame();
 
@@ -881,6 +902,12 @@ namespace jasperengine {
             uint32_t dataFirst = 0, dataCount = 0;   // vertices or instances in the page
             uint32_t firstIndex = 0, count = 0;      // VERTICES: indices in the page (relative to its first vertex)
         };
+        // INSTANCES: consecutive instances of a run drawn with one program
+        struct RunSegment {
+            uint32_t count = 0;
+            bool general = false;            // HTMLUI_PRIM's general program, else the simple one
+            float pixels = 0.0f;             // target pixels its members cover inside their scissors
+        };
         struct BatchRun {
             RunKind kind = RunKind::VERTICES;
             int layer = 0;
@@ -903,6 +930,7 @@ namespace jasperengine {
             uint32_t firstChunk = 0, chunkCount = 0;
             uint32_t members = 0;
             uint32_t firstMember = 0;        // in batchMembers
+            uint32_t firstSegment = 0;       // INSTANCES: in runSegments
         };
         // a geometry (its vertices, or its quad list's instances), or a PRIMITIVES command's instances
         struct BatchMember {
@@ -911,6 +939,8 @@ namespace jasperengine {
             uint32_t first = 0, count = 0;       // primitives: in commandPrimitives (first is not compared); instances
             Rml::Vector2f translation;
             HtmlUITexture* texture = nullptr;
+            bool general = false;                // an instance of it needs the general program (follows from the content)
+            float pixels = 0.0f;                 // instances: the target pixels its bounds cover inside its scissor
             bool operator==(const BatchMember& other) const{
                 return geometry == other.geometry && generation == other.generation && count == other.count &&
                        translation == other.translation && texture == other.texture;
@@ -953,6 +983,8 @@ namespace jasperengine {
         void planRuns();
         void uploadGathered();
         void executePlan();
+        // cuts a run of instances into its segments (runSegments): which program draws which
+        void planSegments(BatchRun& run);
         void drawRun(const BatchRun& run);
         void destroyGatherPages();
         Rml::Rectanglef geometryBounds(RmlGeometry& geometry);
@@ -969,8 +1001,9 @@ namespace jasperengine {
         void drawPrimitivesNow(const HtmlUIPrimitive* primitives, size_t count, Rml::Vector2f translation);
         // draws count instances from buffer at byteOffset with the current state (slots: the run's
         // textures, nullptr where unused) into a layer covering `frame` of the target plane: the
-        // transform is to the target's clip space, the scissor in the frame's px (P7-F2)
-        bool drawInstances(BufferRender& buffer, size_t byteOffset, uint32_t count, const std::array<HtmlUITexture*, 4>& slots,
+        // transform is to the target's clip space, the scissor in the frame's px (P7-F2). general:
+        // one of them needs the general program (else the simple one draws them)
+        bool drawInstances(BufferRender& buffer, size_t byteOffset, uint32_t count, bool general, const std::array<HtmlUITexture*, 4>& slots,
                            const Rml::Matrix4f& transform, const ClipParams& clipParams, const PipelineState& state, Rml::Rectanglei scissor,
                            Rml::Rectanglei frame);
 
@@ -982,6 +1015,7 @@ namespace jasperengine {
         std::vector<BatchRun> batchRuns;
         std::vector<BatchChunk> batchChunks;
         std::vector<BatchMember> batchMembers;
+        std::vector<RunSegment> runSegments;
         std::vector<ReplayOp> replayOps;
         std::vector<uint32_t> pendingChunks;              // chunks to gather after planning
         std::unordered_map<uint64_t, CachedChunk> runCache, nextRunCache;
@@ -1075,25 +1109,44 @@ namespace jasperengine {
         // decodes and cache hits of LoadTexture calls outside a frame (added to the next one)
         std::unordered_set<HtmlUITexture*> pendingImages;
         uint32_t decodingImageCount() const;
+        std::vector<DocumentDrawing> documentDrawings;
+        std::vector<PendingDocumentImage> pendingDocumentImages;
+        bool inDocument = false;             // between BeginDocument and EndDocument of the last drawing
         uint32_t imagesDecodedBetweenFrames = 0;
         uint32_t imageCacheHitsBetweenFrames = 0;
 
         // GPU objects
         std::shared_ptr<ShaderRender> geometryShader;     // HTMLUI Tex (untextured draws bind white)
         std::shared_ptr<ShaderRender> gradientShader;     // HTMLUI_GRADIENT
-        std::shared_ptr<ShaderRender> primShader;         // HTMLUI_PRIM
         bool pipelinesLoaded = false;
         ObjectRender geometryObject;
         ObjectRender gradientObject;
-        // HTMLUI_PRIM: the unit quad and its indices, the layout template of the instance buffers
-        ObjectRender primObject;
+        // HTMLUI_PRIM's two programs (#1891): the general one draws every instance, the simple one
+        // ('Smp') those that are no gradient and no blurred shadow
+        struct PrimProgram {
+            std::shared_ptr<ShaderRender> shader;
+            ObjectRender object;
+            int paramsSlot = -1;
+            int clipSlot = -1;
+            int slotsSlot = -1;                           // u_fs_htmluiSlots
+            std::array<std::pair<int, int>, 4> textureSlots{{{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}}};
+            std::pair<int, int> stopsSlot{-1, -1};        // u_htmluiStops: the general one's
+        };
+        PrimProgram primGeneral;
+        PrimProgram primSimple;
+        // the states both programs' pipelines are made for
+        std::vector<PipelineState> primReadyStates;
+        uint32_t simplePrimDraws = 0;                     // this frame's draws with the simple program
+        void bindPrimProgram(PrimProgram& program, BufferRender& buffer, size_t byteOffset, const std::array<HtmlUITexture*, 4>& slots);
+        // the program for a draw, bound to its buffer and textures. A state's two pipelines are asked
+        // for together and the simple one draws once both are made: the first gradient of a run on
+        // screen finds its pipeline, and no instance of the run waits
+        PrimProgram& choosePrimProgram(bool general, const PipelineState& state, BufferRender& buffer, size_t byteOffset,
+                                       const std::array<HtmlUITexture*, 4>& slots);
+        // the unit quad and its indices, the layout template of the instance buffers
         BufferRender primQuadBuffer;
         BufferRender primQuadIndexBuffer;
         BufferRender primInstanceTemplate;
-        int primParamsSlot = -1;
-        int primClipSlot = -1;
-        int primSlotsSlot = -1;                           // u_fs_htmluiSlots
-        std::array<std::pair<int, int>, 4> primTextureSlots{{{-1, -1}, {-1, -1}, {-1, -1}, {-1, -1}}};
         int geometryParamsSlot = -1;
         int geometryClipSlot = -1;
         std::pair<int, int> geometryTextureSlot{-1, -1};
@@ -1121,7 +1174,6 @@ namespace jasperengine {
         TextureRender stopTableTexture;
         std::vector<TextureRender> retiredStopTables;     // replaced in this frame: destroyed in a later one
         uint64_t retiredStopTablesFrame = 0;
-        std::pair<int, int> primStopsSlot{-1, -1};        // u_htmluiStops
         void assignStopRow(RmlCompiledShader& shader);
         void releaseStopRow(RmlCompiledShader& shader);
         // the table's texture with every row written (placeholderWhite without rows)

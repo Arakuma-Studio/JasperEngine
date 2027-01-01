@@ -65,6 +65,10 @@ counts them):
     when it is called again to finish.
 
   With sokol_async idle the hooks return nil/false and nothing changes.
+- D3D11: no changed line. `sgj_d3d11_compile` makes the call of `_sg_d3d11_compile_shader` before the creation,
+  which takes the result as the stage's `bytecode`; it is a copy of that call (an update must compare them),
+  because a process that ends leaves a thread in it, which may touch neither `_sg` nor the logger after it; `sgj_d3d11_reset_shader` calls `_sg_d3d11_discard_shader` on
+  a slot whose creation failed.
 
 Status: JasperEngine-specific (upstream has no asynchronous creation API); every sokol update
 re-applies the marked lines.

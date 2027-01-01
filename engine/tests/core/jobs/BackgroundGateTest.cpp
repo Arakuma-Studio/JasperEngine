@@ -7,12 +7,14 @@
 
 #include "jobs/JobSystem.h"
 
+#include "BackgroundSlots.h"
 #include "JobsTestUtil.h"
 
 #include <gtest/gtest.h>
 #include <gtest/gtest-spi.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <thread>
 #include <vector>
@@ -290,6 +292,41 @@ TEST(JobsGate, SingleSlotDrainFailsNamingAMarkerNeverAdmitted){
         holder.unblock();
         EXPECT_TRUE(background.drain(kind)) << "the slot once free drains, the expired marker gone";
     }
+}
+
+TEST(JobsGate, OnlyBackgroundSlotWaitsForAReadyJobToGiveItsSlotBack){
+    // a worker gives its slot back after its job made its result ready: here a job says it is
+    // ready and keeps the slot, which failed a test that then tried to take the slot once
+    JobSystem& system = jobs::system();
+    ASSERT_GT(system.getWorkerCount(), 0) << "the slot is held by a job on a worker";
+    BackgroundGate& gate = system.getGate();
+    const int before = gate.getMaxOverride();
+    Event ready, end;
+    Task<void> job = system.submit([&]{
+        ready.set();
+        end.wait();
+    }, {Lane::Background, GateClass::Default, "ready-with-its-slot"});
+    ready.wait();
+    {
+        bool held = true;
+        EXPECT_NONFATAL_FAILURE(held = jasperengine::test::OnlyBackgroundSlot(0.2).held(), "the Background slots were not free within 200 ms");
+        EXPECT_FALSE(held);
+        EXPECT_EQ(gate.getMaxOverride(), before);
+    }
+    std::thread ends([&]{
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        end.set();
+    });
+    {
+        jasperengine::test::OnlyBackgroundSlot slot(testsupport::hangGuardSeconds());
+        EXPECT_TRUE(slot.held());
+        EXPECT_TRUE(end.isSet()) << "taken only once the job had ended";
+        EXPECT_FALSE(gate.canAcquire(GateClass::Default));
+        slot.release();
+        EXPECT_EQ(gate.getMaxOverride(), before);
+    }
+    ends.join();
+    job.wait();
 }
 
 }  // namespace BackgroundGateTest_cpp

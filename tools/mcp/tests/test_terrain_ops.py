@@ -238,6 +238,43 @@ async def test_large_edit_is_a_job(ed: Editor):
     ed.check_eq((await hashes(ed, sid, terrain))["height"], before["height"], "one undo takes it back")
 
 
+async def test_reopened_maps_stay_as_their_files(ed: Editor):
+    """Import settings (Max Size, one 8-bit format) are for the cook: in a project opened again, a stroke and
+    its undo write a map back as it was. It came back at Max Size, with its heights rounded to 8 bits."""
+    sid = (await ed.call("create_scene", name="Reopened", type="3d", path="scenes/Reopened"))["scene"]["id"]
+    terrain = (await ed.call("create_entity", scene=sid, name="Land", type="terrain"))["entity_id"]
+    await ed.call("edit_terrain", scene=sid, entity=terrain, create="test_patch", map_resolution=65)
+    await ed.call("edit_terrain", scene=sid, entity=terrain, ops=[{"op": "add_noise", "amplitude": 3, "noise_size": 6, "seed": 11}])
+    paint = {"mode": "paint_layer", "layer": 1, "size": 20, "strength": 0.6, "points": [[5, 5]]}
+    await ed.call("sculpt_terrain", scene=sid, entity=terrain, space="local", map_resolution=65, strokes=[paint])
+    await ed.call("save_scene", scene=sid)
+    maps = [p.relative_to(ed.project) for p in ed.project.rglob(f"terrain_edit_{sid}_{terrain}_*.png") if ".jasperengine" not in p.parts]
+    ed.check_eq(sorted(p.name.split("_")[4] for p in maps), ["blend", "height"], f"the terrain's files: {maps}")
+    await ed.call("set_texture_import_settings", paths=[p.as_posix() for p in maps], settings={"max_size": 32})
+    before = await hashes(ed, sid, terrain)
+    files = {p: (ed.project / p).read_bytes() for p in maps}
+
+    async with Editor(project=ed.project, label="maps-reopened") as again:
+        await again.call("open_scene", scene=sid)
+        for _ in range(600):
+            if not (await again.call_raw("sample_terrain", {"scene": sid, "entity": terrain, "hash": True})).is_error:
+                break
+        again.check_eq(await hashes(again, sid, terrain), before, "the maps load as their files hold them")
+        for stroke in ({"mode": "raise", "size": 6, "strength": 1, "points": [[0, 0]]}, dict(paint, points=[[-9, -9]])):
+            await again.call("sculpt_terrain", scene=sid, entity=terrain, space="local", strokes=[stroke])
+        await again.call("save_scene", scene=sid)
+        for path, content in files.items():
+            stroked = (again.project / path).read_bytes()
+            again.check(stroked != content, f"the stroke reached {path}")
+            # the PNG's size, bits and colour type
+            again.check_eq(stroked[16:26], content[16:26], f"{path} keeps its size and depth")
+        for _ in range(2):
+            await again.call("undo", scene=sid)
+        await again.call("save_scene", scene=sid)
+        for path, content in files.items():
+            again.check((again.project / path).read_bytes() == content, f"undo gives {path} back bit for bit")
+
+
 async def pegs(ed: Editor, sid) -> int:
     return len(harness.find_key(await ed.call("find_entities", scene=sid, name="peg*"), "entities") or [])
 

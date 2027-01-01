@@ -9,6 +9,8 @@
 #include "command/CommandHistory.h"
 #include "command/type/DeviceSettingsCmd.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
+#include "component/CharacterController2DComponent.h"
+#include "component/CharacterControllerComponent.h"
 #include "device/DeviceSettings.h"
 #include "io/AtomicFile.h"
 #include "mcp/McpValues.h"
@@ -153,6 +155,33 @@ namespace {
         return notice;
     }
 
+    template <typename T>
+    bool anyDrawnOnTheSteps(const Scene& scene) {
+        const auto controllers = scene.getComponentArray<T>();
+        for (size_t i = 0; i < controllers->size(); i++) {
+            if (controllers->getComponentFromIndex(i).interpolation == RigidbodyInterpolation::NONE) return true;
+        }
+        return false;
+    }
+
+    // Character Controllers saved before they had an Interpolation read None and look as they did
+    // (raised once a scene is loaded: Project::loadScene, and loadProject for those it opens)
+    ProjectNotice characterInterpolationNone() {
+        ProjectNotice notice;
+        notice.id = "character-interpolation-none";
+        notice.text = "Characters can judder against objects that move smoothly, at some screen refresh rates: a Character Controller here has "
+                      "Interpolation None. To smooth it, set its Interpolation to Scene in the Inspector. Until then nothing changes.";
+        notice.pending = [](const Project& project, const mcp::Json&) {
+            for (const SceneProject& scene : project.getScenes()) {
+                if (scene.scene && scene.scene->isPhysicsInterpolation() &&
+                    (anyDrawnOnTheSteps<CharacterControllerComponent>(*scene.scene) || anyDrawnOnTheSteps<CharacterController2DComponent>(*scene.scene)))
+                    return true;
+            }
+            return false;
+        };
+        return notice;
+    }
+
     ProjectNotice webCanvasSolid() {
         ProjectNotice notice = webSetting("web-canvas-solid", "web.transparent_canvas", true,
                                           [](const WebProjectSettings& web) { return !web.transparentCanvas.value_or(false); });
@@ -185,7 +214,7 @@ namespace {
 
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
-        static std::list<ProjectNotice> table = {deviceQualityOff(), webCanvasSolid(), webWheelStrength(), webPixelRatio(), microphoneVoiceProcessing()};
+        static std::list<ProjectNotice> table = {deviceQualityOff(), webCanvasSolid(), webWheelStrength(), webPixelRatio(), microphoneVoiceProcessing(), characterInterpolationNone()};
         return table;
     }
 
@@ -211,10 +240,13 @@ const ProjectNotice* ProjectNotices::find(const std::string& id) {
 void ProjectNotices::load(const Project& project, int versionRead, const YAML::Node& root) {
     open.clear();
     readAnswers(project.getProjectPath());
+    loaded = true;
     if (root["notices"].IsDefined() && root["notices"].IsSequence()) {
         for (const YAML::Node& entry : root["notices"]) {
             if (!entry.IsMap() || !entry["id"].IsDefined() || !entry["id"].IsScalar()) continue;
-            open.emplace_back(entry["id"].as<std::string>(),
+            const std::string id = entry["id"].as<std::string>();
+            if (!isStored(id)) continue;
+            open.emplace_back(id,
                               entry["before"].IsDefined() ? mcp::McpValues::yamlToJson(entry["before"]) : mcp::Json::object());
         }
     }
@@ -238,12 +270,17 @@ void ProjectNotices::load(const Project& project, int versionRead, const YAML::N
 
 bool ProjectNotices::raise(const Project& project, const std::string& id, mcp::Json before) {
     const ProjectNotice* notice = find(id);
-    if (!notice || dismissed.count(id) != 0 || entryOf(id)) return false;
+    if (!loaded || !notice || dismissed.count(id) != 0 || entryOf(id)) return false;
     std::pair<std::string, mcp::Json> entry(id, std::move(before));
     if (!isPending(project, entry)) return false;
     open.push_back(std::move(entry));
     Out::info("%s", notice->text.c_str());
     return true;
+}
+
+bool ProjectNotices::isStored(const std::string& id) {
+    const ProjectNotice* notice = find(id);
+    return !notice || !notice->button.empty();
 }
 
 bool ProjectNotices::isPending(const Project& project, const std::pair<std::string, mcp::Json>& entry) const {
@@ -254,7 +291,7 @@ bool ProjectNotices::isPending(const Project& project, const std::pair<std::stri
 YAML::Node ProjectNotices::encode(const Project& project) const {
     YAML::Node list;
     for (const auto& entry : open) {
-        if (!isPending(project, entry)) continue;
+        if (!isStored(entry.first) || !isPending(project, entry)) continue;
         YAML::Node node;
         node["id"] = entry.first;
         if (!entry.second.empty()) node["before"] = mcp::McpValues::jsonToYaml(entry.second);
@@ -284,7 +321,7 @@ bool ProjectNotices::isOpen(const Project& project, const std::string& id) const
 
 bool ProjectNotices::restore(Project& project, const std::string& id) {
     const ProjectNotice* notice = find(id);
-    if (!notice || !isOpen(project, id)) return false;
+    if (!notice || notice->button.empty() || !isOpen(project, id)) return false;
     const mcp::Json before = entryOf(id)->second;
     // Kept where `pending` hides it, so an undo brings it back. Without one it is answered now, before the
     // command, which may write project.yaml itself
@@ -302,7 +339,9 @@ bool ProjectNotices::dismiss(const Project& project, const std::string& id) {
 }
 
 std::string ProjectNotices::agentText(const ProjectNotice& notice) {
-    return notice.text + " Tell the user: set_project_settings {\"values\": {\"project_notices." + notice.id +
+    const std::string answer = notice.text + " Tell the user: set_project_settings {\"values\": {\"project_notices." + notice.id;
+    if (notice.button.empty()) return answer + "\": \"dismiss\"}} leaves the project as it is.";
+    return answer +
            "\": \"restore\"}} is its button, " + notice.button + ": " + notice.details +
            " \"dismiss\" leaves the project as it is.";
 }

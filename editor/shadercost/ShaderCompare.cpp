@@ -187,6 +187,12 @@ namespace {
             addReason(revert, "fails_on_device", "The new version does not work on " + phone + ": " + device.failure + ".");
             return;
         }
+        // the phone picks its variants itself: cycles of another phone's say nothing about what it was timed with
+        const bool otherTier = report.tier && !device.tier.empty() && device.tier != DeviceNames::tier(report.tier->tier);
+        const bool otherPhone = report.tier && report.tier->source == CostTier::Source::Device && !device.gpu.empty() && device.gpu != report.tier->gpu;
+        if (otherTier || otherPhone)
+            addReason(review, "cycles_of_another_phone", "The cycles are of the shader " + tierText(*report.tier) + ", not of what " + phone + " draws" +
+                                                             (device.tier.empty() ? "" : " at tier " + device.tier) + ": compare again, its GPU and tier are known now.");
 
         if (!device.pictureProblem.empty()) {
             addReason(review, "device_picture_not_comparable", "The pictures of " + phone + " cannot be compared: " + device.pictureProblem + ".");
@@ -863,7 +869,7 @@ struct ShaderComparison::Impl {
             for (Slot of : {Slot::Before, Slot::After, Slot::Before16, Slot::After16})
                 if (guard || of == Slot::Before || of == Slot::After) give(alias(of), sourcesOf(of, alias(of)));
         }
-        if (view == 0 && slot == 0 && scenes.empty()) material = previewMaterial(project, request.shaders[variant]);
+        if (view == 0 && slot == 0 && scenes.empty()) material = previewMaterial(project, request.shaders[variant], tierDevice());
 
         const std::vector<Slot> order = slots();
         const PreviewView what = previewViews()[view];
@@ -875,9 +881,15 @@ struct ShaderComparison::Impl {
         if (buildFailed(alias(drawnBy))) return !cannotDraw(drawnBy);
         if (drawn == OffscreenDraw::Wait) return false;
         lastMove = compareNow();
-        if (now == Slot::Before && result.otherVariant.empty()) result.otherVariant = scene->mismatch();
+        if (now == Slot::Before && result.otherVariant.empty()) result.otherVariant = scene->mismatch(tierDevice());
         if (++slot >= order.size()) compare((request.shaders.size() > 1 ? result.variants[variant] + ", " : "") + what.name());
         return true;
+    }
+
+    // whose device tier the variants are of: the phone's they were asked for, else the first GPU's
+    CostDevice tierDevice() const {
+        if (request.tier && request.tier->source == CostTier::Source::Device) return {request.tier->gpu, request.tier->tier};
+        return request.gpus.empty() ? CostDevice() : CostDevice(request.gpus.front());
     }
 
     // Gives the open scenes the version of the current slot
@@ -998,6 +1010,7 @@ std::shared_ptr<ShaderComparison> ShaderComparison::start(Project* project, cons
     ShaderCompareReport& report = d.result;
     report.comparedTo = request.compareTo;
     report.tolerance = request.tolerance;
+    report.tier = request.tier;
     report.seed = request.seed ? request.seed : std::random_device{}();
     d.lastMove = compareNow();
 
@@ -1151,6 +1164,10 @@ json toJson(const ShaderCompareReport& report) {
     data["reasons"] = json::array();
     for (const CompareReason& reason : report.reasons) data["reasons"].push_back({{"code", reason.code}, {"message", reason.message}});
     data["main_gpu"] = report.mainGpu;
+    if (report.tier) {
+        data["device_tier"] = DeviceNames::tier(report.tier->tier);
+        data["device_tier_source"] = tierSourceName(report.tier->source);
+    }
     data["costs"] = json::array();
     for (const CompareCost& cost : report.costs) {
         json item = {{"gpu", cost.gpu}, {"stage", stageName(cost.stage)}, {"before", number(cost.before)}, {"after", number(cost.after)}, {"basis", basisName(cost.basis)},

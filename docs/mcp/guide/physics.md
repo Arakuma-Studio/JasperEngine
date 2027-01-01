@@ -287,9 +287,9 @@ A frame runs at most as many fixed steps as `Time.maximumDeltaTime` lets a frame
 the cap drops the rest: the Console warns once per Play and `Time.droppedFixedSteps` and
 `editor_status` `physics.dropped_fixed_steps` count them; a higher `Time.maximumDeltaTime` raises the cap.
 
-**Repeatable runs.** The same scene and the same inputs per fixed step give the same simulation, bit
-for bit, on the same build and platform, however many fixed steps a frame runs. Every Play (and
-`record_game` take) starts the scene's 2D and 3D worlds new, as a loaded scene's are. Box2D and Jolt
+**Repeatable runs.** The same scene, fixed timestep and inputs per fixed step give the same simulation,
+bit for bit, on the same build, platform and processor family (x86-64 or ARM), however many fixed steps a
+frame runs. Every Play (and `record_game` take) starts the scene's 2D and 3D worlds new, as a loaded scene's are. Box2D and Jolt
 repeat a run only from the same history. A level rebuilt in place in a running scene (its old
 GameObjects destroyed, the new ones made) therefore calls `scene:rebuildPhysics()` once it is built,
 before its first playable step. The call makes the scene's worlds again from the components, as a Play
@@ -299,6 +299,21 @@ does, so the level runs as its first load in a fresh Play:
 - Rigidbody and Joint handles stay valid, and queries see the new worlds at once.
 
 Called inside the physics step or its contact callbacks, it runs when the step ends and returns false.
+
+**Other devices.** The same scene and inputs can end differently on another processor family, in 2D and
+3D. Against an x86-64 PC, ARM Linux did in both and an Apple Silicon Mac in 3D; expect it of a phone.
+The first steps differ in the last digits, a pile of bodies by 2 m after 5 seconds. A new build can
+change a result too. So:
+- **Replays**: a recording of inputs (`InputRecording.play`, an attract mode) in which bodies matter is
+  for the processor family that made it. For every device, record the poses and play those back.
+- **Ghosts**: save the position and rotation of the car or runner every few fixed steps, not its inputs.
+- **Multiplayer**: no lockstep on physics. One machine simulates and sends poses and velocities.
+- **Leaderboards**: a server that runs a player's inputs again can refuse an honest score.
+- **Levels**: leave a margin where one exact bounce or stack decides, and try them on a phone.
+
+Two things land on steps that depend on the machine's speed, also on one device: colliders whose mesh
+loads in the background, and the collision bodies of Terrain trees (two cells a frame). Start what must
+repeat once they are there.
 
 ## 2D bodies, colliders and materials
 

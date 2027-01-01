@@ -38,6 +38,9 @@ namespace jasperengine{
         // many runs started (Random Start's seed). Not saved.
         float phase = 0;
         uint32_t runs = 0;
+        // Runtime: it ran to its end. A clip that lasts longer starts it again on every update to
+        // hold its end value: those starts and stops call no listener.
+        bool ended = false;
 
         // Blend weight (0..1) this action contributes when its output is combined
         // with other actions on the same target. Propagated from the owning

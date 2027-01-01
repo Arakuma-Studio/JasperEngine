@@ -118,6 +118,7 @@ namespace jasperengine::editor{
     class SpriteNormalsWatcher;
     class JobsMemoryWindow;
     class MeshAuditWindow;
+    class ShaderCostWindow;
     class BuildReportWindow;
     class CrashReportsWindow;
     class AnimationStatisticsWindow;
@@ -351,6 +352,7 @@ namespace jasperengine::editor{
         AssetReferencesWindow* assetReferencesWindow;
         JobsMemoryWindow* jobsMemoryWindow;
         MeshAuditWindow* meshAuditWindow;
+        ShaderCostWindow* shaderCostWindow;
         BuildReportWindow* buildReportWindow;
         CrashReportsWindow* crashReportsWindow;
         AnimationStatisticsWindow* animationStatisticsWindow;

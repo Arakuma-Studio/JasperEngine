@@ -61,6 +61,8 @@ namespace jasperengine{
         int getMsaaSamples() const;
         // the highest sample count up to requested the device has for such a target (1: none)
         static int getMaxMsaaSamples(int requested);
+        // tests: a device with at most this many samples (0: this one's own)
+        static void setMsaaLimitForTesting(int samples);
         bool createDepthOnlyFramebuffer(int width, int height, TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV, bool shadowMap);
         bool createFramebufferMRT(int width, int height, TextureFilter minFilter, TextureFilter magFilter, TextureWrap wrapU, TextureWrap wrapV, int numColor, const ColorFormat* formats, bool stencil = true);
         // With sampleCount > 1 the colour attachment is multisampled and every pass resolves

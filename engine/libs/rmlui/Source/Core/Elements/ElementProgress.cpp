@@ -135,6 +135,14 @@ void ElementProgress::OnPropertyChange(const PropertyIdSet& changed_properties)
 	}
 }
 
+void ElementProgress::OnContextChange()
+{
+	Element::OnContextChange();
+	geometry.Release();
+	if (texture)
+		LoadTexture();
+}
+
 void ElementProgress::OnResize()
 {
 	const Vector2f element_size = GetBox().GetSize();

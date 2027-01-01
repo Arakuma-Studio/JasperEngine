@@ -751,6 +751,10 @@ public:
    program a frame, 206-215 s with a fixed 50 ms budget, 67-72 s with the adaptive one; a cheap raster
    (1280x720, about 3 ms a frame) took 11.2-12.7 s, 8.1-9.1 s and 8.2-10.3 s. With the raster
    skipped (a slow raster of 40 layers, another run) 78-91 s against 52-58 s adaptive.
+   The frames of a headless run that holds the game (`--headless --after-ready --fixed-fps` before its
+   ready frame, or a capture waiting for its loads) have the same budget: nobody sees them either
+   (`RunControl::isHeldUnseen`). Not with `--screenshot-at` pictures still to take, which show the
+   loading as a player sees it. Test: `AsyncCreateGpu.AHeldHeadlessRunCreatesSeveralProgramsAFrame`.
 9. **A variant switch warms with the bindings the reload makes, and its first draw never hides the
    object** (R4, R8, §6.4, added for #1199). A mesh drew nothing for three frames after
    `Light::setShadows(false)` on NVIDIA GL: the switch warmed its new pipelines with the loaded
@@ -815,10 +819,14 @@ public:
      editor's own cache); `get_render_stats` `shader_creation.cache`; the setup line
      `[gpu] compiled-shader cache: on (<dir>)` or `off (<reason>)`, the first creation run's
      `... N of M programs loaded from the cache, K compiled`, and the ready line's `(N from the cache)`.
-   - **D3D11 and Metal** are a second part (D3D11: the DXBC of the HLSL compile, per source hash;
-     Metal: an MTLBinaryArchive of pipeline states); until it lands they report `off (not
-     implemented on this backend yet)`.
-   - Tests: `ShaderBinaryCache.*`, `AsyncCreateGpu.ACachedProgramIsLoadedOnTheNextSetup`,
+   - **D3D11** (`render/ShaderStageCompiler.h`): the DXBC of each stage, keyed by its HLSL, entry point
+     and target; the directory's key is the version of `d3dcompiler_47.dll` and the compile flags, not
+     the GPU. The stages are compiled before the shader's creation (`sgj_d3d11_compile`) on the worker
+     and more threads like it (half the computer's, four at most, below normal priority), each stage
+     once however many programs share it. Bytes the device refuses are compiled again.
+   - **Metal** is a later part (an MTLBinaryArchive of pipeline states); until it lands it reports `off
+     (not implemented on this backend yet)`.
+   - Tests: `ShaderBinaryCache.*`, `ShaderStageCompiler.*`, `AsyncCreateGpu.ACachedProgramIsLoadedOnTheNextSetup`,
      `AsyncCreateGpu.TheCacheOffTakesTodaysPath`, `AsyncCreateGpu.ARefusedBinaryIsCompiledAgain`.
 
 ## Progress (implementation notes, keep updated)

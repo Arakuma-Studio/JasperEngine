@@ -1220,10 +1220,32 @@ void addShaderCreationSettings(const std::function<void(Setting)>& add) {
 void addSaveGameSettings(const std::function<void(Setting)>& add) {
     for (const reflect::FieldDesc& field : reflect::saveGameSettingsStruct().fields) {
         Setting s;
-        s.key = std::string("player.saved_data.") + (std::string(field.name) == "backups" ? "backups_kept" : "max_slot_size_mib");
-        s.type = "int";
+        s.key = saveGameSettingKey(field.name);
+        s.type = field.enumDesc ? "enum" : "int";
         s.description = std::string(field.tooltip ? field.tooltip : "") + " Undoable (undo scope project).";
         const reflect::FieldDesc* desc = &field;
+        if (field.enumDesc) {
+            for (const reflect::EnumItem& item : field.enumDesc->items) s.values.push_back(item.token);
+            s.get = [desc](SettingsContext& ctx) {
+                SaveGameSettings settings = ctx.project()->settings().getSaveGameSettings();
+                return Json(reflect::enumItem(*desc->enumDesc, reflect::readEnum(*desc, desc->ref(&settings)))->token);
+            };
+            s.set = [desc, names = s.values](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                SaveGameSettings settings = ctx.project()->settings().getSaveGameSettings();
+                const reflect::EnumItem* item = value.is_string() ? reflect::enumItemByToken(*desc->enumDesc, value.get<std::string>()) : nullptr;
+                if (!item) {
+                    error = "must be one of:";
+                    for (const std::string& name : names) error += " " + name;
+                    return false;
+                }
+                reflect::writeEnum(*desc, desc->ref(&settings), item->value);
+                if (apply && settings != ctx.project()->settings().getSaveGameSettings())
+                    ctx.project()->getProjectCommandHistory()->addCommand(new SaveGameSettingsCmd(ctx.project(), settings));
+                return true;
+            };
+            add(s);
+            continue;
+        }
         s.get = [desc](SettingsContext& ctx) {
             SaveGameSettings settings = ctx.project()->settings().getSaveGameSettings();
             return Json(*static_cast<int*>(desc->ref(&settings)));
@@ -1242,8 +1264,8 @@ void addSaveGameSettings(const std::function<void(Setting)>& add) {
     Setting s;
     s.key = "player.saved_data.save_folder";
     s.type = "string";
-    s.description = "Name of the folder in each player's user data where compiled desktop builds save. \"\": the first desktop build stores the identifier, else the "
-                    "project's name. A change after a release leaves the players' saves in the old folder. Undoable (undo scope project).";
+    s.description = "Name of the folder in each player's user data where compiled desktop builds save, and prebuilt ones with Save Location: User Folder. \"\": the first desktop build stores the identifier, else the "
+                    "project's name. A change after a release leaves the players' saves in the old folder. Web saves do not use it (project.yaml webSaveFolder), except a compiled web build of a Build Profile that overrides it. Undoable (undo scope project).";
     s.get = [](SettingsContext& ctx) { return Json(ctx.project()->settings().getSaveFolderId()); };
     s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
         std::string folder;
@@ -1599,6 +1621,8 @@ std::vector<Setting> mcpSettingsTable() {
         }
         add(boolField("player.async_loading", "Load the start scene asynchronously behind the loading scene.",
                       [](Project& p) -> bool& { return p.settings().getLoadingSettings().asyncLoading; }));
+        add(boolField("player.shader_loading_bar", "Windows games on Direct3D 11: a plain progress bar over a scene load that has compiled shaders for 2 s; never over a loading scene.",
+                      [](Project& p) -> bool& { return p.settings().getLoadingSettings().shaderBar; }));
         // ---- threading (Project Settings > Player > Threading)
         {
             struct ThreadCount {
@@ -2486,7 +2510,8 @@ std::vector<Setting> mcpSettingsTable() {
                                    return true;
                                });
                 textureSetting("texture.low_memory_fallback." + group, "bool",
-                               "RGB565 / RGBA4444 instead of RGBA8 when a " + group + " GL device samples none of a texture's formats.",
+                               "Colour textures on a " + group + " GL device that supports none of their compressed formats: true 16-bit "
+                               "(RGB565 / RGBA4444, colour bands), false full colour (RGBA8, twice the memory).",
                                [g](const TextureProjectSettings& t) { return Json((bool)t.lowMemoryFallback[g]); },
                                [g](TextureProjectSettings& t, const Json& v, std::string& e) {
                                    bool b;
@@ -3069,9 +3094,10 @@ std::vector<Setting> mcpSettingsTable() {
             Setting s;
             s.key = "quality.shader_cost.gpus";
             s.type = "list";
-            s.description = "Phone GPUs shader costs are measured for: 1 to 8 {core, main}, core as malioc or a phone names it "
-                            "(Mali-G57, Mali-G715-Immortalis MC11). main sorts lists and decides which shader is cheaper; the first "
-                            "entry unless one says true. null: the engine's defaults.";
+            s.description = "Phone GPUs shader costs are measured for: 1 to 8 {core, main, max_shader_cycles, max_frame_cycles}, core as "
+                            "malioc or a phone names it (Mali-G57, Mali-G715-Immortalis MC11). main sorts lists and decides which shader "
+                            "is cheaper; the first entry unless one says true. The limits, in cycles per pixel, are of any one fragment "
+                            "shader and of a frame per screen pixel (check_render_budgets; 0 or left out: none). null: the engine's defaults.";
             s.get = [](SettingsContext& ctx) { return shadercost::toJson(shadercost::effectiveTargetGpus(ctx.project()->settings().getShaderCostGpus())); };
             s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
                 std::vector<shadercost::TargetGpu> gpus;
@@ -3089,6 +3115,10 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        nameChoice("quality.shader_cost.build_action", "Android and web builds over the limits of quality.shader_cost.gpus, or unable to "
+                   "check them: off (not checked), warn (W-SHADER-BUDGET) or fail the build.", {"off", "warn", "fail"},
+                   [](Project& p) { return std::string(shadercost::budgetActionName(p.settings().getShaderCostBuildAction())); },
+                   [](Project& p, const std::string& v) { p.settings().setShaderCostBuildAction(shadercost::budgetActionFromName(v)); });
         // Project Settings > Localization (S87 R56, R64): the languages a game ships and its default
         {
             Setting s;
@@ -5521,6 +5551,7 @@ const Placement placements[] = {
     {"player.allow_insecure_http", "Player", "Other Settings", "Allow Insecure HTTP", "http cleartext network"},
     {"player.microphone_usage_description", "Player", "Other Settings", "Microphone Usage Description", "microphone record audio voice permission privacy"},
     {"player.microphone_voice_processing", "Player", "Other Settings", "Voice Processing", "microphone echo cancellation noise suppression automatic gain level web browser"},
+    {"player.saved_data.save_location", "Player", "Saved Data", "Save Location", "save folder user appdata portable game data location steam cloud"},
     {"player.saved_data.backups_kept", "Player", "Saved Data", "Backups Kept", "save game slots backups generations recovery"},
     {"player.saved_data.save_folder", "Player", "Saved Data", "Save Folder", "user data appdata location identifier saves"},
     {"player.saved_data.max_slot_size_mib", "Player", "Saved Data", "Max Slot Size (MiB)", "save game slots size cap too large"},
@@ -5534,6 +5565,7 @@ const Placement placements[] = {
     {"player.loading_delay", "Player", "Splash and Loading", "Loading Delay", "splash"},
     {"player.loading_timeout", "Player", "Splash and Loading", "Loading Timeout", "splash"},
     {"player.async_loading", "Player", "Splash and Loading", "Async Loading", "asynchronous"},
+    {"player.shader_loading_bar", "Player", "Splash and Loading", "Shader Loading Bar", "progress compile start windows"},
     {"player.logging.level", "Player", "Logging", "Log Level", "player log"},
     {"player.logging.file", "Player", "Logging", "Log File", "player log"},
     {"player.logging.backtrace", "Player", "Logging", "Capture Backtrace on Errors", "stack trace"},
@@ -5757,7 +5789,8 @@ const Placement placements[] = {
     {"quality.foliage_distance_desktop", "Quality", "", "Foliage Distance (Desktop)", "terrain grass trees detail draw distance"},
     {"quality.foliage_distance_mobile", "Quality", "", "Foliage Distance (Mobile)", "terrain grass trees detail draw distance"},
     {"quality.foliage_distance_web", "Quality", "", "Foliage Distance (Web)", "terrain grass trees detail draw distance"},
-    {"quality.shader_cost.gpus", "Quality", "Shader Cost", "Target GPUs", "shader cost gpu mali malioc arm immortalis phone cycles target"},
+    {"quality.shader_cost.gpus", "Quality", "Shader Cost", "Target GPUs", "shader cost gpu mali malioc arm immortalis phone cycles target max limit budget frame"},
+    {"quality.shader_cost.build_action", "Quality", "Shader Cost", "When Over Budget", "shader cost cycles limit build warn fail android web"},
     {"quality.lod_bias", "Quality", "", "LOD Bias", "lod level of detail bias meshes distance"},
     {"quality.shadow_lod_bias", "Quality", "", "Shadow LOD Bias", "lod level of detail shadows casters bias"},
     {"quality.low_memory_mips", "Quality", "", "Lower Textures on Low Memory", "memory warning mip streaming texture pressure blurry"},

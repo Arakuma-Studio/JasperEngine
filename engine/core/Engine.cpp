@@ -158,6 +158,7 @@
 #include <set>
 #include <functional>
 #include <limits>
+#include <mutex>
 #include <optional>
 
 using namespace jasperengine;
@@ -1030,7 +1031,26 @@ bool Engine::isTextureLowMemoryFallback(){
 
 bool Engine::isTextureFormatSupported(const std::string& format){
     GpuTextureFormat parsed;
-    return gpuFormatFromName(format, parsed) && SystemRender::isTextureFormatSupported(parsed);
+    if (!gpuFormatFromName(format, parsed))
+        return false;
+    // Without a view the device cannot be asked: its last answer, and before the first view "no"
+    // (the caller then takes what every device has)
+    static std::mutex mutex;
+    static std::optional<TextureFormatSupport> last;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (viewLoaded || SystemRender::hasTextureFormatSupportOverride()){
+        const TextureFormatSupport support = SystemRender::getTextureFormatSupport();
+        if (viewLoaded)
+            last = support;
+        return support(parsed);
+    }
+    static bool warned = false;
+    if (!last && !warned){
+        warned = true;
+        Log::warn("Engine.isTextureFormatSupported() was asked before the game's view exists, when the device is not known yet: "
+                  "it answers false until then. Ask in a script's start or later, not in init or onEnable");
+    }
+    return last && (*last)(parsed);
 }
 
 void Engine::setTextureDefaults(const TexturePlatformDefaults& desktop, const TexturePlatformDefaults& mobile,
@@ -2103,6 +2123,7 @@ void Engine::clearUnusedPools(){
     AnimationClipPool::clearUnused();
     AnimatorAssetPool::clearUnused();
     PhysicsMaterialPool::clearUnused();
+    PickCache::get().clearUnused();
 }
 
 void Engine::removeSubscriptionsByTag(const std::string& substring) {
@@ -2927,8 +2948,9 @@ void Engine::systemUpdate(){
     runFrame(false);
 }
 
-// Frames under a held screen transition cover (spec S32 deviation 8): nothing under it is seen, so
-// the shader creation may spend more of such a frame (render/GpuCreation.h, coveredCreationBudgetMs)
+// Frames under a held screen transition cover, and those of a headless run that holds the game (spec S32
+// deviation 8): nobody sees them, so the shader creation may spend more of such a frame
+// (render/GpuCreation.h, coveredCreationBudgetMs)
 namespace {
     // JASPER_COVERED_FRAMES=none|fixed (the benchmark, docs/testing.md): no covered budget, or its
     // floor alone; the adaptive budget by default
@@ -2948,9 +2970,11 @@ namespace {
     // lastFrameMs: the last frame's length
     double coveredCreationBudgetForFrame(double lastFrameMs){
         const CoveredFrames mode = coveredFramesMode();
-        if (mode == CoveredFrames::None || !pixelart::ScreenTransition::isEngineDrawEnabled() || !pixelart::ScreenTransition::isHolding())
+        const bool unseen = player::RunControl::isHeldUnseen();
+        const bool covered = pixelart::ScreenTransition::isEngineDrawEnabled() && pixelart::ScreenTransition::isHolding();
+        if (mode == CoveredFrames::None || (!unseen && !covered))
             return 0.0;
-        const bool drawnOver = !pixelart::ScreenTransition::isCoverUI() || DebugOverlay::getScene() != nullptr;
+        const bool drawnOver = !unseen && (!pixelart::ScreenTransition::isCoverUI() || DebugOverlay::getScene() != nullptr);
         if (mode == CoveredFrames::Fixed)
             return drawnOver ? COVERED_CREATION_SHOWN_MS : COVERED_CREATION_MIN_MS;
         // the last frame's creation: its start's update, as framePeriod measures from frame start to frame start
@@ -3100,6 +3124,8 @@ void Engine::runFrame(bool draw){
     // memory the last-but-one frame allocated per frame goes back now
     memory::frameArena().beginFrame();
     frameIndex++;
+    // the picking trees of meshes gone 30 s ago
+    PickCache::get().collectDue();
     // job results posted for the main thread, then (single-thread mode) the queued jobs:
     // everything urgent, Background work for the pump budget
     jobs::drainMainQueue();
@@ -3779,6 +3805,12 @@ void Engine::restoreScenesGpu(const std::vector<Scene*>& list){
 
 bool Engine::isReleasingScenesGpu(){
     return releasingScenesGpu;
+}
+
+void Engine::systemProcessEnding(){
+    SystemRender::setProcessEnding();
+    savegame::flushForLifecycle("the app quit");
+    UserSettings::save();
 }
 
 void Engine::systemShutdown(){

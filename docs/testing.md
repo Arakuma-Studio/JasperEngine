@@ -919,6 +919,10 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
 - `PhysicsJobsWait` (installed by `TestMain.cpp`): each test ends with the Jolt job envelopes its 3D
   worlds' steps left queued (`PhysicsSystem::waitForPhysicsJobs`; nothing before a world made the shared
   job system); one left after 10 s fails the test.
+- `OnlyBackgroundSlot` (`BackgroundSlots.h`): holds the shared job system's only Background slot, so
+  that no Background job or asset read starts. It waits for the slot: a worker gives one back only after
+  its job's result is ready, so a job the test waited for can still hold it. A test that takes slots of
+  that gate itself calls `waitForFreeBackgroundSlots` first.
 - `HeapTrimWait` (installed by `TestMain.cpp`): each test ends with the heap trim its scene loads asked
   for (`test::waitForHeapTrim`, unit-test trees); one pending after 10 s fails the test. In the editor
   suite, `editor::test::waitForBackgroundReleases` does the same for what the test handed to
@@ -954,7 +958,8 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
   false and the counts stay 0). `AllocationCountScope` counts the whole process,
   `ThreadAllocationCount` only the calling thread: a zero-allocation test counts the threads its
   work runs on, since others may allocate meanwhile (the logger's drain thread, the workers, the scan of
-  the compiled-shader cache that an earlier GPU test started); `perfSlack()` is the factor wall-clock budgets are
+  the compiled-shader cache that an earlier GPU test started); one that compares the allocations of drawn
+  frames calls `GpuEnvironment::drawRecorderTurn()` before its first count; `perfSlack()` is the factor wall-clock budgets are
   enforced with: `JASPER_TEST_PERF_SLACK`, unset (0) by default and under a sanitizer, where the
   budgets are only printed. `*Bench` suites (`LoggerBench`, `SchedulerBench`, `SignalBench`, S10's
   `ShadowBench`, S03's `AtomicFileBench` Document write), `SchedulerTest.Process10kUnder2ms`, `JobsPriority.BackgroundProgressGuarantee`'s latency and S12's `AtmosphereNoise` bake budgets check

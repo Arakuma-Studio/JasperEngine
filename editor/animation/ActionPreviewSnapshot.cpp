@@ -7,7 +7,7 @@
 #include "Stream.h"
 #include "animation/ClipRecordHooks.h"
 #include "component/KeyframeTracksComponent.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "reflect/Reflect.h"
 #include "util/ProjectUtils.h"
 
@@ -284,9 +284,7 @@ void ActionPreviewSnapshot::add(uint32_t sceneId, Scene* scene, Entity entity, c
     Data::EntityState state;
     state.entity = entity;
     state.excluded = excluded;
-    if (const Transform* transform = scene->findComponent<Transform>(entity)) {
-        state.parent = transform->parent;
-    }
+    state.parent = levels::parentOf(scene, entity);
     if (const KeyframeTracksComponent* keyframe = scene->findComponent<KeyframeTracksComponent>(entity)) {
         if (std::find(excluded.begin(), excluded.end(), ComponentType::KeyframeTracksComponent) != excluded.end()) {
             state.keyframePlayhead = true;

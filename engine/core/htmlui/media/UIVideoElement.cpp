@@ -964,6 +964,17 @@ void UIVideoElement::OnResize(){
     geometryDirty = true;
 }
 
+void UIVideoElement::OnContextChange(){
+    Rml::Element::OnContextChange();
+    // the old context's render manager made them; the shown frame goes up again
+    releaseTexture();
+    uploadPending = sourceFrame || !frame.y.empty();
+    posterTexture = Rml::Texture();
+    posterDirty = true;
+    geometry.Clear();
+    geometryDirty = true;
+}
+
 void UIVideoElement::OnLayout(){
     Rml::Element::OnLayout();
     if (controls)

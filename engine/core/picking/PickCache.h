@@ -39,6 +39,7 @@ namespace jasperengine {
         size_t pending = 0;         // queued or building
         size_t bytes = 0;           // what the ready trees keep
         size_t entries = 0;         // built, pending and dropped-but-kept ones
+        size_t unused = 0;          // those kept without a user, until DROP_AFTER_SECONDS
         double buildMsTotal = 0.0;  // build (or disk load) time of every tree so far
         uint64_t builds = 0;        // trees built since the start
         uint64_t diskLoads = 0;     // trees loaded from the disk cache
@@ -94,6 +95,12 @@ namespace jasperengine {
 
         // Drops the unused entries released more than DROP_AFTER_SECONDS before `now`
         void collect(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+        // collect() at most once a second, one atomic read while every entry has a user. Each
+        // engine frame and each editor loop (an idle one too) calls it: without it the trees of
+        // deleted meshes stayed until another mesh was added
+        void collectDue(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+        // Every unused entry goes now, whenever it was released (Engine::clearUnusedPools)
+        void clearUnused();
         // Every entry goes (their users keep theirs alive until they release them)
         void clear();
 
@@ -112,6 +119,7 @@ namespace jasperengine {
         std::unordered_map<uint64_t, EntryPtr> entries;
         std::atomic<PickDiskCache*> disk{nullptr};
         std::chrono::steady_clock::time_point lastCollect;
+        std::atomic<bool> hasUnused{false}; // an entry without users may be in `entries`
 
         std::atomic<uint64_t> builds{0};
         std::atomic<uint64_t> diskLoads{0};
