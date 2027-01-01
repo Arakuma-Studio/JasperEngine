@@ -16722,11 +16722,14 @@ void RenderSystem::presentFramebufferToSwapchain(Framebuffer* source){
 void RenderSystem::destroyMesh(Entity entity, MeshComponent& mesh, bool clearAssets){
     // (its draws in batch form are baked again from the mesh it loads next)
     dropBatchRecord(entity);
-    // (an Outline's renders of it are made again on their next draw)
-    releaseOutlineRenders(entity);
     InstancedMeshComponent* instmesh = scene->findComponent<InstancedMeshComponent>(entity);
     TerrainComponent* terrain = scene->findComponent<TerrainComponent>(entity);
     const bool preserveAssets = mesh.needReload && !clearAssets;
+    // (an Outline's renders of it are made again on their next draw)
+    if (preserveAssets)
+        unloadOutlineRenders(entity);
+    else
+        releaseOutlineRenders(entity);
 
     if (!mesh.loaded)
         return;

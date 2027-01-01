@@ -3574,8 +3574,10 @@ namespace jasperengine{
 		// asks for it
 		bool isOutlineShaderReady(Entity entity, unsigned int submesh) const;
 		void releaseOutlineRender(OutlineRender& outline);
-		// the renders of a mesh's submeshes (its mesh destroyed or reloaded)
+		// the renders of a mesh's submeshes (its mesh destroyed)
 		void releaseOutlineRenders(Entity entity);
+		// its mesh loads again: they keep their shaders, or the next draw would wait for one to be built anew
+		void unloadOutlineRenders(Entity entity);
 		void releaseAllOutlineRenders();
 		// the swapchain has no stencil (a WebGL canvas or an EGL config without one) and an
 		// Outline is drawn: the main camera draws offscreen (updateSwapchainRedirect, F-PB2)
