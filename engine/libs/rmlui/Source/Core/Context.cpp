@@ -61,8 +61,10 @@ static void DebugVerifyLocaleSetting()
 #endif
 }
 
+static uint64_t last_context_serial = 0;
+
 Context::Context(const String& name, RenderManager* render_manager, TextInputHandler* text_input_handler) :
-	name(name), render_manager(render_manager), text_input_handler(text_input_handler)
+	serial(++last_context_serial), name(name), render_manager(render_manager), text_input_handler(text_input_handler)
 {
 	instancer = nullptr;
 
