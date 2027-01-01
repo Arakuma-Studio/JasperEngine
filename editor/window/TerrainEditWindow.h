@@ -358,8 +358,9 @@ namespace jasperengine::editor{
         // Writes the terrain maps' waiting edits. False when one could not be written: the caller
         // keeps the scene marked unsaved, so another save, which retries the writes, is prompted for.
         static bool flushTerrainMaps(Project* project);
-        // Deletes the map files the editor made that no scene, prefab, material or scene backup on disk
-        // names. Only as the project closes: until then an undo step can still give a map back.
+        // Deletes the map files the editor made that no file on disk names: no scene, prefab, material or
+        // preset, nor one of them in the scene backups, the trash or the files a revert replaced. Only as
+        // the project closes: until then an undo step can still give a map back.
         static void collectUnusedTerrainMaps(Project* project);
 
         TerrainEditWindow(Project* project);

@@ -130,6 +130,33 @@ TEST_F(TerrainMapCleanupTest, KeepsTheMapsOnlyABackupNames) {
     EXPECT_FALSE(fs::exists(ofUntitled));
 }
 
+// A deleted scene, the old files of a revert, and a component preset: all can name a map no scene does
+TEST_F(TerrainMapCleanupTest, KeepsTheMapsOfFilesThatCanComeBack) {
+    giveHeight16(16);
+    const fs::path root = project->getProjectPath();
+    const fs::path files[] = {root / ".trash" / "Gone.scene", root / ".trash" / "Levels" / "Old.prefab",
+                              project->getVcsBackupDir() / "1-2-0" / "before" / "game" / "Reverted.scene", root / "Hills.preset"};
+    std::vector<fs::path> maps;
+    for (const fs::path& file : files) {
+        maps.push_back(strayMap("terrain_edit_9_9_height_" + std::to_string(maps.size() + 1) + ".png"));
+        fs::create_directories(file.parent_path());
+        jasperengine::test::TestTempDir::write(file, "heightMap: terrain_maps/" + maps.back().filename().string() + "\n");
+    }
+    // (big files go to the trash too: only documents are read there)
+    const fs::path stray = strayMap("terrain_edit_9_9_hole_9.png");
+    jasperengine::test::TestTempDir::write(root / ".trash" / "notes.txt", stray.filename().string());
+
+    ASSERT_TRUE(save());
+    project->endProjectSession();
+    for (size_t i = 0; i < maps.size(); i++) EXPECT_TRUE(fs::exists(maps[i])) << files[i] << " names it";
+    EXPECT_FALSE(fs::exists(stray)) << "the collector did not run";
+
+    for (const fs::path& file : files) fs::remove(file);
+    ASSERT_TRUE(save());
+    project->endProjectSession();
+    for (const fs::path& map : maps) EXPECT_FALSE(fs::exists(map)) << map;
+}
+
 // Opening a project and closing it again changes none of its files
 TEST_F(TerrainMapCleanupTest, ASessionThatSavedNothingDeletesNothing) {
     const fs::path stray = strayMap("terrain_edit_9_9_height_1.png");
