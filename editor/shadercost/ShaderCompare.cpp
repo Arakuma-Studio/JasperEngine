@@ -65,6 +65,17 @@ namespace {
         return value ? compareNumber(*value) : "unknown";
     }
 
+    // "-50%", "same", "" without both
+    std::string cyclesChange(const std::optional<double>& before, const std::optional<double>& after) {
+        if (!before || !after) return "";
+        if (*before <= 0.0) return *after > 0.0 ? "new" : "same";
+        const double percent = (*after / *before - 1.0) * 100.0;
+        if (std::fabs(percent) < 0.5) return "same";
+        char text[32];
+        std::snprintf(text, sizeof(text), "%+.0f%%", percent);
+        return text;
+    }
+
     std::string percentChange(double before, double after) {
         if (before <= 0.0) return "";
         char text[32];
@@ -429,6 +440,12 @@ void addDevice(ShaderCompareReport& report, DeviceCompareReport device) {
     }
     report.device = std::move(device);
     decide(report);
+}
+
+std::string changeText(const CompareCost& cost) {
+    // with other loop maximums a percentage would read as a gain
+    const std::string cycles = cost.turns == LoopTurns::Same || cost.costWorse ? cyclesChange(cost.before, cost.after) : "not comparable";
+    return cycles + (cost.spillWorse ? ", spills more" : "") + (cost.occupancyWorse ? ", fewer threads" : "");
 }
 
 std::string verdictText(const ShaderCompareReport& report) {

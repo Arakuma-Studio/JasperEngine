@@ -197,6 +197,9 @@ TEST(ShaderCompare, AnotherLoopMaximum) {
         // whatever the count fell by, no reason sells it
         EXPECT_EQ(hasCode(report, "cheaper"), c.verdict == keep) << c.name << ": " << verdictText(report);
         EXPECT_EQ(toJson(report)["costs"][0].value("cycles_comparable", true), c.verdict == keep) << c.name;
+        // a percentage only for the same maximum, and for more cycles in fewer turns
+        const CompareCost& cost = report.costs[0];
+        EXPECT_EQ(changeText(cost).find("not comparable") != 0, c.verdict == keep || cost.costWorse) << c.name << ": " << changeText(cost);
     }
 
     // a vertex shader's loops leave a cheaper pixel to a person too

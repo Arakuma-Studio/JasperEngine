@@ -92,6 +92,9 @@ namespace jasperengine::editor::shadercost {
     // `before` or `after` null: not measured
     CompareCost compareCost(const std::string& gpu, CostStage stage, size_t variant, const ShaderStageCost* before, const ShaderStageCost* after);
 
+    // What the table says of it: "-50%", "same", "not comparable, spills more"
+    std::string changeText(const CompareCost& cost);
+
     struct CompareImage {
         std::string view;            // "sphere, lights 1, 1.7 s, random values", "Game camera of Level"
         size_t variant = 0;

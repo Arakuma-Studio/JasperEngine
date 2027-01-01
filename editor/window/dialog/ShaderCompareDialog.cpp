@@ -36,17 +36,6 @@ namespace {
         return text;
     }
 
-    // "-50%", "same", "" without both
-    std::string changeCell(const std::optional<double>& before, const std::optional<double>& after) {
-        if (!before || !after) return "";
-        if (*before <= 0.0) return *after > 0.0 ? "new" : "same";
-        const double percent = (*after / *before - 1.0) * 100.0;
-        if (std::fabs(percent) < 0.5) return "same";
-        char text[32];
-        std::snprintf(text, sizeof(text), "%+.0f%%", percent);
-        return text;
-    }
-
     struct VerdictLook {
         const char* icon;
         const char* title;
@@ -201,8 +190,7 @@ void ShaderCompareDialog::drawCosts(const shadercost::ShaderCompareReport& repor
         const bool cheaper = counted && cost.before && cost.after && *cost.after < *cost.before * 0.995;
         if (cost.worse()) ImGui::PushStyleColor(ImGuiCol_Text, Theme::Colors::ErrorText);
         else if (cheaper) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_CheckMark));
-        // with other loop maximums a percentage would read as a gain
-        cell((counted || cost.costWorse ? changeCell(cost.before, cost.after) : "not comparable") + (cost.spillWorse ? ", spills more" : "") + (cost.occupancyWorse ? ", fewer threads" : ""));
+        cell(shadercost::changeText(cost));
         if (cost.worse() || cheaper) ImGui::PopStyleColor();
         cell(cost.unitBefore == cost.unitAfter || cost.unitBefore.empty() ? cost.unitAfter : cost.unitBefore + ", then " + cost.unitAfter);
     }
