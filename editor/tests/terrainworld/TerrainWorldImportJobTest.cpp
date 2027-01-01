@@ -36,6 +36,7 @@
 #include <map>
 #include <set>
 #include <sstream>
+#include <tuple>
 
 namespace TerrainWorldImportJobTest_cpp {
 
@@ -452,6 +453,53 @@ TEST_F(TerrainWorldBrushTest, AnImageLeftInTheComponentStopsNoOp) {
     ASSERT_EQ(painted.size(), 4u) << "the World has no map";
     EXPECT_GT(painted[1], 0);
     EXPECT_EQ(plainMaps(), left);
+}
+
+// Images as large as a terrain edited in a job has, left in the component: edit_terrain's large op, by the
+// route the tool takes, paints the World's tiles
+TEST_F(TerrainWorldBrushTest, ALargeOpPaintsTheTilesWhateverImagesAreLeft) {
+    const TerrainMapRef height(TerrainMapTarget::HeightMap);
+    giveFileMap(height, 2100, ColorFormat::RED16, 1, [](size_t) { return 0x40; }, world);
+    giveFileMap(TerrainMapRef(TerrainMapTarget::BlendMap, 0), 16, ColorFormat::RGBA, 4, [](size_t i) { return i % 4 == 3 ? 255 : 0; }, world);
+    giveFileMap(TerrainMapRef(TerrainMapTarget::DensityMap, 0), 16, ColorFormat::RED, 1, [](size_t) { return 0; }, world);
+    giveFileMap(height, 2100, ColorFormat::RED16, 1, [](size_t) { return 0x40; });
+    settleFiles();
+    const std::vector<std::string> left = plainMaps();
+    for (const auto& [type, layer, map] : {std::tuple{OpType::PaintLayer, 1, MapId{MapKind::Blend, 0}}, std::tuple{OpType::PaintDensity, 0, MapId{MapKind::Density, 0}}}) {
+        SCOPED_TRACE(static_cast<int>(type));
+        Op paint;
+        paint.type = type;
+        paint.layer = layer;
+        paint.strength = 1.0f;
+        const std::vector<Op> ops = {paint};
+        ASSERT_TRUE(terrainOpsNeedJob(scene, terrainEntity, ops)) << "a plain terrain of that size is a job's";
+        const size_t steps = history()->position();
+        std::string error;
+        if (terrainOpsNeedJob(scene, world, ops)) {
+            const std::shared_ptr<TerrainOpsSnapshot> snapshot = snapshotTerrainMaps(project.get(), scene, world);
+            ASSERT_NE(snapshot, nullptr);
+            const TerrainOpResult result = applyOps(*snapshot->overlay, ops, OpOptions());
+            ASSERT_TRUE(result.ok) << result.error;
+            ASSERT_TRUE(commitTerrainOpsWithUndo(project.get(), scene, world, *snapshot, result, "Edit Terrain", error)) << error;
+        } else {
+            const TerrainOpResult preview = previewTerrainOps(project.get(), scene, world, ops, OpOptions());
+            ASSERT_TRUE(preview.ok) << preview.error;
+            TerrainOpResult reported;
+            ASSERT_TRUE(applyTerrainOpsWithUndo(project.get(), scene, world, ops, OpOptions(), preview, "Edit Terrain", reported, error)) << error;
+        }
+        EXPECT_EQ(history()->position(), steps + 1);
+        const std::vector<uint8_t> painted = texel(map);
+        ASSERT_FALSE(painted.empty()) << "the edit answered well and the World has no map";
+        const std::vector<uint8_t> blank = map.kind == MapKind::Blend ? std::vector<uint8_t>{0, 0, 0, 255} : std::vector<uint8_t>{0};
+        EXPECT_NE(painted, blank);
+        ASSERT_TRUE(history()->undo());
+        EXPECT_EQ(texel(map), blank);
+        ASSERT_TRUE(history()->redo());
+        ASSERT_NO_FATAL_FAILURE(restart());
+        EXPECT_EQ(texel(map), painted) << "the tile's file does not hold the edit";
+    }
+    EXPECT_EQ(plainMaps(), left);
+    EXPECT_EQ(snapshotTerrainMaps(project.get(), scene, world), nullptr) << "a copy of every place the World could have a tile";
 }
 
 // #1660: edit_terrain's first hole on a World makes the map as its tiles' sections, not a blank image of
