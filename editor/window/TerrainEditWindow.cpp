@@ -3763,11 +3763,14 @@ void editor::TerrainEditWindow::adjustBrushStrength(float factor){
 }
 
 bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, const TerrainScriptedBrush& brush,
-                                               const std::vector<Vector3>& localPoints, std::string& error, int* placed){
+                                               const std::vector<Vector3>& localPoints, std::string& error, int* placed, size_t* tilesLeftOut){
     // the saved resolutions and settings, as the window would have them
     loadSettings();
     if (placed){
         *placed = 0;
+    }
+    if (tilesLeftOut){
+        *tilesLeftOut = 0;
     }
     if (localPoints.empty()){
         error = "A stroke needs at least one point.";
@@ -3994,13 +3997,19 @@ bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, 
     }
 
     // all of the stroke or none of it, as edit_terrain's
+    const size_t leftOut = stroke.session->tilesLeftOut();
     if (!stroke.session->flush() || !stroke.session->refusal().empty() || !stroke.session->landed()){
-        error = stroke.session->refusal().empty() ? "the stroke lies wholly outside the terrain" : stroke.session->refusal();
+        error = !stroke.session->refusal().empty() ? stroke.session->refusal()
+              : leftOut == 0 ? "the stroke lies wholly outside the terrain"
+              : "the stroke reaches only " + std::to_string(leftOut) + " tile(s) the Terrain World does not have, and its Auto Add Tiles is off: turn it on, or add the tiles first";
         error += ". Nothing was painted.";
         takeBackMapStroke(sceneProject);
         clearStroke();
         restore();
         return false;
+    }
+    if (tilesLeftOut){
+        *tilesLeftOut = leftOut;
     }
 
     endStroke();

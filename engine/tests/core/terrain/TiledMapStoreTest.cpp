@@ -597,6 +597,53 @@ TEST(TiledMapStore, AnOpWithoutAShapeEditsTheTilesThereAre) {
 }
 
 // #1660: a shape far larger than the World costs the tiles there are, where the edit makes none
+// With Auto Add Tiles off an editor's op says which absent tiles its shape reached; a game's op does not
+TEST(TiledMapStore, AnOpSaysWhichTilesItLeftOut) {
+    SparseWorld world(false);
+    world.store.options().tellLeftOut = true;
+    world.access.add(TileCoord(0, 1), fixtureTile(world.lattice, TileCoord(0, 1)));
+    world.store.syncGutters(TileCoord(0, 1));
+    Op op;
+    op.type = OpType::Raise;
+    op.delta = 2.0f;
+    op.shape.type = ShapeType::Circle;
+    const auto run = [&](float x, float z, float radius) {
+        op.shape.center = Vector2(x, z);
+        op.shape.radius = radius;
+        return applyOps(world.store, std::span<const Op>(&op, 1), OpOptions());
+    };
+    const auto leftOut = [](const TerrainOpResult& result) { return result.ops.empty() ? size_t(0) : result.ops.front().leftOut.size(); };
+
+    const TerrainOpResult across = run(96.0f, 64.0f, 6.0f);
+    EXPECT_TRUE(across.ok) << across.error;
+    EXPECT_EQ(leftOut(across), 1u);
+    EXPECT_TRUE(across.hasWarning("tiles_left_out"));
+    // its box reaches (1, 1), the circle does not
+    const TerrainOpResult beside = run(58.0f, 58.0f, 7.0f);
+    EXPECT_TRUE(beside.ok) << beside.error;
+    EXPECT_EQ(leftOut(beside), 0u);
+    EXPECT_FALSE(beside.hasWarning("tiles_left_out"));
+    // a brush under a texel
+    for (const float radius : {6.0f, 0.01f}) {
+        SCOPED_TRACE(radius);
+        const TerrainOpResult wholly = run(96.3f, 96.3f, radius);
+        EXPECT_FALSE(wholly.ok);
+        ASSERT_EQ(wholly.errors.size(), 1u);
+        EXPECT_TRUE(wholly.errors.front().outside);
+        EXPECT_EQ(wholly.errors.front().leftOut.size(), 1u);
+        EXPECT_NE(wholly.error.find("Auto Add Tiles is off"), std::string::npos) << wholly.error;
+    }
+    EXPECT_FALSE(world.access.present(TileCoord(1, 1)));
+
+    op.type = OpType::CutHoles;
+    EXPECT_FALSE(run(96.0f, 64.0f, 6.0f).hasWarning("tiles_left_out")) << "there is no ground to open there";
+    op.type = OpType::Raise;
+    world.store.options().tellLeftOut = false;
+    const TerrainOpResult played = run(96.0f, 96.0f, 6.0f);
+    EXPECT_TRUE(played.ok) << played.error;
+    EXPECT_FALSE(played.hasWarning("tiles_left_out"));
+}
+
 TEST(TiledMapStore, AShapeLargerThanTheWorldCostsItsTiles) {
     SparseWorld world(false);
     Op raise = tiledMapStoreCircle(OpType::Raise, 0.0f, 0.0f, 20000.0f);

@@ -698,16 +698,22 @@ void sculptTerrainTool(const CallPtr& call) {
         TerrainEditWindow::brushSizeLimits(scene->getComponent<TerrainComponent>(target.entity), minSize, maxSize);
         const bool sizeClamped = brush.size < minSize || brush.size > maxSize;
         int placed = 0;
-        if (!window->scriptedStroke(target.sceneId(), target.entity, brush, points, error, &placed)) {
+        size_t tilesLeftOut = 0;
+        if (!window->scriptedStroke(target.sceneId(), target.entity, brush, points, error, &placed, &tilesLeftOut)) {
             step.fail(call, where + ": " + error);
             return;
         }
         Json result = {{"mode", brush.trees ? modeName : nameOf(brushModes(), brush.mode)}, {"points", points.size()}};
         if (sizeClamped) {
-            result["warnings"] = Json::array({{{"code", "size_clamped"},
-                                               {"message", "size " + std::to_string(brush.size) + " is outside this terrain's " + std::to_string(minSize) +
-                                                           " to " + std::to_string(maxSize) + "; the stroke used " +
-                                                           std::to_string(std::clamp(brush.size, minSize, maxSize)) + "."}}});
+            result["warnings"].push_back({{"code", "size_clamped"},
+                                          {"message", "size " + std::to_string(brush.size) + " is outside this terrain's " + std::to_string(minSize) +
+                                                      " to " + std::to_string(maxSize) + "; the stroke used " +
+                                                      std::to_string(std::clamp(brush.size, minSize, maxSize)) + "."}});
+        }
+        if (tilesLeftOut > 0) {
+            result["warnings"].push_back({{"code", "tiles_left_out"},
+                                          {"message", "The stroke also reaches " + std::to_string(tilesLeftOut) + " tile(s) the Terrain World does not have. "
+                                                      "Auto Add Tiles is off, so nothing was painted there."}});
         }
         if (brush.mode == TerrainBrushMode::PlaceObject || brush.mode == TerrainBrushMode::EraseObject) {
             result[brush.mode == TerrainBrushMode::PlaceObject ? "placed" : "erased"] = placed;
