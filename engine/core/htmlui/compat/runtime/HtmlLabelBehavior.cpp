@@ -67,7 +67,12 @@ void HtmlLabelElement::ProcessDefaultAction(Rml::Event& event){
     if (!control || control->Contains(event.GetTargetElement()) || forms::isDisabled(control))
         return;
     forwarding = true;
+    // a listener of either event may destroy the label or its control
+    const Rml::ObserverPtr<Rml::Element> self = GetObserverPtr();
+    const Rml::ObserverPtr<Rml::Element> watched = control->GetObserverPtr();
     control->Focus();
-    control->Click();
-    forwarding = false;
+    if (watched)
+        control->Click();
+    if (self)
+        forwarding = false;
 }

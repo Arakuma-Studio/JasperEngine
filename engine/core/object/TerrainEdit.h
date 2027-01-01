@@ -128,6 +128,7 @@ namespace jasperengine {
         void mark(terraincore::TexelRect rect, int width, int height);
         void clear();
         bool empty() const { return count == 0; }
+        size_t squares() const { return count; }
         // Rectangles of dirty squares, joined where they touch, unmarked: of at most `bytes` at
         // texelBytes a texel, and never fewer than one square
         std::vector<terraincore::TexelRect> take(size_t texelBytes, size_t bytes);

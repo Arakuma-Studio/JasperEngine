@@ -221,7 +221,7 @@ namespace jasperengine{
         void calculateUIAABB(UIComponent& ui);
 
         //Image
-        bool createImagePatches(ImageComponent& img, UIComponent& ui, RectTransformComponent& layout);
+        bool createImagePatches(Entity entity, ImageComponent& img, UIComponent& ui, RectTransformComponent& layout);
 
         // Text
         // outline/shadow shader parameters of an SDF text (UIComponent::textParams)
@@ -675,7 +675,7 @@ namespace jasperengine{
 
         // basic UIs
         bool createOrUpdatePolygon(PolygonComponent& polygon, UIComponent& ui, RectTransformComponent& layout);
-        bool createOrUpdateImage(ImageComponent& img, UIComponent& ui, RectTransformComponent& layout);
+        bool createOrUpdateImage(Entity entity, ImageComponent& img, UIComponent& ui, RectTransformComponent& layout);
         // the canvas scale or the outline/shadow asks for another atlas: flags its rebuild
         void checkTextAtlasOptions(TextComponent& text, UIComponent& ui);
         // a UI Text: its RectTransform's width and height are the box

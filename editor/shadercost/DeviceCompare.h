@@ -16,6 +16,7 @@
 
 #include "shadercost/DeviceTiming.h"
 #include "shadercost/ImageCompare.h"
+#include "shadercost/ShaderCostTier.h"
 #include "shadercost/ShaderVersions.h"
 
 #include "json.hpp"
@@ -99,6 +100,10 @@ namespace jasperengine::editor::shadercost {
         std::string input;             // a recording or input script, absolute or of the project; "": the game runs with no input
         uint32_t sceneId = 0;          // it starts in; 0: the recording's, else the build's start scene
     };
+    // The GPU and tier the phone of a request has, as the last game there logged them: the cycles of a comparison on it are
+    // of the variants it draws. nullopt when no game of the project told, or the last one ran on another phone.
+    std::optional<CostDevice> comparedPhone(const std::filesystem::path& internalDir, const std::string& device);
+
     struct DeviceComparePlan;
     // Everything a comparison reads of the project: refuses what cannot work before anything is measured. Main thread.
     std::shared_ptr<const DeviceComparePlan> planDeviceCompare(Project* project, const std::string& shader, ShaderType type, const DeviceCompareRequest& request,

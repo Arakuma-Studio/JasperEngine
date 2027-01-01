@@ -449,6 +449,8 @@ struct SplineSystem::BuildJob{
     std::vector<uint64_t> hashes;
     std::vector<uint8_t> rebuild;
     std::vector<ChunkMesh> meshes;
+    // each holds this job until it has run: a consumer removed, or a newer build, drops only the
+    // system's own reference
     std::vector<jobs::Task<void>> tasks;
 
     // Pieces: the layout's inputs (copies, so it may run on a worker), then the poses by path
@@ -1206,8 +1208,7 @@ void SplineSystem::scheduleExtrude(Entity entity, Resolve& resolve, const Spline
                 resolve.extrudeJob = job;
                 finishExtrude(entity, resolve);
             }else{
-                BuildJob* raw = job.get();
-                job->tasks.push_back(jobs::submit([raw](){ raw->buildOnWorld(); },
+                job->tasks.push_back(jobs::submit([job](){ job->buildOnWorld(); },
                                                   {jobs::Lane::Background, jobs::GateClass::Default, "spline-water-world"}));
                 resolve.extrudeJob = job;
             }
@@ -1271,8 +1272,7 @@ void SplineSystem::scheduleExtrude(Entity entity, Resolve& resolve, const Spline
             finishExtrude(entity, resolve);
         }else{
             for (size_t i = 0; i < count; i++){
-                BuildJob* raw = job.get();
-                job->tasks.push_back(jobs::submit([raw, i](){ raw->buildChunk(i); },
+                job->tasks.push_back(jobs::submit([job, i](){ job->buildChunk(i); },
                                                   {jobs::Lane::Background, jobs::GateClass::Default, "spline-water-chunk"}));
             }
             resolve.extrudeJob = job;
@@ -1447,10 +1447,9 @@ void SplineSystem::scheduleExtrude(Entity entity, Resolve& resolve, const Spline
         resolve.extrudeJob = job;
         finishExtrude(entity, resolve);
     }else{
-        BuildJob* raw = job.get();
         for (size_t i = 0; i < count; i++){
             if (!job->rebuild[i]) continue;
-            job->tasks.push_back(jobs::submit([raw, i](){ raw->buildChunk(i); },
+            job->tasks.push_back(jobs::submit([job, i](){ job->buildChunk(i); },
                                               {jobs::Lane::Background, jobs::GateClass::Default, "spline-strip-chunk"}));
         }
         resolve.extrudeJob = job;
@@ -1874,8 +1873,7 @@ void SplineSystem::scheduleInstantiate(Entity entity, Resolve& resolve, const Sp
         job->layoutPieces();
         applyPieces(entity, resolve, *job);
     }else{
-        BuildJob* raw = job.get();
-        job->tasks.push_back(jobs::submit([raw](){ raw->layoutPieces(); },
+        job->tasks.push_back(jobs::submit([job](){ job->layoutPieces(); },
                                           {jobs::Lane::Background, jobs::GateClass::Default, "spline-layout"}));
         resolve.piecesJob = job;
     }

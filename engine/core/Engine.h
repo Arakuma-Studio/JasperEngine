@@ -779,7 +779,8 @@ namespace jasperengine {
         // RGB565 / RGBA4 when a GL-family device samples none of a texture's formats
         static void setTextureLowMemoryFallback(bool enabled);
         static bool isTextureLowMemoryFallback();
-        // "BC7", "ASTC_6x6"...: the device samples it with filtering
+        // "BC7", "ASTC_6x6"...: the device samples it with filtering. Known once the view is loaded
+        // (false before, with a warning); while the view is lost, the last answer
         static bool isTextureFormatSupported(const std::string& format);
         // Project Settings > Texture per platform group (desktop, mobile, web): the generated
         // init applies the group this build runs on

@@ -8,6 +8,7 @@
 
 #include "Project.h"
 #include "TempDir.h"
+#include "device/DeviceSettings.h"
 #include "project/ProjectSettings.h"
 #include "shadercost/ShaderCompareChoices.h"
 #include "support/EditorTestSupport.h"
@@ -81,7 +82,7 @@ namespace {
             dir.write("game/shaders/Rock.frag", "void main() {}\n");
             project.setSkipProjectLock(true);
             ASSERT_TRUE(project.loadProject(dir.path() / "game", false));
-            service = std::make_unique<ShaderCostService>(std::make_unique<ListProvider>(tool), [](ShaderKey key, Project*) {
+            service = std::make_unique<ShaderCostService>(std::make_unique<ListProvider>(tool), [](ShaderKey key, Project*, const SpirvLoopReader&) {
                 ShaderData data;
                 for (ShaderStageType type : {ShaderStageType::VERTEX, ShaderStageType::FRAGMENT}) {
                     ShaderStage stage;
@@ -143,6 +144,19 @@ TEST_F(ShaderCostListTest, OneAnalysisHoweverManyFrames) {
     EXPECT_TRUE(list->running());
     EXPECT_EQ(list->state(), ShaderCostList::State::Ready);
     EXPECT_EQ(settled(), ShaderCostList::State::Ready);
+}
+
+// Another tier has other variants: the list asks for them again, and the ones measured are not measured twice
+TEST_F(ShaderCostListTest, AnotherTierIsAskedAgain) {
+    ASSERT_EQ(settled(), ShaderCostList::State::Ready);
+    const int runs = tool.runs;
+    DeviceSettings settings = project.settings().getDeviceSettings();
+    settings.forcedTier[static_cast<size_t>(DevicePlatformGroup::Mobile)] = DeviceTier::High;
+    project.settings().setDeviceSettings(settings);
+    list->update(&project, query, revision);
+    EXPECT_TRUE(list->running());
+    EXPECT_EQ(settled(), ShaderCostList::State::Ready);
+    EXPECT_EQ(tool.runs, runs) << "mesh:Uv1 is the same shader on every tier";
 }
 
 // R19: another GPU is measured too, and the project's own list stays as it is
@@ -223,12 +237,14 @@ TEST(ShaderCostAgentPrompt, NamesTheShaderAndItsNumbers) {
     item.users = "Cliff and 3 more";
     item.cycles = 12.5;
     item.limitedBy = "texture samples";
-    item.share = 0.42;
+    item.shareSaid = "at most 42% of the frame's shading";
+    item.atMost = true;
+    item.bound = "The cycles are a maximum: a loop ends at a uniform and is counted at 64 turns.";
     FrameCost frame;
     frame.gpu = "Mali-G57";
     const std::string prompt = agentPrompt(item, frame, "Level");
-    for (const char* part : {"shaders/Rock", "analyze_shader", "licence", "in the scene Level", "12.50 cycles per pixel on Mali-G57", "42% of the frame's shading",
-                             "Cliff and 3 more", "Its file is shaders/Rock.frag"})
+    for (const char* part : {"shaders/Rock", "analyze_shader", "licence", "in the scene Level", "at most 12.50 cycles per pixel on Mali-G57", "at most 42% of the frame's shading",
+                             "counted at 64 turns.", "Cliff and 3 more", "Its file is shaders/Rock.frag"})
         EXPECT_NE(prompt.find(part), std::string::npos) << part << " in: " << prompt;
     EXPECT_EQ(prompt.find("of the screen"), std::string::npos) << "a number nobody has is left out";
 }

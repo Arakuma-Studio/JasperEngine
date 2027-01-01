@@ -148,6 +148,7 @@ for a given seed and frame-rate independent.
   `name`: the effect's triggers and Trigger sub-emitters of that name.
 - An action whose Target is the system plays it in an Animation. An effect with Loop off plays once
   there, and once in each turn of a looping Animation; the living particles of the turn before stay.
+  It plays again when the Animation runs backwards past its start and then forwards.
   An Analytic effect starts again only after its last particle has died, so it can skip a turn that is
   shorter than the effect.
 - `get_particle_stats` reports particle_count (sub-emitter children included), time, ticks, the world budget, simulate/render µs,

@@ -610,6 +610,8 @@ namespace jasperengine::editor{
         // endGameViewPass() hands the scene back to the editor camera, and the next
         // editor draw needs activate() again.
         void beginGameViewPass(Entity cameraEntity, Framebuffer* target);
+        // the scene draws with none of its Scene view's display until the next update()
+        static void drawAsTheGame(Scene* gameScene);
         // the Scene view's frame draws without the scene's post-processing (update)
         bool viewDisablesPostProcessing = false;
         void endGameViewPass();

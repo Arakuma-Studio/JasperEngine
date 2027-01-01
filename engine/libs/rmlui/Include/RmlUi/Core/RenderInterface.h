@@ -7,6 +7,8 @@
 
 namespace Rml {
 
+class ElementDocument;
+
 enum class ClipMaskOperation {
 	Set,        // Set the clip mask to the area of the rendered geometry, clearing any existing clip mask.
 	SetInverse, // Set the clip mask to the area *outside* the rendered geometry, clearing any existing clip mask.
@@ -197,6 +199,11 @@ public:
 	/// multiplication with the transform.
 	/// @note The transform applies to all functions that render with a geometry handle, and only those.
 	virtual void SetTransform(const Matrix4f* transform);
+
+	/// Fork (UB-1): called around the drawing of each document, its effects and layers included. Not called for a document
+	/// that draws nothing.
+	virtual void BeginDocument(ElementDocument* document);
+	virtual void EndDocument(ElementDocument* document);
 
 	/// Called by RmlUi when it wants to push a new layer onto the render stack, setting it as the new render target.
 	/// @return An application-specified handle representing the new layer. The value 'zero' is reserved for the initial base layer.

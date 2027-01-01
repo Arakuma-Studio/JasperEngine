@@ -152,6 +152,47 @@ TEST_F(AnimeTextTest, LinesOnlyDoNotExposeHelperWords){
     EXPECT_TRUE(label.querySelectorAll("[data-word]").empty());
 }
 
+// (the splitter went on with the freed target: use after free, seen by ASan)
+TEST_F(AnimeTextTest, AListenerDestroysTheTargetOfARefresh){
+    for (const char* event : {"mouseout", "transitionrun"}){
+        for (bool lines : {false, true}){
+            SCOPED_TRACE(std::string(event) + (lines ? " lines" : ""));
+            ASSERT_TRUE(document->load("p1/anime.rml"));
+            updateDocuments(fixture->getScene());
+            label = document->getElementById("label");
+            UIElement parent = label.getParentElement();
+            label.setInnerHTML("Hola mundo");
+            auto splitter = split(AnimParam::object({{"chars", true}, {"lines", lines}}));
+            ASSERT_TRUE(splitter->isReady());
+            updateDocuments(fixture->getScene());
+            int calls = 0;
+            auto rebuild = [&](UIEvent&){
+                if (++calls == 1) parent.setInnerHTML("<p id='new'>new</p>");
+            };
+            if (std::string(event) == "mouseout"){
+                // the hovered character goes with the split it belongs to
+                UIElement character = splitter->getChars()[0];
+                const UIRect rect = character.getBoundingClientRect();
+                rmlContext(fixture->getScene())->ProcessMouseMove((int)(rect.left + rect.right) / 2, (int)(rect.top + rect.bottom) / 2, 0);
+                ASSERT_TRUE(character.isPseudoClassSet("hover"));
+                character.addEventListener(event, rebuild);
+            }else{
+                // the refresh updates the document
+                label.setStyle("transition", "opacity 1s linear");
+                updateDocuments(fixture->getScene());
+                label.addEventListener(event, rebuild);
+                label.setStyle("opacity", "0.5");
+            }
+            splitter->refresh();
+            EXPECT_EQ(calls, 1);
+            EXPECT_FALSE(splitter->isReady());
+            EXPECT_TRUE(splitter->getChars().empty());
+            EXPECT_TRUE(document->getElementById("new").isValid());
+            updateDocuments(fixture->getScene());
+        }
+    }
+}
+
 TEST_F(AnimeTextTest, CharacterOnlyRefreshKeepsTargetsAndRunningAnimations){
     label.setTextContent("niño");
     auto splitter = split(AnimParam::object({{"chars", true}, {"accessible", false}}));

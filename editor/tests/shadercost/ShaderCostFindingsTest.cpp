@@ -32,6 +32,7 @@ namespace {
         ShaderStageCost cost;
         CostError error;
         EXPECT_TRUE(readMaliocResult(result, stage, "Mali-G57", cost, error)) << name << ": " << error.message;
+        cost.loops.emplace();
         return cost;
     }
 
@@ -48,6 +49,7 @@ namespace {
     ShaderStageCost limitedBy(const std::string& unit, double cycles) {
         ShaderStageCost cost;
         cost.gpu = "Mali-G57";
+        cost.loops.emplace();   // read, and there are none
         HardwareUnit hardware;
         hardware.id = unit;
         hardware.label = unit;
@@ -114,6 +116,56 @@ TEST(ShaderCostFindings, OnlyWhereItHelps) {
     ShaderStageCost arithmetic = limitedBy("arith_fma", 3.0);
     setStatistic(arithmetic, kFp16Share, 50.0);
     EXPECT_EQ(codes(arithmetic), std::vector<std::string>{"limited_by_arithmetic"}) << "half of it already is";
+}
+
+TEST(ShaderCostFindings, LoopsCountedAtTheirMaximum) {
+    using Loops = std::vector<ShaderLoop>;
+    const std::string uniform = "The cycles are a maximum: a loop ends at a uniform and is counted at ";
+    const std::string unknown = "What ends one of its loops is unknown, so the real cost may be lower than the cycles.";
+    struct LoopsCase {
+        const char* name;
+        std::optional<Loops> loops;
+        std::vector<std::string> codes;
+        CostBound bound;
+        std::string text;
+    };
+    const LoopsCase cases[] = {
+        {"constant and the pixel's own", Loops{{LoopCount::Constant, 8}, {LoopCount::Pixel, 13}}, {}, CostBound::None, ""},
+        {"uniform", Loops{{LoopCount::Uniform, 8}}, {"counted_at_maximum"}, CostBound::AtMost, uniform + "8 turns."},
+        {"several", Loops{{LoopCount::Uniform, 4}, {LoopCount::Constant, 3}, {LoopCount::Uniform, 64}}, {"counted_at_maximum"}, CostBound::AtMost,
+         "The cycles are a maximum: 2 loops end at a uniform and are counted at 64 and 4 turns."},
+        {"the lights of a tile", Loops{{LoopCount::PixelCount, 32}}, {"counted_at_maximum"}, CostBound::AtMost,
+         "The cycles are a maximum: a loop ends at a count that each pixel reads (such as the lights of its tile) and is counted at 32 turns."},
+        {"unknown", Loops{{LoopCount::Unknown, {}}}, {"loop_count_unknown"}, CostBound::Unknown, unknown},
+        {"an unknown hides no uniform", Loops{{LoopCount::Unknown, {}}, {LoopCount::Uniform, 8}}, {"counted_at_maximum", "loop_count_unknown"}, CostBound::AtMost,
+         uniform + "8 turns. " + unknown},
+        {"nobody read them", std::nullopt, {"loop_count_unknown"}, CostBound::Unknown, "Its loops are unknown, so the real cost may be lower than the cycles."},
+    };
+    for (const LoopsCase& c : cases) {
+        ShaderStageCost cost = limitedBy("texture", 9.0);
+        cost.loops = c.loops;
+        std::vector<std::string> expected = c.codes;
+        expected.insert(expected.begin(), "limited_by_texture");   // what to fix stays first
+        EXPECT_EQ(codes(cost), expected) << c.name;
+        EXPECT_EQ(boundText(costFindings(cost)), c.text) << c.name;
+        EXPECT_EQ(costBound(cost), c.bound) << c.name;
+        EXPECT_EQ(costText(cost), std::string(c.bound == CostBound::AtMost ? "at most " : "") + "9.00 cycles, limited by texture") << c.name;
+        EXPECT_NE(costNext({"mesh:Ult", "", "{\"entity\":3}", &cost}).find("Take fewer texture samples"), std::string::npos) << c.name;
+    }
+
+    // the advice differs by who decides
+    ShaderStageCost tiled = limitedBy("texture", 9.0), scene = tiled;
+    tiled.loops = Loops{{LoopCount::PixelCount, 32}};
+    scene.loops = Loops{{LoopCount::Uniform, 32}};
+    EXPECT_NE(costFindings(tiled).back().change, costFindings(scene).back().change);
+
+    // all the code is no maximum of a path
+    scene.programs.front().units.front().longest.reset();
+    EXPECT_EQ(codes(scene), (std::vector<std::string>{"limited_by_texture", "longest_path_unknown", "counted_at_maximum"}));
+    EXPECT_EQ(costBound(scene), CostBound::Unknown);
+    EXPECT_EQ(boundText(costFindings(scene)), "The cycles do not say how many turns it takes: a loop ends at a uniform, at most 32 turns.");
+    scene.loops = Loops{{LoopCount::Uniform, {}}};
+    EXPECT_EQ(boundText(costFindings(scene)), "The cycles do not say how many turns it takes: a loop ends at a uniform.");
 }
 
 TEST(ShaderCostFindings, Next) {

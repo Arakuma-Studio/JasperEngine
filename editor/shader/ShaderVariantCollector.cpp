@@ -2086,6 +2086,13 @@ void editor::ShaderVariantCollector::collectScene(Scene* scene, const ShaderVari
     addDirectionalOnlyTwins(keys);
 }
 
+void editor::ShaderVariantCollector::collectScenePasses(Scene* scene, std::set<ShaderKey>& keys){
+    ShaderVariantContent nothing;
+    nothing.registry = scene;
+    addSSAOKeys(*scene, keys);
+    collectSceneUnderTier(scene, nothing, {}, keys, {}, false, {}, false, false, false, PbrTier::FULL, terraincore::TERRAIN_ALL_TIERS, false, false, {});
+}
+
 void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const ShaderVariantContent& sceneContent,
                                                            const std::vector<ShaderVariantContent>& prefabContents,
                                                            std::set<ShaderKey>& keys, const fs::path& projectRoot,

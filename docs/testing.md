@@ -959,7 +959,8 @@ shared `main()` (`TestMain.cpp`) that initialises the engine without a GPU:
   false and the counts stay 0). `AllocationCountScope` counts the whole process,
   `ThreadAllocationCount` only the calling thread: a zero-allocation test counts the threads its
   work runs on, since others may allocate meanwhile (the logger's drain thread, the workers, the scan of
-  the compiled-shader cache that an earlier GPU test started); `perfSlack()` is the factor wall-clock budgets are
+  the compiled-shader cache that an earlier GPU test started); one that compares the allocations of drawn
+  frames calls `GpuEnvironment::drawRecorderTurn()` before its first count; `perfSlack()` is the factor wall-clock budgets are
   enforced with: `JASPER_TEST_PERF_SLACK`, unset (0) by default and under a sanitizer, where the
   budgets are only printed. `*Bench` suites (`LoggerBench`, `SchedulerBench`, `SignalBench`, S10's
   `ShadowBench`, S03's `AtomicFileBench` Document write), `SchedulerTest.Process10kUnder2ms`, `JobsPriority.BackgroundProgressGuarantee`'s latency and S12's `AtmosphereNoise` bake budgets check
@@ -2096,7 +2097,8 @@ it; the next run's `changes` reads it.
   is never read as a build error: a passing test that prints an expected `error: ...` is no failure.
 - **A failed MCP test**: the last 256 KiB of its editor's `editor.log` and `editor.stderr.log` go to
   `mcp-failed-logs/<test>/` of `test-results-mcp-<k>` (`editor-log.txt`, `editor-stderr.txt`, and
-  `test.txt` naming the test; `JASPER_MCP_LOG_DIR`, `save_failed_logs`), with the `*_diff.png` and
+  `test.txt` naming the test; `JASPER_MCP_LOG_DIR`, `save_failed_logs`), with the output of the last two
+  players `run_build` started (`run-<n>-log.txt`) and the `*_diff.png` and
   `*_actual.png` the test wrote to its scratch directory when an image comparison failed, saved when the test fails on the
   file's editor or as the test's own editor closes; at most 16 MiB a shard. A passing test keeps nothing.
   The comment names them under the failure. Its excerpt leaves out the lines the audio backends print on a

@@ -18,6 +18,9 @@ namespace jasperengine{
         // (S40 R20), a one-shot sprite animation and a one-shot particle system start once per pass,
         // never again to hold a last value
         uint32_t startedPass = 0;
+        // runtime: the animation ran backwards past its start: it starts again when the animation reaches
+        // it forwards, unless it still runs by then
+        bool rewound = false;
     };
 
     struct JASPERENGINE_API AnimationComponent{
@@ -44,6 +47,10 @@ namespace jasperengine{
         uint32_t pass = 0;
         // runtime: the time of the last update; a smaller one was set back by a script
         float lastTime = 0.0f;
+        // runtime: it ran backwards since it last ran forwards
+        bool rewound = false;
+        // runtime: the time the animation it is nested in turned forwards at, in its own time; -1: none
+        float turnedAt = -1.0f;
     };
 
     
