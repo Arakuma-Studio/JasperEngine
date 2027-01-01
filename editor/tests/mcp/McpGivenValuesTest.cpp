@@ -25,6 +25,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -196,15 +197,63 @@ TEST_F(McpGivenValuesTest, AValueTheDecodeWouldDropIsAnError) {
     }
 }
 
+// What does not come back as it was read, and why. Each is an error or more than the value, never a loss
+struct NotAsRead {
+    const char* property;   // "component.name", every index as []
+    const char* what;       // in what the test reports
+};
+const NotAsRead NOT_AS_READ[] = {
+    // by intent the value brings what it needs along
+    {"linerenderer.positions", "to \"mode: polyline\""},
+    {"recttransform.anchorPointLeft", "to \"usingAnchors: true\""},
+    {"recttransform.anchorPointTop", "to \"usingAnchors: true\""},
+    {"recttransform.anchorPointRight", "to \"usingAnchors: true\""},
+    {"recttransform.anchorPointBottom", "to \"usingAnchors: true\""},
+    {"recttransform.anchorOffsetLeft", "to \"usingAnchors: true\""},
+    {"recttransform.anchorOffsetTop", "to \"usingAnchors: true\""},
+    {"recttransform.anchorOffsetRight", "to \"usingAnchors: true\""},
+    {"recttransform.anchorOffsetBottom", "to \"usingAnchors: true\""},
+    // another tool sets it, and the error names the tool
+    {"lattice.resolutionX", "edit_lattice"},
+    {"lattice.resolutionY", "edit_lattice"},
+    {"lattice.resolutionZ", "edit_lattice"},
+    // read, and refused when it is set
+    {"camera.type", "is not one of"},
+    {"script.scripts", "Unknown property"},
+    {"texteffect.layers[].gradient", "Unknown property"},
+    {"voxelvolume.materialSlots", "Unknown property"},   // only while it is empty
+    {"model.removedParts", "is a list"},                 // only while it is empty
+    // an empty one reads as null, and the scene keeps the key with it
+    {"tilemaplayer.bakedTiles", "to \"bakedTiles: ~\""},
+    {"tilemaplayer.chunks", "to \"chunks: ~\""},
+    {"tilemaplayer.valueTable", "to \"valueTable: ~\""},
+};
+
 // What get_entity returns is taken back: every property of every component, its lists filled, by the
 // component's encoding (detail "yaml") and as its custom properties read (detail "values")
 TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
     const Entity other = make(ComponentType::Transform);
+    // the lists get what their checks ask for: a name of its own for each element, a GameObject that is
+    // there, an effect's type, and maps clamped as the terrain clamps them
+    int names = 0;
+    void* root = nullptr;
+    const auto image = [] {
+        Texture texture("textures/old.png");
+        texture.setWrapU(TextureWrap::CLAMP_TO_EDGE);
+        texture.setWrapV(TextureWrap::CLAMP_TO_EDGE);
+        return texture;
+    };
     const std::function<void(const reflect::StructDesc&, void*)> fill = [&](const reflect::StructDesc& desc, void* owner) {
         for (const reflect::FieldDesc& field : desc.fields) {
             if (!reflect::isSaved(field) || (field.flags & reflect::Derived)) continue;
             void* value = field.ref(owner);
-            if (field.kind == reflect::Kind::Texture) static_cast<Texture*>(value)->setPath("textures/old.png");
+            if (field.kind == reflect::Kind::Texture) *static_cast<Texture*>(value) = image();
+            if (field.kind == reflect::Kind::Entity && owner != root) *static_cast<Entity*>(value) = other;
+            if (field.kind == reflect::Kind::String && owner != root) {
+                std::string& text = *static_cast<std::string*>(value);
+                if (std::string(field.name) == "name") text = "part " + std::to_string(++names);
+                if (std::string(field.name) == "type") text = "lowpass";
+            }
             if (field.kind == reflect::Kind::Struct && field.structDesc) fill(*field.structDesc, value);
             if (field.kind != reflect::Kind::Array || !field.arrayOps || !field.elementOps) continue;
             if (field.arrayOps->size(value) < 2) field.arrayOps->resize(value, 2);
@@ -215,7 +264,8 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
             for (size_t i = 0; i < 2 && i < field.arrayOps->size(value); i++) {
                 void* element = field.arrayOps->at(value, i);
                 if (field.elementOps->kind == reflect::Kind::Entity) *static_cast<Entity*>(element) = other;
-                if (field.elementOps->kind == reflect::Kind::Texture) *static_cast<Texture*>(element) = Texture("textures/old.png");
+                if (field.elementOps->kind == reflect::Kind::Texture) *static_cast<Texture*>(element) = image();
+                if (field.elementOps->kind == reflect::Kind::String) *static_cast<std::string*>(element) = "part " + std::to_string(++names);
                 if (field.elementOps->kind == reflect::Kind::Struct && field.structDesc) fill(*field.structDesc, element);
             }
         }
@@ -231,18 +281,25 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
         } while (old == now && (was || is));
         return "changed \"" + old + "\" to \"" + now + "\"";
     };
+    const auto withoutIndices = [](std::string name) {
+        for (size_t open = name.find('['); open != std::string::npos; open = name.find('[', open + 1)) name.erase(open + 1, name.find(']', open) - open - 1);
+        return name;
+    };
     size_t taken = 0, lists = 0;
+    std::set<std::string> met, nothingToRead;
     std::vector<std::string> odd;
     for (const reflect::ComponentDesc* desc : reflect::all()) {
         for (const bool filled : {false, true}) {
             SCOPED_TRACE(std::string(desc->key) + (filled ? ", filled" : ""));
-            const size_t takenBefore = taken;
             const Entity entity = make(desc->type);
             if (!desc->find(scene->scene, entity)) {
                 odd.push_back(std::string(desc->key) + ": was not added");
                 continue;
             }
-            if (filled) fill(desc->body, desc->find(scene->scene, entity));
+            if (filled) {
+                root = desc->find(scene->scene, entity);
+                fill(desc->body, root);
+            }
             std::vector<std::pair<std::string, Json>> properties;
             for (const auto& item : encoded(entity, desc->type)) properties.emplace_back(item.first.Scalar(), McpValues::yamlToJson(item.second));
             McpValues::ReadContext context;
@@ -253,6 +310,7 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
             for (const auto& [name, property] : Catalog::findEntityProperties(scene->scene, entity, desc->type)) {
                 if (property.type == PropertyType::Custom) properties.emplace_back(name, McpValues::readProperty(context, name, property));
             }
+            if (properties.empty()) nothingToRead.insert(desc->key);
             for (const auto& [name, value] : properties) {
                 const std::string before = text(entity, desc->type);
                 std::unique_ptr<MultiPropertyCmd> done;
@@ -268,10 +326,15 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
                     lists += filled && value.is_array() && !value.empty();
                     continue;
                 }
-                odd.push_back(std::string(desc->key) + "." + name + (filled ? " (filled)" : "") + ": " + (error.empty() ? firstChange(before, after) : error.substr(0, 200)));
+const std::string why = error.empty() ? firstChange(before, after) : error;
+                const NotAsRead* known = nullptr;
+                for (const NotAsRead& entry : NOT_AS_READ) {
+                    if (entry.property == withoutIndices(std::string(desc->key) + "." + name) && why.find(entry.what) != std::string::npos) known = &entry;
+                }
+                if (known) met.insert(known->property);
+                else odd.push_back(std::string(desc->key) + "." + name + (filled ? " (filled)" : "") + ": " + why.substr(0, 200));
                 if (done) done->undo();
             }
-            EXPECT_GT(taken, takenBefore) << "nothing of it was set again";
         }
     }
     // by intent a camera given a target looks at it, also when it is the target it had
@@ -284,7 +347,12 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
     std::string all;
     for (const std::string& line : odd) all += "\n  " + line;
     EXPECT_EQ(all, "");
-    EXPECT_GE(lists, 1u);
+    for (const NotAsRead& entry : NOT_AS_READ) EXPECT_TRUE(met.count(entry.property)) << entry.property << " comes back now: take it off the table";
+    // these write nothing at their defaults
+    EXPECT_EQ(nothingToRead, (std::set<std::string>{"audiosnapshot", "safearea", "terrainworld", "vertexcolors"}));
+    // (2344 and 258 when this was written)
+    EXPECT_GE(taken, 2300u);
+    EXPECT_GE(lists, 250u);
     std::cout << "set again: " << taken << ", filled lists: " << lists << ", odd: " << odd.size() << std::endl;
 }
 
