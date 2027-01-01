@@ -12,6 +12,7 @@
 #include "shadercost/ShaderCoverage.h"
 #include "shadercost/ShaderCostService.h"
 #include "shadercost/ShaderCostTargets.h"
+#include "shadercost/ShaderCostTier.h"
 #include "shadercost/ShaderFrameCost.h"
 #include "shadercost/ShaderVersions.h"
 #include "shadercost/TargetGpu.h"
@@ -89,6 +90,7 @@ namespace jasperengine::editor::shadercost {
         ShaderCostQuery query;
         std::vector<TargetGpu> gpus;
         std::string tool;
+        CostTier tier;
         uint32_t revision = 0;
         bool stale = true;
         State current = State::Running;

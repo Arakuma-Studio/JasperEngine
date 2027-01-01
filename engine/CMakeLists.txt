@@ -2648,6 +2648,9 @@ if(JASPERENGINE_TESTS)
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_TEST_CLOCKS)
     set_property(SOURCE core/pool/AnimationClipPool.cpp core/animation/ModelSubClips.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_ANIM_TEST_HOOKS)
+    # the editor's QualityTargetScope (device/QualityResolver.h)
+    set_property(SOURCE core/device/Device.cpp core/device/QualityResolver.cpp
+        APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_QUALITY_TARGET)
     # the editor's Draw Modes (render/ViewDrawMode.h), which the GPU suites draw: on the sources that
     # draw them and the compiler that builds the material channel modes' variant (the headers
     # declare the same whatever the define)

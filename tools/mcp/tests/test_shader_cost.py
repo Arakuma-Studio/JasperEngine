@@ -189,6 +189,56 @@ async def test_by_entity_and_scene(ed: Editor):
     ed.check(edited["cycles"] > flat["cycles"], f"the file as it is now: {edited['cycles']} after {flat['cycles']}")
 
 
+async def test_the_variants_are_the_phones(ed: Editor):
+    """A stopped scene has the variants Play draws on a device of the first GPU's tier, not this computer's."""
+    scene = (await ed.call("create_scene", name="Tiers", type="3D"))["scene"]["id"]
+    made = {}
+    for kind, name, position, values in (
+            ("cube", "Block", [0, 0, 0], {}), ("sphere", "Ball", [2, 0, 0], {}), ("plane", "Ground", [0, -1, 0], {}),
+            ("directional_light", "Sun", [0, 5, 0], {"light": {"shadows": True, "contactShadows": True}}),
+            ("point_light", "Lamp", [1, 2, 1], {"light": {"range": 10}}),
+            ("fog", "Fog", None, {"fog": {"type": "height", "volumetric": True}}),
+            ("camera", "Main Camera", [0, 2, 8], {"camera": {"target": [0, 0, 0]}})):
+        where = {"position": position} if position else {}
+        made[name] = (await ed.call("create_entity", scene=scene, type=kind, name=name, select=False, values=values, **where))["entity_id"]
+    await ed.call("set_main_camera", scene=scene, entity="Main Camera")
+    await ed.call("set_scene_settings", scene=scene, settings={"ssao_enabled": True, "post_processing.bloom_enabled": True, "post_processing.vignette_enabled": True})
+    await ed.call("set_project_settings", values={"quality.device_preset": "recommended"})
+
+    def variants(data: dict) -> dict:
+        return {row["variant"]: row for row in data["shaders"]}
+    tiers = {"low": "Mali-G57", "medium": "Mali-G615", "high": "Immortalis-G925"}
+    stopped = {}
+    for tier, gpu in tiers.items():
+        data = await ed.call("analyze_shader", scene=scene, gpus=[gpu], limit=100)
+        ed.check("frame_error" not in data, f"{tier}: the frame was counted: {data.get('frame_error')}")
+        ed.check_eq((data["device_tier"], data["device_tier_source"]), (tier, "gpu"), gpu)
+        stopped[tier] = variants(data)
+        lit = [row for row in data["shaders"] if any(user["id"] == made["Block"] for user in row.get("used_by", []))]
+        ed.check(len(lit) == 1 and lit[0]["screen_percent"] > 0, f"{tier}: this computer's pixels are the phone's variant's: {lit}")
+        if tier == "low":
+            ed.check("ssao" in data.get("passes_not_drawn", []) and data.get("render_scale") == 0.5, f"what a Low device does without: {data}")
+    ed.check(set(stopped["low"]) != set(stopped["medium"]), "a Low device has other variants")
+
+    reply = await ed.call_raw("analyze_shader", {"scene": scene, "limit": 1})
+    for part in (f"1 of {len(stopped['low'])} shader(s)", "as an Android Low device draws it (Mali-G57)", "does not draw them: ", "Not shown: ", "Raise limit"):
+        ed.check_in(part, reply.text, "the text")
+
+    await ed.call("set_device_simulation", tier="low", platform="android")
+    await ed.call("play", action="start", scene=scene)
+    try:
+        for tier in tiers:
+            await ed.call("set_device_simulation", tier=tier, platform="android")
+            await ed.call("wait", frames=30)
+            data = await ed.call("analyze_shader", scene=scene, gpus=["Mali-G57"], limit=100)
+            ed.check("frame_error" not in data, f"{tier}: Play's frame was counted: {data.get('frame_error')}")
+            ed.check_eq((data["device_tier"], data["device_tier_source"]), (tier, "simulated"), "the simulated tier wins")
+            ed.check_eq(sorted(variants(data)), sorted(stopped[tier]), f"{tier}: what Play draws is what the stopped scene was measured with")
+    finally:
+        await ed.call("play", action="stop")
+        await ed.call("set_device_simulation", tier="auto", platform="auto")
+
+
 async def written(ed: Editor, name: str, content: str):
     return await ed.call("write_file", path=f"shaders/{name}.frag", content=content, timeout=300)
 

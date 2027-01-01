@@ -337,6 +337,10 @@ A shader's cost on phones is measured with `analyze_shader` (tool group `profili
 per pixel on the project's Mali GPUs, from Arm's Mali Offline Compiler. Cycles are estimates, not
 milliseconds: say so when you report them.
 
+The variants are the ones a phone with the main GPU draws, by its `device_tier`: the first of `gpus`
+when you give it, or the tier Play simulates. The other GPUs are measured on the same variants.
+A stopped scene lists its own GameObjects; what scripts create and child scenes that are not open are listed in Play.
+
 1. **Rank.** `analyze_shader` with a `scene` (or no arguments: the selected one) lists every shader of
    the Game camera's frame by `frame_share_percent`: the pixels it shades times its cycles. Start
    with the first: a cheap shader over the whole screen can weigh more than an expensive one on a small
@@ -356,7 +360,8 @@ milliseconds: say so when you report them.
 
 **On a phone.** When an Android phone is connected, or the user asks for proof, add `device: "auto"` to the
 comparison, with `input_script` (a recording that shows the shader) and a Development Build of the project on it
-(`build_project` with `run_device`). It runs both versions there and answers two things apart:
+(`build_project` with `run_device`). The cycles are then of the variants that phone draws; the reason
+`cycles_of_another_phone` means they are not: compare again. It runs both versions there and answers two things apart:
 
 - `device.gpu_time`: report `before_ms`, `after_ms` and `noise_ms` as they are. `no_measurable_difference` is
   not a gain, even when the cycles fell; `measured: false` means no time was measured at all.

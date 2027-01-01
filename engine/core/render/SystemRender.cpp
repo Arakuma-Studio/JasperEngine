@@ -404,6 +404,10 @@ void SystemRender::shutdown(){
     SokolSystem::shutdown();
 }
 
+void SystemRender::setProcessEnding(){
+    SokolAsyncCreate::setProcessEnding();
+}
+
 namespace{
     struct FrameStatsRequest{
         uint64_t frame;

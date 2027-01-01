@@ -26,7 +26,7 @@
 #include "command/type/PropertyCmd.h"
 #include "component/FluidSimulationComponent.h"
 #include "component/ImageComponent.h"
-#include "component/MeshComponent.h"
+#include "tilemap/TilemapMeshAccess.h"
 #include "external/IconsFontAwesome6.h"
 #include "fluid/FluidPresets.h"
 #include "fluid/FluidSimulator.h"
@@ -227,7 +227,7 @@ void editor::InspectorWindow::drawFluidStatus(SceneProject* sceneProject, const 
             ImGui::TextColored(Theme::Colors::ErrorText, ICON_FA_CIRCLE_EXCLAMATION " %s%s", who.c_str(),
                                fluid->simulator->getError().c_str());
         }
-        if (fluid->output == FluidOutput::MATERIAL && !scene->findComponent<MeshComponent>(entity) &&
+        if (fluid->output == FluidOutput::MATERIAL && !tilemapmesh::hasMesh(scene, entity) &&
             !scene->findComponent<ImageComponent>(entity)) {
             ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Output Material draws on this "
                                "GameObject's Sprite, Image or Mesh: it has none.");
