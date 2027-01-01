@@ -5,6 +5,7 @@
 #define SHADERDATA_H
 
 #include <string>
+#include <string_view>
 #include <vector>
 #include <cstdint>
 #include "render/Render.h"
@@ -119,7 +120,7 @@ namespace jasperengine {
         // enum (user post-process passes). Missing names give -1.
         int getUniformBlockIndexByName(const std::string& name);
         int getAttrIndexByName(const std::string& name);
-        std::pair<int, int> getTextureIndexByName(const std::string& name);
+        std::pair<int, int> getTextureIndexByName(std::string_view name);
 
         // block members, to build its byte blob by name
         const std::vector<ShaderUniform>* getUniformBlockMembers(const std::string& name, unsigned int& sizeBytes);
