@@ -75,9 +75,9 @@ namespace {
     // draw-perf's directional-only Lit ('Dlo'), bit 45, S41's Pixel Snap ('Pxs'), bits 46-48,
     // S52's pixel-art batching inputs ('Sfx', 'Sfr', 'Spv'), bits 49-51, T5's foliage ('Cin', 'Wnd',
     // 'Dth'), bit 52, T3's terrain holes ('Thl'), bit 53, T4's Terrain World ('Twd'), bit 54, S50's
-    // tile frame clamp ('Tcl'), bit 55, S78's Light Steps ('Lst'), bits 56-59, V1's Vertex Color
-    // Draw Mode view ('Vcv', 'Vcs', 'Vk1', 'Vk2'), bits 60-62, S105's baked lighting field and
-    // light patterns ('Bk1', 'Bk2', 'Lpt'), and bit 63, the material channel Draw Modes' view ('Mcv')
+    // tile frame clamp ('Tcl'), bit 55, S78's Light Steps ('Lst'), bits 56-59, the editor's
+    // views by number ('Vw1', 'Vw2', 'Vw4', 'Vw8'), bits 60-62, S105's baked lighting field and
+    // light patterns ('Bk1', 'Bk2', 'Lpt'), and bit 63, the Low shadow tier ('Lim')
     const uint64_t meshValidMask = 0xFFFFFFFFFFFFFFFFULL;
     // every MESH bit but 5: the valid mask before Stochastic Tiling
     const uint64_t meshMaskWithoutBit5 = 0xFFFFFFDFULL;
@@ -208,16 +208,18 @@ TEST(ShaderKey, SpecsTakeSixtyFourBitMasks) {
 // ---- (b) normalization
 
 TEST(ShaderKeyNormalize, StripsUnnamedBitsKeepsTheRest) {
-    // MESH: every bit is named since 'Mcv' took 63, so nothing goes; bit 5 (Stochastic Tiling)
+    // MESH: every bit is named since bit 63 has a name, so nothing goes; bit 5 (Stochastic Tiling)
     // stays: a stale 'Pcf' of an old file is cleared where files are read (Stream), not here
     EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, ~0ULL)),
               ShaderPool::getShaderKey(ShaderType::MESH, meshValidMask));
-    EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(5) | shaderPropertyBit(63) | 0x41)),
-              ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(5) | shaderPropertyBit(63) | 0x41));
+    EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(5) | shaderPropertyBit(63) | 0x51)),
+              ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(5) | shaderPropertyBit(63) | 0x51));
     // DEPTH: a bit past its last name goes
     EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::DEPTH, shaderPropertyBit(63) | 0x1)),
               ShaderPool::getShaderKey(ShaderType::DEPTH, 0x1));
-    // the high shadow filters ('Shq', S10) only with shadows ('Shw', bit 4)
+    // the shadow tiers' bits, High ('Shq', S10) and Low ('Lim'), only with shadows ('Shw', bit 4)
+    EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, ShaderPool::getShadowsLowProperty() | 0x41)),
+              ShaderPool::getShaderKey(ShaderType::MESH, 0x41));
     const uint64_t shq = ShaderPool::getShadowsHQProperty();
     EXPECT_EQ(ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, shq | 0x41)),
               ShaderPool::getShaderKey(ShaderType::MESH, 0x41));
@@ -423,8 +425,10 @@ TEST(ShaderKeyNames, ExistingVariantsKeepTheirNames) {
         {ShaderType::MESH, (1u << 3) | (1u << 28) | (1u << 29), "mesh_PucVtlLc4"},
         {ShaderType::MESH, (1u << 3) | (1u << 30), "mesh_PucL16"},
         {ShaderType::MESH, meshMaskWithoutBit5, "mesh_UltUv1Uv2PucShwNorNmpTanVc3Vc4TxrFogSkiMtaMnrMtgTerIstIblMirSaoL2dS2dAmsAopIfdTpbVtlLc4L16Pcl"},
-        // bit 63, the last: the editor's material channel view (scene-rendering-controls D8)
-        {ShaderType::MESH, 0x41 | shaderPropertyBit(63), "mesh_UltNorMcv"},
+        // bit 63, the last: the Low shadow tier's own variant
+        {ShaderType::MESH, 0x51 | shaderPropertyBit(63), "mesh_UltShwNorLim"},
+        // bits 56-59: the editor's views by number (15: the shading views)
+        {ShaderType::MESH, 0x41 | (uint64_t(15) << 56), "mesh_UltNorVw1Vw2Vw4Vw8"},
         // bits past the count add nothing
         {ShaderType::DEPTH, shaderPropertyBit(40), "depth"},
         // bits 36-39, S57's lighting: Tiled lights, capsule and contact shadows, Order Independent
@@ -462,7 +466,7 @@ TEST(ShaderKeyNames, ExistingVariantsKeepTheirNames) {
         {ShaderType::VFX_SCREEN, 0xF, "vfxscreen_FlsImpLinTon"},
         // bit 5, a '?' while it was retired, is Stochastic Tiling
         {ShaderType::MESH, 0x41 | (1u << 5), "mesh_UltStoNor"},
-        {ShaderType::MESH, meshValidMask, "mesh_UltUv1Uv2PucShwStoNorNmpTanVc3Vc4TxrFogSkiMtaMnrMtgTerIstIblMirSaoL2dS2dAmsAopIfdTpbVtlLc4L16PclLtcShqVatVabTilCapCtsOitLfdAuiWexWwkDloPxsSfxSfrSpvCinWndDthThlTwdTclLstVcvVcsVk1Vk2Bk1Bk2LptMcv"},
+        {ShaderType::MESH, meshValidMask, "mesh_UltUv1Uv2PucShwStoNorNmpTanVc3Vc4TxrFogSkiMtaMnrMtgTerIstIblMirSaoL2dS2dAmsAopIfdTpbVtlLc4L16PclLtcShqVatVabTilCapCtsOitLfdAuiWexWwkDloPxsSfxSfrSpvCinWndDthThlTwdTclLstVw1Vw2Vw4Vw8Bk1Bk2LptLim"},
         {ShaderType::DEPTH, 0x3, "depth_TexSki"},
         {ShaderType::DEPTH, 0x3FFF, "depth_TexSkiMtaMnrMtgTerIstAmsIfdNorVc3Vc4Uv1Txr"},
         {ShaderType::DEPTH, 0x7FFF, "depth_TexSkiMtaMnrMtgTerIstAmsIfdNorVc3Vc4Uv1TxrSto"},

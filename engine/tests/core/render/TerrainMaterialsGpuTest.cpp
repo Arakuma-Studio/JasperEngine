@@ -953,6 +953,48 @@ TEST_F(TerrainMaterialsGpu, ObjectsWithTheirShadersReadyWaitForTheLayers){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// nor does it take uploads meanwhile: its detail levels, which a free compiler has made early for their cross-fade, come after
+TEST_F(TerrainMaterialsGpu, AnObjectThatWaitsForTheLayersUploadsNothing){
+    JASPER_REQUIRE_GPU();
+    // the objects' shaders stay "building": only then does a mesh ask for its levels before it loads
+    struct Compilers {
+        std::atomic<bool> held{true};
+        Compilers(){
+            ShaderPool::clearUnused();
+            ShaderPool::setShaderBuilder([this](ShaderKey key){
+                return held.load() ? ShaderBuildResult({}, ResourceLoadState::Loading) : RuntimeShaderCompiler::request(key);
+            });
+            SystemRender::setIdleShaderCompilerForTesting(true);
+        }
+        ~Compilers(){
+            SystemRender::setIdleShaderCompilerForTesting(std::nullopt);
+            ShaderPool::setShaderBuilder(nullptr);
+        }
+    } compilers;
+    scene.setMeshLodEnabled(true);
+    scene.setMeshLodCrossFade(true);
+    Primitive ball(&scene);
+    ball.createSphere(1.5f, 48, 24);
+    makeTerrain(14.0f, rollingHills);
+    addColorLayer(0, "levelgrass", 90, 150, 60);
+    setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+    const MeshComponent& mesh = scene.getComponent<MeshComponent>(ball.getEntity());
+    GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+    HeldLayers held("levelgrass");
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }, 600));
+    GpuEnvironment::drawFrames(20);
+    EXPECT_EQ(mesh.submeshes[0].lodKey, 0u) << "its levels were asked for";
+    EXPECT_EQ(mesh.numLods, 1u);
+    held.release();
+    // the ground's layers are there: now they may come, beside the shaders
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return mesh.submeshes[0].lodKey != 0; }, 600));
+    EXPECT_FALSE(mesh.loaded);
+    compilers.held = false;
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(mesh.loaded);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // a terrain that comes into a running scene does not hide what else appears in it
 TEST_F(TerrainMaterialsGpu, ALaterTerrainHoldsNothingBack){
     JASPER_REQUIRE_GPU();

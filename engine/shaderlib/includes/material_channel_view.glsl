@@ -1,6 +1,6 @@
 // The editor's material channel Draw Modes (docs/specs/scene-rendering-controls.md R25-R29, D8): a
 // mesh variant's view of one input of its material. ShaderVariantCompiler wraps the fragment main
-// of a variant with the 'Mcv' bit (MATERIAL_CHANNEL_VIEW, the channel) and includes this after it.
+// of a variant whose view (bits 56-59) is a channel's (MATERIAL_CHANNEL_VIEW, the channel) and includes this after it.
 // mesh.frag includes it too and calls materialChannelViewColor where its material values are
 // known, then returns; a fragment stage without that hook draws MATERIAL_CHANNEL_STANDIN_COLOR
 // (MATERIAL_CHANNEL_VIEW_STANDIN).
