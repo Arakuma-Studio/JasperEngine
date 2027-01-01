@@ -3878,7 +3878,8 @@ void UISystem::update(double dt){
     // reverse Transform order to get sizes
     // iterating over a snapshot because createOrUpdateUiComponent can run user callbacks
     // that add or remove UI entities, reordering the component array
-    std::vector<Entity> layoutEntities;
+    std::vector<Entity> layoutEntities = std::move(layoutOrder);
+    layoutEntities.clear();
     layoutEntities.reserve(layouts->size());
     for (int i = layouts->size()-1; i >= 0; i--){
         layoutEntities.push_back(layouts->getEntity(i));
@@ -4029,6 +4030,7 @@ void UISystem::update(double dt){
             }
         }
     }
+    layoutOrder = std::move(layoutEntities);
 
     for (int i = 0; i < layouts->size(); i++){
         RectTransformComponent& layout = layouts->getComponentFromIndex(i);
