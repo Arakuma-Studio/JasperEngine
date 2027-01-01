@@ -22,6 +22,7 @@
 #include "object/Primitive.h"
 #include "object/Terrain.h"
 #include "particles/ParticleWorld.h"
+#include "pool/ShaderPool.h"
 #include "render/LightingTiers.h"
 #include "render/shadow/ShadowTiers.h"
 #include "subsystem/RenderSystem.h"
@@ -311,6 +312,8 @@ TEST_F(QualityPlatformGpu, ATiersVariantsAreKnownBeforeItDraws){
         Device::setSimulation(simulation);
         draw();
         EXPECT_EQ(perTier[t], loaded()) << DeviceNames::tierLabel(tier);
+        EXPECT_EQ((loaded()[0].first & ShaderPool::getShadowsLowProperty()) != 0, tier == DeviceTier::Low)
+            << DeviceNames::tierLabel(tier) << ": the cap alone gives a phone the Low shadow variants";
     }
     Device::resetSession();
     EXPECT_NE(perTier[0], perTier[1]) << "Low has no tiles, SSAO, fog slices nor High shadows";

@@ -16,6 +16,7 @@
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "device/DeviceSettings.h"
+#include "device/PlatformDefaults.h"
 #include "device/QualityResolver.h"
 #include "object/Primitive.h"
 #include "object/Terrain.h"
@@ -26,6 +27,7 @@
 #include "render/LightingTiers.h"
 #include "render/SceneRender.h"
 #include "render/SSAOVariants.h"
+#include "render/shadow/ShadowTiers.h"
 #include "serialization/CookedScene.h"
 #include "shader/ShaderBuildTypes.h"
 #include "shader/ShaderSourceOverrides.h"
@@ -610,6 +612,13 @@ TEST_F(ProjectShaderList, TheReachableShadowTiersFollowTheDeviceTiers) {
               bit(ShadowTier::LOW) | bit(ShadowTier::HIGH));
     QualityResolver::setSettings(DeviceSettings::recommended());
     EXPECT_EQ(ShaderVariantCollector::reachableShadowTiers(web, automatic), bit(ShadowTier::LOW) | bit(ShadowTier::MEDIUM));
+    // ... so a phone of a project whose Platform Defaults are Equal (Medium) ships both forms too
+    for (const int phone : {android, static_cast<int>(Platform::iOS)}) {
+        const ShadowTier before = ShadowTiers::getPlatformTier(phone);
+        ShadowTiers::setPlatformTier(phone, ShadowTiers::defaultTier(phone, PlatformDefaultsMode::EQUAL));
+        EXPECT_EQ(ShaderVariantCollector::reachableShadowTiers(phone, automatic), bit(ShadowTier::LOW) | bit(ShadowTier::MEDIUM)) << phone;
+        ShadowTiers::setPlatformTier(phone, before);
+    }
     QualityResolver::popState();
 
     const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(4) | shaderPropertyBit(6);
