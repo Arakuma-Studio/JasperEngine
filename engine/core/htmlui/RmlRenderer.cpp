@@ -3430,9 +3430,11 @@ namespace {
 bool RmlRenderer::loadPrograms(){
     geometryShader = ShaderPool::get(ShaderType::HTMLUI, ShaderPool::getHtmlUIProperties(true));
     gradientShader = ShaderPool::get(ShaderType::HTMLUI_GRADIENT, 0);
-    primShader = ShaderPool::get(ShaderType::HTMLUI_PRIM, 0);
-    bool ready = geometryShader && geometryShader->isCreated() && gradientShader && gradientShader->isCreated() && primShader &&
-                 primShader->isCreated();
+    // both at once: the simple one draws alone until a page's first gradient or blurred shadow
+    primGeneral.shader = ShaderPool::get(ShaderType::HTMLUI_PRIM, ShaderPool::getHtmlUIPrimProperties(false));
+    primSimple.shader = ShaderPool::get(ShaderType::HTMLUI_PRIM, ShaderPool::getHtmlUIPrimProperties(true));
+    bool ready = geometryShader && geometryShader->isCreated() && gradientShader && gradientShader->isCreated() && primGeneral.shader &&
+                 primGeneral.shader->isCreated() && primSimple.shader && primSimple.shader->isCreated();
     static_assert(POST_PROGRAM_COUNT == HTMLUI_POST_VARIANT_COUNT, "one post program per HTMLUI_POST variant");
     for (int i = 0; i < HTMLUI_POST_VARIANT_COUNT; i++){
         PostProgram& program = postPrograms[i];
@@ -3444,7 +3446,7 @@ bool RmlRenderer::loadPrograms(){
     return ready;
 }
 
-bool RmlRenderer::loadPrimObject(){
+bool RmlRenderer::loadPrimObjects(){
     // the unit quad (two triangles), and one zero instance whose layout the instance buffers share
     const float corners[8] = {0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
     const uint32_t cornerIndices[6] = {0, 1, 2, 0, 2, 3};
@@ -3456,16 +3458,6 @@ bool RmlRenderer::loadPrimObject(){
         !primInstanceTemplate.createBuffer(sizeof(zero), &zero, BufferType::VERTEX_BUFFER, BufferUsage::IMMUTABLE))
         return false;
 
-    ShaderData& data = primShader->shaderData;
-    primParamsSlot = data.getUniformBlockIndexByName("u_vs_htmluiPrim");
-    primClipSlot = data.getUniformBlockIndexByName("u_fs_htmluiClip");
-    primSlotsSlot = data.getUniformBlockIndexByName("u_fs_htmluiSlots");
-    for (int i = 0; i < 4; i++)
-        primTextureSlots[(size_t)i] = data.getTextureIndexByName(("u_htmluiTexture" + std::to_string(i)).c_str());
-    primStopsSlot = data.getTextureIndexByName("u_htmluiStops");
-    primObject.beginLoad(PrimitiveType::TRIANGLES);
-    primObject.setShader(primShader.get());
-    primObject.addAttribute(data.getAttrIndex(AttributeType::POSITION), &primQuadBuffer, 2, AttributeDataType::FLOAT, sizeof(float) * 2, 0, false, false);
     // every instance attribute in one bind slot (more of them than sokol has vertex buffer slots)
     struct InstanceAttribute {
         const char* name;
@@ -3486,23 +3478,38 @@ bool RmlRenderer::loadPrimObject(){
         {"i_border2", offsetof(HtmlUIPrimitive, border) + 8, true},
         {"i_border3", offsetof(HtmlUIPrimitive, border) + 12, true},
     };
-    for (const InstanceAttribute& attribute : attributes){
-        const int slot = data.getAttrIndexByName(attribute.name);
-        if (slot < 0){
-            Log::error("[HTML UI] the primitive program has no attribute %s", attribute.name);
-            return false;
-        }
-        primObject.addInterleavedAttribute(slot, &primInstanceTemplate, 4, attribute.color ? AttributeDataType::UNSIGNED_BYTE : AttributeDataType::FLOAT,
+    for (PrimProgram* program : {&primGeneral, &primSimple}){
+        ShaderData& data = program->shader->shaderData;
+        ObjectRender& object = program->object;
+        program->paramsSlot = data.getUniformBlockIndexByName("u_vs_htmluiPrim");
+        program->clipSlot = data.getUniformBlockIndexByName("u_fs_htmluiClip");
+        program->slotsSlot = data.getUniformBlockIndexByName("u_fs_htmluiSlots");
+        for (int i = 0; i < 4; i++)
+            program->textureSlots[(size_t)i] = data.getTextureIndexByName(("u_htmluiTexture" + std::to_string(i)).c_str());
+        program->stopsSlot = data.getTextureIndexByName("u_htmluiStops");
+        object.beginLoad(PrimitiveType::TRIANGLES);
+        object.setShader(program->shader.get());
+        object.addAttribute(data.getAttrIndex(AttributeType::POSITION), &primQuadBuffer, 2, AttributeDataType::FLOAT, sizeof(float) * 2, 0, false, false);
+        for (const InstanceAttribute& attribute : attributes){
+            const int slot = data.getAttrIndexByName(attribute.name);
+            if (slot < 0){
+                Log::error("[HTML UI] the primitive program has no attribute %s", attribute.name);
+                return false;
+            }
+            object.addInterleavedAttribute(slot, &primInstanceTemplate, 4, attribute.color ? AttributeDataType::UNSIGNED_BYTE : AttributeDataType::FLOAT,
                                            sizeof(HtmlUIPrimitive), attribute.offset, attribute.color, true);
+        }
+        object.setIndex(&primQuadIndexBuffer, AttributeDataType::UNSIGNED_INT, 0);
+        for (const std::pair<int, int>& slot : program->textureSlots){
+            if (slot.first >= 0)
+                object.addTexture(slot, ShaderStageType::FRAGMENT, &placeholderWhite);
+        }
+        if (program->stopsSlot.first >= 0)
+            object.addTexture(program->stopsSlot, ShaderStageType::FRAGMENT, &placeholderWhite);
+        if (!object.endLoadDynamic(PrimitiveType::TRIANGLES, IndexType::UINT32))
+            return false;
     }
-    primObject.setIndex(&primQuadIndexBuffer, AttributeDataType::UNSIGNED_INT, 0);
-    for (const std::pair<int, int>& slot : primTextureSlots){
-        if (slot.first >= 0)
-            primObject.addTexture(slot, ShaderStageType::FRAGMENT, &placeholderWhite);
-    }
-    if (primStopsSlot.first >= 0)
-        primObject.addTexture(primStopsSlot, ShaderStageType::FRAGMENT, &placeholderWhite);
-    return primObject.endLoadDynamic(PrimitiveType::TRIANGLES, IndexType::UINT32);
+    return true;
 }
 
 bool RmlRenderer::loadPipelines(){
@@ -3580,8 +3587,8 @@ bool RmlRenderer::loadPipelines(){
         return false;
     }
 
-    if (!loadPrimObject()){
-        Log::error("[HTML UI] could not load the HTML UI primitive program");
+    if (!loadPrimObjects()){
+        Log::error("[HTML UI] could not load the HTML UI primitive programs");
         destroyPipelineObjects();
         return false;
     }
@@ -3839,6 +3846,7 @@ bool RmlRenderer::beginFrame(RmlRenderTarget& renderTarget, Rml::Vector2i size){
     const uint32_t geometryBytes = stats.geometryBytes;
     const uint32_t savedLayers = stats.boxShadowTextures;
     stats = HtmlUIRenderStats();
+    simplePrimDraws = 0;
     stats.geometryLive = geometryLive;
     stats.geometryBytes = geometryBytes;
     stats.boxShadowTextures = savedLayers;
@@ -4139,7 +4147,9 @@ void RmlRenderer::destroyPipelineObjects(){
     compositeObject.destroy();
     compositeMsaaObject.destroy();
     compositeTileObject.destroy();
-    primObject.destroy();
+    primGeneral.object.destroy();
+    primSimple.object.destroy();
+    primReadyStates.clear();
     for (PostProgram& program : postPrograms){
         program.object.destroy();
     }
@@ -4160,15 +4170,17 @@ void RmlRenderer::destroyPipelineObjects(){
         gradientShader.reset();
         ShaderPool::remove(ShaderType::HTMLUI_GRADIENT, 0);
     }
-    if (primShader){
-        primShader.reset();
-        ShaderPool::remove(ShaderType::HTMLUI_PRIM, 0);
+    for (PrimProgram* program : {&primGeneral, &primSimple}){
+        if (program->shader){
+            program->shader.reset();
+            ShaderPool::remove(ShaderType::HTMLUI_PRIM, ShaderPool::getHtmlUIPrimProperties(program == &primSimple));
+        }
+        program->paramsSlot = -1;
+        program->clipSlot = -1;
+        program->slotsSlot = -1;
+        program->textureSlots.fill({-1, -1});
+        program->stopsSlot = {-1, -1};
     }
-    primParamsSlot = -1;
-    primClipSlot = -1;
-    primSlotsSlot = -1;
-    primTextureSlots.fill({-1, -1});
-    primStopsSlot = {-1, -1};
     for (int i = 0; i < HTMLUI_POST_VARIANT_COUNT; i++){
         PostProgram& program = postPrograms[i];
         if (program.shader){

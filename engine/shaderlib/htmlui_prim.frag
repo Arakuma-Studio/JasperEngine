@@ -7,6 +7,10 @@
 // antialiased by the box filter of its screen footprint (at any sample count); boxes return their
 // fill without any distance inside the inner rectangle (R24). Quads sample the run's texture by
 // its slot's kind (u_fs_htmluiSlots: RGBA, R8 coverage, MTSDF glyphs) when textured.
+//
+// Two programs (#1891): the general one draws every instance; HTMLUI_PRIM_SIMPLE ('Smp') has no
+// gradient and no blurred shadow, whose registers and stack every other instance would pay for. A
+// draw takes it when none of its instances needs the general one (HtmlUIPrimitive::needsGeneral).
 
 // up to four textures a draw (S16 B1): an instance's slot is v_params.z (0: untextured, 1-4), each
 // slot's kind (0 RGBA, 1 R8 coverage, 2 MTSDF) and MTSDF parameters (effect, dilation, sigma, range)
@@ -95,6 +99,7 @@ void innerShape(vec4 outer, vec4 rx, vec4 ry, vec4 widths, out vec4 rect, out ve
     }
 }
 
+#ifndef HTMLUI_PRIM_SIMPLE
 // The stop table (S92 R7, D9): a row per compiled gradient of more than four stops, its stops'
 // premultiplied colours in texels 0-15 and their positions in texels 16-31 (each the four bytes
 // of the float, low byte in red: exact)
@@ -185,6 +190,7 @@ float tileSeam(float g, float period, float halfPixel, out float at, out float o
     }
     return 0.0;
 }
+#endif
 
 void main() {
     vec2 p = v_local.xy;
@@ -226,6 +232,7 @@ void main() {
         float box = htmluiClipShape(p, dpdx, dpdy, v_d, v_e, v_f);
         float shape = 0.0;
         if ((mode == 2 && box < 1.0) || (mode == 3 && box > 0.0)){
+#ifndef HTMLUI_PRIM_SIMPLE
             if (v_params.y > 0.0){
                 // (the blur widened by a pixel's box filter, sigma 1/sqrt(12) px); beyond 3 sigma of
                 // the shape's edge the Gaussian is 0 or 1
@@ -235,7 +242,9 @@ void main() {
                     shape = 1.0;
                 else if (sd > -3.0 * sigma)
                     shape = roundedRectShadow(p, v_a, v_b, v_c, sigma);
-            }else{
+            }else
+#endif
+            {
                 shape = htmluiClipShape(p, dpdx, dpdy, v_a, v_b, v_c);
             }
         }
@@ -245,6 +254,7 @@ void main() {
         float cut = (mode == 2) ? clamp(roundedRectSDF(p, v_d, v_e, v_f) / rectEdgeFootprint(p, v_d, dpdx, dpdy), 0.0, 1.0) : box;
         float alpha = (mode == 2) ? shape * (1.0 - cut) : (1.0 - shape) * box;
         color = v_color * alpha;
+#ifndef HTMLUI_PRIM_SIMPLE
     }else if (mode == 4){
         // a gradient over its fill area (S16-F5, S92 R7): htmlui_gradient.frag's functions and stops
         // (gradientStops), in the gradient's own px: from its origin (a background tile's,
@@ -280,6 +290,7 @@ void main() {
             stops = mix(mix(stops, x, across.x), mix(y, xy, across.x), across.y);
         }
         color = v_color * stops * (cover * htmluiClipShape(p, dpdx, dpdy, v_a, v_b, v_c));
+#endif
     }else{
         // a quad: the colour, times its slot's texture by kind
         color = v_color;
