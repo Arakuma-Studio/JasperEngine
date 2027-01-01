@@ -119,6 +119,12 @@ TEST_F(McpGivenValuesTest, ATextureInAListTakesTheFormsOfATextureField) {
     for (const Row& row : rows) {
         SCOPED_TRACE(row.texture);
         const Entity entity = make(row.type);
+        // an empty list of Material Slots is not in the encoding, and set_properties does not know it then
+        if (row.type == ComponentType::VoxelVolumeComponent) {
+            const reflect::ComponentDesc* desc = reflect::find(row.type);
+            const reflect::FieldDesc* slots = reflect::findField(*desc, row.property);
+            slots->arrayOps->resize(slots->ref(desc->find(scene->scene, entity)), 1);
+        }
         const auto given = [&row](const Json& texture) {
             std::string value = row.value;
             value.replace(value.find("TEXTURE"), 7, texture.dump());
@@ -140,7 +146,7 @@ TEST_F(McpGivenValuesTest, ATextureInAListTakesTheFormsOfATextureField) {
         EXPECT_EQ(path(), "textures/new.png");
         ASSERT_EQ(set(entity, row.type, row.property, given("textures/old.png")), "");
         const std::string before = text(entity, row.type);
-        for (const Json& texture : {Json("textures/gone.png"), Json(5), Json::array({1, 2}), Json{{"file", "textures/new.png"}}}) {
+        for (const Json& texture : {Json("assets/textures/gone.png"), Json(5), Json::array({1, 2}), Json{{"file", "textures/new.png"}}}) {
             SCOPED_TRACE(texture.dump());
             const std::string error = set(entity, row.type, row.property, given(texture));
             EXPECT_NE(error.find(row.texture), std::string::npos) << error;
