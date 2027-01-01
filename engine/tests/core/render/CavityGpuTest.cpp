@@ -1693,6 +1693,7 @@ TEST_F(CavityGpu, DisabledCostsNothing){
     CavityShowcase showcase(scene);
 
     frameOff();
+    GpuEnvironment::drawRecorderTurn();
     const CavityFrameCost baseline = recordCost();
     std::printf("[S100] the frame with default settings:\n%s", cavityDescribe(baseline).c_str());
     ASSERT_FALSE(baseline.passes.empty()) << "no pass was recorded for the frame";
@@ -2893,6 +2894,7 @@ TEST_F(CortaoGpu, DisabledBypassedAndTierSuppressedViewsKeepTheAuthoredSettings)
     scene.setSSAOEnabled(false);
     scene.setSSAOMethod(SSAOMethod::CLASSIC);
     ASSERT_TRUE(render());
+    GpuEnvironment::drawRecorderTurn();
     const CavityFrameCost baseline = recordCost();
     ASSERT_FALSE(baseline.passes.empty());
     auto expectReleased = [](){
