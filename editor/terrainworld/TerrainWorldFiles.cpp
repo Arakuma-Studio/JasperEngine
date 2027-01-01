@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -349,8 +350,57 @@ bool jasperengine::editor::writeTileFile(const fs::path& folder, const terrainco
     return writeAtomic(folder / terrainWorldTileName(tile.coord), std::string(bytes.begin(), bytes.end()), io::Durability::Document, error);
 }
 
+std::function<uintmax_t(const fs::path&)>& jasperengine::editor::terrainWorldFreeSpace() {
+    static std::function<uintmax_t(const fs::path&)> space = [](const fs::path& folder) {
+        std::error_code ec;
+        const fs::space_info info = fs::space(folder, ec);
+        return ec ? std::numeric_limits<uintmax_t>::max() : info.available;
+    };
+    return space;
+}
+
+std::string jasperengine::editor::terrainWorldRoomProblem(const fs::path& folder, uintmax_t needed) {
+    const uintmax_t free = terrainWorldFreeSpace()(folder);
+    if (free >= needed) return std::string();
+    const auto megabytes = [](uintmax_t bytes) {
+        char text[32];
+        std::snprintf(text, sizeof(text), "%.1f MB", static_cast<double>(bytes) / (1024.0 * 1024.0));
+        return std::string(text);
+    };
+    return "the disk is too full: the new tiles, and the old ones kept for undo, need up to " + megabytes(needed) + " and " + megabytes(free) +
+           " are free. Free some space, then import again";
+}
+
 bool jasperengine::editor::writeTileBytes(const fs::path& folder, terraincore::TileCoord tile, const std::string& bytes, std::string& error) {
     return writeAtomic(folder / terrainWorldTileName(tile), bytes, io::Durability::Document, error);
+}
+
+bool jasperengine::editor::placeTileFile(const fs::path& folder, terraincore::TileCoord tile, const fs::path& from, std::string& error) {
+    const fs::path target = folder / terrainWorldTileName(tile);
+    std::error_code ec;
+    const uintmax_t size = fs::file_size(from, ec);
+    if (ec) {
+        error = "the kept tile " + FileUtils::pathToUtf8(from) + " is gone";
+        return false;
+    }
+    // (moving one name of a file over its other name does nothing)
+    if (fs::equivalent(from, target, ec)) return true;
+    std::string bytes;
+    if (!readWorldFile(from, bytes) || bytes.size() != size) {
+        error = "the kept tile " + FileUtils::pathToUtf8(from) + " could not be read";
+        return false;
+    }
+    if (writeTileBytes(folder, tile, bytes, error)) return true;
+    // No room for a second copy, say: the kept file itself takes the name. Not the first choice: until the
+    // tile is written again, what another program writes into it would be in the kept file too.
+    const fs::path temp = io::makeTemporarySiblingPath(target);
+    fs::create_hard_link(from, temp, ec);
+    if (ec) return false;
+    ScopedExpectedWrite expected(target);
+    if (!io::publishFile(temp, target).ok()) return false;
+    expected.reported(target);
+    error.clear();
+    return true;
 }
 
 bool jasperengine::editor::writeTreeBytes(const fs::path& folder, terraincore::TileCoord tile, const std::string& bytes, std::string& error) {

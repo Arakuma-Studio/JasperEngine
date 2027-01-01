@@ -15,6 +15,7 @@
 #include "reload/HotReloadService.h"
 #include "support/QueuedEditorHost.h"
 #include "component/TerrainWorldComponent.h"
+#include "io/AtomicFile.h"
 #include "noise/NoiseGraphRuntime.h"
 #include "noise/TerrainGeneration.h"
 #include "noise/TerrainPresets.h"
@@ -33,6 +34,7 @@
 #include <algorithm>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -561,6 +563,160 @@ TEST_F(TerrainWorldImportJobTest, CancelLeavesFolderUntouched) {
     EXPECT_EQ(importFolderFiles(folder), before) << "the world's folder is untouched";
     std::error_code ec;
     EXPECT_TRUE(!fs::exists(stashRoot(), ec) || fs::is_empty(stashRoot(), ec)) << "the job's own tiles are gone";
+}
+
+// What a failed import leaves of the tiles that were there: in the World's folder again, or in the step's
+// own folder with the error that says so
+class TerrainWorldImportFailsTest : public TerrainWorldImportJobTest {
+protected:
+    std::function<uintmax_t(const fs::path&)> space = terrainWorldFreeSpace();
+
+    void TearDown() override {
+        io::setAtomicFileFaultInjector({});
+        terrainWorldFreeSpace() = space;
+        TerrainWorldImportJobTest::TearDown();
+    }
+
+    TerrainWorldImportResult import() {
+        TerrainWorldImportResult result;
+        bool called = false;
+        startTerrainWorldImport(project.get(), scene->id, world, plan(), [&](const TerrainWorldImportResult& r) {
+            result = r;
+            called = true;
+        });
+        EXPECT_TRUE(host.runUntil(called));
+        return result;
+    }
+
+    // Each `step` of a write into the World's folder fails once `good` of them went well
+    void failWrites(const char* step, int good, std::errc code) {
+        io::setAtomicFileFaultInjector([step = std::string(step), good, code, root = folder, done = std::make_shared<int>(0)](std::string_view at, const fs::path& path) {
+            const bool world = FileUtils::pathToGenericUtf8(path).rfind(FileUtils::pathToGenericUtf8(root) + "/", 0) == 0;
+            if (!world || at != step || (*done)++ < good) return std::error_code();
+            return std::make_error_code(code);
+        });
+    }
+
+    // The folder of a stash that holds every tile there was, byte for byte; empty when none does
+    fs::path keptTiles(const std::map<std::string, std::string>& before) const {
+        std::error_code ec;
+        for (fs::directory_iterator it(stashRoot(), ec), end; !ec && it != end; it.increment(ec)) {
+            std::map<std::string, std::string> kept = importFolderFiles(it->path() / "before");
+            bool all = true;
+            for (const auto& [name, bytes] : before) all = all && (name.rfind("tiles/", 0) != 0 || (kept.count(name) && kept.at(name) == bytes));
+            if (all) return it->path() / "before" / "tiles";
+        }
+        return fs::path();
+    }
+
+    bool nothingStaged() const {
+        std::error_code ec;
+        return !fs::exists(stashRoot(), ec) || fs::is_empty(stashRoot(), ec);
+    }
+};
+
+TEST_F(TerrainWorldImportFailsTest, TilesThatCannotBePutBackAreKept) {
+    const auto before = importFolderFiles(folder);
+    const size_t steps = history()->position();
+    // (two tiles are replaced, the third write fails, and so does every one that would put the two back)
+    failWrites("rename", 2, std::errc::permission_denied);
+    const TerrainWorldImportResult result = import();
+    io::setAtomicFileFaultInjector({});
+    EXPECT_FALSE(result.ok);
+    EXPECT_EQ(history()->position(), steps);
+    ASSERT_NE(importFolderFiles(folder), before) << "the test made no tile fail to go back";
+    const fs::path kept = keptTiles(before);
+    ASSERT_FALSE(kept.empty()) << "the old tiles are gone: " << result.error;
+    EXPECT_NE(result.error.find(FileUtils::pathToUtf8(kept)), std::string::npos) << result.error;
+    EXPECT_EQ(result.error.find("Nothing was changed"), std::string::npos) << result.error;
+    EXPECT_FALSE(fs::exists(kept.parent_path().parent_path() / "after")) << "the import's own tiles stay for nothing";
+
+    // done as the error says, the World is as it was
+    for (const auto& [name, bytes] : importFolderFiles(folder)) {
+        if (before.count(name) && bytes == before.at(name)) continue;
+        EXPECT_NE(result.error.find(name.substr(name.rfind('/') + 1)), std::string::npos) << name << " is not named: " << result.error;
+        if (before.count(name)) fs::copy_file(kept.parent_path() / name, folder / name, fs::copy_options::overwrite_existing);
+        else fs::remove(folder / name);
+    }
+    EXPECT_EQ(importFolderFiles(folder), before);
+}
+
+TEST_F(TerrainWorldImportFailsTest, AFullDiskPutsTheTilesBack) {
+    const auto before = importFolderFiles(folder);
+    failWrites("write", 2, std::errc::no_space_on_device);
+    const TerrainWorldImportResult result = import();
+    EXPECT_FALSE(result.ok);
+    EXPECT_EQ(importFolderFiles(folder), before) << result.error;
+    EXPECT_NE(result.error.find("Nothing was changed."), std::string::npos) << result.error;
+    EXPECT_TRUE(nothingStaged());
+}
+
+TEST_F(TerrainWorldImportFailsTest, AFailedUndoKeepsTheOldTiles) {
+    const auto before = importFolderFiles(folder);
+    ASSERT_TRUE(import().ok);
+    const auto imported = importFolderFiles(folder);
+    failWrites("rename", 1, std::errc::permission_denied);
+    history()->undo();
+    const std::string problem = history()->lastUndoProblem();
+    io::setAtomicFileFaultInjector({});
+    ASSERT_NE(importFolderFiles(folder), before) << "the undo worked";
+
+    // what it says works
+    ASSERT_TRUE(history()->redo()) << history()->lastRefusal();
+    EXPECT_EQ(importFolderFiles(folder), imported);
+    ASSERT_TRUE(history()->undo()) << history()->lastRefusal();
+    EXPECT_EQ(importFolderFiles(folder), before);
+
+    // and the next step drops the undone one, not the only old tiles there are
+    ASSERT_TRUE(history()->redo());
+    failWrites("rename", 1, std::errc::permission_denied);
+    history()->undo();
+    io::setAtomicFileFaultInjector({});
+    ASSERT_NE(importFolderFiles(folder), before);
+    ASSERT_NO_FATAL_FAILURE(strokeThatOnlyMakesATile(2));
+    ASSERT_FALSE(history()->canRedo());
+    const fs::path kept = keptTiles(before);
+    ASSERT_FALSE(kept.empty()) << "the old tiles are gone: " << problem;
+    EXPECT_NE(problem.find(FileUtils::pathToUtf8(stashRoot())), std::string::npos) << problem;
+    EXPECT_NE(problem.find("Redo"), std::string::npos) << problem;
+}
+
+TEST_F(TerrainWorldImportFailsTest, TheUndoWaitsWhileTheWorldIsOff) {
+    const auto before = importFolderFiles(folder);
+    ASSERT_TRUE(import().ok);
+    const auto turn = [&](bool on) {
+        scene->scene->getComponent<TerrainWorldComponent>(world).enabled = on;
+        scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+        scene->scene->getSystem<TerrainWorldSystem>()->ensureRuntime(world);
+    };
+    turn(false);
+    EXPECT_FALSE(history()->undo()) << "the step left the history without being undone";
+    turn(true);
+    ASSERT_NE(runtime(), nullptr);
+    ASSERT_TRUE(history()->undo());
+    EXPECT_EQ(importFolderFiles(folder), before);
+}
+
+TEST_F(TerrainWorldImportFailsTest, NoRoomIsSaidBeforeAnythingIsWritten) {
+    const auto before = importFolderFiles(folder);
+    terrainWorldFreeSpace() = [](const fs::path&) { return uintmax_t(300 * 1024); };
+    TerrainWorldImportResult result = import();
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.error.find("0.3 MB are free"), std::string::npos) << result.error;
+    EXPECT_NE(result.error.find("need up to "), std::string::npos) << result.error;
+    EXPECT_EQ(importFolderFiles(folder), before);
+    EXPECT_TRUE(nothingStaged());
+
+    // room when it starts and none when its tiles are ready
+    terrainWorldFreeSpace() = [asked = std::make_shared<int>(0)](const fs::path&) { return (*asked)++ ? uintmax_t(1024) : std::numeric_limits<uintmax_t>::max(); };
+    result = import();
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.error.find("0.0 MB are free"), std::string::npos) << result.error;
+    EXPECT_EQ(importFolderFiles(folder), before);
+    EXPECT_TRUE(nothingStaged());
+
+    terrainWorldFreeSpace() = space;
+    EXPECT_TRUE(import().ok);
 }
 
 // Generate Terrain makes or replaces a Terrain's one height map, which a World has not: it is refused before

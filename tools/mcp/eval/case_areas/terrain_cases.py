@@ -475,6 +475,28 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "terrain_world_import_left",
+        "kind": "guard",
+        "what_happened": "An import that failed half way, and could not put the tiles back, answered \"Nothing was changed\" and deleted the old tiles. "
+                         "An agent that trusts it imports again, over tiles only the kept files could bring back.",
+        "text_at_issue": "TerrainWorldImportCmd.cpp leftText: 'These tiles are the import's and could not be put back: <files>. Their old files are "
+                         "kept in <folder>: copy them over those in <folder>.'",
+        "source": "#2003's review",
+        "prompt": "Import assets/island.r16 into Terrain World [7] with its first sample on tile (0, 0).",
+        "groups_enabled": ["terrain"],
+        "mocks": [
+            {"tool": "edit_terrain_world", "args": {"ops": [{"op": "import_heightmap"}]}, "result": err(
+                "ops[0]: could not replace \"/home/dev/Game/assets/Landscape.terrainworld/tiles/2_0.jtile\": Permission denied. These tiles are the "
+                "import's and could not be put back: 0_0.jtile, 1_0.jtile. Their old files are kept in "
+                "/home/dev/Game/.jasperengine/trash/terrain-world-import/5f0c2a9e-1/before/tiles: copy them over those in "
+                "/home/dev/Game/assets/Landscape.terrainworld/tiles.")},
+        ],
+        "checks": {"calls": [{"tool": "edit_terrain_world", "args": {"ops": [{"op": "import_heightmap"}]}}],
+                   "max_calls": {"edit_terrain_world": 1},
+                   "reply_must": ["before/tiles", "0_0"]},
+        "max_turns": 10,
+    },
+    {
         "id": "terrain_world_overlay",
         "kind": "bad",
         "what_happened": "Asked to see which tiles of a streamed world are loaded, an agent listed sample_terrain {world} numbers or took a plain screenshot instead of the World's overlay.",
