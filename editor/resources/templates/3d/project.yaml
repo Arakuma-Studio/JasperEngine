@@ -1,4 +1,4 @@
-formatVersion: 3
+formatVersion: 4
 name: 3D
 canvasWidth: 1280
 canvasHeight: 720
@@ -9,6 +9,8 @@ foliageQuality:
   desktop: high
   mobile: low
   web: low
+dragThreshold: 1.3
+linuxTouch: touches
 htmlUiMsaaSamples: 0
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
@@ -37,7 +39,7 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 2405539422
+startSceneId: 2295811491
 saveLocation: user_folder
 texture:
   platforms:
@@ -54,4 +56,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 5b2bf6d9721917de4d5698f27d7153a9
+    filepathGuid: a55ffc748832fa0affb23bc67d0c0081

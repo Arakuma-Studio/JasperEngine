@@ -273,7 +273,10 @@ TEST(Migrations, RotationTracksLeftByANightlyAreRepaired) {
     ASSERT_EQ(decoded.report.infos(), 1u);
     EXPECT_EQ(decoded.report.issues[0].kind, LoadIssueKind::Migrated);
     EXPECT_NE(decoded.report.issues[0].message.find("Rotate Tracks: 6 key values"), std::string::npos) << decoded.report.issues[0].message;
-    EXPECT_TRUE(decoded.report.repaired);
+    // (scene 13 is an older version now, which save_scene migrated writes for that alone; `repaired` marks a
+    // file of the current one, as PrefabRotationTracksLeftByANightlyAreRepaired's)
+    EXPECT_LT(decoded.report.versionRead, decoded.report.versionCurrent);
+    EXPECT_FALSE(decoded.report.repaired);
     EXPECT_FALSE(decoded.scene->isModified);
     expectMigrationsTracks(decoded);
 

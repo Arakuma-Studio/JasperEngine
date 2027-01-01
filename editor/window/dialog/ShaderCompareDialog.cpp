@@ -53,13 +53,14 @@ namespace {
 
 }
 
-void ShaderCompareDialog::open(Project* target, const std::string& name, std::vector<ShaderKey> keys, uint32_t scene) {
+void ShaderCompareDialog::open(Project* target, const std::string& name, std::vector<ShaderKey> keys, uint32_t scene, bool onlyDirectional) {
     if (windowOpen || keys.empty()) return;
     project = target;
     shader = name;
     variants = std::move(keys);
     if (variants.size() > shadercost::kCompareVariants) variants.resize(shadercost::kCompareVariants);
     sceneId = scene;
+    directionalLights = onlyDirectional;
     choices = shadercost::compareChoices(project, shader, ShaderPool::getShaderTypeFromKey(variants.front()));
     choice = 0;
     problem.clear();
@@ -70,6 +71,7 @@ void ShaderCompareDialog::open(Project* target, const std::string& name, std::ve
 void ShaderCompareDialog::start() {
     shadercost::ShaderCompareRequest request;
     request.shaders = variants;
+    request.directionalLights = directionalLights;
     request.compareTo = choices[static_cast<size_t>(choice)].id;
     request.sceneId = sceneId;
     request.tolerance = tolerance == 1 ? shadercost::ImageTolerance::Similar : shadercost::ImageTolerance::Identical;

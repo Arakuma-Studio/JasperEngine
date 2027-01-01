@@ -79,7 +79,14 @@ local held = fingerId and Input.getTouchById(fingerId)   -- never index Input.to
   0, iOS slots from 1, browser identifiers).
 - `Input.multiTouchEnabled = false` reports only the first finger (these touches, the bindings,
   the simulated mouse); the fingers-down list and the UI still get every finger.
-  `Input.touchSupported` is `System.isTouchDevice()`.
+- `Input.touchSupported`: there is a touch screen the game gets touches from, also a Windows or Linux
+  computer's or a touch laptop's browser's. `System.isTouchDevice()`: touch comes first (phones, tablets).
+  macOS has no touch screens.
+- Linux builds: Project Settings > Input > Touch Screens on Linux (`input.linux_touch`): `touches` (new
+  projects: every finger, as on Windows) or `mouse_click` (the first finger is the mouse, the others
+  nothing, `touchSupported` false). A project that chose neither keeps the mouse click, and its first Linux export says so
+  in a note and opens a notice. A game that only listens to the mouse needs `mouse_click`, or
+  `Engine.callMouseInTouchEvent = true` (which serves Windows and phones too).
 
 ## Accelerometer
 
@@ -179,7 +186,7 @@ them for the game.
 An `.inputactions` asset (JSON, `"version": 1`, edited in Window > Input Actions or with
 `edit_input_actions`) holds **action maps** of **actions** whose values come from **bindings** to
 controls. Project Settings > Input names the asset Play and the built game load
-(`InputActions.loadDefault`), and the default deadzone; a script can `InputActions.load(path)`
+(`InputActions.loadDefault`), the default deadzone and the Drag Threshold of fingers on UI; a script can `InputActions.load(path)`
 another (a path in the assets directory).
 
 ```lua
@@ -358,9 +365,9 @@ it, a touch area `Mouse X` / `Mouse Y` deltas × `sensitivity` (0.1). An action 
 name or `Map/Action`. Each takes the first pointer that presses it (a stick, a look area and a
 button at once); releasing, disabling, destroying, unloading, a cancel, pause or focus loss let go.
 A touch area dragged with the mouse adds nothing to an action bound to mouse movement. Visibility
-(`visibility` on the elements): Always, Touch Devices Only (`touch-devices-only`: where the device
-has a touch screen) or Touch Scheme (`touch-scheme`: while the player uses touch; hidden, it lets
-go). The Game view's Simulate Touch makes the mouse finger 0 (Alt on release keeps it down; the next drag is
+(`visibility` on the elements): Always, Touch Devices Only (`touch-devices-only`: phones and tablets,
+and a computer with a touch screen while the player uses it) or Touch Scheme (`touch-scheme`: while the
+player uses touch, also on a phone with a gamepad; hidden, it lets go): the choice for a game on phones and computers. The Game view's Simulate Touch makes the mouse finger 0 (Alt on release keeps it down; the next drag is
 finger 1).
 
 ```lua

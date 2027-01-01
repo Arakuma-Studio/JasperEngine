@@ -97,7 +97,9 @@ const std::vector<std::string>& StreamSchema::knownRootKeys(RootKind kind) {
             // S87: Project Settings > Localization
             "localization",
             // S95: Project Settings > Time and Input > Simulate Touch From Mouse
-            "time", "simulateTouchFromMouse",
+            "time", "simulateTouchFromMouse", "linuxTouch",
+            // Project Settings > Input > Drag Threshold
+            "dragThreshold",
             // Project Settings > Voxels (T6 R7)
             "voxel",
             // Tags and Layers > Sorting Layers and Graphics > Transparency Sort Mode (S52, S94 F5)

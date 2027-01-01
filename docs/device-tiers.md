@@ -74,7 +74,7 @@ Settings window focused, MCP `undo` scope `project`).
 
 | Row | Cell | Applied as |
 |---|---|---|
-| Render Scale | 0.5..1 | at most (also the dynamic resolution's maximum) |
+| Render Scale | 0.1..1 | at most (also the dynamic resolution's maximum) |
 | MSAA | Off, 2x, 4x | at most |
 | Shadow Quality | Low..Ultra | the shadow tier at most |
 | Shadow Distance | metres | at most |
@@ -97,6 +97,25 @@ Every cell is empty by default, on every platform.
 A few automatic choices follow the device's tier themselves, not this table: the lighting's
 (Light Mode Automatic, contact shadows, the filtering of baked shadows), a Visual Effect whose Render
 Mode is Auto (its bake on Low, when it has one) and Title Art's automatic quality.
+
+### Fixed Resolution
+
+**Project Settings > Quality > Fixed Resolution** draws every scene at the same resolution on every
+device; off by default:
+
+- **Height**: this many pixels high, as wide as the screen's shape asks for (720 on a 2400 x 1080
+  screen: 1600 x 720).
+- **Width x Height**: this exact size.
+
+The picture is stretched to the screen (**Fixed Resolution Filter**: Linear, or Nearest for crisp
+pixels), and the main camera's UI is drawn at that size too; scene layers stay at the screen's own
+resolution on top. It wins over every Render Scale: neither a tier, nor heat, nor dynamic resolution
+changes it. A size over 8192, or over the largest texture the device takes, is drawn smaller in the same
+shape. A scene decides for itself in the Inspector's **Fixed Resolution > Resolution**: Project
+Default, Off (the screen's own resolution), or Custom. A script changes it for the rest of the run,
+for a graphics menu: `Device.setFixedResolution(0, 720)`, `Device.setFixedResolution(0, 0)` for the
+screen's own, `Device.resetFixedResolution()` for the project's. It applies in Play and in builds, not
+in the Scene view. Agents: `quality.fixed_resolution.height`, `.width` and `.filter`.
 
 ### The Recommended preset
 
@@ -221,6 +240,15 @@ family's Thermal Response on:
 These are the defaults; every value is the project's (`quality.thermal_serious.render_scale`,
 `.max_frame_rate`, `.lower_tier`, and `quality.thermal_critical.*`), one set for all platforms.
 
+A render scale went no lower than 0.5 before, and now goes to 0.1. A scene from before that says less
+(only a hand edit could) keeps the 0.5 it drew at, as does a tier's cell in project.yaml. A script
+that asked for less than 0.5 got 0.5 before, and now gets what it asks for. In the same way a scene's Fixed
+Resolution with a width of 0 was off before: an old scene stays off, and a script that sets that width now
+gets the view's aspect (a height of 0 is off).
+
+**Lowest Render Scale %** (`quality.thermal_min_render_scale`, 50): heat lowers no render scale under it, and
+one a scene or a tier already has lower stays as it is.
+
 **Recovery Time** (`quality.recovery_seconds`, 30 s): a state steps down one level after that long spent
 below it; heating up again restarts the wait. Stepping up is immediate.
 
@@ -344,6 +372,7 @@ end
 | `Device.tierForced` | ro | whether the tier is the project's Forced Tier, not the detected one |
 | `Device.thermalState` | ro `ThermalState` | the platform's state |
 | `Device.setTier(tier)`, `Device.resetTier()` | fn | a tier for the rest of the run, and back |
+| `Device.setFixedResolution(width, height)`, `Device.resetFixedResolution()` | fn | a graphics menu's resolution for the rest of the run (width 0: the view's aspect; height 0: the view's own resolution), and back to the project's; a scene's own Fixed Resolution stays |
 | `Device.onThermalStateChanged` | event | `function(state)` |
 | `Device.onLowMemory` | event | after the caches were cleared |
 | `Device.gpuQuirks` | ro `string[]` | the names of the GPU quirks in effect ("GPU quirks" below) |

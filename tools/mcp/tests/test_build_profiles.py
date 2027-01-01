@@ -13,9 +13,13 @@ runtime and needs JASPER_SLOW_BUILD=1, like test_audio_events_prebuilt.py.
 import asyncio
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import yaml
 
 import build_cache
 import harness
@@ -808,12 +812,64 @@ async def test_bundles_export_and_ship(ed: Editor):
             ed.check_eq(embedded["shaderLanguage"], "", f"{name}: a source export names no shader language")
             for path in embedded["files"]:
                 ed.check((content / path).is_file() or (project_root / path).is_file(), f"{name}: {path} ships")
+
+        # the command line takes the Graphics API of Build Settings (Vulkan here) and builds again with the platform's
+        # first one when it cannot, Level1's shader not compiling for Vulkan: nothing of the first attempt stays.
+        # A variant Build Settings > Shaders adds that builds for neither is left out. Both are notes: a build that
+        # passed before the command took these settings brings no new warning
+        await ed.call("open_scene", scene="Level1")
+        await ed.call("set_properties", scene="Level1", entity="Bundle_level", values={"mesh": {"submeshes[0].material.shader": "library:sprite"}})
+        fork = await ed.call("fork_shader", scene="Level1", entity="Bundle_level", source="library:sprite", target="material", name="GlOnly")
+        frag = ed.project / fork["frag_path"]
+        frag.write_text(frag.read_text().rstrip("\n") + "\n#ifdef IS_VULKAN\nfloat glOnly = notInVulkan;\n#endif\n")
+        await ed.call("save_project")
+        vulkan = ed.scratch.root / "bundles-vulkan"
+        shutil.copytree(ed.project, vulkan, ignore=shutil.ignore_patterns(".jasperengine"))
+        settings = yaml.safe_load((vulkan / "project.yaml").read_text())
+        settings.setdefault("export", {}).setdefault("desktop", {})["graphicBackend"] = "vulkan"
+        added = Path(fork["frag_path"]).with_name("GlOnlyAdded").as_posix()
+        shutil.copy(vulkan / fork["vert_path"], vulkan / f"{added}.vert")
+        (vulkan / f"{added}.frag").write_text(frag.read_text() + "\nfloat added = nowhereDeclared;\n")
+        variants = settings["export"].get("shaderAdditions", [])
+
+        # (the editor's HOME holds the installed stand-in runtime)
+        installed = {k: v for k, v in env.items() if not k.startswith("XDG_")} | {"HOME": str(ed.scratch.home), "SOURCE_DATE_EPOCH": "1000"}
+
+        async def shipped_by(name: str, *args: str, add: bool = True) -> tuple[dict, dict]:
+            target = ed.scratch.root / "bundles-cli" / name
+            settings["export"]["shaderAdditions"] = variants + ([{"type": "mesh", "customShader": added}] if add else [])
+            (vulkan / "project.yaml").write_text(yaml.safe_dump(settings, sort_keys=False))
+            run = await cli("build", "--project", str(vulkan), "--platform", "linux", "--out", str(target), "--json", *args,
+                            variables=installed)
+            ed.check_eq([p.name for p in target.parent.iterdir() if ".staging" in p.name], [], "no staging folder stays")
+            return json.loads(run.stdout[run.stdout.index("{"):]), files_of(target)
+
+        named = lambda made: [n for n in made["notes"] if "Build Settings, vulkan" in n and "--backend glcore" in n]
+        dropped = lambda made: [n for n in made["notes"] if "built again without the Graphics API of Build Settings" in n]
+        left_out = lambda made: [n for n in made["notes"] if "Build Settings > Shaders adds" in n and "GlOnlyAdded" in n and "left out: Error compiling" in n]
+        for what in (["--bundle", "all"], ["--method", "prebuilt"]):
+            made, files = await shipped_by(what[1] + "-settings", *what)
+            asked, expected = await shipped_by(what[1] + "-named", *what, "--backend", "glcore", add=False)
+            ed.check_eq((made["graphics_api"], len(dropped(made)), named(made)), ("glcore", 1, []), f"{what}: {made['notes']}")
+            ed.check(left_out(made) and not left_out(asked), f"{what}: {made['notes']} {asked['notes']}")
+            ed.check_eq(made["warnings"], asked["warnings"], f"{what}: no warning of either")
+            ed.check_eq((dropped(asked), named(asked)), ([], []), f"{what}")
+            ed.check_eq(files, expected, f"{what}: the files of a build that names glcore and adds no variant")
+            # (the shader's source is a file of the project and ships in both)
+            in_report = [re.findall(r'[^"]*GlOnlyAdded[^"]*', Path(made_by["build_report"]).read_text()) if made_by.get("build_report") else []
+                         for made_by in (made, asked)]
+            ed.check_eq(in_report[0], in_report[1], f"{what}: its build report names no variant that was left out")
+        made, files = await shipped_by("bonus", "--bundle", "bonus")
+        ed.check_eq((made["graphics_api"], dropped(made), len(named(made))), ("vulkan", [], 1), f"{made['notes']}")
+        ed.check("bonus-linux-vulkan.jbundle" in files, f"{sorted(files)}")
     finally:
         for entry in (await ed.call("edit_bundle", action="list"))["bundles"]:
             if not entry.get("implicit"):
                 await ed.call("edit_bundle", action="delete", name=entry["name"])
         for leftover in (signing, ed.project / "EditorSettings" / "Bundles" / "dup.bundle", ed.project / "EditorSettings" / "Bundles" / "extra.bundle"):
             leftover.unlink(missing_ok=True)
+        for leftover in list(ed.project.rglob("GlOnly.*")):
+            leftover.unlink()
         await ed.call("set_project_settings", values={"player.exclude_from_build": []})
         for scene, textures in (("Bonus", ("bonus", "shared")), ("Level1", ("level", "shared", "gone"))):
             await ed.call("open_scene", scene=scene)

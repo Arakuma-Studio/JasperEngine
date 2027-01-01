@@ -8,6 +8,7 @@
 #include "../TestScriptCommon.h"
 
 #include "HtmlUIClock.h"
+#include "Input.h"
 #include "htmlui/widgets/DragDropSession.h"
 #include "object/ui/UIItemsView.h"
 
@@ -272,6 +273,42 @@ TEST_F(TestScriptEvents, DataTransferAutoScrollsNearAViewsEdge){
     update();
     context()->ProcessMouseButtonUp(0, 0);
     update();
+    HtmlUIClock::reset();
+}
+
+// Project Settings > Input > Drag Threshold (fork P7-S): a finger scrolls after that distance on the glass,
+// not after 3 dp (8 dp on a draggable row)
+TEST_F(TestScriptEvents, DataTransferTouchScrollsPastTheDragThreshold){
+    HtmlUIClock::setFixedTime(20.0);
+    TestSystem::get().screenDpi = 254.0f;   // 10 px a millimetre
+    UIElement list = document->getElementById("slots");
+    const UIRect row = list.getItemsView().getRow(3).getBoundingClientRect();
+    double time = 20.0;
+    // a finger down on the row, up by `distance` px and lifted: how far the list scrolled
+    auto swipe = [&](float distance){
+        const float before = list.getScrollTop();
+        const Vector2 from(row.x + 30.0f, row.y + 60.0f);
+        Engine::systemTouchStart(3, from.x, from.y);
+        update();
+        for (float moved = 4.0f; moved <= distance; moved += 4.0f){
+            HtmlUIClock::setFixedTime(time += 0.02);
+            Engine::systemTouchMove(3, from.x, from.y - moved);
+            update();
+        }
+        const float scrolled = list.getScrollTop() - before;
+        Engine::systemTouchCancel();
+        update();
+        return scrolled;
+    };
+
+    Input::dragThreshold = 2.0f;
+    ASSERT_NEAR(Engine::getTouchDragDistance(), 20.0f, 0.01f);
+    EXPECT_EQ(swipe(16.0f), 0.0f) << "a tap that trembles";
+    EXPECT_GT(swipe(60.0f), 20.0f) << "a swipe";
+    Input::dragThreshold = 0.0f;
+    EXPECT_GT(swipe(16.0f), 0.0f) << "without the setting: 8 dp";
+
+    TestSystem::get().screenDpi = 0.0f;
     HtmlUIClock::reset();
 }
 

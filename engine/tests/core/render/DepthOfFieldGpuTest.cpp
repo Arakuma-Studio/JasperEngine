@@ -12,6 +12,7 @@
 #include "SceneSettings.h"
 #include "object/Camera.h"
 #include "object/Primitive.h"
+#include "render/RenderScale.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/Material.h"
 
@@ -26,6 +27,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace DepthOfFieldGpuTest_cpp {
@@ -219,6 +222,58 @@ TEST_F(DepthOfFieldGpu, NearBlurFollowsItsSwitch){
     std::printf("[measured] near stripes' contrast: near blur off %.1f, on %.1f\n", sharpContrast, nearContrast);
     EXPECT_GE(sharpContrast, 200.0) << "near blur off still blurs what is in front";
     EXPECT_LE(nearContrast, 0.5 * sharpContrast) << "near blur on leaves what is in front sharp";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The least Render Scale (MIN_RENDER_SCALE) with each effect, and with all of them: no target gets too
+// small to draw, and the picture stays as bright as at full resolution
+TEST_F(DepthOfFieldGpu, EveryEffectAtTheLeastRenderScale){
+    JASPER_REQUIRE_GPU();
+    addBox(0.0f, 0.0f, -3.0f, 1.2f, 1.2f, 0.5f);
+    using Post = PostProcessingSettings;
+    const std::pair<const char*, bool Post::*> effects[] = {
+        {"none", nullptr}, {"color grading", &Post::colorGradingEnabled}, {"monochrome", &Post::monochromeEnabled},
+        {"vignette", &Post::vignetteEnabled}, {"dither", &Post::ditherEnabled}, {"fxaa", &Post::fxaaEnabled},
+        {"chromatic aberration", &Post::chromaticAberrationEnabled}, {"pixelate", &Post::pixelateEnabled}, {"crt", &Post::crtEnabled},
+        {"edge detect", &Post::edgeDetectEnabled}, {"cavity", &Post::cavityEnabled}, {"film grain", &Post::filmGrainEnabled},
+        {"vhs", &Post::vhsEnabled}, {"film damage", &Post::filmDamageEnabled}, {"sharpen", &Post::sharpenEnabled},
+        {"bloom", &Post::bloomEnabled}, {"blur", &Post::blurEnabled}, {"depth of field", &Post::depthOfFieldEnabled},
+        {"halation", &Post::halationEnabled}, {"dynamic resolution", &Post::dynamicResolutionEnabled},
+        {"glitch", &Post::glitchEnabled}, {"all", nullptr}};
+    const auto mean = [](const DofFrame& frame){
+        double sum = 0.0;
+        for (int y = 0; y < frame.height; y++)
+            for (int x = 0; x < frame.width; x++)
+                sum += frame.luma(x, y);
+        return sum / ((double)frame.width * frame.height);
+    };
+    for (const bool sceneEffects : {false, true}){
+        // SSAO and SSR size their targets from the scaled view too
+        scene.setSSAOEnabled(sceneEffects);
+        scene.setSSREnabled(sceneEffects);
+        for (const auto& effect : effects){
+            SCOPED_TRACE(std::string(effect.first) + (sceneEffects ? " with SSAO and SSR" : ""));
+            Post settings;
+            if (effect.second)
+                settings.*effect.second = true;
+            else if (std::string(effect.first) == "all")
+                for (const auto& each : effects)
+                    if (each.second)
+                        settings.*each.second = true;
+            // a burst in every frame, without the dark rows some frames of one have: when they come
+            // depends on the time, and the two pictures are not of the same moment
+            settings.glitchBurstRate = 0.0f;
+            settings.glitchInterlace = 0.0f;
+            const DofFrame full = frameWith(settings);
+            settings.renderScale = MIN_RENDER_SCALE;
+            settings.dynamicResolutionMinScale = MIN_RENDER_SCALE;
+            const DofFrame least = frameWith(settings);
+            ASSERT_TRUE(full.valid() && least.valid());
+            std::printf("[measured] %s%s: mean %.1f at full resolution, %.1f at the least\n", effect.first,
+                        sceneEffects ? " with SSAO and SSR" : "", mean(full), mean(least));
+            EXPECT_NEAR(mean(least), mean(full), 40.0);
+        }
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 

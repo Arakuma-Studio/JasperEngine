@@ -10,6 +10,7 @@
 #include "preset/Preset.h"
 #include "SettingsRegistry.h"
 #include "player/PlayerModules.h"
+#include "Input.h"
 #include "recorder/RecordInput.h"
 
 #include "App.h"
@@ -162,6 +163,8 @@ const EnumMap<ShadowTier> shadowTiers[] = {
     {"low", ShadowTier::LOW}, {"medium", ShadowTier::MEDIUM}, {"high", ShadowTier::HIGH}, {"ultra", ShadowTier::ULTRA}};
 const EnumMap<terraincore::TerrainQuality> terrainQualities[] = {
     {"high", terraincore::TerrainQuality::HIGH}, {"medium", terraincore::TerrainQuality::MEDIUM}, {"low", terraincore::TerrainQuality::LOW}};
+const EnumMap<LinuxTouch> linuxTouches[] = {
+    {"not_chosen", LinuxTouch::NotChosen}, {"mouse_click", LinuxTouch::MouseClick}, {"touches", LinuxTouch::Touches}};
 const EnumMap<WindowMode> windowModes[] = {
     {"windowed", WindowMode::WINDOWED}, {"maximized", WindowMode::MAXIMIZED}, {"fullscreen", WindowMode::FULLSCREEN}};
 const EnumMap<ScreenOrientation> playerOrientations[] = {
@@ -1039,6 +1042,40 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
         });
     preset.values = {"off", "recommended"};
     add(preset);
+    add(deviceSetting("quality.fixed_resolution.height", "int",
+        "Pixels every scene without a fixed resolution of its own draws its main camera at, on every device, stretched to the view: "
+        "0 (the default) is off, the view's own resolution; up to 8192. Its UI is drawn at that size too.",
+        [](const DeviceSettings& d) { return Json(d.fixedResolution.height); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            long long pixels;
+            if (!readInt(v, 0, DeviceSettings::MAX_FIXED_RESOLUTION, pixels, e)) return false;
+            d.fixedResolution.height = (int)pixels;
+            return true;
+        }));
+    add(deviceSetting("quality.fixed_resolution.width", "int",
+        "Pixels of quality.fixed_resolution.height's width: 0 (the default) follows the view's aspect; up to 8192.",
+        [](const DeviceSettings& d) { return Json(d.fixedResolution.width); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            long long pixels;
+            if (!readInt(v, 0, DeviceSettings::MAX_FIXED_RESOLUTION, pixels, e)) return false;
+            d.fixedResolution.width = (int)pixels;
+            return true;
+        }));
+    Setting filter = deviceSetting("quality.fixed_resolution.filter", "enum",
+        "How quality.fixed_resolution is stretched to the view: linear (the default, smooth) or nearest (crisp pixels).",
+        [](const DeviceSettings& d) { return Json(d.fixedResolution.nearest ? "nearest" : "linear"); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            std::string text;
+            if (!readString(v, text, e, 16)) return false;
+            if (text != "nearest" && text != "linear") {
+                e = "must be linear or nearest";
+                return false;
+            }
+            d.fixedResolution.nearest = text == "nearest";
+            return true;
+        });
+    filter.values = {"linear", "nearest"};
+    add(filter);
     add(deviceSetting("quality.low_memory_mips", "int",
         "Mip levels streamed textures give up at most when the system warns that memory is low, one a warning, 0 to 2 (0, the default: "
         "none). The first quarters their memory, which helps the system not close the game, and they look softer.",
@@ -1080,6 +1117,15 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
             [step](const DeviceSettings& d) { return Json((d.*step).lowerTier); },
             [step](DeviceSettings& d, const Json& v, std::string& e) { return readBool(v, (d.*step).lowerTier, e); }));
     }
+    add(deviceSetting("quality.thermal_min_render_scale", "int",
+        "Per cent of the output: the thermal response lowers no render scale under it (default 50); one already lower stays. 10 to 100.",
+        [](const DeviceSettings& d) { return Json(d.thermalMinRenderScale); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            long long percent;
+            if (!readInt(v, DeviceSettings::MIN_THERMAL_RENDER_SCALE, 100, percent, e)) return false;
+            d.thermalMinRenderScale = (int)percent;
+            return true;
+        }));
     add(deviceSetting("quality.recovery_seconds", "number",
         "Seconds a device has to stay cooler before the thermal response goes one state back, and without a memory warning before a "
         "mip of quality.low_memory_mips comes back. 0 to 600.",
@@ -4094,6 +4140,37 @@ std::vector<Setting> mcpSettingsTable() {
                         "in Play and in desktop and web builds. The Game view's Simulate Touch preference is per user.",
                         [](Project& p) { return p.settings().isSimulateTouchFromMouse(); },
                         [](Project& p, bool v) { p.settings().setSimulateTouchFromMouse(v); }));
+        {
+            Setting s;
+            s.key = "input.drag_threshold";
+            s.type = "number";
+            s.description = "How far a finger moves on the glass, in millimetres (0..20), before the UI drags or scrolls instead of "
+                            "clicking. 0: 4 UI units (3 dp in HTML UI), another distance on every screen. The mouse is not affected.";
+            s.get = [](SettingsContext& ctx) { return Json(std::round(ctx.project()->settings().getDragThreshold() * 1000.0) / 1000.0); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                double v;
+                if (!readNumber(value, 0.0, Input::maxDragThreshold, v, error)) return false;
+                if (apply) ctx.project()->settings().setDragThreshold(static_cast<float>(v));
+                return true;
+            };
+            add(std::move(s));
+        }
+        {
+            Setting s;
+            s.key = "input.linux_touch";
+            s.type = "enum";
+            s.values = enumNames(linuxTouches);
+            s.description = "What a touch screen gives a Linux build: touches (every finger, as on Windows and phones) or mouse_click "
+                            "(the first finger is the mouse). not_chosen: mouse_click, and a Linux export notes it.";
+            s.get = [](SettingsContext& ctx) { return Json(enumName(linuxTouches, ctx.project()->settings().getLinuxTouch())); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                LinuxTouch touch;
+                if (!parseEnum(linuxTouches, value, touch, error)) return false;
+                if (apply) ctx.project()->settings().setLinuxTouch(touch);
+                return true;
+            };
+            add(std::move(s));
+        }
 
         // ---- UI (#984)
         {
@@ -5793,6 +5870,9 @@ const Placement placements[] = {
     {"quality.shader_cost.build_action", "Quality", "Shader Cost", "When Over Budget", "shader cost cycles limit build warn fail android web"},
     {"quality.lod_bias", "Quality", "", "LOD Bias", "lod level of detail bias meshes distance"},
     {"quality.shadow_lod_bias", "Quality", "", "Shadow LOD Bias", "lod level of detail shadows casters bias"},
+    {"quality.fixed_resolution.height", "Quality", "", "Fixed Resolution", "render resolution height pixels 720p 1080p screen size"},
+    {"quality.fixed_resolution.width", "Quality", "", "Fixed Resolution Width", "render resolution width aspect pixels screen size"},
+    {"quality.fixed_resolution.filter", "Quality", "", "Fixed Resolution Filter", "render resolution upscale nearest linear sharp smooth"},
     {"quality.low_memory_mips", "Quality", "", "Lower Textures on Low Memory", "memory warning mip streaming texture pressure blurry"},
     {"quality.thermal_serious.render_scale", "Quality", "Thermal Response", "Render Scale % (Serious)", "thermal heat hot throttling resolution"},
     {"quality.thermal_serious.max_frame_rate", "Quality", "Thermal Response", "Max Frame Rate (Serious)", "thermal heat hot throttling fps cap limit"},
@@ -5800,6 +5880,7 @@ const Placement placements[] = {
     {"quality.thermal_critical.render_scale", "Quality", "Thermal Response", "Render Scale % (Critical)", "thermal heat hot throttling resolution"},
     {"quality.thermal_critical.max_frame_rate", "Quality", "Thermal Response", "Max Frame Rate (Critical)", "thermal heat hot throttling fps cap limit"},
     {"quality.thermal_critical.lower_tier", "Quality", "Thermal Response", "Lower Tier Effects (Critical)", "thermal heat hot throttling shadows post-processing"},
+    {"quality.thermal_min_render_scale", "Quality", "Thermal Response", "Lowest Render Scale %", "thermal heat hot throttling resolution minimum"},
     {"quality.recovery_seconds", "Quality", "Thermal Response", "Recovery Time (s)", "thermal heat cool down memory warning wait"},
     {"quality.device_preset", "Quality", "Device Tiers", "Preset", "device tier recommended off automatic quality thermal low end"},
     {"physics.enabled", "Physics", "", "3D Physics", "jolt rigidbody"},
@@ -5826,6 +5907,8 @@ const Placement placements[] = {
     {"input.actions", "Input", "", "Default Actions Asset", "input actions bindings controls keyboard gamepad touch inputactions"},
     {"input.deadzone", "Input", "", "Default Deadzone", "input stick axis analog gamepad dead zone"},
     {"input.simulate_touch_from_mouse", "Input", "", "Simulate Touch From Mouse", "input touch mouse finger emulate simulate mobile"},
+    {"input.drag_threshold", "Input", "", "Drag Threshold", "input touch finger tap drag scroll distance slop millimetres pixeldragthreshold"},
+    {"input.linux_touch", "Input", "", "Touch Screens on Linux", "input touch finger mouse click linux touchscreen multitouch steam deck"},
     {"ui.default_font", "UI", "", "Default Font", "font text default typeface ttf otf tmp"},
     {"time.fixed_timestep", "Time", "", "Fixed Timestep", "time fixed step fixeddeltatime physics hz rate onfixedupdate"},
     {"time.maximum_delta_time", "Time", "", "Maximum Allowed Timestep", "time maximum delta frame cap clamp spiral"},

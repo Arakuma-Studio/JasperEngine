@@ -630,7 +630,7 @@ std::shared_ptr<TerrainGeneration::Run> TerrainGeneration::start(Project* projec
         request.resolution = project->settings().getTerrainEditorSettings().heightMapResolution;
     }
 
-    TerrainComponentStore store(sceneProject->scene, entity, *component);
+    EditorTerrainStore store(project, sceneId, sceneProject->scene, entity, *component);
     auto result = std::make_shared<GenerationResult>();
     std::shared_ptr<Prepared> prepared = prepare(store, request, *result);
     if (!prepared) {
@@ -699,7 +699,7 @@ std::shared_ptr<TerrainGeneration::Run> TerrainGeneration::start(Project* projec
                     finish(*result);
                     return;
                 }
-                TerrainComponentStore storeNow(scene->scene, entity, *terrainNow);
+                EditorTerrainStore storeNow(project, sceneId, scene->scene, entity, *terrainNow);
                 if (!stillMatches(*prepared, storeNow)) {
                     result->ok = false;
                     addIssue(*result, "terrain-changed", "The terrain changed while generating: nothing was written. Run it again.");
@@ -725,12 +725,18 @@ std::shared_ptr<TerrainGeneration::Run> TerrainGeneration::start(Project* projec
                 };
                 std::vector<TerrainMadeMap> made;
                 std::vector<MapId> madeIds;
-                for (const auto& [map, format] : mapsToMake(*prepared, storeNow, project->settings().getTerrainEditorSettings().densityMapResolution)) {
+                std::string error;
+                const auto toMake = mapsToMake(*prepared, storeNow, project->settings().getTerrainEditorSettings().densityMapResolution);
+                for (const auto& [map, format] : toMake) {
+                    if (canMakeTerrainMap(project, scene, entity, map, error)) continue;
+                    fail(error);
+                    return;
+                }
+                for (const auto& [map, format] : toMake) {
                     made.emplace_back();
-                    if (!makeTerrainBlankMap(project, scene, entity, map, format, made.back())) {
+                    if (!makeTerrainBlankMap(project, scene, entity, map, format, made.back(), error)) {
                         made.pop_back();
-                        fail(std::string("The ") + (map.kind == MapKind::Height ? "height" : map.kind == MapKind::Blend ? "blend" : "density") +
-                             " map could not be made.");
+                        fail(error);
                         return;
                     }
                     madeIds.push_back(map);
@@ -741,7 +747,6 @@ std::shared_ptr<TerrainGeneration::Run> TerrainGeneration::start(Project* projec
                     fail(result->error.empty() ? "The write failed: nothing changed." : result->error);
                     return;
                 }
-                std::string error;
                 for (const TerrainMadeMap& map : made) {
                     if (!keepTerrainMadeMap(project, scene, entity, map, overlay, result->undoName, error)) {
                         fail(error);
@@ -749,13 +754,9 @@ std::shared_ptr<TerrainGeneration::Run> TerrainGeneration::start(Project* projec
                     }
                 }
                 auto delta = std::make_unique<TerrainMapDeltaCmd>(project, sceneId, entity, entity, overlay, false, result->undoName, madeIds);
-                if (!delta->empty()) {
-                    Command* command = delta.release();
-                    command->setNoMerge();
-                    if (!history->addCommand(command)) {
-                        fail("The write failed: nothing changed.");
-                        return;
-                    }
+                if (!delta->empty() && !TerrainMapDeltaCmd::record(*history, std::move(delta), error)) {
+                    fail(error);
+                    return;
                 }
                 overlay.discard();
                 history->groupSince(mark, result->undoName);

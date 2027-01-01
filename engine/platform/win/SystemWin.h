@@ -12,10 +12,6 @@ namespace jasperengine {
 
     class WinInputRouter;
 
-    // UTF-16 from the wide Win32 entry points (clipboard, IME) to UTF-8.
-    // Unpaired surrogates become U+FFFD.
-    std::string winWideToUtf8(const wchar_t* text, int length);
-
     class SystemWin: public System {
     public:
 
@@ -77,6 +73,7 @@ namespace jasperengine {
         int getSystemMemorySize() override;
         NetworkReachability getInternetReachability() override;
         float getScreenDpi() override;
+        bool hasTouchScreen() override;
         float getUIScale() override;
         float getRefreshRate() override;
         void setKeepScreenOn(bool keepOn) override;

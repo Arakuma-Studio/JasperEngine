@@ -102,6 +102,13 @@ namespace {
         return placementSessionHeadless().project.get();
     }
 
+    // The hulls a test asked for and did not wait for (FinishNowCancelsWhenNoStepCouldRun) are not
+    // computed on beside the tests after it, which may measure what the process allocates
+    class PhysicsPlacementSim : public ::testing::Test {
+    protected:
+        void TearDown() override { placementProjectSwitching(); }
+    };
+
     // A new empty 3D scene, selected
     uint32_t placementSessionNewScene() {
         Project* p = placementSessionProject();
@@ -732,7 +739,7 @@ namespace {
 
 }
 
-TEST(PhysicsPlacementSim, DropRestsOnTheFloorPreviewsNothingAndCommitsOneStep) {
+TEST_F(PhysicsPlacementSim, DropRestsOnTheFloorPreviewsNothingAndCommitsOneStep) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     const Entity floor = makeFloor(sceneId);
@@ -775,7 +782,7 @@ TEST(PhysicsPlacementSim, DropRestsOnTheFloorPreviewsNothingAndCommitsOneStep) {
     placementSessionExpectNear(placementSessionTransformOf(sceneId, crate).position, Vector3(0.0f, 3.0f, 0.0f), 0.0f);
 }
 
-TEST(PhysicsPlacementSim, SameArgumentsSameHashWhateverTheSlices) {
+TEST_F(PhysicsPlacementSim, SameArgumentsSameHashWhateverTheSlices) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -811,7 +818,7 @@ TEST(PhysicsPlacementSim, SameArgumentsSameHashWhateverTheSlices) {
     EXPECT_NE(placementSessionRunToEnd(otherSeed).stateHash, straight.stateHash);
 }
 
-TEST(PhysicsPlacementSim, SeparatePushesOverlapsApartWithoutGravity) {
+TEST_F(PhysicsPlacementSim, SeparatePushesOverlapsApartWithoutGravity) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     const Entity a = placementSessionCreate(sceneId, "A", EntityCreationType::BOX, Vector3(0.0f, 3.0f, 0.0f));
@@ -830,7 +837,7 @@ TEST(PhysicsPlacementSim, SeparatePushesOverlapsApartWithoutGravity) {
     EXPECT_TRUE(placementSessionContains(drop.warnings, "use mode:separate first"));
 }
 
-TEST(PhysicsPlacementSim, MoveTargetsTheGroupAndStopsAtContacts) {
+TEST_F(PhysicsPlacementSim, MoveTargetsTheGroupAndStopsAtContacts) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -862,7 +869,7 @@ TEST(PhysicsPlacementSim, MoveTargetsTheGroupAndStopsAtContacts) {
     EXPECT_NEAR(entityResult(turned, crate)->rotatedDegrees, 90.0f, 0.5f);
 }
 
-TEST(PhysicsPlacementSim, DistributeAndGatherAlongTheirAxes) {
+TEST_F(PhysicsPlacementSim, DistributeAndGatherAlongTheirAxes) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -899,7 +906,7 @@ TEST(PhysicsPlacementSim, DistributeAndGatherAlongTheirAxes) {
     EXPECT_NEAR(entityResult(stopped, a)->after.position.x, 0.2f, 0.01f);
 }
 
-TEST(PhysicsPlacementSim, SnapRestsOnTheSurfaceTheRayHits) {
+TEST_F(PhysicsPlacementSim, SnapRestsOnTheSurfaceTheRayHits) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -921,7 +928,7 @@ TEST(PhysicsPlacementSim, SnapRestsOnTheSurfaceTheRayHits) {
     EXPECT_NE(run.result().error.find("hits nothing"), std::string::npos);
 }
 
-TEST(PhysicsPlacementSim, WarningsSayWhatToDo) {
+TEST_F(PhysicsPlacementSim, WarningsSayWhatToDo) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     const Entity crate = placementSessionCreate(sceneId, "Crate", EntityCreationType::BOX, Vector3(0.0f, 3.0f, 0.0f));
@@ -941,7 +948,7 @@ TEST(PhysicsPlacementSim, WarningsSayWhatToDo) {
     EXPECT_FALSE(quick.allSettled);
 }
 
-TEST(PhysicsPlacementSim, InteractiveDropPreviewsLiveAndCommitsOneStep) {
+TEST_F(PhysicsPlacementSim, InteractiveDropPreviewsLiveAndCommitsOneStep) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -970,7 +977,7 @@ TEST(PhysicsPlacementSim, InteractiveDropPreviewsLiveAndCommitsOneStep) {
     placementSessionExpectNear(placementSessionTransformOf(sceneId, crate).position, Vector3(0.0f, 3.0f, 0.0f), 0.0f);
 }
 
-TEST(PhysicsPlacementSim, InteractiveCancelRestoresExactlyWithoutAStep) {
+TEST_F(PhysicsPlacementSim, InteractiveCancelRestoresExactlyWithoutAStep) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     const Entity crate = placementSessionCreate(sceneId, "Crate", EntityCreationType::BOX, Vector3(0.25f, 3.0f, -1.0f), NULL_ENTITY,
@@ -1001,7 +1008,7 @@ TEST(PhysicsPlacementSim, InteractiveCancelRestoresExactlyWithoutAStep) {
     EXPECT_EQ(CommandHandle::get(sceneId)->position(), position);
 }
 
-TEST(PhysicsPlacementSim, InteractiveMoveSettlesOnReleaseThenCommits) {
+TEST_F(PhysicsPlacementSim, InteractiveMoveSettlesOnReleaseThenCommits) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -1033,7 +1040,7 @@ TEST(PhysicsPlacementSim, InteractiveMoveSettlesOnReleaseThenCommits) {
     session.cancel();
 }
 
-TEST(PhysicsPlacementSim, InteractiveRotateAndGatherSpreadFollowThePivot) {
+TEST_F(PhysicsPlacementSim, InteractiveRotateAndGatherSpreadFollowThePivot) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     const Entity a = placementSessionCreate(sceneId, "A", EntityCreationType::BOX, Vector3(-1.5f, 3.0f, 0.0f));
@@ -1069,7 +1076,7 @@ TEST(PhysicsPlacementSim, InteractiveRotateAndGatherSpreadFollowThePivot) {
     EXPECT_NEAR((placementSessionTransformOf(sceneId, a).position - placementSessionTransformOf(sceneId, b).position).length(), 6.0f, 0.02f);
 }
 
-TEST(PhysicsPlacementSim, InteractiveDistributeButtonSettlesAndCommitsOneStep) {
+TEST_F(PhysicsPlacementSim, InteractiveDistributeButtonSettlesAndCommitsOneStep) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -1090,7 +1097,7 @@ TEST(PhysicsPlacementSim, InteractiveDistributeButtonSettlesAndCommitsOneStep) {
     EXPECT_LT((placementSessionTransformOf(sceneId, a).position - placementSessionTransformOf(sceneId, c).position).length(), 6.0f);
 }
 
-TEST(PhysicsPlacementSim, InteractiveSurvivesADeletedMoverAndAClosedScene) {
+TEST_F(PhysicsPlacementSim, InteractiveSurvivesADeletedMoverAndAClosedScene) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     const Entity a = placementSessionCreate(sceneId, "A", EntityCreationType::BOX, Vector3(-2.0f, 3.0f, 0.0f));
@@ -1116,7 +1123,7 @@ TEST(PhysicsPlacementSim, InteractiveSurvivesADeletedMoverAndAClosedScene) {
     EXPECT_EQ(session.getHud().status, "Ready");
 }
 
-TEST(PhysicsPlacementSim, OverlayShowsTheTeleportRingAndDistances) {
+TEST_F(PhysicsPlacementSim, OverlayShowsTheTeleportRingAndDistances) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -1164,7 +1171,7 @@ TEST(PhysicsPlacementSim, OverlayShowsTheTeleportRingAndDistances) {
     placementSessionExpectNear(placementSessionTransformOf(sceneId, crate).position, Vector3(0.0f, 2.0f, 0.0f), 0.0f);
 }
 
-TEST(PhysicsPlacementSim, ASecondGestureLandsOnTheFirstOnesResult) {
+TEST_F(PhysicsPlacementSim, ASecondGestureLandsOnTheFirstOnesResult) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -1190,7 +1197,7 @@ TEST(PhysicsPlacementSim, ASecondGestureLandsOnTheFirstOnesResult) {
     EXPECT_NEAR(placementSessionTransformOf(sceneId, b).position.y, 0.5f, 0.004f);
 }
 
-TEST(PhysicsPlacementSim, ContextEntitiesOrNone) {
+TEST_F(PhysicsPlacementSim, ContextEntitiesOrNone) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     const Entity floor = makeFloor(sceneId);
@@ -1212,7 +1219,7 @@ TEST(PhysicsPlacementSim, ContextEntitiesOrNone) {
     EXPECT_TRUE(entityResult(fell, crate)->fellOut);
 }
 
-TEST(PhysicsPlacementSim, PushedNeighboursAreReportedAndCommitted) {
+TEST_F(PhysicsPlacementSim, PushedNeighboursAreReportedAndCommitted) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -1238,7 +1245,7 @@ TEST(PhysicsPlacementSim, PushedNeighboursAreReportedAndCommitted) {
     placementSessionExpectNear(placementSessionTransformOf(sceneId, crate).position, Vector3(0.0f, 0.5f, 0.0f), 0.0f);
 }
 
-TEST(PhysicsPlacementSim, InteractiveSnapRestsOnABoxTop) {
+TEST_F(PhysicsPlacementSim, InteractiveSnapRestsOnABoxTop) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -1263,7 +1270,7 @@ TEST(PhysicsPlacementSim, InteractiveSnapRestsOnABoxTop) {
     placementSessionExpectNear(placementSessionTransformOf(sceneId, crate).position, Vector3(0.0f, 3.0f, 0.0f), 0.0f);
 }
 
-TEST(PhysicsPlacementSim, InteractiveStructureChangeMidGestureCancelsIt) {
+TEST_F(PhysicsPlacementSim, InteractiveStructureChangeMidGestureCancelsIt) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -1311,7 +1318,7 @@ TEST(PhysicsPlacementSim, InteractiveStructureChangeMidGestureCancelsIt) {
     (void)step;
 }
 
-TEST(PhysicsPlacementSim, BatchMoveNeverTeleportsThroughAWall) {
+TEST_F(PhysicsPlacementSim, BatchMoveNeverTeleportsThroughAWall) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -1329,7 +1336,7 @@ TEST(PhysicsPlacementSim, BatchMoveNeverTeleportsThroughAWall) {
     EXPECT_FALSE(placementSessionContains(result.warnings, "teleported"));
 }
 
-TEST(PhysicsPlacementSim, CaveatsAreWarningsNotRefusals) {
+TEST_F(PhysicsPlacementSim, CaveatsAreWarningsNotRefusals) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -1356,7 +1363,7 @@ TEST(PhysicsPlacementSim, CaveatsAreWarningsNotRefusals) {
     session.cancel();
 }
 
-TEST(PhysicsPlacementSim, RunsAndSessionsOutliveTheirSceneAndCache) {
+TEST_F(PhysicsPlacementSim, RunsAndSessionsOutliveTheirSceneAndCache) {
     REQUIRE_PHYSICS();
     // the scene closed under a run: advancing abandons it, destroying it touches nothing
     {
@@ -1433,7 +1440,7 @@ TEST(PhysicsPlacementSim, RunsAndSessionsOutliveTheirSceneAndCache) {
     }
 }
 
-TEST(PhysicsPlacementSim, BatchSnapPlacesOnTheSurfaceTheRayHits) {
+TEST_F(PhysicsPlacementSim, BatchSnapPlacesOnTheSurfaceTheRayHits) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -1474,7 +1481,7 @@ TEST(PhysicsPlacementSim, BatchSnapPlacesOnTheSurfaceTheRayHits) {
     EXPECT_FALSE(placementSessionContains(landed.warnings, "teleport"));
 }
 
-TEST(PhysicsPlacementSim, InteractiveSnapHopsOntoTheTableInsteadOfJamming) {
+TEST_F(PhysicsPlacementSim, InteractiveSnapHopsOntoTheTableInsteadOfJamming) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -1569,7 +1576,7 @@ namespace {
 
 }
 
-TEST(PhysicsPlacementSim, TableCrateDropPushingNeighboursWithATightMargin) {
+TEST_F(PhysicsPlacementSim, TableCrateDropPushingNeighboursWithATightMargin) {
     REQUIRE_PHYSICS();
     const TableCrate t = tableCrate();
     const Vector3 tableBefore = placementSessionTransformOf(t.sceneId, t.table).position;
@@ -1604,7 +1611,7 @@ TEST(PhysicsPlacementSim, TableCrateDropPushingNeighboursWithATightMargin) {
     EXPECT_LT((placementSessionTransformOf(t.sceneId, t.table).position - tableBefore).length(), 0.02f);
 }
 
-TEST(PhysicsPlacementSim, TableCrateInteractiveDropPushingNeighboursWithATightMargin) {
+TEST_F(PhysicsPlacementSim, TableCrateInteractiveDropPushingNeighboursWithATightMargin) {
     REQUIRE_PHYSICS();
     const TableCrate t = tableCrate();
     const Vector3 tableBefore = placementSessionTransformOf(t.sceneId, t.table).position;
@@ -1628,7 +1635,7 @@ TEST(PhysicsPlacementSim, TableCrateInteractiveDropPushingNeighboursWithATightMa
     EXPECT_EQ(placementSessionTransformOf(t.sceneId, t.table).position, tableBefore);
 }
 
-TEST(PhysicsPlacementSim, EveryBoxOfADroppedStackReportsWhatItRestsOn) {
+TEST_F(PhysicsPlacementSim, EveryBoxOfADroppedStackReportsWhatItRestsOn) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     const Entity floor = makeFloor(sceneId);
@@ -1651,7 +1658,7 @@ TEST(PhysicsPlacementSim, EveryBoxOfADroppedStackReportsWhatItRestsOn) {
     EXPECT_TRUE(result.warnings.empty()) << result.warnings[0];
 }
 
-TEST(PhysicsPlacementSim, ABatchRunFailsWhenTheSceneIsEditedBetweenSlices) {
+TEST_F(PhysicsPlacementSim, ABatchRunFailsWhenTheSceneIsEditedBetweenSlices) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     const Entity floor = makeFloor(sceneId);
@@ -1679,7 +1686,7 @@ TEST(PhysicsPlacementSim, ABatchRunFailsWhenTheSceneIsEditedBetweenSlices) {
     EXPECT_EQ(error, "the scene changed during the simulation: run it again");
 }
 
-TEST(PhysicsPlacementSim, UnderGravityOnlyATouchingBodyHasSettled) {
+TEST_F(PhysicsPlacementSim, UnderGravityOnlyATouchingBodyHasSettled) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -1709,7 +1716,7 @@ TEST(PhysicsPlacementSim, UnderGravityOnlyATouchingBodyHasSettled) {
     session.cancel();
 }
 
-TEST(PhysicsPlacementSim, LocalTargetsAreInTheFirstMoversParentInPathOrder) {
+TEST_F(PhysicsPlacementSim, LocalTargetsAreInTheFirstMoversParentInPathOrder) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     const Entity turned = placementSessionCreate(sceneId, "P1", EntityCreationType::GAMEOBJECT, Vector3(0.0f, 0.0f, 0.0f), NULL_ENTITY,
@@ -1735,7 +1742,7 @@ TEST(PhysicsPlacementSim, LocalTargetsAreInTheFirstMoversParentInPathOrder) {
     placementSessionExpectNear(moved->after.position - moved->before.position, Vector3(0.0f, 0.0f, -1.0f), 0.01f);
 }
 
-TEST(PhysicsPlacementSim, AnArrivalOnTheLastStepCounts) {
+TEST_F(PhysicsPlacementSim, AnArrivalOnTheLastStepCounts) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     const Entity crate = placementSessionCreate(sceneId, "Crate", EntityCreationType::BOX, Vector3(0.0f, 3.0f, 0.0f));
@@ -1806,7 +1813,7 @@ TEST(PhysicsPlacement, CommitRecordsOnlyRealOverridesOnAPrefabInstance) {
 
 // The surface a ray hits is the nearest one in the scene, loaded or not: a floor already in the
 // context under a table that is not yet must not take the hit
-TEST(PhysicsPlacementSim, SnapHitsTheNearestSurfaceNotTheNearestLoadedOne) {
+TEST_F(PhysicsPlacementSim, SnapHitsTheNearestSurfaceNotTheNearestLoadedOne) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     placementSessionCreate(sceneId, "Floor", EntityCreationType::BOX, Vector3(0.0f, -0.5f, 0.0f), NULL_ENTITY, Vector3(60.0f, 1.0f, 60.0f));
@@ -1833,7 +1840,7 @@ TEST(PhysicsPlacementSim, SnapHitsTheNearestSurfaceNotTheNearestLoadedOne) {
     placementSessionExpectNear(placementSessionTransformOf(sceneId, cube).position, Vector3(-10.0f, 1.5f, -10.0f), 0.005f);
 }
 
-TEST(PhysicsPlacementSim, OverflowingContactsAreReported) {
+TEST_F(PhysicsPlacementSim, OverflowingContactsAreReported) {
     REQUIRE_PHYSICS();
     // 300 small boxes in one spot: more touching pairs than Jolt's contact buffers hold
     const uint32_t sceneId = placementSessionNewScene();
@@ -1871,7 +1878,7 @@ TEST(PhysicsPlacementSim, OverflowingContactsAreReported) {
 
 // The tool's finalise path (save, Play, a command hitting a busy scene: CommandHistory::
 // beforeChange): the settle finishes and commits now, then the change runs
-TEST(PhysicsPlacementSim, FinishNowCommitsTheSettleBeforeTheChangeThatAskedForIt) {
+TEST_F(PhysicsPlacementSim, FinishNowCommitsTheSettleBeforeTheChangeThatAskedForIt) {
     REQUIRE_PHYSICS();
     const uint32_t sceneId = placementSessionNewScene();
     makeFloor(sceneId);
@@ -1945,7 +1952,7 @@ TEST(PhysicsPlacementSim, FinishNowCommitsTheSettleBeforeTheChangeThatAskedForIt
     EXPECT_GT(placementSessionTransformOf(sceneId, crate).position.y, 2.0f);   // still up where it was released
 }
 
-TEST(PhysicsPlacementSim, FinishNowCancelsWhenNoStepCouldRun) {
+TEST_F(PhysicsPlacementSim, FinishNowCancelsWhenNoStepCouldRun) {
     REQUIRE_PHYSICS();
     if (!ConvexDecompositionCache::available()) GTEST_SKIP() << "no convex decomposition in this build";
     const uint32_t sceneId = placementSessionNewScene();

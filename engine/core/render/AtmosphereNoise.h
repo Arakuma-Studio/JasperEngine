@@ -59,7 +59,7 @@ namespace jasperengine{
         double getBakeMilliseconds() const { return bakeMilliseconds; }
         bool isThreaded() const { return threaded; }
 
-        // RGBA8, x fastest, then y, then z (rows top first for the weather map)
+        // RGBA8, x fastest, then y, then z (rows top first for the weather map); empty before start()
         const std::vector<uint8_t>& getShape() const;
         const std::vector<uint8_t>& getDetail() const;
         const std::vector<uint8_t>& getWeather() const;

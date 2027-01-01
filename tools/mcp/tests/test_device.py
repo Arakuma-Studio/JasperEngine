@@ -13,7 +13,7 @@ from pathlib import Path
 from harness import Editor
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from htmlui_pixels import image_difference  # noqa: E402
+from htmlui_pixels import decode_png, image_difference  # noqa: E402
 
 CI = True
 EDITOR = {"create": True, "name": "Device Tiers"}
@@ -35,6 +35,20 @@ async def scale_becomes(ed: Editor, sid: int, scale: float) -> dict:
             break
         await ed.call("wait", frames=10)
     return status
+
+
+async def rows_drawn(ed: Editor, at_most: int = 0) -> int:
+    """How many different lines the Game view's picture has, from top to bottom: one drawn at a low height and stretched
+    without smoothing repeats each of its lines. Shot at its own size (a smaller picture mixes them), again until there are
+    `at_most` (the stretch's shader builds first)."""
+    changes = 0
+    for _ in range(20):
+        rows = decode_png(await ed.screenshot("game", max_width=4096))[3]
+        changes = sum(a != b for a, b in zip(rows, rows[1:]))
+        if not at_most or changes <= at_most:
+            break
+        await ed.call("wait", frames=10)
+    return changes
 
 
 async def check_cortao_quality(ed: Editor, quality: str, samples: int):
@@ -171,6 +185,23 @@ async def test_device_tier_settings_with_undo(ed: Editor):
     await ed.check_error("set_project_settings", values={hot[0]: 5}, contains="10 to 100")
     await ed.call("undo", scope="project")
 
+    # one resolution on every device, off by default; a scene decides for itself
+    fixed = ("quality.fixed_resolution.height", "quality.fixed_resolution.width", "quality.fixed_resolution.filter",
+             "quality.thermal_min_render_scale")
+    got = await settings_of(ed, *fixed)
+    ed.check_eq([got[k] for k in fixed], [0, 0, "linear", 50])
+    await ed.call("set_project_settings", values=dict(zip(fixed, [720, 1280, "nearest", 20])))
+    got = await settings_of(ed, *fixed)
+    ed.check_eq([got[k] for k in fixed], [720, 1280, "nearest", 20])
+    ed.check("fixed_resolution" in yaml.read_text(), "saved to project.yaml")
+    await ed.check_error("set_project_settings", values={fixed[0]: 9000}, contains="8192")
+    await ed.check_error("set_project_settings", values={fixed[2]: "cubic"}, contains="linear or nearest")
+    await ed.call("undo", scope="project")
+    ed.check("fixed_resolution" not in yaml.read_text(), "undone on disk")
+    sid = (await ed.call("list_scenes"))["selected_scene_id"]
+    await ed.call("set_scene_settings", scene=sid, settings={"fixed_resolution_enabled": True, "fixed_resolution_height": 0})
+    await ed.check_error("set_scene_settings", scene=sid, settings={"fixed_resolution_width": -1}, contains="0 to 8192")
+
 
 async def test_device_simulation_in_play(ed: Editor):
     ed.require_tools("set_device_simulation", "get_device_info", "play", "wait", "create_entity", "get_post_processing_status",
@@ -267,6 +298,28 @@ async def test_device_simulation_in_play(ed: Editor):
     ed.check_eq(info["simulation"]["tier"], "medium", "the toolbar keeps its choice for the next Play")
     await ed.call("set_device_simulation", tier="auto", platform="auto", thermal_state="device")
     await ed.check_error("set_device_simulation", tier="extreme")
+
+    # the project's Fixed Resolution in the running game, a script's for the rest of the run, and a scene's own; the Game
+    # view is maximized, so the Scene view does not draw and cannot set anything for it
+    fixed = {"quality.fixed_resolution.height": 36, "quality.fixed_resolution.filter": "nearest"}
+    await ed.call("set_scene_settings", scene=sid, settings={"fixed_resolution_enabled": False})
+    await ed.call("set_project_settings", values=fixed)
+    try:
+        await ed.call("play", action="start", scene=sid)
+        ed.check(await rows_drawn(ed, 38) <= 38, "the project's 36 lines, stretched")
+        await ed.call("eval_lua", code="Device.setFixedResolution(0, 0)")
+        await ed.call("wait", frames=5)
+        native = await rows_drawn(ed)
+        ed.check(native > 76, f"a script's 0: the view's own resolution, {native} lines")
+        await ed.call("play", action="stop")
+        await ed.call("set_scene_settings", scene=sid, settings={"fixed_resolution_enabled": True, "fixed_resolution_width": 0,
+                                                                "fixed_resolution_height": 18, "fixed_resolution_filter": "nearest"})
+        await ed.call("play", action="start", scene=sid)
+        ed.check(await rows_drawn(ed, 20) <= 20, "the scene's own 18 lines")
+    finally:
+        await ed.call("play", action="stop")
+        await ed.call("set_scene_settings", scene=sid, settings={"fixed_resolution_enabled": False})
+        await ed.call("set_project_settings", values={"quality.fixed_resolution.height": 0, "quality.fixed_resolution.filter": "linear"})
 
 
 async def test_simulated_platform_quality(ed: Editor):

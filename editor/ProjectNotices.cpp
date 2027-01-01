@@ -91,6 +91,83 @@ namespace {
         return notice;
     }
 
+    // Undoing it gives back "nobody chose", which the setting's own row cannot say
+    class DragThresholdSettingsCmd: public Command{
+        Project* project;
+        std::optional<float> before;
+        float after;
+
+        static std::optional<float> chosen(const Project& project) {
+            if (!project.settings().isDragThresholdChosen()) return std::nullopt;
+            return project.settings().getDragThreshold();
+        }
+
+        bool apply(std::optional<float> millimetres) {
+            // a refused save puts the previous value back, so memory and project.yaml never disagree
+            const std::optional<float> previous = chosen(*project);
+            project->settings().setDragThreshold(millimetres);
+            if (!project->getProjectPath().empty() && !project->saveProjectFile()) {
+                project->settings().setDragThreshold(previous);
+                return false;
+            }
+            // the exported game.json carries it
+            project->cook().markGeneratedSourcesDirty();
+            return true;
+        }
+
+    public:
+        DragThresholdSettingsCmd(Project* project, float after): project(project), before(chosen(*project)), after(after) {}
+
+        bool execute() override { return apply(after); }
+        void undo() override { apply(before); }
+        std::vector<Touched> touchedPaths(bool) const override {
+            if (project->getProjectPath().empty()) return {};
+            return {{project->getProjectPath() / "project.yaml", false}};
+        }
+        bool affectsStructure() const override { return false; }
+        std::string describe() const override { return "Change Drag Threshold"; }
+        const char* typeName() const override { return "DragThresholdSettingsCmd"; }
+    };
+
+    // nothing changed for the project: its fingers drag after today's UI units until somebody chooses
+    ProjectNotice dragThreshold() {
+        ProjectNotice notice;
+        notice.id = "drag-threshold";
+        notice.raisedBy = [](const YAML::Node& root) { return !root["dragThreshold"].IsDefined(); };
+        notice.text = "On phones a finger that trembles while it taps this project's UI drags after a fraction of a millimetre, and the button "
+                      "misses its click. New projects wait for 1.3 mm.";
+        notice.details = "Sets Project Settings > Input > Drag Threshold to 1.3 mm, the same distance on every touch screen. The mouse is not "
+                         "affected. One undo step.";
+        notice.button = "Use 1.3 mm";
+        notice.setting = "input.drag_threshold";
+        notice.pending = [](const Project& project, const mcp::Json&) { return !project.settings().isDragThresholdChosen(); };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new DragThresholdSettingsCmd(&project, ProjectSettings::newProjectDragThreshold);
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
+    // raised by the first export that serves Linux: who never ships there has nothing to choose
+    ProjectNotice linuxTouch() {
+        ProjectNotice notice;
+        notice.id = "linux-touch";
+        notice.text = "On a Linux touch screen the first finger is the mouse in this project's game and the others do nothing. New projects get "
+                      "every finger.";
+        notice.details = "Sets Project Settings > Input > Touch Screens on Linux to Touches, as on Windows. A game that only listens to the mouse "
+                         "needs Mouse Click there instead. One undo step.";
+        notice.button = "Use Touches";
+        notice.setting = "input.linux_touch";
+        notice.pending = [](const Project& project, const mcp::Json&) { return project.settings().getLinuxTouch() == LinuxTouch::NotChosen; };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new ProjectSettingsValuesCmd(&project, {{"input.linux_touch", "touches"}}, "Change Touch Screens on Linux");
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
     // Voice Processing off, and back to never chosen: through the setting's own row an undo would choose on
     class MicrophoneProcessingOffCmd: public Command{
         Project* project;
@@ -214,7 +291,8 @@ namespace {
 
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
-        static std::list<ProjectNotice> table = {deviceQualityOff(), webCanvasSolid(), webWheelStrength(), webPixelRatio(), microphoneVoiceProcessing(), characterInterpolationNone()};
+        static std::list<ProjectNotice> table = {deviceQualityOff(), dragThreshold(), linuxTouch(), webCanvasSolid(), webWheelStrength(), webPixelRatio(),
+                                                 microphoneVoiceProcessing(), characterInterpolationNone()};
         return table;
     }
 
