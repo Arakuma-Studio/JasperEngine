@@ -71,7 +71,8 @@ namespace {
         gValid = false;
     }
 
-    bool createRenderTarget(int width, int height) {
+    // quiet: a try after a loss (D3D11ContextConfig::again), whose failure is no error to log
+    bool createRenderTarget(int width, int height, bool quiet = false) {
         HRESULT result;
         if (gSwapChain) {
             result = gSwapChain->GetBuffer(
@@ -91,12 +92,12 @@ namespace {
             result = gDevice->CreateTexture2D(&colorDesc, nullptr, &gRenderTarget);
         }
         if (FAILED(result)) {
-            player::StartError::addf("Error: Could not get the D3D11 back buffer (0x%08lx).", result);
+            if (!quiet) player::StartError::addf("Error: Could not get the D3D11 back buffer (0x%08lx).", result);
             return false;
         }
         result = gDevice->CreateRenderTargetView(gRenderTarget, nullptr, &gRenderTargetView);
         if (FAILED(result)) {
-            player::StartError::addf("Error: Could not create the D3D11 render target view (0x%08lx).", result);
+            if (!quiet) player::StartError::addf("Error: Could not create the D3D11 render target view (0x%08lx).", result);
             return false;
         }
 
@@ -111,12 +112,12 @@ namespace {
         depthDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL;
         result = gDevice->CreateTexture2D(&depthDesc, nullptr, &gDepthStencil);
         if (FAILED(result)) {
-            player::StartError::addf("Error: Could not create the D3D11 depth-stencil buffer (0x%08lx).", result);
+            if (!quiet) player::StartError::addf("Error: Could not create the D3D11 depth-stencil buffer (0x%08lx).", result);
             return false;
         }
         result = gDevice->CreateDepthStencilView(gDepthStencil, nullptr, &gDepthStencilView);
         if (FAILED(result)) {
-            player::StartError::addf("Error: Could not create the D3D11 depth-stencil view (0x%08lx).", result);
+            if (!quiet) player::StartError::addf("Error: Could not create the D3D11 depth-stencil view (0x%08lx).", result);
             return false;
         }
 
@@ -264,7 +265,7 @@ bool D3D11Context::create(const D3D11ContextConfig& config) {
     }
 
     tuneDxgi();
-    return createRenderTarget(width, height);
+    return createRenderTarget(width, height, config.again);
 }
 
 void D3D11Context::destroy() {

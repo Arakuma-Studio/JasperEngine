@@ -14,6 +14,8 @@
 // the interfaces as C sees them: a frame is counted in a hooked ID3D11DeviceContext::Flush
 #define CINTERFACE
 #define COBJMACROS
+// d3d11.h's C++ helper structs call the interfaces as C++ sees them
+#define D3D11_NO_HELPERS
 #include <windows.h>
 #include <d3d11.h>
 #include <d3d11on12.h>

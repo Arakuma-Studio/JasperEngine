@@ -32,14 +32,16 @@ FRAMES = 240        # drawn after the ready frame
 LOSE_AT = 120       # the device's frame it goes at: before the last one whatever the load took
 NO_DEVICE_MS = 2000
 TIMEOUT = 120
+LOG_LINES = 80      # of a failed case, printed
 RECOVERED = "The graphics device was made again"
 GIVEN_UP = "The graphics device was lost 4 times within a minute"
 
 
 def build_dll(out: Path) -> Path:
     source = ROOT / "tools" / "ci" / "d3d11"
-    subprocess.run(["cl", "/nologo", "/std:c++20", "/EHsc", "/W4", "/O1", "/LD", str(source / "RemovableDevice.cpp"), "/link",
-                    f"/DEF:{source / 'RemovableDevice.def'}", "/OUT:d3d11.dll", "dxguid.lib"], cwd=out, check=True)
+    subprocess.run(["cl", "/nologo", "/std:c++20", "/EHsc", "/W4", "/O1", "/LD", "/D_CRT_SECURE_NO_WARNINGS",
+                    str(source / "RemovableDevice.cpp"), "/link", f"/DEF:{source / 'RemovableDevice.def'}",
+                    "/OUT:d3d11.dll", "dxguid.lib"], cwd=out, check=True)
     return out / "d3d11.dll"
 
 
@@ -62,14 +64,20 @@ class Run:
         self.game_time = float(found.group(1)) if found else None
         print(f"-- {name}: exit {self.code}, {self.seconds:.1f} s, game time {self.game_time}, "
               f"{self.log.count(RECOVERED)} recoveries", flush=True)
+        for line in self.log.splitlines():
+            if "[removable device]" in line:
+                print(f"   {line}", flush=True)
 
 
 def check(game: Path) -> list[str]:
+    """Every case runs, also after one that failed: a runner's log is all there is to read."""
     problems = []
+    failed = {}
 
     def expect(ok: bool, run: Run, what: str) -> None:
         if not ok:
             problems.append(f"{run.name}: {what}")
+            failed[run.name] = run
 
     fixed = ["--fixed-fps", "60"]
     still = Run(game, "still", fixed)
@@ -79,13 +87,13 @@ def check(game: Path) -> list[str]:
     lost = Run(game, "lost", fixed, JASPER_LOSE_DEVICE_AT=LOSE_AT)
     expect("[removable device] removed" in lost.log, lost, "the device was never removed: the test proves nothing")
     expect(lost.log.count(RECOVERED) == 1 and lost.code == "0", lost, f"the game did not go on (exit {lost.code})")
-    if still.picture.is_file() and lost.picture.is_file():
+    try:
         same, fraction, diff = pngdiff.compare(pngdiff.decode(still.picture.read_bytes()), pngdiff.decode(lost.picture.read_bytes()), 8, 0.001)
         if diff:
             (game.parent / "lost-diff.png").write_bytes(diff)
         expect(same, lost, f"{fraction * 100:.2f} % of the picture differs from the run without a loss")
-    else:
-        expect(False, lost, "no picture to compare")
+    except (OSError, ValueError) as problem:
+        expect(False, lost, f"no picture to compare: {problem}")
 
     # in real time, and no device for a while: the game's clock leaves that time out
     waited = Run(game, "waited", [], JASPER_LOSE_DEVICE_AT=LOSE_AT, JASPER_NO_DEVICE_MS=NO_DEVICE_MS)
@@ -97,6 +105,11 @@ def check(game: Path) -> list[str]:
     again = Run(game, "again", fixed, JASPER_LOSE_DEVICE_AT=20, JASPER_LOSE_DEVICE_TIMES=99)
     expect(again.log.count(RECOVERED) == 3 and GIVEN_UP in again.log and again.code != "0", again,
            f"{again.log.count(RECOVERED)} recoveries, exit {again.code}: not 3 and an error")
+    for run in failed.values():
+        lines = run.log.splitlines()
+        print(f"-- the log of {run.name}, its last {min(len(lines), LOG_LINES)} of {len(lines)} lines:")
+        for line in lines[-LOG_LINES:]:
+            print(f"   {line}")
     return problems
 
 
@@ -106,6 +119,8 @@ def main() -> int:
     parser.add_argument("--dll", type=Path)
     parser.add_argument("--out", type=Path, default=ROOT / "build" / "ci-device-loss")
     args = parser.parse_args()
+    # a game's log may hold what the console's code page cannot print
+    sys.stdout.reconfigure(errors="replace")
     games = [path for path in sorted(args.game.glob("*.exe"))]
     if len(games) != 1:
         parser.error(f"{args.game} has {len(games)} executables, not one")

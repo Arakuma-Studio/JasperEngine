@@ -587,7 +587,8 @@ int JasperEngineWin::init(int argc, char **argv) {
             continue;
         }
 
-        if (!waitingForDevice && hiddenClock.isDue(Engine::getHiddenUpdateFps(), 0.0))
+        // (the clock first: it paces the loop without a device too)
+        if (hiddenClock.isDue(Engine::getHiddenUpdateFps(), 0.0) && !waitingForDevice)
             Engine::systemUpdate();
     }
 
