@@ -138,7 +138,9 @@ namespace {
             "Builds a game: with a prebuilt player when the project needs no native code, else from source (S30).\n"
             "  --profile name           a Build Profile (EditorSettings/BuildProfiles): its platform, backend,\n"
             "                           flavour and Output Folder; a --platform that differs exits 2\n"
-            "  --backend b              glcore, gles3, vulkan, d3d11 or metal (default: the platform's first)\n"
+            "  --backend b              glcore, gles3, vulkan, d3d11 or metal (default: Build Settings' for this\n"
+            "                           computer's platform, else the platform's first; the latter too, with a\n"
+            "                           note, when this computer cannot build Build Settings')\n"
             "  --method m               auto (default: the project's), prebuilt or compile\n"
             "  --engine-library e       a compiled build's engine: auto (default: the project's), prebuilt (fail\n"
             "                           listing why it cannot be used) or local (compile the engine)\n"
@@ -168,7 +170,7 @@ namespace {
             "  --json                   the result as JSON\n"
             "With --bundle: prints bundle (name and file), bundle_bytes (download, unpacked, also in other bundles),\n"
             "catalog, report and warning lines; exits 1 naming the cause and the fix when a bundle cannot export.\n"
-            "Otherwise prints method, compile_reason, android_route, android_template, abis (an Android compile), engine_library\n"
+            "Otherwise prints method, graphics_api, compile_reason, android_route, android_template, abis (an Android compile), engine_library\n"
             "(prebuilt <id>, or local (<reason>)), player, modules (the engine modules the build ships), left_out,\n"
             "module (why one is needed), output, executable, content_manifest, artifact, signed (Windows Code Signing),\n"
             "warning and note\n"
@@ -180,6 +182,90 @@ namespace {
 }
 
 // ---------------------------------------------------------------- build
+
+int ShippingCommands::resolveBuildConfig(Project& project, const BuildCommandOptions& options, ExportConfig& config, std::string& error) {
+    config.startSceneId = sceneIdOf(project, options.startScene);
+    // no --android-format: the project's (Project Settings > Android > Package Format)
+    if (options.androidFormat.empty()) parseAndroidFormat(project.settings().getAndroidProjectSettings().packageFormat, config.androidFormat);
+    // a Build Profile supplies the platform, backend, flavour and folder; an explicit one that differs is refused
+    const BuildPlatform asked = config.platform;
+    const std::string askedBackend = normalizeBackend(config.graphicBackend);
+    if (!options.profileName.empty()) {
+        if (!applyBuildProfile(project, options.profileName, config, error)) return 2;
+        if (!options.platformName.empty() && asked != config.platform) {
+            error = "--platform " + options.platformName + " differs from Build Profile '" + config.buildProfile + "', which builds for " +
+                    buildPlatformName(config.platform);
+            return 2;
+        }
+        if (!options.backend.empty() && askedBackend != normalizeBackend(config.graphicBackend)) {
+            error = "--backend " + options.backend + " differs from Build Profile '" + config.buildProfile + "' (" + config.graphicBackend + ")";
+            return 2;
+        }
+        if (!options.out.empty()) config.destinationDir = options.out;
+        if (config.destinationDir.empty()) {
+            error = "--out is needed: Build Profile '" + config.buildProfile + "' has no Output Folder";
+            return 2;
+        }
+    } else if (config.graphicBackend.empty()) {
+        config.graphicBackend = projectPlayerBackend(project, config.platform);
+    }
+    if (config.graphicBackend.empty()) config.graphicBackend = platformBackends(config.platform).front();
+    applyProjectBuildSettings(project, config);
+    config.leaveOutBrokenAdditions = true;    // a build server's script keeps the build it had
+    if (!options.startScene.empty() && config.startSceneId == 0) {
+        error = "--start-scene " + options.startScene + ": no scene of that id or name";
+        return 1;
+    }
+    return 0;
+}
+
+bool ShippingCommands::buildWithFallback(ExportConfig& config, const BuildCommandOptions& options, ExportResult& result, std::string& error,
+                                         const std::function<bool(const ExportConfig&, ExportResult&, std::string&)>& build) {
+    const std::string first = platformBackends(config.platform).front();
+    std::vector<std::string> fallbacks;
+    for (;;) {
+        Out::info("Graphics API: %s", config.graphicBackend.c_str());
+        error.clear();
+        const bool fromSettings = options.backend.empty() && options.profileName.empty() && config.graphicBackend != first;
+        if (build(config, result, error)) {
+            // a released game's next build, or bundles made for it, may need the API it was built with
+            if (fromSettings) {
+                result.notes.push_back("built with the Graphics API of Build Settings, " + config.graphicBackend + "; earlier versions of this command used " +
+                                       first + ": pass --backend " + first + " to keep it" +
+                                       (config.bundle.empty() ? "" : ". Bundles load only in a game built with the same Graphics API"));
+            }
+            result.notes.insert(result.notes.begin(), fallbacks.begin(), fallbacks.end());
+            return true;
+        }
+        result.notes.insert(result.notes.begin(), fallbacks.begin(), fallbacks.end());
+        if (!result.toolsFailed) return false;
+        std::vector<std::string> dropped;
+        if (fromSettings) {
+            dropped.push_back("the Graphics API of Build Settings (" + config.graphicBackend + "; now " + first + ", --backend names one)");
+            config.graphicBackend = first;
+        }
+        if (result.methodUsed == BuildMethod::Compile && config.platform == hostBuildPlatform() &&
+            !(config.cmakeCCompiler.empty() && config.cmakeCxxCompiler.empty() && config.cmakeGenerator.empty())) {
+            std::string kit;
+            for (const std::string& part : {config.cmakeCCompiler, config.cmakeCxxCompiler, config.cmakeGenerator})
+                if (!part.empty()) kit += (kit.empty() ? "" : ", ") + part;
+            dropped.push_back("the compiler of Preferences > External Tools (" + kit + ")");
+            config.cmakeCCompiler.clear();
+            config.cmakeCxxCompiler.clear();
+            config.cmakeGenerator.clear();
+        }
+        if (config.platform == BuildPlatform::Web && !config.emsdkPath.empty()) {
+            dropped.push_back("the Emscripten SDK of Preferences > External Tools (" + config.emsdkPath + ")");
+            config.emsdkPath.clear();
+        }
+        if (dropped.empty()) return false;
+        std::string names;
+        for (const std::string& name : dropped) names += (names.empty() ? "" : " and ") + name;
+        const std::string message = "the build failed (" + error + "): built again without " + names;
+        Out::warning("%s", message.c_str());
+        fallbacks.push_back(message);
+    }
+}
 
 int ShippingCommands::runBuild(int argc, char** argv, const char* executableName) {
     attachConsole();
@@ -347,39 +433,10 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         if (!project.loadProject(projectPath, false)) {
             error = "cannot load the project " + projectPath.string();
         } else {
-            config.assetsDir = project.settings().getAssetsDir();
-            config.luaDir = project.settings().getLuaDir();
-            config.startSceneId = sceneIdOf(project, startScene);
-            // no --android-format: the project's (Project Settings > Android > Package Format)
-            if (androidFormat.empty()) parseAndroidFormat(project.settings().getAndroidProjectSettings().packageFormat, config.androidFormat);
-            // a Build Profile supplies the platform, backend, flavour and folder; an explicit one that differs is refused
-            const BuildPlatform asked = config.platform;
-            const std::string askedBackend = normalizeBackend(config.graphicBackend);
-            bool profileOk = true;
-            if (!profileName.empty()) {
-                if (!applyBuildProfile(project, profileName, config, error)) {
-                    profileOk = false;
-                } else if (!platformName.empty() && asked != config.platform) {
-                    error = "--platform " + platformName + " differs from Build Profile '" + config.buildProfile + "', which builds for " +
-                            buildPlatformName(config.platform);
-                    profileOk = false;
-                } else if (!backend.empty() && askedBackend != normalizeBackend(config.graphicBackend)) {
-                    error = "--backend " + backend + " differs from Build Profile '" + config.buildProfile + "' (" + config.graphicBackend + ")";
-                    profileOk = false;
-                } else {
-                    if (!out.empty()) config.destinationDir = out;
-                    if (config.destinationDir.empty()) {
-                        error = "--out is needed: Build Profile '" + config.buildProfile + "' has no Output Folder";
-                        profileOk = false;
-                    }
-                }
-                if (!profileOk) exitCode = 2;
-            }
-            if (!profileOk) {
-                // the reason is in error, the exit code 2
-            } else if (!startScene.empty() && config.startSceneId == 0) {
-                error = "--start-scene " + startScene + ": no scene of that id or name";
-            } else {
+            const BuildCommandOptions options = {platformName, backend, androidFormat, startScene, profileName, out};
+            exitCode = resolveBuildConfig(project, options, config, error);
+            if (exitCode == 0) {
+                exitCode = 1;
                 // --run-device: the device first (its ABI, patch or full install), then the build
                 if (!runDevice.empty()) {
                     std::string pickError;
@@ -395,10 +452,13 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
                     }
                 }
                 if (runDevice.empty() || deploy) {
-                    Exporter exporter;
-                    ok = exporter.exportProject(&project, config);
-                    result = exporter.getResult();
-                    if (!ok) error = exporter.getProgress().errorMessage;
+                    ok = buildWithFallback(config, options, result, error, [&project](const ExportConfig& attempt, ExportResult& made, std::string& failure) {
+                        Exporter exporter;
+                        const bool built = exporter.exportProject(&project, attempt);
+                        made = exporter.getResult();
+                        if (!built) failure = exporter.getProgress().errorMessage;
+                        return built;
+                    });
                 }
                 if (ok && deploy) {
                     ok = mcp::builddevice::deploy(*deploy, project.getProjectPath(), result, config, [](const std::string& step) { Out::info("%s", step.c_str()); });
@@ -432,6 +492,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
         report["ok"] = ok;
         if (!result.buildProfile.empty()) report["profile"] = result.buildProfile;
         report["method_used"] = buildMethodName(result.methodUsed);
+        report["graphics_api"] = config.graphicBackend;
         report["compile_reasons"] = result.compileReasons;
         report["carried"] = result.carried;
         report["player_id"] = result.playerId;
@@ -531,6 +592,7 @@ int ShippingCommands::runBuild(int argc, char** argv, const char* executableName
     } else {
         if (!result.buildProfile.empty()) std::printf("profile: %s\n", result.buildProfile.c_str());
         if (result.methodUsed != BuildMethod::Auto) std::printf("method: %s\n", buildMethodName(result.methodUsed));
+        if (!config.graphicBackend.empty()) std::printf("graphics_api: %s\n", config.graphicBackend.c_str());
         if (!result.symbolCheck.empty()) std::printf("symbols: %s\n", result.symbolCheck.c_str());
         for (const std::string& reason : result.compileReasons) std::printf("compile_reason: %s\n", reason.c_str());
         if (result.androidRoute != AndroidRoute::None) std::printf("android_route: %s\n", androidRouteName(result.androidRoute));

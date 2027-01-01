@@ -706,6 +706,9 @@ namespace jasperengine {
         static void setDesignAspect(float aspect);
         
         static Rect getViewRect();
+        // Input::dragThreshold in canvas units on this screen (Screen.dpi); 0 without a threshold or
+        // where the system does not tell the dpi
+        static float getTouchDragDistance();
 
         // The canvas size and view rect scalingMode gives a screen of screenWidth x
         // screenHeight: systemViewChanged's rule, for a view other than the Engine's own

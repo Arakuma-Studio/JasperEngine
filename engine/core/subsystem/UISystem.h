@@ -420,6 +420,9 @@ namespace jasperengine{
 
         // game canvas pixels (pointer events) to this scene's UI units
         void toUISpace(float& x, float& y) const;
+        // the pointer went far enough from its press to drag: UI units for the mouse, for a finger
+        // the Drag Threshold's distance on the glass when there is one
+        bool pastDragDistance(const UIPointerState& state, const Vector2& point) const;
 
     public:
         // the atlas a text needs now: its raster scale (Canvas Scaler) and, with an outline or a

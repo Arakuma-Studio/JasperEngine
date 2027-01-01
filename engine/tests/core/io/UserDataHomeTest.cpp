@@ -8,6 +8,7 @@
 #include "PlatformConfig.h"
 #include "io/AtomicFile.h"
 #include "io/UserDataHome.h"
+#include "jobs/JobSystem.h"
 #include "player/PlayerConfig.h"
 #include "save/SaveFormat.h"
 #include "save/SaveGameStore.h"
@@ -654,6 +655,7 @@ TEST(UserDataHome, SaveGameFindsANamedSlot){
     EXPECT_FALSE(store.read("campaign-1", "main", loaded, info).ok());
     EXPECT_TRUE(fs::exists(world.start / "saves/campaign-1.g1.jsave"));
     store.reset();
+    jobs::drainMainQueue(); // a worker that made the write left its completion there
     test::TestSystem::get().setUserDataPath("");
 }
 
@@ -671,6 +673,7 @@ TEST(UserDataHome, ASaveThatFailsAfterAFailedCopyDoesNotEndTheTries){
         EXPECT_TRUE(store.write("hero-1", "main", payload, {}, nullptr).ok());
         EXPECT_FALSE(store.flush().ok());
     }
+    jobs::drainMainQueue(); // a worker that made the write left its completion there
     store.setFolder({});
     EXPECT_EQ(world.progressIn(world.user).slot, 0u);
     EXPECT_EQ(world.progressIn(world.folderFor('c')).slot, 1u);
