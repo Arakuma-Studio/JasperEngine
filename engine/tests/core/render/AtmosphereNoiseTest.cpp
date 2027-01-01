@@ -78,6 +78,13 @@ TEST(AtmosphereNoise, HasTheSpecSizes){
     EXPECT_EQ(noise.getWeather().size(), (size_t)256 * 256 * 4);
 }
 
+// a scene without clouds asks for the shared bake each frame and never starts it
+TEST(AtmosphereNoise, TakesNoMemoryBeforeItStarts){
+    AtmosphereNoise noise;
+    EXPECT_FALSE(noise.advance(1.0));
+    EXPECT_EQ(noise.getShape().capacity() + noise.getDetail().capacity() + noise.getWeather().capacity(), 0u);
+}
+
 TEST(AtmosphereNoise, IsDeterministic){
     const AtmosphereNoise& first = baked();
     AtmosphereNoise second;

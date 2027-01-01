@@ -188,6 +188,26 @@ float Context::GetDensityIndependentPixelRatio() const
 	return density_independent_pixel_ratio;
 }
 
+void Context::SendScrollEventNextUpdate(Element* element)
+{
+	scroll_events_due.push_back(element->GetObserverPtr());
+	RequestNextUpdate(0);
+}
+
+void Context::SendDueScrollEvents()
+{
+	if (scroll_events_due.empty())
+		return;
+	Vector<ObserverPtr<Element>> due;
+	due.swap(scroll_events_due);
+	for (const ObserverPtr<Element>& element : due)
+	{
+		// (a later scroll may have sent it already)
+		if (element && element->GetContext() == this && element->scroll_event_due)
+			element->SendScrollEvent();
+	}
+}
+
 bool Context::Update()
 {
 	RMLUI_ZoneScoped;
@@ -195,6 +215,7 @@ bool Context::Update()
 
 	next_update_timeout = std::numeric_limits<double>::infinity();
 
+	SendDueScrollEvents();
 	if (scroll_controller->Update(mouse_position, density_independent_pixel_ratio))
 		RequestNextUpdate(0);
 

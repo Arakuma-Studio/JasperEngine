@@ -278,6 +278,52 @@ TEST(ShadowSlotPlanner, NoLightsPlanOnce){
     EXPECT_EQ(planner.getPlan().point.rects.size(), 6u);
 }
 
+// A game's frame: the camera moves, so the local lights' importance changes and the slots are planned again
+TEST(ShadowSlotPlanner, PlanningEveryFrameAllocatesNothing){
+    ShadowSlotPlanner planner;
+    ShadowSlotPlanner::Limits limits;
+    std::vector<ShadowLightRequest> requests = {shadowSlotPlannerLight(1, ShadowLightKind::DIRECTIONAL, 1.0f, 2048, true)};
+    for (uint32_t i = 0; i < 8; i++)   // more than the slots hold: one always challenges
+        requests.push_back(shadowSlotPlannerLight(10 + i, i < 6 ? ShadowLightKind::SPOT : ShadowLightKind::POINT, 1.0f, 512, true));
+    auto frames = [&](uint64_t first, uint64_t count){
+        for (uint64_t frame = first; frame < first + count; frame++){
+            for (size_t i = 1; i < requests.size(); i++)
+                requests[i].importance = 1.0f + (float)((frame / 50 + i) % 7);
+            planner.plan(requests, limits, frame);
+        }
+    };
+    frames(1, 400);
+    testsupport::ThreadAllocationCount allocations;
+    frames(401, 400);
+    if (testsupport::countsAllocations()){
+        EXPECT_EQ(allocations.count(), 0u);
+    }
+}
+
+// The same lights asked for again get the plan they have, but a challenger waiting for a holder's cooldown
+// gets its turn though no request changes
+TEST(ShadowSlotPlanner, AnUnchangedFrameStillEndsACooldown){
+    ShadowSlotPlanner planner;
+    ShadowSlotPlanner::Limits limits;
+    limits.projectiveSlots = 1;
+    const std::vector<ShadowLightRequest> one = {shadowSlotPlannerLight(1, ShadowLightKind::SPOT, 1.0f, 512)};
+    const std::vector<ShadowLightRequest> two = {one[0], shadowSlotPlannerLight(2, ShadowLightKind::SPOT, 10.0f, 512)};
+    EXPECT_EQ(planner.plan(one, limits, 100).lights[0].firstSlot, 0);
+    EXPECT_EQ(planner.plan(one, limits, 101).lights[0].firstSlot, 0);
+    for (uint64_t frame = 102; frame < 100 + limits.cooldownFrames; frame++){
+        EXPECT_EQ(planner.plan(two, limits, frame).lights[0].firstSlot, 0) << frame;
+        EXPECT_EQ(planner.getPlan().lights[1].firstSlot, -1) << frame;
+    }
+    EXPECT_EQ(planner.plan(two, limits, 100 + limits.cooldownFrames).lights[0].firstSlot, -1);
+    EXPECT_EQ(planner.getPlan().lights[1].firstSlot, 0);
+
+    // what a plan depends on besides the requests is looked at too
+    limits.maxResolution = 256;
+    EXPECT_EQ(planner.plan(two, limits, 200).lights[1].resolution[0], 256u);
+    planner.reset();
+    EXPECT_EQ(planner.plan(one, limits, 201).lights[0].firstSlot, 0);
+}
+
 TEST(ShadowTiers, APlatformsShadowMemoryReplacesItsTiers){
     struct Restore {
         int before = ShadowTiers::getPlatformMemoryMiB(3);
