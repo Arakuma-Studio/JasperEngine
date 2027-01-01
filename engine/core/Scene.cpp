@@ -946,7 +946,10 @@ TextureFilter Scene::getFixedResolutionFilter() const{
 }
 
 bool Scene::resolveFixedResolution(unsigned int& width, unsigned int& height, TextureFilter& filter) const{
-    const Rect view = Engine::getViewRect();
+    return resolveFixedResolution(Engine::getViewRect(), width, height, filter);
+}
+
+bool Scene::resolveFixedResolution(const Rect& view, unsigned int& width, unsigned int& height, TextureFilter& filter) const{
     if (!settings.fixedResolutionEnabled){
         bool nearest = false;
         if (!QualityResolver::fixedResolution(view.getWidth(), view.getHeight(), width, height, nearest))

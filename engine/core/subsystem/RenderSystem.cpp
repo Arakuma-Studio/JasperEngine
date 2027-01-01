@@ -21283,7 +21283,7 @@ bool RenderSystem::isFixedResolutionActive() const{
         return drive->renderTexture;
     unsigned int width = 0, height = 0;
     TextureFilter filter = TextureFilter::NEAREST;
-    if (!scene->resolveFixedResolution(width, height, filter))
+    if (!scene->resolveFixedResolution(targetViewRect(), width, height, filter))
         return false;
 #ifdef JASPERENGINE_EDITOR
     // a secondary view asks for it (a preview of the game), the editor's own views never do
