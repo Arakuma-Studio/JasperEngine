@@ -34,8 +34,11 @@ bool editor::canMakeTerrainMap(Project* project, SceneProject* scene, Entity ent
     TerrainComponent& terrain = scene->scene->getComponent<TerrainComponent>(entity);
     const Texture* texture = terrainMapTexture(terrain, map);
     const std::string path = texture ? texture->getPath(0) : std::string();
-    // (a map that was read is one Generate replaces at another size)
-    if (path.empty() || EditorTerrainStore(project, scene->id, scene->scene, entity, terrain).format(map).exists) return true;
+    if (path.empty()) return true;
+    // (a World's maps are its tiles', whatever image is left in its component; a map that was read is one
+    // Generate replaces at another size)
+    const EditorTerrainStore store(project, scene->id, scene->scene, entity, terrain);
+    if (store.sparse() || store.format(map).exists) return true;
     std::error_code ec;
     if (!std::filesystem::is_regular_file(project->resolveAssetPath(path), ec)) return true;
     error = "The terrain's " + kindName(map) + " map " + path + " could not be read: nothing was changed. The Console says why.";

@@ -431,6 +431,29 @@ TEST_F(TerrainWorldBrushTest, AnImageLeftInTheComponentChangesNothing) {
     EXPECT_EQ(plainMaps(), left) << "the file stays as it was found";
 }
 
+TEST_F(TerrainWorldBrushTest, AnImageLeftInTheComponentStopsNoOp) {
+    giveFileMap(TerrainMapRef(TerrainMapTarget::BlendMap, 0), 16, ColorFormat::RGBA, 4, [](size_t i) { return i % 4 == 3 ? 255 : 0; }, world);
+    settleFiles();
+    const std::vector<std::string> left = plainMaps();
+    ASSERT_EQ(left.size(), 1u);
+    Op paint;
+    paint.type = OpType::PaintLayer;
+    paint.layer = 1;
+    paint.strength = 1.0f;
+    paint.shape.type = ShapeType::Circle;
+    paint.shape.center = Vector2(20.0f, 20.0f);
+    paint.shape.radius = 6.0f;
+    const TerrainOpResult preview = previewTerrainOps(project.get(), scene, world, {paint}, OpOptions());
+    ASSERT_TRUE(preview.ok) << preview.error;
+    TerrainOpResult reported;
+    std::string error;
+    EXPECT_TRUE(applyTerrainOpsWithUndo(project.get(), scene, world, {paint}, OpOptions(), preview, "Edit Terrain", reported, error)) << error;
+    const std::vector<uint8_t> painted = texel(MapId{MapKind::Blend, 0});
+    ASSERT_EQ(painted.size(), 4u) << "the World has no map";
+    EXPECT_GT(painted[1], 0);
+    EXPECT_EQ(plainMaps(), left);
+}
+
 // #1660: edit_terrain's first hole on a World makes the map as its tiles' sections, not a blank image of
 // the whole lattice, in one undo step; and an op without a shape is about the tiles there are
 TEST_F(TerrainWorldImportJobTest, EditTerrainMakesAMapOfTheWorlds) {
