@@ -493,6 +493,11 @@ namespace jasperengine{
 		float padding[3];
 	} vs_points_params_t;
 
+	// u_vs_pointQuadParams (includes/point_quad.glsl)
+	typedef struct vs_point_quad_params_t {
+		Vector4 viewport;              // xy = the pass's viewport in pixels
+	} vs_point_quad_params_t;
+
 	// u_vs_linesParams of a ribbon: a thick line or a trail (includes/lines_vs.glsl, LINE_RIBBON)
 	typedef struct vs_lines_ribbon_params_t {
 		Matrix4 mvpMatrix;

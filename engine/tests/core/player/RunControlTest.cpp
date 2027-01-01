@@ -88,6 +88,22 @@ TEST_F(RunControlFixture, QuitsAfterExactlyNFrames) {
     EXPECT_EQ(RunControl::finish(), EXIT_OK);
 }
 
+TEST_F(RunControlFixture, ASlowRunLogsItsFrameCount) {
+    test::ManualClock clock;
+    LaunchOptions options;
+    options.quitAfter = 30;
+    configureIdle(options);
+    const uint64_t logged = Log::getLastId();
+    for (int frame = 1; frame <= 30; frame++) {
+        clock.elapsed += std::chrono::seconds(1);
+        RunControl::frameDrawn(false, {});
+    }
+    std::vector<std::string> counts;
+    for (const LogEntry& entry : Log::getEntries(0, LOG_LEVELS_ALL, logged))
+        if (entry.message.rfind("Drawn ", 0) == 0) counts.push_back(entry.message);
+    EXPECT_EQ(counts, (std::vector<std::string>{"Drawn 10 of 30 frames", "Drawn 20 of 30 frames"}));
+}
+
 TEST_F(RunControlFixture, AfterReadyCountsFromTheReadyFrame) {
     LaunchOptions options;
     options.afterReady = true;

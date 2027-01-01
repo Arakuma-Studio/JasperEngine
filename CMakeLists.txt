@@ -984,6 +984,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/shadercost/HalfPrecision.cpp
     ${EDITOR_DIR}/shadercost/HalfPrecisionProbe.cpp
     ${EDITOR_DIR}/shadercost/ImageCompare.cpp
+    ${EDITOR_DIR}/shadercost/LoopLimits.cpp
     ${EDITOR_DIR}/shadercost/MaliocLocator.cpp
     ${EDITOR_DIR}/shadercost/MaliocProvider.cpp
     ${EDITOR_DIR}/shadercost/MaliocSetup.cpp

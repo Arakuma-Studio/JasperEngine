@@ -86,8 +86,10 @@ namespace jasperengine::editor {
                                                                               TextureCookQuality::Normal, TextureCookQuality::Normal};
         std::array<int, kTextureFamilyCount> defaultMaxSize = {2048, 2048, 2048, 2048};
         bool androidEtc2Fallback = false;
-        // RGB565 / RGBA4 last resort (R11): desktop, mobile, web
+        // RGB565 / RGBA4 last resort (R11): desktop, mobile, web. A project without the key; a new project
+        // writes newProjectLowMemoryFallback
         std::array<bool, 3> lowMemoryFallback = {false, false, true};
+        static constexpr std::array<bool, 3> newProjectLowMemoryFallback = {false, false, false};
         // runtime quality (0 full ... 3 an eighth) and memory budget (MB, 0 = none): desktop, mobile, web
         std::array<int, 3> textureQuality = {0, 0, 0};
         std::array<int, 3> memoryBudgetMB = {0, 512, 384};
