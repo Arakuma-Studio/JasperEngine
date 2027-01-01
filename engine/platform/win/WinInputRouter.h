@@ -47,6 +47,10 @@ namespace jasperengine {
         // about that composition reaches the engine afterwards.
         void cancelComposition();
 
+        // The engine let go of every held finger and button (a lost focus, a pause): what they
+        // still do is not the game's, or the same press would end twice
+        void forgetHeld();
+
     private:
         void applyTextInputArea(HWND window);
         void handleComposition(HWND window, LPARAM lParam);
@@ -74,6 +78,9 @@ namespace jasperengine {
         // Touch pointers between WM_POINTERDOWN and WM_POINTERUP, so a lost
         // capture cancels only fingers the engine knows about
         std::vector<int> activeTouches;
+        // A bit per mouse button pressed in the window and not released yet (a pen's too: Windows
+        // makes mouse messages of it)
+        unsigned heldButtons = 0;
 
         DWORD (*pointerType)(UINT32);
     };

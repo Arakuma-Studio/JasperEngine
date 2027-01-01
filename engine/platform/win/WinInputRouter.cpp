@@ -84,6 +84,11 @@ std::string toUtf8(const std::wstring& text) {
 
 }
 
+void WinInputRouter::forgetHeld() {
+    activeTouches.clear();
+    heldButtons = 0;
+}
+
 void WinInputRouter::setMousePosition(double x, double y) {
     mousePosX = x;
     mousePosY = y;
@@ -265,6 +270,7 @@ bool WinInputRouter::handleMessage(HWND window, UINT message, WPARAM wParam,
             }
             // Keeps drags alive when the pointer leaves the client area
             SetCapture(window);
+            heldButtons |= 1u << mouseButtonFromMessage(message, wParam);
             Engine::systemMouseDown(mouseButtonFromMessage(message, wParam),
                                     float(mousePosX), float(mousePosY),
                                     winKeyModifiers());
@@ -272,20 +278,24 @@ bool WinInputRouter::handleMessage(HWND window, UINT message, WPARAM wParam,
             return true;
 
         case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP:
-        case WM_XBUTTONUP:
+        case WM_XBUTTONUP: {
             if (!isCaptured()) {
                 mousePosX = GET_X_LPARAM(lParam);
                 mousePosY = GET_Y_LPARAM(lParam);
             }
             ReleaseCapture();
-            Engine::systemMouseUp(mouseButtonFromMessage(message, wParam),
-                                  float(mousePosX), float(mousePosY),
-                                  winKeyModifiers());
+            const unsigned button = 1u << mouseButtonFromMessage(message, wParam);
+            if (heldButtons & button)
+                Engine::systemMouseUp(mouseButtonFromMessage(message, wParam),
+                                      float(mousePosX), float(mousePosY),
+                                      winKeyModifiers());
+            heldButtons &= ~button;
             // A drag released outside the window may not get WM_MOUSELEAVE
             if (!isCaptured() && !isInClientArea(window, lParam))
                 reportMouseLeave();
             result = (message == WM_XBUTTONUP) ? TRUE : 0;
             return true;
+        }
 
         case WM_POINTERDOWN:
         case WM_POINTERUPDATE:
@@ -332,6 +342,11 @@ bool WinInputRouter::handleMessage(HWND window, UINT message, WPARAM wParam,
             result = 0;
             return true;
         }
+
+        case WM_KILLFOCUS:
+            // (Engine::systemFocusChanged released the buttons and cancelled the fingers)
+            forgetHeld();
+            break;
 
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN: {
