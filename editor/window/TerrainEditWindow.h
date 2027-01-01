@@ -354,10 +354,12 @@ namespace jasperengine::editor{
         static constexpr int MIN_TERRACE_STEPS = 2;
         static constexpr int MAX_TERRACE_STEPS = 64;
 
-        // Returns false when terrain map edits could not be persisted to disk —
-        // the caller should keep the scene marked unsaved so another save (which
-        // retries the writes) is prompted for.
-        static bool cleanUnusedTerrainMaps(Project* project);
+        // Writes the terrain maps' waiting edits. False when one could not be written: the caller
+        // keeps the scene marked unsaved, so another save, which retries the writes, is prompted for.
+        static bool flushTerrainMaps(Project* project);
+        // Deletes the map files the editor made that no scene, prefab, material or scene backup on disk
+        // names. Only as the project closes: until then an undo step can still give a map back.
+        static void collectUnusedTerrainMaps(Project* project);
 
         TerrainEditWindow(Project* project);
         ~TerrainEditWindow();

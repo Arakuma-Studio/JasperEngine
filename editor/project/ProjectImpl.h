@@ -403,6 +403,8 @@ namespace jasperengine::editor{
         // `left` gets the lock of the project this one had open, for what is still to write there
         // (without it that lock ends here)
         bool takeProjectLock(const std::filesystem::path& path, std::unique_ptr<io::ScopedFileLock>* left = nullptr);
+        // A scene was saved in this session: terrain maps nothing names any more may be left (finishProjectSession)
+        bool terrainMapsToCollect = false;
         // endProjectSession up to the lock: the files the open project is still owed
         void finishProjectSession(bool keepBackups, bool quick);
         // R12: the temps of dead processes into .jasperengine/backup/orphans

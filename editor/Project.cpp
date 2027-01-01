@@ -10307,7 +10307,8 @@ bool editor::Project::Impl::finishSceneSave(SceneProject* sceneProject, const Pr
         // scene dirty so quit/open flows still prompt, and report failure so
         // save-and-quit flows don't proceed to close while sculpt data exists
         // only in memory. The next save retries the writes.
-        if (!TerrainEditWindow::cleanUnusedTerrainMaps(&facade())){
+        terrainMapsToCollect = true;
+        if (!TerrainEditWindow::flushTerrainMaps(&facade())){
             sceneProject->isModified = true;
             return false;
         }

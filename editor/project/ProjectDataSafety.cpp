@@ -21,6 +21,7 @@
 #include "jobs/JobSystem.h"
 #include "util/FileUtils.h"
 #include "voxel/VoxelAssetFile.h"
+#include "window/TerrainEditWindow.h"
 
 #include "json.hpp"
 
@@ -662,6 +663,12 @@ void editor::Project::Impl::finishProjectSession(bool keepBackups, bool quick) {
         }
         SceneBackups::removeWrittenByThisRun(projectPath);
     }
+    // after the backups: one still there may name a map. No undo is left to ask for one. (A stop by a
+    // signal is over at once, and leaves them to the next session)
+    if (terrainMapsToCollect && !quick) {
+        TerrainEditWindow::collectUnusedTerrainMaps(&facade());
+    }
+    terrainMapsToCollect = false;
     autosaveScenes.clear();
 }
 

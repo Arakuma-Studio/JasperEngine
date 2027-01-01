@@ -171,7 +171,7 @@ namespace jasperengine::editor{
     };
 
     // A map's file that an undo step names without holding its pixels (it could not be read, or is another
-    // terrain's): while the step lives, the collector leaves the file and no new map takes its name.
+    // terrain's): while the step lives, no new map takes its name.
     // Any thread
     class TerrainMapFileHold{
     public:

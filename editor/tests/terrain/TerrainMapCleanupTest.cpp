@@ -1,11 +1,13 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The maps folder's collector (TerrainEditWindow::cleanUnusedTerrainMaps), which every scene save runs:
-// it keeps every file an open scene holds, saved or not, with its sidecar, and only those (T1 R32,
-// T3 R29, T5 R61)
+// The maps folder's collector (TerrainEditWindow::collectUnusedTerrainMaps), which runs as a project
+// closes, never in a save: it keeps every file a document or a scene backup on disk names, with its
+// sidecar, and only those (T1 R32, T3 R29, T5 R61)
 
 #include "TerrainProjectFixture.h"
+#include "SceneBackup.h"
+#include "command/type/PropertyCmd.h"
 #include "command/type/SetAssetMetaCmd.h"
 #include "foliage/TreeDataFile.h"
 #include "io/AtomicFile.h"
@@ -25,24 +27,145 @@ namespace {
     protected:
         fs::path absoluteOf(const std::string& assetPath) { return project->resolveAssetPath(assetPath); }
 
+        fs::path scenePath() { return project->getProjectPath() / "Terrain.scene"; }
+        bool save() { return project->saveSceneToPath(scene->id, scenePath()); }
+
+        // A map file no scene holds
+        fs::path strayMap(const std::string& name) {
+            const fs::path file = project->getTerrainMapsDir() / name;
+            fs::create_directories(file.parent_path());
+            jasperengine::test::TestTempDir::write(file, "stray");
+            return file;
+        }
+
+        // Another scene's file, which names these maps
+        void nameInAScene(const std::vector<fs::path>& files) {
+            std::string text = "maps:\n";
+            for (const fs::path& file : files) text += "  - terrain_maps/" + file.filename().string() + "\n";
+            jasperengine::test::TestTempDir::write(project->getProjectPath() / "Names.scene", text);
+        }
+
         // The database picks the new files up, as the editor's poll does: each gets its meta
         void refreshAssets() { project->getAssetDatabase().refresh(); }
     };
 
 }
 
-// A hole map only an open, unsaved scene names (the save of another scene runs the collector)
-TEST_F(TerrainMapCleanupTest, KeepsTheHoleMapOfAnUnsavedScene) {
+// Cleared in the Inspector, which keeps no pixels: undo has the file alone to bring the map back from
+TEST_F(TerrainMapCleanupTest, ASaveKeepsTheMapUndoBringsBack) {
+    giveHeight16(16);
+    terrain().foliageLayers.resize(1);
+    giveFileMap(TerrainMapRef(TerrainMapTarget::DensityMap), 16, ColorFormat::RED, 1, [](size_t i) { return i; });
+    settleFiles();
+    ASSERT_TRUE(save());
+    const fs::path height = fileOf(HEIGHT_MAP);
+    const fs::path density = fileOf(DENSITY_MAP);
+    const std::vector<TerrainFoliageLayer> layers;
+    ASSERT_TRUE(history()->addCommand(new PropertyCmd<Texture>(project.get(), scene->id, terrainEntity, ComponentType::TerrainComponent, "heightMap", Texture())));
+    ASSERT_TRUE(history()->addCommand(new PropertyCmd<std::vector<TerrainFoliageLayer>>(project.get(), scene->id, terrainEntity, ComponentType::TerrainComponent, "foliageLayers", layers)));
+    ASSERT_EQ(terrain().heightMap.getPath(0), "");
+
+    ASSERT_TRUE(save());
+    EXPECT_TRUE(fs::exists(height)) << "the save deleted the height map undo names";
+    EXPECT_TRUE(fs::exists(density)) << "the save deleted the density map undo names";
+
+    ASSERT_TRUE(history()->undo());
+    ASSERT_TRUE(history()->undo());
+    EXPECT_EQ(fileOf(HEIGHT_MAP), height);
+    ASSERT_TRUE(history()->redo());
+    ASSERT_TRUE(history()->redo());
+    ASSERT_TRUE(save());
+    project->endProjectSession();
+    EXPECT_FALSE(fs::exists(height)) << "nothing can bring it back any more";
+    EXPECT_FALSE(fs::exists(density));
+}
+
+// The scene closes without its last changes: its file still names the map they took away
+TEST_F(TerrainMapCleanupTest, KeepsTheMapsOfASceneClosedWithoutSaving) {
     giveHeight16(16);
     ASSERT_TRUE(TerrainMapUtils::ensureEditableMap(project.get(), scene, terrainEntity, TerrainMapRef(TerrainMapTarget::HoleMap), 16, false));
     madeIds.push_back(terrain().holeMap.getId());
     settleFiles();
+    const fs::path height = fileOf(HEIGHT_MAP);
     const fs::path hole = absoluteOf(terrain().holeMap.getPath(0));
     ASSERT_TRUE(fs::exists(hole)) << hole;
+    ASSERT_TRUE(save());
+    const fs::path stray = strayMap("terrain_edit_9_9_height_1.png");
+    terrain().heightMap = Texture();
+    terrain().holeMap = Texture();
+    scene->isModified = true;
 
-    ASSERT_TRUE(TerrainEditWindow::cleanUnusedTerrainMaps(project.get()));
+    project->endProjectSession();
 
-    EXPECT_TRUE(fs::exists(hole)) << "the hole map the scene holds was collected";
+    EXPECT_TRUE(fs::exists(height));
+    EXPECT_TRUE(fs::exists(hole));
+    EXPECT_FALSE(fs::exists(stray)) << "the collector did not run";
+}
+
+// A crashed editor's backup, which the user has not answered for yet
+TEST_F(TerrainMapCleanupTest, KeepsTheMapsOnlyABackupNames) {
+    giveHeight16(16);
+    const fs::path ofScene = strayMap("terrain_edit_9_9_height_1.png");
+    const fs::path ofUntitled = strayMap("terrain_edit_9_9_blend0_2.png");
+    const fs::path backups[] = {
+        SceneBackups::backupPath(project->getProjectPath(), BackupKind::Scene, "Other.scene"),
+        SceneBackups::backupPath(project->getProjectPath(), BackupKind::Untitled, {}, 77)};
+    fs::create_directories(backups[0].parent_path());
+    fs::create_directories(backups[1].parent_path());
+    jasperengine::test::TestTempDir::write(backups[0], "heightMap: terrain_maps/" + ofScene.filename().string() + "\n");
+    jasperengine::test::TestTempDir::write(backups[1], "blendMap: terrain_maps/" + ofUntitled.filename().string() + "\n");
+
+    ASSERT_TRUE(save());
+    EXPECT_TRUE(fs::exists(ofScene)) << "another scene's save deleted a map of the backup";
+    EXPECT_TRUE(fs::exists(ofUntitled));
+    project->endProjectSession();
+    EXPECT_TRUE(fs::exists(ofScene)) << "the close deleted a map of the backup";
+    EXPECT_TRUE(fs::exists(ofUntitled));
+
+    fs::remove(backups[0]);
+    fs::remove(backups[1]);
+    ASSERT_TRUE(save());
+    project->endProjectSession();
+    EXPECT_FALSE(fs::exists(ofScene));
+    EXPECT_FALSE(fs::exists(ofUntitled));
+}
+
+// Opening a project and closing it again changes none of its files
+TEST_F(TerrainMapCleanupTest, ASessionThatSavedNothingDeletesNothing) {
+    const fs::path stray = strayMap("terrain_edit_9_9_height_1.png");
+    project->endProjectSession();
+    EXPECT_TRUE(fs::exists(stray));
+}
+
+// A scene cut short may have lost the name of a map, and a map that waits for its write is not settled
+TEST_F(TerrainMapCleanupTest, DeletesNothingWhenSomethingCannotBeReadOrWritten) {
+    giveHeight16(16);
+    settleFiles();
+    const fs::path stray = strayMap("terrain_edit_9_9_height_1.png");
+    const fs::path broken = project->getProjectPath() / "Broken.scene";
+    for (const char* text : {"entities: [", ""}) {
+        SCOPED_TRACE(text);
+        jasperengine::test::TestTempDir::write(broken, text);
+        TerrainEditWindow::collectUnusedTerrainMaps(project.get());
+        EXPECT_TRUE(fs::exists(stray));
+    }
+    fs::remove(broken);
+    // (a build's scenes are no documents of the project)
+    jasperengine::test::TestTempDir::write(project->getProjectPath() / "build" / "Cooked.scene", "cooked");
+
+    io::setAtomicFileFaultInjector([](std::string_view step, const fs::path& file) -> std::error_code {
+        return step == "rename" && file.filename().string().rfind("terrain_edit_", 0) == 0 ? std::make_error_code(std::errc::io_error) : std::error_code();
+    });
+    giveHeight16(16, 0x50);
+    EXPECT_FALSE(save()) << "a save still says that a map was not written";
+    EXPECT_TRUE(scene->isModified);
+    TerrainEditWindow::collectUnusedTerrainMaps(project.get());
+    EXPECT_TRUE(fs::exists(stray));
+
+    io::setAtomicFileFaultInjector(nullptr);
+    EXPECT_TRUE(save());
+    TerrainEditWindow::collectUnusedTerrainMaps(project.get());
+    EXPECT_FALSE(fs::exists(stray));
     EXPECT_TRUE(fs::exists(fileOf(HEIGHT_MAP)));
 }
 
@@ -68,8 +191,9 @@ TEST_F(TerrainMapCleanupTest, KeepsTheSidecarOfAFileInUse) {
     ASSERT_TRUE(fs::exists(treesMeta));
     const std::string treesGuid = project->getAssetDatabase().getGuid(project->normalizeToProjectRelative(trees));
     ASSERT_FALSE(treesGuid.empty());
+    nameInAScene({height, trees});
 
-    ASSERT_TRUE(TerrainEditWindow::cleanUnusedTerrainMaps(project.get()));
+    TerrainEditWindow::collectUnusedTerrainMaps(project.get());
 
     EXPECT_TRUE(fs::exists(height));
     EXPECT_TRUE(fs::exists(trees));
@@ -90,8 +214,9 @@ TEST_F(TerrainMapCleanupTest, CollectsAnOrphanWithItsSidecar) {
     refreshAssets();
     const fs::path orphanMeta = SetAssetMetaCmd::metaPathOf(orphan);
     ASSERT_TRUE(fs::exists(orphanMeta));
+    nameInAScene({fileOf(HEIGHT_MAP)});
 
-    ASSERT_TRUE(TerrainEditWindow::cleanUnusedTerrainMaps(project.get()));
+    TerrainEditWindow::collectUnusedTerrainMaps(project.get());
 
     EXPECT_FALSE(fs::exists(orphan));
     EXPECT_FALSE(fs::exists(orphanMeta));
