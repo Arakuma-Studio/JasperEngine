@@ -1644,6 +1644,7 @@ void RenderSystem::destroy(){
     destroyTerrainHoleOverlays();
     // (after a lost view the scene begins again)
     groundPending = groundWaited = false;
+    firstTerrains.clear();
 }
 
 void RenderSystem::updateFramebuffer(CameraComponent& camera){
@@ -22191,28 +22192,6 @@ namespace {
     };
 }
 
-void RenderSystem::updateMeshLoad(Entity entity, MeshComponent& mesh, uint16_t pipelines, InstancedMeshComponent* instmesh, TerrainComponent* terrain,
-                                  bool shown){
-#if JASPERENGINE_PROFILER
-    // (a diagnostic of the builds with the profiler: a release game reads no clock here)
-    static const bool timing = std::getenv("JASPER_SHADER_TIMING") != nullptr;
-    const auto l0 = std::chrono::steady_clock::now();
-#endif
-    const uint64_t poolFullBefore = SystemRender::getResourcePoolExhaustions();
-    const FirstLoadBudget budget(!shown);
-    if (!loadMesh(entity, mesh, pipelines, instmesh, terrain) && SystemRender::getResourcePoolExhaustions() != poolFullBefore){
-        // failed: not drawn, not loading, not tried every frame (SokolSystem logged
-        // the pool that is full)
-        mesh.loadFailed = true;
-        mesh.loadCalled = true;
-    }
-#if JASPERENGINE_PROFILER
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - l0).count();
-    if (timing && ms > 5.0)
-        Log::print("[shader-timing] loadMesh %s: %.1f ms", scene->getEntityName(entity).c_str(), ms);
-#endif
-}
-
 void RenderSystem::update(double dt){
 #ifdef JASPERENGINE_EDITOR
     // the editor calls this itself for a view of its own, outside the scene's schedule (Scene.cpp)
@@ -22730,8 +22709,6 @@ void RenderSystem::update(double dt){
             needReloadMeshes();
     }
 
-    updateFirstTerrains(pipelines);
-
     JE_PROFILE_SCOPE("Render Objects");
     // The meshes' state is polled every update (a script may write a material's fields): with many
     // objects the job workers check them, and the loop below acts only on the meshes that changed,
@@ -22767,7 +22744,13 @@ void RenderSystem::update(double dt){
                 objectNeedsUpdate[i] = OBJECT_UPDATE_NONE;
         }, options);
     }
-    for (int i = 0; i < transforms->size(); i++){
+    // the scene's first terrains have their turn before the objects, which may wait for them
+    findFirstTerrains();
+    const int firstCount = (int)firstTerrains.size();
+    for (int n = -firstCount; n < (int)transforms->size(); n++){
+        const int i = n < 0 ? (int)transforms->getIndex(firstTerrains[(size_t)(n + firstCount)]) : n;
+        if (n >= 0 && firstCount != 0 && std::find(firstTerrains.begin(), firstTerrains.end(), transforms->getEntity(i)) != firstTerrains.end())
+            continue;
         Transform& transform = transforms->getComponentFromIndex(i);
 
         const uint8_t needs = objectUpdateStats.scanned ? objectNeedsUpdate[(size_t)i] : (uint8_t)OBJECT_UPDATE_ALL;
@@ -23011,9 +22994,30 @@ void RenderSystem::update(double dt){
                 mesh.loadCalled = false;
                 mesh.needReload = false;
             }
-            // (the scene's first terrains had their turn before the objects: updateFirstTerrains)
-            if (!mesh.loadCalled && (groundWaited || !terrain || meshShown)){
-                updateMeshLoad(entity, mesh, pipelines, instmesh, terrain, meshShown);
+            if (!mesh.loadCalled){
+#if JASPERENGINE_PROFILER
+                // (a diagnostic of the builds with the profiler: a release game reads no clock here)
+                static const bool timing = std::getenv("JASPER_SHADER_TIMING") != nullptr;
+                const auto l0 = std::chrono::steady_clock::now();
+#endif
+                const uint32_t waitsBefore = Texture::getBudgetWaitCount();
+                const uint64_t poolFullBefore = SystemRender::getResourcePoolExhaustions();
+                const FirstLoadBudget budget(!meshShown);
+                if (!loadMesh(entity, mesh, pipelines, instmesh, terrain) &&
+                        SystemRender::getResourcePoolExhaustions() != poolFullBefore){
+                    // failed: not drawn, not loading, not tried every frame (SokolSystem logged
+                    // the pool that is full)
+                    mesh.loadFailed = true;
+                    mesh.loadCalled = true;
+                }
+                // (its blend maps may wait for the frame's uploads once the layers are there)
+                if (n < 0 && Texture::getBudgetWaitCount() != waitsBefore)
+                    groundPending = true;
+#if JASPERENGINE_PROFILER
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - l0).count();
+                if (timing && ms > 5.0)
+                    Log::print("[shader-timing] loadMesh %s: %.1f ms", scene->getEntityName(entity).c_str(), ms);
+#endif
             }
             if (mesh.needUpdateAABB || transform.needUpdate){
                 updateMeshWorldBounds(entity, signature, mesh, transform, instmesh);

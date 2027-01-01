@@ -311,25 +311,21 @@ namespace jasperengine{ namespace {
 
 } }
 
-// Before the objects of the first frames: what the scene's terrains wait for decides whether the rest may show
-void RenderSystem::updateFirstTerrains(uint16_t pipelines){
+// The terrains that are not on screen at the scene's start. What they wait for decides whether the rest may show
+void RenderSystem::findFirstTerrains(){
     groundPending = false;
+    firstTerrains.clear();
     if (groundWaited)
         return;
     bool loading = false;
     auto terrains = scene->getComponentArray<TerrainComponent>();
     for (size_t i = 0; i < terrains->size(); i++){
         const Entity entity = terrains->getEntity(i);
-        MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
-        if (!mesh || mesh->loaded || mesh->loadFailed)
+        const MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
+        if (!mesh || mesh->loaded || mesh->loadFailed || !scene->findComponent<Transform>(entity))
             continue;
         loading = true;
-        if (mesh->loadCalled)
-            continue;
-        const uint32_t waitsBefore = Texture::getBudgetWaitCount();
-        updateMeshLoad(entity, *mesh, pipelines, scene->findComponent<InstancedMeshComponent>(entity), &terrains->getComponentFromIndex(i), false);
-        // (its blend maps may wait for the frame's uploads once the array is there)
-        groundPending = groundPending || Texture::getBudgetWaitCount() != waitsBefore;
+        firstTerrains.push_back(entity);
     }
     if (loading)
         return;

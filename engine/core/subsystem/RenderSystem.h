@@ -3437,13 +3437,13 @@ namespace jasperengine{
 		// on screen, and an explicit load(), wait for it in the call
 		bool prepareTerrainDetailArray(Entity entity, const TerrainComponent& terrain, TerrainDetailArray*& array);
 		void destroyTerrainDetailArray(Entity entity);
-		// #1365: a scene's first terrain has its shaders and waits only for its array or its uploads. What is not on screen
-		// yet waits with it, so that no object shows longer without its ground than when one frame read it all
+		// #1365: a scene's first terrain waits for its array or its uploads. What is not on screen yet waits with it, so that
+		// no object shows longer without its ground than when one frame read it all. Each frame anew, by what the terrain
+		// waits for then: one that cannot load (no height map, a full pool) holds nothing
 		bool groundPending = false;
 		bool groundWaited = false;      // the scene's first terrains are there, or objects show without any
-		void updateFirstTerrains(uint16_t pipelines);
-		void updateMeshLoad(Entity entity, MeshComponent& mesh, uint16_t pipelines, InstancedMeshComponent* instmesh, TerrainComponent* terrain,
-		                    bool shown);
+		std::vector<Entity> firstTerrains; // (this frame's; they load before the other objects)
+		void findFirstTerrains();
 		void applyTerrainLayersUniform(ObjectRender& render, int slot, Entity entity, TerrainComponent& terrain, ShaderData& shaderData);
 		// T3 D1 (RenderSystemTerrain.cpp)
 		void applyTerrainMacroVertexUniform(ObjectRender& render, int slot, const TerrainComponent& terrain);

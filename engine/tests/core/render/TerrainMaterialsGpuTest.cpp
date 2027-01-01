@@ -20,6 +20,7 @@
 #include "object/Primitive.h"
 #include "pool/ShaderPool.h"
 #include "profiler/GpuMemory.h"
+#include "render/SystemRender.h"
 #include "shader/RuntimeShaderCompiler.h"
 #include "terrain/TerrainLayers.h"
 #include "terrain/TerrainMacroNormal.h"
@@ -31,6 +32,8 @@
 #include "subsystem/TerrainWorldRuntime.h"
 #include "terrain/world/TerrainTileFormat.h"
 #include "terrain/world/TerrainWorldData.h"
+
+#include "sokol_gfx.h"
 
 #include <filesystem>
 #include <fstream>
@@ -963,6 +966,166 @@ TEST_F(TerrainMaterialsGpu, ALaterTerrainHoldsNothingBack){
     EXPECT_FALSE(scene.getComponent<MeshComponent>(terrain->getEntity()).loaded);
     held.release();
     ASSERT_TRUE(render());
+}
+
+// what a terrain can never get holds nothing back: the objects of its scene show
+TEST_F(TerrainMaterialsGpu, ATerrainThatCannotLoadHoldsNothingBack){
+    JASPER_REQUIRE_GPU();
+    enum class Full { NONE, IMAGES };
+    struct Case {
+        const char* name;
+        const char* height;
+        const char* blend;
+        const char* layer;
+        Full full;
+    };
+    const std::string flat = writeMap("flat", [](int, int){ return TerrainGpuColor{128, 128, 128, 255}; });
+    const std::string weights = writeMap("weights", [](int, int){ return TerrainGpuColor{255, 0, 0, 255}; });
+    const std::string grass = writeColorMap("grass", 90, 150, 60);
+    const std::string broken = files.file("broken.png").generic_string();
+    std::ofstream(broken, std::ios::binary) << "not an image";
+    const std::string missing = files.file("missing.png").generic_string();
+    const Case cases[] = {
+        {"nothing wrong", flat.c_str(), weights.c_str(), grass.c_str(), Full::NONE},
+        {"no height map", "", weights.c_str(), grass.c_str(), Full::NONE},
+        {"missing height map", missing.c_str(), weights.c_str(), grass.c_str(), Full::NONE},
+        {"broken height map", broken.c_str(), weights.c_str(), grass.c_str(), Full::NONE},
+        {"missing blend map", flat.c_str(), missing.c_str(), grass.c_str(), Full::NONE},
+        {"broken blend map", flat.c_str(), broken.c_str(), grass.c_str(), Full::NONE},
+        {"missing layer image", flat.c_str(), weights.c_str(), missing.c_str(), Full::NONE},
+        {"broken layer image", flat.c_str(), weights.c_str(), broken.c_str(), Full::NONE},
+        {"full image pool", flat.c_str(), weights.c_str(), grass.c_str(), Full::IMAGES},
+    };
+    struct AsyncLoading {
+        bool before = Engine::isAsyncLoading();
+        ~AsyncLoading(){ Engine::setAsyncLoading(before); }
+    } asyncLoading;
+    frameWidth = 64;
+    frameHeight = 36;
+    Engine::removeScene(&scene);
+    for (const bool async : {false, true}){
+        Engine::setAsyncLoading(async);
+        for (const Case& c : cases){
+            SCOPED_TRACE(std::string(c.name) + (async ? ", Async Loading" : ""));
+            Scene level;
+            level.setBackgroundColor(0.0f, 0.0f, 1.0f, 1.0f);
+            Camera view(&level);
+            view.setPosition(0.0f, 42.0f, 72.0f);
+            view.setTarget(0.0f, 6.0f, 0.0f);
+            view.activate();
+            Light light(&level);
+            light.setType(LightType::DIRECTIONAL);
+            light.setDirection(-0.5f, -1.0f, -0.5f);
+            light.setShadows(false);
+            Engine::setScene(&level);
+            GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+            GpuEnvironment::drawFrames(3);      // (the scene's own images, before the pool is full)
+
+            std::vector<sg_image> fillers;
+            if (c.full == Full::IMAGES){
+                for (sg_image image = sg_alloc_image(); image.id != SG_INVALID_ID; image = sg_alloc_image()){
+                    fillers.push_back(image);
+                }
+                EXPECT_FALSE(fillers.empty());
+            }
+            {
+                Terrain ground(&level);
+                ground.setSize(TERRAIN_SIZE);
+                ground.setMaxHeight(1.0f);
+                ground.setHeightMap(c.height);
+                ground.setBlendMap(c.blend);
+                ground.setTextureLayer(0, c.layer);
+                Primitive crate(&level);
+                crate.createBox(24.0f, 24.0f, 24.0f);
+                crate.setPosition(0.0f, 8.0f, 0.0f);
+                crate.setColor(1.0f, 0.0f, 0.0f);
+                const MeshComponent& mesh = level.getComponent<MeshComponent>(crate.getEntity());
+                EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return mesh.loaded; }, 600)) << "the crate waits for good";
+                GpuEnvironment::drawFrames(3);
+                std::vector<uint8_t> frame;
+                EXPECT_TRUE(readFrame(frame));
+                const size_t centre = (static_cast<size_t>(frameHeight / 2) * frameWidth + frameWidth / 2) * 4;
+                if (frame.size() > centre + 2){
+                    EXPECT_GT(frame[centre], frame[centre + 1] + 40) << "the crate is not drawn";
+                    EXPECT_GT(frame[centre], frame[centre + 2] + 40) << "the crate is not drawn";
+                }
+            }
+            for (sg_image image : fillers){
+                sg_dealloc_image(image);
+            }
+            Engine::removeScene(&level);
+        }
+    }
+    Engine::setScene(&scene);
+}
+
+// a scene's first terrain is prepared as any object before it loads: its first frame is the right one, and it loads once
+TEST_F(TerrainMaterialsGpu, APlainTerrainLoadsOnce){
+    JASPER_REQUIRE_GPU();
+    struct Case {
+        const char* name;
+        bool layers;
+        MaterialAlphaMode alpha;
+        bool explicitLoad;
+    };
+    const Case cases[] = {
+        {"no layers", false, MaterialAlphaMode::AUTO, false},
+        {"layers", true, MaterialAlphaMode::AUTO, false},
+        {"alpha clip", false, MaterialAlphaMode::MASK, false},
+        {"alpha clip and layers", true, MaterialAlphaMode::MASK, false},
+        {"alpha clip and layers, load()", true, MaterialAlphaMode::MASK, true},
+    };
+    const std::string flat = writeMap("flat", [](int, int){ return TerrainGpuColor{128, 128, 128, 255}; });
+    const std::string weights = writeMap("weights", [](int, int){ return TerrainGpuColor{255, 0, 0, 255}; });
+    const std::string grass = writeColorMap("grass", 90, 150, 60);
+    Engine::removeScene(&scene);
+    for (const Case& c : cases){
+        SCOPED_TRACE(c.name);
+        Scene level;
+        Camera view(&level);
+        view.setPosition(0.0f, 42.0f, 72.0f);
+        view.setTarget(0.0f, 2.0f, 4.0f);
+        view.activate();
+        Light light(&level);
+        light.setType(LightType::DIRECTIONAL);
+        light.setShadows(true);
+        {
+            Terrain ground(&level);
+            ground.setSize(TERRAIN_SIZE);
+            ground.setMaxHeight(1.0f);
+            ground.setHeightMap(flat);
+            if (c.layers){
+                ground.setBlendMap(weights);
+                ground.setTextureLayer(0, grass);
+            }
+            MeshComponent& mesh = level.getComponent<MeshComponent>(ground.getEntity());
+            mesh.submeshes[0].material.alphaMode = c.alpha;
+            const uint64_t before = SystemRender::getGpuCreationStats().createdPipelines;
+            Engine::setScene(&level);
+            GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+            if (c.explicitLoad){
+                ground.load();
+            }
+            EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return mesh.loaded; }, 600));
+            const uint64_t made = SystemRender::getGpuCreationStats().createdPipelines;
+            for (size_t s = 0; s < mesh.numSubmeshes; s++){
+                EXPECT_EQ(mesh.submeshes[s].textureShadow, c.alpha == MaterialAlphaMode::MASK) << "submesh " << s << " loaded with another material";
+            }
+            // a load sets this to false for a terrain, and nothing else writes it
+            mesh.lodFadeCapable = true;
+            bool again = false;
+            for (int frame = 0; frame < 20; frame++){
+                again = again || !mesh.loaded || mesh.needReload || mesh.needVariantReload || !mesh.lodFadeCapable;
+                GpuEnvironment::drawFrames(1);
+            }
+            EXPECT_FALSE(again) << "it loads a second time";
+            std::printf("[gpu] %s: %d pipelines till the terrain was there, %d after\n", c.name, static_cast<int>(made - before),
+                        static_cast<int>(SystemRender::getGpuCreationStats().createdPipelines - made));
+        }
+        Engine::removeScene(&level);
+    }
+    Engine::setScene(&scene);
+    EXPECT_NO_ENGINE_ERRORS();
 }
 
 TEST_F(TerrainMaterialsGpu, ATerrainGoesWhileItsLayersLoad){
