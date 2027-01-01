@@ -60,8 +60,9 @@ namespace jasperengine::editor::shadercost {
 
     class ShaderPreviewScene {
     public:
-        // `shader`: the version's name with its features; it draws where `key` (the measured variant) is drawn
-        ShaderPreviewScene(Project* project, ShaderKey key, const std::string& shader, const PreviewMaterial& material);
+        // `shader`: the version's name with its features; it draws where `key` (the measured variant) is drawn.
+        // `directionalLights`: in a scene of directional lights alone, so the views have no point light
+        ShaderPreviewScene(Project* project, ShaderKey key, const std::string& shader, const PreviewMaterial& material, bool directionalLights = false);
         ~ShaderPreviewScene();
         ShaderPreviewScene(const ShaderPreviewScene&) = delete;
         ShaderPreviewScene& operator=(const ShaderPreviewScene&) = delete;

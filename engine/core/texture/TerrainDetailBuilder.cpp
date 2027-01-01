@@ -488,7 +488,7 @@ DetailArrayLoad::DetailArrayLoad(std::span<const TerrainSurfaceLayer> layers, co
                 ResourceProgress::completeBuild(id);
             }
         } done{id};
-        TextureDataPool::holdDecodeForTest(made->plan.sliceKeys.front());
+        TextureDataPool::holdDecodeForTests(made->plan.sliceKeys.front());
         made->ok = makeDetailArray(made->layers, made->plan, made->options, made->pixels);
     }, {jobs::Lane::Background, jobs::GateClass::Heavy, "terrain-layers", jobs::Tag::Asset});
 }
