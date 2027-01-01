@@ -98,9 +98,7 @@
   function noteRemoved(here) {
     Object.keys(undone.files).forEach(function (path) { if (here[path] !== undone.files[path]) undone.without[olderFile(path)] = true; });
   }
-  function putNote(files, text) {
-    files.put({ timestamp: new Date(), mode: 33206, contents: new TextEncoder().encode(text) }, ROOT + "/" + game + UNDONE);
-  }
+  function noteEntry(text) { return { timestamp: new Date(), mode: 33206, contents: new TextEncoder().encode(text) }; }
   function undoneNote() {
     return "saves of an older name of this game are not copied to saves/ yet: the next start does it\n" +
       Object.keys(undone.without).sort().map(function (file) { return "without: " + file + "\n"; }).join("");
@@ -290,7 +288,7 @@
         });
         // in the same transaction as the first thing under this game's name
         var home = ROOT + "/" + game, note = undone && !job.copied && home in stored ? undoneNote() : "";
-        if (note && note !== undone.written) putNote(files, note);
+        if (note && note !== undone.written) files.put(noteEntry(note), home + UNDONE);
         job.reading = false;
       }
       function settle() {
@@ -741,9 +739,9 @@
       IDBFS.getDB(ROOT, function (error, db) {
         if (!error) try {
           var tx = db.transaction([FILES], "readwrite"), here = scan(), files = tx.objectStore(FILES), sent = [], made = {}, home = ROOT + "/" + game;
-          // nothing of this game is stored, as far as this tab heard, and older slots wait: its first saves go with
-          // their folders and the note
-          var first = undone && !((home + "/saves") in folders) && !Object.keys(news).length;
+          // no save of this game is stored yet, and older slots wait: its first ones go with their folders and the
+          // note. Added, never put: where another tab or game stored something meanwhile, the store below decides
+          var first = undone && !((home + "/saves") in folders);
           Object.keys(here).forEach(function (path) {
             if (!here[path] || isUndone(path, here[path]) || here[path] === known[path] || here[path] === sending[path]) return;
             if (path in known) files.put(entry(path), path);
@@ -754,12 +752,13 @@
           });
           if (first && sent.length) {
             [home, home + "/saves"].forEach(function (path) {
+              if (path in folders) return;
               var value = entry(path);
-              files.put(value, path);
+              files.add(value, path);
               made[path] = value.timestamp.getTime();
             });
             noteRemoved(here);
-            putNote(files, undoneNote());
+            files.add(noteEntry(undoneNote()), home + UNDONE);
           }
           tx.onabort = function () { sent.forEach(function (path) { delete sending[path]; }); };
           tx.oncomplete = function () {

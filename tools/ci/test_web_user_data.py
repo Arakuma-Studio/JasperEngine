@@ -840,11 +840,12 @@ const cases = {
         next.openSlowly((error) => { told = error ? error.message : "loaded"; });
         await settle(); await pass(2500); await settle();
         if (told !== "loaded") throw new Error("start: " + told);
-      } else if (step === "save") t.write(...rest);
+      } else if (step === "save") { try { t.write(...rest); } catch (e) { out.push(e.message); } }
       else if (step === "delete") t.remove(...Object.keys(t.files()).filter((path) => path.startsWith("game/saves/" + rest[0] + ".g")));
       else if (step === "store") { out.push(await t.store()); await settle(); }
       else if (step === "hide") { out.push(await t.hide()); await settle(); t.page.hidden = false; }
       else if (step === "close") { await t.close(); channels.splice(channels.findIndex((c) => c.page === t.page), 1); }
+      else if (step === "put") put(who, rest[0]);
       else if (step === "wait") { await pass(who); await settle(); }
       else if (step === "look") out.push({ files: t.files(), said: t.said, warnings: t.warnings, events: t.events(), refused: t.refused });
       else if (step === "stored") out.push(Object.fromEntries([...database].filter(([, v]) => v.contents !== undefined).map(([k, v]) => [k.slice(8), typeof v.contents === "string" ? v.contents : new TextDecoder().decode(v.contents)])));
@@ -1213,6 +1214,17 @@ class WebUserData(unittest.TestCase):
         everything = self.older_full(["room", 600], ["start", "a"], *(["delete", "a", f"slot{n}"] for n in (1, 2, 3)), ["store", "a"], ["close", "a"],
                                      ["start", "b"], ["look", "b"], ["close", "b"], ["room", None], ["start", "c"], ["look", "c"], ["close", "c"], ["start", "d"], ["look", "d"])
         self.assertEqual([self.slots(look["files"]) for look in everything[1:]], [{}, {}, {}])
+
+    def test_another_games_file_with_this_games_name_is_never_replaced(self):
+        """The first save of a page that closes makes this game's folders: not over a file, loaded or not"""
+        entries = {**self.FULL, "game": "another game's file"}
+        for unread, told in (("", 1), ("game", 0)):
+            out = self.older_full(["unread", unread], ["start", "a"], ["save", "a", slot(900), "new"], ["close", "a"], ["stored"], entries=entries)
+            self.assertEqual(len(out) - 1, told, "a file in memory lets the game make no folder of its name")
+            self.assertEqual((out[-1]["game"], self.slots(out[-1]), NOTE in out[-1]), ("another game's file", {}, False))
+        # another game stores it while this one runs
+        out = self.older_full(["room", 600], ["start", "a"], ["put", "game", "another game's file"], ["save", "a", slot(900), "new"], ["close", "a"], ["stored"])
+        self.assertEqual((out[-1]["game"], self.slots(out[-1]), NOTE in out[-1]), ("another game's file", {}, False))
 
     def test_a_damaged_older_slot_is_not_shown_while_the_storage_is_full(self):
         """The game sets a damaged slot aside under another name: a store would need space for it beside the player's save"""
