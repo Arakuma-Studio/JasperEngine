@@ -4,9 +4,7 @@
 #include "WinInputRouter.h"
 
 #include "KeyCodesWin.h"
-#include "SystemWin.h"
 #include "WindowWin.h"
-#include "WinPen.h"
 
 #include "Engine.h"
 #include "Input.h"
@@ -54,14 +52,6 @@ bool isInClientArea(HWND window, LPARAM lParam) {
     return PtInRect(&client, point) != FALSE;
 }
 
-// Only touch is taken from the pointer messages. Without EnableMouseInPointer
-// the mouse never sends them, and a pen left to DefWindowProc is promoted to
-// WM_MOUSE* as before (its pressure is read on the way). On Windows 7 touch
-// arrives as mouse messages and no pointer message is sent.
-bool isTouchPointer(UINT32 pointerId) {
-    return winPointerType(pointerId) == WIN_POINTER_TYPE_TOUCH;
-}
-
 // One of the IME strings (GCS_COMPSTR, GCS_RESULTSTR). The sizes are in bytes.
 std::wstring compositionString(HIMC context, DWORD index) {
     const LONG bytes = ImmGetCompositionStringW(context, index, nullptr, 0);
@@ -92,6 +82,11 @@ std::string toUtf8(const std::wstring& text) {
     return winWideToUtf8(text.data(), static_cast<int>(text.size()));
 }
 
+}
+
+void WinInputRouter::forgetHeld() {
+    activeTouches.clear();
+    heldButtons = 0;
 }
 
 void WinInputRouter::setMousePosition(double x, double y) {
@@ -275,6 +270,7 @@ bool WinInputRouter::handleMessage(HWND window, UINT message, WPARAM wParam,
             }
             // Keeps drags alive when the pointer leaves the client area
             SetCapture(window);
+            heldButtons |= 1u << mouseButtonFromMessage(message, wParam);
             Engine::systemMouseDown(mouseButtonFromMessage(message, wParam),
                                     float(mousePosX), float(mousePosY),
                                     winKeyModifiers());
@@ -282,20 +278,24 @@ bool WinInputRouter::handleMessage(HWND window, UINT message, WPARAM wParam,
             return true;
 
         case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP:
-        case WM_XBUTTONUP:
+        case WM_XBUTTONUP: {
             if (!isCaptured()) {
                 mousePosX = GET_X_LPARAM(lParam);
                 mousePosY = GET_Y_LPARAM(lParam);
             }
             ReleaseCapture();
-            Engine::systemMouseUp(mouseButtonFromMessage(message, wParam),
-                                  float(mousePosX), float(mousePosY),
-                                  winKeyModifiers());
+            const unsigned button = 1u << mouseButtonFromMessage(message, wParam);
+            if (heldButtons & button)
+                Engine::systemMouseUp(mouseButtonFromMessage(message, wParam),
+                                      float(mousePosX), float(mousePosY),
+                                      winKeyModifiers());
+            heldButtons &= ~button;
             // A drag released outside the window may not get WM_MOUSELEAVE
             if (!isCaptured() && !isInClientArea(window, lParam))
                 reportMouseLeave();
             result = (message == WM_XBUTTONUP) ? TRUE : 0;
             return true;
+        }
 
         case WM_POINTERDOWN:
         case WM_POINTERUPDATE:
@@ -303,7 +303,11 @@ bool WinInputRouter::handleMessage(HWND window, UINT message, WPARAM wParam,
             const UINT32 pointerId = GET_POINTERID_WPARAM(wParam);
             // -1 for a finger
             Input::setPenPressure(winPenPressure(pointerId));
-            if (!isTouchPointer(pointerId)) break;
+            // Only touch is taken from the pointer messages. Without EnableMouseInPointer
+            // the mouse never sends them, and a pen left to DefWindowProc is promoted to
+            // WM_MOUSE* as before (its pressure is read above). On Windows 7 touch
+            // arrives as mouse messages and no pointer message is sent.
+            if (pointerType(pointerId) != WIN_POINTER_TYPE_TOUCH) break;
 
             // Screen coordinates, unlike the mouse messages
             POINT point{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
@@ -338,6 +342,11 @@ bool WinInputRouter::handleMessage(HWND window, UINT message, WPARAM wParam,
             result = 0;
             return true;
         }
+
+        case WM_KILLFOCUS:
+            // (Engine::systemFocusChanged released the buttons and cancelled the fingers)
+            forgetHeld();
+            break;
 
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN: {

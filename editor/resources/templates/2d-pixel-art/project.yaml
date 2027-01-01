@@ -1,4 +1,4 @@
-formatVersion: 3
+formatVersion: 4
 name: 2D Pixel Art
 canvasWidth: 320
 canvasHeight: 180
@@ -58,7 +58,7 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 1913932676
+startSceneId: 3311656757
 saveLocation: user_folder
 texture:
   platforms:
@@ -75,4 +75,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 2577b6b6c475915d9b10a365cfd30517
+    filepathGuid: 2608db95c198c826998c651e98a20227

@@ -249,6 +249,17 @@ void Device::resetTier(){
     }
 }
 
+void Device::setFixedResolution(int width, int height){
+    FixedResolution resolution = QualityResolver::getSettings().fixedResolution;
+    resolution.width = std::max(width, 0);
+    resolution.height = std::max(height, 0);
+    QualityResolver::setScriptResolution(resolution);
+}
+
+void Device::resetFixedResolution(){
+    QualityResolver::setScriptResolution(std::nullopt);
+}
+
 bool Device::isTierSet(){
     return deviceRunState().setTier.has_value();
 }
@@ -353,6 +364,7 @@ void Device::resetSession(){
     s.response = ThermalState::Nominal;
     s.lowMemoryCount = 0;
     devicePendingLowMemory.store(0, std::memory_order_relaxed);
+    QualityResolver::setScriptResolution(std::nullopt);
     QualityResolver::resetResponse();
     QualityResolver::setThermalState(s.thermal);
     applyTier();
