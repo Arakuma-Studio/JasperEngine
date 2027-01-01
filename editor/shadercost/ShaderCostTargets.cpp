@@ -278,7 +278,11 @@ namespace {
             phone = scenePasses(view, view.phone);
             if (!targets.tier) {
                 targets.tier = view.tier;
-                targets.renderScale = view.renderer->resolvePostProcessingTiers().renderScale;
+                // a Fixed Resolution, the scene's or the project's, draws at its own size and takes no scale
+                unsigned int width = 0, height = 0;
+                TextureFilter filter = TextureFilter::NEAREST;
+                if (!view.scene->resolveFixedResolution(width, height, filter))
+                    targets.renderScale = view.renderer->resolvePostProcessingTiers().renderScale;
             }
         }
         for (const ShaderKey& key : phone) list.add(key, ShaderPool::getShaderTypeName(ShaderPool::getShaderTypeFromKey(key), true));

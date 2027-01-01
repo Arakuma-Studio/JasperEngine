@@ -634,7 +634,8 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   Low tier, are listed as this computer makes them, and the answer says so.
 - **R22, R37:** the frame counted is the editor's own, at its resolution and with its passes. Its counts go to the
   phone's variant of the same submesh, component or pass; they are not scaled by the tier's render scale, which the
-  answer names. A pass only the editor draws is left out and named, one only the phone draws is unknown.
+  answer names (a scene drawn at a Fixed Resolution has none). A pass only the editor draws is left out and named, one
+  only the phone draws is unknown.
 - **R22, R34:** a tool of its own, `restore_shader`, puts a snapshot back: `analyze_shader` stays read-only, and
   an edit that is no undo step of the editor has no other way back.
 - **R23, R39:** malioc counts a loop that a uniform ends (Lit's lights, the fog's steps) at its compile-time maximum and
