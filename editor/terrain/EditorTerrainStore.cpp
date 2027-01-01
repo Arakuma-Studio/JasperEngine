@@ -119,18 +119,21 @@ void editor::EditorTerrainStore::afterEdit(){
 }
 
 bool editor::EditorTerrainStore::sync(MapId map) const{
-    if (!TerrainComponentStore::sync(map)){
-        return false;
-    }
     Texture* texture = project && !terrainPtr->world ? terrainMapTexture(*terrainPtr, map) : nullptr;
     const std::string path = texture ? texture->getPath(0) : std::string();
+    // a map still loading is there: an edit that took it for none would make a blank one in its place
+    if (!path.empty() && !texture->hasData() && std::find(waitedFor.begin(), waitedFor.end(), path) == waitedFor.end()){
+        waitedFor.push_back(path);
+        TerrainMapUtils::loadNow(*texture);
+    }
+    const bool readable = TerrainComponentStore::sync(map);
     if (path.empty() || TerrainMapUtils::isEditableTexturePath(path)){
-        return true;
+        return readable;
     }
     auto known = std::find_if(sources.begin(), sources.end(), [&](const auto& source){ return source.first == path; });
     if (known == sources.end()){
         auto whole = std::make_unique<TextureData>();
-        if (!TerrainMapUtils::readShrunkSource(project, *texture, *whole)){
+        if (!TerrainMapUtils::readAssignedImage(project, *texture, readable, *whole)){
             whole.reset();
         }
         known = sources.insert(sources.end(), {path, std::move(whole)});
@@ -138,8 +141,9 @@ bool editor::EditorTerrainStore::sync(MapId map) const{
     if (TextureData* whole = known->second.get()){
         bytes.borrowMap(map, whole->getWidth(), whole->getHeight(), whole->getChannels(), TextureData::getBytesPerChannel(whole->getColorFormat()) * 8,
                         static_cast<uint8_t*>(whole->getData()));
+        return true;
     }
-    return true;
+    return readable;
 }
 
 bool editor::EditorTerrainStore::moveToOwnFiles(std::span<const MapId> maps, std::string& error){

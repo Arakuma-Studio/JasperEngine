@@ -29,7 +29,8 @@ namespace jasperengine::editor{
     // It writes no file the terrain does not own (an image assigned as a map, the map a duplicate still
     // shares): the first write of such a map moves it to a file of the terrain's own, here and nowhere
     // else, so no tool can leave it out. takeUndoHook hands over the moves (TerrainOwnMaps) for the
-    // edit's undo step. Of an image that loads smaller than its file (Max Size) it reads the file.
+    // edit's undo step. Of an image that is in memory in another way than in its file (Max Size, a format
+    // only the GPU reads) it reads the file, and it waits for a map still loading.
     class EditorTerrainStore final : public TerrainComponentStore{
     public:
         EditorTerrainStore(Project* project, uint32_t sceneId, Scene* scene, Entity entity, TerrainComponent& terrain);
@@ -82,8 +83,10 @@ namespace jasperengine::editor{
         std::vector<std::pair<terraincore::MapId, terraincore::TexelRect>> edits;
         std::vector<Sharing> sharing;
         std::unique_ptr<TerrainOwnMaps> ownMaps;
-        // the files' texels of assigned images that loaded smaller, by path (null: it loads whole)
+        // the files' texels of assigned images that loaded in another way, by path (null: the map holds them)
         mutable std::vector<std::pair<std::string, std::unique_ptr<TextureData>>> sources;
+        // the files sync has waited for
+        mutable std::vector<std::string> waitedFor;
         // the maps beforeEdit has seen
         std::vector<terraincore::MapId> noted;
         bool keepsMaps = false;

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "TerrainMapUtils.h"
+#include "Engine.h"
 #include "component/TerrainComponent.h"
 #include "util/FileUtils.h"
 #include "texture/TextureImportSettings.h"
@@ -452,17 +453,27 @@ static bool readSourceImage(Project* project, const std::string& path, TextureDa
            (data.getColorFormat() == ColorFormat::RED || data.getColorFormat() == ColorFormat::RED16 || data.getColorFormat() == ColorFormat::RGBA);
 }
 
-bool editor::TerrainMapUtils::readShrunkSource(Project* project, Texture& texture, TextureData& data){
+bool editor::TerrainMapUtils::readAssignedImage(Project* project, Texture& texture, bool readable, TextureData& data){
     const std::string path = texture.getPath(0);
-    if (!project || path.empty() || isEditableTexturePath(path) || !hasLoadedData(texture)){
+    if (!project || path.empty() || isEditableTexturePath(path)){
         return false;
     }
-    int width = 0, height = 0, channels = 0;
-    if (!stbi_info(FileUtils::pathToUtf8(project->resolveAssetPath(path)).c_str(), &width, &height, &channels) ||
-        (width == texture.getData().getWidth() && height == texture.getData().getHeight())){
-        return false;
+    if (readable){
+        int width = 0, height = 0, channels = 0;
+        if (!stbi_info(FileUtils::pathToUtf8(project->resolveAssetPath(path)).c_str(), &width, &height, &channels) ||
+            (width == texture.getData().getWidth() && height == texture.getData().getHeight())){
+            return false;
+        }
     }
     return readSourceImage(project, path, data);
+}
+
+bool editor::TerrainMapUtils::loadNow(Texture& texture){
+    const bool wasAsync = Engine::isAsyncLoading();
+    Engine::setAsyncLoading(false);
+    const bool loaded = hasLoadedData(texture);
+    Engine::setAsyncLoading(wasAsync);
+    return loaded;
 }
 
 void editor::TerrainMapUtils::setOwnedTextureData(Texture& texture, const std::string& id, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels){

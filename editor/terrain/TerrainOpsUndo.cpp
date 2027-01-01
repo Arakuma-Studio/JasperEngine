@@ -15,20 +15,30 @@
 #include "texture/TextureData.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <memory>
+#include <system_error>
 
 using namespace jasperengine;
 using namespace jasperengine::editor;
 using terraincore::MapId;
 using terraincore::MapKind;
 
-bool editor::makeTerrainBlankMap(Project* project, SceneProject* scene, Entity entity, MapId map, const terraincore::MapFormat& format, TerrainMadeMap& made) {
+bool editor::makeTerrainBlankMap(Project* project, SceneProject* scene, Entity entity, MapId map, const terraincore::MapFormat& format, TerrainMadeMap& made,
+                                 std::string& error) {
     made.map = map;
     made.ref = TerrainMapUtils::refOfMap(map);
     TerrainComponent& terrain = scene->scene->getComponent<TerrainComponent>(entity);
     TerrainMapUtils::ensureMapSlot(terrain, made.ref);
     Texture* texture = TerrainMapUtils::findTexture(terrain, made.ref);
+    const std::string kind = map.kind == MapKind::Height ? "height" : map.kind == MapKind::Hole ? "hole" : map.kind == MapKind::Blend ? "blend" : "density";
+    error = "The " + kind + " map could not be made.";
     if (!texture) return false;
+    std::error_code ec;
+    if (!texture->getPath(0).empty() && std::filesystem::is_regular_file(project->resolveAssetPath(texture->getPath(0)), ec)) {
+        error = "The terrain's " + kind + " map " + texture->getPath(0) + " could not be read: nothing was changed. The Console says why.";
+        return false;
+    }
     made.before = TerrainMapUtils::captureSnapshot(project, *texture, true);
     TerrainMapSnapshot& blank = made.blank;
     blank.empty = false;
@@ -46,7 +56,9 @@ bool editor::makeTerrainBlankMap(Project* project, SceneProject* scene, Entity e
     }
     // made at once so the edit has a map to write; the step that keeps it comes after it
     TerrainTextureEditCmd making(project, scene->id, entity, made.ref, made.before, made.blank);
-    return making.execute();
+    if (!making.execute()) return false;
+    error.clear();
+    return true;
 }
 
 bool editor::keepTerrainMadeMap(Project* project, SceneProject* scene, Entity entity, const TerrainMadeMap& made,
@@ -96,10 +108,7 @@ bool editor::applyTerrainOpsWithUndo(Project* project, SceneProject* scene, Enti
         terraincore::MapFormat format = store.format(MapId{MapKind::Height, 0});
         if (options.newMapResolution > 0) format.bounds = terraincore::TexelRect{0, 0, options.newMapResolution, options.newMapResolution};
         made.emplace_back();
-        if (!makeTerrainBlankMap(project, scene, entity, map, format, made.back())) {
-            error = "The " + std::string(map.kind == MapKind::Hole ? "hole" : map.kind == MapKind::Blend ? "blend" : "density") + " map could not be made.";
-            return false;
-        }
+        if (!makeTerrainBlankMap(project, scene, entity, map, format, made.back(), error)) return false;
         madeIds.push_back(map);
     }
 
@@ -185,10 +194,7 @@ bool editor::commitTerrainOpsWithUndo(Project* project, SceneProject* scene, Ent
     for (const MapId& map : result.createdMaps) {
         const terraincore::MapFormat format = snapshot.overlay->format(map);
         TerrainMadeMap made;
-        if (!makeTerrainBlankMap(project, scene, entity, map, format, made)) {
-            error = "A new map could not be made.";
-            return false;
-        }
+        if (!makeTerrainBlankMap(project, scene, entity, map, format, made, error)) return false;
         if (!keepTerrainMadeMap(project, scene, entity, made, *snapshot.overlay, stepName, error)) return false;
     }
     // the live maps equal the copy, so the copy's before and after tiles are the live map's

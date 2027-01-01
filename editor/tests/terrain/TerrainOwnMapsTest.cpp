@@ -377,6 +377,43 @@ TEST_F(TerrainOwnMapsTest, AnEditThatCannotMakeItsFileChangesNothing) {
     }
 }
 
+// An edit in the first moments of a scene, its maps still loading: they are there, and no blank ones are made
+TEST_F(TerrainOwnMapsTest, AMapStillLoadingIsNotTakenForNone) {
+    for (const Writer& writer : writers()) {
+        SCOPED_TRACE(writer.name);
+        for (const terraincore::MapId& map : writer.maps) ASSERT_NO_FATAL_FAILURE(shareMap(map));
+        std::vector<Bytes> before;
+        for (const terraincore::MapId& map : writer.maps) {
+            Texture& own = texture(map);
+            const TerrainMapRef ref = TerrainMapUtils::refOfMap(map);
+            ASSERT_TRUE(TerrainMapUtils::ensureEditableMap(project.get(), scene, terrainEntity, ref, SIDE, false));
+            settleFiles();
+            before.push_back(bytesOf(map));
+            const std::string path = own.getPath(0), id = own.getId();
+            TerrainMapPersistence::get().forget(fileOf(map).string());
+            own.destroy();
+            TextureDataPool::remove(id);
+            own = Texture(path);
+            madeIds.push_back(own.getId());
+        }
+        std::vector<std::string> paths;
+        for (const terraincore::MapId& map : writer.maps) paths.push_back(texture(map).getPath(0));
+        Engine::setAsyncLoading(true);
+        std::string error;
+        const bool edited = writer.edit(error);
+        Engine::setAsyncLoading(false);
+        ASSERT_TRUE(edited) << error;
+        for (size_t i = 0; i < writer.maps.size(); i++) {
+            EXPECT_EQ(texture(writer.maps[i]).getPath(0), paths[i]);
+            const Bytes after = bytesOf(writer.maps[i]);
+            ASSERT_EQ(after.size(), before[i].size());
+            EXPECT_TRUE(after != before[i]);
+            // (the first row, which no writer but Generate reaches)
+            if (std::string(writer.name) != "Generate") EXPECT_TRUE(std::equal(after.begin(), after.begin() + SIDE, before[i].begin())) << "what was painted is kept";
+        }
+    }
+}
+
 // An image that loads smaller than its file (Max Size) is copied as its file has it, and edited there
 TEST_F(TerrainOwnMapsTest, AnImageShrunkOnImportIsCopiedWhole) {
     struct AttachedCookQueue {

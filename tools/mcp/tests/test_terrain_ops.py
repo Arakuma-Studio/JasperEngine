@@ -4,9 +4,12 @@ One terrain per test, made with edit_terrain's smallest preset so each call stay
 """
 
 import re
+import struct
+import zlib
 
 import harness
 from harness import Editor
+from htmlui_pixels import decode_png
 
 EDITOR = {"create": True, "name": "Terrain Ops"}
 CI = True
@@ -147,6 +150,34 @@ async def test_an_edit_of_a_duplicate_names_its_own_maps(ed: Editor):
     await check(await ed.call("build_spline", scene=sid, entity=road, terrain={"terrain": await copy()}, apply_terrain=True), {"height"}, "build_spline")
     after = await files()
     ed.check_eq({path: after.get(path) for path in before}, before, "the original's files, byte for byte")
+
+
+async def test_an_op_on_an_assigned_blend_image_keeps_its_layers(ed: Editor):
+    """A blend image loads in a format only the GPU reads: an op took it for no map, and painted on a blank one"""
+    size = 64
+    row = b"\0" + bytes([0, 200, 0, 255]) * size   # layer 1 at 200 / 255 everywhere
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    image = ed.project / "assets" / "weights.png"
+    image.parent.mkdir(exist_ok=True)
+    image.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) +
+                      chunk(b"IDAT", zlib.compress(row * size)) + chunk(b"IEND", b""))
+    before = image.read_bytes()
+    await ed.call("sync_files")
+    sid, terrain = await new_terrain(ed, "Weights")
+    await ed.call("set_terrain_maps", scene=sid, entity=terrain, blendmap={"path": "assets/weights.png"})
+    out = await ed.call("edit_terrain", scene=sid, entity=terrain, ops=[{"op": "paint_layer", "layer": 2, "strength": 1, "shape": CIRCLE}])
+    ed.check_eq(out["created_maps"], [], "the terrain has a blend map")
+    ed.check_eq([(item["map"], item["was"]) for item in out.get("own_maps", [])], [("blend:0", "assets/weights.png")])
+    await ed.call("save_scene", scene=sid)
+    ed.check(image.read_bytes() == before, "the image is as it was")
+    own = next(path for path in ed.project.rglob("*.png") if path.as_posix().endswith(out["own_maps"][0]["file"]))
+    width, height, channels, rows = decode_png(own.read_bytes())
+    ed.check_eq((width, height, channels), (size, size, 4))
+    ed.check_eq(list(rows[0][:4]), [0, 200, 0, 255], "layer 1 is still painted outside the circle")
+    middle = rows[size // 2][size // 2 * 4:size // 2 * 4 + 4]
+    ed.check(middle[2] > 200, f"and layer 2 inside it: {list(middle)}")
 
 
 async def test_next_names_the_fix(ed: Editor):

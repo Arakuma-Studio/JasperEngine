@@ -725,12 +725,12 @@ std::shared_ptr<TerrainGeneration::Run> TerrainGeneration::start(Project* projec
                 };
                 std::vector<TerrainMadeMap> made;
                 std::vector<MapId> madeIds;
+                std::string error;
                 for (const auto& [map, format] : mapsToMake(*prepared, storeNow, project->settings().getTerrainEditorSettings().densityMapResolution)) {
                     made.emplace_back();
-                    if (!makeTerrainBlankMap(project, scene, entity, map, format, made.back())) {
+                    if (!makeTerrainBlankMap(project, scene, entity, map, format, made.back(), error)) {
                         made.pop_back();
-                        fail(std::string("The ") + (map.kind == MapKind::Height ? "height" : map.kind == MapKind::Blend ? "blend" : "density") +
-                             " map could not be made.");
+                        fail(error);
                         return;
                     }
                     madeIds.push_back(map);
@@ -741,7 +741,6 @@ std::shared_ptr<TerrainGeneration::Run> TerrainGeneration::start(Project* projec
                     fail(result->error.empty() ? "The write failed: nothing changed." : result->error);
                     return;
                 }
-                std::string error;
                 for (const TerrainMadeMap& map : made) {
                     if (!keepTerrainMadeMap(project, scene, entity, map, overlay, result->undoName, error)) {
                         fail(error);

@@ -34,9 +34,11 @@ namespace jasperengine::editor {
         TerrainMapSnapshot blank;
     };
 
-    // Makes the blank map at once, so the edit has a map to write; keepTerrainMadeMap adds the step that keeps it
+    // Makes the blank map at once, so the edit has a map to write; keepTerrainMadeMap adds the step that keeps it.
+    // False with error, nothing made, when the terrain has the map and its file could not be read: a blank one
+    // would take its place
     bool makeTerrainBlankMap(Project* project, SceneProject* scene, Entity entity, terraincore::MapId map, const terraincore::MapFormat& format,
-                             TerrainMadeMap& made);
+                             TerrainMadeMap& made, std::string& error);
     // The structural step of a made map, holding its final pixels as `edited` has them: its undo takes the map
     // away, its redo brings it back whole, so the edit's tile delta skips it (TerrainMapDeltaCmd's skipMaps)
     bool keepTerrainMadeMap(Project* project, SceneProject* scene, Entity entity, const TerrainMadeMap& made,
