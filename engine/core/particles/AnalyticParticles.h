@@ -185,6 +185,10 @@ namespace jasperengine { namespace particles {
         static AnalyticParticle evaluateAt(const AnalyticProgram& program, uint32_t slot, double emitterTime);
         // the live slots at setTime()'s time (O(slots))
         static uint32_t aliveCount(const AnalyticProgram& program);
+        // setTime()'s time as the particles see it (Hold Frames: the last step boundary)
+        static double heldTime(const AnalyticProgram& program, double emitterTime);
+        // the seconds from setTime()'s time until the last particle born by then dies (O(slots))
+        static float remainingLife(const AnalyticProgram& program);
         // pixelfx's fly / flyV in float32: the position and velocity after t under g and drag k
         static Vector3 flyPosition(const Vector3& p0, const Vector3& v0, const Vector3& g, float k, float t);
         static Vector3 flyVelocity(const Vector3& v0, const Vector3& g, float k, float t);
