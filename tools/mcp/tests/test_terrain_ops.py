@@ -159,6 +159,14 @@ async def test_an_edit_of_a_duplicate_names_its_own_maps(ed: Editor):
     for wrong in (road, 999999):
         message = await ed.check_error("build_spline", scene=sid, entity=road, terrain={"terrain": wrong}, apply_terrain=True)
         ed.check("terrain.terrain" in message, f"the key is named: {message}")
+    for automatic in (0, None):
+        await ed.call("build_spline", scene=sid, entity=road, terrain={"terrain": named})
+        baked = await hashes(ed, sid, named)
+        await ed.call("build_spline", scene=sid, entity=road, terrain={"terrain": automatic}, apply_terrain=True)
+        ed.check((await hashes(ed, sid, land))["height"] != original["height"], f"{automatic}: the first terrain under the spline again")
+        ed.check_eq(await hashes(ed, sid, named), baked, f"{automatic}: and not the one named before")
+        await ed.call("undo", scene=sid)
+        ed.check_eq(await hashes(ed, sid, land), original, f"{automatic}: undone")
     after = await files()
     ed.check_eq({path: after.get(path) for path in before}, before, "the original's files, byte for byte")
 

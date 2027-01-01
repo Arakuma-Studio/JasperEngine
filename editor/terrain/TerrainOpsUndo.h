@@ -34,9 +34,11 @@ namespace jasperengine::editor {
         TerrainMapSnapshot blank;
     };
 
+    // False with error when the terrain names a file for the map and it could not be read: a blank one would take
+    // its place. An edit asks for all the maps it makes before it makes the first
+    bool canMakeTerrainMap(Project* project, SceneProject* scene, Entity entity, terraincore::MapId map, std::string& error);
     // Makes the blank map at once, so the edit has a map to write; keepTerrainMadeMap adds the step that keeps it.
-    // False with error, nothing made, when the terrain has the map and its file could not be read: a blank one
-    // would take its place
+    // False with error, nothing made, when it cannot (canMakeTerrainMap)
     bool makeTerrainBlankMap(Project* project, SceneProject* scene, Entity entity, terraincore::MapId map, const terraincore::MapFormat& format,
                              TerrainMadeMap& made, std::string& error);
     // The structural step of a made map, holding its final pixels as `edited` has them: its undo takes the map

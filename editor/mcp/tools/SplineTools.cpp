@@ -559,8 +559,10 @@ void buildSplineTool(const CallPtr& call) {
         Json values = McpValues::yamlToJson(componentYaml(ComponentType::SplineComponent, &scene->getComponent<SplineComponent>(entity)));
         Json terrain = values.contains("terrain") && values["terrain"].is_object() ? values["terrain"] : Json::object();
         for (auto it = args["terrain"].begin(); it != args["terrain"].end(); ++it) terrain[it.key()] = it.value();
-        // a named terrain that is not there is an error: without one the bake takes the first under the spline
-        if (has(args["terrain"], "terrain")) {
+        // none (null, 0) is the first terrain under the spline; a named one that is not there is an error, not that one
+        if (!has(terrain, "terrain") || terrain["terrain"] == Json(NULL_ENTITY)) {
+            terrain.erase("terrain");
+        } else if (has(args["terrain"], "terrain")) {
             const Entity named = McpRefs::resolveEntity(sp, args["terrain"]["terrain"], error);
             if (named == NULL_ENTITY || !McpRefs::hasComponent(sp, named, ComponentType::TerrainComponent)) {
                 failCall("terrain.terrain: " + (named == NULL_ENTITY ? error : sp->scene->getEntityName(named) + " has no Terrain"));

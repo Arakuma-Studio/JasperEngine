@@ -726,7 +726,13 @@ std::shared_ptr<TerrainGeneration::Run> TerrainGeneration::start(Project* projec
                 std::vector<TerrainMadeMap> made;
                 std::vector<MapId> madeIds;
                 std::string error;
-                for (const auto& [map, format] : mapsToMake(*prepared, storeNow, project->settings().getTerrainEditorSettings().densityMapResolution)) {
+                const auto toMake = mapsToMake(*prepared, storeNow, project->settings().getTerrainEditorSettings().densityMapResolution);
+                for (const auto& [map, format] : toMake) {
+                    if (canMakeTerrainMap(project, scene, entity, map, error)) continue;
+                    fail(error);
+                    return;
+                }
+                for (const auto& [map, format] : toMake) {
                     made.emplace_back();
                     if (!makeTerrainBlankMap(project, scene, entity, map, format, made.back(), error)) {
                         made.pop_back();
