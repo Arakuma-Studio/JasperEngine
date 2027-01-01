@@ -634,7 +634,8 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   Low tier, are listed as this computer makes them, and the answer says so.
 - **R22, R37:** the frame counted is the editor's own, at its resolution and with its passes. Its counts go to the
   phone's variant of the same submesh, component or pass; they are not scaled by the tier's render scale, which the
-  answer names. A pass only the editor draws is left out and named, one only the phone draws is unknown.
+  answer names (a scene drawn at a Fixed Resolution has none). A pass only the editor draws is left out and named, one
+  only the phone draws is unknown.
 - **R23:** a copy of Lit without the line `#define LIT_DIRECTIONAL_VARIANT`, in a scene whose lights are all
   directional, has the finding `no_directional_variant` before the others: the line leaves out the code of point and
   spot lights there. The Shader Cost window says it where the mouse rests on the shader. It is no finding for a shader

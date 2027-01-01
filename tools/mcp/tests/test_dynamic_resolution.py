@@ -170,5 +170,5 @@ async def test_dynamic_resolution_in_play(ed: Editor):
                       s["debug"]["fake_gpu_ms"] is None)
 
     # a pin needs a number or null
-    await ed.check_error("set_post_processing_debug", scene=sid, force_render_scale=0.25, contains="0.5")
+    await ed.check_error("set_post_processing_debug", scene=sid, force_render_scale=0.05, contains="0.1")
     await ed.check_error("set_post_processing_debug", scene=sid, fake_gpu_ms="fast", contains="number")

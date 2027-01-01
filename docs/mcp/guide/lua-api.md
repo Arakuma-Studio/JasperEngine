@@ -680,7 +680,7 @@ Unity-style polling with edges, touches and input actions (details: `jasper://do
 | `Input.getKeyLabel(key)` | string: what the user's keyboard prints on the key, for prompts ("Z" for `"w"` on a French keyboard), else its name ("Space"). Letter keys are positions named by the US layout, on every platform: `"w"` is the key above S. nil for an unknown name. iOS, Android and some browsers know a letter once its key was pressed |
 | `Input.getPressedControl()` | string or nil: the first control pressed this frame (`"space"`, `"mouse_left"`, `"gamepad_a"`, `"left_x+"`) |
 | `Input.touchCount`, `Input.touches` (properties), `Input.getTouch(index)` (0-based), `Input.getTouchById(fingerId)` | Unity's touches this frame (ended/cancelled ones included in their last frame): `Touch` or nil |
-| `Input.multiTouchEnabled` (rw, default true), `Input.touchSupported` | false: only the first finger is reported / `System.isTouchDevice()` |
+| `Input.multiTouchEnabled` (rw, default true), `Input.touchSupported` | false: only the first finger is reported / there is a touch screen (a computer's too, on Linux with `input.linux_touch` = `touches`; `System.isTouchDevice()` is a phone or tablet) |
 | `Input.dragThreshold` (rw) | number, mm: how far a finger moves on the glass before the UI drags or scrolls instead of clicking, from `Screen.dpi`; starts at Project Settings > Input > Drag Threshold (`input.drag_threshold`; new projects 1.3). 0, or a screen of unknown dpi: 4 UI units, 3 dp in HTML UI. The mouse is not affected |
 | `Input.isPointerOverUI([pointerId])` | bool: the pointer (-1 the mouse, a finger's `fingerId`; none: the mouse or any finger) is over UI that takes events (component UI or HTML content) or held by it (1.7) |
 | `Input.getAxis(name)`, `Input.getAxisRaw(name)` | number: the action's smoothed / raw value (-1..1, button 0..1; mouse movement unclamped). `name`: an action of the actions asset's "Input Manager" map, else the first of that name by map priority, or `"Map/Action"` |
@@ -1181,6 +1181,7 @@ subfolder). Use it for shared helper modules.
 | `Device.tierForced` | ro | the tier is the project's Forced Tier (`quality.forced_tier.<family>`), not the detected one |
 | `Device.thermalState` | ro | `ThermalState.Nominal`, `Fair`, `Serious`, `Critical` (Windows, Linux and the web: Nominal) |
 | `Device.setTier(tier)`, `Device.resetTier()` | fn | a graphics menu's tier for the rest of the run, and back |
+| `Device.setFixedResolution(width, height)`, `Device.resetFixedResolution()` | fn | a graphics menu's resolution for the rest of the run (width 0: the view's aspect; height 0: the view's own resolution), and back to the project's; a scene's own Fixed Resolution stays |
 | `Device.onThermalStateChanged` | event | `function(state)` |
 | `Device.onLowMemory` | event | a low-memory warning was handled (caches cleared, streamed textures a mip lower) |
 | `Device.gpuQuirks`, `Device.gpuDriver` | ro | the names of the GPU quirks in effect (driver workarounds; no setter), and the driver's version |

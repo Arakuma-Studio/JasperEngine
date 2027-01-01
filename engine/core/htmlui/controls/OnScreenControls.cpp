@@ -144,10 +144,11 @@ void UIOnScreenControl::OnUpdate(){
     Rml::Element::OnUpdate();
     ensureParts();
 
-    // visibility="touch-devices-only": hidden and inert where the device has no touch screen;
+    // visibility="touch-devices-only": hidden and inert where the device has no touch screen, and on a
+    // touch laptop until the player touches it;
     // "touch-scheme": while the player is not using touch (InputActions.currentScheme)
     const std::string visibility = attributeString("visibility", "always");
-    const bool hide = (visibility == "touch-devices-only" && !System::instance().isTouchDevice()) ||
+    const bool hide = (visibility == "touch-devices-only" && !InputSchemeTracker::showsTouchDeviceControls()) ||
                       (visibility == "touch-scheme" && InputSchemeTracker::getCurrent() != InputScheme::Touch);
     if (hide != hiddenForDevice){
         hiddenForDevice = hide;

@@ -1706,7 +1706,7 @@ std::vector<uint64_t> ShaderPool::getFallbackProperties(ShaderType shaderType, u
     // reads the same block. S105's baked lighting first of all: its texture and its members of the
     // lights' block are bound and written by reflection, so its lights then draw as Realtime ones;
     // 'Bk1' before 'Bk2', so the masks go after the bounce light. 'Lim' first: the variant without it
-    // draws the Low tier the same)
+    // draws the Low tier, and a scene of one light, the same; 'Shw' only together with it)
     static const int meshBits[] = {63, 62, 60, 61, 55, 43, 42, 44, 21, 12, 23, 4, 20, 19, 7, 8, 2, 1}; // Lim Lpt Bk1 Bk2 Lst Wwk Wex Dlo Sao Fog S2d Shw Mir Ibl Nmp Tan Uv2 Uv1
     static const int depthBits[] = {7, 0};                               // Ams Tex
     static const int gbufferBits[] = {16, 17, 8, 0};                     // Occ Uv2 Mrt Bct
@@ -1757,6 +1757,9 @@ std::vector<uint64_t> ShaderPool::getFallbackProperties(ShaderType shaderType, u
                     count++;
                 }
             }
+            // without 'Shw' the Low tier's bit means one light: that variant draws the first light alone
+            if (shaderType == ShaderType::MESH && isSingleLight(candidate) && !isSingleLight(properties))
+                continue;
             if (count == dropped && (candidates.empty() || candidate != candidates.front()))
                 candidates.push_back(candidate);
         }

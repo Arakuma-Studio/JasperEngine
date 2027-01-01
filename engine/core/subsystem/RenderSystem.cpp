@@ -3,6 +3,7 @@
 
 #include "RenderSystem.h"
 #include "render/DrawSource.h"
+#include "render/RenderScale.h"
 #include "TerrainRenderInfo.h"
 #include "subsystem/TerrainWorldRender.h"
 #include "FoliageSystem.h"
@@ -6084,7 +6085,7 @@ PostProcessingTiers RenderSystem::getPostProcessingTiers(const PostProcessingSet
 PostProcessingTiers RenderSystem::getPostProcessingTiers(const PostProcessingSettings& settings, const CubeLut* lut, bool deviceRenderScale){
     PostProcessingTiers tiers;
     // the device tier's and the thermal response's caps (QualityResolver)
-    tiers.renderScale = std::min(std::max(deviceRenderScale ? QualityResolver::renderScale(settings.renderScale) : settings.renderScale, 0.5f), 1.0f);
+    tiers.renderScale = std::min(std::max(deviceRenderScale ? QualityResolver::renderScale(settings.renderScale) : settings.renderScale, MIN_RENDER_SCALE), 1.0f);
     const int msaaSamples = QualityResolver::msaaSamples(settings.msaaSamples);
     tiers.msaaSamples = msaaSamples >= 4 ? 4 : (msaaSamples >= 2 ? 2 : 1);
 
@@ -7196,7 +7197,9 @@ std::string RenderSystem::getFloatSceneRefusal() const{
         return "this graphics device cannot draw and blend into a half-float target";
     if (viewPixelPerfect())
         return "the main camera draws through a Pixel Perfect Camera";
-    if (scene->isFixedResolutionEnabled() && scene->getFixedResolutionWidth() > 0 && scene->getFixedResolutionHeight() > 0)
+    unsigned int fixedWidth = 0, fixedHeight = 0;
+    TextureFilter fixedFilter = TextureFilter::NEAREST;
+    if (scene->resolveFixedResolution(fixedWidth, fixedHeight, fixedFilter))
         return "the scene has a Fixed Resolution";
     const CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getCamera());
     if (camera && camera->renderToTexture)
@@ -8295,7 +8298,7 @@ DynamicResolutionStatus RenderSystem::getDynamicResolutionStatus() const{
 }
 
 void RenderSystem::setDynamicResolutionOverride(float scale){
-    dynamicResolutionOverride = (scale > 0.0f && std::isfinite(scale)) ? std::min(std::max(scale, 0.5f), 1.0f) : 0.0f;
+    dynamicResolutionOverride = (scale > 0.0f && std::isfinite(scale)) ? std::min(std::max(scale, MIN_RENDER_SCALE), 1.0f) : 0.0f;
 }
 
 void RenderSystem::setDynamicResolutionFakeGpuMs(float milliseconds){
@@ -8326,7 +8329,7 @@ void RenderSystem::updateDynamicResolution(){
         dynamicResolutionIdle = "not the main scene";
     else if (!primaryView.postProcessing)
         dynamicResolutionIdle = "the view is not post-processed";
-    else if (scene->isFixedResolutionEnabled() && !disableFixedResolution)
+    else if (isFixedResolutionActive())
         dynamicResolutionIdle = "fixed resolution";
     else
         dynamicResolutionIdle = "";
@@ -8344,7 +8347,7 @@ void RenderSystem::updateDynamicResolution(){
     DynamicResolutionConfig config;
     config.targetMs = 1000.0f / (float)(settings.dynamicResolutionTargetFps > 0 ? settings.dynamicResolutionTargetFps : 60);
     config.maxScale = postTiers.renderScale;
-    config.minScale = std::min(std::max(settings.dynamicResolutionMinScale, 0.5f), config.maxScale);
+    config.minScale = std::min(std::max(settings.dynamicResolutionMinScale, MIN_RENDER_SCALE), config.maxScale);
     const Rect view = targetViewRect();
     const unsigned int viewWidth = (unsigned int)std::max(view.getWidth(), 0.0f);
     const unsigned int viewHeight = (unsigned int)std::max(view.getHeight(), 0.0f);
@@ -8957,6 +8960,23 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         requestSubmeshBatchShaders(mesh, mesh.submeshes[i], shaderInputs, variant, meshShaderSrc, depthShaderSrc);
     }
     if (!shadersReady || buffersDeferred){
+        // a compiler with nothing to do starts the cross-fade variants now, not after these shaders
+        if (!buffersDeferred && !terrain && scene->isMeshLodCrossFade() && mesh.lodFadeMode == LodFadeMode::CROSS_FADE &&
+                SystemRender::hasIdleShaderCompiler()){
+            bool capable = true;
+            for (int i = 0; i < mesh.numSubmeshes; i++){
+                Submesh& submesh = mesh.submeshes[i];
+                const ForkVertexStage vertexStage = getVertexStage(submeshLoads[i].meshShaderSrc);
+                submesh.lodEngineVertices = vertexStage.engine && submesh.customDepthShaderId == 0;
+                capable = capable && vertexStage.lodFade && submesh.lodEngineVertices && !submeshLoads[i].meshStandIn &&
+                          submesh.primitiveType == PrimitiveType::TRIANGLES;
+            }
+            // only a mesh with levels ever fades, so its levels are made first (a job, and kept)
+            if (capable)
+                updateMeshLods(entity, mesh, false);
+            for (int i = 0; capable && mesh.numLods > 1 && i < mesh.numSubmeshes && SystemRender::hasIdleShaderCompiler(); i++)
+                requestSubmeshLodFade(mesh.submeshes[i]);
+        }
         return false;
     }
 
@@ -12447,15 +12467,21 @@ bool RenderSystem::sameLodFadeBindings(const ShaderData& base, const ShaderData&
     return true;
 }
 
+void RenderSystem::requestSubmeshLodFade(Submesh& submesh){
+    const uint64_t properties = submesh.shaderProperties | ShaderPool::getLodFadeProperty();
+    if (submesh.lodFadeShader && submesh.lodFadeShaderProperties == properties && submesh.lodFadeShaderId == submesh.customShaderId)
+        return;
+    releaseSubmeshLodFade(submesh);
+    submesh.lodFadeShaderProperties = properties;
+    submesh.lodFadeShaderId = submesh.customShaderId;
+    // built off the main thread like any variant (spec S32): the mesh snaps until it is ready
+    submesh.lodFadeShader = ShaderPool::get(ShaderType::MESH, submesh.lodFadeShaderProperties, submesh.lodFadeShaderId);
+}
+
 bool RenderSystem::prepareSubmeshLodFade(Submesh& submesh, PipelineType pipType, bool mirrored){
     if (submesh.lodFadeRefused || !submesh.shader || !submesh.shader->isCreated())
         return false;
-    if (!submesh.lodFadeShader){
-        submesh.lodFadeShaderProperties = submesh.shaderProperties | ShaderPool::getLodFadeProperty();
-        submesh.lodFadeShaderId = submesh.customShaderId;
-        // built off the main thread like any variant (spec S32): the mesh snaps until it is ready
-        submesh.lodFadeShader = ShaderPool::get(ShaderType::MESH, submesh.lodFadeShaderProperties, submesh.lodFadeShaderId);
-    }
+    requestSubmeshLodFade(submesh);
     ShaderRender* shader = submesh.lodFadeShader.get();
     if (!shader->isCreated()){
         // asked again each frame until it exists: a variant the runtime compiler builds in the
@@ -19229,8 +19255,8 @@ void RenderSystem::renderWaterReflections(RenderView& view, CameraComponent& vie
     // the size the viewer's pass draws at: the fixed resolution, or the render scale with the
     // uber pass (dynamic resolution's in the frame's own view), as renderCameraPass sizes it
     if (isFixedResolutionActive() && !viewer.renderToTexture){
-        viewWidth = (float)scene->getFixedResolutionWidth();
-        viewHeight = (float)scene->getFixedResolutionHeight();
+        viewWidth = (float)fixedResolutionWidth();
+        viewHeight = (float)fixedResolutionHeight();
     }else if (postTiers.uber){
         const float renderScale = (&view == &primaryView) ? getAppliedRenderScale() : postTiers.renderScale;
         viewWidth *= renderScale;
@@ -21338,7 +21364,9 @@ bool RenderSystem::isFixedResolutionActive() const{
     // settings are kept and ignored meanwhile
     if (const PixelPerfectDrive* drive = viewPixelPerfect())
         return drive->renderTexture;
-    if (!scene->isFixedResolutionEnabled() || scene->getFixedResolutionWidth() == 0 || scene->getFixedResolutionHeight() == 0)
+    unsigned int width = 0, height = 0;
+    TextureFilter filter = TextureFilter::NEAREST;
+    if (!scene->resolveFixedResolution(width, height, filter))
         return false;
 #ifdef JASPERENGINE_EDITOR
     // a secondary view asks for it (a preview of the game), the editor's own views never do
