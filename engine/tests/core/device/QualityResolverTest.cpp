@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -734,6 +735,55 @@ TEST_F(QualityResolverTest, CavitySamplesCappedByTier){
     ASSERT_TRUE(DeviceSettings::fromJson("{\"tiers\": {\"mobile\": {\"low\": {\"render_scale\": 0.6}}}}", old, error)) << error;
     EXPECT_FALSE(old.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).get(DeviceOverride::Cavity).has_value());
     EXPECT_FALSE(DeviceSettings::fromJson("{\"tiers\": {\"web\": {\"high\": {\"cavity_samples\": 12}}}}", old, error));
+}
+
+// The editor asks what another device gets (Shader Cost): this thread alone reads it, and nothing is changed
+TEST_F(QualityResolverTest, ATargetScopeAnswersForAnotherDeviceOnThisThreadOnly){
+    DeviceSettings settings = recommended();
+    settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).set(DeviceOverride::MaxPixelLights, 2.0f);
+    settings.thermalResponse = {true, true, true};
+    QualityResolver::setSettings(settings);
+    DeviceSimulation simulation;
+    simulation.tier = DeviceTier::High;
+    simulation.platform = Platform::Windows;
+    simulation.thermal = ThermalState::Critical;
+    Device::setSimulation(simulation);
+    Device::update(0.0);
+    const uint32_t revision = QualityResolver::getRevision();
+    const float scale = QualityResolver::renderScale(1.0f);
+    ASSERT_LT(scale, 1.0f) << "the hot simulated device";
+
+    const auto ask = [&](){
+        const QualityTargetScope low(Platform::Android, DeviceTier::Low);
+        EXPECT_EQ(Device::getQualityPlatform(), Platform::Android);
+        EXPECT_EQ(Device::getTier(), DeviceTier::Low);
+        EXPECT_EQ(QualityResolver::getPlatformGroup(), DevicePlatformGroup::Mobile);
+        EXPECT_EQ(QualityResolver::maxPixelLights(8), 2) << "the project's own cell";
+        EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), 0.5f);
+        EXPECT_EQ(QualityResolver::getThermalResponse(), ThermalState::Nominal);
+        {
+            const QualityTargetScope high(Platform::Android, DeviceTier::High);
+            EXPECT_EQ(Device::getTier(), DeviceTier::High);
+            EXPECT_EQ(QualityResolver::maxPixelLights(8), 8);
+        }
+        EXPECT_EQ(Device::getTier(), DeviceTier::Low) << "the outer one again";
+        std::thread([&](){
+            EXPECT_EQ(Device::getQualityPlatform(), Platform::Windows) << "a job reads the device that draws";
+            EXPECT_EQ(Device::getTier(), DeviceTier::High);
+            EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), scale);
+        }).join();
+        throw std::runtime_error("left early");
+    };
+    EXPECT_THROW(ask(), std::runtime_error);
+    EXPECT_EQ(Device::getQualityPlatform(), Platform::Windows);
+    EXPECT_EQ(Device::getTier(), DeviceTier::High);
+    EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), scale);
+    EXPECT_EQ(QualityTargetScope(Platform::Android, DeviceTier::Low, true).currentPlatform(), Platform::Android);
+    {
+        const QualityTargetScope hot(Platform::Windows, DeviceTier::High, true);
+        EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), scale) << "a simulated phone's heat stays";
+    }
+    EXPECT_EQ(QualityResolver::getRevision(), revision) << "nothing draws again for it";
 }
 
 }  // namespace QualityResolverTest_cpp

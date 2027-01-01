@@ -201,7 +201,8 @@ void editor::InspectorWindow::drawCustomShaderRow(ComponentType cpType, ShaderTy
     drawComponentStateRows(cpType, sceneProject, entities);
     // (a mesh has it under each material)
     if (cpType != ComponentType::MeshComponent) {
-        shaderCost->row(project, [&]() { return shadercost::componentShader(sceneProject->scene, shaderEntity, shaderType); });
+        shaderCost->row(project, {sceneProject->scene, shaderEntity, -1 - static_cast<int>(shaderType)},
+                        [&]() { return shadercost::componentShader(project, sceneProject->scene, shaderEntity, shaderType); });
     }
 
     endTable();
@@ -819,7 +820,7 @@ void editor::InspectorWindow::drawScenePostProcess(SceneProject* sceneProject){
             drawPostProcessPassFields(sceneProject, passes, i);
 
             drawPostProcessUniforms(sceneId, passes, i, resolved);
-            shaderCost->row(project, [&]() {
+            shaderCost->row(project, {sceneProject->scene, NULL_ENTITY, static_cast<int>(i)}, [&]() {
                 return std::optional<ShaderKey>(ShaderPool::getShaderKey(ShaderType::POSTPROCESS, 0, ShaderPool::registerCustomShader(passes[i].shader)));
             });
 
