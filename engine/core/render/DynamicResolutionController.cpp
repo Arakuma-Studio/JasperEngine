@@ -5,6 +5,8 @@
 
 #include "DynamicResolutionController.h"
 
+#include "render/RenderScale.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -120,7 +122,7 @@ void DynamicResolutionController::configure(const DynamicResolutionConfig& newCo
     config.targetMs = finiteOr(config.targetMs, defaults.targetMs);
     if (config.targetMs <= 0.0f)
         config.targetMs = defaults.targetMs;
-    config.minScale = std::clamp(finiteOr(config.minScale, defaults.minScale), 0.5f, 1.0f);
+    config.minScale = std::clamp(finiteOr(config.minScale, defaults.minScale), MIN_RENDER_SCALE, 1.0f);
     config.maxScale = std::clamp(finiteOr(config.maxScale, defaults.maxScale), config.minScale, 1.0f);
     config.deadbandFraction = std::clamp(finiteOr(config.deadbandFraction, defaults.deadbandFraction), 0.0f, 0.9f);
     config.dropGain = std::clamp(finiteOr(config.dropGain, defaults.dropGain), 0.0f, 1.0f);

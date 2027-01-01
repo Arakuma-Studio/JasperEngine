@@ -148,7 +148,12 @@ namespace {
             }
             return taken;
         }
-        return HtmlUIElementRegistry::release(child);
+        Rml::ElementPtr taken = HtmlUIElementRegistry::release(child);
+        // the target of the running event, which one of its listeners destroyed: it can be read, but it is RmlUi's to free
+        if (!taken)
+            Log::error("[HTML UI] UIElement::%s: the new child was destroyed during this event (its parent's content was replaced); "
+                       "take it out with remove() or removeChild() first, or insert a cloneNode() of it", method);
+        return taken;
     }
 
     // keeps a removed element usable: it goes to the detached pool of its document

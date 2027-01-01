@@ -29,6 +29,8 @@
 #                                                  report's reproduce line runs one)
 #   tools/ci/windows.sh compile-smoke <project-dir> [backend]  a Compile build of the project with MSVC,
 #                                                  as Build with Method Compile makes it (tools/ci/compile-smoke.sh)
+#   tools/ci/windows.sh device-loss <project-dir>  the game compile-smoke made of that project loses its graphics
+#                                                  device while it runs, and goes on (tools/ci/device_loss.py)
 #   tools/ci/windows.sh package <version>          dist/JasperEngine-<version>-windows-x64.zip of instdir/bin
 #   tools/ci/windows.sh check-package [zip]        that zip, or without one a zip of instdir/bin made as package
 #                                                  makes it, unpacked: tools/ci/check-call-cli.py and
@@ -208,6 +210,13 @@ step_check_package() {
     return "$status"
 }
 
+step_device_loss() {
+    ci_msvc
+    local game="build/ci-compile-smoke/$(basename "$1")/game-out"
+    [[ -d "$game" ]] || { echo "no $game: run tools/ci/windows.sh compile-smoke $1 first" >&2; exit 1; }
+    "$PY" -I tools/ci/device_loss.py "$(ci_native "$ROOT/$game")"
+}
+
 [[ $# -ge 1 ]] || usage
 STEP="$1"
 shift
@@ -227,6 +236,7 @@ case "$STEP" in
         ci_msvc
         export CI_LOG_COMMAND
         tools/ci/compile-smoke.sh "$INSTALL/bin/jasperengine-editor-cmd.exe" windows "$@" ;;
+    device-loss) [[ $# == 1 ]] || usage; ci_logged windows-device-loss step_device_loss "$1" ;;
     package) [[ $# == 1 ]] || usage; ci_logged windows-package step_package "$1" ;;
     check-package) [[ $# -le 1 ]] || usage; ci_logged windows-check-package step_check_package "${1:-}" ;;
     *) usage ;;

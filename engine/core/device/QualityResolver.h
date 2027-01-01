@@ -91,6 +91,12 @@ namespace jasperengine {
         // ---- the resolved values
 
         static float renderScale(float sceneScale);
+        // The size a scene without a Fixed Resolution of its own draws at in a view of this size; false:
+        // the view's own. A tier or heat never changes it (they lower the render scale, which a fixed
+        // resolution does not use)
+        static bool fixedResolution(float viewWidth, float viewHeight, unsigned int& width, unsigned int& height, bool& nearest);
+        // a graphics menu's choice for the rest of the run; none: the project's
+        static void setScriptResolution(std::optional<FixedResolution> resolution);
         static int msaaSamples(int sceneSamples);
         static ShadowTier shadowTier(ShadowTier tier);
         static float shadowDistance(float metres);

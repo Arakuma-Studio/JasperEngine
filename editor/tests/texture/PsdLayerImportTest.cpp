@@ -401,7 +401,10 @@ TEST(PsdLayerImportTest, AProjectOfImporter1KeepsItsSprites) {
     const uint32_t sceneId = project->findSceneByPath("scenes/Main.scene");
     SceneProject* sceneProject = project->getScene(sceneId);
     ASSERT_TRUE(sceneProject && sceneProject->scene) << "the project opens its start scene";
-    for (const LoadIssue& issue : sceneProject->loadReport.issues) ADD_FAILURE() << issue.message;
+    for (const LoadIssue& issue : sceneProject->loadReport.issues) {
+        // (the scene stays in the format it was written in, which each later format notes)
+        if (issue.kind != LoadIssueKind::Migrated) ADD_FAILURE() << issue.message;
+    }
 
     const std::shared_ptr<const SpriteSheetData> sheet = SpriteSheetPool::get("art/poster.psd");
     ASSERT_TRUE(sheet);

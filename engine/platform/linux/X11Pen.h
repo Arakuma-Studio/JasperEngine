@@ -9,7 +9,8 @@
 namespace jasperengine {
 
     // A pen's pressure from XInput 2, shared by the editor and the Linux player, and the editor's
-    // touchpad scroll and pinch (one selection of the slave pointers' events serves both). libXi is loaded
+    // touchpad scroll and pinch (one selection of the slave pointers' events serves both), and the player's
+    // touch screen (each finger, where the caller sets a touch handler). libXi is loaded
     // when there, so neither needs it to start; without it (or the extension) the pressure stays
     // -1. Wayland needs nothing of its own: both are X11 clients there (XWayland), and XWayland
     // gives a tablet's tools XInput 2 devices with the same "Abs Pressure" valuator.
@@ -18,6 +19,13 @@ namespace jasperengine {
         // selects the slave pointers' events on window (never the master pointer's, so the core
         // pointer events keep arriving) and the device changes on the root; false without XInput 2
         static bool start(Display* display, Window window);
+        // before start: the fingers on a touch screen go to the handler, each with its id and its
+        // place in the window. The server then makes no mouse events of them (XInput 2.2)
+        enum class TouchPhase { Begin, Move, End };
+        using TouchHandler = void (*)(TouchPhase phase, int id, float x, float y);
+        static void setTouchHandler(TouchHandler handler);
+        // a touch screen is attached (a touchpad is none); before start, asked of the server once
+        static bool hasTouchScreen();
         // another top-level window of the same display (the editor's floating panels); before
         // destroying it, removeWindow
         static void addWindow(Window window);

@@ -59,6 +59,7 @@ namespace {
             InputActions::unload();
             InputActions::resetRuntimeState();
             TestSystem::get().touchDevice = false;
+            TestSystem::get().touchScreen = false;
             InputSchemeTracker::reset(false);
             EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
         }
@@ -209,6 +210,37 @@ TEST_F(InputSchemeDocumentTest, TouchSchemeVisibility){
     Engine::systemTouchEnd(0, 100, 260);
     frames(2);
     EXPECT_EQ(stick->GetComputedValues().visibility(), Rml::Style::Visibility::Visible);
+}
+
+// "touch-devices-only" on a laptop with a touch screen: not for its keyboard player, there from the first
+// finger; without a touch screen, never
+TEST_F(InputSchemeDocumentTest, TouchDevicesOnlyFollowsTheFingerOnATouchLaptop){
+    InputSchemeTracker::reset(false);
+    load("input-scheme/controls.html");
+    Rml::Element* stick = element("stick");
+    ASSERT_NE(stick, nullptr);
+    stick->SetAttribute("visibility", "touch-devices-only");
+    auto shown = [&](){
+        frames(2);
+        return stick->GetComputedValues().visibility() == Rml::Style::Visibility::Visible;
+    };
+    auto tap = [&](){
+        Engine::systemTouchStart(0, 100, 260);
+        Engine::systemTouchEnd(0, 100, 260);
+    };
+
+    tap();
+    EXPECT_FALSE(shown()) << "no touch screen";
+    InputSchemeTracker::reset(false);
+    TestSystem::get().touchScreen = true;
+    EXPECT_FALSE(shown()) << "the player of a touch laptop starts with the keyboard";
+    tap();
+    EXPECT_TRUE(shown());
+    Engine::systemKeyDown(D_KEY_ENTER, false, 0);
+    Engine::systemKeyUp(D_KEY_ENTER, false, 0);
+    EXPECT_FALSE(shown());
+    TestSystem::get().touchDevice = true;
+    EXPECT_TRUE(shown()) << "a phone always";
 }
 
 TEST_F(InputSchemeDocumentTest, InputPromptUpdates){

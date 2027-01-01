@@ -760,6 +760,7 @@ void editor::SceneRender::activate(){
         // camera that follows this view, then this scene over it (a layer keeps the colour)
         underlayScene->setCamera(underlayCamera);
         underlayScene->getSystem<RenderSystem>()->setDrawEditorOverlays(false);
+        underlayScene->getSystem<RenderSystem>()->setDisableFixedResolution(true);
         Engine::setScene(underlayScene);
         Engine::removeAllSceneLayers(false);
         if (underlayVeil){

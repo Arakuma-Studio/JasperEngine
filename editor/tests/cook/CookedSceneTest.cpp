@@ -976,6 +976,31 @@ namespace {
     }
 }
 
+// A game draws at the render scale its scenes were cooked with. A scene from before format 14 with one
+// under 0.5 cooks the 0.5 it always drew at; a newer one cooks its own; and the defaults, which an
+// exported game's older data may leave out, are the ones they were
+TEST(CookedScene, RenderScalesStayTheOnesTheSceneDrewAt) {
+    EXPECT_FLOAT_EQ(PostProcessingSettings().renderScale, 1.0f);
+    EXPECT_FLOAT_EQ(PostProcessingSettings().dynamicResolutionMinScale, 0.6f);
+
+    DecodedScene source = decodeSceneFile(jasperengine::editor::test::fixture("migrations/scene-v13-render-scale.scene"));
+    ASSERT_TRUE(source.scene && source.scene->scene);
+    DecodedScene loaded;
+    std::string error;
+    ASSERT_TRUE(roundTrip(source.scene->scene, {}, loaded, error)) << error;
+    EXPECT_FLOAT_EQ(loaded.scene->scene->getPostProcessing().renderScale, 0.5f);
+    EXPECT_FLOAT_EQ(loaded.scene->scene->getPostProcessing().dynamicResolutionMinScale, 0.5f);
+
+    PostProcessingSettings small = source.scene->scene->getPostProcessing();
+    small.renderScale = 0.3f;
+    small.dynamicResolutionMinScale = 0.2f;
+    source.scene->scene->setPostProcessing(small);
+    DecodedScene newer;
+    ASSERT_TRUE(roundTrip(source.scene->scene, {}, newer, error)) << error;
+    EXPECT_FLOAT_EQ(newer.scene->scene->getPostProcessing().renderScale, 0.3f);
+    EXPECT_FLOAT_EQ(newer.scene->scene->getPostProcessing().dynamicResolutionMinScale, 0.2f);
+}
+
 // S57: the scene's capsule shadows survive a cook (format 1.1), and S54's LOD cross-fade after
 // them (1.2); a 1.0 record (without either) and a 1.1 record (without the cross-fade) leave what
 // they lack at its defaults

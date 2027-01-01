@@ -193,9 +193,11 @@ namespace {
             counter(handle(m9, "Image upload bytes", MonitorUnit::Memory), backend.imageUploadBytes);
             counter(handle(m10, "Buffer upload bytes", MonitorUnit::Memory), backend.bufferUploadBytes);
         }
+        static std::vector<Scene*> scenes;   // the main thread's, every frame
+        Engine::getSceneLayers(scenes);
         uint32_t htmlDraws = 0;
         AnimatorSystem::Stats animation;
-        for (Scene* scene : Engine::getSceneLayers()){
+        for (Scene* scene : scenes){
             if (auto documents = scene->getSystem<UIDocumentSystem>())
                 htmlDraws += documents->getRenderStats().drawCalls;
             if (auto animators = scene->getSystem<AnimatorSystem>())
@@ -205,7 +207,7 @@ namespace {
         // Dynamic Batching of the frame's scenes (Unity's Stats: Batches, Saved by batching)
         uint32_t batches = 0;
         uint32_t savedByBatching = 0;
-        for (Scene* scene : Engine::getSceneLayers()){
+        for (Scene* scene : scenes){
             if (auto render = scene->getSystem<RenderSystem>()){
                 if (const RenderSystem::BatchFrame* frame = render->getBatchFrame(SystemRender::FRAME_STATS_FRAME)){
                     batches += frame->stats.batches;
@@ -215,7 +217,7 @@ namespace {
         }
         // the lowest one of the frame, while Dynamic Resolution changes it: GPU times at two scales do not compare
         float renderScale = 0.0f;
-        for (Scene* scene : Engine::getSceneLayers()){
+        for (Scene* scene : scenes){
             const auto render = scene->getSystem<RenderSystem>();
             if (!render || !render->isDynamicResolutionRunning()) continue;
             const float scale = render->getDynamicResolutionStatus().scale;
@@ -236,7 +238,7 @@ namespace {
         // Culling Groups and Simulation Culling, only once a scene has used them
         CullingSystem::Stats culling;
         bool cullingUsed = false;
-        for (Scene* scene : Engine::getSceneLayers()){
+        for (Scene* scene : scenes){
             if (auto system = scene->findSystem<CullingSystem>()){
                 const CullingSystem::Stats c = system->getStats();
                 if (!c.groups && !c.components) continue;
