@@ -101,7 +101,7 @@ namespace {
 
 PlayerConfig::PlayerConfig() {
     navigation = nav::NavigationSettings::defaults();
-    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) shadowTiers[platform] = ShadowTiers::defaultTier(platform);
+    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) shadowTiers[platform] = ShadowTiers::defaultTier(platform, PlatformDefaultsMode::PER_PLATFORM);
     collision3D.fill(LAYER_MASK_EVERYTHING);
     collision2D.fill(LAYER_MASK_EVERYTHING);
 }
@@ -133,6 +133,8 @@ json PlayerConfig::toJson() const {
     // written only when set, so a game without one has the config it had
     if (!uiDefaultFont.empty())
         out["ui"] = {{"defaultFont", uiDefaultFont}};
+    if (uiKeyboardAvoidance)
+        out["ui"]["keyboardAvoidance"] = true;
     out["loading"] = {{"scene", loadingScene}, {"delay", loadingDelay}, {"timeout", loadingTimeout}, {"async", asyncLoading}};
     if (!shaderLoadingBar) out["loading"]["shaderBar"] = false;
     out["threading"] = {{"workers", threading.workers}, {"reservedFrameWorkers", threading.reservedFrameWorkers},
@@ -155,6 +157,8 @@ json PlayerConfig::toJson() const {
         out["input"]["simulateTouchFromMouse"] = true;
     if (dragThreshold > 0.0f)
         out["input"]["dragThreshold"] = dragThreshold;
+    if (linuxTouch)
+        out["input"]["linuxTouch"] = true;
     if (rawMouseDelta)
         out["input"]["mouseDelta"] = "raw";
     // (only when set: a game at the defaults keeps its file)
@@ -197,6 +201,8 @@ json PlayerConfig::toJson() const {
     if (imageCacheMiB >= 0)
         out["htmlUi"]["imageCacheMiB"] = imageCacheMiB;
     out["mobilePbrTier"] = nameOf(kPbrTier, mobilePbrTier);
+    // written only when Equal, so an older project's game has the config it had
+    if (platformDefaults != PlatformDefaultsMode::PER_PLATFORM) out["platformDefaults"] = PlatformDefaults::getName(platformDefaults);
     out["dynamicBatching"] = dynamicBatching;
     out["pauseOnFocusLoss"] = pauseOnFocusLoss;
     out["runInBackground"] = runInBackground;
@@ -386,6 +392,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         }
         if (const auto ui = in.find("ui"); ui != in.end() && ui->is_object()) {
             config.uiDefaultFont = ui->value("defaultFont", std::string());
+            config.uiKeyboardAvoidance = ui->value("keyboardAvoidance", false);
         }
         if (const auto loading = in.find("loading"); loading != in.end()) {
             config.loadingScene = loading->value("scene", 0u);
@@ -427,6 +434,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.inputActions = input->value("actions", "");
             config.simulateTouchFromMouse = input->value("simulateTouchFromMouse", false);
             config.dragThreshold = input->value("dragThreshold", 0.0f);
+            config.linuxTouch = input->value("linuxTouch", false);
             config.rawMouseDelta = input->value("mouseDelta", "") == "raw";
             if (const auto cursor = input->find("gamepadCursor"); cursor != input->end() && cursor->is_object()){
                 GamepadCursorSettings& c = config.gamepadCursor;
@@ -502,6 +510,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.imageCacheMiB = htmlUi->value("imageCacheMiB", config.imageCacheMiB);
         }
         valueOf(kPbrTier, in.value("mobilePbrTier", "reduced"), config.mobilePbrTier);
+        PlatformDefaults::fromName(in.value("platformDefaults", std::string()).c_str(), config.platformDefaults);
         config.dynamicBatching = in.value("dynamicBatching", config.dynamicBatching);
         config.pauseOnFocusLoss = in.value("pauseOnFocusLoss", config.pauseOnFocusLoss);
         config.runInBackground = in.value("runInBackground", config.runInBackground);

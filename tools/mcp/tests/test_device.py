@@ -322,6 +322,31 @@ async def test_device_simulation_in_play(ed: Editor):
         await ed.call("set_project_settings", values={"quality.fixed_resolution.height": 0, "quality.fixed_resolution.filter": "linear"})
 
 
+async def test_platform_defaults(ed: Editor):
+    """get_device_info lists what a simulated platform changes; quality.platform_defaults equal leaves none of the
+    ones the player sees, in one undo step."""
+    key = "quality.platform_defaults"
+    ed.check_eq((await settings_of(ed, key))[key], "equal", "a new project")
+
+    async def differences() -> dict:
+        rows = (await ed.call("get_device_info"))["differences"]
+        return {row["id"]: row for row in rows if row["kind"] not in ("memory", "speed")}
+
+    await ed.call("set_device_simulation", tier="auto", platform="android", thermal_state="device")
+    try:
+        equal = await differences()
+        ed.check(not equal.keys() & {"shadow_quality", "foliage_quality", "particle_budget", "world_collision"}, f"equal: {sorted(equal)}")
+        await ed.call("set_project_settings", values={key: "per_platform"})
+        rows = await differences()
+        ed.check_eq(rows["shadow_quality"]["setting"], "graphics.shadow_tier.android")
+        ed.check("particle_budget" in rows and "world_collision" in rows, f"per platform: {sorted(rows)}")
+        await ed.call("undo", scope="project")
+        ed.check_eq((await settings_of(ed, key))[key], "equal", "one undo step")
+        ed.check_eq(sorted(await differences()), sorted(equal))
+    finally:
+        await ed.call("set_device_simulation", tier="auto", platform="auto", thermal_state="device")
+
+
 async def test_simulated_platform_quality(ed: Editor):
     """Play takes the quality of the simulated platform, iOS apart from Android, and with the tier on auto the
     project's Forced Tier of that platform, else the simulated phone's own."""

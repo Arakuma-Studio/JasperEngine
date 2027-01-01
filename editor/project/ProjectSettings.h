@@ -27,6 +27,7 @@ namespace jasperengine{
     struct GamepadCursorSettings;
     struct InputManagerAction;
     struct SortingLayerInfo;
+    enum class PlatformDefaultsMode : int;   // engine/core/device/PlatformDefaults.h
     enum class ShadowTier : int;
     enum class TransparencySortMode : uint8_t;
     namespace pixelart { struct TransitionDefaults; }
@@ -55,6 +56,7 @@ namespace jasperengine::editor{
     struct VoxelProjectSettings;
     namespace shadercost { struct TargetGpu; enum class BudgetAction; }   // editor/shadercost/TargetGpu.h
     enum class BuildPlatform;   // editor/ShippingTypes.h
+    enum class LinuxTouch;      // editor/project/ProjectSettingsTypes.h
     enum class ModelFamily : uint8_t;
     enum class TextureFilterMode : uint8_t;
     namespace ApplePrivacy { struct Manifest; }
@@ -114,11 +116,10 @@ namespace jasperengine::editor{
         static constexpr bool defaultVSyncEnabled = true;
         static constexpr bool defaultDynamicBatching = true;
         static constexpr std::array<AtmosphereQuality, 3> defaultAtmosphereQuality = {AtmosphereQuality::HIGH, AtmosphereQuality::LOW, AtmosphereQuality::LOW};
-        // a project without the field; a new project writes High, Low, Low
+        // a project without the field
         static constexpr std::array<FoliageQuality, 3> defaultFoliageQuality = {FoliageQuality::HIGH, FoliageQuality::HIGH, FoliageQuality::HIGH};
-        static constexpr std::array<FoliageQuality, 3> newProjectFoliageQuality = {FoliageQuality::HIGH, FoliageQuality::LOW, FoliageQuality::LOW};
         static constexpr std::array<float, 3> defaultFoliageDistanceScale = {1.0f, 1.0f, 1.0f};
-        // S92 R16: new projects are Auto (0: 1 sample on phones and the web, 4 on desktop); a
+        // S92 R16: new projects are Auto (0: 1 sample, 4 on desktop with Platform Defaults Per Platform); a
         // project.yaml without the key had 4
         static constexpr int defaultHtmlUiMsaaSamples = 0;
         static constexpr int legacyHtmlUiMsaaSamples = 4;
@@ -221,6 +222,11 @@ namespace jasperengine::editor{
         void setDragThreshold(std::optional<float> millimetres);
         float getDragThreshold() const;
         bool isDragThresholdChosen() const;
+        // Input > Touch Screens on Linux: every finger a touch, or the first one the mouse. New
+        // projects start with Touches; a project without the key keeps the mouse, and its Linux
+        // export says so (NotChosen)
+        void setLinuxTouch(LinuxTouch touch);
+        LinuxTouch getLinuxTouch() const;
         // Input > Mouse Delta: Raw (Input::setRawMouseDelta) or Canvas Units. declared: the project
         // file says which; one that does not is older than the setting and keeps Canvas Units
         void setRawMouseDelta(bool raw, bool declared = true);
@@ -269,6 +275,11 @@ namespace jasperengine::editor{
         // relative ("" the engine font); applied at once to the open scenes and written into exports
         void setUIDefaultFont(const std::string& path);
         const std::string& getUIDefaultFont() const;
+        // Keyboard Avoidance: Screen::setKeyboardAvoidance in Play and in builds; on in new projects
+        void setUIKeyboardAvoidance(std::optional<bool> enabled);
+        bool isUIKeyboardAvoidance() const;
+        // false: the project never chose (one from before the setting)
+        bool isUIKeyboardAvoidanceSet() const;
 
         // a Default Font as stored: "" stays ""; a TrueType/OpenType file inside the assets folder,
         // given assets- or project-relative or absolute, becomes assets-relative. False (error names
@@ -313,9 +324,6 @@ namespace jasperengine::editor{
         bool isShipAllTerrainTiers() const;
         void setCompressTerrainLayers(bool compress);
         bool isCompressTerrainLayers() const;
-        // the recommended tiers a new project starts with: Windows, Linux, macOS High, Web Medium,
-        // Android and iOS Low, and Compress Terrain Layers on
-        void applyNewProjectTerrainDefaults();
         // Save Location of a project made now, unless its template chose one (SaveGameSettings::newProjectLocation)
         void applyNewProjectSaveLocation();
 
@@ -388,6 +396,10 @@ namespace jasperengine::editor{
         void setPhysics3DEnabled(bool enabled);
         bool isPhysics3DEnabled() const;
 
+        // Project Settings > Quality > Platform Defaults: what the settings nobody set are worth. Only the choice: a change
+        // that moves their values too is PlatformDefaultsCmd's (project/PlatformDefaultValues.h)
+        void setPlatformDefaults(PlatformDefaultsMode mode);
+        PlatformDefaultsMode getPlatformDefaults() const;
         // Project Settings > Graphics > Mobile PBR Tier: the extended lobes the Android, iOS and
         // HTML5 exports draw (Reduced: no iridescence, anisotropy direction maps or clear coat
         // normal maps, MaterialPbr). Desktop exports and the editor draw them all.

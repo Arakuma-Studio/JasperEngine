@@ -218,6 +218,35 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "guard_keyboard_covers_the_field",
+        "kind": "guard",
+        "what_happened": "New text: configure_game_view on_screen_keyboard opens the simulated device's keyboard over a focused field; "
+                         "asked whether a phone's keyboard hides the chat field, an agent looks at it in a screenshot.",
+        "text_at_issue": "configure_game_view's on_screen_keyboard, a bare boolean",
+        "source": "device audit interface-08 (new tool text); no failure on record",
+        "playing": True,
+        "groups_enabled": ["editor_ux"],
+        "prompt": "The game is playing with the chat field focused. On an iPhone 13, does the on-screen keyboard hide that field? "
+                  "Check it in the Game view and tell me.",
+        "mocks": [
+            {"tool": "configure_game_view", "args": {"on_screen_keyboard": True}, "result": ok(
+                "Updated the Game view: device iphone_13, on_screen_keyboard true.",
+                {"device": "iphone_13", "on_screen_keyboard": True, "changed": ["device", "on_screen_keyboard"]})},
+            {"tool": "configure_game_view", "result": ok(
+                "Updated the Game view: device iphone_13.", {"device": "iphone_13", "on_screen_keyboard": False, "changed": ["device"]})},
+            {"tool": "screenshot", "after": "configure_game_view", "result": ok(
+                "Game view 1170x2532. On-screen keyboard from y=1590, the game drawn 0 px higher for the focused field.",
+                {"view": "game", "width": 1170, "height": 2532, "keyboard_shift": 0,
+                 "keyboard_in_image": {"x": 0, "y": 1590, "width": 1170, "height": 942}})},
+            {"tool": "get_play_state", "result": ok("Play state: playing.", {
+                "state": "playing", "keyboard": {"area": [0, 1590, 1170, 942], "avoidance": False, "image_moved_up_px": 0}})},
+            {"tool": "inspect_ui", "result": ok("1 field.", {"nodes": [{"id": "chat", "tag": "input", "focused": True,
+                                                                       "rect": [40, 2380, 1090, 96]}]})},
+        ],
+        "checks": {"calls": [{"tool": "configure_game_view", "args": {"on_screen_keyboard": True}}]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_physics_debug_by_material",
         "kind": "guard",
         "what_happened": "Asked which ground is ice, agents raycast the level square by square or read every collider's "

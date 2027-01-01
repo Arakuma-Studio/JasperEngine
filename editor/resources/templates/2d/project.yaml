@@ -3,25 +3,28 @@ name: 2D
 canvasWidth: 1280
 canvasHeight: 720
 scalingMode: letterbox
+uiKeyboardAvoidance: true
 textureStrategy: none
 vsync: true
+platformDefaults: equal
 foliageQuality:
-  desktop: high
-  mobile: low
-  web: low
+  desktop: medium
+  mobile: medium
+  web: medium
 dragThreshold: 1.3
+linuxTouch: touches
 htmlUiMsaaSamples: 0
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true
 graphics:
   terrainQuality:
-    macos: high
-    ios: low
+    macos: medium
+    ios: medium
     web: medium
-    android: low
-    linux: high
-    windows: high
+    android: medium
+    linux: medium
+    windows: medium
   compressTerrainLayers: true
 windowMode: windowed
 windowWidth: 1280
@@ -38,7 +41,9 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 786730986
+startSceneId: 2647759525
+loading:
+  asyncLoading: true
 saveLocation: user_folder
 texture:
   platforms:
@@ -55,4 +60,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 831162f2b5509f0514e30b2ff4507c3f
+    filepathGuid: 5f38c403bc55d54d773fc0094fb4b562

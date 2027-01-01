@@ -33,6 +33,18 @@ namespace jasperengine::editor {
         bool operator!=(const TitleArtGroupValues& o) const { return !(*this == o); }
     };
 
+    // Effects Quality: whether the effects of live titles draw as on a computer ("full") or in their
+    // cheaper versions ("mobile"), per platform group
+    struct TitleArtEffectsQuality {
+        bool desktopFull = true, mobileFull = false, webFull = false;
+        bool operator==(const TitleArtEffectsQuality&) const = default;
+        // the group's ("desktop", "mobile", "web"); nullptr for another name
+        bool* find(const std::string& group);
+        bool of(const std::string& group) const;
+    };
+    const char* titleArtEffectsName(bool full);    // "full", "mobile"
+    bool titleArtEffectsFromName(const std::string& name, bool& full);
+
     // S86 R37: Realtime 3D Quality, the tier ("high", "medium", "low") a Realtime 3D title renders
     // at per export platform, when its component says "auto" and no S56 device tier applies
     struct TitleArtPlatformTiers {
@@ -64,6 +76,7 @@ namespace jasperengine::editor {
         int referenceHeight = 0;    // 0: the canvas height (one output pixel per canvas pixel)
         bool simulateExportCharacters = true;
         TitleArtPlatformTiers realtime3DQuality;
+        TitleArtEffectsQuality effectsQuality;
         // S85 §6.9: the flipbook budgets (MiB) and the new documents' animation fps
         TitleArtGroupValues flipbookBudgetMiB{32.0, 8.0, 8.0};
         double flipbookBudgetAndroidEtc2MiB = 8.0;
@@ -74,15 +87,18 @@ namespace jasperengine::editor {
                    editorFrameBudgetMs == other.editorFrameBudgetMs && releaseDelaySeconds == other.releaseDelaySeconds &&
                    cacheBudgetMiB == other.cacheBudgetMiB && referenceHeight == other.referenceHeight &&
                    simulateExportCharacters == other.simulateExportCharacters && realtime3DQuality == other.realtime3DQuality &&
+                   effectsQuality == other.effectsQuality &&
                    flipbookBudgetMiB == other.flipbookBudgetMiB && flipbookBudgetAndroidEtc2MiB == other.flipbookBudgetAndroidEtc2MiB &&
                    animationDefaultFps == other.animationDefaultFps;
         }
         bool operator!=(const TitleArtProjectSettings& other) const { return !(*this == other); }
 
-        // the members that differ from the defaults (an empty map when none)
-        YAML::Node encode() const;
+        // the members that differ from the defaults (an empty map when none); `defaultTiers` and
+        // `defaultEffects`: the project's own (Platform Defaults, project/PlatformDefaultValues.h)
+        YAML::Node encode(const TitleArtPlatformTiers& defaultTiers = {}, const TitleArtEffectsQuality& defaultEffects = {}) const;
         // a value that does not read keeps its default (`warn` is told which)
-        static TitleArtProjectSettings decode(const YAML::Node& node, std::vector<std::string>* warnings = nullptr);
+        static TitleArtProjectSettings decode(const YAML::Node& node, std::vector<std::string>* warnings = nullptr,
+                                              const TitleArtPlatformTiers& defaultTiers = {}, const TitleArtEffectsQuality& defaultEffects = {});
     };
 
 }

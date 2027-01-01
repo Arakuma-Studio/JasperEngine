@@ -20,6 +20,7 @@ namespace {
     // must not be needed to build a game either. Where the header exists the layouts are checked
     // against it below.
     constexpr int PEN_XI_ALL_DEVICES = 0;
+    constexpr int PEN_XI_ALL_MASTER_DEVICES = 1;
     constexpr int PEN_XI_SLAVE_POINTER = 3;
     constexpr int PEN_XI_VALUATOR_CLASS = 2;
     constexpr int PEN_XI_DEVICE_CHANGE = 2;            // XIDeviceChangedEvent::reason
@@ -29,14 +30,17 @@ namespace {
     constexpr int PEN_XI_MOTION = 6;
     constexpr int PEN_XI_HIERARCHY_CHANGED = 11;
     constexpr int PEN_XI_RAW_MOTION = 17;
-    constexpr int PEN_XI_ALL_MASTER_DEVICES = 1;
     constexpr int PEN_XI_MODE_ABSOLUTE = 1;
     // XInput 2.1 smooth scrolling, 2.2 touch classes, 2.4 touchpad gestures
     constexpr int PEN_XI_SCROLL_CLASS = 3;
     constexpr int PEN_XI_TOUCH_CLASS = 8;
     constexpr int PEN_XI_SCROLL_TYPE_VERTICAL = 1;
     constexpr int PEN_XI_SCROLL_TYPE_HORIZONTAL = 2;
-    constexpr int PEN_XI_DEPENDENT_TOUCH = 2;           // a touchpad's touches (a touchscreen's are direct)
+    constexpr int PEN_XI_DIRECT_TOUCH = 1;              // a touchscreen's touches
+    constexpr int PEN_XI_DEPENDENT_TOUCH = 2;           // a touchpad's touches
+    constexpr int PEN_XI_TOUCH_BEGIN = 18;
+    constexpr int PEN_XI_TOUCH_UPDATE = 19;
+    constexpr int PEN_XI_TOUCH_END = 20;
     constexpr int PEN_XI_GESTURE_PINCH_BEGIN = 27;
     constexpr int PEN_XI_GESTURE_PINCH_UPDATE = 28;
     constexpr int PEN_XI_GESTURE_PINCH_END = 29;
@@ -231,7 +235,9 @@ namespace {
     static_assert(XI_HierarchyChanged < PEN_XI_MASK_BYTES * 8, "the selected events fit the mask");
     static_assert(PEN_XI_SCROLL_CLASS == XIScrollClass && PEN_XI_TOUCH_CLASS == XITouchClass &&
                   PEN_XI_SCROLL_TYPE_VERTICAL == XIScrollTypeVertical && PEN_XI_SCROLL_TYPE_HORIZONTAL == XIScrollTypeHorizontal &&
-                  PEN_XI_DEPENDENT_TOUCH == XIDependentTouch, "XInput 2.1 and 2.2's constants");
+                  PEN_XI_DEPENDENT_TOUCH == XIDependentTouch && PEN_XI_DIRECT_TOUCH == XIDirectTouch && PEN_XI_ALL_MASTER_DEVICES == XIAllMasterDevices &&
+                  PEN_XI_TOUCH_BEGIN == XI_TouchBegin && PEN_XI_TOUCH_UPDATE == XI_TouchUpdate && PEN_XI_TOUCH_END == XI_TouchEnd,
+                  "XInput 2.1 and 2.2's constants");
     static_assert(sizeof(PenXIScrollClassInfo) == sizeof(XIScrollClassInfo) && offsetof(PenXIScrollClassInfo, increment) == offsetof(XIScrollClassInfo, increment),
                   "XIScrollClassInfo");
     static_assert(sizeof(PenXITouchClassInfo) == sizeof(XITouchClassInfo) && offsetof(PenXITouchClassInfo, mode) == offsetof(XITouchClassInfo, mode),
@@ -256,6 +262,7 @@ namespace {
         float pressure = 0.0f;      // an event leaves out the valuators that did not change
         // a touchpad's smooth scrolling (XInput 2.1): the valuators accumulate, a scroll is the change
         bool touchpad = false;
+        bool touchScreen = false;
         int scrollValuator[2] = {-1, -1};   // horizontal, vertical
         double scrollIncrement[2] = {1.0, 1.0};
         double scrollLast[2] = {0.0, 0.0};
@@ -281,6 +288,7 @@ namespace {
         bool rawSeen = false;               // the last raw movement is a relative device's
         double rawX = 0.0;
         double rawY = 0.0;
+        X11Pen::TouchHandler touchHandler = nullptr;
     };
 
     PenState& penState(){
@@ -320,9 +328,11 @@ namespace {
             device.id = info.deviceid;
             device.touchpad = penLooksLikeTouchpad(info.name);
             for (int c = 0; c < info.num_classes; c++){
-                if (info.classes[c]->type == PEN_XI_TOUCH_CLASS &&
-                    reinterpret_cast<const PenXITouchClassInfo*>(info.classes[c])->mode == PEN_XI_DEPENDENT_TOUCH)
-                    device.touchpad = true;
+                if (info.classes[c]->type == PEN_XI_TOUCH_CLASS){
+                    const int mode = reinterpret_cast<const PenXITouchClassInfo*>(info.classes[c])->mode;
+                    if (mode == PEN_XI_DEPENDENT_TOUCH) device.touchpad = true;
+                    if (mode == PEN_XI_DIRECT_TOUCH) device.touchScreen = true;
+                }
                 if (info.classes[c]->type == PEN_XI_SCROLL_CLASS){
                     const PenXIScrollClassInfo* scroll = reinterpret_cast<const PenXIScrollClassInfo*>(info.classes[c]);
                     const int axis = scroll->scroll_type == PEN_XI_SCROLL_TYPE_VERTICAL ? 1 : scroll->scroll_type == PEN_XI_SCROLL_TYPE_HORIZONTAL ? 0 : -1;
@@ -350,6 +360,33 @@ namespace {
             s.devices.push_back(device);
         }
         s.freeDeviceInfo(infos);
+    }
+
+    // libXi's functions and the extension's versions into s; false without XInput 2
+    bool penOpenLibrary(Display* display, PenState& s){
+        int opcode = 0;
+        int eventBase = 0;
+        int errorBase = 0;
+        if (!XQueryExtension(display, "XInputExtension", &opcode, &eventBase, &errorBase)) return false;
+
+        // It stays loaded: its first call registers an extension on the display whose close hook
+        // XCloseDisplay calls (as XRandR's, HostServices::refreshRate)
+        static void* library = dlopen("libXi.so.6", RTLD_LAZY | RTLD_LOCAL);
+        if (!library) return false;
+        auto queryVersion = reinterpret_cast<PenQueryVersion>(dlsym(library, "XIQueryVersion"));
+        s.queryDevice = reinterpret_cast<PenQueryDevice>(dlsym(library, "XIQueryDevice"));
+        s.freeDeviceInfo = reinterpret_cast<PenFreeDeviceInfo>(dlsym(library, "XIFreeDeviceInfo"));
+        s.selectEvents = reinterpret_cast<PenSelectEvents>(dlsym(library, "XISelectEvents"));
+        if (!queryVersion || !s.queryDevice || !s.freeDeviceInfo || !s.selectEvents) return false;
+        // the server sends XInput 2 events only to a client that announced the version; 2.4 has the
+        // touchpad gestures, 2.2 the touch screens, 2.1 the smooth scrolling (it answers with what it has)
+        int major = 2;
+        int minor = 4;
+        if (queryVersion(display, &major, &minor) != Success || major < 2) return false;
+        s.opcode = opcode;
+        s.queryVersion = queryVersion;
+        s.minorVersion = major > 2 ? 4 : minor;
+        return true;
     }
 
     // A game that captures the mouse holds a pointer grab, and a server of XInput 2.1 or later sends
@@ -490,36 +527,39 @@ namespace {
 
 }
 
+void X11Pen::setTouchHandler(TouchHandler handler){
+    penState().touchHandler = handler;
+}
+
+bool X11Pen::hasTouchScreen(){
+    const PenState& s = penState();
+    if (s.display){
+        for (const PenDevice& device : s.devices)
+            if (device.touchScreen) return true;
+        return false;
+    }
+    // no window yet (the scripts' init) or none at all (a headless run)
+    static const bool attached = [](){
+        XInitThreads();
+        PenState probe;
+        probe.display = XOpenDisplay(nullptr);
+        if (!probe.display) return false;
+        bool found = false;
+        if (penOpenLibrary(probe.display, probe)){
+            penEnumerate(probe);
+            for (const PenDevice& device : probe.devices) found = found || device.touchScreen;
+        }
+        XCloseDisplay(probe.display);
+        return found;
+    }();
+    return attached;
+}
+
 bool X11Pen::start(Display* display, Window window){
     PenState& s = penState();
-    if (s.display || !display || !window) return false;
-    int opcode = 0;
-    int eventBase = 0;
-    int errorBase = 0;
-    if (!XQueryExtension(display, "XInputExtension", &opcode, &eventBase, &errorBase)) return false;
-
-    // It stays loaded: its first call registers an extension on the display whose close hook
-    // XCloseDisplay calls (as XRandR's, HostServices::refreshRate)
-    static void* library = dlopen("libXi.so.6", RTLD_LAZY | RTLD_LOCAL);
-    if (!library) return false;
-    auto queryVersion = reinterpret_cast<PenQueryVersion>(dlsym(library, "XIQueryVersion"));
-    auto queryDevice = reinterpret_cast<PenQueryDevice>(dlsym(library, "XIQueryDevice"));
-    auto freeDeviceInfo = reinterpret_cast<PenFreeDeviceInfo>(dlsym(library, "XIFreeDeviceInfo"));
-    auto selectEvents = reinterpret_cast<PenSelectEvents>(dlsym(library, "XISelectEvents"));
-    if (!queryVersion || !queryDevice || !freeDeviceInfo || !selectEvents) return false;
-    // the server sends XInput 2 events only to a client that announced the version; 2.4 has the
-    // touchpad gestures, 2.1 the smooth scrolling (it answers with what it has)
-    int major = 2;
-    int minor = 4;
-    if (queryVersion(display, &major, &minor) != Success || major < 2) return false;
+    if (s.display || !display || !window || !penOpenLibrary(display, s)) return false;
 
     s.display = display;
-    s.opcode = opcode;
-    s.queryDevice = queryDevice;
-    s.freeDeviceInfo = freeDeviceInfo;
-    s.selectEvents = selectEvents;
-    s.queryVersion = queryVersion;
-    s.minorVersion = major > 2 ? 4 : minor;
     s.windows.assign(1, window);
     s.pressure = -1.0f;
 
@@ -527,10 +567,20 @@ bool X11Pen::start(Display* display, Window window){
     unsigned char bits[PEN_XI_MASK_BYTES] = {};
     penSetMask(bits, PEN_XI_HIERARCHY_CHANGED);
     PenXIEventMask hierarchy{PEN_XI_ALL_DEVICES, (int)sizeof(bits), bits};
-    selectEvents(display, DefaultRootWindow(display), &hierarchy, 1);
+    s.selectEvents(display, DefaultRootWindow(display), &hierarchy, 1);
 
     penEnumerate(s);
     penSelect(s, s.windows.data(), s.windows.size());
+
+    // the touches of the master pointer, so that a finger makes a touch or a mouse, never both
+    if (s.touchHandler && s.minorVersion >= 2){
+        unsigned char touchBits[PEN_XI_MASK_BYTES] = {};
+        penSetMask(touchBits, PEN_XI_TOUCH_BEGIN);
+        penSetMask(touchBits, PEN_XI_TOUCH_UPDATE);
+        penSetMask(touchBits, PEN_XI_TOUCH_END);
+        PenXIEventMask touches{PEN_XI_ALL_MASTER_DEVICES, (int)sizeof(touchBits), touchBits};
+        s.selectEvents(display, window, &touches, 1);
+    }
     return true;
 }
 
@@ -560,6 +610,16 @@ bool X11Pen::handleEvent(XEvent& event){
         case PEN_XI_BUTTON_RELEASE:
             s.pressure = penReading(s, *static_cast<const PenXIDeviceEvent*>(event.xcookie.data));
             break;
+        case PEN_XI_TOUCH_BEGIN:
+        case PEN_XI_TOUCH_UPDATE:
+        case PEN_XI_TOUCH_END: {
+            const PenXIDeviceEvent& touch = *static_cast<const PenXIDeviceEvent*>(event.xcookie.data);
+            s.pressure = -1.0f;
+            const TouchPhase phase = event.xcookie.evtype == PEN_XI_TOUCH_BEGIN ? TouchPhase::Begin
+                                   : event.xcookie.evtype == PEN_XI_TOUCH_UPDATE ? TouchPhase::Move : TouchPhase::End;
+            if (s.touchHandler) s.touchHandler(phase, touch.detail, (float)touch.event_x, (float)touch.event_y);
+            break;
+        }
         case PEN_XI_GESTURE_PINCH_BEGIN:
         case PEN_XI_GESTURE_PINCH_UPDATE:
         case PEN_XI_GESTURE_PINCH_END:

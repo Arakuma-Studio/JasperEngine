@@ -141,6 +141,7 @@
 #include "asset/ExcludedFolders.h"
 
 #include <algorithm>
+#include <cassert>
 #include <chrono>
 #include <thread>
 #include <array>
@@ -2000,6 +2001,37 @@ std::vector<int> editor::Exporter::terrainExportPlatforms() const {
     return platforms;
 }
 
+bool editor::Exporter::leavesOutShadowVariant(uint64_t properties, ShaderBackend backend, const std::function<bool(uint64_t)>& listed) const {
+    const uint64_t low = ShaderPool::getShadowsLowProperty();
+    // 'Shw'; the High filters' variants have their own rule (ShadowTiers::cooksHighFilters)
+    if (!(properties & shaderPropertyBit(4)) || (properties & ShaderPool::getShadowsHQProperty())) {
+        return false;
+    }
+    // a list that names only one of the two keeps it: it draws in the other's place
+    if (!listed(properties ^ low)) {
+        return false;
+    }
+    // the build's platforms this backend draws on; source code (or a backend added by hand) can go to any
+    std::vector<int> platforms;
+    for (int platform : terrainExportPlatforms()) {
+        if (ShadowTiers::shipsTo(static_cast<int>(backend), platform)) platforms.push_back(platform);
+    }
+    if (platforms.empty()) {
+        for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
+            if (ShadowTiers::shipsTo(static_cast<int>(backend), platform)) platforms.push_back(platform);
+        }
+    }
+    const uint32_t lowTier = 1u << static_cast<int>(ShadowTier::LOW);
+    for (int platform : platforms) {
+        const uint32_t reached = shadowTiersReached[platform];
+        if (reached == 0) return false;
+        const bool drawsLow = ShadowTiers::usesLowVariants(platform) && (reached & lowTier);
+        const bool drawsGeneral = !ShadowTiers::usesLowVariants(platform) || reached != lowTier;
+        if ((properties & low) ? drawsLow : drawsGeneral) return false;
+    }
+    return true;
+}
+
 namespace {
     // An open scene's keys include what its objects were loaded with (ProjectShaders::collectSceneShaderKeys),
     // which the editor's frames fill: drawn once (a Text builds its glyphs, a spline its chunks, in
@@ -2108,6 +2140,10 @@ void editor::Exporter::resolveShaderKeys() {
     editor::getEditorHost().enqueueMainThreadTask([this, &keys, &deadForks, &onlySeen, &collected]() {
         try {
             highShadowsAsked = project->shaders().buildAsksForHighShadows();
+            const uint32_t qualities = project->shaders().buildShadowQualities();
+            for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
+                shadowTiersReached[platform] = ShaderVariantCollector::reachableShadowTiers(platform, qualities);
+            }
             if (!config.shaderKeysOverride.empty()) {
                 // an explicit --shader list is the user's word: a fork that can't build fails it
                 for (ShaderKey key : config.shaderKeysOverride) {
@@ -2123,7 +2159,8 @@ void editor::Exporter::resolveShaderKeys() {
             if (bundleCook && !bundleCook->base && config.shaderKeysOverride.empty()) {
                 // what every build ships, the additions and the warm-up list are base's (R4)
                 ShaderVariantCollector::addDirectionalOnlyTwins(keys);
-                for (ShaderKey key : config.shaderExclusions) keys.erase(ShaderPool::normalizeKey(key));
+                ShaderVariantCollector::addShadowTierTwins(keys);
+                ShaderVariantCollector::removeExcluded(keys, config.shaderExclusions);
             } else {
                 if (!config.shaderExclusions.empty()) {
                     const std::set<ShaderKey> wanted = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, {});
@@ -3402,6 +3439,21 @@ void editor::Exporter::warnScreenShapes() {
     }
 }
 
+void editor::Exporter::warnKeyboardCoversFields() {
+    assert(editor::getEditorHost().isMainThread() && "it lays out scenes the user may have open");
+    const bool phone = config.mode == ExportMode::Player && (config.platform == BuildPlatform::Android || config.platform == BuildPlatform::IOS);
+    if (!phone || project->settings().isUIKeyboardAvoidanceSet()) return;
+    for (SceneProject& sceneProject : project->getScenes()) {
+        if (!sceneProject.scene || !sceneProject.inBuild || !shipsScene(sceneProject.id)) continue;
+        const std::string field = screenshapes::fieldUnderKeyboard(project, &sceneProject);
+        if (field.empty()) continue;
+        warn("W-KEYBOARD-COVERS-FIELDS", "a phone's on-screen keyboard covers a text field while the player types (" + field +
+             "). Project Settings > UI > Keyboard Avoidance moves the image above it. It is new, on in new projects and off in this one, "
+             "which plays as before; turn it on, or off to keep it so without this message");
+        return;
+    }
+}
+
 bool editor::Exporter::loadAndCookAllScenes() {
     setProgress("Cooking scenes...", 0.1f);
     holdForTest();
@@ -3543,9 +3595,15 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     imported = false;
                 }
             }
+            const std::vector<std::string> targets = exportPlatformNames();
+            // (once per project: from then on its notice stays open, or was answered)
+            if (std::find(targets.begin(), targets.end(), "linux") != targets.end() && project->getNotices().raise(*project, "linux-touch"))
+                note("On a Linux touch screen the first finger is the mouse in this game and the others do nothing: choose Touches (as on "
+                     "Windows) or Mouse Click in Project Settings > Input > Touch Screens on Linux (input.linux_touch)");
             // the UI on other screens than the canvas's shape; after the cook, which reads the layouts it
             // tries and puts back
             if (imported) warnScreenShapes();
+            if (imported) warnKeyboardCoversFields();
             // the C++ scripts the build compiles (scene_scripts.cpp)
             buildCppScripts = project->scripts().getBuildCppScripts();
 
@@ -9823,6 +9881,14 @@ bool editor::Exporter::buildAndSaveShaders() {
             // elsewhere the game renders Medium at most (RenderSystem::updateShadowTier)
             if (project && !highShadowsAsked && type == ShaderType::MESH && (props & ShaderPool::getShadowsHQProperty()) &&
                     !ShadowTiers::cooksHighFilters(static_cast<int>(backend))) {
+                current++;
+                continue;
+            }
+            if (project && type == ShaderType::MESH && leavesOutShadowVariant(props, backend, [&](uint64_t other) {
+                    ShaderKey twin = shaderKey;
+                    twin.properties = other;
+                    return config.selectedShaderKeys.count(twin) > 0;
+                })) {
                 current++;
                 continue;
             }

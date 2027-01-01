@@ -76,6 +76,9 @@ namespace jasperengine {
 
         // RmlSystem::ActivateKeyboard: the caret of the active field, context pixels
         void setCaret(Rml::Vector2f position, float lineHeight);
+        // where the focused field and its caret's line are, canvas pixels (Keyboard Avoidance);
+        // false while no field is active
+        bool getFieldArea(Rect& field, Rect& caret) const;
 
         // the handler whose field was activated last and is still active; null when none
         static RmlTextInputHandler* getActive();
@@ -89,6 +92,8 @@ namespace jasperengine {
         Rml::Context* context = nullptr;
         Rml::TextInputContext* inputContext = nullptr;
         std::function<Rect(const Rect&)> canvasMapper;
+        // the last setCaret of the active field, context pixels; empty before one
+        Rect caretArea = Rect(0, 0, 0, 0);
 
         void showKeyboard(Rml::Element* field);
         void resyncKeyboard(Rml::Element* field);

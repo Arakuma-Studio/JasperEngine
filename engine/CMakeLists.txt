@@ -1632,6 +1632,7 @@ set(JASPERENGINE_SRCS
     core/device/GpuQuirksData.cpp
     core/device/GpuTierDatabase.cpp
     core/device/GpuTiersData.cpp
+    core/device/PlatformDefaults.cpp
     core/device/QualityResolver.cpp
     core/diag/AnrReport.cpp
     core/diag/CrashHandler.cpp

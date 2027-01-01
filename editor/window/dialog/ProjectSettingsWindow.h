@@ -13,6 +13,7 @@
 #include "util/NativePluginMerge.h"
 #include "SaveGameSettings.h"
 #include "device/DeviceSettings.h"
+#include "device/PlatformDefaults.h"
 #include "procmat/ProcMatQaSettings.h"
 #include "vfx/VfxQaSettings.h"
 #include "model/ModelImportSettings.h"
@@ -58,6 +59,7 @@ namespace jasperengine::editor {
         int m_pixelsPerUnit = 1;
         int m_bitmapTextCacheMiB = 0;
         std::string m_uiDefaultFont;   // #984, assets-relative
+        std::optional<bool> m_uiKeyboardAvoidance;   // empty: the project never chose
         CanvasScalerSettings m_uiScale;
         int m_textureStrategyIndex = 0;
         bool m_vsyncEnabled = true;
@@ -76,6 +78,8 @@ namespace jasperengine::editor {
         // the shadow quality tier of each platform (Engine::Platform order), as ShadowTier ints
         int m_shadowTiers[6] = {2, 0, 1, 0, 2, 2};
         int m_shadowMemoryMiB[6] = {};
+        // Quality > Platform Defaults the rows it moves were read with
+        PlatformDefaultsMode m_platformDefaults = PlatformDefaultsMode::PER_PLATFORM;
         // T3 R40: Project Settings > Graphics > Terrain
         int m_terrainTiers[6] = {0, 0, 0, 0, 0, 0};
         bool m_shipAllTerrainTiers = false;
@@ -151,6 +155,7 @@ namespace jasperengine::editor {
         float m_inputDeadzone = 0.15f;
         bool m_simulateTouchFromMouse = false;
         std::optional<float> m_dragThreshold;   // nothing: not chosen (no key in project.yaml)
+        LinuxTouch m_linuxTouch = LinuxTouch::NotChosen;
         bool m_rawMouseDelta = false;
         GamepadCursorSettings m_gamepadCursor;
         char m_gamepadCursorGraphic[512] = {};
@@ -374,6 +379,8 @@ namespace jasperengine::editor {
         bool drawShaderGlobalTexture(const char* id, ShaderGlobalType type, std::string& path);
         void refreshShaderGlobalUses();
         void drawQualitySettings();
+        // reads the rows Platform Defaults moves from the project again
+        void syncPlatformDefaults();
         void drawDeviceTierSettings();
         void drawUploadBudgetSettings();
         void drawTextureSettings();

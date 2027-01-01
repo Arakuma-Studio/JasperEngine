@@ -3,25 +3,28 @@ name: UI
 canvasWidth: 1920
 canvasHeight: 1080
 scalingMode: expand
+uiKeyboardAvoidance: true
 textureStrategy: none
 vsync: true
+platformDefaults: equal
 foliageQuality:
-  desktop: high
-  mobile: low
-  web: low
+  desktop: medium
+  mobile: medium
+  web: medium
 dragThreshold: 1.3
+linuxTouch: touches
 htmlUiMsaaSamples: 0
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true
 graphics:
   terrainQuality:
-    macos: high
-    ios: low
+    macos: medium
+    ios: medium
     web: medium
-    android: low
-    linux: high
-    windows: high
+    android: medium
+    linux: medium
+    windows: medium
   compressTerrainLayers: true
 windowMode: windowed
 windowWidth: 1280
@@ -38,7 +41,9 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 3774140960
+startSceneId: 2289432721
+loading:
+  asyncLoading: true
 saveLocation: user_folder
 texture:
   platforms:
@@ -55,4 +60,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 0578a0c567c7f534e42bda751922f52f
+    filepathGuid: 3c90b17c351b5e94f3781a4005781ece

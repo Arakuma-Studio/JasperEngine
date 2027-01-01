@@ -528,6 +528,8 @@ namespace jasperengine{
         static TextEntryTraits inputFieldTraits(const InputFieldComponent& inputfield);
         // the focused InputField that takes typing: its traits; false when none
         bool getTypingInputFieldTraits(TextEntryTraits& traits) const;
+        // where it is, canvas units
+        bool getTypingInputFieldArea(Rect& area) const;
 
         // the editor's edit mode and Play pause (Project::pauseEngineScene): Select On Enable and
         // pointer selection wait, scale transitions do not apply

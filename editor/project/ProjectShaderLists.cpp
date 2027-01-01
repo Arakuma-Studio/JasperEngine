@@ -510,6 +510,7 @@ void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, s
     }
     std::set<ShaderKey> given = keys;
     ShaderVariantCollector::addDirectionalOnlyTwins(given);
+    ShaderVariantCollector::addShadowTierTwins(given);
     std::set<ShaderKey> drawnAlone;
     std::set_difference(drawn.begin(), drawn.end(), given.begin(), given.end(), std::inserter(drawnAlone, drawnAlone.end()));
     if (onlyDrawn) {
@@ -538,6 +539,7 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
     }
     std::set<ShaderKey> given = keys;
     ShaderVariantCollector::addDirectionalOnlyTwins(given);
+    ShaderVariantCollector::addShadowTierTwins(given);
     // the shader warm-up list's variants (spec S32 R11): what Play used ships, even when no scene
     // records it (a material a script swaps in). Whatever Include in Builds says: Stop puts there
     // what it once wrote into the scene files (S98 REQ-27); the setting governs the replay at start
@@ -561,13 +563,12 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
     }
     // (a scene saved while its lights were all directional holds the 'Dlo' variants alone)
     ShaderVariantCollector::addDirectionalOnlyTwins(keys);
+    ShaderVariantCollector::addShadowTierTwins(keys);
     // a deleted fork's variants the additions or the warm-up list still name
     dropDeadForkKeys(keys, deadForks);
     if (onlyPlayed) dropDeadForkKeys(*onlyPlayed);
-    for (ShaderKey key : exclusions) {
-        keys.erase(ShaderPool::normalizeKey(key));
-        if (onlyPlayed) onlyPlayed->erase(ShaderPool::normalizeKey(key));
-    }
+    ShaderVariantCollector::removeExcluded(keys, exclusions);
+    if (onlyPlayed) ShaderVariantCollector::removeExcluded(*onlyPlayed, exclusions);
     return keys;
 }
 
@@ -627,6 +628,7 @@ void editor::ProjectShaders::addPlayShaderKeysToWarmup(const std::map<uint32_t, 
                 normalized.insert(ShaderPool::normalizeKey(key));
             }
             ShaderVariantCollector::addDirectionalOnlyTwins(normalized);
+            ShaderVariantCollector::addShadowTierTwins(normalized);
             for (ShaderKey key : normalized) {
                 candidates.erase(key);
             }

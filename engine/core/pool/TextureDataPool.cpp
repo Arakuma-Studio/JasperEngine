@@ -950,6 +950,14 @@ TextureLoadResult TextureDataPool::loadFromFile(const std::string& id, const std
             shared = shareDecoded(loadTextureInternal(id, paths, numFaces, fixAlphaBorder, false, cooked));
             setEntry(id, shared);
             noteResident(id, *shared, !cooked.empty());
+            {
+                // a load of it that began in the background, before async loading was turned off
+                std::lock_guard<std::mutex> lock(cacheMutex);
+                if (auto pending = pendingBuilds.find(id); pending != pendingBuilds.end() && !pending->second.generated){
+                    stopFileLoad(id, std::move(pending->second));
+                    pendingBuilds.erase(pending);
+                }
+            }
 
             result.state = ResourceLoadState::Finished;
             result.data = shared;

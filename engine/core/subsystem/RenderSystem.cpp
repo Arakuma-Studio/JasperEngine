@@ -4307,6 +4307,7 @@ MeshShaderEnvironment RenderSystem::getMeshShaderEnvironment() const{
     environment.bakedDepthTiles = bakedRuntime && bakedRuntime->hasDepthTiles();
     environment.shadows = hasShadows;
     environment.shadowsHQ = shadowHQVariants;
+    environment.shadowsLow = shadowLowVariants;
     environment.ibl = hasIBL;
     environment.reflectionProbes = hasReflectionProbes;
     environment.fog = hasFog;
@@ -4351,7 +4352,9 @@ MeshShaderEnvironment RenderSystem::resolveMeshShaderEnvironment() const{
     environment.tiledLights = variants.tiled;
     environment.capsuleShadows = variants.capsules;
     environment.contactShadows = variants.contact;
-    environment.shadowsHQ = usesHighShadowFilters(resolveShadowTier());
+    const ShadowTier tier = resolveShadowTier();
+    environment.shadowsHQ = usesHighShadowFilters(tier);
+    environment.shadowsLow = usesLowShadowVariants(tier);
     environment.postColor = resolvePostProcessingTiers().tailColor;
     environment.fogSlices = AtmosphereRenderer::marchesFogSlices(atmosphere.volumetricFogQuality(currentFogLook()));
     return environment;
@@ -5481,6 +5484,9 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
     // the High and Ultra shadow filters (S10): only a variant receiving shadows has them
     if (environment.shadowsHQ && p_receiveShadows)
         variant.properties |= ShaderPool::getShadowsHQProperty();
+    // the Low tier's lookup alone, the same picture on that tier
+    else if (environment.shadowsLow && p_receiveShadows)
+        variant.properties |= ShaderPool::getShadowsLowProperty();
     // S57's lighting (the OIT bit is the OIT render's own variant, loadSubmeshOit)
     if (p_tiledLights)
         variant.properties |= ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS);
@@ -6899,6 +6905,7 @@ void RenderSystem::renderUber(TextureRender* source, unsigned int sourceWidth, u
         targetHeight = (float)System::instance().getScreenHeight();
     }
     uberPassRender.applyViewport(viewport);
+    const Rect fragmentViewport = windowViewport(viewport, !destination && !targetFramebuffer());
 
     if (uberRender.beginDraw(pip)){
         const PostProcessingSettings& settings = postSettings();
@@ -6965,7 +6972,7 @@ void RenderSystem::renderUber(TextureRender* source, unsigned int sourceWidth, u
                                           settings.ditherEnabled ? 1.0f / 255.0f : 0.0f);
         float falloffScale = 0.0f;
         float falloffBias = -1.0f;
-        fillVignette(settings, viewport, targetHeight, fs_uber.vignetteScaleOffset, fs_uber.vignetteColor, falloffScale, falloffBias);
+        fillVignette(settings, fragmentViewport, targetHeight, fs_uber.vignetteScaleOffset, fs_uber.vignetteColor, falloffScale, falloffBias);
         // a scanline per source row once a row is two output pixels or more, else every three
         const float rowPixels = vh / sh;
         fs_uber.vignetteLutScan = Vector4(falloffScale, falloffBias, (float)postGradeLutSize, rowPixels >= 2.0f ? rowPixels : 3.0f);
@@ -6988,10 +6995,10 @@ void RenderSystem::renderUber(TextureRender* source, unsigned int sourceWidth, u
     // where a later pass into the same destination (a layer scene's) reads the blurred scene: the
     // UV the uber pass sampled its source at for that pixel. Viewports count from the bottom;
     // gl_FragCoord does on GL only (see fillVignette)
-    const float vx = viewport.getX();
-    const float vy = viewport.getY();
-    const float vw = std::max(viewport.getWidth(), 1.0f);
-    const float vh = std::max(viewport.getHeight(), 1.0f);
+    const float vx = fragmentViewport.getX();
+    const float vy = fragmentViewport.getY();
+    const float vw = std::max(fragmentViewport.getWidth(), 1.0f);
+    const float vh = std::max(fragmentViewport.getHeight(), 1.0f);
     Vector4& screenToUV = frameBlurredSceneBlock.screenToUV;
     if (!Engine::isOpenGL()){
         screenToUV = Vector4(1.0f / vw, 1.0f / vh, -vx / vw, -(targetHeight - vy - vh) / vh);
@@ -8933,6 +8940,23 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         requestSubmeshBatchShaders(mesh, mesh.submeshes[i], shaderInputs, variant, meshShaderSrc, depthShaderSrc);
     }
     if (!shadersReady || buffersDeferred){
+        // a compiler with nothing to do starts the cross-fade variants now, not after these shaders
+        if (!buffersDeferred && !terrain && scene->isMeshLodCrossFade() && mesh.lodFadeMode == LodFadeMode::CROSS_FADE &&
+                SystemRender::hasIdleShaderCompiler()){
+            bool capable = true;
+            for (int i = 0; i < mesh.numSubmeshes; i++){
+                Submesh& submesh = mesh.submeshes[i];
+                const ForkVertexStage vertexStage = getVertexStage(submeshLoads[i].meshShaderSrc);
+                submesh.lodEngineVertices = vertexStage.engine && submesh.customDepthShaderId == 0;
+                capable = capable && vertexStage.lodFade && submesh.lodEngineVertices && !submeshLoads[i].meshStandIn &&
+                          submesh.primitiveType == PrimitiveType::TRIANGLES;
+            }
+            // only a mesh with levels ever fades, so its levels are made first (a job, and kept)
+            if (capable)
+                updateMeshLods(entity, mesh, false);
+            for (int i = 0; capable && mesh.numLods > 1 && i < mesh.numSubmeshes && SystemRender::hasIdleShaderCompiler(); i++)
+                requestSubmeshLodFade(mesh.submeshes[i]);
+        }
         return false;
     }
 
@@ -12423,15 +12447,21 @@ bool RenderSystem::sameLodFadeBindings(const ShaderData& base, const ShaderData&
     return true;
 }
 
+void RenderSystem::requestSubmeshLodFade(Submesh& submesh){
+    const uint64_t properties = submesh.shaderProperties | ShaderPool::getLodFadeProperty();
+    if (submesh.lodFadeShader && submesh.lodFadeShaderProperties == properties && submesh.lodFadeShaderId == submesh.customShaderId)
+        return;
+    releaseSubmeshLodFade(submesh);
+    submesh.lodFadeShaderProperties = properties;
+    submesh.lodFadeShaderId = submesh.customShaderId;
+    // built off the main thread like any variant (spec S32): the mesh snaps until it is ready
+    submesh.lodFadeShader = ShaderPool::get(ShaderType::MESH, submesh.lodFadeShaderProperties, submesh.lodFadeShaderId);
+}
+
 bool RenderSystem::prepareSubmeshLodFade(Submesh& submesh, PipelineType pipType, bool mirrored){
     if (submesh.lodFadeRefused || !submesh.shader || !submesh.shader->isCreated())
         return false;
-    if (!submesh.lodFadeShader){
-        submesh.lodFadeShaderProperties = submesh.shaderProperties | ShaderPool::getLodFadeProperty();
-        submesh.lodFadeShaderId = submesh.customShaderId;
-        // built off the main thread like any variant (spec S32): the mesh snaps until it is ready
-        submesh.lodFadeShader = ShaderPool::get(ShaderType::MESH, submesh.lodFadeShaderProperties, submesh.lodFadeShaderId);
-    }
+    requestSubmeshLodFade(submesh);
     ShaderRender* shader = submesh.lodFadeShader.get();
     if (!shader->isCreated()){
         // asked again each frame until it exists: a variant the runtime compiler builds in the
@@ -12505,7 +12535,7 @@ ShaderRender* RenderSystem::prepareViewVariant(Entity entity, unsigned int subme
     if (!submesh.shader || !submesh.shader->isCreated())
         return nullptr;
     // the variant the submesh draws with, viewed (a fade's dither is no part of the view)
-    const uint64_t properties = (submesh.shaderProperties & ~(ShaderPool::getMaterialChannelViewMask() | ShaderPool::getLodFadeProperty())) |
+    const uint64_t properties = (submesh.shaderProperties & ~(ShaderPool::getEditorViewMask() | ShaderPool::getLodFadeProperty())) |
                                 viewProperties;
     ViewVariant& view = viewVariants[((uint64_t)entity << 8) | submeshIndex];
     // made for another variant (a reload, another mode or channel, an entity id used again): it goes
@@ -21063,6 +21093,12 @@ Rect RenderSystem::targetViewRect() const{
     return Engine::getViewRect();
 }
 
+Rect RenderSystem::windowViewport(const Rect& viewport, bool window){
+    // (rects count from the bottom, SokolCamera::applyViewport)
+    const int shift = window ? SystemRender::getWindowShift() : 0;
+    return Rect(viewport.getX(), viewport.getY() + (float)shift, viewport.getWidth(), viewport.getHeight());
+}
+
 bool RenderSystem::isBaseLayer() const{
 #ifdef JASPERENGINE_EDITOR
     if (rv().secondary)
@@ -24325,7 +24361,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         if (sceneInputTargetWidth){
             sceneInputViewport = Rect(0, 0, (float)sceneInputTargetWidth, (float)sceneInputTargetHeight);
         }else{
-            sceneInputViewport = viewRect;
+            sceneInputViewport = windowViewport(viewRect, !target);
             sceneInputTargetWidth = target ? (unsigned int)target->getWidth() : (unsigned int)System::instance().getScreenWidth();
             sceneInputTargetHeight = target ? (unsigned int)target->getHeight() : (unsigned int)System::instance().getScreenHeight();
         }
@@ -24765,7 +24801,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // fog's says so), with the distance its volumetric fog marched (the composite replaces that
     // part of the analytic fog)
     const bool passFlipped = isRenderingFlipped(camera);
-    atmosphere.fillHeightFog(passHeightFog, camera, cameraTransform, colorPassViewport, sceneInputTargetHeight, passFlipped, atmosphereMarched);
+    const Rect fragmentViewport = windowViewport(colorPassViewport, !colorTarget);
+    atmosphere.fillHeightFog(passHeightFog, camera, cameraTransform, fragmentViewport, sceneInputTargetHeight, passFlipped, atmosphereMarched);
     // the opaque surfaces leave the sun's light in the near fog to the volumetric composite
     passHeightFog.horizonRing[1].w = fogReadsColor ? 1.0f : 0.0f;
 
@@ -24777,7 +24814,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         // (an engine target is covered whole; the view's target or the swapchain may letterbox)
         const float targetHeight = (target && (!colorTarget || colorTarget == &target->getRender())) ? (float)target->getHeight()
                                  : (colorTarget ? colorPassViewport.getY() + colorPassViewport.getHeight() : (float)System::instance().getScreenHeight());
-        fillPassPostColor(true, colorPassViewport, targetHeight);
+        fillPassPostColor(true, fragmentViewport, targetHeight);
         passPostColorActive = postTailLut.isCreated();
     }
 
@@ -24789,7 +24826,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         const bool fullCopy = scene->getSceneColorScale() == SceneColorScale::FULL;
         const unsigned int copyWidth = fullCopy ? (unsigned int)colorPassViewport.getWidth() : std::max(1u, (unsigned int)colorPassViewport.getWidth() / 2);
         const unsigned int copyHeight = fullCopy ? (unsigned int)colorPassViewport.getHeight() : std::max(1u, (unsigned int)colorPassViewport.getHeight() / 2);
-        fillSceneInputs(camera, colorPassViewport, sceneInputTargetHeight, passFlipped, copyWidth, copyHeight);
+        fillSceneInputs(camera, fragmentViewport, sceneInputTargetHeight, passFlipped, copyWidth, copyHeight);
     }
     // the frame's draw calls when the copy was last taken
     uint32_t drawsAtCopy = 0;
@@ -25143,7 +25180,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
                     camera.render.applyViewport(colorPassViewport);
                 }
             }
-            atmosphere.drawVolumetricComposite(atmospherePlan, colorPip, passMsaa, colorPassViewport, sceneInputTargetHeight, passFlipped, camera, fogBehind);
+            atmosphere.drawVolumetricComposite(atmospherePlan, colorPip, passMsaa, fragmentViewport, sceneInputTargetHeight, passFlipped, camera, fogBehind);
             // what is drawn from here on takes the whole analytic fog
             passHeightFog.horizonRing[1].w = 0.0f;
             // (with the volumetric one of its slices where the variant reads them)

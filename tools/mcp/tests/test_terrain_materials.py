@@ -86,14 +86,15 @@ async def test_project_defaults():
     # the saved project outlives its editor's scratch directory here, outside the repository
     keep = Path(tempfile.mkdtemp(prefix="t3-terrain-defaults-"))
     project_path = keep / "project"
-    # a new project from the template: the table of R51
+    # a new project from the template: Platform Defaults Equal, one tier on every platform
     async with Editor(create=True, name="Terrain Defaults") as ed:
         # the file as a save writes it: a new project's may still be on its way to the disk
         await ed.call("save_project")
         project_yaml = yaml.safe_load((ed.project / "project.yaml").read_text())
         tiers = project_yaml["graphics"]["terrainQuality"]
-        assert tiers == {"macos": "high", "ios": "low", "web": "medium", "android": "low", "linux": "high", "windows": "high"}, tiers
+        assert tiers == dict.fromkeys(("macos", "ios", "web", "android", "linux", "windows"), "medium"), tiers
         assert project_yaml["graphics"]["compressTerrainLayers"] is True
+        assert project_yaml["platformDefaults"] == "equal", project_yaml.get("platformDefaults")
         scene = (await ed.call("list_scenes"))["scenes"][0]["id"]
         made = await ed.call("create_entity", scene=scene, type="terrain", name="New", select=False)
         info = await material(ed, scene, made["entity_id"])
@@ -103,6 +104,7 @@ async def test_project_defaults():
 
     # an old project has no key: High everywhere, and none is written on a re-save
     text = yaml.safe_load((project_path / "project.yaml").read_text())
+    del text["platformDefaults"]
     del text["graphics"]["terrainQuality"]
     del text["graphics"]["compressTerrainLayers"]
     (project_path / "project.yaml").write_text(yaml.safe_dump(text))
@@ -115,6 +117,7 @@ async def test_project_defaults():
         saved = yaml.safe_load((Path(ed.project) / "project.yaml").read_text())
     shutil.rmtree(keep)
     assert "terrainQuality" not in (saved.get("graphics") or {}), "an old project writes no key"
+    assert "platformDefaults" not in saved, "nor that of Platform Defaults"
 
 
 async def test_ui_readout(ed):
@@ -145,6 +148,7 @@ async def test_game_json_ships_the_tiers_of_each_export(ed):
     """R34: a source export's game.json ships the tiers of every platform, from the first export the
     editor makes, and the next export follows a changed tier, not the mask of the one before"""
     await ed.call("save_project", untitled_scene_dir="scenes")
+    await ed.call("set_project_settings", values={f"graphics.terrainQuality.{name}": "high" for name in ("windows", "linux", "macos")})
     await ed.call("set_project_settings", values={"graphics.terrainQuality.ios": "high", "graphics.terrainQuality.web": "high",
                                                   "graphics.terrainQuality.android": "low"})
     first = await source_game_json(ed, "tiers-1")

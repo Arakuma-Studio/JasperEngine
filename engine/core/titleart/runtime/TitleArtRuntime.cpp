@@ -195,7 +195,7 @@ namespace {
     // Quality Tier
     TitleArtLiveState withTiers(const TitleArtLiveState& state){
         TitleArtLiveState out = state;
-        out.fxTier = (int)titleFxTierFor(QualityResolver::getPlatformGroup(), QualityResolver::getTier());
+        out.fxTier = (int)titleFxTierFor(TitleArtScheduler::get().settings().fullEffects[(size_t)QualityResolver::getPlatformGroup()], QualityResolver::getTier());
         return out;
     }
 

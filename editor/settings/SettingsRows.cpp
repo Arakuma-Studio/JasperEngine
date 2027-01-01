@@ -163,6 +163,8 @@ const EnumMap<ShadowTier> shadowTiers[] = {
     {"low", ShadowTier::LOW}, {"medium", ShadowTier::MEDIUM}, {"high", ShadowTier::HIGH}, {"ultra", ShadowTier::ULTRA}};
 const EnumMap<terraincore::TerrainQuality> terrainQualities[] = {
     {"high", terraincore::TerrainQuality::HIGH}, {"medium", terraincore::TerrainQuality::MEDIUM}, {"low", terraincore::TerrainQuality::LOW}};
+const EnumMap<LinuxTouch> linuxTouches[] = {
+    {"not_chosen", LinuxTouch::NotChosen}, {"mouse_click", LinuxTouch::MouseClick}, {"touches", LinuxTouch::Touches}};
 const EnumMap<WindowMode> windowModes[] = {
     {"windowed", WindowMode::WINDOWED}, {"maximized", WindowMode::MAXIMIZED}, {"fullscreen", WindowMode::FULLSCREEN}};
 const EnumMap<ScreenOrientation> playerOrientations[] = {
@@ -1663,7 +1665,7 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
-        add(boolField("player.async_loading", "Load the start scene asynchronously behind the loading scene.",
+        add(boolField("player.async_loading", "Load scenes, models, textures and sounds in the background, in Play and exported games; off: the game pauses for each load.",
                       [](Project& p) -> bool& { return p.settings().getLoadingSettings().asyncLoading; }));
         add(boolField("player.shader_loading_bar", "Windows games on Direct3D 11: a plain progress bar over a scene load that has compiled shaders for 2 s; never over a loading scene.",
                       [](Project& p) -> bool& { return p.settings().getLoadingSettings().shaderBar; }));
@@ -2765,8 +2767,8 @@ std::vector<Setting> mcpSettingsTable() {
             Setting s;
             s.key = "graphics.html_ui_msaa_samples";
             s.type = "int";
-            s.description = "MSAA samples of the HTML/CSS UI documents' targets: 0 = Auto (1 sample on phones and the web, 4 on "
-                            "desktop; new projects), 1, 2, 4 or 8. A scene's html_ui_msaa_samples replaces it for its documents.";
+            s.description = "MSAA samples of the HTML/CSS UI documents' targets: 0 = Auto (new projects: 1 sample; 4 on desktop with "
+                            "quality.platform_defaults per_platform), 1, 2, 4 or 8. A scene's html_ui_msaa_samples replaces it for its documents.";
             s.get = [](SettingsContext& ctx) { return Json(ctx.project()->settings().getHtmlUiMsaaSamples()); };
             s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
                 long long v;
@@ -3486,10 +3488,36 @@ std::vector<Setting> mcpSettingsTable() {
                                     t.referenceHeight = (int)height;
                                     return true;
                                 }));
+            add(titleArtSetting("title_art.effects_quality", "object",
+                                "The effects and generators of Realtime and Glyph Atlas titles, {desktop, mobile, web}: full, or mobile, their "
+                                "cheaper versions (default mobile; with quality.platform_defaults per_platform full on desktop). Device Tier Low draws mobile.", {},
+                                [](const TitleArtProjectSettings& t) {
+                                    Json j = Json::object();
+                                    for (const char* group : {"desktop", "mobile", "web"}) j[group] = titleArtEffectsName(t.effectsQuality.of(group));
+                                    return j;
+                                },
+                                [](TitleArtProjectSettings& t, const Json& value, std::string& error) {
+                                    if (!value.is_object()) {
+                                        error = "must be an object {desktop, mobile, web}";
+                                        return false;
+                                    }
+                                    for (auto it = value.begin(); it != value.end(); ++it) {
+                                        bool* full = t.effectsQuality.find(it.key());
+                                        if (!full) {
+                                            error = "'" + it.key() + "' is not desktop, mobile or web";
+                                            return false;
+                                        }
+                                        if (!it.value().is_string() || !titleArtEffectsFromName(it.value().get<std::string>(), *full)) {
+                                            error = it.key() + " must be full or mobile";
+                                            return false;
+                                        }
+                                    }
+                                    return true;
+                                }));
             // S86 R37: the tier of Realtime 3D titles per export platform
             add(titleArtSetting("title_art.realtime_3d_quality", "object",
                                 "Realtime 3D titles whose Quality Tier is auto: high, medium or low per platform {windows, linux, macos, ios, "
-                                "android, web} (default high on desktop, medium on iOS, low on Android and HTML5). A device tier (S56) wins "
+                                "android, web} (default medium; with quality.platform_defaults per_platform high on desktop, medium on iOS, low on Android and HTML5). A device tier (S56) wins "
                                 "where one applies; GLES3/WebGL2 draw high as medium.", {},
                                 [](const TitleArtProjectSettings& t) {
                                     Json j = Json::object();
@@ -3522,6 +3550,32 @@ std::vector<Setting> mcpSettingsTable() {
                                 [](TitleArtProjectSettings& t, const Json& value, std::string& error) {
                                     return readBool(value, t.simulateExportCharacters, error);
                                 }));
+        }
+        // what the quality settings nobody set are worth on each platform
+        {
+            Setting s;
+            s.key = "quality.platform_defaults";
+            s.type = "enum";
+            s.values = {"per_platform", "equal"};
+            s.description = "Platform Defaults: what a quality setting nobody set is worth. equal (new projects): one value on every "
+                            "platform, chosen with phones in mind; per_platform (projects from before it): phones and the web draw less than "
+                            "computers. A value the project sets stays. Memory limits stay per platform. Undoable (undo scope project).";
+            s.get = [](SettingsContext& ctx) { return Json(PlatformDefaults::getName(ctx.project()->settings().getPlatformDefaults())); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                PlatformDefaultsMode mode;
+                if (!value.is_string() || !PlatformDefaults::fromName(value.get<std::string>().c_str(), mode)) {
+                    error = "must be per_platform or equal";
+                    return false;
+                }
+                Project* p = ctx.project();
+                if (apply && mode != p->settings().getPlatformDefaults()) {
+                    auto* command = new PlatformDefaultsCmd(p, mode);
+                    command->setNoMerge();
+                    p->getProjectCommandHistory()->addCommand(command);
+                }
+                return true;
+            };
+            add(s);
         }
         // the tiers of volumetric fog and clouds per platform group
         for (int group = 0; group < 3; group++) {
@@ -3872,7 +3926,7 @@ std::vector<Setting> mcpSettingsTable() {
             const NavCount counts[] = {
                 {"navigation.crowd_max_agents", "Agents per crowd (one per surface and agent type) before it grows, with a warning (1-4096).", 1, 4096, &nav::NavigationSettings::crowdMaxAgents},
                 {"navigation.max_grid_solves_per_tick", "Grid path requests solved per fixed tick; the rest wait (1-4096).", 1, 4096, &nav::NavigationSettings::maxGridSolvesPerTick},
-                {"navigation.carve_tiles_per_tick", "Carved tiles each NavMesh Surface rebuilds per fixed tick; 0: Auto (4 on desktop, 2 on Android, iOS and web) (0-64).", 0, 64, &nav::NavigationSettings::carveTilesPerTick},
+                {"navigation.carve_tiles_per_tick", "Carved tiles each NavMesh Surface rebuilds per fixed tick; 0: Auto (2; 4 on desktop with quality.platform_defaults per_platform) (0-64).", 0, 64, &nav::NavigationSettings::carveTilesPerTick},
             };
             for (const NavCount& count : counts) {
                 Setting s;
@@ -4132,6 +4186,22 @@ std::vector<Setting> mcpSettingsTable() {
         }
         {
             Setting s;
+            s.key = "input.linux_touch";
+            s.type = "enum";
+            s.values = enumNames(linuxTouches);
+            s.description = "What a touch screen gives a Linux build: touches (every finger, as on Windows and phones) or mouse_click "
+                            "(the first finger is the mouse). not_chosen: mouse_click, and a Linux export notes it.";
+            s.get = [](SettingsContext& ctx) { return Json(enumName(linuxTouches, ctx.project()->settings().getLinuxTouch())); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                LinuxTouch touch;
+                if (!parseEnum(linuxTouches, value, touch, error)) return false;
+                if (apply) ctx.project()->settings().setLinuxTouch(touch);
+                return true;
+            };
+            add(std::move(s));
+        }
+        {
+            Setting s;
             s.key = "input.mouse_delta";
             s.type = "enum";
             s.values = {"raw", "canvas"};
@@ -4169,6 +4239,12 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(std::move(s));
         }
+
+        add(boolSetting("ui.keyboard_avoidance",
+                        "While the on-screen keyboard (Android, iOS, web) covers the focused text field, the image moves up so the field "
+                        "stays visible. Default true in new projects, false in one from before it. Screen.keyboardArea is the covered part either way.",
+                        [](Project& p) { return p.settings().isUIKeyboardAvoidance(); },
+                        [](Project& p, bool v) { p.settings().setUIKeyboardAvoidance(v); }));
 
         // ---- time (Unity's Project Settings > Time, S95 REQ-13)
         {
@@ -5829,7 +5905,9 @@ const Placement placements[] = {
     {"title_art.animation.default_fps", "Title Art", "Animation", "Default Fps", "titleart animation frames per second new document"},
     {"title_art.reference_height", "Title Art", "Runtime", "Reference Height", "titleart prebake initial state export display"},
     {"title_art.simulate_export_characters", "Title Art", "Runtime", "Simulate Export Characters in Play", "titleart characters subset glyphs missing"},
+    {"title_art.effects_quality", "Title Art", "Runtime", "Effects Quality", "titleart glow blur fire particles full mobile web tier"},
     {"title_art.realtime_3d_quality", "Title Art", "Runtime", "Realtime 3D Quality", "titleart 3d tier high medium low mobile web"},
+    {"quality.platform_defaults", "Quality", "", "Platform Defaults", "equal same every platform phone mobile web difference device preview"},
     {"quality.atmosphere_quality_desktop", "Quality", "", "Atmosphere Quality (Desktop)", "volumetric fog clouds"},
     {"quality.atmosphere_quality_mobile", "Quality", "", "Atmosphere Quality (Mobile)", "volumetric fog clouds"},
     {"quality.atmosphere_quality_web", "Quality", "", "Atmosphere Quality (Web)", "volumetric fog clouds"},
@@ -5881,8 +5959,10 @@ const Placement placements[] = {
     {"input.deadzone", "Input", "", "Default Deadzone", "input stick axis analog gamepad dead zone"},
     {"input.simulate_touch_from_mouse", "Input", "", "Simulate Touch From Mouse", "input touch mouse finger emulate simulate mobile"},
     {"input.drag_threshold", "Input", "", "Drag Threshold", "input touch finger tap drag scroll distance slop millimetres pixeldragthreshold"},
+    {"input.linux_touch", "Input", "", "Touch Screens on Linux", "input touch finger mouse click linux touchscreen multitouch steam deck"},
     {"input.mouse_delta", "Input", "", "Mouse Delta", "input mouse look sensitivity raw captured locked acceleration canvas units camera"},
     {"ui.default_font", "UI", "", "Default Font", "font text default typeface ttf otf tmp"},
+    {"ui.keyboard_avoidance", "UI", "", "Keyboard Avoidance", "on-screen soft virtual keyboard covers text field input scroll pan mobile"},
     {"time.fixed_timestep", "Time", "", "Fixed Timestep", "time fixed step fixeddeltatime physics hz rate onfixedupdate"},
     {"time.maximum_delta_time", "Time", "", "Maximum Allowed Timestep", "time maximum delta frame cap clamp spiral"},
     {"time.smooth_start_frames", "Time", "", "Smooth Start Frames", "time smooth start load scene hitch teleport delta cap frames"},

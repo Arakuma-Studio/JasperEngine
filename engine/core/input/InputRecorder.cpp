@@ -111,7 +111,7 @@ namespace {
 
     // engine (view) pixels -> 0..1 of the canvas
     void normalizePoint(float& x, float& y){
-        const Rect view = Engine::getViewRect();
+        const Rect view = Engine::getDrawnViewRect();
         if (view.getWidth() <= 0 || view.getHeight() <= 0)
             return;
         x = (x - view.getX()) / view.getWidth();

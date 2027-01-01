@@ -125,6 +125,7 @@
 #include "media/MediaCache.h"
 #include "thread/MainThreadQueue.h"
 #include "io/AssetIOService.h"
+#include "io/StrippedAssets.h"
 #include "jobs/JobSystem.h"
 #include "memory/Arena.h"
 #include "model/ModelCpuData.h"
@@ -355,6 +356,7 @@ FramePacing Engine::framePacing;
 int Engine::lastOrientation = 0;
 double Engine::orientationPendingSince = 0.0;
 std::atomic<bool> Engine::asyncLoading = false;
+std::atomic<bool> Engine::asyncLoadingOutsideGame = false;
 bool Engine::frameRunning = false;
 bool Engine::developmentBuild = false;
 bool Engine::playAsRelease = false;
@@ -391,6 +393,7 @@ FunctionSubscribe<void(int)> Engine::onOrientationChanged;
 FunctionSubscribe<void()> Engine::onLowMemory;
 FunctionSubscribe<void()> Engine::onUserDataChanged;
 FunctionSubscribe<void()> Engine::onSafeAreaChanged;
+FunctionSubscribe<void()> Engine::onKeyboardAreaChanged;
 FunctionSubscribe<void()> Engine::onSceneLoaded;
 FunctionSubscribe<void(int,float,float)> Engine::onTouchStart;
 FunctionSubscribe<void(int,float,float)> Engine::onTouchEnd;
@@ -966,6 +969,14 @@ Vector2 Engine::getViewShift(){
     return viewShift;
 }
 
+Rect Engine::getDrawnViewRect(){
+    return Rect(viewRect.getX(), viewRect.getY() - Screen::getKeyboardShift(), viewRect.getWidth(), viewRect.getHeight());
+}
+
+float Engine::drawnViewTop(){
+    return getDrawnViewRect().getY() + viewShift.y;
+}
+
 void Engine::applyPixelPerfectView(int screenWidth, int screenHeight){
     if (!pixelPerfectRequest.active){
         pixelPerfectLayout = pixelart::PixelPerfectLayout();
@@ -1248,7 +1259,7 @@ void Engine::systemFocusChanged(bool focused){
     }
     const Vector2 mouse = Input::getMousePosition();
     float screenX = viewRect.getX() + viewShift.x;
-    float screenY = viewRect.getY() + viewShift.y;
+    float screenY = drawnViewTop();
     if (canvasWidth != 0)
         screenX += scalePointer(mouse.x, viewRect.getWidth(), (float)canvasWidth);
     if (canvasHeight != 0)
@@ -1287,7 +1298,7 @@ void Engine::setMousePosition(float x, float y){
         return;
 
     float screenX = viewRect.getX() + viewShift.x;
-    float screenY = viewRect.getY() + viewShift.y;
+    float screenY = drawnViewTop();
     if (canvasWidth != 0)
         screenX += scalePointer(x, viewRect.getWidth(), (float)canvasWidth);
     if (canvasHeight != 0)
@@ -1791,7 +1802,15 @@ void Engine::setAsyncLoading(bool enable){
 }
 
 bool Engine::isAsyncLoading(){
-    return asyncLoading;
+    return asyncLoading || (asyncLoadingOutsideGame && !StrippedAssets::inGameScope());
+}
+
+void Engine::setAsyncLoadingOutsideGame(bool enable){
+    asyncLoadingOutsideGame = enable;
+}
+
+bool Engine::isAsyncLoadingOutsideGame(){
+    return asyncLoadingOutsideGame;
 }
 
 namespace {
@@ -2176,6 +2195,7 @@ void Engine::removeSubscriptionsByTag(const std::string& substring) {
     onLowMemory.removeByTagSubstring(substring);
     onUserDataChanged.removeByTagSubstring(substring);
     onSafeAreaChanged.removeByTagSubstring(substring);
+    onKeyboardAreaChanged.removeByTagSubstring(substring);
     onSceneLoaded.removeByTagSubstring(substring);
     onBack.removeByTagSubstring(substring);
     onPauseRequested.removeByTagSubstring(substring);
@@ -2278,6 +2298,7 @@ void Engine::clearAllSubscriptions(bool includeLifecycle) {
         onLowMemory.clear();
         onUserDataChanged.clear();
         onSafeAreaChanged.clear();
+        onKeyboardAreaChanged.clear();
     }
     // the input scripts the game ran (a Lua replay, a test's input) end with it; what they held is
     // released once no game callback is left to hear it
@@ -3044,6 +3065,7 @@ void Engine::runFrame(bool draw){
 
     //Deltatime in seconds
     double rawDelta = stm_sec(stm_laptime(&lastTime));
+    if (!paused) Screen::updateKeyboard(rawDelta);
     const uint64_t frameStart = lastTime;
     uint64_t drawStart = frameStart;
     framerate = (rawDelta > 0.0) ? (float)(1.0 / rawDelta) : 0.0f;
@@ -4158,6 +4180,11 @@ void Engine::applySimulatedSafeArea(){
         Log::print("Simulated safe area (JASPERENGINE_SIMULATE_SAFE_AREA): top %g, right %g, bottom %g, left %g pixels",
                   insets.top, insets.right, insets.bottom, insets.left);
     }
+    const int keyboard = System::instance().getSimulatedKeyboardHeight();
+    if (keyboard > 0){
+        Screen::setSimulatedKeyboardHeight(keyboard);
+        Log::print("Simulated on-screen keyboard (JASPERENGINE_SIMULATE_KEYBOARD): %d pixels while a text field has the focus", keyboard);
+    }
 }
 
 void Engine::resetApplicationState(){
@@ -4382,10 +4409,10 @@ float Engine::getTouchDragDistance(){
 
 bool Engine::transformCoordPos(float& x, float& y){
 
-    // the sub-pixel smoothing's shift of the drawn image (S41 R12)
+    // the sub-pixel smoothing's shift of the drawn image (S41 R12), and the keyboard's
     const Vector2 canvas = pointerCanvasSize();
     x = scalePointer((double)x - viewShift.x - viewRect.getX(), canvas.x, viewRect.getWidth());
-    y = scalePointer((double)y - viewShift.y - viewRect.getY(), canvas.y, viewRect.getHeight());
+    y = scalePointer((double)y - drawnViewTop(), canvas.y, viewRect.getHeight());
     
     if (allowEventsOutCanvas || mouseMode == MouseMode::CAPTURED)
         return true;
@@ -5567,7 +5594,7 @@ void Engine::setTextInputArea(const Rect& canvasRect){
     const float scaleX = viewRect.getWidth() / canvasWidth;
     const float scaleY = viewRect.getHeight() / canvasHeight;
     System::instance().setTextInputArea(viewRect.getX() + viewShift.x + canvasRect.getX() * scaleX,
-                                        viewRect.getY() + viewShift.y + canvasRect.getY() * scaleY,
+                                        drawnViewTop() + canvasRect.getY() * scaleY,
                                         canvasRect.getWidth() * scaleX,
                                         canvasRect.getHeight() * scaleY);
 }

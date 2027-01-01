@@ -7,9 +7,11 @@
 #include "System.h"
 #include "input/TextEntry.h"
 
+#include <condition_variable>
 #include <cstddef>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -44,6 +46,9 @@ namespace jasperengine { namespace test {
         bool touchDevice = false;
         float screenDpi = 0.0f;
         bool isTouchDevice() override { return touchDevice; }
+        // a computer with a touch screen
+        bool touchScreen = false;
+        bool hasTouchScreen() override { return touchScreen || touchDevice; }
         // the device's languages (the localisation tests); empty: the base's {"en-US"}
         std::vector<std::string> preferredLocales;
         std::vector<std::string> getPreferredLocales() override {
@@ -71,6 +76,8 @@ namespace jasperengine { namespace test {
         // a window with nothing to draw into (minimized), on any backend: the swapchain reported
         // invalid with its size and formats still set, as VulkanContext and D3D11Context report it
         bool swapchainInvalid = false;
+        // GL: the framebuffer object that is the window, for a test that reads what the window shows
+        uint32_t windowFramebuffer = 0;
         sg_swapchain getSokolSwapchain() override;
 
 #if defined(SOKOL_VULKAN) && defined(JASPER_TEST_HAS_GPU)
@@ -97,6 +104,8 @@ namespace jasperengine { namespace test {
             std::function<std::string()> lua;
             std::function<std::string()> userData;
         };
+        // Any thread may ask for a path meanwhile (a file still loading does, on the I/O threads): both
+        // return once no call of the one before runs, so what it captured may go
         void setPathProvider(PathProvider provider);
         void clearPathProvider();
         bool syncFileSystem() override;           // counts the calls
@@ -166,6 +175,10 @@ namespace jasperengine { namespace test {
         int screenHeight = 360;
         std::string assetPathOverride;
         std::string userDataPathOverride;
+        std::optional<std::string> providedPath(std::function<std::string()> PathProvider::* path);
+        std::mutex pathProviderMutex;
+        std::condition_variable pathProviderIdle;
+        int pathProviderCalls = 0;
         PathProvider pathProvider;
 
         mutable std::mutex logMutex;

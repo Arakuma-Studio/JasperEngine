@@ -89,6 +89,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.defaultFilterPoint = settings.settings().getDefaultFilterMode() == TextureFilterMode::Point;
     game.bitmapTextCacheMiB = settings.settings().getBitmapTextCacheMiB();
     game.uiDefaultFont = settings.settings().getUIDefaultFont();
+    game.uiKeyboardAvoidance = settings.settings().isUIKeyboardAvoidance();
     game.textureStrategy = settings.settings().getTextureStrategy();
     game.canvasScaler = settings.settings().getUIScale();
     const LoadingSettings& loading = settings.settings().getLoadingSettings();
@@ -114,6 +115,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.gamepadCursor = settings.settings().getGamepadCursorSettings();
     game.simulateTouchFromMouse = settings.settings().isSimulateTouchFromMouse();
     game.dragThreshold = settings.settings().getDragThreshold();
+    game.linuxTouch = settings.settings().getLinuxTouch() == LinuxTouch::Touches;
     game.rawMouseDelta = settings.settings().isRawMouseDelta();
     game.fixedTimestep = settings.settings().getFixedTimestep();
     game.maximumDeltaTime = settings.settings().getMaximumDeltaTime();
@@ -133,6 +135,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.transformAwareText = settings.settings().getHtmlUiRenderSettings().transformAwareText;
     game.imageCacheMiB = settings.settings().getHtmlUiRenderSettings().imageCacheMiB;
     game.mobilePbrTier = settings.settings().getMobilePbrTier();
+    game.platformDefaults = settings.settings().getPlatformDefaults();
     game.dynamicBatching = settings.settings().isDynamicBatching();
     game.gpuInstancing = settings.settings().getDrawSubmissionSettings().gpuInstancing;
     game.lightMode = settings.settings().getLightMode();

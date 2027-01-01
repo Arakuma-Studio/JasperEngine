@@ -40,6 +40,14 @@ The full reference is `docs/device-tiers.md`. This page is what an agent needs t
 A simulated platform also brings, with no tier, the quality the project gives it: shadows, Light Mode's
 Automatic, fog and clouds, foliage, terrain layers, Mobile PBR Tier, HTML UI MSAA's Auto and 3D titles.
 
+## Platform Defaults
+
+`quality.platform_defaults` is what a quality setting nobody set is worth: `equal` (new projects: one value on
+every platform, chosen with phones in mind) or `per_platform` (projects from before it: phones and the web get less
+than computers). To make an existing game look the same everywhere, set `equal`: one undo step, and what
+the project set itself stays. A row of `differences` that names a `setting` can be equalized alone: give that key
+the value this computer's key has. Memory limits stay per platform; build_project names the scenes over them.
+
 ## Editing the table
 
 `get_project_settings` / `set_project_settings`, each change one undo step (`undo` scope `project`):

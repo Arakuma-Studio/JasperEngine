@@ -97,6 +97,7 @@
 #include "util/Color.h"
 #include "imgui_internal.h"
 #include "asset/ExcludedFolders.h"
+#include "project/PlatformDefaultValues.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectCook.h"
@@ -1332,13 +1333,11 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_pixelsPerUnit = project->settings().getPixelsPerUnit();
     m_bitmapTextCacheMiB = project->settings().getBitmapTextCacheMiB();
     m_uiDefaultFont = project->settings().getUIDefaultFont();
+    m_uiKeyboardAvoidance = project->settings().isUIKeyboardAvoidanceSet() ? std::optional<bool>(project->settings().isUIKeyboardAvoidance())
+                                                                           : std::nullopt;
     m_uiScale = project->settings().getUIScale();
     m_textureStrategyIndex = findTextureStrategyIndex(project->settings().getTextureStrategy());
     m_vsyncEnabled = project->settings().isVSyncEnabled();
-    for (int i = 0; i < 3; i++) {
-        m_atmosphereQuality[i] = (int)project->settings().getAtmosphereQuality()[i];
-        m_foliageQuality[i] = (int)project->settings().getFoliageQuality()[i];
-    }
     for (int i = 0; i < 3; i++)
         m_foliageDistanceScale[i] = project->settings().getFoliageDistanceScale()[i];
     m_textureSettings = project->settings().getTextureSettings();
@@ -1346,13 +1345,8 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_playerLogging = project->settings().getPlayerLogging();
     m_playerCrash = project->settings().getPlayerCrash();
     m_htmlUiMsaaIndex = findHtmlUiMsaaIndex(project->settings().getHtmlUiMsaaSamples());
-    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
-        m_shadowTiers[platform] = static_cast<int>(project->settings().getShadowTier(platform));
+    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++)
         m_shadowMemoryMiB[platform] = project->settings().getShadowMemoryMiB(platform);
-    }
-    for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
-        m_terrainTiers[platform] = static_cast<int>(project->settings().getTerrainQualityTier(platform));
-    }
     m_shipAllTerrainTiers = project->settings().isShipAllTerrainTiers();
     m_compressTerrainLayers = project->settings().isCompressTerrainLayers();
     m_windowModeIndex = findWindowModeIndex(project->settings().getWindowMode());
@@ -1374,6 +1368,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_simulateTouchFromMouse = project->settings().isSimulateTouchFromMouse();
     m_dragThreshold.reset();
     if (project->settings().isDragThresholdChosen()) m_dragThreshold = project->settings().getDragThreshold();
+    m_linuxTouch = project->settings().getLinuxTouch();
     m_rawMouseDelta = project->settings().isRawMouseDelta();
     m_fixedTimestep = project->settings().getFixedTimestep();
     m_maximumDeltaTime = project->settings().getMaximumDeltaTime();
@@ -1410,7 +1405,6 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_vfxReduceFlashing = project->settings().getVfxReduceFlashing();
     m_runtimeShadersEnabled = project->shaders().isRuntimeShadersEnabled();
     m_dynamicBatching = project->settings().isDynamicBatching();
-    m_mobilePbrTierIndex = findMobilePbrTierIndex(project->settings().getMobilePbrTier());
     m_lightModeIndex = static_cast<int>(project->settings().getLightMode());
 
     const PresentationSettings& presentation = project->settings().getPresentationSettings();
@@ -1526,6 +1520,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_deviceSettings = project->settings().getDeviceSettings();
     m_navigation = project->settings().getNavigationSettings();
     m_titleArt = project->settings().getTitleArtSettings();
+    syncPlatformDefaults();
     m_localization = project->settings().getLocalizationSettings();
     m_dialogue = project->settings().getDialogueSettings();
     m_localizationInput[0] = '\0';
@@ -1623,7 +1618,27 @@ void ProjectSettingsWindow::show() {
         m_globalsEdit.cancel();
 }
 
+void ProjectSettingsWindow::syncPlatformDefaults() {
+    const PlatformDefaultValues values = PlatformDefaultValues::of(*m_project);
+    m_platformDefaults = values.mode;
+    for (int i = 0; i < 3; i++) {
+        m_atmosphereQuality[i] = (int)values.atmosphereQuality[i];
+        m_foliageQuality[i] = (int)values.foliageQuality[i];
+    }
+    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) {
+        m_shadowTiers[platform] = static_cast<int>(values.shadowTiers[platform]);
+    }
+    for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
+        m_terrainTiers[platform] = static_cast<int>(values.terrainQuality[platform]);
+    }
+    m_mobilePbrTierIndex = findMobilePbrTierIndex(values.mobilePbrTier);
+    m_titleArt.realtime3DQuality = values.realtime3DQuality;
+    m_titleArt.effectsQuality = values.titleEffects;
+}
+
 void ProjectSettingsWindow::drawSettings() {
+    // undone, or set by an agent, while the dialog is open: OK must not write the old values back
+    if (m_project->settings().getPlatformDefaults() != m_platformDefaults) syncPlatformDefaults();
     // the Input page's Listen takes Escape: it must not close the dialog in the frame it ends
     const bool listening = m_inputListen.action >= 0;
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -2062,11 +2077,13 @@ void ProjectSettingsWindow::drawPlayerSettings() {
             }
 
             if (settingsui::beginRow("player.async_loading")) {
-                if (projectBeginSettingsRow("Async Loading", loading.asyncLoading != defaults.asyncLoading)) {
-                    loading.asyncLoading = defaults.asyncLoading;
+                // on in new projects; a project without the key has it off
+                if (projectBeginSettingsRow("Async Loading", !loading.asyncLoading)) {
+                    loading.asyncLoading = true;
                 }
                 ImGui::Checkbox("##AsyncLoading", &loading.asyncLoading);
-                endSettingsRow("Exported games load resources on worker threads. The editor always does.");
+                endSettingsRow("Load scenes, models, textures and sounds in the background, in Play and in exported games: objects appear once loaded. "
+                               "Off, the game pauses for each load.");
             }
 
             if (settingsui::beginRow("player.shader_loading_bar")) {
@@ -2717,7 +2734,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
             if (settingsui::beginRow("graphics.html_ui_msaa_samples")) {
                 drawComboSetting("HTML UI MSAA", "##HtmlUiMsaa", htmlUiMsaaNames, htmlUiMsaaCount, m_htmlUiMsaaIndex, findHtmlUiMsaaIndex(ProjectSettings::defaultHtmlUiMsaaSamples),
                     "Multisampling of the HTML/CSS UI documents: smoother rounded corners, thin borders and rotated edges. "
-                    "Auto: 1 sample on phones and the web, 4 on desktop. A scene's Anti-aliasing (MSAA) replaces it for its documents. "
+                    "Auto: 1 sample; with Platform Defaults (Quality) Per Platform, 4 on desktop. A scene's Anti-aliasing (MSAA) replaces it for its documents. "
                     "Devices without MSAA draw them without it.");
             }
             {
@@ -2767,7 +2784,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
 
         if (settingsSection("Rendering")) {
             if (settingsui::beginRow("graphics.mobile_pbr_tier")) {
-                drawComboSetting("Mobile PBR Tier", "##MobilePbrTier", mobilePbrTierNames, 2, m_mobilePbrTierIndex, findMobilePbrTierIndex(ProjectSettings::defaultMobilePbrTier),
+                drawComboSetting("Mobile PBR Tier", "##MobilePbrTier", mobilePbrTierNames, 2, m_mobilePbrTierIndex, findMobilePbrTierIndex(PlatformDefaultValues::defaults(m_project->settings().getPlatformDefaults()).mobilePbrTier),
                     "Android, iOS and HTML5 exports with Reduced leave out iridescence, anisotropy direction maps and clear coat normal maps "
                     "of the built-in Lit's extended lobes (fewer and lighter shader variants). Desktop exports and the editor draw everything.");
             }
@@ -2784,7 +2801,7 @@ void ProjectSettingsWindow::drawGraphicsSettings() {
             if (settingsui::beginRow("particles.world_budget")) {
                 drawIntSetting("World Particle Budget", "##ParticleWorldBudget", m_particleWorldBudget, 0, 0,
                     "The most particles alive at once in a scene, sub-emitter children included: past it, effects of lower priority "
-                    "and smaller on screen emit less. 0 keeps the platform's default (262,144 on desktop, 131,072 on the web, 65,536 on mobile).");
+                    "and smaller on screen emit less. 0 keeps the default: 65,536; with Platform Defaults (Quality) Per Platform 262,144 on desktop and 131,072 on the web.");
             }
 
             // automatic GPU instancing (S55)
@@ -3152,7 +3169,26 @@ void ProjectSettingsWindow::drawQualitySettings() {
                 "macOS Metal exports remain synchronized.");
         }
 
+        // applied at once, one undo step of the project: it moves the values of the rows below
+        if (settingsui::beginRow("quality.platform_defaults")) {
+            static const char* const modes[] = {"Per Platform", "Equal"};
+            const int current = static_cast<int>(m_project->settings().getPlatformDefaults());
+            int selected = current;
+            drawComboSetting("Platform Defaults", "##PlatformDefaults", modes, 2, selected, static_cast<int>(PlatformDefaultsMode::EQUAL),
+                "What a quality setting nobody set is worth. Equal: the same value on every platform, chosen with phones in mind, so the game "
+                "looks on a phone as it does here. It asks more of phones and browsers than Per Platform (three shadow cascades instead of "
+                "two on a phone, every material effect) and less of computers. Per Platform: phones and the web draw less, as in projects from before this setting. "
+                "A value you set yourself stays in both. Memory limits stay per platform: Window > General > Device Preview lists them. No phone was measured: try the game on the weakest one it has to run on.");
+            if (selected != current) {
+                auto* command = new PlatformDefaultsCmd(m_project, static_cast<PlatformDefaultsMode>(selected));
+                command->setNoMerge();
+                m_project->getProjectCommandHistory()->addCommand(command);
+                syncPlatformDefaults();
+            }
+        }
+
         settingsui::platformTabs(m_deviceTierGroup);
+        const PlatformDefaultValues unset = PlatformDefaultValues::defaults(m_project->settings().getPlatformDefaults());
         // the tiers of volumetric fog and clouds (docs/mcp/guide/atmosphere.md)
         static const char* const qualityNames[] = {"Off", "Low", "Medium", "High"};
         static const char* const rows[3] = {"Atmosphere Quality (Desktop)", "Atmosphere Quality (Mobile)", "Atmosphere Quality (Web)"};
@@ -3165,7 +3201,7 @@ void ProjectSettingsWindow::drawQualitySettings() {
         static const char* const keys[3] = {"quality.atmosphere_quality_desktop", "quality.atmosphere_quality_mobile", "quality.atmosphere_quality_web"};
         for (int i = 0; i < 3; i++) {
             if (!settingsui::beginRow(keys[i])) continue;
-            drawComboSetting(rows[i], ids[i], qualityNames, 4, m_atmosphereQuality[i], (int)ProjectSettings::defaultAtmosphereQuality[i], tooltips[i]);
+            drawComboSetting(rows[i], ids[i], qualityNames, 4, m_atmosphereQuality[i], (int)unset.atmosphereQuality[i], tooltips[i]);
         }
 
         // what foliage scales and caps (docs/mcp/guide/terrain.md); never written to a Terrain
@@ -3176,7 +3212,7 @@ void ProjectSettingsWindow::drawQualitySettings() {
         const char* const qualityTooltip = "Detail density and fade scales, caps on visible details, trees and draws, detail shadows and impostor blending, per platform group.";
         for (int i = 0; i < 3; i++) {
             if (!settingsui::beginRow(qualityKeys[i])) continue;
-            drawComboSetting(qualityRows[i], qualityIds[i], foliageNames, 3, m_foliageQuality[i], (int)ProjectSettings::defaultFoliageQuality[i], qualityTooltip);
+            drawComboSetting(qualityRows[i], qualityIds[i], foliageNames, 3, m_foliageQuality[i], (int)unset.foliageQuality[i], qualityTooltip);
         }
         // the scale of every terrain foliage layer's draw distances (Unity's
         // QualitySettings.terrainDetailDistanceFactor; docs/rendering/instancing.md)
@@ -4475,6 +4511,16 @@ void ProjectSettingsWindow::drawInputSettings() {
                     "phone is a fraction of a millimetre. New projects use 1.3 mm. The mouse is not affected.");
             }
 
+            if (settingsui::beginRow("input.linux_touch")) {
+                if (projectBeginSettingsRow("Touch Screens on Linux", m_linuxTouch != LinuxTouch::NotChosen)) m_linuxTouch = LinuxTouch::NotChosen;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                int touch = (int)m_linuxTouch;
+                if (ImGui::Combo("##LinuxTouch", &touch, "Not Chosen (Mouse Click)\0Mouse Click\0Touches\0")) m_linuxTouch = (LinuxTouch)touch;
+                endSettingsRow("What a Linux build gets from a touch screen. Touches: every finger, as on Windows and phones. "
+                    "Mouse Click: the first finger is the mouse, for a game that only listens to the mouse. A project that "
+                    "chose neither keeps the mouse click, and its Linux export says so.");
+            }
+
             if (settingsui::beginRow("input.mouse_delta")) {
                 if (projectBeginSettingsRow("Mouse Delta", !m_rawMouseDelta)) m_rawMouseDelta = true;
                 ImGui::SetNextItemWidth(-helpMarkerWidth());
@@ -4607,7 +4653,7 @@ void ProjectSettingsWindow::drawNavigationSettings() {
                 if (projectBeginSettingsRow("Carve Tiles Per Tick", settings.carveTilesPerTick != defaults.carveTilesPerTick)) {
                     settings.carveTilesPerTick = defaults.carveTilesPerTick;
                 }
-                // 0 is Auto: the platform's count (4 on desktop, 2 on Android, iOS and web)
+                // 0 is Auto: 2, or 4 on desktop with Platform Defaults Per Platform
                 bool automatic = settings.carveTilesPerTick == 0;
                 if (ImGui::Checkbox("Auto##NavCarveAuto", &automatic)) {
                     settings.carveTilesPerTick = automatic ? 0 : settings.effectiveCarveTilesPerTick();
@@ -4761,10 +4807,30 @@ void ProjectSettingsWindow::drawTitleArtSettings() {
                 ImGui::Checkbox("##TitleArtSimulateCharacters", &m_titleArt.simulateExportCharacters);
                 endSettingsRow("In Play, characters outside a Realtime or Glyph Atlas title's Characters set draw as nothing, as in a build.");
             }
+            if (settingsui::beginRow("title_art.effects_quality")) {
+                const TitleArtEffectsQuality unset = PlatformDefaultValues::defaults(m_project->settings().getPlatformDefaults()).titleEffects;
+                if (projectBeginSettingsRow("Effects Quality", m_titleArt.effectsQuality != unset)) m_titleArt.effectsQuality = unset;
+                static const char* const groups[3] = {"desktop", "mobile", "web"};
+                static const char* const labels[3] = {"Desktop", "Mobile", "Web"};
+                PlatformFields row(labels, 3);
+                for (int i = 0; i < 3; i++) {
+                    bool* full = m_titleArt.effectsQuality.find(groups[i]);
+                    row.begin(labels[i]);
+                    if (settingsui::beginCombo((std::string("##TitleArtEffects") + groups[i]).c_str(), *full ? "Full" : "Mobile")) {
+                        if (ImGui::Selectable("Full", *full)) *full = true;
+                        if (ImGui::Selectable("Mobile", !*full)) *full = false;
+                        ImGui::EndCombo();
+                    }
+                    row.end();
+                }
+                endSettingsRow("The effects of Realtime and Glyph Atlas titles: Full, or Mobile, cheaper versions with fewer steps and "
+                               "particles. Full gives finer flames and smoke; it costs a phone's GPU more on each change of a title. Device Tier Low draws Mobile.");
+            }
             // S86 R37: the tier of Realtime 3D titles whose Quality Tier is Auto, per platform
             if (settingsui::beginRow("title_art.realtime_3d_quality")) {
-                if (projectBeginSettingsRow("Realtime 3D Quality", m_titleArt.realtime3DQuality != defaults.realtime3DQuality)) {
-                    m_titleArt.realtime3DQuality = defaults.realtime3DQuality;
+                const TitleArtPlatformTiers unset = PlatformDefaultValues::defaults(m_project->settings().getPlatformDefaults()).realtime3DQuality;
+                if (projectBeginSettingsRow("Realtime 3D Quality", m_titleArt.realtime3DQuality != unset)) {
+                    m_titleArt.realtime3DQuality = unset;
                 }
                 static const char* const platforms[6] = {"windows", "linux", "macos", "ios", "android", "web"};
                 static const char* const labels[6] = {"Windows", "Linux", "macOS", "iOS", "Android", "HTML5"};
@@ -4860,6 +4926,16 @@ void ProjectSettingsWindow::drawUISettings() {
                 endSettingsRow("The font of every Text that names none (TextMesh Pro's Default Font Asset): a Text's own font comes first, "
                     "then the game language's font (Localization), then this, then the engine font. Every open scene follows a change; "
                     "builds ship it. TrueType or OpenType only.");
+            }
+            if (settingsui::beginRow("ui.keyboard_avoidance")) {
+                // (the default is a new project's)
+                if (projectBeginSettingsRow("Keyboard Avoidance", !m_uiKeyboardAvoidance.value_or(false))) m_uiKeyboardAvoidance = true;
+                bool avoid = m_uiKeyboardAvoidance.value_or(false);
+                if (ImGui::Checkbox("##UIKeyboardAvoidance", &avoid)) m_uiKeyboardAvoidance = avoid;
+                endSettingsRow("While the on-screen keyboard of a phone, a tablet or a mobile browser covers the text field being typed in "
+                    "(an Input Field or an HTML UI field), the whole image moves up until the field shows. Layouts do not change. "
+                    "Off, the game places its fields itself: Screen.keyboardArea and Engine.onKeyboardAreaChanged say what is covered. "
+                    "On in new projects; a project from before this setting keeps it off.");
             }
             ImGui::EndTable();
         }
@@ -7884,6 +7960,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setBitmapTextCacheMiB(m_bitmapTextCacheMiB);
     if (m_project->settings().getUIDefaultFont() != m_uiDefaultFont)
         m_project->settings().setUIDefaultFont(m_uiDefaultFont);
+    m_project->settings().setUIKeyboardAvoidance(m_uiKeyboardAvoidance);
     if (m_project->settings().getUIScale() != m_uiScale)
         m_project->settings().setUIScale(m_uiScale);
     m_project->settings().setTextureStrategy(textureStrategyValues[m_textureStrategyIndex]);
@@ -7979,6 +8056,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setInputDeadzone(m_inputDeadzone);
     m_project->settings().setSimulateTouchFromMouse(m_simulateTouchFromMouse);
     m_project->settings().setDragThreshold(m_dragThreshold);
+    m_project->settings().setLinuxTouch(m_linuxTouch);
     // (an older project's file gets the field only when the row changed)
     if (m_project->settings().isRawMouseDelta() != m_rawMouseDelta)
         m_project->getProjectCommandHistory()->addCommand(new MouseDeltaCmd(m_project, m_rawMouseDelta));
@@ -8714,16 +8792,17 @@ void ProjectSettingsWindow::drawTerrainQualitySettings() {
     static const char* const tierNames[] = {"High", "Medium", "Low"};
     static const char* const platformLabels[] = {"macOS", "iOS", "Web", "Android", "Linux", "Windows"};
     static const int platformOrder[] = {5, 4, 0, 2, 3, 1};   // Windows, Linux, macOS, Web, Android, iOS
+    const PlatformDefaultValues unset = PlatformDefaultValues::defaults(m_project->settings().getPlatformDefaults());
     for (int platform : platformOrder) {
         const std::string key = std::string("graphics.terrainQuality.") + ProjectSettings::getShadowTierPlatformName(platform);
         if (!settingsui::beginRow(key.c_str())) continue;
         const std::string label = std::string(platformLabels[platform]) + " Terrain Quality";
         const std::string id = std::string("##TerrainQuality") + platformLabels[platform];
-        drawComboSetting(label.c_str(), id.c_str(), tierNames, 3, m_terrainTiers[platform], 0,
+        drawComboSetting(label.c_str(), id.c_str(), tierNames, 3, m_terrainTiers[platform], static_cast<int>(unset.terrainQuality[platform]),
             "The terrain material's tier on this platform for terrains whose Quality is Auto: how many layers a pixel keeps, and what each reads.");
     }
     if (m_project && !m_project->settings().isTerrainQualityWritten()) {
-        textfit::wrappedDisabled("Recommended for new projects: Desktop High, Web Medium, Android and iOS Low.");
+        textfit::wrappedDisabled("This project has no terrain tiers yet: every platform draws at High. New projects start at Medium everywhere.");
     }
     if (settingsui::beginRow("graphics.ship_all_terrain_tiers")) {
         if (projectBeginSettingsRow("Ship All Terrain Tiers", m_shipAllTerrainTiers)) {
