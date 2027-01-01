@@ -418,6 +418,13 @@ def tiny_png() -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\x00\xff\x80\x00\xff")) + chunk(b"IEND", b"")
 
 
+def red_bmp() -> bytes:
+    """A 2x2 24-bit BMP, all red."""
+    rows = (b"\x00\x00\xff" * 2 + b"\x00\x00") * 2
+    header = struct.pack("<IiiHHIIiiII", 40, 2, 2, 1, 24, 0, len(rows), 2835, 2835, 0, 0)
+    return b"BM" + struct.pack("<IHHI", 14 + len(header) + len(rows), 0, 0, 14 + len(header)) + header + rows
+
+
 def tiny_gltf() -> str:
     """A one-triangle glTF, its buffer inline."""
     import base64
@@ -474,6 +481,26 @@ async def test_web_page_and_favicon(ed: Editor):
     ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
     ed.check_eq((out / "project" / "export-settings" / "favicon.png").read_bytes(), tiny_png())
     await ed.call("set_project_settings", values={"web.favicon": ""})
+
+    # Player > Default Icon is the window's icon and the page's whatever its format (red control: only a file
+    # named .png was; any other was dropped without a word)
+    (ed.project / "web" / "icon.bmp").write_bytes(red_bmp())
+    await ed.call("set_project_settings", values={"player.window_icon": "web/icon.bmp"})
+    job = await source_export(ed, out)
+    ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+    content = out / "project" / "content"
+    ed.check_eq(json.loads((content / "game.json").read_text())["window"].get("icon"), "icon.png")
+    icon = (content / "icon.png").read_bytes()
+    ed.check(icon.startswith(b"\x89PNG") and icon[16:24] == struct.pack(">II", 2, 2), f"the 2x2 image as a PNG: {icon[:24]!r}")
+    ed.check_eq((out / "project" / "export-settings" / "favicon.png").read_bytes(), icon, "the page's icon too")
+    ed.check("W-ICON" not in warning_codes(job), f"no warning: {job['result'].get('warnings')}")
+
+    (ed.project / "web" / "icon.ico").write_bytes(b"\0\0\1\0")
+    await ed.call("set_project_settings", values={"player.window_icon": "web/icon.ico"})
+    job = await source_export(ed, out)
+    ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
+    ed.check_in("W-ICON", warning_codes(job), "an icon the build cannot read is named")
+    await ed.call("set_project_settings", values={"player.window_icon": ""})
 
 
 async def test_export_paths_with_special_characters(ed: Editor):
