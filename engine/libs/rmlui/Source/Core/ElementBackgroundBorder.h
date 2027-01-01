@@ -24,6 +24,8 @@ public:
 	void DirtyBackground();
 	void DirtyBorder();
 	void DirtyOutline();
+	// Fork (FX-MOVED): releases what was made with a render manager, all of it to be made again.
+	void ReleaseRenderResources();
 
 	Geometry* GetClipGeometry(Element* element, BoxArea clip_area);
 	// Fork (S16-F2): the shape GetClipGeometry's geometry covers, relative to the element's border box (kept with the

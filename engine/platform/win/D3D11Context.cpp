@@ -4,12 +4,18 @@
 #include "D3D11Context.h"
 
 #include "WindowWin.h"
+#include "Screen.h"
+#include "manager/SceneManager.h"
 #include "player/StartError.h"
+#include "render/ShaderLoadingBar.h"
 
 #include <d3d11.h>
 #include <dxgi.h>
 
+#include <algorithm>
+#include <cstdint>
 #include <cstdio>
+#include <vector>
 
 using namespace jasperengine;
 
@@ -108,6 +114,25 @@ namespace {
         gHeight = height;
         gValid = true;
         return true;
+    }
+
+    // SceneManager::getShaderLoadingBar over the finished frame, as plain pixels: a shader of the
+    // engine's own would wait behind the ones the bar reports. The window's alone: what a game or a
+    // tool captures is drawn off screen and read before
+    void drawShaderLoadingBar(float share) {
+        const auto [left, top, width, height] = ShaderLoadingBar::place(Screen::getSafeAreaPixels());
+        if (left < 0 || top < 0 || width <= 2 || left + width > gWidth || top + height > gHeight) return;
+
+        // a dark edge, so that it shows on a light background too
+        constexpr uint32_t EDGE = 0xFF202020, TRACK = 0xFF505050, FILL = 0xFFE0E0E0;
+        std::vector<uint32_t> pixels(static_cast<size_t>(width) * height, EDGE);
+        const int filled = 1 + static_cast<int>(share * (width - 2));
+        for (int y = 1; y < height - 1; y++) {
+            for (int x = 1; x < width - 1; x++) pixels[static_cast<size_t>(y) * width + x] = x < filled ? FILL : TRACK;
+        }
+        const D3D11_BOX box = {static_cast<UINT>(left), static_cast<UINT>(top), 0,
+                               static_cast<UINT>(left + width), static_cast<UINT>(top + height), 1};
+        gDeviceContext->UpdateSubresource(gRenderTarget, 0, &box, pixels.data(), static_cast<UINT>(width * 4), 0);
     }
 
     // Alt-Enter would hand fullscreen to DXGI behind the engine's back, and one
@@ -269,6 +294,8 @@ void D3D11Context::beginFrame() {
 
 void D3D11Context::endFrame() {
     if (!gValid) return;
+    const float bar = SceneManager::getShaderLoadingBar();
+    if (bar >= 0.0f) drawShaderLoadingBar(bar);
     // offscreen: nothing to present, but the frame's commands still go to the GPU
     if (!gSwapChain) {
         gDeviceContext->Flush();

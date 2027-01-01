@@ -1044,15 +1044,32 @@ bool editor::Exporter::writeWebFavicon(const fs::path& target) {
         setError("Cannot copy the web favicon: " + error);
         return false;
     }
-    std::error_code ec;
-    fs::path icon = settings->settings().getWindowIcon();
-    if (!icon.empty() && icon.is_relative()) icon = project->getProjectPath() / icon;
-    std::string extension = FileUtils::pathToUtf8(icon.extension());
-    std::transform(extension.begin(), extension.end(), extension.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (!icon.empty() && extension == ".png" && fs::is_regular_file(icon, ec)) return copyOrFail(icon, target);
+    if (const std::string icon = windowIconPng(); !icon.empty()) return writeOrFail(target, icon);
     // a page without one makes the browser ask for /favicon.ico (a 404 in the console), as Unity's
     // template ships its own
     return writeOrFail(target, std::string(reinterpret_cast<const char*>(jasperengine_logo_png), jasperengine_logo_png_len));
+}
+
+std::string editor::Exporter::windowIconPng() const {
+    fs::path icon = settings->settings().getWindowIcon();
+    if (icon.empty()) return std::string();
+    if (icon.is_relative()) icon = project->getProjectPath() / icon;
+    std::string bytes;
+    if (!assetio::readFile(icon, bytes)) return std::string();
+    int width = 0, height = 0, channels = 0;
+    unsigned char* pixels = stbi_load_from_memory(reinterpret_cast<const unsigned char*>(bytes.data()), static_cast<int>(bytes.size()),
+                                                  &width, &height, &channels, 4);
+    if (!pixels) return std::string();
+    std::string png;
+    if (bytes.compare(0, 8, "\x89PNG\r\n\x1a\n") == 0) {
+        png = std::move(bytes);
+    } else {
+        stbi_write_png_to_func([](void* context, void* data, int length) {
+            static_cast<std::string*>(context)->append(static_cast<const char*>(data), static_cast<size_t>(length));
+        }, &png, width, height, 4, pixels, width * 4);
+    }
+    stbi_image_free(pixels);
+    return png;
 }
 
 bool editor::Exporter::removeStale(const fs::path& path) {
@@ -1694,6 +1711,7 @@ void editor::Exporter::runExport() {
     if (!cookModels()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyAssets()) return;
+    warnTexturesOverDeviceLimit();
     if (!writeVisualEffects()) return;
     if (!writeTitleArtRuntime()) return;
     if (!writeAudioImports()) return;
@@ -4282,6 +4300,16 @@ bool editor::Exporter::copyImportedAssets(const fs::path& assetsDst) {
             files[ImportedAssets::reference(record->assetPath, f.key)] = f.exportPath;
         }
     }
+    // the pages that ship as images: the cooked ones are in cookTextures()'s report
+    std::set<std::string> measured;
+    for (const auto& [reference, file] : files.items()) {
+        const std::string path = file.get<std::string>();
+        int width = 0, height = 0, channels = 0;
+        if (!path.ends_with(".png") || !measured.insert(path).second) continue;
+        if (stbi_info((assetsDst / editor::FileUtils::pathFromUtf8(path)).string().c_str(), &width, &height, &channels) &&
+            std::max(width, height) > kCommonTextureLimit)
+            texturesOverDeviceLimit.push_back(reference + " (" + std::to_string(width) + " x " + std::to_string(height) + ")");
+    }
     const nlohmann::json index = {{"format", ImportedAssets::kIndexFormat}, {"version", ImportedAssets::kIndexVersion}, {"files", files}};
     const fs::path target = assetsDst / ImportedAssets::kImportedDir / "index.json";
     io::AtomicWriteOptions options;
@@ -4425,6 +4453,7 @@ bool editor::Exporter::cookTextures() {
     if (!gatherImportedAssets()) return false;
     setProgress("Cooking textures...", 0.33f);
     cookedTextureSources.clear();
+    texturesOverDeviceLimit.clear();
     assetMemory.textures.clear();
     cookedTextureEdges.clear();
 
@@ -4527,6 +4556,16 @@ bool editor::Exporter::cookTextures() {
         if (!line.empty()) Out::info("%s", line.c_str());
     }
     Out::info("Textures: %d cooked, %d from the cache", result.cooked, result.cacheHits);
+    for (const TextureReportRow& row : result.rows) {
+        for (const auto& [family, state] : row.families) {
+            const TextureCookRecord& record = state.record;
+            if (family == TextureFamily::Desktop || state.status != TextureCookStatus::Cooked || std::max(record.width, record.height) <= kCommonTextureLimit)
+                continue;
+            texturesOverDeviceLimit.push_back(row.path + " (" + std::to_string(record.width) + " x " + std::to_string(record.height) +
+                                              (record.levels > 1 ? ")" : ", no mip maps)"));
+            break;
+        }
+    }
     if (std::find(platforms.begin(), platforms.end(), "android") != platforms.end() && !settings->settings().getTextureSettings().androidEtc2Fallback) {
         const std::string text = TextureCookReport::astcOnlyNote(result.rows);
         if (!text.empty()) note(text);
@@ -4553,6 +4592,18 @@ bool editor::Exporter::cookTextures() {
     // T3 R16: the layer sources the array slices replace
     cookedTextureSources.insert(droppedTerrainSources.begin(), droppedTerrainSources.end());
     return true;
+}
+
+void editor::Exporter::warnTexturesOverDeviceLimit() {
+    const std::vector<std::string> platforms = exportPlatformNames();
+    const bool limited = std::any_of(platforms.begin(), platforms.end(), [](const std::string& p) { return p == "android" || p == "ios" || p == "web"; });
+    if (!limited || texturesOverDeviceLimit.empty()) return;
+    constexpr size_t shown = 20;
+    std::string names;
+    for (size_t i = 0; i < texturesOverDeviceLimit.size() && i < shown; i++) names += (i ? ", " : "") + texturesOverDeviceLimit[i];
+    if (texturesOverDeviceLimit.size() > shown) names += " and " + std::to_string(texturesOverDeviceLimit.size() - shown) + " more";
+    warn("W-TEXTURE-SIZE", "Many phones and browsers take textures of " + std::to_string(kCommonTextureLimit) + " at most. There these are drawn "
+                           "smaller, or not at all if they are cooked without mip maps: " + names + ". Lower their Max Size for those platforms.");
 }
 
 bool editor::Exporter::writeLocalization() {
@@ -9620,8 +9671,9 @@ bool editor::Exporter::buildAndSaveShaders() {
         return false;
     }
     if (d3d11Source) {
-        std::lock_guard<std::mutex> lock(progressMutex);
-        result.notes.push_back("D3D11 shaders ship as HLSL source: the game compiles each when first used. Build on Windows to ship bytecode.");
+        warn("W-D3D11-SOURCE", "the Direct3D 11 shaders ship as source (only a Windows computer can compile them): the first start on each "
+             "player's PC compiles them, and what uses them appears as they are ready, after a minute or more in a scene with lights "
+             "and shadows. Later starts load them from the game's cache. Build on Windows to ship them compiled");
     }
 
     return true;

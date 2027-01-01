@@ -1599,6 +1599,8 @@ std::vector<Setting> mcpSettingsTable() {
         }
         add(boolField("player.async_loading", "Load the start scene asynchronously behind the loading scene.",
                       [](Project& p) -> bool& { return p.settings().getLoadingSettings().asyncLoading; }));
+        add(boolField("player.shader_loading_bar", "Windows games on Direct3D 11: a plain progress bar over a scene load that has compiled shaders for 2 s; never over a loading scene.",
+                      [](Project& p) -> bool& { return p.settings().getLoadingSettings().shaderBar; }));
         // ---- threading (Project Settings > Player > Threading)
         {
             struct ThreadCount {
@@ -5511,6 +5513,7 @@ const Placement placements[] = {
     {"player.loading_delay", "Player", "Splash and Loading", "Loading Delay", "splash"},
     {"player.loading_timeout", "Player", "Splash and Loading", "Loading Timeout", "splash"},
     {"player.async_loading", "Player", "Splash and Loading", "Async Loading", "asynchronous"},
+    {"player.shader_loading_bar", "Player", "Splash and Loading", "Shader Loading Bar", "progress compile start windows"},
     {"player.logging.level", "Player", "Logging", "Log Level", "player log"},
     {"player.logging.file", "Player", "Logging", "Log File", "player log"},
     {"player.logging.backtrace", "Player", "Logging", "Capture Backtrace on Errors", "stack trace"},

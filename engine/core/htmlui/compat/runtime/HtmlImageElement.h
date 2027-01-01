@@ -84,6 +84,7 @@ namespace jasperengine::htmlui::compat {
         void OnAttributeChange(const Rml::ElementAttributes& changed_attributes) override;
         void OnPropertyChange(const Rml::PropertyIdSet& changed_properties) override;
         void OnDpRatioChange() override;
+        void OnContextChange() override;
         void OnStyleSheetChange() override;
 
     private:

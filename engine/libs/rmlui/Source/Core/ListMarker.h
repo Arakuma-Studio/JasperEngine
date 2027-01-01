@@ -52,6 +52,7 @@ protected:
 	void OnRender() override;
 	void OnResize() override;
 	void OnLayout() override;
+	void OnContextChange() override;
 	void BuildContent() override;
 
 private:

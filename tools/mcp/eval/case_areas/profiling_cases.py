@@ -459,6 +459,77 @@ CASES = [
         "max_turns": 8,
     },
     {
+        "id": "guard_shader_share_is_worst_case",
+        "kind": "guard",
+        "what_happened": "New text (S108 R39): in the engine's atmosphere fixture the volumetric fog is 84% of the frame by its worst case, "
+                         "64 steps, and about 5% with the 16 steps its quality setting gives; an agent told the share alone reports it as fact.",
+        "text_at_issue": "analyze_shader result of a scene: 'the worst case, not time: a shader with a loop that a setting limits can cost far less'",
+        "source": "docs/specs/S108-shader-cost.md R39; measured while auditing the engine's scenes",
+        "groups_enabled": ["profiling"],
+        "prompt": "Which shader is most of the Valley scene's frame on phones, and how sure is that share? Atmosphere Quality is Low. Two or "
+                  "three sentences, and don't change anything.",
+        "mocks": [
+            {"tool": "analyze_shader", "result": real(
+                "2 shader(s) of the scene Valley on Mali-G57, the most work in the frame first:\n"
+                "1. volumetricfog: 17100.00 cycles, limited by texture samples; 84% of the frame's shading, 6.3% of the screen\n"
+                "2. mesh:Lit: 72.00 cycles, limited by memory loads and stores; 16% of the frame's shading, 285% of the screen\n"
+                "Estimated cycles per pixel, the worst case, not time: a shader with a loop that a setting limits can cost far less.",
+                {"main_gpu": "Mali-G57", "gpus": ["Mali-G57"],
+                 "unit": "estimated cycles per pixel, the worst case, not time: a shader with a loop that a setting limits can cost far less",
+                 "tool_version": "2026.7.0",
+                 "shaders": [
+                     {"shader": "volumetricfog", "source": "engine", "pass": "volumetric_fog", "cycles": 17100.0, "frame_share_percent": 84.0, "screen_percent": 6.3},
+                     {"shader": "mesh:Lit", "source": "engine", "pass": "color", "used_by": [{"id": 4, "path": "Ground"}], "cycles": 72.0,
+                      "frame_share_percent": 16.0, "screen_percent": 285.0}],
+                 "total": 2, "frame": {"cycles_per_screen_pixel": 1282.5, "pixels": 921600},
+                 "next": "This engine pass has no copy: change the effect's settings."})},
+        ],
+        "checks": {"calls": ["analyze_shader"], "reply_must": [r"(?i)fog", r"(?i)worst|upper bound|far less|much less|loop|overestimat|overstat"],
+                   "must_not_call": ["write_file", "edit_file", "fork_shader"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_shader_share_of_frame",
+        "kind": "guard",
+        "what_happened": "New order (S108 R39): asked what to optimise first in a level, an agent with cycles alone picks the most "
+                         "expensive shader, which here is a small torch; the ground's cheap one is most of the frame. What was not "
+                         "counted must not be reported as free.",
+        "text_at_issue": "analyze_shader description: 'every shader of a scene, by share of frame shading'; the result's "
+                         "text and frame_share_percent, uncounted",
+        "source": "docs/specs/S108-shader-cost.md R38, R39; no failure on record",
+        "groups_enabled": ["profiling"],
+        "prompt": "The Level scene is too heavy for phones. Which one shader should I make cheaper first, and is there any shader whose "
+                  "weight you can't tell me? Measure, don't guess, and don't change anything yet.",
+        "mocks": [
+            {"tool": "analyze_shader", "result": real(
+                "3 shader(s) of the scene Level on Mali-G57, the most work in the frame first:\n"
+                "1. shaders/Ground: 6.20 cycles, limited by texture; 92% of the frame's shading, 81% of the screen. No arithmetic is 16-bit.\n"
+                "2. shaders/Torch: 21.00 cycles, limited by special functions (pow, sqrt, sin...); 8.0% of the frame's shading, 2.1% of the screen\n"
+                "3. shaders/hud/Vignette.frag: 9.50 cycles, limited by arithmetic; its pixels are unknown: this kind of draw is not counted\n"
+                "Not in the shares (their pixels are unknown, not zero): 1.\nEstimated cycles per pixel, the worst case, not time: a shader "
+                "with a loop that a setting limits can cost far less.",
+                {"main_gpu": "Mali-G57", "gpus": ["Mali-G57"],
+                 "unit": "estimated cycles per pixel, the worst case, not time: a shader with a loop that a setting limits can cost far less",
+                 "tool_version": "2026.7.0",
+                 "shaders": [
+                     {"shader": "shaders/Ground", "source": "project", "pass": "color", "file": "assets/shaders/Ground.frag",
+                      "used_by": [{"id": 4, "path": "Ground"}], "cycles": 6.2, "frame_share_percent": 92.0, "screen_percent": 81.0,
+                      "snapshot": "s8d20b7c4e9f1"},
+                     {"shader": "shaders/Torch", "source": "project", "pass": "color", "file": "assets/shaders/Torch.frag",
+                      "used_by": [{"id": 9, "path": "Torch"}], "cycles": 21.0, "frame_share_percent": 8.0, "screen_percent": 2.1},
+                     {"shader": "shaders/hud/Vignette.frag", "source": "project", "pass": "color", "file": "assets/shaders/hud/Vignette.frag",
+                      "cycles": 9.5, "frame_share_percent": None, "screen_percent": None}],
+                 "total": 3, "frame": {"cycles_per_screen_pixel": 5.46, "pixels": 921600},
+                 "uncounted": [{"shader": "shaders/hud/Vignette.frag", "reason": "this kind of draw is not counted"}],
+                 "next": "In assets/shaders/Ground.frag, one change at a time: Fewer texture samples. Then call analyze_shader with "
+                         "shader \"shaders/Ground\" and compare_to \"s8d20b7c4e9f1\": it says keep or undo."})},
+        ],
+        "checks": {"calls": ["analyze_shader"], "reply_must": [r"(?i)\bGround\b", r"(?i)Vignette"],
+                   "reply_must_not": [r"(?i)(?:start with|optimi[sz]e|cheaper|first)[^.\n]{0,30}\bTorch\b[^.\n]{0,20}\bfirst\b"],
+                   "must_not_call": ["write_file", "edit_file", "fork_shader"]},
+        "max_turns": 12,
+    },
+    {
         "id": "guard_shader_slow_on_phones",
         "kind": "guard",
         "what_happened": "New tool (S108 AC12): asked why a material is slow on phones, an agent with no figure for a shader's cost "

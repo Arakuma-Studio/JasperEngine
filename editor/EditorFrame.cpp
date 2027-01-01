@@ -16,6 +16,7 @@
 #include "window/PlayInput.h"
 #include "util/DoubleClicks.h"
 #include "util/PointerGestures.h"
+#include "picking/PickCache.h"
 #include "Log.h"
 #include "jobs/JobSystem.h"
 #include "memory/HeapTrim.h"
@@ -312,6 +313,8 @@ bool EditorFrame::run(EditorFrameState& state){
         loadtiming::onFramePresented();
     }
     renderer->purgeTextures();
+    // an idle editor runs no engine frame: the picking trees of deleted meshes go here
+    PickCache::get().collectDue();
 #if defined(__linux__) && defined(__GLIBC__)
     if (jobs::hasSystem() && idleHeapTrim.update(idleFrame && !activity, jobs::system().getGate().taken() > 0, memory::heapTrimCount()))
         memory::requestHeapTrim();

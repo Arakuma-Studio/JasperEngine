@@ -43,7 +43,6 @@ void editor::TerrainMapPersistence::beforeEdit(Project* project, Texture& textur
         return;
     }
     TerrainMapFileWriter::LoadedMap map;
-    map.assetPath = relativePath;
     TextureData& data = texture.getData();
     const unsigned char* pixels = static_cast<const unsigned char*>(data.getData());
     map.width = data.getWidth();

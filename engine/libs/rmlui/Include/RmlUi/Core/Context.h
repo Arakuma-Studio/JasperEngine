@@ -35,6 +35,8 @@ public:
 	/// Destroys a context.
 	virtual ~Context();
 
+	/// A number of its own for every context of the process, from 1 (fork, FX-MOVED): an address may be used again.
+	uint64_t GetSerial() const { return serial; }
 	/// Returns the name of the context.
 	/// @return The context's name.
 	const String& GetName() const;
@@ -357,6 +359,8 @@ protected:
 	void Release() override;
 
 private:
+	uint64_t serial;
+
 	String name;
 	Vector2i dimensions;
 	float density_independent_pixel_ratio = 1.f;

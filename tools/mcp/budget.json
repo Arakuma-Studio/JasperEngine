@@ -50,7 +50,7 @@
         "profiling": {
             "chars": 6950,
             "tools": 9,
-            "spec": "S15, profiler-attribution.md and cortao.md share seven tools, S108 adds analyze_shader and restore_shader (R22: 6800 characters; R48's device and input_script add 192). restore_shader is a tool of its own so that analyze_shader stays read-only. The profiler guard cases, ssao_inspect_game_visibility and the S108 cases use 6942 characters."
+            "spec": "S15, profiler-attribution.md and cortao.md share seven tools, S108 adds analyze_shader and restore_shader (R22: 6800 characters; R48's device and input_script add 192). restore_shader is a tool of its own so that analyze_shader stays read-only. The profiler guard cases, ssao_inspect_game_visibility and the S108 cases use 6947 characters."
         },
         "voxels": {
             "chars": 3500,
