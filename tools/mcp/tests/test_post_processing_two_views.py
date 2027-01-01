@@ -165,8 +165,9 @@ async def test_two_views_keep_their_targets(ed: Editor):
         await ed.call("play", action="stop")
 
 
-async def test_a_hidden_game_view_keeps_no_shadow_maps(ed: Editor):
-    """The Game view's own shadow maps go behind another tab and are back in the first frame it shows."""
+async def test_a_hidden_second_view_keeps_no_shadow_maps(ed: Editor):
+    """A second view's own shadow maps go behind another tab and are back in the first frame it shows:
+    the Game view's while nothing plays, the Scene view's in Play, where Stop ends them too."""
     scene = (await ed.call("create_scene", name="HiddenShadows", type="3d"))["scene"]["id"]
     await ed.call("create_entity", scene=scene, type="camera", name="Main Camera", position=[4, 4, 6], select=False,
                   values={"camera": {"target": [0, 0, 0], "near": 0.3, "far": 50}})
@@ -198,6 +199,19 @@ async def test_a_hidden_game_view_keeps_no_shadow_maps(ed: Editor):
     await until(1, "shown again, it has them again")
     after = await ed.screenshot("game")
     ed.check(before == after, "the same picture, its shadows included")
+
+    await ed.call("play", action="start", scene=scene, wait=True)
+    try:
+        await until(0, "the game's frame is the Engine's own")
+        await ed.call("focus_window", window="scene")
+        await until(1, "in Play the Scene view has maps of its own")
+        await ed.call("focus_window", window="game")
+        await until(0, "behind the Game view's tab it has none")
+        await ed.call("focus_window", window="scene")
+        await until(1, "shown again, it has them again")
+    finally:
+        await ed.call("play", action="stop")
+    await until(0, "after Stop the Scene view draws the Engine's frame")
 
 
 async def test_ssao_mixed_views_keep_classic_targets(ed: Editor):
