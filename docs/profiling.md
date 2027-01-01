@@ -122,8 +122,8 @@ line fills in when the measurement ends and again after you save a fork.
   `run_build` names its phone's GPU, and `run_build` returns it as `gpu {name, core, tier}`; `core` is what
   the compiler calls it, `null` for a GPU that is not a Mali or that it does not measure.
 - **Read the number** as an estimate of the shader alone: the cycles one pixel takes in the busiest
-  part of the GPU. It is not a frame time. Overdraw, memory traffic and the size on screen are not in
-  it, so a cheap shader that covers the screen several times can cost more than an expensive small one.
+  part of the GPU. It is not a frame time, and memory traffic is not in it. A cheap shader that covers
+  the screen several times can cost more than an expensive small one: the window below counts that.
 - **"The longest path is unknown"** means a loop has no constant upper bound: the number is then all of
   the code, and compares only with another number of that kind.
 
@@ -137,8 +137,39 @@ line fills in when the measurement ends and again after you save a fork.
 | more than 32 work registers | the GPU runs fewer threads: fewer values in use at once |
 | little 16-bit arithmetic | `mediump` on colours, kept only if the cycles fall (a desktop GPU does not show the precision a phone loses) |
 
-The same measurement for a script or an agent, by shader, GameObject or whole scene (its shaders, most
-expensive first):
+**Window > Analysis > Shader Cost** lists every shader of the scene, the ones that weigh most first. It
+draws the Game camera's frame once more for itself and counts the pixels each shader shades: what is
+hidden behind something else counts nothing, two overlapping transparent sprites count twice, and a
+full-screen pass counts the whole screen.
+
+| Column | What it says |
+|---|---|
+| Shader, Used By | the shader and what draws with it; double-click a row to select its first GameObject |
+| Screen | the pixels it shades over the screen's; more than 100% is overdraw |
+| Cycles, Limited By, 16-bit, Spill | the cost of one pixel, on the chosen GPU |
+| Share of Frame | screen times cycles, as a part of all the shading counted |
+
+**Scope** is the scene, the whole project (every open scene and the project's own shaders, by cycles
+alone) or one shader by name; **GPU** is remembered for you, not for the project. A row's menu forks
+the shader for every GameObject of the row, opens its files, compares it with an earlier version, or
+copies a prompt for an AI agent. The list measures again when you save a fork; after moving things
+in the scene, press **Refresh**.
+
+**Compare With...**, in the same menu, tells whether a change to one of the project's own shaders was
+worth it. It compares the files as they are now with a version measured before (one is kept each time
+its cost is measured), with the shader it was copied from, or with the last commit: the pictures of the
+view that differs most and their difference x8, the cycles before and after on each GPU, and a verdict.
+**Restore** puts the earlier version back as one undo step.
+
+**unknown** is not zero: HTML UI and a few other draws cannot be counted yet, and the line above the
+table says how many are left out of the total. Shadow and depth passes and vertex work are not in it.
+The cycles are the worst case. A shader with a loop that a setting limits (volumetric fog, clouds, the lights
+of Lit) is measured with the loop's highest count, so it can cost far less than its share says.
+The shaders are the ones the editor draws the scene with: the device tier of a phone can turn effects off
+or choose another Light Mode, and then the phone draws others.
+
+The same measurement for a script or an agent, by shader, GameObject or whole scene (its shaders, the
+largest share of the frame first):
 
 ```sh
 jasperengine-editor call --project <dir> analyze_shader --shader shaders/water
