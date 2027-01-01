@@ -167,6 +167,8 @@
 
 #include "microphone_session_ios.h"
 #include "asset/MissingAssetTracker.h"
+#include "shadercost/ShaderCostBaseline.h"
+#include "shadercost/ShaderCostBudget.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
@@ -1707,7 +1709,7 @@ void editor::Exporter::runExport() {
     }
     if (!loadAndCookAllScenes()) return;
     if (!checkMissingAssets()) return;
-    resolveShaderKeys();
+    if (!resolveShaders()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!planAssetStripping()) return;
     warnAssetNameSpelling();
@@ -2233,7 +2235,7 @@ std::string editor::Exporter::getEffectiveGenerator() const {
 }
 
 bool editor::Exporter::shouldSkipExportSupportFile(const fs::path& relativePath) {
-    return relativePath == "CMakeLists.txt" || relativePath == "ProjectBuild.cmake"
+    return relativePath == "CMakeLists.txt" || relativePath == "ProjectBuild.cmake" || relativePath == shadercost::kBaselineFile
         || relativePath.filename() == "AGENTS.md";
 }
 
@@ -4485,6 +4487,7 @@ bool editor::Exporter::cookTextures() {
     setProgress("Cooking textures...", 0.33f);
     cookedTextureSources.clear();
     texturesOverDeviceLimit.clear();
+    heightMapsOverDeviceLimit.clear();
     assetMemory.textures.clear();
     cookedTextureEdges.clear();
 
@@ -4592,8 +4595,14 @@ bool editor::Exporter::cookTextures() {
             const TextureCookRecord& record = state.record;
             if (family == TextureFamily::Desktop || state.status != TextureCookStatus::Cooked || std::max(record.width, record.height) <= kCommonTextureLimit)
                 continue;
-            texturesOverDeviceLimit.push_back(row.path + " (" + std::to_string(record.width) + " x " + std::to_string(record.height) +
-                                              (record.levels > 1 ? ")" : ", no mip maps)"));
+            const std::string size = row.path + " (" + std::to_string(record.width) + " x " + std::to_string(record.height);
+            // a terrain's heights, with where: such a device draws its ground coarser than it collides
+            const ResolvedTextureSettings& resolved = state.plan.resolved;
+            static const std::string heightMap = "TerrainComponent.heightMap of ";
+            if (resolved.cpuReadable && resolved.cpuReason.starts_with(heightMap))
+                heightMapsOverDeviceLimit.push_back(size + ", in " + resolved.cpuReason.substr(heightMap.size()) + ")");
+            else
+                texturesOverDeviceLimit.push_back(size + (record.levels > 1 || resolved.cpuReadable ? ")" : ", no mip maps)"));
             break;
         }
     }
@@ -4632,13 +4641,21 @@ bool editor::Exporter::cookTextures() {
 void editor::Exporter::warnTexturesOverDeviceLimit() {
     const std::vector<std::string> platforms = exportPlatformNames();
     const bool limited = std::any_of(platforms.begin(), platforms.end(), [](const std::string& p) { return p == "android" || p == "ios" || p == "web"; });
-    if (!limited || texturesOverDeviceLimit.empty()) return;
-    constexpr size_t shown = 20;
-    std::string names;
-    for (size_t i = 0; i < texturesOverDeviceLimit.size() && i < shown; i++) names += (i ? ", " : "") + texturesOverDeviceLimit[i];
-    if (texturesOverDeviceLimit.size() > shown) names += " and " + std::to_string(texturesOverDeviceLimit.size() - shown) + " more";
-    warn("W-TEXTURE-SIZE", "Many phones and browsers take textures of " + std::to_string(kCommonTextureLimit) + " at most. There these are drawn "
-                           "smaller, or not at all if they are cooked without mip maps: " + names + ". Lower their Max Size for those platforms.");
+    if (!limited || (texturesOverDeviceLimit.empty() && heightMapsOverDeviceLimit.empty())) return;
+    const auto listed = [](const std::vector<std::string>& textures) {
+        constexpr size_t shown = 20;
+        std::string names;
+        for (size_t i = 0; i < textures.size() && i < shown; i++) names += (i ? ", " : "") + textures[i];
+        return textures.size() > shown ? names + " and " + std::to_string(textures.size() - shown) + " more" : names;
+    };
+    std::string message = "Many phones and browsers take textures of " + std::to_string(kCommonTextureLimit) + " at most.";
+    if (!texturesOverDeviceLimit.empty())
+        message += " There these are drawn smaller, or not at all if they are cooked without mip maps: " + listed(texturesOverDeviceLimit) +
+                   ". Lower their Max Size for those platforms.";
+    if (!heightMapsOverDeviceLimit.empty())
+        message += " There a Terrain is drawn from a smaller copy of its Height Map and still collides with the whole one: " +
+                   listed(heightMapsOverDeviceLimit) + ". To ship less, lower the map's Max Size for those platforms: ground and collision then both follow the smaller map.";
+    warn("W-TEXTURE-SIZE", message);
 }
 
 bool editor::Exporter::writeLocalization() {
@@ -5151,6 +5168,49 @@ bool editor::Exporter::checkSizeBudgets(bool content, const fs::path& outputDir,
     fs::create_directories(outputDir, ec);
     if (!writeBuildReport(outputDir, method, !content)) return false;
     setError("Size budget: " + failure + (content ? " (the build stopped before the engine was measured)" : ""));
+    return false;
+}
+
+bool editor::Exporter::resolveShaders() {
+    resolveShaderKeys();
+    return checkShaderBudgets();
+}
+
+bool editor::Exporter::checkShaderBudgets() {
+    const shadercost::BudgetAction action = settings->settings().getShaderCostBuildAction();
+    const std::string platform = buildReportPlatform();
+    // a bundle built alone is no whole game: the player that mounts it is checked
+    if (action == shadercost::BudgetAction::Off || (platform != "android" && platform != "web") || (bundleCook && bundleCook->bundleOnly)) return true;
+    shadercost::BudgetRequest request;
+    request.gpus = shadercost::effectiveTargetGpus(settings->settings().getShaderCostGpus());
+    if (!shadercost::hasLimits(request.gpus)) {
+        Out::info("Shader budget skipped: no cycle limit is set (Project Settings > Quality > Shader Cost)");
+        return true;
+    }
+    for (const uint32_t id : shadercost::buildScenes(project))
+        if (shipsScene(id)) request.scenes.push_back(id);
+    const float reached = getProgress().overallProgress / progressScale;
+    request.progress = [this, reached](const std::string& step) {
+        setProgress(step + "...", reached);
+        return !isCancelled();
+    };
+    const shadercost::BudgetReport report = shadercost::runBudgets(project, request);
+    if (isCancelled() || report.cancelled) {
+        setError("Build cancelled");
+        return false;
+    }
+    std::string failure;
+    for (const shadercost::BudgetFinding& finding : shadercost::budgetFindings(report)) {
+        const bool passed = finding.kind == shadercost::BudgetFinding::Kind::Within || finding.kind == shadercost::BudgetFinding::Kind::Incomplete;
+        if (passed) {
+            Out::info("Shader budget: %s", finding.text.c_str());
+            continue;
+        }
+        warn("W-SHADER-BUDGET", finding.text);
+        if (failure.empty()) failure = finding.text;
+    }
+    if (failure.empty() || action != shadercost::BudgetAction::Fail) return true;
+    setError("Shader budget: " + failure);
     return false;
 }
 
@@ -9615,7 +9675,7 @@ bool editor::Exporter::buildAndSaveShaders() {
                     d3d11Source = true;
                 }
 
-                std::string basename = shaderStr + "_" + fmtStr;
+                std::string basename = ShaderPool::getShaderFileStr(shaderStr) + "_" + fmtStr;
                 std::string err;
 
                 // Persist with the storage key (customId stripped): the runtime assigns

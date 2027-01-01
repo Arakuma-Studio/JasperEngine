@@ -489,6 +489,11 @@ namespace jasperengine{
 		float padding[3];
 	} vs_points_params_t;
 
+	// u_vs_pointQuadParams (includes/point_quad.glsl)
+	typedef struct vs_point_quad_params_t {
+		Vector4 viewport;              // xy = the pass's viewport in pixels
+	} vs_point_quad_params_t;
+
 	// u_vs_linesParams of a ribbon: a thick line or a trail (includes/lines_vs.glsl, LINE_RIBBON)
 	typedef struct vs_lines_ribbon_params_t {
 		Matrix4 mvpMatrix;
@@ -3392,7 +3397,6 @@ namespace jasperengine{
 			terraincore::RowRange rows;
 			int nextRow = 0;
 			uint64_t revision = 0;
-			jobs::Task<void> task;
 		};
 		struct TerrainMacroNormalMap{
 			TextureRender render;

@@ -8,6 +8,8 @@
 
 #include "TerrainGpuFixture.h"
 #include "TestPaths.h"
+#include "BackgroundSlots.h"
+#include "support/JobsTestUtil.h"
 
 #include "SceneSettings.h"
 #include "LogCapture.h"
@@ -121,6 +123,46 @@ namespace {
         int maxFetches(){
             const std::vector<int> counts = readCounts(terraincore::TerrainDebugView::FETCH_COST);
             return *std::max_element(counts.begin(), counts.end());
+        }
+
+        // Switches the macro normal on with its bake left in the Background queue: `slot` holds it there
+        // until release(). The bake before it has the variant and the maps loaded, so nothing else waits
+        void startHeldMacroNormal(std::unique_ptr<OnlyBackgroundSlot>& slot){
+            makeTerrain(20.0f, rollingHills);
+            // (a terrain without a layer draws its base material alone, with no macro normal)
+            addPbrLayer(0, "grass", 180, 180, 180);
+            setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+            frameWidth = 64;
+            frameHeight = 36;
+            Scene* current = &scene;
+            const Entity entity = terrain->getEntity();
+            const auto baked = [current, entity](){
+                return current->getSystem<RenderSystem>()->isTerrainMacroNormalReady(entity);
+            };
+            terrain->setMacroNormal(true);
+            ASSERT_TRUE(render(0));
+            ASSERT_TRUE(GpuEnvironment::runFrames(baked, 600));
+            terrain->setMacroNormal(false);
+            ASSERT_TRUE(render());
+            ASSERT_FALSE(baked());
+
+            const auto queued = [](){
+                return jobs::system().stats().lanes[static_cast<size_t>(jobs::Lane::Background)].queued;
+            };
+            slot = std::make_unique<OnlyBackgroundSlot>(testsupport::hangGuardSeconds());
+            ASSERT_TRUE(slot->held());
+            ASSERT_EQ(queued(), 0u);
+            terrain->setMacroNormal(true);
+            ASSERT_TRUE(render());
+            ASSERT_EQ(queued(), 1u) << "the bake waits for the slot";
+            ASSERT_FALSE(baked());
+        }
+
+        // The held bake runs, and has ended
+        static void runHeldJob(OnlyBackgroundSlot& slot){
+            slot.release();
+            testsupport::SingleBackgroundSlot background;
+            ASSERT_TRUE(background.drain());
         }
 
         void setTier(terraincore::TerrainQuality tier){
@@ -631,6 +673,32 @@ TEST_F(TerrainMaterialsGpu, MacroNormal){
     ASSERT_TRUE(render());
     EXPECT_TRUE(scene.getSystem<RenderSystem>()->isTerrainMacroNormalReady(entity));
     expectFrameGolden("terrain_macro_normal");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// a bake still queued (or running) when its map goes holds what it reads and writes: the map's end
+// waits for nothing, and the late result is dropped. ASan reports the job's freed work without that
+TEST_F(TerrainMaterialsGpu, MacroNormalSwitchedOffBeforeItsBakeRuns){
+    JASPER_REQUIRE_GPU();
+    std::unique_ptr<OnlyBackgroundSlot> slot;
+    ASSERT_NO_FATAL_FAILURE(startHeldMacroNormal(slot));
+    terrain->setMacroNormal(false);
+    ASSERT_TRUE(render());
+    ASSERT_NO_FATAL_FAILURE(runHeldJob(*slot));
+    GpuEnvironment::drawFrames(2);
+    EXPECT_FALSE(scene.getSystem<RenderSystem>()->isTerrainMacroNormalReady(terrain->getEntity())) << "the dropped bake landed";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(TerrainMaterialsGpu, TerrainAndSceneGoBeforeTheMacroNormalBakeRuns){
+    JASPER_REQUIRE_GPU();
+    std::unique_ptr<OnlyBackgroundSlot> slot;
+    ASSERT_NO_FATAL_FAILURE(startHeldMacroNormal(slot));
+    terrain.reset();
+    GpuEnvironment::drawFrames(2);
+    Engine::removeScene(&scene);
+    scene.destroy();
+    ASSERT_NO_FATAL_FAILURE(runHeldJob(*slot));
     EXPECT_NO_ENGINE_ERRORS();
 }
 

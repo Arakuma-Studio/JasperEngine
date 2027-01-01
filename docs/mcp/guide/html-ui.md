@@ -1748,7 +1748,7 @@ prefers a TTF/OTF source when one is supplied and imports WOFF/WOFF2 sources oth
 - Built in: Roboto and Noto Sans Arabic; every generic family maps to them.
 - Project fonts: `@font-face` with TTF/OTF/WOFF/WOFF2 files, relative to the stylesheet; `font-weight` and
   `font-style` pick the face. A weight or style without a face is synthesized (bold strokes
-  `max(1, size / 24)` px wider, italic slanted 12 degrees); load the real face when the design
+  1/24 to 1/32 of the size wider, italic slanted 12 degrees); load the real face when the design
   depends on it.
 
 ```css

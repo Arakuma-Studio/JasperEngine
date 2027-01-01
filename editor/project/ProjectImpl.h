@@ -273,6 +273,7 @@ namespace jasperengine::editor{
         std::vector<SizeBudgetRow> sizeBudgets;
         bool sizeBudgetFail = false;
         std::vector<shadercost::TargetGpu> shaderCostGpus;    // empty: the defaults
+        shadercost::BudgetAction shaderCostBuildAction = shadercost::BudgetAction::Off;
         AssetStrippingSettings assetStripping;
         // Project Settings > Preset Manager (scene-check-presets-build-content R10)
         std::vector<DefaultPreset> presetManager;
