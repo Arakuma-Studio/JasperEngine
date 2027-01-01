@@ -132,6 +132,7 @@ bool RenderSystem::prepareVoxelDetailArray(Entity owner, TextureRender*& bound) 
 
     terraincore::DetailBuildOptions options;
     options.maxSize = maxArraySize(tier);
+    options.formats = SystemRender::getTextureFormatSupport();
 
     bool wait = !Texture::BudgetedUploads::active() || jobs::system().isSingleThreaded();
     auto found = voxelDetailArrays.find(owner);

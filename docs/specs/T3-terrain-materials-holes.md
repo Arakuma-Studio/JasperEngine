@@ -268,8 +268,10 @@ layers stay raw there, TF:577-579). Each costs nothing when off.
   - The array is read and decoded on a Background job (`DetailArrayLoad`), with Async Loading off as well. The terrain is
     not drawn until it is uploaded and counts as not loaded, for the loading scene, a screenshot and a recording too;
     its heights and its collision are there from the first frame. At a scene's start, objects that are not on screen yet
-    wait with its first terrains, so none shows without its ground. A terrain on screen whose layers change, an explicit
-    `load()`, and a web build without threads make the array in the call.
+    wait with its first terrains, so none shows without its ground. Without a loading scene the game runs until its
+    terrain shows; a loading scene (Project Settings > Loading) covers that. A terrain on screen whose layers change, an
+    explicit `load()`, and a web build without threads make the array in the call. A Terrain World has one array for all
+    its tiles: none waits for it when it streams in.
   - The editor stays on the raw path, except the Game view when it simulates a family (S14's provider).
   - Runtime array shrink for Low skips the top levels of the cooked or raw chain, and changing tier rebuilds the array on
     a Background job with the old one drawing meanwhile.

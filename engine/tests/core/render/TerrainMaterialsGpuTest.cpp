@@ -885,6 +885,45 @@ TEST_F(TerrainMaterialsGpu, ATerrainGoesWhileItsLayersLoad){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// the whole scene, its systems and components freed: the job has its own copy of what it reads
+TEST_F(TerrainMaterialsGpu, ASceneGoesWhileItsLayersLoad){
+    JASPER_REQUIRE_GPU();
+    Engine::removeScene(&scene);
+    auto level = std::make_unique<Scene>();
+    auto view = std::make_unique<Camera>(level.get());
+    view->setPosition(0.0f, 42.0f, 72.0f);
+    view->setTarget(0.0f, 2.0f, 4.0f);
+    view->activate();
+    auto ground = std::make_unique<Terrain>(level.get());
+    ground->setSize(TERRAIN_SIZE);
+    ground->setMaxHeight(1.0f);
+    ground->setHeightMap(writeMap("flat", [](int, int){ return TerrainGpuColor{128, 128, 128, 255}; }));
+    ground->setBlendMap(writeMap("weights", [](int, int){ return TerrainGpuColor{255, 0, 0, 255}; }));
+    ground->setTextureLayer(0, writeColorMap("lostgrass", 90, 150, 60));
+    ground->setTextureLayer(1, writeColorMap("lostrock", 140, 130, 120));
+    Engine::setScene(level.get());
+    GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+    {
+        HeldLayers held("lostgrass");
+        const bool reached = GpuEnvironment::runFrames([&](){ return held.reached(); }, 600);
+        EXPECT_TRUE(reached);
+        EXPECT_FALSE(level->getComponent<MeshComponent>(ground->getEntity()).loaded);
+        Engine::removeScene(level.get());
+        ground.reset();
+        view.reset();
+        level.reset();
+        Engine::setScene(&scene);
+        GpuEnvironment::drawFrames(2);
+        if (reached){
+            EXPECT_EQ(TextureDataPool::getLoadingCount(), 1u) << "the job was over before the scene was gone";
+        }
+        held.release();
+        EXPECT_TRUE(GpuEnvironment::runFrames([](){ return TextureDataPool::getLoadingCount() == 0; }, 1000000));
+    }
+    GpuEnvironment::drawFrames(2);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 namespace {
 
     // Every variant T3 makes, one test each, drawn on a small frame: each layer set (none, nine colour, nine

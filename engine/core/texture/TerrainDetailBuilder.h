@@ -63,6 +63,9 @@ namespace jasperengine::terraincore {
     struct DetailBuildOptions {
         bool mipmapped = true;
         int maxSize = MAX_TERRAIN_DETAIL_SIZE;
+        // what the device samples, for the cooked slices. The render thread reads it
+        // (SystemRender::getTextureFormatSupport): a job has no right to the device's features
+        TextureFormatSupport formats;
     };
 
     // The array's raw form: RGBA8. A PBR layer's colour slice keeps its RGB and their mips as a colour's
@@ -92,7 +95,7 @@ namespace jasperengine::terraincore {
     // R16: the player's cooked array: every slice in the active family's index, loaded and concatenated,
     // skipping the top levels past maxSize. False when any slice is not cooked: the raw path builds it.
     // A device that lacks the format decodes every slice on the CPU, ending at RGBA8.
-    JASPERENGINE_API bool loadCookedDetailArray(const DetailPlan& plan, int maxSize, DetailPixels& out);
+    JASPERENGINE_API bool loadCookedDetailArray(const DetailPlan& plan, const DetailBuildOptions& options, DetailPixels& out);
 
     // The cooked array, or else the raw one; false when no source could be read
     JASPERENGINE_API bool makeDetailArray(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan, const DetailBuildOptions& options,

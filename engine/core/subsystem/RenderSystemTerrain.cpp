@@ -231,6 +231,7 @@ bool RenderSystem::prepareTerrainDetailArray(Entity entity, const TerrainCompone
     options.mipmapped = minFilter == TextureFilter::LINEAR_MIPMAP_LINEAR || minFilter == TextureFilter::LINEAR_MIPMAP_NEAREST ||
                         minFilter == TextureFilter::NEAREST_MIPMAP_LINEAR || minFilter == TextureFilter::NEAREST_MIPMAP_NEAREST;
     options.maxSize = maxSize;
+    options.formats = SystemRender::getTextureFormatSupport();
     const std::span<const TerrainSurfaceLayer> layers(terrainComponent.surfaceLayers.data(), layerCount);
 
     const MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);

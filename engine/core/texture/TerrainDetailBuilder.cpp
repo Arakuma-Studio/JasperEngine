@@ -7,7 +7,6 @@
 #include "io/Data.h"
 #include "jobs/JobSystem.h"
 #include "pool/TextureDataPool.h"
-#include "render/SystemRender.h"
 #include "texture/CookedTextures.h"
 #include "texture/MipChain.h"
 #include "texture/TextureData.h"
@@ -389,9 +388,8 @@ bool concatenateCookedSlices(const std::vector<CookedSlice>& slices, int skipLev
     return true;
 }
 
-bool loadCookedDetailArray(const DetailPlan& plan, int maxSize, DetailPixels& out) {
+bool loadCookedDetailArray(const DetailPlan& plan, const DetailBuildOptions& options, DetailPixels& out) {
     std::vector<CookedSlice> slices(plan.sliceKeys.size());
-    const TextureFormatSupport support = SystemRender::getTextureFormatSupport();
     for (size_t s = 0; s < plan.sliceKeys.size(); s++) {
         // an absent colour (a layer with no map) has no cook: the array stays on the raw path
         CookedTextureEntry entry;
@@ -406,10 +404,10 @@ bool loadCookedDetailArray(const DetailPlan& plan, int maxSize, DetailPixels& ou
         // R16: runtime shrink skips the top levels of the chain; a device without the format decodes or
         // transcodes every slice alike (S14's fallback), so all still share one format
         uint32_t firstLevel = 0;
-        while ((std::max(entry.width, entry.height) >> firstLevel) > maxSize && static_cast<int>(firstLevel) + 1 < entry.levels) firstLevel++;
+        while ((std::max(entry.width, entry.height) >> firstLevel) > options.maxSize && static_cast<int>(firstLevel) + 1 < entry.levels) firstLevel++;
         TextureData data;
         std::string error;
-        if (!data.loadKtx2(bytes.data(), static_cast<unsigned int>(bytes.size()), firstLevel, &support, false, &error)) {
+        if (!data.loadKtx2(bytes.data(), static_cast<unsigned int>(bytes.size()), firstLevel, &options.formats, false, &error)) {
             Log::error("Terrain detail slice %s: %s", entry.file.c_str(), error.c_str());
             return false;
         }
@@ -431,7 +429,7 @@ bool loadCookedDetailArray(const DetailPlan& plan, int maxSize, DetailPixels& ou
 }
 
 bool makeDetailArray(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan, const DetailBuildOptions& options, DetailPixels& out) {
-    return loadCookedDetailArray(plan, options.maxSize, out) || buildDetailPixels(layers, plan, options, out);
+    return loadCookedDetailArray(plan, options, out) || buildDetailPixels(layers, plan, options, out);
 }
 
 struct DetailArrayLoad::Work {
