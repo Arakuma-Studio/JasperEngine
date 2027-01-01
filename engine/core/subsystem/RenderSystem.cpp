@@ -26633,6 +26633,19 @@ void RenderSystem::releaseView(uint32_t viewId){
     secondaryViews.erase(it);
 }
 
+void RenderSystem::releaseViewShadows(uint32_t viewId){
+    auto it = secondaryViews.find(viewId);
+    if (it == secondaryViews.end())
+        return;
+    auto release = [](CameraShadows& shadows){
+        if (shadows.ownProjective.isCreated() || shadows.ownPoint.isCreated())
+            shadows.release();
+    };
+    release(it->second->shadows);
+    for (auto& mirror : it->second->mirrors)
+        release(mirror.second->shadows);
+}
+
 // A removed component takes its per-view data along; a removed Transform ends the
 // entity's overlay mark, since destroyed entities reach every system that way.
 void RenderSystem::forgetEntityInViews(Entity entity, ComponentId componentId){
