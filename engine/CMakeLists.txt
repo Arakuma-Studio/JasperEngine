@@ -2070,6 +2070,7 @@ set(JASPERENGINE_SRCS
     core/render/ObjectRender.cpp
     core/render/RenderCost.cpp
     core/render/ShaderBinaryCache.cpp
+    core/render/ShaderStageCompiler.cpp
     core/render/ShaderRender.cpp
     core/render/SSRProbeSlots.cpp
     core/render/SystemRender.cpp

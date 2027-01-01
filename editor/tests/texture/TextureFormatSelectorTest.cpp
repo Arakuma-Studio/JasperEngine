@@ -296,4 +296,20 @@ TEST(TextureFormatSelector, LabelsNameTheEncoding){
     EXPECT_EQ(choice.label(), "ASTC 6x6 + Zstd");
 }
 
+// Many phones and browsers take 4096 at most: a larger cook for them says so, a desktop one does not
+TEST(TextureFormatSelector, ATextureLargerThanPhonesTakeIsAWarning){
+    auto warningOf = [](TextureFamily family, int width, bool mipmaps){
+        TextureFormatInputs in = selectorInputs(family, TextureImportType::Default, false, false, TextureCookQuality::Normal, width, 64);
+        in.settings.mipmaps = mipmaps;
+        const TextureFormatChoice choice = TextureFormatSelector::select(in);
+        return choice.warnings.empty() ? std::string() : choice.warnings.back();
+    };
+    for (TextureFamily family : {TextureFamily::Mobile, TextureFamily::AndroidEtc2, TextureFamily::Web}){
+        EXPECT_NE(warningOf(family, 8192, true).find("8192x64 is larger than many"), std::string::npos) << textureFamilyName(family);
+        EXPECT_NE(warningOf(family, 8192, false).find("do not draw it"), std::string::npos) << textureFamilyName(family);
+        EXPECT_EQ(warningOf(family, 4096, true), "") << textureFamilyName(family);
+    }
+    EXPECT_EQ(warningOf(TextureFamily::Desktop, 8192, true), "");
+}
+
 }  // namespace TextureFormatSelectorTest_cpp

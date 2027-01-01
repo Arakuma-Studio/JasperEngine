@@ -7172,7 +7172,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      under their existing keys; an older cache draws the same at twice the cost.
     // v85: a terrain's vertex, depth and G-buffer programs read its heights unfiltered where the device cannot
     //      filter them (heightRead in u_vs_terrainParams), under their existing keys.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v85";
+    // v87: the atmosphere's RGBA8 targets hold a square root and are dithered (atmospherePack,
+    //      heightFogSlice), under the existing keys of the passes that write and read them.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v87";
 }
 
 void editor::App::pushTabNotificationStyle(){
