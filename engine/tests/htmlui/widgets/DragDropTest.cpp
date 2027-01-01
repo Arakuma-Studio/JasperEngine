@@ -285,28 +285,37 @@ TEST_F(TestScriptEvents, DataTransferAndViewsGoOnWithoutTheElementAListenerRemov
     };
     const UIRect box = document->getElementById("slots").getBoundingClientRect();
     const Rml::Vector2f overEdge(box.x + 50.0f, box.y + box.height - 4.0f);
-    const struct { const char* name; const char* event; std::function<void()> use; } cases[] = {
-        {"auto-scroll", "scroll", [&]{ startDrag(); move(overEdge); frame(); frame(); }},
-        {"dragenter", "dragenter", [&]{ startDrag(); move(overEdge); frame(); }},
-        {"dragover", "dragover", [&]{ startDrag(); move(overEdge); frame(); }},
-        {"scrollToIndex", "scroll", [&]{ document->getElementById("slots").getItemsView().scrollToIndex(60, "start"); }},
-        {"activeIndex", "scroll", [&]{ document->getElementById("slots").getItemsView().setActiveIndex(60); }},
+    const struct { const char* name; const char* event; const char* at; const char* removed; std::function<void()> use; } cases[] = {
+        // (at the corner: on both axes)
+        {"auto-scroll", "scroll", "pane", "pane", [&]{
+            const UIRect pane = document->getElementById("pane").getBoundingClientRect();
+            startDrag();
+            move({pane.x + pane.width - 20.0f, pane.y + pane.height - 20.0f});
+            frame();
+            frame();
+        }},
+        {"dragleave", "dragleave", "bag", "slots", [&]{ startDrag(); move(centerOf("bag")); frame(); move(overEdge); frame(); }},
+        {"dragover", "dragover", "slots", "slots", [&]{ startDrag(); move(overEdge); frame(); }},
+        {"scrollToIndex", "scroll", "slots", "slots", [&]{ document->getElementById("slots").getItemsView().scrollToIndex(60, "start"); }},
+        {"activeIndex", "scroll", "slots", "slots", [&]{ document->getElementById("slots").getItemsView().setActiveIndex(60); }},
     };
     for (const auto& test : cases){
         SCOPED_TRACE(test.name);
         HtmlUIClock::setFixedTime(now);
         ASSERT_TRUE(document->load("s17/drag.html"));
+        document->getElementById("nope").setInnerHTML("<div id='pane' style='width: 100px; height: 60px; overflow: auto;'>"
+                                                      "<div style='width: 500px; height: 500px;'></div></div>");
         update();
         update();
-        UIElement view = document->getElementById("slots");
+        UIElement removed = document->getElementById(test.removed);
         int calls = 0;
-        view.addEventListener(test.event, [&](UIEvent&){
+        document->getElementById(test.at).addEventListener(test.event, [&](UIEvent&){
             calls++;
-            view.getParentElement().setInnerHTML("");
+            removed.getParentElement().setInnerHTML("");
         });
         test.use();
         EXPECT_EQ(calls, 1);
-        EXPECT_FALSE(view.isValid());
+        EXPECT_FALSE(removed.isValid());
         frame();
         context()->ProcessMouseButtonUp(0, 0);
         frame();
