@@ -56,6 +56,7 @@ void Organisation::open(const fs::path& path) {
         if (!parse(text, &error)) {
             Out::warning("%s could not be read (%s): bookmarks, saved searches and recent searches start empty.",
                          file().generic_string().c_str(), error.c_str());
+            userfiles::setAsideOnWrite(file(), error);
         }
     }
     revision++;

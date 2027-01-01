@@ -13,6 +13,7 @@
 #include "util/FileUtils.h"
 #include "util/SystemFonts.h"
 #include "util/SafeWrite.h"
+#include "util/UserFiles.h"
 #include "Engine.h"
 #include "device/DeviceTypes.h"
 #include "subsystem/UIDocumentSystem.h"
@@ -24,7 +25,6 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdlib>
-#include <ctime>
 
 #ifndef _WIN32
 #include <fcntl.h>
@@ -90,33 +90,10 @@ std::filesystem::path lockFileFor(const std::filesystem::path& settingsFile) {
     return lock;
 }
 
-// An unreadable settings file is set aside, never written over: <file>.corrupt-<YYYYmmdd-HHMMSS>
-void setAsideCorrupt(const std::filesystem::path& file, const std::string& reason) {
-    const std::time_t now = std::time(nullptr);
-    std::tm local{};
-#if defined(_WIN32)
-    localtime_s(&local, &now);
-#else
-    localtime_r(&now, &local);
-#endif
-    char stamp[32];
-    std::strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &local);
-    std::filesystem::path aside = file;
-    aside += std::string(".corrupt-") + stamp;
-    std::error_code ec;
-    if (io::renameWithRetry(file, aside, ec)) {
-        Out::warning("Editor settings \"%s\" could not be read (%s); set aside as \"%s\", starting from defaults.",
-                     file.string().c_str(), reason.c_str(), aside.string().c_str());
-    } else {
-        Out::warning("Editor settings \"%s\" could not be read (%s) nor set aside: %s",
-                     file.string().c_str(), reason.c_str(), ec.message().c_str());
-    }
-}
-
-// The file's settings, null when absent; a file that does not parse is set aside
+// The file's settings, null when absent or unreadable; a file that does not parse is set aside
 YAML::Node readSettingsFile(const std::filesystem::path& file) {
     std::string bytes;
-    if (!DocumentFiles::readBytes(file, bytes)) {
+    if (!userfiles::read(file, bytes)) {
         return YAML::Node();
     }
     try {
@@ -124,9 +101,9 @@ YAML::Node readSettingsFile(const std::filesystem::path& file) {
         if (node.IsNull() || node.IsMap()) {
             return node;
         }
-        setAsideCorrupt(file, "not a map");
+        userfiles::setAside(file, "not a map");
     } catch (const YAML::Exception& e) {
-        setAsideCorrupt(file, e.what());
+        userfiles::setAside(file, e.what());
     }
     return YAML::Node();
 }
@@ -1089,6 +1066,10 @@ bool AppSettings::writeMerged() {
         Out::warning("Editor settings lock: %s", lock.failureReason().c_str());
     }
     YAML::Node current = readSettingsFile(configFilePath);
+    if (std::string error; !userfiles::setAsideUnreadable(configFilePath, &error)) {
+        Out::error("Couldn't save the editor settings: %s", error.c_str());
+        return false;
+    }
     YAML::Node merged = current.IsMap() ? current : YAML::Node(YAML::NodeType::Map);
 
     auto sameText = [](const YAML::Node& a, const YAML::Node& b) {

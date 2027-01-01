@@ -216,14 +216,14 @@ void LayoutManager::beforeFrame() {
         if (!projectPath.empty()) {
             const fs::path file = workingLayoutFile();
             std::string text;
-            std::error_code ec;
-            if (fs::exists(file, ec) && userfiles::read(file, text)) {
+            if (userfiles::read(file, text)) {
                 LayoutPreset working;
                 std::string why;
                 if (LayoutPresets::parse(text, working, &why)) {
                     schedule(working, working.activePreset);
                 } else {
                     Out::warning("Layout: %s could not be read (%s); the Default layout is used.", file.generic_string().c_str(), why.c_str());
+                    userfiles::setAsideOnWrite(file, why);
                     scheduleBuiltin(LayoutPresets::DEFAULT_NAME);
                 }
             } else {
