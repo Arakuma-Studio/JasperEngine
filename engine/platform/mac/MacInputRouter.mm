@@ -3,7 +3,7 @@
 
 #include "MacInputRouter.h"
 #include "KeyCodesMac.h"
-#include "WindowMac.h"
+#include "MacPointer.h"
 
 #include "Engine.h"
 #include "Input.h"
@@ -162,13 +162,18 @@ namespace {
     Engine::systemMouseUp(button, point.x, point.y, macKeyModifiers([event modifierFlags]));
 }
 
+// MouseMode.CONFINED, while the game has the focus
+- (void)confinePointer {
+    NSView* view = _view;
+    if (Engine::getMouseMode() == MouseMode::CONFINED && [NSApp isActive] && [[view window] isKeyWindow])
+        confinePointerToView(view);
+}
+
 - (void)mouseMoved:(NSEvent*)event {
     Input::setPenPressure(macPenPressure(event));
     const CGPoint point = [self trackedMousePointOf:event];
     Engine::systemMouseMove(point.x, point.y, macKeyModifiers([event modifierFlags]));
-    // macOS confines no pointer: one that left the view is put back at its edge, while the game has the focus
-    if (Engine::getMouseMode() == MouseMode::CONFINED && [NSApp isActive] && [[_view window] isKeyWindow])
-        WindowMac::confinePointerToWindow();
+    [self confinePointer];
 }
 
 - (void)tabletEvent:(NSEvent*)event {
@@ -197,6 +202,7 @@ namespace {
 - (void)mouseExited:(NSEvent*)event {
     (void)event;
     Engine::systemMouseLeave();
+    [self confinePointer];
 }
 
 // Keys the input manager reports as editing commands instead of characters. The
