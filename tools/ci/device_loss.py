@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MIT
 """A Direct3D 11 game whose graphics device goes while it runs, as in a driver restart: it must make
 another one and go on with the same picture and no jump in time. No driver restarts: the device of
-the game alone is removed (tools/ci/d3d11/RemovableDevice.cpp).
+the game alone answers as one that Windows removed (tools/ci/d3d11/RemovableDevice.cpp).
 
     python3 tools/ci/device_loss.py <game folder> [--dll <d3d11.dll>] [--out <dir>]
 
@@ -41,7 +41,7 @@ def build_dll(out: Path) -> Path:
     source = ROOT / "tools" / "ci" / "d3d11"
     subprocess.run(["cl", "/nologo", "/std:c++20", "/EHsc", "/W4", "/O1", "/LD", "/D_CRT_SECURE_NO_WARNINGS",
                     str(source / "RemovableDevice.cpp"), "/link", f"/DEF:{source / 'RemovableDevice.def'}",
-                    "/OUT:d3d11.dll", "dxguid.lib"], cwd=out, check=True)
+                    "/OUT:d3d11.dll"], cwd=out, check=True)
     return out / "d3d11.dll"
 
 

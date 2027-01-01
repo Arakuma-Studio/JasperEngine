@@ -2,38 +2,36 @@
 // SPDX-License-Identifier: MIT
 
 // A d3d11.dll for the folder of one game (tools/ci/device_loss.py builds it and puts it there): the
-// game's first Direct3D 11 devices run on a Direct3D 12 one, which Windows removes for real when
-// asked (ID3D12Device5::RemoveDevice), in this process alone. No driver restarts and no other
-// program notices, but the game sees what a driver restart shows it.
+// game's devices are the system's own, and from a frame on one of them answers as a device that
+// Windows removed: that it is removed, and that it makes nothing any more. No driver
+// restarts and no other program notices. (ID3D12Device5::RemoveDevice removes one for real, but the
+// Direct3D 11 on 12 layer it needs crashes by itself on the software renderer of a runner.)
 //
-//   JASPER_LOSE_DEVICE_AT=<n>     a device goes at its nth frame (none: no device is removable)
-//   JASPER_LOSE_DEVICE_TIMES=<n>  how many devices in a row go (1); the next is the system's own
+//   JASPER_LOSE_DEVICE_AT=<n>     a device goes at its nth frame (none: no device goes)
+//   JASPER_LOSE_DEVICE_TIMES=<n>  how many devices in a row go (1); the next stays
 //   JASPER_NO_DEVICE_MS=<ms>      no device can be made for that long after a loss, as while a
 //                                 driver is being installed (0)
 
-// the interfaces as C sees them: a frame is counted in a hooked ID3D11DeviceContext::Flush
+// the interfaces as C sees them: their calls are replaced in the tables of the system's objects
 #define CINTERFACE
 #define COBJMACROS
 // d3d11.h's C++ helper structs call the interfaces as C++ sees them
 #define D3D11_NO_HELPERS
 #include <windows.h>
 #include <d3d11.h>
-#include <d3d11on12.h>
-#include <d3d12.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 
 namespace {
 
-using FlushProc = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*);
-
-// all of it is used by the game's render thread alone
-FlushProc systemFlush = nullptr;
-ID3D11DeviceContext* removableContext = nullptr;
-ID3D12Device* removable = nullptr;
-ID3D12CommandQueue* removableQueue = nullptr;
+// the device that goes at a frame, its context, and the device that is gone. The game's shader
+// threads call the device too; the rest is used by its render thread alone
+ID3D11Device* device = nullptr;
+ID3D11DeviceContext* context = nullptr;
+std::atomic<ID3D11Device*> goneDevice{nullptr};
 int framesDrawn = 0;
 int devicesLost = 0;
 ULONGLONG lostAt = 0;
@@ -56,96 +54,83 @@ void say(const char* what, HRESULT result) {
     std::fflush(stderr);
 }
 
-// The software renderer (a runner has no other) goes on with a removed device's last frame while the
-// layer already frees what that frame reads: nothing may be left to draw when the device goes
-void waitUntilIdle() {
-    ID3D12Fence* fence = nullptr;
-    if (FAILED(ID3D12Device_CreateFence(removable, 0, D3D12_FENCE_FLAG_NONE, IID_ID3D12Fence, reinterpret_cast<void**>(&fence)))) return;
-    // (without an event the call returns when the value is reached)
-    if (SUCCEEDED(ID3D12CommandQueue_Signal(removableQueue, fence, 1))) ID3D12Fence_SetEventOnCompletion(fence, 1, nullptr);
-    ID3D12Fence_Release(fence);
-}
-
-void loseDevice() {
-    waitUntilIdle();
-    ID3D12Device5* device = nullptr;
-    const HRESULT result = ID3D12Device_QueryInterface(removable, IID_ID3D12Device5, reinterpret_cast<void**>(&device));
-    if (SUCCEEDED(result)) {
-        ID3D12Device5_RemoveDevice(device);
-        say("removed", ID3D12Device_GetDeviceRemovedReason(removable));
-        ID3D12Device5_Release(device);
-        lostAt = GetTickCount64();
-        devicesLost++;
-    } else {
-        say("this Windows cannot remove a device", result);
-    }
-    ID3D12CommandQueue_Release(removableQueue);
-    removableQueue = nullptr;
-    ID3D12Device_Release(removable);
-    removable = nullptr;
-    removableContext = nullptr;
-}
-
-void STDMETHODCALLTYPE countedFlush(ID3D11DeviceContext* context) {
-    systemFlush(context);
-    if (context == removableContext && ++framesDrawn == numberFrom("JASPER_LOSE_DEVICE_AT", 0)) loseDevice();
-}
-
-void countFrames(ID3D11DeviceContext* context) {
-    removableContext = context;
-    framesDrawn = 0;
-    FlushProc& flush = context->lpVtbl->Flush;
-    if (flush == countedFlush) return;
-    systemFlush = flush;
+// Objects of one kind share a table: every replaced call looks whose it is
+template <typename Proc>
+void replace(Proc& entry, Proc& original, Proc replacement) {
+    if (entry == replacement) return;
+    original = entry;
     DWORD protection = 0;
-    VirtualProtect(&flush, sizeof(flush), PAGE_READWRITE, &protection);
-    flush = countedFlush;
-    VirtualProtect(&flush, sizeof(flush), protection, &protection);
+    VirtualProtect(&entry, sizeof(entry), PAGE_READWRITE, &protection);
+    entry = replacement;
+    VirtualProtect(&entry, sizeof(entry), protection, &protection);
+}
+
+// A call of the device that fails once it is gone
+template <auto Entry, typename... Args>
+struct Refused {
+    static inline HRESULT (STDMETHODCALLTYPE* original)(ID3D11Device*, Args...) = nullptr;
+    static HRESULT STDMETHODCALLTYPE call(ID3D11Device* self, Args... args) {
+        return self == goneDevice.load() ? DXGI_ERROR_DEVICE_REMOVED : original(self, args...);
+    }
+};
+
+template <auto Entry, typename... Args>
+void refuseWhenGone(ID3D11DeviceVtbl& table, HRESULT (STDMETHODCALLTYPE* ID3D11DeviceVtbl::*)(ID3D11Device*, Args...)) {
+    replace(table.*Entry, Refused<Entry, Args...>::original, &Refused<Entry, Args...>::call);
+}
+
+template <auto... Entries>
+void refuseAllWhenGone(ID3D11DeviceVtbl& table) {
+    (refuseWhenGone<Entries>(table, Entries), ...);
+}
+
+using FlushProc = void (STDMETHODCALLTYPE*)(ID3D11DeviceContext*);
+FlushProc systemFlush = nullptr;
+
+void STDMETHODCALLTYPE countedFlush(ID3D11DeviceContext* self) {
+    systemFlush(self);
+    if (!context || self != context || ++framesDrawn != numberFrom("JASPER_LOSE_DEVICE_AT", 0)) return;
+    goneDevice = device;
+    say("removed", ID3D11Device_GetDeviceRemovedReason(device));
+    device = nullptr;
+    context = nullptr;
+    lostAt = GetTickCount64();
+    devicesLost++;
+}
+
+void makeRemovable(ID3D11Device* made, ID3D11DeviceContext* immediate) {
+    using Device = ID3D11DeviceVtbl;
+    refuseAllWhenGone<&Device::GetDeviceRemovedReason, &Device::CreateBuffer, &Device::CreateTexture1D, &Device::CreateTexture2D,
+                      &Device::CreateTexture3D, &Device::CreateShaderResourceView, &Device::CreateUnorderedAccessView,
+                      &Device::CreateRenderTargetView, &Device::CreateDepthStencilView, &Device::CreateInputLayout,
+                      &Device::CreateVertexShader, &Device::CreatePixelShader, &Device::CreateComputeShader, &Device::CreateBlendState,
+                      &Device::CreateDepthStencilState, &Device::CreateRasterizerState, &Device::CreateSamplerState,
+                      &Device::CreateQuery>(*made->lpVtbl);
+    replace(immediate->lpVtbl->Flush, systemFlush, &countedFlush);
+    device = made;
+    context = immediate;
+    framesDrawn = 0;
 }
 
 bool noDeviceYet() {
     return devicesLost > 0 && GetTickCount64() - lostAt < static_cast<ULONGLONG>(numberFrom("JASPER_NO_DEVICE_MS", 0));
 }
 
-HRESULT makeRemovable(UINT flags, const D3D_FEATURE_LEVEL* levels, UINT levelCount, ID3D11Device** device,
-                      D3D_FEATURE_LEVEL* level, ID3D11DeviceContext** context) {
-    HRESULT result = systemProcedure<PFN_D3D12_CREATE_DEVICE>(L"d3d12.dll", "D3D12CreateDevice")(
-        nullptr, D3D_FEATURE_LEVEL_11_0, IID_ID3D12Device, reinterpret_cast<void**>(&removable));
-    if (FAILED(result)) {
-        say("no Direct3D 12 device", result);
-        return result;
-    }
-    ID3D12CommandQueue* queue = nullptr;
-    const D3D12_COMMAND_QUEUE_DESC description{};
-    result = ID3D12Device_CreateCommandQueue(removable, &description, IID_ID3D12CommandQueue, reinterpret_cast<void**>(&queue));
-    if (SUCCEEDED(result)) {
-        IUnknown* queues[] = {reinterpret_cast<IUnknown*>(queue)};
-        result = systemProcedure<PFN_D3D11ON12_CREATE_DEVICE>(L"d3d11.dll", "D3D11On12CreateDevice")(
-            reinterpret_cast<IUnknown*>(removable), flags, levels, levelCount, queues, 1, 0, device, context, level);
-        if (SUCCEEDED(result)) removableQueue = queue;
-        else ID3D12CommandQueue_Release(queue);
-    }
-    say("made", result);
-    if (SUCCEEDED(result)) {
-        countFrames(*context);
-    } else {
-        ID3D12Device_Release(removable);
-        removable = nullptr;
-    }
-    return result;
-}
-
 }
 
 // (exported by RemovableDevice.def: d3d11.h declares both)
 extern "C" HRESULT WINAPI D3D11CreateDevice(IDXGIAdapter* adapter, D3D_DRIVER_TYPE type, HMODULE software, UINT flags,
-                                            const D3D_FEATURE_LEVEL* levels, UINT levelCount, UINT version, ID3D11Device** device,
-                                            D3D_FEATURE_LEVEL* level, ID3D11DeviceContext** context) {
+                                            const D3D_FEATURE_LEVEL* levels, UINT levelCount, UINT version, ID3D11Device** made,
+                                            D3D_FEATURE_LEVEL* level, ID3D11DeviceContext** immediate) {
     if (noDeviceYet()) return DXGI_ERROR_UNSUPPORTED;
-    if (std::getenv("JASPER_LOSE_DEVICE_AT") && devicesLost < numberFrom("JASPER_LOSE_DEVICE_TIMES", 1))
-        return makeRemovable(flags, levels, levelCount, device, level, context);
-    return systemProcedure<PFN_D3D11_CREATE_DEVICE>(L"d3d11.dll", "D3D11CreateDevice")(
-        adapter, type, software, flags, levels, levelCount, version, device, level, context);
+    const HRESULT result = systemProcedure<PFN_D3D11_CREATE_DEVICE>(L"d3d11.dll", "D3D11CreateDevice")(
+        adapter, type, software, flags, levels, levelCount, version, made, level, immediate);
+    if (FAILED(result) || !std::getenv("JASPER_LOSE_DEVICE_AT")) return result;
+    // (a new device can have the address of the one that is gone)
+    goneDevice = nullptr;
+    say("made", result);
+    if (devicesLost < numberFrom("JASPER_LOSE_DEVICE_TIMES", 1)) makeRemovable(*made, *immediate);
+    return result;
 }
 
 // The game runs --headless, which draws offscreen where no swapchain can be made: said here on
