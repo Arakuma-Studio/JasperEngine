@@ -25,6 +25,7 @@
 #include "component/UIComponent.h"
 #include "component/UIDocumentComponent.h"
 #include "project/ProjectSettings.h"
+#include "subsystem/TransformPropagation.h"
 #include "subsystem/UISystem.h"
 #include "support/ExporterTestAccess.h"
 #include "tilemap/LevelCheck.h"
@@ -308,11 +309,13 @@ TEST_F(ScreenShapes, APhonesBuildTellsOfACoveredFieldUntilTheProjectChooses) {
     // the scene is the one the user has open, with native UI and a selection
     const Entity ok = button("Ok", size(300, 40, AnchorPreset::BOTTOM_LEFT));
     settle();
+    updateWorldTransforms(*hud->scene);   // a frame of the editor does it after the layout
     project->setSelectedEntity(hud->id, ok);
     hud->isModified = false;
     const std::string saved = YAML::Dump(Stream::encodeSceneProject(project.get(), hud));
     const size_t steps = CommandHandle::get(hud->id)->position();
     const Vector3 place = hud->scene->getComponent<Transform>(ok).worldPosition;
+    EXPECT_EQ(place, Vector3(0, 680, 0)) << "at the bottom of the project's canvas";
     const Rect safeArea = Screen::getSafeArea();
     for (const BuildPlatform platform : {BuildPlatform::Android, BuildPlatform::IOS}) {
         const std::vector<BuildWarning> told = warnings(platform);
