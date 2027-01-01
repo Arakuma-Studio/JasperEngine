@@ -147,7 +147,14 @@ async def test_an_edit_of_a_duplicate_names_its_own_maps(ed: Editor):
     await check(await ed.call("generate_terrain", scene=sid, entity=await copy(), preset="rolling_hills", seed=3, apply_to=["height"]),
                 {"height"}, "generate_terrain")
     road = (await ed.call("edit_spline", scene=sid, create={"name": "Road"}, stroke={"points": [[-20, 6, 0], [20, 6, 0]], "tolerance": 0.25}))["entity"]["id"]
-    await check(await ed.call("build_spline", scene=sid, entity=road, terrain={"terrain": await copy()}, apply_terrain=True), {"height"}, "build_spline")
+    # all the copies lie at one place: the bake goes to the named one, and never to another in its stead
+    named = await copy()
+    built = await ed.call("build_spline", scene=sid, entity=road, terrain={"terrain": named}, apply_terrain=True)
+    await check(built, {"height"}, "build_spline")
+    ed.check(f"_{named}_height" in built["own_maps"][0]["file"], f"the named terrain's: {built['own_maps']}")
+    for wrong in (road, 999999):
+        message = await ed.check_error("build_spline", scene=sid, entity=road, terrain={"terrain": wrong}, apply_terrain=True)
+        ed.check("terrain.terrain" in message, f"the key is named: {message}")
     after = await files()
     ed.check_eq({path: after.get(path) for path in before}, before, "the original's files, byte for byte")
 
