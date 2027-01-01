@@ -1,5 +1,5 @@
 # Frozen by ReflectParity (editor/tests/reflect/ReflectParityTest.cpp); JASPER_TEST_UPDATE_GOLDEN=1 rewrites it.
-digest 99b6161c0c5e5447
+digest 5b5d3e67b20e9299
 --- 0
 enabled: false
 output: screen
@@ -28,6 +28,7 @@ bloomSoftKnee: -81
 sunrays: false
 sunraysResolution: 916
 sunraysWeight: -0
+fallbackObject: 289
 --- 1
 enabled: true
 output: screen
@@ -50,6 +51,7 @@ bloomIntensity: 100
 bloomSoftKnee: 14
 sunraysResolution: 4666
 sunraysWeight: 78
+fallbackObject: 95
 --- 2
 enabled: true
 output: screen
@@ -81,6 +83,7 @@ bloomSoftKnee: 1.5714285
 sunrays: false
 sunraysResolution: 3267
 sunraysWeight: -81.71429
+fallbackObject: 309
 --- 3
 enabled: true
 output: texture
@@ -109,6 +112,7 @@ bloomThreshold: 137.28572
 bloomSoftKnee: 0.6315147
 sunraysResolution: 4294967295
 sunraysWeight: 0.71605307
+fallbackObject: 127
 --- 4
 enabled: false
 aspectRatio: 0.6754023
@@ -163,6 +167,7 @@ bloomSoftKnee: 45
 sunrays: false
 sunraysResolution: 699
 sunraysWeight: 49
+fallbackObject: 14
 --- 6
 enabled: false
 output: screen
@@ -195,6 +200,7 @@ bloomSoftKnee: 9394.15
 sunrays: false
 sunraysResolution: 3828
 sunraysWeight: 3e+38
+fallbackObject: 373
 --- 7
 enabled: true
 output: screen
@@ -222,3 +228,4 @@ bloomThreshold: -72
 bloomSoftKnee: -62
 sunrays: false
 sunraysResolution: 2677
+fallbackObject: 25

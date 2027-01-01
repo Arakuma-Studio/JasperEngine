@@ -4,6 +4,7 @@
 #ifndef POINTS_COMPONENT_H
 #define POINTS_COMPONENT_H
 
+#include "UIFirstDraw.h"
 #include "util/SpriteFrameData.h"
 #include "util/GrowArray.h"
 #include "buffer/ExternalBuffer.h"
@@ -135,6 +136,8 @@ namespace jasperengine{
         bool needUpdateBuffer = false;
         bool needUpdateTexture = false;
         bool needReload = false;
+
+        UIFirstDraw firstDraw;   // UI particles
     };
     
 }

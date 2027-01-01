@@ -13,6 +13,9 @@
 #include "project/ProjectSettings.h"
 #include "project/ProjectSettingsTypes.h"
 #include "project/ProjectShaders.h"
+#include "shadercost/TargetGpu.h"
+#include "support/EditorTestSupport.h"
+#include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
 
 #include <gtest/gtest.h>
@@ -236,6 +239,37 @@ TEST(BuildCommandConfig, AFailureOfTheProjectIsNotBuiltAgain) {
     EXPECT_FALSE(computer.run(config));
     EXPECT_EQ(computer.asked.size(), 1u);
     EXPECT_TRUE(computer.result.notes.empty());
+}
+
+TEST(BuildCommandConfig, AShaderOverItsBudgetIsNotBuiltAgain) {
+    editor::test::ensureEngine();
+    jasperengine::test::TestTempDir dir("build-command-budget");
+    const std::unique_ptr<Project> project = projectIn(dir.path());
+    std::string error;
+    ASSERT_NE(project->getScene(project->createSceneNow("Level", SceneType::SCENE_3D, "Level.scene", false, UnsavedChoice::Discard, &error)), nullptr) << error;
+    // fails with malioc (every shader costs more) and without it (nothing is checked)
+    shadercost::TargetGpu gpu{"Mali-G57", true};
+    gpu.maxShaderCycles = 0.001;
+    project->settings().setShaderCostGpus({gpu});
+    project->settings().setShaderCostBuildAction(shadercost::BudgetAction::Fail);
+
+    // (a failure of the tools would build again without the SDK)
+    ExportConfig config = playerConfig(BuildPlatform::Web);
+    config.graphicBackend = "gles3";
+    config.emsdkPath = "/some/emsdk";
+    config.targetDir = dir.path() / "out";
+    ExportResult result;
+    size_t builds = 0;
+    EXPECT_FALSE(ShippingCommands::buildWithFallback(config, {}, result, error, [&](const ExportConfig& attempt, ExportResult& made, std::string& failure) {
+        builds++;
+        Exporter exporter;
+        const bool built = ExporterTestAccess::cookContent(exporter, project.get(), attempt, failure);
+        made = exporter.getResult();
+        return built;
+    }));
+    EXPECT_EQ(builds, 1u);
+    EXPECT_FALSE(result.toolsFailed);
+    EXPECT_NE(error.find("Shader budget: "), std::string::npos) << error;
 }
 
 }

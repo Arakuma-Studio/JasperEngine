@@ -3070,9 +3070,10 @@ std::vector<Setting> mcpSettingsTable() {
             Setting s;
             s.key = "quality.shader_cost.gpus";
             s.type = "list";
-            s.description = "Phone GPUs shader costs are measured for: 1 to 8 {core, main}, core as malioc or a phone names it "
-                            "(Mali-G57, Mali-G715-Immortalis MC11). main sorts lists and decides which shader is cheaper; the first "
-                            "entry unless one says true. null: the engine's defaults.";
+            s.description = "Phone GPUs shader costs are measured for: 1 to 8 {core, main, max_shader_cycles, max_frame_cycles}, core as "
+                            "malioc or a phone names it (Mali-G57, Mali-G715-Immortalis MC11). main sorts lists and decides which shader "
+                            "is cheaper; the first entry unless one says true. The limits, in cycles per pixel, are of any one fragment "
+                            "shader and of a frame per screen pixel (check_render_budgets; 0 or left out: none). null: the engine's defaults.";
             s.get = [](SettingsContext& ctx) { return shadercost::toJson(shadercost::effectiveTargetGpus(ctx.project()->settings().getShaderCostGpus())); };
             s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
                 std::vector<shadercost::TargetGpu> gpus;
@@ -3090,6 +3091,10 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(s);
         }
+        nameChoice("quality.shader_cost.build_action", "Android and web builds over the limits of quality.shader_cost.gpus, or unable to "
+                   "check them: off (not checked), warn (W-SHADER-BUDGET) or fail the build.", {"off", "warn", "fail"},
+                   [](Project& p) { return std::string(shadercost::budgetActionName(p.settings().getShaderCostBuildAction())); },
+                   [](Project& p, const std::string& v) { p.settings().setShaderCostBuildAction(shadercost::budgetActionFromName(v)); });
         // Project Settings > Localization (S87 R56, R64): the languages a game ships and its default
         {
             Setting s;
@@ -5756,7 +5761,8 @@ const Placement placements[] = {
     {"quality.foliage_distance_desktop", "Quality", "", "Foliage Distance (Desktop)", "terrain grass trees detail draw distance"},
     {"quality.foliage_distance_mobile", "Quality", "", "Foliage Distance (Mobile)", "terrain grass trees detail draw distance"},
     {"quality.foliage_distance_web", "Quality", "", "Foliage Distance (Web)", "terrain grass trees detail draw distance"},
-    {"quality.shader_cost.gpus", "Quality", "Shader Cost", "Target GPUs", "shader cost gpu mali malioc arm immortalis phone cycles target"},
+    {"quality.shader_cost.gpus", "Quality", "Shader Cost", "Target GPUs", "shader cost gpu mali malioc arm immortalis phone cycles target max limit budget frame"},
+    {"quality.shader_cost.build_action", "Quality", "Shader Cost", "When Over Budget", "shader cost cycles limit build warn fail android web"},
     {"quality.lod_bias", "Quality", "", "LOD Bias", "lod level of detail bias meshes distance"},
     {"quality.shadow_lod_bias", "Quality", "", "Shadow LOD Bias", "lod level of detail shadows casters bias"},
     {"quality.low_memory_mips", "Quality", "", "Lower Textures on Low Memory", "memory warning mip streaming texture pressure blurry"},

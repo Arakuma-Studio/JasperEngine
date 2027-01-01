@@ -72,6 +72,8 @@ namespace jasperengine {
         // "?fileValues" (TextureData::buildFileValuesPath) stays
         static std::string normalize(const std::string& path);
         static void reset();
+        // tests choose between mobile and android_etc2 as an Android player does
+        static void setAndroidFamiliesForTesting(bool android);
     };
 
 }

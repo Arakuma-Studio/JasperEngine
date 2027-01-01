@@ -20,6 +20,7 @@
 // @step       project vel
 // @step       advect-vel vel
 // @step       advect-dye dye
+// @fallback   cursor-trail
 // @suggest-for fluid-trail ink-trail
 // @param      colors palette "#00aaff #ff00aa" -- Colours of the trail from fresh to old
 // @param      radius number 0.5 0.5 2 -- Radius of the stroke (1 is a tenth of the area)

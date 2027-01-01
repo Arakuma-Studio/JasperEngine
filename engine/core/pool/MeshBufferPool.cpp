@@ -59,7 +59,15 @@ namespace{
         return Engine::isAsyncThread() && entry->buffer.isPending();
     }
 
-    bool acquire(BufferRender& render, const GpuBufferShareKey& key, const std::weak_ptr<const void>& owner, const void* data){
+    // a load that tries again next frame (deferred) waits for the frame's upload budget
+    bool waitsForBudget(size_t size, bool* deferred){
+        if (!deferred || Engine::isAsyncThread() || SystemRender::takeFrameUploadBudget(size))
+            return false;
+        *deferred = true;
+        return true;
+    }
+
+    bool acquire(BufferRender& render, const GpuBufferShareKey& key, const std::weak_ptr<const void>& owner, const void* data, bool* deferred = nullptr){
         if (!Engine::isViewLoaded() || key.size == 0)
             return false;
 
@@ -81,6 +89,8 @@ namespace{
         if (!entry){
             if (!data)
                 return false; // (released bytes: only a buffer someone holds will do)
+            if (waitsForBudget(key.size, deferred))
+                return false;
             entry = std::make_shared<SharedGpuBuffer>();
             entry->key = key;
             entry->owner = owner;
@@ -144,7 +154,7 @@ namespace{
     }
 }
 
-bool MeshBufferPool::createRender(Buffer& buffer){
+bool MeshBufferPool::createRender(Buffer& buffer, bool* deferred){
     BufferRender& render = *buffer.getRender();
     if (isShareable(buffer)){
         if (buffer.hasShareSource()){
@@ -156,16 +166,19 @@ bool MeshBufferPool::createRender(Buffer& buffer){
                 key.id = buffer.getShareId();
                 key.size = buffer.getSize();
                 key.type = buffer.getType();
-                return acquire(render, key, buffer.getShareOwner(), buffer.getData());
+                return acquire(render, key, buffer.getShareOwner(), buffer.getData(), deferred);
             }
         }else{
             const GpuBufferShareKey key = contentShareKey(contentKey(buffer), buffer.getSize(), buffer.getType());
-            return acquire(render, key, std::weak_ptr<const void>(), buffer.getData());
+            return acquire(render, key, std::weak_ptr<const void>(), buffer.getData(), deferred);
         }
     }
     if (render.isShared())
         render.destroyBuffer();
     if (buffer.isDataReleased())
+        return false;
+    // (a dynamic one is made empty)
+    if (buffer.getUsage() == BufferUsage::IMMUTABLE && !render.isCreated() && waitsForBudget(buffer.getSize(), deferred))
         return false;
     return render.createBuffer((unsigned int)buffer.getSize(), buffer.getData(), buffer.getType(), buffer.getUsage());
 }

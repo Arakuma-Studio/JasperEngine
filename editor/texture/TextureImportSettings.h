@@ -128,6 +128,8 @@ namespace jasperengine::editor {
         std::string cpuReason;
         // from the references at cook time: a face of a six-file cube carries IBL's RGBA8 copy
         bool cpuCopy = false;
+        // from the references at cook time: a terrain's map, which does not tile (TextureProcessing::clampEdges)
+        bool clampEdges = false;
         TextureSizeStrategy strategy = TextureSizeStrategy::None;
         // S99 R29: the sun's disc of an HDR sky clamped to the ring around it (lighting/HdriSun.h)
         bool removeSunDisc = false;

@@ -3,6 +3,8 @@
 
 #include "shadercost/ShaderFrameCost.h"
 
+#include "device/DeviceTypes.h"
+
 #include <algorithm>
 #include <cstdio>
 
@@ -66,6 +68,24 @@ std::string frameShareText(const FrameCost& cost, const FrameCostRow& row, const
     if (*row.fragments == 0.0) return "not on screen";
     const std::string screen = percentText(*row.fragments / cost.pixels) + " of the screen";
     return row.share ? percentText(*row.share) + " of the frame's shading, " + screen : screen + ", its cost is unknown";
+}
+
+std::string tierFrameText(const ShaderTargets& targets) {
+    if (!targets.tier) return "";
+    const std::string device = std::string("a ") + DeviceNames::tierLabel(targets.tier->tier) + " device";
+    std::string text;
+    if (targets.framePixels > 0.0 && targets.renderScale < 1.0f) {
+        char scale[16];
+        std::snprintf(scale, sizeof(scale), "%.3g", targets.renderScale);
+        text = "The pixels are this editor's whole view: " + device + " draws 3D at " + scale +
+               " of its width and height, so the UI and full-resolution passes weigh more than their share says.";
+    }
+    if (!targets.skippedPasses.empty()) {
+        std::string names;
+        for (const std::string& pass : targets.skippedPasses) names += (names.empty() ? "" : ", ") + pass;
+        text += (text.empty() ? "" : " ") + std::string("Not in the list, because ") + device + " does not draw them: " + names + ".";
+    }
+    return text;
 }
 
 }

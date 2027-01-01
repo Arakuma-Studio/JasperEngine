@@ -166,6 +166,7 @@ namespace jasperengine::htmlui {
         float moveSinceRipple = 0.f;
         bool rippleTracking = false;            // the pointer was inside last frame (trigger move)
         uint64_t lastPressSeen = 0;
+        bool fallbackReported = false;          // its effect's @fallback is drawn, and the Console says so
         // phase 6: the simulation of a stateful effect, and the live instances using this state
         // (the runtime releases the images of a simulation nothing uses any more)
         std::shared_ptr<EffectSimulation> simulation;
@@ -308,6 +309,8 @@ namespace jasperengine::htmlui {
         EffectInstance* acquire(Rml::Element* element, const EffectManifest& manifest, bool filterForm,
                                 const std::shared_ptr<const EffectParamsSnapshot>& snapshot, int paintArea);
         void release(EffectInstance* instance);
+        // draws another effect from now on (its @fallback), with the snapshot made for it
+        void replaceManifest(EffectInstance& instance, const EffectManifest& manifest, std::shared_ptr<const EffectParamsSnapshot> snapshot);
         bool isLive(const EffectInstance* instance) const;
         // An animated effect (live clock) asks its context to update again at once; once per
         // context render, however many elements draw effects

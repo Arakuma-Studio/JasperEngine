@@ -450,6 +450,7 @@ TextureProcessing ResolvedTextureSettings::processing() const{
     p.strategy = strategy;
     p.cube = shape == TextureShape::Cube;
     p.fileValues = fileValues;
+    p.clampEdges = clampEdges;
     return p;
 }
 
@@ -492,6 +493,8 @@ std::string ResolvedTextureSettings::canonical() const{
         out << ",\"cpuCopy\":1";
     if (fileValues)
         out << ",\"fileValues\":1";
+    if (clampEdges)
+        out << ",\"clampEdges\":1";
     out << "}";
     return out.str();
 }

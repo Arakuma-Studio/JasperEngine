@@ -104,6 +104,8 @@ namespace jasperengine::htmlui {
         // content). False: the effect does not draw this frame (refused, unsupported, clipped out,
         // an empty area). A stateless effect: true, nothing done.
         bool advanceSimulation(EffectInstance& instance, Program& drawProgram, RmlFilterContext* filter);
+        // an effect whose states this device cannot render to becomes its @fallback effect, if any
+        void useFallback(EffectInstance& instance);
         // the current state images into a draw (or pass) program; placeholders without a simulation
         void bindStates(EffectInstance& instance, Program& program, int writingState = -1);
         Program* formProgram(EffectInstance& instance, uint32_t properties);
