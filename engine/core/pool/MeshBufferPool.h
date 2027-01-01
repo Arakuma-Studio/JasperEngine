@@ -82,7 +82,9 @@ namespace jasperengine{
         // bytes when it is shareable, else one of its own (BufferRender::createBuffer). False when
         // it cannot be made (a sokol pool is full: SokolSystem logs it), or the bytes were released
         // and no one holds their GPU buffer (ModelCpuData::ensure brings them back).
-        static bool createRender(Buffer& buffer);
+        // deferred: passed by a load that tries again next frame. Bytes past the frame's upload
+        // budget (SystemRender::takeFrameUploadBudget) are then not uploaded: false, and it is set
+        static bool createRender(Buffer& buffer, bool* deferred = nullptr);
 
         // whether `render` holds the shared buffer of `buffer`'s current bytes (false when it
         // holds none, one of other bytes: they were written or re-pointed since, or one of a lost

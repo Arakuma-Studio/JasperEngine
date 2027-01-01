@@ -493,6 +493,16 @@ CompiledShader RenderManager::CompileShader(const String& name, const Dictionary
 	return CompiledShader();
 }
 
+void RenderManager::BeginDocument(ElementDocument* document)
+{
+	render_interface->BeginDocument(document);
+}
+
+void RenderManager::EndDocument(ElementDocument* document)
+{
+	render_interface->EndDocument(document);
+}
+
 LayerHandle RenderManager::PushLayer()
 {
 	// Fork (P7-F2): the region of the top layer (the content layers of a filter's layer beyond the viewport keep what lies
