@@ -188,6 +188,11 @@ ShadowSlotPlanner::MemoryFit ShadowSlotPlanner::memoryFit(std::vector<ShadowLigh
 }
 
 const ShadowPlan& ShadowSlotPlanner::plan(const std::vector<ShadowLightRequest>& requests, const Limits& limits, uint64_t frame){
+    // no light asks, as in the last plan: a plan without lights depends on the slot counts alone
+    if (requests.empty() && current.lights.empty() && !current.projective.rects.empty() &&
+            (int)current.projective.rects.size() == limits.projectiveSlots && (int)current.point.rects.size() == limits.pointSlots)
+        return current;
+
     ShadowPlan next;
     next.lights.assign(requests.size(), ShadowLightAssignment());
 

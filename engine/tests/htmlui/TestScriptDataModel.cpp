@@ -149,6 +149,25 @@ TEST_F(ScriptDataModelTest, AListenerDestroysTheRowsAnUpdateRemoves){
     EXPECT_TRUE(rows().size() == 1u && rows()[0].getId() == "new");
 }
 
+// ... and a row with a selected option sends change while the view makes it
+TEST_F(ScriptDataModelTest, AListenerDestroysTheRowsAnUpdateAdds){
+    ASSERT_EQ(lua(createShop), "");
+    loadModelDocument();
+    UIElement list = document->getElementById("rows");
+    int calls = 0;
+    list.addEventListener("change", [&](UIEvent&){
+        calls++;
+        list.setInnerHTML("<p id='new'>new</p>");
+    });
+    list.setInnerHTML("<p data-for='item : items'><select><option value='1'>one</option><option value='2' selected>two</option></select></p>");
+    update();
+    EXPECT_EQ(calls, 1);
+    EXPECT_TRUE(document->getElementById("new").isValid());
+    EXPECT_LUA("model.items = { {name = 'Bow', price = 3} }");
+    update();
+    EXPECT_TRUE(rows().size() == 1u && rows()[0].getId() == "new");
+}
+
 TEST_F(ScriptDataModelTest, LuaTwoWayAndEvents){
     ASSERT_EQ(lua(createShop), "");
     loadModelDocument();

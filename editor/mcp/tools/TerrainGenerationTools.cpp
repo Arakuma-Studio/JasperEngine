@@ -5,6 +5,7 @@
 // noise/TerrainGeneration and the noise library; here are the arguments, the jobs and the results.
 
 #include "McpTools.h"
+#include "TerrainToolsSupport.h"
 #include "mcp/McpCall.h"
 #include "mcp/McpContext.h"
 #include "mcp/McpJobs.h"
@@ -295,7 +296,8 @@ void generateTerrainTool(const CallPtr& call) {
     GenerationResult refusedResult;
     auto started = std::make_shared<bool>(false);
     state->run = TerrainGeneration::start(project, scene->id, entity, std::move(request),
-        [state, seed, dryRun, maxWidth, maxHeight, graphPath, started, &refused, &refusedResult](const GenerationResult& result) {
+        [state, seed, dryRun, maxWidth, maxHeight, graphPath, started, &refused, &refusedResult, project, sceneId = scene->id, entity,
+         files = terrainMapFiles(scene->scene, entity)](const GenerationResult& result) {
             if (!*started) {
                 // prepare refused it: answered at once, with no job time (R32)
                 refused = true;
@@ -303,6 +305,7 @@ void generateTerrainTool(const CallPtr& call) {
                 return;
             }
             Json data = generationJson(result, seed, maxHeight);
+            if (SceneProject* now = project->getScene(sceneId)) addOwnMaps(data, now->scene, entity, files);
             if (result.cancelled) {
                 state->job->markCancelled("Generation cancelled; the terrain is untouched.");
                 return;

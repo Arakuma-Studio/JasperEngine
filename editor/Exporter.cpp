@@ -991,6 +991,12 @@ void editor::Exporter::setError(const std::string& message, bool reported) {
     else Out::error("Build failed: %s", message.c_str());
 }
 
+bool editor::Exporter::toolsFailed() {
+    std::lock_guard<std::mutex> lock(progressMutex);
+    result.toolsFailed = true;
+    return false;
+}
+
 bool editor::Exporter::copyOrFail(const fs::path& from, const fs::path& to) {
     std::string error;
     if (exportfiles::copyFile(from, to, error)) return true;
@@ -1132,6 +1138,32 @@ bool editor::applyBuildProfile(Project& project, const std::string& profileName,
         config.destinationDir = dir.lexically_normal();
     }
     return true;
+}
+
+void editor::applyProjectBuildSettings(Project& project, ExportConfig& config) {
+    // the folders themselves: an empty setting is the project's own folder, an empty config one that is not copied
+    if (config.assetsDir.empty()) config.assetsDir = project.getAssetsPath();
+    if (config.luaDir.empty()) config.luaDir = project.getLuaPath();
+    if (config.shaderKeysOverride.empty()) {
+        const ShaderOverrides& overrides = project.shaders().getShaderOverrides();
+        config.shaderAdditions = overrides.additions;
+        config.shaderExclusions = overrides.exclusions;
+    }
+    if (config.mode == ExportMode::SourceCode) return;
+    const LocalBuildSettings build = AppSettings::getBuildSettings(project.getProjectPath() / "project.yaml");
+    config.cmakeCCompiler = build.cCompiler;
+    config.cmakeCxxCompiler = build.cxxCompiler;
+    config.cmakeGenerator = build.generator;
+    config.buildJobs = build.buildJobs;
+    config.emsdkPath = AppSettings::getEmsdkPath();
+}
+
+std::string editor::projectPlayerBackend(Project& project, BuildPlatform platform) {
+    const DesktopExportSettings& settings = project.settings().getDesktopExportSettings();
+    if (platform != hostBuildPlatform() || !settings.graphicBackendConfigured) return std::string();
+    const std::string backend = normalizeBackend(Exporter::getCMakeGraphicBackend(settings.graphicBackend));
+    const std::vector<std::string> backends = platformBackends(platform);
+    return std::find(backends.begin(), backends.end(), backend) != backends.end() ? backend : std::string();
 }
 
 std::string editor::Exporter::outputFolderRefusal(const Project* project, const fs::path& dir) {
@@ -1796,7 +1828,7 @@ void editor::Exporter::runExport() {
     if (isCancelled()) { setError("Build cancelled"); return; }
     // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
     // shared key holds the modules (D7)
-    if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) return;
+    if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) { toolsFailed(); return; }
     noteShaderCompiler();
     warnSwitchedOffModules();
     reportUnshippedShaders();
@@ -1854,7 +1886,7 @@ void editor::Exporter::runExport() {
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyEngine()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
-    if (!buildAndSaveShaders()) return;
+    if (!buildAndSaveShaders()) { toolsFailed(); return; }
     // The embedded manifests hash the shipped files, including Android's compiled shaders.
     if (!embedded.empty() && !writeEmbeddedBundles(embedded, embeddedStamp)) return;
     if (!writeEffectLicense()) return;
@@ -1894,9 +1926,9 @@ void editor::Exporter::runExport() {
     }
     if (buildMode) {
         if (isCancelled()) { setError("Build cancelled"); return; }
-        if (!configureBuild()) return;
+        if (!configureBuild()) { toolsFailed(); return; }
         if (isCancelled()) { setError("Build cancelled"); return; }
-        if (!runBuild()) return;
+        if (!runBuild()) { toolsFailed(); return; }
         if (isCancelled()) { setError("Build cancelled"); return; }
         // S30 R7, S98 REQ-7: the artifacts go to a staging folder swapped in once complete, so a
         // file this build no longer writes is gone and a failed build leaves the old one as it was
@@ -2063,6 +2095,7 @@ void editor::Exporter::resolveShaderKeys() {
 
     std::set<ShaderKey> keys;
     excludedShaderKeys.clear();
+    optionalShaderKeys.clear();
     // forks whose files are gone: their saved, added or recorded variants can't be built
     std::set<std::string> deadForks;
     if (config.shaderKeysOverride.empty()) {
@@ -2097,8 +2130,14 @@ void editor::Exporter::resolveShaderKeys() {
                     for (ShaderKey key : config.shaderExclusions)
                         if (wanted.count(ShaderPool::normalizeKey(key))) excludedShaderKeys.insert(ShaderPool::normalizeKey(key));
                 }
+                std::set<ShaderKey> withoutAdditions;
+                const bool additionsOptional = config.leaveOutBrokenAdditions && !config.shaderAdditions.empty();
+                if (additionsOptional) withoutAdditions = project->shaders().finishBuildShaderKeys(keys, {}, config.shaderExclusions);
                 keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks,
                                                                 config.shaderKeysOverride.empty() ? &onlySeen : nullptr);
+                if (additionsOptional)
+                    std::set_difference(keys.begin(), keys.end(), withoutAdditions.begin(), withoutAdditions.end(),
+                                        std::inserter(optionalShaderKeys, optionalShaderKeys.end()), keys.key_comp());
             }
             collected.set_value();
         } catch (...) {
@@ -5333,7 +5372,7 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
     }
     if (const std::string over = buildReport.overBudgetMessage(budget); !over.empty()) warn("W-BUILD-OVER-BUDGET", over);
     // a release build of a prebuilt engine library: what it costs and the smaller build (a note, not a warning:
-    // the default route must not fail a project that fails on warnings)
+    // the default route must not stop a build script that stops on a warning)
     if (getResult().engineLibrary == "prebuilt" && !config.developmentBuild && config.buildType != "Debug") {
         const std::string note = EngineLibrary::prebuiltCostNote(getResult().engineLibraryId, prebuiltModules, neededModules());
         Out::info("%s", note.c_str());
@@ -9783,7 +9822,11 @@ bool editor::Exporter::buildAndSaveShaders() {
                     }
                 }
             } catch (const std::exception& e) {
-                fail(shaderStr + " (" + fmtStr + ")", e.what());
+                const std::string shader = shaderStr + " (" + fmtStr + ")";
+                if (optionalShaderKeys.count(shaderKey))
+                    note("Build Settings > Shaders adds " + shader + ", which does not build and is left out: " + e.what());
+                else
+                    fail(shader, e.what());
             }
 
             current++;
