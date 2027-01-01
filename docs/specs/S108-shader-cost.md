@@ -637,6 +637,12 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 - **R22, R37:** the frame counted is the editor's own, at its resolution and with its passes. Its counts go to the
   phone's variant of the same submesh, component or pass; they are not scaled by the tier's render scale, which the
   answer names. A pass only the editor draws is left out and named, one only the phone draws is unknown.
+- **R23:** a copy of Lit without the line `#define LIT_DIRECTIONAL_VARIANT`, in a scene whose lights are all
+  directional, has the finding `no_directional_variant` before the others: the line leaves out the code of point and
+  spot lights there. The Shader Cost window says it where the mouse rests on the shader. It is no finding for a shader
+  asked for by name that no open scene draws: its lights are not known.
+- **R28, R30:** a comparison in such a scene measures and draws each version with Lit's variant for it only when that
+  version's `.frag` takes it, so adding or removing the line shows as what it is. The preview then has no point light.
 - **R22, R34:** a tool of its own, `restore_shader`, puts a snapshot back: `analyze_shader` stays read-only, and
   an edit that is no undo step of the editor has no other way back.
 - **R23, R39:** malioc counts a loop that a uniform ends (Lit's lights, the fog's steps) at its compile-time maximum and

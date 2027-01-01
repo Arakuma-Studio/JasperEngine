@@ -400,6 +400,18 @@ async def test_compare_in_a_scene(ed: Editor):
         same = await compare(ed, scene=scene, entity=cube, compare_to=drawn["snapshot"], view=view)
         before = next(c["before"] for c in same["costs"] if (c["gpu"], c["stage"]) == ("Mali-G57", "fragment"))
         ed.check_eq((before, why(same) - {"not_looked_at"}), (drawn["cycles"], {"not_cheaper"}), f"{quality}: {drawn['variant']} {same}")
+    # a copy of Lit from before its variant for directional lights is told of the line, and with it is measured and drawn shorter
+    line = "#define LIT_DIRECTIONAL_VARIANT\n"
+    ed.check_eq(source.count(line), 1, "a new copy has it")
+    await ed.call("write_file", path=fork["frag_path"], content=source.replace(line, ""))
+    older = await ed.call_raw("analyze_shader", {"scene": scene, "entity": cube})
+    row = older.value["shaders"][0]
+    ed.check_eq(row["findings"][0]["code"], "no_directional_variant", f"what comes first: {row['findings']}")
+    ed.check(line.strip() in older.value["next"] and line.strip() in older.text, f"how: {older.text}")
+    await ed.call("write_file", path=fork["frag_path"], content=source)
+    added = await compare(ed, scene=scene, entity=cube, compare_to=row["snapshot"])
+    before = next(c["before"] for c in added["costs"] if (c["gpu"], c["stage"]) == ("Mali-G57", "fragment"))
+    ed.check_eq((before, added["verdict"], why(added)), (row["cycles"], "keep", {"cheaper", "looks_the_same"}), f"each version in its own variant: {added}")
     # nothing to see is no proof of anything
     await ed.call("set_properties", scene=scene, entity=cube, values={"transform": {"position": [0, 0, 5000]}})
     await ed.check_error("analyze_shader", {"scene": scene, "entity": cube, "compare_to": drawn["snapshot"], "view": "scene"}, contains="shows nothing", timeout=600)

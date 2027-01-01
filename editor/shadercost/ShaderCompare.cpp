@@ -18,6 +18,7 @@
 #include "shader/ShaderSourceOverrides.h"
 #include "shadercost/HalfPrecision.h"
 #include "shadercost/HalfPrecisionProbe.h"
+#include "shadercost/ShaderCostFork.h"
 #include "shadercost/ShaderCostTargets.h"
 #include "shadercost/ShaderPreviewScene.h"
 #include "subsystem/RenderSystem.h"
@@ -577,8 +578,16 @@ struct ShaderComparison::Impl {
         const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(request.shaders[index]));
         return ShaderReference::withFeatures(alias(of), ShaderReference::getFeatures(name));
     }
+    // Every light of the scene is directional: as each version takes Lit's variant for it or not, by its own text
+    bool directionalLights() const {
+        const auto shorter = [](ShaderKey key) { return ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (key.properties & ShaderPool::getDirectionalOnlyProperty()) != 0; };
+        return request.directionalLights || std::any_of(request.shaders.begin(), request.shaders.end(), shorter);
+    }
+    ShaderKey keyOf(Slot of, size_t index) const {
+        return directionalLights() ? directionalVariant(request.shaders[index], versionOf(of)) : request.shaders[index];
+    }
     ShaderKey aliasKey(Slot of, size_t index) const {
-        const ShaderKey key = request.shaders[index];
+        const ShaderKey key = keyOf(of, index);
         return ShaderPool::getShaderKey(type, ShaderPool::getPropertiesFromKey(key), ShaderPool::registerCustomShader(aliasOfVariant(of, index)));
     }
     // a compiler names the file it was given
@@ -992,7 +1001,7 @@ struct ShaderComparison::Impl {
         const Slot now = order[slot];
         const Slot drawnBy = now == Slot::Again ? Slot::Before : now;
         std::unique_ptr<ShaderPreviewScene>& scene = scenes[drawnBy];
-        if (!scene) scene = std::make_unique<ShaderPreviewScene>(project, request.shaders[variant], aliasOfVariant(drawnBy, variant), material);
+        if (!scene) scene = std::make_unique<ShaderPreviewScene>(project, keyOf(drawnBy, variant), aliasOfVariant(drawnBy, variant), material, directionalLights());
         const OffscreenDraw drawn = scene->draw(what, result.seed + static_cast<uint32_t>(view), images[now], waitingFor);
         if (buildFailed(alias(drawnBy))) return !cannotDraw(drawnBy);
         if (drawn == OffscreenDraw::Wait) return false;

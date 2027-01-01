@@ -128,7 +128,7 @@ std::string costNext(const CostedShader& shader) {
                "). If the scene is slow, look at how much of the screen is drawn over and over, and at get_gpu_passes.";
     }
     const std::vector<CostFinding> findings = costFindings(*shader.fragment);
-    const std::string change = findings.empty() ? "Do less work per pixel." : findings.front().change;
+    const std::string change = shader.first ? shader.first->change : findings.empty() ? "Do less work per pixel." : findings.front().change;
     if (!shader.file.empty()) return "In " + shader.file + ", one change at a time: " + change + " Then call analyze_shader with shader \"" + shader.name + "\"" +
                                       (shader.snapshot.empty() ? "." : " and compare_to \"" + shader.snapshot + "\": it says keep or undo.");
     if (!shader.fork.empty()) return "Turn off the features it does not need, else copy it with fork_shader " + shader.fork + " and change the copy: " + change;

@@ -206,6 +206,9 @@ and the picture of the view that differs most. `restore_shader` puts a snapshot'
 Cheaper is fewer cycles on the longest path or, when that one does not fall, on the cheapest path, which
 every pixel takes at least: the reasons then name it.
 
+A copy of Lit made before Lit had its variant for directional lights draws a scene without point and spot lights
+with their code too. The answer, and the Shader Cost window where the mouse rests on the shader, say which line to add.
+
 It exits 1 when the program is missing, with the setup steps. Shaders and results stay on the computer.
 
 ### Before and after on a phone

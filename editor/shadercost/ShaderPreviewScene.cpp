@@ -346,7 +346,7 @@ struct ShaderPreviewScene::Impl {
     }
 };
 
-ShaderPreviewScene::ShaderPreviewScene(Project* project, ShaderKey key, const std::string& shader, const PreviewMaterial& material) : impl(std::make_unique<Impl>()) {
+ShaderPreviewScene::ShaderPreviewScene(Project* project, ShaderKey key, const std::string& shader, const PreviewMaterial& material, bool directionalLights) : impl(std::make_unique<Impl>()) {
     const ShaderManifests::DrawnScope drawing;   // `shader` may have no files
     Impl& d = *impl;
     d.project = project;
@@ -374,6 +374,8 @@ ShaderPreviewScene::ShaderPreviewScene(Project* project, ShaderKey key, const st
         d.sun->setDirection(-0.4f, -0.5f, -0.6f);
         d.sun->setIntensity(3.0f);
         d.sun->setShadows((bits & kShadowsBit) != 0);
+    }
+    if ((bits & (kLightsBit | kVertexLightsBit)) && !directionalLights) {
         d.lamp = std::make_unique<Light>(d.scene);
         d.lamp->setType(LightType::POINT);
         d.lamp->setPosition(1.2f, 1.0f, 1.6f);
