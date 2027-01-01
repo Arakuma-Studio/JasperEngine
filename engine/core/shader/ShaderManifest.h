@@ -7,11 +7,14 @@
 #include "Export.h"
 #include "render/Render.h"
 #include "math/Vector4.h"
+#include "shader/ForkVertexStage.h"
 #include "texture/Material.h"
 
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -346,6 +349,9 @@ namespace jasperengine{
         // built-in Lit that takes its 'Dlo' variant. Set and read as litStochasticParams
         // (RenderSystem::supportsDirectionalOnly).
         bool litDirectionalVariant = false;
+        // Set by ShaderManifests::get for forks: from their sources, or in a game from what its export
+        // found (ShaderManifests::setCookedVertexStages)
+        ForkVertexStage vertexStage;
         std::vector<ShaderManifestDiagnostic> diagnostics;
 
         // Adds the directives at the top of one source (up to its first line of code; blank,
@@ -544,6 +550,14 @@ namespace jasperengine{
         static void setForkAssetsDir(const std::string& dir);
         // Reads a fork file (source or include) with that reader: the runtime compiler's too
         static bool readForkFile(const std::string& path, std::string& content);
+        // A game's: the forks whose vertex stage the export found to be the engine's, by base path. A game
+        // does not ship the includes of a fork, so it never looks itself; one not named is not the engine's.
+        // Without a value the sources say it (the editor)
+        static void setCookedVertexStages(std::optional<std::map<std::string, ForkVertexStage>> stages);
+        // ForkVertexStage of a mesh fork's sources (`read` as ShaderVariantCompiler::resolveCustomShaderSources
+        // finds its includes): the comparison ShaderManifests::get makes once per fork
+        static ForkVertexStage findVertexStage(const std::string& vertFile, const std::string& vertex, const std::string& fragment,
+                                               const SourceReader& read);
         // Forgets the fork manifests (their sources changed); library ones stay
         static void clearForks();
         // Only the forks `which` names (a hot reload of some shader files, S05)
