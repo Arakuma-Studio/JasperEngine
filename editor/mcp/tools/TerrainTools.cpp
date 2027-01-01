@@ -244,58 +244,10 @@ terraincore::OpJsonHooks editorHooks(Project* project, HeightImport& lastImport)
     return hooks;
 }
 
-// R69: past this many expected texels a call is a job (DC14)
-constexpr int64_t JOB_TEXELS = 4 * 1024 * 1024;
-
 // (scene, terrain) of the jobs running now: a second call on one of them fails
 std::set<std::pair<uint32_t, Entity>>& runningTerrainJobs() {
     static std::set<std::pair<uint32_t, Entity>> running;
     return running;
-}
-
-// The height map texels each op's shape box covers, summed: what the ops' kernels will visit
-int64_t expectedTexels(TerrainComponent& terrain, const std::vector<Op>& ops) {
-    if (!terrain.heightMap.hasData() || terrain.terrainSize <= 0.0f) return 0;
-    const double texels = static_cast<double>(terrain.heightMap.getData().getWidth()) * terrain.heightMap.getData().getHeight();
-    const float half = terrain.terrainSize * 0.5f;
-    double total = 0.0;
-    for (const Op& op : ops) {
-        const terraincore::Shape& shape = op.shape;
-        float minX = -half, minZ = -half, maxX = half, maxZ = half;
-        switch (shape.type) {
-            case terraincore::ShapeType::Circle:
-                minX = shape.center.x - shape.radius; maxX = shape.center.x + shape.radius;
-                minZ = shape.center.y - shape.radius; maxZ = shape.center.y + shape.radius;
-                break;
-            case terraincore::ShapeType::Rect:
-                minX = shape.min.x; maxX = shape.max.x; minZ = shape.min.y; maxZ = shape.max.y;
-                break;
-            case terraincore::ShapeType::Mask:
-                minX = shape.center.x - shape.size.x * 0.5f; maxX = shape.center.x + shape.size.x * 0.5f;
-                minZ = shape.center.y - shape.size.y * 0.5f; maxZ = shape.center.y + shape.size.y * 0.5f;
-                break;
-            case terraincore::ShapeType::Polyline:
-            case terraincore::ShapeType::Stroke:
-                if (!shape.points.empty()) {
-                    minX = maxX = shape.points[0].x;
-                    minZ = maxZ = shape.points[0].y;
-                    for (const Vector2& p : shape.points) {
-                        minX = std::min(minX, p.x); maxX = std::max(maxX, p.x);
-                        minZ = std::min(minZ, p.y); maxZ = std::max(maxZ, p.y);
-                    }
-                    minX -= shape.radius; maxX += shape.radius; minZ -= shape.radius; maxZ += shape.radius;
-                }
-                break;
-            case terraincore::ShapeType::All:
-                break;
-        }
-        const double w = std::max(0.0f, std::min(maxX, half) - std::max(minX, -half));
-        const double d = std::max(0.0f, std::min(maxZ, half) - std::max(minZ, -half));
-        // iterative kernels visit the box once per pass
-        const int passes = std::max(1, std::max(op.iterations, 1));
-        total += texels * (w * d) / (static_cast<double>(terrain.terrainSize) * terrain.terrainSize) * passes;
-    }
-    return static_cast<int64_t>(total);
 }
 
 void addImportDetection(Json& out, const std::vector<Op>& ops, const HeightImport& imported);
@@ -993,7 +945,7 @@ void editTerrainTool(const CallPtr& call) {
         return;
     }
     // R69, DC14: past this many texels the work runs as a job on a copy of the maps
-    if (!dryRun && !hasKey(args, "create") && expectedTexels(scene->getComponent<TerrainComponent>(target.entity), ops) > JOB_TEXELS) {
+    if (!dryRun && !hasKey(args, "create") && terrainOpsNeedJob(target.scene, target.entity, ops)) {
         startTerrainJob(call, target, ops, options, space, imported);
         return;
     }
