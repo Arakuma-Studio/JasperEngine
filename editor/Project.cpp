@@ -88,6 +88,7 @@
 #include "pose/PoseAnimationDocument.h"
 #include "pose/PoseRigProvider.h"
 #include "pose/PoseSheetRenderer.h"
+#include "picking/PickCache.h"
 #include "picking/ScenePicker.h"
 #include "sceneview/SceneViewController.h"
 #include "sceneview/SceneViewVisibility.h"
@@ -249,6 +250,7 @@
 #include "io/UserSettings.h"
 #include "io/UserSettingsStore.h"
 #include "players/ModuleUsage.h"
+#include "pool/MeshLodPool.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderBuilder.h"
 #include "shader/ShaderVariantCollector.h"
@@ -6698,7 +6700,9 @@ void editor::Project::closeScene(uint32_t sceneId, bool systemClose) {
             saveWorkspaceFile();
         }
     }
-    // the closed scene's memory goes back to the system
+    // the closed scene's memory goes back to the system, its picking trees and mesh levels too
+    PickCache::get().clearUnused();
+    MeshLodPool::clearUnused();
     memory::requestHeapTrim();
 }
 
