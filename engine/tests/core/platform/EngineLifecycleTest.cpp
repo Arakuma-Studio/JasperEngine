@@ -36,6 +36,7 @@
 #include "json.hpp"
 #include "lua.hpp"
 
+#include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -500,12 +501,14 @@ namespace {
         std::string payload;
         savegame::SaveError error;
         int code = savegame::fromJson(nlohmann::json{{"gold", 7}}, payload, error) ? 0 : 64;
-        // the channel of the reports' writes is busy until the jobs end
+        // the channel of the reports' writes is busy when the shutdown starts
         jobs::JobSystem& system = jobs::system();
         jobs::Event busy;
         system.ioWriteChannel().submit([&system, &busy]{
             busy.set();
-            for (int ms = 0; ms < 500 && !system.isShuttingDown(); ms++)
+            // (by the clock: a sleep of 1 ms can take 15 ms on Windows)
+            const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
+            while (!system.isShuttingDown() && std::chrono::steady_clock::now() < end)
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
         });
         if (!busy.waitFor(10000.0))
@@ -561,8 +564,9 @@ namespace {
         jobs::JobSystem& system = jobs::system();
         static std::atomic<bool> outlasted{false};
         const auto stuck = [&system]{
-            for (int ms = 0; !system.isShuttingDown(); ms++){
-                if (ms == 30000){
+            const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+            while (!system.isShuttingDown()){
+                if (std::chrono::steady_clock::now() >= end){
                     outlasted = true;
                     return;
                 }
@@ -610,7 +614,8 @@ namespace {
 TEST(EngineLifecycleSlow, AShutdownWithASlowDiskEndsAndNamesTheSlot){
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_EXIT(runThatEndsWithASlowDisk(), ::testing::ExitedWithCode(0),
-                "SaveGame: .slot1., .slot2. were not written before the app quit(.|\n)*User report: 1 not written before the app quit");
+                ::testing::AllOf(::testing::HasSubstr("SaveGame: \"slot1\", \"slot2\" were not written before the app quit"),
+                                 ::testing::HasSubstr("User report: 1 not written before the app quit")));
 }
 
 TEST(EngineLifecycle, CallbacksOfAnEndedRunNeverReachTheNext){
