@@ -826,6 +826,31 @@ const cases = {
     await next();
     return out;
   },
+  // the same game while the storage has `room` for that much more: tabs and starts as `steps` say
+  async older_name_full(entries, steps) {
+    Object.entries(entries).forEach(([name, text]) => put(name, text));
+    const before = stored(), tabs = {}, out = [];
+    for (const [step, who, ...rest] of steps) {
+      const t = tabs[who];
+      if (step === "room") quota = who === null ? Infinity : size(database) + who;
+      else if (step === "unread") { unreadable.clear(); if (who) unreadable.add("/datafs/" + who); }
+      else if (step === "start") {
+        const next = tabs[who] = tab(true, "game", null, ["Old", "Older"]);
+        let told = "never";
+        next.openSlowly((error) => { told = error ? error.message : "loaded"; });
+        await settle(); await pass(2500); await settle();
+        if (told !== "loaded") throw new Error("start: " + told);
+      } else if (step === "save") t.write(...rest);
+      else if (step === "delete") t.remove(...Object.keys(t.files()).filter((path) => path.startsWith("game/saves/" + rest[0] + ".g")));
+      else if (step === "store") { out.push(await t.store()); await settle(); }
+      else if (step === "hide") { out.push(await t.hide()); await settle(); t.page.hidden = false; }
+      else if (step === "close") { await t.close(); channels.splice(channels.findIndex((c) => c.page === t.page), 1); }
+      else if (step === "wait") { await pass(who); await settle(); }
+      else if (step === "look") out.push({ files: t.files(), said: t.said, warnings: t.warnings, events: t.events(), refused: t.refused });
+      else if (step === "stored") out.push(Object.fromEntries([...database].filter(([, v]) => v.contents !== undefined).map(([k, v]) => [k.slice(8), typeof v.contents === "string" ? v.contents : new TextDecoder().decode(v.contents)])));
+    }
+    return { out, kept: Object.entries(before).every(([path, text]) => stored()[path] === text) };
+  },
   async older_name_two_tabs(entries) {
     Object.entries(entries).forEach(([name, text]) => put(name, text));
     const tabs = [1, 2].map(() => tab(true, "game", null, ["Old"]));
@@ -875,6 +900,7 @@ OLD = {"extra.json": "x", slot(1): "one", "progress.json": "old"}
 
 
 MARKER = "game/.jasperengine-saves"
+NOTE = "game/.jasperengine-older"
 OLDER_SAVES = {"Old/saves/slot1.g1.jsave": "one", "Old/saves/slot1.g2.jsave": "two", "Old/saves/slot2.g5.jsave": "five",
                "Old/saves/theirs.g7.jsave": "seven@another", "Old/saves/notes.txt": "n", "Older/saves/old.g1.jsave": "older"}
 
@@ -1142,15 +1168,99 @@ class WebUserData(unittest.TestCase):
     def test_older_slots_that_cannot_be_copied_stay_and_the_next_start_tries_again(self):
         for options, why in (({"full": 5}, "QuotaExceededError"), ({"unread": "Old/saves/slot1.g2.jsave"}, 'cannot read slot1.g2.jsave of "Old"'), ({"ends": 2}, "AbortError")):
             first, second, _ = run("older_name", OLDER_SAVES, options)
-            self.assertEqual((first["told"], own(first["files"]), first["kept"]), ("loaded", {}, True), why)
+            # with a full storage the game shows them all the same
+            self.assertEqual((first["told"], len(own(first["files"])), first["kept"]), ("loaded", 3 if "full" in options else 0, True), why)
             self.assertNotIn(MARKER, first["stored"], why)
             self.assertEqual(first["taken"], "Old" if "full" in options else False, why)
-            self.assertEqual(first["said"][-1], f"ERROR Saves: cannot copy the older saves of this game ({why}). They stay where they are; the next start tries again")
+            self.assertEqual(first["said"][-1], f"ERROR Saves: cannot copy the older saves of this game ({why}). They stay where they are; {'the game shows them from there, and ' if 'full' in options else ''}the next start tries again")
             self.assertEqual(len(own(second["files"])), 3, why)
         # the browser ended it once: the same start tries again
         self.assertEqual(len(own(run("older_name", OLDER_SAVES, {"ends": 1})[0]["files"])), 3)
         clash = run("older_name", {**OLDER_SAVES, "game": "a file"}, {"once": True})[0]
         self.assertEqual((clash["kept"], own(clash["stored"])), (True, {}))
+
+    FULL = {f"Old/saves/{name}.jsave": name + "@Old" + "." * 1000 for name in ("slot1.g1", "slot1.g2", "slot2.g5", "slot3.g6")}
+
+    def slots(self, files):
+        """{"slot1": [1, 2]}: the generations of this game's slots"""
+        slots = {}
+        for name in sorted(own(files)):
+            slots.setdefault(name.split(".g")[0], []).append(int(re.search(r"\.g(\d+)", name).group(1)))
+        return slots
+
+    def older_full(self, *steps, entries=None):
+        got = run("older_name_full", entries or self.FULL, steps)
+        self.assertTrue(got["kept"], "the older ones are only read")
+        return got["out"]
+
+    def test_a_save_made_while_the_older_slots_cannot_be_copied_does_not_hide_them(self):
+        """Renamed, and the storage has room for a save but not for the copy: the game has the older slots at every start,
+        and what the player does to them stays done, until a start can copy the rest"""
+        for how in ("store", "hide"):
+            told, first, full, again, done, after, last = self.older_full(
+                ["room", 600], ["start", "a"], ["save", "a", slot(900), "new"], ["delete", "a", "slot2"], [how, "a"], ["stored"], ["close", "a"],
+                ["start", "b"], ["look", "b"], ["close", "b"], ["start", "b"], ["look", "b"], ["close", "b"],
+                ["room", None], ["start", "c"], ["look", "c"], ["stored"], ["close", "c"], ["start", "d"], ["look", "d"])
+            self.assertEqual((told, self.slots(first)), ("stored", {"slot1": [900]}), "the save, and not half of a copy")
+            self.assertEqual([self.slots(look["files"]) for look in (full, again, done, last)], [{"slot1": [900], "slot3": [6]}] * 4, how)
+            self.assertIn("(QuotaExceededError). They stay where they are; the game shows them from there, and the next start tries again", full["said"][-1])
+            self.assertEqual(done["said"], ['Saves: not copied, because "game" has a newer save in the slot; they stay stored under "Old": slot1',
+                                            'Saves: copied 1 slot of "Old", an older name of this game, to "game"'])
+            self.assertEqual((self.slots(after), NOTE in first, NOTE in after, "from: Old" in after[MARKER], last["said"]), ({"slot1": [900], "slot3": [6]}, True, False, True, []))
+            self.assertFalse([name for look in (full, again, done, last) for name in look["files"] if name == NOTE])
+
+    def test_older_slots_deleted_while_the_storage_is_full_stay_deleted(self):
+        everything = self.older_full(["room", 600], ["start", "a"], *(["delete", "a", f"slot{n}"] for n in (1, 2, 3)), ["store", "a"], ["close", "a"],
+                                     ["start", "b"], ["look", "b"], ["close", "b"], ["room", None], ["start", "c"], ["look", "c"], ["close", "c"], ["start", "d"], ["look", "d"])
+        self.assertEqual([self.slots(look["files"]) for look in everything[1:]], [{}, {}, {}])
+
+    def test_a_save_deleted_while_the_storage_is_full_does_not_bring_the_older_one_back(self):
+        # "new" took the place of the older slot1; a later session, that never saw the older one, deletes it
+        _, _, done = self.older_full(["room", 600], ["start", "a"], ["save", "a", slot(900), "new"], ["store", "a"], ["close", "a"],
+                                     ["start", "b"], ["delete", "b", "slot1"], ["store", "b"], ["close", "b"], ["room", None], ["start", "c"], ["look", "c"])
+        self.assertEqual(self.slots(done["files"]), {"slot2": [5], "slot3": [6]})
+
+    def test_a_game_with_saves_of_its_own_gets_no_older_ones_when_the_marker_has_no_room(self):
+        entries = {**self.FULL, slot(7, "mine"): "mine"}
+        full, told, done = self.older_full(["room", 5], ["start", "a"], ["look", "a"], ["room", None], ["save", "a", slot(900, "mine"), "new"], ["store", "a"], ["close", "a"],
+                                           ["start", "b"], ["look", "b"], entries=entries)
+        self.assertEqual((self.slots(full["files"]), told, self.slots(done["files"])), ({"mine": [7]}, "stored", {"mine": [7, 900]}))
+        self.assertEqual((full["said"], done["said"]), ([], []))
+
+    def test_a_save_without_any_room_is_stored_later_with_the_note(self):
+        told, nothing, then, done = self.older_full(["room", 5], ["start", "a"], ["save", "a", slot(900), "x" * 50], ["store", "a"], ["stored"], ["room", 600], ["wait", 3000], ["stored"],
+                                                    ["close", "a"], ["room", None], ["start", "b"], ["look", "b"])
+        self.assertEqual((told, self.slots(nothing), NOTE in nothing), ("QuotaExceededError", {}, False))
+        self.assertEqual((self.slots(then), NOTE in then), ({"slot1": [900]}, True))
+        self.assertEqual(self.slots(done["files"]), {"slot1": [900], "slot2": [5], "slot3": [6]})
+        # a page that closes after a store failed leaves no save without the note, however little room there is
+        for room in (5, 60, 100, 150, 200, 300):
+            told, left, files = self.older_full(["room", 5], ["start", "a"], ["save", "a", slot(900), "x" * 50], ["store", "a"], ["room", room], ["save", "a", slot(901), "x"], ["close", "a"],
+                                                ["stored"], ["room", None], ["start", "b"], ["look", "b"])
+            self.assertEqual((told, NOTE in left), ("QuotaExceededError", bool(self.slots(left))), room)
+            self.assertEqual({name: numbers for name, numbers in self.slots(files["files"]).items() if name != "slot1"}, {"slot2": [5], "slot3": [6]}, room)
+
+    def test_tabs_that_could_not_copy_the_older_slots_agree(self):
+        """Both show the older slots from memory: what one deletes is gone in the other, and a later start that copies them
+        makes them files like any other in both"""
+        _, _, b, stored, _, a, c, _, _, end, last = self.older_full(
+            ["room", 900], ["start", "a"], ["start", "b"], ["save", "a", slot(900), "new"], ["delete", "a", "slot2"], ["store", "a"],
+            ["delete", "b", "slot1"], ["save", "b", slot(901), "b"], ["store", "b"], ["look", "b"], ["stored"],
+            ["room", None], ["start", "c"], ["store", "a"], ["look", "a"], ["look", "c"],
+            ["delete", "a", "slot3"], ["store", "a"], ["store", "b"], ["stored"], ["start", "d"], ["look", "d"])
+        self.assertEqual((self.slots(b["files"]), self.slots(stored)), ({"slot1": [901], "slot3": [6]}, {"slot1": [901]}))
+        self.assertEqual((a["refused"], a["warnings"], b["refused"]), ({}, [], {}))
+        self.assertEqual([self.slots(look["files"]) for look in (a, c)], [{"slot1": [901], "slot3": [6]}] * 2)
+        self.assertEqual((self.slots(end), NOTE in end, self.slots(last["files"])), ({"slot1": [901]}, False, {"slot1": [901]}))
+
+    def test_a_slot_saved_while_an_older_one_could_not_be_read_stays_and_the_other_slots_come(self):
+        """The player did not see the older slots: a slot of the same name has the new save, and the console says where the older one is"""
+        first, _, second, stored = self.older_full(["unread", "Old/saves/slot1.g2.jsave"], ["start", "a"], ["look", "a"], ["save", "a", slot(900), "new"], ["store", "a"], ["close", "a"],
+                                                   ["unread", ""], ["start", "b"], ["look", "b"], ["stored"])
+        self.assertEqual(self.slots(first["files"]), {})
+        self.assertEqual(self.slots(second["files"]), {"slot1": [900], "slot2": [5], "slot3": [6]})
+        self.assertIn('they stay stored under "Old": slot1', second["said"][0])
+        self.assertIn("from: Old", stored[MARKER])
 
     def test_a_damaged_older_slot_comes_along_as_it_is(self):
         # it is damaged at every start: it neither stops the good ones nor chooses the name
