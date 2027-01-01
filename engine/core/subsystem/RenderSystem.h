@@ -78,6 +78,10 @@ namespace jasperengine::pixelart{
     class PaletteQuantizer;
 }
 
+namespace jasperengine::terraincore{
+	class DetailArrayLoad;
+}
+
 namespace jasperengine{
 
 	struct FoliageViewList;
@@ -3344,6 +3348,8 @@ namespace jasperengine{
 			int maxSize = MAX_TERRAIN_DETAIL_SIZE;
 			GpuTextureFormat format = GpuTextureFormat::RGBA8;
 			uint64_t bytes = 0;
+			// while a job makes it: no texture yet, and nothing of it draws
+			std::shared_ptr<terraincore::DetailArrayLoad> load;
 		};
 		std::unordered_map<Entity, TerrainDetailArray> terrainDetailArrays;
 
@@ -3388,8 +3394,20 @@ namespace jasperengine{
 		void updateTerrainMacroNormal(Entity entity, TerrainComponent& terrain, const MeshComponent& mesh);
 		void destroyTerrainMacroNormal(Entity entity);
 
-		TerrainDetailArray* getTerrainDetailArray(Entity entity, TerrainComponent& terrain);
+		// false while a job makes the array of the terrain's current layers; then the array, NULL for a
+		// terrain that has none
+		bool prepareTerrainDetailArray(Entity entity, const TerrainComponent& terrain, TerrainDetailArray*& array);
 		void destroyTerrainDetailArray(Entity entity);
+		// set while an update loads what was not on screen: only then may a terrain's or a volume's array
+		// come frames later. One on screen, and an explicit load(), wait for it in the call
+		bool loadsOverFrames = false;
+		// #1365: a scene's first terrain has its shaders and waits only for its array. What is not on screen
+		// yet waits with it, so that no object shows longer without its ground than when one frame read it all
+		bool groundPending = false;
+		bool groundWaited = false;      // the scene's first terrains are there, or objects show without any
+		void updateFirstTerrains(uint16_t pipelines);
+		void updateMeshLoad(Entity entity, MeshComponent& mesh, uint16_t pipelines, InstancedMeshComponent* instmesh, TerrainComponent* terrain,
+		                    bool wasDrawn);
 		void applyTerrainLayersUniform(ObjectRender& render, int slot, Entity entity, TerrainComponent& terrain, ShaderData& shaderData);
 		// T3 D1 (RenderSystemTerrain.cpp)
 		void applyTerrainMacroVertexUniform(ObjectRender& render, int slot, const TerrainComponent& terrain);
@@ -3413,9 +3431,11 @@ namespace jasperengine{
 			std::array<int, 16> surfaceSlice;
 			bool failed = false;
 			bool sharesTerrain = false;
+			std::shared_ptr<terraincore::DetailArrayLoad> load;
 		};
 		std::unordered_map<Entity, VoxelDetailArray> voxelDetailArrays;
-		VoxelDetailArray* getVoxelDetailArray(Entity owner, TextureRender*& bound);
+		// false while a job makes it; `bound` stays NULL for a volume that has none
+		bool prepareVoxelDetailArray(Entity owner, TextureRender*& bound);
 		void destroyVoxelDetailArrays();
 		bool loadVoxelTextures(Entity owner, ObjectRender& render, ShaderData& shaderData);
 		void applyVoxelLayersUniform(ObjectRender& render, int slot, Entity owner, const Vector3& eye);

@@ -265,6 +265,11 @@ layers stay raw there, TF:577-579). Each costs nothing when off.
   - A device that lacks the format uses S14's CPU-decode fallback on every slice, ending at RGBA8.
   - Slices are keyed by the existing slice key (RS:5486-5511) in `je-cooked/<family>/index.json`, and shared maps
     deduplicate. Sources of a cooked layer no longer ship unless another reference reads them (S14 `readsSource`).
+  - The array is read and decoded on a Background job (`DetailArrayLoad`), with Async Loading off as well. The terrain is
+    not drawn until it is uploaded and counts as not loaded, for the loading scene, a screenshot and a recording too;
+    its heights and its collision are there from the first frame. At a scene's start, objects that are not on screen yet
+    wait with its first terrains, so none shows without its ground. A terrain on screen whose layers change, an explicit
+    `load()`, and a web build without threads make the array in the call.
   - The editor stays on the raw path, except the Game view when it simulates a family (S14's provider).
   - Runtime array shrink for Low skips the top levels of the cooked or raw chain, and changing tier rebuilds the array on
     a Background job with the old one drawing meanwhile.

@@ -10,11 +10,13 @@
 
 #include "Export.h"
 #include "component/TerrainComponent.h"
+#include "jobs/Task.h"
 #include "terrain/TerrainLayers.h"
 #include "texture/TextureFormat.h"
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -91,6 +93,33 @@ namespace jasperengine::terraincore {
     // skipping the top levels past maxSize. False when any slice is not cooked: the raw path builds it.
     // A device that lacks the format decodes every slice on the CPU, ending at RGBA8.
     JASPERENGINE_API bool loadCookedDetailArray(const DetailPlan& plan, int maxSize, DetailPixels& out);
+
+    // The cooked array, or else the raw one; false when no source could be read
+    JASPERENGINE_API bool makeDetailArray(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan, const DetailBuildOptions& options,
+                                          DetailPixels& out);
+
+    // makeDetailArray on a Background job: reading and decoding its files takes seconds on a
+    // phone. The job holds what it reads, so it may outlive this; one that has not begun never runs then
+    class JASPERENGINE_API DetailArrayLoad {
+    public:
+        // submits the job
+        DetailArrayLoad(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan, const DetailBuildOptions& options);
+        ~DetailArrayLoad();
+        DetailArrayLoad(const DetailArrayLoad&) = delete;
+        DetailArrayLoad& operator=(const DetailArrayLoad&) = delete;
+
+        bool isReady() const { return task.isReady(); }
+        // makes it on this thread when the job has not begun
+        void wait() const { task.wait(); }
+        // the pixels, once, when ready; false when no source could be read
+        bool take(DetailPixels& out);
+
+    private:
+        struct Work;
+        std::shared_ptr<Work> work;
+        jobs::TaskRef task;
+        uint64_t progressId = 0;
+    };
 
     // The key a cooked slice goes by in je-cooked/<family>/index.json: the slice key, in a namespace of its
     // own, which shared maps dedupe by

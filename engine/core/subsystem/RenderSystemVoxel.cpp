@@ -12,6 +12,7 @@
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
 #include "component/VoxelVolumeComponent.h"
+#include "jobs/JobSystem.h"
 #include "render/SystemRender.h"
 #include "subsystem/VoxelSystem.h"
 #include "texture/TerrainDetailBuilder.h"
@@ -73,10 +74,12 @@ void RenderSystem::invalidateVoxelDetailArray(Entity owner) {
     }
 }
 
-RenderSystem::VoxelDetailArray* RenderSystem::getVoxelDetailArray(Entity owner, TextureRender*& bound) {
+// Made on a job as a terrain's is (prepareTerrainDetailArray): the chunks are not drawn till it is ready, and
+// those on screen wait for it
+bool RenderSystem::prepareVoxelDetailArray(Entity owner, TextureRender*& bound) {
     bound = nullptr;
     VoxelVolumeComponent* volume = scene->findComponent<VoxelVolumeComponent>(owner);
-    if (!volume || volume->materialSlots.empty()) return nullptr;
+    if (!volume || volume->materialSlots.empty()) return true;
 
     const size_t count = std::min<size_t>(volume->materialSlots.size(), 16);
 
@@ -87,7 +90,9 @@ RenderSystem::VoxelDetailArray* RenderSystem::getVoxelDetailArray(Entity owner, 
         allLinked = terrain && volume->materialSlots[i].linkedTerrainLayer >= 0;
     }
     if (allLinked) {
-        if (TerrainDetailArray* shared = getTerrainDetailArray(volume->terrain, *terrain)) {
+        TerrainDetailArray* shared = nullptr;
+        if (!prepareTerrainDetailArray(volume->terrain, *terrain, shared)) return false;
+        if (shared) {
             VoxelDetailArray& entry = voxelDetailArrays[owner];
             entry.sharesTerrain = true;
             entry.failed = false;
@@ -102,7 +107,7 @@ RenderSystem::VoxelDetailArray* RenderSystem::getVoxelDetailArray(Entity owner, 
                 entry.surfaceSlice[i] = shared->surfaceSlice[static_cast<size_t>(layer)];
             }
             bound = &shared->render;
-            return &entry;
+            return true;
         }
     }
 
@@ -123,37 +128,54 @@ RenderSystem::VoxelDetailArray* RenderSystem::getVoxelDetailArray(Entity owner, 
     planOptions.surfaceSlices = tier != 3;
     planOptions.wholeBlendMaps = false;
     const terraincore::DetailPlan plan = terraincore::planDetailArray(layers, planOptions);
-    if (!plan.anySource) return nullptr;
+    if (!plan.anySource) return true;
 
-    auto found = voxelDetailArrays.find(owner);
-    if (found != voxelDetailArrays.end() && !found->second.sharesTerrain && found->second.sliceKeys == plan.sliceKeys) {
-        if (found->second.failed) return nullptr;
-        bound = &found->second.render;
-        return &found->second;
-    }
-    if (found != voxelDetailArrays.end()) {
-        if (!found->second.sharesTerrain) found->second.render.destroyTexture();
-        voxelDetailArrays.erase(found);
-    }
-
-    VoxelDetailArray& entry = voxelDetailArrays[owner];
-    entry.sliceKeys = plan.sliceKeys;
-    entry.colorSlice.fill(-1);
-    entry.normalSlice.fill(-1);
-    entry.surfaceSlice.fill(-1);
-    for (size_t i = 0; i < layers.size(); i++) {
-        entry.colorSlice[i] = static_cast<int>(i);
-        entry.normalSlice[i] = plan.normalSlice[i];
-        entry.surfaceSlice[i] = plan.surfaceSlice[i];
-    }
-    entry.sharesTerrain = false;
-    entry.failed = true;
-
-    const int cap = maxArraySize(tier);
     terraincore::DetailBuildOptions options;
-    options.maxSize = cap;
+    options.maxSize = maxArraySize(tier);
+
+    bool wait = !loadsOverFrames || jobs::system().isSingleThreaded();
+    auto found = voxelDetailArrays.find(owner);
+    if (found != voxelDetailArrays.end()) {
+        VoxelDetailArray& cached = found->second;
+        if (cached.sharesTerrain || cached.sliceKeys != plan.sliceKeys) {
+            wait = wait || cached.sharesTerrain || cached.render.isCreated();
+            if (!cached.sharesTerrain) cached.render.destroyTexture();
+            voxelDetailArrays.erase(found);
+            found = voxelDetailArrays.end();
+        } else if (!cached.load) {
+            if (!cached.failed) bound = &cached.render;
+            return true;
+        }
+    }
+    if (found == voxelDetailArrays.end()) {
+        found = voxelDetailArrays.try_emplace(owner).first;
+        VoxelDetailArray& made = found->second;
+        made.sliceKeys = plan.sliceKeys;
+        made.colorSlice.fill(-1);
+        made.normalSlice.fill(-1);
+        made.surfaceSlice.fill(-1);
+        for (size_t i = 0; i < layers.size(); i++) {
+            made.colorSlice[i] = static_cast<int>(i);
+            made.normalSlice[i] = plan.normalSlice[i];
+            made.surfaceSlice[i] = plan.surfaceSlice[i];
+        }
+        made.sharesTerrain = false;
+        if (!wait) made.load = std::make_shared<terraincore::DetailArrayLoad>(layers, plan, options);
+    }
+
+    VoxelDetailArray& entry = found->second;
     terraincore::DetailPixels pixels;
-    if (!terraincore::loadCookedDetailArray(plan, cap, pixels) && !terraincore::buildDetailPixels(layers, plan, options, pixels)) return nullptr;
+    if (entry.load) {
+        if (!entry.load->isReady()) {
+            if (!wait) return false;
+            entry.load->wait();
+        }
+        entry.failed = !entry.load->take(pixels);
+        entry.load.reset();
+    } else {
+        entry.failed = !terraincore::makeDetailArray(layers, plan, options, pixels);
+    }
+    if (entry.failed) return true;
     std::vector<TextureLevel> levels(pixels.levels.size());
     for (size_t level = 0; level < pixels.levels.size(); level++) {
         levels[level].width = pixels.levelWidths[level];
@@ -163,22 +185,22 @@ RenderSystem::VoxelDetailArray* RenderSystem::getVoxelDetailArray(Entity owner, 
     }
     if (!entry.render.createTextureLevels("voxel|detail|" + std::to_string(owner), TextureType::TEXTURE_ARRAY, pixels.format, pixels.width, pixels.height,
             pixels.slices, levels, TextureFilter::LINEAR_MIPMAP_LINEAR, TextureFilter::LINEAR, TextureWrap::REPEAT, TextureWrap::REPEAT)) {
-        return nullptr;
+        entry.failed = true;
+        return true;
     }
     if (Engine::isAsyncThread()) {
         auto* keep = new std::vector<std::vector<uint8_t>>(std::move(pixels.levels));
         SystemRender::scheduleCleanup([](void* buffers) { delete static_cast<std::vector<std::vector<uint8_t>>*>(buffers); }, keep);
     }
-    entry.failed = false;
     bound = &entry.render;
-    return &entry;
+    return true;
 }
 
 bool RenderSystem::loadVoxelTextures(Entity owner, ObjectRender& render, ShaderData& shaderData) {
     const std::pair<int, int> slot = shaderData.getTextureIndex(TextureShaderType::VOXELDETAIL);
     if (slot.first == -1) return true;
     TextureRender* bound = nullptr;
-    getVoxelDetailArray(owner, bound);
+    if (!prepareVoxelDetailArray(owner, bound)) return false;
     render.addTexture(slot, ShaderStageType::FRAGMENT, (bound && bound->isCreated()) ? bound : &emptyArrayWhite);
     return true;
 }

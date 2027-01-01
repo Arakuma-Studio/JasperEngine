@@ -17,6 +17,7 @@
 #include "pool/TextureDataPool.h"
 #include "subsystem/RenderSystem.h"
 
+#include "AsyncReceipts.h"
 #include "GpuEnvironment.h"
 #include "HeadlessContext.h"
 #include "ImageCompare.h"
@@ -26,13 +27,16 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <future>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace jasperengine { namespace test {
@@ -41,6 +45,28 @@ namespace jasperengine { namespace test {
     // projection and filtering all show in the frame
     struct TerrainGpuColor {
         unsigned char r, g, b, a;
+    };
+
+    // Holds the job that decodes the layers of a terrain or a volume, whose first image is `name`
+    class HeldLayers {
+    public:
+        explicit HeldLayers(const std::string& name){
+            setTextureDecodeHook([name, count = decodes, frame = std::this_thread::get_id(), gate = open.get_future().share()](const std::string& path){
+                if (path.find(name) == std::string::npos || std::this_thread::get_id() == frame)
+                    return;
+                ++*count;
+                gate.wait();
+            });
+        }
+        // (a broken promise opens the gate too: a failed assertion leaves no job waiting)
+        ~HeldLayers(){ setTextureDecodeHook(nullptr); }
+
+        bool reached() const{ return decodes->load() != 0; }
+        void release(){ open.set_value(); }
+
+    private:
+        std::promise<void> open;
+        std::shared_ptr<std::atomic<int>> decodes = std::make_shared<std::atomic<int>>(0);
     };
 
     class TerrainGpuFixture : public ::testing::Test {

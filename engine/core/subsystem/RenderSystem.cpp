@@ -1635,6 +1635,8 @@ void RenderSystem::destroy(){
         destroyTerrainDetailArray(terrainDetailArrays.begin()->first);
     }
     destroyTerrainHoleOverlays();
+    // (after a lost view the scene begins again)
+    groundPending = groundWaited = false;
 }
 
 void RenderSystem::updateFramebuffer(CameraComponent& camera){
@@ -7916,7 +7918,10 @@ bool RenderSystem::loadTerrainTextures(Entity entity, TerrainComponent& terrain,
 
     // The array comes first: how deep it came out is what decides which blend maps may
     // weight anything, and the white fallback is a single slice.
-    TerrainDetailArray* detail = getTerrainDetailArray(entity, terrain);
+    TerrainDetailArray* detail = NULL;
+    if (!prepareTerrainDetailArray(entity, terrain, detail)){
+        return false;
+    }
     const bool arrayCreated = detail && detail->render.isCreated();
     slotTex = shaderData.getTextureIndex(TextureShaderType::TERRAINDETAIL);
     render.addTexture(slotTex, ShaderStageType::FRAGMENT, arrayCreated ? &detail->render : &emptyArrayWhite);
@@ -8815,7 +8820,22 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         // and its batch variants' (GPU Instancing), which the load does not wait for
         requestSubmeshBatchShaders(mesh, mesh.submeshes[i], shaderInputs, variant, meshShaderSrc, depthShaderSrc);
     }
-    if (!shadersReady){
+    // its layers' images load beside the shaders, not after them
+    bool layersReady = true;
+    if (terrain){
+        TerrainDetailArray* array = NULL;
+        layersReady = prepareTerrainDetailArray(entity, *terrain, array);
+    }
+#if JASPERENGINE_VOXEL
+    if (mesh.voxelTier != 0){
+        TextureRender* array = NULL;
+        layersReady = prepareVoxelDetailArray(mesh.voxelOwner, array);
+    }
+#endif
+    if (terrain && shadersReady && !layersReady && !groundWaited)
+        groundPending = true;
+    // (what waits for the ground has its shaders asked for, and takes none of the frame's uploads)
+    if (!shadersReady || !layersReady || (groundPending && loadsOverFrames)){
         return false;
     }
 
@@ -19780,6 +19800,30 @@ void RenderSystem::needReloadLines() {
     }
 }
 
+void RenderSystem::updateMeshLoad(Entity entity, MeshComponent& mesh, uint16_t pipelines, InstancedMeshComponent* instmesh, TerrainComponent* terrain,
+                                  bool wasDrawn){
+#if JASPERENGINE_PROFILER
+    // (a diagnostic of the builds with the profiler: a release game reads no clock here)
+    static const bool timing = std::getenv("JASPER_SHADER_TIMING") != nullptr;
+    const auto l0 = std::chrono::steady_clock::now();
+#endif
+    const uint64_t poolFullBefore = SystemRender::getResourcePoolExhaustions();
+    loadsOverFrames = !wasDrawn;
+    const bool loaded = loadMesh(entity, mesh, pipelines, instmesh, terrain);
+    loadsOverFrames = false;
+    if (!loaded && SystemRender::getResourcePoolExhaustions() != poolFullBefore){
+        // failed: not drawn, not loading, not tried every frame (SokolSystem logged
+        // the pool that is full)
+        mesh.loadFailed = true;
+        mesh.loadCalled = true;
+    }
+#if JASPERENGINE_PROFILER
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - l0).count();
+    if (timing && ms > 5.0)
+        Log::print("[shader-timing] loadMesh %s: %.1f ms", scene->getEntityName(entity).c_str(), ms);
+#endif
+}
+
 void RenderSystem::needReloadMeshes() {
     auto meshes = scene->getComponentArray<MeshComponent>();
     for (int i = 0; i < meshes->size(); i++) {
@@ -22532,6 +22576,8 @@ void RenderSystem::update(double dt){
             needReloadMeshes();
     }
 
+    updateFirstTerrains(pipelines);
+
     JE_PROFILE_SCOPE("Render Objects");
     // The meshes' state is polled every update (a script may write a material's fields): with many
     // objects the job workers check them, and the loop below acts only on the meshes that changed,
@@ -22795,6 +22841,7 @@ void RenderSystem::update(double dt){
                 }
             }
 
+            const bool wasDrawn = mesh.loaded;
             if (mesh.loaded && mesh.needReload){
                 destroyMesh(entity, mesh);
             }
@@ -22810,25 +22857,9 @@ void RenderSystem::update(double dt){
                 mesh.loadCalled = false;
                 mesh.needReload = false;
             }
-            if (!mesh.loadCalled){
-#if JASPERENGINE_PROFILER
-                // (a diagnostic of the builds with the profiler: a release game reads no clock here)
-                static const bool timing = std::getenv("JASPER_SHADER_TIMING") != nullptr;
-                const auto l0 = std::chrono::steady_clock::now();
-#endif
-                const uint64_t poolFullBefore = SystemRender::getResourcePoolExhaustions();
-                if (!loadMesh(entity, mesh, pipelines, instmesh, terrain) &&
-                        SystemRender::getResourcePoolExhaustions() != poolFullBefore){
-                    // failed: not drawn, not loading, not tried every frame (SokolSystem logged
-                    // the pool that is full)
-                    mesh.loadFailed = true;
-                    mesh.loadCalled = true;
-                }
-#if JASPERENGINE_PROFILER
-                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - l0).count();
-                if (timing && ms > 5.0)
-                    Log::print("[shader-timing] loadMesh %s: %.1f ms", scene->getEntityName(entity).c_str(), ms);
-#endif
+            // (the scene's first terrains had their turn before the objects: updateFirstTerrains)
+            if (!mesh.loadCalled && (groundWaited || !terrain || wasDrawn)){
+                updateMeshLoad(entity, mesh, pipelines, instmesh, terrain, wasDrawn);
             }
             if (mesh.needUpdateAABB || transform.needUpdate){
                 updateMeshWorldBounds(entity, signature, mesh, transform, instmesh);
@@ -22910,7 +22941,7 @@ void RenderSystem::update(double dt){
             if (points.loaded && points.needReload){
                 destroyPoints(entity, points);
             }
-            if (!points.loadCalled){
+            if (!points.loadCalled && !groundPending){
                 loadPoints(entity, points, uiPipelines);
             }
 
@@ -22941,7 +22972,7 @@ void RenderSystem::update(double dt){
             if (lines.loaded && lines.needReload){
                 destroyLines(entity, lines);
             }
-            if (!lines.loadCalled){
+            if (!lines.loadCalled && !groundPending){
                 loadLines(entity, lines, pipelines);
             }
 
@@ -26040,6 +26071,8 @@ void RenderSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
     } else if (componentId == scene->getComponentId<MeshComponent>()) {
         MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
         destroyMesh(entity, mesh);
+        // (its layers' array may be loading, or made, for a mesh that never loaded)
+        destroyTerrainDetailArray(entity);
         dropBatchRecord(entity);
         immutableChanges.erase(entity);
         partialUploads.erase(entity);

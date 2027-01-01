@@ -136,6 +136,11 @@ namespace jasperengine{
         // loads that finish in update(): the rest of a progressive load, budget and quality
         // reloads (their result replaces the entry, never shown half-loaded)
         static std::unordered_map<std::string, PendingTexture> backgroundBuilds;
+        struct ArrayDecode {
+            std::string path;
+            std::chrono::steady_clock::time_point started;
+        };
+        static std::unordered_map<uint64_t, ArrayDecode> arrayDecodes;
         static std::vector<std::shared_ptr<BasisJob>> basisJobs;
         static std::unordered_map<std::string, std::function<TextureData()>> generators;
         static std::mutex cacheMutex;
@@ -309,6 +314,13 @@ namespace jasperengine{
         // the frame between). update() runs every frame, paused and held too, so such a load
         // counts at most one frame after it finished.
         static size_t getLoadingCount();
+        // tests: JASPER_TEXTURE_LOAD_DELAY_MS holds a job that decodes a texture's files that long, so a
+        // screenshot or a readiness check meets a texture still loading (test builds call their hook too)
+        static void holdDecodeForTest(const std::string& path);
+        // A decode outside the pool, of the images that make one texture array (a terrain's layers):
+        // getLoadingCount counts it from begin to end. Any thread; `id` is the caller's own
+        static void beginArrayDecode(uint64_t id, const std::string& path);
+        static void endArrayDecode(uint64_t id);
         // Whether a load getLoadingCount counts is the texture `id`'s (any thread)
         static bool isLoading(const std::string& id);
         // The loads that finished and wait for the next update() to adopt them (counted by

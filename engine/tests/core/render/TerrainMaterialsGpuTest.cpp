@@ -12,13 +12,17 @@
 #include "SceneSettings.h"
 #include "LogCapture.h"
 #include "component/MeshComponent.h"
+#include "component/RigidbodyComponent.h"
 #include "component/TerrainComponent.h"
+#include "component/Transform.h"
+#include "object/Primitive.h"
 #include "pool/ShaderPool.h"
 #include "terrain/TerrainLayers.h"
 #include "terrain/TerrainMacroNormal.h"
 #include "terrain/TerrainMaterialCost.h"
 #include "terrain/TerrainQuality.h"
 #include "texture/MaterialPbr.h"
+#include "thread/ResourceProgress.h"
 #include "component/TerrainWorldComponent.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "terrain/world/TerrainTileFormat.h"
@@ -698,6 +702,118 @@ TEST_F(TerrainMaterialsGpu, TwelveLayers){
     ASSERT_TRUE(readFrame(extended));
     EXPECT_NE(static_cast<int>(extended[center]), baseRed) << "the alpha's layer draws";
     expectFrameGolden("terrain_twelve_layers");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #1365: the layers' images are decoded on a job, seconds of a phone's first frame, with Async Loading off too.
+// Till it ends the frames go on and the terrain is a mesh that loads: not drawn, and waited for. What loads
+// with it does not show before it either, as when one frame read it all; its ground is there to stand on
+TEST_F(TerrainMaterialsGpu, LayersLoadOnAJob){
+    JASPER_REQUIRE_GPU();
+    Primitive box(&scene);      // before the terrain in the objects' order
+    box.createBox(6.0f, 6.0f, 6.0f);
+    box.setPosition(0.0f, 20.0f, 0.0f);
+    makeTerrain(14.0f, [](float, float){ return 0.5f; });
+    addColorLayer(0, "heldgrass", 90, 150, 60);
+    addColorLayer(1, "heldrock", 140, 130, 120);
+    addColorLayer(2, "heldsand", 210, 190, 130);
+    setBlendMap(0, [](float u, float v){ return bands(u, v, 3); });
+    RigidbodyComponent rigidbody;
+    rigidbody.type = BodyType::STATIC;
+    rigidbody.colliders.resize(1);
+    rigidbody.colliders[0].type = Collider3DType::HEIGHTFIELD;
+    rigidbody.colliders[0].source = Collider3DSource::ENTITY_HEIGHTFIELD;
+    scene.addComponent<RigidbodyComponent>(terrain->getEntity(), rigidbody);
+
+    const Entity ground = terrain->getEntity(), object = box.getEntity();
+    const auto loaded = [this](Entity entity){ return scene.getComponent<MeshComponent>(entity).loaded; };
+    RenderSystem& renderSystem = *scene.getSystem<RenderSystem>();
+    GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+    bool boxFirst = false;
+    {
+        HeldLayers held("heldgrass");
+        ASSERT_FALSE(Engine::isAsyncLoading());
+        ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached() || loaded(ground); }, 600));
+        EXPECT_FALSE(loaded(ground)) << "a frame decoded the layers itself";
+        // its shaders are ready by now or soon, and the box's: neither shows
+        GpuEnvironment::runFrames([&](){ return loaded(object) || ShaderPool::getPendingShaderCount() == 0; }, 600);
+        GpuEnvironment::drawFrames(5);
+        EXPECT_FALSE(loaded(ground));
+        EXPECT_FALSE(loaded(object)) << "an object shows without its ground";
+        EXPECT_FALSE(renderSystem.isAllLoaded()) << "nothing waits for the terrain";
+        // what falls meanwhile lands on it
+        const Entity ball = scene.createEntity();
+        scene.addComponent<Transform>(ball, {});
+        scene.getComponent<Transform>(ball).position = Vector3(20.0f, 9.0f, 20.0f);
+        RigidbodyComponent falling;
+        falling.type = BodyType::DYNAMIC;
+        falling.colliders.resize(1);
+        scene.addComponent<RigidbodyComponent>(ball, falling);
+        const auto height = [&](){ return scene.getComponent<Transform>(ball).position.y; };
+        EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return height() < 8.1f; }, 1000000));
+        const double landed = Engine::getFixedTime();
+        EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return Engine::getFixedTime() > landed + 0.3; }, 1000000));
+        EXPECT_NEAR(height(), 8.0f, 0.1f) << "it fell through the ground";
+        EXPECT_FALSE(loaded(ground));
+        EXPECT_EQ(TextureDataPool::getLoadingCount(), 1u) << "a screenshot and a recording do not wait for it past their grace time";
+        EXPECT_NE(TextureDataPool::describeLoading(8, false).find("heldgrass"), std::string::npos);
+        EXPECT_TRUE(ResourceProgress::hasActiveBuilds()) << "a loading scene takes the decode for a load that hangs";
+        held.release();
+        ASSERT_TRUE(GpuEnvironment::runFrames([&](){ boxFirst = boxFirst || (loaded(object) && !loaded(ground)); return renderSystem.isAllLoaded(); }, 600));
+        EXPECT_FALSE(boxFirst);
+        EXPECT_EQ(TextureDataPool::getLoadingCount(), 0u);
+        EXPECT_FALSE(ResourceProgress::hasActiveBuilds());
+    }
+    std::vector<uint8_t> frame, changed;
+    ASSERT_TRUE(render());
+    ASSERT_TRUE(readFrame(frame));
+    ASSERT_TRUE(loaded(ground));
+
+    // on screen it takes another image within the frame: no frame misses it
+    HeldLayers held("heldblue");
+    component().surfaceLayers[0].colorTexture = Texture(writeColorMap("heldblue", 40, 60, 220));
+    component().needUpdateTexture = true;
+    GpuEnvironment::drawFrames(1);
+    EXPECT_TRUE(loaded(ground));
+    EXPECT_FALSE(held.reached());
+    ASSERT_TRUE(readFrame(changed));
+    EXPECT_NE(frame, changed);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// a terrain that comes into a running scene does not hide what else appears in it
+TEST_F(TerrainMaterialsGpu, ALaterTerrainHoldsNothingBack){
+    JASPER_REQUIRE_GPU();
+    Primitive box(&scene);
+    box.createBox(6.0f, 6.0f, 6.0f);
+    ASSERT_TRUE(render());
+    makeTerrain(14.0f, rollingHills);
+    addColorLayer(0, "latergrass", 90, 150, 60);
+    setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+    HeldLayers held("latergrass");
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }, 600));
+    Primitive spawned(&scene);
+    spawned.createBox(3.0f, 3.0f, 3.0f);
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return scene.getComponent<MeshComponent>(spawned.getEntity()).loaded; }, 600));
+    EXPECT_FALSE(scene.getComponent<MeshComponent>(terrain->getEntity()).loaded);
+    held.release();
+    ASSERT_TRUE(render());
+}
+
+TEST_F(TerrainMaterialsGpu, ATerrainGoesWhileItsLayersLoad){
+    JASPER_REQUIRE_GPU();
+    makeTerrain(14.0f, rollingHills);
+    addColorLayer(0, "gonegrass", 90, 150, 60);
+    setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+    GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+    HeldLayers held("gonegrass");
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }, 600));
+    terrain.reset();
+    GpuEnvironment::drawFrames(2);
+    EXPECT_TRUE(scene.getSystem<RenderSystem>()->isAllLoaded());
+    held.release();
+    EXPECT_TRUE(GpuEnvironment::runFrames([](){ return TextureDataPool::getLoadingCount() == 0; }, 1000000)) << "a screenshot waits for good";
+    GpuEnvironment::drawFrames(2);
     EXPECT_NO_ENGINE_ERRORS();
 }
 
