@@ -247,6 +247,13 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
             EXPECT_GT(taken, takenBefore) << "nothing of it was set again";
         }
     }
+    // by intent a camera given a target looks at it, also when it is the target it had
+    const Entity camera = make(ComponentType::CameraComponent);
+    ASSERT_EQ(set(camera, ComponentType::CameraComponent, "useTarget", false), "");
+    YAML::Node looking = encoded(camera, ComponentType::CameraComponent);
+    ASSERT_EQ(set(camera, ComponentType::CameraComponent, "target", McpValues::yamlToJson(looking["target"])), "");
+    looking["useTarget"] = true;
+    EXPECT_EQ(text(camera, ComponentType::CameraComponent), YAML::Dump(looking));
     std::string all;
     for (const std::string& line : odd) all += "\n  " + line;
     EXPECT_EQ(all, "");
