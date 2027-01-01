@@ -489,6 +489,7 @@ async def test_android_build_tells_once_of_a_field_under_the_keyboard(ed: Editor
     (copy / "project.yaml").write_text("\n".join(line for line in lines if "uiKeyboardAvoidance" not in line) + "\n")
     try:
         await ed.call("open_project", path=str(copy), unsaved="discard")
+        await ed.call("set_project_settings", values={"android.abis": ["x86_64"]})   # the fake runtime's
         login = (await ed.call("create_scene", name="Login", type="UI", path="scenes/Login", in_build=True))["scene"]["id"]
         await ed.call("create_entity", scene=login, name="Pin", type="input_field", position=[100, 400, 0])
         await ed.call("save_project")

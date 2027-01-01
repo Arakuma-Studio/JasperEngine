@@ -54,6 +54,10 @@ namespace {
 
     // its place on the screen as red and green, the opaque scene's depth there as blue
     bool readScreenPlace(const std::string& path, std::string& content){
+        if (path == "shaders/ScreenPlace.vert"){
+            content = "#version 450\n#include \"includes/surface_vs.glsl\"\n";
+            return true;
+        }
         if (path != "shaders/ScreenPlace.frag")
             return false;
         content = "#version 450\n// @shader mesh\n// @lighting none\n// @require position scenedepth\n"
