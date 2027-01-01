@@ -1053,6 +1053,9 @@ TEST_F(TerrainMaterialsGpu, ATerrainThatCannotLoadHoldsNothingBack){
                     EXPECT_GT(frame[centre], frame[centre + 1] + 40) << "the crate is not drawn";
                     EXPECT_GT(frame[centre], frame[centre + 2] + 40) << "the crate is not drawn";
                 }
+                // (a missing file fails on its job later than the crate shows: the next case would have its error)
+                EXPECT_TRUE(GpuEnvironment::runFrames([](){ return TextureDataPool::getLoadingCount() == 0; }, 1000000));
+                GpuEnvironment::drawFrames(2);
             }
             for (sg_image image : fillers){
                 sg_dealloc_image(image);
