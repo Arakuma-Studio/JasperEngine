@@ -1265,7 +1265,7 @@ void addSaveGameSettings(const std::function<void(Setting)>& add) {
     s.key = "player.saved_data.save_folder";
     s.type = "string";
     s.description = "Name of the folder in each player's user data where compiled desktop builds save, and prebuilt ones with Save Location: User Folder. \"\": the first desktop build stores the identifier, else the "
-                    "project's name. A change after a release leaves the players' saves in the old folder. Undoable (undo scope project).";
+                    "project's name. A change after a release leaves the players' saves in the old folder. Web saves do not use it (project.yaml webSaveFolder), except a compiled web build of a Build Profile that overrides it. Undoable (undo scope project).";
     s.get = [](SettingsContext& ctx) { return Json(ctx.project()->settings().getSaveFolderId()); };
     s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
         std::string folder;
@@ -2487,7 +2487,8 @@ std::vector<Setting> mcpSettingsTable() {
                                    return true;
                                });
                 textureSetting("texture.low_memory_fallback." + group, "bool",
-                               "RGB565 / RGBA4444 instead of RGBA8 when a " + group + " GL device samples none of a texture's formats.",
+                               "Colour textures on a " + group + " GL device that supports none of their compressed formats: true 16-bit "
+                               "(RGB565 / RGBA4444, colour bands), false full colour (RGBA8, twice the memory).",
                                [g](const TextureProjectSettings& t) { return Json((bool)t.lowMemoryFallback[g]); },
                                [g](TextureProjectSettings& t, const Json& v, std::string& e) {
                                    bool b;

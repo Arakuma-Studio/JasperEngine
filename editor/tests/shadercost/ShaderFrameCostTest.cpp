@@ -30,6 +30,7 @@ namespace {
     ShaderStageCost stageCost(const std::string& gpu, double cycles) {
         ShaderStageCost cost;
         cost.gpu = gpu;
+        cost.loops.emplace();   // read, and there are none
         HardwareUnit unit;
         unit.id = "texture";
         unit.label = "texture samples";
@@ -105,6 +106,39 @@ TEST(ShaderFrameCost, CountedWhileLoading) {
     EXPECT_FALSE(cost.rows[1].share) << "not zero";
     EXPECT_EQ(targets.shaders[1].uncounted, "the scene was still loading");
     EXPECT_EQ(targets.unlisted.size(), 1u) << "the list says so";
+}
+
+// A share is a maximum only while nothing else in the frame may be less than counted
+TEST(ShaderFrameCost, SharesOfLoopsAtTheirMaximum) {
+    using Loops = std::vector<ShaderLoop>;
+    const std::optional<Loops> constant = Loops{}, uniform = Loops{{LoopCount::Uniform, 64}}, unknown = Loops{{LoopCount::Unknown, {}}};
+    struct ShareCase {
+        const char* name;
+        std::optional<Loops> fog, floor;
+        const char* fogText;
+        const char* floorText;
+    };
+    const ShareCase cases[] = {
+        {"none", constant, constant, "75% of the frame's shading", "25% of the frame's shading"},
+        {"one", uniform, constant, "at most 75% of the frame's shading", "25% of the frame's shading"},
+        {"both", uniform, uniform, "75% of the frame's shading if every loop takes its maximum", "25% of the frame's shading if every loop takes its maximum"},
+        {"one beside an unknown", uniform, unknown, "75% of the frame's shading if every loop takes its maximum", "25% of the frame's shading if its loops take the turns counted"},
+        {"nobody read them", std::nullopt, constant, "75% of the frame's shading if its loops take the turns counted", "25% of the frame's shading"},
+    };
+    for (const ShareCase& c : cases) {
+        ShaderTargets targets;
+        ShaderCostReport report;
+        // the hidden one's loops weigh on nobody
+        makeFrame({{"fog", 100.0, 30.0}, {"floor", 1000.0, 1.0}, {"hidden", 0.0, 90.0}}, 1000.0, targets, report);
+        report.shaders[0].costs[0].loops = c.fog;
+        report.shaders[1].costs[0].loops = c.floor;
+        report.shaders[2].costs[0].loops = uniform;
+        const FrameCost cost = frameCost(targets, report);
+        EXPECT_EQ(shareText(cost.rows[0]), c.fogText) << c.name;
+        EXPECT_EQ(shareText(cost.rows[1]), c.floorText) << c.name;
+        EXPECT_EQ(cost.rows[2].shareBound, CostBound::None) << c.name;
+        EXPECT_EQ(frameShareText(cost, cost.rows[0], targets.shaders[0]), std::string(c.fogText) + ", 10% of the screen") << c.name;
+    }
 }
 
 TEST(ShaderFrameCost, AnotherGpu) {

@@ -4789,6 +4789,9 @@ RenderState RenderSystem::resolvePointsRenderState(const PointsComponent& points
     depthFollowsQueue = points.depthWrite == MaterialDepthWrite::AUTO && manifestDepthWrite == MaterialDepthWrite::AUTO;
     if (depthFollowsQueue)
         state.depthWrite = !points.isTransparent();
+    // its quads turn with the target's Y; a point has no back to cull
+    state.faceCulling = false;
+    state.prepassFaceCulling = false;
     return state;
 }
 
@@ -17281,8 +17284,6 @@ bool RenderSystem::loadPoints(Entity entity, PointsComponent& points, uint16_t p
 
     ObjectRender& render = points.render;
 
-    render.beginLoad(PrimitiveType::POINTS);
-
     bool hasPointsTexture = !points.texture.empty();
 
     bool p_hasTexture = false;
@@ -17310,10 +17311,20 @@ bool RenderSystem::loadPoints(Entity entity, PointsComponent& points, uint16_t p
         if (!points.shader->isCreated())
             return false;
     }
-    render.setShader(points.shader.get());
     ShaderData& shaderData = points.shader.get()->shaderData;
 
     points.slotVSParams = shaderData.getUniformBlockIndex(UniformBlockType::POINTS_VS_PARAMS);
+    // an instanced quad per point (includes/point_quad.glsl)
+    points.slotVSQuadParams = shaderData.getUniformBlockIndexByName("u_vs_pointQuadParams");
+    const bool quads = points.slotVSQuadParams != -1;
+    if (quads && !ensureParticleBuffers())
+        return false;
+    render.beginLoad(quads ? PrimitiveType::TRIANGLES : PrimitiveType::POINTS);
+    render.setShader(points.shader.get());
+    if (quads){
+        render.setIndex(&particleQuadIndexBuffer, AttributeDataType::UNSIGNED_SHORT, 0);
+        render.addAttribute(shaderData.getAttrIndex(AttributeType::PARTICLECORNER), &particleCornerBuffer, 2, AttributeDataType::FLOAT, 2 * sizeof(float), 0, false, false);
+    }
     points.shaderManifest = (points.customShaderId != 0) ? findManifest(pointsShaderBase) : nullptr;
     // what it reads of the scene (phase 3) and its @state priority=, with the features it enables
     points.sceneInputs = 0;
@@ -17333,11 +17344,11 @@ bool RenderSystem::loadPoints(Entity entity, PointsComponent& points, uint16_t p
     points.needUpdateShaderUniforms = false;
 
     points.buffer.clear();
-    points.buffer.addAttribute(AttributeType::POSITION, 3, 0);
-    points.buffer.addAttribute(AttributeType::COLOR, 4, 3 * sizeof(float));
-    points.buffer.addAttribute(AttributeType::POINTSIZE, 1, 7 * sizeof(float));
-    points.buffer.addAttribute(AttributeType::POINTROTATION, 1, 8 * sizeof(float));
-    points.buffer.addAttribute(AttributeType::TEXTURERECT, 4, 9 * sizeof(float));
+    points.buffer.addAttribute(AttributeType::POSITION, 3, 0, quads);
+    points.buffer.addAttribute(AttributeType::COLOR, 4, 3 * sizeof(float), quads);
+    points.buffer.addAttribute(AttributeType::POINTSIZE, 1, 7 * sizeof(float), quads);
+    points.buffer.addAttribute(AttributeType::POINTROTATION, 1, 8 * sizeof(float), quads);
+    points.buffer.addAttribute(AttributeType::TEXTURERECT, 4, 9 * sizeof(float), quads);
     points.buffer.setStride(13 * sizeof(float));
     points.buffer.setRenderAttributes(true);
     points.buffer.setUsage(BufferUsage::STREAM);
@@ -18148,6 +18159,12 @@ bool RenderSystem::drawPoints(Entity entity, PointsComponent& points, Transform&
         vsParams.mvpMatrix = objectMVP(transform);
         vsParams.pointScale = computePointsScale(camera, getPointsViewportHeight(camera));
         render.applyUniformBlock(points.slotVSParams, sizeof(vs_points_params_t), &vsParams);
+        const bool quads = points.slotVSQuadParams != -1;
+        if (quads){
+            vs_point_quad_params_t quadParams = {};
+            quadParams.viewport = Vector4(passResolution.x, passResolution.y, 0.0f, 0.0f);
+            render.applyUniformBlock(points.slotVSQuadParams, sizeof(vs_point_quad_params_t), &quadParams);
+        }
         applyComponentUniforms(render, points.customVSParams, points.customFSParams, points.shaderUniforms, points.shaderManifest.get(),
                                scene->getInheritedShaderUniforms(ShaderType::POINTS, points.customShader.path), points.needUpdateShaderUniforms,
                                points.shaderGlobalBindings, points.globalsVersionSeen, frameTime, frameSceneTime, passResolution);
@@ -18156,7 +18173,10 @@ bool RenderSystem::drawPoints(Entity entity, PointsComponent& points, Transform&
 #ifdef JASPERENGINE_EDITOR
         const bool viewOrder = bindViewPointsOrder(entity, points, transform, camera, camTransform);
 #endif
-        render.draw(0, points.numVisible, 1);
+        if (quads)
+            render.draw(0, 6, points.numVisible);
+        else
+            render.draw(0, points.numVisible, 1);
 #ifdef JASPERENGINE_EDITOR
         if (viewOrder){
             render.replaceVertexBuffer(points.buffer.getRender(), points.buffer.getRender());
@@ -18196,6 +18216,7 @@ void RenderSystem::destroyPoints(Entity entity, PointsComponent& points){
 
     //Shaders uniforms
     points.slotVSParams = -1;
+    points.slotVSQuadParams = -1;
     points.customVSParams.clear();
     points.customFSParams.clear();
     points.libraryBindings.clear();
@@ -26232,6 +26253,8 @@ void RenderSystem::onComponentRemoved(Entity entity, ComponentId componentId) {
     } else if (componentId == scene->getComponentId<MeshComponent>()) {
         MeshComponent& mesh = scene->getComponent<MeshComponent>(entity);
         destroyMesh(entity, mesh);
+        // (kept over reloads, as what it is baked from stays; nothing binds it once the mesh is gone)
+        destroyTerrainMacroNormal(entity);
         dropBatchRecord(entity);
         immutableChanges.erase(entity);
         partialUploads.erase(entity);
