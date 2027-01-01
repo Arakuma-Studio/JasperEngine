@@ -41,6 +41,7 @@ TextureRender AtmosphereRenderer::noiseDetail;
 TextureRender AtmosphereRenderer::noiseWeather;
 TextureRender AtmosphereRenderer::blueNoise;
 TextureRender AtmosphereRenderer::empty3D;
+bool AtmosphereRenderer::lowPrecisionLogged = false;
 bool AtmosphereRenderer::forceLowPrecision = std::getenv("JASPERENGINE_ATMOSPHERE_RGBA8") != nullptr;
 
 namespace {
@@ -243,6 +244,13 @@ void AtmosphereRenderer::storeHorizonRing(const std::string& textureId, const IB
 bool AtmosphereRenderer::useFloatTargets() const{
     const RenderFeatures& features = SystemRender::getFeatures();
     return features.renderRGBA16F && features.filterRGBA16F && !forceLowPrecision;
+}
+
+void AtmosphereRenderer::logLowPrecision(){
+    if (lowPrecisionLogged)
+        return;
+    lowPrecisionLogged = true;
+    Log::warn("This device draws into no half-float (RGBA16F) targets: volumetric fog and clouds take dithered 8-bit ones");
 }
 
 AtmosphereQuality AtmosphereRenderer::viewQuality() const{
@@ -1105,6 +1113,8 @@ void AtmosphereRenderer::renderSkyMap(const CameraComponent& camera, const Trans
     targets.skyMapFrame = rs->drawCount + 1;
 
     const bool floatFormat = useFloatTargets();
+    if (!floatFormat)
+        logLowPrecision();
     const int size = std::max(tier.skyMapSize, 16);
     if (targets.skyMapSize != size || targets.compressed == floatFormat){
         for (Framebuffer& map : targets.skyMap)
@@ -1219,6 +1229,8 @@ float AtmosphereRenderer::renderPassTargets(PassPlan& plan, const CameraComponen
     const bool floatFormat = useFloatTargets();
     if (plan.needsDepth()){
         targets.used[0] = true;
+        if (!floatFormat)
+            logLowPrecision();
         if (targets.compressed == floatFormat){
             for (Framebuffer& target : targets.fog)
                 target.destroy();

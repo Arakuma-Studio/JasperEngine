@@ -9665,8 +9665,9 @@ bool editor::Exporter::buildAndSaveShaders() {
         return false;
     }
     if (d3d11Source) {
-        std::lock_guard<std::mutex> lock(progressMutex);
-        result.notes.push_back("D3D11 shaders ship as HLSL source: the game compiles each when first used. Build on Windows to ship bytecode.");
+        warn("W-D3D11-SOURCE", "the Direct3D 11 shaders ship as source (only a Windows computer can compile them): the first start on each "
+             "player's PC compiles them, and what uses them appears as they are ready, after a minute or more in a scene with lights "
+             "and shadows. Later starts load them from the game's cache. Build on Windows to ship them compiled");
     }
 
     return true;
