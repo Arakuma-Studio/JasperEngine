@@ -479,6 +479,32 @@ async def test_prebuilt_android_declares_what_the_gradle_project_does(ed: Editor
                                                       "android.abis": ["armeabi-v7a", "arm64-v8a", "x86_64"]})
 
 
+async def test_android_build_tells_once_of_a_field_under_the_keyboard(ed: Editor):
+    """A whole prebuilt Android export of a project from before Keyboard Avoidance, with the scene open: one
+    W-KEYBOARD-COVERS-FIELDS (red with a second look from the export's own thread), and the scene as it was"""
+    await setup_android(ed)
+    original, copy = ed.project.resolve(), ed.scratch.root / "old-keyboard" / "Game"
+    shutil.copytree(original, copy, ignore=shutil.ignore_patterns(".jasperengine", "build"))
+    lines = (copy / "project.yaml").read_text().splitlines()
+    (copy / "project.yaml").write_text("\n".join(line for line in lines if "uiKeyboardAvoidance" not in line) + "\n")
+    try:
+        await ed.call("open_project", path=str(copy), unsaved="discard")
+        await ed.call("set_project_settings", values={"android.abis": ["x86_64"]})   # the fake runtime's
+        login = (await ed.call("create_scene", name="Login", type="UI", path="scenes/Login", in_build=True))["scene"]["id"]
+        await ed.call("create_entity", scene=login, name="Pin", type="input_field", position=[100, 400, 0])
+        await ed.call("save_project")
+        r = await ed.call("build_project", mode="player", platform="android", development=True, android_format="apk",
+                          output_dir=str(ed.scratch.root / "keyboard-android"), timeout_seconds=600)
+        ed.check_eq(r["status"], "succeeded", f"{r}")
+        told = [w["message"] for w in r["result"].get("warnings", []) if w["code"] == "W-KEYBOARD-COVERS-FIELDS"]
+        ed.check_eq(len(told), 1, f"{told}")
+        ed.check_in('"Pin" in scene "Login"', told[0])
+        scenes = {scene["name"]: scene for scene in (await ed.call("list_scenes"))["scenes"]}
+        ed.check(scenes["Login"]["opened"] and not scenes["Login"]["modified"], f"{scenes['Login']}")
+    finally:
+        await ed.call("open_project", path=str(original), unsaved="discard")
+
+
 async def test_patch_and_run_pushes_only_changed_files(ed: Editor):
     await setup_android(ed)
     if "installed.apk" not in os.listdir(ADB_DIR):

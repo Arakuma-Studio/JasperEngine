@@ -8,6 +8,7 @@
 
 #include "Project.h"
 #include "Stream.h"
+#include "asset/AssetIndex.h"
 #include "asset/AssetMap.h"
 #include "buildprofile/BuildProfile.h"
 #include "command/CommandHistory.h"
@@ -21,6 +22,7 @@
 #include "support/TestTempDir.h"
 #include "project/ProjectSettings.h"
 #include "organisation/AssetLabels.h"
+#include "util/AssetDatabase.h"
 
 #include <chrono>
 #include <cstdio>
@@ -491,6 +493,9 @@ TEST(BuildProfileResolve, EveryOverridableKeyLeavesTheProjectFilesAlone) {
     Project project;
     openProjectWithIcon(dir, project);
     ASSERT_TRUE(project.saveProjectFile());
+    // opening and saving it write its caches on workers (deps.json, the asset database's own): not a key's work
+    project.getAssetIndex().waitUntilReady();
+    project.getAssetDatabase().waitForBackgroundWork();
     const std::map<std::string, std::string> filesBefore = folderContents(dir.path());
     const std::string before = encoded(project);
     const size_t historyBefore = project.getProjectCommandHistory()->position();

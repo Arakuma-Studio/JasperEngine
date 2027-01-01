@@ -1331,6 +1331,8 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_pixelsPerUnit = project->settings().getPixelsPerUnit();
     m_bitmapTextCacheMiB = project->settings().getBitmapTextCacheMiB();
     m_uiDefaultFont = project->settings().getUIDefaultFont();
+    m_uiKeyboardAvoidance = project->settings().isUIKeyboardAvoidanceSet() ? std::optional<bool>(project->settings().isUIKeyboardAvoidance())
+                                                                           : std::nullopt;
     m_uiScale = project->settings().getUIScale();
     m_textureStrategyIndex = findTextureStrategyIndex(project->settings().getTextureStrategy());
     m_vsyncEnabled = project->settings().isVSyncEnabled();
@@ -1373,6 +1375,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_simulateTouchFromMouse = project->settings().isSimulateTouchFromMouse();
     m_dragThreshold.reset();
     if (project->settings().isDragThresholdChosen()) m_dragThreshold = project->settings().getDragThreshold();
+    m_linuxTouch = project->settings().getLinuxTouch();
     m_fixedTimestep = project->settings().getFixedTimestep();
     m_maximumDeltaTime = project->settings().getMaximumDeltaTime();
     m_smoothStartFrames = project->settings().getSmoothStartFrames();
@@ -4683,6 +4686,16 @@ void ProjectSettingsWindow::drawInputSettings() {
                     "phone is a fraction of a millimetre. New projects use 1.3 mm. The mouse is not affected.");
             }
 
+            if (settingsui::beginRow("input.linux_touch")) {
+                if (projectBeginSettingsRow("Touch Screens on Linux", m_linuxTouch != LinuxTouch::NotChosen)) m_linuxTouch = LinuxTouch::NotChosen;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                int touch = (int)m_linuxTouch;
+                if (ImGui::Combo("##LinuxTouch", &touch, "Not Chosen (Mouse Click)\0Mouse Click\0Touches\0")) m_linuxTouch = (LinuxTouch)touch;
+                endSettingsRow("What a Linux build gets from a touch screen. Touches: every finger, as on Windows and phones. "
+                    "Mouse Click: the first finger is the mouse, for a game that only listens to the mouse. A project that "
+                    "chose neither keeps the mouse click, and its Linux export says so.");
+            }
+
             if (settingsui::beginRow("input.rebinding_overrides")) {
                 projectBeginSettingsRow("Rebinding Overrides");
                 ImGui::BeginDisabled(m_inputActionsAsset.empty());
@@ -5055,6 +5068,16 @@ void ProjectSettingsWindow::drawUISettings() {
                 endSettingsRow("The font of every Text that names none (TextMesh Pro's Default Font Asset): a Text's own font comes first, "
                     "then the game language's font (Localization), then this, then the engine font. Every open scene follows a change; "
                     "builds ship it. TrueType or OpenType only.");
+            }
+            if (settingsui::beginRow("ui.keyboard_avoidance")) {
+                // (the default is a new project's)
+                if (projectBeginSettingsRow("Keyboard Avoidance", !m_uiKeyboardAvoidance.value_or(false))) m_uiKeyboardAvoidance = true;
+                bool avoid = m_uiKeyboardAvoidance.value_or(false);
+                if (ImGui::Checkbox("##UIKeyboardAvoidance", &avoid)) m_uiKeyboardAvoidance = avoid;
+                endSettingsRow("While the on-screen keyboard of a phone, a tablet or a mobile browser covers the text field being typed in "
+                    "(an Input Field or an HTML UI field), the whole image moves up until the field shows. Layouts do not change. "
+                    "Off, the game places its fields itself: Screen.keyboardArea and Engine.onKeyboardAreaChanged say what is covered. "
+                    "On in new projects; a project from before this setting keeps it off.");
             }
             ImGui::EndTable();
         }
@@ -8064,6 +8087,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setBitmapTextCacheMiB(m_bitmapTextCacheMiB);
     if (m_project->settings().getUIDefaultFont() != m_uiDefaultFont)
         m_project->settings().setUIDefaultFont(m_uiDefaultFont);
+    m_project->settings().setUIKeyboardAvoidance(m_uiKeyboardAvoidance);
     if (m_project->settings().getUIScale() != m_uiScale)
         m_project->settings().setUIScale(m_uiScale);
     m_project->settings().setTextureStrategy(textureStrategyValues[m_textureStrategyIndex]);
@@ -8159,6 +8183,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setInputDeadzone(m_inputDeadzone);
     m_project->settings().setSimulateTouchFromMouse(m_simulateTouchFromMouse);
     m_project->settings().setDragThreshold(m_dragThreshold);
+    m_project->settings().setLinuxTouch(m_linuxTouch);
     m_project->settings().setFixedTimestep(m_fixedTimestep);
     m_project->settings().setMaximumDeltaTime(m_maximumDeltaTime);
     m_project->settings().setSmoothStartFrames(m_smoothStartFrames);

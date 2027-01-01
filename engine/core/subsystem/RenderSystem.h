@@ -3804,6 +3804,9 @@ namespace jasperengine{
 		// scene in draw(), the view's own in a secondary view
 		Framebuffer* targetFramebuffer() const;
 		Rect targetViewRect() const;
+		// a colour pass's viewport as gl_FragCoord sees it: in the window it is drawn higher while
+		// Keyboard Avoidance moves the image (SystemRender::setWindowShift)
+		static Rect windowViewport(const Rect& viewport, bool window);
 		bool isBaseLayer() const;
 		// shadow cameras of the pass being drawn, or of shadows
 		const LightCamera& lightCamera(int lightIndex, const LightComponent& light, int cameraIndex) const;

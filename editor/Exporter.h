@@ -877,6 +877,10 @@ namespace jasperengine::editor {
         // one line per scene, W-UI-SCREEN-SHAPES where the target's
         // players will meet it and a note elsewhere. Main thread, the scenes loaded
         void warnScreenShapes();
+        // W-KEYBOARD-COVERS-FIELDS: an Android or iOS game whose project never chose Keyboard Avoidance, when a
+        // phone's keyboard covers a text field of its scenes (screenshapes::fieldUnderKeyboard). Main thread, the
+        // scenes loaded
+        void warnKeyboardCoversFields();
         // its first step: returns once `waiting` (reloads waiting for their model cook) is 0, or on cancel
         void waitForModelCooks(const std::function<int()>& waiting);
         bool waitForAssetIdentities();

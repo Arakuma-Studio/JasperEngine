@@ -661,7 +661,7 @@ bool Context::ProcessPointerDown(const PointerInput& input)
 	// ':active' on the pressed chain (where the point is within the element)
 	for (Element* element : state->hover_chain)
 	{
-		if (element->IsPointWithinElement(state->position))
+		if (IsPointWithinElementOrItsText(element, state->position))
 		{
 			state->active_chain.push_back(element);
 			AddActiveRef(element);

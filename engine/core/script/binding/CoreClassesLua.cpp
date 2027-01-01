@@ -3986,6 +3986,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("onLowMemory", [] () { return &Engine::onLowMemory; }, [] (lua_State* L) { Engine::onLowMemory = L; })
         .addStaticProperty("onUserDataChanged", [] () { return &Engine::onUserDataChanged; }, [] (lua_State* L) { Engine::onUserDataChanged = L; })
         .addStaticProperty("onSafeAreaChanged", [] () { return &Engine::onSafeAreaChanged; }, [] (lua_State* L) { Engine::onSafeAreaChanged = L; })
+        .addStaticProperty("onKeyboardAreaChanged", [] () { return &Engine::onKeyboardAreaChanged; }, [] (lua_State* L) { Engine::onKeyboardAreaChanged = L; })
         .addStaticProperty("onSceneLoaded", [] () { return &Engine::onSceneLoaded; }, [] (lua_State* L) { Engine::onSceneLoaded = L; })
         .addStaticProperty("onTouchStart", [] () { return &Engine::onTouchStart; }, [] (lua_State* L) { Engine::onTouchStart = L; })
         .addStaticProperty("onTouchEnd", [] () { return &Engine::onTouchEnd; }, [] (lua_State* L) { Engine::onTouchEnd = L; })
@@ -5664,8 +5665,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         // Project Settings > Input > Drag Threshold, mm (0: off)
         .addStaticProperty("dragThreshold", +[]() { return Input::dragThreshold; },
                            +[](float millimetres) { Input::dragThreshold = millimetres > 0.0f ? std::min(millimetres, Input::maxDragThreshold) : 0.0f; })
-        // System.isTouchDevice()
-        .addStaticProperty("touchSupported", +[]() { return System::instance().isTouchDevice(); })
+        .addStaticProperty("touchSupported", +[]() { return System::instance().hasTouchScreen(); })
         .addStaticFunction("getTouchDown", &Input::getTouchDown)
         .addStaticFunction("getTouchUp", &Input::getTouchUp)
         .addStaticFunction("getPointerLockState", &Input::getPointerLockState)
@@ -5951,6 +5951,8 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("extraInsets", &Screen::getExtraInsets)
         .addStaticFunction("setExtraInsets", &luaScreenSetExtraInsets)
         .addStaticFunction("clearExtraInsets", &Screen::clearExtraInsets)
+        .addStaticProperty("keyboardArea", &Screen::getKeyboardArea)
+        .addStaticProperty("keyboardAvoidance", &Screen::isKeyboardAvoidance, &Screen::setKeyboardAvoidance)
         .endClass();
 
 #endif //DISABLE_LUA_BINDINGS

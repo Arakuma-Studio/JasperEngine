@@ -55,6 +55,7 @@ namespace jasperengine::editor{
     struct VoxelProjectSettings;
     namespace shadercost { struct TargetGpu; enum class BudgetAction; }   // editor/shadercost/TargetGpu.h
     enum class BuildPlatform;   // editor/ShippingTypes.h
+    enum class LinuxTouch;      // editor/project/ProjectSettingsTypes.h
     enum class ModelFamily : uint8_t;
     enum class TextureFilterMode : uint8_t;
     namespace ApplePrivacy { struct Manifest; }
@@ -221,6 +222,11 @@ namespace jasperengine::editor{
         void setDragThreshold(std::optional<float> millimetres);
         float getDragThreshold() const;
         bool isDragThresholdChosen() const;
+        // Input > Touch Screens on Linux: every finger a touch, or the first one the mouse. New
+        // projects start with Touches; a project without the key keeps the mouse, and its Linux
+        // export says so (NotChosen)
+        void setLinuxTouch(LinuxTouch touch);
+        LinuxTouch getLinuxTouch() const;
 
         // Project Settings > Time (Unity's Fixed Timestep, Maximum Allowed Timestep), seconds; the
         // defaults are the engine's (Engine::updateTime, maxDeltatime). Play stop gives the editor
@@ -264,6 +270,11 @@ namespace jasperengine::editor{
         // relative ("" the engine font); applied at once to the open scenes and written into exports
         void setUIDefaultFont(const std::string& path);
         const std::string& getUIDefaultFont() const;
+        // Keyboard Avoidance: Screen::setKeyboardAvoidance in Play and in builds; on in new projects
+        void setUIKeyboardAvoidance(std::optional<bool> enabled);
+        bool isUIKeyboardAvoidance() const;
+        // false: the project never chose (one from before the setting)
+        bool isUIKeyboardAvoidanceSet() const;
 
         // a Default Font as stored: "" stays ""; a TrueType/OpenType file inside the assets folder,
         // given assets- or project-relative or absolute, becomes assets-relative. False (error names
