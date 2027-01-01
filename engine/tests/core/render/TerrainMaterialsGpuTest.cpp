@@ -14,14 +14,18 @@
 #include "SceneSettings.h"
 #include "LogCapture.h"
 #include "component/MeshComponent.h"
+#include "component/ParticleSystemComponent.h"
+#include "component/RectTransformComponent.h"
 #include "component/RigidbodyComponent.h"
 #include "component/TerrainComponent.h"
 #include "component/Transform.h"
+#include "object/ParticleSystem.h"
 #include "object/Primitive.h"
 #include "pool/ShaderPool.h"
 #include "profiler/GpuMemory.h"
 #include "render/SystemRender.h"
 #include "shader/RuntimeShaderCompiler.h"
+#include "subsystem/ParticleSystemState.h"
 #include "terrain/TerrainLayers.h"
 #include "terrain/TerrainMacroNormal.h"
 #include "terrain/TerrainMaterialCost.h"
@@ -1125,6 +1129,64 @@ TEST_F(TerrainMaterialsGpu, APlainTerrainLoadsOnce){
         Engine::removeScene(&level);
     }
     Engine::setScene(&scene);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// the first terrain of a scene never loads (it has no height map), and the scene runs without it: one that comes later
+// holds nothing back either
+TEST_F(TerrainMaterialsGpu, ALaterTerrainHoldsNothingBackBesideOneThatCannotLoad){
+    JASPER_REQUIRE_GPU();
+    Terrain empty(&scene);
+    empty.setSize(TERRAIN_SIZE);
+    Primitive box(&scene);
+    box.createBox(6.0f, 6.0f, 6.0f);
+    const auto loaded = [this](const GameObject& object){ return scene.getComponent<MeshComponent>(object.getEntity()).loaded; };
+    GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return loaded(box); }, 600));
+    GpuEnvironment::drawFrames(3);
+    ASSERT_FALSE(loaded(empty));
+
+    makeTerrain(14.0f, rollingHills);
+    addColorLayer(0, "besidegrass", 90, 150, 60);
+    setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+    HeldLayers held("besidegrass");
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }, 600));
+    Primitive spawned(&scene);
+    spawned.createBox(3.0f, 3.0f, 3.0f);
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return loaded(spawned); }, 600)) << "an object of a running scene waits for the later terrain";
+    EXPECT_FALSE(loaded(*terrain));
+    held.release();
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return loaded(*terrain); }, 600));
+}
+
+// particles in the world wait for the ground as an object does, those of a menu or a loading screen play on
+TEST_F(TerrainMaterialsGpu, TheParticlesOfAMenuDoNotWaitForTheLayers){
+    JASPER_REQUIRE_GPU();
+    makeTerrain(14.0f, rollingHills);
+    addColorLayer(0, "menugrass", 90, 150, 60);
+    setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+    const std::string effect = R"({"version": 1, "duration": 5, "looping": true, "seed": 3, "maxParticles": 20, "modules": [
+        {"type": "main", "startLifetime": 5}, {"type": "emission", "rateOverTime": 10}, {"type": "renderer", "renderMode": "billboard"}]})";
+    const Entity panel = scene.createEntity();
+    scene.addComponent<Transform>(panel, {});
+    scene.addComponent<RectTransformComponent>(panel, {});
+    ParticleSystem menu(&scene), world(&scene);
+    ASSERT_TRUE(menu.setInlineEffect(effect));
+    ASSERT_TRUE(world.setInlineEffect(effect));
+    scene.addEntityChild(panel, menu.getEntity(), false);
+    const auto loaded = [this](const ParticleSystem& system){
+        const ParticleSystemComponent& particles = scene.getComponent<ParticleSystemComponent>(system.getEntity());
+        return particles.state && particles.state->render.loaded;
+    };
+    GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+    HeldLayers held("menugrass");
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }, 600));
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return loaded(menu); }, 600)) << "a menu's particles wait for a terrain";
+    GpuEnvironment::drawFrames(5);
+    EXPECT_FALSE(loaded(world)) << "particles show without their ground";
+    held.release();
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(loaded(world));
     EXPECT_NO_ENGINE_ERRORS();
 }
 

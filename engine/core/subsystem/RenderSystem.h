@@ -3443,7 +3443,7 @@ namespace jasperengine{
 		// no object shows longer without its ground than when one frame read it all. Each frame anew, by what the terrain
 		// waits for then: one that cannot load (no height map, a full pool) holds nothing
 		bool groundPending = false;
-		bool groundWaited = false;      // the scene's first terrains are there, or objects show without any
+		bool groundWaited = false;      // the scene's first terrains are there, or an object is without them
 		std::vector<Entity> firstTerrains; // (this frame's; they load before the other objects)
 		void findFirstTerrains();
 		void applyTerrainLayersUniform(ObjectRender& render, int slot, Entity entity, TerrainComponent& terrain, ShaderData& shaderData);

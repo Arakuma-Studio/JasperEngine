@@ -317,23 +317,23 @@ void RenderSystem::findFirstTerrains(){
     firstTerrains.clear();
     if (groundWaited)
         return;
-    bool loading = false;
+    // an object on screen: the scene runs, be it that a terrain of it can never load. One added now holds nothing back
+    auto meshes = scene->getComponentArray<MeshComponent>();
+    for (size_t i = 0; i < meshes->size(); i++){
+        if (meshes->getComponentFromIndex(i).loaded && !scene->findComponent<TerrainComponent>(meshes->getEntity(i))){
+            groundWaited = true;
+            return;
+        }
+    }
     auto terrains = scene->getComponentArray<TerrainComponent>();
     for (size_t i = 0; i < terrains->size(); i++){
         const Entity entity = terrains->getEntity(i);
         const MeshComponent* mesh = scene->findComponent<MeshComponent>(entity);
-        if (!mesh || mesh->loaded || mesh->loadFailed || !scene->findComponent<Transform>(entity))
-            continue;
-        loading = true;
-        firstTerrains.push_back(entity);
+        if (mesh && !mesh->loaded && !mesh->loadFailed && scene->findComponent<Transform>(entity))
+            firstTerrains.push_back(entity);
     }
-    if (loading)
-        return;
-    groundWaited = terrains->size() > 0;
-    // (a scene with no object on screen yet has not begun: one built by a script may still make its terrain)
-    auto meshes = scene->getComponentArray<MeshComponent>();
-    for (size_t i = 0; i < meshes->size() && !groundWaited; i++)
-        groundWaited = meshes->getComponentFromIndex(i).loaded;
+    // (a scene with nothing on screen yet has not begun: one built by a script may still make its terrain)
+    groundWaited = terrains->size() > 0 && firstTerrains.empty();
 }
 
 // Factors change without rebuilding the array, so the block is filled at draw time. T3 R33: the arrays
