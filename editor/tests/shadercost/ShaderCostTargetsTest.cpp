@@ -469,8 +469,9 @@ TEST_F(ShaderCostTargets, AnAndroidPhonesLowShadowsHaveTheirOwnVariant) {
         const DrawnShader* drawn = drawnBy(targets, cube);
         EXPECT_NE(drawn, nullptr);
         if (!drawn) return std::pair<uint64_t, std::string>();
-        if (const std::optional<ShaderKey> own = submeshShader(&project, open->scene, cube, 0, "Mali-G57"))
+        if (const std::optional<ShaderKey> own = submeshShader(&project, open->scene, cube, 0, "Mali-G57")) {
             EXPECT_EQ(own->properties, drawn->key.properties) << "the Inspector agrees";
+        }
         return std::pair(drawn->key.properties & (shadows | low | high), shaderName(drawn->key));
     };
     EXPECT_FALSE(open->scene->getComponent<MeshComponent>(cube).submeshes[0].shaderProperties & low) << "a computer never draws with it";
