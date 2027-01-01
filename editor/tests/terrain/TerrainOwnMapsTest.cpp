@@ -89,7 +89,7 @@ namespace {
             const int step = map.kind == terraincore::MapKind::Height ? heightBits / 8 : 1;
             Bytes pixels(static_cast<size_t>(SIDE) * SIDE * channels * step);
             for (size_t i = 0; i < pixels.size(); i++) pixels[i] = valueAt(map, i);
-            const std::string path = "textures/" + std::string(1, terraincore::mapIdName(map)[0]) + "_land.png";
+            const std::string path = "textures/land_" + std::to_string(static_cast<int>(map.kind)) + ".png";
             const fs::path file = project->resolveAssetPath(path);
             fs::create_directories(file.parent_path());
             if (step == 2) ASSERT_TRUE(writeGray16Png(file, SIDE, SIDE, pixels.data(), pixels.size()));
