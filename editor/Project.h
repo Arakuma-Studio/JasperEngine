@@ -432,6 +432,8 @@ namespace jasperengine::editor{
         // the project's unsaved changes, and one that has nothing new to say not at all. True: the folder is stored now;
         // a file that cannot be written stays as it was (said in the log) and fails no build
         bool storeSaveFolder(const std::string& id, bool fromName, bool compiled);
+        // The same for the name its web builds save under (ProjectSettings::getWebSaveFolder)
+        bool storeWebSaveFolder(const std::string& id, const std::string& before);
         // Per-user editor state (.jasperengine/user/workspace.yaml), never project.yaml
         bool saveWorkspaceFile();
         // The next load opens the project without the scenes its workspace had open (the

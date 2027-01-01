@@ -610,6 +610,11 @@ namespace jasperengine::editor{
         // game of that name has the same folder (Exporter::saveFolderNotice)
         bool isSaveFolderFromName() const;
         void setSaveFolderId(const std::string& id, bool fromName = false);
+        // The name the game's web builds save under, kept from the first one on, and the names earlier ones may
+        // have had, with commas (Exporter::webSaveNames). "": no web build yet
+        const std::string& getWebSaveFolder() const;
+        const std::string& getWebSaveFolderBefore() const;
+        void setWebSaveFolder(const std::string& id, const std::string& before = std::string());
         // A compiled desktop build was made while Save Location was not chosen: players may have saves in the user
         // folder, which a prebuilt build does not show (Exporter::saveLocationNotice)
         bool isCompiledGameBuilt() const;
