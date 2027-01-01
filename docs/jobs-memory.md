@@ -170,7 +170,7 @@ After a scene load, a Play Stop and a scene close, the engine gives the heap's f
 system (`memory::requestHeapTrim`: one Background-lane job; glibc Linux `malloc_trim`, macOS and
 iOS `malloc_zone_pressure_relief`, Android 9+ `mallopt(M_PURGE)`; nothing on the web, where linear
 memory cannot shrink, nor on Windows). The Linux editor also looks
-once in each pause after work (3 s without input, drawing or background jobs), on a worker, and trims
+once in each pause after work (3 s without input, drawing, background jobs or a running game), on a worker, and trims
 when the heap holds at least 32 MB more free memory than its last trim left (`editor/util/EditorHeap.h`).
 Its threads share 4 glibc heaps instead of one each.
 

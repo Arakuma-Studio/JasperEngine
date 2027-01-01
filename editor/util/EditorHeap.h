@@ -34,12 +34,12 @@ namespace jasperengine::editor {
     };
 
     // When to look: once in each pause after work. Not on a timer, and not while the user does
-    // something, as the main thread could wait for a part of the heap.
+    // something or a game runs, as the main thread could wait for a part of the heap.
     class IdleHeapTrim {
         public:
             static constexpr double QUIET_SECONDS = 3.0;
 
-            // Every editor loop. `idle`: no input and nothing to draw. `now`: monotonic seconds.
+            // Every editor loop. `idle`: no input, nothing drawn and no game running. `now`: monotonic seconds.
             // `done`: the looks that have ended. True: look now, on a worker.
             bool update(bool idle, bool backgroundBusy, double now, uint64_t done);
 

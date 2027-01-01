@@ -9,6 +9,7 @@ Tests run in order and share one editor.
 - Rigidbody (3D) friction and restitution are catalog properties that survive the scene file.
 - No audio device: one warning, no error per sound.
 - An idle headless editor idles (the resting pointer over the Scene view kept it drawing).
+- A Linux editor looks at its heap in a pause after work, never while a game plays.
 """
 
 import os
@@ -291,3 +292,31 @@ async def test_idle_editor_does_not_spin(ed: Editor):
     ed.check_eq(after_pid, pid, "the CPU samples belong to the same live editor")
     cores = (after - before) / os.sysconf("SC_CLK_TCK") / (time.monotonic() - start)
     ed.check(cores < 0.8, f"an idle editor uses {cores:.2f} cores")
+
+
+async def test_heap_looks_wait_for_play_to_end(ed: Editor):
+    """A Linux editor gives freed memory back in a pause after work. The main thread can wait for
+    that, so it never happens in Play, running or paused (a recording runs in Play)."""
+    if not sys.platform.startswith("linux") or ed.scratch is None:
+        skip("needs a stdio editor on Linux")
+    look = "JASPER_TEST_EDITOR: heap look"
+
+    async def quiet(seconds: float) -> str:
+        """No call for that long (a call is work); what the editor wrote."""
+        since, end = len(ed.stderr_text()), time.monotonic() + seconds
+        while time.monotonic() < end:
+            seen = len(ed.stderr_text())
+            await ed.wait_for_stderr(lambda text: " sample" in text[seen:])
+        return ed.stderr_text()[since:]
+
+    since = len(ed.stderr_text())
+    await ed.call("create_scene", name="HeapLooks", type="2d")
+    await ed.wait_for_stderr(lambda text: look in text[since:])
+
+    await ed.call("play", action="start", wait=True)
+    ed.check(look not in await quiet(5), "no look while the game runs")
+    await ed.call("play", action="pause")
+    ed.check(look not in await quiet(5), "no look while it is paused")
+    since = len(ed.stderr_text())
+    await ed.call("play", action="stop")
+    await ed.wait_for_stderr(lambda text: look in text[since:])

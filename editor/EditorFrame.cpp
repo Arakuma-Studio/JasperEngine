@@ -316,9 +316,15 @@ bool EditorFrame::run(EditorFrameState& state){
     // an idle editor runs no engine frame: the picking trees of deleted meshes go here
     PickCache::get().collectDue();
 #if defined(__linux__) && defined(__GLIBC__)
+    // never in Play (paused or not) nor while it is recorded: a game's frame could wait for the heap
+    const bool gameRuns = playSessionActive || app->isRecording() || gametests::TestRun::get().running();
     // ended looks at the heap; the job may outlive this object
     static std::atomic<uint64_t> heapLooks{0};
-    if (jobs::hasSystem() && idleHeapTrim.update(idleFrame && !activity, jobs::system().getGate().taken() > 0, frameStart, heapLooks.load())){
+    if (jobs::hasSystem() && idleHeapTrim.update(idleFrame && !activity && !gameRuns, jobs::system().getGate().taken() > 0, frameStart, heapLooks.load())){
+        if (reportIdle){
+            std::fprintf(stderr, "JASPER_TEST_EDITOR: heap look\n");
+            std::fflush(stderr);
+        }
         jobs::enqueueDetached([](){
             static EditorHeap heap; // one look at a time: the next waits for this one's count
             heap.trimIfWorth();
