@@ -146,7 +146,8 @@ namespace {
                                            mcp::Json{{"name", "Firebase/Analytics"}},
                                            mcp::Json{{"url", "https://github.com/example/pkg"}, {"version", "1.0.0"}, {"products", {"Pkg"}}},
                                            mcp::Json{{"platform", "all"}, {"category", "total"}, {"limit_mb", 100}},
-                                           mcp::Json{{"name", "_ProfileTint"}, {"type", "float"}, {"default", 1.0}}})
+                                           mcp::Json{{"name", "_ProfileTint"}, {"type", "float"}, {"default", 1.0}},
+                                           mcp::Json{{"platform", "web"}, {"tier", "low"}}})
                 values.push_back(mcp::Json::array({entry}));
         } else if (row.type == "object" && current.is_object()) {
             // each member changed in turn, through the member's own type
