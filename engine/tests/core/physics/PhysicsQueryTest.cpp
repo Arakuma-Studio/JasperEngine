@@ -10,6 +10,8 @@
 #include "physics/PhysicsQueryDebug.h"
 #include "physics/PhysicsQueryReference.h"
 #include "jobs/JobSystem.h"
+#include "memory/MemoryStats.h"
+#include "subsystem/PhysicsSystem.h"
 #include "Engine.h"
 #include "QueryCityTestUtil.h"
 
@@ -22,8 +24,10 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <random>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace PhysicsQueryTest_cpp {
@@ -266,5 +270,25 @@ TEST(PhysicsQuery2D, OverlapsMatchReference){
 }
 
 #endif // JASPERENGINE_PHYSICS_2D
+
+#ifdef JASPERENGINE_PHYSICS_3D
+// Jolt's 10 MB scratch block comes with the process's first 3D world, not with a scene. In a process
+// of its own: another test's world would have made it
+TEST(PhysicsQuery, ASceneWithout3DPhysicsTakesNoScratchBlock){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT({
+        auto made = [](){
+            for (const memory::StatsEntry& entry : memory::snapshot()){
+                if (std::string_view(entry.name) == "Physics.JoltTempAllocator") return true;
+            }
+            return false;
+        };
+        Scene scene;
+        if (made()) std::exit(1);
+        scene.getSystem<PhysicsSystem>()->getWorld3D();
+        std::exit(made() ? 0 : 2);
+    }, ::testing::ExitedWithCode(0), "");
+}
+#endif
 
 }  // namespace PhysicsQueryTest_cpp

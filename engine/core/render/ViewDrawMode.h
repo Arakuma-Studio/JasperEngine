@@ -69,6 +69,11 @@ namespace jasperengine{
         return isMaterialChannelDrawMode(mode) ? (int)mode - (int)ViewDrawMode::UNLIT : -1;
     }
 
+    // the baked lighting modes that draw a baked receiver by its bake (SHADING_VIEWS)
+    constexpr bool isBakedLightingDrawMode(ViewDrawMode mode){
+        return mode >= ViewDrawMode::BAKED_SHADOW_MASK && mode <= ViewDrawMode::BAKED_BOUNCE;
+    }
+
     // What the Vertex Color Draw Mode shows: the colour, or one channel as grey (A over a
     // checker, so where it is 0 shows). Stored as ints: append only
     enum class ViewVertexColorChannel : uint8_t{

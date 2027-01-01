@@ -16,6 +16,8 @@ namespace jasperengine {
         // --headless: where no swapchain can be made (a service session, as CI
         // runners have, has no desktop to present to) frames render offscreen
         bool headless = false;
+        // After a loss, tried until it works: a failure is no error to log
+        bool again = false;
     };
 
     // One window and one device per process, so the state is static like
@@ -32,6 +34,10 @@ namespace jasperengine {
         // and sokol skips the pass.
         static void beginFrame();
         static void endFrame();
+
+        // The driver restarted or was updated, or the graphics card is gone: the device and
+        // everything made with it are dead, and destroy() and create() start over
+        static bool isDeviceLost();
 
         // Engine.vSyncCount: 0..4, used from the next present
         static void setSwapInterval(int interval);

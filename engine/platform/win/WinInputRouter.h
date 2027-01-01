@@ -13,6 +13,7 @@
 #include <windows.h>
 
 #include "Input.h"
+#include "WinPen.h"
 
 #include <vector>
 
@@ -23,6 +24,8 @@ namespace jasperengine {
     // pointer of its own -- so a game's does nothing but pass them here.
     class WinInputRouter {
     public:
+        // typeOf: the POINTER_INPUT_TYPE of a WM_POINTER* id (tests have no touch screen)
+        explicit WinInputRouter(DWORD (*typeOf)(UINT32) = winPointerType) : pointerType(typeOf) {}
 
         // Returns true when the message was fully handled and the caller should
         // return `result`; false when it should carry on to DefWindowProc, which
@@ -43,6 +46,10 @@ namespace jasperengine {
         // lost focus after the engine already dropped its own copy. Nothing
         // about that composition reaches the engine afterwards.
         void cancelComposition();
+
+        // The engine let go of every held finger and button (a lost focus, a pause): what they
+        // still do is not the game's, or the same press would end twice
+        void forgetHeld();
 
     private:
         void applyTextInputArea(HWND window);
@@ -71,6 +78,11 @@ namespace jasperengine {
         // Touch pointers between WM_POINTERDOWN and WM_POINTERUP, so a lost
         // capture cancels only fingers the engine knows about
         std::vector<int> activeTouches;
+        // A bit per mouse button pressed in the window and not released yet (a pen's too: Windows
+        // makes mouse messages of it)
+        unsigned heldButtons = 0;
+
+        DWORD (*pointerType)(UINT32);
     };
 
 }
