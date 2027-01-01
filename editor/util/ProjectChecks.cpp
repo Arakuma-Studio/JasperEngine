@@ -1877,6 +1877,27 @@ bool checkUiEffectManifest(editor::Project* project, const editor::ProjectChecks
 
 } // namespace
 
+namespace {
+
+    // a fork of Lit that takes the 'Dlo' variant (RenderSystem::supportsDirectionalOnly): its lit,
+    // shadowed variant for a scene of directional lights alone, or for any lights. The key itself for
+    // any other shader
+    ShaderKey litForkCheckKey(const editor::ProjectChecks::ShaderUse& use, ShaderKey shaderKey, bool directionalOnly) {
+        if (use.shaderType != static_cast<int>(ShaderType::MESH) || !RenderSystem::supportsDirectionalOnly(use.base)) return shaderKey;
+        SubmeshShaderInputs inputs;
+        inputs.texCoord1 = true;
+        inputs.normal = true;
+        inputs.baseColorTexture = true;
+        MeshShaderEnvironment environment;
+        environment.lights = true;
+        environment.shadows = true;
+        environment.directionalLightsOnly = directionalOnly;
+        shaderKey.properties = RenderSystem::getSubmeshShaderVariant(environment, inputs).properties;
+        return shaderKey;
+    }
+
+}
+
 editor::ProjectChecks::ShaderCheck editor::ProjectChecks::runShaderCheck(Project* project, const ShaderUse& use, ShaderKey shaderKey, ShaderData* built,
                                                                            std::optional<ShaderBackend> backend) {
     ShaderCheck check;
@@ -1893,9 +1914,20 @@ editor::ProjectChecks::ShaderCheck editor::ProjectChecks::runShaderCheck(Project
         return check;
     }
     const uint64_t before = Out::lastLogId();
+    const ShaderBackend checkedBackend = backend.value_or(ShaderPool::getShaderBackend());
+    ShaderBuilder builder;
+    const ShaderKey directionalKey = litForkCheckKey(use, shaderKey, true);
+    bool onlyDirectionalFails = false;
     try {
-        ShaderBuilder builder;
-        ShaderData data = builder.buildShaderForExport(shaderKey, project, backend.value_or(ShaderPool::getShaderBackend()));
+        ShaderData data = builder.buildShaderForExport(shaderKey, project, checkedBackend);
+        // the lit variants it is drawn with: for any lights, which alone has the code under
+        // #ifndef DIRECTIONAL_LIGHTS_ONLY, then for a scene of directional lights alone
+        if (!(directionalKey == shaderKey)) {
+            (void)builder.buildShaderForExport(litForkCheckKey(use, shaderKey, false), project, checkedBackend);
+            onlyDirectionalFails = true;
+            (void)builder.buildShaderForExport(directionalKey, project, checkedBackend);
+            onlyDirectionalFails = false;
+        }
         check.ok = true;
         if (built) *built = data;
         // a fork written before the fragment-stage shadows (docs/rendering/shadows.md): it still
@@ -1993,6 +2025,16 @@ editor::ProjectChecks::ShaderCheck editor::ProjectChecks::runShaderCheck(Project
         if (effect) {
             // a UI effect's sources by their project paths (the compiler names the asset path)
             for (Json& error : check.errors) error["source"] = uiEffectSourcePath(project, use, error.value("source", std::string()));
+        }
+
+        if (onlyDirectionalFails) {
+            // its own point or spot light code
+            const std::string file = Util::resolveCustomShaderPaths(use.base).frag;
+            const std::string message = "It compiles for any lights, but not for a scene lit by directional lights alone "
+                                        "(DIRECTIONAL_LIGHTS_ONLY): remove its line '#define LIT_DIRECTIONAL_VARIANT', or put its point and "
+                                        "spot light code under #ifndef DIRECTIONAL_LIGHTS_ONLY";
+            check.errors.insert(check.errors.begin(), Json::object({{"severity", "error"}, {"source", file}, {"line", 0}, {"message", message}}));
+            check.log = message + "\n" + check.log;
         }
 
         std::set<std::string> seen;
