@@ -315,6 +315,7 @@ namespace {
 #if !defined(__EMSCRIPTEN__)
         // a desktop game's: a web game's slots carry none
         platform.userDataId = game.userDataId;
+        platform.saveLocation = game.saveLocation;
 #endif
         if (!game.icon.empty() && contentExists(game.icon) && !platform.contentRoot.empty())
             platform.iconPath = platform.contentRoot + "/" + game.icon;
