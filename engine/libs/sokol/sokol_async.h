@@ -189,9 +189,14 @@ typedef struct sgj_d3d11_code {
     const void* data;
     size_t size;
     void* blob;                 // sgj_d3d11_code_free
+    void* messages;             // errors and warnings, for sgj_d3d11_code_log
+    bool failed;
 } sgj_d3d11_code;
-// as sokol compiles the source at the creation, its messages logged; false when it does not compile
+// as sokol compiles the source at the creation; false when it does not compile. After the compiler comes back
+// it writes `out` and nothing else, no sokol state either: a process that ends does not wait for it
 bool sgj_d3d11_compile(const sg_shader_function* function, sgj_d3d11_code* out);
+// the compiler's messages, to sokol's logger
+void sgj_d3d11_code_log(const sgj_d3d11_code* code);
 void sgj_d3d11_code_free(sgj_d3d11_code* code);
 // the compiler's file version and sokol's flags for it: what else decides the bytecode
 void sgj_d3d11_compiler_name(char* text, size_t capacity);

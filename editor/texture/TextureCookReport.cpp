@@ -128,6 +128,22 @@ std::string TextureCookReport::formatBytes(uint64_t bytes){
     return buffer;
 }
 
+std::string TextureCookReport::webLowMemoryNote(const std::vector<TextureReportRow>& rows) {
+    int textures = 0;
+    for (const TextureReportRow& row : rows) {
+        // these two never lose colour depth (TextureFallback's last resort)
+        if (row.type == TextureImportType::Normal || row.type == TextureImportType::SingleChannel) continue;
+        const auto web = row.families.find(TextureFamily::Web);
+        if (web == row.families.end() || web->second.status != TextureCookStatus::Cooked) continue;
+        const std::string& format = web->second.record.format;
+        if (format == textureCodecName(TextureCodec::ETC1S) || format == textureCodecName(TextureCodec::UASTC)) textures++;
+    }
+    if (!textures) return std::string();
+    return "Web: a browser that supports none of the compressed formats draws " + std::to_string(textures) + (textures == 1 ? " texture" : " textures") +
+           " in 16-bit colour, with visible bands in gradients. Project Settings > Texture > Low-Memory Fallback (Web) off keeps full colour "
+           "there, at twice the memory.";
+}
+
 std::string TextureCookReport::infoLine(const TextureCookState& state){
     if (state.status != TextureCookStatus::Cooked){
         std::string line = state.stale ? "stale" : textureCookStatusName(state.status);

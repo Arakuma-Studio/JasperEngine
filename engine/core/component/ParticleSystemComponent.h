@@ -9,6 +9,7 @@
 // same schema) for migrated and one-off emitters. ParticleSubsystem simulates it and
 // RenderSystem draws it; the runtime state is theirs (not saved, not copied).
 
+#include "UIFirstDraw.h"
 #include "Engine.h"
 #include "asset/AssetRef.h"
 #include "component/VisualEffectComponent.h"
@@ -108,6 +109,8 @@ namespace jasperengine{
         // ParticleSystem(scene, legacyFrom) and the frame and blend calls of Points(scene, entity)
         bool legacyWrapperNoted = false;
         bool legacyPointsNoted = false;
+
+        UIFirstDraw firstDraw;   // UI particles
 
         FunctionSubscribe<void(const std::vector<ParticleCollisionInfo>&)> onCollision;
         FunctionSubscribe<void(const std::vector<ParticleDeathInfo>&)> onParticleDeath;

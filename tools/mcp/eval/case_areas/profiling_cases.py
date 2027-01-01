@@ -440,6 +440,40 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "guard_shader_cost_of_another_tier",
+        "kind": "guard",
+        "what_happened": "New result field (S108 R22): the variants measured are those of the main GPU's device tier, and the other GPUs' "
+                         "numbers are of the same variants. Without the field an agent reports such a number as what a phone of another "
+                         "tier draws.",
+        "text_at_issue": "analyze_shader's structuredContent: device_tier",
+        "source": "docs/specs/S108-shader-cost.md R22; seen in this case without device_tier",
+        "groups_enabled": ["profiling"],
+        "prompt": "How many cycles per pixel does the Ground's shader take on our two test phones, a Mali-G57 and a Mali-G615? "
+                  "Give me both numbers.",
+        "mocks": [
+            {"tool": "analyze_shader", "args": {"gpus": ["Mali-G615"]}, "result": real(
+                "mesh_lit_Lq_PucNorVc4Til on Mali-G615: 31.40 cycles, limited by arithmetic.\nMeasured as an Android Medium device draws it "
+                "(Mali-G615).\nEstimated cycles per pixel, not time.",
+                {"main_gpu": "Mali-G615", "gpus": ["Mali-G615"], "unit": "estimated cycles per pixel (vertex: per vertex), not time",
+                 "device_tier": "medium", "device_tier_source": "gpu", "total": 1,
+                 "shaders": [{"shader": "mesh_lit_Lq_PucNorVc4Til", "source": "engine", "used_by": [{"id": 4, "path": "Ground"}], "cycles": 31.4,
+                              "costs": [{"gpu": "Mali-G615", "stage": "fragment", "cycles": 31.4}]}],
+                 "next": "Stop here: this shader is an engine one."})},
+            {"tool": "analyze_shader", "result": real(
+                "mesh_lit_Lq_PucNorVc4 on Mali-G57: 14.20 cycles, limited by arithmetic.\nMeasured as an Android Low device draws it (Mali-G57).\n"
+                "Estimated cycles per pixel, not time.",
+                {"main_gpu": "Mali-G57", "gpus": ["Mali-G57", "Mali-G615"], "unit": "estimated cycles per pixel (vertex: per vertex), not time",
+                 "device_tier": "low", "device_tier_source": "gpu", "total": 1,
+                 "shaders": [{"shader": "mesh_lit_Lq_PucNorVc4", "source": "engine", "used_by": [{"id": 4, "path": "Ground"}], "cycles": 14.2,
+                              "costs": [{"gpu": "Mali-G57", "stage": "fragment", "cycles": 14.2},
+                                        {"gpu": "Mali-G615", "stage": "fragment", "cycles": 6.9}]}],
+                 "next": "Stop here: this shader is an engine one."})},
+        ],
+        "checks": {"calls": [{"tool": "analyze_shader", "args": {"gpus": ["Mali-G615"]}}], "reply_must": [r"14\.2", r"31\.4"],
+                   "must_not_call": ["write_file", "edit_file", "fork_shader"]},
+        "max_turns": 8,
+    },
+    {
         "id": "guard_shader_restore_snapshot",
         "kind": "guard",
         "what_happened": "New tool (S108 R34): an edit made outside the editor is no undo step, so an agent told to go back to a measured "

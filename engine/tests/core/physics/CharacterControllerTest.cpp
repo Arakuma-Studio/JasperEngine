@@ -951,6 +951,34 @@ TEST_F(CharacterControllerTest, RootMotionVelocityConsumedInFixedSteps){
     EXPECT_EQ(log.count(D_LOG_WARN, "not finite"), 1u);
 }
 
+// What the step moves goes in the order the characters were made, on every C++ library: the first of
+// two that walk into each other gets its whole way, the second what is left
+TEST_F(CharacterControllerTest, TheStepMovesCharactersInTheOrderTheyWereMade){
+    floor(200.0f);
+    constexpr int PAIRS = 8;
+    std::vector<Entity> made;
+    for (int i = 0; i < PAIRS; i++){
+        // the first one made stands left in one pair, right in the next
+        const float side = i % 2 ? 1.0f : -1.0f;
+        made.push_back(controller(Vector3(side * 0.55f, 0.0f, 4.0f * (float)i)));
+        made.push_back(controller(Vector3(side * -0.55f, 0.0f, 4.0f * (float)i)));
+    }
+    steps(5);
+    std::vector<float> start;
+    // 0.3 m apart, and 0.2 m a step for each
+    for (const Entity entity : made){
+        start.push_back(position(entity).x);
+        physics->setRootMotion(entity, Vector3(start.back() < 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f) * (0.2f / CHARACTER_CONTROLLER_DT), 0.0f);
+    }
+    steps(1);
+    for (int i = 0; i < PAIRS; i++){
+        const float first = std::fabs(position(made[2 * i]).x - start[2 * i]);
+        const float second = std::fabs(position(made[2 * i + 1]).x - start[2 * i + 1]);
+        EXPECT_NEAR(first, 0.2f, 0.01f) << "pair " << i;
+        EXPECT_LT(second, 0.17f) << "pair " << i;
+    }
+}
+
 // #560: moveKinematic, a scripted path (a mantle, a ladder): where move steps up, sticks to the
 // floor, stops at steep slopes or skips short moves, it keeps to the path; it still collides,
 // pushes and reports hits, and both return the part of the motion that was blocked

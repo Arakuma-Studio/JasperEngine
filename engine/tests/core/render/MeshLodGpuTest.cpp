@@ -14,7 +14,10 @@
 #include "pool/MeshLodPool.h"
 #include "pool/ShaderPool.h"
 #include "render/LightingTiers.h"
+#include "render/SystemRender.h"
 #include "shader/RuntimeShaderCompiler.h"
+#include "shader/ShaderManifest.h"
+#include "shader/ShaderVariantCompiler.h"
 #include "device/QualityResolver.h"
 #include "device/DeviceSettings.h"
 #include "subsystem/RenderSystem.h"
@@ -31,6 +34,9 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <map>
+#include <optional>
+#include <tuple>
 
 namespace MeshLodGpuTest_cpp {
 
@@ -629,6 +635,160 @@ TEST_F(LodFadeGpu, ALevelChangeSnapsUntilItsFadeVariantIsBuilt){
     EXPECT_EQ(render().getLodStats().fading, 1u);
     EXPECT_EQ(render().getLodStats().fadeDraws, 2u);
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // The LOD sphere drawn with forks of today's Lit: "shaders/fork" as fork_shader copies it, and
+    // "shaders/moved" whose .vert moves the vertices, and "shaders/skinned/moved" with an edited copy
+    // of an include
+    class LodForkGpu : public LodFadeGpu {
+    protected:
+        static bool readFork(const std::string& path, std::string& content){
+            const auto& library = ShaderVariantCompiler::getLibrarySources();
+            const std::string name = path.substr(0, path.rfind('.'));
+            if (name == "shaders/fork" || name == "shaders/moved" || name == "shaders/skinned/moved"){
+                content = library.at("mesh" + path.substr(path.rfind('.')));
+                if (path == "shaders/moved.vert"){
+                    const size_t main = content.find("gl_Position = ");
+                    content.insert(content.find(';', main) + 1, " gl_Position.x += 0.25 * gl_Position.w;");
+                }
+                return true;
+            }
+            if (name == "shaders/forkDepth"){
+                content = library.at("depth" + path.substr(path.rfind('.')));
+                return true;
+            }
+            if (path == "shaders/skinned/includes/skinning.glsl"){
+                content = library.at("includes/skinning.glsl") + "\n// wider\n";
+                return true;
+            }
+            return false;
+        }
+
+        void SetUp() override{
+            LodFadeGpu::SetUp();
+            ShaderManifests::setForkReader(readFork);
+            ShaderManifests::clearForks();
+        }
+
+        void TearDown() override{
+            ShaderManifests::setCookedVertexStages(std::nullopt);
+            ShaderManifests::setForkReader(nullptr);
+            ShaderManifests::clearForks();
+            LodFadeGpu::TearDown();
+        }
+
+        // a frame's image and its passes (the shadow maps' too): what each drew
+        struct Frame {
+            int level = 0;
+            std::vector<uint8_t> image;
+            std::vector<std::tuple<std::string, uint32_t, uint64_t>> passes;   // label, draws, triangles
+        };
+
+        Frame frame(){
+            Frame result;
+            result.level = sphere.getCurrentLod();
+            result.image = readMeshLodTarget();
+            for (const PassRecord& pass : SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false).passes){
+                if (pass.executed)
+                    result.passes.emplace_back(pass.label, pass.draws, pass.triangles);
+            }
+            return result;
+        }
+
+        // near (level 0), in the middle of the fade, and far (level 1)
+        std::vector<Frame> draw(const std::string& shader){
+            sphere.setCustomShader(shader);
+            sphere.setLodBias(biasFine);
+            EXPECT_TRUE(settle());
+            EXPECT_TRUE(waitForFadeVariant()) << "'" << shader << "' never got its fade variant";
+            GpuEnvironment::drawFrames(40);
+            std::vector<Frame> frames = {frame()};
+            sphere.setLodBias(biasCoarse);
+            GpuEnvironment::drawFrames(15);
+            frames.push_back(frame());
+            GpuEnvironment::drawFrames(25);
+            frames.push_back(frame());
+            return frames;
+        }
+    };
+
+}
+
+// #1901: a fork that kept the engine's vertex shader draws the built-in Lit's levels, shadows and
+// cross-fade: the same triangles, draws and image
+TEST_F(LodForkGpu, AForkWithTheEnginesVertexShaderDrawsTheBuiltinsLevels){
+    JASPER_REQUIRE_GPU();
+    build(true);
+    sun.setShadows(true);
+    const std::vector<Frame> builtin = draw("");
+    const std::vector<Frame> fork = draw("shaders/fork");
+    EXPECT_EQ(builtin[0].level, 0);
+    EXPECT_EQ(builtin[2].level, 1);
+    EXPECT_NE(builtin[0].passes, builtin[2].passes) << "the levels draw as many triangles";
+    for (size_t i = 0; i < builtin.size(); i++){
+        EXPECT_EQ(fork[i].level, builtin[i].level) << i;
+        EXPECT_EQ(fork[i].passes, builtin[i].passes) << i;
+        ASSERT_EQ(fork[i].image.size(), builtin[i].image.size());
+        int largest = 0;
+        for (size_t p = 0; p < fork[i].image.size(); p++)
+            largest = std::max(largest, std::abs((int)fork[i].image[p] - (int)builtin[i].image[p]));
+        EXPECT_LE(largest, 1) << i;
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// a fork that may move the vertices, and one beside a Depth Shader, stay on level 0
+TEST_F(LodForkGpu, AForkThatMayMoveTheVerticesHasNoLevels){
+    JASPER_REQUIRE_GPU();
+    build(true);
+    const MeshComponent& mesh = sphere.getComponent<MeshComponent>();
+    const auto levels = [&](const std::string& shader, const std::string& depthShader){
+        sphere.setCustomShader(shader);
+        sphere.setCustomDepthShader(depthShader);
+        sphere.setLodBias(biasCoarse);
+        EXPECT_TRUE(settle());
+        EXPECT_TRUE(settleLevels(600));
+        GpuEnvironment::drawFrames(40);
+        EXPECT_EQ(sphere.getCurrentLod(), mesh.numLods > 1 ? 1 : 0);
+        return mesh.numLods;
+    };
+    EXPECT_GT(levels("shaders/fork", ""), 1u);
+    EXPECT_EQ(levels("shaders/moved", ""), 1u) << "its .vert is edited";
+    EXPECT_NE(RenderSystem::describeForkLimits(mesh, "").find("shaders/moved.vert is not the engine's"), std::string::npos)
+        << RenderSystem::describeForkLimits(mesh, "");
+    EXPECT_EQ(levels("shaders/skinned/moved", ""), 1u) << "an include it copied is edited";
+    EXPECT_NE(RenderSystem::describeForkLimits(mesh, "").find("shaders/skinned/includes/skinning.glsl"), std::string::npos)
+        << RenderSystem::describeForkLimits(mesh, "");
+    EXPECT_GT(levels("shaders/fork", ""), 1u) << "the levels come back";
+    EXPECT_EQ(RenderSystem::describeForkLimits(mesh, ""), "");
+    EXPECT_EQ(levels("shaders/fork", "shaders/forkDepth"), 1u) << "a Depth Shader";
+    EXPECT_NE(RenderSystem::describeForkLimits(mesh, "").find("Depth Shader"), std::string::npos);
+}
+
+// an exported game: the forks its export named have levels, another has none (an older game.json)
+TEST_F(LodForkGpu, AGameDrawsTheLevelsItsExportAllowed){
+    JASPER_REQUIRE_GPU();
+    build(true);
+    const MeshComponent& mesh = sphere.getComponent<MeshComponent>();
+    const auto levels = [&](const std::map<std::string, ForkVertexStage>& cooked){
+        ShaderManifests::setCookedVertexStages(cooked);
+        sphere.setCustomShader("");
+        EXPECT_TRUE(settle());
+        sphere.setCustomShader("shaders/fork");
+        EXPECT_TRUE(settle());
+        EXPECT_TRUE(settleLevels(600));
+        return mesh.numLods;
+    };
+    EXPECT_EQ(levels({}), 1u);
+    ForkVertexStage engine;
+    engine.engine = true;
+    EXPECT_GT(levels({{"shaders/fork", engine}}), 1u);
+    EXPECT_FALSE(mesh.lodFadeCapable) << "the export said no cross-fade";
+    engine.lodFade = true;
+    EXPECT_GT(levels({{"shaders/fork", engine}}), 1u);
+    EXPECT_TRUE(mesh.lodFadeCapable);
 }
 
 }  // namespace MeshLodGpuTest_cpp

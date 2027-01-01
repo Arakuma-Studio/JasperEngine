@@ -387,6 +387,7 @@ bool EffectRenderer::prepareShader(Rml::CompiledShaderHandle handle){
     instance->drawReady = false;
     if (!instance->element || !instance->manifest)
         return false;
+    useFallback(*instance);
     runtime.prepare(*instance);
     Program* program = programFor(*instance, false);
     if (!program)
@@ -492,6 +493,7 @@ bool EffectRenderer::prepareFilter(Rml::CompiledFilterHandle handle){
     instance->drawReady = false;
     if (!instance->element || !instance->manifest)
         return false;
+    useFallback(*instance);
     runtime.prepare(*instance);
     Program* program = programFor(*instance, true);
     if (!program)

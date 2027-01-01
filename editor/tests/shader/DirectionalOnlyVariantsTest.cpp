@@ -6,7 +6,8 @@
 //   mask atlas, the point shadow atlas and their block;
 // - an export of a scene whose lights are all directional ships each 'Dlo' variant with its
 //   general twin (a script may add a point light: the scene then draws the general one), and a
-//   scene with a point or spot light, or its built-in Lit forked, ships none.
+//   scene with a point or spot light, or a fork without LIT_DIRECTIONAL_VARIANT, ships none;
+// - a fork with that line (every fork made of today's mesh.frag) gets what the built-in Lit gets.
 
 #include "shader/ShaderVariantCollector.h"
 
@@ -16,6 +17,7 @@
 #include "object/Primitive.h"
 #include "pool/ShaderPool.h"
 #include "render/LightingTiers.h"
+#include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
 
@@ -23,6 +25,8 @@
 
 #include "support/EditorTestSupport.h"
 
+#include <algorithm>
+#include <memory>
 #include <set>
 #include <string>
 #include <vector>
@@ -145,15 +149,113 @@ TEST_F(DirectionalOnlyVariantKeys, PointOrSpotLightShipsNone){
     }
 }
 
-TEST_F(DirectionalOnlyVariantKeys, AForkNeverGetsIt){
-    Scene scene;
-    Light sun(&scene);
-    sun.setType(LightType::DIRECTIONAL);
-    Primitive box(&scene);
-    box.createBox(1.0f, 1.0f, 1.0f);
-    box.setCustomShader("shaders/myMesh");
-    const DirectionalOnlyVariantsKeys keys = directionalOnlyVariantsCollect(scene);
-    EXPECT_EQ(keys.directional, 0u) << "a fork of the Lit got 'Dlo':" << keys.names;
+namespace {
+
+    // shaders/newLit: a fork of today's Lit as fork_shader copies it; shaders/oldLit: the same made
+    // before the line that takes 'Dlo'
+    bool readLitFork(const std::string& path, std::string& content){
+        const bool old = path.rfind("shaders/oldLit.", 0) == 0;
+        if (!old && path.rfind("shaders/newLit.", 0) != 0)
+            return false;
+        const auto& sources = ShaderVariantCompiler::getLibrarySources();
+        const auto source = sources.find("mesh" + path.substr(path.rfind('.')));
+        if (source == sources.end())
+            return false;
+        content = source->second;
+        const std::string line = "\n#define LIT_DIRECTIONAL_VARIANT\n";
+        if (const size_t at = content.find(line); old && at != std::string::npos)
+            content.erase(at, line.size() - 1);
+        return true;
+    }
+
+    class DirectionalOnlyForks : public DirectionalOnlyVariantKeys {
+    protected:
+        void SetUp() override{
+            ShaderManifests::setForkReader(readLitFork);
+        }
+        void TearDown() override{
+            ShaderManifests::setForkReader(nullptr);
+        }
+
+        // the MESH keys (properties only) a sphere drawn with `shader` under a sun ships, with a point
+        // light too
+        static std::set<uint64_t> shipped(const std::string& shader, bool pointLight){
+            Scene scene;
+            Light sun(&scene);
+            sun.setType(LightType::DIRECTIONAL);
+            sun.setShadows(true);
+            std::unique_ptr<Light> bulb;
+            if (pointLight){
+                bulb = std::make_unique<Light>(&scene);
+                bulb->setType(LightType::POINT);
+            }
+            // (more vertices than dynamic batching takes: a box of the built-in Lit has no instanced variant, a fork's has)
+            Primitive sphere(&scene);
+            sphere.createSphere(1.0f, 24, 12);
+            sphere.setCustomShader(shader);
+            ShaderVariantContent content;
+            content.registry = &scene;
+            content.entities = scene.getEntityList();
+            std::set<ShaderKey> keys;
+            ShaderVariantCollector::collectScene(&scene, content, {}, keys);
+            std::set<uint64_t> properties;
+            for (const ShaderKey& key : keys){
+                if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH)
+                    properties.insert(key.properties);
+            }
+            return properties;
+        }
+
+        static std::string fragmentOf(const std::string& shader, uint64_t properties, ShaderBackend backend){
+            CustomShaderSources sources;
+            uint16_t customId = 0;
+            if (!shader.empty()){
+                customId = ShaderPool::registerCustomShader(shader);
+                sources = ShaderVariantCompiler::resolveCustomShaderSources(shader, readLitFork, ShaderType::MESH);
+            }
+            ShaderData data;
+            std::string error, log;
+            EXPECT_TRUE(ShaderVariantCompiler::compile(ShaderPool::getShaderKey(ShaderType::MESH, properties, customId), backend,
+                                                       shader.empty() ? nullptr : &sources, data, &error, &log)) << error << "\n" << log;
+            for (const ShaderStage& stage : data.stages){
+                if (stage.type == ShaderStageType::FRAGMENT)
+                    return stage.source;
+            }
+            return {};
+        }
+    };
+
+}
+
+TEST_F(DirectionalOnlyForks, AForkOfTodaysLitShipsWhatTheBuiltinLitShips){
+    const std::set<uint64_t> builtin = shipped("", false);
+    ASSERT_GT(std::count_if(builtin.begin(), builtin.end(), [](uint64_t p){ return (p & DIRECTIONAL_ONLY_BIT) != 0; }), 0);
+    EXPECT_EQ(shipped("shaders/newLit", false), builtin) << "a fork of today's Lit in a scene with one sun";
+    EXPECT_EQ(shipped("shaders/newLit", true), shipped("", true)) << "and with a point light";
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable()) << "this build has no shader compiler";
+    for (uint64_t properties : builtin){
+        if (properties & DIRECTIONAL_ONLY_BIT){
+            const std::string fragment = fragmentOf("shaders/newLit", properties, ShaderBackend::GLES3);
+            EXPECT_FALSE(fragment.empty());
+            EXPECT_EQ(fragment, fragmentOf("", properties, ShaderBackend::GLES3)) << "the fork's program is not the built-in Lit's";
+            break;
+        }
+    }
+}
+
+TEST_F(DirectionalOnlyForks, AForkWithoutTheLineKeepsItsKeys){
+    // what it shipped before the line existed: the general variants, whatever the lights
+    std::set<uint64_t> general;
+    for (uint64_t properties : shipped("", false)){
+        if (!(properties & DIRECTIONAL_ONLY_BIT))
+            general.insert(properties);
+    }
+    std::set<uint64_t> old = shipped("shaders/oldLit", false);
+    EXPECT_FALSE(old.empty());
+    EXPECT_EQ(std::count_if(old.begin(), old.end(), [](uint64_t p){ return (p & DIRECTIONAL_ONLY_BIT) != 0; }), 0);
+    // (the built-in Lit's tiled twins are for a point light a script adds: the fork's own come with it)
+    for (uint64_t properties : old)
+        EXPECT_EQ(general.count(properties), 1u) << ShaderPool::getShaderStr(ShaderType::MESH, properties, 0);
 }
 
 TEST_F(DirectionalOnlyVariantKeys, TwinsCoverLightModeTiled){

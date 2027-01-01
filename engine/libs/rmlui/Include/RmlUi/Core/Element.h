@@ -726,6 +726,8 @@ protected:
 	/// Called when attributes on the element are changed.
 	/// @param[in] changed_attributes Dictionary of attributes changed on the element. Attribute value will be empty if it was unset.
 	virtual void OnAttributeChange(const ElementAttributes& changed_attributes);
+	/// Calls OnAttributeChange (fork, FX-ROWS): the element stays in memory until it returns, whatever its events destroy.
+	void NotifyAttributeChange(const ElementAttributes& changed_attributes);
 	/// Called when properties on the element are changed.
 	/// @param[in] changed_properties The properties changed on the element.
 	virtual void OnPropertyChange(const PropertyIdSet& changed_properties);

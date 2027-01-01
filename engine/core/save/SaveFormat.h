@@ -56,7 +56,7 @@ namespace jasperengine::savegame {
         std::string requirements;
         std::string engine;
         std::string platform;
-        // the data folder's id of the desktop game that wrote it (PlatformConfig::userDataId); older
+        // the id of the desktop or web game that wrote it (PlatformConfig::userDataId); older
         // readers skip it
         std::string game;
     };
