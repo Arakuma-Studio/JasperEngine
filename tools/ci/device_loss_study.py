@@ -12,6 +12,7 @@ from __future__ import annotations
 import collections
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -21,20 +22,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from device_loss import RECOVERED, crash_report  # noqa: E402
 
-RUNS = 10
-SECONDS = 600       # for all of it
+RUNS = 12
+SECONDS = 900       # for all of it
 LOSE = {"JASPER_LOSE_DEVICE_AT": 20, "JASPER_LOSE_DEVICE_TIMES": 99}
 LOAD = {"JASPER_LOSE_DEVICE_AT": 1000000}
+# (a way whose name starts with "cold" runs without the system's own Direct3D shader cache)
 WAYS = {
-    "the system's device, no loss": {},
-    "stand-in, no hook, no loss": {**LOAD, "JASPER_ON12_NO_HOOK": 1},
-    "stand-in, no loss": LOAD,
-    "stand-in, every device lost": LOSE,
-    "the same, the layer without threads of its own": {**LOSE, "JASPER_ON12_FLAGS": 8},
-    "the same, its objects never destroyed": {**LOSE, "JASPER_ON12_KEEP": 1},
-    "the same, shaders made on the render thread": {**LOSE, "JASPER_ASYNC_SHADERS": "sync"},
-    "the same, one shader thread": {**LOSE, "JASPER_GPU_COMPILE_THREADS": 1},
+    "every device lost, no wait for the last frame": {**LOSE, "JASPER_ON12_NO_WAIT": 1},
+    "every device lost": LOSE,
+    "cold, the system's device, no loss": {},
+    "cold, stand-in, no loss": LOAD,
+    "cold, stand-in, no loss, shaders made on the render thread": {**LOAD, "JASPER_ASYNC_SHADERS": "sync"},
+    "cold, stand-in, no loss, one shader thread": {**LOAD, "JASPER_GPU_COMPILE_THREADS": 1},
+    "cold, every device lost": LOSE,
 }
+SYSTEM_CACHE = Path(os.environ.get("LOCALAPPDATA", ".")) / "D3DSCache"
 
 
 def threads(log: str) -> str:
@@ -59,11 +61,19 @@ def main() -> int:
     game = next(Path(sys.argv[1]).glob("*.exe"))
     end = time.monotonic() + SECONDS
     shown = collections.Counter()
+    print(f"the system's shader cache: {[path.name for path in SYSTEM_CACHE.glob('*')]}")
+    for name in ("still", "lost", "waited", "again"):
+        log = (game.parent / f"{name}.log").read_text(encoding="utf-8", errors="replace")
+        if crash_report(log):
+            print(f"== the threads of {name}")
+            print(threads(log))
     for way, variables in WAYS.items():
         crashes, others, seconds, recoveries, done = 0, [], 0.0, 0, 0
         for _ in range(RUNS):
             if time.monotonic() > end:
                 break
+            if way.startswith("cold"):
+                shutil.rmtree(SYSTEM_CACHE, ignore_errors=True)
             env = dict(os.environ, **{key: str(value) for key, value in variables.items()})
             started = time.monotonic()
             try:
@@ -88,7 +98,7 @@ def main() -> int:
             if shown[place] == 1:
                 for line in report:
                     print(f"      {line}")
-                if len(shown) <= 4:
+                if len(shown) <= 5:
                     print(threads(log))
         print(f"== {way}: {crashes} of {done} crashed, the others ended {dict(collections.Counter(others))}, "
               f"{recoveries} recoveries, {seconds:.0f} s", flush=True)
