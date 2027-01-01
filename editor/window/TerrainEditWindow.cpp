@@ -1023,8 +1023,6 @@ bool editor::TerrainEditWindow::findTerrainHit(Scene* scene, const Ray& ray, Ent
     return true;
 }
 
-// T1 R38: stamping on the main thread per event, so a large brush keeps the editor responsive
-static constexpr double STROKE_FRAME_BUDGET_SECONDS = 0.006;
 // Longest interval a single event may deposit, so hitches don't cause spikes.
 static constexpr float BRUSH_MAX_STAMP_SECONDS = 0.05f;
 // T1 R39: a test-only log of mouse strokes as the edit_terrain calls that replay them
@@ -1298,6 +1296,41 @@ void editor::TerrainEditWindow::openStrokeEdit(SceneProject* sceneProject){
     stroke.editStarted = true;
 }
 
+void editor::TerrainEditWindow::takeBackMapStroke(SceneProject* sceneProject){
+    if (TerrainComponent* terrain = sceneProject->scene->findComponent<TerrainComponent>(stroke.entity)){
+        if (stroke.session){
+            stroke.store->rebind(*terrain);
+            stroke.session->cancel();
+            // the World tiles it made, or the file it moved a map to
+            if (std::unique_ptr<terraincore::TerrainStoreUndoHook> made = stroke.store->takeUndoHook()){
+                made->undo(*stroke.store);
+            }
+        }
+        Texture* texture = TerrainMapUtils::findTexture(*terrain, stroke.ref);
+        if (texture && stroke.rebound){
+            TerrainMapUtils::applySnapshotToTexture(project, *texture, stroke.rebindSnapshot);
+            TerrainMapUtils::refresh(sceneProject, stroke.entity, stroke.ref);
+            TerrainMapUtils::refreshSharing(project, stroke.sceneId, stroke.entity, stroke.ref);
+        }
+    }
+    sceneProject->isModified = stroke.wasModified;
+}
+
+bool editor::TerrainEditWindow::showMapStroke(SceneProject* sceneProject){
+    if (!stroke.session->flush()){
+        Out::error("The Terrain brush painted nothing: %s", stroke.session->refusal().c_str());
+        takeBackMapStroke(sceneProject);
+        clearStroke();
+        return false;
+    }
+    if (!stroke.refusalTold && !stroke.session->refusal().empty()){
+        stroke.refusalTold = true;
+        Out::error("The Terrain brush %s: %s", stroke.session->landed() ? "could not paint a part of the stroke" : "painted nothing",
+                   stroke.session->refusal().c_str());
+    }
+    return true;
+}
+
 bool editor::TerrainEditWindow::strokeCancelled(){
     if (!stroke.editStarted || stroke.edit.isOpen()){
         return false;
@@ -1306,19 +1339,7 @@ bool editor::TerrainEditWindow::strokeCancelled(){
     // (T1 R27), and a first stroke on a map it had to move, to the map it found
     SceneProject* sceneProject = project->getScene(stroke.sceneId);
     if (!stroke.placement && sceneProject && sceneProject->scene->isEntityCreated(stroke.entity)){
-        if (TerrainComponent* terrain = sceneProject->scene->findComponent<TerrainComponent>(stroke.entity)){
-            if (stroke.session){
-                stroke.store->rebind(*terrain);
-                stroke.session->cancel();
-            }
-            Texture* texture = TerrainMapUtils::findTexture(*terrain, stroke.ref);
-            if (texture && stroke.rebound){
-                TerrainMapUtils::applySnapshotToTexture(project, *texture, stroke.rebindSnapshot);
-                TerrainMapUtils::refresh(sceneProject, stroke.entity, stroke.ref);
-                TerrainMapUtils::refreshSharing(project, stroke.sceneId, stroke.entity, stroke.ref);
-            }
-        }
-        sceneProject->isModified = stroke.wasModified;
+        takeBackMapStroke(sceneProject);
     }
     // a World's tree stroke changed its tiles' stores in place, with no command yet (T4 R27)
     if (stroke.treeStroke){
@@ -1425,6 +1446,10 @@ bool editor::TerrainEditWindow::openMapStroke(SceneProject* sceneProject, Entity
     return true;
 }
 
+bool editor::TerrainEditWindow::canPaintByRules(Scene* scene, Entity entity){
+    return isTerrainWorld(scene, entity) || !scene->getComponent<TerrainComponent>(entity).heightMap.empty();
+}
+
 // The stroke's store follows the component if adding a terrain moved the component array
 bool editor::TerrainEditWindow::strokeTerrainIsThere(SceneProject* sceneProject){
     TerrainComponent* terrain = sceneProject->scene->findComponent<TerrainComponent>(stroke.entity);
@@ -1453,8 +1478,8 @@ bool editor::TerrainEditWindow::paintMapStroke(SceneProject* sceneProject, const
     if (terrainStrokeLogPath()){
         stroke.logSamples.push_back(terraincore::StrokeSample{time, localPoint.x, localPoint.z, pressure});
     }
-    stroke.session->run(STROKE_FRAME_BUDGET_SECONDS);
-    return stroke.session->flush();
+    stroke.session->run(strokeFrameBudget);
+    return showMapStroke(sceneProject);
 }
 
 bool editor::TerrainEditWindow::createMapForTarget(const TerrainMapRef& ref, int width, int height, std::string& error){
@@ -2463,8 +2488,8 @@ void editor::TerrainEditWindow::show(){
     if (stroke.active && stroke.session && stroke.session->hasQueued()){
         if (SceneProject* sceneProject = project->getScene(stroke.sceneId)){
             if (strokeTerrainIsThere(sceneProject)){
-                stroke.session->run(STROKE_FRAME_BUDGET_SECONDS);
-                stroke.session->flush();
+                stroke.session->run(strokeFrameBudget);
+                showMapStroke(sceneProject);
             }
         }
     }
@@ -3174,7 +3199,7 @@ bool editor::TerrainEditWindow::beginStroke(Scene* scene, const Ray& ray){
     // release, altPick)
     const TerrainPick pick = pickTarget;
     if (pick != TerrainPick::None){
-        const TerrainPickValues values = pickValues(scene, entity, localPoint.x, localPoint.z);
+        const TerrainPickValues values = pickValues(project, sceneProject->id, scene, entity, localPoint.x, localPoint.z);
         switch (pick){
             case TerrainPick::Height:
                 flattenHeight = values.height;
@@ -3328,7 +3353,9 @@ void editor::TerrainEditWindow::endStroke(){
     if (stroke.session && sceneProject && sceneProject->scene->isEntityCreated(stroke.entity) && strokeTerrainIsThere(sceneProject)){
         // what the frame budget left waiting lands before the step is cut
         stroke.session->run(0.0);
-        stroke.session->flush();
+        if (!showMapStroke(sceneProject)){
+            return;
+        }
         // R39: the stroke as the edit_terrain call that replays it, one line each
         if (const char* log = terrainStrokeLogPath()){
             const std::string line = stroke.session->replayCall(stroke.logSamples);
@@ -3656,7 +3683,7 @@ bool editor::TerrainEditWindow::altPick(Scene* scene, const Ray& ray){
         foliagePanel->pickPrototype(sceneProject, entity, localPoint, std::max(brushSize, 1.0f));
         return true;
     }
-    const TerrainPickValues values = pickValues(scene, entity, localPoint.x, localPoint.z);
+    const TerrainPickValues values = pickValues(project, sceneProject->id, scene, entity, localPoint.x, localPoint.z);
     if (toolCategory == TerrainToolCategory::Texture){
         if (values.layer >= 0){
             selectedTextureLayer = values.layer;
@@ -3671,7 +3698,7 @@ bool editor::TerrainEditWindow::altPick(Scene* scene, const Ray& ray){
     return true;
 }
 
-editor::TerrainPickValues editor::TerrainEditWindow::pickValues(Scene* scene, Entity entity, float localX, float localZ){
+editor::TerrainPickValues editor::TerrainEditWindow::pickValues(Project* project, uint32_t sceneId, Scene* scene, Entity entity, float localX, float localZ){
     TerrainPickValues values;
     TerrainComponent& terrain = scene->getComponent<TerrainComponent>(entity);
     float height = 0.0f;
@@ -3680,7 +3707,7 @@ editor::TerrainPickValues editor::TerrainEditWindow::pickValues(Scene* scene, En
     values.height = std::abs(terrain.maxHeight) > std::numeric_limits<float>::epsilon() ? std::clamp(height / terrain.maxHeight, 0.0f, 1.0f) : 0.0f;
     values.slope = Angle::radToDefault(std::acos(std::clamp(normal.y, -1.0f, 1.0f)));
     // the strongest layer as the blend maps weigh it, the base where they leave most
-    TerrainComponentStore store(scene, entity, terrain);
+    EditorTerrainStore store(project, sceneId, scene, entity, terrain);
     float best = 0.0f, total = 0.0f;
     std::vector<float> texel(4);
     for (int l = 0; l < static_cast<int>(terrain.surfaceLayers.size()); l++){
@@ -3757,11 +3784,14 @@ void editor::TerrainEditWindow::adjustBrushStrength(float factor){
 }
 
 bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, const TerrainScriptedBrush& brush,
-                                               const std::vector<Vector3>& localPoints, std::string& error, int* placed){
+                                               const std::vector<Vector3>& localPoints, std::string& error, int* placed, size_t* tilesLeftOut){
     // the saved resolutions and settings, as the window would have them
     loadSettings();
     if (placed){
         *placed = 0;
+    }
+    if (tilesLeftOut){
+        *tilesLeftOut = 0;
     }
     if (localPoints.empty()){
         error = "A stroke needs at least one point.";
@@ -3942,7 +3972,19 @@ bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, 
         return false;
     }
 
-    // The map the brush writes is created first when missing, as the window's Create button does
+    // The map the brush writes is created first when missing, as the window's Create button does, in a
+    // step of its own, which goes again with a stroke that paints nothing
+    CommandHistory* history = CommandHandle::get(sceneId);
+    const size_t start = history->position();
+    auto refuse = [&](){
+        clearStroke();
+        if (history->position() > start){
+            while (history->position() > start && history->canUndo() && history->undo()){}
+            history->dropRedo();
+        }
+        restore();
+        return false;
+    };
     if (!canPaintMap(scene, entity, ref)){
         const int resolution = mapResolutionFor(ref.target);
         createMapForTarget(ref, resolution, resolution, error);
@@ -3970,10 +4012,9 @@ bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, 
     if (std::abs(strokeTerrain.maxHeight) > std::numeric_limits<float>::epsilon()){
         pickedHeight = std::clamp(surfaceHeight / strokeTerrain.maxHeight, 0.0f, 1.0f);
     }
+    stroke.wasModified = sceneProject->isModified;
     if (!openMapStroke(sceneProject, entity, ref, brushMode, localPoints[0], pickedHeight, true, error)){
-        clearStroke();
-        restore();
-        return false;
+        return refuse();
     }
 
     // T1 R18: each point is held for secondsPerPoint, in slices no longer than a mouse event's, so
@@ -3984,6 +4025,20 @@ bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, 
         for (int i = 0; i < slices; i++){
             stroke.session->moveTo(point.x, point.z, seconds / static_cast<float>(slices));
         }
+    }
+
+    // all of the stroke or none of it, as edit_terrain's
+    const size_t leftOut = stroke.session->tilesLeftOut();
+    if (!stroke.session->flush() || !stroke.session->refusal().empty() || !stroke.session->landed()){
+        error = !stroke.session->refusal().empty() ? stroke.session->refusal()
+              : leftOut == 0 ? "the stroke lies wholly outside the terrain"
+              : "the stroke reaches only " + std::to_string(leftOut) + " tile(s) the Terrain World does not have, and its Auto Add Tiles is off: turn it on, or add the tiles first";
+        error += ". Nothing was painted.";
+        takeBackMapStroke(sceneProject);
+        return refuse();
+    }
+    if (tilesLeftOut){
+        *tilesLeftOut = leftOut;
     }
 
     endStroke();

@@ -784,7 +784,7 @@ table):
 | Desktop, Save Location: User Folder, or a Compile build | `bundles/` in the per-user folder of `player.saved_data.save_folder` (`%APPDATA%\<id>`, `~/.local/share/<id>`, `~/Library/Application Support/<id>`) |
 | Android | the app's internal files, `files/bundles/` |
 | iOS | `Documents/bundles/` |
-| Web | `/datafs/bundles/` in IndexedDB |
+| Web | `/datafs/bundles/` in IndexedDB (stored in the game's own place when its `webSaveFolder` ends in `._web`) |
 
 The start's log line names the folder.
 
@@ -801,7 +801,7 @@ The start's log line names the folder.
   bundle took about 15 MB of the page's heap and 4.2 MB of IndexedDB. A web game has at most 2 GB
   of memory and mobile browsers stop pages well before that: keep what a web game downloads
   small, and its total well under the memory the game itself needs. The browser's storage quota
-  limits it too. **Two games served from one site share `/datafs/bundles/`**: their bundle files
+  limits it too. **Two games served from one site share `/datafs/bundles/`** unless each has a place of its own ([saved-data.md](saved-data.md)): their bundle files
   and bundle state are in one folder, so give each game its own site (origin).
 - **Stores**: both stores allow downloading interpreted code that does not change what the app
   is; you answer for your own use.

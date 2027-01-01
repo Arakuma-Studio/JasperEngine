@@ -22,6 +22,7 @@
 #include "terrain/TerrainIssues.h"
 #include "terrain/TerrainOpsUndo.h"
 #include "texture/TextureCookQueue.h"
+#include "mcp/McpValues.h"
 #include "texture/TextureImportSettings.h"
 #include "util/PngWriter.h"
 #include "util/TerrainMapFileWriter.h"
@@ -54,6 +55,14 @@ namespace {
         std::ifstream file(path, std::ios::binary);
         return Bytes(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
     }
+
+    struct AttachedCookQueue {
+        explicit AttachedCookQueue(Project& project) {
+            project.getAssetIndex().waitUntilReady();
+            TextureCookQueue::get().attach(&project);
+        }
+        ~AttachedCookQueue() { TextureCookQueue::get().attach(nullptr); }
+    };
 
     class TerrainOwnMapsTest : public TerrainProjectFixture {
     protected:
@@ -102,6 +111,21 @@ namespace {
             texture(map) = Texture(path);
             ASSERT_TRUE(TerrainMapUtils::hasLoadedData(texture(map)));
             madeIds.push_back(texture(map).getId());
+        }
+
+        // A Max Size under the assigned image's size: it loads smaller than its file
+        void shrinkOnImport(terraincore::MapId map) {
+            const std::string path = texture(map).getPath(0);
+            TextureImportSettings settings;
+            settings.maxSize = 32;
+            SetAssetMetaCmd meta(project.get(), project->resolveAssetPath(path), TextureImportSettings::metaKey, settings.serialize());
+            ASSERT_TRUE(meta.execute());
+            const std::string id = texture(map).getId();
+            texture(map).destroy();
+            TextureDataPool::remove(id);
+            texture(map) = Texture(path);
+            ASSERT_TRUE(TerrainMapUtils::hasLoadedData(texture(map)));
+            ASSERT_LT(texture(map).getData().getWidth(), SIDE);
         }
 
         // What duplicating a terrain leaves: its maps are the original's files
@@ -432,12 +456,13 @@ protected:
         ASSERT_TRUE(texture(map).empty());
     }
 
-    bool stroke(terraincore::MapId map, std::string& error) {
+    bool stroke(terraincore::MapId map, std::string& error, const Vector3& at = Vector3(0.0f, 0.0f, 0.0f)) {
         TerrainScriptedBrush brush;
         brush.mode = map.kind == terraincore::MapKind::Height ? TerrainBrushMode::Raise : map.kind == terraincore::MapKind::Hole ? TerrainBrushMode::CutHole
                      : map.kind == terraincore::MapKind::Blend ? TerrainBrushMode::PaintLayer : TerrainBrushMode::PaintDensity;
         brush.mapResolution = 33;
-        return window->scriptedStroke(scene->id, terrainEntity, brush, {Vector3(0.0f, 0.0f, 0.0f)}, error);
+        brush.textureLayer = 1;
+        return window->scriptedStroke(scene->id, terrainEntity, brush, {at}, error);
     }
 };
 
@@ -522,6 +547,30 @@ TEST_F(TerrainUnreadMapTest, AMapMadeForAMissingFileIsAnotherFile) {
     }
 }
 
+// A stroke makes the map it paints when the terrain has none: one that paints nothing leaves none behind
+TEST_F(TerrainUnreadMapTest, ARefusedStrokeLeavesNoBlankMap) {
+    for (const terraincore::MapId& map : all) {
+        SCOPED_TRACE(terraincore::mapIdName(map));
+        TerrainMapUtils::ensureMapSlot(terrain(), TerrainMapUtils::refOfMap(map));
+        ASSERT_EQ(texture(map).getPath(0), "");
+        scene->isModified = false;
+        const size_t position = history()->position();
+        std::string error;
+        EXPECT_FALSE(stroke(map, error, Vector3(100000.0f, 0.0f, 100000.0f)));
+        EXPECT_NE(error.find("Nothing was painted"), std::string::npos) << error;
+        EXPECT_EQ(texture(map).getPath(0), "") << "a blank map stayed";
+        EXPECT_EQ(history()->position(), position) << "its undo step stayed";
+        EXPECT_FALSE(history()->canRedo());
+        EXPECT_FALSE(scene->isModified);
+        // and one that paints still makes it
+        error.clear();
+        EXPECT_TRUE(stroke(map, error)) << error;
+        EXPECT_FALSE(texture(map).empty());
+        madeIds.push_back(texture(map).getId());
+        while (history()->position() > position && history()->undo()) {}
+    }
+}
+
 // scatter_by_rules makes no undo step for the layer's map, so it keeps the missing one too
 TEST_F(TerrainUnreadMapTest, AScatterKeepsALayersMissingMap) {
     ASSERT_NO_FATAL_FAILURE(loseMap(DENSITY_MAP, false));
@@ -555,13 +604,18 @@ TEST_F(TerrainUnreadMapTest, ASavedTerrainStillNamesItsMaps) {
     EXPECT_EQ(read.blendMaps[0].getPath(0), texture(BLEND_MAP).getPath(0));
     ASSERT_EQ(read.foliageLayers.size(), 1u);
     EXPECT_EQ(read.foliageLayers[0].densityMap.getPath(0), texture(DENSITY_MAP).getPath(0));
+    // and get_entity: null there reads as none assigned, and written back it clears the map
+    for (const terraincore::MapId& map : all) {
+        const std::string shown = mcp::McpValues::textureToJson(project.get(), scene, texture(map)).dump();
+        EXPECT_NE(shown.find(fs::path(texture(map).getPath(0)).filename().string()), std::string::npos) << terraincore::mapIdName(map) << ": " << shown;
+    }
 }
 
 // What the window says of the height map, its Retry, and Terrain Height with Keep World Heights
 TEST_F(TerrainUnreadMapTest, TheHeightMapIsReadAgainOnceItsFileIsBack) {
     const auto codes = [&]() {
         std::set<std::string> out;
-        for (const TerrainIssue& issue : TerrainIssues::check(terrain(), 0)) out.insert(issue.code);
+        for (const TerrainIssue& issue : TerrainIssues::check(terrain(), 0, false)) out.insert(issue.code);
         return out;
     };
     ASSERT_NO_FATAL_FAILURE(loseMap(HEIGHT_MAP, true));
@@ -693,29 +747,14 @@ TEST_F(TerrainOwnMapsTest, AMapStillLoadingIsNotTakenForNone) {
 
 // An image that loads smaller than its file (Max Size) is copied as its file has it, and edited there
 TEST_F(TerrainOwnMapsTest, AnImageShrunkOnImportIsCopiedWhole) {
-    struct AttachedCookQueue {
-        explicit AttachedCookQueue(Project& project) {
-            project.getAssetIndex().waitUntilReady();
-            TextureCookQueue::get().attach(&project);
-        }
-        ~AttachedCookQueue() { TextureCookQueue::get().attach(nullptr); }
-    } queue(*project);
+    const AttachedCookQueue queue(*project);
     for (const Writer& writer : writers()) {
         if (writer.maps.front() != HEIGHT_MAP) continue;
         SCOPED_TRACE(writer.name);
         ASSERT_NO_FATAL_FAILURE(assignImage(HEIGHT_MAP));
         const std::string path = texture(HEIGHT_MAP).getPath(0);
         const Bytes whole = decoded(fileOf(HEIGHT_MAP));
-        TextureImportSettings settings;
-        settings.maxSize = 32;
-        SetAssetMetaCmd meta(project.get(), project->resolveAssetPath(path), TextureImportSettings::metaKey, settings.serialize());
-        ASSERT_TRUE(meta.execute());
-        const std::string id = texture(HEIGHT_MAP).getId();
-        texture(HEIGHT_MAP).destroy();
-        TextureDataPool::remove(id);
-        texture(HEIGHT_MAP) = Texture(path);
-        ASSERT_TRUE(TerrainMapUtils::hasLoadedData(texture(HEIGHT_MAP)));
-        ASSERT_LT(texture(HEIGHT_MAP).getData().getWidth(), SIDE);
+        ASSERT_NO_FATAL_FAILURE(shrinkOnImport(HEIGHT_MAP));
 
         std::string error;
         ASSERT_TRUE(writer.edit(error)) << error;
@@ -733,6 +772,29 @@ TEST_F(TerrainOwnMapsTest, AnImageShrunkOnImportIsCopiedWhole) {
         ASSERT_TRUE(history()->undo()) << history()->lastRefusal();
         EXPECT_EQ(texture(HEIGHT_MAP).getPath(0), path);
     }
+}
+
+// The window's eyedropper takes the layer the image's file has under the cursor, not that of its shrunk copy
+TEST_F(TerrainOwnMapsTest, TheEyedropperReadsAnAssignedImageAsItsFileHasIt) {
+    const AttachedCookQueue queue(*project);
+    terrain().surfaceLayers.resize(3);
+    // layer 1 in the one texel under the terrain's middle, layer 0 everywhere else
+    Bytes pixels(static_cast<size_t>(SIDE) * SIDE * 4);
+    for (size_t texel = 0; texel < pixels.size() / 4; texel++) {
+        const bool middle = texel == static_cast<size_t>(SIDE / 2) * SIDE + SIDE / 2;
+        pixels[texel * 4 + (middle ? 1 : 0)] = 255;
+        pixels[texel * 4 + 3] = 255;
+    }
+    const std::string path = "textures/picked.png";
+    const fs::path file = project->resolveAssetPath(path);
+    fs::create_directories(file.parent_path());
+    ASSERT_TRUE(writePng(file, SIDE, SIDE, 4, pixels.data(), SIDE * 4));
+    TerrainMapUtils::ensureMapSlot(terrain(), TerrainMapUtils::refOfMap(BLEND_MAP));
+    texture(BLEND_MAP) = Texture(path);
+    ASSERT_TRUE(TerrainMapUtils::hasLoadedData(texture(BLEND_MAP)));
+    ASSERT_NO_FATAL_FAILURE(shrinkOnImport(BLEND_MAP));
+    madeIds.push_back(texture(BLEND_MAP).getId());
+    EXPECT_EQ(TerrainEditWindow::pickValues(project.get(), scene->id, scene->scene, terrainEntity, 0.0f, 0.0f).layer, 1);
 }
 
 }  // namespace TerrainOwnMapsTest_cpp

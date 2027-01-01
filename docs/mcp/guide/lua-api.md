@@ -332,6 +332,7 @@ Engine events (names valid for `RegisterEngineEvent`; handler arguments in order
 | `onBack` | `source` | Back that no menu document took ([html-ui.md](html-ui.md) "Back and menus"); one subscriber takes it. The engine never calls a script's `onBack` by name: the game's one handler subscribes through `Engine.onBack` and calls what it routes to |
 | `onVisibilityChanged` | `visible` | the window was hidden or shown again (minimized, unmapped, fully covered on macOS; a hidden web page): a hidden desktop game updates without drawing ([platform-services.md](platform-services.md)) |
 | `onOrientationChanged` | `orientation` (`ScreenOrientation`) | the interface rotated, after `onCanvasChanged` |
+| `onKeyboardAreaChanged` | none | `Screen.keyboardArea` changed: the on-screen keyboard opened, closed or changed its height |
 | `onSafeAreaChanged` | none | `Screen.safeArea` changed (rotation, platform insets, `Screen.setExtraInsets`), after `onCanvasChanged` / `onOrientationChanged` |
 | `onLowMemory` | none | the system is short of memory (Android, iOS); `Device.onLowMemory` follows at the next frame, after the engine cleared its caches |
 | `onUserDataChanged` | none | web only: another browser tab of the game stored files under `data://` and this tab has loaded them; read a save again before writing over it |
@@ -680,7 +681,7 @@ Unity-style polling with edges, touches and input actions (details: `jasper://do
 | `Input.getKeyLabel(key)` | string: what the user's keyboard prints on the key, for prompts ("Z" for `"w"` on a French keyboard), else its name ("Space"). Letter keys are positions named by the US layout, on every platform: `"w"` is the key above S. nil for an unknown name. iOS, Android and some browsers know a letter once its key was pressed |
 | `Input.getPressedControl()` | string or nil: the first control pressed this frame (`"space"`, `"mouse_left"`, `"gamepad_a"`, `"left_x+"`) |
 | `Input.touchCount`, `Input.touches` (properties), `Input.getTouch(index)` (0-based), `Input.getTouchById(fingerId)` | Unity's touches this frame (ended/cancelled ones included in their last frame): `Touch` or nil |
-| `Input.multiTouchEnabled` (rw, default true), `Input.touchSupported` | false: only the first finger is reported / `System.isTouchDevice()` |
+| `Input.multiTouchEnabled` (rw, default true), `Input.touchSupported` | false: only the first finger is reported / there is a touch screen (a computer's too, on Linux with `input.linux_touch` = `touches`; `System.isTouchDevice()` is a phone or tablet) |
 | `Input.dragThreshold` (rw) | number, mm: how far a finger moves on the glass before the UI drags or scrolls instead of clicking, from `Screen.dpi`; starts at Project Settings > Input > Drag Threshold (`input.drag_threshold`; new projects 1.3). 0, or a screen of unknown dpi: 4 UI units, 3 dp in HTML UI. The mouse is not affected |
 | `Input.isPointerOverUI([pointerId])` | bool: the pointer (-1 the mouse, a finger's `fingerId`; none: the mouse or any finger) is over UI that takes events (component UI or HTML content) or held by it (1.7) |
 | `Input.getAxis(name)`, `Input.getAxisRaw(name)` | number: the action's smoothed / raw value (-1..1, button 0..1; mouse movement unclamped). `name`: an action of the actions asset's "Input Manager" map, else the first of that name by map priority, or `"Map/Action"` |
@@ -989,7 +990,8 @@ is named by Project Settings `player.saved_data.save_folder` (the first desktop 
 the identifier, else the project's name): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`),
 Windows `%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
 `UserSettings.xml` of the game's prebuilt builds are copied over once; other files they wrote
-are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
+are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB; all games
+of a site share it unless project.yaml's `webSaveFolder` ends in `._web`, as a new project's does).
 
 Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.remove` store
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.
@@ -1154,6 +1156,8 @@ Platform services ([platform-services.md](platform-services.md) has the per-plat
 | `Screen.extraInsets` | ro `EdgeInsets` | canvas units |
 | `Screen.setExtraInsets(l, t, r, b [, unit])` | fn | space kept free (a banner): `unit` `"canvas"` (default) or `"pixels"`; persists across scene loads |
 | `Screen.clearExtraInsets()` | fn | |
+| `Screen.keyboardArea` | ro `Rect` | what the on-screen keyboard covers, canvas units; all 0 when none is open |
+| `Screen.keyboardAvoidance` | rw | bool: the image moves up while the keyboard covers the focused text field (jasper://docs/safe-area) |
 
 Safe areas: the Safe Area component, HTML `env(safe-area-inset-*)`, editor device simulation:
 jasper://docs/safe-area.

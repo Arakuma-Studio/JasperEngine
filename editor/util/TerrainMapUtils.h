@@ -144,6 +144,8 @@ namespace jasperengine::editor{
         static bool isUnread(const Texture& texture);
         // The map's file is read once more, after a load that failed
         static void readAgain(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref);
+        // The size of an assigned image's file, from its header; false for the terrain's own maps
+        static bool assignedImageSize(Project* project, const Texture& texture, int& width, int& height);
         // hasLoadedData, after waiting for a load under way: an edit must not take a map still loading for none
         static bool loadNow(Texture& texture);
         // The texture bound to the file, with the pixels in the pool: the running editor never

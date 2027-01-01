@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include "Exporter.h"
+#include "Generator.h"
 #include "Project.h"
 #include "ProjectNotices.h"
 #include "StreamMigrations.h"
@@ -15,6 +16,7 @@
 #include "component/CharacterControllerComponent.h"
 #include "device/DeviceSettings.h"
 #include "project/ProjectSettings.h"
+#include "project/ProjectSettingsTypes.h"
 #include "support/EditorTestSupport.h"
 #include "support/TestTempDir.h"
 
@@ -33,6 +35,9 @@ namespace fs = std::filesystem;
 
 namespace {
 
+    // what keeps the notice of projects without the key out of the other tests
+    const std::string ASYNC_LOADING = "loading: {asyncLoading: true}\n";
+
     class ProjectNoticesTest : public ::testing::Test {
     protected:
         jasperengine::test::TestTempDir dir{"project-notices"};
@@ -43,7 +48,7 @@ namespace {
 
         static std::string format2() {
             std::ifstream file(jasperengine::editor::test::fixture("migrations/project-v2-device-tiers.yaml"), std::ios::binary);
-            return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+            return std::string(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()) + ASYNC_LOADING;
         }
 
         std::string readProject() const {
@@ -121,7 +126,7 @@ TEST_F(ProjectNoticesTest, TheButtonBringsBackWhatTheProjectHadAfterASaveToo) {
 }
 
 TEST_F(ProjectNoticesTest, DismissIsThisUsersAnswer) {
-    writeProject(std::string("formatVersion: 1\nname: Older\n") + DRAG_CHOSEN);
+    writeProject("formatVersion: 1\nname: Older\n" + ASYNC_LOADING + DRAG_CHOSEN);
     {
         Project project;
         ASSERT_TRUE(project.loadProject(dir.path(), false));
@@ -146,14 +151,14 @@ TEST_F(ProjectNoticesTest, DismissIsThisUsersAnswer) {
 }
 
 TEST_F(ProjectNoticesTest, NoneWhenNothingChangedForTheProject) {
-    writeProject("formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Current\n" + DRAG_CHOSEN);
+    writeProject("formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Current\n" + ASYNC_LOADING + DRAG_CHOSEN);
     {
         Project project;
         ASSERT_TRUE(project.loadProject(dir.path(), false));
         EXPECT_TRUE(shown(project).empty());
     }
     // the cuts chosen by hand while the notice was open: there is nothing left to bring back
-    writeProject(std::string("formatVersion: 2\nname: Chosen\n") + DRAG_CHOSEN);
+    writeProject("formatVersion: 2\nname: Chosen\n" + ASYNC_LOADING + DRAG_CHOSEN);
     Project project;
     ASSERT_TRUE(project.loadProject(dir.path(), false));
     ASSERT_EQ(shown(project), Ids{DEVICE_QUALITY});
@@ -184,7 +189,7 @@ TEST_F(ProjectNoticesTest, AMissingFieldRaisesItWhateverTheFormat) {
     struct Forget {
         ~Forget() { ProjectNotices::define({"test-missing-width"}); }
     } forget;
-    const std::string current = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Current\n" + DRAG_CHOSEN;
+    const std::string current = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Current\n" + ASYNC_LOADING + DRAG_CHOSEN;
     const auto open = [this](Project& project) {
         project.setSkipProjectLock(true);
         return project.loadProject(dir.path(), false);
@@ -251,7 +256,7 @@ TEST_F(ProjectNoticesTest, RaisedAfterTheLoad) {
         return project.loadProject(dir.path(), false);
     };
     writeProject("formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) +
-                 "\nname: Later\ncanvasWidth: 640\ncanvasHeight: 360\n" + DRAG_CHOSEN);
+                 "\nname: Later\ncanvasWidth: 640\ncanvasHeight: 360\n" + ASYNC_LOADING + DRAG_CHOSEN);
     const std::string written = readProject();
     {
         Project project;
@@ -287,10 +292,52 @@ TEST_F(ProjectNoticesTest, RaisedAfterTheLoad) {
     EXPECT_TRUE(shown(dismissed).empty());
 }
 
+// A project from before new ones had Async Loading on: Play now pauses for its loads as its exports do. Turning
+// it on is one undo step, and a project whose developer turned it off is not told
+TEST_F(ProjectNoticesTest, AProjectWithoutAsyncLoadingIsTold) {
+    const char* const ASYNC_OFF = "async-loading-off";
+    const std::string current = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Older\n" + DRAG_CHOSEN;
+    const auto isOn = [](const Project& project) { return project.settings().getLoadingSettings().asyncLoading; };
+    writeProject(current);
+    {
+        Project project;
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        EXPECT_EQ(shown(project), Ids{ASYNC_OFF});
+        EXPECT_FALSE(isOn(project)) << "nothing changes by itself";
+        ASSERT_TRUE(project.saveProjectFile());
+        EXPECT_FALSE(YAML::Load(readProject())["loading"].IsDefined());
+    }
+    {
+        Project project;
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        ASSERT_EQ(shown(project), Ids{ASYNC_OFF}) << "a save answers nothing";
+        ASSERT_TRUE(project.getNotices().restore(project, ASYNC_OFF));
+        EXPECT_TRUE(isOn(project));
+        project.getProjectCommandHistory()->undo();
+        EXPECT_FALSE(isOn(project)) << "one undo step";
+        ASSERT_TRUE(project.saveProjectFile());
+        EXPECT_FALSE(YAML::Load(readProject())["loading"].IsDefined()) << "on and off again: back at never chosen";
+        project.getProjectCommandHistory()->redo();
+        ASSERT_TRUE(project.saveProjectFile());
+    }
+    {
+        Project project;
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        EXPECT_TRUE(isOn(project));
+        EXPECT_TRUE(shown(project).empty()) << "answered for everyone";
+        project.settings().getLoadingSettings().asyncLoading = false;
+        ASSERT_TRUE(project.saveProjectFile());
+    }
+    Project chosen;
+    ASSERT_TRUE(chosen.loadProject(dir.path(), false));
+    EXPECT_FALSE(isOn(chosen));
+    EXPECT_TRUE(shown(chosen).empty()) << "its developer turned it off";
+}
+
 // Project Settings > Input > Drag Threshold: a project where nobody chose is told; its button writes the
 // value of new projects, an undo gives back "nobody chose", and a chosen Off is an answer
 TEST_F(ProjectNoticesTest, DragThresholdUntilSomebodyChooses) {
-    const std::string current = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Fingers\n";
+    const std::string current = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Fingers\n" + ASYNC_LOADING;
     writeProject(current);
     {
         Project project;
@@ -344,11 +391,38 @@ TEST_F(ProjectNoticesTest, DragThresholdUntilSomebodyChooses) {
     EXPECT_TRUE(shown(off).empty()) << "Off that somebody chose";
 }
 
+// Project Settings > Input > Touch Screens on Linux: an export that serves Linux raises it once
+TEST_F(ProjectNoticesTest, LinuxTouchOnceAndUntilSomebodyChooses) {
+    writeProject("formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Penguin\n" + ASYNC_LOADING + DRAG_CHOSEN);
+    const Ids touch{"linux-touch"};
+    {
+        Project project;
+        ASSERT_TRUE(project.loadProject(dir.path(), false));
+        EXPECT_TRUE(shown(project).empty()) << "a load never raises it";
+        EXPECT_TRUE(project.getNotices().raise(project, touch[0]));
+        EXPECT_FALSE(project.getNotices().raise(project, touch[0])) << "the next export says nothing";
+        ASSERT_TRUE(project.saveProjectFile());
+    }
+    Project project;
+    ASSERT_TRUE(project.loadProject(dir.path(), false));
+    EXPECT_EQ(shown(project), touch);
+    EXPECT_FALSE(project.getNotices().raise(project, touch[0])) << "nor after the project was opened again";
+    ASSERT_TRUE(project.getNotices().restore(project, touch[0]));
+    EXPECT_EQ(project.settings().getLinuxTouch(), LinuxTouch::Touches);
+    EXPECT_TRUE(shown(project).empty());
+    project.getProjectCommandHistory()->undo();
+    EXPECT_EQ(project.settings().getLinuxTouch(), LinuxTouch::NotChosen);
+    EXPECT_EQ(shown(project), touch) << "undone: not answered";
+    project.settings().setLinuxTouch(LinuxTouch::MouseClick);
+    EXPECT_TRUE(shown(project).empty()) << "the click that somebody chose is an answer";
+    EXPECT_FALSE(project.getNotices().raise(project, touch[0]));
+}
+
 // Player > Voice Processing, a field that came without a new format: a web build tells the owner of a project
 // that declared the microphone before it, and the button's undo is back at never chosen
 TEST_F(ProjectNoticesTest, AWebBuildTellsOfTheMicrophonesVoiceProcessing) {
     const Ids processing{"microphone-voice-processing"};
-    const std::string current = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Pet\n" + DRAG_CHOSEN;
+    const std::string current = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Pet\nlinuxTouch: mouse_click\n" + ASYNC_LOADING + DRAG_CHOSEN;
     // it has no scene: the build fails after it was prepared
     const auto build = [](Project& project, BuildPlatform platform) {
         ExportConfig config;
@@ -403,7 +477,7 @@ TEST_F(ProjectNoticesTest, ACharacterDrawnOnTheStepsAmongSmoothBodies) {
             << "sceneType: scene_3d\nmainCamera: 0\nentities:\n  - type: Entity\n    entity: 1001\n    name: Player\n    components:\n"
                "      transform:\n        position: [0, 0, 0]\n      charactercontroller:\n        radius: 0.5\n" << controller;
     };
-    const std::string noScene = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Judder\n" + DRAG_CHOSEN;
+    const std::string noScene = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Judder\n" + ASYNC_LOADING + DRAG_CHOSEN;
     writeProject(noScene);
     const auto shownWith = [&](const std::string& settings, const std::string& controller) {
         writeScene(settings, controller);
@@ -496,8 +570,8 @@ TEST_F(ProjectNoticesTest, AnotherFeaturesNotice) {
         ~Forget() { ProjectNotices::define({"test-canvas-width"}); }
     } forget;
 
-    writeProject(std::string(DRAG_CHOSEN) + "formatVersion: 3\nname: Two\ncanvasWidth: 1280\ncanvasHeight: 720\nnotices:\n"
-                 "  - {id: from-a-newer-editor, before: {some: 1}}\n  - {id: test-canvas-width, before: {width: 640}}\n");
+    writeProject("formatVersion: 3\nname: Two\ncanvasWidth: 1280\ncanvasHeight: 720\nnotices:\n"
+                 "  - {id: from-a-newer-editor, before: {some: 1}}\n  - {id: test-canvas-width, before: {width: 640}}\n" + ASYNC_LOADING + DRAG_CHOSEN);
     Project project;
     ASSERT_TRUE(project.loadProject(dir.path(), false));
     EXPECT_EQ(shown(project), Ids{"test-canvas-width"});
@@ -510,14 +584,14 @@ TEST_F(ProjectNoticesTest, AnotherFeaturesNotice) {
     EXPECT_EQ(saved["notices"][0]["before"]["some"].as<int>(), 1);
 
     // the format it belongs to is not older: only device-quality-off is raised for a format 2 project
-    writeProject(std::string("formatVersion: 2\nname: Older\ncanvasWidth: 1280\n") + DRAG_CHOSEN);
+    writeProject("formatVersion: 2\nname: Older\ncanvasWidth: 1280\n" + ASYNC_LOADING + DRAG_CHOSEN);
     Project older;
     older.setSkipProjectLock(true);
     ASSERT_TRUE(older.loadProject(dir.path(), false));
     EXPECT_EQ(shown(older), Ids{DEVICE_QUALITY});
 
     // a project older than that format without the value it stores (`before` throws) opens as any other
-    writeProject(std::string("formatVersion: 1\nname: Oldest\n") + DRAG_CHOSEN);
+    writeProject("formatVersion: 1\nname: Oldest\n" + ASYNC_LOADING + DRAG_CHOSEN);
     Project oldest;
     oldest.setSkipProjectLock(true);
     ASSERT_TRUE(oldest.loadProject(dir.path(), false));

@@ -66,6 +66,8 @@ shaderKeys:
   - type: mesh
     properties: 301990978
   - type: mesh
+    properties: 68753032266
+  - type: mesh
     properties: 2199023255617
   - type: mesh
     properties: 2199023256579
@@ -83,6 +85,16 @@ shaderKeys:
     properties: 2199056811082
   - type: mesh
     properties: 2199325246530
+  - type: mesh
+    properties: 2267776287818
+  - type: mesh
+    properties: 9223372036888331338
+  - type: mesh
+    properties: 9223372037156766786
+  - type: mesh
+    properties: 9223374235911586890
+  - type: mesh
+    properties: 9223374236180022338
   - type: sky
   - type: depth
   - type: blit
@@ -268,31 +280,91 @@ shaderKeys:
     properties: 33555530
     customShader: library:foliage#ALPHA_CLIP,BLEND_ADDITIVE,WIND_MASK_VERTEX_COLOR
   - type: mesh
+    properties: 68753032266
+    customShader: library:foliage#ALPHA_CLIP,BLEND_ADDITIVE,WIND_MASK_VERTEX_COLOR
+  - type: mesh
     properties: 2199056811082
+    customShader: library:foliage#ALPHA_CLIP,BLEND_ADDITIVE,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:foliage#ALPHA_CLIP,BLEND_ADDITIVE,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:foliage#ALPHA_CLIP,BLEND_ADDITIVE,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:foliage#ALPHA_CLIP,BLEND_ADDITIVE,WIND_MASK_VERTEX_COLOR
   - type: mesh
     properties: 33555530
     customShader: library:foliage#ALPHA_CLIP,BLEND_ALPHA,WIND_MASK_VERTEX_COLOR
   - type: mesh
+    properties: 68753032266
+    customShader: library:foliage#ALPHA_CLIP,BLEND_ALPHA,WIND_MASK_VERTEX_COLOR
+  - type: mesh
     properties: 2199056811082
+    customShader: library:foliage#ALPHA_CLIP,BLEND_ALPHA,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:foliage#ALPHA_CLIP,BLEND_ALPHA,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:foliage#ALPHA_CLIP,BLEND_ALPHA,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:foliage#ALPHA_CLIP,BLEND_ALPHA,WIND_MASK_VERTEX_COLOR
   - type: mesh
     properties: 33555530
     customShader: library:foliage#ALPHA_CLIP,BLEND_MULTIPLY,WIND_MASK_VERTEX_COLOR
   - type: mesh
+    properties: 68753032266
+    customShader: library:foliage#ALPHA_CLIP,BLEND_MULTIPLY,WIND_MASK_VERTEX_COLOR
+  - type: mesh
     properties: 2199056811082
+    customShader: library:foliage#ALPHA_CLIP,BLEND_MULTIPLY,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:foliage#ALPHA_CLIP,BLEND_MULTIPLY,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:foliage#ALPHA_CLIP,BLEND_MULTIPLY,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:foliage#ALPHA_CLIP,BLEND_MULTIPLY,WIND_MASK_VERTEX_COLOR
   - type: mesh
     properties: 33555530
     customShader: library:foliage#ALPHA_CLIP,BLEND_NONE,WIND_MASK_VERTEX_COLOR
   - type: mesh
+    properties: 68753032266
+    customShader: library:foliage#ALPHA_CLIP,BLEND_NONE,WIND_MASK_VERTEX_COLOR
+  - type: mesh
     properties: 2199056811082
+    customShader: library:foliage#ALPHA_CLIP,BLEND_NONE,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:foliage#ALPHA_CLIP,BLEND_NONE,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:foliage#ALPHA_CLIP,BLEND_NONE,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:foliage#ALPHA_CLIP,BLEND_NONE,WIND_MASK_VERTEX_COLOR
   - type: mesh
     properties: 33555530
     customShader: library:foliage#ALPHA_CLIP,BLEND_PREMULTIPLIED,WIND_MASK_VERTEX_COLOR
   - type: mesh
+    properties: 68753032266
+    customShader: library:foliage#ALPHA_CLIP,BLEND_PREMULTIPLIED,WIND_MASK_VERTEX_COLOR
+  - type: mesh
     properties: 2199056811082
+    customShader: library:foliage#ALPHA_CLIP,BLEND_PREMULTIPLIED,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:foliage#ALPHA_CLIP,BLEND_PREMULTIPLIED,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:foliage#ALPHA_CLIP,BLEND_PREMULTIPLIED,WIND_MASK_VERTEX_COLOR
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:foliage#ALPHA_CLIP,BLEND_PREMULTIPLIED,WIND_MASK_VERTEX_COLOR
   - type: depth
     customShader: library:foliage#ALPHA_CLIP,WIND_MASK_VERTEX_COLOR
@@ -446,31 +518,91 @@ shaderKeys:
     properties: 33555530
     customShader: library:simple_lit#BLEND_ADDITIVE,EMISSION,NORMAL_MAP
   - type: mesh
+    properties: 68753032266
+    customShader: library:simple_lit#BLEND_ADDITIVE,EMISSION,NORMAL_MAP
+  - type: mesh
     properties: 2199056811082
+    customShader: library:simple_lit#BLEND_ADDITIVE,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:simple_lit#BLEND_ADDITIVE,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:simple_lit#BLEND_ADDITIVE,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:simple_lit#BLEND_ADDITIVE,EMISSION,NORMAL_MAP
   - type: mesh
     properties: 33555530
     customShader: library:simple_lit#BLEND_ALPHA,EMISSION,NORMAL_MAP
   - type: mesh
+    properties: 68753032266
+    customShader: library:simple_lit#BLEND_ALPHA,EMISSION,NORMAL_MAP
+  - type: mesh
     properties: 2199056811082
+    customShader: library:simple_lit#BLEND_ALPHA,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:simple_lit#BLEND_ALPHA,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:simple_lit#BLEND_ALPHA,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:simple_lit#BLEND_ALPHA,EMISSION,NORMAL_MAP
   - type: mesh
     properties: 33555530
     customShader: library:simple_lit#BLEND_MULTIPLY,EMISSION,NORMAL_MAP
   - type: mesh
+    properties: 68753032266
+    customShader: library:simple_lit#BLEND_MULTIPLY,EMISSION,NORMAL_MAP
+  - type: mesh
     properties: 2199056811082
+    customShader: library:simple_lit#BLEND_MULTIPLY,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:simple_lit#BLEND_MULTIPLY,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:simple_lit#BLEND_MULTIPLY,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:simple_lit#BLEND_MULTIPLY,EMISSION,NORMAL_MAP
   - type: mesh
     properties: 33555530
     customShader: library:simple_lit#BLEND_NONE,EMISSION,NORMAL_MAP
   - type: mesh
+    properties: 68753032266
+    customShader: library:simple_lit#BLEND_NONE,EMISSION,NORMAL_MAP
+  - type: mesh
     properties: 2199056811082
+    customShader: library:simple_lit#BLEND_NONE,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:simple_lit#BLEND_NONE,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:simple_lit#BLEND_NONE,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:simple_lit#BLEND_NONE,EMISSION,NORMAL_MAP
   - type: mesh
     properties: 33555530
     customShader: library:simple_lit#BLEND_PREMULTIPLIED,EMISSION,NORMAL_MAP
   - type: mesh
+    properties: 68753032266
+    customShader: library:simple_lit#BLEND_PREMULTIPLIED,EMISSION,NORMAL_MAP
+  - type: mesh
     properties: 2199056811082
+    customShader: library:simple_lit#BLEND_PREMULTIPLIED,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:simple_lit#BLEND_PREMULTIPLIED,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:simple_lit#BLEND_PREMULTIPLIED,EMISSION,NORMAL_MAP
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:simple_lit#BLEND_PREMULTIPLIED,EMISSION,NORMAL_MAP
   - type: mesh
     properties: 33555459
@@ -544,31 +676,91 @@ shaderKeys:
     properties: 33555530
     customShader: library:toon#BLEND_ADDITIVE,RIM,SPECULAR
   - type: mesh
+    properties: 68753032266
+    customShader: library:toon#BLEND_ADDITIVE,RIM,SPECULAR
+  - type: mesh
     properties: 2199056811082
+    customShader: library:toon#BLEND_ADDITIVE,RIM,SPECULAR
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:toon#BLEND_ADDITIVE,RIM,SPECULAR
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:toon#BLEND_ADDITIVE,RIM,SPECULAR
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:toon#BLEND_ADDITIVE,RIM,SPECULAR
   - type: mesh
     properties: 33555530
     customShader: library:toon#BLEND_ALPHA,RIM,SPECULAR
   - type: mesh
+    properties: 68753032266
+    customShader: library:toon#BLEND_ALPHA,RIM,SPECULAR
+  - type: mesh
     properties: 2199056811082
+    customShader: library:toon#BLEND_ALPHA,RIM,SPECULAR
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:toon#BLEND_ALPHA,RIM,SPECULAR
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:toon#BLEND_ALPHA,RIM,SPECULAR
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:toon#BLEND_ALPHA,RIM,SPECULAR
   - type: mesh
     properties: 33555530
     customShader: library:toon#BLEND_MULTIPLY,RIM,SPECULAR
   - type: mesh
+    properties: 68753032266
+    customShader: library:toon#BLEND_MULTIPLY,RIM,SPECULAR
+  - type: mesh
     properties: 2199056811082
+    customShader: library:toon#BLEND_MULTIPLY,RIM,SPECULAR
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:toon#BLEND_MULTIPLY,RIM,SPECULAR
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:toon#BLEND_MULTIPLY,RIM,SPECULAR
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:toon#BLEND_MULTIPLY,RIM,SPECULAR
   - type: mesh
     properties: 33555530
     customShader: library:toon#BLEND_NONE,RIM,SPECULAR
   - type: mesh
+    properties: 68753032266
+    customShader: library:toon#BLEND_NONE,RIM,SPECULAR
+  - type: mesh
     properties: 2199056811082
+    customShader: library:toon#BLEND_NONE,RIM,SPECULAR
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:toon#BLEND_NONE,RIM,SPECULAR
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:toon#BLEND_NONE,RIM,SPECULAR
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:toon#BLEND_NONE,RIM,SPECULAR
   - type: mesh
     properties: 33555530
     customShader: library:toon#BLEND_PREMULTIPLIED,RIM,SPECULAR
   - type: mesh
+    properties: 68753032266
+    customShader: library:toon#BLEND_PREMULTIPLIED,RIM,SPECULAR
+  - type: mesh
     properties: 2199056811082
+    customShader: library:toon#BLEND_PREMULTIPLIED,RIM,SPECULAR
+  - type: mesh
+    properties: 2267776287818
+    customShader: library:toon#BLEND_PREMULTIPLIED,RIM,SPECULAR
+  - type: mesh
+    properties: 9223372036888331338
+    customShader: library:toon#BLEND_PREMULTIPLIED,RIM,SPECULAR
+  - type: mesh
+    properties: 9223374235911586890
     customShader: library:toon#BLEND_PREMULTIPLIED,RIM,SPECULAR
   - type: mesh
     properties: 33555521
@@ -685,28 +877,58 @@ shaderKeys:
     properties: 2199325246530
     customShader: library:vertex_lit#BLEND_ADDITIVE,EMISSION,VERTEX_COLOR
   - type: mesh
+    properties: 9223372037156766786
+    customShader: library:vertex_lit#BLEND_ADDITIVE,EMISSION,VERTEX_COLOR
+  - type: mesh
+    properties: 9223374236180022338
+    customShader: library:vertex_lit#BLEND_ADDITIVE,EMISSION,VERTEX_COLOR
+  - type: mesh
     properties: 301990978
     customShader: library:vertex_lit#BLEND_ALPHA,EMISSION,VERTEX_COLOR
   - type: mesh
     properties: 2199325246530
+    customShader: library:vertex_lit#BLEND_ALPHA,EMISSION,VERTEX_COLOR
+  - type: mesh
+    properties: 9223372037156766786
+    customShader: library:vertex_lit#BLEND_ALPHA,EMISSION,VERTEX_COLOR
+  - type: mesh
+    properties: 9223374236180022338
     customShader: library:vertex_lit#BLEND_ALPHA,EMISSION,VERTEX_COLOR
   - type: mesh
     properties: 301990978
     customShader: library:vertex_lit#BLEND_MULTIPLY,EMISSION,VERTEX_COLOR
   - type: mesh
     properties: 2199325246530
+    customShader: library:vertex_lit#BLEND_MULTIPLY,EMISSION,VERTEX_COLOR
+  - type: mesh
+    properties: 9223372037156766786
+    customShader: library:vertex_lit#BLEND_MULTIPLY,EMISSION,VERTEX_COLOR
+  - type: mesh
+    properties: 9223374236180022338
     customShader: library:vertex_lit#BLEND_MULTIPLY,EMISSION,VERTEX_COLOR
   - type: mesh
     properties: 301990978
     customShader: library:vertex_lit#BLEND_NONE,EMISSION,VERTEX_COLOR
   - type: mesh
     properties: 2199325246530
+    customShader: library:vertex_lit#BLEND_NONE,EMISSION,VERTEX_COLOR
+  - type: mesh
+    properties: 9223372037156766786
+    customShader: library:vertex_lit#BLEND_NONE,EMISSION,VERTEX_COLOR
+  - type: mesh
+    properties: 9223374236180022338
     customShader: library:vertex_lit#BLEND_NONE,EMISSION,VERTEX_COLOR
   - type: mesh
     properties: 301990978
     customShader: library:vertex_lit#BLEND_PREMULTIPLIED,EMISSION,VERTEX_COLOR
   - type: mesh
     properties: 2199325246530
+    customShader: library:vertex_lit#BLEND_PREMULTIPLIED,EMISSION,VERTEX_COLOR
+  - type: mesh
+    properties: 9223372037156766786
+    customShader: library:vertex_lit#BLEND_PREMULTIPLIED,EMISSION,VERTEX_COLOR
+  - type: mesh
+    properties: 9223374236180022338
     customShader: library:vertex_lit#BLEND_PREMULTIPLIED,EMISSION,VERTEX_COLOR
   - type: mesh
     properties: 65

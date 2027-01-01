@@ -13,6 +13,7 @@
 #include "component/ModelComponent.h"
 #include "component/SplineComponent.h"
 #include "component/TerrainComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "object/GameObject.h"
 #include "foliage/TreeDataFile.h"
 #include "jobs/JobSystem.h"
@@ -389,7 +390,6 @@ std::shared_ptr<editor::FoliageOpRunner> editor::FoliageOpRunner::start(Project*
     runner->onProgress = std::move(progress);
 
     Scene* scene = project->getScene(runner->request.sceneId)->scene;
-    const TerrainComponent& terrain = scene->getComponent<TerrainComponent>(runner->request.terrain);
 
     auto work = std::make_shared<Work>();
     work->ops = runner->request.ops;
@@ -397,7 +397,8 @@ std::shared_ptr<editor::FoliageOpRunner> editor::FoliageOpRunner::start(Project*
     // a job of its own: nothing to gain from helpers inside it, and the kernels stay deterministic
     work->options.parallel = false;
 
-    if (terrain.world) {
+    // (planWorld refuses a World that is not running)
+    if (scene->findComponent<TerrainWorldComponent>(runner->request.terrain)) {
         runner->planWorld(*work);
     } else {
         runner->planTerrain(*work);

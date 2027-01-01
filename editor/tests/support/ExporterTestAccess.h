@@ -65,6 +65,17 @@ namespace jasperengine::editor {
             return exporter.settings->settings().getAndroidProjectSettings().minSdk;
         }
 
+        // what a build for this platform says of the on-screen keyboard, with the project's scenes as they are
+        static std::vector<BuildWarning> keyboardWarnings(Project* project, BuildPlatform platform) {
+            Exporter exporter;
+            exporter.project = project;
+            exporter.config.mode = ExportMode::Player;
+            exporter.config.platform = platform;
+            exporter.resetResult();
+            exporter.warnKeyboardCoversFields();
+            return exporter.result.warnings;
+        }
+
         // a source export's Android Studio project written into targetDir (its workspaces/ and
         // platform/ copied there first); the export's error on failure
         static bool writeAndroidProjectSettings(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, std::string& error,
@@ -271,10 +282,12 @@ namespace jasperengine::editor {
         // the shader files (targetDir/shaders) and the game.json of a prebuilt player's build of `project`, its
         // scenes loaded and cooked first; of `keys` instead of what the scenes need. The export's error on failure
         static bool cookShaders(Exporter& exporter, Project* project, const std::filesystem::path& targetDir, const std::set<ShaderBackend>& backends,
-                                const std::set<ShaderKey>& keys, player::PlayerConfig& game, std::string& error) {
+                                const std::set<ShaderKey>& keys, player::PlayerConfig& game, std::string& error,
+                                std::optional<BuildPlatform> platform = {}) {
             exporter.project = project;
             exporter.settings = project;
             exporter.config.mode = ExportMode::Player;
+            if (platform) exporter.config.platform = *platform;
             exporter.config.targetDir = targetDir;
             exporter.config.selectedBackends = backends;
             exporter.config.shaderOutputFormat = ShaderOutputFormat::Binary;

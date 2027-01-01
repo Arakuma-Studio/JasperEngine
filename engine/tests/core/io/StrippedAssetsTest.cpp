@@ -12,6 +12,8 @@
 #include "LogCapture.h"
 #include "TestSystem.h"
 
+#include "Engine.h"
+
 #include "io/File.h"
 #include "io/FileData.h"
 #include "io/StrippedAssets.h"
@@ -162,6 +164,23 @@ TEST(StrippedAssets, PlayCheckIgnoresReadsOutsideTheScope) {
         StrippedAssets::noteLoad("left/b.png");
     }
     EXPECT_EQ(check.checker->heard.size(), 1u);
+}
+
+// The editor's Play with Async Loading off: the game loads in the call, what the editor loads beside it does not
+TEST(StrippedAssets, OnlyTheGameLoadsInTheCallInPlay) {
+    const bool wasAsync = Engine::isAsyncLoading();
+    Engine::setAsyncLoading(false);
+    EXPECT_FALSE(Engine::isAsyncLoading()) << "an exported game has no scope and reads its setting";
+    Engine::setAsyncLoadingOutsideGame(true);
+    EXPECT_TRUE(Engine::isAsyncLoading());
+    {
+        StrippedAssets::GameScope game;
+        EXPECT_FALSE(Engine::isAsyncLoading());
+        Engine::setAsyncLoading(true);
+        EXPECT_TRUE(Engine::isAsyncLoading()) << "what a script sets counts";
+    }
+    Engine::setAsyncLoadingOutsideGame(false);
+    Engine::setAsyncLoading(wasAsync);
 }
 
 TEST(StrippedAssets, NoCheckNoReport) {

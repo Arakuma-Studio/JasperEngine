@@ -251,10 +251,12 @@ async def test_source_export(ed: Editor):
     # engine copy and the export keep them executable
     for script in ("jasperengine.py", "workspaces/androidstudio/gradlew"):
         ed.check(os.access(out / script, os.X_OK), f"{script} is executable: {oct((out / script).stat().st_mode)}")
-    # web saves are prefixed per game: the default identifier is shared, so the project name
-    # (bytes other than letters, digits, . and - escaped for the define)
-    ed.check_in('set(JASPERENGINE_STORAGE_ID "Build_20Test")', (out / "CMakeLists.txt").read_text())
-    # desktop saves go to a per-user folder named the same (script-data, spec decision 10)
+    # a new project's web game has a place of its own (webSaveFolder)
+    place = re.search(r"^webSaveFolder: (Build_Test-[0-9a-f]{8}\._web)$", (ed.project / "project.yaml").read_text(), re.M)
+    ed.check(place, "a name of its own from the start")
+    ed.check_in(f'set(JASPERENGINE_STORAGE_ID "{place[1]}")', (out / "CMakeLists.txt").read_text())
+    # desktop saves go to a per-user folder: the default identifier is shared, so the project name (script-data, spec
+    # decision 10; bytes other than letters, digits, . and - escaped for the define)
     ed.check_in('set(JASPERENGINE_APP_IDENTIFIER "Build_20Test")', (out / "CMakeLists.txt").read_text())
     # Project Settings > Input: game.json names the project's actions asset, which the export
     # carries with Dash (a Compile build reads game.json as a prebuilt player does: S98 D1)

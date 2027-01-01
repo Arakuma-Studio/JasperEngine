@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import re
 import shutil
 
 from harness import Editor, REPO
@@ -36,6 +37,7 @@ async def test_a_new_project_places_many_clips_without_entities(ed: Editor):
     ed.check_eq(await setting(ed), "auto", "a new project's Animation Entities")
     ed.check("animationEntities: auto" in (ed.project / "project.yaml").read_text(), "project.yaml holds it")
     ed.check("\nappleUsesPlayerIdentifier: true" in (ed.project / "project.yaml").read_text(), "mcp --create: Player's identifier on iOS and macOS too")
+    ed.check(re.search(r"^webSaveFolder: .+-[0-9a-f]{8}\._web$", (ed.project / "project.yaml").read_text(), re.M), "and a place of its own for its web game")
     models = ed.project / "assets" / "models"
     models.mkdir(parents=True, exist_ok=True)
     shutil.copy(HERO, models / "hero.gltf")
@@ -68,3 +70,4 @@ async def test_a_project_from_a_template_is_new_too(ed: Editor):
     ed.check_eq(await setting(ed), "auto", "a template's project is a new project")
     ed.check("animationEntities: auto" in (target / "project.yaml").read_text(), "its project.yaml holds it")
     ed.check("\nappleUsesPlayerIdentifier: true" in (target / "project.yaml").read_text(), "and that its iOS and macOS games take Player's identifier")
+    ed.check(re.search(r"^webSaveFolder: .+-[0-9a-f]{8}\._web$", (target / "project.yaml").read_text(), re.M), "and its web game has a place of its own")

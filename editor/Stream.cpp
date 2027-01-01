@@ -2895,6 +2895,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     // absent = the engine font (#984)
     if (!project->settings().getUIDefaultFont().empty())
         root["uiDefaultFont"] = project->settings().getUIDefaultFont();
+    // absent = never chosen, off (projects from before Keyboard Avoidance)
+    if (project->settings().isUIKeyboardAvoidanceSet())
+        root["uiKeyboardAvoidance"] = project->settings().isUIKeyboardAvoidance();
     root["textureStrategy"] = textureStrategyToString(project->settings().getTextureStrategy());
     root["vsync"] = project->settings().isVSyncEnabled();
     // absent = on (projects from before Dynamic Batching)
@@ -2938,6 +2941,8 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         root["simulateTouchFromMouse"] = true;
     if (project->settings().isDragThresholdChosen())
         root["dragThreshold"] = project->settings().getDragThreshold();
+    if (project->settings().getLinuxTouch() != LinuxTouch::NotChosen)
+        root["linuxTouch"] = project->settings().getLinuxTouch() == LinuxTouch::Touches ? "touches" : "mouse_click";
     if (project->settings().getFixedTimestep() != ProjectSettings::defaultFixedTimestep || project->settings().getMaximumDeltaTime() != ProjectSettings::defaultMaximumDeltaTime ||
         project->settings().getSmoothStartFrames() != 0) {
         YAML::Node time;
@@ -3660,7 +3665,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (loading.sceneId != defaults.sceneId) loadingNode["sceneId"] = loading.sceneId;
         if (loading.delay != defaults.delay) loadingNode["delay"] = loading.delay;
         if (loading.timeout != defaults.timeout) loadingNode["timeout"] = loading.timeout;
-        if (loading.asyncLoading != defaults.asyncLoading) loadingNode["asyncLoading"] = loading.asyncLoading;
+        if (loading.asyncLoading || loading.asyncLoadingChosen) loadingNode["asyncLoading"] = loading.asyncLoading;
         if (loading.shaderBar != defaults.shaderBar) loadingNode["shaderBar"] = loading.shaderBar;
         if (loadingNode.size()) root["loading"] = loadingNode;
     }
@@ -3945,6 +3950,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
 
     project->settings().setUIScale(decodeCanvasScaler(node["uiScale"]));
     project->settings().setUIDefaultFont(node["uiDefaultFont"] && node["uiDefaultFont"].IsScalar() ? node["uiDefaultFont"].Scalar() : std::string());
+    project->settings().setUIKeyboardAvoidance(node["uiKeyboardAvoidance"].IsDefined()
+        ? std::optional<bool>(node["uiKeyboardAvoidance"].as<bool>(false)) : std::nullopt);
 
     if (node["textureStrategy"]) {
         project->settings().setTextureStrategy(decodeEnum(node, "textureStrategy", StreamSchema::textureStrategy()));
@@ -4004,6 +4011,8 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
     {
         project->settings().setSimulateTouchFromMouse(node["simulateTouchFromMouse"].IsDefined() && node["simulateTouchFromMouse"].as<bool>(false));
         project->settings().setDragThreshold(node["dragThreshold"].IsDefined() ? std::optional<float>(decodeFinite(node["dragThreshold"], 0.0f)) : std::nullopt);
+        const std::string linuxTouch = node["linuxTouch"].IsDefined() ? node["linuxTouch"].as<std::string>("") : "";
+        project->settings().setLinuxTouch(linuxTouch == "touches" ? LinuxTouch::Touches : linuxTouch == "mouse_click" ? LinuxTouch::MouseClick : LinuxTouch::NotChosen);
         const YAML::Node time = node["time"];
         const bool timeMap = time.IsDefined() && time.IsMap();
         // out of range (a hand edit): the default, as Project Settings > Time accepts no other
@@ -4978,7 +4987,10 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         if (loadingNode["sceneId"]) loading.sceneId = YamlNumbers::as<uint32_t>(loadingNode["sceneId"]);
         loading.delay = std::max(0.0f, decodeFinite(loadingNode["delay"], loading.delay));
         loading.timeout = std::max(0.0f, decodeFinite(loadingNode["timeout"], loading.timeout));
-        if (loadingNode["asyncLoading"]) loading.asyncLoading = YamlNumbers::as<bool>(loadingNode["asyncLoading"]);
+        if (loadingNode["asyncLoading"]) {
+            loading.asyncLoading = YamlNumbers::as<bool>(loadingNode["asyncLoading"]);
+            loading.asyncLoadingChosen = true;
+        }
         if (loadingNode["shaderBar"]) loading.shaderBar = YamlNumbers::as<bool>(loadingNode["shaderBar"]);
     }
 

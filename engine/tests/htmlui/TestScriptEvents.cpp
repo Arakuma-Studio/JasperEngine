@@ -13,7 +13,9 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
+#include <RmlUi/Core/Elements/ElementFormControlTextArea.h>
 #include <RmlUi/Core/Input.h>
 
 #include <functional>
@@ -420,6 +422,70 @@ TEST_F(ScriptEventTest, AScrollListenerDestroysTheScrolledElement){
     HtmlUIClock::setFixedTime(std::nullopt);
 }
 
+// ... and so did what scrolls an element by itself: into view through two scroll containers, a text field to its caret, and a
+// select's box while it is drawn (its event comes with the next update)
+TEST_F(ScriptEventTest, AScrollListenerDestroysWhatScrollsByItself){
+    const std::string tall = "<div style='display: block; height: 500px;'></div>";
+    // (a reload and the system's keyboard set the selection outside of any event)
+    auto select = [](UIElement& field, int start, int end){
+        Rml::Element* element = UIElementAccess::get(field);
+        if (auto* input = rmlui_dynamic_cast<Rml::ElementFormControlInput*>(element))
+            input->SetSelectionRange(start, end);
+        else if (auto* area = rmlui_dynamic_cast<Rml::ElementFormControlTextArea*>(element))
+            area->SetSelectionRange(start, end);
+    };
+    std::string options;
+    for (int i = 0; i < 60; i++)
+        options += "<option value='" + std::to_string(i) + "'" + (i == 30 ? " selected" : "") + ">option</option>";
+    int calls = 0, callsInRender = 0;
+    bool rendering = false;
+    const struct { const char* name; std::string html; std::function<void(UIElement&)> use; } cases[] = {
+        {"scrollIntoView", "<div style='display: block; height: 100px; overflow: auto;'><div style='display: block; height: 60px; overflow: auto;'>" + tall +
+         "<p id='c'>here</p></div>" + tall + "</div>", [](UIElement& c){ c.scrollIntoView(); }},
+        {"text", "<input id='c' type='text' style='width: 40px;' value='" + std::string(200, 'x') + "'/>",
+         [&](UIElement& c){ select(c, 0, 200); }},
+        {"textarea", "<textarea id='c' style='display: block; width: 40px; height: 30px; white-space: pre;'>" + std::string(200, 'x') + "</textarea>",
+         [&](UIElement& c){ select(c, 0, 200); }},
+        {"select", "<select id='c' style='display: block; width: 100px; height: 20px;'>" + options + "</select>",
+         [&](UIElement& c){
+            c.click();
+            // (the first frames of a process may draw nothing: its shaders are made)
+            for (int i = 0; i < 200 && calls == 0; i++){
+                update();
+                rendering = true;
+                GpuEnvironment::drawFrames(1);
+                rendering = false;
+            }
+        }},
+    };
+    for (const auto& test : cases){
+        SCOPED_TRACE(test.name);
+        UIElement list = document->getElementById("list");
+        list.setInnerHTML(test.html);
+        update();
+        UIElement c = document->getElementById("c");
+        if (test.name[0] == 't'){
+            c.focus();
+            select(c, 0, 0);
+            update();
+        }
+        calls = callsInRender = 0;
+        const uint64_t id = list.addEventListener("scroll", [&](UIEvent&){
+            calls++;
+            callsInRender += rendering;
+            list.setInnerHTML("");
+        });
+        test.use(c);
+        EXPECT_EQ(callsInRender, 0);
+        update();
+        EXPECT_EQ(calls, 1);
+        EXPECT_FALSE(c.isValid());
+        list.removeEventListener(id);
+        update();
+        GpuEnvironment::drawFrames(1);
+    }
+}
+
 // One scroll event, after both axes: a listener reads the new position, and what it scrolls to itself stays
 TEST_F(ScriptEventTest, AScrollOnBothAxesSendsOneEvent){
     UIElement list = document->getElementById("list");
@@ -485,6 +551,130 @@ TEST_F(ScriptEventTest, AListenerThatScrollsOnDoesNotNest){
     list.setInnerHTML("");
     update();
     EXPECT_FALSE(s.isValid());
+}
+
+// A listener of 'change' or 'focus' that raises its event again every time: it recursed until the stack ended (C++), or
+// until Lua gave up at 49 levels. The listeners stop at 1000 calls, far beyond the limit.
+TEST_F(ScriptEventTest, AListenerThatRaisesItsOwnEventStopsAtTheLimit){
+    const std::string select = "<option value='1'>a</option><option value='2'>b</option></select>";
+    const struct { const char* name; std::string html; const char* event; std::function<void(UIElement&, UIElement&)> again; const char* lua; } cases[] = {
+        {"select", "<select id='c'>" + select, "change",
+         [](UIElement& c, UIElement&){ c.setValue(c.getValue() == "1" ? "2" : "1"); }, "c.value = c.value == '1' and '2' or '1'"},
+        {"range", "<input id='c' type='range' min='0' max='1000' step='1' value='5'/>", "change",
+         [](UIElement& c, UIElement&){ c.setValue(std::to_string(std::stoi(c.getValue()) + 1)); }, "c.value = tostring(math.floor(tonumber(c.value)) + 1)"},
+        {"checkbox", "<input id='c' type='checkbox'/>", "change",
+         [](UIElement& c, UIElement&){ c.setChecked(!c.getChecked()); }, "c.checked = not c.checked"},
+        {"radio", "<input id='c' type='radio' name='r' value='1'/>", "change",
+         [](UIElement& c, UIElement&){ c.setChecked(!c.getChecked()); }, "c.checked = not c.checked"},
+        {"two selects", "<select id='c'>" + select + "<select id='d'>" + select, "change",
+         [](UIElement&, UIElement& d){ d.setValue(d.getValue() == "1" ? "2" : "1"); }, "d.value = d.value == '1' and '2' or '1'"},
+        {"focus", "<input id='c' type='text'/><input id='d' type='text'/>", "focus",
+         [](UIElement&, UIElement& d){ d.focus(); }, "d:focus()"},
+    };
+    for (const auto& test : cases){
+        for (const int times : {1, 2}){ // a second call for each event must not double them at every level
+            SCOPED_TRACE(std::string(test.name) + ", " + std::to_string(times));
+            UIElement list = document->getElementById("list");
+            auto make = [&]{
+                list.setInnerHTML("");
+                list.setInnerHTML(test.html);
+                update();
+                TestSystem::get().clearLogs();
+            };
+            auto check = [&](int calls, int deepest){
+                EXPECT_EQ(deepest, 32);
+                EXPECT_LT(calls, 500);
+                EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u) << "Lua's C stack overflow";
+                const size_t warnings = TestSystem::get().countLogs(D_LOG_WARN, "is not sent");
+                EXPECT_GE(warnings, 1u);
+                EXPECT_LE(warnings, 2u) << "one for each element, however often it happens";
+            };
+
+            make();
+            UIElement c = document->getElementById("c"), d = document->getElementById("d");
+            int calls = 0, depth = 0, deepest = 0;
+            auto listener = [&](UIElement& self, UIElement& other){
+                return [&](UIEvent&){
+                    deepest = std::max(deepest, ++depth);
+                    for (int i = 0; i < times && calls < 1000; i++){
+                        calls++;
+                        test.again(self, other);
+                    }
+                    depth--;
+                };
+            };
+            c.addEventListener(test.event, listener(c, d));
+            if (d.isValid())
+                d.addEventListener(test.event, listener(d, c));
+            test.again(d.isValid() ? d : c, c);
+            check(calls, deepest);
+            const size_t warnings = TestSystem::get().countLogs(D_LOG_WARN, "is not sent");
+            calls = 0;
+            update();
+            EXPECT_EQ(calls, 0) << "nothing is left for later";
+            c.blur();
+            d.blur();
+            test.again(d.isValid() ? d : c, c);
+            EXPECT_GT(calls, 0) << "the next change is told again";
+            EXPECT_LT(calls, 500);
+            EXPECT_LE(TestSystem::get().countLogs(D_LOG_WARN, "is not sent"), std::max<size_t>(warnings, d.isValid() ? 2 : 1));
+
+            make();
+            ASSERT_EQ(lua("calls, depth, deepest = 0, 0, 0\n"
+                          "local function listen(c, d)\n"
+                          "  c:addEventListener('" + std::string(test.event) + "', function()\n"
+                          "    depth = depth + 1; deepest = math.max(deepest, depth)\n"
+                          "    for i = 1, " + std::to_string(times) + " do if calls < 1000 then calls = calls + 1; " + test.lua + " end end\n"
+                          "    depth = depth - 1\n"
+                          "  end)\n"
+                          "end\n"
+                          "local c, d = doc:getElementById('c'), doc:getElementById('d')\n"
+                          "listen(c, d)\n"
+                          "if d then listen(d, c); c, d = d, c end\n" + test.lua), "");
+            check(std::stoi(luaString("calls")), std::stoi(luaString("deepest")));
+        }
+    }
+}
+
+// What ends by itself is as it was: the listener has run when setting the value returns, and a chain through different
+// controls goes on beyond the limit
+TEST_F(ScriptEventTest, ChangeEventsThatSettleAreNotLimited){
+    UIElement list = document->getElementById("list");
+    list.setInnerHTML("<input id='c' type='range' min='0' max='100' step='1' value='5'/>");
+    update();
+    UIElement range = document->getElementById("c");
+    std::vector<float> seen;
+    auto value = [&]{ return std::stof(range.getValue()); };
+    range.addEventListener("change", [&](UIEvent&){
+        seen.push_back(value());
+        if (value() > 50)
+            range.setValue("50");
+    });
+    range.setValue("80");
+    EXPECT_EQ(seen, (std::vector<float>{80, 50}));
+    EXPECT_EQ(value(), 50);
+
+    const int count = 40;
+    std::string html;
+    for (int i = 0; i < count; i++)
+        html += "<input id='b" + std::to_string(i) + "' type='checkbox'/>";
+    list.setInnerHTML(html);
+    update();
+    std::vector<UIElement> boxes;
+    for (int i = 0; i < count; i++)
+        boxes.push_back(document->getElementById("b" + std::to_string(i)));
+    int calls = 0;
+    for (int i = 0; i < count; i++){
+        boxes[i].addEventListener("change", [&, i](UIEvent&){
+            calls++;
+            if (i + 1 < count)
+                boxes[i + 1].setChecked(boxes[i].getChecked());
+        });
+    }
+    boxes[0].setChecked(true);
+    EXPECT_EQ(calls, count);
+    EXPECT_TRUE(boxes.back().getChecked());
+    EXPECT_EQ(TestSystem::get().countLogs(D_LOG_WARN, "is not sent"), 0u);
 }
 
 TEST_F(ScriptEventTest, MouseFields){

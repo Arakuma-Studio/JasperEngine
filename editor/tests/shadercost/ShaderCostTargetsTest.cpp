@@ -106,11 +106,12 @@ namespace {
             return entity;
         }
 
-        // a lit cube as this computer loaded it, under one light
-        Entity addLitCube(LightType type = LightType::POINT, const std::string& shader = {}) {
+        // a lit cube as this computer loaded it, under one light, which may cast shadows
+        Entity addLitCube(LightType type = LightType::POINT, const std::string& shader = {}, bool shadows = false) {
             const Entity lamp = addObject();
             LightComponent light;
             light.type = type;
+            light.shadows = shadows;
             open->scene->addComponent<LightComponent>(lamp, light);
             open->scene->setLightState(LightState::ON);
             const Entity cube = addMesh({0}, NULL_ENTITY, shader);
@@ -164,13 +165,13 @@ namespace {
 
 // The Scene view's own bits are not what a phone runs
 TEST_F(ShaderCostTargets, PhoneVariant) {
-    ShaderKey key = ShaderPool::getShaderKey(ShaderType::MESH, kTexture | ShaderPool::getVertexColorViewMask() | ShaderPool::getMaterialChannelViewMask() |
+    ShaderKey key = ShaderPool::getShaderKey(ShaderType::MESH, kTexture | ShaderPool::getEditorViewMask() |
                                                                    ShaderPool::getShadowsHQProperty());
     const uint64_t left = ShaderPool::getPropertiesFromKey(phoneVariant(key));
     const bool highFilters = ShadowTiers::cooksHighFilters(static_cast<int>(ShaderBackend::GLES3));
     EXPECT_EQ(left, kTexture | (highFilters ? ShaderPool::getShadowsHQProperty() : 0));
     // the same bits mean something else in another shader
-    key = ShaderPool::getShaderKey(ShaderType::UI, ShaderPool::getVertexColorViewMask());
+    key = ShaderPool::getShaderKey(ShaderType::UI, ShaderPool::getEditorViewMask());
     EXPECT_EQ(phoneVariant(key), key);
 }
 
@@ -454,6 +455,40 @@ TEST_F(ShaderCostTargets, VariantsAreOfTheMainGpusTier) {
     EXPECT_FALSE(open->isModified) << "asking changes nothing";
     EXPECT_EQ(QualityResolver::getRevision(), revision);
     EXPECT_FALSE(Device::isTierApplied());
+}
+
+// #1893: an Android phone at the Low shadow tier draws with that tier's own variant ('Lim'), not with this computer's;
+// where the project or the scene gives it a better tier, with the general one
+TEST_F(ShaderCostTargets, AnAndroidPhonesLowShadowsHaveTheirOwnVariant) {
+    const Entity cube = addLitCube(LightType::POINT, {}, true);
+    const uint64_t low = ShaderPool::getShadowsLowProperty(), high = ShaderPool::getShadowsHQProperty(), shadows = shaderPropertyBit(4);
+    const int android = static_cast<int>(Platform::Android);
+    const ShadowTier before = ShadowTiers::getPlatformTier(android);
+    const auto listed = [&] {
+        const ShaderTargets targets = sceneShaders(&project, open, "Mali-G57");
+        EXPECT_TRUE(targets.tier && targets.tier->tier == DeviceTier::Low);
+        const DrawnShader* drawn = drawnBy(targets, cube);
+        EXPECT_NE(drawn, nullptr);
+        if (!drawn) return std::pair<uint64_t, std::string>();
+        if (const std::optional<ShaderKey> own = submeshShader(&project, open->scene, cube, 0, "Mali-G57")) {
+            EXPECT_EQ(own->properties, drawn->key.properties) << "the Inspector agrees";
+        }
+        return std::pair(drawn->key.properties & (shadows | low | high), shaderName(drawn->key));
+    };
+    EXPECT_FALSE(open->scene->getComponent<MeshComponent>(cube).submeshes[0].shaderProperties & low) << "a computer never draws with it";
+    ShadowTiers::setPlatformTier(android, ShadowTier::LOW);
+    EXPECT_EQ(listed().first, shadows | low);
+    EXPECT_NE(listed().second.find("Lim"), std::string::npos) << listed().second;
+    ShadowTiers::setPlatformTier(android, ShadowTier::MEDIUM);
+    EXPECT_EQ(listed().first, shadows);
+    ShadowTiers::setPlatformTier(android, ShadowTier::LOW);
+    open->scene->setShadowQuality(ShadowQuality::MEDIUM);
+    EXPECT_EQ(listed().first, shadows) << "the scene asks for Medium itself";
+    // while it loads too
+    open->scene->setShadowQuality(ShadowQuality::AUTO);
+    open->scene->getComponent<MeshComponent>(cube).loaded = false;
+    EXPECT_EQ(listed().first, shadows | low);
+    ShadowTiers::setPlatformTier(android, before);
 }
 
 // Play's simulated tier is what is drawn: it wins over the main GPU's

@@ -232,7 +232,8 @@ ShaderBuildResult editor::ShaderBuilder::buildShader(ShaderKey shaderKey, Projec
         return ShaderBuildResult({}, ResourceLoadState::Loading);
     }
 
-    if (!Engine::isAsyncLoading()) {
+    // (never in Play: a game has its shaders compiled, whatever its Async Loading)
+    if (!Engine::isAsyncLoading() && !Engine::isAsyncLoadingOutsideGame()) {
         try {
             lock.unlock();
             // the synchronous compile blocks the main thread (a hang report names it)

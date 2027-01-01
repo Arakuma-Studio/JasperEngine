@@ -8,7 +8,9 @@
 #include "Catalog.h"
 #include "Project.h"
 
+#include <cstdint>
 #include <filesystem>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -36,17 +38,18 @@ namespace jasperengine::editor::mcp {
         // naming the others (NoteScope).
         static Entity resolveEntity(SceneProject* scene, const Json& ref, std::string& error);
 
-        // While alive, the notes resolveEntity leaves on this thread go into `sink` (McpServer
-        // gives each tool call its own and appends them to the result); nested scopes restore
-        // the outer one
+        // While alive, the notes resolveEntity leaves on this thread go into `sink` and the ids of
+        // the scenes resolveScene finds into `scenes` (McpServer gives each tool call its own and
+        // ends the result with what they ask for); nested scopes restore the outer one
         class NoteScope {
         public:
-            explicit NoteScope(std::vector<std::string>& sink);
+            NoteScope(std::vector<std::string>& sink, std::set<uint32_t>& scenes);
             ~NoteScope();
             NoteScope(const NoteScope&) = delete;
             NoteScope& operator=(const NoteScope&) = delete;
         private:
             std::vector<std::string>* previous;
+            std::set<uint32_t>* previousScenes;
         };
         // One ref or an array of refs (duplicates dropped, order kept). Empty array → error.
         static bool resolveEntities(SceneProject* scene, const Json& refs, std::vector<Entity>& out, std::string& error);

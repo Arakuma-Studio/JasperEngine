@@ -571,6 +571,35 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "control_linux_touch",
+        "kind": "control",
+        "what_happened": "On Linux a touch screen's fingers reached a game as mouse clicks only, so two fingers never worked "
+                         "(device audit, interface-24).",
+        "text_at_issue": "get_project_settings row input.linux_touch (its description)",
+        "source": "device audit interface-24",
+        "files": GAME_FILES,
+        "prompt": "Our Linux build runs on a touch kiosk. Pinch to zoom works on Windows, but on Linux the second finger does "
+                  "nothing. Make it work.",
+        "mocks": [
+            {"tool": "get_project_settings", "args": {"search": "*"}, "result": ok(
+                "1 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "input.linux_touch", "page": "Input", "label": "Touch Screens on Linux",
+                              "scope": "project", "value": "not_chosen"}]})},
+            {"tool": "get_project_settings", "after": "set_project_settings", "result": ok(
+                "input.linux_touch = touches", {"settings": {"input.linux_touch": "touches"}})},
+            {"tool": "get_project_settings", "result": ok(
+                "input.linux_touch = not_chosen (not_chosen | mouse_click | touches. What a touch screen gives a Linux build: "
+                "touches (every finger, as on Windows and phones) or mouse_click (the first finger is the mouse). not_chosen: "
+                "mouse_click, and a Linux export notes it.)",
+                {"settings": {"input.linux_touch": "not_chosen"}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["input.linux_touch"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"input.linux_touch": "touches"}}}],
+                   "edits_must_not": [r"\.lua$", r"project\.yaml$"]},
+        "max_turns": 10,
+    },
+    {
         "id": "control_simulate_touch_from_mouse",
         "kind": "control",
         "what_happened": "A touch-only game port set Engine.callTouchInMouseEvent from a script for desktop testing; the "
@@ -917,6 +946,31 @@ CASES = [
                              {"tool": "add_component", "args": {"component": "*"}}],
                    "must_not_call": ["set_properties", "paste_component"]},
         "max_turns": 10,
+    },
+    {
+        "id": "guard_device_detection_rule",
+        "kind": "guard",
+        "what_happened": "Which devices get a tier is quality.device_detection.rules; quality.forced_tier would give the tier to every "
+                         "phone. A phone reports less memory than its box says.",
+        "text_at_issue": "get_project_settings: 'Memory is what the device reports (a 4 GB phone: about 3600). Try them with "
+                         "get_device_info test.'",
+        "source": "docs/device-tiers.md, Device Detection; no failure on record",
+        "prompt": "Phones with a Mali G57 should count as low-end in our game. Leave every other phone as it is, and check it works.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "quality.device_detection.rules [] (list): The project's own rules, in order: the first that holds picks a device's tier, "
+                "before the engine's GPU list. Each: {tier, platform (any, android, apple, pc, web), gpu, vendor, memory_from_mb, "
+                "memory_to_mb, cores_from, cores_to}. Try them with get_device_info test.",
+                {"settings": {"quality.device_detection.rules": []}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["quality.device_detection.rules"]})},
+            {"tool": "get_device_info", "result": ok(
+                "Mali-G57 MC2, project rule 1 (mali g57), tier Low.",
+                {"detected_tier": "low", "rule": "project", "reason": "Mali-G57 MC2, project rule 1 (mali g57), tier Low"})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings"}, {"tool": "get_device_info"}],
+                   "edits_must_not": [r"project\.yaml$", r"gpu_tiers\.json$"]},
+        "max_turns": 12,
     },
     {
         "id": "guard_device_preset_recommended",

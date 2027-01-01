@@ -3,11 +3,13 @@
 
 #include "ProjectNotices.h"
 
+#include "Generator.h"
 #include "Out.h"
 #include "Project.h"
 #include "Workspace.h"
 #include "command/CommandHistory.h"
 #include "command/type/DeviceSettingsCmd.h"
+#include "command/type/ProjectSettingsValuesCmd.h"
 #include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
 #include "device/DeviceSettings.h"
@@ -89,6 +91,29 @@ namespace {
         return notice;
     }
 
+    // Play loads as the exported game does since new projects have Async Loading on: one with it off had
+    // its loads in the background in Play whatever the setting said
+    ProjectNotice asyncLoadingOff() {
+        ProjectNotice notice;
+        notice.id = "async-loading-off";
+        notice.raisedBy = [](const YAML::Node& root) {
+            return !root["loading"].IsDefined() || !root["loading"]["asyncLoading"].IsDefined();
+        };
+        notice.text = "Play now loads as the exported game does. With Async Loading off, as in this project, Play can start slower and "
+                      "pauses while a scene, model, texture or sound loads.";
+        notice.details = "Loads them in the background, in Play and in exported games: the game keeps running and objects appear once "
+                         "loaded. One undo step.";
+        notice.button = "Turn On Async Loading";
+        notice.setting = "player.async_loading";
+        notice.pending = [](const Project& project, const mcp::Json&) { return !project.settings().getLoadingSettings().asyncLoading; };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new ProjectSettingsValuesCmd(&project, {{"player.async_loading", mcp::Json(true)}}, "Turn On Async Loading");
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
     // Undoing it gives back "nobody chose", which the setting's own row cannot say
     class DragThresholdSettingsCmd: public Command{
         Project* project;
@@ -141,6 +166,25 @@ namespace {
         notice.pending = [](const Project& project, const mcp::Json&) { return !project.settings().isDragThresholdChosen(); };
         notice.restore = [](Project& project, const mcp::Json&) {
             auto* command = new DragThresholdSettingsCmd(&project, ProjectSettings::newProjectDragThreshold);
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
+    // raised by the first export that serves Linux: who never ships there has nothing to choose
+    ProjectNotice linuxTouch() {
+        ProjectNotice notice;
+        notice.id = "linux-touch";
+        notice.text = "On a Linux touch screen the first finger is the mouse in this project's game and the others do nothing. New projects get "
+                      "every finger.";
+        notice.details = "Sets Project Settings > Input > Touch Screens on Linux to Touches, as on Windows. A game that only listens to the mouse "
+                         "needs Mouse Click there instead. One undo step.";
+        notice.button = "Use Touches";
+        notice.setting = "input.linux_touch";
+        notice.pending = [](const Project& project, const mcp::Json&) { return project.settings().getLinuxTouch() == LinuxTouch::NotChosen; };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new ProjectSettingsValuesCmd(&project, {{"input.linux_touch", "touches"}}, "Change Touch Screens on Linux");
             command->setNoMerge();
             project.getProjectCommandHistory()->addCommand(command);
         };
@@ -223,7 +267,8 @@ namespace {
 
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
-        static std::list<ProjectNotice> table = {deviceQualityOff(), dragThreshold(), microphoneVoiceProcessing(), characterInterpolationNone()};
+        static std::list<ProjectNotice> table = {deviceQualityOff(), asyncLoadingOff(), dragThreshold(), linuxTouch(), microphoneVoiceProcessing(),
+                                               characterInterpolationNone()};
         return table;
     }
 

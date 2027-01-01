@@ -1225,6 +1225,59 @@ TEST_F(TextureModeTest, WidgetsThroughWorldPointer){
     HtmlUIClock::reset();
 }
 
+// Project Settings > Input > Drag Threshold on a document in the world: the same way on the glass whether its
+// surface is near, far or tilted (the document's own pixels are larger or smaller there)
+TEST_F(TextureModeTest, TouchScrollsPastTheDragThresholdOnAnySurface){
+    Primitive& surface = wall(0, 0, 0);
+    UIDocument document = textureDocument("s17/texture_widgets.html", surface.getEntity());
+    ASSERT_TRUE(fixture->waitUntilLoaded());
+    double time = 50.0;
+    HtmlUIClock::setFixedTime(time);
+    UIElement list = document.getElementById("list");
+    UIItemsProvider provider;
+    provider.count = 100;
+    provider.bind = [](const UIElement& row, int index){ row.querySelector(".row").setTextContent("item " + std::to_string(index)); };
+    list.getItemsView().setProvider(provider);
+    GpuEnvironment::drawFrames(2);
+
+    TestSystem::get().screenDpi = 254.0f;   // 10 px a millimetre
+    Input::dragThreshold = 2.0f;
+    const float threshold = Engine::getTouchDragDistance();
+    ASSERT_GT(threshold, 0.0f);
+
+    // a finger down on the list, up by `distance` canvas units and lifted: how far the list scrolled
+    auto swipe = [&](float distance){
+        const float before = list.getScrollTop();
+        const Vector2 from = project(scene(), surface.getWorldPosition() + surface.getWorldRotation() * Vector3(-0.5f, -0.5f, 0));
+        EXPECT_TRUE(system().dispatchWorldPointer(3, D_MOUSE_BUTTON_LEFT, from.x, from.y, 0, PointerPhase::DOWN, true));
+        for (int step = 1; step <= 4; step++){
+            HtmlUIClock::setFixedTime(time += 0.02);
+            EXPECT_TRUE(system().dispatchWorldPointer(3, -1, from.x, from.y - distance * step / 4, 0, PointerPhase::MOVE, true));
+            GpuEnvironment::drawFrames(1);
+        }
+        const float scrolled = list.getScrollTop() - before;
+        EXPECT_TRUE(system().dispatchWorldPointer(3, -1, 0, 0, 0, PointerPhase::CANCEL, true));
+        GpuEnvironment::drawFrames(1);
+        return scrolled;
+    };
+
+    struct Case { const char* name; float cameraZ; float tilt; };
+    for (const Case& view : {Case{"near", 2.0f, 0.0f}, Case{"far", 12.0f, 0.0f}, Case{"tilted", 5.0f, -60.0f}}){
+        SCOPED_TRACE(view.name);
+        camera->setPosition(0, 0, view.cameraZ);
+        surface.setRotation(view.tilt, 0, 0);
+        GpuEnvironment::drawFrames(2);
+        EXPECT_EQ(swipe(threshold * 0.8f), 0.0f) << "a tap that trembles";
+        EXPECT_GT(swipe(threshold * 1.5f), 0.0f) << "a swipe";
+    }
+
+    Input::dragThreshold = 0.0f;
+    EXPECT_GT(swipe(threshold * 0.8f), 0.0f) << "without the setting: 3 dp of the document";
+
+    TestSystem::get().screenDpi = 0.0f;
+    HtmlUIClock::reset();
+}
+
 // ---------------------------------------------------------------------------------------------
 // #1078: an <img> showing a camera's target live (UIElement::setTexture). p1/camera_image.rml lays
 // the images out at document px = screen px; TestCameraImageCommon.h draws the camera's pattern.

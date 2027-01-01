@@ -45,7 +45,7 @@ namespace jasperengine::editor {
     // scaled source (a World translates only, R4), or options past the world's limits. Spacing keeps
     // the heightmap's sample density (the largest power of two at or under a texel); tile size is the
     // largest the platform takes, down to what the source needs, so a small Terrain is 2 x 2 tiles
-    bool planTerrainConversion(Scene* scene, Entity source, const TerrainConvertOptions& options, TerrainConvertPlan& plan, std::string& error);
+    bool planTerrainConversion(Project* project, Scene* scene, Entity source, const TerrainConvertOptions& options, TerrainConvertPlan& plan, std::string& error);
 
     // "<name>.terrainworld", or "<name> 1.terrainworld" and on when that is taken: an undone conversion
     // leaves its folder, so the next one picks another

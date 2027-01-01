@@ -13,6 +13,7 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -56,6 +57,12 @@ namespace jasperengine{
         static void setup();
         // a new id each setup: a GPU handle made before means nothing after it
         static uint64_t getContextId();
+        // What the passes that draw into the window draw is moved up by that many pixels (Screen's
+        // Keyboard Avoidance): their viewports and scissors, from the next pass on. Offscreen passes
+        // are not; a shader that reads gl_FragCoord in a window pass takes it into account
+        // (RenderSystem::windowViewport)
+        static void setWindowShift(int pixelsUp);
+        static int getWindowShift();
         // the counter getContextId reads (isCurrentRenderContext reads it inline)
         static const std::atomic<uint64_t>& getContextCounter();
 
@@ -285,6 +292,10 @@ namespace jasperengine{
         static void updateGpuCreation();
         static GpuCreationStats getGpuCreationStats();
         static bool isGpuCreationIdle();
+        // several threads compile shaders (Direct3D 11 from source) and one has nothing to do: a shader
+        // that nothing waits for yet may start. False with a single one, where it would hold up the next
+        static bool hasIdleShaderCompiler();
+        static void setIdleShaderCompilerForTesting(std::optional<bool> idle);
         // the frames from now are hidden under a screen transition's cover: shaders and pipelines
         // are published within this budget (ms; 0: visible, the Main Thread Budget)
         static void setGpuCreationCoveredBudget(double ms);

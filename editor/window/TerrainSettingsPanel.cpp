@@ -21,6 +21,7 @@
 #include "math/AABB.h"
 #include "object/TerrainEdit.h"
 #include "sceneview/SceneViewController.h"
+#include "terrain/EditorTerrainStore.h"
 #include "terrain/TerrainIssues.h"
 #include "terrain/TerrainLayers.h"
 #include "terrain/TerrainOpsUndo.h"
@@ -54,6 +55,8 @@ using terraincore::MapId;
 using terraincore::MapKind;
 
 namespace {
+
+    constexpr const char* WORLD_HAS_NO_RULES_PREVIEW = "A Terrain World has no preview of its rules: Apply paints them, and Undo takes them back.";
 
     // T1 R67: the window's rules as the paint_by_rules op Apply and Preview run
     terraincore::Op paintByRulesOp(const TerrainEditorSettings& ts, const TerrainComponent& terrain) {
@@ -134,7 +137,8 @@ bool editor::TerrainEditWindow::setTerrainProperty(const char* property, const T
 }
 
 void editor::TerrainEditWindow::drawIssuesBanner(SceneProject* sceneProject, TerrainComponent& terrain){
-    std::vector<TerrainIssue> issues = TerrainIssues::check(terrain, TerrainMapFileWriter::get().failedCount());
+    const bool world = sceneProject->scene->findComponent<TerrainWorldComponent>(selectedEntity) != nullptr;
+    std::vector<TerrainIssue> issues = TerrainIssues::check(terrain, TerrainMapFileWriter::get().failedCount(), world);
     std::erase_if(issues, [](const TerrainIssue& issue){ return issue.severity == TerrainIssueSeverity::Info && issue.fix == TerrainIssueFix::None; });
     std::stable_sort(issues.begin(), issues.end(), [](const TerrainIssue& a, const TerrainIssue& b){ return a.severity > b.severity; });
     // Errors are always read. Past a couple of others they fold into one line, so the tools under
@@ -599,7 +603,7 @@ void editor::TerrainEditWindow::drawExportRawDialog(SceneProject* sceneProject, 
         const std::string chosen = FileDialogs::saveFileDialog(project->getAssetsPath().string(),
                                                                sceneProject->scene->getEntityName(selectedEntity) + "." + extension, "Heightmap", extension);
         if (!chosen.empty()){
-            TerrainComponentStore store(sceneProject->scene, selectedEntity, terrain);
+            EditorTerrainStore store(project, sceneProject->id, sceneProject->scene, selectedEntity, terrain);
             const MapId heightMap{MapKind::Height, 0};
             const terraincore::MapFormat format = store.format(heightMap);
             std::vector<float> heights(static_cast<size_t>(format.bounds.area()));
@@ -781,12 +785,17 @@ void editor::TerrainEditWindow::drawPaintByRules(SceneProject* sceneProject, Ter
     ts.paintRulesSeed = std::max(0, ts.paintRulesSeed);
     if (!samePaintRules(rules, rulesBefore) || ts.paintRulesSeed != seedBefore) TerrainOverlay::clearPreview(sceneProject->scene, selectedEntity);
 
-    ImGui::BeginDisabled(rules.empty() || terrain.heightMap.empty());
+    ImGui::BeginDisabled(rules.empty() || !canPaintByRules(sceneProject->scene, selectedEntity));
     // R67: Preview shows the result in the Layer Weights overlay from a run on a copy; any change ends it
     const bool previewing = TerrainOverlay::hasPreview(sceneProject->scene, selectedEntity);
+    const bool world = sceneProject->scene->findComponent<TerrainWorldComponent>(selectedEntity) != nullptr;
+    if (world) paintRulesPreview = false;
+    ImGui::BeginDisabled(world);
     if (ImGui::Checkbox("Preview", &paintRulesPreview)){
         if (!paintRulesPreview) TerrainOverlay::clearPreview(sceneProject->scene, selectedEntity);
     }
+    ImGui::EndDisabled();
+    if (world && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", WORLD_HAS_NO_RULES_PREVIEW);
     if (paintRulesPreview && !previewing){
         std::string error;
         if (previewPaintByRules(project, sceneProject, selectedEntity, paintByRulesOp(ts, terrain), blendMapResolution, error)){
@@ -800,24 +809,7 @@ void editor::TerrainEditWindow::drawPaintByRules(SceneProject* sceneProject, Ter
     if (ImGui::Button("Apply")){
         TerrainOverlay::clearPreview(sceneProject->scene, selectedEntity);
         paintRulesPreview = false;
-        const terraincore::Op op = paintByRulesOp(ts, terrain);
-        const std::vector<terraincore::Op> ops = {op};
-        terraincore::OpOptions options;
-        options.newMapResolution = blendMapResolution;
-        const terraincore::TerrainOpResult preview = previewTerrainOps(project, sceneProject, selectedEntity, ops, options);
-        CommandHistory* history = CommandHandle::get(sceneProject->id);
-        const size_t start = history->mark();
-        terraincore::TerrainOpResult reported;
-        std::string error;
-        if (preview.ok && applyTerrainOpsWithUndo(project, sceneProject, selectedEntity, ops, options, preview, "Paint by Rules", reported, error)){
-            history->groupSince(start, "Paint by Rules");
-            int64_t texels = 0;
-            for (const terraincore::MapChangeReport& change : reported.changed) texels += change.texels;
-            paintRulesMessage = "Painted " + std::to_string(texels) + " texels.";
-        }else{
-            while (history->position() > start && history->canUndo() && history->undo()){}
-            paintRulesMessage = preview.ok ? error : preview.error;
-        }
+        applyPaintByRules(project, sceneProject, selectedEntity, paintByRulesOp(ts, terrain), blendMapResolution, paintRulesMessage);
     }
     ImGui::EndDisabled();
     if (!paintRulesMessage.empty()){
@@ -825,11 +817,33 @@ void editor::TerrainEditWindow::drawPaintByRules(SceneProject* sceneProject, Ter
     }
 }
 
+bool editor::TerrainEditWindow::applyPaintByRules(Project* project, SceneProject* sceneProject, Entity entity, const terraincore::Op& op,
+                                                   int newMapResolution, std::string& message){
+    const std::vector<terraincore::Op> ops = {op};
+    terraincore::OpOptions options;
+    options.newMapResolution = newMapResolution;
+    const terraincore::TerrainOpResult preview = previewTerrainOps(project, sceneProject, entity, ops, options);
+    CommandHistory* history = CommandHandle::get(sceneProject->id);
+    const size_t start = history->mark();
+    terraincore::TerrainOpResult reported;
+    std::string error;
+    if (!preview.ok || !applyTerrainOpsWithUndo(project, sceneProject, entity, ops, options, preview, "Paint by Rules", reported, error)){
+        while (history->position() > start && history->canUndo() && history->undo()){}
+        message = preview.ok ? error : preview.error;
+        return false;
+    }
+    history->groupSince(start, "Paint by Rules");
+    int64_t texels = 0;
+    for (const terraincore::MapChangeReport& change : reported.changed) texels += change.texels;
+    message = "Painted " + std::to_string(texels) + " texels.";
+    return true;
+}
+
 bool editor::TerrainEditWindow::previewPaintByRules(Project* project, SceneProject* sceneProject, Entity entity, const terraincore::Op& op,
                                                      int newMapResolution, std::string& error){
     std::shared_ptr<TerrainOpsSnapshot> snapshot = snapshotTerrainMaps(project, sceneProject, entity);
     if (!snapshot || !snapshot->overlay){
-        error = "A Terrain World has no preview of its rules: Apply paints them, and Undo takes them back.";
+        error = WORLD_HAS_NO_RULES_PREVIEW;
         return false;
     }
     terraincore::OpOptions options;

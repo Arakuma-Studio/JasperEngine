@@ -3,6 +3,7 @@
 #include "../../../Include/RmlUi/Core/ElementUtilities.h"
 #include "../../../Include/RmlUi/Core/Elements/ElementForm.h"
 #include "../../../Include/RmlUi/Core/Elements/ElementFormControlInput.h"
+#include "../EventNesting.h"
 
 namespace Rml {
 
@@ -35,6 +36,9 @@ bool InputTypeRadio::OnAttributeChange(const ElementAttributes& changed_attribut
 		if (checked)
 			PopRadioSet();
 
+		EventNesting nesting(element, "change");
+		if (nesting.IsRefused())
+			return true;
 		const auto perceived_value = Variant(checked ? GetValue() : "");
 		element->DispatchEvent(EventId::Change,
 			{

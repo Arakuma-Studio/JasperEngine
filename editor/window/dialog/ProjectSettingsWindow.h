@@ -58,6 +58,7 @@ namespace jasperengine::editor {
         int m_pixelsPerUnit = 1;
         int m_bitmapTextCacheMiB = 0;
         std::string m_uiDefaultFont;   // #984, assets-relative
+        std::optional<bool> m_uiKeyboardAvoidance;   // empty: the project never chose
         CanvasScalerSettings m_uiScale;
         int m_textureStrategyIndex = 0;
         bool m_vsyncEnabled = true;
@@ -119,6 +120,14 @@ namespace jasperengine::editor {
         // Quality > Device Tiers and the rest of the device settings (S56), and the platform
         // group the table shows
         DeviceSettings m_deviceSettings;
+        // Device Detection's Test: the device tried on the rules, this machine's until one is typed
+        struct DetectionTest {
+            bool typed = false;
+            std::string gpu;
+            int platform = 0;   // DeviceRulePlatform, never Any
+            int memoryMB = 0;
+            int cores = 0;
+        } m_detectionTest;
         int m_deviceTierGroup = 1;
         NavigationProjectSettings m_navigation;
         TitleArtProjectSettings m_titleArt;
@@ -151,6 +160,7 @@ namespace jasperengine::editor {
         float m_inputDeadzone = 0.15f;
         bool m_simulateTouchFromMouse = false;
         std::optional<float> m_dragThreshold;   // nothing: not chosen (no key in project.yaml)
+        LinuxTouch m_linuxTouch = LinuxTouch::NotChosen;
         GamepadCursorSettings m_gamepadCursor;
         char m_gamepadCursorGraphic[512] = {};
         std::vector<fs::path> m_inputActionsFiles;
@@ -374,6 +384,7 @@ namespace jasperengine::editor {
         void refreshShaderGlobalUses();
         void drawQualitySettings();
         void drawDeviceTierSettings();
+        void drawDeviceDetectionSettings();
         void drawUploadBudgetSettings();
         void drawTextureSettings();
         void drawPhysicsSettings();
