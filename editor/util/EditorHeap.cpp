@@ -39,6 +39,12 @@ namespace {
 }
 #endif
 
+void EditorHeap::init(){
+#if defined(__linux__) && defined(__GLIBC__)
+    mallopt(M_ARENA_MAX, MAX_HEAPS);
+#endif
+}
+
 bool EditorHeap::trimIfWorth(){
 #if defined(__linux__) && defined(__GLIBC__)
     const size_t beyond = beyondUse();

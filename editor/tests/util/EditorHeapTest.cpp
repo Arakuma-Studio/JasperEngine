@@ -1,20 +1,24 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-// The Linux editor's heap (editor/util/EditorHeap.h): freed memory leaves the process in a pause after
-// work, and a look that has nothing to gain trims nothing
+// The Linux editor's heap (editor/util/EditorHeap.h): few heaps, freed memory leaves the process in a
+// pause after work, and a look that has nothing to gain trims nothing
 
 #include "util/EditorHeap.h"
 #include "support/JobsTestUtil.h"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <thread>
 #include <vector>
 
 #if defined(__linux__)
+    #include <malloc.h>
     #include <sys/mman.h>
 #endif
 
@@ -43,6 +47,40 @@ size_t freeBuffersBetweenBlocks(std::vector<void*>& kept){
     const size_t held = residentMegabytes();
     for (void* buffer : buffers) std::free(buffer);
     return held;
+}
+
+int heaps(){
+    char* text = nullptr;
+    size_t size = 0;
+    FILE* out = open_memstream(&text, &size);
+    malloc_info(0, out);
+    std::fclose(out);
+    int count = 0;
+    for (const char* at = text; (at = std::strstr(at, "<heap nr=")) != nullptr; at++) count++;
+    std::free(text);
+    return count;
+}
+
+// In a process of its own: the setting holds for the whole process, and other tests' threads have heaps
+TEST(EditorHeap, TheWorkersShareFewHeaps){
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT({
+        EditorHeap::init();
+        const int most = std::max(heaps(), EditorHeap::MAX_HEAPS);
+        std::vector<std::thread> threads;
+        std::atomic<int> allocated{0};
+        for (int i = 0; i < 16; i++){
+            threads.emplace_back([&](){
+                void* block = std::malloc(5000);
+                allocated++;
+                while (allocated < 16) std::this_thread::yield();
+                std::free(block);
+            });
+        }
+        for (std::thread& thread : threads) thread.join();
+        std::fprintf(stderr, "%d heaps\n", heaps());
+        std::exit(heaps() <= most ? 0 : 1);
+    }, ::testing::ExitedWithCode(0), "");
 }
 
 TEST(EditorHeap, FreedMemoryLeavesTheProcessAndATrimWithoutGainDoesNotRepeat){
