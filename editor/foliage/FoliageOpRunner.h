@@ -36,6 +36,9 @@ namespace jasperengine::editor {
             Entity terrain = NULL_ENTITY;
             std::vector<terraincore::Op> ops;
             bool dryRun = false;
+            // A dry run's: these detail layers have no density map and count as having a blank one of this size
+            std::vector<int> blankDensityLayers;
+            int blankDensitySide = 0;
             std::string undoName;   // "Scatter Foliage (Island)"
         };
 

@@ -289,7 +289,6 @@ namespace jasperengine::editor{
         SceneProject* getTargetSceneProject() const;
         bool updateTargetFromSelection();
         bool hasValidTarget(SceneProject* sceneProject = nullptr) const;
-        int mapResolutionFor(TerrainMapTarget target) const;
         TerrainMapRef getBrushMapRef() const;
         bool isHeightBrush() const;
         // the point under the brush's cursor, for the hole brush's info (T3 R41)
@@ -338,6 +337,8 @@ namespace jasperengine::editor{
         // A layer with no density map gets an empty one, in memory until something paints it (T5: edit_terrain).
         // False with error, the layer as it was, when it has a map that could not be read
         bool ensureDensityMap(Project* project, SceneProject* sceneProject, Entity entity, int layer, std::string& error);
+        // The side a blank map of the kind is made with
+        int mapResolutionFor(TerrainMapTarget target) const;
         // The selected terrain's map made blank, one undo step; false with error for one that could not be read
         bool createMapForTarget(const TerrainMapRef& ref, int width, int height, std::string& error);
         // The selected terrain's map taken away, one undo step; a map that could not be read too
