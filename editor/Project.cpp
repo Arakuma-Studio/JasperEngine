@@ -4726,6 +4726,13 @@ void editor::ProjectSettings::applyNewProjectSaveLocation(){
     setSaveGameSettings(settings);
 }
 
+void editor::ProjectSettings::applyNewProjectWebSaveFolder(const std::string& projectName){
+    std::random_device random;
+    char digits[9];
+    std::snprintf(digits, sizeof(digits), "%08x", static_cast<unsigned int>(random()));
+    setWebSaveFolder(toIdentifier(projectName) + "-" + digits + WEB_OWN_PLACE_END);
+}
+
 const std::string& editor::ProjectSettings::getSaveFolderId() const{
     return impl->saveFolderId;
 }
@@ -8967,6 +8974,7 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         // and project()) is populated. Without this a freshly created temp
         // project has an empty name, producing an invalid CMakeLists.txt.
         facade().setName(projectName);
+        facade().settings().applyNewProjectWebSaveFolder(projectName);
 
         if (deleteIfExists && fs::exists(projectPath)) {
             fs::remove_all(projectPath);
@@ -9538,8 +9546,12 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
         }
         if (const std::string name = settings().getWebSaveFolder(); !name.empty()) {
             settings().setWebSaveFolder("");
-            Out::info("The copy's first web build names the place of its players' saves anew. If it is still the same game, add the line "
-                      "webSaveFolder: \"%s\" to its project.yaml.", name.c_str());
+            const bool ownPlace = isWebOwnPlace(name);
+            if (ownPlace) settings().applyNewProjectWebSaveFolder(getName());
+            if (!wasTemp)
+                Out::info("%s. If it is still the same game, %s webSaveFolder: \"%s\" %s its project.yaml.",
+                          ownPlace ? "The copy's web builds keep their players' saves in a new place" : "The copy's first web build names the place of its players' saves anew",
+                          ownPlace ? "write" : "add the line", name.c_str(), ownPlace ? "in" : "to");
         }
         // the copy's project.yaml, which this session has not read
         impl->projectFileSha1.clear();

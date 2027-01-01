@@ -4583,6 +4583,7 @@ void editor::App::updateHubCreation() {
             models.collapseSingleRoot = true;
             project.models().setModelSettings(models);
             project.settings().applyNewProjectSaveLocation();
+            project.settings().applyNewProjectWebSaveFolder(done.name);
             project.saveProject();
             project.writeVersionControlMetadata();
             const std::filesystem::path start = done.dir / (done.info.startScene + ".scene");
@@ -5155,6 +5156,13 @@ void editor::App::engineRender(){
         if (sceneProject.playState == ScenePlayState::SAVING || sceneProject.playState == ScenePlayState::LOADING || sceneProject.playState == ScenePlayState::CANCELLING) continue;
 
         const bool isSelected = (sceneProject.id == selectedSceneId);
+
+        // Beside the Engine's frame a second view keeps shadow maps of its own, fitted to its camera, only
+        // while it is drawn: the Game view's preview while nothing plays, the Scene view in Play
+        RenderSystem& renderSystem = *sceneProject.scene->getSystem<RenderSystem>();
+        if (!gameWindow->wantsEditPass(sceneProject.id)) renderSystem.releaseViewShadows(GAME_VIEW_ID);
+        if (project.getPlaySessionSceneId() == NULL_PROJECT_SCENE || !sceneProject.isVisible || gameWindow->isMaximizedNow())
+            renderSystem.releaseViewShadows(SCENE_VIEW_ID);
 
         // The running game renders into the Game view's framebuffer, shown or not, and
         // the Scene view is a second, draw-only view of the same frame

@@ -5214,55 +5214,18 @@ void editor::ProjectWindow::show() {
         itemViewStyle = static_cast<ItemViewStyle>(AppSettings::getResourcesItemViewStyle());
         leftPanelWidth = AppSettings::getResourcesLeftPanelWidth();
 
-        TextureData data;
-
-        data.loadTextureFromMemory(folder_icon_png, folder_icon_png_len);
-        folderIcon.setData("editor:resources:folder_icon", data);
-        folderIcon.load();
-
-        data.loadTextureFromMemory(file_icon_png, file_icon_png_len);
-        fileIcon.setData("editor:resources:file_icon", data);
-        fileIcon.load();
-
-        data.loadTextureFromMemory(scene_icon_png, scene_icon_png_len);
-        sceneIcon.setData("editor:resources:scene_icon", data);
-        sceneIcon.load();
-
-        data.loadTextureFromMemory(entity_icon_png, entity_icon_png_len);
-        entityIcon.setData("editor:resources:entity_icon", data);
-        entityIcon.load();
-
-        data.loadTextureFromMemory(source_icon_png, source_icon_png_len);
-        sourceIcon.setData("editor:resources:source_icon", data);
-        sourceIcon.load();
-
-        data.loadTextureFromMemory(header_icon_png, header_icon_png_len);
-        headerIcon.setData("editor:resources:header_icon", data);
-        headerIcon.load();
-
-        data.loadTextureFromMemory(lua_icon_png, lua_icon_png_len);
-        luaIcon.setData("editor:resources:lua_icon", data);
-        luaIcon.load();
-
-        data.loadTextureFromMemory(audio_icon_png, audio_icon_png_len);
-        audioIcon.setData("editor:resources:audio_icon", data);
-        audioIcon.load();
-
-        data.loadTextureFromMemory(font_icon_png, font_icon_png_len);
-        fontIcon.setData("editor:resources:font_icon", data);
-        fontIcon.load();
-
-        data.loadTextureFromMemory(html_icon_png, html_icon_png_len);
-        htmlIcon.setData("editor:resources:html_icon", data);
-        htmlIcon.load();
-
-        data.loadTextureFromMemory(css_icon_png, css_icon_png_len);
-        cssIcon.setData("editor:resources:css_icon", data);
-        cssIcon.load();
-
-        data.loadTextureFromMemory(lut_icon_png, lut_icon_png_len);
-        lutIcon.setData("editor:resources:lut_icon", data);
-        lutIcon.load();
+        folderIcon.set("editor:resources:folder_icon", folder_icon_png, folder_icon_png_len);
+        fileIcon.set("editor:resources:file_icon", file_icon_png, file_icon_png_len);
+        sceneIcon.set("editor:resources:scene_icon", scene_icon_png, scene_icon_png_len);
+        entityIcon.set("editor:resources:entity_icon", entity_icon_png, entity_icon_png_len);
+        sourceIcon.set("editor:resources:source_icon", source_icon_png, source_icon_png_len);
+        headerIcon.set("editor:resources:header_icon", header_icon_png, header_icon_png_len);
+        luaIcon.set("editor:resources:lua_icon", lua_icon_png, lua_icon_png_len);
+        audioIcon.set("editor:resources:audio_icon", audio_icon_png, audio_icon_png_len);
+        fontIcon.set("editor:resources:font_icon", font_icon_png, font_icon_png_len);
+        htmlIcon.set("editor:resources:html_icon", html_icon_png, html_icon_png_len);
+        cssIcon.set("editor:resources:css_icon", css_icon_png, css_icon_png_len);
+        lutIcon.set("editor:resources:lut_icon", lut_icon_png, lut_icon_png_len);
 
         const int poseIconSize = 64;
         makePoseAnimationIcon(poseIconSize, poseAnimationIconPixels);

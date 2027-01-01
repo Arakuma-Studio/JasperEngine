@@ -3,7 +3,8 @@
 # (engine/CMakeLists.txt), before any target.
 #
 #   -DJASPERENGINE_DEBUG_INFO=full    what the build type and a shipped game's split symbols ask for (the default)
-#   -DJASPERENGINE_DEBUG_INFO=lines   line tables only: function names and file:line, no types or locals
+#   -DJASPERENGINE_DEBUG_INFO=lines   line tables only: function names and file:line, no types or locals (a
+#                                    sanitizer build's default)
 #
 # lines is CI's (ci.yml sets JASPERENGINE_DEBUG_INFO, which tools/build.sh and tools/smoke-test.sh pass
 # on): backtraces and sanitizer reports still name each frame's function, file and line, and the
@@ -11,12 +12,19 @@
 # would get into GCC's -g1 or Clang's -gline-tables-only (Clang's -g1; Emscripten's -g1 drops the
 # DWARF); a build without debug information gets none. MSVC has no such level: /Z7 stays.
 #
+# A sanitizer build (JASPERENGINE_SANITIZE) has it by default: with full debug information the ASan editor
+# test binary's passes 4 GB, which DWARF's 32-bit offsets cannot reach, and it does not link (ld.lld:
+# .debug_aranges, relocation R_X86_64_32 out of range).
+#
 # A first configure takes the default from the environment (an exported game the editor builds
 # inherits it); an explicit -D (tools/build.sh passes one to every tree) wins.
 
 include_guard(GLOBAL)
 
 set(jasperengineDebugInfoDefault full)
+if(JASPERENGINE_SANITIZE)
+    set(jasperengineDebugInfoDefault lines)
+endif()
 if(NOT "$ENV{JASPERENGINE_DEBUG_INFO}" STREQUAL "")
     set(jasperengineDebugInfoDefault "$ENV{JASPERENGINE_DEBUG_INFO}")
 endif()

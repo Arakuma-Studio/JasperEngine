@@ -404,7 +404,7 @@ namespace jasperengine::editor{
         static bool previewPaintByRules(Project* project, SceneProject* sceneProject, Entity entity, const terraincore::Op& op, int newMapResolution,
                                         std::string& error);
         // T1 R63: the eyedroppers' values at a terrain-local point
-        static TerrainPickValues pickValues(Scene* scene, Entity entity, float localX, float localZ);
+        static TerrainPickValues pickValues(Project* project, uint32_t sceneId, Scene* scene, Entity entity, float localX, float localZ);
         // T1 R55: the decal's opacity this long after the pointer last moved: whole for 0.5 s, then gone over 0.25 s
         static float decalOpacity(double secondsSinceMoved);
 
