@@ -9,11 +9,14 @@
 
 #include "Engine.h"
 #include "Input.h"
+#include "Screen.h"
 #include "htmlui/TextEntryTraits.h"
 #include "htmlui/RmlTextInputHandler.h"
 #include "AllocationCounter.h"
+#include "input/InputRecorder.h"
 #include "input/TextEntry.h"
 #include "object/ui/UIDocument.h"
+#include "sokol/SokolSystem.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -23,7 +26,9 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cmath>
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -398,6 +403,95 @@ TEST(TextEntryNames, RoundTripTheHtmlValues){
     EXPECT_FALSE(keyboardTypeFromName("qwerty", keyboard));
     EXPECT_TRUE(keyboardTypeFromName("number", keyboard));
     EXPECT_EQ(keyboard, KeyboardType::Number);
+}
+
+// Keyboard Avoidance: the image moves up until the focused field shows over the keyboard, input maps
+// through the move, and it comes back with the keyboard
+TEST_F(TextEntryTest, TheImageMovesOverTheKeyboard){
+    TestSystem& system = TestSystem::get();
+    load("text-entry/fields.html");
+    focus("search");
+    Rect field, caret;
+    ASSERT_TRUE(Engine::getTextEntryArea(field, caret));
+    ASSERT_GT(field.getHeight(), 0.0f);
+    const float bottom = field.getY() + field.getHeight();
+    // a keyboard whose top is 10 pixels above the field's bottom
+    const float top = std::floor(bottom) - 10.0f;
+    ASSERT_LT(bottom, 360.0f) << "the field is on the screen";
+    Screen::setPlatformKeyboardArea(Rect(0, top, 640, 360 - top));
+
+    Screen::setKeyboardAvoidance(false);
+    for (int i = 0; i < 120; i++) Screen::updateKeyboard(1.0 / 60.0);
+    EXPECT_EQ(Screen::getKeyboardShift(), 0.0f) << "off: the game places its fields itself";
+
+    Screen::setKeyboardAvoidance(true);
+    Screen::updateKeyboard(1.0 / 60.0);
+    const float first = Screen::getKeyboardShift();
+    for (int i = 0; i < 120; i++) Screen::updateKeyboard(1.0 / 60.0);
+    const float shift = Screen::getKeyboardShift();
+    EXPECT_NEAR(shift, bottom + 8.0f - top, 1.0f);
+    EXPECT_LT(first, shift) << "it slides, with the keyboard";
+
+    // the caret's place on the screen moves with the image
+    Engine::setTextInputArea(Rect(20, 100, 1, 10));
+    EXPECT_NEAR(system.textInputArea[1], 100.0f - shift, 0.5f);
+
+    // a recording holds the canvas point that was hit, wherever the image was
+    std::string error;
+    ASSERT_TRUE(input::InputRecorder::begin({}, error)) << error;
+    Engine::systemMouseMove(320, 100.0f - shift, 0);
+    const std::shared_ptr<input::ParsedScript> script = input::InputRecorder::end()->toScript();
+    ASSERT_EQ(script->actions.size(), 1u);
+    EXPECT_NEAR(script->actions[0].point.y, 100.0 / 360.0, 0.001);
+
+    // the keyboard closes under a pressed finger: the image waits, so the release hits what was pressed
+    Input::addTouch(0, 320, 100);
+    Screen::setPlatformKeyboardArea(Rect(0, 0, 0, 0));
+    for (int i = 0; i < 120; i++) Screen::updateKeyboard(1.0 / 60.0);
+    EXPECT_EQ(Screen::getKeyboardShift(), shift);
+    Input::removeTouch(0);
+    for (int i = 0; i < 120; i++) Screen::updateKeyboard(1.0 / 60.0);
+    EXPECT_EQ(Screen::getKeyboardShift(), 0.0f);
+    Screen::setKeyboardAvoidance(false);
+}
+
+// a scroll box that the moved image carries over the top of the screen still clips its content at its
+// own bottom, and one that is all over the top shows nothing. Metal and Vulkan take no rect outside the
+// target, and sokol's clip for them keeps the height and shows at least one row
+TEST(ScreenKeyboardTest, AScissorOverTheTopEndsWhereItsBoxEnds){
+    struct Case{ int top, height, shift, wantTop, wantBottom; };
+    const Case cases[] = {
+        {500, 300, 200, 300, 600},   // on the screen
+        {100, 300, 200, 0, 200},     // over its top edge
+        {0, 1000, 200, 0, 800},      // the whole target
+        {50, 100, 200, 999, 1000},   // gone: a row under the moved image
+    };
+    for (const Case& c : cases){
+        for (const bool originTopLeft : {false, true}){
+            SCOPED_TRACE(::testing::Message() << "top " << c.top << ", height " << c.height << ", up " << c.shift << (originTopLeft ? ", from the top" : ", from the bottom"));
+            SokolSystem::ScissorRect rect;
+            rect.width = 400;
+            rect.height = c.height;
+            rect.y = originTopLeft ? c.top : 1000 - c.top - c.height;
+            rect.originTopLeft = originTopLeft;
+            rect.set = true;
+            const SokolSystem::ScissorRect got = SokolSystem::shiftedScissor(rect, c.shift, 1000);
+            const int top = originTopLeft ? got.y : 1000 - got.y - got.height;
+            EXPECT_EQ(top, c.wantTop);
+            EXPECT_EQ(top + got.height, c.wantBottom);
+        }
+    }
+    // no shift: as it was given, outside the target too
+    for (const bool originTopLeft : {false, true}){
+        SokolSystem::ScissorRect rect;
+        rect.x = -5;
+        rect.y = -20;
+        rect.width = 400;
+        rect.height = 1100;
+        rect.originTopLeft = originTopLeft;
+        rect.set = true;
+        EXPECT_TRUE(SokolSystem::shiftedScissor(rect, 0, 1000) == rect);
+    }
 }
 
 // R26: a focused field left idle costs no allocation per frame: the keyboard's per-frame check

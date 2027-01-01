@@ -141,6 +141,7 @@
 #include "asset/ExcludedFolders.h"
 
 #include <algorithm>
+#include <cassert>
 #include <chrono>
 #include <thread>
 #include <array>
@@ -1322,7 +1323,13 @@ void editor::Exporter::keepWebSaveFolder() {
                      (config.mode == ExportMode::SourceCode && (config.selectedBackends.empty() || config.selectedBackends.count(ShaderBackend::GLES3)));
     if (!web) return;
     const bool compiled = config.mode != ExportMode::Player;
-    if (const std::string& stored = project->settings().getWebSaveFolder(); !stored.empty()) {
+    if (const std::string& stored = project->settings().getWebSaveFolder(); isWebOwnPlace(stored)) {
+        // (without the digits and the end: ProjectSettings::applyNewProjectWebSaveFolder)
+        if (stored.rfind(toIdentifier(project->getName()) + "-", 0) != 0)
+            Out::info("Web builds keep the players' saves and files under \"%s\" (webSaveFolder in project.yaml). If this project began as a copy of another game's "
+                      "folder, change the eight digits in it before you release it, or the two games share them.", stored.c_str());
+        return;
+    } else if (!stored.empty()) {
         const std::string prebuiltName = webFolderOfNames(*project, project->getName(), false), compiledName = webFolderOfNames(*project, project->getName(), true);
         if (stored != prebuiltName && stored != compiledName)
             Out::info("Web builds keep the players' saves under \"%s\" (webSaveFolder in project.yaml), though the project's names say \"%s\" now. If this project "
@@ -1446,7 +1453,7 @@ editor::Exporter::WebSaveNames editor::Exporter::webSaveNames(const Project& pro
     // a Build Profile with an Identifier or a Save Folder of its own has always had a compiled web game of its own,
     // and the full game's saves are not its. A prebuilt one is named by the project alone
     if (const std::string own = desktopDataIdentifier(settings, project.getName()); compiled && own != desktopDataIdentifier(project, project.getName())) {
-        out.id = own;
+        out.id = own + (isWebOwnPlace(project.settings().getWebSaveFolder()) ? WEB_OWN_PLACE_END : "");
         return out;
     }
     std::vector<std::string> older;
@@ -3438,6 +3445,21 @@ void editor::Exporter::warnScreenShapes() {
     }
 }
 
+void editor::Exporter::warnKeyboardCoversFields() {
+    assert(editor::getEditorHost().isMainThread() && "it lays out scenes the user may have open");
+    const bool phone = config.mode == ExportMode::Player && (config.platform == BuildPlatform::Android || config.platform == BuildPlatform::IOS);
+    if (!phone || project->settings().isUIKeyboardAvoidanceSet()) return;
+    for (SceneProject& sceneProject : project->getScenes()) {
+        if (!sceneProject.scene || !sceneProject.inBuild || !shipsScene(sceneProject.id)) continue;
+        const std::string field = screenshapes::fieldUnderKeyboard(project, &sceneProject);
+        if (field.empty()) continue;
+        warn("W-KEYBOARD-COVERS-FIELDS", "a phone's on-screen keyboard covers a text field while the player types (" + field +
+             "). Project Settings > UI > Keyboard Avoidance moves the image above it. It is new, on in new projects and off in this one, "
+             "which plays as before; turn it on, or off to keep it so without this message");
+        return;
+    }
+}
+
 bool editor::Exporter::loadAndCookAllScenes() {
     setProgress("Cooking scenes...", 0.1f);
     holdForTest();
@@ -3587,6 +3609,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             // the UI on other screens than the canvas's shape; after the cook, which reads the layouts it
             // tries and puts back
             if (imported) warnScreenShapes();
+            if (imported) warnKeyboardCoversFields();
             // the C++ scripts the build compiles (scene_scripts.cpp)
             buildCppScripts = project->scripts().getBuildCppScripts();
 

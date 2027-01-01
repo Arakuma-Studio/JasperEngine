@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <string>
 
@@ -324,6 +325,67 @@ namespace {
         return false;
     }
 
+}
+
+float editor::profileKeyboardHeight(ScreenOrientation orientation){
+    return orientation == ScreenOrientation::LandscapeLeft || orientation == ScreenOrientation::LandscapeRight ? 0.54f : 0.4f;
+}
+
+namespace {
+    constexpr int KEYBOARD_ROWS = 4;
+    constexpr int KEYBOARD_KEYS = 10;
+
+    // a point of the keyboard, 0 to 1 on each axis: on a key (the last row is one wide key)
+    bool onKeyboardKey(float x, float y){
+        const float row = y * (float)KEYBOARD_ROWS;
+        const float rowPart = row - std::floor(row);
+        if (rowPart < 0.12f || rowPart > 0.88f) return false;
+        if ((int)row == KEYBOARD_ROWS - 1) return x > 0.25f && x < 0.75f;
+        const float key = x * (float)KEYBOARD_KEYS;
+        const float keyPart = key - std::floor(key);
+        return keyPart > 0.08f && keyPart < 0.92f;
+    }
+}
+
+void editor::rasterizeKeyboard(uint8_t* rgba, int w, int h, int shift, int keyboardTop){
+    if (!rgba || w <= 0 || h <= 0) return;
+    const size_t stride = (size_t)w * 4;
+    shift = std::clamp(shift, 0, h);
+    if (shift > 0){
+        std::memmove(rgba, rgba + (size_t)shift * stride, (size_t)(h - shift) * stride);
+        std::memset(rgba + (size_t)(h - shift) * stride, 0, (size_t)shift * stride);
+    }
+    keyboardTop = std::clamp(keyboardTop, 0, h);
+    for (int y = keyboardTop; y < h; y++){
+        for (int x = 0; x < w; x++){
+            const bool key = onKeyboardKey(((float)x + 0.5f) / (float)w, ((float)(y - keyboardTop) + 0.5f) / (float)(h - keyboardTop));
+            uint8_t* p = rgba + (size_t)y * stride + (size_t)x * 4;
+            p[0] = key ? 250 : 209;
+            p[1] = key ? 250 : 212;
+            p[2] = key ? 252 : 218;
+            p[3] = 255;
+        }
+    }
+}
+
+void editor::drawKeyboard(ImDrawList* drawList, ImVec2 min, ImVec2 max){
+    const float w = max.x - min.x;
+    const float h = max.y - min.y;
+    if (!drawList || w <= 0.0f || h <= 0.0f) return;
+    drawList->AddRectFilled(min, max, IM_COL32(209, 212, 218, 255));
+    const float rowHeight = h / (float)KEYBOARD_ROWS;
+    const float keyWidth = w / (float)KEYBOARD_KEYS;
+    const ImU32 key = IM_COL32(250, 250, 252, 255);
+    for (int row = 0; row < KEYBOARD_ROWS; row++){
+        const float top = min.y + ((float)row + 0.12f) * rowHeight;
+        const float bottom = min.y + ((float)row + 0.88f) * rowHeight;
+        if (row == KEYBOARD_ROWS - 1){
+            drawList->AddRectFilled(ImVec2(min.x + w * 0.25f, top), ImVec2(min.x + w * 0.75f, bottom), key);
+            continue;
+        }
+        for (int i = 0; i < KEYBOARD_KEYS; i++)
+            drawList->AddRectFilled(ImVec2(min.x + ((float)i + 0.08f) * keyWidth, top), ImVec2(min.x + ((float)i + 0.92f) * keyWidth, bottom), key);
+    }
 }
 
 void editor::rasterizeDeviceOverlay(uint8_t* rgba, int w, int h, const DeviceProfile& profile, ScreenOrientation orientation,

@@ -20,7 +20,7 @@ SETTINGS_SOURCE = os.path.join(ROOT, "engine", "platform", "emscripten", "Jasper
 
 # UserSettings' JavaScript (jasper_settings_install) with a localStorage of `room` characters
 SETTINGS_HARNESS = r"""
-const [source, entries, calls, room, older, olderTaken] = [process.argv[1], ...process.argv.slice(2).map(JSON.parse)];
+const [source, entries, calls, room, older, olderTaken, game] = [process.argv[1], ...process.argv.slice(2).map(JSON.parse)];
 const values = new Map(Object.entries(entries)), said = [];
 const used = () => [...values].reduce((sum, [k, v]) => sum + k.length + v.length, 0);
 const localStorage = {
@@ -30,7 +30,7 @@ const localStorage = {
 const Module = { jasperengineUserData: { declined: () => false, olderTaken } };
 new Function("Module", "window", "UTF8ToString", "olderIds", "console", source)(Module, { localStorage }, (s) => s, older,
   { info: (text) => said.push(text), error: (text) => said.push("ERROR " + text) });
-const out = calls.map(([name, ...rest]) => Module.jasperSettings[name]("game", ...rest));
+const out = calls.map(([name, ...rest]) => Module.jasperSettings[name](game, ...rest));
 process.stdout.write(JSON.stringify({ out, said, stored: Object.fromEntries(values) }));
 """
 
@@ -482,6 +482,32 @@ const cases = {
     }
     return out;
   },
+  // two games with a place of their own beside one that shares, all with the same file names
+  async own_place(broadcast) {
+    const [shared] = await pair(broadcast);
+    const before = JSON.stringify([...database]);
+    const a = tab(broadcast, "A._web"), b = tab(broadcast, "B._web");
+    await a.open(); await b.open();
+    const first = [a.files(), b.files()], same = now();
+    const wrote = (t, text) => { for (const name of ["progress.json", "old.json", "extra.json"]) t.write(name, text); t.FS.utime("/datafs/old.json", 0, same); };
+    wrote(a, "a"); a.write("A._web/saves/slot1.g1.jsave", "a1"); await a.store();
+    wrote(b, "b"); b.write("bundles/new/x.bin", "b"); await b.hide(); b.page.hidden = false;
+    // B has a file of this name and this very time, and keeps it
+    a.remove("old.json"); await a.store(); await settle(); await b.store();
+    a.remove("extra.json"); await a.hide(); a.page.hidden = false;
+    // a second tab of A, and the first one sees what it stores
+    const again = tab(broadcast, "A._web");
+    await again.open();
+    again.write("A._web/saves/slot1.g2.jsave", "a2"); again.write("progress.json", "a, later"); await again.store(); await a.store(); await settle();
+    const own = [...database].filter(([key]) => key.includes("._web"));
+    const orphans = own.map(([key]) => key.replace(/\/[^/]*$/, "")).filter((parent) => parent !== "/datafs" && !database.has(parent));
+    const untouched = JSON.stringify([...database].filter(([key]) => !key.includes("._web"))) === before;
+    // the shared game goes on: it removes and writes only what is its own, and its next start loads none of theirs
+    shared.write("progress.json", "new"); await shared.store(); await shared.hide(); await settle();
+    const next = tab(broadcast, "A._web");
+    await next.open();
+    return { first, stored: stored(), orphans, untouched, a: a.files(), b: b.files(), next: next.files(), events: [a.events(), b.events()], shared: [shared.files(), (await nextStart()).files] };
+  },
   // two tabs gave their saves one name: the same millisecond and the same three digits
   async one_name(broadcast) {
     const out = [];
@@ -882,11 +908,11 @@ def run(case, *arguments):
     return json.loads(out.stdout)
 
 
-def settings(entries, calls, room=10**6, older="Old,Older", taken=None):
+def settings(entries, calls, room=10**6, older="Old,Older", taken=None, game="game"):
     """The answers of the game's calls, what it said, and localStorage after them"""
     with open(SETTINGS_SOURCE, encoding="utf-8") as source:
         script = re.search(r"EM_JS\(void, jasper_settings_install, \(const char\* olderIds\), \{\n(.*?)\n\}\);", source.read(), re.S).group(1)
-    out = subprocess.run([shutil.which("node") or shutil.which("nodejs") or "node", "-e", SETTINGS_HARNESS, script, *map(json.dumps, (entries, calls, room, older, taken))],
+    out = subprocess.run([shutil.which("node") or shutil.which("nodejs") or "node", "-e", SETTINGS_HARNESS, script, *map(json.dumps, (entries, calls, room, older, taken, game))],
                          capture_output=True, text=True, timeout=30)
     if out.returncode != 0:
         raise AssertionError(out.stderr[-2000:])
@@ -1004,6 +1030,21 @@ class WebUserData(unittest.TestCase):
                 self.assertEqual(out["files"], session, "a late answer changed the session's files")
                 self.assertEqual(out["told"], ["Error", "Error"])
                 self.assertEqual(out["next"]["files"], OLD, "the session reached the stored files")
+
+    def test_a_game_with_a_place_of_its_own_neither_sees_nor_changes_the_others(self):
+        for out in self.each("own_place"):
+            self.assertEqual(out["first"], [{}, {}])
+            slots = {"A._web/saves/slot1.g1.jsave": "a1", "A._web/saves/slot1.g2.jsave": "a2"}
+            b = {"bundles/new/x.bin": "b", "extra.json": "b", "old.json": "b", "progress.json": "b"}
+            shared = {**OLD, "progress.json": "new"}
+            self.assertEqual(out["stored"], {**shared, **slots, "A._web/files/progress.json": "a, later",
+                                             **{"B._web/files/" + path: text for path, text in b.items()}})
+            self.assertEqual((out["a"], out["b"], out["next"]), ({**slots, "progress.json": "a, later"}, b, {**slots, "progress.json": "a, later"}))
+            self.assertEqual(out["shared"], [shared, shared])
+            self.assertEqual(out["orphans"], [], "an older build's page cannot load a file without its folders' entries")
+            self.assertTrue(out["untouched"])
+            self.assertGreater(out["events"][0], 0)
+            self.assertEqual(out["events"][1], 0)
 
     def test_a_save_under_a_name_another_tab_used_is_not_told_stored(self):
         for out in self.each("one_name"):
@@ -1357,6 +1398,14 @@ class WebUserSettings(unittest.TestCase):
     maxDiff = None
     MARK = "\u0001jasperengine:"
     OLD = {"Old/volume": "0.5", "Old/lang": "es", f"Old/{MARK}v2": "1", "Old/gone": f"{MARK}deleted", "gone": "bare", "bare": "b", "Older/volume": "9", "Oldest/volume": "8"}
+
+    def test_a_game_with_a_place_of_its_own_reads_no_bare_key(self):
+        bare = {"volume": "9", "lang": "es"}
+        calls = [["get", "volume"], ["set", "volume", "1"], ["get", "volume"], ["remove", "volume"], ["get", "volume"]]
+        out = settings(bare, calls, older="", game="Box-1a2b3c4d._web")
+        self.assertEqual(out["out"], [None, 1, "1", 1, None])
+        self.assertEqual(out["stored"], {**bare, f"Box-1a2b3c4d._web/{self.MARK}v2": "1"})
+        self.assertEqual(settings(bare, calls, older="")["out"], ["9", 1, "1", 1, None])
 
     def test_the_settings_of_an_older_name_are_copied_once(self):
         got = settings(self.OLD, [["get", "volume"], ["get", "lang"], ["get", "gone"], ["get", "bare"], ["set", "volume", "0.7"], ["remove", "lang"]])

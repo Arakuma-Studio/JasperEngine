@@ -94,8 +94,8 @@ every background mesh BVH build pending that long (the wait runs on a blocking t
 Background gate slot other loads queue for). With `JASPER_PICK_BUILD_DELAY_MS=until-wait`, only
 a blocking ray can claim the queued build. The MCP tests use this for the Scene view's waiting
 click and refused drop (`tools/mcp/tests/test_scene_view*.py`).
-`JASPER_TEXTURE_LOAD_DELAY_MS=<ms>` holds every async texture decode that long, a load's and the one of a
-hot reload or a cook's swap: a screenshot must then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
+`JASPER_TEXTURE_LOAD_DELAY_MS=<ms>` holds every async texture decode that long, a load's, the one of a
+hot reload or a cook's swap, and that of a terrain's layers: a screenshot must then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
 `JASPER_TEST_CAPTURE_LOAD_LIMIT_MS=<ms>` replaces the 30 s a contact sheet capture waits for its target's
 sprites and models to load before it fails naming them (same test).
 `JASPER_COVERED_FRAMES=none|fixed` turns the creation budget of frames under a held screen transition cover off, or
@@ -228,6 +228,9 @@ window sizes and reads them (`UiLayoutAudit.*` in `editor/tests/util/UiLayoutAud
   draws it pixelated (S41 AC13), that `Screen.uiScale` and `Screen.dpi` count the canvas's own pixels with
   and without the component, and that a Constant Physical Size element keeps its size in CSS pixels;
   `GATE=pixel-perfect-ratio-1` checks the same size at a ratio of 1.
+- `GATE=pixel-perfect-keyboard` and `GATE=pixel-perfect-keyboard-ratio-1` run that build at a device
+  scale factor of 3 and 1 with a simulated on-screen keyboard: `Screen.keyboardArea` covers the same
+  share of the canvas in both, with the Pixel Perfect Camera and once it is off.
 
 ### Compiled and prebuilt game builds (MCP, `JASPER_SLOW_BUILD=1`)
 

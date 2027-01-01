@@ -21,6 +21,7 @@
 #include "terrain/world/TerrainTileFormat.h"
 #include "terrain/world/TerrainWorldData.h"
 
+#include "AsyncReceipts.h"
 #include "GpuEnvironment.h"
 #include "HeadlessContext.h"
 #include "Readback.h"
@@ -32,6 +33,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -284,6 +286,81 @@ TEST_F(TerrainWorldGpu, PaintedTilesShowEachLayerWhereItIsPainted) {
     EXPECT_GT(share(middle - 60, middle - 20, 0), 0.99) << "the red layer, left of the border";
     EXPECT_GT(share(middle + 20, middle + 60, 2), 0.99) << "the blue layer, right of it";
     EXPECT_EQ(magentaPixels(), 0);
+}
+
+TEST_F(TerrainWorldGpu, TilesStreamInWithTheLayersThatAreThere) {
+    // #1365: the layers load on a job, and the ground is not drawn before them. They are the Terrain's, one
+    // array for every tile: a tile that comes in, or takes the overview's place, waits for no layer
+    makeWorld(-3, 2, 4, false, WORLD_TILE_GREEN, true);
+    const uint8_t colours[2][3] = {{220, 30, 30}, {30, 30, 220}};
+    for (int l = 0; l < 2; l++) {
+        std::vector<uint8_t> texels(static_cast<size_t>(8) * 8 * 4, 255);
+        for (size_t i = 0; i < texels.size(); i += 4) std::copy_n(colours[l], 3, &texels[i]);
+        const std::string path = (files.path() / ("streamed" + std::to_string(l) + ".png")).generic_string();
+        ASSERT_TRUE(stbi_write_png(path.c_str(), 8, 8, 4, texels.data(), 8 * 4));
+        terrain->setTextureLayer(l, path);
+    }
+    struct LayerReads {
+        std::shared_ptr<std::atomic<int>> count = std::make_shared<std::atomic<int>>(0);
+        LayerReads() {
+            jasperengine::test::setTextureDecodeHook([count = count](const std::string& path) {
+                if (path.find("streamed") != std::string::npos) ++*count;
+            });
+        }
+        ~LayerReads() { jasperengine::test::setTextureDecodeHook(nullptr); }
+    } reads;
+    // four pages are all there is room for: the tiles round them draw from the overview
+    const auto pagesFull = [this]() {
+        TerrainWorldRuntime* world = runtime();
+        if (!world || !world->isReady() || !scene.getSystem<RenderSystem>()->isAllLoaded()) return false;
+        const TerrainWorldStats stats = world->stats();
+        return stats.inFlight == 0 && stats.states[static_cast<int>(TileState::Resident)] == 4;
+    };
+    jasperengine::test::GpuEnvironment::setView(FRAME_WIDTH, FRAME_HEIGHT, FRAME_WIDTH, FRAME_HEIGHT, Scaling::STRETCH);
+    lookDown(-2.0f * TILE_QUADS, -2.0f * TILE_QUADS, 60.0f);
+    ASSERT_TRUE(jasperengine::test::GpuEnvironment::runFrames(pagesFull, 900));
+    jasperengine::test::GpuEnvironment::drawFrames(3);
+    const int readAtStart = *reads.count;
+    ASSERT_GT(readAtStart, 0) << "the hook saw no layer, so the rest proves nothing";
+    const int tilesAtStart = runtime()->tiles().stats().loaded;
+
+    int frames = 0, holes = 0, worst = 0, unloaded = 0;
+    // true when the middle of the frame is a page: painted, where the overview has the tiles' macro colour, green
+    const auto drawOne = [&]() {
+        jasperengine::test::GpuEnvironment::drawFrames(1);
+        const int gap = magentaPixels();
+        frames++;
+        // (a page or the overview missing opens hundreds; one on the seam of two levels is NoCracks' matter)
+        holes += gap > FRAME_WIDTH / 4;
+        worst = std::max(worst, gap);
+        unloaded += !scene.getComponent<MeshComponent>(terrain->getEntity()).loaded;
+        const std::vector<uint8_t> frame = pixels();
+        int green = 0;
+        for (int y = FRAME_HEIGHT / 2 - 10; y < FRAME_HEIGHT / 2 + 10; y++) {
+            for (int x = FRAME_WIDTH / 2 - 10; x < FRAME_WIDTH / 2 + 10; x++) {
+                const uint8_t* at = &frame[(static_cast<size_t>(y) * FRAME_WIDTH + x) * 4];
+                green += at[1] > at[0] && at[1] > at[2];
+            }
+        }
+        return green == 0;
+    };
+    EXPECT_TRUE(drawOne());
+    // to tiles that are not in memory: the overview stands in, then the pages take its place
+    lookDown(1.25f * TILE_QUADS, 1.25f * TILE_QUADS, 60.0f);
+    EXPECT_FALSE(drawOne()) << "no stand-in was there to be replaced";
+    bool page = false;
+    for (int i = 0; i < 2000 && !page; i++) page = drawOne();
+    EXPECT_TRUE(page) << "no page came";
+    // and back over the tiles between, frame by frame
+    for (int step = 1; step <= 40; step++) {
+        const float at = (1.25f - step * 3.0f / 40.0f) * TILE_QUADS;
+        lookDown(at, at, 60.0f);
+        drawOne();
+    }
+    EXPECT_EQ(holes, 0) << "of " << frames << " frames; the largest gap has " << worst << " pixels";
+    EXPECT_EQ(unloaded, 0) << "the ground left the frame";
+    EXPECT_GT(runtime()->tiles().stats().loaded, tilesAtStart) << "no tile streamed in";
+    EXPECT_EQ(*reads.count, readAtStart) << "a tile read the layers again";
 }
 
 TEST_F(TerrainWorldGpu, FoliageDrawsOnResidentTiles) {

@@ -49,6 +49,11 @@ namespace jasperengine::editor::screenshapes {
     // the children of a listed element are not listed. Nothing while a scene plays.
     std::vector<Problem> check(Project* project, SceneProject* sceneProject, bool cutouts);
 
+    // the first text field that a phone's on-screen keyboard covers, laid out on the 20:9 screen with the
+    // Device Simulator's keyboard height; "" none. Not one in an inactive GameObject, made by a script, off
+    // the screen or scrolled away. No layout for a scene without a text field
+    std::string fieldUnderKeyboard(Project* project, SceneProject* sceneProject);
+
     // "outside the screen at 20:9 (48 units past the bottom) and 4:3 (...)"
     std::string describe(const Problem& problem);
     // every problem of a scene in one line, for the export's log ("" without one)

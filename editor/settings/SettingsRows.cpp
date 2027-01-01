@@ -4170,6 +4170,12 @@ std::vector<Setting> mcpSettingsTable() {
             add(std::move(s));
         }
 
+        add(boolSetting("ui.keyboard_avoidance",
+                        "While the on-screen keyboard (Android, iOS, web) covers the focused text field, the image moves up so the field "
+                        "stays visible. Default true in new projects, false in one from before it. Screen.keyboardArea is the covered part either way.",
+                        [](Project& p) { return p.settings().isUIKeyboardAvoidance(); },
+                        [](Project& p, bool v) { p.settings().setUIKeyboardAvoidance(v); }));
+
         // ---- time (Unity's Project Settings > Time, S95 REQ-13)
         {
             Setting s;
@@ -5883,6 +5889,7 @@ const Placement placements[] = {
     {"input.drag_threshold", "Input", "", "Drag Threshold", "input touch finger tap drag scroll distance slop millimetres pixeldragthreshold"},
     {"input.linux_touch", "Input", "", "Touch Screens on Linux", "input touch finger mouse click linux touchscreen multitouch steam deck"},
     {"ui.default_font", "UI", "", "Default Font", "font text default typeface ttf otf tmp"},
+    {"ui.keyboard_avoidance", "UI", "", "Keyboard Avoidance", "on-screen soft virtual keyboard covers text field input scroll pan mobile"},
     {"time.fixed_timestep", "Time", "", "Fixed Timestep", "time fixed step fixeddeltatime physics hz rate onfixedupdate"},
     {"time.maximum_delta_time", "Time", "", "Maximum Allowed Timestep", "time maximum delta frame cap clamp spiral"},
     {"time.smooth_start_frames", "Time", "", "Smooth Start Frames", "time smooth start load scene hitch teleport delta cap frames"},

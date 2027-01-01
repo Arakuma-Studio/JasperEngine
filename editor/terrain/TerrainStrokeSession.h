@@ -11,7 +11,9 @@
 #include <cstdint>
 #include <deque>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace jasperengine::editor{
@@ -56,6 +58,8 @@ namespace jasperengine::editor{
         const std::string& refusal() const { return refused; }
         // Whether a stamp reached the map at all
         bool landed() const { return stampLanded; }
+        // How many tiles the stroke reached that the Terrain World lacks, with its Auto Add Tiles off
+        size_t tilesLeftOut() const { return leftOut.size(); }
         // Everything back as the stroke found it, with no whole-map copy (R27). Nothing more may run.
         void cancel();
 
@@ -83,6 +87,7 @@ namespace jasperengine::editor{
 
         std::string refused;
         bool stampLanded = false;
+        std::set<std::pair<int, int>> leftOut;      // by the tile's place in the map's block grid
 
         terraincore::OverlayMapStore transaction;
         // T1 R47: the stamps' block buffers, kept for the stroke

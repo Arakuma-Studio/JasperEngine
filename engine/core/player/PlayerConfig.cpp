@@ -133,6 +133,8 @@ json PlayerConfig::toJson() const {
     // written only when set, so a game without one has the config it had
     if (!uiDefaultFont.empty())
         out["ui"] = {{"defaultFont", uiDefaultFont}};
+    if (uiKeyboardAvoidance)
+        out["ui"]["keyboardAvoidance"] = true;
     out["loading"] = {{"scene", loadingScene}, {"delay", loadingDelay}, {"timeout", loadingTimeout}, {"async", asyncLoading}};
     if (!shaderLoadingBar) out["loading"]["shaderBar"] = false;
     out["threading"] = {{"workers", threading.workers}, {"reservedFrameWorkers", threading.reservedFrameWorkers},
@@ -386,6 +388,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         }
         if (const auto ui = in.find("ui"); ui != in.end() && ui->is_object()) {
             config.uiDefaultFont = ui->value("defaultFont", std::string());
+            config.uiKeyboardAvoidance = ui->value("keyboardAvoidance", false);
         }
         if (const auto loading = in.find("loading"); loading != in.end()) {
             config.loadingScene = loading->value("scene", 0u);

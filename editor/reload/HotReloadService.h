@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "asset/ReadStamp.h"
 #include "io/watch/FileWatchService.h"
 #include "jobs/JobSystem.h"
 
@@ -142,6 +143,9 @@ namespace jasperengine::editor {
 
         // Open documents changed on disk by another program (R11): the Scene view's bar
         bool hasExternalChange(uint32_t sceneId) const;
+        // The same, asked of the disk too: without a watcher, or before its batch. A file whose size and
+        // time are those the editor read or wrote is not opened. Shows nothing in the Scene view.
+        bool sceneFileChanged(uint32_t sceneId);
         // project.yaml changed on disk
         bool hasProjectFileChange() const { return projectFileChanged; }
         // Reload: the scene (or prefab stage) is read again from its file; asks first when it
@@ -285,6 +289,12 @@ namespace jasperengine::editor {
         std::map<std::string, Applied> applied;
 
         std::set<uint32_t> externallyChangedScenes;
+        // what sceneFileChanged found changed, and since which version: not read again at every question
+        struct ChangedSceneFile {
+            assetio::ReadStamp stamp;
+            std::string since;   // SceneProject::diskSha1
+        };
+        std::map<uint32_t, ChangedSceneFile> changedSceneFiles;
         bool projectFileChanged = false;
         std::vector<std::filesystem::path> deferredScripts;   // Lua changed during Play
         std::vector<std::filesystem::path> deferredLinkedMaps;   // files changed during Play (linked tile maps)
