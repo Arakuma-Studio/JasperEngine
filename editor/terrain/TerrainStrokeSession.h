@@ -49,8 +49,13 @@ namespace jasperengine::editor{
         bool run(double budgetSeconds);
         bool hasQueued() const { return !queue.empty(); }
 
-        // The base shows the stroke so far; the floats stay (R17)
+        // The base shows the stroke so far; the floats stay (R17). False when the base refused a part: the
+        // stroke and the base differ from then on, so only cancel() may follow.
         bool flush();
+        // Why the store refused a stamp or a flush, the first time it did; a stamp off the terrain is no refusal
+        const std::string& refusal() const { return refused; }
+        // Whether a stamp reached the map at all
+        bool landed() const { return stampLanded; }
         // Everything back as the stroke found it, with no whole-map copy (R27). Nothing more may run.
         void cancel();
 
@@ -74,6 +79,10 @@ namespace jasperengine::editor{
         void placeShape(float x, float z);
         bool applyStamp(float x, float z, float seconds);
         bool applyRamp(float x, float z, float strength);
+        bool runOp();
+
+        std::string refused;
+        bool stampLanded = false;
 
         terraincore::OverlayMapStore transaction;
         // T1 R47: the stamps' block buffers, kept for the stroke

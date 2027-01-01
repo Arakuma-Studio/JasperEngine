@@ -164,14 +164,25 @@ void editor::TerrainStrokeSession::setRampStart(float x, float z){
     rampStartZ = z;
 }
 
+bool editor::TerrainStrokeSession::runOp(){
+    OpOptions options;
+    options.inPlace = true;
+    options.scratch = &scratch;
+    const TerrainOpResult result = applyOps(transaction, std::span<const Op>(&op, 1), options);
+    if (result.ok){
+        stampLanded = true;
+    }else if (refused.empty() && (result.errors.empty() || !result.errors.front().outside)){
+        // (without the op's place in a list, which a brush has none of)
+        refused = result.errors.empty() ? result.error : result.errors.front().message;
+    }
+    return result.ok;
+}
+
 bool editor::TerrainStrokeSession::applyRamp(float x, float z, float strength){
     placeShape(x, z);
     op.heights = FilterRange{heightBefore(rampStartX, rampStartZ) * maxHeight, heightBefore(x, z) * maxHeight};
     op.strength = std::clamp(strength, 0.0f, 1.0f);
-    OpOptions options;
-    options.inPlace = true;
-    options.scratch = &scratch;
-    return applyOps(transaction, std::span<const Op>(&op, 1), options).ok;
+    return runOp();
 }
 
 bool editor::TerrainStrokeSession::applyStamp(float x, float z, float seconds){
@@ -191,20 +202,14 @@ bool editor::TerrainStrokeSession::applyStamp(float x, float z, float seconds){
         op.seed = erodeSeed;
         op.erodeSeconds = seconds;
         op.strength = brush.strength;
-        OpOptions options;
-        options.inPlace = true;
-        options.scratch = &scratch;
-        const bool ok = applyOps(transaction, std::span<const Op>(&op, 1), options).ok;
+        const bool ok = runOp();
         // a stamp whose droplets rounded to none draws no seed, as the kernel draws none for it
         if (ok && droplets > 0) erodeSeed++;
         return ok;
     }
 
     op.strength = op.type == OpType::CutHoles || op.type == OpType::FillHoles ? 1.0f : std::clamp(deposit, 0.0f, 1.0f);
-    OpOptions options;
-    options.inPlace = true;
-    options.scratch = &scratch;
-    return applyOps(transaction, std::span<const Op>(&op, 1), options).ok;
+    return runOp();
 }
 
 bool editor::TerrainStrokeSession::moveTo(float x, float z, float seconds){
@@ -286,7 +291,9 @@ bool editor::TerrainStrokeSession::run(double budgetSeconds){
 }
 
 bool editor::TerrainStrokeSession::flush(){
-    return transaction.flushToBase().ok;
+    const WriteResult shown = transaction.flushToBase();
+    if (!shown.ok && refused.empty()) refused = shown.error;
+    return shown.ok;
 }
 
 void editor::TerrainStrokeSession::cancel(){

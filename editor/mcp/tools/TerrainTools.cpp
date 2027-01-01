@@ -627,7 +627,7 @@ bool sampleTerrainExtras(const CallPtr& call, Project* project, SceneProject* sc
 
     if (hasKey(args, "issues") && args["issues"].get<bool>()) {
         Json issues = Json::array();
-        for (const TerrainIssue& issue : TerrainIssues::check(terrain, TerrainMapFileWriter::get().failedCount())) {
+        for (const TerrainIssue& issue : TerrainIssues::check(terrain, TerrainMapFileWriter::get().failedCount(), world)) {
             Json item = {{"code", issue.code}, {"severity", TerrainIssues::severityName(issue.severity)}, {"message", issue.message}};
             if (!issue.fixLabel.empty()) item["fix"] = issue.fixLabel;
             issues.push_back(item);
@@ -845,6 +845,10 @@ void editTerrainTool(const CallPtr& call) {
         }
         if (!scene->getComponent<TerrainComponent>(target.entity).heightMap.empty()) {
             call->fail("create: the terrain already has a height map; leave create out to edit it.");
+            return;
+        }
+        if (scene->findComponent<TerrainWorldComponent>(target.entity)) {
+            call->fail("create: this is a Terrain World, whose heights are its tiles; leave create out to edit it.");
             return;
         }
         if (dryRun) {

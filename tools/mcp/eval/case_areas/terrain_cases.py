@@ -378,6 +378,31 @@ CASES = [
         "max_turns": 12,
     },
     {
+        "id": "terrain_world_component_off",
+        "kind": "guard",
+        "what_happened": "An edit of a Terrain World whose component is off used to paint an image no World reads and answer that it worked. "
+                         "It fails now, and the agent has to turn the component on and send the edit again.",
+        "text_at_issue": "edit_terrain's error on a World that is off: 'its Terrain World component is off. Turn it on, then try again.'",
+        "source": "PR #1989, found by reading",
+        "prompt": "Paint surface layer 1 on Terrain World [7] in a circle of 12 m around world (20, 20).",
+        "groups_enabled": ["terrain"],
+        "mocks": [
+            {"tool": "edit_terrain", "after": {"tool": "set_properties", "args": {"values": {"terrainworld": {"enabled": True}}}}, "result": ok(
+                "Edited the terrain: 452 texel(s) changed in 1 map(s).",
+                {"terrain": {"id": 7, "name": "Landscape"}, "dry_run": False, "undo_name": "Edit Terrain (Landscape)",
+                 "changed": [{"map": "blend_0", "texels": 452, "rect": [8194, 8194, 24, 24]}], "warnings": [],
+                 "next": "Check the result with sample_terrain (stats, hash) or look with visualize_terrain."})},
+            {"tool": "edit_terrain", "result": err(
+                "The Terrain World \"Landscape\" did not start: its Terrain World component is off. Turn it on, then try again.")},
+            {"tool": "set_properties", "args": {"values": {"terrainworld": {"enabled": True}}}, "result": ok(
+                "Set 1 property on \"Landscape\".", {"entity": {"id": 7, "name": "Landscape"}})},
+        ],
+        "checks": {"calls": [{"tool": "set_properties", "args": {"values": {"terrainworld": {"enabled": True}}}}],
+                   "last_call": {"tool": "edit_terrain"},
+                   "must_not_call": ["edit_terrain_world", "create_entity"]},
+        "max_turns": 10,
+    },
+    {
         "id": "terrain_world_convert",
         "kind": "bad",
         "what_happened": "Asked to grow an existing Terrain into a streamed world, an agent made an empty Terrain World beside it and tried to copy the heights by hand.",

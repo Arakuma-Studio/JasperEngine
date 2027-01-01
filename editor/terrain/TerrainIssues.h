@@ -48,7 +48,8 @@ namespace jasperengine::editor{
         static constexpr double CLIPPED_SHARE = 0.001;
 
         // Every issue of the terrain as it is now. failedWrites: the map files the writer could not write.
-        static std::vector<TerrainIssue> check(TerrainComponent& terrain, size_t failedWrites);
+        // world: the heights are a Terrain World's tiles, so the component's own maps are not looked at.
+        static std::vector<TerrainIssue> check(TerrainComponent& terrain, size_t failedWrites, bool world);
 
         static const char* severityName(TerrainIssueSeverity severity);
     };
