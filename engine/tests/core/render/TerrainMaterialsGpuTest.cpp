@@ -901,10 +901,10 @@ TEST_F(TerrainMaterialsGpu, ASceneGoesWhileItsLayersLoad){
     ground->setBlendMap(writeMap("weights", [](int, int){ return TerrainGpuColor{255, 0, 0, 255}; }));
     ground->setTextureLayer(0, writeColorMap("lostgrass", 90, 150, 60));
     ground->setTextureLayer(1, writeColorMap("lostrock", 140, 130, 120));
-    Engine::setScene(level.get());
-    GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
     {
         HeldLayers held("lostgrass");
+        Engine::setScene(level.get());
+        GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
         const bool reached = GpuEnvironment::runFrames([&](){ return held.reached(); }, 600);
         EXPECT_TRUE(reached);
         EXPECT_FALSE(level->getComponent<MeshComponent>(ground->getEntity()).loaded);
