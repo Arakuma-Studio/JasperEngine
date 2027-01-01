@@ -731,11 +731,13 @@ void editTerrainWorldTool(const CallPtr& call) {
     NewWorldFolder made;
     // focuses, freeze and what Play's copy was given: no undo step holds them
     bool unrecorded = false;
-    auto rollback = [history, start, &made, &unrecorded](std::string message) {
+    auto rollback = [history, start, creating, &made, &unrecorded](std::string message) {
         bool left = false;
         message = undoTerrainWorldEdit(*history, start, made, std::move(message), &left);
-        message = terrainWorldFailure(std::move(message), left || unrecorded);
-        return unrecorded ? message + " The focus and streaming changes of the ops before it stay." : message;
+        // (they go with the World when this call made it)
+        const bool stay = unrecorded && (left || !creating);
+        message = terrainWorldFailure(std::move(message), left || stay);
+        return stay ? message + " The focus and streaming changes of the ops before it stay." : message;
     };
 
     Entity entity = NULL_ENTITY;
