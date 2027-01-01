@@ -18,6 +18,7 @@
 #include <vector>
 
 namespace jasperengine {
+    class Scene;
     enum class Platform;
     struct DeviceSimulation;
 }
@@ -74,6 +75,11 @@ namespace jasperengine::editor {
 
     // "Android", "Android, Low", "Low" (this computer at a tier), "This Computer"
     std::string deviceTargetLabel(const DeviceTarget& target);
+
+    // Whether an exported game draws the scene, as its main one, at a fixed resolution: the scene's own,
+    // else the project's (Project Settings > Quality); a width that follows the view is the project
+    // canvas's aspect here
+    bool sceneFixedResolution(const Project& project, const Scene& scene, int& width, int& height);
 
     // What no simulation on this computer shows: said wherever the differences are
     const char* deviceNotShownText();
