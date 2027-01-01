@@ -291,6 +291,12 @@ NetworkReachability SystemWin::getInternetReachability() {
     return HostServices::internetReachability();
 }
 
+bool SystemWin::hasTouchScreen() {
+    // NID_READY with an integrated or external touch digitizer (a pen alone is none)
+    const int digitizer = GetSystemMetrics(SM_DIGITIZER);
+    return (digitizer & NID_READY) != 0 && (digitizer & (NID_INTEGRATED_TOUCH | NID_EXTERNAL_TOUCH)) != 0;
+}
+
 float SystemWin::getScreenDpi() {
     return HostServices::screenDpi();
 }

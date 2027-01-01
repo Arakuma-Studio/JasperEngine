@@ -6,6 +6,7 @@
 #include "Engine.h"
 #include "Input.h"
 #include "Log.h"
+#include "PlatformConfig.h"
 #include "Scene.h"
 #include "Screen.h"
 #include "System.h"
@@ -404,6 +405,8 @@ void applySettings(const PlayerConfig& game) {
     Engine::setSmoothStartFrames(game.smoothStartFrames);
     if (game.simulateTouchFromMouse) Engine::setCallTouchInMouseEvent(true);
     Input::dragThreshold = game.dragThreshold;
+    // before the window, which asks the X server for them
+    platformConfig().linuxTouch = game.linuxTouch;
     // before the first scene's scripts
     LuaBinding::setSharedScriptModules(game.sharedScriptModules);
     GamepadCursor::setDefaults(game.gamepadCursor);

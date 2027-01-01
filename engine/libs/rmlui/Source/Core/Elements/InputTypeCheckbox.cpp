@@ -1,6 +1,7 @@
 #include "InputTypeCheckbox.h"
 #include "../../../Include/RmlUi/Core/ElementUtilities.h"
 #include "../../../Include/RmlUi/Core/Elements/ElementFormControlInput.h"
+#include "../EventNesting.h"
 
 namespace Rml {
 
@@ -25,6 +26,9 @@ bool InputTypeCheckbox::OnAttributeChange(const ElementAttributes& changed_attri
 	{
 		const bool checked = element->HasAttribute("checked");
 		element->SetPseudoClass("checked", checked);
+		EventNesting nesting(element, "change");
+		if (nesting.IsRefused())
+			return true;
 		element->DispatchEvent(EventId::Change,
 			{
 				{"data-binding-override-value", Variant(checked)},

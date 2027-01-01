@@ -5891,20 +5891,29 @@ bool editor::ProjectShaders::scriptsSetShadowQuality() const {
 }
 
 bool editor::ProjectShaders::buildAsksForHighShadows() const {
+    return (buildShadowQualities() & ((1u << static_cast<int>(ShadowQuality::HIGH)) | (1u << static_cast<int>(ShadowQuality::ULTRA)))) != 0;
+}
+
+uint32_t editor::ProjectShaders::buildShadowQualities() const {
+    uint32_t qualities = 0;
+    const auto add = [&qualities](ShadowQuality quality) { qualities |= 1u << static_cast<int>(quality); };
     if (scriptsSetShadowQuality()) {
         const auto named = [this](const char* level) {
             return scriptsMention((std::string("ShadowQuality.") + level).c_str()) || scriptsMention((std::string("ShadowQuality::") + level).c_str());
         };
-        if (named("HIGH") || named("ULTRA")) return true;
+        for (ShadowQuality lower : {ShadowQuality::NONE, ShadowQuality::LOW, ShadowQuality::MEDIUM, ShadowQuality::AUTO}) add(lower);
+        const bool high = named("HIGH") || named("ULTRA");
         // a level that comes from elsewhere (a settings menu, a saved number) can be any
-        if (!named("NONE") && !named("LOW") && !named("MEDIUM") && !named("AUTO")) return true;
+        if (high || (!named("NONE") && !named("LOW") && !named("MEDIUM") && !named("AUTO"))) {
+            add(ShadowQuality::HIGH);
+            add(ShadowQuality::ULTRA);
+        }
     }
     for (const SceneProject& sceneProject : impl->scenes) {
         if (!sceneProject.inBuild) continue;
-        const ShadowQuality quality = sceneProject.scene ? sceneProject.scene->getShadowQuality() : sceneProject.shadowQuality;
-        if (quality == ShadowQuality::HIGH || quality == ShadowQuality::ULTRA) return true;
+        add(sceneProject.scene ? sceneProject.scene->getShadowQuality() : sceneProject.shadowQuality);
     }
-    return false;
+    return qualities;
 }
 
 bool editor::ProjectShaders::scriptsSetLight2D() const {
@@ -8057,6 +8066,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().settings().setInputDeadzone(ProjectSettings::defaultInputDeadzone);
     simulateTouchFromMouse = false;
     dragThreshold.reset();
+    linuxTouch = LinuxTouch::NotChosen;
     fixedTimestep = ProjectSettings::defaultFixedTimestep;
     maximumDeltaTime = ProjectSettings::defaultMaximumDeltaTime;
     smoothStartFrames = 0;
@@ -8985,6 +8995,9 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
                 // S98 D3: and it ships what its build references (a project.yaml without the key
                 // ships every asset)
                 assetStripping.mode = AssetStrippingMode::ReferencedOnly;
+                // and every finger of a Linux touch screen plays (a project.yaml without the key: the
+                // first one is the mouse)
+                linuxTouch = LinuxTouch::Touches;
                 // and shows the whole canvas on every screen
                 facade().settings().setScalingMode(ProjectSettings::newProjectScalingMode);
             }

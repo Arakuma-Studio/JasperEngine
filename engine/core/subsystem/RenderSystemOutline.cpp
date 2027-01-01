@@ -147,6 +147,25 @@ void RenderSystem::releaseOutlineRenders(Entity entity){
     }
 }
 
+void RenderSystem::unloadOutlineRenders(Entity entity){
+    for (auto& entry : outlineRenders){
+        if ((Entity)(entry.first >> 32) != entity)
+            continue;
+        // the variant that was to take its place is the one the reloaded mesh takes
+        if (entry.second->next){
+            std::unique_ptr<OutlineRender> next = std::move(entry.second->next);
+            next->coveredFrame = entry.second->coveredFrame;
+            next->drawnFrame = entry.second->drawnFrame;
+            releaseOutlineRender(*entry.second);
+            entry.second = std::move(next);
+        }
+        SubmeshExtraPass& extra = entry.second->pass;
+        if (extra.loaded)
+            extra.render.destroy();
+        extra.loaded = false;
+    }
+}
+
 void RenderSystem::releaseAllOutlineRenders(){
     for (auto& entry : outlineRenders)
         releaseOutlineRender(*entry.second);
