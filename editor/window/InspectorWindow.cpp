@@ -340,6 +340,14 @@ void editor::InspectorWindow::markMaterialDirty(unsigned int sceneId, Entity ent
                               project->models().getMaterialFileVersion(sceneId, entity, submeshIndex, relativePath)});
 }
 
+void editor::InspectorWindow::writeLinkedMaterial(uint32_t sceneId, Entity entity, int submesh) {
+    SceneProject* sceneProject = project->getScene(sceneId);
+    const MeshComponent* mesh = sceneProject && sceneProject->scene ? sceneProject->scene->findComponent<MeshComponent>(entity) : nullptr;
+    if (!mesh || submesh < 0 || submesh >= (int)mesh->numSubmeshes || mesh->submeshes[submesh].material.name.empty())
+        return;
+    markMaterialDirty(sceneId, entity, submesh, std::filesystem::path(mesh->submeshes[submesh].material.name).lexically_normal().generic_string());
+}
+
 void editor::InspectorWindow::writeDirtyMaterial(const DirtyMaterialEntry& entry) {
     SceneProject* sp = project->getScene(entry.sceneId);
     if (!sp || !sp->scene) {
@@ -3930,6 +3938,11 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
     instancingSettings.help = "Let this mesh draw in one instanced draw with the opaque meshes of the same mesh, material and shader "
                               "while Project Settings > Graphics > GPU Instancing is on (the image stays the same). Turn off to draw it alone.";
     propertyRow(RowPropertyType::Bool, cpType, "allowGpuInstancing", "Allow GPU Instancing", sceneProject, entities, instancingSettings);
+    if (const std::string limits = RenderSystem::describeForkLimits(sceneProject->scene->getComponent<MeshComponent>(entities[0]),
+                                                                    sceneProject->scene->getDefaultMeshShader()); !limits.empty()){
+        inspectorrow::noteRow();
+        inspectorrow::noteDisabled("%s", limits.c_str());
+    }
     RowSettings onTopSettings;
     onTopSettings.help = "Draw this mesh over the world (a held item, a jump scare close to the lens) while its own faces still hide "
                          "each other. Its shadows and the depth effects see it where it is. For opaque meshes.";
@@ -4098,20 +4111,8 @@ void editor::InspectorWindow::drawMeshComponentFields(ComponentType cpType, Scen
 
         if (materialOpened){
             drawSubmeshMaterialRows(cpType, sceneProject, entities, s, [this, sceneProject, entities, s]() {
-                for (const Entity& entity : entities) {
-                    MeshComponent* mesh = sceneProject->scene->findComponent<MeshComponent>(entity);
-                    if (!mesh || s >= (int)mesh->numSubmeshes) {
-                        continue;
-                    }
-
-                    Material& material = mesh->submeshes[s].material;
-                    if (material.name.empty()) {
-                        continue;
-                    }
-
-                    std::string relativePath = std::filesystem::path(material.name).lexically_normal().generic_string();
-                    markMaterialDirty(sceneProject->id, entity, s, relativePath);
-                }
+                for (const Entity& entity : entities)
+                    writeLinkedMaterial(sceneProject->id, entity, s);
             });
         }
 
@@ -7506,29 +7507,7 @@ void editor::InspectorWindow::show(){
             drawSceneHtmlUi(sceneProject);
             if (sceneSection("Localization")) drawSceneStringTablesRows(project, sceneProject);
 
-            const bool fixedResolutionShown = sceneSection("Fixed Resolution");
-            // R4: a Pixel Perfect Camera on the main camera drives the target instead
-            if (const std::string note = pixelart::fixedResolutionNote(sceneProject); fixedResolutionShown && !note.empty())
-                textfit::wrappedDisabled(note.c_str());
-
-            if (fixedResolutionShown && inspectorrow::beginTable("scene_fixed_resolution_table", getLabelSize("Enabled"))) {
-                drawScenePropertyRow<bool>(sceneProject, "fixed_resolution_enabled", "Enabled", ScenePropertyInputType::Checkbox, -1.0f, 0.0f, 1.0f,
-                    "Renders the main camera at a fixed resolution and upscales it to the view.\n"
-                    "Applies only in play mode and when this scene is the main scene; layer\n"
-                    "scenes stay at native resolution on top. Letterbox/crop still follows the\n"
-                    "project canvas and scaling mode.");
-
-                if (jasperengine::editor::Catalog::getSceneProperty<bool>(sceneProject->scene, "fixed_resolution_enabled")) {
-                    drawScenePropertyRow<int>(sceneProject, "fixed_resolution_width", "Width", ScenePropertyInputType::DragInt, -1.0f, 1.0f, 8192.0f);
-                    drawScenePropertyRow<int>(sceneProject, "fixed_resolution_height", "Height", ScenePropertyInputType::DragInt, -1.0f, 1.0f, 8192.0f);
-                    drawScenePropertyRow<TextureFilter>(sceneProject, "fixed_resolution_filter", "Filter", ScenePropertyInputType::Combo, -1.0f, 0.0f, 1.0f,
-                        "How the low-resolution image is sampled when upscaled:\n"
-                        "- Nearest: crisp pixels (pixel-art look)\n"
-                        "- Linear: smooth interpolation");
-                }
-
-                ImGui::EndTable();
-            }
+            drawSceneFixedResolution(sceneProject);
 
             // The engine's post-processing of the main camera (effects, presets, cost), then the
             // ordered user passes run after the scene color (and SSR) pass: each one a library

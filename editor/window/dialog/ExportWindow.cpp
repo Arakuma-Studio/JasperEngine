@@ -9,6 +9,7 @@
 #include "cook/BuildReportHistory.h"
 #include "command/type/ShaderOverridesCmd.h"
 #include "cook/BuildReport.h"
+#include "device/DeviceDifferences.h"
 #include "window/EditorModal.h"
 #include "player/PlayerModules.h"
 #include "texture/TextureCookReport.h"
@@ -1253,6 +1254,8 @@ bool ExportWindow::drawPlatformSettings(bool& targetNotEmpty) {
         ImGui::Spacing();
     }
 
+    if (!isCustom) drawDifferencesSection();
+
     if (Theme::foldoutHeader("Textures")) {
         drawTextureSection();
         ImGui::Spacing();
@@ -1362,6 +1365,37 @@ bool ExportWindow::drawPlatformSettings(bool& targetNotEmpty) {
     EditorModal::error(problem);
 
     return canExport;
+}
+
+void ExportWindow::drawDifferencesSection() {
+    const DeviceTarget target = deviceTargetOf(shipPlatform());
+    const std::shared_ptr<const DeviceComparison> comparison = latestDeviceDifferences(*m_project, target);
+    const size_t count = comparison->different;
+    if (count == 0) return;
+    const std::string title = "Different on " + deviceTargetLabel(target) + " (" + std::to_string(count) + ")###Differences";
+    if (!Theme::foldoutHeader(title.c_str())) return;
+    UIProbe::item("build_settings.differences");
+    if (ImGui::BeginTable("export_differences", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_BordersInnerH)) {
+        ImGui::TableSetupColumn("Setting");
+        ImGui::TableSetupColumn("This Computer");
+        ImGui::TableSetupColumn(deviceTargetLabel(target).c_str());
+        ImGui::TableHeadersRow();
+        for (const DeviceDifference& row : comparison->rows) {
+            if (!row.isDifferent()) continue;
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(row.label.c_str());
+            ImGui::SetItemTooltip("%s", row.what.c_str());
+            ImGui::TableNextColumn();
+            ImGui::TextUnformatted(row.here.c_str());
+            ImGui::TableNextColumn();
+            if (row.kind == DeviceDifferenceKind::Missing) ImGui::TextColored(Theme::Colors::WarningText, "%s", row.there.c_str());
+            else ImGui::TextUnformatted(row.there.c_str());
+        }
+        ImGui::EndTable();
+    }
+    textfit::wrappedDisabled("Window > General > Device Preview shows them in Play and opens the setting of each.");
+    ImGui::Spacing();
 }
 
 void ExportWindow::drawTextureSection() {
@@ -2203,6 +2237,8 @@ void ExportWindow::drawProgress() {
                     ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.2f, 1.0f), "  %s over its %s budget by %s", budget.category.c_str(),
                                        BuildReport::formatBytes(budget.limitBytes).c_str(), BuildReport::formatBytes(budget.overBytes()).c_str());
                 }
+                if (!report.deviceDifferences.empty())
+                    ImGui::TextDisabled("  %zu settings different on this platform (Build Report > Device)", report.deviceDifferences.size());
                 for (const std::string& category : BuildReport::categoryNames()) {
                     const auto it = report.categories.find(category);
                     if (it == report.categories.end() || it->second == 0) continue;

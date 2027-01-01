@@ -1,7 +1,6 @@
 // (c) Eduardo Doria and contributors
 // SPDX-License-Identifier: MIT
 
-#include "util/CppIdentifier.h"
 #include "GameConfig.h"
 #include <algorithm>
 
@@ -10,6 +9,7 @@
 #include "Project.h"
 #include "render/shadow/ShadowTiers.h"
 #include "terrain/TerrainQuality.h"
+#include "util/CppIdentifier.h"
 #include "util/NativeNeeds.h"
 #include "util/NativePlugins.h"
 #include "voxel/VoxelProjectSettings.h"
@@ -76,8 +76,12 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.resizable = window.resizable;
     game.title = window.title.empty() ? game.name : window.title;
     game.vsync = settings.settings().isVSyncEnabled();
-    game.storageId = toIdentifier(game.name);
+    const Exporter::WebSaveNames webNames = Exporter::webSaveNames(project, settings, false);
+    // a project without a name is saved under the target's, as before
+    game.storageId = project.getName().empty() && project.settings().getWebSaveFolder().empty() ? toIdentifier(game.name) : webNames.id;
+    if (!target.platform || *target.platform == BuildPlatform::Web) game.olderStorageIds = webNames.older;
     game.userDataId = Exporter::desktopDataIdentifier(settings, project.getName());
+    game.saveLocation = settings.settings().getSaveGameSettings().locationName();
     game.canvasWidth = settings.settings().getCanvasWidth();
     game.canvasHeight = settings.settings().getCanvasHeight();
     game.scaling = settings.settings().getScalingMode();
@@ -92,6 +96,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.loadingDelay = loading.delay;
     game.loadingTimeout = loading.timeout;
     game.asyncLoading = loading.asyncLoading;
+    game.shaderLoadingBar = loading.shaderBar;
     game.particleWorldBudget = settings.settings().getParticleWorldBudget();
     game.maxDecals = settings.settings().getMaxDecals();
     const ThreadingProjectSettings& threading = settings.settings().getThreadingSettings();
@@ -108,6 +113,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.vfxReduceFlashing = settings.settings().getVfxReduceFlashing();
     game.gamepadCursor = settings.settings().getGamepadCursorSettings();
     game.simulateTouchFromMouse = settings.settings().isSimulateTouchFromMouse();
+    game.dragThreshold = settings.settings().getDragThreshold();
     game.rawMouseDelta = settings.settings().isRawMouseDelta();
     game.fixedTimestep = settings.settings().getFixedTimestep();
     game.maximumDeltaTime = settings.settings().getMaximumDeltaTime();
@@ -132,6 +138,7 @@ player::PlayerConfig editor::cook::makeGameConfig(Project& project, const GameCo
     game.lightMode = settings.settings().getLightMode();
     game.transitions = settings.settings().getTransitionDefaults();
     for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) game.shadowTiers[platform] = settings.settings().getShadowTier(platform);
+    for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++) game.shadowMemoryMiB[platform] = settings.settings().getShadowMemoryMiB(platform);
     game.device = settings.settings().getDeviceSettings();
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++)
         game.terrainQualityTiers[platform] = static_cast<int>(settings.settings().getTerrainQualityTier(platform));

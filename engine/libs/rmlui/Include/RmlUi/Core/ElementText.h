@@ -158,12 +158,17 @@ public:
 	enum class RasterMode { Bitmap, DistanceField, Stretched };
 	RasterMode GetRasterMode(float& scale) const;
 
+	/// Fork (FX-TEXTHIT): for an item of a flex or grid container within its lines, from the font's ascent to its descent, as
+	/// they were last drawn (its box starts at the baseline). The text of a block is never hit.
+	bool IsPointWithinElement(Vector2f point) override;
+
 protected:
 	void OnRender() override;
 	/// Fork (S16-F6): its lines' boxes with a font size of margin, and its shadows' and effects' reach.
 	bool GetPaintBounds(Rectanglef& out_bounds) override;
 
 	void OnPropertyChange(const PropertyIdSet& properties) override;
+	void OnContextChange() override;
 
 	void GetRML(String& content) override;
 

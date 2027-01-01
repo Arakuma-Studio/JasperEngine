@@ -86,7 +86,7 @@ const std::vector<std::string>& StreamSchema::knownRootKeys(RootKind kind) {
             "addedTo", "childIndex", "parentRegistryEntity", "prefabRootRegistryEntity", "prefabPath"}},
         // the editor state an older project.yaml held (Workspace::adoptLegacyProjectState) and
         // its build settings (AppSettings, build.yaml) are read too
-        {RootKind::Project, {"formatVersion", "android", "apple", "appleUsesPlayerIdentifier", "application", "assetLabels", "assetsDir", "atmosphereQuality", "foliageQuality", "canvasHeight", "canvasWidth", "changedPropertyDefaults", "sharedScriptModules", "cxxStandard", "debug", "device", "dynamicBatching", "excludedFolders", "export", "foliageDistanceScale", "graphics", "htmlUiGlyphAtlasMiB", "htmlUiImageCacheMiB", "htmlUiMsaaSamples", "htmlUiSdfPrimitives", "htmlUiTransformAwareText", "ignoredLayerCollisions", "input", "ios", "layers", "linux", "loading", "luaDir", "macos", "mesh", "mobilePbrTier", "name", "notices", "navigation", "packNativeResources", "palettes", "physics2D", "physics3D", "pixelArt", "playerLogging", "presetManager", "runtimeShaders", "saveFolder", "saveFolderFromName", "savedSearches", "scalingMode", "scenes", "scriptDirs", "shaderCreation", "standalonePrefabs", "startSceneId", "tags", "texture", "textureStrategy", "threading", "titleArt", "versionControl", "versionControlMetadata", "vsync", "web", "windowHeight", "windowIcon", "windowMode", "windowResizable", "windowTitle", "windowWidth", "windows",
+        {RootKind::Project, {"formatVersion", "android", "apple", "appleUsesPlayerIdentifier", "application", "assetLabels", "assetsDir", "atmosphereQuality", "foliageQuality", "canvasHeight", "canvasWidth", "changedPropertyDefaults", "sharedScriptModules", "cxxStandard", "debug", "device", "dynamicBatching", "excludedFolders", "export", "foliageDistanceScale", "graphics", "htmlUiGlyphAtlasMiB", "htmlUiImageCacheMiB", "htmlUiMsaaSamples", "htmlUiSdfPrimitives", "htmlUiTransformAwareText", "ignoredLayerCollisions", "input", "ios", "layers", "linux", "loading", "luaDir", "macos", "mesh", "mobilePbrTier", "name", "notices", "navigation", "packNativeResources", "palettes", "physics2D", "physics3D", "pixelArt", "playerLogging", "presetManager", "runtimeShaders", "saveFolder", "saveFolderFromName", "webSaveFolder", "webSaveFolderBefore", "saveGame", "saveLocation", "compiledGameBuilt", "savedSearches", "scalingMode", "scenes", "scriptDirs", "shaderCreation", "standalonePrefabs", "startSceneId", "tags", "texture", "textureStrategy", "threading", "titleArt", "versionControl", "versionControlMetadata", "vsync", "web", "windowHeight", "windowIcon", "windowMode", "windowResizable", "windowTitle", "windowWidth", "windows",
             "cmakeBuildJobs", "cmakeCCompiler", "cmakeCxxCompiler", "cmakeGenerator", "selectedScene", "tabs", "terrainEditor",
             // upstream's project.yaml blocks (SYNC#4): the editor writes and reads them
             "audio", "physics3DWorld", "playerCrash", "presentation", "shaderGlobals", "uiScale",
@@ -98,6 +98,8 @@ const std::vector<std::string>& StreamSchema::knownRootKeys(RootKind kind) {
             "localization",
             // S95: Project Settings > Time and Input > Simulate Touch From Mouse
             "time", "simulateTouchFromMouse",
+            // Project Settings > Input > Drag Threshold
+            "dragThreshold",
             // Project Settings > Input > Mouse Delta
             "mouseDelta",
             // Project Settings > Voxels (T6 R7)

@@ -16,6 +16,8 @@
 //    gathered vertices (32-bit indices). A run is cut into chunks; a chunk whose members (geometry,
 //    translation, texture) are those of a chunk of the last frame reuses its gathered range.
 //    Geometry above 4096 vertices is drawn from its own buffer and ends the run.
+//    A run of instances is drawn with HTMLUI_PRIM's simple program where none of them is a gradient
+//    or a blurred shadow (planSegments, #1891).
 // 3. The new chunks are written into gather pages not used by this frame's cached ones, each page
 //    uploaded once; then the plan is drawn in the recorded order. Runs never cross a layer, a
 //    composite, a saved layer, a filter, a shader, a stencil write or a blending change.
@@ -50,6 +52,9 @@ namespace {
     constexpr size_t gatherPageBytes = 128 * 1024;   // at least: a page made in a frame holds what the frame gathers
     // a page whose live chunks fill less than this share of it is written again (compaction)
     constexpr float minimumLiveShare = 0.5f;
+    // a stretch of simple instances leaves its run's general program for a draw of its own when it
+    // covers this many target pixels for every draw that adds (#1891): under it the draw costs more
+    constexpr float simpleSegmentPixels = 65536.0f;
     // a coordinate within it of a whole pixel is on the pixel boundary
     constexpr float pixelEpsilon = 1e-3f;
 
@@ -585,8 +590,10 @@ void RmlRenderer::RenderPrimitives(Rml::Span<const Rml::BoxPrimitive> primitives
         command.x = translation.x;
         command.y = translation.y;
         const size_t first = commandPrimitives.size();
-        for (const Rml::BoxPrimitive& primitive : primitives)
+        for (const Rml::BoxPrimitive& primitive : primitives){
             commandPrimitives.push_back(toInstance(primitive, Rml::Vector2f(0.0f, 0.0f)));
+            command.flag |= commandPrimitives.back().needsGeneral() ? 1 : 0;
+        }
         uint64_t hash = hashBytes(0x2545f4914f6cdd1dull, commandPrimitives.data() + first, primitives.size() * sizeof(HtmlUIPrimitive));
         // a gradient's stops in the table are what it draws too (a row is used again by another
         // gradient once released)
@@ -622,8 +629,11 @@ void RmlRenderer::drawPrimitivesNow(const HtmlUIPrimitive* primitives, size_t co
     if (scissor.Width() <= 0 || scissor.Height() <= 0)
         return;
     primitiveScratch.assign(primitives, primitives + count);
-    for (HtmlUIPrimitive& instance : primitiveScratch)
+    bool general = false;
+    for (HtmlUIPrimitive& instance : primitiveScratch){
         translateInstance(instance, translation);
+        general = general || instance.needsGeneral();
+    }
     BufferRender* buffer = nullptr;
     size_t offset = 0;
     if (!appendTransient(primitiveScratch.data(), count * sizeof(HtmlUIPrimitive), false, buffer, offset))
@@ -631,14 +641,43 @@ void RmlRenderer::drawPrimitivesNow(const HtmlUIPrimitive* primitives, size_t co
     applyPassViewport(Rml::Rectanglei::FromSize(Rml::Vector2i(std::max(frame.Width(), 1), std::max(frame.Height(), 1))));
     applyPassScissor(scissor);
     static const std::array<HtmlUITexture*, 4> none{};
-    drawInstances(*buffer, offset, (uint32_t)count, none, transform, currentClipParams(nullptr), getGeometryState(BlendMode::PREMULTIPLIED), scissor,
+    drawInstances(*buffer, offset, (uint32_t)count, general, none, transform, currentClipParams(nullptr), getGeometryState(BlendMode::PREMULTIPLIED), scissor,
                   frame);
 }
 
-bool RmlRenderer::drawInstances(BufferRender& buffer, size_t byteOffset, uint32_t count, const std::array<HtmlUITexture*, 4>& slots,
+void RmlRenderer::bindPrimProgram(PrimProgram& program, BufferRender& buffer, size_t byteOffset, const std::array<HtmlUITexture*, 4>& slots){
+    program.object.replaceVertexBuffer(&primInstanceTemplate, &buffer, byteOffset);
+    for (size_t i = 0; i < slots.size(); i++){
+        if (program.textureSlots[i].first >= 0)
+            program.object.addTexture(program.textureSlots[i], ShaderStageType::FRAGMENT, slots[i] ? slots[i]->render : &placeholderWhite);
+    }
+    // the gradients' stop table (S92 R7): white while no gradient has a row
+    if (program.stopsSlot.first >= 0)
+        program.object.addTexture(program.stopsSlot, ShaderStageType::FRAGMENT, currentStopTable());
+}
+
+RmlRenderer::PrimProgram& RmlRenderer::choosePrimProgram(bool general, const PipelineState& state, BufferRender& buffer, size_t byteOffset,
+                                                         const std::array<HtmlUITexture*, 4>& slots){
+    if (!general && std::find(primReadyStates.begin(), primReadyStates.end(), state) != primReadyStates.end()){
+        bindPrimProgram(primSimple, buffer, byteOffset, slots);
+        return primSimple;
+    }
+    bindPrimProgram(primGeneral, buffer, byteOffset, slots);
+    if (general)
+        return primGeneral;
+    // (a pipeline's warm draw reads the program's bindings)
+    bindPrimProgram(primSimple, buffer, byteOffset, slots);
+    const bool simpleReady = primSimple.object.isStateReady(state);
+    const bool generalReady = primGeneral.object.isStateReady(state);
+    if (!simpleReady || !generalReady)
+        return primGeneral;
+    primReadyStates.push_back(state);
+    return primSimple;
+}
+
+bool RmlRenderer::drawInstances(BufferRender& buffer, size_t byteOffset, uint32_t count, bool general, const std::array<HtmlUITexture*, 4>& slots,
                                 const Rml::Matrix4f& matrix, const ClipParams& clipParams, const PipelineState& state, Rml::Rectanglei scissor,
                                 Rml::Rectanglei frame){
-    primObject.replaceVertexBuffer(&primInstanceTemplate, &buffer, byteOffset);
     // u_fs_htmluiSlots: each slot's kind and MTSDF parameters
     struct SlotParams {
         float kind[4];
@@ -647,8 +686,6 @@ bool RmlRenderer::drawInstances(BufferRender& buffer, size_t byteOffset, uint32_
     std::memset(&slotParams, 0, sizeof(slotParams));
     for (size_t i = 0; i < slots.size(); i++){
         HtmlUITexture* texture = slots[i];
-        if (primTextureSlots[i].first >= 0)
-            primObject.addTexture(primTextureSlots[i], ShaderStageType::FRAGMENT, texture ? texture->render : &placeholderWhite);
         if (!texture)
             continue;
         stats.textureBinds++;
@@ -667,11 +704,9 @@ bool RmlRenderer::drawInstances(BufferRender& buffer, size_t byteOffset, uint32_
             break;
         }
     }
-    // the gradients' stop table (S92 R7): white while no gradient has a row
-    if (primStopsSlot.first >= 0)
-        primObject.addTexture(primStopsSlot, ShaderStageType::FRAGMENT, currentStopTable());
+    PrimProgram& program = choosePrimProgram(general, state, buffer, byteOffset, slots);
     auditStencilDraw(state);
-    if (!primObject.beginDraw(state))
+    if (!program.object.beginDraw(state))
         return false;
     // `matrix` is to the target's clip space, the layer drawn into covers `frame` of it
     HtmlUIPrimParams params;
@@ -693,12 +728,14 @@ bool RmlRenderer::drawInstances(BufferRender& buffer, size_t byteOffset, uint32_
         params.scissor[2] = (float)(scissor.Right() + frame.Left()) / pixel.x;
         params.scissor[3] = (float)(scissor.Bottom() + frame.Top()) / pixel.y;
     }
-    primObject.applyUniformBlock(primParamsSlot, sizeof(HtmlUIPrimParams), &params);
-    primObject.applyUniformBlock(primClipSlot, sizeof(ClipParams), const_cast<ClipParams*>(&clipParams));
-    if (primSlotsSlot >= 0)
-        primObject.applyUniformBlock(primSlotsSlot, sizeof(SlotParams), &slotParams);
-    primObject.draw(0, 6, count);
+    program.object.applyUniformBlock(program.paramsSlot, sizeof(HtmlUIPrimParams), &params);
+    program.object.applyUniformBlock(program.clipSlot, sizeof(ClipParams), const_cast<ClipParams*>(&clipParams));
+    if (program.slotsSlot >= 0)
+        program.object.applyUniformBlock(program.slotsSlot, sizeof(SlotParams), &slotParams);
+    program.object.draw(0, 6, count);
     stats.drawCalls++;
+    if (&program == &primSimple)
+        simplePrimDraws++;
     stats.instancesDrawn += count;
     noteColorWrite();
     return true;
@@ -1009,6 +1046,7 @@ void RmlRenderer::planRuns(){
     batchRuns.clear();
     batchChunks.clear();
     batchMembers.clear();
+    runSegments.clear();
     replayOps.clear();
     pendingChunks.clear();
     nextRunCache.clear();
@@ -1046,6 +1084,8 @@ void RmlRenderer::planRuns(){
     auto flush = [&](){
         if (!run)
             return;
+        if (run->kind == RunKind::INSTANCES)
+            planSegments(*run);
         for (uint32_t c = run->firstChunk; c < run->firstChunk + run->chunkCount; c++){
             BatchChunk& chunk = batchChunks[c];
             uint64_t hash = mix(mix(0x51ed270b27ull, (uint64_t)run->kind), (uint64_t)(uintptr_t)run->texture);
@@ -1128,6 +1168,9 @@ void RmlRenderer::planRuns(){
             bounds = mapRect(map, pixel, localBounds.Left() + translation.x, localBounds.Top() + translation.y,
                              localBounds.Right() + translation.x, localBounds.Bottom() + translation.y);
             free = insideRect(bounds, own);
+            const float width = std::min(bounds.x1, (float)own.Right()) - std::max(bounds.x0, (float)own.Left());
+            const float height = std::min(bounds.y1, (float)own.Bottom()) - std::max(bounds.y0, (float)own.Top());
+            member.pixels = std::max(width, 0.0f) * std::max(height, 0.0f);
         }
 
         // why it does not join the current run (RunBreak), NONE when it does
@@ -1318,6 +1361,7 @@ void RmlRenderer::planRuns(){
             member.generation = (uint64_t)(uint32_t)c.i[2] | ((uint64_t)(uint32_t)c.i[3] << 32);
             member.first = (uint32_t)c.i[0];
             member.count = (uint32_t)c.i[1];
+            member.general = c.flag != 0;
             member.translation = Rml::Vector2f(c.x, c.y);
             add(RunKind::INSTANCES, member, primitiveBounds(member.first, member.count), member.count, 0);
             break;
@@ -1361,6 +1405,31 @@ void RmlRenderer::planRuns(){
         page.liveBytes = 0;
     }
     std::sort(pendingChunks.begin(), pendingChunks.end());
+}
+
+void RmlRenderer::planSegments(BatchRun& run){
+    // the run's stretches of members of one kind, then in place the segments made of them
+    run.firstSegment = (uint32_t)runSegments.size();
+    for (uint32_t m = run.firstMember; m < run.firstMember + run.members; m++){
+        const BatchMember& member = batchMembers[m];
+        if (runSegments.size() == run.firstSegment || runSegments.back().general != member.general)
+            runSegments.push_back({0, member.general, 0.0f});
+        runSegments.back().count += member.count;
+        runSegments.back().pixels += member.pixels;
+    }
+    const size_t stretches = runSegments.size();
+    size_t end = run.firstSegment;
+    for (size_t s = run.firstSegment; s < stretches; s++){
+        RunSegment stretch = runSegments[s];
+        // drawn apart, a stretch between two general ones adds two draws, one at an end of the run one
+        const float added = (float)((s > run.firstSegment ? 1 : 0) + (s + 1 < stretches ? 1 : 0));
+        stretch.general = stretch.general || stretch.pixels < added * simpleSegmentPixels;
+        if (end > run.firstSegment && runSegments[end - 1].general == stretch.general)
+            runSegments[end - 1].count += stretch.count;
+        else
+            runSegments[end++] = stretch;
+    }
+    runSegments.resize(end);
 }
 
 Rml::Rectanglef RmlRenderer::primitiveBounds(uint32_t first, uint32_t count) const{
@@ -1641,8 +1710,26 @@ void RmlRenderer::drawRun(const BatchRun& run){
     uint32_t c = run.firstChunk;
     const uint32_t end = run.firstChunk + run.chunkCount;
     const bool instances = run.kind == RunKind::INSTANCES;
+    // INSTANCES: the run's segment being drawn and what is left of it
+    uint32_t segment = run.firstSegment;
+    uint32_t left = instances ? runSegments[segment].count : 0;
+    // up to count of the run's next instances, of one segment
+    auto take = [&](uint32_t count){
+        if (left == 0)
+            left = runSegments[++segment].count;
+        const uint32_t part = std::min(left, count);
+        left -= part;
+        return part;
+    };
     while (c < end){
         const BatchChunk& first = batchChunks[c];
+        if (first.count == 0 || first.page >= gatherPages.size()){
+            // a chunk without a page: its instances are passed over
+            for (uint32_t done = 0; instances && done < first.vertices;)
+                done += take(first.vertices - done);
+            c++;
+            continue;
+        }
         uint32_t members = first.members;
         uint32_t count = first.count;
         uint32_t next = c + 1;
@@ -1653,16 +1740,18 @@ void RmlRenderer::drawRun(const BatchRun& run){
             next++;
         }
         c = next;
-        if (count == 0 || first.page >= gatherPages.size())
-            continue;
         GatherPage& page = *gatherPages[first.page];
 
         applyPassViewport(full);
         applyPassScissor(scissor);
         if (instances){
-            if (!drawInstances(page.data, (size_t)first.dataFirst * sizeof(HtmlUIPrimitive), count, run.slots, run.transform, clipParams, state, scissor,
-                               frame))
-                return;
+            for (uint32_t done = 0; done < count;){
+                const uint32_t part = take(count - done);
+                if (!drawInstances(page.data, (size_t)(first.dataFirst + done) * sizeof(HtmlUIPrimitive), part, runSegments[segment].general, run.slots,
+                                   run.transform, clipParams, state, scissor, frame))
+                    return;
+                done += part;
+            }
         }else{
             geometryObject.replaceVertexBuffer(&compositeVertexBuffer, &page.data, 0);
             geometryObject.setIndexBuffer(&page.indices, 0);

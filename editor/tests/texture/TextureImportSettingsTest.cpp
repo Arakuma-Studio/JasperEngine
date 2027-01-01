@@ -193,6 +193,11 @@ TEST(TextureImportSettings, CanonicalFormChangesWithEveryField){
     flat.convolution = TextureConvolution::Specular;
     EXPECT_EQ(flat.resolve(TextureFamily::Desktop, project).convolution, TextureConvolution::None);
     EXPECT_EQ(flat.resolve(TextureFamily::Desktop, project).canonical(), reference);
+    // a terrain's map has its own key, so its earlier cooks are made again; every other texture keeps its key
+    ResolvedTextureSettings map = base.resolve(TextureFamily::Desktop, project);
+    EXPECT_EQ(reference.find("clampEdges"), std::string::npos);
+    map.clampEdges = true;
+    EXPECT_NE(map.canonical(), reference);
     for (size_t i = 0; i < edits.size(); i++)
         EXPECT_NE(edits[i].resolve(TextureFamily::Desktop, project).canonical(), reference) << "edit " << i;
     // and the same settings give the same text
@@ -217,6 +222,13 @@ TEST(TextureImportSettings, ProjectSettingsWriteOnlyWhatDiffers){
     TextureProjectSettings decoded;
     decodeTextureProjectSettings(YAML::Load(YAML::Dump(node)), decoded);
     EXPECT_TRUE(decoded == settings);
+    // the web's Low-Memory Fallback: a project without the key keeps it on, one that turns it off says so
+    decodeTextureProjectSettings(YAML::Load("platforms: {web: {memoryBudgetMB: 256}}"), decoded);
+    EXPECT_TRUE(decoded.lowMemoryFallback[2]);
+    TextureProjectSettings fullColour;
+    fullColour.lowMemoryFallback[2] = false;
+    decodeTextureProjectSettings(encodeTextureProjectSettings(fullColour), decoded);
+    EXPECT_FALSE(decoded.lowMemoryFallback[2]);
     // values out of range clamp, nonsense is ignored
     decodeTextureProjectSettings(YAML::Load("platforms: {mobile: {textureQuality: 9}}\ndefaults: {web: {maxSize: 300, quality: ultra}}"), decoded);
     EXPECT_EQ(decoded.textureQuality[1], 3);

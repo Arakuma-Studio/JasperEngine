@@ -25,17 +25,6 @@
 
 using namespace jasperengine;
 
-std::string jasperengine::winWideToUtf8(const wchar_t* text, int length) {
-    if (!text || length <= 0) return {};
-    const int count = WideCharToMultiByte(
-        CP_UTF8, 0, text, length, nullptr, 0, nullptr, nullptr);
-    if (count <= 0) return {};
-    std::string result(static_cast<size_t>(count), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text, length, result.data(), count,
-                        nullptr, nullptr);
-    return result;
-}
-
 SystemWin::SystemWin(WinInputRouter* router) : router(router) {
 }
 
@@ -202,11 +191,16 @@ std::string SystemWin::getAssetPath() {
 
 // An export (the Exporter defines JASPERENGINE_APP_IDENTIFIER) saves per user, as Program Files
 // is not writable: %APPDATA%\<identifier>, with the saves of the game's prebuilt builds
-// (io/UserDataHome.h). Other builds (a prebuilt player, a project run from outside the editor,
-// engine tests) keep the working directory.
+// (io/UserDataHome.h); so does a prebuilt player with Save Location: User Folder. Other builds (a project
+// run from outside the editor, engine tests) keep the working directory.
 std::string SystemWin::getUserDataPath() {
 #ifdef JASPERENGINE_APP_IDENTIFIER
-    static const std::string path = []() {
+    const std::string id = userdata::perUserId(JASPERENGINE_APP_IDENTIFIER);
+#else
+    const std::string id = userdata::perUserId("");
+#endif
+    if (id.empty()) return ".";
+    static const std::string path = [&id]() {
         wchar_t* appData = nullptr;
         size_t appDataLength = 0;
         std::string base;
@@ -217,13 +211,9 @@ std::string SystemWin::getUserDataPath() {
         std::wstring executable(32768, L'\0');
         executable.resize(GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size())));
         executable.resize(executable.find_last_of(L'\\') + 1);     // ("" when it is not known)
-        return userdata::openForGame(JASPERENGINE_APP_IDENTIFIER, base + "\\" + JASPERENGINE_APP_IDENTIFIER,
-                                     winWideToUtf8(executable.c_str(), static_cast<int>(executable.size())));
+        return userdata::openForGame(id, base + "\\" + id, winWideToUtf8(executable.c_str(), static_cast<int>(executable.size())));
     }();
     return path;
-#else
-    return ".";
-#endif
 }
 
 // Engine paths are UTF-8; fopen would read them in the ANSI code page (a user folder named

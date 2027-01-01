@@ -121,7 +121,9 @@ json PlayerConfig::toJson() const {
         out["prefabs"].push_back({{"guid", prefab.guid}, {"name", prefab.name}, {"file", prefab.file}});
     out["window"] = {{"mode", kWindowModes[std::clamp(windowMode, 0, 2)]}, {"width", windowWidth}, {"height", windowHeight},
                      {"resizable", resizable}, {"title", title}, {"vsync", vsync}, {"icon", icon}, {"storageId", storageId}};
+    if (!olderStorageIds.empty()) out["window"]["olderStorageIds"] = olderStorageIds;
     if (!userDataId.empty()) out["userData"] = {{"id", userDataId}};
+    if (!saveLocation.empty()) out["userData"]["location"] = saveLocation;
     out["canvas"] = {{"width", canvasWidth}, {"height", canvasHeight}, {"scaling", nameOf(kScaling, scaling)},
                      {"textureStrategy", nameOf(kTextureStrategy, textureStrategy)}, {"pixelsPerUnit", pixelsPerUnit},
                      {"bitmapTextCacheMiB", bitmapTextCacheMiB}};
@@ -132,6 +134,7 @@ json PlayerConfig::toJson() const {
     if (!uiDefaultFont.empty())
         out["ui"] = {{"defaultFont", uiDefaultFont}};
     out["loading"] = {{"scene", loadingScene}, {"delay", loadingDelay}, {"timeout", loadingTimeout}, {"async", asyncLoading}};
+    if (!shaderLoadingBar) out["loading"]["shaderBar"] = false;
     out["threading"] = {{"workers", threading.workers}, {"reservedFrameWorkers", threading.reservedFrameWorkers},
                         {"ioThreads", threading.ioThreads}, {"webPumpBudgetMs", threading.webPumpBudgetMs}};
     if (particleWorldBudget != 0)
@@ -150,6 +153,8 @@ json PlayerConfig::toJson() const {
     out["input"] = {{"deadzone", inputDeadzone}, {"actions", inputActions}};
     if (simulateTouchFromMouse)
         out["input"]["simulateTouchFromMouse"] = true;
+    if (dragThreshold > 0.0f)
+        out["input"]["dragThreshold"] = dragThreshold;
     if (rawMouseDelta)
         out["input"]["mouseDelta"] = "raw";
     // (only when set: a game at the defaults keeps its file)
@@ -161,6 +166,9 @@ json PlayerConfig::toJson() const {
         out["scripting"] = {{"sharedModules", true}};
     if (!localization.empty()) out["localization"] = localization;
     if (!shaderForkAssetsDir.empty()) out["shaderForkAssetsDir"] = shaderForkAssetsDir;
+    for (const auto& [fork, stage] : engineVertexForks) {
+        if (stage.engine) out["engineVertexForks"][fork] = {{"instancing", stage.instancing}, {"lodFade", stage.lodFade}};
+    }
     if (gamepadCursor != GamepadCursorSettings()){
         out["input"]["gamepadCursor"] = {{"speed", gamepadCursor.speed}, {"accelerationTime", gamepadCursor.accelerationTime},
                                          {"slowOverControls", gamepadCursor.slowOverControls}, {"scrollSpeed", gamepadCursor.scrollSpeed},
@@ -203,6 +211,7 @@ json PlayerConfig::toJson() const {
     json tiers = json::array();
     for (ShadowTier tier : shadowTiers) tiers.push_back(nameOf(kShadowTier, tier));
     out["shadowTiers"] = tiers;
+    if (shadowMemoryMiB != decltype(shadowMemoryMiB){}) out["shadowMemoryMiB"] = shadowMemoryMiB;
     if (highShadowFilters) out["highShadowFilters"] = true;
     out["device"] = json::parse(device.toJson());
     out["terrainQualityTiers"] = terrainQualityTiers;
@@ -321,6 +330,15 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         config.startScene = in.value("startScene", 0u);
         config.localization = in.value("localization", std::string());
         config.shaderForkAssetsDir = in.value("shaderForkAssetsDir", std::string());
+        // (an older game.json names none: its forks draw as they did)
+        if (const auto forks = in.find("engineVertexForks"); forks != in.end() && forks->is_object()) {
+            for (const auto& [fork, features] : forks->items()) {
+                ForkVertexStage& stage = config.engineVertexForks[fork];
+                stage.engine = true;
+                stage.instancing = features.value("instancing", false);
+                stage.lodFade = features.value("lodFade", false);
+            }
+        }
         for (const json& scene : in.value("scenes", json::array())) {
             GameScene item;
             item.id = scene.at("id").get<uint32_t>();
@@ -351,9 +369,12 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.vsync = window->value("vsync", config.vsync);
             config.icon = window->value("icon", "");
             config.storageId = window->value("storageId", config.appId);
+            config.olderStorageIds = window->value("olderStorageIds", std::string());
         }
-        if (const auto userData = in.find("userData"); userData != in.end() && userData->is_object())
+        if (const auto userData = in.find("userData"); userData != in.end() && userData->is_object()){
             config.userDataId = userData->value("id", std::string());
+            config.saveLocation = userData->value("location", std::string());
+        }
         if (const auto canvas = in.find("canvas"); canvas != in.end()) {
             config.canvasWidth = canvas->value("width", config.canvasWidth);
             config.canvasHeight = canvas->value("height", config.canvasHeight);
@@ -371,6 +392,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.loadingDelay = loading->value("delay", config.loadingDelay);
             config.loadingTimeout = loading->value("timeout", config.loadingTimeout);
             config.asyncLoading = loading->value("async", config.asyncLoading);
+            config.shaderLoadingBar = loading->value("shaderBar", config.shaderLoadingBar);
         }
         config.particleWorldBudget = in.value("particleWorldBudget", config.particleWorldBudget);
         config.maxDecals = in.value("maxDecals", config.maxDecals);
@@ -404,6 +426,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.inputDeadzone = input->value("deadzone", config.inputDeadzone);
             config.inputActions = input->value("actions", "");
             config.simulateTouchFromMouse = input->value("simulateTouchFromMouse", false);
+            config.dragThreshold = input->value("dragThreshold", 0.0f);
             config.rawMouseDelta = input->value("mouseDelta", "") == "raw";
             if (const auto cursor = input->find("gamepadCursor"); cursor != input->end() && cursor->is_object()){
                 GamepadCursorSettings& c = config.gamepadCursor;
@@ -500,6 +523,9 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
         if (const auto tiers = in.find("shadowTiers"); tiers != in.end() && tiers->is_array()) {
             for (size_t i = 0; i < config.shadowTiers.size() && i < tiers->size(); i++)
                 valueOf(kShadowTier, (*tiers)[i].get<std::string>(), config.shadowTiers[i]);
+        }
+        if (const auto memory = in.find("shadowMemoryMiB"); memory != in.end() && memory->is_array()) {
+            for (size_t i = 0; i < config.shadowMemoryMiB.size() && i < memory->size(); i++) config.shadowMemoryMiB[i] = (*memory)[i].get<int>();
         }
         config.highShadowFilters = in.value("highShadowFilters", false);
         if (const auto device = in.find("device"); device != in.end()) {

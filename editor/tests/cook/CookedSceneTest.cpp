@@ -976,6 +976,31 @@ namespace {
     }
 }
 
+// A game draws at the render scale its scenes were cooked with. A scene from before format 14 with one
+// under 0.5 cooks the 0.5 it always drew at; a newer one cooks its own; and the defaults, which an
+// exported game's older data may leave out, are the ones they were
+TEST(CookedScene, RenderScalesStayTheOnesTheSceneDrewAt) {
+    EXPECT_FLOAT_EQ(PostProcessingSettings().renderScale, 1.0f);
+    EXPECT_FLOAT_EQ(PostProcessingSettings().dynamicResolutionMinScale, 0.6f);
+
+    DecodedScene source = decodeSceneFile(jasperengine::editor::test::fixture("migrations/scene-v13-render-scale.scene"));
+    ASSERT_TRUE(source.scene && source.scene->scene);
+    DecodedScene loaded;
+    std::string error;
+    ASSERT_TRUE(roundTrip(source.scene->scene, {}, loaded, error)) << error;
+    EXPECT_FLOAT_EQ(loaded.scene->scene->getPostProcessing().renderScale, 0.5f);
+    EXPECT_FLOAT_EQ(loaded.scene->scene->getPostProcessing().dynamicResolutionMinScale, 0.5f);
+
+    PostProcessingSettings small = source.scene->scene->getPostProcessing();
+    small.renderScale = 0.3f;
+    small.dynamicResolutionMinScale = 0.2f;
+    source.scene->scene->setPostProcessing(small);
+    DecodedScene newer;
+    ASSERT_TRUE(roundTrip(source.scene->scene, {}, newer, error)) << error;
+    EXPECT_FLOAT_EQ(newer.scene->scene->getPostProcessing().renderScale, 0.3f);
+    EXPECT_FLOAT_EQ(newer.scene->scene->getPostProcessing().dynamicResolutionMinScale, 0.2f);
+}
+
 // S57: the scene's capsule shadows survive a cook (format 1.1), and S54's LOD cross-fade after
 // them (1.2); a 1.0 record (without either) and a 1.1 record (without the cross-fade) leave what
 // they lack at its defaults
@@ -2082,6 +2107,44 @@ TEST(RuntimeFields, Generated) {
     text << in.rdbuf();
     EXPECT_TRUE(text.str() == emitted) << "engine/core/serialization/RuntimeFields.gen.inc is stale: regenerate it with "
                                           "jasperengine-editor reflect --emit-runtime-fields engine/core/serialization/RuntimeFields.gen.inc";
+}
+
+// the build's note on Clamp to Border: every texture field of a scene's components is looked at, one
+// line a scene names what uses the wrap mode, and a scene without it says nothing
+TEST(TextureBorderCheck, NamesTheGameObjectsThatClampToBorder) {
+    Scene plain, scene;
+    auto add = [](Scene& to, const std::string& name, TextureWrap wrapU, TextureWrap wrapV) {
+        const Entity entity = to.createEntity();
+        to.setEntityName(entity, name);
+        MeshComponent mesh;
+        mesh.numSubmeshes = 2;
+        Texture texture("wall.png");
+        texture.setWrapU(wrapU);
+        texture.setWrapV(wrapV);
+        mesh.submeshes[1].material.emissiveTexture = texture;
+        to.addComponent<MeshComponent>(entity, mesh);
+        return entity;
+    };
+    const std::vector<Entity> none = {add(plain, "Tiled", TextureWrap::REPEAT, TextureWrap::MIRRORED_REPEAT),
+                                      add(plain, "Edge", TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE)};
+    std::vector<Entity> some = {add(scene, "Tiled", TextureWrap::REPEAT, TextureWrap::REPEAT),
+                                add(scene, "Decal", TextureWrap::CLAMP_TO_BORDER, TextureWrap::CLAMP_TO_BORDER),
+                                add(scene, "Beam", TextureWrap::REPEAT, TextureWrap::CLAMP_TO_BORDER)};
+    // a wrap mode without an image draws nothing with it
+    const Entity bare = scene.createEntity();
+    SkyboxComponent sky;
+    sky.texture.setWrapU(TextureWrap::CLAMP_TO_BORDER);
+    scene.addComponent<SkyboxComponent>(bare, sky);
+    some.push_back(bare);
+
+    editor::ModuleScan scan;
+    scan.contents.push_back({"scene Plain", &plain, none});
+    scan.contents.push_back({"scene Main", &scene, some});
+    const std::vector<std::string> lines = editor::cook::clampToBorderUses(scan);
+    ASSERT_EQ(lines.size(), 1u);
+    EXPECT_EQ(lines[0].rfind("scene Main: a texture of Decal, Beam wraps with Clamp to Border", 0), 0u) << lines[0];
+    EXPECT_TRUE(editor::cook::lacksClampToBorder("web") && editor::cook::lacksClampToBorder("android") && editor::cook::lacksClampToBorder("ios"));
+    EXPECT_FALSE(editor::cook::lacksClampToBorder("windows") || editor::cook::lacksClampToBorder("linux") || editor::cook::lacksClampToBorder("macos"));
 }
 
 }  // namespace cooked_scene_test

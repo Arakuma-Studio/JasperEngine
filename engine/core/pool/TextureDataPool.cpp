@@ -17,6 +17,7 @@
 #include "thread/ResourceProgress.h"
 #include "render/SystemRender.h"
 #include "io/AssetIOService.h"
+#include "jobs/JobSystem.h"
 #include "jobs/detail/JobCore.h"
 #include "pool/TexturePool.h"
 #include "render/SystemRender.h"
@@ -104,6 +105,20 @@ namespace {
         return textureDecodeHookFn;
     }
 #endif
+
+    // tests: JASPER_TEXTURE_LOAD_DELAY_MS holds every async texture decode that long, a load's and the one
+    // a reload or a cook's swap makes, so a screenshot or a readiness check meets a texture still loading
+    void holdDecodeForTests([[maybe_unused]] const std::string& path){
+        static const int delayMs = [](){
+            const char* value = std::getenv("JASPER_TEXTURE_LOAD_DELAY_MS");
+            return value ? std::max(0, std::atoi(value)) : 0;
+        }();
+        if (delayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        if (const std::function<void(const std::string&)> hook = textureDecodeHook())
+            hook(path);
+#endif
+    }
 
     int poolTextureQuality = 0;
     uint64_t poolMemoryBudget = 0;
@@ -303,6 +318,30 @@ void TextureDataPool::replace(const std::string& id, std::shared_ptr<std::array<
     if (!data){
         return;
     }
+    std::shared_ptr<std::array<TextureData,6>> previous;    // (freed without the locks)
+    // one step for a load on another thread: it takes the finished old pixels before, or meets the new
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    previous = replaceEntry(id, std::move(data));
+    // The loads still running read the file before the change. The first one has nobody to take it
+    // now, and a progressive or budget load would put the old image back. A generator's job reads
+    // no file (dropUnclaimed)
+    auto pending = pendingBuilds.find(id);
+    if (pending != pendingBuilds.end() && !pending->second.generated){
+        stopFileLoad(id, std::move(pending->second));
+        pendingBuilds.erase(pending);
+    }
+    auto background = backgroundBuilds.find(id);
+    if (background != backgroundBuilds.end()){
+        stopFileLoad(id, std::move(background->second));
+        backgroundBuilds.erase(background);
+        // the budget plans its drop again, for the new image
+        poolBudgetDirty = true;
+    }
+    basisJobs.erase(std::remove_if(basisJobs.begin(), basisJobs.end(),
+                                   [&id](const std::shared_ptr<BasisJob>& job){ return job->id == id; }), basisJobs.end());
+}
+
+std::shared_ptr<std::array<TextureData,6>> TextureDataPool::replaceEntry(const std::string& id, std::shared_ptr<std::array<TextureData,6>> data){
     {
         std::lock_guard<std::mutex> lock(entriesMutex());
         getMap()[id].swap(data);
@@ -310,6 +349,16 @@ void TextureDataPool::replace(const std::string& id, std::shared_ptr<std::array<
     }
     replaceEpoch.fetch_add(1, std::memory_order_acq_rel);
     TexturePool::noteReady();
+    return data;
+}
+
+void TextureDataPool::stopFileLoad(const std::string& id, PendingTexture&& pending){
+    // the queued reads go (their decodes with them); a decode running ends, and the job
+    // joining the faces with it. Not the join itself: a decode it would drop keeps its pixels
+    pending.cancel.cancel();
+    if (pending.buildId != 0)
+        ResourceProgress::failBuild(pending.buildId);
+    stoppedBuilds.emplace_back(id, std::move(pending));
 }
 
 uint32_t TextureDataPool::generation(const std::string& id){
@@ -354,6 +403,9 @@ std::vector<std::string> TextureDataPool::findIdsUsingFile(const std::string& sy
 }
 
 std::array<TextureData,6> TextureDataPool::decode(const std::string& id, const TextureSource& source){
+    // (a caller on the main thread waits for it: not an async decode)
+    if (jobs::isWorker())
+        holdDecodeForTests(source.paths[0]);
     return loadTextureInternal(id, source.paths, source.numFaces, source.fixAlphaBorder, false,
                                findCooked(source.paths, source.numFaces));
 }
@@ -654,17 +706,24 @@ void TextureDataPool::prepareLevels(std::array<TextureData,6>& data, size_t numF
     // import settings that keep the pixels readable (Read/Write, a CPU slot): flagged as a cook of
     // them is (TextureCooker), so the editor's Play and a game agree on what Lua may read and write
     bool cpuReadable = false;
+    bool asInFile = false;
     {
         std::lock_guard<std::mutex> lock(poolProviderMutex);
         TextureProcessing configured;
         if (poolProcessingProvider && poolProcessingProvider(TextureData::parseSvgScalePath(path), configured)){
             configured.alphaIsTransparency = configured.alphaIsTransparency || fixAlphaBorder;
             configured.cube = numFaces == 6;
-            processing = configured;
             cpuReadable = configured.keepSourceChannels;
+            // no size limit: the file's own size, depth and channels (a terrain map being painted, whose
+            // pixels go back to the file)
+            asInFile = configured.maxSize == 0;
+            configured.keepSourceChannels = configured.keepSourceChannels || asInFile;
+            processing = configured;
         }
     }
-    if (Engine::getTextureStrategy() == TextureStrategy::FIT)
+    if (asInFile)
+        processing.strategy = TextureSizeStrategy::None;
+    else if (Engine::getTextureStrategy() == TextureStrategy::FIT)
         processing.strategy = TextureSizeStrategy::Fit;
     else if (Engine::getTextureStrategy() == TextureStrategy::RESIZE)
         processing.strategy = TextureSizeStrategy::Resize;
@@ -1071,17 +1130,7 @@ TextureDataPool::PendingTexture TextureDataPool::startAsyncLoad(const std::strin
                     ResourceProgress::failBuild(buildId);
                     throw std::runtime_error("Shutdown requested");
                 }
-                // tests: JASPER_TEXTURE_LOAD_DELAY_MS holds every async texture decode that long,
-                // so a screenshot or a readiness check meets a texture still loading
-                static const int delayMs = [](){
-                    const char* value = std::getenv("JASPER_TEXTURE_LOAD_DELAY_MS");
-                    return value ? std::max(0, std::atoi(value)) : 0;
-                }();
-                if (delayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
-#ifdef JASPERENGINE_TEST_RECEIPTS
-                if (const std::function<void(const std::string&)> hook = textureDecodeHook())
-                    hook(path);
-#endif
+                holdDecodeForTests(path);
                 if (isCooked) {
                     result.cooked = true;
                     CookedPiece piece;
@@ -1608,7 +1657,7 @@ void TextureDataPool::adopt(const std::string& id, LoadResult& result, bool repl
         pooled = getMap().count(id) > 0;
     }
     if (replacing || pooled){
-        replace(id, shared);
+        replaceEntry(id, shared);
         TexturePool::invalidate(id);
         noteLoadReplacedImage();
     }else{
@@ -1948,14 +1997,10 @@ size_t TextureDataPool::cancelUnaskedLoads() {
                 it = pendingBuilds.erase(it);
                 continue;
             }
+            stoppedBuilds.emplace_back(it->first, std::move(pending));
         }else{
-            // the queued reads go (their decodes with them); a decode running ends, and the job
-            // joining the faces with it. Not the join itself: a decode it would drop keeps its pixels
-            pending.cancel.cancel();
-            if (pending.buildId != 0)
-                ResourceProgress::failBuild(pending.buildId);
+            stopFileLoad(it->first, std::move(pending));
         }
-        stoppedBuilds.emplace_back(it->first, std::move(pending));
         it = pendingBuilds.erase(it);
     }
     // a first load's main-thread transcode nobody waits for any more (a replacing one belongs to the

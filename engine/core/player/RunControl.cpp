@@ -56,6 +56,7 @@ namespace {
         uint64_t counted = 0;
         uint64_t drawn = 0;
         std::chrono::steady_clock::time_point started = RunClock::now();
+        std::chrono::steady_clock::time_point frameCountLogged = RunClock::now();
         bool quit = false;
         int quitCode = EXIT_OK;
         bool screenshotWritten = false;
@@ -91,6 +92,9 @@ namespace {
     }
 
     constexpr double CAPTURE_WAIT_SECONDS = 120.0;
+
+    // how often a --quit-after run logs its frame count (run_build reads the line)
+    constexpr double FRAME_COUNT_LOG_SECONDS = 10.0;
 
     bool (*gpuCreationIdleProbe)() = nullptr;
 
@@ -242,6 +246,7 @@ void RunControl::reset() {
     s.counted = 0;
     s.drawn = 0;
     s.started = RunClock::now();
+    s.frameCountLogged = s.started;
     s.quit = false;
     s.quitCode = EXIT_OK;
     s.screenshotWritten = false;
@@ -322,6 +327,12 @@ void RunControl::beginAudioCapture() {
 
 bool RunControl::isHeadless() {
     return state().options.headless;
+}
+
+bool RunControl::isHeldUnseen() {
+    const State& s = state();
+    // --screenshot-at shows the loading itself, at the pace a player sees it
+    return s.options.headless && (s.heldUntilReady || s.captureHeldGame) && !timedShotPending();
 }
 
 bool RunControl::isActive() {
@@ -497,6 +508,11 @@ void RunControl::frameDrawn(bool readySignalled, const FrameReader& reader) {
     if (s.options.quitAfter > 0 && s.counted >= s.options.quitAfter && !s.quit) {
         Log::print("Quit after %llu frames (game time %.9f s)", (unsigned long long)s.counted, Engine::getGameTime());
         requestQuit(EXIT_OK);
+    } else if (s.options.quitAfter > 0 && !s.quit &&
+               std::chrono::duration<double>(RunClock::now() - s.frameCountLogged).count() >= FRAME_COUNT_LOG_SECONDS) {
+        // a run on a slow machine (software rendering) else looks like one that hangs
+        s.frameCountLogged = RunClock::now();
+        Log::print("Drawn %llu of %llu frames", (unsigned long long)s.counted, (unsigned long long)s.options.quitAfter);
     }
 }
 

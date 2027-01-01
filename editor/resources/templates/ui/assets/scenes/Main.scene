@@ -1,6 +1,6 @@
-formatVersion: 13
-guid: 6df4ef7a71020b71f1caa555beaedf51
-id: 1613941082
+formatVersion: 14
+guid: 0578a0c567c7f534e42bda751922f52f
+id: 3774140960
 name: Main
 scene:
   backgroundColor: [0.525, 0.525, 0.525, 1]
@@ -62,6 +62,8 @@ shaderKeys:
   - type: htmluipost
     properties: 128
   - type: htmluiprim
+  - type: htmluiprim
+    properties: 1
 entities:
   - type: Entity
     entity: 1001

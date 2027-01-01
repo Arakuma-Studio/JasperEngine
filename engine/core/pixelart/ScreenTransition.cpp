@@ -457,10 +457,12 @@ namespace jasperengine::pixelart {
                 return grid;
             }
             Scene* main = Engine::getMainScene();
-            if (main && main->isFixedResolutionEnabled() && main->getFixedResolutionWidth() > 0 && main->getFixedResolutionHeight() > 0){
+            unsigned int fixedWidth = 0, fixedHeight = 0;
+            TextureFilter fixedFilter = TextureFilter::NEAREST;
+            if (main && main->resolveFixedResolution(fixedWidth, fixedHeight, fixedFilter)){
                 const Rect view = Engine::getViewRect();
-                grid.artWidth = (float)main->getFixedResolutionWidth();
-                grid.artHeight = (float)main->getFixedResolutionHeight();
+                grid.artWidth = (float)fixedWidth;
+                grid.artHeight = (float)fixedHeight;
                 grid.scale = std::max(view.getWidth() / grid.artWidth, 1e-3f);
                 grid.originX = view.getX();
                 grid.originY = h - (view.getY() + view.getHeight());

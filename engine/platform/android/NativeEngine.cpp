@@ -696,7 +696,7 @@ void NativeEngine::updateDeviceSignals(){
     }
     if (mJniData.platformAudioFocus) {
         const int focus = env->GetStaticIntField(mJniData.platformClsRef, mJniData.platformAudioFocus);
-        jasperengine::AudioSystem::setFocus((jasperengine::AudioFocus)std::clamp(focus, 0, (int)jasperengine::AudioFocus::Lost));
+        jasperengine::AudioSystem::setFocus((jasperengine::AudioFocus)std::clamp(focus, 0, (int)jasperengine::AudioFocus::Refused));
     }
 }
 
@@ -1174,6 +1174,9 @@ bool NativeEngine::initSurface() {
     EGLint stencilSize = 0;
     eglGetConfigAttrib(mEglDisplay, mEglConfig, EGL_STENCIL_SIZE, &stencilSize);
     jasperengine::SystemRender::setSwapchainStencil(stencilSize > 0);
+    EGLint depthSize = 0;
+    if (eglGetConfigAttrib(mEglDisplay, mEglConfig, EGL_DEPTH_SIZE, &depthSize))
+        jasperengine::SystemRender::setSwapchainDepthBits(depthSize);
 
     // create EGL surface
     mEglSurface = eglCreateWindowSurface(mEglDisplay, mEglConfig, mApp->window, NULL);

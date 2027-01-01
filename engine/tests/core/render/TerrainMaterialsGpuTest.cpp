@@ -8,12 +8,15 @@
 
 #include "TerrainGpuFixture.h"
 #include "TestPaths.h"
+#include "BackgroundSlots.h"
+#include "support/JobsTestUtil.h"
 
 #include "SceneSettings.h"
 #include "LogCapture.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "pool/ShaderPool.h"
+#include "profiler/GpuMemory.h"
 #include "terrain/TerrainLayers.h"
 #include "terrain/TerrainMacroNormal.h"
 #include "terrain/TerrainMaterialCost.h"
@@ -121,6 +124,46 @@ namespace {
         int maxFetches(){
             const std::vector<int> counts = readCounts(terraincore::TerrainDebugView::FETCH_COST);
             return *std::max_element(counts.begin(), counts.end());
+        }
+
+        // Switches the macro normal on with its bake left in the Background queue: `slot` holds it there
+        // until release(). The bake before it has the variant and the maps loaded, so nothing else waits
+        void startHeldMacroNormal(std::unique_ptr<OnlyBackgroundSlot>& slot){
+            makeTerrain(20.0f, rollingHills);
+            // (a terrain without a layer draws its base material alone, with no macro normal)
+            addPbrLayer(0, "grass", 180, 180, 180);
+            setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+            frameWidth = 64;
+            frameHeight = 36;
+            Scene* current = &scene;
+            const Entity entity = terrain->getEntity();
+            const auto baked = [current, entity](){
+                return current->getSystem<RenderSystem>()->isTerrainMacroNormalReady(entity);
+            };
+            terrain->setMacroNormal(true);
+            ASSERT_TRUE(render(0));
+            ASSERT_TRUE(GpuEnvironment::runFrames(baked, 600));
+            terrain->setMacroNormal(false);
+            ASSERT_TRUE(render());
+            ASSERT_FALSE(baked());
+
+            const auto queued = [](){
+                return jobs::system().stats().lanes[static_cast<size_t>(jobs::Lane::Background)].queued;
+            };
+            slot = std::make_unique<OnlyBackgroundSlot>(testsupport::hangGuardSeconds());
+            ASSERT_TRUE(slot->held());
+            ASSERT_EQ(queued(), 0u);
+            terrain->setMacroNormal(true);
+            ASSERT_TRUE(render());
+            ASSERT_EQ(queued(), 1u) << "the bake waits for the slot";
+            ASSERT_FALSE(baked());
+        }
+
+        // The held bake runs, and has ended
+        static void runHeldJob(OnlyBackgroundSlot& slot){
+            slot.release();
+            testsupport::SingleBackgroundSlot background;
+            ASSERT_TRUE(background.drain());
         }
 
         void setTier(terraincore::TerrainQuality tier){
@@ -634,6 +677,32 @@ TEST_F(TerrainMaterialsGpu, MacroNormal){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// a bake still queued (or running) when its map goes holds what it reads and writes: the map's end
+// waits for nothing, and the late result is dropped. ASan reports the job's freed work without that
+TEST_F(TerrainMaterialsGpu, MacroNormalSwitchedOffBeforeItsBakeRuns){
+    JASPER_REQUIRE_GPU();
+    std::unique_ptr<OnlyBackgroundSlot> slot;
+    ASSERT_NO_FATAL_FAILURE(startHeldMacroNormal(slot));
+    terrain->setMacroNormal(false);
+    ASSERT_TRUE(render());
+    ASSERT_NO_FATAL_FAILURE(runHeldJob(*slot));
+    GpuEnvironment::drawFrames(2);
+    EXPECT_FALSE(scene.getSystem<RenderSystem>()->isTerrainMacroNormalReady(terrain->getEntity())) << "the dropped bake landed";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(TerrainMaterialsGpu, TerrainAndSceneGoBeforeTheMacroNormalBakeRuns){
+    JASPER_REQUIRE_GPU();
+    std::unique_ptr<OnlyBackgroundSlot> slot;
+    ASSERT_NO_FATAL_FAILURE(startHeldMacroNormal(slot));
+    terrain.reset();
+    GpuEnvironment::drawFrames(2);
+    Engine::removeScene(&scene);
+    scene.destroy();
+    ASSERT_NO_FATAL_FAILURE(runHeldJob(*slot));
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // AC19: 12 flat layers each draw their colour; an opaque map draws layers 10-12 at 0
 // A layer with a Tint and no map draws its Tint, as it does beside a layer that has maps: the terrain
 // had no detail array then, so no blend map weighted anything and it drew its base material alone
@@ -663,6 +732,51 @@ TEST_F(TerrainMaterialsGpu, TintOnlyLayersDraw){
     const int r = frame[center], g = frame[center + 1], b = frame[center + 2];
     EXPECT_GT(g, r + 60) << "the terrain drew (" << r << ", " << g << ", " << b << "), not the green Tint";
     EXPECT_GT(g, b + 60) << "the terrain drew (" << r << ", " << g << ", " << b << "), not the green Tint";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// a game that loads and removes terrains as it goes keeps nothing of the removed ones
+TEST_F(TerrainMaterialsGpu, RemovedTerrainsLeaveNoMacroNormal){
+    JASPER_REQUIRE_GPU();
+    frameWidth = 64;
+    frameHeight = 36;
+    Scene* current = &scene;
+    const auto baked = [current](Entity entity){
+        return current->getSystem<RenderSystem>()->isTerrainMacroNormalReady(entity);
+    };
+#if JASPERENGINE_PROFILER
+    const auto textures = [](){
+        int count = 0;
+        for (const gpumem::Allocation& allocation : gpumem::report(true, false).allocations)
+            count += allocation.label.rfind("terrain|macronormal|", 0) == 0 ? 1 : 0;
+        return count;
+    };
+    const int before = textures();
+#endif
+    std::vector<Entity> removed;
+    for (int i = 0; i < 4; i++){
+        SCOPED_TRACE("terrain " + std::to_string(i));
+        makeTerrain(20.0f, rollingHills);
+        // (a terrain without a layer draws its base material alone, with no macro normal)
+        addPbrLayer(0, "grass", 180, 180, 180);
+        setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+        terrain->setMacroNormal(true);
+        const Entity entity = terrain->getEntity();
+        ASSERT_TRUE(render(0));
+        ASSERT_TRUE(GpuEnvironment::runFrames([baked, entity](){ return baked(entity); }, 600));
+        ASSERT_TRUE(render());
+#if JASPERENGINE_PROFILER
+        EXPECT_EQ(textures(), before + 1) << "the terrain drawn has one";
+#endif
+        terrain.reset();
+        ASSERT_FALSE(scene.isEntityCreated(entity));
+        removed.push_back(entity);
+        GpuEnvironment::drawFrames(2);
+    }
+    EXPECT_EQ(std::count_if(removed.begin(), removed.end(), baked), 0) << "removed terrains with a map still held";
+#if JASPERENGINE_PROFILER
+    EXPECT_EQ(textures(), before) << "the textures of removed terrains";
+#endif
     EXPECT_NO_ENGINE_ERRORS();
 }
 

@@ -275,9 +275,16 @@ HtmlUIInputState& UIDocumentSystem::getInputState(){
     return *inputState;
 }
 
+void UIDocumentSystem::inputClear(){
+    if (inputState)
+        *inputState = HtmlUIInputState();
+}
+
 bool UIDocumentSystem::eventOnPointerDown(int pointer, int button, float x, float y, int mods, bool touch, bool world){
     // what the event handlers destroy goes when the dispatch is over
     StructuralDeferScope deferScope(*scene);
+    // the context of the whole dispatch: a listener may destroy the scene, and RmlUi's side of it stays until the next update
+    HtmlUIContext* screen = getContext();
     if (isWorldPointerCaptured(pointer, button, touch)) return dispatchWorldPointer(pointer, button, x, y, mods, PointerPhase::DOWN, touch);
     HtmlUIInputState& state = getInputState();
     bool consumed = false;
@@ -288,16 +295,20 @@ bool UIDocumentSystem::eventOnPointerDown(int pointer, int button, float x, floa
         const int rmlMods = RmlKeyMap::toRmlModifiers(mods);
 
         if (touch){
+            float slop = Engine::getTouchDragDistance(), unused = 0.0f;
+            toContext(slop, unused);
+            getContext()->setTouchSlop(slop);
             // each finger its own pointer: over content (or its press) it is the documents'
-            consumed = getContext()->processTouchStart(pointer, Rml::Vector2f(cx, cy), rmlMods);
+            consumed = screen->processTouchStart(pointer, Rml::Vector2f(cx, cy), rmlMods);
             if (consumed) state.capturedTouches.insert(pointer);
             else state.capturedTouches.erase(pointer);
         }else{
             const int rmlButton = toRmlButton(button);
             if (rmlButton >= 0){
-                getContext()->processMouseMove(Rml::Vector2f(cx, cy), rmlMods);
-                getContext()->processMouseButtonDown(rmlButton, rmlMods);
-                consumed = getContext()->isPointerOverContent();
+                screen->processMouseMove(Rml::Vector2f(cx, cy), rmlMods);
+                if (getContext() == screen)
+                    screen->processMouseButtonDown(rmlButton, rmlMods);
+                consumed = screen->isPointerOverContent();
                 if (consumed) state.capturedButtons.insert(button);
                 else state.capturedButtons.erase(button);
             }
@@ -306,7 +317,7 @@ bool UIDocumentSystem::eventOnPointerDown(int pointer, int button, float x, floa
 
     // a press on a text field (re)opens the virtual keyboard at the next update
     if (consumed && hasFocusedTextInput())
-        getContext()->getTextInputHandler().requestKeyboard();
+        screen->getTextInputHandler().requestKeyboard();
 
     // p1-rtt: texture-mode documents get the event here when the screen documents did not take it
     if (consumed) textureFocusScreen(); else if (world) consumed = dispatchWorldPointer(pointer, button, x, y, mods, PointerPhase::DOWN, touch);
@@ -316,6 +327,8 @@ bool UIDocumentSystem::eventOnPointerDown(int pointer, int button, float x, floa
 bool UIDocumentSystem::eventOnPointerUp(int pointer, int button, float x, float y, int mods, bool touch, bool world){
     // what the event handlers destroy goes when the dispatch is over
     StructuralDeferScope deferScope(*scene);
+    // the context of the whole dispatch: a listener may destroy the scene, and RmlUi's side of it stays until the next update
+    HtmlUIContext* screen = getContext();
     if (isWorldPointerCaptured(pointer, button, touch)) return dispatchWorldPointer(pointer, button, x, y, mods, PointerPhase::UP, touch);
     HtmlUIInputState& state = getInputState();
     std::set<int>& captures = touch ? state.capturedTouches : state.capturedButtons;
@@ -327,19 +340,20 @@ bool UIDocumentSystem::eventOnPointerUp(int pointer, int button, float x, float 
     bool consumed = captured;
 
     // a release after a consumed press always reaches the context, so nothing stays active
-    if (getContext() && (captured || hasVisibleDocument())){
+    if (screen && (captured || hasVisibleDocument())){
         float cx = x, cy = y;
         toContext(cx, cy);
         const int rmlMods = RmlKeyMap::toRmlModifiers(mods);
 
         if (touch){
-            if (getContext()->hasTouch(pointer))
-                getContext()->processTouchEnd(pointer, Rml::Vector2f(cx, cy), rmlMods);
+            if (screen->hasTouch(pointer))
+                screen->processTouchEnd(pointer, Rml::Vector2f(cx, cy), rmlMods);
         }else{
             const int rmlButton = toRmlButton(button);
             if (rmlButton >= 0){
-                getContext()->processMouseMove(Rml::Vector2f(cx, cy), rmlMods);
-                getContext()->processMouseButtonUp(rmlButton, rmlMods);
+                screen->processMouseMove(Rml::Vector2f(cx, cy), rmlMods);
+                if (getContext() == screen)
+                    screen->processMouseButtonUp(rmlButton, rmlMods);
             }
         }
     }
@@ -351,6 +365,8 @@ bool UIDocumentSystem::eventOnPointerUp(int pointer, int button, float x, float 
 bool UIDocumentSystem::eventOnPointerMove(int pointer, float x, float y, int mods, bool touch, bool world){
     // what the event handlers destroy goes when the dispatch is over
     StructuralDeferScope deferScope(*scene);
+    // the context of the whole dispatch: a listener may destroy the scene, and RmlUi's side of it stays until the next update
+    HtmlUIContext* screen = getContext();
     if (isWorldPointerCaptured(pointer, -1, touch)) return dispatchWorldPointer(pointer, -1, x, y, mods, PointerPhase::MOVE, touch);
     HtmlUIInputState& state = getInputState();
     // the moves of a pointer a document captured at its press are the documents' until its
@@ -366,12 +382,12 @@ bool UIDocumentSystem::eventOnPointerMove(int pointer, float x, float y, int mod
             // fingers that started outside the documents do not hover; the others hover (an
             // element that reacts to a finger sliding onto it sees it) but a finger the game got
             // at its press stays the game's
-            if (getContext()->hasTouch(pointer))
-                getContext()->processTouchMove(pointer, Rml::Vector2f(cx, cy), rmlMods);
+            if (screen->hasTouch(pointer))
+                screen->processTouchMove(pointer, Rml::Vector2f(cx, cy), rmlMods);
         }else{
             // hover over content takes a free mouse; a button held since a press the documents
             // did not take keeps its drag with whoever got that press
-            const bool overContent = getContext()->processMouseMove(Rml::Vector2f(cx, cy), rmlMods);
+            const bool overContent = screen->processMouseMove(Rml::Vector2f(cx, cy), rmlMods);
             if (overContent && !anyMouseButtonDown())
                 consumed = true;
         }
@@ -428,12 +444,14 @@ void UIDocumentSystem::cancelAllPointers(){
 bool UIDocumentSystem::eventOnWheel(float dx, float dy, int mods){
     // what the event handlers destroy goes when the dispatch is over
     StructuralDeferScope deferScope(*scene);
+    // the context of the whole dispatch: a listener may destroy the scene, and RmlUi's side of it stays until the next update
+    HtmlUIContext* screen = getContext();
     if (!hasVisibleDocument())
         return dispatchWorldWheel(dx, dy, mods);
 
     // false: an element scrolled or stopped the event
-    const bool notScrolled = getContext()->processMouseWheel(Rml::Vector2f(dx, dy), RmlKeyMap::toRmlModifiers(mods));
-    return !notScrolled || getContext()->isPointerOverContent() || dispatchWorldWheel(dx, dy, mods);
+    const bool notScrolled = screen->processMouseWheel(Rml::Vector2f(dx, dy), RmlKeyMap::toRmlModifiers(mods));
+    return !notScrolled || screen->isPointerOverContent() || dispatchWorldWheel(dx, dy, mods);
 }
 
 void UIDocumentSystem::eventOnMouseLeave(){
@@ -482,11 +500,13 @@ bool UIDocumentSystem::eventOnKeyDown(int key, bool repeat, int mods){
             }
         }
 
+        // (read before the dispatch: a listener of the key may destroy the focused element)
+        const bool textControl = inputIsTextControl(focus, true);
         // false: propagation was stopped (a text field handling the key) or the default prevented
         const RmlKeyMap::Dispatch dispatch(key);
         const bool propagated = rmlContext->ProcessKeyDown(dispatch.rmlKey(), RmlKeyMap::toRmlModifiers(mods));
 
-        if (inputIsTextControl(focus, true)){
+        if (textControl){
             // a text field takes every key but Escape and the function keys. RmlUi's text
             // widget stops the propagation of every key it sees, so that cannot tell here
             consumed = key != D_KEY_ESCAPE && !(key >= D_KEY_F1 && key <= D_KEY_F25);
@@ -643,14 +663,18 @@ bool UIDocumentSystem::eventOnGamepadKeyDown(int gamepad, GamepadUIKey key, bool
         focus->SetPseudoClass("active", true);
 
     bool prevented = false;
+    const bool focused = focus != nullptr;
+    const Rml::ObserverPtr<Rml::Element> alive = focused ? focus->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
     const bool propagated = dispatchGamepadKey(target, Rml::EventId::Keydown, rmlKey, gamepad, key, repeat, &prevented);
-    if (press && prevented)
+    // null from here on when a listener of the key destroyed it (then the key is handled)
+    focus = alive.get();
+    if (press && prevented && focus)
         focus->SetPseudoClass("active", false);
 
     bool consumed = false;
-    if (focus){
-        // a listener stopped or prevented it, a control used it, or a listener moved the focus
-        const bool handled = !propagated || prevented || rmlContext->GetFocusElement() != focus;
+    if (focused){
+        // a listener stopped or prevented it, a control used it, or a listener moved or removed the focus
+        const bool handled = !focus || !propagated || prevented || rmlContext->GetFocusElement() != focus;
         consumed = handled;
 
         if (isGamepadDirection(key)){
@@ -666,7 +690,7 @@ bool UIDocumentSystem::eventOnGamepadKeyDown(int gamepad, GamepadUIKey key, bool
         }else if (key == GamepadUIKey::A){
             consumed = true;
             // a text field: the virtual keyboard (Android, iOS, Web), as a tap on it
-            if (!prevented && inputIsTextControl(focus, false))
+            if (focus && !prevented && inputIsTextControl(focus, false))
                 keys->getTextInputHandler().requestKeyboard();
         }else if (key == GamepadUIKey::B){
             // an open select closes, as on Escape in a browser
@@ -684,10 +708,12 @@ bool UIDocumentSystem::eventOnGamepadKeyDown(int gamepad, GamepadUIKey key, bool
                 break;
             }
         }
+        // (the move of the focus above sends events too)
+        focus = alive.get();
         HtmlUIInputState::GamepadKey held{gamepad, key, rmlKey, consumed, Rml::ObserverPtr<Rml::Element>(), Rml::ObserverPtr<Rml::Element>()};
         if (focus)
             held.focus = focus->GetObserverPtr();
-        if (press && !prevented)
+        if (press && !prevented && focus)
             held.active = focus->GetObserverPtr();
         state.gamepadKeys.push_back(held);
     }
@@ -785,12 +811,17 @@ bool UIDocumentSystem::dispatchBack(){
         focus = nullptr;
     Rml::Element* target = focus ? focus : document;
     bool prevented = false;
+    const Rml::ObserverPtr<Rml::Element> aliveDocument = document->GetObserverPtr();
+    const Rml::ObserverPtr<Rml::Element> aliveFocus = target->GetObserverPtr();
     target->DispatchEvent(Rml::RegisterEventType("back", true, true), Rml::Dictionary(), &prevented);
     if (prevented)
         return true;
+    // a listener loaded another document: nothing of this one is left to close
+    if (!aliveDocument)
+        return false;
 
     // the default action: an open select closes, else the topmost open modal dialog
-    if (focus && isOpenSelect(focus)){
+    if (focus && aliveFocus && isOpenSelect(focus)){
         rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(focus)->HideSelectBox();
         return true;
     }
@@ -801,9 +832,11 @@ bool UIDocumentSystem::dispatchBack(){
         if (!dialog || !dialog->isModal() || !dialog->isOpen())
             continue;
         // as Escape does: a cancelable `cancel`, then close
-        if (dialog->DispatchEvent("cancel", Rml::Dictionary(), true, false))
+        const Rml::ObserverPtr<Rml::Element> aliveDialog = dialog->GetObserverPtr();
+        if (dialog->DispatchEvent("cancel", Rml::Dictionary(), true, false) && aliveDialog)
             dialog->close();
-        return !dialog->isOpen();
+        // (one its own listener removed is closed too)
+        return !aliveDialog || !dialog->isOpen();
     }
     return false;
 }

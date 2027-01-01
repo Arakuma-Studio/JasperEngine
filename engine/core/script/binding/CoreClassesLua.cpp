@@ -103,6 +103,17 @@ using namespace jasperengine;
                  &PbrLuaField<&MaterialPbrExtensions::lobe, &MaterialPbrExtensions::Lobe::field>::set)
 
 namespace {
+    // A question about the GPU before it was detected (the first scene's init and onEnable run before
+    // the view exists) gets a default: a script that keeps the answer would keep it for good
+    void warnDeviceUnknown(const char* property){
+        static bool warned = false;
+        if (Device::getDetection().detected || warned)
+            return;
+        warned = true;
+        Log::warn("Device.%s was read before the game's view exists, when the GPU is not known yet: Device answers with "
+                  "defaults until then. Read it in a script's start or later, not in init or onEnable", property);
+    }
+
     // A field of Material::pbr as a flat Lua property of Material (MaterialPbr's table names
     // them): read without allocating, written into the material's own value (into range)
     template<auto Lobe, auto Field>
@@ -4177,6 +4188,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticProperty("loadingSceneId", &SceneManager::getLoadingSceneId)
         .addStaticProperty("loadingDelay", &SceneManager::getLoadingDelay, &SceneManager::setLoadingDelay)
         .addStaticProperty("loadingTimeout", &SceneManager::getLoadingTimeout, &SceneManager::setLoadingTimeout)
+        .addStaticProperty("shaderLoadingBar", &SceneManager::isShaderLoadingBarEnabled, &SceneManager::setShaderLoadingBarEnabled)
         .addStaticProperty("loading", &SceneManager::isLoading)
         .addStaticProperty("loadingProgress", &SceneManager::getLoadingProgress)
         .addStaticFunction("holdLoading", &SceneManager::holdLoading)
@@ -5102,7 +5114,8 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         // the last frame's render statistics (spec S55 R7), read-only: draws, triangles and
         // instances of every pass and by kind of pass, the GPU Instancing batches, what the
         // visible lists kept and culled, uniform and upload bytes
-        .addFunction("getRenderStats", +[](const Scene*, lua_State* L) -> luabridge::LuaRef {
+        // and the scene's MSAA samples, asked for and drawn with (1: none)
+        .addFunction("getRenderStats", +[](const Scene* self, lua_State* L) -> luabridge::LuaRef {
             const RenderStats stats = SystemRender::getRenderStats(SystemRender::FRAME_STATS_FRAME);
             luabridge::LuaRef table = luabridge::newTable(L);
             table["drawCalls"] = stats.drawCalls;
@@ -5120,6 +5133,10 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             table["culled"] = stats.culled;
             table["uniformBytes"] = stats.uniformBytes;
             table["bufferUploadBytes"] = stats.bufferUploadBytes;
+            std::shared_ptr<RenderSystem> render = const_cast<Scene*>(self)->findSystem<RenderSystem>();
+            const RenderSystem::MsaaStats msaa = render ? render->getMsaaStats() : RenderSystem::MsaaStats();
+            table["msaaRequested"] = msaa.requested;
+            table["msaaSamples"] = msaa.used;
             return table;
         })
         .addProperty("crossFade", &Scene::isMeshLodCrossFade, &Scene::setMeshLodCrossFade)
@@ -5226,7 +5243,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             table["probeSeconds"] = status.probeSeconds;
             return table;
         })
-        // pins the main camera's render scale (0.5..1) over dynamic resolution; nil releases it
+        // pins the main camera's render scale (0.1..1) over dynamic resolution; nil releases it
         .addFunction("setDynamicResolutionOverride", [] (Scene* self, std::optional<float> scale) {
             if (std::shared_ptr<RenderSystem> render = self->getSystem<RenderSystem>())
                 render->setDynamicResolutionOverride(scale ? *scale : 0.0f);
@@ -5646,6 +5663,9 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             return touch;
         })
         .addStaticProperty("multiTouchEnabled", &Input::isMultiTouchEnabled, &Input::setMultiTouchEnabled)
+        // Project Settings > Input > Drag Threshold, mm (0: off)
+        .addStaticProperty("dragThreshold", +[]() { return Input::dragThreshold; },
+                           +[](float millimetres) { Input::dragThreshold = millimetres > 0.0f ? std::min(millimetres, Input::maxDragThreshold) : 0.0f; })
         // System.isTouchDevice()
         .addStaticProperty("touchSupported", +[]() { return System::instance().isTouchDevice(); })
         .addStaticFunction("getTouchDown", &Input::getTouchDown)
@@ -5852,13 +5872,20 @@ void LuaBinding::registerCoreClasses(lua_State *L){
     luabridge::getGlobalNamespace(L)
         .beginClass<Device>("Device")
         // the Device Tier in effect (DeviceTier): setTier's, else the detected one
-        .addStaticProperty("tier", &Device::getTier)
+        .addStaticProperty("tier", [] () {
+            // (a set, simulated or forced tier is known without the GPU)
+            if (!Device::isTierApplied()) warnDeviceUnknown("tier");
+            return Device::getTier();
+        })
         // the GPU's name, as detection read it ("Adreno (TM) 650", "Apple A15 GPU")
-        .addStaticProperty("gpuName", &Device::getGpuName)
+        .addStaticProperty("gpuName", [] () { warnDeviceUnknown("gpuName"); return Device::getGpuName(); })
         // why the device got its tier: "Adreno (TM) 650, rule name (adreno 650), tier Medium"
-        .addStaticProperty("tierReason", [] () { return Device::getDetection().reason; })
+        .addStaticProperty("tierReason", [] () { warnDeviceUnknown("tierReason"); return Device::getDetection().reason; })
         // whether a tier's overrides apply (false in the editor until a tier is simulated or set)
-        .addStaticProperty("tierApplied", &Device::isTierApplied)
+        .addStaticProperty("tierApplied", [] () {
+            if (!Device::isTierApplied()) warnDeviceUnknown("tierApplied");
+            return Device::isTierApplied();
+        })
         // whether the tier is the project's Forced Tier (Project Settings > Quality), not the detected one
         .addStaticProperty("tierForced", &Device::isTierForced)
         // the platform's thermal state (ThermalState); Nominal on Windows, Linux and the web
@@ -5866,18 +5893,29 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         // the GPU quirks in effect: the names of the driver workarounds this device runs with
         // (read-only: a quirk changes how a frame is made, never what it shows)
         .addStaticProperty("gpuQuirks", [] (lua_State* L) -> luabridge::LuaRef {
+            warnDeviceUnknown("gpuQuirks");
             luabridge::LuaRef table = luabridge::newTable(L);
             int index = 1;
             for (const std::string& name : GpuQuirks::activeNames())
                 table[index++] = name;
             return table;
         })
-        // the driver's version as the quirk rules read it (GL_VERSION, the Vulkan driver; "" on WebGL)
-        .addStaticProperty("gpuDriver", [] () { return SystemRender::getDriverVersion(); })
+        // the driver's version as the quirk rules read it (GL_VERSION, the Vulkan driver; "" on WebGL);
+        // the last one while the view is lost
+        .addStaticProperty("gpuDriver", [] () {
+            static std::string* last = new std::string();
+            warnDeviceUnknown("gpuDriver");
+            if (Engine::isViewLoaded()) *last = SystemRender::getDriverVersion();
+            return std::string(*last);
+        })
         // a graphics menu's choice: this tier's overrides for the rest of the run
         .addStaticFunction("setTier", &Device::setTier)
         // back to the detected tier
         .addStaticFunction("resetTier", &Device::resetTier)
+        // a graphics menu's resolution for the rest of the run (width 0: the view's aspect; height 0: the
+        // view's own resolution), and back to the project's; a scene's own Fixed Resolution stays
+        .addStaticFunction("setFixedResolution", &Device::setFixedResolution)
+        .addStaticFunction("resetFixedResolution", &Device::resetFixedResolution)
         // the thermal state changed: function(state) with the new ThermalState
         .addStaticProperty("onThermalStateChanged", [] () { return &Device::onThermalStateChanged; }, [] (lua_State* L) { Device::onThermalStateChanged = L; })
         // a low-memory warning was handled: the caches were cleared and textures keep a mip off

@@ -182,7 +182,7 @@ TEST(LightRecordsForm, ForkReadingTheBlocksKeepsThem){
     inputs.texCoord1 = true;
     inputs.normal = true;
     inputs.baseColorTexture = true;
-    inputs.builtinLit = false;
+    inputs.directionalOnlyShader = false;
     MeshShaderEnvironment environment;
     environment.lights = true;
     environment.lightCapacity = 16;

@@ -9,7 +9,7 @@
 
 #include "AnimationWindowClip.h"
 #include "AnimationToolbar.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "util/FileDialogs.h"
 #include "util/FileUtils.h"
 #include "util/Responsive.h"
@@ -93,7 +93,7 @@ namespace {
             case ClipChannel::Lattice:
                 return scene->findComponent<LatticeComponent>(entity) ? std::string() : std::string("no Lattice");
             default:
-                return scene->findComponent<Transform>(entity) ? std::string() : std::string("no Transform");
+                return levels::hasTransform(scene, entity) ? std::string() : std::string("no Transform");
         }
     }
 

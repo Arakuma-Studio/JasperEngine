@@ -6,6 +6,7 @@
 #include "Project.h"
 #include "asset/EditedAssetFiles.h"
 #include "terrain/TerrainMapStore.h"
+#include "util/TerrainMapFileWriter.h"
 
 #include <algorithm>
 #include <filesystem>
@@ -107,7 +108,8 @@ namespace jasperengine::editor{
         // not carry a newly created slot to a prefab instance.
         static std::string getContainerPropertyName(const TerrainMapRef& ref);
         static bool hasLoadedData(Texture& texture);
-        static bool writeFile(Project* project, const std::string& relativePath, int width, int height, int channels, int bytesPerChannel, const std::vector<unsigned char>& pixels);
+        static bool writeFile(Project* project, const std::string& relativePath, int width, int height, int channels, int bytesPerChannel, const std::vector<unsigned char>& pixels,
+                              TerrainMapFileWriter::Reshape reshape = TerrainMapFileWriter::Reshape::None);
         static void refresh(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref);
         // The map's file is an asset (Unity's TerrainData): every other loaded terrain bound
         // to the same file takes the new content, a prefab's other instances included
@@ -130,9 +132,16 @@ namespace jasperengine::editor{
 
         // A disk read of a map: a pending edit reaches the file first (T1 R30)
         static bool loadTextureDataFromPath(Project* project, const std::string& path, TextureData& data, bool toEdit = false);
+        // The file's texels of an assigned image that is in memory in another way than in its file: smaller
+        // (Max Size), or (not readable) in a format only the GPU reads. An edit of the map takes them. False when
+        // the texture holds the file as it is, or no edit would read the file
+        static bool readAssignedImage(Project* project, Texture& texture, bool readable, TextureData& data);
+        // hasLoadedData, after waiting for a load under way: an edit must not take a map still loading for none
+        static bool loadNow(Texture& texture);
         // The texture bound to the file, with the pixels in the pool: the running editor never
         // depends on the file being current
-        static bool setFileBackedTextureData(Project* project, Texture& texture, const std::string& relativePath, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels);
+        static bool setFileBackedTextureData(Project* project, Texture& texture, const std::string& relativePath, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels,
+                                             TerrainMapFileWriter::Reshape reshape = TerrainMapFileWriter::Reshape::None);
         static void setOwnedTextureData(Texture& texture, const std::string& id, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels);
         static std::vector<unsigned char> copyTexturePixels(TextureData& data);
         static std::vector<unsigned char> convertTexturePixels(TextureData& data, TerrainMapTarget target);

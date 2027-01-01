@@ -12,6 +12,7 @@
 #include "Project.h"
 #include "Scene.h"
 #include "Stream.h"
+#include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "device/DeviceSettings.h"
 #include "object/Primitive.h"
@@ -20,17 +21,22 @@
 #include "player/PlayerModules.h"
 #include "players/PlayerRuntimes.h"
 #include "pool/ShaderPool.h"
+#include "render/LightingTiers.h"
 #include "render/SceneRender.h"
 #include "render/SSAOVariants.h"
 #include "serialization/CookedScene.h"
 #include "shader/ShaderBuildTypes.h"
 #include "shader/ShaderSourceOverrides.h"
+#include "shader/ShaderVariantCompiler.h"
+#include "shader/ShaderWarmup.h"
 #include "terrain/TerrainQuality.h"
 #include "util/Sha256.h"
 
 #include "support/EditorTestSupport.h"
 #include "support/ExporterTestAccess.h"
 #include "support/TestTempDir.h"
+#include "project/ProjectCook.h"
+#include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
 #include "project/ProjectShaders.h"
 
@@ -87,6 +93,39 @@ namespace {
                 if (scene.name == "Closed") return &scene;
             }
             return nullptr;
+        }
+
+        // the closed scene with a terrain of its own Quality; more layers than the cap keeps: High's
+        // key is the one with the layer limit
+        void writeClosedTerrain(TerrainQualitySetting quality) {
+            Scene source;
+            YAML::Node scene = YAML::Load(sceneText(12, "Closed"));
+            scene["sceneType"] = "scene_3d";
+            scene["entities"].push_back(terrainNode(source, quality));
+            projectShaderListWriteText(dir.path() / "Closed.scene", YAML::Dump(scene) + "\n");
+        }
+
+        static YAML::Node terrainNode(Scene& source, TerrainQualitySetting quality) {
+            Terrain terrain(&source);
+            TerrainComponent& component = source.getComponent<TerrainComponent>(terrain.getEntity());
+            component.heightMap.setPath("height.png");
+            component.limitLayersPerPixel = true;
+            component.surfaceLayers.resize(5);
+            component.quality = quality;
+            return Stream::encodeEntity(terrain.getEntity(), &source);
+        }
+
+        // which tiers' terrain programs the closed scene's keys hold
+        std::set<std::string> closedTerrainTiers() {
+            std::set<std::string> found;
+            for (ShaderKey key : closedScene()->shaderKeys) {
+                if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || ShaderPool::getCustomIdFromKey(key) == 0) continue;
+                const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
+                if (name.find("TERRAIN_QUALITY_LOW") != std::string::npos) found.insert("low");
+                if (name.find("TERRAIN_QUALITY_MEDIUM") != std::string::npos) found.insert("medium");
+                if (name.find("TERRAIN_LAYER_LIMIT") != std::string::npos) found.insert("high");
+            }
+            return found;
         }
     };
 
@@ -202,31 +241,7 @@ TEST_F(ProjectShaderListPumped, ASceneAtATimeHashesEachFileOnce) {
 // A terrain's variants are one per tier the build ships (T3 R34): a closed scene's are read again
 // when the project's Terrain Quality or Ship All Tiers changes, not kept from the last read
 TEST_F(ProjectShaderList, AClosedTerrainFollowsTheShippedTiers) {
-    {
-        Scene source;
-        Terrain terrain(&source);
-        TerrainComponent& component = source.getComponent<TerrainComponent>(terrain.getEntity());
-        component.heightMap.setPath("height.png");
-        // more layers than the cap keeps: High's key is the one with the layer limit
-        component.limitLayersPerPixel = true;
-        component.surfaceLayers.resize(5);
-        YAML::Node scene = YAML::Load(sceneText(12, "Closed"));
-        scene["sceneType"] = "scene_3d";
-        scene["entities"].push_back(Stream::encodeEntity(terrain.getEntity(), &source));
-        projectShaderListWriteText(dir.path() / "Closed.scene", YAML::Dump(scene) + "\n");
-    }
-    // which tiers' terrain programs the closed scene's keys hold
-    const auto tiers = [this]() {
-        std::set<std::string> found;
-        for (ShaderKey key : closedScene()->shaderKeys) {
-            if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || ShaderPool::getCustomIdFromKey(key) == 0) continue;
-            const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
-            if (name.find("TERRAIN_QUALITY_LOW") != std::string::npos) found.insert("low");
-            if (name.find("TERRAIN_QUALITY_MEDIUM") != std::string::npos) found.insert("medium");
-            if (name.find("TERRAIN_LAYER_LIMIT") != std::string::npos) found.insert("high");
-        }
-        return found;
-    };
+    writeClosedTerrain(TerrainQualitySetting::AUTO);
     terraincore::TerrainQuality original[terraincore::TerrainQualitySettings::PLATFORM_COUNT];
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         original[platform] = project.settings().getTerrainQualityTier(platform);
@@ -234,24 +249,64 @@ TEST_F(ProjectShaderList, AClosedTerrainFollowsTheShippedTiers) {
     }
 
     ASSERT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u);
-    EXPECT_EQ(tiers(), (std::set<std::string>{"high"})) << "every platform at High";
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high"})) << "every platform at High";
 
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         project.settings().setTerrainQualityTier(platform, terraincore::TerrainQuality::LOW);
     }
     EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u) << "the tiers changed";
-    EXPECT_EQ(tiers(), (std::set<std::string>{"low"})) << "every platform at Low";
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"low"})) << "every platform at Low";
     EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u);
 
     project.settings().setShipAllTerrainTiers(true);
     EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 1u) << "Ship All Tiers";
-    EXPECT_EQ(tiers(), (std::set<std::string>{"high", "medium", "low"}));
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high", "medium", "low"}));
 
     project.settings().setShipAllTerrainTiers(false);
     for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
         project.settings().setTerrainQualityTier(platform, original[platform]);
     }
     EXPECT_EQ(closedScene()->scene, nullptr);
+}
+
+// A Terrain's own Quality ships its tier whether its scene is open or closed, and so does that of a
+// prefab a script can spawn: a tier left out is drawn at another one
+TEST_F(ProjectShaderList, AClosedTerrainsOwnQualityShipsItsTier) {
+    using terraincore::TerrainQuality;
+    for (int platform = 0; platform < terraincore::TerrainQualitySettings::PLATFORM_COUNT; platform++) {
+        project.settings().setTerrainQualityTier(platform, TerrainQuality::HIGH);
+    }
+    const uint32_t high = terraincore::terrainQualityBit(TerrainQuality::HIGH);
+    const uint32_t medium = terraincore::terrainQualityBit(TerrainQuality::MEDIUM);
+    const uint32_t low = terraincore::terrainQualityBit(TerrainQuality::LOW);
+
+    writeClosedTerrain(TerrainQualitySetting::LOW);
+    ASSERT_TRUE(project.shaders().refreshClosedSceneShaderKeys().unreadableScenes.empty());
+    EXPECT_EQ(project.cook().getShippedTerrainTiers(), high | low);
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high", "low"}));
+    EXPECT_EQ(project.shaders().refreshClosedSceneShaderKeys().scenesRead, 0u) << "read once";
+
+    writeClosedTerrain(TerrainQualitySetting::AUTO);
+    project.shaders().refreshClosedSceneShaderKeys();
+    EXPECT_EQ(project.cook().getShippedTerrainTiers(), high) << "its file asks for no tier now";
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high"}));
+
+    {
+        Scene source;
+        YAML::Node prefab = YAML::Load("type: Prefab\nversion: 11\nguid: 5f0a6c1e2d3b4a59876e5d4c3b2a1913\nnextEntity: 2002\nroot: 2001\nmembers: []\n");
+        YAML::Node member = terrainNode(source, TerrainQualitySetting::MEDIUM);
+        member["entity"] = 2001;
+        prefab["members"].push_back(member);
+        fs::create_directories(dir.path() / "prefabs");
+        projectShaderListWriteText(dir.path() / "prefabs" / "Land.prefab", YAML::Dump(prefab) + "\n");
+    }
+    project.prefabs().setStandalonePrefabs({"prefabs/Land.prefab"});
+    EXPECT_EQ(project.shaders().prefabTerrainTiers(), medium);
+    project.shaders().refreshClosedSceneShaderKeys();
+    EXPECT_EQ(closedTerrainTiers(), (std::set<std::string>{"high", "medium"}));
+    project.cook().beginTerrainExport({}, project.shaders().prefabTerrainTiers());
+    EXPECT_EQ(project.cook().getGeneratedTerrainTiers(), high | medium) << "what game.json ships";
+    project.cook().endTerrainExport();
 }
 
 // Shader Cost draws an earlier version of a fork in the open scenes for some frames, under the fork's own name. A list
@@ -359,6 +414,112 @@ TEST_F(ProjectShaderList, ASceneOfHighShadowsShipsTheirFiltersForEveryPlatform) 
     player::PlayerConfig high;
     EXPECT_EQ(shipped("high", high), (std::set<std::string>{plain, filters}));
     EXPECT_TRUE(high.highShadowFilters);
+}
+
+// What only Play recorded (a material a script swaps in) has the features of the computer it was played on.
+// A phone draws the same object without some of them, and a build without the runtime compiler shows nothing
+// for a variant it lacks: the list has those forms too
+TEST_F(ProjectShaderList, AVariantOnlyPlayRecordedShipsForLowerTiersToo) {
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(4) | shaderPropertyBit(6);   // Puc, Shw, Nor
+    const uint64_t filters = ShaderPool::getShadowsHQProperty(), ssao = shaderPropertyBit(21);
+    const uint64_t tiles = ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS);
+    const uint64_t contact = ShaderPool::getLightingProperty(ShaderPool::LightingFeature::CONTACT_SHADOWS);
+    const auto mesh = [](uint64_t properties) { return ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, properties)); };
+    std::set<ShaderKey> onlyPlayed;
+    const auto listed = [&](uint64_t recorded, const std::set<ShaderKey>& sceneKeys = {}) {
+        projectShaderListWriteText(project.shaders().getShaderWarmupPath(),
+                                   R"({"version": 1, "family": "gl", "shaders": [{"key": ")" +
+                                       ShaderPool::getShaderKeyText(ShaderPool::getStorageKey(mesh(recorded))) + R"(", "custom": ""}], "pipelines": []})");
+        onlyPlayed.clear();
+        std::set<ShaderKey> keys = project.shaders().finishBuildShaderKeys(sceneKeys, {}, {}, nullptr, &onlyPlayed);
+        std::erase_if(keys, [](const ShaderKey& key) { return ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH; });
+        return keys;
+    };
+
+    const LightMode mode = LightingTiers::getLightMode();
+    LightingTiers::setLightMode(LightMode::AUTOMATIC);
+    EXPECT_EQ(listed(lit | filters | tiles | contact | ssao),
+              (std::set<ShaderKey>{mesh(lit | filters | tiles | contact | ssao), mesh(lit | tiles | contact | ssao), mesh(lit | filters | ssao), mesh(lit | ssao),
+                                   mesh(lit | filters | tiles | contact), mesh(lit | tiles | contact), mesh(lit | filters), mesh(lit)}));
+    EXPECT_EQ(onlyPlayed, std::set<ShaderKey>{mesh(lit | filters | tiles | contact | ssao)}) << "the added forms are not what Play drew";
+    EXPECT_EQ(listed(lit | filters, {mesh(lit | filters)}), std::set<ShaderKey>{mesh(lit | filters)}) << "a scene's own are collected under every tier";
+    LightingTiers::setLightMode(LightMode::TILED);
+    EXPECT_EQ(listed(lit | tiles), std::set<ShaderKey>{mesh(lit | tiles)}) << "every tier draws from tiles";
+    LightingTiers::setLightMode(mode);
+
+    // a GLES3 build leaves the High filters out: the general form is the one a phone has
+    Exporter exporter;
+    player::PlayerConfig game;
+    std::string error;
+    ASSERT_TRUE(ExporterTestAccess::cookShaders(exporter, &project, dir / "phone", {ShaderBackend::GLES3}, listed(lit | filters), game, error)) << error;
+    std::set<std::string> names;
+    std::error_code ec;
+    for (const fs::directory_entry& entry : fs::directory_iterator(dir / "phone" / "shaders", ec)) {
+        if (entry.path().extension() == ".sdat") names.insert(entry.path().stem().string());
+    }
+    EXPECT_EQ(names, std::set<std::string>{"mesh_PucShwNor_glsl300es"});
+}
+
+// Build right after Stop: the open scene may still be loaded with such a variant (a light a script added keeps
+// its form in use), so the recorded list names nothing the scene's own keys lack
+TEST_F(ProjectShaderList, AVariantOnlyTheOpenSceneDrewShipsForLowerTiersToo) {
+    SceneProject* open = project.getScene(project.getSelectedSceneId());
+    ASSERT_NE(open, nullptr);
+    ASSERT_NE(open->scene, nullptr);
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(4) | shaderPropertyBit(6);   // Puc, Shw, Nor
+    const ShaderKey drew = ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, lit | ShaderPool::getShadowsHQProperty()));
+    const ShaderKey general = ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, lit));
+    std::set<ShaderKey> own;
+    project.shaders().collectBuildShaderKeys(own);
+    ASSERT_EQ(own.count(general), 0u);
+
+    const Entity entity = open->scene->createUserEntity();
+    MeshComponent mesh;
+    mesh.numSubmeshes = 1;
+    mesh.loaded = true;
+    mesh.submeshes[0].shaderProperties = drew.properties;
+    open->scene->addComponent<MeshComponent>(entity, mesh);
+    open->entities.push_back(entity);
+
+    std::set<ShaderKey> keys, onlyDrawn;
+    project.shaders().collectBuildShaderKeys(keys, nullptr, nullptr, &onlyDrawn);
+    EXPECT_EQ(keys.count(drew), 1u);
+    EXPECT_EQ(keys.count(general), 1u);
+    EXPECT_EQ(onlyDrawn, std::set<ShaderKey>{drew}) << "the added form is not what the scene drew";
+
+    // and with the list naming it too
+    ShaderWarmup::clear();
+    ShaderWarmup::addShaderKeys({drew});
+    ASSERT_TRUE(ShaderWarmup::save(project.shaders().getShaderWarmupPath().string()));
+    ShaderWarmup::clear();
+    EXPECT_EQ(project.shaders().finishBuildShaderKeys(keys, {}, {}).count(general), 1u);
+}
+
+// A points shader's file, a project's own included, is not called what an older player asks for; the
+// variants keep their name in the lists
+TEST_F(ProjectShaderList, PointsShadersShipUnderAFileNameOfTheirOwn) {
+    fs::create_directories(dir.path() / "assets" / "shaders");
+    projectShaderListWriteText(dir.path() / "assets" / "shaders" / "Dots.vert",
+                               "#version 450\nuniform u_vs_pointsParams {\n    mat4 mvpMatrix;\n    float pointScale;\n} pointsParams;\n"
+                               "in vec3 a_position;\nin float a_pointsize;\n"
+                               "void main() {\n    gl_Position = pointsParams.mvpMatrix * vec4(a_position, 1.0);\n    gl_PointSize = a_pointsize;\n}\n");
+    projectShaderListWriteText(dir.path() / "assets" / "shaders" / "Dots.frag",
+                               "#version 450\nout vec4 g_finalColor;\nvoid main() { g_finalColor = vec4(1.0); }\n");
+    const uint64_t coloured = ShaderPool::getPointsProperties(false, false, true, false);
+    const std::set<ShaderKey> keys = {ShaderPool::getShaderKey(ShaderType::POINTS, coloured),
+                                      ShaderPool::getShaderKey(ShaderType::POINTS, coloured, ShaderPool::registerCustomShader("shaders/Dots")),
+                                      ShaderPool::getShaderKey(ShaderType::SKYBOX, 0)};
+    Exporter exporter;
+    player::PlayerConfig game;
+    std::string error;
+    ASSERT_TRUE(ExporterTestAccess::cookShaders(exporter, &project, dir / "build", {ShaderBackend::GLES3}, keys, game, error)) << error;
+    std::set<std::string> names;
+    std::error_code ec;
+    for (const fs::directory_entry& entry : fs::directory_iterator(dir / "build" / "shaders", ec)) {
+        if (entry.path().extension() == ".sdat") names.insert(entry.path().stem().string());
+    }
+    EXPECT_EQ(names, (std::set<std::string>{"pointquads_Vc4_glsl300es", "pointquads_shaders_Dots_Vc4_glsl300es", "sky_glsl300es"}));
+    EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::POINTS, coloured), "points_Vc4");
 }
 
 // ... and so does a script that names High or Ultra, or sets a level read from elsewhere; one that
@@ -679,6 +840,28 @@ TEST_F(ProjectShaderList, ADeletedForkLeavesTheList) {
     project.shaders().dropDeadForkKeys(saved, &deadForks);
     EXPECT_EQ(saved, (std::set<ShaderKey>{builtIn}));
     EXPECT_EQ(deadForks, (std::set<std::string>{"shaders/gone"}));
+}
+
+// #1901: a game does not ship a fork's includes, so game.json says which forks kept the engine's vertex
+// shader (their meshes draw detail levels and join GPU Instancing); an edited copied include is enough for no
+TEST_F(ProjectShaderList, GameJsonNamesTheForksWithTheEnginesVertexShader) {
+    const auto& library = ShaderVariantCompiler::getLibrarySources();
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(6);   // Puc, Nor
+    std::set<ShaderKey> keys;
+    for (const std::string fork : {"shaders/lit", "shaders/bones/lit"}) {
+        fs::create_directories((dir.path() / fork).parent_path());
+        projectShaderListWriteText(dir.path() / (fork + ".vert"), library.at("mesh.vert"));
+        projectShaderListWriteText(dir.path() / (fork + ".frag"), library.at("mesh.frag"));
+        keys.insert(ShaderPool::getShaderKey(ShaderType::MESH, lit, ShaderPool::registerCustomShader(fork)));
+    }
+    fs::create_directories(dir.path() / "shaders" / "bones" / "includes");
+    projectShaderListWriteText(dir.path() / "shaders" / "bones" / "includes" / "skinning.glsl", library.at("includes/skinning.glsl") + "\n// edited\n");
+
+    Exporter exporter;
+    player::PlayerConfig game;
+    std::string error;
+    ASSERT_TRUE(ExporterTestAccess::cookShaders(exporter, &project, dir / "build-forks", {ShaderBackend::GLES3}, keys, game, error)) << error;
+    EXPECT_EQ(game.toJson()["engineVertexForks"], (nlohmann::json{{"shaders/lit", {{"instancing", true}, {"lodFade", true}}}}));
 }
 
 }  // namespace ProjectShaderListTest_cpp

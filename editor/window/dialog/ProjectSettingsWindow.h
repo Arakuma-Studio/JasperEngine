@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <unordered_map>
 
@@ -74,6 +75,7 @@ namespace jasperengine::editor {
         int m_htmlUiMsaaIndex = 2;   // htmlUiMsaaValues: 1, 2, 4, 8
         // the shadow quality tier of each platform (Engine::Platform order), as ShadowTier ints
         int m_shadowTiers[6] = {2, 0, 1, 0, 2, 2};
+        int m_shadowMemoryMiB[6] = {};
         // T3 R40: Project Settings > Graphics > Terrain
         int m_terrainTiers[6] = {0, 0, 0, 0, 0, 0};
         bool m_shipAllTerrainTiers = false;
@@ -148,6 +150,7 @@ namespace jasperengine::editor {
         fs::path m_inputActionsAsset;
         float m_inputDeadzone = 0.15f;
         bool m_simulateTouchFromMouse = false;
+        std::optional<float> m_dragThreshold;   // nothing: not chosen (no key in project.yaml)
         bool m_rawMouseDelta = false;
         GamepadCursorSettings m_gamepadCursor;
         char m_gamepadCursorGraphic[512] = {};

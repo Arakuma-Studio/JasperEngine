@@ -13,6 +13,7 @@
 #include "support/QueuedEditorHost.h"
 #include "support/SystemTestAccess.h"
 #include "TempDir.h"
+#include "TextureLoadTestAccess.h"
 
 #include "Project.h"
 #include "project/ProjectImpl.h"
@@ -201,6 +202,41 @@ TEST_F(HotReloadServiceTests, TextureFailureKeepsTheOldOneAndRetriesOnce) {
     EXPECT_EQ(TextureDataPool::generation(id), generation + 1);
     ASSERT_TRUE(texture.load());
     EXPECT_EQ(static_cast<unsigned char*>(texture.getData().getData())[1], 255);
+}
+
+// A file changed before anything took its first load (a project opening: its textures load while the
+// import settings are written beside them). A reload that fails leaves that load to be taken; one
+// that works leaves nothing of it
+TEST_F(HotReloadServiceTests, ATextureChangedDuringItsFirstLoad) {
+    const fs::path file = project.getProjectPath() / "assets" / "hr" / "first.png";
+    struct AsyncLoads {
+        AsyncLoads() { Engine::setAsyncLoading(true); }
+        ~AsyncLoads() { Engine::setAsyncLoading(false); }
+    } asyncLoads;
+    for (const bool broken : {true, false}) {
+        SCOPED_TRACE(broken ? "the reload fails" : "the reload works");
+        writeSolidPng(file, 255, 0, 0);
+        Texture texture(file.string());
+        const std::string id = texture.getId();
+        ASSERT_EQ(texture.load().state, ResourceLoadState::Loading);
+        TextureLoadTestAccess::wait(id);
+
+        if (broken) hotReloadServiceWriteText(file, "not a png");
+        else writeSolidPng(file, 0, 255, 0);
+        service.apply(ChangeSet::fromPaths({file}), ApplyOptions());
+        settle();
+        HotReloadService::Record record;
+        ASSERT_TRUE(service.lastRecordOf("assets/hr/first.png", record));
+        EXPECT_EQ(record.ok, !broken) << record.error;
+        EXPECT_EQ((bool)TextureLoadTestAccess::pending(id), broken) << "the first load";
+        ASSERT_TRUE(texture.load());
+        EXPECT_EQ(static_cast<unsigned char*>(texture.getData().getData())[broken ? 0 : 1], 255);
+        EXPECT_FALSE(TextureLoadTestAccess::pending(id));
+        TextureDataPool::update();
+        EXPECT_EQ(TextureLoadTestAccess::stoppingCount(), 0u);
+        texture.destroy();
+        TextureDataPool::remove(id);
+    }
 }
 
 namespace {

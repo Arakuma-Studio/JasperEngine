@@ -4,9 +4,12 @@ One terrain per test, made with edit_terrain's smallest preset so each call stay
 """
 
 import re
+import struct
+import zlib
 
 import harness
 from harness import Editor
+from htmlui_pixels import decode_png
 
 EDITOR = {"create": True, "name": "Terrain Ops"}
 CI = True
@@ -108,6 +111,108 @@ async def test_one_undo_per_call(ed: Editor):
     ed.check_eq(await hashes(ed, sid, terrain), before, "one undo takes the whole call back, made maps included")
     await ed.call("redo", scene=sid)
     ed.check_eq(await hashes(ed, sid, terrain), after, "and redo gives it again")
+
+
+async def test_an_edit_of_a_duplicate_names_its_own_maps(ed: Editor):
+    """A duplicate's maps are the original's files: an edit moves those it writes to files of the duplicate's, and says so"""
+    await ed.call("tool_groups", enable=["splines"])
+    sid, land = await new_terrain(ed, "Shared")
+    await ed.call("edit_terrain", scene=sid, entity=land, ops=[
+        {"op": "raise", "delta": 3, "shape": CIRCLE}, {"op": "paint_layer", "layer": 1, "shape": CIRCLE}])
+    await ed.call("save_scene", scene=sid, path="scenes/Shared.scene")
+    original = await hashes(ed, sid, land)
+
+    async def copy() -> int:
+        made = (await ed.call("duplicate_entities", scene=sid, entities=[land]))["created"][0]
+        return made.get("entity_id", made.get("id")) if isinstance(made, dict) else made
+
+    async def files() -> dict:
+        await ed.call("save_scene", scene=sid)
+        return {path: path.read_bytes() for path in ed.project.rglob("terrain_edit_*.png")}
+
+    async def check(out: dict, maps: set, what: str):
+        moved = {item["map"]: item for item in out.get("own_maps", [])}
+        ed.check_eq(set(moved), maps, f"{what} names the maps it moved: {out.get('own_maps')}")
+        for item in moved.values():
+            ed.check(item["file"] != item["was"] and item["file"] in out["next"] and item["was"] in out["next"], f"{what}: next says it: {out['next']}")
+            ed.check(any(path.as_posix().endswith(item["file"]) for path in await files()), f"{what}: {item['file']} is there")
+        ed.check_eq(await hashes(ed, sid, land), original, f"{what} leaves the original as it was")
+
+    before = await files()
+    target = await copy()
+    ops = [{"op": "raise", "delta": 2, "shape": CIRCLE}, {"op": "paint_layer", "layer": 2, "shape": CIRCLE}]
+    await check(await ed.call("edit_terrain", scene=sid, entity=target, ops=ops), {"height", "blend:0"}, "edit_terrain")
+    again = await ed.call("edit_terrain", scene=sid, entity=target, ops=ops)
+    ed.check("own_maps" not in again, f"its own maps are written in place: {again.get('own_maps')}")
+    await check(await ed.call("generate_terrain", scene=sid, entity=await copy(), preset="rolling_hills", seed=3, apply_to=["height"]),
+                {"height"}, "generate_terrain")
+    road = (await ed.call("edit_spline", scene=sid, create={"name": "Road"}, stroke={"points": [[-20, 6, 0], [20, 6, 0]], "tolerance": 0.25}))["entity"]["id"]
+    # all the copies lie at one place: the bake goes to the named one, and never to another in its stead
+    named = await copy()
+    built = await ed.call("build_spline", scene=sid, entity=road, terrain={"terrain": named}, apply_terrain=True)
+    await check(built, {"height"}, "build_spline")
+    ed.check(f"_{named}_height" in built["own_maps"][0]["file"], f"the named terrain's: {built['own_maps']}")
+    for wrong in (road, 999999):
+        message = await ed.check_error("build_spline", scene=sid, entity=road, terrain={"terrain": wrong}, apply_terrain=True)
+        ed.check("terrain.terrain" in message, f"the key is named: {message}")
+    for automatic in (0, None):
+        await ed.call("build_spline", scene=sid, entity=road, terrain={"terrain": named})
+        baked = await hashes(ed, sid, named)
+        await ed.call("build_spline", scene=sid, entity=road, terrain={"terrain": automatic}, apply_terrain=True)
+        ed.check((await hashes(ed, sid, land))["height"] != original["height"], f"{automatic}: the first terrain under the spline again")
+        ed.check_eq(await hashes(ed, sid, named), baked, f"{automatic}: and not the one named before")
+        await ed.call("undo", scene=sid)
+        ed.check_eq(await hashes(ed, sid, land), original, f"{automatic}: undone")
+    after = await files()
+    ed.check_eq({path: after.get(path) for path in before}, before, "the original's files, byte for byte")
+
+
+async def test_an_edit_on_an_assigned_blend_image_keeps_its_layers(ed: Editor):
+    """A blend image loads in a format only the GPU reads: an op took it for no map, and painted on a blank one"""
+    size = 64
+    source = [bytes(c for x in range(size) for c in (x * 3, 200 - y * 2, (x * y) % 50, 255)) for y in range(size)]
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    png = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)) +
+           chunk(b"IDAT", zlib.compress(b"".join(b"\0" + row for row in source))) + chunk(b"IEND", b""))
+    edits = {
+        "op": ("edit_terrain", {"ops": [{"op": "paint_layer", "layer": 2, "strength": 1, "shape": CIRCLE}]}),
+        "brush": ("sculpt_terrain", {"space": "local", "strokes": [
+            {"mode": "paint_layer", "layer": 2, "size": 8, "strength": 1, "seconds_per_point": 1, "points": [[0, 0]] * 4}]}),
+    }
+    await ed.call("sync_files")   # the first call makes the project
+    (ed.project / "assets").mkdir(exist_ok=True)
+    for form in ("gpu_only", "rgba8"):
+        for name, (tool, args) in edits.items():
+            what = f"{name}, {form}"
+            path = f"assets/weights_{name}_{form}.png"
+            image = ed.project / path
+            image.write_bytes(png)
+            await ed.call("sync_files")
+            if form == "rgba8":
+                await ed.call("set_texture_import_settings", paths=[path], platform="desktop", settings={"format": "RGBA8"})
+            sid, terrain = await new_terrain(ed, f"Weights {what}")
+            await ed.call("set_terrain_maps", scene=sid, entity=terrain, blendmap={"path": path})
+            report = await ed.call("reimport_textures", paths=[path], platforms=["desktop"])
+            cooked = report["textures"][0]["platforms"]["desktop"]["format"]
+            ed.check((cooked.upper() == "RGBA8") == (form == "rgba8"), f"{what}: the image loads as {cooked}")
+            out = await ed.call(tool, scene=sid, entity=terrain, **args)
+            ed.check_eq(out.get("created_maps", []), [], f"{what}: the terrain has a blend map")
+            ed.check_eq([(item["map"], item["was"]) for item in out.get("own_maps", [])], [("blend:0", path)], what)
+            ed.check("files it had are unchanged" in out["next"], f"{what}: next says so: {out['next']}")
+            await ed.call("save_scene", scene=sid, path=f"scenes/Weights_{name}_{form}.scene")
+            ed.check(image.read_bytes() == png, f"{what}: the image is as it was")
+            own = next(p for p in ed.project.rglob("*.png") if p.as_posix().endswith(out["own_maps"][0]["file"]))
+            width, height, channels, rows = decode_png(own.read_bytes())
+            ed.check_eq((width, height, channels), (size, size, 4), what)
+            # a texel is a metre, the circle's radius 8 m: every weight past it is the image's
+            middle = (size - 1) / 2
+            outside = [(x, y) for y in range(size) for x in range(size) if (x - middle) ** 2 + (y - middle) ** 2 > 10 ** 2]
+            lost = [(x, y, list(rows[y][x * 4:x * 4 + 4])) for x, y in outside if bytes(rows[y][x * 4:x * 4 + 4]) != source[y][x * 4:x * 4 + 4]]
+            ed.check(not lost, f"{what}: {len(lost)} of {len(outside)} weights outside the circle changed: {lost[:4]}")
+            painted = list(rows[size // 2][size // 2 * 4:size // 2 * 4 + 4])
+            ed.check(painted[2] > 200, f"{what}: layer 2 is painted inside it: {painted}")
 
 
 async def test_next_names_the_fix(ed: Editor):
@@ -236,6 +341,43 @@ async def test_large_edit_is_a_job(ed: Editor):
     ed.check(after["height"] != before["height"], "the job's edit reached the map")
     await ed.call("undo", scene=sid)
     ed.check_eq((await hashes(ed, sid, terrain))["height"], before["height"], "one undo takes it back")
+
+
+async def test_reopened_maps_stay_as_their_files(ed: Editor):
+    """Import settings (Max Size, one 8-bit format) are for the cook: in a project opened again, a stroke and
+    its undo write a map back as it was. It came back at Max Size, with its heights rounded to 8 bits."""
+    sid = (await ed.call("create_scene", name="Reopened", type="3d", path="scenes/Reopened"))["scene"]["id"]
+    terrain = (await ed.call("create_entity", scene=sid, name="Land", type="terrain"))["entity_id"]
+    await ed.call("edit_terrain", scene=sid, entity=terrain, create="test_patch", map_resolution=65)
+    await ed.call("edit_terrain", scene=sid, entity=terrain, ops=[{"op": "add_noise", "amplitude": 3, "noise_size": 6, "seed": 11}])
+    paint = {"mode": "paint_layer", "layer": 1, "size": 20, "strength": 0.6, "points": [[5, 5]]}
+    await ed.call("sculpt_terrain", scene=sid, entity=terrain, space="local", map_resolution=65, strokes=[paint])
+    await ed.call("save_scene", scene=sid)
+    maps = [p.relative_to(ed.project) for p in ed.project.rglob(f"terrain_edit_{sid}_{terrain}_*.png") if ".jasperengine" not in p.parts]
+    ed.check_eq(sorted(p.name.split("_")[4] for p in maps), ["blend", "height"], f"the terrain's files: {maps}")
+    await ed.call("set_texture_import_settings", paths=[p.as_posix() for p in maps], settings={"max_size": 32})
+    before = await hashes(ed, sid, terrain)
+    files = {p: (ed.project / p).read_bytes() for p in maps}
+
+    async with Editor(project=ed.project, label="maps-reopened") as again:
+        await again.call("open_scene", scene=sid)
+        for _ in range(600):
+            if not (await again.call_raw("sample_terrain", {"scene": sid, "entity": terrain, "hash": True})).is_error:
+                break
+        again.check_eq(await hashes(again, sid, terrain), before, "the maps load as their files hold them")
+        for stroke in ({"mode": "raise", "size": 6, "strength": 1, "points": [[0, 0]]}, dict(paint, points=[[-9, -9]])):
+            await again.call("sculpt_terrain", scene=sid, entity=terrain, space="local", strokes=[stroke])
+        await again.call("save_scene", scene=sid)
+        for path, content in files.items():
+            stroked = (again.project / path).read_bytes()
+            again.check(stroked != content, f"the stroke reached {path}")
+            # the PNG's size, bits and colour type
+            again.check_eq(stroked[16:26], content[16:26], f"{path} keeps its size and depth")
+        for _ in range(2):
+            await again.call("undo", scene=sid)
+        await again.call("save_scene", scene=sid)
+        for path, content in files.items():
+            again.check((again.project / path).read_bytes() == content, f"undo gives {path} back bit for bit")
 
 
 async def pegs(ed: Editor, sid) -> int:

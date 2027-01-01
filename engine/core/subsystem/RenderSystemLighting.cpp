@@ -49,14 +49,7 @@ namespace {
 
 //-----What the variants take-----
 
-void RenderSystem::updateLightingFeatures(){
-    // the last frame's OIT draws, for the stats
-    lighting.oitDraws = lighting.oitDrawsCounting;
-    lighting.oitDrawsCounting = 0;
-    lighting.tier = LightingTiers::getTier();
-    LightingTiers::tileGrid(lighting.tier, lighting.tileColumns, lighting.tileRows);
-    lighting.contactDivisor = LightingTiers::contactShadowDivisor(lighting.tier);
-
+RenderSystem::LightingVariants RenderSystem::resolveLightingVariants() const{
     // by the Light components (enabled or not, active or not): a light switched on and off
     // does not reload every variant
     auto lights = scene->getComponentArray<LightComponent>();
@@ -75,11 +68,23 @@ void RenderSystem::updateLightingFeatures(){
             contactLight = true;
     }
 
+    LightingVariants variants;
     // Tiled draws point and spot lights per tile: a scene of suns keeps the object lists
-    const bool tiled = hasLights && localLights && LightingTiers::usesTiledLights();
-    const bool capsules = hasLights && hasShadows && shadowedSun && scene->isCapsuleShadowsEnabled() &&
-                          scene->getComponentArray<CapsuleShadowCasterComponent>()->size() > 0;
-    const bool contact = hasLights && hasShadows && contactLight && lighting.contactDivisor > 0;
+    variants.tiled = hasLights && localLights && LightingTiers::usesTiledLights();
+    variants.capsules = hasLights && hasShadows && shadowedSun && scene->isCapsuleShadowsEnabled() &&
+                        scene->getComponentArray<CapsuleShadowCasterComponent>()->size() > 0;
+    variants.contact = hasLights && hasShadows && contactLight && LightingTiers::contactShadowDivisor(LightingTiers::getTier()) > 0;
+    return variants;
+}
+
+void RenderSystem::updateLightingFeatures(){
+    // the last frame's OIT draws, for the stats
+    lighting.oitDraws = lighting.oitDrawsCounting;
+    lighting.oitDrawsCounting = 0;
+    lighting.tier = LightingTiers::getTier();
+    LightingTiers::tileGrid(lighting.tier, lighting.tileColumns, lighting.tileRows);
+    lighting.contactDivisor = LightingTiers::contactShadowDivisor(lighting.tier);
+    const auto [tiled, capsules, contact] = resolveLightingVariants();
 
     // a camera asking for Order Independent where the device cannot draws Sorted (warned once)
     bool oitRequested = false;
@@ -89,12 +94,13 @@ void RenderSystem::updateLightingFeatures(){
         if (camera.transparencyMode == TransparencyMode::ORDER_INDEPENDENT)
             oitRequested = true;
     }
-    const bool oitSupported = OrderIndependentTransparency::isSupported(msaaPipelineSamples);
+    // (a device without its multisampled targets drops the camera's MSAA: updateMsaaSamples)
+    const bool oitSupported = OrderIndependentTransparency::isSupported(1);
     lighting.oitFallback = oitRequested && !oitSupported;
     if (lighting.oitFallback && !lighting.oitFallbackWarned){
         lighting.oitFallbackWarned = true;
-        Log::warn("Transparency Mode Order Independent needs renderable and blendable RGBA16F and R16F targets%s, which this device "
-                  "does not have: its cameras draw Sorted", msaaPipelineSamples > 1 ? " with MSAA" : "");
+        Log::warn("Transparency Mode Order Independent needs renderable and blendable RGBA16F and R16F targets, which this device "
+                  "does not have: its cameras draw Sorted");
     }
     const bool oit = oitRequested && oitSupported;
 
@@ -846,7 +852,9 @@ TextureRender* RenderSystem::renderContactShadows(CameraComponent& camera, Textu
 
 bool RenderSystem::usesOit(const CameraComponent& camera, int msaaSamples) const{
     // until its resolve program exists the camera draws Sorted (the accumulation alone shows nothing)
-    return lighting.oit && lighting.resolveShader && lighting.resolveShader->isCreated() &&
+    // (in a shadow debug view or a baked lighting mode it does too: the accumulation has no variant
+    // with their code)
+    return lighting.oit && lighting.resolveShader && lighting.resolveShader->isCreated() && !showsShadingView() &&
            camera.transparencyMode == TransparencyMode::ORDER_INDEPENDENT && camera.depthTest &&
            !camera.invertCulling && OrderIndependentTransparency::isSupported(msaaSamples);
 }

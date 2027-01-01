@@ -95,6 +95,7 @@ namespace jasperengine{
         std::unique_ptr<DebugDrawState> debugDrawState;
         void notifyPickStructure(Signature components);
         void notifyPickDirty(Entity entity);
+        void notifyPickRemoved(Entity entity, Signature components);
 
     protected:
 
@@ -121,7 +122,7 @@ namespace jasperengine{
             if (pickBvh) {
                 Signature removed;
                 removed.set(componentId);
-                notifyPickStructure(removed);
+                notifyPickRemoved(entity, removed);
             }
         }
 
@@ -147,7 +148,7 @@ namespace jasperengine{
                 });
             }
             if (pickBvh) {
-                notifyPickStructure(signature);
+                notifyPickRemoved(entity, signature);
             }
         }
 
@@ -497,6 +498,10 @@ namespace jasperengine{
 
         void setFixedResolutionFilter(TextureFilter filter);
         TextureFilter getFixedResolutionFilter() const;
+
+        // The size the scene's main camera draws at: its own Fixed Resolution (width 0: the view's aspect;
+        // height 0: the view's own resolution, whatever the project says), else the project's. False: the view's
+        bool resolveFixedResolution(unsigned int& width, unsigned int& height, TextureFilter& filter) const;
 
         void setLightState(LightState state);
         LightState getLightState() const;

@@ -21,6 +21,7 @@
 #include "command/PlayChangeReview.h"
 #include "DocumentFile.h"
 
+#include "McpGivenValues.h"
 #include "McpRefs.h"
 
 #include "Out.h"
@@ -2130,6 +2131,16 @@ Json McpValues::textureToJson(Project* project, SceneProject* scene, const Textu
     return out;
 }
 
+void McpValues::addRenderToTexture(Project* project, SceneProject* scene, Entity camera, MultiPropertyCmd& multi) {
+    const CameraComponent* component = scene->scene->findComponent<CameraComponent>(camera);
+    if (component && !component->renderToTexture) {
+        multi.addPropertyCmd<bool>(project, scene->id, camera, ComponentType::CameraComponent, "renderToTexture", true);
+    }
+    if (scene->mainCamera == camera) {
+        multi.addCommand(std::make_unique<SetMainCameraCmd>(project, scene->id, NULL_ENTITY));
+    }
+}
+
 bool McpValues::textureFromJson(Project* project, SceneProject* scene, const Json& value, Texture& out,
                                 Entity& camera, std::string& error) {
     camera = NULL_ENTITY;
@@ -4002,15 +4013,8 @@ Command* McpValues::buildPropertyCommandUnlinked(Project* project, uint32_t scen
                 }
                 return new PropertyCmd<Texture>(project, sceneId, entity, component, propertyName, texture, onChanged);
             }
-            // render to texture, as the Inspector's camera picker does it
             auto* multi = new MultiPropertyCmd();
-            CameraComponent* cameraComponent = scene->scene->findComponent<CameraComponent>(camera);
-            if (cameraComponent && !cameraComponent->renderToTexture) {
-                multi->addPropertyCmd<bool>(project, sceneId, camera, ComponentType::CameraComponent, "renderToTexture", true);
-            }
-            if (scene->mainCamera == camera) {
-                multi->addCommand(std::make_unique<SetMainCameraCmd>(project, sceneId, NULL_ENTITY));
-            }
+            addRenderToTexture(project, scene, camera, *multi);
             multi->addPropertyCmd<Texture>(project, sceneId, entity, component, propertyName, texture, onChanged);
             return multi;
         }
@@ -5276,7 +5280,14 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                 typed.emplace_back(cmd);
             }
             if (!yamlEdits.empty() || !titleOverrideEdits.empty()) {
-                YAML::Node value = YAML::Clone(EntityClipboard::encodeComponent(scene->scene, entity, component));
+                GivenValues given;
+                given.project = project;
+                given.scene = scene;
+                given.entity = entity;
+                given.component = reflect::find(component);
+                given.before = EntityClipboard::encodeComponent(scene->scene, entity, component);
+                YAML::Node value = YAML::Clone(given.before);
+                given.value.reset(value);
                 if (!titleOverrideEdits.empty()) {
                     std::string why;
                     const TitleArtRendererComponent* title = scene->scene->findComponent<TitleArtRendererComponent>(entity);
@@ -5345,6 +5356,11 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                         return false;
                     }
                     syncListCount(value, edit.property);
+                    if (edit.op == "set") given.paths.push_back(edit.property);
+                    if (edit.op == "insert") {
+                        const long at = edit.index < 0 ? static_cast<long>(findYamlPath(value, edit.property).size()) - 1 : edit.index;
+                        given.paths.push_back(edit.property + "[" + std::to_string(at) + "]");
+                    }
                 }
                 if (!unknownNames.empty()) {
                     error = unknownPropertiesText(componentLabel, label, unknownNames) + " Properties: " +
@@ -5401,6 +5417,11 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                                 "or {quat, euler}; set it alone as " + componentLabel + "." + unnamed[0] + " to pass [x,y,z,w] or {\"euler\":[x,y,z]}.";
                         return false;
                     }
+                }
+                std::string where, why;
+                if (!takeGivenValues(given, multi, where, why)) {
+                    error = componentLabel + "." + where + " on " + label + ": " + why;
+                    return false;
                 }
                 auto clip = std::make_shared<ComponentClip>();
                 clip->project = EntityClipboard::projectKey(project);

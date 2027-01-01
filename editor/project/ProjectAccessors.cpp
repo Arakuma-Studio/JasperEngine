@@ -4,8 +4,11 @@
 // The one-line accessors of Project and of its topic classes (project/ProjectModels.h and the others), out of the
 // headers: one that shows no body needs none of the private part they read.
 
+#include "Input.h"
 #include "Project.h"
 #include "project/ProjectImpl.h"
+
+#include <algorithm>
 
 namespace jasperengine::editor{
 
@@ -17,6 +20,12 @@ namespace jasperengine::editor{
     const std::filesystem::path& ProjectSettings::getDefaultPalette() const { return impl->defaultPalette; }
     void ProjectSettings::setSimulateTouchFromMouse(bool simulate) { impl->simulateTouchFromMouse = simulate; }
     bool ProjectSettings::isSimulateTouchFromMouse() const { return impl->simulateTouchFromMouse; }
+    void ProjectSettings::setDragThreshold(std::optional<float> millimetres) {
+        impl->dragThreshold = millimetres;
+        if (millimetres) impl->dragThreshold = *millimetres > 0.0f ? std::min(*millimetres, Input::maxDragThreshold) : 0.0f;
+    }
+    float ProjectSettings::getDragThreshold() const { return impl->dragThreshold.value_or(0.0f); }
+    bool ProjectSettings::isDragThresholdChosen() const { return impl->dragThreshold.has_value(); }
     void ProjectSettings::setRawMouseDelta(bool raw, bool declared) { impl->rawMouseDelta = raw; impl->mouseDeltaDeclared = declared; }
     bool ProjectSettings::isRawMouseDelta() const { return impl->rawMouseDelta; }
     bool ProjectSettings::isMouseDeltaDeclared() const { return impl->mouseDeltaDeclared; }
@@ -70,6 +79,8 @@ namespace jasperengine::editor{
     void ProjectSettings::setSizeBudgetFail(bool fail) { impl->sizeBudgetFail = fail; }
     const std::vector<shadercost::TargetGpu>& ProjectSettings::getShaderCostGpus() const { return impl->shaderCostGpus; }
     void ProjectSettings::setShaderCostGpus(const std::vector<shadercost::TargetGpu>& gpus) { impl->shaderCostGpus = gpus; }
+    shadercost::BudgetAction ProjectSettings::getShaderCostBuildAction() const { return impl->shaderCostBuildAction; }
+    void ProjectSettings::setShaderCostBuildAction(shadercost::BudgetAction action) { impl->shaderCostBuildAction = action; }
     const AssetStrippingSettings& ProjectSettings::getAssetStripping() const { return impl->assetStripping; }
     void ProjectSettings::setAssetStripping(const AssetStrippingSettings& settings) { impl->assetStripping = settings; }
     const std::vector<DefaultPreset>& ProjectSettings::getPresetManager() const { return impl->presetManager; }

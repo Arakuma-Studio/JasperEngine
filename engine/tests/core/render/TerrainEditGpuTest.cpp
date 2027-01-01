@@ -21,11 +21,13 @@
 #include "terrain/TerrainOps.h"
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
+#include "texture/TexturePrepare.h"
 
 #include "GpuEnvironment.h"
 #include "LogCapture.h"
 #include "Readback.h"
 #include "TempDir.h"
+#include "sokol/SokolSystem.h"
 
 #include "stb_image_write.h"
 
@@ -165,6 +167,41 @@ namespace {
             EXPECT_EQ(std::memcmp(back.data(), expected.data(), back.size()), 0) << when << ": the GPU's map is the CPU's";
         }
 
+        // the texture a device that takes `limit` at most draws the map from is the CPU's map shrunk, its
+        // borders their own heights
+        void expectShrunk(int limit, const std::string& when){
+            TextureData& data = component().heightMap.getData();
+            TextureRender* render = component().heightMap.getRender();
+            ASSERT_NE(render, nullptr) << when;
+            ASSERT_EQ(render->getWidth(), limit) << when;
+            ASSERT_EQ(render->getHeight(), limit) << when;
+            TextureProcessing processing = TextureProcessing::defaultFor(data, false, false);
+            processing.clampEdges = true;
+            std::vector<uint8_t> shrunk, back;
+            ASSERT_TRUE(TexturePrepare::shrinkRect(data, processing, limit, limit, 0, 0, limit, limit, shrunk)) << when;
+            // (getUploadFormat is that of a map that takes edits only)
+            const sg_pixel_format pixels = sg_query_image_pixelformat(render->backend.get());
+            const ColorFormat format = pixels == SG_PIXELFORMAT_R32F ? ColorFormat::R32F : pixels == SG_PIXELFORMAT_R16F ? ColorFormat::R16F : ColorFormat::RED16;
+            ASSERT_TRUE(readTextureRaw(*render, limit, limit, format, back)) << when;
+            const size_t texel = format == ColorFormat::R32F ? 4 : 2;
+            ASSERT_EQ(back.size(), (size_t)limit * limit * texel) << when;
+            float off = 0.0f;
+            for (size_t i = 0; i < (size_t)limit * limit; i++){
+                uint16_t expected, half;
+                std::memcpy(&expected, &shrunk[i * 2], 2);
+                float drawn = 0.0f;
+                if (format == ColorFormat::R32F){
+                    std::memcpy(&drawn, &back[i * 4], 4);
+                }else{
+                    std::memcpy(&half, &back[i * 2], 2);
+                    drawn = format == ColorFormat::R16F ? halfToFloat(half) : (float)half / 65535.0f;
+                }
+                off = std::max(off, std::abs(drawn - (float)expected / 65535.0f));
+            }
+            // (a part resized alone rounds one step apart; a half float's step in the upper half)
+            EXPECT_LE(off, format == ColorFormat::R16F ? 1.0f / 2048.0f : 1.5f / 65535.0f) << when;
+        }
+
         // what a frame with an edit streams besides the map: the main camera's nodes, selected again
         // (each write takes whole 16-byte steps: SokolSystem::reserveStreamBytes)
         uint64_t nodeBytes(){
@@ -182,6 +219,12 @@ namespace {
             }
             return bytes;
         }
+    };
+
+    // (the simulated device ends with the test, whatever ends it)
+    struct TextureSizeLimit {
+        explicit TextureSizeLimit(int size){ SokolSystem::simulateMaxTextureSize(size); }
+        ~TextureSizeLimit(){ SokolSystem::simulateMaxTextureSize(0); }
     };
 
 }
@@ -312,6 +355,109 @@ TEST(TerrainEditGpu, ADigUploadsOnlyWhatItTouched){
     EXPECT_LE(largest, still + stage.nodeBytes() + 2 * 4 * 64 * 64 * 4) << "bytes in one frame; the frames before the dig took " << still;
     EXPECT_EQ(stage.component().heightMap.getRender()->getRevision(), revision) << "the map was not made again";
     stage.expectUploaded("after the digs");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A height map larger than the device takes (8193 on a phone that takes 4096) is drawn shrunk, whatever it came
+// as, and the log says so. Refused, the ground would be flat; at its own smaller mip, filtered as if it tiled,
+// its low border would rise to the high one across it
+TEST(TerrainEditGpu, AMapOverTheDevicesLimitIsDrawnShrunk){
+    JASPER_REQUIRE_GPU();
+    GpuEnvironment::setView(160, 90, 160, 90, Scaling::STRETCH);
+    TempDir dir;
+    // (no smaller limit: the engine's own default textures are 128 x 128)
+    constexpr int side = 257, limit = 128;
+    // low on the left, high on the right, with waves
+    std::vector<uint16_t> heights((size_t)side * side);
+    for (int y = 0; y < side; y++)
+        for (int x = 0; x < side; x++)
+            heights[(size_t)y * side + x] = (uint16_t)(2000 + x * 100 + 1500.0 * std::sin(x * 0.06) * std::cos(y * 0.05));
+    std::vector<uint8_t> whole, flat;
+    {
+        EditGpuStage stage(dir, "terrain-limit-none", heights);
+        ASSERT_TRUE(stage.settle());
+        whole = editGpuTarget();
+    }
+    {
+        EditGpuStage stage(dir, "terrain-limit-flat", std::vector<uint16_t>(heights.size(), 65535));
+        ASSERT_TRUE(stage.settle());
+        flat = editGpuTarget();
+    }
+    ASSERT_GT(editGpuDifference(whole, flat), 5.0) << "the ground is not flat";
+
+    for (const char* source : {"pixels", "mip maps", "no mip maps"}){
+        SCOPED_TRACE(source);
+        const TextureSizeLimit device(limit);
+        LogCapture log;
+        const std::string id = std::string("terrain-limit-") + source;
+        EditGpuStage stage(dir, id, heights);
+        TextureData& data = stage.component().heightMap.getData();
+        if (std::string(source) != "pixels"){
+            // as a cooked height map comes: levels, its pixels kept for the CPU
+            TextureProcessing processing = TextureProcessing::defaultFor(data, false, false);
+            processing.mipmaps = std::string(source) == "mip maps";
+            PreparedTexture prepared;
+            std::vector<std::vector<uint8_t>> levels;
+            std::string error;
+            ASSERT_TRUE(TexturePrepare::prepare({&data}, processing, prepared, error)) << error;
+            ASSERT_TRUE(TexturePrepare::toUncompressed(prepared, GpuTextureFormat::R16, levels, error)) << error;
+            data.setLevels(GpuTextureFormat::R16, false, 1, side, side, std::move(levels));
+            data.setFlags(TEXTURE_FLAG_CPU_READABLE);
+        }
+        ASSERT_TRUE(stage.settle());
+        stage.expectShrunk(limit, "loaded");
+        EXPECT_LT(editGpuDifference(editGpuTarget(), whole), 3.0) << "the ground the map holds";
+        EXPECT_TRUE(log.contains(id)) << "the log names the map";
+        EXPECT_TRUE(log.contains("257 x 257 is larger than this device's limit of 128"));
+        EXPECT_EQ(data.getWidth(), side) << "collision and height queries read the whole map";
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// An edit of such a map writes the squares of the shrunk texture it reaches: it is not made again from the
+// whole map in every frame of a dig, and it holds what shrinking the edited map gives
+TEST(TerrainEditGpu, EditsOfAMapOverTheDevicesLimitWriteIntoItsShrunkTexture){
+    JASPER_REQUIRE_GPU();
+    TempDir dir;
+    constexpr int side = 1025, limit = 512;
+    constexpr uint64_t square = 64 * 64 * 4;   // bytes, 4 a texel at the most
+    const TextureSizeLimit device(limit);
+    EditGpuStage stage(dir, "terrain-limit-dig", std::vector<uint16_t>((size_t)side * side, 16000));
+    ASSERT_TRUE(detachTerrainMapsForRuntime(stage.component(), stage.terrain->getEntity()));
+    ASSERT_TRUE(stage.settle());
+    const uint64_t still = stage.streamBytesOfAStillFrame();
+    const uint32_t revision = stage.component().heightMap.getRender()->getRevision();
+    // two digs, one across the corner of four squares, and one at the map's edge
+    ASSERT_TRUE(stage.raise(0.0f, 0.0f, 0.02f, -0.5f));
+    ASSERT_TRUE(stage.raise(3.99f, 3.99f, 0.02f, 0.5f));
+    uint64_t largest = 0;
+    for (int frame = 0; frame < 12; frame++){
+        GpuEnvironment::drawFrames(1);
+        largest = std::max(largest, SystemRender::getStreamBytesLastFrame());
+    }
+    EXPECT_GT(largest, still) << "the digs went up as a write into the texture";
+    EXPECT_LE(largest, still + stage.nodeBytes() + 2 * 9 * square) << "bytes in one frame; the frames before the dig took " << still;
+    EXPECT_EQ(stage.component().heightMap.getRender()->getRevision(), revision) << "the texture was not made again";
+    stage.expectShrunk(limit, "after the digs");
+
+    // the whole map: over several frames, none over the budget
+    constexpr uint64_t budget = 16 * square;
+    stage.component().editState->uploadBudget = budget;
+    ASSERT_TRUE(stage.raise(0.5f, -0.5f, 20.0f, 1.0f));
+    const auto waits = [&stage](){
+        for (const TerrainEditState::Upload& upload : stage.component().editState->uploads)
+            if (!upload.dirty.empty()) return true;
+        return false;
+    };
+    int frames = 0;
+    for (; frames < 200 && waits(); frames++){
+        GpuEnvironment::drawFrames(1);
+        EXPECT_LE(SystemRender::getStreamBytesLastFrame(), still + stage.nodeBytes() + budget) << "frame " << frames;
+    }
+    EXPECT_FALSE(waits());
+    EXPECT_GT(frames, 1);
+    EXPECT_EQ(stage.component().heightMap.getRender()->getRevision(), revision);
+    stage.expectShrunk(limit, "after the whole map's edit");
     EXPECT_NO_ENGINE_ERRORS();
 }
 

@@ -87,6 +87,7 @@ Run the generator and commit its output:
 | `editor/resources/titleart/templates/sfx/*.titletemplate` | `jasperengine-editor title-library build-templates --recipes tools/titleart/templates/sfx.json` |
 | `editor/toolchains/ToolchainHashes.gen.h` | `python3 -I tools/toolchains/gen_toolchain_hashes.py` (from `tools/toolchains/*.json`; `--resolve --cache <dir>` refreshes them from the official sources) |
 | `engine/core/localization/PluralRules.gen.inc`, `engine/core/localization/LICENSE.cldr.txt`, `engine/tests/core/localization/PluralSamples.gen.inc` | `python3 tools/l10n/gen_plural_rules.py` |
+| `engine/core/shader/EngineVertexSources.gen.inc` | `python3 -I tools/gen_engine_vertex_sources.py` (needs the full git history), after a change to `engine/shaderlib/mesh.vert` or a file it includes |
 | `engine/core/render/LtcLut.h` | `python3 -I tools/gen_ltc_lut.py --source <clone of selfshadow/ltc_code at its recorded commit>` |
 | `tools/test-projects/noise/NoisePresetData.h` | `tools/noise/gen_test_project_presets.py` |
 | `engine/tests/core/noise/NoiseGoldenTable.inc` | `jasperengine-noise-golden --write-table`, only before a kernel first lands on main |
@@ -95,6 +96,7 @@ Run the generator and commit its output:
 | `engine/platform/common/GamepadMappings.h` | `generate_gamepad_mappings.py <gamecontrollerdb.txt> engine/platform/common/GamepadMappings.h` |
 | `editor/resources/templates/` | `uv run --no-project --with-requirements tools/mcp/requirements.txt python tools/templates/make_project_templates.py` |
 | `tools/test-projects/upgrade-from-main/` | `tools/ci/upgrade_from_main/generate.sh --ref <ref>` |
+| `docs/perf/shader-cost.md`, from `## Measured` down | `uv run --no-project --with-requirements tools/mcp/requirements.txt python tools/perf/shader_cost.py`, with Mali Offline Compiler installed (`jasperengine-editor shader-cost setup`) |
 | `docs/shaders/library.md` | `jasperengine-editor shaders --library all --doc docs/shaders/library.md` |
 | `engine/core/serialization/RuntimeFields.gen.inc` | `jasperengine-editor reflect --emit-runtime-fields engine/core/serialization/RuntimeFields.gen.inc` |
 | `editor/procmat/nodes/` | `python3 -I tools/procmat/import_mm_nodes.py --source <clone of Material Maker at its recorded commit>` |

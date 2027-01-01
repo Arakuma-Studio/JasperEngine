@@ -8,6 +8,7 @@
 #include "render/shadow/ShadowCache.h"
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace jasperengine {
@@ -26,6 +27,8 @@ namespace jasperengine {
         unsigned int resolution = 1024; // texels per side of each of its maps (rounded down to a power of two)
         unsigned int slots = 1;         // directional: cascades; spot: 1; point: 6
         bool wantsStatic = false;       // cached, and reached by static and dynamic casters: a static layer pays
+
+        bool operator==(const ShadowLightRequest&) const = default;
     };
 
     static constexpr unsigned int SHADOW_LIGHT_MAX_SLOTS = 6;
@@ -36,6 +39,7 @@ namespace jasperengine {
         // farthest cascades first)
         unsigned int resolution[SHADOW_LIGHT_MAX_SLOTS] = {};
         bool staticLayer = false;       // its slots have rects in the static cache
+        bool shortOfMemory = false;     // the memory budget made its maps smaller, or left it without a slot
     };
 
     // Where every slot of one atlas is
@@ -56,7 +60,19 @@ namespace jasperengine {
         ShadowAtlasLayout projectiveStatic;          // rects of the static layers of projective slots
         ShadowAtlasLayout pointStatic;
         uint64_t memoryBytes = 0;                    // the four atlases
-        bool reducedResolution = false;              // the memory cap lowered a resolution
+        uint64_t neededBytes = 0;                    // the projective and point atlases without the memory budget
+        bool reducedResolution = false;              // the texture size or the memory budget lowered a resolution
+        bool shortOfMemory = false;                  // the memory budget did, or left a light without a slot
+    };
+
+    // the lists of one packing, for a caller that packs every frame
+    struct ShadowPackScratch {
+        struct Block {
+            int x, y;
+            unsigned int size;
+        };
+        std::vector<std::pair<unsigned int, int>> items;
+        std::vector<Block> freeBlocks;
     };
 
     // Gives shadow slots to lights by importance and packs them into atlases (spec S10 R15): a
@@ -75,10 +91,24 @@ namespace jasperengine {
             uint64_t memoryBytes = 0;           // 0: no budget
             float margin = 1.25f;               // a challenger needs this much more importance
             uint64_t cooldownFrames = 30;       // and the holder this many frames with its slots
+
+            bool operator==(const Limits&) const = default;
         };
 
         const ShadowPlan& plan(const std::vector<ShadowLightRequest>& requests, const Limits& limits, uint64_t frame);
         const ShadowPlan& getPlan() const { return current; }
+        // what the memory budget took from the lights of a plan: the bytes their maps need without one
+        // (static layers, which only save time, left out), the ids of the lights that get a smaller map
+        // for it and of those that get none
+        struct MemoryFit {
+            uint64_t neededBytes = 0;
+            std::vector<uint32_t> reduced;
+            std::vector<uint32_t> dropped;
+            bool fits() const { return reduced.empty() && dropped.empty(); }
+        };
+        static MemoryFit memoryFit(const ShadowPlan& plan, const std::vector<ShadowLightRequest>& requests);
+        // the same for lights planned from nothing
+        static MemoryFit memoryFit(std::vector<ShadowLightRequest> requests, const Limits& limits);
         void reset();
 
         // packs power-of-two squares (texel sizes, by slot index; 0 = unused) into the smallest
@@ -96,8 +126,32 @@ namespace jasperengine {
             uint64_t since = 0;
         };
 
+        // plan()'s working lists: kept, so a plan made every frame allocates only as the lights grow
+        struct Scratch {
+            ShadowPlan next;
+            std::vector<int> order;
+            std::vector<bool> usedProjective;
+            std::vector<bool> usedPoint;
+            std::vector<Holder> kept;
+            std::vector<int> holderOf;
+            std::vector<int> candidates;
+            std::vector<int> evicted;
+            std::vector<unsigned int> projectiveSizes;
+            std::vector<unsigned int> pointSizes;
+            ShadowAtlasLayout projectiveLayout;
+            ShadowAtlasLayout pointLayout;
+            ShadowPackScratch pack;
+        };
+
+        static bool pack(const std::vector<unsigned int>& sizes, unsigned int maxSide, ShadowAtlasLayout& layout, ShadowPackScratch& scratch);
+
         std::vector<Holder> holders;
         ShadowPlan current;
+        // what `current` was planned from, and whether the same requests get it again whatever the frame
+        std::vector<ShadowLightRequest> plannedRequests;
+        Limits plannedLimits;
+        bool settled = false;
+        Scratch scratch;
     };
 
 }

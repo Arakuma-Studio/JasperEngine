@@ -251,6 +251,29 @@ const String& ElementText::GetText() const
 	return text;
 }
 
+bool ElementText::IsPointWithinElement(const Vector2f point)
+{
+	const FontFaceHandle font_face_handle = GetFontFaceHandle();
+	if (lines.empty() || font_face_handle == 0)
+		return false;
+	Element* container = GetParentNode();
+	while (container && container->GetDisplay() == Style::Display::Contents)
+		container = container->GetParentNode();
+	const Style::Display display = (container ? container->GetDisplay() : Style::Display::None);
+	if (display != Style::Display::Flex && display != Style::Display::InlineFlex && display != Style::Display::Grid &&
+		display != Style::Display::InlineGrid)
+		return false;
+	const FontMetrics& metrics = GetFontEngineInterface()->GetFontMetrics(font_face_handle);
+	const Vector2f local = point - GetAbsoluteOffset();
+	for (const Line& line : lines)
+	{
+		const Vector2f p = local - line.position;
+		if (p.x >= 0.f && p.x < (float)line.width && p.y >= -metrics.ascent && p.y < metrics.descent)
+			return true;
+	}
+	return false;
+}
+
 bool ElementText::GetPaintBounds(Rectanglef& out_bounds)
 {
 	if (lines.empty())
@@ -944,6 +967,18 @@ void ElementText::OnPropertyChange(const PropertyIdSet& changed_properties)
 		// Force the geometry to be regenerated (decoration lines and shadows in 'currentcolor' follow).
 		geometry_dirty = true;
 	}
+}
+
+void ElementText::OnContextChange()
+{
+	Element::OnContextChange();
+	geometry.clear();
+	decoration_under.Release();
+	decoration_over.Release();
+	shadows.clear();
+	line_clamp_ellipsis_geometry.clear();
+	line_clamp_ellipsis_shadows.clear();
+	geometry_dirty = true;
 }
 
 void ElementText::GetRML(String& content)

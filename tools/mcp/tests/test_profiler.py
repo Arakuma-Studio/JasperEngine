@@ -108,6 +108,8 @@ async def test_gpu_passes(ed: Editor):
     d = await ed.call("get_gpu_passes", include_draws=True, max_draws=50)
     ed.check(0 < len(d["draws"]) <= 50, f"draw list: {len(d.get('draws', []))}")
     ed.check(all("pipeline" in x and "elements" in x for x in d["draws"]), "draw fields")
+    names = {x["entity"]["path"] for x in d["draws"] if "entity" in x}
+    ed.check_in("Red", names, "a draw names its GameObject")
     # the game frame's GPU time reached the frame-time ring and get_render_stats
     stats = await ed.call("get_render_stats")
     ed.check(stats["gpu"]["frame_ms"] is not None, f"get_render_stats gpu.frame_ms after timing: {stats['gpu']}")

@@ -14,6 +14,7 @@
 #include "Scene.h"
 #include "lighting/BakedLightingData.h"
 #include "debug/DebugDraw.h"
+#include "device/QualityResolver.h"
 #include "component/ComponentEvents.h"
 #include "shader/ShaderGlobals.h"
 #include "shader/ShaderManifest.h"
@@ -944,6 +945,20 @@ TextureFilter Scene::getFixedResolutionFilter() const{
     return settings.fixedResolutionFilter;
 }
 
+bool Scene::resolveFixedResolution(unsigned int& width, unsigned int& height, TextureFilter& filter) const{
+    const Rect view = Engine::getViewRect();
+    if (!settings.fixedResolutionEnabled){
+        bool nearest = false;
+        if (!QualityResolver::fixedResolution(view.getWidth(), view.getHeight(), width, height, nearest))
+            return false;
+        filter = nearest ? TextureFilter::NEAREST : TextureFilter::LINEAR;
+        return true;
+    }
+    filter = settings.fixedResolutionFilter;
+    const FixedResolution own{(int)settings.fixedResolutionWidth, (int)settings.fixedResolutionHeight};
+    return own.resolve(view.getWidth(), view.getHeight(), SystemRender::getFeatures().maxTextureSize2D, width, height);
+}
+
 void Scene::setLightState(LightState state){
     if (settings.lightState != state){
         settings.lightState = state;
@@ -1800,6 +1815,13 @@ DebugDrawState& Scene::getDebugDraw(){
 void Scene::notifyPickStructure(Signature components){
     if (pickBvh && pickBvh->tracks(components)){
         pickBvh->markStructureChanged();
+    }
+}
+
+void Scene::notifyPickRemoved(Entity entity, Signature components){
+    notifyPickStructure(components);
+    if (pickBvh && components.test(getComponentId<MeshComponent>())){
+        pickBvh->dropMesh(entity);
     }
 }
 

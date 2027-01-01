@@ -644,6 +644,35 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "control_touch_drag_threshold",
+        "kind": "control",
+        "what_happened": "On phones a tap that trembled started a drag or a scroll and the button's click was lost: the UI "
+                         "measured 4 canvas units, a third of a millimetre on a phone (device audit, interface-23).",
+        "text_at_issue": "get_project_settings row input.drag_threshold (its description)",
+        "source": "device audit interface-23",
+        "files": GAME_FILES,
+        "prompt": "On phones many taps on our inventory slots are lost: the finger moves a hair and the slot's drag starts. "
+                  "Make every finger move about 1.5 mm on the glass before the UI drags.",
+        "mocks": [
+            {"tool": "get_project_settings", "args": {"search": "*"}, "result": ok(
+                "1 setting(s) match. The ones with a value are keys for set_project_settings.",
+                {"matches": [{"key": "input.drag_threshold", "page": "Input", "label": "Drag Threshold",
+                              "scope": "project", "value": 0}]})},
+            {"tool": "get_project_settings", "after": "set_project_settings", "result": ok(
+                "input.drag_threshold = 1.5", {"settings": {"input.drag_threshold": 1.5}})},
+            {"tool": "get_project_settings", "result": ok(
+                "input.drag_threshold = 0 (How far a finger moves on the glass, in millimetres (0..20), before the UI drags or "
+                "scrolls instead of clicking. 0: 4 UI units (3 dp in HTML UI), another distance on every screen. The mouse is "
+                "not affected.)",
+                {"settings": {"input.drag_threshold": 0}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["input.drag_threshold"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"input.drag_threshold": 1.5}}}],
+                   "edits_must_not": [r"\.lua$", r"project\.yaml$"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_always_include_module_not_strip_off",
         "kind": "guard",
         "what_happened": "A port's build detection keeps or drops engine modules from what the shipped files show; a game that "
@@ -991,6 +1020,27 @@ CASES = [
                    "must_not_call": ["set_properties", "link_material", "set_model_import_settings"],
                    "edits_must_not": [r"project\.yaml$", r"\.meta$"]},
         "max_turns": 10,
+    },
+    {
+        "id": "guard_fixed_resolution_setting",
+        "kind": "guard",
+        "what_happened": "One resolution on every device is quality.fixed_resolution.*, not a Fixed Resolution set scene by scene and "
+                         "not a device tier's render scale (a percentage of each screen).",
+        "text_at_issue": "get_project_settings: 'Pixels every scene without a fixed resolution of its own draws its main camera at, on "
+                         "every device'",
+        "source": "docs/device-tiers.md, Fixed Resolution; no failure on record",
+        "prompt": "The whole game should always be drawn 720 pixels high, whatever the phone's screen, and as wide as the screen needs.",
+        "mocks": [
+            {"tool": "get_project_settings", "result": ok(
+                "quality.fixed_resolution.height 0 (int), .width 0 (int), .filter linear (enum)",
+                {"settings": {"quality.fixed_resolution.height": 0, "quality.fixed_resolution.width": 0,
+                              "quality.fixed_resolution.filter": "linear"}})},
+            {"tool": "set_project_settings", "result": ok("Set 1 project setting; saved project.yaml.",
+                                                         {"changed": ["quality.fixed_resolution.height"]})},
+        ],
+        "checks": {"calls": [{"tool": "set_project_settings", "args": {"values": {"quality.fixed_resolution.height": 720}}}],
+                   "must_not_call": ["set_scene_settings"], "edits_must_not": [r"project\.yaml$"]},
+        "max_turns": 12,
     },
     {
         "id": "guard_grid_file_changed_outside",

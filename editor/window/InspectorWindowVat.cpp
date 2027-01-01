@@ -23,7 +23,7 @@
 #include "command/type/ModelLoadCmd.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "command/type/PropertyCmd.h"
-#include "component/MeshComponent.h"
+#include "tilemap/TilemapMeshAccess.h"
 #include "component/ModelComponent.h"
 #include "component/Transform.h"
 #include "component/VertexAnimatorComponent.h"
@@ -896,7 +896,7 @@ void editor::InspectorWindow::drawVertexAnimatorComponent(ComponentType cpType, 
         UIProbe::item("vat.loadError");
         const std::string meshName = asset ? asset->getData().mesh : (document ? document->data().mesh : std::string());
         const std::string fix = inspectorvat::meshMismatchFix(status.loadError, status.animation, meshName);
-        if (!fix.empty() && scene->findComponent<ModelComponent>(entity) && scene->findComponent<MeshComponent>(entity)){
+        if (!fix.empty() && scene->findComponent<ModelComponent>(entity) && tilemapmesh::hasMesh(scene, entity)){
             ImGui::BeginDisabled(!stopped);
             if (ImGui::Button((ICON_FA_WRENCH " " + inspectorvat::meshFixLabel(fix) + "##vertexanimator_meshfix").c_str())){
                 // the Model field's own command: the mesh loads in place of the old model (undo puts it back)

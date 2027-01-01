@@ -199,7 +199,7 @@ them for the game.
 An `.inputactions` asset (JSON, `"version": 1`, edited in Window > Input Actions or with
 `edit_input_actions`) holds **action maps** of **actions** whose values come from **bindings** to
 controls. Project Settings > Input names the asset Play and the built game load
-(`InputActions.loadDefault`), and the default deadzone; a script can `InputActions.load(path)`
+(`InputActions.loadDefault`), the default deadzone and the Drag Threshold of fingers on UI; a script can `InputActions.load(path)`
 another (a path in the assets directory).
 
 ```lua

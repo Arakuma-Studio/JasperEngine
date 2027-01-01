@@ -7,7 +7,15 @@ Splitting a game into parts players download later: [content-bundles.md](content
 ## Two ways to build
 
 **Build Settings > Build** (or `jasperengine-editor build`) makes a game for Windows, Linux,
-macOS, Android, iOS or the web. It picks one of two methods:
+macOS, Android, iOS or the web. The command line builds with the project's Build Settings (the variants
+added and excluded under Shaders, and for this computer's platform the Graphics API, unless `--backend`
+names one) and with this computer's compiler kit, build jobs and Emscripten SDK. When this computer's
+tools cannot build with one of them (a Vulkan project without the Vulkan SDK or its player runtime), it
+builds again without: the platform's first Graphics API, the default compiler. An added variant that does
+not build is left out. A note, not a warning, names each. A `--backend` you name is never replaced.
+Another note says when the Graphics API of Build Settings is not the platform's first one, which earlier
+versions of the command always used: name that one with `--backend` for the bundles of a game already
+released with it. A build picks one of two methods:
 
 - **Prebuilt player** (no compiler needed). The editor cooks the project's scenes and prefabs
   into a binary form (`.jscn`, `.jpfb`), writes `game.json` and `content-manifest.json`, and puts
@@ -93,7 +101,8 @@ something missing.
   save; one that only Build Settings or the warm-up list still names is
   left out with `W-SHADER-FORK-MISSING`. Stop adds the variants of what scripts made during Play
   (also in scenes a load replaced) to the warm-up list (`ShaderWarmup.json`), so the build ships
-  them; it writes no scene file. With **Runtime Shader Compilation** off, a Compile build or a source
+  them, and what a lower tier draws in their place (without the High shadow filters, without
+  Tiled lights and contact shadows, without SSAO); it writes no scene file. With **Runtime Shader Compilation** off, a Compile build or a source
   export whose scripts can make or change what an object draws with (the Strip Engine Code reasons
   below) warns `W-SCRIPT-SHADER-VARIANTS`, naming up to three places: such an object's variant ships
   only when its scenes, Build Settings > Shaders or the warm-up list name it, else the game logs
@@ -130,14 +139,20 @@ something missing.
   by the command line, and in MCP's `warnings[]`, each with a code: what the build leaves out
   (`W-MODULE-SWITCHED-OFF`, `W-DATA-ASSET`, `W-LINKED-FOLDER`), ships as it is (`W-ASSET-UNCOOKED`,
   `W-FONT-UNDECODED`) or could not check (`W-NOT-CHECKED`) is there, not only in the Console.
+- **A texture that wraps with Clamp to Border** gets a note in a web, Android or iOS build, with the GameObjects
+  that use it: browsers, Android and older iPhones draw it as Clamp to Edge.
 - **A scene that cannot be read** (a damaged or deleted file) is left out with `W-SCENE-UNREADABLE`, which names
   its file and, when it was the start scene, the scene the game starts with instead. This is what a project
   opened with that scene in its list does, as a build from the command line. When the file was damaged or
   deleted after the project opened, the build fails and names it, unless Allow Missing Assets is on.
 
 **D3D11 shaders** ship as bytecode when the build runs on Windows (the game skips compiling them);
-a Windows build made on Linux or macOS ships their HLSL source, which the game compiles when first
-used (the result's note says so).
+a Windows build made on Linux or macOS ships their HLSL source and warns `W-D3D11-SOURCE`. The first
+start on each PC then compiles them, on several threads while the game runs: what uses them appears
+as they are ready, which can take a minute or more in a scene with lights and shadows. A plain
+progress bar shows meanwhile (Project Settings > Player > Shader Loading Bar), or the game's loading
+scene (`docs/rendering/async-shaders.md`). Later starts load the result from the game's
+compiled-shader cache.
 
 ## Building an exported source project
 
@@ -373,6 +388,18 @@ packing (not the APK's or a web server's compression). It holds:
   Profile's Exclude Paths is the place to drop what you are sure no script loads. When the index
   is still building, the report has no Referenced By data (`W-BUILD-REPORT-INDEX`): export again.
 - **Budgets**: each size budget the build met.
+- **Device** (not for a source export): what the game does differently on the build's platform than on
+  the computer that built it (the rows of [Device Preview](device-tiers.md)), and **Scene Memory**: what
+  each shipped scene needs of the platform's limits for textures, Terrain Worlds and voxels, the nearest
+  its limit first. From 80% of a limit the export has one note for each kind, naming the scene nearest it,
+  the sizes, the largest asset and how many other scenes are near or over. When that scene is over the
+  limit it is a warning instead: `W-TEXTURE-MEMORY` (the game shows some textures less sharp; those
+  with no mip maps, with Read/Write on or Streamable off keep their size, so a pixel art game goes over
+  the limit instead), `W-TERRAIN-WORLD-MEMORY` (some near tiles keep the far ground),
+  `W-VOXEL-EDIT-MEMORY` (digging and building are refused; a volume the game does not load at all has
+  `W-VOXEL-MEMORY` and is not counted). A scene counts with its child scenes and
+  what it references; what a script loads by a name it builds is not seen, nor the images HTML UI reads
+  and a terrain's layers, which the texture limit does not count.
 
 **Window > Analysis > Build Report** opens the last export's report (after a restart, the newest of
 the history). **Report** picks another from the history (same platform first); **Compare With...**
@@ -381,7 +408,7 @@ or **Browse...** for any `build-report.json`; **Clear Comparison** ends it. Comp
 After and Delta to the categories (green smaller, orange larger). The tabs are **Files** (search,
 category filter, sortable columns, Delta when comparing), **Changes** (Added, Removed, Grown,
 Shrunk; a cooked file is matched by its source asset, so a model whose cooked name changed is one
-Grown row), **Unreferenced**, **Left Out** and **Budgets**. Selecting a file shows its **Referenced
+Grown row), **Unreferenced**, **Left Out**, **Budgets** and **Device**. Selecting a file shows its **Referenced
 By** chain; click a step to select that asset. A report from an older editor lists its 25 largest
 files only: its comparison is partial, and its Referenced By answers from the project as it is now.
 
@@ -402,6 +429,9 @@ measured. Over a limit the build warns `W-SIZE-BUDGET` naming the category's thr
 with Fail Build it writes the report and its history entry, then fails (the output folder is kept).
 A content failure stops before the engine is measured, which the message says. Source exports are
 never checked. A Build Profile may override the rows (`player.size_budgets`) for its builds.
+
+An Android or web build can hold its shaders to a limit too: **Project Settings > Quality > Shader Cost >
+When Over Budget** ([profiling.md](profiling.md), "Limits, a baseline and builds").
 
 ```
 jasperengine-editor call get_build_report --compare-to previous

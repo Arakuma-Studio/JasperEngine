@@ -366,6 +366,8 @@ namespace jasperengine::editor {
         void drawShaderSection();
         // the cooked textures the platform ships: per family count, download and VRAM (S14 R25)
         void drawTextureSection();
+        // what the game does differently on the chosen platform than on this computer
+        void drawDifferencesSection();
         void drawBackendSection();
         void applySourcePlatformPresets();
         // a failed build's errors, each with a location a link that opens the file at the line

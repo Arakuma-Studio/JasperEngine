@@ -100,25 +100,34 @@ namespace {
     }
 
     constexpr unsigned int MIN_SHADOW_RESOLUTION = 256;
+
+    // Engine::Platform, for the log
+    const char* const shadowPlatformNames[ShadowTiers::PLATFORM_COUNT] = {"macOS", "iOS", "the web", "Android", "Linux", "Windows"};
 }
 
 // ---------------------------------------------------------------- tier
 
-void RenderSystem::updateShadowTier(){
-    const ShadowQuality quality = scene->getShadowQuality();
-    shadowHardOnly = quality == ShadowQuality::NONE;
-    switch (quality){
-        case ShadowQuality::LOW: shadowTier = ShadowTier::LOW; break;
-        case ShadowQuality::MEDIUM: shadowTier = ShadowTier::MEDIUM; break;
-        case ShadowQuality::HIGH: shadowTier = ShadowTier::HIGH; break;
-        case ShadowQuality::ULTRA: shadowTier = ShadowTier::ULTRA; break;
+ShadowTier RenderSystem::resolveShadowTier() const{
+    ShadowTier tier = ShadowTiers::getPlatformTier(static_cast<int>(Device::getQualityPlatform()));
+    switch (scene->getShadowQuality()){
+        case ShadowQuality::LOW: tier = ShadowTier::LOW; break;
+        case ShadowQuality::MEDIUM: tier = ShadowTier::MEDIUM; break;
+        case ShadowQuality::HIGH: tier = ShadowTier::HIGH; break;
+        case ShadowQuality::ULTRA: tier = ShadowTier::ULTRA; break;
         case ShadowQuality::NONE:
-        case ShadowQuality::AUTO:
-            shadowTier = ShadowTiers::getPlatformTier(static_cast<int>(Device::getQualityPlatform()));
-            break;
+        case ShadowQuality::AUTO: break;
     }
     // the device tier's cap (and a Critical thermal step's, the tier below's)
-    shadowTier = QualityResolver::shadowTier(shadowTier);
+    return QualityResolver::shadowTier(tier);
+}
+
+bool RenderSystem::usesHighShadowFilters(ShadowTier tier) const{
+    return ShadowTiers::usesHighFilters(tier) && scene->getShadowQuality() != ShadowQuality::NONE;
+}
+
+void RenderSystem::updateShadowTier(){
+    shadowHardOnly = scene->getShadowQuality() == ShadowQuality::NONE;
+    shadowTier = resolveShadowTier();
 
     // a build with no shader compiler has the High filters only where its export cooked them
     // (spec S10 R25): above that it renders the Medium tier
@@ -136,7 +145,7 @@ void RenderSystem::updateShadowTier(){
 
     // one global variant change when the tier crosses into or out of the High filters; every
     // mesh keeps drawing its variant until its new one is built
-    const bool highFilters = ShadowTiers::usesHighFilters(shadowTier) && !shadowHardOnly;
+    const bool highFilters = usesHighShadowFilters(shadowTier);
     if (highFilters != shadowHQVariants){
         shadowHQVariants = highFilters;
         needReloadMeshVariants();
@@ -160,7 +169,7 @@ float RenderSystem::shadowPCFRadius() const{
     return 1.0f;
 }
 
-unsigned int RenderSystem::lightShadowCascades(const LightComponent& light, const CameraComponent& camera) const{
+unsigned int RenderSystem::lightShadowCascades(const LightComponent& light, const CameraComponent& camera, const ShadowTierSettings& tier) const{
     if (light.type == LightType::POINT)
         return SHADOW_CUBE_FACES;
     // (an Area Light draws one perspective map along its forward axis, as a spot: S99 R35)
@@ -168,7 +177,7 @@ unsigned int RenderSystem::lightShadowCascades(const LightComponent& light, cons
         return 1;
     if (camera.type != CameraType::CAMERA_PERSPECTIVE)
         return 1;
-    const unsigned int tierMax = std::min(shadowTierSettings().maxCascades, (unsigned int)MAX_SHADOWCASCADES);
+    const unsigned int tierMax = std::min(tier.maxCascades, (unsigned int)MAX_SHADOWCASCADES);
     const unsigned int wanted = (light.numShadowCascades == 0) ? tierMax : light.numShadowCascades;
     return std::clamp(wanted, 1u, tierMax);
 }
@@ -185,8 +194,7 @@ float RenderSystem::lightShadowDistance(const LightComponent& light, const Camer
     return distance;
 }
 
-unsigned int RenderSystem::lightShadowResolution(const LightComponent& light) const{
-    const ShadowTierSettings& tier = shadowTierSettings();
+unsigned int RenderSystem::lightShadowResolution(const LightComponent& light, const ShadowTierSettings& tier) const{
     unsigned int resolution = light.mapResolution;
     if (resolution == 0){
         resolution = (light.type == LightType::DIRECTIONAL) ? tier.slotResolution :
@@ -243,7 +251,7 @@ void RenderSystem::planShadowSlots(int numLights){
     // S105 R39: a BAKED light with a depth tile asks for a slot only while a caster its bake does not
     // hold (not a contributor) reaches its range; that slot draws those alone, with no static layer
     const BakedLightingRuntime* baked = scene->findBakedLightingRuntime();
-    std::unordered_set<Entity> slotLights;
+    nextBakedSlotLights.clear();
     for (int i = 0; i < numLights; i++){
         LightComponent& light = lights->getComponentFromIndex(i);
         light.shadowMapIndex = -1;
@@ -261,19 +269,19 @@ void RenderSystem::planShadowSlots(int numLights){
             if (!lightTransform || !nonContributorCasterInRange(lightTransform->worldPosition, light.range))
                 continue;
             bakedSlot = true;
-            slotLights.insert(entity);
+            nextBakedSlotLights.push_back(entity);
         }
         // (its maps hold other casters from now on: drawn again)
-        if (bakedSlot != (bakedSlotLights.count(entity) > 0))
+        if (bakedSlot != isBakedShadowSlot(entity))
             light.shadowRevision++;
 
         ShadowLightRequest request;
         request.id = (uint32_t)entity;
         request.kind = (light.type == LightType::DIRECTIONAL) ? ShadowLightKind::DIRECTIONAL :
                        ((light.type == LightType::SPOT || light.type == LightType::AREA) ? ShadowLightKind::SPOT : ShadowLightKind::POINT);
-        request.slots = sceneCamera ? lightShadowCascades(light, *sceneCamera) :
+        request.slots = sceneCamera ? lightShadowCascades(light, *sceneCamera, tier) :
                         ((light.type == LightType::POINT) ? SHADOW_CUBE_FACES : 1u);
-        request.resolution = lightShadowResolution(light);
+        request.resolution = lightShadowResolution(light, tier);
         if (light.type == LightType::DIRECTIONAL){
             request.importance = light.resolvedIntensity;
         }else{
@@ -293,7 +301,7 @@ void RenderSystem::planShadowSlots(int numLights){
         shadowRequests.push_back(request);
         shadowRequestLight.push_back(i);
     }
-    bakedSlotLights = std::move(slotLights);
+    bakedSlotLights.swap(nextBakedSlotLights);
 
     ShadowSlotPlanner::Limits limits;
     limits.projectiveSlots = MAX_SHADOW_ATLAS_SLOTS;
@@ -302,7 +310,8 @@ void RenderSystem::planShadowSlots(int numLights){
     limits.maxTextureSize = (maxTexture > 0) ? (unsigned int)maxTexture : 4096u;
     limits.maxResolution = tier.slotResolution;
     limits.minResolution = MIN_SHADOW_RESOLUTION;
-    limits.memoryBytes = tier.memoryBytes;
+    const int platform = static_cast<int>(Device::getQualityPlatform());
+    limits.memoryBytes = ShadowTiers::memoryBytes(shadowTier, platform);
     // JASPERENGINE_SHADOW_MEMORY_MB=<n>: the tier's memory row replaced, for budget investigations
     // (docs/rendering/shadow-budgets.md: what a static layer saves on a device)
     static const uint64_t memoryOverride = [](){
@@ -312,6 +321,15 @@ void RenderSystem::planShadowSlots(int numLights){
     if (memoryOverride > 0)
         limits.memoryBytes = memoryOverride;
     shadowPlan = shadowPlanner.plan(shadowRequests, limits, shadowFrame);
+    shadowStats.memoryBudgetBytes = limits.memoryBytes;
+    if (shadowPlan.shortOfMemory && !shadowMemoryWarned){
+        shadowMemoryWarned = true;
+        const ShadowSlotPlanner::MemoryFit fit = ShadowSlotPlanner::memoryFit(shadowPlan, shadowRequests);
+        Log::warn("The shadow maps of this scene need %.1f MiB and %s has %.1f MiB for them: %s. Let fewer lights cast shadows, "
+                  "set a lower Resolution on them, or raise Shadow Memory for this platform (Project Settings > Graphics > Shadows)",
+                  fit.neededBytes / 1048576.0, shadowPlatformNames[std::clamp(platform, 0, ShadowTiers::PLATFORM_COUNT - 1)],
+                  limits.memoryBytes / 1048576.0, describeShadowMemoryFit(fit).c_str());
+    }
 
     for (size_t r = 0; r < shadowRequests.size(); r++){
         LightComponent& light = lights->getComponentFromIndex(shadowRequestLight[r]);
@@ -324,6 +342,57 @@ void RenderSystem::planShadowSlots(int numLights){
             light.shadowSlotResolution[s] = assignment.resolution[s];
         }
     }
+}
+
+std::string RenderSystem::describeShadowMemoryFit(const ShadowSlotPlanner::MemoryFit& fit) const{
+    constexpr size_t MOST = 4;   // names, the rest counted
+    auto names = [&](const std::vector<uint32_t>& lights){
+        std::string text;
+        for (size_t i = 0; i < std::min(lights.size(), MOST); i++)
+            text += (i ? ", '" : "'") + scene->getEntityName((Entity)lights[i]) + "'";
+        if (lights.size() > MOST)
+            text += " and " + std::to_string(lights.size() - MOST) + " more";
+        return text;
+    };
+    std::string text;
+    if (!fit.reduced.empty())
+        text = "smaller maps for " + names(fit.reduced);
+    if (!fit.dropped.empty())
+        text += (text.empty() ? "none for " : "; none for ") + names(fit.dropped);
+    return text;
+}
+
+RenderSystem::ShadowMemoryReport RenderSystem::getShadowMemoryReport(int platform) const{
+    ShadowMemoryReport report;
+    switch (scene->getShadowQuality()){
+        case ShadowQuality::LOW: report.tier = ShadowTier::LOW; break;
+        case ShadowQuality::MEDIUM: report.tier = ShadowTier::MEDIUM; break;
+        case ShadowQuality::HIGH: report.tier = ShadowTier::HIGH; break;
+        case ShadowQuality::ULTRA: report.tier = ShadowTier::ULTRA; break;
+        case ShadowQuality::NONE:
+        case ShadowQuality::AUTO: report.tier = ShadowTiers::getPlatformTier(platform); break;
+    }
+    report.budgetBytes = ShadowTiers::memoryBytes(report.tier, platform);
+    const ShadowTierSettings& tier = ShadowTiers::getSettings(report.tier);
+    const CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getFrameCamera());
+    std::vector<ShadowLightRequest> requests;
+    for (ShadowLightRequest request : shadowRequests){
+        const LightComponent* light = scene->findComponent<LightComponent>((Entity)request.id);
+        if (!light)
+            continue;
+        if (camera)
+            request.slots = lightShadowCascades(*light, *camera, tier);
+        request.resolution = lightShadowResolution(*light, tier);
+        requests.push_back(request);
+    }
+    ShadowSlotPlanner::Limits limits;
+    limits.projectiveSlots = MAX_SHADOW_ATLAS_SLOTS;
+    limits.pointSlots = MAX_POINT_SHADOW_ATLAS_SLOTS;
+    limits.maxResolution = tier.slotResolution;
+    limits.minResolution = MIN_SHADOW_RESOLUTION;
+    limits.memoryBytes = report.budgetBytes;
+    report.fit = ShadowSlotPlanner::memoryFit(std::move(requests), limits);
+    return report;
 }
 
 bool RenderSystem::ensureShadowAtlases(){
@@ -856,7 +925,7 @@ void RenderSystem::processLights(CameraShadows& view, int numLights, const Camer
     if (tier.softFilter == ShadowSoftFilter::PCSS && !shadowHardOnly)
         flags += 8.0f;
     float debugView = 0.0f;
-#ifdef JASPERENGINE_EDITOR
+#ifdef JE_VIEW_DRAW_MODES
     if (&view == &primaryView.shadows){
         const ShadowDebugView debug = scene->getShadowDebugView();
         if (debug != ShadowDebugView::ATLAS)
@@ -1516,7 +1585,7 @@ void RenderSystem::prepareCameraShadows(CameraShadows& target, const CameraCompo
             }
             continue;
         }
-        cameras.numCascades = lightShadowCascades(light, camera);
+        cameras.numCascades = lightShadowCascades(light, camera, shadowTierSettings());
         computeLightCameras(light, *transform, camera, cameraTransform, cameras.cameras, cameras.numCascades, cameras.fit, cameras.hasFit, false,
                             target.fitCameraPosition, target.fitCameraForward);
     }
@@ -1756,7 +1825,9 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
     const int shadowLightCount = (int)lights->size();
     // the lights a caster of skipped, its pipeline still being created or warmed (spec S32):
     // their cached slots are not complete, so the next frame draws them again
-    std::vector<int> waitedLights;
+    // (this function's lists keep their storage: it runs every frame, and never inside itself)
+    static thread_local std::vector<int> waitedLights;
+    waitedLights.clear();
     // the caster changes an atlas has not evaluated yet; one that fell behind the log's first
     // entry missed some: its slots are redrawn
     const uint64_t changesEnd = casterChangeBase + casterChangeLog.size();
@@ -1786,7 +1857,8 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
         TerrainComponent* terrain;
         TilemapComponent* tilemap;
     };
-    std::vector<Caster> casterList;
+    static thread_local std::vector<Caster> casterList;
+    casterList.clear();
     casterList.reserve(meshes->size());
     {JE_PROFILE_SCOPE("Render Shadow Caster List");
     for (int i = 0; i < meshes->size(); i++){
@@ -1806,7 +1878,7 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
     auto drawShadowCasters = [&](LightComponent& light, int lightIndex, int cameraIndex, int instanceView, int casters){
         const LightCamera& shadowCamera = lightCamera(lightIndex, light, cameraIndex);
         // S105 R39: a BAKED light's slot draws only the casters its bake does not hold
-        const bool nonContributorsOnly = !bakedSlotLights.empty() && bakedSlotLights.count(lights->getEntity(lightIndex)) > 0;
+        const bool nonContributorsOnly = isBakedShadowSlot(lights->getEntity(lightIndex));
         const LodView shadowLod = (instanceView >= 0) ? shadowLodView(light, lightIndex, cameraIndex, instanceView - 1) : pointFaceLodView(light, lightIndex, cameraIndex);
         const LodView* lodView = &shadowLod;
         const uint32_t casterMask = shadowCameraMask & light.cullingMask;
@@ -1950,7 +2022,8 @@ void RenderSystem::renderShadowMaps(bool projective, bool point){
         // the static layer needs the copy program and its atlas
         const bool staticAvailable = caching && staticAtlas.isCreated() && staticRaw.isCreated() && shadowRestoreLoaded;
 
-        std::vector<SlotWork> work;
+        static thread_local std::vector<SlotWork> work;
+        work.clear();
         for (int l = 0; l < shadowLightCount; l++){
             LightComponent& light = lights->getComponentFromIndex(l);
             if ((light.type == LightType::POINT) != pointAtlas ||
@@ -2125,7 +2198,7 @@ void RenderSystem::fillShadowStats(){
     stats.staticPointHeight = shadowStaticPointAtlas.isCreated() ? shadowPlan.pointStatic.height : 0;
     stats.memoryBytes = 4ull * ((uint64_t)stats.projectiveWidth * stats.projectiveHeight + (uint64_t)stats.pointWidth * stats.pointHeight +
                                 (uint64_t)stats.staticWidth * stats.staticHeight + (uint64_t)stats.staticPointWidth * stats.staticPointHeight);
-    stats.lights.clear();
+    size_t used = 0;    // the lights' entries and their slots keep their storage
 
     const CameraShadows& frame = primaryView.shadows;
     CameraComponent* sceneCamera = scene->findComponent<CameraComponent>(scene->getFrameCamera());
@@ -2134,7 +2207,13 @@ void RenderSystem::fillShadowStats(){
         const LightComponent& light = lights->getComponentFromIndex(l);
         if (!light.shadows)
             continue;
-        ShadowLightStats entry;
+        if (used == stats.lights.size())
+            stats.lights.emplace_back();
+        ShadowLightStats& entry = stats.lights[used++];
+        std::vector<ShadowSlotStats> slots = std::move(entry.slots);
+        slots.clear();
+        entry = ShadowLightStats();
+        entry.slots = std::move(slots);
         entry.entity = lights->getEntity(l);
         entry.type = light.type;
         entry.direction = light.worldDirection.normalized();
@@ -2176,8 +2255,8 @@ void RenderSystem::fillShadowStats(){
                 entry.slots.push_back(slotStats);
             }
         }
-        stats.lights.push_back(entry);
     }
+    stats.lights.resize(used);
 }
 
 // The Atlas debug view: the projective atlas, the point atlas and the static caches side by

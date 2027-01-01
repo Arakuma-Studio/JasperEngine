@@ -110,7 +110,15 @@ its own top-level build, so the vendored library solved contacts with the scalar
 - `base.h` / `contact_solver.c`: `b2GetSimdName`, the path the solver was built with.
 
 On each target SIMD gives the scalar solver's bits: `Box2DSolver.SimulatesWhatTheScalarSolverDoes` pins them.
-arm64 and x86-64 differ from each other, with SIMD or without: the `add_compile_options(-ffp-contract=off)`
-of `CMakeLists.txt` comes after `add_library`, so it does not reach box2d and arm64 compilers fuse
-multiply-adds. `BOX2D_AVX2` stays off: it has no run-time check. When updating Box2D, note that later versions turn SIMD on by default
+`BOX2D_AVX2` stays off: it has no run-time check. When updating Box2D, note that later versions turn SIMD on by default
 (`BOX2D_DISABLE_SIMD`): keep the two scalar cases.
+
+## Local patch: determinism
+
+Marked `JASPER PATCH: determinism` in `CMakeLists.txt`. Upstream adds `-ffp-contract=off` with
+`add_compile_options`, which reaches only the targets added after it. Here `add_library` comes first, so
+box2d was built without the flag and arm64 compilers fused multiply-adds: a 2D scene ended differently
+on arm64 and x86-64. The flag is now on the target, and in the two box2d targets of the Xcode project.
+`Box2DSolver.SimulatesWhatTheScalarSolverDoes` holds one hash for every processor, and
+`PhysicsRepeat.TheLibrariesAreCompiledWithoutFusedMultiplyAdds` reads the compile commands. Carry it over
+on an update.

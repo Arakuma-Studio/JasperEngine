@@ -22,7 +22,10 @@
 #include "render/SSAOViews.h"
 #include "command/type/ForkShaderCmd.h"
 #include "shader/ShaderManifest.h"
+#include "command/type/MultiPropertyCmd.h"
 #include "command/type/ScenePropertyCmd.h"
+#include "device/DeviceSettings.h"
+#include "pixelart/PixelPerfectEditor.h"
 #include "window/ProjectWindow.h"
 #include "Backend.h"
 #include "Theme.h"
@@ -76,6 +79,55 @@ void editor::InspectorWindow::drawSceneHtmlUi(SceneProject* sceneProject){
         "Multisampling of the scene's screen UI Documents (and of Texture-mode documents set to Scene Default). Project Default: "
         "Project Settings > Graphics > HTML UI MSAA (Auto: 1 sample on phones and the web, 4 on desktop). More samples smooth "
         "rotated and curved edges at more GPU memory; rounded boxes and clips antialias at any count.");
+    ImGui::EndTable();
+}
+
+void editor::InspectorWindow::drawSceneFixedResolution(SceneProject* sceneProject){
+    if (!sceneSection("Fixed Resolution"))
+        return;
+    // R4: a Pixel Perfect Camera on the main camera drives the target instead
+    if (const std::string note = pixelart::fixedResolutionNote(sceneProject); !note.empty())
+        textfit::wrappedDisabled(note.c_str());
+    if (!inspectorrow::beginTable("scene_fixed_resolution_table", getLabelSize("Resolution")))
+        return;
+
+    // the scene follows the project, turns it off for itself (no height), or has its own size
+    enum Mode { ProjectDefault, Off, Custom };
+    const char* const names[] = {"Project Default", "Off", "Custom"};
+    const Scene* scene = sceneProject->scene;
+    int mode = !scene->isFixedResolutionEnabled() ? ProjectDefault : scene->getFixedResolutionHeight() == 0 ? Off : Custom;
+    const int before = mode;
+    inspectorrow::beginRow(inspectorrow::need(inspectorrow::Field::Text),
+        "The resolution the main camera draws at before the picture is stretched to the view, in Play and in builds, while this "
+        "scene is the main one. Its UI is drawn at that size too; scene layers stay at the view's own resolution on top.\n"
+        "- Project Default: Project Settings > Quality > Fixed Resolution (Off unless the project sets one)\n"
+        "- Off: the view's own resolution, whatever the project says\n"
+        "- Custom: this scene's own size", mode != ProjectDefault);
+    inspectorrow::label("Resolution");
+    if (mode != ProjectDefault && inspectorrow::resetArrow("reset_fixed_resolution"))
+        mode = ProjectDefault;
+    inspectorrow::beginValue(-1.0f);
+    textfit::combo("##fixed_resolution_mode", &mode, names, IM_ARRAYSIZE(names));
+    if (mode != before) {
+        auto* multi = new MultiPropertyCmd();
+        multi->addCommand(std::make_unique<ScenePropertyCmd<bool>>(project, sceneProject->id, "fixed_resolution_enabled", mode != ProjectDefault));
+        // Off is a scene of its own with no height; the other two get the usual size back
+        if (mode == Off || scene->getFixedResolutionHeight() == 0)
+            multi->addCommand(std::make_unique<ScenePropertyCmd<int>>(project, sceneProject->id, "fixed_resolution_height",
+                mode == Off ? 0 : Catalog::getScenePropertyDefault<int>("fixed_resolution_height")));
+        CommandHandle::get(sceneProject->id)->addCommandNoMerge(multi);
+    }
+
+    if (mode == Custom && before == Custom) {
+        drawScenePropertyRow<int>(sceneProject, "fixed_resolution_width", "Width", ScenePropertyInputType::DragInt, -1.0f, 0.0f,
+            (float)DeviceSettings::MAX_FIXED_RESOLUTION, "Pixels. 0 follows the view's aspect.");
+        drawScenePropertyRow<int>(sceneProject, "fixed_resolution_height", "Height", ScenePropertyInputType::DragInt, -1.0f, 1.0f,
+            (float)DeviceSettings::MAX_FIXED_RESOLUTION);
+        drawScenePropertyRow<TextureFilter>(sceneProject, "fixed_resolution_filter", "Filter", ScenePropertyInputType::Combo, -1.0f, 0.0f, 1.0f,
+            "How the low-resolution image is sampled when upscaled:\n"
+            "- Nearest: crisp pixels (pixel-art look)\n"
+            "- Linear: smooth interpolation");
+    }
     ImGui::EndTable();
 }
 
@@ -201,7 +253,8 @@ void editor::InspectorWindow::drawCustomShaderRow(ComponentType cpType, ShaderTy
     drawComponentStateRows(cpType, sceneProject, entities);
     // (a mesh has it under each material)
     if (cpType != ComponentType::MeshComponent) {
-        shaderCost->row(project, [&]() { return shadercost::componentShader(sceneProject->scene, shaderEntity, shaderType); });
+        shaderCost->row(project, {sceneProject->scene, shaderEntity, -1 - static_cast<int>(shaderType)},
+                        [&]() { return shadercost::componentShader(project, sceneProject->scene, shaderEntity, shaderType); });
     }
 
     endTable();
@@ -819,7 +872,7 @@ void editor::InspectorWindow::drawScenePostProcess(SceneProject* sceneProject){
             drawPostProcessPassFields(sceneProject, passes, i);
 
             drawPostProcessUniforms(sceneId, passes, i, resolved);
-            shaderCost->row(project, [&]() {
+            shaderCost->row(project, {sceneProject->scene, NULL_ENTITY, static_cast<int>(i)}, [&]() {
                 return std::optional<ShaderKey>(ShaderPool::getShaderKey(ShaderType::POSTPROCESS, 0, ShaderPool::registerCustomShader(passes[i].shader)));
             });
 

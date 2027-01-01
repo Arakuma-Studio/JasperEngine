@@ -9,6 +9,7 @@
 // simulation (DeviceQualityScope), so a row cannot say one thing while the game does another. The Device
 // Preview window and the Game view's label read it. A new per-platform default needs a row here.
 
+#include "ShippingTypes.h"
 #include "device/DeviceTypes.h"
 
 #include <memory>
@@ -17,6 +18,7 @@
 #include <vector>
 
 namespace jasperengine {
+    class Scene;
     enum class Platform;
     struct DeviceSimulation;
 }
@@ -34,6 +36,8 @@ namespace jasperengine::editor {
         Speed
     };
     const char* deviceDifferenceKindLabel(DeviceDifferenceKind kind);
+    // "missing", "gameplay", "look", "memory", "speed"
+    const char* deviceDifferenceKindName(DeviceDifferenceKind kind);
 
     // A device to read the values of: a platform (none: this computer) at a Device Tier (none: no
     // tier's overrides)
@@ -42,6 +46,8 @@ namespace jasperengine::editor {
         std::optional<DeviceTier> tier;
         bool isThisComputer() const { return !platform && !tier; }
     };
+    // What a build for the platform runs on; its tier is each device's own
+    DeviceTarget deviceTargetOf(BuildPlatform platform);
 
     struct DeviceDifference {
         std::string id;          // "shadow_quality"
@@ -69,6 +75,11 @@ namespace jasperengine::editor {
 
     // "Android", "Android, Low", "Low" (this computer at a tier), "This Computer"
     std::string deviceTargetLabel(const DeviceTarget& target);
+
+    // Whether an exported game draws the scene, as its main one, at a fixed resolution: the scene's own,
+    // else the project's (Project Settings > Quality); a width that follows the view is the project
+    // canvas's aspect here
+    bool sceneFixedResolution(const Project& project, const Scene& scene, int& width, int& height);
 
     // What no simulation on this computer shows: said wherever the differences are
     const char* deviceNotShownText();

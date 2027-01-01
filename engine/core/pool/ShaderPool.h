@@ -60,8 +60,6 @@ namespace jasperengine{
         static ShaderBuilderFn shaderBuilderFn;
         static ShaderBuildsPendingFn shaderBuildsPendingFn;
 
-        static std::string getShaderName(const std::string& shaderStr);
-
         static void addMissingShader(const std::string& shaderStr);
 
         // Loads the variant from what the build ships: the embedded headers, then the
@@ -189,6 +187,11 @@ namespace jasperengine{
         static bool splitUiEffectShaderStr(const std::string& basenameAndProperties, std::string& customShader, uint64_t& properties);
 
         static std::string getShaderStr(ShaderType shaderType, uint64_t properties, uint16_t customId = 0);
+        // What a build's file of that variant is called, before "_<language>": its getShaderStr(), but
+        // for the points shaders, a project's forks included. Those draw quads, which a player from
+        // before them would draw as point primitives (a lost device on Direct3D 11), so a content
+        // bundle must not hold one under the name that player asks for.
+        static std::string getShaderFileStr(const std::string& shaderStr);
         static std::string getShaderTypeName(ShaderType shaderType, bool lowerCase = false);
         static bool parseShaderTypeToken(const std::string& typeToken, ShaderType& shaderType);
         static int getShaderPropertyCount(ShaderType shaderType);
@@ -239,6 +242,12 @@ namespace jasperengine{
         static uint64_t getMaterialChannelViewProperties(int channel);
         static uint64_t getMaterialChannelViewMask();
         static int getMaterialChannel(uint64_t properties);
+        // MESH's shading views, in the same bits ('Mcv' with 9 in 56-59, no channel): the variant with
+        // the code of the shadow debug views and the baked lighting Draw Modes (SHADING_VIEWS), which
+        // replaces the shaded colour as the uniforms of the view say. The editor alone
+        // asks for it, while such a view is on; no build has the code
+        static uint64_t getShadingViewProperties();
+        static bool isShadingView(uint64_t properties);
         // MESH's baked lighting bits (S105 R57): the 2-bit field at bits 60-61 ('Bk1', 'Bk2': 0
         // none, 1 depth tiles, 2 the shadow masks of a baked receiver, 3 the masks and bounce
         // light) and bit 62 ('Lpt') for light patterns; their mask.
@@ -260,8 +269,9 @@ namespace jasperengine{
         // shadows) and 'Oit' (an alpha-blended submesh's OIT accumulation render)
         enum class LightingFeature { TILED_LIGHTS, CAPSULE_SHADOWS, CONTACT_SHADOWS, OIT };
         static uint64_t getLightingProperty(LightingFeature feature);
-        // MESH's 'Dlo': the built-in Lit of a scene whose lights are all directional
-        // (DIRECTIONAL_LIGHTS_ONLY: no point or spot path, spot mask or point shadow resources)
+        // MESH's 'Dlo': the built-in Lit, or a fork of it that takes it (RenderSystem::supportsDirectionalOnly),
+        // of a scene whose lights are all directional (DIRECTIONAL_LIGHTS_ONLY: no point or spot path,
+        // spot mask or point shadow resources)
         static uint64_t getDirectionalOnlyProperty();
         // MESH's 'Lst': the scene's Light Steps on a 2D-lit variant (LIGHT2D_STEPS, S78 R3; the
         // count is u_fs_lighting2d's atlasInfo.z)
@@ -392,10 +402,13 @@ namespace jasperengine{
         // fontAtlasSdf: a Text with outline or shadow (with fontAtlasTexture only)
         static uint64_t getUIProperties(bool texture, bool fontAtlasTexture, bool vertexColorVec3, bool vertexColorVec4, bool fontAtlasSdf = false);
         static uint64_t getHtmlUIProperties(bool texture);
+        // HTMLUI_PRIM: the general program, or the simple one without gradients and blurred shadows
+        static uint64_t getHtmlUIPrimProperties(bool simple);
         // HTMLUI_POST: one property bit per (exclusive) variant
         static uint64_t getHtmlUIPostProperties(HtmlUIPostVariant variant);
         // every built-in variant an HTML UI document draws with (export and Build Settings
-        // lists): HTMLUI untextured and textured, HTMLUI_GRADIENT, the seven HTMLUI_POST
+        // lists): HTMLUI untextured and textured, HTMLUI_GRADIENT, both HTMLUI_PRIM, the
+        // HTMLUI_POST ones
         static std::vector<std::pair<ShaderType, uint64_t>> getHtmlUIVariants();
         // what a Video Player draws with: the HTMLUI_POST Yuv conversion and Passthrough blit
         static std::vector<std::pair<ShaderType, uint64_t>> getVideoPlayerVariants();

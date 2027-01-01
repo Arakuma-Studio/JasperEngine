@@ -12,6 +12,7 @@
 #include "texture/Material.h"
 #include "math/AABB.h"
 #include "ecs/Entity.h"
+#include "UIFirstDraw.h"
 #include <string>
 #include <memory>
 
@@ -147,6 +148,10 @@ namespace jasperengine{
         // them reloads instead of being uploaded past their end (RenderSystem)
         size_t gpuBufferBytes = 0;
         size_t gpuIndicesBytes = 0;
+        UIFirstDraw firstDraw;
+        // the frame (SystemRender::getFrameCount) whose upload time left no room to decode its image, so
+        // it has no geometry yet (UISystem::createImagePatches)
+        uint64_t patchesWaitedAt = UINT64_MAX;
     };
 
 }

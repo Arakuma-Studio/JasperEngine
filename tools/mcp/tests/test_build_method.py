@@ -395,6 +395,12 @@ async def test_prebuilt_web_carries_plugins(ed: Editor):
     write(ed.project / "plugins" / "native" / "web" / "poki.js", "JasperNative.register('Poki', {start: function () {}});\n")
     sdk = "https://game-cdn.poki.com/scripts/v2/poki-sdk.js"
     await ed.call("set_project_settings", values={"web.script_urls": [sdk]})
+    # Clamp to Border, which a browser draws as Clamp to Edge: named by the build
+    scene = (await ed.call("list_scenes"))["selected_scene_id"]
+    write(ed.project / "assets" / "decal.svg", '<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>\n')
+    decal = (await ed.call("create_entity", scene=scene, type="sprite", name="Border Decal", values={"mesh": {"submeshes[0].material.baseColorTexture": "assets/decal.svg"}}))["entity_id"]
+    await ed.call("set_texture_settings", scene=scene, entity=decal, component="mesh", property="submeshes[0].material.baseColorTexture", wrap_v="clamp_to_border")
+    await ed.call("save_project")
     try:
         platform = (await ed.call("get_build_info"))["platforms"]["web"]
         ed.check_eq(platform["method"], "prebuilt", f"{platform}")
@@ -404,6 +410,9 @@ async def test_prebuilt_web_carries_plugins(ed: Editor):
         ed.check_eq(r["status"], "succeeded", f"{r}")
         ed.check_eq(r["result"]["method_used"], "prebuilt")
         ed.check(any("web.script_urls" in item for item in r["result"]["carried"]), f"{r['result']['carried']}")
+        border = [n for n in r["result"].get("notes", []) if "Clamp to Border" in n]
+        ed.check(len(border) == 1 and "Border Decal" in border[0], f"one note names the GameObject: {r['result'].get('notes')}")
+        ed.check("Clamp to Border" not in str(r["result"].get("warnings")), "a note, not a warning")
         html = (out / "index.html").read_text()
         stub, sdk_at, plugin, loader = (html.find("window.JasperNative"), html.find(f'<script src="{sdk}">'),
                                         html.find('<script src="plugins/poki.js">'), html.find("player-loader.js"))
@@ -412,6 +421,8 @@ async def test_prebuilt_web_carries_plugins(ed: Editor):
         ed.check_eq((out / "plugins" / "poki.js").read_text(), (ed.project / "plugins" / "native" / "web" / "poki.js").read_text())
     finally:
         await ed.call("set_project_settings", values={"web.script_urls": []})
+        await ed.call("delete_entities", scene=scene, entities=[decal])
+        await ed.call("save_project")
         shutil.rmtree(ed.project / "plugins", ignore_errors=True)
 
 
@@ -425,8 +436,8 @@ def web_fetched_gzip(out: Path) -> int:
 async def test_build_sizes_and_download_budget(ed: Editor):
     """S99 R10, R11, AC3: build_project's result says what the build weighs (a web build also its
     gzip download estimate); a build over its platform group's Download Budget still succeeds,
-    with W-BUILD-OVER-BUDGET and a next naming the tools that inspect its largest category. The
-    CLI's build --json has the same fields. (The Linux and web runtimes of the tests above are
+    with W-BUILD-OVER-BUDGET and a next naming the tools that inspect its largest category. It says
+    what the platform changes in the game too. The CLI's build --json has the same fields. (The Linux and web runtimes of the tests above are
     installed.)"""
     for platform in ("linux", "web"):
         out = ed.scratch.root / f"sized-{platform}"
@@ -445,9 +456,48 @@ async def test_build_sizes_and_download_budget(ed: Editor):
             ed.check(abs(result["download_bytes_gzip"] - expected) <= expected * 0.05 + 64,
                      f"download_bytes_gzip {result['download_bytes_gzip']}, gzip -9 of the fetched files {expected}")
             ed.check_eq(report["download_bytes_gzip"], result["download_bytes_gzip"])
+            # what the web gets less of than this computer, in the result and in the report
+            different = result["device_differences"]
+            rows = {row["id"]: row for row in report["device_differences"]}
+            ed.check_eq(different["count"], len(rows))
+            ed.check(any(line.startswith("Voxel Volume Memory: ") for line in different["can_be_missing"]), f"{different}")
+            ed.check_eq((rows["voxel_memory"]["there"], rows["voxel_memory"]["setting"]), ("32 MiB", "voxel.cpu_budget_mb"))
         else:
+            ed.check("device_differences" not in result and "device_differences" not in report, "Linux on Linux is no different")
             ed.check("download_bytes_gzip" not in result, "only a web build has a download estimate")
         ed.check("download_budget" not in result and "W-BUILD-OVER-BUDGET" not in warning_codes(r), "no budget, no verdict")
+        ed.check("scene_memory" not in r.get("next", ""), f"no scene is near a memory limit: {r.get('next')}")
+
+    # a scene over the texture limit: the warning, the row and the next step, also where nothing else differs;
+    # its texture under assets/, as in a new project
+    (ed.project / "assets" / "textures").mkdir(parents=True)
+    (ed.project / "assets" / "textures" / "quay.png").write_bytes(png_bytes(2048, 2048))
+    try:
+        await ed.call("set_project_settings", values={"editor.assets_dir": "assets", "texture.memory_budget_mb.desktop": 1})
+        await ed.call("sync_files")
+        await ed.call("create_entity", type="sprite", name="Quay", values={
+            "sprite": {"width": 64, "height": 64}, "mesh": {"submeshes[0].material.baseColorTexture": "assets/textures/quay.png"}})
+        await ed.call("save_project", untitled_scene_dir="scenes")
+        r = await ed.call("build_project", mode="player", platform="linux", output_dir=str(ed.scratch.root / "sized-linux"), timeout_seconds=600)
+        ed.check_eq(r["status"], "succeeded", f"{r}")
+        near = [w["message"] for w in r["result"]["warnings"] if w.get("code") == "W-TEXTURE-MEMORY"]
+        ed.check_eq(len(near), 1, f"{r['result']['warnings']}")
+        ed.check_in("textures/quay.png", near[0])
+        ed.check_in("The game goes over the limit", near[0])      # a sprite has no mip maps to leave out
+        ed.check_in("scene_memory", r.get("next", ""))
+        rows = (await ed.call("get_build_report"))["report"]["scene_memory"]
+        ed.check_eq([(row["kind"], row["largest"]) for row in rows], [("textures", "textures/quay.png")])
+        # one that fits, near the limit, is a note: a build that stops on warnings goes on
+        await ed.call("set_project_settings", values={"texture.memory_budget_mb.desktop": -(-rows[0]["bytes"] >> 20)})
+        r = await ed.call("build_project", mode="player", platform="linux", output_dir=str(ed.scratch.root / "sized-linux"), timeout_seconds=600)
+        ed.check("W-TEXTURE-MEMORY" not in warning_codes(r), f"{r['result']['warnings']}")
+        ed.check_eq(len([n for n in r["result"].get("notes", []) if "textures/quay.png" in n and "With more, the game goes over the limit" in n]), 1, f"{r['result'].get('notes')}")
+        ed.check_in("scene_memory", r.get("next", ""))
+    finally:
+        await ed.call("delete_entities", entity="Quay")
+        await ed.call("set_project_settings", values={"editor.assets_dir": ".", "texture.memory_budget_mb.desktop": 0})
+        await ed.call("save_project", untitled_scene_dir="scenes")
+        shutil.rmtree(ed.project / "assets", ignore_errors=True)
 
     await ed.call("set_project_settings", values={"player.download_budget_mb.web": 0.001})
     try:
@@ -666,3 +716,12 @@ async def test_run_build_player_options(ed: Editor):
     ed.check_eq(r["screenshot"]["width"], 160, "scaled to max_width")
     data, mime = raw.images[0]
     ed.check_eq(mime, "image/png")
+
+    # stopped at its limit: the answer and the log say how far it came
+    script.write_text("#!/bin/sh\necho 'Engine ready: ok'\necho 'Drawn 37 of 120 frames'\nexec sleep 60\n")
+    record_built_player(ed.project, script)
+    slow = await ed.call("run_build", path=str(script), quit_after=120, seconds=2, screenshot=False)
+    ed.check(slow["stopped_by_run_build"], f"{slow}")
+    ed.check_eq(slow["frames"], {"drawn": 37, "asked": 120, "still_drawing": True})
+    ed.check_in("slow, not stuck", slow["next"])
+    ed.check_eq(Path(slow["log_file"]).read_text(), "Engine ready: ok\nDrawn 37 of 120 frames\n")
