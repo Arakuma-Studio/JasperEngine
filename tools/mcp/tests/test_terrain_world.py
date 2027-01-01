@@ -496,7 +496,7 @@ async def test_first_paint_makes_the_worlds_maps(ed: Editor):
     for name, tool, args in (
             ("blend map", "sculpt_terrain", {"strokes": [stroke("paint_layer", layer=1)]}),
             ("density map", "sculpt_terrain", {"strokes": [stroke("paint_density", layer=0)]}),
-            ("scattered density map", "edit_terrain", {"ops": [{"op": "scatter_by_rules", "target": {"detail_layer": 1},
+            ("scattered density map", "edit_terrain", {"ops": [{"op": "scatter_by_rules", "target": {"detail_layer": 1}, "density": 1,
                                                                "shape": {"type": "circle", "center": [20, 20], "radius": 8}}]})):
         before = await saved()
         await ed.call(tool, scene=sid, entity=world, **args)

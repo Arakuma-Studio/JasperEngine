@@ -341,6 +341,10 @@ TEST_F(TerrainWorldTreesTest, TheFirstDetailScatterMakesTheWorldsMap) {
     target.fields.emplace_back("detail_layer", layer);
     op.params.kind = OpParam::Kind::Object;
     op.params.fields.emplace_back("target", target);
+    OpParam amount;
+    amount.kind = OpParam::Kind::Number;
+    amount.number = 1;
+    op.params.fields.emplace_back("density", amount);
     request.ops.push_back(op);
 
     bool finished = false;
