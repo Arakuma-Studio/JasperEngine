@@ -186,6 +186,10 @@ async def test_a_hidden_second_view_keeps_no_shadow_maps(ed: Editor):
             await ed.call("wait", frames=2)
         ed.fail(f"{what}: {maps}")
 
+    # the Scene view first: until it has a size, the Game view draws the Engine's frame and its maps
+    await ed.call("focus_window", window="scene")
+    await ed.screenshot("scene")
+    await until(0, "only the Scene view is in sight")
     await ed.call("focus_window", window="game")
     await until(1, "the Game view has shadow maps of its own")
     before = await ed.screenshot("game")
