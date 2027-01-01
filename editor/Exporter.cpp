@@ -3553,6 +3553,12 @@ bool editor::Exporter::loadAndCookAllScenes() {
                                                           [&](const ModuleContent& content) { return leftOutScenes.count(content.label) > 0; }),
                                            shipped.contents.end());
                 }
+                {
+                    const std::vector<std::string> platforms = exportPlatformNames();
+                    // (a note: such a device has always drawn it so, this build makes nothing worse)
+                    if (std::any_of(platforms.begin(), platforms.end(), cook::lacksClampToBorder))
+                        for (const std::string& line : cook::clampToBorderUses(shipped)) note(line);
+                }
                 // T6 R78: which volumes the asset cook leaves a generator in, and the ground a volume
                 // attached to a Terrain is cooked over, taken while its scene is loaded
                 voxelKeptGenerators = cook::voxelVolumesGeneratedAtRuntime(shipped);
