@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "SceneSettings.h"
+#include "render/RenderScale.h"
 #include "shader/ShaderManifest.h"
 
 #include <algorithm>
@@ -148,11 +149,11 @@ const std::vector<PostProcessingSettings::Field>& PostProcessingSettings::getFie
         PP_FIELD(halationThreshold, "halation_threshold", T::Float, 0.0f, 1.0f, "display brightness where halation starts (0..1; bloom's threshold while bloom is on)"),
         PP_FIELD(halationRadius, "halation_radius", T::Float, 0.0f, 1.0f, "halation radius: mix of the 1/4 and 1/8 levels (0..1)"),
         PP_FIELD(halationTint, "halation_tint", T::Vector3, 0.0f, 1.0f, "halation colour [r,g,b] (sRGB)"),
-        PP_FIELD(renderScale, "render_scale", T::Float, 0.5f, 1.0f, "3D scene resolution, 0.5..1 of the output (the main camera's UI too; a layer scene's HUD stays native)"),
+        PP_FIELD(renderScale, "render_scale", T::Float, MIN_RENDER_SCALE, 1.0f, "3D scene resolution, 0.1..1 of the output (the main camera's UI too; a layer scene's HUD stays native)"),
         PP_FIELD(msaaSamples, "msaa_samples", T::Int, 1.0f, 4.0f, "multisampling of the scene target: 1, 2 or 4"),
         PP_FIELD(dynamicResolutionEnabled, "dynamic_resolution_enabled", T::Bool, 0.0f, 1.0f,
                  "dynamic resolution: in Play and exported games the render scale moves between the min scale and render_scale to hold the target frame rate"),
-        PP_FIELD(dynamicResolutionMinScale, "dynamic_resolution_min_scale", T::Float, 0.5f, 1.0f, "lowest render scale dynamic resolution goes to (0.5..1)"),
+        PP_FIELD(dynamicResolutionMinScale, "dynamic_resolution_min_scale", T::Float, MIN_RENDER_SCALE, 1.0f, "lowest render scale dynamic resolution goes to (0.1..1)"),
         PP_FIELD(dynamicResolutionTargetFps, "dynamic_resolution_target_fps", T::Int, 0.0f, 240.0f, "frame rate dynamic resolution holds (0: the display's refresh rate, else 60)"),
         // Palette Quantize (S43)
         PP_FIELD(paletteEnabled, "palette_enabled", T::Bool, 0.0f, 1.0f, "Palette Quantize: every pixel of the frame onto the palette (after the grade, before CRT and grain)"),

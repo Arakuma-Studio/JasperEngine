@@ -58,6 +58,7 @@ namespace jasperengine::editor::shadercost {
         std::vector<ShaderKey> shaders;       // variants of one shader of the project, kCompareVariants at most
         std::vector<std::string> gpus;        // empty: the project's
         std::optional<CostTier> tier;         // whose variants `shaders` are; not set: nobody asked
+        bool directionalLights = false;       // every light of what draws them is (DrawnShader::directionalLights)
         std::string compareTo;                // a snapshot id, "engine" or "committed"
         std::optional<CompareView> view;      // not set: Preview for a mesh shader, Scene for another (it has no preview)
         uint32_t sceneId = 0;                 // of View Scene; 0: the open one
@@ -66,6 +67,10 @@ namespace jasperengine::editor::shadercost {
         bool precisionGuard = true;           // off: 16-bit maths is not checked and gives Unverified
     };
     inline constexpr size_t kCompareVariants = 8;
+
+    // The variant that is measured and drawn for a mesh shader of the project: one asked for by name has no material, and
+    // blends as its manifest says. What a scene draws comes back as it is, with the engine's own defines.
+    ShaderKey comparedVariant(ShaderKey key);
 
     // One stage of one variant on one GPU, before and after, read from the same basis (CostBasis)
     struct CompareCost {
@@ -83,12 +88,14 @@ namespace jasperengine::editor::shadercost {
         std::vector<ShaderLoop> loopsBefore, loopsAfter;           // boundedLoops
         std::optional<double> cheapestBefore, cheapestAfter;       // cycles of the shortest path
         bool costWorse = false;        // over 1% more cycles; with other turns only when there are fewer of them
-        bool cheapestWorse = false;    // with other turns alone
+        bool cheapestWorse = false;    // where the verdict rests on that path: with other turns, and for a gain in it alone
         bool spillWorse = false;       // spills more to memory
         bool occupancyWorse = false;   // fewer threads at once
 
         bool worse() const { return costWorse || cheapestWorse || spillWorse || occupancyWorse; }
     };
+    // over 1% fewer cycles on the shortest path, which every pixel takes at least
+    bool cheapestBetter(const CompareCost& cost);
     // `before` or `after` null: not measured
     CompareCost compareCost(const std::string& gpu, CostStage stage, size_t variant, const ShaderStageCost* before, const ShaderStageCost* after);
 

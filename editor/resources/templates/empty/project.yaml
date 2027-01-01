@@ -1,8 +1,9 @@
-formatVersion: 3
+formatVersion: 4
 name: Empty
 canvasWidth: 1280
 canvasHeight: 720
 scalingMode: expand
+uiKeyboardAvoidance: true
 textureStrategy: none
 vsync: true
 foliageQuality:
@@ -10,6 +11,7 @@ foliageQuality:
   mobile: low
   web: low
 dragThreshold: 1.3
+linuxTouch: touches
 htmlUiMsaaSamples: 0
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
@@ -38,7 +40,9 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 4031014520
+startSceneId: 1575986158
+loading:
+  asyncLoading: true
 saveLocation: user_folder
 texture:
   platforms:
@@ -55,4 +59,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: e6cac8329388191d42dedbb298cef864
+    filepathGuid: fc0bf231638f5568481c4214586e572e

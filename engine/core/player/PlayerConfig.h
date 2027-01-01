@@ -106,6 +106,8 @@ namespace jasperengine::player {
         int bitmapTextCacheMiB = 0;
         // Project Settings > UI > Default Font (#984): assets-relative, "" the engine font
         std::string uiDefaultFont;
+        // Project Settings > UI > Keyboard Avoidance
+        bool uiKeyboardAvoidance = false;
 
         // loading
         uint32_t loadingScene = 0;         // 0: none
@@ -130,6 +132,7 @@ namespace jasperengine::player {
         // Input > Simulate Touch From Mouse (Engine::callTouchInMouseEvent)
         bool simulateTouchFromMouse = false;
         float dragThreshold = 0.0f;         // Input > Drag Threshold, mm (Input::dragThreshold)
+        bool linuxTouch = false;            // Input > Touch Screens on Linux: Touches (PlatformConfig::linuxTouch)
         // Project Settings > Time, seconds: the fixed step and the frame delta cap
         double fixedTimestep = 1.0 / 60.0;
         double maximumDeltaTime = 0.25;

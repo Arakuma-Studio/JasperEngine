@@ -29,6 +29,7 @@
 #include "texture/TextureData.h"
 
 #include "AssetIORetryClock.h"
+#include "AsyncReceipts.h"
 #include "BackgroundSlots.h"
 #include "GpuEnvironment.h"
 #include "JobsTestUtil.h"
@@ -46,6 +47,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -236,6 +238,172 @@ TEST(TextureDataPoolThreads, ABuildNobodyTakesFreesItsPixels){
     }
     Engine::setAsyncLoading(wasAsync);
     EXPECT_NO_ENGINE_ERRORS();
+}
+
+// Async loading turned off (Play starts with the project's setting off) while an image still loads in
+// the background: the call loads it, and the load nobody takes leaves nothing behind
+TEST(TextureDataPoolThreads, ALoadInTheCallEndsTheBackgroundOneOfItsFile){
+    const bool wasAsync = Engine::isAsyncLoading();
+    const std::string id = "sync-after-async";
+    std::array<std::string, 6> paths;
+    paths[0] = UNCLAIMED_IMAGE;
+    Engine::setAsyncLoading(true);
+    EXPECT_EQ(TextureDataPool::loadFromFile(id, paths, 1).state, ResourceLoadState::Loading);
+    EXPECT_TRUE(TextureLoadTestAccess::pending(id));
+    Engine::setAsyncLoading(false);
+    EXPECT_EQ(TextureDataPool::loadFromFile(id, paths, 1).state, ResourceLoadState::Finished);
+    EXPECT_FALSE(TextureLoadTestAccess::pending(id));
+    EXPECT_FALSE(TextureDataPool::isLoading(id));
+    while (TextureLoadTestAccess::stoppingCount() > 0){
+        TextureDataPool::update();
+        std::this_thread::yield();
+    }
+    TextureDataPool::remove(id);
+    Engine::setAsyncLoading(wasAsync);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A file changed while its first load runs (or before anything took it): the reload's image is the
+// one that stays. The load it overtook has no taker left: it is not waited for, it frees its pixels,
+// and a later read of the released image (a CPU reader after the upload) gets the new file.
+TEST(TextureDataPoolThreads, AReloadDuringALoadKeepsTheNewImage){
+    struct AsyncLoads {
+        const bool was = Engine::isAsyncLoading();
+        AsyncLoads(){ Engine::setAsyncLoading(true); }
+        ~AsyncLoads(){
+            setTextureDecodeHook(nullptr);
+            Engine::setAsyncLoading(was);
+        }
+    } asyncLoads;
+    TestTempDir dir("reload_during_load");
+    // an uncompressed 1x1 BGR TGA
+    const auto write = [](const std::string& file, uint8_t red, uint8_t green){
+        const uint8_t bytes[] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24, 0, 0, green, red};
+        std::ofstream(file, std::ios::binary | std::ios::trunc).write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+    };
+    const auto pixel = [](const TextureLoadResult& loaded, int channel){
+        return loaded.data ? (int)static_cast<unsigned char*>(loaded.data->at(0).getData())[channel] : -1;
+    };
+    for (const bool decoding : {true, false}){
+        SCOPED_TRACE(decoding ? "the load's decode is running" : "the load is finished and not taken");
+        const std::string file = (dir.path() / (decoding ? "running.tga" : "finished.tga")).generic_string();
+        const std::string other = (dir.path() / (decoding ? "other1.tga" : "other2.tga")).generic_string();
+        const std::array<std::string, 6> paths = {file, "", "", "", "", ""};
+        const std::array<std::string, 6> otherPaths = {other, "", "", "", "", ""};
+        write(file, 255, 0);
+        write(other, 255, 0);
+        struct Gate {
+            jobs::Event started, go;
+            std::atomic<bool> gaveUp{false};
+        };
+        auto gate = std::make_shared<Gate>();
+        if (!decoding)
+            gate->go.set();
+        setTextureDecodeHook([gate, file](const std::string& decoded){
+            if (decoded != file)
+                return;
+            gate->started.set();
+            if (!gate->go.waitFor(20000))
+                gate->gaveUp = true;
+        });
+        ASSERT_EQ(TextureDataPool::loadFromFile(file, paths, 1).state, ResourceLoadState::Loading);
+        ASSERT_EQ(TextureDataPool::loadFromFile(other, otherPaths, 1).state, ResourceLoadState::Loading);
+        const jobs::TaskRef overtaken = TextureLoadTestAccess::pending(file);
+        ASSERT_TRUE(overtaken);
+        // (its bytes are read by now, the old file's)
+        ASSERT_TRUE(gate->started.waitFor(20000));
+        if (!decoding)
+            overtaken.wait();
+
+        write(file, 0, 255);
+        TextureSource source;
+        ASSERT_TRUE(TextureDataPool::getSource(file, source));
+        auto reloaded = TextureDataPool::shareDecoded(TextureDataPool::decode(file, source));
+        // until the new image is there the load counts (a screenshot waits for it), and not after: who
+        // sees nothing loading finds the image
+        std::atomic<bool> watching{false}, nothingThere{false};
+        std::thread watcher;
+        if (decoding){
+            EXPECT_TRUE(TextureDataPool::isLoading(file));
+            EXPECT_EQ(TextureDataPool::get(file), nullptr);
+            watcher = std::thread([&]{
+                do{
+                    watching = true;
+                }while (TextureDataPool::isLoading(file));
+                const auto shown = TextureDataPool::get(file);
+                nothingThere = !shown || !shown->at(0).getData();
+            });
+            while (!watching)
+                std::this_thread::yield();
+        }
+        TextureDataPool::replace(file, reloaded);
+        if (watcher.joinable())
+            watcher.join();
+        EXPECT_FALSE(nothingThere) << "nothing loads and there is no image";
+        EXPECT_FALSE(gate->gaveUp) << "the reload waited for the decode it overtook";
+        EXPECT_FALSE(TextureLoadTestAccess::pending(file)) << "the overtaken load still waits for a taker";
+        EXPECT_FALSE(TextureDataPool::isLoading(file));
+        TextureLoadResult shown = TextureDataPool::loadFromFile(file, paths, 1);
+        ASSERT_EQ(shown.state, ResourceLoadState::Finished);
+        EXPECT_EQ(pixel(shown, 1), 255);
+
+        gate->go.set();
+        overtaken.wait();
+        TextureDataPool::update();
+        EXPECT_EQ(TextureLoadTestAccess::stoppingCount(), 0u) << "the overtaken load keeps its pixels";
+
+        // what an upload does with pixels nobody reads, then a reader of them
+        shown.data->at(0).releaseImageData();
+        TextureLoadResult again = TextureDataPool::loadFromFile(file, paths, 1);
+        if (again.state == ResourceLoadState::Loading){
+            TextureLoadTestAccess::wait(file);
+            again = TextureDataPool::loadFromFile(file, paths, 1);
+        }
+        ASSERT_EQ(again.state, ResourceLoadState::Finished);
+        EXPECT_EQ(pixel(again, 0), 0) << "the old file's red";
+        EXPECT_EQ(pixel(again, 1), 255) << "not the new file's green";
+
+        // a load no reload touched ends as ever
+        TextureLoadTestAccess::wait(other);
+        const TextureLoadResult untouched = TextureDataPool::loadFromFile(other, otherPaths, 1);
+        ASSERT_EQ(untouched.state, ResourceLoadState::Finished);
+        EXPECT_EQ(pixel(untouched, 0), 255);
+        setTextureDecodeHook(nullptr);
+        shown.data.reset();
+        again.data.reset();
+        TextureDataPool::remove(file);
+        TextureDataPool::remove(other);
+    }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// What holds a load's decode in a test holds the decode of a reload or a cook's swap too: with only the
+// load held, the swap brings the image and the test holds nothing. A decode the main thread waits for
+// is not held
+TEST(TextureDataPoolThreads, AReloadsDecodeOnAWorkerIsHeldAsALoadsIs){
+    TestTempDir dir("held_reload");
+    const std::string file = (dir.path() / "held.tga").generic_string();
+    const uint8_t bytes[] = {0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 24, 0, 0, 255, 0};
+    std::ofstream(file, std::ios::binary).write(reinterpret_cast<const char*>(bytes), sizeof(bytes));
+    TextureSource source;
+    source.paths[0] = file;
+    source.numFaces = 1;
+    struct HookScope { ~HookScope(){ setTextureDecodeHook(nullptr); } } hookScope;
+    auto held = std::make_shared<std::atomic<int>>(0);
+    setTextureDecodeHook([held, file](const std::string& decoded){
+        if (decoded == file) ++*held;
+    });
+    TextureDataPool::decode(file, source);
+    EXPECT_EQ(*held, 0);
+    auto started = std::make_shared<jobs::Event>();
+    const auto reload = jobs::submit([file, source, started]{
+        TextureDataPool::decode(file, source);
+        started->set();
+    });
+    // (not reload.wait(): this thread would run the job itself)
+    ASSERT_TRUE(started->waitFor(20000));
+    reload.wait();
+    EXPECT_EQ(*held, 1);
 }
 
 // A wait that gives up names each texture load's state and age, so one occurrence tells a stuck

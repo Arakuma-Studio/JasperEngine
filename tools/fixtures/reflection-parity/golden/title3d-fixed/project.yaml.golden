@@ -1,4 +1,4 @@
-formatVersion: 3
+formatVersion: 4
 name: Title 3D Fixed
 canvasWidth: 640
 canvasHeight: 360
@@ -8,6 +8,7 @@ vsync: true
 htmlUiMsaaSamples: 4
 notices:
   - id: device-quality-off
+  - id: async-loading-off
   - id: drag-threshold
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true

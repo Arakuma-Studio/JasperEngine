@@ -83,6 +83,17 @@ namespace {
     bool webCanvasCssPinned = false;
     double webCanvasPinnedWidth = 0.0, webCanvasPinnedHeight = 0.0;
 
+    // the bottom of the canvas the on-screen keyboard covers, CSS pixels (jasper_web_keyboard)
+    float webKeyboardCovered = 0.0f;
+
+    // Screen.keyboardArea in the canvas's own pixels: again when the canvas gets another size
+    void applyWebKeyboard(){
+        const float width = (float)jasperengine::System::instance().getScreenWidth();
+        const float height = (float)jasperengine::System::instance().getScreenHeight();
+        const float covered = std::min((float)std::round(webKeyboardCovered * webCanvasPixelRatio), height);
+        jasperengine::Screen::setPlatformKeyboardArea(jasperengine::Rect(0.0f, height - covered, width, covered));
+    }
+
     bool pixelArtView(){
         const jasperengine::Scaling scaling = jasperengine::Engine::getScalingMode();
         return jasperengine::Engine::getPixelPerfectView().active || scaling == jasperengine::Scaling::INTEGER ||
@@ -289,6 +300,14 @@ extern "C" {
         jasperengine::Screen::setPlatformSafeArea(jasperengine::EdgeInsets(left, top, right, bottom));
     }
 
+    // the bottom of the canvas the on-screen keyboard covers, CSS pixels (a canvas pixel is smaller in a
+    // pixel art view): jasper_keyboard_install, on a change only
+    EMSCRIPTEN_KEEPALIVE
+    void jasper_web_keyboard(float covered) {
+        webKeyboardCovered = covered;
+        applyWebKeyboard();
+    }
+
     // a pointer event on the canvas (jasper_pen_install): a pen's pressure, -1 for a mouse or a finger
     EMSCRIPTEN_KEEPALIVE
     void jasper_web_pen_pressure(float pressure) {
@@ -409,8 +428,39 @@ EM_JS(void, jasper_safe_area_create, (), {
     if (window.visualViewport) window.visualViewport.addEventListener('resize', read);
 });
 
+// The browser tells of its on-screen keyboard only by the visual viewport, which ends above it while the
+// page keeps its size (iOS Safari, Chrome on Android since 108). One that resizes the page instead gives
+// the game a smaller canvas: nothing is covered. Only while a text field has the focus: a browser's own
+// bars and a pinch zoom change that viewport too
+EM_JS(void, jasper_keyboard_install, (), {
+    var viewport = window.visualViewport;
+    if (!viewport || Module.jasperReadKeyboard) return;
+    var last = 0;
+    Module.jasperReadKeyboard = function() {
+        var canvas = Module.canvas;
+        var field = document.getElementById('jasper-ime');
+        var covered = 0;
+        if (canvas && field && document.activeElement === field && viewport.scale < 1.05) {
+            covered = Math.round(canvas.getBoundingClientRect().bottom - (viewport.offsetTop + viewport.height));
+            // lower than any keyboard: a toolbar
+            if (covered < 100) covered = 0;
+        }
+        if (covered === last) return;
+        last = covered;
+        ccall('jasper_web_keyboard', null, ['number'], [covered]);
+    };
+    viewport.addEventListener('resize', Module.jasperReadKeyboard);
+    viewport.addEventListener('scroll', Module.jasperReadKeyboard);
+    document.addEventListener('focusin', Module.jasperReadKeyboard);
+    document.addEventListener('focusout', Module.jasperReadKeyboard);
+});
+
 EM_JS(void, jasper_safe_area_read, (), {
     if (Module.jasperReadSafeArea) Module.jasperReadSafeArea();
+});
+
+EM_JS(void, jasper_keyboard_read, (), {
+    if (Module.jasperReadKeyboard) Module.jasperReadKeyboard();
 });
 
 // The pen's pressure, which the mouse and touch events lack. A pointer event comes before the
@@ -646,6 +696,10 @@ bool JasperEngineWeb::isTouchDevice(){
     });
 }
 
+bool JasperEngineWeb::hasTouchScreen(){
+    return EM_ASM_INT({ return (navigator.maxTouchPoints > 0) ? 1 : 0; }) != 0;
+}
+
 // A game on a page that scrolls: from a press on the canvas until one elsewhere, the keys that scroll and
 // the wheel are the game's and do not move the page too. While something else of the page has the focus (a
 // button reached with Tab, a text field) the keys are its own. Shortcuts (Ctrl, Cmd, Alt, function keys)
@@ -822,6 +876,7 @@ int JasperEngineWeb::init(int argc, char **argv){
 
     jasper_ime_create();
     jasper_safe_area_create();
+    jasper_keyboard_install();
     jasper_languages_install();
     jasper_key_labels_install();
     jasper_pen_install();
@@ -976,8 +1031,11 @@ void JasperEngineWeb::changeCanvasSize(int width, int height){
     JasperEngineWeb::screenWidth = width;
     JasperEngineWeb::screenHeight = height;
     // the page may resize before the project starts; the view is loaded with this size then
-    // (and where the canvas now lies under the page's safe area first)
+    // (and where the canvas now lies under the page's safe area and the keyboard first)
     jasper_safe_area_read();
+    jasper_keyboard_read();
+    if (webKeyboardCovered > 0.0f)
+        applyWebKeyboard();
     if (projectStarted)
         jasperengine::Engine::systemViewChanged();
 }
@@ -1340,6 +1398,7 @@ EM_BOOL JasperEngineWeb::renderLoop(double time, void* userdata){
             } else if (!pixelated && webCanvasCssPinned) {
                 // back to a backing store of the CSS size, then the attributes size it again
                 webCanvasCssPinned = false;
+                webCanvasPixelRatio = 1.0;
                 changeCanvasSize((int)round(webCanvasPinnedWidth), (int)round(webCanvasPinnedHeight));
                 EM_ASM({
                     var element = document.querySelector(UTF8ToString($0));
@@ -1375,8 +1434,11 @@ EM_BOOL JasperEngineWeb::canvas_resize(int eventType, const void *reserved, void
     JasperEngineWeb::screenWidth = w;
     JasperEngineWeb::screenHeight = h;
     // before the project starts the view is not loaded yet: it gets this size when it is
-    // (and where the canvas now lies under the page's safe area first)
+    // (and where the canvas now lies under the page's safe area and the keyboard first)
     jasper_safe_area_read();
+    jasper_keyboard_read();
+    if (webKeyboardCovered > 0.0f)
+        applyWebKeyboard();
     if (projectStarted)
         jasperengine::Engine::systemViewChanged();
 

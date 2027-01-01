@@ -5,7 +5,9 @@
 
 #include "Engine.h"
 #include "Project.h"
+#include "Scene.h"
 #include "device/Device.h"
+#include "device/DeviceSettings.h"
 #include "device/EqualDefaults.h"
 #include "device/QualityResolver.h"
 #include "navigation/NavTypes.h"
@@ -425,8 +427,11 @@ std::vector<DeviceDifference> editor::compareDevice(const Project& project, cons
         if (!mine && !theirs) continue;
         const DeviceOverrideInfo& info = DeviceOverrides::info(field);
         auto text = [field](const AppliedDeviceOverride* cell) { return cell ? DeviceOverrides::format(field, cell->value) : std::string("The project's"); };
+        // a fixed resolution draws at the same size at every scale
+        const bool unused = field == DeviceOverride::RenderScale && QualityResolver::getSettings().fixedResolution.height > 0;
         out.push_back({std::string("tier_") + info.key, info.label, info.tooltip, Kind::Look, text(mine), text(theirs),
-                       theirs ? there.tierSetting : here.tierSetting, here.tierSetting, ""});
+                       theirs ? there.tierSetting : here.tierSetting, here.tierSetting,
+                       unused ? "The project's Fixed Resolution is used instead, unless the scene turns it off" : ""});
     }
     std::stable_sort(out.begin(), out.end(), [](const DeviceDifference& a, const DeviceDifference& b) { return a.kind < b.kind; });
     return out;
@@ -512,6 +517,19 @@ std::string editor::deviceTargetLabel(const DeviceTarget& target) {
     std::string label = target.platform ? DeviceNames::platformLabel(*target.platform) : "";
     if (target.tier) label += (label.empty() ? "" : ", ") + std::string(DeviceNames::tierLabel(*target.tier));
     return label;
+}
+
+bool editor::sceneFixedResolution(const Project& project, const Scene& scene, int& width, int& height) {
+    const FixedResolution& usual = project.settings().getDeviceSettings().fixedResolution;
+    const bool own = scene.isFixedResolutionEnabled();
+    width = own ? (int)scene.getFixedResolutionWidth() : usual.width;
+    height = own ? (int)scene.getFixedResolutionHeight() : usual.height;
+    if (height <= 0) return false;
+    if (width <= 0) {
+        const int canvasWidth = project.settings().getCanvasWidth(), canvasHeight = project.settings().getCanvasHeight();
+        width = std::max(1, (int)std::lround((double)height * std::max(1, canvasWidth) / std::max(1, canvasHeight)));
+    }
+    return true;
 }
 
 const char* editor::deviceNotShownText() {

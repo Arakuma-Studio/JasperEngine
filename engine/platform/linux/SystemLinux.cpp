@@ -4,6 +4,7 @@
 #include "SystemLinux.h"
 #include "PlatformConfig.h"
 
+#include "X11Pen.h"
 #include "HostServices.h"
 #include "JasperEngineLinux.h"
 #include "LinuxInputRouter.h"
@@ -205,6 +206,11 @@ int SystemLinux::getSystemMemorySize() {
 
 NetworkReachability SystemLinux::getInternetReachability() {
     return HostServices::internetReachability();
+}
+
+bool SystemLinux::hasTouchScreen() {
+    // (Touch Screens on Linux: Mouse Click; the game gets no touches then)
+    return platformConfig().linuxTouch && X11Pen::hasTouchScreen();
 }
 
 float SystemLinux::getScreenDpi() {

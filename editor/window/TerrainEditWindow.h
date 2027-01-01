@@ -304,9 +304,13 @@ namespace jasperengine::editor{
         bool isPlacementReady() const;
         bool findTerrainHit(Scene* scene, const Ray& ray, Entity& entity, Vector3& localPoint, Vector3& worldPoint, float& localHeight, const ActiveStroke* activeStroke = nullptr) const;
         TerrainStrokeBrush makeStrokeBrush(TerrainBrushMode mode, const TerrainComponent& terrain, float pickedHeight, bool scripted) const;
-        // Sets the stroke's session up on the map, moved to a file of the terrain's own first if it must be
+        // Whether a stroke has a map to paint. A Terrain World always does: its first stroke makes the map
+        static bool canPaintMap(Scene* scene, Entity entity, const TerrainMapRef& ref);
+        // Sets the stroke's session up on the map, moved to a file of the terrain's own first if it must be;
+        // false with error
         bool openMapStroke(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref, TerrainBrushMode mode,
-                           const Vector3& startPoint, float pickedHeight, bool scripted);
+                           const Vector3& startPoint, float pickedHeight, bool scripted, std::string& error);
+        bool openMapFile(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref);
         bool strokeTerrainIsThere(SceneProject* sceneProject);
         bool paintMapStroke(SceneProject* sceneProject, const Vector3& localPoint);
         bool placeAlongStroke(SceneProject* sceneProject, Entity entity, const Vector3& localPoint);

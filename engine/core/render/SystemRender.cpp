@@ -55,6 +55,14 @@ uint64_t SystemRender::getContextId(){
     return contextCounter().load(std::memory_order_relaxed);
 }
 
+void SystemRender::setWindowShift(int pixelsUp){
+    SokolSystem::setWindowShift(pixelsUp);
+}
+
+int SystemRender::getWindowShift(){
+    return SokolSystem::getWindowShift();
+}
+
 const std::atomic<uint64_t>& SystemRender::getContextCounter(){
     return contextCounter();
 }

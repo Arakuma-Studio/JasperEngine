@@ -3,6 +3,7 @@
 
 #include "RenderSystem.h"
 #include "render/DrawSource.h"
+#include "render/RenderScale.h"
 #include "TerrainRenderInfo.h"
 #include "subsystem/TerrainWorldRender.h"
 #include "FoliageSystem.h"
@@ -6057,7 +6058,7 @@ PostProcessingTiers RenderSystem::getPostProcessingTiers(const PostProcessingSet
 PostProcessingTiers RenderSystem::getPostProcessingTiers(const PostProcessingSettings& settings, const CubeLut* lut, bool deviceRenderScale){
     PostProcessingTiers tiers;
     // the device tier's and the thermal response's caps (QualityResolver)
-    tiers.renderScale = std::min(std::max(deviceRenderScale ? QualityResolver::renderScale(settings.renderScale) : settings.renderScale, 0.5f), 1.0f);
+    tiers.renderScale = std::min(std::max(deviceRenderScale ? QualityResolver::renderScale(settings.renderScale) : settings.renderScale, MIN_RENDER_SCALE), 1.0f);
     const int msaaSamples = QualityResolver::msaaSamples(settings.msaaSamples);
     tiers.msaaSamples = msaaSamples >= 4 ? 4 : (msaaSamples >= 2 ? 2 : 1);
 
@@ -6898,6 +6899,7 @@ void RenderSystem::renderUber(TextureRender* source, unsigned int sourceWidth, u
         targetHeight = (float)System::instance().getScreenHeight();
     }
     uberPassRender.applyViewport(viewport);
+    const Rect fragmentViewport = windowViewport(viewport, !destination && !targetFramebuffer());
 
     if (uberRender.beginDraw(pip)){
         const PostProcessingSettings& settings = postSettings();
@@ -6964,7 +6966,7 @@ void RenderSystem::renderUber(TextureRender* source, unsigned int sourceWidth, u
                                           settings.ditherEnabled ? 1.0f / 255.0f : 0.0f);
         float falloffScale = 0.0f;
         float falloffBias = -1.0f;
-        fillVignette(settings, viewport, targetHeight, fs_uber.vignetteScaleOffset, fs_uber.vignetteColor, falloffScale, falloffBias);
+        fillVignette(settings, fragmentViewport, targetHeight, fs_uber.vignetteScaleOffset, fs_uber.vignetteColor, falloffScale, falloffBias);
         // a scanline per source row once a row is two output pixels or more, else every three
         const float rowPixels = vh / sh;
         fs_uber.vignetteLutScan = Vector4(falloffScale, falloffBias, (float)postGradeLutSize, rowPixels >= 2.0f ? rowPixels : 3.0f);
@@ -6987,10 +6989,10 @@ void RenderSystem::renderUber(TextureRender* source, unsigned int sourceWidth, u
     // where a later pass into the same destination (a layer scene's) reads the blurred scene: the
     // UV the uber pass sampled its source at for that pixel. Viewports count from the bottom;
     // gl_FragCoord does on GL only (see fillVignette)
-    const float vx = viewport.getX();
-    const float vy = viewport.getY();
-    const float vw = std::max(viewport.getWidth(), 1.0f);
-    const float vh = std::max(viewport.getHeight(), 1.0f);
+    const float vx = fragmentViewport.getX();
+    const float vy = fragmentViewport.getY();
+    const float vw = std::max(fragmentViewport.getWidth(), 1.0f);
+    const float vh = std::max(fragmentViewport.getHeight(), 1.0f);
     Vector4& screenToUV = frameBlurredSceneBlock.screenToUV;
     if (!Engine::isOpenGL()){
         screenToUV = Vector4(1.0f / vw, 1.0f / vh, -vx / vw, -(targetHeight - vy - vh) / vh);
@@ -7169,7 +7171,9 @@ std::string RenderSystem::getFloatSceneRefusal() const{
         return "this graphics device cannot draw and blend into a half-float target";
     if (viewPixelPerfect())
         return "the main camera draws through a Pixel Perfect Camera";
-    if (scene->isFixedResolutionEnabled() && scene->getFixedResolutionWidth() > 0 && scene->getFixedResolutionHeight() > 0)
+    unsigned int fixedWidth = 0, fixedHeight = 0;
+    TextureFilter fixedFilter = TextureFilter::NEAREST;
+    if (scene->resolveFixedResolution(fixedWidth, fixedHeight, fixedFilter))
         return "the scene has a Fixed Resolution";
     const CameraComponent* camera = scene->findComponent<CameraComponent>(scene->getCamera());
     if (camera && camera->renderToTexture)
@@ -8268,7 +8272,7 @@ DynamicResolutionStatus RenderSystem::getDynamicResolutionStatus() const{
 }
 
 void RenderSystem::setDynamicResolutionOverride(float scale){
-    dynamicResolutionOverride = (scale > 0.0f && std::isfinite(scale)) ? std::min(std::max(scale, 0.5f), 1.0f) : 0.0f;
+    dynamicResolutionOverride = (scale > 0.0f && std::isfinite(scale)) ? std::min(std::max(scale, MIN_RENDER_SCALE), 1.0f) : 0.0f;
 }
 
 void RenderSystem::setDynamicResolutionFakeGpuMs(float milliseconds){
@@ -8299,7 +8303,7 @@ void RenderSystem::updateDynamicResolution(){
         dynamicResolutionIdle = "not the main scene";
     else if (!primaryView.postProcessing)
         dynamicResolutionIdle = "the view is not post-processed";
-    else if (scene->isFixedResolutionEnabled() && !disableFixedResolution)
+    else if (isFixedResolutionActive())
         dynamicResolutionIdle = "fixed resolution";
     else
         dynamicResolutionIdle = "";
@@ -8317,7 +8321,7 @@ void RenderSystem::updateDynamicResolution(){
     DynamicResolutionConfig config;
     config.targetMs = 1000.0f / (float)(settings.dynamicResolutionTargetFps > 0 ? settings.dynamicResolutionTargetFps : 60);
     config.maxScale = postTiers.renderScale;
-    config.minScale = std::min(std::max(settings.dynamicResolutionMinScale, 0.5f), config.maxScale);
+    config.minScale = std::min(std::max(settings.dynamicResolutionMinScale, MIN_RENDER_SCALE), config.maxScale);
     const Rect view = targetViewRect();
     const unsigned int viewWidth = (unsigned int)std::max(view.getWidth(), 0.0f);
     const unsigned int viewHeight = (unsigned int)std::max(view.getHeight(), 0.0f);
@@ -12469,7 +12473,34 @@ void RenderSystem::releaseSubmeshLodFade(Submesh& submesh){
     submesh.lodFadeRefused = false;
 }
 
+bool RenderSystem::showsShadingView() const{
 #ifdef JE_VIEW_DRAW_MODES
+    return showsShadowDebugView() || isBakedLightingDrawMode(rv().drawMode);
+#else
+    return false;
+#endif
+}
+
+bool RenderSystem::showsShadowDebugView() const{
+#ifdef JE_VIEW_DRAW_MODES
+    // what the pass uploads: the primary view's, never a reflection's or another view's
+    return ps().fs_shadow_data.header.w > 0.5f;
+#else
+    return false;
+#endif
+}
+
+#ifdef JE_VIEW_DRAW_MODES
+bool RenderSystem::hasShadingView(const Submesh& submesh, bool shadowView, bool bakedMode){
+    // Lit's code and its forks' alone (mesh.frag): a library shader draws shaded in these views
+    if (submesh.customShaderId != 0 && ShaderReference::isLibrary(ShaderPool::getCustomShaderName(submesh.customShaderId)))
+        return false;
+    const uint64_t shadowed = shaderPropertyBit(3) | shaderPropertyBit(4); // 'Puc' 'Shw'
+    const ShaderPool::BakedLighting baked = ShaderPool::getBakedLighting(submesh.shaderProperties);
+    return (shadowView && (submesh.shaderProperties & shadowed) == shadowed) ||
+           (bakedMode && (baked == ShaderPool::BakedLighting::MASKS || baked == ShaderPool::BakedLighting::MASKS_AND_BOUNCE));
+}
+
 ShaderRender* RenderSystem::prepareViewVariant(Entity entity, unsigned int submeshIndex, Submesh& submesh, uint64_t viewProperties, const char* modeName){
     viewVariantDraw = drawCount;
     if (!submesh.shader || !submesh.shader->isCreated())
@@ -13155,6 +13186,9 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
         const ViewDrawMode drawMode = rv().drawMode;
         const bool materialView = isMaterialChannelDrawMode(drawMode) && !isDrawModeExempt(entity);
         const bool vertexColorView = (drawMode == ViewDrawMode::VERTEX_COLOR && !isDrawModeExempt(entity)) || materialView;
+        // the shadow debug views, and the baked Draw Modes below on a baked receiver, draw with the
+        // variant that has their code
+        const bool shadowView = showsShadowDebugView();
         if (drawMode == ViewDrawMode::WIREFRAME && !isDrawModeExempt(entity)){
             return false;
         }
@@ -13171,8 +13205,7 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
             renderCostColor(renderCostShade(entity), costRgb);
         // S105 R69: the baked Draw Modes draw a baked receiver by its bake (includes/baked_lighting.glsl)
         // and every other mesh in a flat slate
-        const bool bakedMode = (drawMode == ViewDrawMode::BAKED_SHADOW_MASK || drawMode == ViewDrawMode::LIGHTMAP_TEXEL_DENSITY ||
-                                drawMode == ViewDrawMode::BAKED_BOUNCE) && !isDrawModeExempt(entity);
+        const bool bakedMode = isBakedLightingDrawMode(drawMode) && !isDrawModeExempt(entity);
         // (set per submesh: one drawn without the baked variant)
         bool bakedSlate = false;
         // (set per submesh: its material channel view variant is drawn, not the shaded one meanwhile)
@@ -13218,8 +13251,10 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
 #else
         auto drawModeMaterial = [](const Material& material, unsigned int) -> const Material&{ return material; };
         const bool vertexColorView = false;
+        const bool shadowView = false;
+        const bool bakedMode = false;
 #endif
-        if (vertexColorView){
+        if (vertexColorView || shadowView || bakedMode){
             prepareFade = false;
             fadeReady = false;
         }
@@ -13429,6 +13464,8 @@ bool RenderSystem::drawMesh(Entity entity, MeshComponent& mesh, Transform& trans
                 viewShader = prepareViewVariant(entity, (unsigned int)i, mesh.submeshes[i], ShaderPool::getMaterialChannelViewProperties(materialChannelOf(drawMode)), "material channel");
             else if (vertexColorView && !oitDraw)
                 viewShader = prepareViewVariant(entity, (unsigned int)i, mesh.submeshes[i], ShaderPool::getVertexColorViewProperties((int)rv().vertexColorChannel), "Vertex Color");
+            else if ((shadowView || bakedMode) && !oitDraw && hasShadingView(mesh.submeshes[i], shadowView, bakedMode))
+                viewShader = prepareViewVariant(entity, (unsigned int)i, mesh.submeshes[i], ShaderPool::getShadingViewProperties(), shadowView ? "shadow debug" : "baked lighting");
 #endif
 
             if (!(oitDraw ? render.beginAccumulationDraw(pipType, mirroredDraw) : render.beginDraw(pipType, passNoFaceCulling(), mirroredDraw, fadeShader, viewShader))){
@@ -19169,8 +19206,8 @@ void RenderSystem::renderWaterReflections(RenderView& view, CameraComponent& vie
     // the size the viewer's pass draws at: the fixed resolution, or the render scale with the
     // uber pass (dynamic resolution's in the frame's own view), as renderCameraPass sizes it
     if (isFixedResolutionActive() && !viewer.renderToTexture){
-        viewWidth = (float)scene->getFixedResolutionWidth();
-        viewHeight = (float)scene->getFixedResolutionHeight();
+        viewWidth = (float)fixedResolutionWidth();
+        viewHeight = (float)fixedResolutionHeight();
     }else if (postTiers.uber){
         const float renderScale = (&view == &primaryView) ? getAppliedRenderScale() : postTiers.renderScale;
         viewWidth *= renderScale;
@@ -21027,6 +21064,12 @@ Rect RenderSystem::targetViewRect() const{
     return Engine::getViewRect();
 }
 
+Rect RenderSystem::windowViewport(const Rect& viewport, bool window){
+    // (rects count from the bottom, SokolCamera::applyViewport)
+    const int shift = window ? SystemRender::getWindowShift() : 0;
+    return Rect(viewport.getX(), viewport.getY() + (float)shift, viewport.getWidth(), viewport.getHeight());
+}
+
 bool RenderSystem::isBaseLayer() const{
 #ifdef JASPERENGINE_EDITOR
     if (rv().secondary)
@@ -21278,7 +21321,9 @@ bool RenderSystem::isFixedResolutionActive() const{
     // settings are kept and ignored meanwhile
     if (const PixelPerfectDrive* drive = viewPixelPerfect())
         return drive->renderTexture;
-    if (!scene->isFixedResolutionEnabled() || scene->getFixedResolutionWidth() == 0 || scene->getFixedResolutionHeight() == 0)
+    unsigned int width = 0, height = 0;
+    TextureFilter filter = TextureFilter::NEAREST;
+    if (!scene->resolveFixedResolution(width, height, filter))
         return false;
 #ifdef JASPERENGINE_EDITOR
     // a secondary view asks for it (a preview of the game), the editor's own views never do
@@ -24287,7 +24332,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         if (sceneInputTargetWidth){
             sceneInputViewport = Rect(0, 0, (float)sceneInputTargetWidth, (float)sceneInputTargetHeight);
         }else{
-            sceneInputViewport = viewRect;
+            sceneInputViewport = windowViewport(viewRect, !target);
             sceneInputTargetWidth = target ? (unsigned int)target->getWidth() : (unsigned int)System::instance().getScreenWidth();
             sceneInputTargetHeight = target ? (unsigned int)target->getHeight() : (unsigned int)System::instance().getScreenHeight();
         }
@@ -24727,7 +24772,8 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
     // fog's says so), with the distance its volumetric fog marched (the composite replaces that
     // part of the analytic fog)
     const bool passFlipped = isRenderingFlipped(camera);
-    atmosphere.fillHeightFog(passHeightFog, camera, cameraTransform, colorPassViewport, sceneInputTargetHeight, passFlipped, atmosphereMarched);
+    const Rect fragmentViewport = windowViewport(colorPassViewport, !colorTarget);
+    atmosphere.fillHeightFog(passHeightFog, camera, cameraTransform, fragmentViewport, sceneInputTargetHeight, passFlipped, atmosphereMarched);
     // the opaque surfaces leave the sun's light in the near fog to the volumetric composite
     passHeightFog.horizonRing[1].w = fogReadsColor ? 1.0f : 0.0f;
 
@@ -24739,7 +24785,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         // (an engine target is covered whole; the view's target or the swapchain may letterbox)
         const float targetHeight = (target && (!colorTarget || colorTarget == &target->getRender())) ? (float)target->getHeight()
                                  : (colorTarget ? colorPassViewport.getY() + colorPassViewport.getHeight() : (float)System::instance().getScreenHeight());
-        fillPassPostColor(true, colorPassViewport, targetHeight);
+        fillPassPostColor(true, fragmentViewport, targetHeight);
         passPostColorActive = postTailLut.isCreated();
     }
 
@@ -24751,7 +24797,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         const bool fullCopy = scene->getSceneColorScale() == SceneColorScale::FULL;
         const unsigned int copyWidth = fullCopy ? (unsigned int)colorPassViewport.getWidth() : std::max(1u, (unsigned int)colorPassViewport.getWidth() / 2);
         const unsigned int copyHeight = fullCopy ? (unsigned int)colorPassViewport.getHeight() : std::max(1u, (unsigned int)colorPassViewport.getHeight() / 2);
-        fillSceneInputs(camera, colorPassViewport, sceneInputTargetHeight, passFlipped, copyWidth, copyHeight);
+        fillSceneInputs(camera, fragmentViewport, sceneInputTargetHeight, passFlipped, copyWidth, copyHeight);
     }
     // the frame's draw calls when the copy was last taken
     uint32_t drawsAtCopy = 0;
@@ -25027,7 +25073,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
         int runLod = -1;
         bool fastPath = isInstanceFastPathEnabled() && SystemRender::isDrawBatching() && !passNoFaceCulling() && !passHidesEditorHidden;
 #ifdef JE_VIEW_DRAW_MODES
-        fastPath = fastPath && rv().drawMode == ViewDrawMode::SHADED;
+        fastPath = fastPath && rv().drawMode == ViewDrawMode::SHADED && !showsShadowDebugView();
 #endif
         for (const OpaqueRenderData& opaque : opaqueRenders){
             passRepeatPredicted = false;
@@ -25105,7 +25151,7 @@ void RenderSystem::renderCameraPass(const CameraPass& pass){
                     camera.render.applyViewport(colorPassViewport);
                 }
             }
-            atmosphere.drawVolumetricComposite(atmospherePlan, colorPip, passMsaa, colorPassViewport, sceneInputTargetHeight, passFlipped, camera, fogBehind);
+            atmosphere.drawVolumetricComposite(atmospherePlan, colorPip, passMsaa, fragmentViewport, sceneInputTargetHeight, passFlipped, camera, fogBehind);
             // what is drawn from here on takes the whole analytic fog
             passHeightFog.horizonRing[1].w = 0.0f;
             // (with the volumetric one of its slices where the variant reads them)

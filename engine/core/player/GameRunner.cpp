@@ -6,6 +6,7 @@
 #include "Engine.h"
 #include "Input.h"
 #include "Log.h"
+#include "PlatformConfig.h"
 #include "Scene.h"
 #include "Screen.h"
 #include "System.h"
@@ -391,6 +392,7 @@ void applySettings(const PlayerConfig& game) {
     if (game.defaultFilterPoint) Engine::setDefaultTextureFilter(TextureFilter::NEAREST);
     pixelart::BitmapTextCache::get().setBudgetMiB(game.bitmapTextCacheMiB);
     UISystem::setDefaultFont(game.uiDefaultFont);
+    Screen::setKeyboardAvoidance(game.uiKeyboardAvoidance);
     if (game.canvasScaler != CanvasScalerSettings()) Engine::setDefaultCanvasScaler(game.canvasScaler);
     Engine::setTextureStrategy(game.textureStrategy);
     // before anything reads a platform's default
@@ -407,6 +409,8 @@ void applySettings(const PlayerConfig& game) {
     Engine::setSmoothStartFrames(game.smoothStartFrames);
     if (game.simulateTouchFromMouse) Engine::setCallTouchInMouseEvent(true);
     Input::dragThreshold = game.dragThreshold;
+    // before the window, which asks the X server for them
+    platformConfig().linuxTouch = game.linuxTouch;
     // before the first scene's scripts
     LuaBinding::setSharedScriptModules(game.sharedScriptModules);
     GamepadCursor::setDefaults(game.gamepadCursor);

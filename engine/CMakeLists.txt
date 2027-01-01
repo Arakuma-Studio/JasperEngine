@@ -2666,7 +2666,7 @@ if(JASPERENGINE_TESTS)
     # the editor's Draw Modes (render/ViewDrawMode.h), which the GPU suites draw: on the sources that
     # draw them and the compiler that builds the material channel modes' variant (the headers
     # declare the same whatever the define)
-    set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp core/subsystem/RenderSystemBakedLighting.cpp renders/sokol/SokolObject.cpp
+    set_property(SOURCE core/subsystem/RenderSystem.cpp core/subsystem/RenderSystemBatch.cpp core/subsystem/RenderSystemBakedLighting.cpp core/subsystem/RenderSystemShadows.cpp renders/sokol/SokolObject.cpp
                         core/shader/ShaderVariantCompiler.cpp renders/sokol/SokolDrawCoverage.cpp renders/sokol/SokolSystem.cpp
         APPEND PROPERTY COMPILE_DEFINITIONS JASPERENGINE_VIEW_DRAW_MODES)
     set_property(SOURCE core/debug/RemoteConsole.cpp core/diag/HangStackCapture.cpp core/diag/UserReport.cpp

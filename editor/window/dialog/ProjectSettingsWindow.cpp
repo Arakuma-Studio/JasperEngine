@@ -1332,6 +1332,8 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_pixelsPerUnit = project->settings().getPixelsPerUnit();
     m_bitmapTextCacheMiB = project->settings().getBitmapTextCacheMiB();
     m_uiDefaultFont = project->settings().getUIDefaultFont();
+    m_uiKeyboardAvoidance = project->settings().isUIKeyboardAvoidanceSet() ? std::optional<bool>(project->settings().isUIKeyboardAvoidance())
+                                                                           : std::nullopt;
     m_uiScale = project->settings().getUIScale();
     m_textureStrategyIndex = findTextureStrategyIndex(project->settings().getTextureStrategy());
     m_vsyncEnabled = project->settings().isVSyncEnabled();
@@ -1365,6 +1367,7 @@ void ProjectSettingsWindow::open(Project* project, const char* category, const c
     m_simulateTouchFromMouse = project->settings().isSimulateTouchFromMouse();
     m_dragThreshold.reset();
     if (project->settings().isDragThresholdChosen()) m_dragThreshold = project->settings().getDragThreshold();
+    m_linuxTouch = project->settings().getLinuxTouch();
     m_fixedTimestep = project->settings().getFixedTimestep();
     m_maximumDeltaTime = project->settings().getMaximumDeltaTime();
     m_smoothStartFrames = project->settings().getSmoothStartFrames();
@@ -2072,11 +2075,13 @@ void ProjectSettingsWindow::drawPlayerSettings() {
             }
 
             if (settingsui::beginRow("player.async_loading")) {
-                if (projectBeginSettingsRow("Async Loading", loading.asyncLoading != defaults.asyncLoading)) {
-                    loading.asyncLoading = defaults.asyncLoading;
+                // on in new projects; a project without the key has it off
+                if (projectBeginSettingsRow("Async Loading", !loading.asyncLoading)) {
+                    loading.asyncLoading = true;
                 }
                 ImGui::Checkbox("##AsyncLoading", &loading.asyncLoading);
-                endSettingsRow("Exported games load resources on worker threads. The editor always does.");
+                endSettingsRow("Load scenes, models, textures and sounds in the background, in Play and in exported games: objects appear once loaded. "
+                               "Off, the game pauses for each load.");
             }
 
             if (settingsui::beginRow("player.shader_loading_bar")) {
@@ -3511,7 +3516,7 @@ namespace {
         float value = *cell;
         switch (field) {
             case DeviceOverride::RenderScale:
-                ImGui::SliderFloat("##Cell", &value, 0.5f, 1.0f, "%.2f");
+                ImGui::SliderFloat("##Cell", &value, info.min, info.max, "%.2f");
                 break;
             case DeviceOverride::ShadowDistance:
                 ImGui::DragFloat("##Cell", &value, 1.0f, info.min, info.max, "%.0f m");
@@ -3587,6 +3592,48 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
         d.shadowLodBias = std::clamp(d.shadowLodBias, 0.05f, 8.0f);
         endSettingsRow("Multiplies the LOD bias of what shadow maps draw.");
     }
+    if (settingsui::beginRow({"quality.fixed_resolution.height", "quality.fixed_resolution.width"})) {
+        FixedResolution& fixed = d.fixedResolution;
+        if (projectBeginSettingsRow("Fixed Resolution", fixed.height != defaults.fixedResolution.height)) fixed = defaults.fixedResolution;
+        int mode = fixed.height == 0 ? 0 : fixed.width == 0 ? 1 : 2;
+        const float gap = ImGui::GetStyle().ItemSpacing.x;
+        const float number = ImGui::GetFontSize() * 4.0f;
+        const float whole = ImGui::GetContentRegionAvail().x - helpMarkerWidth();
+        ImGui::SetNextItemWidth(mode == 0 ? whole : std::max(number, whole - (float)mode * (number + gap)));
+        if (ImGui::Combo("##FixedResolutionMode", &mode, "Off\0Height\0Width x Height\0")) {
+            if (mode == 0) fixed.width = fixed.height = 0;
+            if (mode != 0 && fixed.height == 0) fixed.height = 1080;
+            if (mode == 1) fixed.width = 0;
+            if (mode == 2 && fixed.width == 0) fixed.width = 1920;
+        }
+        if (mode == 2) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(number);
+            ImGui::DragInt("##FixedResolutionWidth", &fixed.width, 1.0f, 1, DeviceSettings::MAX_FIXED_RESOLUTION);
+            fixed.width = std::clamp(fixed.width, 1, DeviceSettings::MAX_FIXED_RESOLUTION);
+        }
+        if (mode != 0) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(number);
+            ImGui::DragInt("##FixedResolutionHeight", &fixed.height, 1.0f, 1, DeviceSettings::MAX_FIXED_RESOLUTION);
+            fixed.height = std::clamp(fixed.height, 1, DeviceSettings::MAX_FIXED_RESOLUTION);
+        }
+        endSettingsRow("Off (the default): a scene draws at the screen's own resolution. Height: every device draws this many pixels high, as "
+                       "wide as its screen's shape asks for. Width x Height: this exact size. The picture is stretched to the screen, and "
+                       "the main camera's UI is drawn at that size too. It wins over every Render Scale, a Device Tier's and heat's "
+                       "included; a scene's own Fixed Resolution wins over it.");
+    }
+    if (settingsui::beginRow("quality.fixed_resolution.filter")) {
+        bool& nearest = d.fixedResolution.nearest;
+        if (projectBeginSettingsRow("Fixed Resolution Filter", nearest != defaults.fixedResolution.nearest)) nearest = defaults.fixedResolution.nearest;
+        ImGui::SetNextItemWidth(-helpMarkerWidth());
+        int filter = nearest ? 1 : 0;
+        ImGui::BeginDisabled(d.fixedResolution.height == 0);
+        ImGui::Combo("##FixedResolutionFilter", &filter, "Linear\0Nearest\0");
+        ImGui::EndDisabled();
+        nearest = filter == 1;
+        endSettingsRow("How the picture is stretched to the screen. Linear: smooth. Nearest: crisp pixels.");
+    }
     if (settingsui::beginRow("quality.low_memory_mips")) {
         if (projectBeginSettingsRow("Lower Textures on Low Memory", d.lowMemoryMips != defaults.lowMemoryMips)) d.lowMemoryMips = defaults.lowMemoryMips;
         ImGui::SetNextItemWidth(-helpMarkerWidth());
@@ -3643,6 +3690,14 @@ void ProjectSettingsWindow::drawDeviceTierSettings() {
                 endSettingsRow("The shadow and post-processing cells of the tier below, from the Device Tiers table, apply on a hot device.");
             }
             ImGui::PopID();
+        }
+        if (settingsui::beginRow("quality.thermal_min_render_scale")) {
+            int& percent = d.thermalMinRenderScale;
+            if (projectBeginSettingsRow("Lowest Render Scale %", percent != defaults.thermalMinRenderScale)) percent = defaults.thermalMinRenderScale;
+            ImGui::SetNextItemWidth(-helpMarkerWidth());
+            ImGui::InputInt("##ThermalMinRenderScale", &percent, 5, 10);
+            percent = std::clamp(percent, DeviceSettings::MIN_THERMAL_RENDER_SCALE, 100);
+            endSettingsRow("Heat lowers no render scale under this; one a scene or a device tier already has lower stays.");
         }
         if (settingsui::beginRow("quality.recovery_seconds")) {
             if (projectBeginSettingsRow("Recovery Time (s)", d.recoverySeconds != defaults.recoverySeconds)) d.recoverySeconds = defaults.recoverySeconds;
@@ -4454,6 +4509,16 @@ void ProjectSettingsWindow::drawInputSettings() {
                     "phone is a fraction of a millimetre. New projects use 1.3 mm. The mouse is not affected.");
             }
 
+            if (settingsui::beginRow("input.linux_touch")) {
+                if (projectBeginSettingsRow("Touch Screens on Linux", m_linuxTouch != LinuxTouch::NotChosen)) m_linuxTouch = LinuxTouch::NotChosen;
+                ImGui::SetNextItemWidth(-helpMarkerWidth());
+                int touch = (int)m_linuxTouch;
+                if (ImGui::Combo("##LinuxTouch", &touch, "Not Chosen (Mouse Click)\0Mouse Click\0Touches\0")) m_linuxTouch = (LinuxTouch)touch;
+                endSettingsRow("What a Linux build gets from a touch screen. Touches: every finger, as on Windows and phones. "
+                    "Mouse Click: the first finger is the mouse, for a game that only listens to the mouse. A project that "
+                    "chose neither keeps the mouse click, and its Linux export says so.");
+            }
+
             if (settingsui::beginRow("input.rebinding_overrides")) {
                 projectBeginSettingsRow("Rebinding Overrides");
                 ImGui::BeginDisabled(m_inputActionsAsset.empty());
@@ -4846,6 +4911,16 @@ void ProjectSettingsWindow::drawUISettings() {
                 endSettingsRow("The font of every Text that names none (TextMesh Pro's Default Font Asset): a Text's own font comes first, "
                     "then the game language's font (Localization), then this, then the engine font. Every open scene follows a change; "
                     "builds ship it. TrueType or OpenType only.");
+            }
+            if (settingsui::beginRow("ui.keyboard_avoidance")) {
+                // (the default is a new project's)
+                if (projectBeginSettingsRow("Keyboard Avoidance", !m_uiKeyboardAvoidance.value_or(false))) m_uiKeyboardAvoidance = true;
+                bool avoid = m_uiKeyboardAvoidance.value_or(false);
+                if (ImGui::Checkbox("##UIKeyboardAvoidance", &avoid)) m_uiKeyboardAvoidance = avoid;
+                endSettingsRow("While the on-screen keyboard of a phone, a tablet or a mobile browser covers the text field being typed in "
+                    "(an Input Field or an HTML UI field), the whole image moves up until the field shows. Layouts do not change. "
+                    "Off, the game places its fields itself: Screen.keyboardArea and Engine.onKeyboardAreaChanged say what is covered. "
+                    "On in new projects; a project from before this setting keeps it off.");
             }
             ImGui::EndTable();
         }
@@ -7870,6 +7945,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setBitmapTextCacheMiB(m_bitmapTextCacheMiB);
     if (m_project->settings().getUIDefaultFont() != m_uiDefaultFont)
         m_project->settings().setUIDefaultFont(m_uiDefaultFont);
+    m_project->settings().setUIKeyboardAvoidance(m_uiKeyboardAvoidance);
     if (m_project->settings().getUIScale() != m_uiScale)
         m_project->settings().setUIScale(m_uiScale);
     m_project->settings().setTextureStrategy(textureStrategyValues[m_textureStrategyIndex]);
@@ -7965,6 +8041,7 @@ bool ProjectSettingsWindow::applySettings() {
     m_project->settings().setInputDeadzone(m_inputDeadzone);
     m_project->settings().setSimulateTouchFromMouse(m_simulateTouchFromMouse);
     m_project->settings().setDragThreshold(m_dragThreshold);
+    m_project->settings().setLinuxTouch(m_linuxTouch);
     m_project->settings().setFixedTimestep(m_fixedTimestep);
     m_project->settings().setMaximumDeltaTime(m_maximumDeltaTime);
     m_project->settings().setSmoothStartFrames(m_smoothStartFrames);

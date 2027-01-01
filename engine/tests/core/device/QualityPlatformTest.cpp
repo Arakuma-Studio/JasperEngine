@@ -237,7 +237,8 @@ TEST_F(QualityPlatformGpu, ATiersVariantsAreKnownBeforeItDraws){
     Scene scene;
     Camera camera(&scene);
     camera.setPosition(0.0f, 3.0f, 6.0f);
-    camera.setTarget(0.0f, 0.0f, 0.0f);
+    // away from the boxes: what loads is compared, and a software GPU takes seconds to draw with each variant
+    camera.setTarget(0.0f, 3.0f, 12.0f);
     camera.activate();
     Primitive box(&scene), glass(&scene);
     for (Primitive* shape : {&box, &glass}) shape->createBox(1.0f, 1.0f, 1.0f);
@@ -291,25 +292,27 @@ TEST_F(QualityPlatformGpu, ATiersVariantsAreKnownBeforeItDraws){
     const Variants computer = loaded();
     EXPECT_EQ(resolved(renderer->getMeshShaderEnvironment()), computer);
     EXPECT_EQ(resolved(renderer->resolveMeshShaderEnvironment()), computer) << "no other tier asked for";
+    const std::array<DeviceTier, 3> tiers = {DeviceTier::Low, DeviceTier::Medium, DeviceTier::High};
     std::vector<Variants> perTier;
-    for (DeviceTier tier : {DeviceTier::Low, DeviceTier::Medium, DeviceTier::High}){
-        const char* name = DeviceNames::tierLabel(tier);
-        Variants asked;
+    for (DeviceTier tier : tiers){
         {
             const QualityTargetScope phone(Platform::Android, tier);
-            asked = resolved(renderer->resolveMeshShaderEnvironment());
+            perTier.push_back(resolved(renderer->resolveMeshShaderEnvironment()));
         }
-        EXPECT_EQ(loaded(), computer) << name << ": asking changes nothing that draws";
+        EXPECT_EQ(resolved(renderer->resolveMeshShaderEnvironment()), computer) << DeviceNames::tierLabel(tier) << ": asked for, and over";
+    }
+    draw();
+    EXPECT_EQ(loaded(), computer) << "asking changes nothing that draws";
+    for (size_t t = 0; t < tiers.size(); t++){
+        const DeviceTier tier = tiers[t];
         DeviceSimulation simulation;
         simulation.platform = Platform::Android;
         simulation.tier = tier;
         Device::setSimulation(simulation);
         draw();
-        EXPECT_EQ(asked, loaded()) << name;
-        perTier.push_back(asked);
-        Device::resetSession();
-        draw();
+        EXPECT_EQ(perTier[t], loaded()) << DeviceNames::tierLabel(tier);
     }
+    Device::resetSession();
     EXPECT_NE(perTier[0], perTier[1]) << "Low has no tiles, SSAO, fog slices nor High shadows";
     EXPECT_NE(perTier[0], perTier[2]);
     Engine::removeScene(&scene);
