@@ -198,6 +198,7 @@
 #include "command/CommandHandle.h"
 #include "command/PlayChangeReview.h"
 #include "command/UndoTimeline.h"
+#include "command/type/RevertFilesCmd.h"
 #include "command/type/SelectionCmd.h"
 #include "command/type/CreateEntityCmd.h"
 #include "command/type/MoveEntityOrderCmd.h"
@@ -4145,8 +4146,7 @@ std::filesystem::path editor::Project::getVcsBackupDir() const{
 
 void editor::Project::removeVcsBackups(){
     if (impl->projectPath.empty()) return;
-    std::error_code ec;
-    std::filesystem::remove_all(getVcsBackupDir(), ec);
+    RevertBackup::removeSettled(getVcsBackupDir());
 }
 
 void editor::ProjectSettings::setVersionControlMetadata(bool enabled){

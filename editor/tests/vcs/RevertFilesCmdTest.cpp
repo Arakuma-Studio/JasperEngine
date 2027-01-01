@@ -12,6 +12,7 @@
 #include "command/CommandHistory.h"
 #include "command/type/EntityNameCmd.h"
 #include "command/type/RevertFilesCmd.h"
+#include "io/AtomicFile.h"
 #include "vcs/VcsEditorOps.h"
 #include "util/AssetDatabase.h"
 
@@ -28,6 +29,7 @@ namespace {
         VcsSandbox box;
         fs::path dir;
         std::unique_ptr<Project> project;
+        std::function<bool(std::string&)> beforeMutation = CommandHistory::beforeMutation;
 
         void SetUp() override {
             dir = box.path("game");
@@ -46,11 +48,76 @@ namespace {
         }
 
         void TearDown() override {
+            io::setAtomicFileFaultInjector({});
+            CommandHistory::beforeMutation = beforeMutation;
+            close();
+        }
+
+        void close() {
             if (project) {
                 for (SceneProject& scene : project->getScenes()) CommandHandle::remove(scene.id);
                 project->releaseScenes();
             }
             project.reset();
+            CommandHistory::flushReleased();
+        }
+
+        // Two files with an edit each; git reverts them in this order
+        const std::string first = "assets/a.txt", second = "assets/b.txt";
+        void editTwoFiles() {
+            for (const std::string& file : {first, second}) writeFile(dir / file, "HEAD of " + file);
+            box.gitOk(dir, {"add", "-A"});
+            box.gitOk(dir, {"commit", "-q", "-m", "two files"});
+            for (const std::string& file : {first, second}) writeFile(dir / file, edit(file));
+            ASSERT_TRUE(refreshed(project->getVcs()));
+        }
+        static std::string edit(const std::string& file) { return "the user's edit of " + file; }
+
+        // git's checkout of the second file dies, as it does on one another program holds: the first is reverted by then
+        void breakSecondRevert() {
+            writeFile(dir / ".git/info/attributes", second + " filter=broken\n");
+            box.gitOk(dir, {"config", "filter.broken.clean", "cat"});
+            box.gitOk(dir, {"config", "filter.broken.smudge", "false"});
+            box.gitOk(dir, {"config", "filter.broken.required", "true"});
+        }
+
+        // The editor's writes of one file fail, as on a locked one
+        void lock(const std::string& file) {
+            io::setAtomicFileFaultInjector([locked = (dir / file).parent_path(), name = fs::path(file).filename().string()](std::string_view step, const fs::path& path) {
+                const bool its = path.parent_path() == locked && path.filename().string().find(name) != std::string::npos;
+                return step == "open" && its ? std::make_error_code(std::errc::permission_denied) : std::error_code();
+            });
+        }
+
+        VcsResult revert(const std::vector<std::string>& names) {
+            std::vector<fs::path> files;
+            for (const std::string& name : names) files.push_back(dir / name);
+            return await(project->getVcs(), [&](VcsService::Done done) {
+                revertFiles(*project, files, [done](const VcsResult& result, const std::string&) { done(result); });
+            });
+        }
+
+        // The copies with these bytes among the backups
+        std::vector<fs::path> copiesOf(const std::string& bytes) const {
+            std::vector<fs::path> copies;
+            std::error_code ec;
+            for (fs::recursive_directory_iterator it(dir / ".jasperengine/vcs-backup", ec), end; !ec && it != end; it.increment(ec)) {
+                if (it->is_regular_file() && readFile(it->path()) == bytes) copies.push_back(it->path());
+            }
+            return copies;
+        }
+
+        // `text` names the file and the folder whose copy of it holds the edit, after a close of the project too
+        void expectKeptAndTold(const std::string& file, const std::string& text) {
+            EXPECT_NE(text.find(file), std::string::npos) << text;
+            for (const char* when : {"before the close", "after the close"}) {
+                const std::vector<fs::path> copies = copiesOf(edit(file));
+                ASSERT_EQ(copies.size(), 1u) << when << ": the only copy of the edit is gone";
+                const fs::path folder = fs::path(copies[0].string().substr(0, copies[0].string().size() - file.size() - 1));
+                EXPECT_EQ(folder / file, copies[0]) << "found by the file's own path";
+                EXPECT_NE(text.find(folder.string() + ":"), std::string::npos) << text;
+                close();
+            }
         }
 
         SceneProject* mainScene() {
@@ -158,14 +225,145 @@ TEST_F(RevertFilesTest, UndoRedo) {
     CommandHistory::flushReleased();
     EXPECT_FALSE(fs::exists(backup));
 
-    // Closing also removes backups left outside history by an interrupted revert.
+    // Closing also removes what a crash left of a revert that was a step, and the folder with the last one
     const fs::path backupRoot = project->getVcsBackupDir();
-    ASSERT_TRUE(fs::create_directories(backup));
-    for (SceneProject& open : project->getScenes()) CommandHandle::remove(open.id);
-    project->releaseScenes();
+    writeFile(backup / "before/assets/hero.png", "png edited");
+    writeFile(backup / "settled", "");
+    close();
     EXPECT_FALSE(fs::exists(backup));
     EXPECT_FALSE(fs::exists(backupRoot));
 }
+
+// A revert that fails on one file, after it did others, leaves every file as it was
+TEST_F(RevertFilesTest, ARevertThatFailsHalfWayPutsTheFilesBack) {
+    editTwoFiles();
+    breakSecondRevert();
+    const size_t steps = project->getProjectCommandHistory()->entries().size();
+    const VcsResult result = revert({first, second});
+    EXPECT_FALSE(result.ok);
+    EXPECT_EQ(readFile(dir / first), edit(first));
+    EXPECT_EQ(readFile(dir / second), edit(second));
+    EXPECT_NE(result.message.find("The files it had reverted were put back."), std::string::npos) << result.message;
+    EXPECT_EQ(project->getProjectCommandHistory()->entries().size(), steps);
+    EXPECT_TRUE(copiesOf(edit(first)).empty()) << "every file holds its bytes: no copy is needed";
+}
+
+TEST_F(RevertFilesTest, AFileThatCannotBePutBackIsKeptAndTold) {
+    editTwoFiles();
+    breakSecondRevert();
+    lock(first);
+    const VcsResult result = revert({first, second});
+    EXPECT_FALSE(result.ok);
+    EXPECT_EQ(readFile(dir / first), "HEAD of " + first) << "the case: reverted, and not put back";
+    EXPECT_EQ(readFile(dir / second), edit(second));
+    EXPECT_EQ(result.message.find("could not be put back: " + second), std::string::npos) << result.message;
+    expectKeptAndTold(first, result.message);
+}
+
+TEST_F(RevertFilesTest, ASubversionRevertThatFailsHalfWayPutsTheFilesBack) {
+    ASSERT_FALSE(box.svn.empty()) << "svn is in the build image";
+    project->getVcs().close();
+    fs::remove_all(dir / ".git");
+    const fs::path repo = box.path("repo");
+    ASSERT_TRUE(box.run(box.svnadmin, box.dir.path(), {"create", repo.string()}).ok());
+    box.svnOk(box.dir.path(), {"checkout", "-q", "file://" + std::string(repo.generic_string()[0] == '/' ? "" : "/") + repo.generic_string(), dir.string()});
+    for (const std::string& file : {first, second}) writeFile(dir / file, "HEAD of " + file);
+    box.svnOk(dir, {"add", "-q", "--parents", first, second});
+    box.svnOk(dir, {"commit", "-q", "-m", "two files"});
+    for (const std::string& file : {first, second}) writeFile(dir / file, edit(file));
+    project->getVcs().open(dir, project->getProjectInternalPath() / "vcs", box.settings(), false);
+    ASSERT_TRUE(pumpUntil(project->getVcs(), [this]() { return project->getVcs().snapshot() != nullptr; }));
+    ASSERT_EQ(project->getVcs().caps().provider, "svn");
+    // svn has nothing to give the second file back from
+    size_t removed = 0;
+    for (const auto& entry : fs::recursive_directory_iterator(dir / ".svn/pristine")) {
+        if (entry.is_regular_file() && readFile(entry.path()) == "HEAD of " + second) removed += fs::remove(entry.path());
+    }
+    ASSERT_EQ(removed, 1u);
+    const VcsResult result = revert({first, second});
+    EXPECT_FALSE(result.ok);
+    EXPECT_EQ(readFile(dir / first), edit(first));
+    EXPECT_EQ(readFile(dir / second), edit(second));
+    EXPECT_NE(result.message.find("The files it had reverted were put back."), std::string::npos) << result.message;
+}
+
+// The history counts a failed undo as done: the next step drops it, and its copies may not go with it
+TEST_F(RevertFilesTest, AnUndoThatFailsKeepsTheFileOnceItsStepIsGone) {
+    editTwoFiles();
+    ASSERT_TRUE(revert({first, second}).ok);
+    CommandHistory* history = project->getProjectCommandHistory();
+    lock(first);
+    ASSERT_TRUE(history->undo());
+    const std::string problem = history->lastUndoProblem();
+    EXPECT_EQ(readFile(dir / first), "HEAD of " + first);
+    EXPECT_EQ(readFile(dir / second), edit(second)) << "the others come back";
+    io::setAtomicFileFaultInjector({});
+
+    history->freeRedo();   // as the next step does
+    CommandHistory::flushReleased();
+    ASSERT_EQ(history->nextRedo(), nullptr);
+    expectKeptAndTold(first, problem);
+}
+
+TEST_F(RevertFilesTest, RedoThenUndoTriesAFailedUndoAgain) {
+    editTwoFiles();
+    ASSERT_TRUE(revert({first, second}).ok);
+    CommandHistory* history = project->getProjectCommandHistory();
+    lock(first);
+    ASSERT_TRUE(history->undo());
+    EXPECT_FALSE(history->lastUndoProblem().empty());
+    io::setAtomicFileFaultInjector({});
+    ASSERT_TRUE(history->redo()) << history->lastRefusal();
+    ASSERT_TRUE(history->undo()) << history->lastRefusal();
+    EXPECT_TRUE(history->lastUndoProblem().empty()) << history->lastUndoProblem();
+    EXPECT_EQ(readFile(dir / first), edit(first));
+    EXPECT_EQ(readFile(dir / second), edit(second));
+    history->freeRedo();
+    CommandHistory::flushReleased();
+    EXPECT_TRUE(copiesOf(edit(first)).empty()) << "verified back: the copies go with the step";
+}
+
+TEST_F(RevertFilesTest, ARedoThatFailsIsNotTaken) {
+    editTwoFiles();
+    ASSERT_TRUE(revert({first, second}).ok);
+    CommandHistory* history = project->getProjectCommandHistory();
+    ASSERT_TRUE(history->undo());
+    lock(second);
+    EXPECT_FALSE(history->redo());
+    EXPECT_NE(history->lastRefusal().find(second), std::string::npos) << history->lastRefusal();
+    EXPECT_EQ(readFile(dir / first), edit(first));
+    EXPECT_EQ(readFile(dir / second), edit(second));
+}
+
+TEST_F(RevertFilesTest, ARevertWithoutAnUndoStepSaysWhereTheFilesAre) {
+    editTwoFiles();
+    CommandHistory::beforeMutation = [](std::string& why) {
+        why = "a scene is saving";
+        return false;
+    };
+    const VcsResult result = revert({first});
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.message.find("The files are reverted, but without an undo step: a scene is saving."), std::string::npos) << result.message;
+    EXPECT_EQ(readFile(dir / first), "HEAD of " + first);
+    expectKeptAndTold(first, result.message);
+}
+
+#ifndef _WIN32
+// The copies redo needs cannot be made: HEAD has a link to a folder where the user has a file
+TEST_F(RevertFilesTest, ARevertWhoseResultCannotBeCopiedSaysWhereTheFilesAre) {
+    fs::create_directory_symlink("assets", dir / first);
+    box.gitOk(dir, {"add", "-A"});
+    box.gitOk(dir, {"commit", "-q", "-m", "a link"});
+    fs::remove(dir / first);
+    writeFile(dir / first, edit(first));
+    ASSERT_TRUE(refreshed(project->getVcs()));
+    const VcsResult result = revert({first});
+    EXPECT_FALSE(result.ok);
+    EXPECT_TRUE(fs::is_symlink(dir / first)) << "the case: reverted";
+    EXPECT_NE(result.message.find("The files are reverted, but without an undo step: could not back up"), std::string::npos) << result.message;
+    expectKeptAndTold(first, result.message);
+}
+#endif
 
 TEST_F(RevertFilesTest, NewFilesAndFailuresPushNothing) {
     VcsService& service = project->getVcs();
