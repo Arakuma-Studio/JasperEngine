@@ -20,6 +20,7 @@
 #include "object/Primitive.h"
 #include "pool/ShaderPool.h"
 #include "profiler/GpuMemory.h"
+#include "shader/RuntimeShaderCompiler.h"
 #include "terrain/TerrainLayers.h"
 #include "terrain/TerrainMacroNormal.h"
 #include "terrain/TerrainMaterialCost.h"
@@ -912,6 +913,14 @@ TEST_F(TerrainMaterialsGpu, ObjectsWithTheirShadersReadyWaitForTheLayers){
     GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
     ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return before.getSystem<RenderSystem>()->isAllLoaded(); }, 600));
     Engine::removeScene(&before);
+    // the terrain's shaders compile again, on the jobs held below; the box's stay, `before` has them
+    ShaderPool::clearUnused();
+    std::error_code ec;
+    for (const auto& file : std::filesystem::directory_iterator(RuntimeShaderCompiler::getCacheDirectory(), ec)){
+        if (file.path().filename().string().find("Ter") != std::string::npos){
+            std::filesystem::remove(file.path(), ec);
+        }
+    }
 
     Primitive box(&scene);
     box.createBox(6.0f, 6.0f, 6.0f);
@@ -919,13 +928,13 @@ TEST_F(TerrainMaterialsGpu, ObjectsWithTheirShadersReadyWaitForTheLayers){
     addColorLayer(0, "lategrass", 90, 150, 60);
     setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
     const auto loaded = [this](const GameObject& object){ return scene.getComponent<MeshComponent>(object.getEntity()).loaded; };
-    HeldLayers held("lategrass");
+    OnlyBackgroundSlot slot(testsupport::hangGuardSeconds());
+    ASSERT_TRUE(slot.held());
     Engine::setScene(&scene);
-    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }, 600));
-    GpuEnvironment::runFrames([&](){ return loaded(box) || ShaderPool::getPendingShaderCount() == 0; }, 600);
-    GpuEnvironment::drawFrames(5);
+    GpuEnvironment::drawFrames(20);
+    ASSERT_GT(ShaderPool::getPendingShaderCount(), 0u) << "the terrain's shaders were there, so this shows nothing";
     EXPECT_FALSE(loaded(box)) << "an object shows without its ground";
-    held.release();
+    slot.release();
     ASSERT_TRUE(render());
     EXPECT_TRUE(loaded(box));
     EXPECT_TRUE(loaded(*terrain));
