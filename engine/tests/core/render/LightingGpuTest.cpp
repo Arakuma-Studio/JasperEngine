@@ -67,6 +67,7 @@ namespace {
 
         void TearDown() override{
             Engine::removeScene(&scene);
+            Device::setSimulation({});
             LightingTiers::setLightMode(LightMode::AUTOMATIC);
             LightingTiers::resetTier();
             OrderIndependentTransparency::setSupportOverride(nullptr);
@@ -752,7 +753,22 @@ TEST_F(LightingGpu, GradientAmbientSphere){
 }
 
 namespace {
-    const ShadowQuality SHADOW_TIERS[] = {ShadowQuality::LOW, ShadowQuality::MEDIUM, ShadowQuality::HIGH, ShadowQuality::ULTRA};
+    // every shadow tier, and Low again as a phone draws it: with that tier's own variant ('Lim')
+    struct ShadowTierCase{
+        ShadowQuality quality;
+        bool phone;
+        const char* name;
+
+        void apply(Scene& scene) const{
+            DeviceSimulation simulation;
+            if (phone)
+                simulation.platform = Platform::Android;
+            Device::setSimulation(simulation);
+            scene.setShadowQuality(quality);
+        }
+    };
+    const ShadowTierCase SHADOW_TIERS[] = {{ShadowQuality::LOW, false, "Low"}, {ShadowQuality::LOW, true, "a phone's Low"},
+        {ShadowQuality::MEDIUM, false, "Medium"}, {ShadowQuality::HIGH, false, "High"}, {ShadowQuality::ULTRA, false, "Ultra"}};
 
     // a closed room, 6 x 3 x 10 m inside with 0.3 m walls, no light of its own: nothing lights it but a leak
     struct SealedRoom{
@@ -816,11 +832,11 @@ TEST_P(LightLeakGpu, ASealedRoomIsDarkAndADoorwayLit){
     light.setRange(30.0f);
     // outside, up the same direction from the back wall's corner with the right wall
     light.setPosition(3.0f + 0.75f * 6.0f, 1.0f + 0.45f * 6.0f, -5.9f + 0.1f * 6.0f);
-    for (ShadowQuality tier : SHADOW_TIERS){
-        scene.setShadowQuality(tier);
+    for (const ShadowTierCase& tier : SHADOW_TIERS){
+        tier.apply(scene);
         ASSERT_TRUE(render());
         const auto [brightest, lit] = brightestOf(readLightingTarget());
-        EXPECT_LE(brightest, 2) << "sealed room, tier " << (int)tier << ": " << lit << " lit pixels";
+        EXPECT_LE(brightest, 2) << "sealed room, tier " << tier.name << ": " << lit << " lit pixels";
     }
 
     // a doorway 0.9 m wide in a wall 0.2 m thick, seen from inside: the light, 5 degrees from the
@@ -844,11 +860,11 @@ TEST_P(LightLeakGpu, ASealedRoomIsDarkAndADoorwayLit){
     // the depth shaders load once a light casts: the frames before them have no shadow, and all the light
     ASSERT_TRUE(render());
     GpuEnvironment::drawFrames(3);
-    for (ShadowQuality tier : SHADOW_TIERS){
-        scene.setShadowQuality(tier);
+    for (const ShadowTierCase& tier : SHADOW_TIERS){
+        tier.apply(scene);
         ASSERT_TRUE(render());
         const double kept = lightKept(unshadowed, readLightingTarget());
-        EXPECT_GT(kept, 0.97) << "doorway, tier " << (int)tier << ": the jamb lost light";
+        EXPECT_GT(kept, 0.97) << "doorway, tier " << tier.name << ": the jamb lost light";
     }
     EXPECT_NO_ENGINE_ERRORS();
 }
@@ -889,11 +905,11 @@ TEST_F(LightingGpu, ASlitAlmostAlongTheSunKeepsItsLight){
     // the depth shaders load once a light casts: the frames before them have no shadow, and all the light
     ASSERT_TRUE(render());
     GpuEnvironment::drawFrames(3);
-    for (ShadowQuality tier : SHADOW_TIERS){
-        scene.setShadowQuality(tier);
+    for (const ShadowTierCase& tier : SHADOW_TIERS){
+        tier.apply(scene);
         ASSERT_TRUE(render());
         const double kept = lightKept(unshadowed, readLightingTarget());
-        EXPECT_GT(kept, 0.95) << "tier " << (int)tier;
+        EXPECT_GT(kept, 0.95) << "tier " << tier.name;
     }
     EXPECT_NO_ENGINE_ERRORS();
 }
@@ -915,11 +931,11 @@ TEST_F(LightingGpu, GroundUnderALowSunDoesNotShadowItself){
         const std::vector<uint8_t> unshadowed = readLightingTarget();
         ASSERT_GT(brightestOf(unshadowed).first, 60) << degrees << " degrees: the sun lights the ground";
         sun.setShadows(true);
-        for (ShadowQuality tier : SHADOW_TIERS){
-            scene.setShadowQuality(tier);
+        for (const ShadowTierCase& tier : SHADOW_TIERS){
+            tier.apply(scene);
             ASSERT_TRUE(render());
             const LightingDifference acne = lightingDifferenceOf(unshadowed, readLightingTarget());
-            EXPECT_LE(acne.maxDiff, 2) << degrees << " degrees, tier " << (int)tier << ": mean " << acne.meanDiff;
+            EXPECT_LE(acne.maxDiff, 2) << degrees << " degrees, tier " << tier.name << ": mean " << acne.meanDiff;
         }
     }
     EXPECT_NO_ENGINE_ERRORS();

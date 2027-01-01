@@ -12,6 +12,7 @@
 #include "../../../Include/RmlUi/Core/Property.h"
 #include "../DataModel.h"
 #include "../ElementReleaseDeferral.h"
+#include "../EventNesting.h"
 
 namespace Rml {
 
@@ -293,9 +294,13 @@ void WidgetDropDown::OnValueChange(const String& value)
 			SetSelection(select_option);
 	}
 
-	Dictionary parameters;
-	parameters["value"] = value;
-	parent_element->DispatchEvent(EventId::Change, parameters);
+	EventNesting nesting(parent_element, "change");
+	if (!nesting.IsRefused())
+	{
+		Dictionary parameters;
+		parameters["value"] = value;
+		parent_element->DispatchEvent(EventId::Change, parameters);
+	}
 
 	value_rml_dirty = true;
 	value_changed_since_last_box_format = true;

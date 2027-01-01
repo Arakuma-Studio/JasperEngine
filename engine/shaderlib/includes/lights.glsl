@@ -235,6 +235,11 @@ uniform u_fs_objectLights {
     #ifdef USE_SHADOWS_HQ
         #define SHADOW_SAMPLING_HQ
     #endif
+    // the Low tier's code alone in the 'Lim' variants (USE_SHADOWS_LOW), which a camera draws with
+    // while the tier is Low (RenderSystem::updateShadowTier)
+    #ifdef USE_SHADOWS_LOW
+        #define SHADOW_SAMPLING_LOW
+    #endif
     // PCSS reads raw depths through a second view of the atlas, one texture and sampler more. A
     // variant it would take past 16 samplers (both stages) or 16 fragment textures (GLES3, WebGL2,
     // macOS GL) is compiled again with SHADOW_RAW_VIEW_OFF (ShaderVariantCompiler::compile) and

@@ -64,6 +64,7 @@ namespace{
         30, // L16
         31, // Pcl
         33, // Shq
+        63, // Lim (the shadow tier's code: pass-wide blocks)
         44, // Dlo (the lights' types a constant of the variant: nothing per object)
         55, // Lst (the scene's Light Steps, in u_fs_lighting2d: nothing per object)
         // pixel-art S52

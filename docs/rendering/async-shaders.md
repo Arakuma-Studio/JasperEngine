@@ -36,6 +36,10 @@ overrides. Without them a program's first draw with a new state compiles on the 
 The render thread finishes what the worker or the driver created within a per-frame budget
 (**Main Thread Budget**, 2 ms by default). At least one creation finishes every frame.
 
+On D3D11 a mesh with detail levels asks for its cross-fade variant while its own shaders still
+compile, when a compile thread has nothing to do. Elsewhere, and with every thread busy, it asks
+when it first draws. A mesh that never fades never asks.
+
 Under a screen transition's held cover nothing is seen, so a frame may spend more: twice the rest of
 the last frame (its raster, its scripts), 50 ms at least and 500 ms at most, or 16 ms when something
 still draws over the cover (Cover UI off, the debug overlay); `deferred` then takes every program due

@@ -12,6 +12,7 @@ foliageQuality:
 pixelArt:
   enabled: true
 dragThreshold: 1.3
+linuxTouch: touches
 htmlUiMsaaSamples: 0
 device:
   tiers:
@@ -58,7 +59,7 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 3311656757
+startSceneId: 3366174709
 saveLocation: user_folder
 texture:
   platforms:
@@ -75,4 +76,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 2608db95c198c826998c651e98a20227
+    filepathGuid: b0687ed682650b8a4ce835e606e2f52d

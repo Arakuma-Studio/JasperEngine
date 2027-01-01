@@ -5156,6 +5156,13 @@ void editor::App::engineRender(){
 
         const bool isSelected = (sceneProject.id == selectedSceneId);
 
+        // Beside the Engine's frame a second view keeps shadow maps of its own, fitted to its camera, only
+        // while it is drawn: the Game view's preview while nothing plays, the Scene view in Play
+        RenderSystem& renderSystem = *sceneProject.scene->getSystem<RenderSystem>();
+        if (!gameWindow->wantsEditPass(sceneProject.id)) renderSystem.releaseViewShadows(GAME_VIEW_ID);
+        if (project.getPlaySessionSceneId() == NULL_PROJECT_SCENE || !sceneProject.isVisible || gameWindow->isMaximizedNow())
+            renderSystem.releaseViewShadows(SCENE_VIEW_ID);
+
         // The running game renders into the Game view's framebuffer, shown or not, and
         // the Scene view is a second, draw-only view of the same frame
         if (gameWindow->hostsScene(sceneProject.id)) {
@@ -7180,7 +7187,9 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     // v89: the built-in Lit's programs without the code of the Scene view's shadow debug views and baked
     //      Draw Modes (SHADING_VIEWS, a view variant of their own), under their existing keys; an older cache draws
     //      the same at a higher cost.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v89";
+    // v90: the shadowed Lit programs read the shadows before the material, under their existing keys; the
+    //      editor's views are one number in MESH bits 56-59, and bit 63 is the Low shadow tier ('Lim').
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v90";
 }
 
 void editor::App::pushTabNotificationStyle(){

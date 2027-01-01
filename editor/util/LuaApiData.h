@@ -15,8 +15,9 @@ namespace jasperengine::editor {
 
     class LuaApiData {
     public:
-        // lua-api.json with engineVersion set to this editor's
-        static const mcp::Json& json();
+        // lua-api.json with engineVersion set to this editor's, parsed at each call: as a document it
+        // takes 19 MB, so nothing keeps it (a caller keeps what it reads out of it)
+        static mcp::Json json();
         static std::string jsonText();
         // the Markdown reference
         static const std::string& markdown();
