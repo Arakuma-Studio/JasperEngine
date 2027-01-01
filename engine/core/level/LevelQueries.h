@@ -75,8 +75,9 @@ namespace jasperengine::levels {
     // R108: the colour a new Level of the scene takes (the least used of the palette)
     JASPERENGINE_API Vector4 newLevelColor(Scene* scene);
 
-    // the Transform reads the editor's Level code needs (Scene-view frames, the overview), so its
-    // units do not include the Transform (tools/check_fanout.py). Without a Transform: false,
+    // the Transform reads the editor's Level code needs (Scene-view frames, the overview), and any
+    // unit that only asks for a parent or whether there is a Transform, so those units do not
+    // include the Transform (tools/check_fanout.py). Without a Transform: false,
     // NULL_ENTITY, the origin, the identity, none
     JASPERENGINE_API bool hasTransform(Scene* scene, Entity entity);
     JASPERENGINE_API Entity parentOf(Scene* scene, Entity entity);
@@ -85,7 +86,8 @@ namespace jasperengine::levels {
     JASPERENGINE_API Matrix4 worldMatrixOf(Scene* scene, Entity entity);
     // every GameObject below `entity`, parents before children
     JASPERENGINE_API std::vector<Entity> descendantsOf(Scene* scene, Entity entity);
-    // the same local read in any registry (a prefab asset's)
+    // the same reads in any registry (a prefab asset's)
+    JASPERENGINE_API Entity parentOf(EntityRegistry* registry, Entity entity);
     JASPERENGINE_API Vector3 localPositionOf(EntityRegistry* registry, Entity entity);
     // a live preview's write (the object placement tool's drag): the local position, the world
     // values computed again next frame; not an undo step, the gesture's command is
