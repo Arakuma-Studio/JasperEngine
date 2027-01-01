@@ -8,12 +8,14 @@
 
 #include "Engine.h"
 #include "jobs/JobSystem.h"
+#include "jobs/Primitives.h"
 #include "pool/TextureDataPool.h"
 #include "texture/CookedTextures.h"
 #include "texture/Ktx2.h"
 #include "texture/Texture.h"
 #include "texture/TextureData.h"
 
+#include "AsyncReceipts.h"
 #include "TempDir.h"
 #include "TextureLoadTestAccess.h"
 
@@ -192,6 +194,47 @@ TEST_F(TextureBudget, TheLargestStreamableDropsUntilItFits){
     TextureDataPool::setMemoryBudget(0);
     settle();
     EXPECT_EQ(TextureDataPool::getResidentBytes(), full);
+}
+
+// A quality reload that read the file before it changed does not put the old image back over the
+// hot reload's; the new image gets the quality's drop
+TEST_F(TextureBudget, AReloadOfAChangedFileOvertakesAQualityReload){
+    const std::string path = "budget/texture0.png";
+    ASSERT_TRUE(load(path));
+    auto started = std::make_shared<jobs::Event>();
+    auto go = std::make_shared<jobs::Event>();
+    struct HookScope {
+        std::shared_ptr<jobs::Event> go;
+        ~HookScope(){
+            go->set();
+            setTextureDecodeHook(nullptr);
+        }
+    } hookScope{go};
+    setTextureDecodeHook([started, go, path](const std::string& decoded){
+        if (decoded != path)
+            return;
+        started->set();
+        go->waitFor(20000);
+    });
+    TextureDataPool::setTextureQuality(1);
+    TextureDataPool::update();
+    const jobs::TaskRef overtaken = TextureLoadTestAccess::pending(path, true);
+    ASSERT_TRUE(overtaken);
+    ASSERT_TRUE(started->waitFor(20000));
+
+    addCooked(path, true, 5);
+    TextureSource source;
+    ASSERT_TRUE(TextureDataPool::getSource(path, source));
+    TextureDataPool::replace(path, TextureDataPool::shareDecoded(TextureDataPool::decode(path, source)));
+    go->set();
+    overtaken.wait();
+    settle();
+    const auto shown = TextureDataPool::get(path);
+    ASSERT_TRUE(shown);
+    EXPECT_EQ(resident(path).storedWidth, 128);
+    // (budgetKtx2: a level's first byte is the seed's * 17 + its size)
+    EXPECT_EQ((int)static_cast<const uint8_t*>(shown->at(0).getData())[0], 5 * 17 + 128) << "the old image came back";
+    EXPECT_EQ(TextureLoadTestAccess::stoppingCount(), 0u);
 }
 
 }  // namespace TextureBudgetTest_cpp

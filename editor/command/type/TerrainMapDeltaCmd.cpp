@@ -5,12 +5,14 @@
 #include "component/TerrainComponent.h"
 
 #include "Project.h"
+#include "command/CommandHistory.h"
 #include "command/CommandNames.h"
 #include "jobs/JobSystem.h"
 #include "object/TerrainEdit.h"
 #include "pool/TextureDataPool.h"
 #include "terrain/EditorTerrainStore.h"
 #include "terrain/TerrainBytes.h"
+#include "terrain/TerrainOwnMaps.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/TerrainWorldSystem.h"
 #include "terrainworld/TerrainWorldEditor.h"
@@ -92,8 +94,36 @@ editor::TerrainMapDeltaCmd::TerrainMapDeltaCmd(Project* project, uint32_t sceneI
     }
 }
 
+editor::TerrainMapDeltaCmd::~TerrainMapDeltaCmd() = default;
+
+bool editor::TerrainMapDeltaCmd::record(CommandHistory& history, std::unique_ptr<TerrainMapDeltaCmd> step, std::string& error) {
+    std::string why;
+    step->firstError = &why;
+    if (history.addCommandNoMerge(step.release())) return true;
+    error = why.empty() ? "The edit could not be applied." : why;
+    return false;
+}
+
 void editor::TerrainMapDeltaCmd::addUndoHook(std::shared_ptr<terraincore::TerrainStoreUndoHook> hook) {
-    if (hook) undoHooks.push_back(std::move(hook));
+    if (auto own = std::dynamic_pointer_cast<TerrainOwnMaps>(hook)) {
+        ownMaps = std::move(own);
+    } else if (hook) {
+        undoHooks.push_back(std::move(hook));
+    }
+}
+
+void editor::TerrainMapDeltaCmd::noteBindings() {
+    SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
+    TerrainComponent* terrain = sceneProject && sceneProject->scene ? sceneProject->scene->findComponent<TerrainComponent>(entity) : nullptr;
+    if (!terrain || !ownMaps) return;
+    for (MapDelta& delta : maps) {
+        Texture* texture = ownMaps->moved(delta.map) ? terrainMapTexture(*terrain, delta.map) : nullptr;
+        if (!texture) continue;
+        delta.path = texture->getPath(0);
+        delta.id = texture->getId();
+        delta.generation = TextureDataPool::generation(delta.id);
+        if (!ownMaps->isUndone() && texture->hasData()) delta.colorFormat = texture->getData().getColorFormat();
+    }
 }
 
 void editor::TerrainMapDeltaCmd::addLargeEdit(std::shared_ptr<terraincore::TerrainLargeEdit> edit) {
@@ -115,6 +145,8 @@ std::string editor::TerrainMapDeltaCmd::refusal() const {
         const std::string name = delta.path.empty() ? delta.id : delta.path;
         const std::string changed = "The map changed outside this history (" + name + "): this step no longer applies to it.";
         if (!texture || texture->getPath(0) != delta.path || texture->getId() != delta.id) return changed;
+        // (the file the terrain had is bound again, whatever it holds now: a redo takes its own copy)
+        if (ownMaps && ownMaps->isUndone() && ownMaps->moved(delta.map)) continue;
         if (TextureDataPool::generation(delta.id) != delta.generation) return changed;
         if (texture->empty() || texture->isFramebuffer() || !texture->hasData()) return changed;
         TextureData& data = texture->getData();
@@ -144,12 +176,22 @@ void editor::TerrainMapDeltaCmd::onStore(const std::function<void(terraincore::T
     run(store);
 }
 
-void editor::TerrainMapDeltaCmd::applyXor(bool makesTiles) {
+bool editor::TerrainMapDeltaCmd::applyXor(bool makesTiles) {
     SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
     TerrainComponent* terrain = sceneProject && sceneProject->scene ? sceneProject->scene->findComponent<TerrainComponent>(entity) : nullptr;
-    if (!terrain) return;
+    if (!terrain) return true;
 
     EditorTerrainStore store(project, sceneId, sceneProject->scene, entity, *terrain);
+    if (makesTiles) {
+        // before the first texel, so an edit of several maps is refused whole
+        std::vector<terraincore::MapId> ids;
+        for (const MapDelta& delta : maps) ids.push_back(delta.map);
+        if (!store.moveToOwnFiles(ids, lastError)) return false;
+        if (!terrain->world) {
+            addUndoHook(store.takeUndoHook());
+            noteBindings();
+        }
+    }
     // T4 R29, R30: the first application of an overlay's bytes makes the World's tiles it reaches;
     // replaying them never does, as the store's hook puts back the ones it made
     std::optional<TerrainWorldAutoAddPause> pause;
@@ -175,27 +217,41 @@ void editor::TerrainMapDeltaCmd::applyXor(bool makesTiles) {
     if (makesTiles) {
         if (std::unique_ptr<terraincore::TerrainStoreUndoHook> hook = store.takeUndoHook()) undoHooks.push_back(std::move(hook));
     }
+    return true;
 }
 
 bool editor::TerrainMapDeltaCmd::execute() {
     SceneProject* sceneProject = project ? project->getScene(sceneId) : nullptr;
     if (!sceneProject) return false;
+    lastError.clear();
     wasModified = sceneProject->isModified;
     if (applied) {
         // the map already holds it: only the next redo has work to do
         applied = false;
     } else {
+        if (ownMaps) {
+            if (!ownMaps->redo(lastError)) {
+                sceneProject->isModified = wasModified;
+                return false;
+            }
+            noteBindings();
+        }
         onStore([&](terraincore::TerrainMapStore& store) {
             for (const auto& edit : largeEdits) edit->redo(store);
         });
         // the hooks of this step so far: one the first application adds has nothing to redo yet
         const std::vector<std::shared_ptr<terraincore::TerrainStoreUndoHook>> hooks = undoHooks;
-        applyXor(!replayed);
+        if (!applyXor(!replayed)) {
+            sceneProject->isModified = wasModified;
+            if (firstError) *firstError = lastError;
+            return false;
+        }
         onStore([&](terraincore::TerrainMapStore& store) {
             for (const auto& hook : hooks) hook->redo(store);
         });
     }
     replayed = true;
+    firstError = nullptr;
     // Painting writes the map's file, an asset like Unity's TerrainData: no override, and every
     // terrain on that file follows (R41)
     sceneProject->isModified = true;
@@ -211,7 +267,9 @@ void editor::TerrainMapDeltaCmd::undo() {
     applyXor(false);
     onStore([&](terraincore::TerrainMapStore& store) {
         for (auto it = largeEdits.rbegin(); it != largeEdits.rend(); ++it) (*it)->undo(store);
+        if (ownMaps) ownMaps->undo(store);
     });
+    if (ownMaps) noteBindings();
     sceneProject->isModified = wasModified;
 }
 
@@ -219,7 +277,11 @@ std::vector<editor::Command::Touched> editor::TerrainMapDeltaCmd::touchedPaths(b
     std::vector<Touched> touched;
     if (!project) return touched;
     for (const MapDelta& delta : maps) {
-        if (!delta.path.empty()) touched.push_back({project->resolveAssetPath(delta.path), false});
+        // (of a map that moved, its own file: the one it had is only bound)
+        if (!delta.path.empty() && !(ownMaps && ownMaps->moved(delta.map))) touched.push_back({project->resolveAssetPath(delta.path), false});
+    }
+    if (ownMaps) {
+        for (Touched& path : ownMaps->touchedPaths(false)) touched.push_back(std::move(path));
     }
     return touched;
 }
@@ -347,6 +409,7 @@ size_t editor::TerrainMapDeltaCmd::memoryBytes() const {
             bytes += tile.bytes.capacity();
         }
     }
+    if (ownMaps) bytes += ownMaps->memoryBytes();
     return bytes;
 }
 
