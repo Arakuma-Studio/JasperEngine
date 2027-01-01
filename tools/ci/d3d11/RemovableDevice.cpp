@@ -67,7 +67,7 @@ void waitUntilIdle() {
 }
 
 void loseDevice() {
-    if (!numberFrom("JASPER_ON12_NO_WAIT", 0)) waitUntilIdle();
+    waitUntilIdle();
     ID3D12Device5* device = nullptr;
     const HRESULT result = ID3D12Device_QueryInterface(removable, IID_ID3D12Device5, reinterpret_cast<void**>(&device));
     if (SUCCEEDED(result)) {
