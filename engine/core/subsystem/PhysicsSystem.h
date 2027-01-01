@@ -33,6 +33,7 @@
 #endif
 
 #include "registry/TagManager.h"
+#include "ecs/EntityMarkSet.h"
 #include "physics/ContactTracker.h"
 #include "physics/WorldSettings.h"
 #include "object/physics/Collision.h"
@@ -300,7 +301,7 @@ namespace jasperengine{
 		std::vector<Entity> writeBackScratch;
 		std::vector<std::pair<size_t, Entity>> writeOrderScratch;
 		std::vector<Entity> ancestorScratch;
-		std::unordered_set<Entity> writtenThisPass;
+		EntityMarkSet writtenThisPass;
 
 		// the runtime collider and joint lines (Physics.debugDraw): a LineRenderer on a system
 		// entity of the scene, made when first needed
