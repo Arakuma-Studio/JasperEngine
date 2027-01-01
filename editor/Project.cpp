@@ -8065,6 +8065,7 @@ void editor::Project::Impl::resetConfigs() {
     inputActionsAsset.clear();
     facade().settings().setInputDeadzone(ProjectSettings::defaultInputDeadzone);
     simulateTouchFromMouse = false;
+    dragThreshold.reset();
     fixedTimestep = ProjectSettings::defaultFixedTimestep;
     maximumDeltaTime = ProjectSettings::defaultMaximumDeltaTime;
     smoothStartFrames = 0;
@@ -8996,6 +8997,9 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
                 // and shows the whole canvas on every screen
                 facade().settings().setScalingMode(ProjectSettings::newProjectScalingMode);
             }
+            // a tap that trembles stays a tap on every screen (a project.yaml without the key measures
+            // in UI units, and is asked: ProjectNotices)
+            dragThreshold = ProjectSettings::newProjectDragThreshold;
             facade().refreshTrustedRoots();   // the folder exists now
 
             // a new project is locked like an opened one (R10); the editor's own temporary
@@ -14160,6 +14164,7 @@ void editor::Project::Impl::runPlayStartup(const std::shared_ptr<PlaySession>& s
                 Engine::setMaxDeltatime(static_cast<float>(maximumDeltaTime));
                 Engine::setSmoothStartFrames(smoothStartFrames);
                 Engine::setCallTouchInMouseEvent(simulateTouchFromMouse);
+                Input::dragThreshold = dragThreshold.value_or(0.0f);
                 // Visual Effects > Reduce Flashing, as a game's start sets it (VFX R35)
                 VisualEffect::setReduceFlashing(vfxReduceFlashing);
                 // runtime-made textures of the game start with the Default Filter Mode (S42 R3);

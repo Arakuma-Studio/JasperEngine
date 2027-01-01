@@ -717,9 +717,8 @@ WP-B (queries):
   default as Box2D 3.1 steps: `physics2DContinuousChains` and `physics2DContinuousPairs`
   (Inspector > World "Continuous Chains", "Continuous Pairs").
   `TilemapColliderLanding.ALevelStepsAsBeforeTheSweeps` pins a level's positions with both off to the
-  ones the engine gave before the patches, within a tolerance: runs repeat bit for bit on the same build
-  and platform only (physics.md "Repeatable runs"), and the engine's macOS arm64 build steps the level
-  a little differently from Linux and Windows.
+  ones the engine gave before the patches, within a tolerance: runs repeat bit for bit on the same engine
+  version only (physics.md "Other devices").
 
 WP-C (bodies and colliders):
 - The decompose command and its job runner are `editor/command/type/DecomposeColliderCmd.{h,cpp}`

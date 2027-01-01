@@ -203,9 +203,8 @@ bool editor::Exporter::cookBundle(const BundlePlan& plan, const std::string& nam
     return true;
 }
 
-bool editor::Exporter::exportBundle(const BundlePlan& plan, const std::string& name, uint64_t stamp, const BundleSigningKey& key) {
-    CookedBundle cooked;
-    if (!cookBundle(plan, name, stamp, cooked)) return false;
+bool editor::Exporter::exportBundle(CookedBundle& cooked, uint64_t stamp, const BundleSigningKey& key) {
+    const std::string& name = cooked.manifest.name;
     // R55: the analyses read the source (cookBundle); the bundle ships the bytecode
     std::string error;
     if (protection && !compileLuaTree(cooked.contentDir / "lua", protection->stripLuaLineNumbers, error)) {
@@ -478,20 +477,20 @@ void editor::Exporter::runBundleExport() {
         ~FbxImportPause() { project->models().setFbxImportsPaused(false); }
     } fbxImportPause(project);
     project->models().importFbxModels();
-    for (const std::string& name : names) {
-        if (isCancelled()) {
-            setError("Build cancelled");
-            bundleCook.reset();
-            return;
-        }
-        if (!exportBundle(plan, name, stamp, key)) {
-            bundleCook.reset();
-            protection.reset();
-            return;
-        }
-    }
+    // every bundle cooks before the first is written: a cook that fails leaves the folder and its
+    // catalog as they were
+    std::vector<CookedBundle> cooked(names.size());
+    auto cancelled = [this]() {
+        if (!isCancelled()) return false;
+        setError("Build cancelled");
+        return true;
+    };
+    bool exported = true;
+    for (size_t i = 0; exported && i < names.size(); i++) exported = !cancelled() && cookBundle(plan, names[i], stamp, cooked[i]);
     bundleCook.reset();
+    for (size_t i = 0; exported && i < names.size(); i++) exported = !cancelled() && exportBundle(cooked[i], stamp, key);
     protection.reset();
+    if (!exported) return;
     setProgressRaw("Bundles exported", 1.0f);
     {
         std::lock_guard<std::mutex> lock(progressMutex);
