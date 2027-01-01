@@ -427,6 +427,8 @@ namespace jasperengine::editor {
         // S14: the texture sources the export's cooks replaced (asset-relative), which
         // copyAssets() leaves out
         std::set<std::string> cookedTextureSources;
+        // the textures larger than many phones and browsers take, as warnTexturesOverDeviceLimit() names them
+        std::vector<std::string> texturesOverDeviceLimit;
         // S87 R25: the Title Art language sets the build leaves out, and the sidecars it rewrites
         TitleLanguageShipping titleLanguages;
         // S53: the same for models (and the .bin files only they read)
@@ -861,6 +863,9 @@ namespace jasperengine::editor {
         // the platforms this export builds for (buildPlatformName's names; a source export: all)
         std::vector<std::string> exportPlatformNames() const;
         bool cookTextures();
+        // W-TEXTURE-SIZE for a build phones or browsers run, from what the cook and the copied import
+        // pages found (after copyAssets)
+        void warnTexturesOverDeviceLimit();
         // S53: every model source cooked for the families of the export, into
         // assets/je-cooked/models; a cook error fails the export, naming the file
         bool cookModels();

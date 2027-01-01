@@ -90,6 +90,9 @@ protected:
 	/// Formats the element.
 	void OnLayout() override;
 
+	/// Releases what was made for the old context.
+	void OnContextChange() override;
+
 	/// Called when attributes on the element are changed.
 	void OnAttributeChange(const ElementAttributes& changed_attributes) override;
 	/// Called when properties on the control are changed.
