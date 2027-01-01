@@ -360,6 +360,11 @@ comparison, with `input_script` (a recording that shows the shader) and a Develo
   says nothing about time.
 - `device.left_on_device`: the phone still has a version from the comparison. Do what it says.
 
+To keep shaders cheap, set limits per GPU (`max_shader_cycles`, `max_frame_cycles` in
+`quality.shader_cost.gpus`) and check them with `check_render_budgets {platform: "mobile"}`. In a shell or CI,
+`jasperengine-editor check --shader-cost` checks every scene of the build and compares each shader with
+`shader-cost.baseline.json` (`--update-baseline` writes it: only when the user accepts the new costs).
+
 How `compare_to` looks:
 
 - `view: preview` (the default for a mesh shader): a sphere and a quad under two lightings at three

@@ -988,7 +988,10 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/shadercost/MaliocProvider.cpp
     ${EDITOR_DIR}/shadercost/MaliocSetup.cpp
     ${EDITOR_DIR}/shadercost/ShaderCompare.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostBaseline.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostBudget.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostCache.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostCheck.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostService.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostSettings.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostFindings.cpp
@@ -1185,6 +1188,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/mcp/tools/ShadowTools.cpp
     ${EDITOR_DIR}/mcp/tools/DecalTools.cpp
     ${EDITOR_DIR}/mcp/tools/ProfilerTools.cpp
+    ${EDITOR_DIR}/mcp/tools/ShaderBudgetReply.cpp
     ${EDITOR_DIR}/mcp/tools/ShaderCostTools.cpp
     ${EDITOR_DIR}/mcp/tools/ProfilingHints.cpp
     ${EDITOR_DIR}/mcp/tools/MeshLodTools.cpp

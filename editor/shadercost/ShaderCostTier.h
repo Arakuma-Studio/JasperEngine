@@ -26,6 +26,8 @@ namespace jasperengine::editor {
 
 namespace jasperengine::editor::shadercost {
 
+    struct TargetGpu;
+
     struct CostTier {
         enum class Source {
             Gpu,         // gpu_tiers.json's for `gpu`
@@ -55,6 +57,10 @@ namespace jasperengine::editor::shadercost {
     // The tier an Android phone with this GPU gets, by the engine's own rules. A GPU gpu_tiers.json does not know gets
     // the one of a phone of unknown memory. Any thread.
     DeviceTier gpuTier(const std::string& gpu, const DeviceSettings& settings);
+    // The project's target GPUs, and the tier its settings give one of them. For sources that need nothing else of
+    // ProjectSettings.h, whose users check_fanout.py limits. Main thread.
+    const std::vector<TargetGpu>& targetGpus(Project* project);
+    DeviceTier gpuTier(const std::string& gpu, Project* project);
     // The tier to measure at. Main thread.
     CostTier costTier(Project* project, const CostDevice& device = {});
 

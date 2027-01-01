@@ -207,7 +207,49 @@ TEST(ShaderCostSettings, UnsupportedCoreIsKept) {
     EXPECT_EQ(project->settings().getShaderCostGpus(), stored);
 }
 
+// R15, R45: optional keys, each edit one undo step
+TEST(ShaderCostSettings, LimitsAndBuildAction) {
+    jasperengine::test::TempDir dir;
+    std::unique_ptr<Project> project = openProject(dir);
+    ASSERT_TRUE(project->saveProjectFile());
+    const std::string saved = dir.read("project.yaml");
+    EXPECT_EQ(project->settings().getShaderCostBuildAction(), BudgetAction::Off);
+
+    ASSERT_TRUE(edit(*project, json::parse(R"([{"core": "Mali-G57", "max_shader_cycles": 8, "max_frame_cycles": 2.5}, {"core": "Mali-G52", "max_shader_cycles": 0}])")));
+    EXPECT_NE(dir.read("project.yaml").find("{core: Mali-G57, main: true, maxShaderCycles: 8, maxFrameCycles: 2.5}"), std::string::npos) << dir.read("project.yaml");
+    EXPECT_NE(dir.read("project.yaml").find("- {core: Mali-G52}"), std::string::npos) << "no limit is no key";
+    auto* action = new ProjectSettingsValuesCmd(project.get(), {{"quality.shader_cost.build_action", "fail"}}, "Set When Over Budget");
+    action->setNoMerge();
+    ASSERT_TRUE(project->getProjectCommandHistory()->addCommand(action));
+    {
+        Project reopened;
+        reopened.setSkipProjectLock(true);
+        ASSERT_TRUE(reopened.loadProject(dir.path(), false));
+        const std::vector<TargetGpu> gpus = reopened.settings().getShaderCostGpus();
+        ASSERT_EQ(gpus.size(), 2u);
+        EXPECT_EQ(gpus, project->settings().getShaderCostGpus());
+        EXPECT_EQ(gpus[0].maxShaderCycles, 8.0);
+        EXPECT_EQ(gpus[0].maxFrameCycles, 2.5);
+        EXPECT_EQ(reopened.settings().getShaderCostBuildAction(), BudgetAction::Fail);
+        std::vector<TargetGpu> again;
+        std::string error;
+        ASSERT_TRUE(fromJson(toJson(gpus), allCores(), {}, again, error)) << error;
+        EXPECT_EQ(again, gpus);
+    }
+    // the action alone, over the default GPUs
+    ASSERT_TRUE(edit(*project, nullptr));
+    EXPECT_NE(dir.read("project.yaml").find("buildAction: fail"), std::string::npos);
+    for (int i = 0; i < 3; i++) ASSERT_TRUE(project->getProjectCommandHistory()->undo());
+    EXPECT_EQ(dir.read("project.yaml"), saved) << "undone byte for byte";
+
+    for (const char* bad : {R"([{"core":"Mali-G57","max_shader_cycles":-1}])", R"([{"core":"Mali-G57","max_frame_cycles":"8"}])", R"([{"core":"Mali-G57","max_frame_cycles":1e9}])"})
+        EXPECT_NE(refusal(json::parse(bad)).find("0 (no limit) to 1000000"), std::string::npos) << bad;
+    EXPECT_FALSE(project->getProjectCommandHistory()->addCommand(new ProjectSettingsValuesCmd(project.get(), {{"quality.shader_cost.build_action", "stop"}}, "Edit")));
+}
+
 TEST(ShaderCostSettings, DamagedKeyMeansTheDefaults) {
+    EXPECT_EQ(decodeShaderCostBuildAction(YAML::Load("buildAction: [1]")), BudgetAction::Off);
+    EXPECT_EQ(decodeShaderCostSettings(YAML::Load("gpus: [{core: Mali-G57, maxShaderCycles: -3, maxFrameCycles: many}]")), (std::vector<TargetGpu>{{"Mali-G57", true}}));
     EXPECT_TRUE(decodeShaderCostSettings(YAML::Load("gpus: 3")).empty());
     EXPECT_TRUE(decodeShaderCostSettings(YAML::Load("[]")).empty());
     EXPECT_TRUE(decodeShaderCostSettings(YAML::Node()).empty());

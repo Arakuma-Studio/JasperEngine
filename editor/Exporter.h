@@ -877,6 +877,12 @@ namespace jasperengine::editor {
         // R13: the size budgets of the content (content true, right after measureBuildContent) or
         // of the engine and total; false when a fail budget stopped the export (its report written)
         bool checkSizeBudgets(bool content, const fs::path& outputDir, const std::string& method);
+        // Quality > Shader Cost > When Over Budget of an Android or web build, before its long steps; Off starts
+        // nothing. False when it stopped the export
+        bool checkShaderBudgets();
+        // Every build's shader list, then those limits. In this order: a frame limit draws the open scenes, and the
+        // list counts what only a drawn scene has as a doubt that keeps the runtime shader compiler
+        bool resolveShaders();
         std::string buildReportPlatform() const;
         // the platform the build runs on (a source export: this computer's, though it runs on any)
         BuildPlatform targetPlatform() const;
