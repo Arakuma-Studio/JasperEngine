@@ -3,38 +3,47 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
 namespace jasperengine::editor {
 
-    // glibc keeps freed blocks for the process. Its mmap threshold also grows to the size of the
-    // largest freed block (up to 32 MB), so after the first decoded texture the next ones come from
-    // the per-thread heaps, where one small block above them holds them: opening a project with 40
-    // textures and 4 large models left about 1 GB of freed memory in the editor.
-    namespace EditorHeap {
-        // Blocks from here on are mapped alone and go back to the system when freed. The threshold
-        // no longer grows. Linux with glibc only; nothing elsewhere.
-        constexpr int OWN_MAPPING_BYTES = 1 << 20;
-        void init();
-    }
+    // glibc keeps freed blocks for the process, most of them in the heaps of the worker threads: an
+    // import of 40 textures left about 600 MB of freed memory in the editor. A Linux editor with glibc
+    // gives it back when the user pauses after work; elsewhere nothing here does anything.
 
-    // When an editor gives back what its background jobs freed: once, when it is idle and the jobs
-    // have ended. Never again until other background work ran.
+    // Gives the heap's free pages back to the system, if that is worth it.
+    class EditorHeap {
+        public:
+            // less than this to gain: no trim
+            static constexpr size_t WORTH_BYTES = size_t(32) << 20;
+
+            // Walks the heap, on any one thread at a time but the main one: a thread that allocates
+            // waits while its part of the heap is walked. True: it trimmed.
+            bool trimIfWorth();
+
+        private:
+            // the private memory that stayed beyond the blocks in use after the last trim: other
+            // memory of the process, and pages a used block holds. A trim cannot get it
+            size_t leftByLastTrim = 0;
+    };
+
+    // When to look: once in each pause after work. Not on a timer, and not while the user does
+    // something, as the main thread could wait for a part of the heap.
     class IdleHeapTrim {
         public:
-            // the editor's idle loop runs about 10 times a second: pauses between two jobs of one
-            // import do not count as its end
-            static constexpr int QUIET_LOOPS = 5;
+            static constexpr double QUIET_SECONDS = 3.0;
 
-            // Every editor loop. `trims`: memory::heapTrimCount(). True: request a trim now.
-            bool update(bool idle, bool backgroundBusy, uint64_t trims);
+            // Every editor loop. `idle`: no input and nothing to draw. `now`: monotonic seconds.
+            // `done`: the looks that have ended. True: look now, on a worker.
+            bool update(bool idle, bool backgroundBusy, double now, uint64_t done);
 
         private:
             bool worked = false;
-            int quietLoops = 0;
-            // the requested trim is a background job itself: it is not new work
+            double quietSince = -1.0;
+            // the look is a background job itself: it is not new work
             bool requested = false;
-            uint64_t trimsAtRequest = 0;
+            uint64_t doneAtRequest = 0;
     };
 
 }

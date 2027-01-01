@@ -19,7 +19,6 @@
 #include "picking/PickCache.h"
 #include "Log.h"
 #include "jobs/JobSystem.h"
-#include "memory/HeapTrim.h"
 #include "Platform.h"
 
 #include "window/EditorModal.h"
@@ -31,6 +30,7 @@
 #include "profiler/Profile.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdlib>
 #include <cstdio>
 #include <chrono>
@@ -316,8 +316,15 @@ bool EditorFrame::run(EditorFrameState& state){
     // an idle editor runs no engine frame: the picking trees of deleted meshes go here
     PickCache::get().collectDue();
 #if defined(__linux__) && defined(__GLIBC__)
-    if (jobs::hasSystem() && idleHeapTrim.update(idleFrame && !activity, jobs::system().getGate().taken() > 0, memory::heapTrimCount()))
-        memory::requestHeapTrim();
+    // ended looks at the heap; the job may outlive this object
+    static std::atomic<uint64_t> heapLooks{0};
+    if (jobs::hasSystem() && idleHeapTrim.update(idleFrame && !activity, jobs::system().getGate().taken() > 0, frameStart, heapLooks.load())){
+        jobs::enqueueDetached([](){
+            static EditorHeap heap; // one look at a time: the next waits for this one's count
+            heap.trimIfWorth();
+            heapLooks++;
+        }, jobs::Lane::Background, "idle-heap-trim");
+    }
 #endif
     phase.reset();
     // a frame that drew (the editor window, or only its views: headless, minimized)
