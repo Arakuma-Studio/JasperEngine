@@ -181,6 +181,11 @@ uniform u_fs_pbrParams {
     #define LIT_STOCHASTIC_PARAMS pbrParams.stochastic
 #endif
 
+// In a scene lit by directional lights alone this shader compiles with DIRECTIONAL_LIGHTS_ONLY (no
+// point or spot light code, includes/lights.glsl). The engine looks for this name in a fork's .frag:
+// remove the line from a fork that needs its point or spot light code there too.
+#define LIT_DIRECTIONAL_VARIANT
+
 // Lit reads the camera (eye, ambient, environment, viewport, fog) from its own camera block
 // (includes/lit_frame.glsl, the part of the engine frame block it needs), and its lights
 // from the object's list (includes/lights.glsl): the pixel lights here (USE_PUNCTUAL), the

@@ -39,7 +39,7 @@ std::string ShaderHeaderBuilder::buildShaderHeader(const std::string& suffix, st
 
     // Precompute a valid, unique C++ identifier for each shader. The original
     // name stays as the string lookup key in getBase64Shader() so it keeps
-    // matching ShaderPool::getShaderName() at runtime.
+    // matching ShaderPool::loadPrecompiledShader() at runtime.
     std::vector<std::string> varNames;
     varNames.reserve(shaders.size());
     std::unordered_set<std::string> usedNames;

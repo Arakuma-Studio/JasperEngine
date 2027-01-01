@@ -1318,11 +1318,12 @@ namespace {
         }
 
         // RenderSystem's rules (updateMeshLods, loadMesh's lodFadeCapable): levels and a fade
-        // for a triangle mesh of the built-in shaders, with the scene's and its own settings on
+        // for a triangle mesh of the built-in shaders or a fork with their vertex stage and fade, with
+        // the scene's and its own settings on
         bool meshMayFade(const MeshComponent& mesh, const Submesh& submesh, const std::string& meshShader, uint16_t depthShaderId) const{
             return meshHasLevels && scene->isMeshLodEnabled() && scene->isMeshLodCrossFade() && mesh.lodEnabled &&
                    mesh.lodFadeMode == LodFadeMode::CROSS_FADE && submesh.primitiveType == PrimitiveType::TRIANGLES &&
-                   (meshShader.empty() || ShaderReference::isBuiltin(meshShader)) && depthShaderId == 0;
+                   depthShaderId == 0 && RenderSystem::getVertexStage(meshShader).lodFade;
         }
 
         // the submesh as it draws with a texture lent to its base colour
@@ -1684,10 +1685,13 @@ void editor::ShaderVariantCollector::scanUiEffects(const std::string& textIn, bo
 
 void editor::ShaderVariantCollector::addUiEffectKeys(const UiEffectUses& uses, std::set<ShaderKey>& keys){
     fx::EffectRegistry& registry = fx::EffectRegistry::get();
-    auto add = [&](const std::string& name, bool paintForm, bool filterForm){
+    std::function<void(const std::string&, bool, bool)> add = [&](const std::string& name, bool paintForm, bool filterForm){
         const fx::EffectManifest* m = registry.find(name);
         if (!m)
             return;
+        // the stateless effect drawn where the device cannot render to its states
+        if (const fx::EffectManifest* fallback = registry.fallbackOf(*m))
+            add(fallback->name, paintForm, filterForm);
         // a filter effect has the filter form only
         if (m->kind == fx::EffectKind::Filter){
             paintForm = false;
@@ -2081,6 +2085,13 @@ void editor::ShaderVariantCollector::collectScene(Scene* scene, const ShaderVari
     }
     QualityResolver::popState();
     addDirectionalOnlyTwins(keys);
+}
+
+void editor::ShaderVariantCollector::collectScenePasses(Scene* scene, std::set<ShaderKey>& keys){
+    ShaderVariantContent nothing;
+    nothing.registry = scene;
+    addSSAOKeys(*scene, keys);
+    collectSceneUnderTier(scene, nothing, {}, keys, {}, false, {}, false, false, false, PbrTier::FULL, terraincore::TERRAIN_ALL_TIERS, false, false, {});
 }
 
 void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const ShaderVariantContent& sceneContent,

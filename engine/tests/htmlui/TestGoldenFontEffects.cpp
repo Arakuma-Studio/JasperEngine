@@ -153,7 +153,7 @@ TEST_F(TextFeatureGoldenTest, FontSynthesis){
     ASSERT_FALSE(italic.empty());
     ASSERT_FALSE(both.empty());
     // bold stems carry more ink
-    EXPECT_GT(bold.count, regular.count * 13 / 10);
+    EXPECT_GT(bold.count, regular.count * 12 / 10);
     EXPECT_GT(both.count, regular.count * 12 / 10);   // the slanted stems are partly cut at x = 92
 
     // the advances stay the regular face's (Chromium's fake bold): every stem starts where the

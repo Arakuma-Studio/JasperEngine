@@ -4,6 +4,7 @@
 #include "DeviceRecords.h"
 
 #include "io/AtomicFile.h"
+#include "io/ScopedFileLock.h"
 #include "util/FileUtils.h"
 #include "util/SafeWrite.h"
 #include "yaml-cpp/yaml.h"
@@ -21,6 +22,10 @@ namespace fs = std::filesystem;
 
 fs::path DeviceRecords::file(const fs::path& internalDir) {
     return internalDir / "user" / "devices.yaml";
+}
+
+fs::path DeviceRecords::lockFile(const fs::path& internalDir) {
+    return internalDir / "user" / "devices.yaml.lock";
 }
 
 DeviceRecords DeviceRecords::load(const fs::path& internalDir, std::string* warning) {
@@ -131,6 +136,8 @@ bool DeviceRecords::save(const fs::path& internalDir, std::string& error) const 
 bool DeviceRecords::update(const fs::path& internalDir, const std::function<void(DeviceRecords&)>& change, std::string& error) {
     static std::mutex mutex;
     std::lock_guard<std::mutex> lock(mutex);
+    // (a file system without locks has the mutex alone)
+    const io::ScopedFileLock processes(lockFile(internalDir));
     DeviceRecords records = load(internalDir);
     change(records);
     return records.save(internalDir, error);
