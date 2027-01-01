@@ -364,6 +364,10 @@ TextureFormatSupport SystemRender::getTextureFormatSupport(){
     return SokolSystem::getFeatures().textureFormats;
 }
 
+bool SystemRender::areTextureFormatsKnown(){
+    return hasTextureFormatSupportOverride() || Engine::isViewLoaded();
+}
+
 void SystemRender::setTextureFormatSupportOverride(const TextureFormatSupport* support){
     std::lock_guard<std::mutex> lock(textureSupportMutex());
     textureSupportOverridden = support != nullptr;
