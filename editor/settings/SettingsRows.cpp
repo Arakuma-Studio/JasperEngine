@@ -163,6 +163,8 @@ const EnumMap<ShadowTier> shadowTiers[] = {
     {"low", ShadowTier::LOW}, {"medium", ShadowTier::MEDIUM}, {"high", ShadowTier::HIGH}, {"ultra", ShadowTier::ULTRA}};
 const EnumMap<terraincore::TerrainQuality> terrainQualities[] = {
     {"high", terraincore::TerrainQuality::HIGH}, {"medium", terraincore::TerrainQuality::MEDIUM}, {"low", terraincore::TerrainQuality::LOW}};
+const EnumMap<LinuxTouch> linuxTouches[] = {
+    {"not_chosen", LinuxTouch::NotChosen}, {"mouse_click", LinuxTouch::MouseClick}, {"touches", LinuxTouch::Touches}};
 const EnumMap<WindowMode> windowModes[] = {
     {"windowed", WindowMode::WINDOWED}, {"maximized", WindowMode::MAXIMIZED}, {"fullscreen", WindowMode::FULLSCREEN}};
 const EnumMap<ScreenOrientation> playerOrientations[] = {
@@ -4130,6 +4132,22 @@ std::vector<Setting> mcpSettingsTable() {
             };
             add(std::move(s));
         }
+        {
+            Setting s;
+            s.key = "input.linux_touch";
+            s.type = "enum";
+            s.values = enumNames(linuxTouches);
+            s.description = "What a touch screen gives a Linux build: touches (every finger, as on Windows and phones) or mouse_click "
+                            "(the first finger is the mouse). not_chosen: mouse_click, and a Linux export notes it.";
+            s.get = [](SettingsContext& ctx) { return Json(enumName(linuxTouches, ctx.project()->settings().getLinuxTouch())); };
+            s.set = [](SettingsContext& ctx, const Json& value, bool apply, std::string& error) {
+                LinuxTouch touch;
+                if (!parseEnum(linuxTouches, value, touch, error)) return false;
+                if (apply) ctx.project()->settings().setLinuxTouch(touch);
+                return true;
+            };
+            add(std::move(s));
+        }
 
         // ---- UI (#984)
         {
@@ -5869,6 +5887,7 @@ const Placement placements[] = {
     {"input.deadzone", "Input", "", "Default Deadzone", "input stick axis analog gamepad dead zone"},
     {"input.simulate_touch_from_mouse", "Input", "", "Simulate Touch From Mouse", "input touch mouse finger emulate simulate mobile"},
     {"input.drag_threshold", "Input", "", "Drag Threshold", "input touch finger tap drag scroll distance slop millimetres pixeldragthreshold"},
+    {"input.linux_touch", "Input", "", "Touch Screens on Linux", "input touch finger mouse click linux touchscreen multitouch steam deck"},
     {"ui.default_font", "UI", "", "Default Font", "font text default typeface ttf otf tmp"},
     {"ui.keyboard_avoidance", "UI", "", "Keyboard Avoidance", "on-screen soft virtual keyboard covers text field input scroll pan mobile"},
     {"time.fixed_timestep", "Time", "", "Fixed Timestep", "time fixed step fixeddeltatime physics hz rate onfixedupdate"},

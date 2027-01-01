@@ -26,6 +26,8 @@ namespace jasperengine::editor{
     }
     float ProjectSettings::getDragThreshold() const { return impl->dragThreshold.value_or(0.0f); }
     bool ProjectSettings::isDragThresholdChosen() const { return impl->dragThreshold.has_value(); }
+    void ProjectSettings::setLinuxTouch(LinuxTouch touch) { impl->linuxTouch = touch; }
+    LinuxTouch ProjectSettings::getLinuxTouch() const { return impl->linuxTouch; }
     void ProjectSettings::setFixedTimestep(double seconds) { impl->fixedTimestep = seconds; }
     double ProjectSettings::getFixedTimestep() const { return impl->fixedTimestep; }
     void ProjectSettings::setMaximumDeltaTime(double seconds) { impl->maximumDeltaTime = seconds; }

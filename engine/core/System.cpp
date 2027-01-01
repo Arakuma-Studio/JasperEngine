@@ -114,6 +114,10 @@ bool System::isTouchDevice(){
     return false;
 }
 
+bool System::hasTouchScreen(){
+    return isTouchDevice();
+}
+
 void System::showVirtualKeyboard(std::wstring text){
 
 }
