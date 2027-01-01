@@ -3847,7 +3847,8 @@ void ProjectSettingsWindow::drawTextureSettings() {
             bool low = t.lowMemoryFallback[g];
             ImGui::Checkbox(lowId.c_str(), &low);
             t.lowMemoryFallback[g] = low;
-            endSettingsRow("When a GL-family device samples none of a texture's formats: RGB565 / RGBA4444 instead of RGBA8.");
+            endSettingsRow("For a device that supports none of a texture's compressed formats. On: 16-bit colour (RGB565, RGBA4444), "
+                           "with visible bands in gradients. Off: full colour (RGBA8), at twice the memory. OpenGL and WebGL only.");
         }
 
         // the cook cache
