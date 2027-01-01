@@ -120,6 +120,8 @@ shaderKeys:
   - type: particles
     properties: 66048
   - type: htmluiprim
+  - type: htmluiprim
+    properties: 1
   - type: mesh
     properties: 12587096
     customShader: builtin:lit#HAS_VOXEL,VOXEL_TIER_LOW

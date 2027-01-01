@@ -20,6 +20,7 @@
 #include "component/LightComponent.h"
 #include "component/MeshComponent.h"
 #include "component/Transform.h"
+#include "component/UIDocumentComponent.h"
 #include "io/watch/FileWatchService.h"
 #include "jobs/JobSystem.h"
 #include "pool/ShaderPool.h"
@@ -125,6 +126,28 @@ TEST_F(SceneShaderKeys, TheFilesKeysStay) {
     std::set<ShaderKey> saved;
     project.shaders().collectSavedShaderKeys(&sceneProject, saved);
     EXPECT_EQ(saved.count(recorded), 1u) << sceneShaderKeysDescribe(saved);
+    sceneProject.scene = nullptr;
+}
+
+// #1891: a page whose file lists the HTML UI's one primitive program (an older editor's) ships both, so
+// that a game's first gradient or blurred shadow, whenever it comes, has its program
+TEST_F(SceneShaderKeys, AnHtmlUIPageShipsBothPrimitivePrograms) {
+    Project project;
+    auto scene = std::make_unique<Scene>();
+    const Entity page = scene->createEntity();
+    scene->addComponent<Transform>(page, {});
+    scene->addComponent<UIDocumentComponent>(page, {});
+    SceneProject sceneProject;
+    sceneProject.id = 1;
+    sceneProject.scene = scene.get();
+    sceneProject.entities = {page};
+    sceneProject.shaderKeys.insert(ShaderPool::getShaderKey(ShaderType::HTMLUI_PRIM, 0));
+    std::set<ShaderKey> saved;
+    project.shaders().collectSavedShaderKeys(&sceneProject, saved);
+    for (bool simple : {false, true}) {
+        EXPECT_EQ(saved.count(ShaderPool::getShaderKey(ShaderType::HTMLUI_PRIM, ShaderPool::getHtmlUIPrimProperties(simple))), 1u)
+            << sceneShaderKeysDescribe(saved);
+    }
     sceneProject.scene = nullptr;
 }
 

@@ -193,6 +193,11 @@ TEST(TextureImportSettings, CanonicalFormChangesWithEveryField){
     flat.convolution = TextureConvolution::Specular;
     EXPECT_EQ(flat.resolve(TextureFamily::Desktop, project).convolution, TextureConvolution::None);
     EXPECT_EQ(flat.resolve(TextureFamily::Desktop, project).canonical(), reference);
+    // a terrain's map has its own key, so its earlier cooks are made again; every other texture keeps its key
+    ResolvedTextureSettings map = base.resolve(TextureFamily::Desktop, project);
+    EXPECT_EQ(reference.find("clampEdges"), std::string::npos);
+    map.clampEdges = true;
+    EXPECT_NE(map.canonical(), reference);
     for (size_t i = 0; i < edits.size(); i++)
         EXPECT_NE(edits[i].resolve(TextureFamily::Desktop, project).canonical(), reference) << "edit " << i;
     // and the same settings give the same text
