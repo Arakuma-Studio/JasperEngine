@@ -77,7 +77,6 @@
 #include "command/type/DeviceSettingsCmd.h"
 #include "device/Device.h"
 #include "device/GpuQuirks.h"
-#include "command/type/MouseDeltaCmd.h"
 #include "command/type/ThreadingSettingsCmd.h"
 #include "command/type/AndroidSettingsCmd.h"
 #include "command/type/AssetStrippingSettingsCmd.h"

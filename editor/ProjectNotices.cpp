@@ -9,7 +9,7 @@
 #include "Workspace.h"
 #include "command/CommandHistory.h"
 #include "command/type/DeviceSettingsCmd.h"
-#include "command/type/MouseDeltaCmd.h"
+#include "command/type/InputActionsCmd.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
