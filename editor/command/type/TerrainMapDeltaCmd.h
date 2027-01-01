@@ -21,6 +21,8 @@
 namespace jasperengine::editor{
 
     class Project;
+    class TerrainOwnMaps;
+    class CommandHistory;
 
     // The samples of a World's maps that steps change, exactly: two that share one apply only in their order
     class TerrainStepSamples{
@@ -42,7 +44,8 @@ namespace jasperengine::editor{
     // One undo step of map edits (T1 R24-R26, DC7): per changed map, the 64x64 tiles that changed, each
     // the XOR of its before and after bytes, zstd compressed when that saves bytes, all-zero tiles left
     // out. Undo and redo are the same XOR, through the store, so an undo refits, publishes and persists
-    // like any write. It applies only to the map it was cut from.
+    // like any write. It applies only to the map it was cut from. A map that was no file of the terrain's
+    // own goes to one in the same step (TerrainOwnMaps).
     class TerrainMapDeltaCmd: public Command{
     public:
         // Cut from the overlay's tiles. alreadyApplied: the first execute finds the map as it should
@@ -52,6 +55,12 @@ namespace jasperengine::editor{
         // whose structural step holds its final pixels, so its redo needs no map to exist first)
         TerrainMapDeltaCmd(Project* project, uint32_t sceneId, Entity entity, Entity nameEntity, const terraincore::OverlayMapStore& overlay,
                            bool alreadyApplied, std::string verb = {}, const std::vector<terraincore::MapId>& skipMaps = {});
+
+        ~TerrainMapDeltaCmd() override;
+
+        // Adds the step to the history, not merged. False, with the reason and nothing changed, when it
+        // could not be applied: a map's own file could not be made
+        static bool record(CommandHistory& history, std::unique_ptr<TerrainMapDeltaCmd> step, std::string& error);
 
         // What the store created on write, or a registered op's non-map data, in the same step (R86, R89)
         void addUndoHook(std::shared_ptr<terraincore::TerrainStoreUndoHook> hook);
@@ -75,6 +84,7 @@ namespace jasperengine::editor{
         std::string describe() const override;
         const char* typeName() const override { return "TerrainMapDeltaCmd"; }
         size_t memoryBytes() const override;
+        std::string failure() const override { return lastError; }
         // The destructor frees bytes and strings; what a hook holds is not known here (S24 R8)
         bool releaseOffThread() const override { return undoHooks.empty() && largeEdits.empty(); }
 
@@ -113,7 +123,9 @@ namespace jasperengine::editor{
         std::string refusal() const;
         // Each sample the step changes, until `visit` answers false
         void forEachSample(const terraincore::TiledMapStore& world, const std::function<bool(terraincore::MapId, int, int)>& visit) const;
-        void applyXor(bool makesTiles);
+        bool applyXor(bool makesTiles);
+        // The maps are bound to other files than before: what the refusal compares them with
+        void noteBindings();
         // The terrain's maps as they are now: a World's store is made again when Play starts and stops
         void onStore(const std::function<void(terraincore::TerrainMapStore&)>& run);
 
@@ -125,6 +137,10 @@ namespace jasperengine::editor{
         std::vector<MapDelta> maps;
         std::vector<std::shared_ptr<terraincore::TerrainStoreUndoHook>> undoHooks;
         std::vector<std::shared_ptr<terraincore::TerrainLargeEdit>> largeEdits;
+        std::shared_ptr<TerrainOwnMaps> ownMaps;
+        std::string lastError;
+        // record's caller, who outlives the first execute: a refused step is gone with its reason
+        std::string* firstError = nullptr;
         bool applied;
         // executed once: later executes are redos
         bool replayed = false;

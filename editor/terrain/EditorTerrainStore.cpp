@@ -6,6 +6,7 @@
 
 #include "Project.h"
 #include "terrain/TerrainMapPersistence.h"
+#include "terrain/TerrainOwnMaps.h"
 #include "util/TerrainMapUtils.h"
 
 #include <algorithm>
@@ -117,25 +118,98 @@ void editor::EditorTerrainStore::afterEdit(){
     }
 }
 
-void editor::EditorTerrainStore::beforeEdit(MapId map){
+bool editor::EditorTerrainStore::sync(MapId map) const{
+    if (!TerrainComponentStore::sync(map)){
+        return false;
+    }
+    Texture* texture = project && !terrainPtr->world ? terrainMapTexture(*terrainPtr, map) : nullptr;
+    const std::string path = texture ? texture->getPath(0) : std::string();
+    if (path.empty() || TerrainMapUtils::isEditableTexturePath(path)){
+        return true;
+    }
+    auto known = std::find_if(sources.begin(), sources.end(), [&](const auto& source){ return source.first == path; });
+    if (known == sources.end()){
+        auto whole = std::make_unique<TextureData>();
+        if (!TerrainMapUtils::readShrunkSource(project, *texture, *whole)){
+            whole.reset();
+        }
+        known = sources.insert(sources.end(), {path, std::move(whole)});
+    }
+    if (TextureData* whole = known->second.get()){
+        bytes.borrowMap(map, whole->getWidth(), whole->getHeight(), whole->getChannels(), TextureData::getBytesPerChannel(whole->getColorFormat()) * 8,
+                        static_cast<uint8_t*>(whole->getData()));
+    }
+    return true;
+}
+
+bool editor::EditorTerrainStore::moveToOwnFiles(std::span<const MapId> maps, std::string& error){
+    if (!project || project->getProjectPath().empty() || component().world){
+        return true;
+    }
+    auto moves = std::make_unique<TerrainOwnMaps>(project, sceneId, entity);
+    for (const MapId& map : maps){
+        Texture* texture = terrainMapTexture(component(), map);
+        // (a map without a file writes none)
+        if (!texture || texture->getPath(0).empty() ||
+            TerrainMapUtils::isOwnedEditableTexturePath(texture->getPath(0), sceneId, entity, TerrainMapUtils::refOfMap(map))){
+            continue;
+        }
+        std::string why;
+        if (!canWrite(map, format(map).bounds, &why)){
+            continue;   // the write says so
+        }
+        const MapFormat format = this->format(map);
+        std::vector<unsigned char> pixels(static_cast<size_t>(format.bounds.area()) * bytesPerTexel(format));
+        if (!readBytes(map, format.bounds, pixels) || !moves->move(map, format, std::move(pixels), error)){
+            if (error.empty()) error = "The map " + texture->getPath(0) + " could not be read: nothing was changed.";
+            moves->undo(*this);
+            return false;
+        }
+        std::erase_if(sharing, [&](const Sharing& known){ return known.map == map; });
+    }
+    if (!moves->empty()){
+        if (ownMaps){
+            ownMaps->add(std::move(*moves));
+        }else{
+            ownMaps = std::move(moves);
+        }
+    }
+    return true;
+}
+
+std::unique_ptr<TerrainStoreUndoHook> editor::EditorTerrainStore::takeUndoHook(){
+    return ownMaps ? std::move(ownMaps) : TerrainComponentStore::takeUndoHook();
+}
+
+bool editor::EditorTerrainStore::beforeEdit(MapId map, std::string& error){
     if (!project || component().world || std::find(noted.begin(), noted.end(), map) != noted.end()){
-        return;
+        return true;
+    }
+    if (!moveToOwnFiles({&map, 1}, error)){
+        return false;
     }
     noted.push_back(map);
     if (Texture* texture = terrainMapTexture(component(), map)){
         TerrainMapPersistence::get().beforeEdit(project, *texture);
     }
+    return true;
 }
 
 WriteResult editor::EditorTerrainStore::write(MapId map, TexelRect rect, std::span<const float> in){
-    beforeEdit(map);
+    std::string error;
+    if (!beforeEdit(map, error)){
+        return WriteResult{false, error, 0};
+    }
     const WriteResult result = TerrainComponentStore::write(map, rect, in);
     afterEdit();
     return result;
 }
 
 WriteResult editor::EditorTerrainStore::writeBytes(MapId map, TexelRect rect, std::span<const uint8_t> in){
-    beforeEdit(map);
+    std::string error;
+    if (!beforeEdit(map, error)){
+        return WriteResult{false, error, 0};
+    }
     const WriteResult result = TerrainComponentStore::writeBytes(map, rect, in);
     afterEdit();
     return result;

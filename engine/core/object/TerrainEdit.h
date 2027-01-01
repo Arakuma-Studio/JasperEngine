@@ -244,11 +244,12 @@ namespace jasperengine {
         terraincore::TiledMapStore* tiled() override;
 
     private:
-        // Points the byte store at the component's current pixels; false when the map has none
-        bool sync(terraincore::MapId map) const;
         void afterWrite();
 
     protected:
+        // Points the byte store at the component's current pixels; false when the map has none
+        virtual bool sync(terraincore::MapId map) const;
+
         Scene* scene;
         Entity entity;
         TerrainComponent* terrainPtr;

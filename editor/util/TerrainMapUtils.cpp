@@ -18,6 +18,7 @@
 #include "command/CommandHandle.h"
 #include "command/type/TerrainMapDeltaCmd.h"
 #include "pool/TexturePool.h"
+#include "stb_image.h"
 
 #include <algorithm>
 #include <array>
@@ -449,6 +450,19 @@ static bool readSourceImage(Project* project, const std::string& path, TextureDa
     }
     return editor::TerrainMapUtils::loadTextureDataFromPath(project, path, data, true) &&
            (data.getColorFormat() == ColorFormat::RED || data.getColorFormat() == ColorFormat::RED16 || data.getColorFormat() == ColorFormat::RGBA);
+}
+
+bool editor::TerrainMapUtils::readShrunkSource(Project* project, Texture& texture, TextureData& data){
+    const std::string path = texture.getPath(0);
+    if (!project || path.empty() || isEditableTexturePath(path) || !hasLoadedData(texture)){
+        return false;
+    }
+    int width = 0, height = 0, channels = 0;
+    if (!stbi_info(FileUtils::pathToUtf8(project->resolveAssetPath(path)).c_str(), &width, &height, &channels) ||
+        (width == texture.getData().getWidth() && height == texture.getData().getHeight())){
+        return false;
+    }
+    return readSourceImage(project, path, data);
 }
 
 void editor::TerrainMapUtils::setOwnedTextureData(Texture& texture, const std::string& id, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels){

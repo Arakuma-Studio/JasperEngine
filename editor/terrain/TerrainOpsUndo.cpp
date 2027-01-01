@@ -127,14 +127,7 @@ bool editor::applyTerrainOpsWithUndo(Project* project, SceneProject* scene, Enti
 
     auto delta = std::make_unique<TerrainMapDeltaCmd>(project, scene->id, entity, entity, overlay, false, stepName, madeIds);
     for (const auto& hook : result.undoHooks) delta->addUndoHook(hook);
-    if (!delta->empty()) {
-        Command* command = delta.release();
-        command->setNoMerge();
-        if (!history->addCommand(command)) {
-            error = "The edit could not be applied.";
-            return false;
-        }
-    }
+    if (!delta->empty() && !TerrainMapDeltaCmd::record(*history, std::move(delta), error)) return false;
     overlay.discard();
 
     if (removesHoles) {
@@ -201,14 +194,7 @@ bool editor::commitTerrainOpsWithUndo(Project* project, SceneProject* scene, Ent
     // the live maps equal the copy, so the copy's before and after tiles are the live map's
     auto delta = std::make_unique<TerrainMapDeltaCmd>(project, scene->id, entity, entity, *snapshot.overlay, false, stepName, result.createdMaps);
     for (const auto& hook : result.undoHooks) delta->addUndoHook(hook);
-    if (!delta->empty()) {
-        Command* command = delta.release();
-        command->setNoMerge();
-        if (!history->addCommand(command)) {
-            error = "The edit could not be applied.";
-            return false;
-        }
-    }
+    if (!delta->empty() && !TerrainMapDeltaCmd::record(*history, std::move(delta), error)) return false;
     if (std::find(result.removedMaps.begin(), result.removedMaps.end(), MapId{MapKind::Hole, 0}) != result.removedMaps.end()) {
         Texture* holes = TerrainMapUtils::findTexture(engineScene->getComponent<TerrainComponent>(entity), TerrainMapRef(TerrainMapTarget::HoleMap));
         if (holes && !holes->empty()) {

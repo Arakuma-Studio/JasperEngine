@@ -7,6 +7,7 @@
 // to Terrain). Edits go through the commands the editor uses (SplineEditCmd, the bake's
 // TerrainMapDeltaCmd), each call one undo step.
 #include "McpTools.h"
+#include "TerrainToolsSupport.h"
 #include "component/MeshComponent.h"
 #include "component/Transform.h"
 
@@ -575,11 +576,14 @@ void buildSplineTool(const CallPtr& call) {
     Json result = {{"entity", McpRefs::entityJson(sp, entity)}};
     if (has(args, "apply_terrain") && args["apply_terrain"].is_boolean() && args["apply_terrain"].get<bool>()) {
         TerrainBakeChanges changes;
+        const Entity terrainEntity = TerrainSplineBake::findTerrain(scene, entity);
+        const TerrainMapFiles files = terrainMapFiles(scene, terrainEntity);
         if (!TerrainSplineBake::apply(project, sp->id, entity, changes, error)) { failCall("apply_terrain: " + error); return; }
         auto rect = [](const TerrainMapRegion& r) {
             return r.empty() ? Json(nullptr) : Json{{"x", r.minX}, {"y", r.minY}, {"width", r.width()}, {"height", r.height()}};
         };
         result["terrain"] = {{"heights", rect(changes.heights)}, {"blend", rect(changes.blend)}, {"warnings", changes.warnings}};
+        addOwnMaps(result, scene, terrainEntity, files);
         // the consumers conform to the baked terrain
         if (system) system->rebuildNow(entity);
     }

@@ -132,6 +132,9 @@ namespace jasperengine::editor{
 
         // A disk read of a map: a pending edit reaches the file first (T1 R30)
         static bool loadTextureDataFromPath(Project* project, const std::string& path, TextureData& data, bool toEdit = false);
+        // The file's texels of an assigned image that loaded smaller than its file (Max Size), which an edit
+        // of the map takes. False when the texture shows the file as it is, or no edit would read the file
+        static bool readShrunkSource(Project* project, Texture& texture, TextureData& data);
         // The texture bound to the file, with the pixels in the pool: the running editor never
         // depends on the file being current
         static bool setFileBackedTextureData(Project* project, Texture& texture, const std::string& relativePath, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels,

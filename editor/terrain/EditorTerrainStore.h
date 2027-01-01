@@ -12,14 +12,24 @@
 #include <utility>
 #include <vector>
 
+namespace jasperengine{
+    class TextureData;
+}
+
 namespace jasperengine::editor{
 
     class Project;
+    class TerrainOwnMaps;
 
     // T1 R3: the component store plus what the editor owes a write. An edit marks the map's file dirty
     // for TerrainMapPersistence (R29), and the other terrains bound to the same file follow it: they
     // share the pool entry and the GPU image, so no pixels are copied (R41). A new map is file-backed,
     // named terrain_edit_* (R32). A null project is a store over memory alone (tests).
+    //
+    // It writes no file the terrain does not own (an image assigned as a map, the map a duplicate still
+    // shares): the first write of such a map moves it to a file of the terrain's own, here and nowhere
+    // else, so no tool can leave it out. takeUndoHook hands over the moves (TerrainOwnMaps) for the
+    // edit's undo step. Of an image that loads smaller than its file (Max Size) it reads the file.
     class EditorTerrainStore final : public TerrainComponentStore{
     public:
         EditorTerrainStore(Project* project, uint32_t sceneId, Scene* scene, Entity entity, TerrainComponent& terrain);
@@ -42,6 +52,13 @@ namespace jasperengine::editor{
         terraincore::WriteResult writeBytes(terraincore::MapId map, terraincore::TexelRect rect, std::span<const uint8_t> in) override;
         terraincore::WriteResult createMap(terraincore::MapId map, terraincore::MapFormat format, float fill) override;
         void takeDirty(std::vector<std::pair<terraincore::MapId, terraincore::TexelRect>>& out) override;
+        std::unique_ptr<terraincore::TerrainStoreUndoHook> takeUndoHook() override;
+
+        // The move, for all the maps an edit will write: all of them or, with the reason, none
+        bool moveToOwnFiles(std::span<const terraincore::MapId> maps, std::string& error);
+
+    protected:
+        bool sync(terraincore::MapId map) const override;
 
     private:
         struct Sharer{
@@ -53,7 +70,8 @@ namespace jasperengine::editor{
             std::vector<Sharer> others;
         };
 
-        void beforeEdit(terraincore::MapId map);
+        // False, with the reason, when the map may not be written
+        bool beforeEdit(terraincore::MapId map, std::string& error);
         void afterEdit();
         const std::vector<Sharer>& sharersOf(terraincore::MapId map);
 
@@ -63,6 +81,9 @@ namespace jasperengine::editor{
         std::shared_ptr<TerrainEditState> strokeState;
         std::vector<std::pair<terraincore::MapId, terraincore::TexelRect>> edits;
         std::vector<Sharing> sharing;
+        std::unique_ptr<TerrainOwnMaps> ownMaps;
+        // the files' texels of assigned images that loaded smaller, by path (null: it loads whole)
+        mutable std::vector<std::pair<std::string, std::unique_ptr<TextureData>>> sources;
         // the maps beforeEdit has seen
         std::vector<terraincore::MapId> noted;
         bool keepsMaps = false;
