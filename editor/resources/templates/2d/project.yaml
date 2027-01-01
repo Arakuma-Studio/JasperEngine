@@ -37,7 +37,8 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 2500713906
+startSceneId: 1899543787
+saveLocation: user_folder
 texture:
   platforms:
     web:
@@ -53,4 +54,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: 1d05063a99fa7083399d41e6c2c95750
+    filepathGuid: 63ba4fc5ac76fe9980928e994a4c6194
