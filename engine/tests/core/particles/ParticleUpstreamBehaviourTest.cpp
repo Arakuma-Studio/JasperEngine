@@ -641,6 +641,19 @@ namespace {
         void onParticleSystemStopped() override { stopped++; }
     };
 
+    void listenTo(Scene& scene, StoppedCounter& script, Entity entity){
+        ScriptEntry entry;
+        entry.type = ScriptType::CPP;
+        entry.className = "StoppedCounter";
+        entry.enabled = true;
+        entry.instance = &script;
+        entry.cppScript = ScriptMessages::asScriptBase(&script);
+        entry.cppMessageMask = ScriptMessages::cppMask<StoppedCounter>();
+        ScriptComponent scripts;
+        scripts.scripts.push_back(entry);
+        scene.addComponent<ScriptComponent>(entity, scripts);
+    }
+
     // a burst of 4 at 0.1 s in a 0.5 s effect; `settings`: more of its document ("\"key\": value, ")
     std::string endingEffect(bool analytic, const std::string& settings = "", float lifetime = 0.2f, float burst = 0.1f,
                              const std::string& module = ""){
@@ -721,16 +734,7 @@ TEST(ParticleUpstreamScene, EveryStopActionOfAnAnalyticEffect){
         ASSERT_TRUE(destroy.setInlineEffect(endingEffect(analytic, R"("stopAction": "destroy", )")));
         ASSERT_TRUE(callback.setInlineEffect(endingEffect(analytic, R"("stopAction": "callback", )")));
         StoppedCounter script(&scene, callback.getEntity());
-        ScriptEntry entry;
-        entry.type = ScriptType::CPP;
-        entry.className = "StoppedCounter";
-        entry.enabled = true;
-        entry.instance = &script;
-        entry.cppScript = ScriptMessages::asScriptBase(&script);
-        entry.cppMessageMask = ScriptMessages::cppMask<StoppedCounter>();
-        ScriptComponent scripts;
-        scripts.scripts.push_back(entry);
-        scene.addComponent<ScriptComponent>(callback.getEntity(), scripts);
+        listenTo(scene, script, callback.getEntity());
 
         particleUpstreamBehaviourFrames(scene, 20);
         EXPECT_TRUE(disable.isActive());
@@ -747,6 +751,101 @@ TEST(ParticleUpstreamScene, EveryStopActionOfAnAnalyticEffect){
         particleUpstreamBehaviourFrames(scene, 80);
         EXPECT_EQ(script.stopped, 2);
         scene.removeComponent<ScriptComponent>(callback.getEntity());
+    }
+}
+
+// a flame switched off and on again: an Analytic one whose particles still lived never emitted again, and never ended
+TEST(ParticleUpstreamScene, PlayedAgainWhileItsParticlesLive){
+    for (bool analytic : {false, true}) for (bool looping : {true, false}){
+        SCOPED_TRACE(std::string(analytic ? "analytic" : "simulated") + (looping ? ", looping" : ", one-shot"));
+        const std::string effect = std::string(R"({"version": 1, "duration": 2, "looping": )") + (looping ? "true" : "false") +
+            R"(, "seed": 3, "maxParticles": 100, "cullingMode": "alwaysSimulate", "stopAction": "callback", )" +
+            (analytic ? R"("simulationMode": "analytic", )" : "") +
+            R"("modules": [{"type": "main", "startSpeed": 0, "startLifetime": 0.5}, {"type": "emission", "rateOverTime": 20}, {"type": "shape", "enabled": false}]})";
+        Scene scene;
+        ParticleSystem system(&scene);
+        ASSERT_TRUE(system.setInlineEffect(effect));
+        StoppedCounter script(&scene, system.getEntity());
+        listenTo(scene, script, system.getEntity());
+        auto expectEnd = [&](int stopped){
+            particleUpstreamBehaviourFrames(scene, 35);
+            EXPECT_FALSE(system.isPlaying());
+            EXPECT_FALSE(system.isEmitting());
+            EXPECT_EQ(system.getParticleCount(), 0u);
+            particleUpstreamBehaviourFrames(scene, 60);
+            EXPECT_FALSE(system.isPlaying());
+            EXPECT_EQ(script.stopped, stopped);
+        };
+
+        particleUpstreamBehaviourFrames(scene, 40);
+        system.stop();
+        particleUpstreamBehaviourFrames(scene, 6);
+        EXPECT_TRUE(system.isPlaying());
+        EXPECT_FALSE(system.isEmitting());
+        const uint32_t living = system.getParticleCount();
+        EXPECT_GT(living, 0u);
+        system.play();
+        EXPECT_TRUE(system.isPlaying());
+        EXPECT_TRUE(system.isEmitting());
+        EXPECT_EQ(system.getParticleCount(), living) << "nothing vanishes or appears";
+        // longer than all of those live
+        particleUpstreamBehaviourFrames(scene, 50);
+        EXPECT_TRUE(system.isEmitting());
+        EXPECT_GT(system.getParticleCount(), 3u) << "new ones";
+        EXPECT_EQ(script.stopped, 0);
+        system.stop();
+        expectEnd(1);
+
+        // stopped again before it could go on
+        system.play();
+        particleUpstreamBehaviourFrames(scene, 40);
+        system.stop();
+        particleUpstreamBehaviourFrames(scene, 4);
+        system.play();
+        particleUpstreamBehaviourFrames(scene, 4);
+        system.stop();
+        EXPECT_FALSE(system.isEmitting());
+        expectEnd(2);
+
+        // paused in between, and played twice
+        system.play();
+        particleUpstreamBehaviourFrames(scene, 40);
+        system.stop();
+        system.play();
+        system.pause();
+        particleUpstreamBehaviourFrames(scene, 10);
+        EXPECT_GT(system.getParticleCount(), 0u);
+        system.play();
+        system.play();
+        particleUpstreamBehaviourFrames(scene, 50);
+        EXPECT_TRUE(system.isEmitting());
+        EXPECT_GT(system.getParticleCount(), 3u);
+        EXPECT_EQ(script.stopped, 2);
+        scene.removeComponent<ScriptComponent>(system.getEntity());
+    }
+    // played in the tail of a one-shot that emitted all it has: it ends, as a simulated one does
+    for (bool analytic : {false, true}){
+        SCOPED_TRACE(analytic ? "analytic" : "simulated");
+        Scene scene;
+        ParticleSystem system(&scene);
+        ASSERT_TRUE(system.setInlineEffect(endingEffect(analytic, "", 0.5f, 0.4f)));
+        particleUpstreamBehaviourFrames(scene, 40);
+        EXPECT_EQ(system.getParticleCount(), 4u);
+        system.play();
+        particleUpstreamBehaviourFrames(scene, 30);
+        EXPECT_FALSE(system.isPlaying());
+        EXPECT_EQ(system.getParticleCount(), 0u);
+    }
+    // stopped in its Start Delay: it has nothing to wait for
+    for (bool analytic : {false, true}){
+        SCOPED_TRACE(analytic ? "analytic" : "simulated");
+        Scene scene;
+        ParticleSystem system(&scene);
+        ASSERT_TRUE(system.setInlineEffect(endingEffect(analytic, R"("startDelay": 2, )")));
+        particleUpstreamBehaviourFrames(scene, 10);
+        system.stop();
+        particleUpstreamBehaviourFrames(scene, 3);
+        EXPECT_FALSE(system.isPlaying());
     }
 }
 

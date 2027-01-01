@@ -224,7 +224,7 @@ bool EmitterRuntime::rebind(std::shared_ptr<const CompiledEffect> effect){
     }
     compiled = std::move(effect);
     prog = &compiled->program;
-    analyticDone = -1.0;
+    analyticDone = -1.0e30;
     return true;
 }
 
@@ -353,7 +353,9 @@ void EmitterRuntime::reset(uint32_t newSeed){
         if (children[i]) children[i]->reset(childSeed(newSeed, (uint32_t)i));
     }
     analyticEnd = 1.0e30;
-    analyticDone = -1.0;
+    analyticDone = -1.0e30;
+    analyticReplay = false;
+    replaySeed = 0;
     if (prog && prog->analytic && analyticProgram){
         // the program of this seed (the effect validated it when it compiled), on the bound path
         std::vector<Diagnostic> diagnostics;
@@ -429,17 +431,24 @@ void EmitterRuntime::analyticUpdate(const EmitterInput& input){
     AnalyticParticles::setTime(*analyticProgram, cycleTime, analyticEnd);
 }
 
-void EmitterRuntime::analyticFinish(){
+void EmitterRuntime::analyticFinish(const EmitterInput& input){
     if (emitting)
         return;
     // (Hold Frames: what is born in the last step shows, and counts, from the next one)
     const double now = AnalyticParticles::heldTime(*analyticProgram, cycleTime);
     if (now < std::min(analyticEnd, prog->looping ? 1.0e30 : (double)prog->duration))
         return;
-    if (analyticDone < 0.0)
-        analyticDone = std::max(0.0, now + AnalyticParticles::remainingLife(*analyticProgram));
-    if (now >= analyticDone)
-        playState = PlayState::Stopped;
+    if (analyticDone < -1.0e29)
+        analyticDone = now + AnalyticParticles::remainingLife(*analyticProgram);
+    if (now < analyticDone)
+        return;
+    playState = PlayState::Stopped;
+    if (analyticReplay){
+        if (replaySeed != 0)
+            seed = replaySeed;
+        play();
+        analyticUpdate(input);
+    }
 }
 
 double EmitterRuntime::pickStartDelay() const{
@@ -457,8 +466,14 @@ void EmitterRuntime::play(){
         playState = PlayState::Playing;
         return;
     }
-    if (playState == PlayState::Playing && emitting)
+    if (playState == PlayState::Playing && (emitting || analyticReplay))
         return;
+    if (playState == PlayState::Playing && isAnalytic() && analyticEnd < 1.0e29){
+        // stopped while its particles live: going on with its clock would show those it would have
+        // emitted since, so it waits for the last one
+        analyticReplay = true;
+        return;
+    }
     if (playState == PlayState::Stopped || !emitting){
         if (playState == PlayState::Stopped)
             reset(seed);
@@ -483,8 +498,10 @@ void EmitterRuntime::pause(){
 void EmitterRuntime::stop(bool clear){
     if (emitting && isAnalytic()){
         analyticEnd = std::min(analyticEnd, cycleTime);
-        analyticDone = -1.0;
+        analyticDone = -1.0e30;
     }
+    analyticReplay = false;
+    replaySeed = 0;
     emitting = false;
     if (clear){
         reset(seed);
@@ -512,8 +529,12 @@ void EmitterRuntime::restart(){
 }
 
 void EmitterRuntime::restartEmission(){
-    if (!prog || playState == PlayState::Stopped || isAnalytic())
+    if (!prog || playState == PlayState::Stopped)
         return;
+    if (isAnalytic()){
+        analyticReplay = true;
+        return;
+    }
     cycleTime = -pickStartDelay();
     burstCheckedTo = -1.0;
     loopIndex++;
@@ -524,7 +545,7 @@ void EmitterRuntime::restartEmission(){
 }
 
 bool EmitterRuntime::isEmitting() const{
-    return playState != PlayState::Stopped && emitting;
+    return playState != PlayState::Stopped && (emitting || analyticReplay);
 }
 
 uint32_t EmitterRuntime::totalCount() const{
@@ -705,7 +726,7 @@ uint32_t EmitterRuntime::planFrame(const EmitterInput& input, double dt, uint32_
                 emitting = false;
         }
         analyticUpdate(input);
-        analyticFinish();
+        analyticFinish(input);
         std::memcpy(prevFrame, curFrame, sizeof(prevFrame));
         return 0;
     }
@@ -2117,7 +2138,7 @@ void EmitterRuntime::beginSeek(const EmitterInput& input, double time, SeekState
         if (!prog->looping && cycleTime >= prog->duration)
             emitting = false;
         analyticUpdate(input);
-        analyticFinish();
+        analyticFinish(input);
         return;
     }
     if (!(time > 0.0))

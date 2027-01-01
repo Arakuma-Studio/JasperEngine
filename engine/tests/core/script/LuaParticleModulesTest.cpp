@@ -110,4 +110,30 @@ TEST(LuaParticleModules, AnEndedEffectIsNotPlaying){
     }
 }
 
+// a script that stops an effect and plays it again while its particles live
+TEST(LuaParticleModules, StoppedAndPlayedAgain){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+    for (const char* mode : {"", R"("simulationMode": "analytic", )"}){
+        SCOPED_TRACE(mode);
+        Scene scene;
+        ParticleSystem system(&scene);
+        ASSERT_TRUE(system.setInlineEffect(std::string(R"({"version": 1, "duration": 1, "looping": true, "maxParticles": 100,
+            "cullingMode": "alwaysSimulate", )") + mode +
+            R"("modules": [{"type": "main", "startLifetime": 0.5}, {"type": "emission", "rateOverTime": 20}]})"));
+        luabridge::setGlobal(L, &scene, "particleScene");
+        luabridge::setGlobal(L, (unsigned int)system.getEntity(), "particleEntity");
+        auto frames = [&](int n){ for (int i = 0; i < n; i++) scene.getSystem<ParticleSubsystem>()->update(1.0 / 60.0); };
+        frames(40);
+        EXPECT_EQ(runParticleLua(L, "local ps = ParticleSystem(particleScene, particleEntity)\nps:stop()\n"
+            "assert(ps.isPlaying and not ps.isEmitting and ps.particleCount > 0)\n"), "");
+        frames(6);
+        EXPECT_EQ(runParticleLua(L, "local ps = ParticleSystem(particleScene, particleEntity)\nps:play()\n"
+            "assert(ps.isPlaying and ps.isEmitting and ps.particleCount > 0)\n"), "");
+        frames(50);
+        EXPECT_EQ(runParticleLua(L, "local ps = ParticleSystem(particleScene, particleEntity)\n"
+            "assert(ps.isPlaying and ps.isEmitting and ps.particleCount > 3, ps.particleCount)\n"), "");
+    }
+}
+
 }  // namespace LuaParticleModulesTest_cpp

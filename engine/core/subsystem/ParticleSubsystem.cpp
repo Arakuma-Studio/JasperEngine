@@ -429,9 +429,6 @@ void ParticleSubsystem::reloadEffect(const std::string& path){
 
 void ParticleSubsystem::play(Entity entity){
     if (particles::ParticleSystemState* state = getState(entity)){
-        if (state->replay && state->runtime.state() == particles::PlayState::Playing)
-            return; // it plays again once its last particle has died
-        state->replay = false;
         if (state->runtime.state() == particles::PlayState::Stopped && !state->runtime.isAlive()){
             ParticleSystemComponent& particles = scene->getComponent<ParticleSystemComponent>(entity);
             // a start: the effect's Max Instances decides what (and whether) it plays (R3)
@@ -444,7 +441,10 @@ void ParticleSubsystem::play(Entity entity){
                 state->runtime.reset(state->seed);
             }
         }
+        const bool waited = state->runtime.waitsToReplay();
         state->runtime.play();
+        if (!waited)
+            seedReplay(entity, *state);
         state->started = true;
         state->running = true;
     }
@@ -458,7 +458,6 @@ void ParticleSubsystem::pause(Entity entity){
 void ParticleSubsystem::stop(Entity entity, bool clear){
     if (particles::ParticleSystemState* state = getState(entity)){
         state->runtime.stop(clear);
-        state->replay = false;
         state->started = true;
     }
 }
@@ -478,7 +477,6 @@ void ParticleSubsystem::resetForPlay(){
         particles.state->runtime.stop(true);
         particles.state->started = false;
         particles.state->running = false;
-        particles.state->replay = false;
         particles.state->hasBounds = false;
         particles.state->cull = particles::CullState();
     }
@@ -494,7 +492,6 @@ void ParticleSubsystem::restart(Entity entity){
             state->started = true;
             return;
         }
-        state->replay = false;
         state->runtime.restart();
         state->started = true;
     }
@@ -502,15 +499,15 @@ void ParticleSubsystem::restart(Entity entity){
 
 void ParticleSubsystem::restartEmission(Entity entity){
     if (particles::ParticleSystemState* state = getState(entity)){
-        state->replay = state->runtime.isAnalytic() && state->runtime.state() != particles::PlayState::Stopped;
         state->runtime.restartEmission();
+        seedReplay(entity, *state);
     }
 }
 
-void ParticleSubsystem::replayEnded(Entity entity, particles::ParticleSystemState& state){
-    if (state.replay && state.runtime.state() == particles::PlayState::Stopped){
-        state.replay = false;
-        play(entity);
+void ParticleSubsystem::seedReplay(Entity entity, particles::ParticleSystemState& state){
+    if (state.runtime.waitsToReplay() && scene->getComponent<ParticleSystemComponent>(entity).seed == 0 && state.effect->document.seed == 0){
+        state.seed = nextSeed();
+        state.runtime.setReplaySeed(state.seed);
     }
 }
 
@@ -660,7 +657,6 @@ void ParticleSubsystem::previewAdvance(Entity entity, double dt){
     prepareInput(entity, particles, scene->getComponent<Transform>(entity), input);
     const auto start = std::chrono::steady_clock::now();
     state->runtime.advance(input, dt);
-    replayEnded(entity, *state);
     state->simulateMicros = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count();
     state->ticks = state->runtime.ticksLastFrame();
     updateBounds(*state);
@@ -1657,7 +1653,6 @@ void ParticleSubsystem::update(double dt){
                 particles.state->runtime.stop(true);
                 particles.state->started = false;
                 particles.state->running = false;
-                particles.state->replay = false;
             }
             continue;
         }
@@ -1770,7 +1765,6 @@ void ParticleSubsystem::checkStopActions(){
         if (!particles.state || !particles.state->effect)
             continue;
         particles::ParticleSystemState& state = *particles.state;
-        replayEnded(systems->getEntity(i), state); // (it goes on: no Stop Action)
         const bool runningNow = state.runtime.state() != particles::PlayState::Stopped || state.runtime.isAlive();
         if (state.running && !runningNow)
             queueStopAction(systems->getEntity(i), state);
