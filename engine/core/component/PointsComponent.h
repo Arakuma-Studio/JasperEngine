@@ -64,6 +64,9 @@ namespace jasperengine{
         ShaderRef customShader;
         uint16_t customShaderId = 0;
         int slotVSParams = -1;
+        // the quads' viewport block; -1: a shader compiled before points were quads (an older
+        // content bundle's), drawn as point primitives
+        int slotVSQuadParams = -1;
         // values of the fork's custom uniform blocks, by member name
         ShaderUniformValues shaderUniforms;
         bool needUpdateShaderUniforms = false;

@@ -4487,6 +4487,7 @@ bool editor::Exporter::cookTextures() {
     setProgress("Cooking textures...", 0.33f);
     cookedTextureSources.clear();
     texturesOverDeviceLimit.clear();
+    heightMapsOverDeviceLimit.clear();
     assetMemory.textures.clear();
     cookedTextureEdges.clear();
 
@@ -4594,8 +4595,14 @@ bool editor::Exporter::cookTextures() {
             const TextureCookRecord& record = state.record;
             if (family == TextureFamily::Desktop || state.status != TextureCookStatus::Cooked || std::max(record.width, record.height) <= kCommonTextureLimit)
                 continue;
-            texturesOverDeviceLimit.push_back(row.path + " (" + std::to_string(record.width) + " x " + std::to_string(record.height) +
-                                              (record.levels > 1 ? ")" : ", no mip maps)"));
+            const std::string size = row.path + " (" + std::to_string(record.width) + " x " + std::to_string(record.height);
+            // a terrain's heights, with where: such a device draws its ground coarser than it collides
+            const ResolvedTextureSettings& resolved = state.plan.resolved;
+            static const std::string heightMap = "TerrainComponent.heightMap of ";
+            if (resolved.cpuReadable && resolved.cpuReason.starts_with(heightMap))
+                heightMapsOverDeviceLimit.push_back(size + ", in " + resolved.cpuReason.substr(heightMap.size()) + ")");
+            else
+                texturesOverDeviceLimit.push_back(size + (record.levels > 1 || resolved.cpuReadable ? ")" : ", no mip maps)"));
             break;
         }
     }
@@ -4630,13 +4637,21 @@ bool editor::Exporter::cookTextures() {
 void editor::Exporter::warnTexturesOverDeviceLimit() {
     const std::vector<std::string> platforms = exportPlatformNames();
     const bool limited = std::any_of(platforms.begin(), platforms.end(), [](const std::string& p) { return p == "android" || p == "ios" || p == "web"; });
-    if (!limited || texturesOverDeviceLimit.empty()) return;
-    constexpr size_t shown = 20;
-    std::string names;
-    for (size_t i = 0; i < texturesOverDeviceLimit.size() && i < shown; i++) names += (i ? ", " : "") + texturesOverDeviceLimit[i];
-    if (texturesOverDeviceLimit.size() > shown) names += " and " + std::to_string(texturesOverDeviceLimit.size() - shown) + " more";
-    warn("W-TEXTURE-SIZE", "Many phones and browsers take textures of " + std::to_string(kCommonTextureLimit) + " at most. There these are drawn "
-                           "smaller, or not at all if they are cooked without mip maps: " + names + ". Lower their Max Size for those platforms.");
+    if (!limited || (texturesOverDeviceLimit.empty() && heightMapsOverDeviceLimit.empty())) return;
+    const auto listed = [](const std::vector<std::string>& textures) {
+        constexpr size_t shown = 20;
+        std::string names;
+        for (size_t i = 0; i < textures.size() && i < shown; i++) names += (i ? ", " : "") + textures[i];
+        return textures.size() > shown ? names + " and " + std::to_string(textures.size() - shown) + " more" : names;
+    };
+    std::string message = "Many phones and browsers take textures of " + std::to_string(kCommonTextureLimit) + " at most.";
+    if (!texturesOverDeviceLimit.empty())
+        message += " There these are drawn smaller, or not at all if they are cooked without mip maps: " + listed(texturesOverDeviceLimit) +
+                   ". Lower their Max Size for those platforms.";
+    if (!heightMapsOverDeviceLimit.empty())
+        message += " There a Terrain is drawn from a smaller copy of its Height Map and still collides with the whole one: " +
+                   listed(heightMapsOverDeviceLimit) + ". To ship less, lower the map's Max Size for those platforms: ground and collision then both follow the smaller map.";
+    warn("W-TEXTURE-SIZE", message);
 }
 
 bool editor::Exporter::writeLocalization() {
@@ -9656,7 +9671,7 @@ bool editor::Exporter::buildAndSaveShaders() {
                     d3d11Source = true;
                 }
 
-                std::string basename = shaderStr + "_" + fmtStr;
+                std::string basename = ShaderPool::getShaderFileStr(shaderStr) + "_" + fmtStr;
                 std::string err;
 
                 // Persist with the storage key (customId stripped): the runtime assigns

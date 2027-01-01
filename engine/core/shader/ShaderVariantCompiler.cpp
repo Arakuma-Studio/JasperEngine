@@ -1575,6 +1575,54 @@ bool depthNormalsFreeLocation1(std::string& source, std::string& error){
     return false;
 }
 
+// A whole word of a GLSL source renamed (the preprocessor cannot: it refuses names starting with gl_)
+void renameShaderWord(std::string& source, const std::string& word, const std::string& name){
+    auto inWord = [](char c){ return std::isalnum((unsigned char)c) || c == '_'; };
+    for (size_t at = source.find(word); at != std::string::npos; at = source.find(word, at)){
+        const size_t end = at + word.size();
+        if ((at > 0 && inWord(source[at - 1])) || (end < source.size() && inWord(source[end]))){
+            at = end;
+            continue;
+        }
+        source.replace(at, word.size(), name);
+        at += name.size();
+    }
+}
+
+// Every points variant draws instanced quads (includes/point_quad.glsl), whatever shader it is of
+bool wrapPointsAsQuads(shadercompiler::args_t& args, std::string& error){
+    for (auto& [path, source] : args.fileBuffers){
+        renameShaderWord(source, "gl_PointSize", "pointQuadSize");
+        renameShaderWord(source, "gl_PointCoord", "v_pointQuadCoord");
+    }
+    for (const bool vertex : {true, false}){
+        const std::string& file = vertex ? args.vert_file : args.frag_file;
+        auto source = args.fileBuffers.find(file);
+        if (source == args.fileBuffers.end()){
+            error = "Shader file not found: " + file;
+            return false;
+        }
+        std::string wrapped = source->second;
+        // (without a #version line the declarations go first: the compiler reports its own error)
+        int versionLine = 0;
+        size_t versionEnd = depthNormalsVersionEnd(wrapped, versionLine);
+        if (versionEnd == std::string::npos){
+            versionEnd = 0;
+            versionLine = 0;
+        }
+        // the line numbers of errors stay the file's
+        const std::string line = "#line " + std::to_string(versionLine + 1) + "\n";
+        if (vertex){
+            wrapped.insert(versionEnd, "float pointQuadSize = 1.0;\n#define main pointQuadShadeMain\n" + line);
+            wrapped += "\n#undef main\n#include \"includes/point_quad.glsl\"\nvoid main(){\n    pointQuadShadeMain();\n    pointQuadExpand();\n}\n";
+        }else{
+            wrapped.insert(versionEnd, "in vec2 v_pointQuadCoord;\n" + line);
+        }
+        source->second = wrapped;
+    }
+    return true;
+}
+
 // The compiler arguments of one variant for a backend: entry points, sources and #defines
 // (compile and preprocess). False with an error when the key or its sources are unusable.
 bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShaderSources* customSources,
@@ -1649,6 +1697,9 @@ bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShader
             }
         }
     }
+
+    if (shaderType == ShaderType::POINTS && !wrapPointsAsQuads(args, error))
+        return false;
 
     // S105: the masks read the lightmap coordinate (v_lightmapUV) mesh.vert and surface_vs.glsl
     // write; a vertex stage made before them has none, and draws its Mixed lights as Realtime ones
