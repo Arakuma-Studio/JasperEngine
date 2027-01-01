@@ -54,6 +54,10 @@ namespace {
         return basis == CostBasis::Total ? " (all of its code: malioc cannot bound its longest path)" : "";
     }
 
+    const char* mostNote(const BudgetShader& shader) {
+        return shader.bound == CostBound::AtMost ? "at most " : "";
+    }
+
     std::string clause(std::string sentence) {
         while (!sentence.empty() && sentence.back() == '.') sentence.pop_back();
         return sentence;
@@ -88,7 +92,7 @@ namespace {
                 continue;
             }
             const ShaderStageCost& cost = *report.shaders[i].cost(gpu.core, CostStage::Fragment);
-            check.shaders.push_back({i, *cost.cost(), cost.basis(), std::nullopt});
+            check.shaders.push_back({i, *cost.cost(), cost.basis(), std::nullopt, costBound(cost)});
         }
         std::stable_sort(check.shaders.begin(), check.shaders.end(), [](const BudgetShader& a, const BudgetShader& b) { return a.cycles > b.cycles; });
         if (!check.shaders.empty()) check.value = check.shaders.front().cycles;
@@ -121,7 +125,7 @@ namespace {
         for (const FrameCostRow& row : frame.rows) {
             const DrawnShader& drawn = targets.shaders[row.shader];
             if (row.work) {
-                if (*row.work > 0.0) check.shaders.push_back({row.shader, *row.cycles, report.shaders[row.shader].cost(gpu.core, CostStage::Fragment)->basis(), row.share});
+                if (*row.work > 0.0) check.shaders.push_back({row.shader, *row.cycles, report.shaders[row.shader].cost(gpu.core, CostStage::Fragment)->basis(), row.share, row.bound});
                 continue;
             }
             if (!row.cycles) failed.push_back(shaderOf(targets, row.shader) + " (" + unmeasured(report, row.shader, gpu.core) + ")");
@@ -467,21 +471,25 @@ std::string checkText(const SceneBudget& scene, const BudgetCheck& check) {
     const bool over = check.state == BudgetState::Over;
     std::string text;
     if (check.metric == kFrameCyclesMetric) {
-        const bool atLeast = over && !check.unknown.empty();
-        text = head + (atLeast ? "at least " : "") + cyclesNumber(check.value.value_or(0.0));
+        std::vector<std::string> totals, maximums;
+        for (const BudgetShader& shader : check.shaders) {
+            if (shader.basis == CostBasis::Total) totals.push_back(scene.subjects[shader.shader].name);
+            if (shader.bound == CostBound::AtMost) maximums.push_back(scene.subjects[shader.shader].name);
+        }
+        // what is not counted adds to it, and a loop that ends sooner takes from it: with both it is neither
+        const char* bound = maximums.empty() ? (over && !check.unknown.empty() ? "at least " : "") : check.unknown.empty() && totals.empty() ? "at most " : "";
+        text = head + bound + cyclesNumber(check.value.value_or(0.0));
         text += over ? " cycles per screen pixel" + overText(*check.value, check.limit) : " of " + limitText(check.limit) + " cycles per screen pixel";
         // the count is of a full resolution frame: too much, never too little
         if (scene.targets.renderScale < 1.0f) text += ", at full resolution (a " + check.tier + " device draws its 3D at " + limitText(scene.targets.renderScale) + " of it)";
-        std::vector<std::string> totals;
-        for (const BudgetShader& shader : check.shaders)
-            if (shader.basis == CostBasis::Total) totals.push_back(scene.subjects[shader.shader].name);
+        if (!maximums.empty()) text += ", with the loops of " + namesText(maximums) + " at the most turns they can take";
         if (!totals.empty()) text += ", with all of the code of " + namesText(totals) + ": malioc cannot bound the longest path";
         return text;
     }
     if (check.shaders.empty()) return head + "no shader is drawn";
     const BudgetShader& worst = check.shaders.front();
     const BudgetSubject& subject = scene.subjects[worst.shader];
-    text = head + (over ? "" : "the costliest is ") + subject.name + (over ? " costs " : ", ") + cyclesNumber(worst.cycles);
+    text = head + (over ? "" : "the costliest is ") + subject.name + (over ? " costs " : ", ") + mostNote(worst) + cyclesNumber(worst.cycles);
     text += over ? " cycles a pixel" + overText(worst.cycles, check.limit) : " of " + limitText(check.limit) + " cycles a pixel";
     return text + basisNote(worst.basis);
 }
@@ -520,7 +528,7 @@ std::vector<BudgetFinding> budgetFindings(const BudgetReport& report) {
         BudgetFinding finding = findingOf(*item.scene, *item.check, Kind::Over);
         finding.shader = subject.name;
         if (!subject.file.empty()) finding.file = subject.file;
-        finding.text = std::string(kShaderCyclesMetric) + " on " + item.check->gpu + ": " + subject.name + " costs " + cyclesNumber(item.shader.cycles) + " cycles a pixel" +
+        finding.text = std::string(kShaderCyclesMetric) + " on " + item.check->gpu + ": " + subject.name + " costs " + mostNote(item.shader) + cyclesNumber(item.shader.cycles) + " cycles a pixel" +
                        overText(item.shader.cycles, item.check->limit) + basisNote(item.shader.basis) + ", drawn by " + subject.users + " in " + namesText(item.scenes);
         findings.push_back(std::move(finding));
     }

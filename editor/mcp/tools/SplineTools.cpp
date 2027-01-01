@@ -461,10 +461,15 @@ bool setComponentValues(Project* project, SceneProject* sp, Entity entity, Compo
         node[it.key()] = McpValues::jsonToYaml(it.value());
     }
     auto clip = std::make_shared<ComponentClip>();
+    clip->project = EntityClipboard::projectKey(project);
     clip->type = type;
     clip->entity = entity;
     clip->sceneId = sp->id;
     clip->value = node;
+    // the values' references to other GameObjects (the Spline's Terrain) hold: each is the one in the scene now
+    for (Entity other : sp->entities) {
+        if (sp->scene->isEntityCreated(other)) clip->externalNames[other] = sp->scene->getEntityName(other);
+    }
     step.add(new ComponentValuesCmd(project, sp->id, {entity}, type, clip));
     return true;
 }
@@ -564,6 +569,15 @@ void buildSplineTool(const CallPtr& call) {
         Json values = McpValues::yamlToJson(componentYaml(ComponentType::SplineComponent, &scene->getComponent<SplineComponent>(entity)));
         Json terrain = values.contains("terrain") && values["terrain"].is_object() ? values["terrain"] : Json::object();
         for (auto it = args["terrain"].begin(); it != args["terrain"].end(); ++it) terrain[it.key()] = it.value();
+        // a named terrain that is not there is an error: without one the bake takes the first under the spline
+        if (has(args["terrain"], "terrain")) {
+            const Entity named = McpRefs::resolveEntity(sp, args["terrain"]["terrain"], error);
+            if (named == NULL_ENTITY || !McpRefs::hasComponent(sp, named, ComponentType::TerrainComponent)) {
+                failCall("terrain.terrain: " + (named == NULL_ENTITY ? error : sp->scene->getEntityName(named) + " has no Terrain"));
+                return;
+            }
+            terrain["terrain"] = named;
+        }
         if (!setComponentValues(project, sp, entity, ComponentType::SplineComponent, Json{{"terrain", terrain}}, step, error)) {
             failCall("terrain: " + error);
             return;

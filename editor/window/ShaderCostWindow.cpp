@@ -263,7 +263,7 @@ void ShaderCostWindow::drawTable(){
     if (!table.begin(flags)) return;
     if (ImGui::TableGetHoveredRow() == 0 && (ImGui::TableGetColumnFlags(COST_SHARE) & ImGuiTableColumnFlags_IsHovered))
         ImGui::SetTooltip("Its pixels times its cycles, as a part of all the shading counted.\n"
-                          "The cycles are the worst case: a shader with a loop that a setting limits, such as volumetric fog, can cost far less.");
+                          "The cycles are the worst case. With \"max\" a loop is counted at its maximum: point at the shader for the turns.");
     if (const ImGuiTableSortSpecs* sort = ImGui::TableGetSortSpecs(); sort && sort->SpecsCount > 0){
         sortColumn = sort->Specs[0].ColumnIndex;
         sortAscending = sort->Specs[0].SortDirection == ImGuiSortDirection_Ascending;
@@ -279,11 +279,11 @@ void ShaderCostWindow::drawTable(){
                 case COST_SHADER: return item->name;
                 case COST_USERS: return item->users;
                 case COST_SCREEN: return counted ? costNumber(item->screen, costPercentFormat(item->screen), 100.0) : "";
-                case COST_CYCLES: return costNumber(item->cycles, "%.2f");
+                case COST_CYCLES: return costNumber(item->cycles, item->atMost ? "%.2f max" : "%.2f");
                 case COST_LIMIT: return item->limitedBy;
                 case COST_FP16: return costNumber(item->fp16, "%.0f%%");
                 case COST_SPILL: return !item->spill ? "unknown" : *item->spill > 0.0 ? costNumber(item->spill, "%.0f bytes") : "none";
-                case COST_SHARE: return counted ? costNumber(item->share, costPercentFormat(item->share), 100.0) : "";
+                case COST_SHARE: return counted ? costNumber(item->share, costPercentFormat(item->share), 100.0) + (item->shareAtMost ? " max" : "") : "";
                 default: return "";
             }
         };
@@ -295,7 +295,8 @@ void ShaderCostWindow::drawTable(){
         ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick);
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) selectUser(*item);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)){
-            if (!item->problem.empty()) ImGui::SetTooltip("%s\n%s", item->name.c_str(), item->problem.c_str());
+            const std::string note = item->problem + (item->problem.empty() || item->bound.empty() ? "" : "\n") + item->bound;
+            if (!note.empty()) ImGui::SetTooltip("%s\n%s", item->name.c_str(), note.c_str());
             else if (cut && !table.anyLeftOut()) ImGui::SetTooltip("%s", item->name.c_str());
         }
         if (ImGui::BeginPopupContextItem("##cost_row")){

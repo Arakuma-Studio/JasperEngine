@@ -434,6 +434,20 @@ async def test_compare_verdicts(ed: Editor):
     ed.check_in("nothing_like_it", broken["reasons"][0]["message"], "the compiler's words")
     await ed.call("restore_shader", snapshot=kept["snapshot"])
 
+    # a loop the scene ends is counted at its maximum: a lower one is no gain
+    loop = MANIFEST + ("void main() {\n    float sum = 0.0;\n    for (int i = 0; i < 8; i++) {\n        if (float(i) >= customParams.speed) break;\n"
+                       "        sum += 0.1;\n    }\n    g_finalColor = finalizeColor(vec4(vec3(sum), 1.0));\n}\n")
+    await ed.call("write_file", path="shaders/Turns.vert", content=VERT, timeout=300)
+    await written(ed, "Turns", loop)
+    counted = await ed.call_raw("analyze_shader", {"shader": "shaders/Turns"})
+    ed.check(": at most " in counted.text, f"said where the cycles are: {counted.text}")
+    turns = counted.value["shaders"][0]
+    ed.check_in("counted at 8 turns", {f["code"]: f["message"] for f in turns["findings"]}.get("counted_at_maximum", ""), "its finding")
+    await written(ed, "Turns", loop.replace("i < 8", "i < 1"))
+    lower = await compare(ed, shader="shaders/Turns", compare_to=turns["snapshot"], view="none")
+    ed.check_eq((lower["verdict"], why(lower)), ("review", {"loop_maximum_changed", "not_looked_at"}), f"8 turns, then 1: {lower}")
+    ed.check(lower["costs"][0]["cycles_comparable"] is False and "old maximum back" in lower["next"], f"and the way out: {lower}")
+
     await ed.check_error("analyze_shader", {"shader": "mesh:Ult", "compare_to": "engine"}, contains="fork_shader")
     await ed.check_error("analyze_shader", {"shader": "shaders/Wave", "compare_to": "s000000000000"}, contains="no snapshot")
     await ed.check_error("analyze_shader", {"shader": "shaders/Wave", "compare_to": "engine"}, contains="no engine shader is close enough")

@@ -7,6 +7,7 @@
 
 #include "render/shadow/ShadowSlotPlanner.h"
 #include "render/shadow/ShadowTiers.h"
+#include "../support/AllocationCounter.h"
 
 #include <gtest/gtest.h>
 
@@ -247,6 +248,34 @@ TEST(ShadowSlotPlanner, ASmallTextureLimitIsNotShortOfMemory){
     EXPECT_GT(fit.neededBytes, limits.memoryBytes);
     EXPECT_LE(plan.memoryBytes, limits.memoryBytes);
     EXPECT_EQ(fit.dropped, std::vector<uint32_t>{7});
+}
+
+TEST(ShadowSlotPlanner, NoLightsPlanOnce){
+    ShadowSlotPlanner planner;
+    ShadowSlotPlanner::Limits limits;
+    const std::vector<ShadowLightRequest> none;
+    const std::vector<ShadowLightRequest> sun = {shadowSlotPlannerLight(1, ShadowLightKind::DIRECTIONAL, 1.0f, 1024)};
+
+    EXPECT_EQ(planner.plan(none, limits, 1).projective.rects.size(), (size_t)limits.projectiveSlots);
+    {
+        testsupport::ThreadAllocationCount allocations;
+        for (uint64_t frame = 2; frame < 62; frame++) planner.plan(none, limits, frame);
+        if (testsupport::countsAllocations()){
+            EXPECT_EQ(allocations.count(), 0u);
+        }
+    }
+
+    // a light that comes gets its slots, and gives them back when it goes
+    EXPECT_GE(planner.plan(sun, limits, 62).lights[0].firstSlot, 0);
+    EXPECT_GT(planner.getPlan().memoryBytes, 0u);
+    EXPECT_TRUE(planner.plan(none, limits, 63).lights.empty());
+    EXPECT_EQ(planner.getPlan().memoryBytes, 0u);
+
+    // other slot counts plan again
+    limits.projectiveSlots = 4;
+    limits.pointSlots = 6;
+    EXPECT_EQ(planner.plan(none, limits, 64).projective.rects.size(), 4u);
+    EXPECT_EQ(planner.getPlan().point.rects.size(), 6u);
 }
 
 TEST(ShadowTiers, APlatformsShadowMemoryReplacesItsTiers){
