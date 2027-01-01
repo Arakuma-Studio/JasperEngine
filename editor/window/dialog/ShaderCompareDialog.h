@@ -25,8 +25,9 @@ namespace jasperengine::editor {
 
     class ShaderCompareDialog {
     public:
-        // `variants`: of one project shader, as the scene of `sceneId` draws it; the first ones are compared
-        void open(Project* project, const std::string& shader, std::vector<ShaderKey> variants, uint32_t sceneId);
+        // `variants`: of one project shader, as the scene of `sceneId` draws it; the first ones are compared.
+        // `directionalLights`: every light of that scene is directional
+        void open(Project* project, const std::string& shader, std::vector<ShaderKey> variants, uint32_t sceneId, bool directionalLights = false);
         // Every frame, open or not: a closed dialog's pictures go a frame after they were last drawn
         void show();
         // Cancels what it compares
@@ -56,6 +57,7 @@ namespace jasperengine::editor {
         std::string shader;
         std::vector<ShaderKey> variants;
         uint32_t sceneId = 0;
+        bool directionalLights = false;
         std::vector<shadercost::CompareChoice> choices;
         int choice = 0;
         int tolerance = 0;

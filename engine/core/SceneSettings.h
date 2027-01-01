@@ -393,7 +393,7 @@ namespace jasperengine{
         float halationRadius = 0.5f;
         Vector3 halationTint = Vector3(1.0f, 0.25f, 0.08f);
 
-        // resolution of the 3D scene, 0.5..1 of the output, upscaled by the uber pass (UI the main
+        // resolution of the 3D scene, 0.1..1 of the output, upscaled by the uber pass (UI the main
         // camera draws is part of its image and scales too; a layer scene's HUD stays at the
         // output's resolution)
         float renderScale = 1.0f;
@@ -407,7 +407,7 @@ namespace jasperengine{
         // rate (0: the display's refresh rate, else 60). Off with fixed resolution; the scale
         // it applies is never written back here
         bool dynamicResolutionEnabled = false;
-        float dynamicResolutionMinScale = 0.6f;     // 0.5..1
+        float dynamicResolutionMinScale = 0.6f;     // 0.1..1
         int dynamicResolutionTargetFps = 0;         // 0..240
 
         // Palette Quantize (S43 R19-R21): the frame forced onto a palette in the uber pass, after

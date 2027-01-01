@@ -1181,6 +1181,7 @@ subfolder). Use it for shared helper modules.
 | `Device.tierForced` | ro | the tier is the project's Forced Tier (`quality.forced_tier.<family>`), not the detected one |
 | `Device.thermalState` | ro | `ThermalState.Nominal`, `Fair`, `Serious`, `Critical` (Windows, Linux and the web: Nominal) |
 | `Device.setTier(tier)`, `Device.resetTier()` | fn | a graphics menu's tier for the rest of the run, and back |
+| `Device.setFixedResolution(width, height)`, `Device.resetFixedResolution()` | fn | a graphics menu's resolution for the rest of the run (width 0: the view's aspect; height 0: the view's own resolution), and back to the project's; a scene's own Fixed Resolution stays |
 | `Device.onThermalStateChanged` | event | `function(state)` |
 | `Device.onLowMemory` | event | a low-memory warning was handled (caches cleared, streamed textures a mip lower) |
 | `Device.gpuQuirks`, `Device.gpuDriver` | ro | the names of the GPU quirks in effect (driver workarounds; no setter), and the driver's version |

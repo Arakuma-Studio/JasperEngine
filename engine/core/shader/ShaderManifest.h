@@ -567,7 +567,8 @@ namespace jasperengine{
         // draw as one shader, whose files stay what every list, export and check reads. Inside a
         // DrawnScope get() gives the manifest of these sources; null takes them back
         static void setDrawnFork(const std::string& base, SourceReader reader);
-        // Around code that draws, on its thread (Scene: each system's work)
+        // Around code that draws, on its thread (Scene: each system's work). Counted per thread: a
+        // job that code starts and that asks for the manifest itself gets the files'
         class JASPERENGINE_API DrawnScope{
         public:
             DrawnScope();

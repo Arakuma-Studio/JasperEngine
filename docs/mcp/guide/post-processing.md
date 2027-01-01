@@ -79,7 +79,7 @@ tier, `name_ja` and `tags`. They ship as files in `editor/resources/vfx/looks/`.
 ## Mobile advice
 
 - Prefer T0: tone mapping, grading, monochrome, vignette and dither cost no pass at all.
-- Lower `render_scale` (0.5-1) before anything else on high-density screens: the 3D scene
+- Lower `render_scale` (0.1-1) before anything else on high-density screens: the 3D scene
   shades `render_scale^2` of the pixels and the uber pass upscales it; add `sharpen` if it
   looks soft. A HUD in a layer scene stays at full resolution.
 - One T1 effect turns the uber pass on; more T1 effects then cost only their few taps.
@@ -275,8 +275,8 @@ Unity's layout, or a `.cube`: see Colour LUTs below).
   than the sharp range blurs too). A sharp object leaves no halo on a blurred background; a near
   blur stays inside the near object's outline. Screen Space - Overlay documents and layer scenes
   stay sharp; UI the camera draws is blurred with the scene.
-- Resolution: `render_scale` (0.5-1), `dynamic_resolution_enabled`,
-  `dynamic_resolution_min_scale` (0.5-1), `dynamic_resolution_target_fps` (0: 60).
+- Resolution: `render_scale` (0.1-1), `dynamic_resolution_enabled`,
+  `dynamic_resolution_min_scale` (0.1-1), `dynamic_resolution_target_fps` (0: 60).
 
 ## Colour LUTs (.cube)
 
@@ -329,7 +329,7 @@ between min^2 and max^2 of native.
 `get_post_processing_status` gives `dynamic_resolution {enabled, running, idle (why it does not run), scale, source (gpu |
 frame), smoothed_ms, target_ms, saturated_low, ineffective, accepted_changes, probe_seconds}` and
 `render_scale_applied`. `set_post_processing_debug` (editor only, not saved) pins
-`time_seconds` (the time grain, VHS and film damage animate with), `force_render_scale` (0.5-1,
+`time_seconds` (the time grain, VHS and film damage animate with), `force_render_scale` (0.1-1,
 in Play) and `fake_gpu_ms` (a GPU time the controller reads): a number pins, `null` releases;
 Stop (or Pause) releases the scale and the GPU time.
 

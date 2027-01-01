@@ -1902,6 +1902,24 @@ void editor::ShaderVariantCollector::addDirectionalOnlyTwins(std::set<ShaderKey>
     keys.insert(twins.begin(), twins.end());
 }
 
+void editor::ShaderVariantCollector::addLowerTierTwins(std::set<ShaderKey>& keys){
+    // tiles and contact shadows go together, both by the lighting tier (reachableEnvironments)
+    uint64_t lighting = ShaderPool::getLightingProperty(ShaderPool::LightingFeature::CONTACT_SHADOWS);
+    if (LightingTiers::getLightMode() == LightMode::AUTOMATIC)
+        lighting |= ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS);
+    const uint64_t ssao = shaderPropertyBit(21);
+    for (uint64_t dropped : {ShaderPool::getShadowsHQProperty(), lighting, ssao}){
+        std::vector<ShaderKey> twins;
+        for (const ShaderKey& key : keys){
+            if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (key.properties & dropped)){
+                twins.push_back(key);
+                twins.back().properties &= ~dropped;
+            }
+        }
+        keys.insert(twins.begin(), twins.end());
+    }
+}
+
 size_t editor::ShaderVariantCollector::takeModelsAwaitingImport(std::vector<std::string>* notImported){
     ImportWaits& waits = importWaits();
     std::lock_guard<std::mutex> lock(waits.mutex);

@@ -169,7 +169,7 @@ void VideoPlayerSystem::draw(){
 namespace {
 
     // what a component plays: a URL or a path as the factory takes it ("" for none)
-    std::string sourcePathOf(const VideoPlayerComponent& player){
+    const std::string& sourcePathOf(const VideoPlayerComponent& player){
         return player.source == VideoPlayerSource::URL ? player.url : player.clip;
     }
 
@@ -639,7 +639,8 @@ namespace {
         const bool wanted = player.renderMode == VideoRenderMode::MATERIAL_OVERRIDE && player.output && player.output->hasPicture();
         const Entity targetEntity = player.targetMaterialRenderer == NULL_ENTITY ? entity : player.targetMaterialRenderer;
         // an empty property (old scenes too) is the base map; the slots keep the resolved name
-        const std::string property = player.targetMaterialProperty.empty() ? std::string("baseColorTexture") : player.targetMaterialProperty;
+        static const std::string baseMap = "baseColorTexture";
+        const std::string& property = player.targetMaterialProperty.empty() ? baseMap : player.targetMaterialProperty;
         Framebuffer* framebuffer = wanted ? player.output->getFramebuffer() : nullptr;
         // already applied to this target, property and submesh: only a slot something else wrote
         // (an Inspector edit or its undo in Play) takes the video again, and that texture is what
