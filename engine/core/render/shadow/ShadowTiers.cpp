@@ -3,6 +3,7 @@
 
 #include "ShadowTiers.h"
 
+#include "device/EqualDefaults.h"
 #include "device/PlatformDefaults.h"
 
 #include <algorithm>

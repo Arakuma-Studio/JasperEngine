@@ -380,13 +380,13 @@ namespace jasperengine::editor{
         void setPhysics3DEnabled(bool enabled);
         bool isPhysics3DEnabled() const;
 
-        // Project Settings > Graphics > Mobile PBR Tier: the extended lobes the Android, iOS and
-        // HTML5 exports draw (Reduced: no iridescence, anisotropy direction maps or clear coat
-        // normal maps, MaterialPbr). Desktop exports and the editor draw them all.
-        // Quality > Platform Defaults: what the settings nobody set are worth. Only the choice: a change
+        // Project Settings > Quality > Platform Defaults: what the settings nobody set are worth. Only the choice: a change
         // that moves their values too is PlatformDefaultsCmd's (project/PlatformDefaultValues.h)
         void setPlatformDefaults(PlatformDefaultsMode mode);
         PlatformDefaultsMode getPlatformDefaults() const;
+        // Project Settings > Graphics > Mobile PBR Tier: the extended lobes the Android, iOS and
+        // HTML5 exports draw (Reduced: no iridescence, anisotropy direction maps or clear coat
+        // normal maps, MaterialPbr). Desktop exports and the editor draw them all.
         void setMobilePbrTier(PbrTier tier);
         PbrTier getMobilePbrTier() const;
 

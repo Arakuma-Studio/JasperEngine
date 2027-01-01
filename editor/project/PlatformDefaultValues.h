@@ -5,11 +5,18 @@
 
 // The project settings whose default depends on Platform Defaults (engine/core/device/PlatformDefaults.h),
 // as one value: what a project has, what it has once the choice changes, and what its undo brings back.
+// Its functions are in device/DeviceDifferences.cpp, which reads the same settings.
 
 #include "device/PlatformDefaults.h"
+#include "render/AtmosphereQuality.h"
+#include "render/FoliageQuality.h"
+#include "render/shadow/ShadowTiers.h"
+#include "texture/MaterialPbr.h"
 #include "titleart/TitleArtSettings.h"
 
 #include <array>
+
+namespace jasperengine::terraincore { enum class TerrainQuality : int; }   // terrain/TerrainQuality.h
 
 namespace jasperengine::editor {
 
@@ -21,7 +28,7 @@ namespace jasperengine::editor {
         std::array<AtmosphereQuality, 3> atmosphereQuality{};
         std::array<FoliageQuality, 3> foliageQuality{};
         bool foliageDeclared = false;
-        std::array<terraincore::TerrainQuality, terraincore::TerrainQualitySettings::PLATFORM_COUNT> terrainQuality{};
+        std::array<terraincore::TerrainQuality, ShadowTiers::PLATFORM_COUNT> terrainQuality{};
         bool terrainWritten = false;
         PbrTier mobilePbrTier = PbrTier::REDUCED;
         TitleArtPlatformTiers realtime3DQuality;

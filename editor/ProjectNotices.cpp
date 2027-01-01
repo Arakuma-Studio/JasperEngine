@@ -8,7 +8,6 @@
 #include "Workspace.h"
 #include "command/CommandHistory.h"
 #include "command/type/DeviceSettingsCmd.h"
-#include "command/type/PlatformDefaultsCmd.h"
 #include "component/CharacterController2DComponent.h"
 #include "component/CharacterControllerComponent.h"
 #include "device/DeviceSettings.h"

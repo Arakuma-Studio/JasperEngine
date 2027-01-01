@@ -1043,7 +1043,6 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/project/ProjectPrefabOverrides.cpp
     ${EDITOR_DIR}/project/ProjectPrefabOverrideModel.cpp
     ${EDITOR_DIR}/project/ProjectPrefabPaths.cpp
-    ${EDITOR_DIR}/project/PlatformDefaultValues.cpp
     ${EDITOR_DIR}/project/ProjectAccessors.cpp
     ${EDITOR_DIR}/project/ProjectAssets.cpp
     ${EDITOR_DIR}/project/SceneFileIdentity.cpp
@@ -1945,7 +1944,6 @@ set(JASPERENGINE_EDITOR_SOURCES
     # S48 Screen Transitions
     ${EDITOR_DIR}/command/type/TransitionSettingsCmd.cpp
     ${EDITOR_DIR}/command/type/DeviceSettingsCmd.cpp
-    ${EDITOR_DIR}/command/type/PlatformDefaultsCmd.cpp
     ${EDITOR_DIR}/command/type/DeleteFileCmd.cpp
     ${EDITOR_DIR}/command/type/SetMainCameraCmd.cpp
     ${EDITOR_DIR}/command/type/CreateMaterialFileCmd.cpp

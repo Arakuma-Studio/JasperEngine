@@ -6,6 +6,7 @@
 #include "jobs/JobSystem.h"
 #include "Engine.h"
 #include "device/Device.h"
+#include "device/EqualDefaults.h"
 #include "device/PlatformDefaults.h"
 #include "device/QualityResolver.h"
 

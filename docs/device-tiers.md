@@ -243,7 +243,7 @@ one kind of device draws, on every platform alike.
 **Memory is not in the table.** The limits for textures, voxels and resident ground stay per platform, because
 a phone does not have the memory. Device Preview lists them, and the export says which scene goes over.
 
-The table is `equaldefaults` in `engine/core/device/PlatformDefaults.h`.
+The table is `equaldefaults` in `engine/core/device/EqualDefaults.h`.
 
 ## The order a value is decided in
 

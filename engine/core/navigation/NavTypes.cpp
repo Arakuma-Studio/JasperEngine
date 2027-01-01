@@ -7,6 +7,7 @@
 #include "Engine.h"
 #include "Log.h"
 #include "device/Device.h"
+#include "device/EqualDefaults.h"
 #include "device/PlatformDefaults.h"
 
 #include <algorithm>

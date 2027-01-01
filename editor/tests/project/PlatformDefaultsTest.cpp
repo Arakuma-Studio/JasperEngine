@@ -13,7 +13,7 @@
 #include "Stream.h"
 #include "Workspace.h"
 #include "command/CommandHistory.h"
-#include "command/type/PlatformDefaultsCmd.h"
+#include "command/type/DeviceSettingsCmd.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "device/Device.h"
 #include "device/DeviceDifferences.h"

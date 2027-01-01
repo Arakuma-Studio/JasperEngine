@@ -41,7 +41,6 @@
 #include "pixelart/PaletteRampTexture.h"
 #include "pixelart/PixelColor.h"
 #include "command/type/DeviceSettingsCmd.h"
-#include "command/type/PlatformDefaultsCmd.h"
 #include "command/type/ApplePrivacySettingsCmd.h"
 #include "command/UndoOrigin.h"
 #include "DebugSettings.h"

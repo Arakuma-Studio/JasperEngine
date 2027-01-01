@@ -7,11 +7,11 @@
 #include "Backend.h"
 #include "Project.h"
 #include "Theme.h"
-#include "command/type/PlatformDefaultsCmd.h"
+#include "command/type/DeviceSettingsCmd.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "device/Device.h"
+#include "device/PlatformDefaults.h"
 #include "external/IconsFontAwesome6.h"
-#include "project/ProjectSettings.h"
 #include "settings/SettingsRegistry.h"
 #include "util/Responsive.h"
 #include "util/TextFit.h"
@@ -98,7 +98,7 @@ void DevicePreviewWindow::drawToolbar(const DeviceTarget& target) {
     ImGui::Checkbox("Show All", &showAll);
     if (UIProbe::enabled()) UIProbe::item("devicePreview.showAll");
     ImGui::SetItemTooltip("List what is the same on both too");
-    if (project->settings().getPlatformDefaults() == PlatformDefaultsMode::PER_PLATFORM) {
+    if (!PlatformDefaults::isEqual()) {
         flow.nextButton("Equalize");
         if (ImGui::Button("Equalize")) {
             auto* command = new PlatformDefaultsCmd(project, PlatformDefaultsMode::EQUAL);
@@ -163,7 +163,7 @@ void DevicePreviewWindow::drawRows(const std::vector<DeviceDifference>& rows, co
             ImGui::SetItemTooltip("Open %s", setting ? SettingsRegistry::get().location(*setting).c_str() : row.setting.c_str());
         } else {
             ImGui::TextDisabled(ICON_FA_LOCK);
-            ImGui::SetItemTooltip("%s", project->settings().getPlatformDefaults() == PlatformDefaultsMode::EQUAL
+            ImGui::SetItemTooltip("%s", PlatformDefaults::isEqual()
                                             ? "No project setting changes this" : "No setting of its own: Equalize above makes the ones that change the game or its look equal");
         }
         const std::vector<std::pair<std::string, mcp::Json>> equal = equalizeDeviceDifference(*project, row, target);

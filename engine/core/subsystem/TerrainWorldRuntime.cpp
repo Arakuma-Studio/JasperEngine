@@ -7,6 +7,7 @@
 #include "Scene.h"
 #include "component/Transform.h"
 #include "device/Device.h"
+#include "device/EqualDefaults.h"
 #include "device/PlatformDefaults.h"
 #include "io/AssetIOService.h"
 #include "io/FileData.h"
