@@ -138,8 +138,8 @@ platform's default; a value the scene or the project chose itself always wins:
 
 | Row | Cell | Decides | Empty |
 |---|---|---|---|
-| Lighting Quality | Low, Medium, High | what Light Mode Automatic draws (Low per object, Medium and High in screen tiles, High in finer ones) and the filter of baked shadows (one sample on Low) | High on desktop, Medium on the web, Low on Android and iOS |
-| Contact Shadows | Off, Half, Full | the resolution of the lights' [contact shadows](rendering/lighting.md#contact-shadows) | Full on desktop, Half on the web, Off on Android and iOS |
+| Lighting Quality | Low, Medium, High | what Light Mode Automatic draws (Low per object, Medium and High in screen tiles, High in finer ones) and the filter of baked shadows (one sample on Low) | the Platform Default: with Per Platform High on desktop, Medium on the web, Low on Android and iOS; with Equal Medium |
+| Contact Shadows | Off, Half, Full | the resolution of the lights' [contact shadows](rendering/lighting.md#contact-shadows) | the same: Full, Half, Off; with Equal Half |
 | Visual Effects | Baked, Live | effects whose Render Mode is Auto; Baked needs a current bake | Live |
 | Title Art Quality | Low, Medium, High | titles whose Quality is Auto | the project's Realtime 3D Quality of the platform |
 
@@ -303,7 +303,8 @@ values that were still the default.
 | Carve Tiles Per Tick, Auto | 4 / 2 / 2 / 2 | 2 |
 
 (The editor of an earlier version wrote High, Low, Low foliage and High to Low terrain tiers into each new
-project. Equalize moves those too.)
+project. Equalize moves those too, and empties the Lighting Quality, Contact Shadows and Title Art Quality
+cells an upgrade wrote, unless you changed them.)
 
 Equal asks more of a phone than Per Platform did: three shadow cascades instead of two, the general
 shadow variants instead of the Low tier's own ([shadows](rendering/shadows.md)), the variants of Lit
@@ -323,7 +324,9 @@ The table is `equaldefaults` in `engine/core/device/EqualDefaults.h`.
 3. The Thermal Response lowers it further while the device is hot.
 4. A memory warning lowers Texture Quality further, for the rest of the run.
 
-So a tier never raises a value, and Equal does not undo a tier.
+So a tier never raises a value you set, and Equal does not undo a tier you filled in. The four automatic rows
+(Lighting Quality, Contact Shadows, Visual Effects, Title Art Quality) take the place of the Platform Default in
+step 1, so their cell can be the higher one.
 
 ## Thermal response
 

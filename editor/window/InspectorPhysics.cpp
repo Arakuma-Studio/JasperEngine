@@ -123,7 +123,6 @@
 #include "script/ScriptMessages.h"
 #include "component/SimulationCullingComponent.h"
 #include "device/DeviceDifferences.h"
-#include "project/ProjectSettings.h"
 #include "object/SimulationCulling.h"
 
 using namespace jasperengine;
@@ -1946,7 +1945,7 @@ void editor::InspectorWindow::drawSimulationCullingComponent(ComponentType cpTyp
         return;
     }
     // a device tier of the project may shorten the distance above
-    if (const std::string tiers = simulationDistancePerTier(project->settings().getDeviceSettings(), culling->simulationDistance); !tiers.empty()){
+    if (const std::string tiers = simulationDistancePerTier(*project, culling->simulationDistance); !tiers.empty()){
         textfit::wrappedDisabled(("Simulation Distance by Device Tier\n" + tiers).c_str());
         ImGui::SetItemTooltip("Project Settings > Quality > Device Tiers > Simulation Distance multiplies the distances of every Simulation Culling");
     }

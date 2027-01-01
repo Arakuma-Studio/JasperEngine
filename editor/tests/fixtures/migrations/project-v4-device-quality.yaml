@@ -1,0 +1,13 @@
+formatVersion: 4
+name: DeviceQualityV4
+canvasWidth: 1280
+canvasHeight: 720
+scalingMode: fitwidth
+titleArt:
+  realtime3DQuality:
+    android: medium
+device:
+  tiers:
+    mobile:
+      high:
+        render_scale: 0.9

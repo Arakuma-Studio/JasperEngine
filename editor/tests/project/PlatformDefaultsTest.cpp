@@ -11,12 +11,14 @@
 #include "Engine.h"
 #include "Project.h"
 #include "Stream.h"
+#include "StreamMigrations.h"
 #include "Workspace.h"
 #include "command/CommandHistory.h"
 #include "command/type/DeviceSettingsCmd.h"
 #include "command/type/ProjectSettingsValuesCmd.h"
 #include "device/Device.h"
 #include "device/DeviceDifferences.h"
+#include "device/DeviceSettings.h"
 #include "player/PlayerConfig.h"
 #include "project/PlatformDefaultValues.h"
 #include "project/ProjectSettings.h"
@@ -25,6 +27,7 @@
 #include "support/EditorTestSupport.h"
 
 #include <filesystem>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -143,6 +146,36 @@ TEST_F(PlatformDefaultsProject, EqualizeIsOneStepAndLeavesWhatWasSet) {
     PlatformDefaultValues after = before;
     after.shadowTiers[(size_t)Target::iOS] = ShadowTier::HIGH;
     EXPECT_TRUE(values() == after);
+}
+
+// The Device Tiers cells a migration wrote are no choice of the developer's
+TEST_F(PlatformDefaultsProject, EqualizeClearsTheTierCellsAMigrationWrote) {
+    YAML::Node old = YAML::LoadFile(fixture("migrations/project-v4-device-quality.yaml").string());
+    StreamMigrations::migrate(DocumentKind::Project, old);
+    Stream::decodeProject(&project, old, Workspace());
+    const auto cell = [&](DevicePlatformGroup group, DeviceTier tier, DeviceOverride field) { return project.settings().getDeviceSettings().tier(group, tier).get(field); };
+    const auto phone = DevicePlatformGroup::Mobile;
+    ASSERT_EQ(cell(phone, DeviceTier::High, DeviceOverride::LightingQuality), std::optional<float>(2.0f));
+    ASSERT_EQ(cell(phone, DeviceTier::High, DeviceOverride::TitleArtQuality), std::optional<float>(2.0f));
+    // one the developer changed, and one added
+    DeviceSettings own = project.settings().getDeviceSettings();
+    own.tier(phone, DeviceTier::Ultra).set(DeviceOverride::ContactShadows, 1.0f);
+    own.tier(phone, DeviceTier::Low).set(DeviceOverride::LightingQuality, 1.0f);
+    project.settings().setDeviceSettings(own);
+
+    choose(PlatformDefaultsMode::EQUAL);
+    DeviceSettings expected;
+    expected.tier(phone, DeviceTier::High).set(DeviceOverride::RenderScale, 0.9f);
+    expected.tier(phone, DeviceTier::Ultra).set(DeviceOverride::ContactShadows, 1.0f);
+    expected.tier(phone, DeviceTier::Low).set(DeviceOverride::LightingQuality, 1.0f);
+    for (int group = 0; group < DEVICE_PLATFORM_GROUP_COUNT; group++) {
+        for (int tier = 0; tier < DEVICE_TIER_COUNT; tier++) {
+            EXPECT_EQ(project.settings().getDeviceSettings().tier((DevicePlatformGroup)group, (DeviceTier)tier), expected.tier((DevicePlatformGroup)group, (DeviceTier)tier))
+                << DeviceNames::group((DevicePlatformGroup)group) << " " << DeviceNames::tier((DeviceTier)tier);
+        }
+    }
+    EXPECT_TRUE(project.getProjectCommandHistory()->undo());
+    EXPECT_TRUE(project.settings().getDeviceSettings() == own) << "one step";
 }
 
 TEST_F(PlatformDefaultsProject, ARowIsEqualizedByItself) {

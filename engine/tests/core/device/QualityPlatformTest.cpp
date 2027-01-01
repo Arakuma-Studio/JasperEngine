@@ -162,6 +162,26 @@ TEST_F(QualityPlatform, ASimulatedPlatformResolvesToItsOwnValues){
     }
 }
 
+// ... on every tier too: an empty cell is that one value, a cell of the developer's wins
+TEST_F(QualityPlatform, EqualDefaultsAreTheSameOnEveryTier){
+    PlatformDefaults::setMode(PlatformDefaultsMode::EQUAL);
+    for (int p = 0; p < PLATFORMS; p++){
+        for (DeviceTier tier : {DeviceTier::Low, DeviceTier::High}){
+            simulate((Platform)p);
+            Device::setTier(tier);
+            EXPECT_EQ(LightingTiers::getTier(), LightingTier::MEDIUM) << DeviceNames::platform((Platform)p) << " " << DeviceNames::tier(tier);
+            EXPECT_EQ(LightingTiers::contactShadowDivisor(), 2) << DeviceNames::platform((Platform)p) << " " << DeviceNames::tier(tier);
+        }
+        Device::resetSession();
+    }
+    DeviceSettings settings;
+    settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).set(DeviceOverride::LightingQuality, 0.0f);
+    QualityResolver::setSettings(settings);
+    simulate(Platform::Android);
+    Device::setTier(DeviceTier::Low);
+    EXPECT_EQ(LightingTiers::getTier(), LightingTier::LOW);
+}
+
 // Platform Defaults Equal: what no setting decides has one value on every platform, one a phone can
 // carry; what is memory keeps the platform's
 TEST_F(QualityPlatform, EqualDefaultsAreTheSameOnEveryPlatform){

@@ -606,15 +606,20 @@ TEST(StreamMigrations, ProjectV4ToV5LowersNoDevice){
         {"macos", 0, DevicePlatformGroup::Desktop, 2, 2}, {"ios", 1, DevicePlatformGroup::Mobile, 0, 1},
         {"web", 2, DevicePlatformGroup::Web, 1, 0},       {"android", 3, DevicePlatformGroup::Mobile, 0, 0},
         {"linux", 4, DevicePlatformGroup::Desktop, 2, 2}, {"windows", 5, DevicePlatformGroup::Desktop, 2, 2}};
-    const struct { const char* yaml; std::map<std::string, int> title; } projects[] = {
+    const std::string saved = YAML::Dump(YAML::LoadFile(jasperengine::editor::test::fixture("migrations/project-v4-device-quality.yaml").string()));
+    const struct { std::string yaml; std::map<std::string, int> title; } projects[] = {
         {"{formatVersion: 4, name: Default}", {}},
         {"{formatVersion: 4, name: Own, device: {tiers: {mobile: {high: {render_scale: 0.9}}}}, "
          "titleArt: {realtime3DQuality: {android: high, linux: low, web: medium}}}", {{"android", 2}, {"linux", 0}, {"web", 1}}},
+        {saved, {{"android", 1}}},
     };
     for (const auto& project : projects){
         YAML::Node root = YAML::Load(project.yaml);
         SCOPED_TRACE(root["name"].as<std::string>());
-        StreamMigrations::migrate(DocumentKind::Project, root);
+        const MigrationResult result = StreamMigrations::migrate(DocumentKind::Project, root);
+        EXPECT_EQ(result.versionRead, 4);
+        ASSERT_EQ(result.log.lines.size(), 1u);
+        EXPECT_NE(result.log.lines[0].find("Device Tiers now holds"), std::string::npos) << result.log.lines[0];
         DeviceSettings settings;
         std::string error;
         ASSERT_TRUE(DeviceSettings::fromJson(mcp::McpValues::yamlToJson(root["device"]).dump(), settings, error)) << error;
