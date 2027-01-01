@@ -33,7 +33,9 @@ namespace jasperengine::editor {
     // CubeFace: a face of a six-file cube (Skybox, Reflection Probe): IBL reads its pixels on the CPU
     // FileValues: a shader's `@texture ... linear` slot reads a float image as the file's values, beside
     // its LinearData (the engine's own linear slots read the display-encoded ones, as they always did)
-    enum class TextureSlot : uint8_t { Color, Normal, Occlusion, LinearData, Sprite, UI, CpuReadable, Cube, SourceFile, Lookup, CubeFace, FileValues };
+    // Bordered: the image spans what draws it once and ends at its border (a terrain's height, hole, blend and
+    // density maps), beside its other slots
+    enum class TextureSlot : uint8_t { Color, Normal, Occlusion, LinearData, Sprite, UI, CpuReadable, Cube, SourceFile, Lookup, CubeFace, FileValues, Bordered };
 
     // one reference, classified
     struct TextureReferenceUse {
@@ -58,6 +60,10 @@ namespace jasperengine::editor {
         // IBL reads (a one-file cube's cook has its own)
         bool cpuCopy = false;
         std::string cpuCopyReason;
+        // a reference shows it ending at its border: its resize and mips never read the opposite one. Decided
+        // at each cook, never stored. One used as a tiling image too is cooked this way as well: a tile's soft
+        // edge shows less than a wall along a terrain
+        bool clampEdges = false;
         // a reference reads the source file itself (terrain layers, HTML UI images, a glTF's
         // external images): exports ship the source
         bool readsSource = false;

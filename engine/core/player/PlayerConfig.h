@@ -87,6 +87,8 @@ namespace jasperengine::player {
         // The id its saves carry on desktops, so that a Compile build of the game knows them (its per-user folder
         // has that name, Exporter::desktopDataIdentifier); "" in a game.json of an older editor
         std::string userDataId;
+        // Player > Saved Data > Save Location on desktops: "user"; "" not chosen
+        std::string saveLocation;
 
         // canvas
         unsigned int canvasWidth = 1000;
@@ -107,6 +109,7 @@ namespace jasperengine::player {
         float loadingDelay = 0.0f;
         float loadingTimeout = 5.0f;
         bool asyncLoading = false;
+        bool shaderLoadingBar = true;      // written only when off
 
         ThreadingSettings threading;
         uint32_t particleWorldBudget = 0;   // 0: the platform's default

@@ -329,6 +329,7 @@ bool TextureCooker::plan(TextureCookCache& cache, const TextureCookRequest& requ
     out.resolved.cpuReason = request.cpuReadable ? request.cpuReason : (out.resolved.readable ? "Read/Write" : "");
     // (a cube's cook carries its copy whatever the references say)
     out.resolved.cpuCopy = request.cpuCopy && out.resolved.shape != TextureShape::Cube;
+    out.resolved.clampEdges = request.clampEdges;
     const bool cube = out.resolved.shape == TextureShape::Cube;
     // a step of a 2D source: its output's analysis is what gets selected for (S46 R33)
     const bool step = !request.step.key.empty() && !cube;

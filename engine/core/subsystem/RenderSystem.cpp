@@ -4211,14 +4211,27 @@ bool RenderSystem::isBuiltinLit(const std::string& shader){
     return shader.empty() || ShaderReference::getBase(shader) == ShaderReference::BUILTIN_LIT;
 }
 
+namespace {
+
+    // a feature of the built-in Lit ("builtin:lit#..." too) that a fork of it without a manifest takes
+    // by a define of its .frag
+    bool litTakes(const std::string& shader, bool ShaderManifest::* forkDefines){
+        if (RenderSystem::isBuiltinLit(shader))
+            return true;
+        if (ShaderReference::isLibrary(shader))
+            return false;
+        const std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get(shader);
+        return manifest && !manifest->present && (*manifest).*forkDefines;
+    }
+
+}
+
 bool RenderSystem::supportsStochasticTiling(const std::string& shader){
-    // the built-in Lit, its S11 lobe/quality variants ("builtin:lit#...") too
-    if (isBuiltinLit(shader))
-        return true;
-    if (ShaderReference::isLibrary(shader))
-        return false;
-    const std::shared_ptr<const ShaderManifest> manifest = ShaderManifests::get(shader);
-    return manifest && !manifest->present && manifest->litStochasticParams;
+    return litTakes(shader, &ShaderManifest::litStochasticParams);
+}
+
+bool RenderSystem::supportsDirectionalOnly(const std::string& shader){
+    return litTakes(shader, &ShaderManifest::litDirectionalVariant);
 }
 
 bool RenderSystem::checkPBRTextures(const MeshShaderEnvironment& environment, const SubmeshShaderInputs& inputs){
@@ -4543,7 +4556,7 @@ SubmeshShaderInputs RenderSystem::getExtraPassShaderInputs(const SubmeshShaderIn
     SubmeshShaderInputs inputs = submeshInputs;
     inputs.manifest = findManifest(pass.shader);
     inputs.stochasticShader = supportsStochasticTiling(pass.shader);
-    inputs.builtinLit = isBuiltinLit(pass.shader) && !inputs.manifest;
+    inputs.directionalOnlyShader = supportsDirectionalOnly(pass.shader);
     inputs.features = inputs.manifest ? ShaderReference::getEnabledFeatures(pass.shader, pass.shaderFeatures) : std::vector<std::string>();
     // the pass has no lighting field: its shader's default mode
     inputs.lighting = MaterialLighting::AUTO;
@@ -5086,7 +5099,7 @@ SubmeshShaderInputs RenderSystem::getSubmeshShaderInputs(const MeshComponent& me
     const std::string& shader = getSubmeshShader(mesh, submesh, sceneMeshShader);
     inputs.manifest = findManifest(shader);
     inputs.stochasticShader = supportsStochasticTiling(shader);
-    inputs.builtinLit = isBuiltinLit(shader) && !inputs.manifest;
+    inputs.directionalOnlyShader = supportsDirectionalOnly(shader);
     // the shader's own depth program (@depth), unless the mesh has a depth fork, which wins
     inputs.depthProgram = inputs.manifest && inputs.manifest->depth && !inputs.customDepthShader;
     if (inputs.manifest){
@@ -5430,9 +5443,9 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
         variant.properties |= ShaderPool::getLightingProperty(ShaderPool::LightingFeature::CAPSULE_SHADOWS);
     if (p_contactShadows)
         variant.properties |= ShaderPool::getLightingProperty(ShaderPool::LightingFeature::CONTACT_SHADOWS);
-    // 'Dlo': the engine's Lit in a scene of directional lights only (not with Tiled lights,
-    // whose tiles list the scene's lights as they come)
-    if (environment.directionalLightsOnly && inputs.builtinLit && !manifest && (p_punctual || p_vertexLights) && !p_tiledLights)
+    // 'Dlo': the engine's Lit, and a fork of it that takes it (LIT_DIRECTIONAL_VARIANT), in a scene of
+    // directional lights only (not with Tiled lights, whose tiles list the scene's lights as they come)
+    if (environment.directionalLightsOnly && inputs.directionalOnlyShader && !manifest && (p_punctual || p_vertexLights) && !p_tiledLights)
         variant.properties |= ShaderPool::getDirectionalOnlyProperty();
     // S78's Light Steps: each 2D light's term quantized (the count is a uniform, off is the
     // variant without the bit)

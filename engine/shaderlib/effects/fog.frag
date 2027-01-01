@@ -21,6 +21,7 @@
 // @step       advect-vel vel
 // @step       advect-dye dye
 // @step       restore dye
+// @fallback   smoke
 // @suggest-for mist fluid-fog
 // @param      color-a color #e0e0e0 -- Primary fog colour
 // @param      color-b color #888888 -- Secondary colour, varying across the field

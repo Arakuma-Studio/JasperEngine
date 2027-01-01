@@ -71,6 +71,8 @@ protected:
 
 	/// Regenerates the element's geometry.
 	void OnResize() override;
+	/// The handle's texture and geometry are the old context's.
+	void OnContextChange() override;
 	void OnChildAdd(Element* child) override;
 	void OnChildRemove(Element* child) override;
 

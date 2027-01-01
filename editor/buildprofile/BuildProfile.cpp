@@ -855,7 +855,10 @@ std::shared_ptr<Project> editor::resolveBuildSettings(Project& project, const Bu
         if (!apply(key, value)) return nullptr;
     // a game with an identifier of its own (a demo) keeps its saves in a folder of its own
     const std::set<std::string> own = buildprofiles::overriddenKeys(*profile);
-    if (own.count("player.identifier") && !own.count("player.saved_data.save_folder")) snapshot->settings().setSaveFolderId("");
+    if (own.count("player.identifier") && !own.count("player.saved_data.save_folder")) {
+        snapshot->settings().setSaveFolderId("");
+        snapshot->settings().setCompiledGameBuilt(false);
+    }
     for (const BuildWarning& finding : buildprofiles::storeFindings(*snapshot, *profile)) warnings.push_back(finding);
     return snapshot;
 }
