@@ -4360,6 +4360,18 @@ namespace {
 
 }
 
+float Engine::getTouchDragDistance(){
+    if (!(Input::dragThreshold > 0.0f) || viewRect.getWidth() <= 0 || viewRect.getHeight() <= 0)
+        return 0.0f;
+    const float dpi = System::instance().getScreenDpi();
+    if (!(dpi > 0.0f) || !std::isfinite(dpi))
+        return 0.0f;
+    const Vector2 canvas = pointerCanvasSize();
+    // a stretched canvas has two scales: the one with more units to the millimetre
+    const float unitsPerPixel = std::max(canvas.x / viewRect.getWidth(), canvas.y / viewRect.getHeight());
+    return Input::dragThreshold / 25.4f * dpi * unitsPerPixel;
+}
+
 bool Engine::transformCoordPos(float& x, float& y){
 
     // the sub-pixel smoothing's shift of the drawn image (S41 R12)

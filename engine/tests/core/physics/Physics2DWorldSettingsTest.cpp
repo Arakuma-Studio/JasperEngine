@@ -324,6 +324,36 @@ TEST_F(Physics2DWorldSettingsTest, MaxRotation){
     std::printf("[MaxRotation] default cap %.2f rad/s, 360 deg %.2f rad/s\n", capped, spin(360.0f, false, false));
 }
 
+// The angle a turned body starts at comes from the engine's own atan2, the same on every platform. It
+// stays where Quaternion::getRoll put it, 180 degrees on the same side, but for the last digits; an unturned
+// body starts at exactly 0; and a Transform turned while the game runs turns the body to the same bits
+TEST_F(Physics2DWorldSettingsTest, StartAnglesKeepTheirValue){
+    float largest = 0.0f;
+    for (int degrees = -360; degrees <= 360; degrees += 15){
+        SCOPED_TRACE(degrees);
+        const Quaternion turned(Angle::degToDefault(static_cast<float>(degrees)), Vector3(0.0f, 0.0f, 1.0f));
+        const Entity placed = box(Vector2(0.0f, 0.0f), Vector2(M, M), BodyType::STATIC), scripted = box(Vector2(0.0f, 0.0f), Vector2(M, M), BodyType::STATIC);
+        scene->getComponent<Transform>(placed).rotation = turned;
+        steps(1);
+        EXPECT_EQ(b2Rot_GetAngle(b2Body_GetRotation(component(scripted).body)), 0.0f);
+        scene->getComponent<Transform>(scripted).rotation = turned;
+        scene->getComponent<Transform>(scripted).needUpdate = true;
+        steps(1);
+        const b2Rot start = b2Body_GetRotation(component(placed).body), moved = b2Body_GetRotation(component(scripted).body);
+        EXPECT_EQ(start.c, moved.c);
+        EXPECT_EQ(start.s, moved.s);
+        const b2Rot before = b2MakeRot(Angle::defaultToRad(turned.getRoll()));
+        // no unwinding: a flip from pi to -pi is a difference of 2 pi
+        const float difference = std::fabs(b2Rot_GetAngle(start) - b2Rot_GetAngle(before));
+        EXPECT_LE(difference, 5.0e-7f);
+        largest = std::max(largest, difference);
+        if (degrees == 0) {
+            EXPECT_EQ(start.s, 0.0f);
+        }
+    }
+    std::printf("[angle] a start angle moved by %.3g radians at most\n", largest);
+}
+
 // REQ-34: the tuning reaches the world when it is made and when it changes; a bounce threshold of
 // 5 m/s stops a ball bouncing earlier than 1. Red: the world made from Box2D's defaults only
 TEST_F(Physics2DWorldSettingsTest, WorldTuning){
@@ -698,14 +728,10 @@ TEST(Box2DSolver, UsesTheSimdOfTheMachine) {
 #endif
 }
 
-// The hashes the scalar solver gives: SIMD changes how no level plays. arm64 compilers fuse a multiply
-// and an add into one rounding, in the scalar solver and in NEON alike, so it has its own
+// The hash the scalar solver gives: SIMD changes how no level plays. One for every processor.
+// Red: arm64 with Box2D built without -ffp-contract=off (0x5d9b16ed: a multiply and an add fused into one rounding)
 TEST(Box2DSolver, SimulatesWhatTheScalarSolverDoes) {
-#if defined(__aarch64__) || defined(_M_ARM64)
-    EXPECT_EQ(solverSceneHash(), 0x5d9b16edu);
-#else
     EXPECT_EQ(solverSceneHash(), 0x1c3e2905u);
-#endif
 }
 
 }  // namespace Physics2DWorldSettingsTest_cpp

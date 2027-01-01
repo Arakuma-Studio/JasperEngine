@@ -119,6 +119,7 @@ TEST(GeneratorCMake, PhysicsLibrariesImportedFromTheEngineLibrary) {
     const std::string line = cmake.substr(at, cmake.find('\n', at) - at);
     // the editor's engine library carries and exports Jolt (and Box2D: BOX2D_DLL on MSVC builds)
     EXPECT_NE(line.find("JPH_SHARED_LIBRARY"), std::string::npos) << line;
+    EXPECT_NE(line.find("JPH_CROSS_PLATFORM_DETERMINISTIC"), std::string::npos) << line;
 #if defined(_MSC_VER)
     EXPECT_NE(line.find("BOX2D_DLL"), std::string::npos) << line;
 #endif

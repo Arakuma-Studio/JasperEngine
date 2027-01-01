@@ -477,6 +477,11 @@ namespace jasperengine {
         // one must have lasted less than multiTapTime)
         static double multiTapTime;
         static float multiTapDistance;
+        // Project Settings > Input > Drag Threshold: how far a finger moves on the glass, in
+        // millimetres, before the UI takes its press for a drag or a scroll (the mouse keeps the
+        // UI's own numbers). 0: those numbers for fingers too (4 UI units, 3 dp in HTML UI)
+        static float dragThreshold;
+        static constexpr float maxDragThreshold = 20.0f;
         static bool getTouchDown(int pointer);
         static bool getTouchUp(int pointer);
         // the edges of a finger's presses in the window (InputActions' touch/primary)

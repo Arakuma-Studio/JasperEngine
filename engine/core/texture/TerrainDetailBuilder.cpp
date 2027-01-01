@@ -330,29 +330,46 @@ bool buildDetailPixels(std::span<const TerrainSurfaceLayer> layers, const Detail
     return true;
 }
 
-bool buildDetailSliceTop(const TerrainComponent& terrain, const DetailPlan& plan, int slice, int maxSize, std::vector<uint8_t>& rgba, int& width, int& height) {
-    return buildDetailSliceTop(terrainLayers(terrain), plan, slice, maxSize, rgba, width, height);
+struct DetailSliceBuilder::State {
+    std::span<const TerrainSurfaceLayer> layers;
+    DetailSourceFiles files;
+    std::vector<SliceSources> slices;
+    int width = 0;
+    int height = 0;
+};
+
+DetailSliceBuilder::DetailSliceBuilder(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan)
+    : state(std::make_unique<State>()) {
+    state->layers = layers;
+    state->slices = gatherSources(layers, plan, state->files);
+    state->width = state->files.width;
+    state->height = state->files.height;
 }
 
-bool buildDetailSliceTop(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan, int slice, int maxSize, std::vector<uint8_t>& rgba, int& width, int& height) {
-    if (slice < 0 || slice >= static_cast<int>(plan.sliceKeys.size())) return false;
-    DetailSourceFiles files;
-    const std::vector<SliceSources> sliceSources = gatherSources(layers, plan, files);
-    width = files.width;
-    height = files.height;
-    if (width == 0) return false;
-    width = std::min(width, maxSize);
-    height = std::min(height, maxSize);
-    resizeSources(files, width, height);
-    const size_t texels = static_cast<size_t>(width) * height;
-    fillSliceTop(sliceSources[static_cast<size_t>(slice)], texels, rgba);
-    const SliceSources& src = sliceSources[static_cast<size_t>(slice)];
-    if (src.kind == DetailSliceKind::COLOR && (src.packHeight || (static_cast<size_t>(slice) < layers.size() && layers[static_cast<size_t>(slice)].pbr))) {
+DetailSliceBuilder::~DetailSliceBuilder() = default;
+
+int DetailSliceBuilder::width() const { return state->width; }
+int DetailSliceBuilder::height() const { return state->height; }
+
+bool DetailSliceBuilder::missingFile() const {
+    return std::any_of(state->files.files.begin(), state->files.files.end(), [](auto& file) { return !file.second.getData(); });
+}
+
+void DetailSliceBuilder::setSize(int width, int height) {
+    state->width = width;
+    state->height = height;
+    resizeSources(state->files, width, height);
+}
+
+void DetailSliceBuilder::buildTop(int slice, std::vector<uint8_t>& rgba) const {
+    const SliceSources& src = state->slices[static_cast<size_t>(slice)];
+    const size_t texels = static_cast<size_t>(state->width) * state->height;
+    fillSliceTop(src, texels, rgba);
+    if (src.kind == DetailSliceKind::COLOR && (src.packHeight || (static_cast<size_t>(slice) < state->layers.size() && state->layers[static_cast<size_t>(slice)].pbr))) {
         for (size_t t = 0; t < texels; t++) {
             rgba[t * 4 + 3] = src.packHeight ? sourceChannel(src.height, t, 0, 0xFF) : 0xFF;
         }
     }
-    return true;
 }
 
 bool concatenateCookedSlices(const std::vector<CookedSlice>& slices, int skipLevels, DetailPixels& out, std::string* error) {

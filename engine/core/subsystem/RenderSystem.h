@@ -4935,6 +4935,13 @@ namespace jasperengine{
 		// Whether a mesh colour shader takes the variant for a scene lit by directional lights alone
 		// ('Dlo', DIRECTIONAL_LIGHTS_ONLY): as supportsStochasticTiling, by LIT_DIRECTIONAL_VARIANT
 		static bool supportsDirectionalOnly(const std::string& shader);
+		// What a mesh colour shader's vertex stage keeps of the engine's (detail levels, GPU Instancing,
+		// the cross-fade): everything of the built-in shader; a fork as its files say; nothing of a
+		// library shader, whose batches have their own way (getSubmeshBatchVariant)
+		static ForkVertexStage getVertexStage(const std::string& shader);
+		// what a mesh drawn with a fork, or with a Depth Shader, goes without and why, in a sentence;
+		// "" when nothing (and for the library's shaders, which have no levels at all)
+		static std::string describeForkLimits(const MeshComponent& mesh, const std::string& sceneMeshShader);
 		// the shader reference is the engine's Lit: empty, or builtin:lit with its variant features
 		static bool isBuiltinLit(const std::string& shader);
 		MeshShaderEnvironment getMeshShaderEnvironment() const;
