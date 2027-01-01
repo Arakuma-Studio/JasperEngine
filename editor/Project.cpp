@@ -8072,6 +8072,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().settings().setInputDeadzone(ProjectSettings::defaultInputDeadzone);
     simulateTouchFromMouse = false;
     dragThreshold.reset();
+    linuxTouch = LinuxTouch::NotChosen;
     fixedTimestep = ProjectSettings::defaultFixedTimestep;
     maximumDeltaTime = ProjectSettings::defaultMaximumDeltaTime;
     smoothStartFrames = 0;
@@ -9000,6 +9001,9 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
                 // S98 D3: and it ships what its build references (a project.yaml without the key
                 // ships every asset)
                 assetStripping.mode = AssetStrippingMode::ReferencedOnly;
+                // and every finger of a Linux touch screen plays (a project.yaml without the key: the
+                // first one is the mouse)
+                linuxTouch = LinuxTouch::Touches;
                 // and shows the whole canvas on every screen
                 facade().settings().setScalingMode(ProjectSettings::newProjectScalingMode);
             }

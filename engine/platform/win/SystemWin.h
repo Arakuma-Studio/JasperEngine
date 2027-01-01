@@ -77,6 +77,7 @@ namespace jasperengine {
         int getSystemMemorySize() override;
         NetworkReachability getInternetReachability() override;
         float getScreenDpi() override;
+        bool hasTouchScreen() override;
         float getUIScale() override;
         float getRefreshRate() override;
         void setKeepScreenOn(bool keepOn) override;

@@ -172,6 +172,25 @@ namespace {
         return notice;
     }
 
+    // raised by the first export that serves Linux: who never ships there has nothing to choose
+    ProjectNotice linuxTouch() {
+        ProjectNotice notice;
+        notice.id = "linux-touch";
+        notice.text = "On a Linux touch screen the first finger is the mouse in this project's game and the others do nothing. New projects get "
+                      "every finger.";
+        notice.details = "Sets Project Settings > Input > Touch Screens on Linux to Touches, as on Windows. A game that only listens to the mouse "
+                         "needs Mouse Click there instead. One undo step.";
+        notice.button = "Use Touches";
+        notice.setting = "input.linux_touch";
+        notice.pending = [](const Project& project, const mcp::Json&) { return project.settings().getLinuxTouch() == LinuxTouch::NotChosen; };
+        notice.restore = [](Project& project, const mcp::Json&) {
+            auto* command = new ProjectSettingsValuesCmd(&project, {{"input.linux_touch", "touches"}}, "Change Touch Screens on Linux");
+            command->setNoMerge();
+            project.getProjectCommandHistory()->addCommand(command);
+        };
+        return notice;
+    }
+
     // Voice Processing off, and back to never chosen: through the setting's own row an undo would choose on
     class MicrophoneProcessingOffCmd: public Command{
         Project* project;
@@ -248,7 +267,7 @@ namespace {
 
     // (a list: find() hands out pointers)
     std::list<ProjectNotice>& noticeTable() {
-        static std::list<ProjectNotice> table = {deviceQualityOff(), asyncLoadingOff(), dragThreshold(), microphoneVoiceProcessing(),
+        static std::list<ProjectNotice> table = {deviceQualityOff(), asyncLoadingOff(), dragThreshold(), linuxTouch(), microphoneVoiceProcessing(),
                                                characterInterpolationNone()};
         return table;
     }

@@ -6,6 +6,7 @@
 
 #include "Export.h"
 #include "device/DeviceTypes.h"
+#include "render/RenderScale.h"
 
 #include <array>
 #include <optional>
@@ -18,7 +19,7 @@ namespace jasperengine {
     // value: caps take the smaller, Texture Quality the larger drop, the effect toggles can only
     // turn an effect off; the LOD biases multiply. Stored as ints: append only.
     enum class DeviceOverride : int {
-        RenderScale,      // at most (0.5..1), the dynamic resolution's maximum
+        RenderScale,      // at most (0.1..1), the dynamic resolution's maximum
         MsaaSamples,      // at most (1, 2, 4)
         ShadowQuality,    // at most (ShadowTier: 0 Low .. 3 Ultra)
         ShadowDistance,   // metres at most
@@ -91,6 +92,21 @@ namespace jasperengine {
         bool operator!=(const DeviceThermalStep& other) const { return !(*this == other); }
     };
 
+    // Project Settings > Quality > Fixed Resolution: every scene without one of its own draws its main
+    // camera at this size on every device, and the picture is stretched to the view
+    struct JASPERENGINE_API FixedResolution {
+        int width = 0;            // 0: as wide as the view's aspect asks for
+        int height = 0;           // 0: off, the view's own resolution
+        bool nearest = false;     // crisp pixels instead of a smooth stretch
+        // The pixels drawn in a view of this size; false: off. A size over MAX_FIXED_RESOLUTION or over
+        // what the device's textures take (deviceLimit; 0: unknown) shrinks on both axes, in its own shape
+        bool resolve(float viewWidth, float viewHeight, int deviceLimit, unsigned int& outWidth, unsigned int& outHeight) const;
+        bool operator==(const FixedResolution& other) const {
+            return width == other.width && height == other.height && nearest == other.nearest;
+        }
+        bool operator!=(const FixedResolution& other) const { return !(*this == other); }
+    };
+
     // Everything the project says about devices: the tier table per platform group, the LOD
     // biases (contract C4: quality.lod_bias, quality.shadow_lod_bias), the thermal response and
     // the upload budget. One codec for the generated main.cpp and game.json (toJson / fromJson):
@@ -107,7 +123,11 @@ namespace jasperengine {
         // cooler before it goes one state back (and, after a memory warning, before a mip comes back)
         DeviceThermalStep thermalSerious = {80, 30, false};
         DeviceThermalStep thermalCritical = {80, 30, true};
+        // per cent: heat lowers no render scale under it
+        int thermalMinRenderScale = 50;
         float recoverySeconds = 30.0f;
+        // The resolution every device draws at; off by default
+        FixedResolution fixedResolution;
         // Project Settings > Quality > Lower Textures on Low Memory: the mips streamed textures give up
         // at most when the system warns that memory is low, one a warning. 0: a warning changes no texture
         int lowMemoryMips = 0;
@@ -155,7 +175,8 @@ namespace jasperengine {
         static constexpr int MIN_UPLOAD_BUDGET_MB = 1;
         static constexpr int MAX_UPLOAD_BUDGET_MB = 1024;
         static constexpr int MAX_LOW_MEMORY_MIPS = 2;
-        static constexpr int MIN_THERMAL_RENDER_SCALE = 10;
+        static constexpr int MIN_THERMAL_RENDER_SCALE = (int)(MIN_RENDER_SCALE * 100.0f + 0.5f);
+        static constexpr int MAX_FIXED_RESOLUTION = 8192;
         static constexpr int MAX_THERMAL_FRAME_RATE = 1000;
         static constexpr float MAX_RECOVERY_SECONDS = 600.0f;
     };
