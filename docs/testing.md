@@ -1179,7 +1179,7 @@ tools/build.sh exec linux tools/check-physics-off.sh dialogue-off
 
 ```sh
 SANITIZE=address,undefined tools/build.sh unit-tests   # build/linux/core-tests-address-undefined, Debug
-SANITIZE=thread UNIT_PROCESSES=6 UNIT_TEST_ARGS='--gtest_filter=-*Gpu*' tools/build.sh unit-tests
+SANITIZE=thread UNIT_PROCESSES=16 UNIT_TEST_ARGS='--gtest_filter=-*Gpu*' tools/build.sh unit-tests
 SANITIZE=address,undefined tools/build.sh linux        # an instrumented editor: build/linux/editor-address-undefined(-install)
 SANITIZE=address,undefined tools/build.sh mcp-tests tools/mcp/tests/test_protocol.py   # MCP tests on that install
 SANITIZE=address,undefined HTMLUI_TEST_ARGS='--gtest_filter=-*Golden*' tools/build.sh htmlui-tests
