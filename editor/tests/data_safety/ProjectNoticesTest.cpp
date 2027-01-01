@@ -311,6 +311,8 @@ TEST_F(ProjectNoticesTest, AProjectWithoutAsyncLoadingIsTold) {
         EXPECT_TRUE(isOn(project));
         project.getProjectCommandHistory()->undo();
         EXPECT_FALSE(isOn(project)) << "one undo step";
+        ASSERT_TRUE(project.saveProjectFile());
+        EXPECT_FALSE(YAML::Load(readProject())["loading"].IsDefined()) << "on and off again: back at never chosen";
         project.getProjectCommandHistory()->redo();
         ASSERT_TRUE(project.saveProjectFile());
     }
