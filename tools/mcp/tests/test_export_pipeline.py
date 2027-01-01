@@ -650,7 +650,7 @@ async def test_build_report_compare(ed: Editor):
 
 async def test_build_report_history_survives_restart(ed: Editor):
     """AC5: after a restart the Build Report window and get_build_info report: last open the newest export, and
-    get_build_info's next names get_build_report"""
+    get_build_info's next names get_build_report. Then the note on Linux touch screens, once in a project's life"""
     # a still copy: the running editor writes its caches meanwhile
     still = ed.scratch.root / "report-restart-project"
     shutil.copytree(ed.project, still, symlinks=True, ignore=shutil.ignore_patterns("*.je-tmp", ".git"))
@@ -669,6 +669,18 @@ async def test_build_report_history_survives_restart(ed: Editor):
             await again.call("wait", frames=2)
         else:
             again.fail("the Build Report window shows no report after the restart")
+        # an opened project that never chose what a finger does on Linux hears it at its first export that serves
+        # Linux: a note, no warning; from then on it is an open notice, until somebody chooses
+        touch = "Touch Screens on Linux"
+        for export, notes in (("first", 1), ("second", 0), ("chosen", 0)):
+            if export == "chosen":
+                await again.call("set_project_settings", values={"input.linux_touch": "mouse_click"})
+            job = await source_export(again, again.scratch.root / f"export-touch-{export}")
+            again.check_eq(job["status"], "succeeded", f"{export}: {job.get('message')}")
+            again.check_eq(len([n for n in job["result"].get("notes", []) if touch in n]), notes, f"{export}: {job['result'].get('notes')}")
+            again.check(not any(touch in w.get("message", "") for w in job["result"]["warnings"]), f"{export}: no warning")
+            notices = [n["id"] for n in (await again.call("editor_status")).get("notices", [])]
+            again.check_eq("linux-touch" in notices, export != "chosen", f"{export}: the notice with its button: {notices}")
 
 
 async def install_stand_in_runtime(ed: Editor, variant: str = "full") -> None:
