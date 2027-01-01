@@ -9,7 +9,7 @@ Tests run in order and share one editor.
 - Rigidbody (3D) friction and restitution are catalog properties that survive the scene file.
 - No audio device: one warning, no error per sound.
 - An idle headless editor idles (the resting pointer over the Scene view kept it drawing).
-- A Linux editor looks at its heap in a pause after work, never while a game plays.
+- A Linux editor has few heaps and looks at them in a pause after work, never while a game plays.
 """
 
 import os
@@ -292,6 +292,24 @@ async def test_idle_editor_does_not_spin(ed: Editor):
     ed.check_eq(after_pid, pid, "the CPU samples belong to the same live editor")
     cores = (after - before) / os.sysconf("SC_CLK_TCK") / (time.monotonic() - start)
     ed.check(cores < 0.8, f"an idle editor uses {cores:.2f} cores")
+
+
+async def test_workers_share_few_heaps(ed: Editor):
+    """A Linux editor's threads share 4 glibc heaps: one each kept what its thread freed."""
+    if not sys.platform.startswith("linux") or ed.scratch is None:
+        skip("needs /proc and a stdio editor")
+    await ed.call("editor_status")
+    pid, _ = _editor_cpu_ticks(ed.scratch.root)
+    ed.check(pid is not None, "the owned local editor process is measurable")
+    # a thread's heap: 64 MB, aligned to its size, its start writable and the rest reserved
+    size, heaps, last = 64 << 20, 0, (0, 0, "")
+    for line in open(f"/proc/{pid}/maps"):
+        where, access, _, _, inode = line.split()[:5]
+        start, end = (int(x, 16) for x in where.split("-"))
+        if access == "---p" and last[2] == "rw-p" and last[1] == start and last[0] % size == 0 and end == last[0] + size:
+            heaps += 1
+        last = (start, end, access if inode == "0" else "")
+    ed.check(1 <= heaps < 10, f"{heaps} thread heaps for {os.cpu_count()} cores")
 
 
 async def test_heap_looks_wait_for_play_to_end(ed: Editor):

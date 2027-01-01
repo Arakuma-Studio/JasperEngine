@@ -408,8 +408,12 @@ void RuntimeShaderCompiler::shutdown(){
     State& s = state();
     s.stopping = true;
     // the compiles not started never run; the running one sees `stopping`
-    compileQueue().cancelPending();
-    compileQueue().waitIdle();
+    // without a job system none was queued: it is not made for this (every process that starts an
+    // engine comes here first, and the workers' heaps would come before EditorHeap::init)
+    if (jobs::hasSystem()){
+        compileQueue().cancelPending();
+        compileQueue().waitIdle();
+    }
 
     std::lock_guard<std::mutex> lock(s.mutex);
     s.stopping = false;

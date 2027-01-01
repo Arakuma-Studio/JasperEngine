@@ -17,7 +17,8 @@ namespace jasperengine::editor {
             // thread freed, another one can use; an import is as fast as with 40 heaps
             static constexpr int MAX_HEAPS = 4;
 
-            // before the editor starts a thread
+            // before the editor starts its workers: with more than 8 heaps made, glibc takes no limit.
+            // For this process only, not for the games and tools it starts
             static void init();
 
             // less than this to gain: no trim
