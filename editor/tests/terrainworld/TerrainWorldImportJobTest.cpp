@@ -21,6 +21,7 @@
 #include "noise/TerrainPresets.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "subsystem/TerrainWorldSystem.h"
+#include "terrain/TerrainIssues.h"
 #include "terrain/TerrainOps.h"
 #include "terrain/TerrainOpsUndo.h"
 #include "terrainworld/TerrainWorldEditor.h"
@@ -300,14 +301,36 @@ protected:
 
     TerrainComponent& component() { return scene->scene->getComponent<TerrainComponent>(world); }
 
-    bool stroke(TerrainBrushMode mode, int layer, std::string& error) {
+    bool stroke(TerrainBrushMode mode, int layer, std::string& error, const std::vector<Vector3>& points = {Vector3(20.0f, 0.0f, 20.0f)}) {
         TerrainScriptedBrush brush;
         brush.mode = mode;
         brush.size = 6.0f;
         brush.strength = 1.0f;
         brush.secondsPerPoint = 1.0f;
         brush.textureLayer = layer;
-        return window->scriptedStroke(scene->id, world, brush, {Vector3(20.0f, 0.0f, 20.0f)}, error);
+        return window->scriptedStroke(scene->id, world, brush, points, error);
+    }
+
+    // The store with Auto Add Tiles on, as the editor's frames set it from the component: no frame runs here
+    TiledMapStore& growingStore() {
+        TiledMapStore& store = runtime()->store();
+        store.options().autoAddTiles = true;
+        return store;
+    }
+
+    // The ops by the direct route of edit_terrain
+    bool applyOpsToWorld(const std::vector<Op>& ops, std::string& error) {
+        const TerrainOpResult preview = previewTerrainOps(project.get(), scene, world, ops, OpOptions());
+        error = preview.error;
+        TerrainOpResult reported;
+        return preview.ok && applyTerrainOpsWithUndo(project.get(), scene, world, ops, OpOptions(), preview, "Edit Terrain", reported, error);
+    }
+
+    void stopWorld() {
+        scene->scene->getComponent<TerrainWorldComponent>(world).enabled = false;
+        scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+        scene->scene->getSystem<TerrainWorldSystem>()->ensureRuntime(world);
+        ASSERT_EQ(component().world, nullptr);
     }
 
     static Ray down(float x, float z) { return Ray(Vector3(x, 100.0f, z), Vector3(0.0f, -200.0f, 0.0f)); }
@@ -397,10 +420,7 @@ TEST_F(TerrainWorldBrushTest, TheMousePaintsAWorldWithNoMaps) {
 }
 
 TEST_F(TerrainWorldBrushTest, AStrokeOnAWorldThatIsNotRunningSaysSo) {
-    scene->scene->getComponent<TerrainWorldComponent>(world).enabled = false;
-    scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
-    scene->scene->getSystem<TerrainWorldSystem>()->ensureRuntime(world);
-    ASSERT_EQ(component().world, nullptr);
+    ASSERT_NO_FATAL_FAILURE(stopWorld());
     const size_t steps = history()->position();
     std::string error;
     EXPECT_FALSE(stroke(TerrainBrushMode::PaintLayer, 1, error)) << "a stroke that painted nothing passes for one that did";
@@ -505,6 +525,182 @@ TEST_F(TerrainWorldBrushTest, ALargeOpPaintsTheTilesWhateverImagesAreLeft) {
     EXPECT_EQ(snapshotTerrainMaps(project.get(), scene, world), nullptr) << "a copy of every place the World could have a tile";
 }
 
+// The images an older editor left in the component are no maps of a World, running or not
+TEST_F(TerrainWorldBrushTest, AnOpOnAWorldThatIsNotRunningSaysSo) {
+    giveFileMap(TerrainMapRef(TerrainMapTarget::HeightMap), 33, ColorFormat::RED16, 1, [](size_t) { return 0x40; }, world);
+    giveFileMap(TerrainMapRef(TerrainMapTarget::BlendMap, 0), 16, ColorFormat::RGBA, 4, [](size_t i) { return i % 4 == 3 ? 255 : 0; }, world);
+    settleFiles();
+    const std::vector<std::string> left = plainMaps();
+    ASSERT_NO_FATAL_FAILURE(stopWorld());
+    const size_t steps = history()->position();
+    for (const OpType type : {OpType::PaintLayer, OpType::Raise}) {
+        SCOPED_TRACE(static_cast<int>(type));
+        Op op;
+        op.type = type;
+        op.layer = 1;
+        op.delta = 2.0f;
+        std::string error;
+        EXPECT_FALSE(applyOpsToWorld({op}, error)) << "an edit of an image no World reads passes for one of the World";
+        EXPECT_NE(error.find("Turn it on"), std::string::npos) << "the way out: " << error;
+    }
+    EXPECT_EQ(history()->position(), steps);
+    EXPECT_EQ(plainMaps(), left);
+}
+
+TEST_F(TerrainWorldBrushTest, AWorldIsNotMissingAHeightMap) {
+    TerrainComponent& terrain = scene->scene->getComponent<TerrainComponent>(world);
+    ASSERT_TRUE(terrain.heightMap.empty());
+    for (const TerrainIssue& issue : TerrainIssues::check(terrain, 0, true)) {
+        EXPECT_NE(issue.fix, TerrainIssueFix::CreateTerrain) << "its button makes an image no World reads: " << issue.message;
+    }
+}
+
+TEST_F(TerrainWorldBrushTest, AStrokeTheWorldRefusesSaysSo) {
+    const MapId height{MapKind::Height, 0};
+    TiledMapStore& store = growingStore();
+    const std::vector<uint8_t> before = texel(height);
+    const auto files = importFolderFiles(folder);
+    const size_t steps = history()->position();
+    std::string error;
+    EXPECT_FALSE(stroke(TerrainBrushMode::Raise, 0, error, {Vector3(20.0f, 0.0f, 20.0f), Vector3(20000.0f, 0.0f, 20.0f)}));
+    EXPECT_NE(error.find(std::to_string(store.options().maxBoxTiles) + " tiles a side"), std::string::npos) << error;
+    // each end of it fits, both do not: only the write sees it
+    store.options().maxBoxTiles = 3;
+    error.clear();
+    EXPECT_FALSE(stroke(TerrainBrushMode::Raise, 0, error, {Vector3(100.0f, 0.0f, 20.0f), Vector3(-100.0f, 0.0f, 20.0f)}));
+    EXPECT_NE(error.find("3 tiles a side"), std::string::npos) << error;
+    EXPECT_EQ(history()->position(), steps) << "a stroke that failed is an undo step";
+    EXPECT_EQ(texel(height), before) << "a part of it stays";
+    EXPECT_FALSE(store.tiles().present(TileCoord(1, 0)));
+    EXPECT_FALSE(store.tiles().present(TileCoord(-2, 0)));
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    EXPECT_EQ(importFolderFiles(folder), files);
+
+    // the mouse keeps what it could paint and says the rest once: near the edge a stamp reaches a tile too many
+    store.options().maxBoxTiles = 2;
+    window->openForEntity(world, scene->id);
+    window->armBrush(TerrainBrushMode::Raise);
+    for (const float from : {62.0f, 20.0f}) {
+        SCOPED_TRACE(from);
+        const size_t start = history()->position();
+        const uint64_t cursor = Out::lastLogId();
+        window->beginStroke(scene->scene, down(from, 20.0f));
+        window->paintStroke(scene->scene, down(62.5f, 20.0f));
+        window->paintStroke(scene->scene, down(63.0f, 20.0f));
+        window->endStroke();
+        EXPECT_EQ(history()->position(), start + (from < 60.0f ? 1 : 0));
+        EXPECT_FALSE(history()->hasOpenInteractive());
+        const std::vector<jasperengine::editor::LogEntry> said = Out::getLogsSince(cursor);
+        EXPECT_EQ(std::count_if(said.begin(), said.end(), [](const auto& entry) { return entry.message.find("2 tiles a side") != std::string::npos; }), 1);
+    }
+    EXPECT_NE(texel(height), before);
+}
+
+// The same with the button still down: stamps that waited for a later event reach a tile on each side of the
+// World, each fits and both do not, so the write refuses the stroke and the rest of the drag finds none
+TEST_F(TerrainWorldBrushTest, ADragTheWriteRefusesIsTakenBackOnce) {
+    const MapId height{MapKind::Height, 0};
+    TiledMapStore& store = growingStore();
+    store.options().maxBoxTiles = 3;
+    window->openForEntity(world, scene->id);
+    window->armBrush(TerrainBrushMode::Raise);
+    for (const bool onRelease : {false, true}) {
+        SCOPED_TRACE(onRelease ? "refused as the button comes up" : "refused in the drag");
+        const std::vector<uint8_t> before = texel(height);
+        const auto files = importFolderFiles(folder);
+        const size_t steps = history()->position();
+        scene->isModified = false;
+        const uint64_t cursor = Out::lastLogId();
+        // one stamp an event
+        window->setStrokeFrameBudget(1e-12);
+        ASSERT_TRUE(window->beginStroke(scene->scene, down(20.0f, 20.0f)));
+        EXPECT_NE(texel(height), before);
+        ASSERT_TRUE(window->paintStroke(scene->scene, down(100.0f, 20.0f)));
+        ASSERT_TRUE(window->paintStroke(scene->scene, down(-100.0f, 20.0f)));
+        if (!onRelease) {
+            window->setStrokeFrameBudget(1e9);
+            EXPECT_FALSE(window->paintStroke(scene->scene, down(-100.0f, 20.5f))) << "the write took a World of four tiles a side";
+            EXPECT_FALSE(history()->hasOpenInteractive());
+            EXPECT_FALSE(window->paintStroke(scene->scene, down(20.0f, 20.0f)));
+            EXPECT_FALSE(window->paintStroke(scene->scene, down(21.0f, 20.0f)));
+        }
+        window->endStroke();
+        window->endStroke();
+        EXPECT_FALSE(history()->hasOpenInteractive());
+        EXPECT_EQ(history()->position(), steps);
+        EXPECT_FALSE(scene->isModified);
+        EXPECT_EQ(texel(height), before);
+        EXPECT_FALSE(store.tiles().present(TileCoord(1, 0)));
+        EXPECT_FALSE(store.tiles().present(TileCoord(-2, 0)));
+        const std::vector<jasperengine::editor::LogEntry> said = Out::getLogsSince(cursor);
+        EXPECT_EQ(std::count_if(said.begin(), said.end(), [](const auto& entry) { return entry.message.find("The Terrain brush") != std::string::npos; }), 1);
+        ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+        EXPECT_EQ(importFolderFiles(folder), files);
+    }
+}
+
+// Two ops the World takes one by one, and not together: the list is refused whole
+TEST_F(TerrainWorldBrushTest, OpsThatOnlyFitOneByOneAreRefusedWhole) {
+    TiledMapStore& store = growingStore();
+    store.options().maxBoxTiles = 3;
+    const auto files = importFolderFiles(folder);
+    std::vector<Op> ops;
+    for (const float x : {20.0f, 100.0f, -100.0f}) {
+        Op raise;
+        raise.type = OpType::Raise;
+        raise.delta = 2.0f;
+        raise.shape.type = ShapeType::Circle;
+        raise.shape.center = Vector2(x, 20.0f);
+        raise.shape.radius = 6.0f;
+        ops.push_back(raise);
+    }
+    const size_t steps = history()->position();
+    std::string error;
+    EXPECT_FALSE(applyOpsToWorld(ops, error)) << "one of the three is lost";
+    EXPECT_NE(error.find("3 tiles a side"), std::string::npos) << error;
+    EXPECT_EQ(history()->position(), steps);
+    EXPECT_FALSE(store.tiles().present(TileCoord(1, 0)));
+    EXPECT_FALSE(store.tiles().present(TileCoord(-2, 0)));
+    ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+    EXPECT_EQ(importFolderFiles(folder), files);
+
+    // without the third it fits, and its undo and redo take the tile it made away and back
+    ops.pop_back();
+    ASSERT_TRUE(applyOpsToWorld(ops, error)) << error;
+    const std::vector<uint8_t> raised = texel(MapId{MapKind::Height, 0});
+    ASSERT_TRUE(history()->undo());
+    EXPECT_FALSE(store.tiles().present(TileCoord(1, 0)));
+    EXPECT_NE(texel(MapId{MapKind::Height, 0}), raised);
+    ASSERT_TRUE(history()->redo());
+    EXPECT_TRUE(store.tiles().present(TileCoord(1, 0)));
+    EXPECT_EQ(texel(MapId{MapKind::Height, 0}), raised);
+}
+
+TEST_F(TerrainWorldBrushTest, PaintByRulesPaintsAWorld) {
+    ASSERT_TRUE(component().heightMap.empty());
+    EXPECT_TRUE(TerrainEditWindow::canPaintByRules(scene->scene, world)) << "Apply is greyed out";
+    Op op;
+    op.type = OpType::PaintByRules;
+    PaintRule everywhere;
+    everywhere.layer = 1;
+    op.rules.push_back(everywhere);
+    const MapId blend{MapKind::Blend, 0};
+    const size_t steps = history()->position();
+    std::string message;
+    ASSERT_TRUE(TerrainEditWindow::applyPaintByRules(project.get(), scene, world, op, 32, message)) << message;
+    EXPECT_EQ(history()->position(), steps + 1);
+    const std::vector<uint8_t> painted = texel(blend);
+    ASSERT_EQ(painted.size(), 4u);
+    EXPECT_GT(painted[1], 0);
+    ASSERT_TRUE(history()->undo());
+    EXPECT_EQ(texel(blend), (std::vector<uint8_t>{0, 0, 0, 255}));
+    EXPECT_EQ(plainMaps(), std::vector<std::string>());
+
+    ASSERT_NO_FATAL_FAILURE(stopWorld());
+    EXPECT_FALSE(TerrainEditWindow::applyPaintByRules(project.get(), scene, world, op, 32, message));
+    EXPECT_NE(message.find("Turn it on"), std::string::npos) << message;
+}
+
 // #1660: edit_terrain's first hole on a World makes the map as its tiles' sections, not a blank image of
 // the whole lattice, in one undo step; and an op without a shape is about the tiles there are
 TEST_F(TerrainWorldImportJobTest, EditTerrainMakesAMapOfTheWorlds) {
@@ -572,8 +768,13 @@ TEST_F(TerrainWorldImportJobTest, GenerateIsRefusedOnAWorld) {
     ASSERT_NE(live, nullptr);
     const auto before = importFolderFiles(folder);
     const size_t steps = history()->position();
-    for (const bool dryRun : {true, false}) {
-        SCOPED_TRACE(dryRun ? "dry run" : "write");
+    for (const auto& [running, dryRun] : {std::pair{true, true}, {true, false}, {false, true}, {false, false}}) {
+        SCOPED_TRACE(std::string(running ? "" : "World off, ") + (dryRun ? "dry run" : "write"));
+        if (!running && dryRun) {
+            EXPECT_TRUE(TerrainWorldFiles::flushWorld(*live));
+            scene->scene->getComponent<TerrainWorldComponent>(world).enabled = false;
+            scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+        }
         GenerationRequest request;
         graph::LoadReport report;
         request.graph = graph::load(TerrainPresets::json(TerrainPresets::list().front().id), report);
@@ -592,7 +793,6 @@ TEST_F(TerrainWorldImportJobTest, GenerateIsRefusedOnAWorld) {
     }
     EXPECT_TRUE(scene->scene->getComponent<TerrainComponent>(world).heightMap.empty()) << "a height map no World reads";
     EXPECT_EQ(history()->position(), steps);
-    EXPECT_TRUE(TerrainWorldFiles::flushWorld(*live));
     EXPECT_EQ(importFolderFiles(folder), before);
 }
 

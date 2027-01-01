@@ -35,6 +35,9 @@ namespace jasperengine::editor {
     // R44, R45: the world of a GameObject in this scene, its runtime made now if it has none yet;
     // null with why and its fix (a plain Terrain, not a world, a world that did not start)
     TerrainWorldRuntime* terrainWorldRuntimeOf(Scene* scene, Entity entity, std::string& error);
+    // Whether the GameObject's terrain maps are there to read and edit: a Terrain's always, a World's while it
+    // runs. The images left in the component of a World that is off are not its maps; error is why and its fix.
+    bool terrainMapsAreLive(Scene* scene, Entity entity, std::string& error);
 
     struct TerrainWorldSettings {
         std::string name = "Terrain World";
