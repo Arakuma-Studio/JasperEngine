@@ -5141,6 +5141,15 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
             readCtx.scene = scene;
             readCtx.entity = entity;
             readCtx.component = component;
+            // What get_entity returns of a property, given back as the call's only change of it: no change, also of
+            // one that cannot be set (a UI camera's type) or that has no key while it is empty
+            auto givenAsRead = [&](const std::string& name, const PropertyData& property, const Json& value) {
+                if (std::count_if(changes.begin(), changes.end(), [&](const Change& c) { return c.component == component && c.property == name; }) != 1) return false;
+                if (property.ref && readProperty(readCtx, name, property) == value) return true;
+                bool found = false;
+                const Json stored = readYamlProperty(readCtx, name, found);
+                return found && stored == value;
+            };
             // a shader set by this call: the values after it follow its manifest
             std::map<std::string, std::string> pendingShaders; // property prefix -> shader
             for (const Change& change : changes) {
@@ -5259,6 +5268,7 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                     Command* cmd = buildPropertyCommand(project, scene->id, entity, component, change.property, property, change.value, why,
                                                         nullptr, pendingShaderFor(change.property));
                     if (!cmd) {
+                        if (givenAsRead(change.property, property, change.value)) continue;
                         error = componentLabel + "." + change.property + " on " + label + ": " + why;
                         return false;
                     }
@@ -5266,6 +5276,9 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                     continue;
                 }
                 const bool known = property.ref && property.type == PropertyType::Custom;
+                bool stored = false;
+                if (known && change.op == "set") readYamlProperty(readCtx, change.property, stored);
+                if (known && change.op == "set" && !stored && givenAsRead(change.property, property, change.value)) continue;
                 yamlEdits.push_back({change.property, change.op, change.value, change.index, known});
             }
             for (const auto& [collectionName, value] : entryEdits) {
@@ -5286,7 +5299,8 @@ bool McpValues::appendChangeCommands(Project* project, SceneProject* scene, cons
                 given.entity = entity;
                 given.component = reflect::find(component);
                 given.before = EntityClipboard::encodeComponent(scene->scene, entity, component);
-                YAML::Node value = YAML::Clone(given.before);
+                // (one at its defaults may write nothing at all)
+                YAML::Node value = given.before.IsMap() ? YAML::Clone(given.before) : YAML::Node(YAML::NodeType::Map);
                 given.value.reset(value);
                 if (!titleOverrideEdits.empty()) {
                     std::string why;

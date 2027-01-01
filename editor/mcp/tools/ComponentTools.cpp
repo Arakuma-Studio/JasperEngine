@@ -742,7 +742,10 @@ void setPropertiesTool(const CallPtr& call) {
     const uint32_t sceneId = scene->id;
     // S105 R77: a bake input of a baked light, or a contributor, changed by this edit
     const lightingtools::BakeBaseline bake = lightingtools::bakeBaseline(project, sceneId);
-    if (!runSceneCommand(sceneId, multi, error)) {
+    // (only values as they were read: no step)
+    if (multi->empty()) {
+        delete multi;
+    } else if (!runSceneCommand(sceneId, multi, error)) {
         call->fail(error);
         return;
     }

@@ -120,12 +120,6 @@ TEST_F(McpGivenValuesTest, ATextureInAListTakesTheFormsOfATextureField) {
     for (const Row& row : rows) {
         SCOPED_TRACE(row.texture);
         const Entity entity = make(row.type);
-        // an empty list of Material Slots is not in the encoding, and set_properties does not know it then
-        if (row.type == ComponentType::VoxelVolumeComponent) {
-            const reflect::ComponentDesc* desc = reflect::find(row.type);
-            const reflect::FieldDesc* slots = reflect::findField(*desc, row.property);
-            slots->arrayOps->resize(slots->ref(desc->find(scene->scene, entity)), 1);
-        }
         const auto given = [&row](const Json& texture) {
             std::string value = row.value;
             value.replace(value.find("TEXTURE"), 7, texture.dump());
@@ -217,16 +211,6 @@ const NotAsRead NOT_AS_READ[] = {
     {"lattice.resolutionX", "edit_lattice"},
     {"lattice.resolutionY", "edit_lattice"},
     {"lattice.resolutionZ", "edit_lattice"},
-    // read, and refused when it is set
-    {"camera.type", "is not one of"},
-    {"script.scripts", "Unknown property"},
-    {"texteffect.layers[].gradient", "Unknown property"},
-    {"voxelvolume.materialSlots", "Unknown property"},   // only while it is empty
-    {"model.removedParts", "is a list"},                 // only while it is empty
-    // an empty one reads as null, and the scene keeps the key with it
-    {"tilemaplayer.bakedTiles", "to \"bakedTiles: ~\""},
-    {"tilemaplayer.chunks", "to \"chunks: ~\""},
-    {"tilemaplayer.valueTable", "to \"valueTable: ~\""},
 };
 
 // What get_entity returns is taken back: every property of every component, its lists filled, by the
@@ -327,7 +311,7 @@ TEST_F(McpGivenValuesTest, WhatIsReadCanBeSetAgain) {
                     lists += filled && value.is_array() && !value.empty();
                     continue;
                 }
-const std::string why = error.empty() ? firstChange(before, after) : error;
+                const std::string why = error.empty() ? firstChange(before, after) : error;
                 const NotAsRead* known = nullptr;
                 for (const NotAsRead& entry : NOT_AS_READ) {
                     if (entry.property == withoutIndices(std::string(desc->key) + "." + name) && why.find(entry.what) != std::string::npos) known = &entry;
@@ -345,6 +329,9 @@ const std::string why = error.empty() ? firstChange(before, after) : error;
     ASSERT_EQ(set(camera, ComponentType::CameraComponent, "target", McpValues::yamlToJson(looking["target"])), "");
     looking["useTarget"] = true;
     EXPECT_EQ(text(camera, ComponentType::CameraComponent), YAML::Dump(looking));
+    // the type only a UI camera reads is for that one alone
+    ASSERT_EQ(set(camera, ComponentType::CameraComponent, "type", "camera_perspective"), "");
+    EXPECT_NE(set(camera, ComponentType::CameraComponent, "type", "camera_ui").find("is not one of"), std::string::npos);
     std::string all;
     for (const std::string& line : odd) all += "\n  " + line;
     EXPECT_EQ(all, "");
