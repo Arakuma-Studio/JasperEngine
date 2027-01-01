@@ -230,20 +230,9 @@ async def test_script_made_variants_warn_without_runtime_shaders(ed: Editor):
     may not carry says so, with the three ways out (before: no word until the game logged "Missing
     shader"). Scripts that make nothing, or the setting on, give no warning."""
     code = "W-SCRIPT-SHADER-VARIANTS"
-
-    async def linux_touch_open() -> bool:
-        return "linux-touch" in [n["id"] for n in (await ed.call("editor_status")).get("notices", [])]
-
-    told = await linux_touch_open()     # by an export of another test
     job = await source_export(ed, ed.scratch.root / "export-shaders-none")
     ed.check_eq(job["status"], "succeeded", f"{job.get('message')}")
     ed.check(code not in warning_codes(job), f"scripts that make nothing: no warning: {job['result'].get('warnings')}")
-    # a project that never chose what a finger does on Linux hears it at its first export that serves
-    # Linux: a note, no warning; from then on it is an open notice, until somebody chooses
-    touch = "Touch Screens on Linux"
-    ed.check_eq(any(touch in note for note in job["result"].get("notes", [])), not told, f"not chosen: one note: {job['result'].get('notes')}")
-    ed.check(await linux_touch_open(), "the notice with its button")
-    ed.check(not any(touch in w.get("message", "") for w in job["result"].get("warnings", []) if isinstance(w, dict)), "and no warning")
 
     await ed.call("write_file", path="Hud.lua", content=HUD)
     job = await source_export(ed, ed.scratch.root / "export-shaders-hud")
@@ -261,7 +250,6 @@ async def test_script_made_variants_warn_without_runtime_shaders(ed: Editor):
     # (red control: no word on it with the setting off, and the note's promise to a game without the compiler).
     # With a bundle signing key the base is cooked with its bundles, after each of them alone: still said, once
     # (red control: nothing said)
-    await ed.call("set_project_settings", values={"input.linux_touch": "mouse_click"})
     listed = (await ed.call("get_build_info", include_shaders=True))["shaders"]
     excluded = next(s for s in listed if s["from_scenes"] and s["name"].lower().startswith("mesh"))
     await install_stand_in_runtime(ed, "lite3d")
@@ -283,7 +271,6 @@ async def test_script_made_variants_warn_without_runtime_shaders(ed: Editor):
             job = await source_export(ed, ed.scratch.root / f"export-shaders-{name}")
         ed.check_eq(job["status"], "succeeded", f"{name}: {job.get('message')}")
         notes = [n for n in job["result"].get("notes", []) if "device compiles" in n]
-        ed.check(not any(touch in note for note in job["result"].get("notes", [])), f"{name}: Mouse Click chosen: no note")
         warned = [w for w in job["result"]["warnings"] if w["code"] in ("W-SHADER-EXCLUDED", code)]
         said = f"{name}: notes {job['result'].get('notes')}, warnings {warned}"
         ed.check_eq(len(notes), int(compiler), said)
@@ -295,7 +282,6 @@ async def test_script_made_variants_warn_without_runtime_shaders(ed: Editor):
     (ed.project / "EditorSettings" / "BundleSigning.yaml").unlink()
     await ed.call("edit_build_shaders", remove=[excluded["key"]])
     await ed.call("set_project_settings", values={"graphics.runtime_shaders": False})
-    ed.check(not await linux_touch_open(), "Mouse Click answers the notice")
     (ed.project / "Hud.lua").unlink()
     await ed.call("sync_files")
 
@@ -664,7 +650,7 @@ async def test_build_report_compare(ed: Editor):
 
 async def test_build_report_history_survives_restart(ed: Editor):
     """AC5: after a restart the Build Report window and get_build_info report: last open the newest export, and
-    get_build_info's next names get_build_report"""
+    get_build_info's next names get_build_report. Then the note on Linux touch screens, once in a project's life"""
     # a still copy: the running editor writes its caches meanwhile
     still = ed.scratch.root / "report-restart-project"
     shutil.copytree(ed.project, still, symlinks=True, ignore=shutil.ignore_patterns("*.je-tmp", ".git"))
@@ -683,6 +669,18 @@ async def test_build_report_history_survives_restart(ed: Editor):
             await again.call("wait", frames=2)
         else:
             again.fail("the Build Report window shows no report after the restart")
+        # an opened project that never chose what a finger does on Linux hears it at its first export that serves
+        # Linux: a note, no warning; from then on it is an open notice, until somebody chooses
+        touch = "Touch Screens on Linux"
+        for export, notes in (("first", 1), ("second", 0), ("chosen", 0)):
+            if export == "chosen":
+                await again.call("set_project_settings", values={"input.linux_touch": "mouse_click"})
+            job = await source_export(again, again.scratch.root / f"export-touch-{export}")
+            again.check_eq(job["status"], "succeeded", f"{export}: {job.get('message')}")
+            again.check_eq(len([n for n in job["result"].get("notes", []) if touch in n]), notes, f"{export}: {job['result'].get('notes')}")
+            again.check(not any(touch in w.get("message", "") for w in job["result"]["warnings"]), f"{export}: no warning")
+            notices = [n["id"] for n in (await again.call("editor_status")).get("notices", [])]
+            again.check_eq("linux-touch" in notices, export != "chosen", f"{export}: the notice with its button: {notices}")
 
 
 async def install_stand_in_runtime(ed: Editor, variant: str = "full") -> None:
