@@ -369,7 +369,8 @@ TEST_F(SaveFolderId, ABuildProfilesCompiledWebGameKeepsItsName) {
 
 // game.json names it by what the target is called, as before the project stored a name
 TEST_F(SaveFolderId, AProjectWithoutANameSavesUnderTheTargets) {
-    open("name: \"\"\n");
+    // (one loaded without a name is called like its folder)
+    project->setName("");
     editor::cook::GameConfigTarget target;
     target.fallbackName = "crate-game";
     EXPECT_EQ(editor::cook::makeGameConfig(*project, target).storageId, toIdentifier("crate-game"));
