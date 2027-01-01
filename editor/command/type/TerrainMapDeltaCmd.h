@@ -68,7 +68,7 @@ namespace jasperengine::editor{
         void addLargeEdit(std::shared_ptr<terraincore::TerrainLargeEdit> edit);
 
         // Nothing changed: not worth a step
-        bool empty() const { return maps.empty() && undoHooks.empty() && largeEdits.empty(); }
+        bool empty() const { return maps.empty() && undoHooks.empty() && largeEdits.empty() && !ownMaps; }
 
         bool execute() override;
         void undo() override;
