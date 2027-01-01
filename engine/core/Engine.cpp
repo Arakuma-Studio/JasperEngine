@@ -69,6 +69,7 @@
 #include "component/UIDocumentComponent.h"
 #include "htmlui/HtmlUIClock.h"
 #if JASPERENGINE_HTMLUI
+#include "htmlui/HtmlUIImageCache.h"
 #include "htmlui/anim/AnimEngine.h"
 #endif
 #include "util/StringUtils.h"
@@ -123,6 +124,7 @@
 #include "net/Http.h"
 #include "net/Network.h"
 #include "media/MediaCache.h"
+#include "thread/GameCallbacks.h"
 #include "thread/MainThreadQueue.h"
 #include "io/AssetIOService.h"
 #include "jobs/JobSystem.h"
@@ -3879,8 +3881,15 @@ void Engine::systemShutdown(){
     TextureDataPool::clearGenerators();
     // and the custom shaders' ids (a view loss keeps them)
     ShaderPool::clearCustomShaders();
-    // and what scripts saved in their onDestroy
-    savegame::flushForLifecycle("the app quit");
+    // and what scripts saved in their onDestroy, then the user reports with the time that is left: the job
+    // system cancels the writes that did not start. With the flush above (2 s) and the one after the jobs
+    // (1 s), the shutdown waits 4 s at most for a slow disk: a phone ends an app that takes longer
+    {
+        using namespace std::chrono;
+        const auto end = steady_clock::now() + seconds(1);
+        savegame::flushForLifecycle("the app quit", seconds(1));
+        diag::userreport::finishWrites(std::max(milliseconds(0), duration_cast<milliseconds>(end - steady_clock::now())));
+    }
 
     // HTTP requests end without their callbacks and the HTTP stack's threads stop; what other
     // threads posted for the game is dropped
@@ -3893,6 +3902,12 @@ void Engine::systemShutdown(){
     // the recording stops and its clips and Lua callbacks go
     Microphone::shutdown(Microphone::StopReason::PlayStopped);
     MainThreadQueue::clear();
+    // what saves, reports and bundle mounts would still call, while the Lua state exists
+    GameCallbacks::endAll();
+    jobs::dropGamePosts();
+#if JASPERENGINE_HTMLUI
+    HtmlUIImageCache::get().endPrewarms();
+#endif
     LuaBinding::cleanup();
 
     removeAllSceneLayers(true);
@@ -3904,6 +3919,10 @@ void Engine::systemShutdown(){
     profiler::engineShutdown();
 #endif
     jobs::shutdown();
+    // a save whose flush ran out of time above and whose job was cancelled with the others is written here
+    savegame::flushForLifecycle("the app quit", std::chrono::seconds(1));
+    // nothing posted by this run is left for the next one in the same process (Android)
+    jobs::clearMainQueue();
 
 #ifndef JASPERENGINE_EDITOR
     // a clean exit: no session marker is left for the next start to find

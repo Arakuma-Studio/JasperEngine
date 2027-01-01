@@ -21,6 +21,7 @@
 #include "pool/ShaderPool.h"
 #include "pool/TextureDataPool.h"
 #include "render/SystemRender.h"
+#include "thread/GameCallbacks.h"
 
 #include "json.hpp"
 #include "stb_image_write.h"
@@ -29,6 +30,8 @@
 #include <atomic>
 #include <chrono>
 #include <mutex>
+#include <thread>
+#include <vector>
 
 using namespace jasperengine;
 
@@ -197,6 +200,12 @@ namespace je_user_report {
         return content;
     }
 
+    // createAsync's writes that may not have ended (main thread)
+    std::vector<jasperengine::jobs::TaskRef>& pendingWrites() {
+        static std::vector<jasperengine::jobs::TaskRef> writes;
+        return writes;
+    }
+
     void noteCreated(const diag::crash::ReportInfo& report) {
         const diag::journal::Field fields[] = {{"id", std::string_view(report.id)}};
         diag::journal::logEngine("engine.user_report", fields);
@@ -295,7 +304,7 @@ namespace jasperengine::diag::userreport {
                 je_user_report::UserReportState& current = je_user_report::userReportState();
                 if (current.generation != generation || current.phase != je_user_report::Phase::Encoding) return;
                 je_user_report::applyEncoded(current, std::move(encoded));
-            });
+            }, jobs::MainPost::Engine);
 #ifdef JASPERENGINE_TEST_RECEIPTS
             posted.set_value();
 #endif
@@ -343,13 +352,16 @@ namespace jasperengine::diag::userreport {
     }
 
     void createAsync(const Options& options, Done done) {
+        done = GameCallbacks::keep(std::move(done));
         std::string error = validate(options);
         if (!error.empty()) {
-            jobs::postToMain([done = std::move(done), error]() { if (done) done(std::nullopt, error); });
+            jobs::postToMain([done = std::move(done), error]() { if (done) done(std::nullopt, error); }, jobs::MainPost::Engine);
             return;
         }
         const uint64_t epoch = je_user_report::createEpoch.load(std::memory_order_relaxed);
-        jobs::system().ioWriteChannel().submit([content = je_user_report::contentOf(options), done = std::move(done), epoch]() mutable {
+        std::vector<jobs::TaskRef>& writes = je_user_report::pendingWrites();
+        writes.erase(std::remove_if(writes.begin(), writes.end(), [](const jobs::TaskRef& write) { return write.isReady(); }), writes.end());
+        writes.push_back(jobs::system().ioWriteChannel().submit([content = je_user_report::contentOf(options), done = std::move(done), epoch]() mutable {
             std::string writeError;
             std::optional<crash::ReportInfo> report = crash::writeUserReport(content, writeError);
             jobs::postToMain([report = std::move(report), writeError, done = std::move(done), epoch]() {
@@ -357,8 +369,22 @@ namespace jasperengine::diag::userreport {
                 // the Lua state behind done is gone after a reset (Play stop)
                 if (je_user_report::createEpoch.load(std::memory_order_relaxed) != epoch || !done) return;
                 done(report, writeError);
-            });
-        }, {jobs::Lane::Normal, jobs::GateClass::Default, "user-report-write"});
+            }, jobs::MainPost::Engine);
+        }, {jobs::Lane::Normal, jobs::GateClass::Default, "user-report-write"}));
+    }
+
+    void finishWrites(std::chrono::milliseconds limit) {
+        std::vector<jobs::TaskRef> writes = std::move(je_user_report::pendingWrites());
+        je_user_report::pendingWrites().clear();
+        const auto deadline = std::chrono::steady_clock::now() + limit;
+        size_t lost = 0;
+        for (const jobs::TaskRef& write : writes) {
+            // without a worker the wait runs it; with one it must not: a disk that hangs would hold this thread
+            if (jobs::system().isSingleThreaded()) write.wait();
+            while (!write.isReady() && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (!write.isReady()) lost++;
+        }
+        if (lost != 0) Log::warn("User report: %zu not written before the app quit", lost);
     }
 
     std::string deviceJson() {

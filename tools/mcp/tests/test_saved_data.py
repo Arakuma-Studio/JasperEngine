@@ -31,12 +31,12 @@ async def lua(ed: Editor, code: str, **args):
     return (await ed.call("eval_lua", code=code, **args))["values"]
 
 
-async def play_scene(ed: Editor, name: str, script: str | None = None) -> int:
+async def play_scene(ed: Editor, name: str, script: str | None = None, script_name: str = "SaveSlotProbe") -> int:
     made = await ed.call("create_scene", name=name, type="2D", path=f"scenes/{name}")
     scene = made["scene"]["id"]
     if script:
         ent = await ed.call("create_entity", scene=scene, type="empty", name="Saver")
-        await ed.call("create_script", kind="lua", name="SaveSlotProbe", content=script, scene=scene, entity=ent["entity_id"])
+        await ed.call("create_script", kind="lua", name=script_name, content=script, scene=scene, entity=ent["entity_id"])
     await ed.call("save_scene", scene=scene)
     await ed.call("play", action="start", scene=scene, auto_pause=True, fixed_fps=60)
     return scene
@@ -76,6 +76,68 @@ async def test_saves_in_play(ed: Editor):
     finally:
         await stop(ed)
     ed.check((ed.project / SAVES).is_dir(), "Play stop flushed the slot to rundata/saves")
+
+
+QUITTER = """---@class SaveQuitProbe : ScriptInstance
+local SaveQuitProbe = { properties = {} }
+
+local function save(slot)
+    local function done()
+        saveDone = (saveDone or 0) + 1
+        saveBusy = false
+        print("save done " .. slot)
+    end
+    saveCallbacks[done] = true
+    saveBusy = true
+    assert(SaveGame.write(slot, {gold = 9}, {onComplete = done}))
+end
+
+-- a game that waits for its save, with a flag of its own
+function SaveQuitProbe:init()
+    saveLeft = saveBusy
+    saveCallbacks = setmetatable({}, {__mode = "k"})
+    save("start")
+    Coroutine.start(function()
+        while saveBusy do Coroutine.nextFrame() end
+        saveWaited = true
+    end)
+end
+
+function SaveQuitProbe:onApplicationQuit() save("quit") end
+function SaveQuitProbe:onDestroy() save("destroyed") end
+
+return SaveQuitProbe
+"""
+
+
+async def test_saves_of_the_quit_land_without_their_callbacks(ed: Editor):
+    """Two Plays in a row, each stopped with saves on their way: a callback without an owner ran in Edit
+    mode, in the first frame drawn after Stop. None does, nothing keeps them, and the next Play starts clean"""
+    ed.require_tools("user_settings", "play", "create_script")
+    await ed.call("user_settings", store="saves", action="clear")
+    scene = None
+    for run in (1, 2):
+        if scene is None:
+            scene = await play_scene(ed, "SaveQuit", QUITTER, "SaveQuitProbe")
+        else:
+            await ed.call("play", action="start", scene=scene, auto_pause=True, fixed_fps=60)
+        for _ in range(100):
+            await ed.call("play", action="step", frames=2)
+            if (await lua(ed, "return saveWaited == true"))[0]:
+                break
+        ed.check_eq(await lua(ed, "return saveLeft == nil, saveDone, saveWaited, saveBusy"), [True, 1, True, False],
+                    f"run {run}: no flag of an earlier Play, its own save called back once, its coroutine done")
+        await ed.console_since(None, limit=1)
+        await stop(ed)
+        for _ in range(3):
+            await ed.call("screenshot", view="scene", scene=scene, max_width=64)
+        late = [e["message"] for e in await ed.console_since(limit=500) if "save done" in e.get("message", "")]
+        ed.check_eq(late, [], f"run {run}: callbacks after Stop")
+        ed.check_eq(await lua(ed, "collectgarbage() collectgarbage() return saveCallbacks == nil or next(saveCallbacks) == nil",
+                              allow_edit_mode=True), [True], f"run {run}: the registry still holds a callback")
+        listed = await ed.call("user_settings", store="saves", action="list")
+        ed.check_eq(sorted(s["slot"] for s in listed["slots"]), ["destroyed", "quit", "start"])
+        ed.check_eq([s["generations"] for s in listed["slots"]], [run] * 3, "each Play's saves are on disk")
 
 
 async def test_corrupt_and_recover(ed: Editor):

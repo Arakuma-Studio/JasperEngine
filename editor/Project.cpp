@@ -194,6 +194,7 @@
 #include "net/Network.h"
 #include "media/MediaCache.h"
 #include "util/NativePlugins.h"
+#include "thread/GameCallbacks.h"
 #include "thread/MainThreadQueue.h"
 #include "command/CommandHandle.h"
 #include "command/PlayChangeReview.h"
@@ -14892,6 +14893,9 @@ void editor::Project::stop(uint32_t sceneId) {
         Engine::clearAllSubscriptions(true);
         // the play's timers and coroutines (Lua's Timer): none runs after Stop
         Scheduler::game().clear();
+        // nor a save's, a report's or a posted callback
+        jasperengine::GameCallbacks::endAll();
+        jasperengine::jobs::dropGamePosts();
     }
 
     // Clear crash handler when stopping
@@ -15003,6 +15007,13 @@ void editor::Project::stop(uint32_t sceneId) {
             for (const auto& entry : runtimeScenes) {
                 if (impl->runtimeSceneOf(entry)) Engine::clearComponentSubscriptions(impl->runtimeSceneOf(entry));
             }
+
+            // the saves of the Play (its onDestroy's too) are written; then what they, its reports and its
+            // posts would call goes without being called, as MainThreadQueue's tasks: a save's completion
+            // came a frame later, into the unloaded library or into Edit mode
+            savegame::flushForLifecycle("Play stopped");
+            jasperengine::GameCallbacks::endAll();
+            jasperengine::jobs::dropGamePosts();
 
             if (libraryConnected) {
                 impl->conector.disconnect();

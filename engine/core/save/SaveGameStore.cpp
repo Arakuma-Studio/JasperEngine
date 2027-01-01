@@ -13,6 +13,7 @@
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
 #include "jobs/SerialQueue.h"
+#include "thread/GameCallbacks.h"
 
 #include <algorithm>
 #include <condition_variable>
@@ -658,7 +659,7 @@ namespace jasperengine::savegame {
 #endif
                     jobs::postToMain([self, job]{
                         if (job->epoch == self->epoch) self->land(job->slot, job);
-                    });
+                    }, jobs::MainPost::Engine);
                 });
             }, "SaveGame write");
         }
@@ -722,7 +723,7 @@ namespace jasperengine::savegame {
         void deliver(std::vector<WriteCallback> callbacks, const SaveError& error){
             for (WriteCallback& callback : callbacks){
                 if (!callback) continue;
-                jobs::postToMain([callback = std::move(callback), error]{ callback(error); });
+                jobs::postToMain([callback = std::move(callback), error]{ callback(error); }, jobs::MainPost::Engine);
             }
         }
 
@@ -847,9 +848,9 @@ uint32_t gameDataVersion(){
     return dataVersion.load();
 }
 
-void flushForLifecycle(const char* when){
+void flushForLifecycle(const char* when, std::chrono::milliseconds limit){
     if (!storeInstance) return;
-    storeInstance->flush({}, std::chrono::seconds(2), when);
+    storeInstance->flush({}, limit, when);
 }
 
 namespace {
@@ -949,6 +950,7 @@ SaveError SaveGameStore::write(std::string_view slotName, std::string_view nameS
     if (nameSpace.empty()) nameSpace = "main";
     SaveError error = nameError(slotName, nameSpace);
     if (!error.ok()) return error;
+    onComplete = GameCallbacks::keep(std::move(onComplete));
     const std::string name(slotName);
     Slot& slot = impl->slotFor(name);
     if (!slot.loaded){
@@ -1074,13 +1076,14 @@ SaveError SaveGameStore::peekSlot(std::string_view slotName, SlotData& out){
 }
 
 void SaveGameStore::readSlotAsync(std::string_view slotName, std::function<void(const SaveError&, const SlotData&)> done){
+    done = GameCallbacks::keep(std::move(done));
     const std::string name(slotName);
     SaveError error = nameError(slotName, {});
     auto it = impl->slots.find(name);
     if (!error.ok() || (it != impl->slots.end() && it->second.loaded)){
         SlotData data;
         if (error.ok()) error = readSlot(name, data);
-        jobs::postToMain([done = std::move(done), error, data = std::move(data)]{ done(error, data); });
+        jobs::postToMain([done = std::move(done), error, data = std::move(data)]{ done(error, data); }, jobs::MainPost::Engine);
         return;
     }
     // the reads and checksums on the queue; the image installed (and recovery applied) on the
@@ -1116,7 +1119,7 @@ void SaveGameStore::readSlotAsync(std::string_view slotName, std::function<void(
             // the newest file invalid or gone: the synchronous path does the recovery
             const SaveError error = self->owner->readSlot(name, data);
             done(error, data);
-        });
+        }, jobs::MainPost::Engine);
     }, "SaveGame read");
 }
 
@@ -1321,6 +1324,7 @@ SaveError SaveGameStore::backups(std::string_view slotName, std::vector<BackupIn
 SaveError SaveGameStore::restore(std::string_view slotName, uint64_t generation, WriteCallback onComplete){
     SaveError error = nameError(slotName, {});
     if (!error.ok()) return error;
+    onComplete = GameCallbacks::keep(std::move(onComplete));
     const std::string name(slotName);
     SaveFile file;
     error = impl->readGeneration(name, generation, file);
@@ -1389,7 +1393,9 @@ SaveError SaveGameStore::flush(std::string_view slotName, std::chrono::milliseco
     std::string abandoned;
     for (const std::string& name : names){
         SaveError error;
-        if (!impl->flushSlot(name, deadline, error)){
+        // (a slow disk: past the limit no further slot is begun; each is written whole or not at all)
+        const bool late = &name != &names.front() && std::chrono::steady_clock::now() >= deadline;
+        if (late || !impl->flushSlot(name, deadline, error)){
             abandoned += (abandoned.empty() ? "\"" : ", \"") + name + "\"";
             continue;
         }

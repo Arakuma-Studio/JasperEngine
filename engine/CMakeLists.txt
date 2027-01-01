@@ -2312,6 +2312,7 @@ set(JASPERENGINE_SRCS
     core/memory/ObjectPool.cpp
     core/memory/RangeAllocator.cpp
     core/memory/ScratchScope.cpp
+    core/thread/GameCallbacks.cpp
     core/thread/MainThreadQueue.cpp
     core/thread/ResourceProgress.cpp
     core/thread/ThreadUtil.cpp

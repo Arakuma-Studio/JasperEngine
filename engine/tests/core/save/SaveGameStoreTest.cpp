@@ -12,6 +12,7 @@
 #include "jobs/JobSystem.h"
 #include "jobs/Primitives.h"
 #include "save/SaveGameStore.h"
+#include "thread/GameCallbacks.h"
 #include "support/AsyncReceipts.h"
 #include "util/ContentHash.h"
 
@@ -402,6 +403,56 @@ TEST_F(SaveGameStoreTest, AFlushLeavesNoLandingForALaterDrain){
     background.drain();
     EXPECT_EQ(jobs::mainQueueSize(), 0u) << "the worker queued the landing after the flush and its drain";
     jobs::drainMainQueue();
+}
+
+// A slow disk at quit: past the limit no further slot is begun, and the error names it
+TEST_F(SaveGameStoreTest, AFlushPastItsLimitBeginsNoFurtherSlot){
+    store.setHold(true);
+    for (const char* slot : {"slot1", "slot2"})
+        ASSERT_TRUE(store.write(slot, "main", storePayload(R"({"a":1})"), savegame::WriteOptions(), nullptr).ok());
+    const savegame::SaveError late = store.flush({}, std::chrono::milliseconds(0), "the app quit");
+    EXPECT_EQ(late.code, savegame::SaveErrorCode::Io);
+    EXPECT_NE(late.message.find("\"slot2\" was not written before the app quit"), std::string::npos) << late.message;
+    EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot1.g1.jsave"));
+    EXPECT_FALSE(fs::exists(dir.path() / "saves" / "slot2.g1.jsave"));
+    EXPECT_TRUE(store.flush().ok());
+    EXPECT_TRUE(fs::exists(dir.path() / "saves" / "slot2.g1.jsave"));
+}
+
+// Play stops while a worker has the write in hand and a second one waits: the callbacks (the code of a C++
+// script library that is unloaded next) are destroyed then, not when the worker is done; both saves land
+TEST_F(SaveGameStoreTest, CallbacksEndWithTheGameAndTheSavesLand){
+    ASSERT_FALSE(jobs::system().isSingleThreaded());
+    ASSERT_TRUE(writeAndFlush("other", R"({"b":1})").ok());
+    store.unload();
+    testsupport::SingleBackgroundSlot background;
+    savegame::setAfterWorkerWriteForTesting([hold = pause]{ hold->stop(); });
+    auto script = std::make_shared<int>(0);
+    const auto onComplete = [script](const savegame::SaveError&){ ++*script; };
+    ASSERT_TRUE(store.write("slot1", "main", storePayload(R"({"a":1})"), savegame::WriteOptions(), onComplete).ok());
+    ASSERT_TRUE(pause->reached.waitFor(10000.0)) << "a worker ran the write";
+    ASSERT_TRUE(store.write("slot1", "main", storePayload(R"({"a":2})"), savegame::WriteOptions(), onComplete).ok());
+    store.readSlotAsync("other", [script](const savegame::SaveError&, const savegame::SlotData&){ ++*script; });
+    EXPECT_EQ(GameCallbacks::count(), 3u);
+
+    GameCallbacks::endAll();
+    EXPECT_EQ(script.use_count(), 2) << "only the test's own copy is left"; // (script and onComplete)
+    savegame::setAfterWorkerWriteForTesting(nullptr);
+    pause->resume.set();
+    EXPECT_TRUE(store.flush("slot1").ok());
+    background.drain();
+    while (jobs::drainMainQueue() != 0) {}
+    EXPECT_EQ(*script, 0);
+    store.unload();
+    EXPECT_EQ(readJson("slot1"), R"({"a":2})");
+
+    // a refused write keeps nothing
+    EXPECT_FALSE(store.write("Not A Name", "main", storePayload("{}"), savegame::WriteOptions(), onComplete).ok());
+    savegame::SaveSettings small;
+    small.maxSlotMiB = 1;
+    savegame::configure(small);
+    EXPECT_FALSE(store.write("slot1", "main", storePayload("\"" + std::string(2u << 20, 'x') + "\""), savegame::WriteOptions(), onComplete).ok());
+    EXPECT_EQ(GameCallbacks::count(), 0u);
 }
 
 TEST_F(SaveGameStoreTest, TooLargeNamesTheNamespaces){

@@ -55,7 +55,7 @@ namespace jasperengine::savegame {
 
     // The engine's pause, shutdown and Play-stop hooks: flushes every slot (2 s limit) when a
     // store exists, logging what was abandoned ("before the app paused"); one pointer test otherwise
-    JASPERENGINE_API void flushForLifecycle(const char* when);
+    JASPERENGINE_API void flushForLifecycle(const char* when, std::chrono::milliseconds limit = std::chrono::seconds(2));
 
     struct SlotInfo {
         std::string slot;
