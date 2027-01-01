@@ -155,6 +155,10 @@ namespace jasperengine::htmlui {
 
     // the snapshot of an effect from the values of a raw effect() call (fallback instancers)
     JASPERENGINE_INTERNAL EffectSnapshotResult snapshotFromCall(const std::string& arguments, bool filterForm);
+    // the values for an effect's @fallback: parameters of the same name and type keep theirs (in the
+    // fallback's range), the others take the fallback's defaults
+    JASPERENGINE_INTERNAL std::shared_ptr<const EffectParamsSnapshot> fallbackSnapshot(const EffectParamsSnapshot& snapshot,
+                                                                                       const EffectManifest& fallback);
     // a snapshot's canonical texts and cache key
     JASPERENGINE_INTERNAL void finishSnapshot(EffectParamsSnapshot& snapshot);
     // @preset (an effect with an enum parameter `preset` written literally): every parameter the

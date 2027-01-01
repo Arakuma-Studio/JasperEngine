@@ -12,6 +12,7 @@
 
 #include "ecs/Entity.h"
 #include "terrainworld/TerrainWorldEditor.h"
+#include "terrainworld/TerrainWorldFiles.h"
 
 #include <cstdint>
 #include <functional>
@@ -59,6 +60,7 @@ namespace jasperengine::editor {
         int tiles = 0;
         std::string error;
         bool cancelled = false;
+        NewWorldFolder folder;      // what it wrote, for a caller that undoes it (undoTerrainWorldCreate)
     };
 
     // In the call: the folder, then the GameObject and the source's deactivation as one undo step

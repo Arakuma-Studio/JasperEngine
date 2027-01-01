@@ -3001,7 +3001,7 @@ Partial update of textures' import settings (type, srgb, max_size, mipmaps, qual
 
 Group: `meshes` (listed once `tool_groups` enables it, callable either way). Hints: read-only
 
-A scene against quality.render_budgets of a platform (triangles, draw calls, mesh memory, download, from its geometry and cooks; mobile/web without one: a default). Over budget is an error listing the offenders (exit 1 from jasperengine-editor call).
+A scene against quality.render_budgets of a platform (triangles, draw calls, mesh memory, download, from its geometry and cooks; mobile/web without one: a default) and, on mobile/web, the cycle limits of quality.shader_cost.gpus. Over budget, or a limit that cannot be checked, is an error listing the offenders (exit 1 from jasperengine-editor call).
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
@@ -4758,13 +4758,15 @@ GPU memory of every image and buffer: estimated bytes (padding not modelled), by
 
 Group: `profiling` (listed once `tool_groups` enables it, callable either way). Hints: read-only, idempotent
 
-What shaders cost on phone GPUs: estimated cycles per pixel, the limiting unit and what to change, from Arm's Mali Offline Compiler. Use it when a material, effect or shader is too slow on phones. By shader, by entity, or (neither) every shader of a scene, most expensive first. compare_to: did an edit of a fork make it cheaper with the same look: verdict keep, review or revert. Whether a shader compiles: check_shader. Slow frames: get_frame_times.
+What shaders cost on phone GPUs: estimated cycles per pixel, the limiting unit and what to change, from Arm's Mali Offline Compiler. Use it when a material, effect or shader is too slow on phones. By shader, by entity, or (neither) every shader of a scene, by share of frame shading. compare_to: did an edit of a fork make it cheaper with the same look: verdict keep, review or revert. Whether a shader compiles: check_shader. Slow frames: get_frame_times.
 
 | Parameter | Type | Required | Description |
 |---|---|---|---|
 | `compare_to` | string |  | A snapshot id of an earlier result, engine (what it was forked from) or committed. |
+| `device` | string |  | With compare_to: also run both on this Android phone (or auto): GPU time and look. |
 | `entity` | integer or string |  |  |
 | `gpus` | array of string |  | Default: the project's. E.g. Mali-G57. |
+| `input_script` | string |  | With device: the .input.json both replay. |
 | `limit` | integer (1..100) |  | Default: `10`. |
 | `scene` | integer or string |  |  |
 | `shader` | string |  | Fork path, library:<name> or built-in spec (mesh:Ult,Uv1). |
@@ -4891,7 +4893,7 @@ Read a mesh's vertex colors: stats per channel, palette, points (values at world
 
 Group: `device` (listed once `tool_groups` enables it, callable either way). Hints: read-only, idempotent
 
-The GPU, driver, GPU quirks, its detected Device Tier and why, the tier in effect (simulated, set, detected; none in the editor until simulated), thermal and memory state, the overrides in effect and the upload queue. Tier table: quality.device_tiers.* in set_project_settings. jasper://docs/device
+GPU, driver, quirks, detected Device Tier and why, tier in effect (in the editor only if simulated), thermal, memory, overrides, upload queue; with a platform or tier simulated, what differs in the game and its settings. Tier table: quality.device_tiers.* in set_project_settings. jasper://docs/device
 
 No parameters.
 

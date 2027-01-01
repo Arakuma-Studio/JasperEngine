@@ -279,6 +279,23 @@ void Element::Render()
 	if (computed.opacity() <= 0.f)
 		return;
 
+	// Fork (UB-1): the render interface hears which document is drawn.
+	struct DocumentScope {
+		RenderManager* render_manager;
+		ElementDocument* document;
+		DocumentScope(RenderManager* render_manager, ElementDocument* document) : render_manager(render_manager), document(document)
+		{
+			if (render_manager)
+				render_manager->BeginDocument(document);
+		}
+		~DocumentScope()
+		{
+			if (render_manager)
+				render_manager->EndDocument(document);
+		}
+	};
+	const DocumentScope document_scope(owner_document == this ? GetRenderManager() : nullptr, owner_document);
+
 	UpdateAbsoluteOffsetAndRenderBoxData();
 	// (Only an opacity below 1 makes a leaf; the test is inline, as most elements are opaque.)
 	if (computed.opacity() < 1.f || opacity_leaf)
@@ -1406,8 +1423,15 @@ void Element::RemoveAttribute(const String& name)
 
 		ElementAttributes changed_attributes;
 		changed_attributes.emplace(name, Variant());
-		OnAttributeChange(changed_attributes);
+		NotifyAttributeChange(changed_attributes);
 	}
+}
+
+void Element::NotifyAttributeChange(const ElementAttributes& changed_attributes)
+{
+	// A new value sends events from inside of a select or a slider, whose listeners may destroy the element.
+	const ElementReleaseDeferral deferral(GetContext());
+	OnAttributeChange(changed_attributes);
 }
 
 Element* Element::GetFocusLeafNode()
@@ -1448,7 +1472,7 @@ void Element::SetAttributes(const ElementAttributes& _attributes)
 	for (auto& pair : _attributes)
 		attributes[pair.first] = pair.second;
 
-	OnAttributeChange(_attributes);
+	NotifyAttributeChange(_attributes);
 }
 
 int Element::GetNumAttributes() const
@@ -2340,6 +2364,18 @@ void Element::DirtyBorderTopCut()
 
 void Element::OnDpRatioChange() {}
 
+void Element::OnContextChange()
+{
+	meta->background_border.ReleaseRenderResources();
+	meta->effects.ReleaseRenderResources();
+	if (meta->line_clamp_ellipsis)
+	{
+		meta->line_clamp_ellipsis->geometry.clear();
+		meta->line_clamp_ellipsis->shadows.clear();
+		meta->line_clamp_ellipsis->dirty = true;
+	}
+}
+
 void Element::OnStyleSheetChange() {}
 
 void Element::OnAttributeChange(const ElementAttributes& changed_attributes)
@@ -2883,6 +2919,7 @@ void Element::SetOwnerDocument(ElementDocument* document, bool force_set)
 		if (Context* context = owner_document->GetContext())
 		{
 			release_deferral = ElementReleaseDeferral::GetActiveId(context);
+			meta->last_context = context->GetSerial();
 			context->OnElementDetach(this);
 		}
 	}
@@ -2891,6 +2928,13 @@ void Element::SetOwnerDocument(ElementDocument* document, bool force_set)
 	if (owner_document != this || force_set)
 	{
 		owner_document = document;
+		// Fork (FX-MOVED): what was made for the old context cannot be drawn in this one, nor outlive the old one.
+		if (Context* context = (document && meta->last_context != 0 ? document->GetContext() : nullptr))
+		{
+			if (context->GetSerial() != meta->last_context)
+				OnContextChange();
+			meta->last_context = 0;
+		}
 		// Fork (FX-REMOVE): a detach sends events, whose listeners may remove children of this element.
 		for (size_t i = 0; i < children.size();)
 		{

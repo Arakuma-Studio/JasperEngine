@@ -24,7 +24,8 @@ namespace jasperengine {
     //              context, else a status read two frames after the compile was issued; those
     //              compiles are issued within a frame's budget, the rest in the frames after
     //   Vulkan     pipelines on the worker, through a pipeline cache saved per device
-    //   D3D11      shaders on the worker (pipelines are state objects: created at once)
+    //   D3D11      shaders on the worker and more like it, as D3DCompile needs only the CPU
+    //              (pipelines are state objects: created at once)
     //   Metal      the completion-handler APIs
     //
     // Render thread only. A pending resource is never destroyed under a creation: its destroy waits
@@ -36,6 +37,9 @@ namespace jasperengine {
         // after sg_setup / before sg_shutdown
         static void setup();
         static void shutdown();
+        // the process ends: shutdown() leaves a stage in D3D11's compiler to it instead of waiting for it
+        // (tens of seconds for a large one). Not for a lost device or a setting: creation does not start again
+        static void setProcessEnding();
         // the warm draws done are forgotten (the render system goes: a new context reuses names)
         static void forgetWarmDraws();
         static void setSettings(const ShaderCreationSettings& settings);
@@ -88,8 +92,8 @@ namespace jasperengine {
         // parallel mode turned the driver's compile threads on at the last setup (gl_no_compile_threads)
         static bool compileThreadsEnabled();
         static GpuCreationStats getStats();
-        // the compiled-shader cache (Cache Compiled Shaders): GL program binaries, or the Vulkan
-        // pipeline cache; why it is off
+        // the compiled-shader cache (Cache Compiled Shaders): GL program binaries, D3D11 bytecode, or
+        // the Vulkan pipeline cache; why it is off
         static ShaderCacheInfo getCacheInfo();
         // removes the cache's entries (on the IO thread of its writes: none lands after it); the
         // Vulkan pipeline cache's file goes and this run does not save it again

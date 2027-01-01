@@ -65,6 +65,10 @@ counts them):
     when it is called again to finish.
 
   With sokol_async idle the hooks return nil/false and nothing changes.
+- D3D11: no changed line. `sgj_d3d11_compile` makes the call of `_sg_d3d11_compile_shader` before the creation,
+  which takes the result as the stage's `bytecode`; it is a copy of that call (an update must compare them),
+  because a process that ends leaves a thread in it, which may touch neither `_sg` nor the logger after it; `sgj_d3d11_reset_shader` calls `_sg_d3d11_discard_shader` on
+  a slot whose creation failed.
 
 Status: JasperEngine-specific (upstream has no asynchronous creation API); every sokol update
 re-applies the marked lines.
@@ -303,6 +307,9 @@ The patch:
 - sokol makes no page by itself. The engine reserves it before the block that needs it
   (`jasperengine_sg_reserve_frame_page`, `sokol.cpp`; `FrameBudget`, `SokolSystem.cpp`), so running out of memory is a
   refusal it can count and log, not a panic. Without a reserved page sokol behaves as upstream.
+- `sg_flush` in the middle of a frame ends the frame slot, and the rest of the frame starts at the first buffer of the
+  next slot. Reserving a page takes that slot when nothing took it yet, as the upload or pass it is for would. The
+  engine goes on counting the frame, so it reserves a page early after a flush, never late.
 - A page is kept for `_SGJ_FRAME_PAGES_KEPT` frames of its slot after the last one that used it, then freed. The slot's
   fence (Vulkan) or its count of the in-flight semaphore (Metal) came back many times since.
 - Vulkan, `_sg_vk_shared_buffer_t`: `cur_page` and each slot's `pages`. `_sg_vk_shared_buffer_alloc` moves on to a

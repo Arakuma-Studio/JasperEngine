@@ -494,6 +494,25 @@ void EmitterRuntime::restart(){
     play();
 }
 
+bool EmitterRuntime::restartEmission(){
+    if (!prog || playState == PlayState::Stopped)
+        return true;
+    if (isAnalytic()){
+        if (isAlive())
+            return false;
+        stop(true);
+        return true;
+    }
+    cycleTime = -pickStartDelay();
+    burstCheckedTo = -1.0;
+    loopIndex++;
+    rateAccumulator = 0.0;
+    distanceAccumulator = 0.0;
+    emitting = true;
+    playState = PlayState::Playing;
+    return true;
+}
+
 bool EmitterRuntime::isEmitting() const{
     return playState != PlayState::Stopped && emitting;
 }

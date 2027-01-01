@@ -47,6 +47,8 @@ namespace jasperengine::htmlui {
         bool isInitialised() const;
 
         const EffectManifest* find(std::string_view name) const;
+        // an effect's @fallback: a built-in stateless effect of the same kind (null: none, or not one)
+        const EffectManifest* fallbackOf(const EffectManifest& m) const;
         // builtin + project, sorted by name (internal passes are never listed)
         std::vector<const EffectManifest*> all() const;
         std::vector<const EffectManifest*> builtins() const;

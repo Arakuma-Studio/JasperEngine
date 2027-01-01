@@ -39,13 +39,14 @@ async def test_a_new_project_has_the_mixer_and_the_keys(ed: Editor):
     }, "the mixer of S38 R8")
 
     audio = yaml.safe_load((ed.project / "project.yaml").read_text())["audio"]
-    ed.check_eq(audio, {"mixer": MIXER, "outputStage": "linear", "iosSessionCategory": "ambient"}, "project.yaml's audio node")
+    ed.check_eq(audio, {"mixer": MIXER, "outputStage": "linear", "iosSessionCategory": "ambient", "otherApps": "mix"}, "project.yaml's audio node")
 
     settings = (await ed.call("get_project_settings", keys=[
-        "audio.mixer", "audio.output_stage", "audio.ios_session_category", "audio.loudness_target_lufs",
+        "audio.mixer", "audio.output_stage", "audio.ios_session_category", "audio.other_apps", "audio.loudness_target_lufs",
         "audio.loudness_tolerance_lu", "audio.true_peak_ceiling_dbtp", "audio.max_voices"]))["settings"]
     ed.check_eq(settings["audio.output_stage"], "linear", "output stage")
     ed.check_eq(settings["audio.ios_session_category"], "ambient", "iOS session")
+    ed.check_eq(settings["audio.other_apps"], "mix", "other apps")
     ed.check_eq(settings["audio.loudness_target_lufs"], -18, "the target is the registry's default")
     ed.check_eq(settings["audio.loudness_tolerance_lu"], 2, "tolerance")
     ed.check_eq(settings["audio.true_peak_ceiling_dbtp"], -1, "ceiling")
@@ -137,10 +138,11 @@ async def test_existing_projects_stay_as_they_are(ed: Editor):
         opened = await ed.call("open_project", path=str(copy), unsaved="discard")
         ed.check_eq(Path(opened["path"]).resolve(), copy.resolve(), f"opened {fixture.name}")
         settings = (await ed.call("get_project_settings", keys=[
-            "audio.mixer", "audio.output_stage", "audio.ios_session_category"]))["settings"]
+            "audio.mixer", "audio.output_stage", "audio.ios_session_category", "audio.other_apps"]))["settings"]
         ed.check_eq(settings["audio.mixer"], "", f"{fixture.name}: no mixer")
         ed.check_eq(settings["audio.output_stage"], "roundoff", f"{fixture.name}: roundoff")
         ed.check_eq(settings["audio.ios_session_category"], "default", f"{fixture.name}: the default session")
+        ed.check_eq(settings["audio.other_apps"], "platform", f"{fixture.name}: each platform as before")
         await ed.call("save_project", untitled_scene_dir="scenes")
         after = yaml.safe_load((copy / "project.yaml").read_text())
         ed.check("audio" not in after, f"{fixture.name}: no audio node: {after.get('audio')}")

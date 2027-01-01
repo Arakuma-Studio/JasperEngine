@@ -624,6 +624,37 @@ TEST_F(AtmosphereGpu, LowPrecisionTargetsMatchFloatOnes){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// Dark fog in the 8-bit targets: what is left of the float picture's colours after averaging blocks of
+// pixels is a band (the dither averages out). Without the square root and the dither its steps were
+// several of the 255 levels wide
+TEST_F(AtmosphereGpu, LowPrecisionDarkFogHasNoBands){
+    JASPER_REQUIRE_GPU();
+    Light sun(&scene);
+    buildValley(sun);
+    sun.setIntensity(0.05f);
+    Fog fog(&scene);
+    valleyFog(fog);
+    fog.setColor(0.02f, 0.025f, 0.04f);
+    fog.setVolumetric(true);
+    fog.setNoiseIntensity(0.0f);
+    camera.setPosition(0.0f, 8.0f, 30.0f);
+    camera.setTarget(0.0f, 4.0f, -100.0f);
+    camera.setFarClip(3000.0f);
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> floatTargets = readAtmosphereTarget();
+    AtmosphereRenderer::setForceLowPrecisionTargets(true);
+    ASSERT_TRUE(render());
+    ASSERT_FALSE(info().floatTargets);
+    const std::vector<uint8_t> low = readAtmosphereTarget();
+    const int width = (int)GpuEnvironment::target().getWidth(), height = (int)GpuEnvironment::target().getHeight();
+    writePng(getOutputDirectory() + "/atmosphere_dark_float.png", floatTargets, width, height);
+    writePng(getOutputDirectory() + "/atmosphere_dark_rgba8.png", low, width, height);
+    const double block = atmosphereLargestBlockDifference(floatTargets, low);
+    std::printf("[atmosphere] dark fog, RGBA8 targets: mean difference %.3f, largest block %.2f\n", atmosphereMeanDifference(floatTargets, low), block);
+    EXPECT_LE(block, 1.0);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 namespace {
 
     // a roof over the scene with one gap the sun shines through: a lit slab of fog among the

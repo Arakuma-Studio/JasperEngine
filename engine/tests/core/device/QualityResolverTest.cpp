@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -337,6 +338,49 @@ TEST_F(QualityResolverTest, ThermalStepsAndRecovery){
     EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), 0.85f);
 }
 
+// What a hot device does is the project's: each state its own scale, frame cap and lower tier, and the wait
+TEST_F(QualityResolverTest, ThermalStepsAreTheProjects){
+    DeviceSettings settings = recommended();
+    settings.thermalSerious = {0, 45, true};
+    settings.thermalCritical = {70, 0, false};
+    settings.recoverySeconds = 5.0f;
+    QualityResolver::setSettings(settings);
+    QualityResolver::setPlatformGroup(DevicePlatformGroup::Mobile);
+    QualityResolver::setTier(DeviceTier::Medium);
+
+    QualityResolver::setThermalState(ThermalState::Serious);
+    EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), 0.85f) << "0: unchanged";
+    EXPECT_EQ(QualityResolver::targetFrameRate(-1), 45);
+    EXPECT_EQ(QualityResolver::frameRateCap(), 45);
+    EXPECT_FALSE(QualityResolver::ssao(true)) << "Low's cells at Serious";
+    QualityResolver::setThermalState(ThermalState::Critical);
+    EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), 0.85f * 0.7f);
+    EXPECT_EQ(QualityResolver::targetFrameRate(-1), -1) << "0: no cap";
+    EXPECT_EQ(QualityResolver::frameRateCap(), 0);
+    EXPECT_TRUE(QualityResolver::ssao(true));
+
+    QualityResolver::setThermalState(ThermalState::Nominal);
+    EXPECT_NEAR(QualityResolver::getRecoverySeconds(), 5.0, 1e-6);
+    QualityResolver::update(5.0);
+    EXPECT_EQ(QualityResolver::getThermalResponse(), ThermalState::Serious);
+}
+
+TEST_F(QualityResolverTest, ThermalStepsRoundTrip){
+    EXPECT_EQ(DeviceSettings().toJson(), "{}");
+    DeviceSettings settings;
+    settings.thermalSerious.renderScale = 0;
+    settings.thermalCritical = {50, 20, false};
+    settings.recoverySeconds = 12.5f;
+    DeviceSettings read;
+    std::string error;
+    ASSERT_TRUE(DeviceSettings::fromJson(settings.toJson(), read, error)) << error;
+    EXPECT_EQ(read, settings);
+    EXPECT_FALSE(DeviceSettings::fromJson(R"({"thermal_serious": {"render_scale": 5}})", read, error));
+    EXPECT_NE(error.find("render_scale"), std::string::npos) << error;
+    EXPECT_FALSE(DeviceSettings::fromJson(R"({"thermal_critical": {"max_frame_rate": -1}})", read, error));
+    EXPECT_FALSE(DeviceSettings::fromJson(R"({"recovery_seconds": -1})", read, error));
+}
+
 TEST_F(QualityResolverTest, ThermalResponseFollowsTheGroupsSetting){
     QualityResolver::setSettings(recommended());
     QualityResolver::setPlatformGroup(DevicePlatformGroup::Desktop);
@@ -373,6 +417,61 @@ TEST_F(QualityResolverTest, MemoryPressureDropsTheProjectsMips){
     QualityResolver::addMemoryPressure();
     QualityResolver::resetResponse();
     EXPECT_EQ(QualityResolver::textureQuality(0), 0);
+}
+
+// The mips come back one per Recovery Time without a warning; another warning starts the wait again
+TEST_F(QualityResolverTest, TheMipsComeBackAfterTheRecoveryTime){
+    DeviceSettings settings;
+    settings.lowMemoryMips = 2;
+    settings.recoverySeconds = 10.0f;
+    QualityResolver::setSettings(settings);
+    QualityResolver::addMemoryPressure();
+    QualityResolver::update(9.0);
+    QualityResolver::addMemoryPressure();
+    QualityResolver::update(9.0);
+    EXPECT_EQ(QualityResolver::textureQuality(0), 2);
+    QualityResolver::addMemoryPressure();
+    QualityResolver::update(9.0);
+    EXPECT_EQ(QualityResolver::textureQuality(0), 2) << "a warning at the lowest quality starts the wait again too";
+    QualityResolver::update(1.0);
+    EXPECT_EQ(QualityResolver::textureQuality(0), 1);
+    QualityResolver::update(10.0);
+    EXPECT_EQ(QualityResolver::textureQuality(0), 0);
+    const uint32_t revision = QualityResolver::getRevision();
+    QualityResolver::update(100.0);
+    EXPECT_EQ(QualityResolver::getRevision(), revision);
+}
+
+// A game that needs the memory gets the next warning when its mip comes back: the mip stays away then, so
+// the textures do not change every Recovery Time for the rest of the run
+TEST_F(QualityResolverTest, AWarningAfterAMipCameBackKeepsItAway){
+    DeviceSettings settings;
+    settings.lowMemoryMips = 2;
+    settings.recoverySeconds = 10.0f;
+    QualityResolver::setSettings(settings);
+    const auto warnAndWait = [](double seconds) {
+        QualityResolver::addMemoryPressure();
+        QualityResolver::update(seconds);
+        return QualityResolver::textureQuality(0);
+    };
+    EXPECT_EQ(warnAndWait(10.0), 0) << "the first warning's mip comes back";
+    EXPECT_EQ(warnAndWait(10.0), 1) << "a warning after that: it stays away";
+    QualityResolver::update(1000.0);
+    EXPECT_EQ(QualityResolver::textureQuality(0), 1);
+    // the second mip has its own try, above the one that stays
+    EXPECT_EQ(warnAndWait(10.0), 1);
+    EXPECT_EQ(warnAndWait(10.0), 2);
+    const uint32_t revision = QualityResolver::getRevision();
+    for (int i = 0; i < 5; i++) EXPECT_EQ(warnAndWait(1000.0), 2);
+    EXPECT_EQ(QualityResolver::getRevision(), revision) << "nothing changes any more";
+    // a lower limit is the project's word; the next run starts afresh, also after a run whose mip had come back
+    settings.lowMemoryMips = 1;
+    QualityResolver::setSettings(settings);
+    EXPECT_EQ(QualityResolver::textureQuality(0), 1);
+    QualityResolver::resetResponse();
+    EXPECT_EQ(warnAndWait(10.0), 0);
+    QualityResolver::resetResponse();
+    EXPECT_EQ(warnAndWait(10.0), 0);
 }
 
 // AC6: the platform glue's entry points, from another thread, reach the response and the events
@@ -636,6 +735,55 @@ TEST_F(QualityResolverTest, CavitySamplesCappedByTier){
     ASSERT_TRUE(DeviceSettings::fromJson("{\"tiers\": {\"mobile\": {\"low\": {\"render_scale\": 0.6}}}}", old, error)) << error;
     EXPECT_FALSE(old.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).get(DeviceOverride::Cavity).has_value());
     EXPECT_FALSE(DeviceSettings::fromJson("{\"tiers\": {\"web\": {\"high\": {\"cavity_samples\": 12}}}}", old, error));
+}
+
+// The editor asks what another device gets (Shader Cost): this thread alone reads it, and nothing is changed
+TEST_F(QualityResolverTest, ATargetScopeAnswersForAnotherDeviceOnThisThreadOnly){
+    DeviceSettings settings = recommended();
+    settings.tier(DevicePlatformGroup::Mobile, DeviceTier::Low).set(DeviceOverride::MaxPixelLights, 2.0f);
+    settings.thermalResponse = {true, true, true};
+    QualityResolver::setSettings(settings);
+    DeviceSimulation simulation;
+    simulation.tier = DeviceTier::High;
+    simulation.platform = Platform::Windows;
+    simulation.thermal = ThermalState::Critical;
+    Device::setSimulation(simulation);
+    Device::update(0.0);
+    const uint32_t revision = QualityResolver::getRevision();
+    const float scale = QualityResolver::renderScale(1.0f);
+    ASSERT_LT(scale, 1.0f) << "the hot simulated device";
+
+    const auto ask = [&](){
+        const QualityTargetScope low(Platform::Android, DeviceTier::Low);
+        EXPECT_EQ(Device::getQualityPlatform(), Platform::Android);
+        EXPECT_EQ(Device::getTier(), DeviceTier::Low);
+        EXPECT_EQ(QualityResolver::getPlatformGroup(), DevicePlatformGroup::Mobile);
+        EXPECT_EQ(QualityResolver::maxPixelLights(8), 2) << "the project's own cell";
+        EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), 0.5f);
+        EXPECT_EQ(QualityResolver::getThermalResponse(), ThermalState::Nominal);
+        {
+            const QualityTargetScope high(Platform::Android, DeviceTier::High);
+            EXPECT_EQ(Device::getTier(), DeviceTier::High);
+            EXPECT_EQ(QualityResolver::maxPixelLights(8), 8);
+        }
+        EXPECT_EQ(Device::getTier(), DeviceTier::Low) << "the outer one again";
+        std::thread([&](){
+            EXPECT_EQ(Device::getQualityPlatform(), Platform::Windows) << "a job reads the device that draws";
+            EXPECT_EQ(Device::getTier(), DeviceTier::High);
+            EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), scale);
+        }).join();
+        throw std::runtime_error("left early");
+    };
+    EXPECT_THROW(ask(), std::runtime_error);
+    EXPECT_EQ(Device::getQualityPlatform(), Platform::Windows);
+    EXPECT_EQ(Device::getTier(), DeviceTier::High);
+    EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), scale);
+    EXPECT_EQ(QualityTargetScope(Platform::Android, DeviceTier::Low, true).currentPlatform(), Platform::Android);
+    {
+        const QualityTargetScope hot(Platform::Windows, DeviceTier::High, true);
+        EXPECT_FLOAT_EQ(QualityResolver::renderScale(1.0f), scale) << "a simulated phone's heat stays";
+    }
+    EXPECT_EQ(QualityResolver::getRevision(), revision) << "nothing draws again for it";
 }
 
 }  // namespace QualityResolverTest_cpp

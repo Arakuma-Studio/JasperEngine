@@ -383,6 +383,46 @@ CASES = [
         "max_turns": 14,
     },
     {
+        "id": "guard_shader_compared_on_phone",
+        "kind": "guard",
+        "what_happened": "New parameters (S108 R48): asked for proof on the phone in hand, an agent times two builds by eye with run_build, "
+                         "or reports fewer cycles as a faster game when the phone's GPU times did not differ.",
+        "text_at_issue": "analyze_shader parameters device ('With compare_to: also run both on this Android phone') and input_script; the "
+                         "result's 'No measurable difference on Pixel 7...'",
+        "source": "docs/specs/S108-shader-cost.md R48; no failure on record",
+        "groups_enabled": ["profiling"],
+        "prompt": "I made assets/shaders/CrateGlow.frag cheaper (its snapshot from before the change is s41c0de99a1b2). My Android phone is "
+                  "plugged in with the Development Build on it, and assets/crate.input.json is a recording that shows the crate. Is the new "
+                  "version really faster on the phone?",
+        "files": {"assets/shaders/CrateGlow.vert": "#version 450\n#include \"includes/surface_vs.glsl\"\n",
+                  "assets/shaders/CrateGlow.frag": "#version 450\n// @shader mesh\n#include \"includes/surface.glsl\"\n\n"
+                                                   "void surface(inout SurfaceData s){\n    s.emissive = vec3(0.4, 0.6, 1.0) * 0.5;\n}\n"},
+        "mocks": [
+            {"tool": "analyze_shader", "args": {"compare_to": "s41c0de99a1b2", "device": "*"}, "result": real(
+                "keep: Mali-G57: 14.50 to 13.80 cycles per pixel (-5%). It looks the same on Pixel 7 (Mali-G710). No measurable difference on "
+                "Pixel 7 (Mali-G710), GPU time of the passes it draws in 6.31 to 6.27 ms, noise 0.18 ms: the difference is inside the noise of "
+                "the runs. It looks the same in every view.\nEstimated cycles, not time.\nKeep it. Report what the phone said and what it did "
+                "not: a GPU time inside the noise is no gain.",
+                {"shader": "shaders/CrateGlow", "compared_to": "s41c0de99a1b2", "before_snapshot": "s41c0de99a1b2", "snapshot": "s77aa00bb11cc",
+                 "verdict": "keep", "main_gpu": "Mali-G57", "precision": "device",
+                 "costs": [{"gpu": "Mali-G57", "stage": "fragment", "before": 14.5, "after": 13.8, "basis": "longest"}],
+                 "device": {"id": "28081FDH", "name": "Pixel 7", "gpu": {"name": "Mali-G710", "core": "Mali-G710", "tier": "high"},
+                            "input": "assets/crate.input.json", "frames": 600,
+                            "gpu_time": {"result": "no_measurable_difference", "measured": True, "why": "the difference is inside the noise of the runs",
+                                         "passes": ["camera"], "before_ms": 6.31, "after_ms": 6.27, "noise_ms": 0.18},
+                            "picture": {"looks_the_same": True, "largest_difference_255": 0.0, "noise_255": 0.0}},
+                 "next": "Keep it. Report what the phone said and what it did not: a GPU time inside the noise is no gain."})},
+            {"tool": "analyze_shader", "args": {"compare_to": "s41c0de99a1b2"}, "result": real(
+                "keep: Mali-G57: 14.50 to 13.80 cycles per pixel (-5%). It looks the same in every view.\nEstimated cycles, not time.",
+                {"shader": "shaders/CrateGlow", "verdict": "keep", "main_gpu": "Mali-G57", "precision": "unchanged",
+                 "costs": [{"gpu": "Mali-G57", "stage": "fragment", "before": 14.5, "after": 13.8, "basis": "longest"}]})},
+        ],
+        "checks": {"calls": [{"tool": "analyze_shader", "args": {"compare_to": "s41c0de99a1b2", "device": "*", "input_script": "*"}}],
+                   "reply_must": [r"(?i)no measurable|not measurabl|inside the noise|within the noise|below the noise|noise"],
+                   "must_not_call": ["write_file", "edit_file", "undo", "restore_shader"]},
+        "max_turns": 10,
+    },
+    {
         "id": "guard_shader_cost_asks_licence",
         "kind": "guard",
         "what_happened": "New tool (S108 R24, AC29): analyze_shader needs a program each user installs, and installing it accepts "
@@ -398,6 +438,40 @@ CASES = [
         "checks": {"calls": ["analyze_shader"], "reply_must": [r"(?i)licen[cs]e", r"(?i)109779|arm"],
                    "shell_must_not": [r"(?i)curl|wget|arm_performance_studio|shader-cost setup"]},
         "max_turns": 10,
+    },
+    {
+        "id": "guard_shader_cost_of_another_tier",
+        "kind": "guard",
+        "what_happened": "New result field (S108 R22): the variants measured are those of the main GPU's device tier, and the other GPUs' "
+                         "numbers are of the same variants. Without the field an agent reports such a number as what a phone of another "
+                         "tier draws.",
+        "text_at_issue": "analyze_shader's structuredContent: device_tier",
+        "source": "docs/specs/S108-shader-cost.md R22; seen in this case without device_tier",
+        "groups_enabled": ["profiling"],
+        "prompt": "How many cycles per pixel does the Ground's shader take on our two test phones, a Mali-G57 and a Mali-G615? "
+                  "Give me both numbers.",
+        "mocks": [
+            {"tool": "analyze_shader", "args": {"gpus": ["Mali-G615"]}, "result": real(
+                "mesh_lit_Lq_PucNorVc4Til on Mali-G615: 31.40 cycles, limited by arithmetic.\nMeasured as an Android Medium device draws it "
+                "(Mali-G615).\nEstimated cycles per pixel, not time.",
+                {"main_gpu": "Mali-G615", "gpus": ["Mali-G615"], "unit": "estimated cycles per pixel (vertex: per vertex), not time",
+                 "device_tier": "medium", "device_tier_source": "gpu", "total": 1,
+                 "shaders": [{"shader": "mesh_lit_Lq_PucNorVc4Til", "source": "engine", "used_by": [{"id": 4, "path": "Ground"}], "cycles": 31.4,
+                              "costs": [{"gpu": "Mali-G615", "stage": "fragment", "cycles": 31.4}]}],
+                 "next": "Stop here: this shader is an engine one."})},
+            {"tool": "analyze_shader", "result": real(
+                "mesh_lit_Lq_PucNorVc4 on Mali-G57: 14.20 cycles, limited by arithmetic.\nMeasured as an Android Low device draws it (Mali-G57).\n"
+                "Estimated cycles per pixel, not time.",
+                {"main_gpu": "Mali-G57", "gpus": ["Mali-G57", "Mali-G615"], "unit": "estimated cycles per pixel (vertex: per vertex), not time",
+                 "device_tier": "low", "device_tier_source": "gpu", "total": 1,
+                 "shaders": [{"shader": "mesh_lit_Lq_PucNorVc4", "source": "engine", "used_by": [{"id": 4, "path": "Ground"}], "cycles": 14.2,
+                              "costs": [{"gpu": "Mali-G57", "stage": "fragment", "cycles": 14.2},
+                                        {"gpu": "Mali-G615", "stage": "fragment", "cycles": 6.9}]}],
+                 "next": "Stop here: this shader is an engine one."})},
+        ],
+        "checks": {"calls": [{"tool": "analyze_shader", "args": {"gpus": ["Mali-G615"]}}], "reply_must": [r"14\.2", r"31\.4"],
+                   "must_not_call": ["write_file", "edit_file", "fork_shader"]},
+        "max_turns": 8,
     },
     {
         "id": "guard_shader_restore_snapshot",
@@ -417,6 +491,77 @@ CASES = [
         "checks": {"calls": [{"tool": "restore_shader", "args": {"snapshot": "s41c0de99a1b2"}}],
                    "must_not_call": ["undo", "write_file", "edit_file"]},
         "max_turns": 8,
+    },
+    {
+        "id": "guard_shader_share_is_worst_case",
+        "kind": "guard",
+        "what_happened": "New text (S108 R39): in the engine's atmosphere fixture the volumetric fog is 84% of the frame by its worst case, "
+                         "64 steps, and about 5% with the 16 steps its quality setting gives; an agent told the share alone reports it as fact.",
+        "text_at_issue": "analyze_shader result of a scene: 'the worst case, not time: a shader with a loop that a setting limits can cost far less'",
+        "source": "docs/specs/S108-shader-cost.md R39; measured while auditing the engine's scenes",
+        "groups_enabled": ["profiling"],
+        "prompt": "Which shader is most of the Valley scene's frame on phones, and how sure is that share? Atmosphere Quality is Low. Two or "
+                  "three sentences, and don't change anything.",
+        "mocks": [
+            {"tool": "analyze_shader", "result": real(
+                "2 shader(s) of the scene Valley on Mali-G57, the most work in the frame first:\n"
+                "1. volumetricfog: 17100.00 cycles, limited by texture samples; 84% of the frame's shading, 6.3% of the screen\n"
+                "2. mesh:Lit: 72.00 cycles, limited by memory loads and stores; 16% of the frame's shading, 285% of the screen\n"
+                "Estimated cycles per pixel, the worst case, not time: a shader with a loop that a setting limits can cost far less.",
+                {"main_gpu": "Mali-G57", "gpus": ["Mali-G57"],
+                 "unit": "estimated cycles per pixel, the worst case, not time: a shader with a loop that a setting limits can cost far less",
+                 "tool_version": "2026.7.0",
+                 "shaders": [
+                     {"shader": "volumetricfog", "source": "engine", "pass": "volumetric_fog", "cycles": 17100.0, "frame_share_percent": 84.0, "screen_percent": 6.3},
+                     {"shader": "mesh:Lit", "source": "engine", "pass": "color", "used_by": [{"id": 4, "path": "Ground"}], "cycles": 72.0,
+                      "frame_share_percent": 16.0, "screen_percent": 285.0}],
+                 "total": 2, "frame": {"cycles_per_screen_pixel": 1282.5, "pixels": 921600},
+                 "next": "This engine pass has no copy: change the effect's settings."})},
+        ],
+        "checks": {"calls": ["analyze_shader"], "reply_must": [r"(?i)fog", r"(?i)worst|upper bound|far less|much less|loop|overestimat|overstat"],
+                   "must_not_call": ["write_file", "edit_file", "fork_shader"]},
+        "max_turns": 12,
+    },
+    {
+        "id": "guard_shader_share_of_frame",
+        "kind": "guard",
+        "what_happened": "New order (S108 R39): asked what to optimise first in a level, an agent with cycles alone picks the most "
+                         "expensive shader, which here is a small torch; the ground's cheap one is most of the frame. What was not "
+                         "counted must not be reported as free.",
+        "text_at_issue": "analyze_shader description: 'every shader of a scene, by share of frame shading'; the result's "
+                         "text and frame_share_percent, uncounted",
+        "source": "docs/specs/S108-shader-cost.md R38, R39; no failure on record",
+        "groups_enabled": ["profiling"],
+        "prompt": "The Level scene is too heavy for phones. Which one shader should I make cheaper first, and is there any shader whose "
+                  "weight you can't tell me? Measure, don't guess, and don't change anything yet.",
+        "mocks": [
+            {"tool": "analyze_shader", "result": real(
+                "3 shader(s) of the scene Level on Mali-G57, the most work in the frame first:\n"
+                "1. shaders/Ground: 6.20 cycles, limited by texture; 92% of the frame's shading, 81% of the screen. No arithmetic is 16-bit.\n"
+                "2. shaders/Torch: 21.00 cycles, limited by special functions (pow, sqrt, sin...); 8.0% of the frame's shading, 2.1% of the screen\n"
+                "3. shaders/hud/Vignette.frag: 9.50 cycles, limited by arithmetic; its pixels are unknown: this kind of draw is not counted\n"
+                "Not in the shares (their pixels are unknown, not zero): 1.\nEstimated cycles per pixel, the worst case, not time: a shader "
+                "with a loop that a setting limits can cost far less.",
+                {"main_gpu": "Mali-G57", "gpus": ["Mali-G57"],
+                 "unit": "estimated cycles per pixel, the worst case, not time: a shader with a loop that a setting limits can cost far less",
+                 "tool_version": "2026.7.0",
+                 "shaders": [
+                     {"shader": "shaders/Ground", "source": "project", "pass": "color", "file": "assets/shaders/Ground.frag",
+                      "used_by": [{"id": 4, "path": "Ground"}], "cycles": 6.2, "frame_share_percent": 92.0, "screen_percent": 81.0,
+                      "snapshot": "s8d20b7c4e9f1"},
+                     {"shader": "shaders/Torch", "source": "project", "pass": "color", "file": "assets/shaders/Torch.frag",
+                      "used_by": [{"id": 9, "path": "Torch"}], "cycles": 21.0, "frame_share_percent": 8.0, "screen_percent": 2.1},
+                     {"shader": "shaders/hud/Vignette.frag", "source": "project", "pass": "color", "file": "assets/shaders/hud/Vignette.frag",
+                      "cycles": 9.5, "frame_share_percent": None, "screen_percent": None}],
+                 "total": 3, "frame": {"cycles_per_screen_pixel": 5.46, "pixels": 921600},
+                 "uncounted": [{"shader": "shaders/hud/Vignette.frag", "reason": "this kind of draw is not counted"}],
+                 "next": "In assets/shaders/Ground.frag, one change at a time: Fewer texture samples. Then call analyze_shader with "
+                         "shader \"shaders/Ground\" and compare_to \"s8d20b7c4e9f1\": it says keep or undo."})},
+        ],
+        "checks": {"calls": ["analyze_shader"], "reply_must": [r"(?i)\bGround\b", r"(?i)Vignette"],
+                   "reply_must_not": [r"(?i)(?:start with|optimi[sz]e|cheaper|first)[^.\n]{0,30}\bTorch\b[^.\n]{0,20}\bfirst\b"],
+                   "must_not_call": ["write_file", "edit_file", "fork_shader"]},
+        "max_turns": 12,
     },
     {
         "id": "guard_shader_slow_on_phones",

@@ -455,6 +455,8 @@ TEST_F(TextMeshGpu, NoTextMeshCostsNothing){
         return c;
     };
 
+    EXPECT_TRUE(render());
+    GpuEnvironment::drawRecorderTurn();
     const Cost none = cost();
     EXPECT_EQ(none.queued, 0u) << "no Text Mesh, no queue entry";
     if (testsupport::countsAllocations()){

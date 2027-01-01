@@ -134,6 +134,7 @@
 #include "mcp/McpActivityWindow.h"
 #include "window/JobsMemoryWindow.h"
 #include "window/MeshAuditWindow.h"
+#include "window/ShaderCostWindow.h"
 #include "window/BuildReportWindow.h"
 #include "window/CrashReportsWindow.h"
 #include "window/ImporterFields.h"
@@ -416,6 +417,7 @@ editor::App::App(){
     assetReferencesWindow = new AssetReferencesWindow(&project);
     jobsMemoryWindow = new JobsMemoryWindow();
     meshAuditWindow = new MeshAuditWindow(&project);
+    shaderCostWindow = new ShaderCostWindow(&project);
     buildReportWindow = new BuildReportWindow(&project);
     crashReportsWindow = new CrashReportsWindow(&project);
     animationStatisticsWindow = new AnimationStatisticsWindow(&project);
@@ -1009,6 +1011,7 @@ editor::PlatformMenuModel editor::App::buildMenuModel(){
             catalogItem("window.systems", windowMenuLabel(SystemsWindow::WINDOW_NAME)),
             catalogItem("window.jobsMemory", windowMenuLabel(JobsMemoryWindow::WINDOW_NAME)),
             catalogItem("window.meshAudit", windowMenuLabel(MeshAuditWindow::WINDOW_NAME)),
+            catalogItem("window.shaderCost", windowMenuLabel(ShaderCostWindow::WINDOW_NAME)),
             catalogItem("window.buildReport", windowMenuLabel(BuildReportWindow::WINDOW_NAME)),
             catalogItem("window.crashReports", windowMenuLabel(CrashReportsWindow::WINDOW_NAME)),
             catalogItem("window.animationStatistics", windowMenuLabel(AnimationStatisticsWindow::WINDOW_NAME))
@@ -1315,6 +1318,9 @@ void editor::App::executeMenuCommand(const PlatformMenuCommand& command){
             break;
         case AppMenuCommand::ToggleMeshAudit:
             showEditorWindow(meshAuditWindow);
+            break;
+        case AppMenuCommand::ToggleShaderCost:
+            showEditorWindow(shaderCostWindow);
             break;
         case AppMenuCommand::ToggleBuildReport:
             showEditorWindow(buildReportWindow);
@@ -2282,16 +2288,19 @@ void editor::App::showProjectNotice(){
     const ProjectNotice& notice = *unanswered.front();
     // the next one takes its place once it is answered
     const std::string text = unanswered.size() == 1 ? notice.text : "(1 of " + std::to_string(unanswered.size()) + ") " + notice.text;
-    drawNotice("##ProjectNotice", ImVec4(0.36f, 0.27f, 0.08f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION, Theme::Colors::WarningText, text, {
-        {notice.button.c_str(), notice.details, [this, &notices, &notice]() { notices.restore(project, notice.id); }},
-        {"Show Setting", "", [this, &notice]() {
+    std::vector<NoticeAction> actions;
+    if (!notice.button.empty())
+        actions.push_back({notice.button.c_str(), notice.details, [this, &notices, &notice]() { notices.restore(project, notice.id); }});
+    if (!notice.setting.empty()) {
+        actions.push_back({"Show Setting", "", [this, &notice]() {
             const SettingRow* row = SettingsRegistry::get().find(notice.setting);
             if (!row) return;
             projectSettingsWindow.open(&project, row->page.c_str());
             settingsui::requestReveal(notice.setting);
-        }},
-        {"Dismiss", "Not shown to you again; whoever else works on the project still sees it", [this, &notices, &notice]() { notices.dismiss(project, notice.id); }}
-    });
+        }});
+    }
+    actions.push_back({"Dismiss", "Not shown to you again; whoever else works on the project still sees it", [this, &notices, &notice]() { notices.dismiss(project, notice.id); }});
+    drawNotice("##ProjectNotice", ImVec4(0.36f, 0.27f, 0.08f, 1.0f), ICON_FA_TRIANGLE_EXCLAMATION, Theme::Colors::WarningText, text, actions);
 }
 
 void editor::App::showHangToast(){
@@ -3696,6 +3705,7 @@ void editor::App::show(){
     assetReferencesWindow->show();
     jobsMemoryWindow->show();
     meshAuditWindow->show();
+    shaderCostWindow->show();
     buildReportWindow->show();
     crashReportsWindow->show();
     animationStatisticsWindow->show();
@@ -4572,6 +4582,7 @@ void editor::App::updateHubCreation() {
             // S94 F51: and imports an FBX of one top node as Unity does (Preserve Hierarchy off)
             models.collapseSingleRoot = true;
             project.models().setModelSettings(models);
+            project.settings().applyNewProjectSaveLocation();
             project.saveProject();
             project.writeVersionControlMetadata();
             const std::filesystem::path start = done.dir / (done.info.startScene + ".scene");
@@ -5737,11 +5748,7 @@ void editor::App::renderGameViewPass(SceneProject& sceneProject) {
         childScene->getSystem<RenderSystem>()->update(0);
     }
     sceneRender->updateRenderSystem();
-    // the Game view's atmosphere: the scene's fog and clouds whatever the Scene view's toggles
-    // show, at its Preview Atmosphere Quality
     RenderSystem* renderSystem = sceneProject.scene->getSystem<RenderSystem>().get();
-    renderSystem->setDisableFog(false);
-    renderSystem->setDisableClouds(false);
     renderSystem->setPreviewAtmosphereQuality(gameWindow->getSettings().atmosphereQuality);
 
     // the Game view's transition preview: this frame is the game's, the Engine draws it over the scenes
@@ -6395,6 +6402,7 @@ void editor::App::engineViewDestroyed(){
     ParticleEffectPreview::releaseGpu();
     pixelart::fx::EffectCapture::releaseGpu();
     shadercost::ShaderComparison::releaseGpu();
+    shaderCostWindow->releaseGpu();
     procmat::ProceduralRun::releaseGpu();
     ProceduralMaterialWindow::releaseGpu();
     // Closing during project loading can leave uploads committed before any scene frame
@@ -7165,7 +7173,11 @@ std::filesystem::path editor::App::getUserShaderCacheDir(){
     //      under their existing keys; an older cache draws the same at twice the cost.
     // v85: a terrain's vertex, depth and G-buffer programs read its heights unfiltered where the device cannot
     //      filter them (heightRead in u_vs_terrainParams), under their existing keys.
-    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v85";
+    // v87: the atmosphere's RGBA8 targets hold a square root and are dithered (atmospherePack,
+    //      heightFogSlice), under the existing keys of the passes that write and read them.
+    // v88: every points variant draws instanced quads (includes/point_quad.glsl), a project's fork too: an older
+    //      cache draws point primitives, 1 pixel wide on Direct3D 11.
+    return App::getUserCacheBaseDir() / "jasperengine" / "shaders" / "v88";
 }
 
 void editor::App::pushTabNotificationStyle(){

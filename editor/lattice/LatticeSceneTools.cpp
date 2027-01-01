@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "LatticeSceneTools.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 
 #include "LatticeEditorOps.h"
 #include "App.h"
@@ -146,7 +146,7 @@ Entity LatticeSceneTools::getMenuLattice(Project* project, uint32_t sceneId){
     }
     Entity found = NULL_ENTITY;
     for (Entity entity : sceneProject->selectedEntities){
-        if (sceneProject->scene->findComponent<LatticeComponent>(entity) && sceneProject->scene->findComponent<Transform>(entity)){
+        if (sceneProject->scene->findComponent<LatticeComponent>(entity) && levels::hasTransform(sceneProject->scene, entity)){
             if (found != NULL_ENTITY){
                 return NULL_ENTITY; // several lattices: no one menu
             }

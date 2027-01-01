@@ -146,6 +146,11 @@ for a given seed and frame-rate independent.
   Play and in Edit mode, where the Scene view's Particle Effect preview runs the system (the
   selected systems play there too; the panel's Playback Time slider scrubs). `trigger` takes
   `name`: the effect's triggers and Trigger sub-emitters of that name.
+- An action whose Target is the system plays it in an Animation. An effect with Loop off plays once
+  there, and once in each turn of a looping Animation; the living particles of the turn before stay.
+  It plays again when the Animation runs backwards past its start and then forwards.
+  An Analytic effect starts again only after its last particle has died, so it can skip a turn that is
+  shorter than the effect.
 - `get_particle_stats` reports particle_count (sub-emitter children included), time, ticks, the world budget, simulate/render µs,
   culled, `instances_by_effect`; `capture_particles {entity, time, camera: scene|game}` seeks and returns an image.
 - Both report `seed` (the one in use, also what a seedless effect drew for this play) and `state_hash`:

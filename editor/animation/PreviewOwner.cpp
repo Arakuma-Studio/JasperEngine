@@ -3,7 +3,7 @@
 
 #include "PreviewOwner.h"
 
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "registry/EntityRegistry.h"
 
 #include <algorithm>
@@ -41,9 +41,8 @@ namespace{
         Entity current = entity;
         // a hierarchy is never deeper than the entity count; the bound only guards a broken cycle
         for (int depth = 0; depth < 100000; depth++){
-            const Transform* transform = registry->findComponent<Transform>(current);
-            if (!transform || transform->parent == NULL_ENTITY) return false;
-            current = transform->parent;
+            current = levels::parentOf(registry, current);
+            if (current == NULL_ENTITY) return false;
             if (current == ancestor) return true;
             if (!registry->isEntityCreated(current)) return false;
         }

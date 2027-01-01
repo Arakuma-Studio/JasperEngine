@@ -14,9 +14,12 @@
 
 #include "Engine.h"
 #include "Project.h"
+#include "command/type/SetAssetMetaCmd.h"
+#include "component/TerrainComponent.h"
 #include "io/AssetIOService.h"
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
+#include "object/TerrainEdit.h"
 #include "pool/TextureDataPool.h"
 #include "support/SystemTestAccess.h"
 #include "terrain/TerrainMapPersistence.h"
@@ -38,6 +41,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -476,6 +480,110 @@ TEST(TextureCook, AnUncompressedFormatTheTypeCannotHoldCooksTheTypesOwn){
     EXPECT_EQ(result.record.format, "RG8");
     ASSERT_FALSE(result.record.warnings.empty());
     EXPECT_NE(result.record.warnings[0].find("RGBA8 cannot hold"), std::string::npos) << result.record.warnings[0];
+}
+
+// A terrain's maps end at its border. Shrunk to Max Size as an image that tiles is, a height map's border took
+// a share of the opposite border's heights: a wall along the terrain's edge, and a gap to the terrain beside
+// it. A 4097 map, as a strip: the filter works on each axis by itself
+TEST(TextureCook, ATerrainMapsBorderKeepsItsOwnValues){
+    CookBench bench("cook-terrain-borders");
+    constexpr int width = 4097, height = 8;
+    std::vector<uint8_t> bytes;     // of the last cook's artifact
+    // cooked as the reference `field` has it cooked, uncompressed: the first and the last texel of a row at 0..1
+    auto borders = [&](const std::string& field, const char* name, int channels, bool sixteenBit, const std::function<double(double)>& at){
+        std::vector<uint8_t> pixels((size_t)width * height * channels * (sixteenBit ? 2 : 1));
+        for (int i = 0; i < width * height; i++){
+            const double v = at((double)(i % width) / (width - 1));
+            for (int c = 0; c < channels; c++){
+                const uint16_t wide = (uint16_t)std::lround(v * 65535.0);
+                if (sixteenBit)
+                    std::memcpy(&pixels[(size_t)i * 2], &wide, 2);
+                else
+                    pixels[(size_t)i * channels + c] = c == 3 ? 255 : (uint8_t)std::lround(v * 255.0);
+            }
+        }
+        TextureCookInputs inputs;
+        inputs.absolute = bench.scratch.path / "src" / (std::string(name) + ".png");
+        inputs.assetPath = inputs.absolute.filename().generic_string();
+        fs::create_directories(inputs.absolute.parent_path());
+        EXPECT_TRUE(sixteenBit ? writeGray16Png(inputs.absolute, width, height, pixels.data(), pixels.size())
+                               : writePng(inputs.absolute, width, height, channels, pixels.data(), width * channels));
+        DepEdge edge;
+        edge.kind = DepEdgeKind::SceneComponent;
+        edge.field = "entity:2/" + field;
+        std::vector<TextureReferenceUse> uses;
+        for (const TextureSlot slot : TextureTypeInference::classify(edge, {}))
+            uses.push_back({slot, field});
+        inputs.inference = TextureTypeInference::fromUses(uses, inputs.assetPath);
+        inputs.settings = TextureTypeInference::inferredSettings(inputs.inference);
+        inputs.settings.quality = TextureCookQuality::None;
+        const TextureCookResult result = TextureCooker::cook(bench.cache, makeTextureCookRequest(inputs, TextureProjectSettings(), TextureFamily::Desktop), nullptr);
+        EXPECT_TRUE(result.ok) << result.error;
+        EXPECT_EQ(result.record.width, 2048);
+        bytes = bench.artifact(result.record.key);
+        Ktx2MemorySource source(bytes);
+        Ktx2Image cooked;
+        std::string error;
+        EXPECT_TRUE(Ktx2::read(source, 0, cooked, error)) << error;
+        std::vector<std::pair<double, double>> ends;    // of every level, its middle row
+        for (size_t level = 0; level < cooked.levels.size(); level++){
+            const int w = mipDimension(result.record.width, (int)level), h = mipDimension(result.record.height, (int)level);
+            const size_t texel = cooked.levels[level].size() / ((size_t)w * h);
+            auto value = [&](int x){
+                const uint8_t* p = &cooked.levels[level][((size_t)(h / 2) * w + x) * texel];
+                uint16_t wide;
+                std::memcpy(&wide, p, 2);
+                return sixteenBit ? wide / 65535.0 : p[0] / 255.0;
+            };
+            ends.push_back({value(0), value(w - 1)});
+        }
+        EXPECT_GT(ends.size(), 4u);
+        return ends;
+    };
+
+    // low on one side, high on the other: heights, holes, foliage density and layer weights
+    const auto ramp = [](double x){ return 0.1 + 0.8 * x; };
+    const struct { const char* field; const char* name; int channels; bool sixteenBit; } maps[] = {
+        {"TerrainComponent.heightMap", "height", 1, true},
+        {"TerrainComponent.holeMap", "hole", 1, false},
+        {"TerrainComponent.foliageLayers[0].densityMap", "density", 1, false},
+        {"TerrainComponent.blendMaps[0]", "blend", 4, false},
+    };
+    for (const auto& map : maps){
+        SCOPED_TRACE(map.field);
+        const auto ends = borders(map.field, map.name, map.channels, map.sixteenBit, ramp);
+        for (size_t level = 0; level < 5; level++){
+            EXPECT_NEAR(ends[level].first, 0.1, 0.01) << "level " << level << ", the low border";
+            EXPECT_NEAR(ends[level].second, 0.9, 0.01) << "level " << level << ", the high border";
+        }
+    }
+
+    // two terrains side by side, one ground: their maps share the values of the common border
+    const auto west = borders("TerrainComponent.heightMap", "west", 1, true, [](double x){ return 0.1 + 0.4 * x; });
+    const auto east = borders("TerrainComponent.heightMap", "east", 1, true, [](double x){ return 0.5 + 0.4 * x; });
+    EXPECT_NEAR(west[0].second, east[0].first, 0.001) << "the common border";
+
+    // what collision, placement and height queries read of that map is what the GPU gets: level 0, one copy
+    TextureData loaded;
+    std::string error;
+    ASSERT_TRUE(loaded.loadKtx2(bytes.data(), (unsigned int)bytes.size(), 0, nullptr, false, &error)) << error;
+    ASSERT_FALSE(loaded.getLevels().empty());
+    EXPECT_EQ(loaded.getData(), (const void*)loaded.getLevels()[0].data);
+    {
+        TerrainComponent terrain;
+        terrain.terrainSize = 100.0f;
+        terrain.maxHeight = 10.0f;
+        terrain.heightMap.setData("cook-terrain-borders-east", loaded);
+        terrain.heightMap.setReleaseDataAfterLoad(false);
+        EXPECT_NEAR(querySurface(terrain, -49.99f, 0.0f).height, 5.0f, 0.02f) << "the ground at the low border";
+        EXPECT_NEAR(querySurface(terrain, 49.99f, 0.0f).height, 9.0f, 0.02f) << "the ground at the high border";
+    }
+    TextureDataPool::remove("cook-terrain-borders-east");
+
+    // an image that may tile keeps blending into its opposite edge
+    const auto tiling = borders("MeshComponent.submeshes[0].material.baseColorTexture", "tiling", 4, false, ramp);
+    EXPECT_GT(tiling[0].first, 0.15);
+    EXPECT_LT(tiling[0].second, 0.88);
 }
 
 // A texture over the family's default Max Size is clamped, and the cook says so as it does for an
@@ -1208,6 +1316,28 @@ TEST(TextureCookReport, AnAndroidBuildInAstcAloneSaysWhatOtherDevicesGet) {
     EXPECT_NE(TextureCookReport::astcOnlyNote(rows).find("2 textures ship in ASTC alone (2.0 MB)"), std::string::npos) << TextureCookReport::astcOnlyNote(rows);
 }
 
+TEST(TextureCookReport, AWebBuildThatCutsColoursSaysSo) {
+    const auto row = [](const char* path, TextureImportType type, TextureFamily family, const char* format) {
+        TextureReportRow made;
+        made.path = path;
+        made.type = type;
+        made.families[family].status = TextureCookStatus::Cooked;
+        made.families[family].record.format = format;
+        return made;
+    };
+    // nothing the fallback reaches: a normal map, a mask, an uncompressed cook, another family's
+    std::vector<TextureReportRow> rows = {row("rock_n.png", TextureImportType::Normal, TextureFamily::Web, "UASTC"),
+                                          row("mask.png", TextureImportType::SingleChannel, TextureFamily::Web, "ETC1S"),
+                                          row("pixel.png", TextureImportType::Sprite, TextureFamily::Web, "RGBA8"),
+                                          row("rock.png", TextureImportType::Default, TextureFamily::Desktop, "BC7")};
+    EXPECT_EQ(TextureCookReport::webLowMemoryNote(rows), "");
+
+    rows.push_back(row("sky.png", TextureImportType::Default, TextureFamily::Web, "ETC1S"));
+    EXPECT_NE(TextureCookReport::webLowMemoryNote(rows).find("draws 1 texture in 16-bit colour"), std::string::npos) << TextureCookReport::webLowMemoryNote(rows);
+    rows.push_back(row("hero.png", TextureImportType::Sprite, TextureFamily::Web, "UASTC"));
+    EXPECT_NE(TextureCookReport::webLowMemoryNote(rows).find("draws 2 textures in 16-bit colour"), std::string::npos) << TextureCookReport::webLowMemoryNote(rows);
+}
+
 // #1060: a texture copied into assets/ (scp) was read while it was still being written: the cook
 // of the half file failed, and the queue kept it Failed although the file was whole a moment
 // later. A cook that fails on a file that changed since it read it goes again by itself. With no
@@ -1552,6 +1682,39 @@ TEST(TextureCookQueue, ATerrainMapBeingEditedKeepsItsPixels){
     empty.close();
     EXPECT_NE(newer.key, older.key);
     EXPECT_EQ(newer.key, fresh.key);
+
+    // Max Size, the format and the project's Texture Strategy are for the cook: what a stroke edits, and
+    // the editor writes back to the file, is the file's own size, depth and channels
+    std::vector<unsigned char> heights(side * side * 2);
+    for (size_t i = 0; i < heights.size(); i++) heights[i] = static_cast<unsigned char>(i * 37 + i / 251);
+    ASSERT_TRUE(writeGray16Png(file, side, side, heights.data(), heights.size()));
+    const std::string blendPath = "terrain_maps/terrain_edit_1_2_blend_1.png";
+    std::vector<unsigned char> weights(side * side * 4);
+    for (size_t i = 0; i < weights.size(); i++) weights[i] = static_cast<unsigned char>(i * 53 + i / 257);
+    ASSERT_TRUE(writePng(root / "assets" / blendPath, side, side, 4, weights.data(), side * 4));
+    TextureImportSettings small;
+    small.maxSize = 32;
+    small.alphaSource = TextureAlphaSource::None;
+    small.type = TextureImportType::Normal;
+    small.flipGreen = true;
+    const TextureStrategy strategy = Engine::getTextureStrategy();
+    Engine::setTextureStrategy(TextureStrategy::RESIZE);
+    for (const std::string& path : {mapPath, blendPath}){
+        SCOPED_TRACE(path);
+        const std::vector<unsigned char>& stored = path == mapPath ? heights : weights;
+        SetAssetMetaCmd meta(project.get(), "assets/" + path, TextureImportSettings::metaKey, small.serialize());
+        ASSERT_TRUE(meta.execute());
+        paths[0] = path;
+        TextureDataPool::remove(id);
+        ASSERT_EQ(TextureDataPool::loadFromFile(id, paths, 1).state, ResourceLoadState::Finished);
+        TextureData& loaded = TextureDataPool::get(id)->at(0);
+        EXPECT_EQ(loaded.getWidth(), side);
+        EXPECT_EQ(loaded.getHeight(), side);
+        EXPECT_EQ(loaded.getColorFormat(), path == mapPath ? ColorFormat::RED16 : ColorFormat::RGBA);
+        ASSERT_EQ(loaded.getSize(), stored.size());
+        EXPECT_EQ(std::memcmp(loaded.getData(), stored.data(), stored.size()), 0);
+    }
+    Engine::setTextureStrategy(strategy);
 
     queue.attach(nullptr);
     TextureDataPool::remove(id);

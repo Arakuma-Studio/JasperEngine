@@ -27,7 +27,9 @@ The full reference is `docs/device-tiers.md`. This page is what an agent needs t
   `deferred_uploads`, `playing`, `simulation`, `driver`, `quirks` (`{name, reason, source: rule |
   forced_on}`), `quirks_forced_off`. GPU quirks are driver workarounds that change how a frame is made,
   never what it shows; force one with `JASPERENGINE_GPU_QUIRKS=<name>:on|off` (an editor's environment)
-  or a player's `--gpu-quirk`.
+  or a player's `--gpu-quirk`. With a platform or tier simulated, `differences` (`{id, kind: missing |
+  gameplay | look | memory | speed, here, there, setting, not_in_play}`) lists what the game does
+  differently there than on this computer.
 - `set_device_simulation`: `tier` (`auto`: the project's `quality.forced_tier` of the platform, else the
   simulated phone's, else none), `platform` (`windows`, `macos`,
   `linux`, `android`, `ios`, `web`; `auto` is the simulated phone's, else this computer's; `desktop` is this
@@ -48,7 +50,7 @@ Automatic, fog and clouds, foliage, terrain layers, Mobile PBR Tier, HTML UI MSA
 | `quality.device_tiers.<desktop|mobile|web>.<low|medium|high|ultra>` | object of cells, merged in; `null` inherits |
 | `quality.lod_bias`, `quality.shadow_lod_bias` | 0.05..8, default 1 |
 | `quality.thermal_response.<family>` | bool; default off |
-| `project_notices.<id>` | answers a notice of an upgrade (`notices` in `editor_status`, `open_project`) once the user chose: `restore` presses its button, `dismiss` leaves the project as it is |
+| `project_notices.<id>` | answers a notice of an upgrade (`notices` in `editor_status`, `open_project`) once the user chose: `restore` presses its button (if it has one), `dismiss` leaves the project as it is |
 | `quality.low_memory_mips` | 0..2, default 0: mips streamed textures give up at most after low-memory warnings |
 | `graphics.upload_budget_mb.<family>` | 1..1024 MB; 32 desktop, 8 mobile, 6 web |
 
@@ -79,9 +81,11 @@ Check what ran with `get_render_stats {view:"game"}` under `ssao` (`jasper://doc
 5. `screenshot {view: "game"}`; change the tier and compare
 6. `play {action: "stop"}` ends the simulation (the toolbar keeps it for the next Play)
 
-Thermal: with `quality.thermal_response.<family>` on, `set_device_simulation {thermal_state: "serious"}` lowers the render scale by 20%
-and caps the frame rate at 30; `critical` adds the tier below's shadow and post-processing cells.
-Going back to `nominal` recovers one state per 30 s (`recovery_seconds`).
+Thermal: with `quality.thermal_response.<family>` on, `set_device_simulation {thermal_state: "serious"}` applies `quality.thermal_serious.*`,
+`critical` `quality.thermal_critical.*`: `render_scale` (per cent, default 80; 0 leaves it),
+`max_frame_rate` (default 30; 0 caps nothing), `lower_tier` (bool, on at Critical: the tier below's shadow
+and post-processing cells). Going back to `nominal` recovers one state per `quality.recovery_seconds`
+(default 30), and so does a mip lost to a memory warning.
 
 ## Lua
 

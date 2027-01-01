@@ -489,6 +489,11 @@ namespace jasperengine{
 		float padding[3];
 	} vs_points_params_t;
 
+	// u_vs_pointQuadParams (includes/point_quad.glsl)
+	typedef struct vs_point_quad_params_t {
+		Vector4 viewport;              // xy = the pass's viewport in pixels
+	} vs_point_quad_params_t;
+
 	// u_vs_linesParams of a ribbon: a thick line or a trail (includes/lines_vs.glsl, LINE_RIBBON)
 	typedef struct vs_lines_ribbon_params_t {
 		Matrix4 mvpMatrix;
@@ -565,7 +570,7 @@ namespace jasperengine{
 		bool contactShadows = false;
 		bool oit = false;
 		// every Light component of the scene is Directional (enabled or not, so a flashlight
-		// switched on keeps the variant): the built-in Lit's 'Dlo' variant
+		// switched on keeps the variant): the 'Dlo' variant of Lit and of the forks that take it
 		bool directionalLightsOnly = false;
 		// S99: the scene has an Area Light / a light with an IES Profile (enabled or not): the
 		// built-in Lit's pixel-lit variants take USE_AREA_LIGHTS / USE_IES (in their builtin:lit
@@ -714,9 +719,9 @@ namespace jasperengine{
 		// the built-in Lit, a fork of it defining LIT_STOCHASTIC_PARAMS); a fork made before it
 		// samples plainly, so its depth and G-buffer passes must too
 		bool stochasticShader = true;
-		// the shader is the engine's Lit (empty, or a builtin:lit reference; not a fork or a
-		// library shader): the one 'Dlo' applies to
-		bool builtinLit = true;
+		// the colour shader has the 'Dlo' variant (RenderSystem::supportsDirectionalOnly: the built-in
+		// Lit, a fork of it defining LIT_DIRECTIONAL_VARIANT)
+		bool directionalOnlyShader = true;
 		// S105: a baked receiver submesh (BakedLightingRuntime::isReceiver): the field of MESH bits
 		// 60-61 it asks for (ShaderPool::BakedLighting: 0 none, 2 masks, 3 masks and bounce)
 		uint8_t bakedLighting = 0;
@@ -1238,6 +1243,28 @@ namespace jasperengine{
 		uint16_t loadedPipelines = 0;
 		// load() ran since the last destroy(): the state the objects were loaded with is theirs
 		bool loadedSinceDestroy = false;
+
+		// #1365: UI drawn for the first time waits, whole, for the images it showed up with while the
+		// frame's upload budget puts them off (UIFirstDraw). The draws of this scene, and the count at
+		// the first one since its load
+		uint64_t uiDrawSerial = 0;
+		uint64_t uiStartSerial = 0;
+		// what waits since the last update: per UI root (the top object of the UI's hierarchy, an
+		// ordinary parent of it aside) and among all the scene started with, the earliest draw one waits
+		// since; the frame of that update
+		std::unordered_map<Entity, uint64_t> uiRootsWaitSince;
+		uint64_t uiStartWaitSince = UIFirstDraw::NONE;
+		uint64_t uiWaitFrame = 0;
+		// a frame was drawn without an update (the app paused) since the scene started: its UI showed what it had
+		bool uiStartOver = false;
+		Entity uiRootOf(Entity entity) const;
+		void noteUIWait(Entity entity, UIFirstDraw& firstDraw);
+		// an update brought the loads on in this frame or the last: without one (the app paused)
+		// nothing waits
+		bool areUIWaitsCurrent() const;
+		// not drawn yet, and not now either; else what is loaded counts as drawn from now on
+		bool holdsUI(Entity entity, UIFirstDraw& firstDraw, bool loaded);
+		bool holdsUIParticle(Entity entity, UIFirstDraw& firstDraw, bool loaded);
 
 		// Projected spotlight masks share one horizontal R8 atlas of SPOT_MASK_ATLAS_TILES
 		// fixed-size tiles, given to the masked spot lights in scene order
@@ -2006,6 +2033,7 @@ namespace jasperengine{
 		ShadowPlan shadowPlan;
 		std::vector<ShadowLightRequest> shadowRequests;
 		std::vector<int> shadowRequestLight;        // scene light index of each request
+		bool shadowMemoryWarned = false;            // the lights did not fit the shadow memory: logged once
 		// the shadow casters and what changed in them this update
 		ShadowCasterRegistry shadowCasters;
 		// the caster changes of the updates since the oldest the frame's atlases have not
@@ -2089,6 +2117,7 @@ namespace jasperengine{
 			unsigned int staticWidth = 0, staticHeight = 0;
 			unsigned int staticPointWidth = 0, staticPointHeight = 0;
 			uint64_t memoryBytes = 0;
+			uint64_t memoryBudgetBytes = 0;
 			uint64_t frame = 0;
 			// draw calls of the frame atlas's passes this update, by slot path (index: ShadowSlotPath)
 			uint32_t drawCalls[5] = {};
@@ -2098,6 +2127,17 @@ namespace jasperengine{
 		void setShadowDebug(const ShadowDebugSettings& settings);
 		const ShadowDebugSettings& getShadowDebug() const{ return shadowDebug; }
 		const ShadowStats& getShadowStats() const{ return shadowStats; }
+
+		// Whether the shadow maps of the lights the last update planned fit a platform's shadow memory
+		// (Engine::Platform as an int), at the tier the scene has there; its Device Tiers left out
+		struct ShadowMemoryReport{
+			ShadowTier tier = ShadowTier::HIGH;
+			uint64_t budgetBytes = 0;
+			ShadowSlotPlanner::MemoryFit fit;
+		};
+		ShadowMemoryReport getShadowMemoryReport(int platform) const;
+		// "smaller maps for 'Lamp', 'Torch' and 3 more; none for 'Candle'"
+		std::string describeShadowMemoryFit(const ShadowSlotPlanner::MemoryFit& fit) const;
 
 		// S57's lighting this update and its last frame (get_render_stats "lighting")
 		struct LightingStats{
@@ -2120,6 +2160,13 @@ namespace jasperengine{
 			bool skyIbl = false;     // the Skybox's environment maps light the meshes (made from its faces)
 		};
 		LightingStats getLightingStats() const;
+		// MSAA of the scene's camera: the samples asked for and the samples it draws with (1: none).
+		// Fewer where the device has fewer, or none so that Order Independent transparency can draw
+		struct MsaaStats{
+			int requested = 1;
+			int used = 1;
+		};
+		MsaaStats getMsaaStats() const{ return {msaaRequestedSamples, msaaPipelineSamples}; }
 		// the shadow quality tier the scene renders with
 		ShadowTier getEffectiveShadowTier() const{ return shadowTier; }
 		// the atlases as a colour image (the Atlas debug view): null unless that view is on
@@ -2308,6 +2355,8 @@ namespace jasperengine{
 		FogComponent* frameFog = nullptr;
 		// fs_fog and the atmosphere's fog from a look
 		void applyFogLook(FogComponent* look);
+		// the frame's look; the scene's Fog as it is before a frame resolved one
+		const FogComponent* currentFogLook() const;
 		// the look of a view drawn from `camera`: the frame's, or its resolve there (Fog Zones)
 		FogComponent* viewFogLook(const Vector3& camera);
 #ifdef JASPERENGINE_EDITOR
@@ -2554,6 +2603,11 @@ namespace jasperengine{
 		// MSAA of the post-processed camera (PostProcessingSettings::msaaSamples, as the device
 		// has it): the sample count the objects' PIP_MSAA pipelines are made with (1: none)
 		int msaaPipelineSamples = 1;
+		// what the settings ask for, after the device tier (1: none)
+		int msaaRequestedSamples = 1;
+		// the last (requested, used) pair the log named
+		int msaaWarnedPair = 0;
+		void updateMsaaSamples();
 		// exported builds drawing to the swapchain: the multisampled scene resolves offscreen
 		// and is blitted (updateSwapchainRedirect)
 		bool msaaRedirect = false;
@@ -2931,6 +2985,13 @@ namespace jasperengine{
 		// what the variants take this update (Light Mode, capsule and contact shadows, OIT): a
 		// change reloads them
 		void updateLightingFeatures();
+		// the lights' part of it, for the platform and the device tier in effect now
+		struct LightingVariants {
+			bool tiled = false;
+			bool capsules = false;
+			bool contact = false;
+		};
+		LightingVariants resolveLightingVariants() const;
 		// after the scene lights: the Capsules Only meshes, the nearest casters' capsules and the
 		// lights taking capsule and contact shadows (their spot_shadow.w bits 12 and 13)
 		void updateLightingOcclusion(const Transform& mainCameraTransform);
@@ -3104,6 +3165,9 @@ namespace jasperengine{
 		Vector4 skyEnvironment(TextureRender*& prefiltered);
 		// the quality tier of this update and its settings
 		void updateShadowTier();
+		// what it decides by, for the platform and the device tier in effect now
+		ShadowTier resolveShadowTier() const;
+		bool usesHighShadowFilters(ShadowTier tier) const;
 		const ShadowTierSettings& shadowTierSettings() const;
 		// the slots of the shadow-casting lights (importance, sticky, packed) and their atlases
 		void planShadowSlots(int numLights);
@@ -3114,10 +3178,10 @@ namespace jasperengine{
 		Rect getShadowAtlasSlotRect(int slotIndex) const;
 		Rect getShadowPointAtlasSlotRect(int slotIndex) const;
 		// the cascades a directional light draws, its directional shadow distance
-		unsigned int lightShadowCascades(const LightComponent& light, const CameraComponent& camera) const;
+		unsigned int lightShadowCascades(const LightComponent& light, const CameraComponent& camera, const ShadowTierSettings& tier) const;
 		float lightShadowDistance(const LightComponent& light, const CameraComponent& camera) const;
 		// a light's map resolution at mapResolution 0, by type
-		unsigned int lightShadowResolution(const LightComponent& light) const;
+		unsigned int lightShadowResolution(const LightComponent& light, const ShadowTierSettings& tier) const;
 		// the shadow casters of this update (ShadowCasterRegistry), from the meshes
 		void updateShadowCasters();
 		void appendCasterChanges();
@@ -3333,7 +3397,6 @@ namespace jasperengine{
 			terraincore::RowRange rows;
 			int nextRow = 0;
 			uint64_t revision = 0;
-			jobs::Task<void> task;
 		};
 		struct TerrainMacroNormalMap{
 			TextureRender render;
@@ -3517,6 +3580,9 @@ namespace jasperengine{
 		// the swapchain has no stencil (a WebGL canvas or an EGL config without one) and an
 		// Outline is drawn: the main camera draws offscreen (updateSwapchainRedirect, F-PB2)
 		bool outlinesNeedStencilTarget() const;
+		// the swapchain's depth buffer has fewer bits than a 3D camera needs for far surfaces: it
+		// draws offscreen too (SystemRender::setSwapchainDepthBits)
+		bool needsDeeperDepth(const CameraComponent& camera) const;
 		// the vertex attributes of the submesh (its buffers, its own attributes, the instance
 		// buffer) bound to a render; the index count when indexed, else the mesh's vertex count
 		// The batch variants (spec S55 R1): their shaders asked for with the submesh's others
@@ -4848,9 +4914,18 @@ namespace jasperengine{
 		// its own STOCHASTIC feature). Read from the fork's entry point at runtime and by the
 		// editor alike, so a build ships the variants the game asks for.
 		static bool supportsStochasticTiling(const std::string& shader);
+		// Whether a mesh colour shader takes the variant for a scene lit by directional lights alone
+		// ('Dlo', DIRECTIONAL_LIGHTS_ONLY): as supportsStochasticTiling, by LIT_DIRECTIONAL_VARIANT
+		static bool supportsDirectionalOnly(const std::string& shader);
 		// the shader reference is the engine's Lit: empty, or builtin:lit with its variant features
 		static bool isBuiltinLit(const std::string& shader);
 		MeshShaderEnvironment getMeshShaderEnvironment() const;
+		// The same scene on the platform and device tier in effect now (the editor's QualityTargetScope): what the
+		// meshes load with once an update saw that tier. Reads the loaded scene; changes nothing.
+		MeshShaderEnvironment resolveMeshShaderEnvironment() const;
+		// Its post-processing there, and the fog and cloud passes its Game camera draws
+		PostProcessingTiers resolvePostProcessingTiers() const;
+		std::vector<ShaderType> resolveAtmospherePasses() const;
 		// capacity tier (4, 8 or 16 lights) of the per-object lights blocks for a scene's
 		// maxLightsPerObject: the light-capacity bits of every lit mesh variant
 		static int getLightCapacity(int maxLightsPerObject);
@@ -4982,7 +5057,11 @@ namespace jasperengine{
 		// (with the shadow/depth and SSR G-buffer passes), UI, points, lines or sky. A
 		// forked shader also lists the built-in variant it falls back to. For warming
 		// them up before the entity shows (ShaderVariantCollection::addEntityVariants).
-		void getShaderVariants(Entity entity, std::vector<ShaderKey>& keys);
+		// `environment`: as it would draw there (resolveMeshShaderEnvironment); null: here.
+		void getShaderVariants(Entity entity, std::vector<ShaderKey>& keys, const MeshShaderEnvironment* environment = nullptr);
+		// The variant a loaded submesh, or its extra pass, takes in an environment
+		SubmeshShaderVariant getLoadedSubmeshVariant(Entity entity, const MeshComponent& mesh, unsigned int index,
+		                                             const MeshShaderEnvironment& environment, bool extraPass = false) const;
 
 		// Logs what the loaded meshes hold on the GPU: submeshes, extra passes (none for a
 		// submesh without one), generated smoothed-normal buffers and the live pipelines of
@@ -5138,6 +5217,10 @@ namespace jasperengine{
 		// the SSR G-buffer pass's reflection probes and slots in the frame's view (get_render_stats)
 		const SSRViewStats& getSSRStats() const;
 
+		// #1365: a visible element of the UI the scene starts with, not drawn yet: its loads may take more of
+		// a frame (SystemRender::FirstUIUploads). Asked for each load, so an unloaded scene, another scene
+		// and what is shown later never have it; a frame drawn while the app is paused ends it too
+		bool isFirstUI(Entity entity, const UIFirstDraw& firstDraw) const;
 		bool isAllLoaded() const;
 		void getLoadCount(size_t& loaded, size_t& total) const;
 		// what is not loaded yet, as "<entity name> (<what>)": what keeps isAllLoaded() false

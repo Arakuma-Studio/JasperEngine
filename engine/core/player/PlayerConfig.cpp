@@ -121,7 +121,9 @@ json PlayerConfig::toJson() const {
         out["prefabs"].push_back({{"guid", prefab.guid}, {"name", prefab.name}, {"file", prefab.file}});
     out["window"] = {{"mode", kWindowModes[std::clamp(windowMode, 0, 2)]}, {"width", windowWidth}, {"height", windowHeight},
                      {"resizable", resizable}, {"title", title}, {"vsync", vsync}, {"icon", icon}, {"storageId", storageId}};
+    if (!olderStorageIds.empty()) out["window"]["olderStorageIds"] = olderStorageIds;
     if (!userDataId.empty()) out["userData"] = {{"id", userDataId}};
+    if (!saveLocation.empty()) out["userData"]["location"] = saveLocation;
     out["canvas"] = {{"width", canvasWidth}, {"height", canvasHeight}, {"scaling", nameOf(kScaling, scaling)},
                      {"textureStrategy", nameOf(kTextureStrategy, textureStrategy)}, {"pixelsPerUnit", pixelsPerUnit},
                      {"bitmapTextCacheMiB", bitmapTextCacheMiB}};
@@ -132,6 +134,7 @@ json PlayerConfig::toJson() const {
     if (!uiDefaultFont.empty())
         out["ui"] = {{"defaultFont", uiDefaultFont}};
     out["loading"] = {{"scene", loadingScene}, {"delay", loadingDelay}, {"timeout", loadingTimeout}, {"async", asyncLoading}};
+    if (!shaderLoadingBar) out["loading"]["shaderBar"] = false;
     out["threading"] = {{"workers", threading.workers}, {"reservedFrameWorkers", threading.reservedFrameWorkers},
                         {"ioThreads", threading.ioThreads}, {"webPumpBudgetMs", threading.webPumpBudgetMs}};
     if (particleWorldBudget != 0)
@@ -201,6 +204,7 @@ json PlayerConfig::toJson() const {
     json tiers = json::array();
     for (ShadowTier tier : shadowTiers) tiers.push_back(nameOf(kShadowTier, tier));
     out["shadowTiers"] = tiers;
+    if (shadowMemoryMiB != decltype(shadowMemoryMiB){}) out["shadowMemoryMiB"] = shadowMemoryMiB;
     if (highShadowFilters) out["highShadowFilters"] = true;
     out["device"] = json::parse(device.toJson());
     out["terrainQualityTiers"] = terrainQualityTiers;
@@ -228,7 +232,7 @@ json PlayerConfig::toJson() const {
                     {"hangWatchdog", hangWatchdog}, {"hangMs", hangMs}, {"webOverlay", crashWebOverlay},
                     {"journalBytes", crashJournalBytes}, {"journalEngineEvents", crashJournalEngineEvents}};
     out["audio"] = {{"mixer", audioMixer}, {"maxRealVoices", audioMaxRealVoices}, {"maxVoices", audioMaxVoices},
-                    {"sampleRate", audioSampleRate}, {"outputStage", audioOutputStage}, {"iosSessionCategory", audioIosSession}, {"seed", audioSeed},
+                    {"sampleRate", audioSampleRate}, {"outputStage", audioOutputStage}, {"iosSessionCategory", audioIosSession}, {"otherApps", audioOtherApps}, {"seed", audioSeed},
                     {"musicGroup", audioMusicGroup}, {"unusedClipCacheMb", audioUnusedClipCacheMb}};
     // written only when on: an older player and a game.json without it have no microphone
     if (audioMicrophone) {
@@ -349,9 +353,12 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.vsync = window->value("vsync", config.vsync);
             config.icon = window->value("icon", "");
             config.storageId = window->value("storageId", config.appId);
+            config.olderStorageIds = window->value("olderStorageIds", std::string());
         }
-        if (const auto userData = in.find("userData"); userData != in.end() && userData->is_object())
+        if (const auto userData = in.find("userData"); userData != in.end() && userData->is_object()){
             config.userDataId = userData->value("id", std::string());
+            config.saveLocation = userData->value("location", std::string());
+        }
         if (const auto canvas = in.find("canvas"); canvas != in.end()) {
             config.canvasWidth = canvas->value("width", config.canvasWidth);
             config.canvasHeight = canvas->value("height", config.canvasHeight);
@@ -369,6 +376,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.loadingDelay = loading->value("delay", config.loadingDelay);
             config.loadingTimeout = loading->value("timeout", config.loadingTimeout);
             config.asyncLoading = loading->value("async", config.asyncLoading);
+            config.shaderLoadingBar = loading->value("shaderBar", config.shaderLoadingBar);
         }
         config.particleWorldBudget = in.value("particleWorldBudget", config.particleWorldBudget);
         config.maxDecals = in.value("maxDecals", config.maxDecals);
@@ -498,6 +506,9 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             for (size_t i = 0; i < config.shadowTiers.size() && i < tiers->size(); i++)
                 valueOf(kShadowTier, (*tiers)[i].get<std::string>(), config.shadowTiers[i]);
         }
+        if (const auto memory = in.find("shadowMemoryMiB"); memory != in.end() && memory->is_array()) {
+            for (size_t i = 0; i < config.shadowMemoryMiB.size() && i < memory->size(); i++) config.shadowMemoryMiB[i] = (*memory)[i].get<int>();
+        }
         config.highShadowFilters = in.value("highShadowFilters", false);
         if (const auto device = in.find("device"); device != in.end()) {
             std::string deviceError;
@@ -556,6 +567,7 @@ bool PlayerConfig::fromJson(const json& in, PlayerConfig& out, std::string& erro
             config.audioSeed = audio->value("seed", config.audioSeed);
             config.audioOutputStage = audio->value("outputStage", config.audioOutputStage);
             config.audioIosSession = audio->value("iosSessionCategory", config.audioIosSession);
+            config.audioOtherApps = audio->value("otherApps", config.audioOtherApps);
             config.audioMusicGroup = audio->value("musicGroup", config.audioMusicGroup);
             config.audioUnusedClipCacheMb = audio->value("unusedClipCacheMb", config.audioUnusedClipCacheMb);
             config.audioMicrophone = audio->value("microphone", config.audioMicrophone);
@@ -686,11 +698,12 @@ void applyAudio(const PlayerConfig& game) {
     const AudioConfig defaults;
     const AudioOutputStage stage = AudioSystem::outputStageFromName(game.audioOutputStage);
     const IosAudioSession session = AudioSystem::iosSessionFromName(game.audioIosSession);
+    const AudioOtherApps otherApps = audio::otherAppsFromName(game.audioOtherApps);
     if (game.audioMaxRealVoices != defaults.maxRealVoices || game.audioMaxVoices != defaults.maxVoices ||
         game.audioSampleRate != defaults.sampleRate || stage != defaults.outputStage || session != defaults.iosSession ||
-        game.audioSeed != (int)defaults.seed || game.audioMusicGroup != defaults.musicGroup) {
+        game.audioSeed != (int)defaults.seed || game.audioMusicGroup != defaults.musicGroup || otherApps != defaults.otherApps) {
         AudioSystem::configure({game.audioMaxRealVoices, game.audioMaxVoices, game.audioSampleRate, stage, session, (uint32_t)game.audioSeed,
-                                game.audioMusicGroup});
+                                game.audioMusicGroup, otherApps});
     }
     if (game.audioUnusedClipCacheMb >= 0 && (uint64_t)game.audioUnusedClipCacheMb * 1024 * 1024 != SoundPool::defaultUnusedBudget) {
         SoundPool::setUnusedBudget((uint64_t)game.audioUnusedClipCacheMb * 1024 * 1024);

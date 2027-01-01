@@ -5,7 +5,8 @@
 // image of the unbatched replay; untextured geometry joins a texture's white texels; a frame like
 // the last one draws from the run cache with nothing gathered, a changed translation gathers its
 // chunk again; runs never cross a layer, a composite, a filter, a shader or a stencil write;
-// geometry inside its scissor merges across scissor changes; large geometry draws on its own.
+// geometry inside its scissor merges across scissor changes; large geometry draws on its own. A run
+// draws with HTMLUI_PRIM's simple program where no gradient or blurred shadow needs the general one.
 
 #include "TestRenderCommon.h"
 
@@ -18,6 +19,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -472,4 +474,174 @@ TEST(RenderBatch, InstancesTakeFourTextures){
     test.renderer.ReleaseGeometry(textured.handle);
     for (Rml::TextureHandle texture : textures)
         test.renderer.ReleaseTexture(texture);
+}
+
+// HTMLUI_PRIM's simple program (#1891): what draws it, how a run mixing both kinds is cut, and that
+// both programs give the same image
+namespace {
+
+    struct SimpleProgramScene {
+        RenderTestContext test{640, 360};
+        Rml::TextureHandle texture = 0;
+        std::unique_ptr<Quad> glyph;
+        Rml::BoxPrimitive box, hardShadow, blurredShadow, gradient;
+        Rml::CompiledShaderHandle shader = 0;
+
+        SimpleProgramScene(){
+            texture = whiteBlockTexture(test.renderer);
+            glyph.reset(new Quad(test.renderer, 0, 0, 16, 16, Rml::ColourbPremultiplied(255, 255, 255, 255), Rml::Vector2f(0.75f, 0.75f),
+                                 Rml::Vector2f(0.875f, 0.875f)));
+            box.border_box = Rml::Rectanglef::FromPositionSize(Rml::Vector2f(0, 0), Rml::Vector2f(60, 40));
+            box.radii = {Rml::Vector2f(9, 6), Rml::Vector2f(6, 6), Rml::Vector2f(12, 12), Rml::Vector2f(0, 0)};
+            box.border_widths = Rml::Vector4f(2, 1, 3, 4);
+            box.fill = Rml::ColourbPremultiplied(30, 60, 90, 200);
+            box.border_colors = {Rml::ColourbPremultiplied(255, 0, 0, 255), Rml::ColourbPremultiplied(0, 255, 0, 255),
+                                 Rml::ColourbPremultiplied(0, 0, 255, 255), Rml::ColourbPremultiplied(128, 128, 0, 128)};
+            for (Rml::BoxPrimitive* shadow : {&hardShadow, &blurredShadow}){
+                shadow->kind = Rml::BoxPrimitive::Kind::ShadowOuter;
+                shadow->border_box = Rml::Rectanglef::FromPositionSize(Rml::Vector2f(5, 5), Rml::Vector2f(60, 40));
+                shadow->radii = shadow->clip_radii = box.radii;
+                shadow->clip_box = box.border_box;
+                shadow->fill = Rml::ColourbPremultiplied(0, 0, 0, 160);
+            }
+            blurredShadow.sigma = 3.0f;
+            const Rml::ColorStopList stops = {Rml::ColorStop{Rml::ColourbPremultiplied(255, 255, 0, 255), Rml::NumericValue(0.0f, Rml::Unit::NUMBER)},
+                                              Rml::ColorStop{Rml::ColourbPremultiplied(0, 255, 255, 255), Rml::NumericValue(1.0f, Rml::Unit::NUMBER)}};
+            shader = test.renderer.CompileShader("linear-gradient", Rml::Dictionary{{"p0", Rml::Variant(Rml::Vector2f(0, 0))},
+                                                                                    {"p1", Rml::Variant(Rml::Vector2f(20, 0))},
+                                                                                    {"color_stop_list", Rml::Variant(stops)}});
+            gradient.kind = Rml::BoxPrimitive::Kind::Gradient;
+            gradient.border_box = Rml::Rectanglef::FromPositionSize(Rml::Vector2f(0, 0), Rml::Vector2f(20, 20));
+            gradient.fill = Rml::ColourbPremultiplied(255, 255, 255, 255);
+            gradient.shader = shader;
+        }
+        ~SimpleProgramScene(){
+            test.renderer.ReleaseGeometry(glyph->handle);
+            test.renderer.ReleaseShader(shader);
+            test.renderer.ReleaseTexture(texture);
+        }
+
+        void primitive(const Rml::BoxPrimitive& which, float x, float y){
+            test.renderer.RenderPrimitives(Rml::Span<const Rml::BoxPrimitive>(&which, 1), Rml::Vector2f(x, y));
+        }
+        // a flat box over width x height
+        void flat(float x, float y, float width, float height, Rml::ColourbPremultiplied colour){
+            Rml::BoxPrimitive large;
+            large.border_box = Rml::Rectanglef::FromPositionSize(Rml::Vector2f(0, 0), Rml::Vector2f(width, height));
+            large.fill = colour;
+            primitive(large, x, y);
+        }
+        // boxes, hard shadows and glyphs, left of x = 400: too few pixels for a draw of their own
+        void simpleOnes(){
+            for (int i = 0; i < 8; i++){
+                const float x = (float)(i % 4) * 90.0f + 8.3f, y = (float)(i / 4) * 80.0f + 6.6f;
+                primitive(hardShadow, x, y);
+                primitive(box, x, y);
+                test.renderer.RenderGeometry(glyph->handle, Rml::Vector2f(x + 20, y + 12), texture);
+            }
+        }
+    };
+
+}
+
+TEST(RenderBatch, SimpleInstancesDrawWithTheSimpleProgram){
+    JASPER_REQUIRE_GPU();
+    PrimitivesMode instances(true);
+    SimpleProgramScene scene;
+    ASSERT_TRUE(scene.test.isValid());
+
+    const Pair simple = drawBoth(scene.test, [&](){ scene.simpleOnes(); });
+    EXPECT_TRUE(sameImages(simple.batched, simple.unbatched, scene.test.targetSize.x));
+    EXPECT_EQ(simple.batchedStats.drawCalls, 1u);
+    EXPECT_EQ(scene.test.renderer.getLastSimplePrimDraws(), 1u);
+
+    // a gradient or a blurred shadow makes the run the general program's: one draw still, and every
+    // pixel of the simple instances the same
+    for (const Rml::BoxPrimitive* general : {&scene.gradient, &scene.blurredShadow}){
+        const Pair mixed = drawBoth(scene.test, [&](){
+            scene.simpleOnes();
+            scene.primitive(*general, 500, 200);
+        });
+        EXPECT_EQ(mixed.batchedStats.drawCalls, 1u);
+        EXPECT_EQ(scene.test.renderer.getLastSimplePrimDraws(), 0u);
+        ASSERT_EQ(mixed.batched.size(), simple.batched.size());
+        size_t different = 0;
+        for (size_t i = 0; i < simple.batched.size(); i += 4){
+            if ((i / 4) % (size_t)scene.test.targetSize.x < 400 && std::memcmp(&simple.batched[i], &mixed.batched[i], 4) != 0)
+                different++;
+        }
+        EXPECT_EQ(different, 0u);
+        PixelProbe probe{mixed.batched, scene.test.targetSize.x};
+        EXPECT_FALSE(probe.is(507, 243, 0, 0, 0, 0, 0) && probe.is(510, 210, 0, 0, 0, 0, 0)) << "the general instance is not drawn";
+    }
+}
+
+// a run needing the general program somewhere gives a stretch of simple instances its own draw only
+// where it covers enough pixels; the order holds
+TEST(RenderBatch, OnlyLargeSimpleStretchesLeaveAGeneralRun){
+    JASPER_REQUIRE_GPU();
+    PrimitivesMode instances(true);
+    SimpleProgramScene scene;
+    ASSERT_TRUE(scene.test.isValid());
+    const Rml::ColourbPremultiplied blue(0, 0, 200, 255), veil(60, 0, 0, 100);
+
+    // small on both sides: one draw
+    const Pair small = drawBoth(scene.test, [&](){
+        scene.primitive(scene.box, 10, 10);
+        scene.primitive(scene.gradient, 30, 20);
+        scene.primitive(scene.box, 40, 24);
+    });
+    EXPECT_TRUE(sameImages(small.batched, small.unbatched, scene.test.targetSize.x));
+    EXPECT_EQ(small.batchedStats.drawCalls, 1u);
+    EXPECT_EQ(scene.test.renderer.getLastSimplePrimDraws(), 0u);
+
+    // the page's background before it: a draw of its own; the small box after it stays
+    const Pair background = drawBoth(scene.test, [&](){
+        scene.flat(0, 0, 640, 360, blue);
+        scene.primitive(scene.gradient, 30, 20);
+        scene.primitive(scene.box, 40, 24);
+    });
+    EXPECT_TRUE(sameImages(background.batched, background.unbatched, scene.test.targetSize.x));
+    EXPECT_EQ(background.batchedStats.drawCalls, 2u);
+    EXPECT_EQ(scene.test.renderer.getLastSimplePrimDraws(), 1u);
+
+    // on both sides, overlapping what they are drawn over and under
+    const Pair both = drawBoth(scene.test, [&](){
+        scene.flat(0, 0, 640, 360, blue);
+        scene.primitive(scene.gradient, 30, 20);
+        scene.flat(0, 0, 640, 360, veil);
+    });
+    EXPECT_TRUE(sameImages(both.batched, both.unbatched, scene.test.targetSize.x));
+    EXPECT_EQ(both.batchedStats.drawCalls, 3u);
+    EXPECT_EQ(both.batchedStats.instancesDrawn, 3u);
+    EXPECT_EQ(scene.test.renderer.getLastSimplePrimDraws(), 2u);
+    PixelProbe probe{both.batched, scene.test.targetSize.x};
+    EXPECT_TRUE(probe.is(200, 200, 60, 0, 122, 255, 1));   // the veil over the blue
+    EXPECT_FALSE(probe.is(40, 30, 60, 0, 122, 255, 8));    // over the gradient
+}
+
+// the first gradient of a page shown for a while: its pipeline was made with the simple program's,
+// so the frame it appears in draws all of its run and creates nothing
+TEST(RenderBatch, TheFirstGradientFindsItsPipeline){
+    JASPER_REQUIRE_GPU();
+    PrimitivesMode instances(true);
+    BatchingMode batched(true);
+    FrameReuseMode replayed(false);
+    SimpleProgramScene scene;
+    ASSERT_TRUE(scene.test.isValid());
+
+    ASSERT_TRUE(frame(scene.test, [&](){ scene.simpleOnes(); }));
+    ASSERT_TRUE(SystemRender::waitGpuCreationIdle(10000.0));
+    ASSERT_TRUE(frame(scene.test, [&](){ scene.simpleOnes(); }));
+    ASSERT_EQ(scene.test.renderer.getLastSimplePrimDraws(), 1u);
+
+    ASSERT_TRUE(frame(scene.test, [&](){
+        scene.simpleOnes();
+        scene.primitive(scene.gradient, 500, 200);
+    }));
+    const HtmlUIRenderStats stats = scene.test.renderer.getStats();
+    EXPECT_EQ(stats.pipelineCacheMisses, 0u);
+    EXPECT_EQ(stats.drawCalls, 1u);
+    EXPECT_EQ(stats.instancesDrawn, 25u);
+    EXPECT_EQ(scene.test.renderer.getLastSimplePrimDraws(), 0u);
 }

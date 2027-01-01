@@ -57,6 +57,9 @@ protected:
 	/// Our intrinsic dimensions may change with the dp-ratio.
 	void OnDpRatioChange() override;
 
+	/// The texture and the geometry are the old context's.
+	void OnContextChange() override;
+
 	/// The sprite may have changed when the style sheet is recompiled.
 	void OnStyleSheetChange() override;
 

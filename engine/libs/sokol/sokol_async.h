@@ -44,6 +44,7 @@ typedef struct sgj_async_caps {
     bool pipeline_on_thread;    // sgj_pipeline_create may run on another thread (Vulkan)
     bool metal;                 // Metal: libraries and render pipeline states through completion handlers
     bool pipeline_compiles;     // pipeline creation compiles shader code (Vulkan, Metal)
+    bool stage_bytecode;        // D3D11: sgj_d3d11_compile (each stage's bytecode apart from the shader's creation)
     bool gl_software;           // a software GL (llvmpipe, softpipe, SwiftShader): no warm draws
 } sgj_async_caps;
 
@@ -181,6 +182,26 @@ bool sgj_vk_pipeline_cache_create(const void* data, size_t size);
 // The cache's data: the size when dst is null, else the bytes written (0 on failure)
 size_t sgj_vk_pipeline_cache_data(void* dst, size_t capacity);
 void sgj_vk_pipeline_cache_destroy(void);
+
+// ---- D3D11: a stage's bytecode, compiled apart from the shader's creation, which takes it as
+// sg_shader_function::bytecode instead of the source (any thread: D3DCompile keeps no state)
+typedef struct sgj_d3d11_code {
+    const void* data;
+    size_t size;
+    void* blob;                 // sgj_d3d11_code_free
+    void* messages;             // errors and warnings, for sgj_d3d11_code_log
+    bool failed;
+} sgj_d3d11_code;
+// as sokol compiles the source at the creation; false when it does not compile. After the compiler comes back
+// it writes `out` and nothing else, no sokol state either: a process that ends does not wait for it
+bool sgj_d3d11_compile(const sg_shader_function* function, sgj_d3d11_code* out);
+// the compiler's messages, to sokol's logger
+void sgj_d3d11_code_log(const sgj_d3d11_code* code);
+void sgj_d3d11_code_free(sgj_d3d11_code* code);
+// the compiler's file version and sokol's flags for it: what else decides the bytecode
+void sgj_d3d11_compiler_name(char* text, size_t capacity);
+// a shader slot whose sgj_shader_create failed, empty again for another one; false when the device is lost
+bool sgj_d3d11_reset_shader(void* slot);
 
 // ---- Metal: completion handlers. begin starts the work (render thread, returns at once), ready
 // says whether every handler has run (any thread may ask), finish publishes on the render thread

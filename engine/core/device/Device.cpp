@@ -88,13 +88,19 @@ namespace {
                 Log::print("Thermal response: %s, the device tier's settings apply again", DeviceNames::thermalLabel(response));
                 break;
             case ThermalState::Serious:
-                Log::warn("Thermal response: Serious, render scale x%.1f and at most %d fps", QualityResolver::THERMAL_SCALE,
-                          QualityResolver::THERMAL_FRAME_CAP);
+            case ThermalState::Critical: {
+                const DeviceSettings& settings = QualityResolver::getSettings();
+                const DeviceThermalStep& step = response == ThermalState::Critical ? settings.thermalCritical : settings.thermalSerious;
+                std::string what;
+                if (step.renderScale > 0)
+                    what += ", render scale " + std::to_string(step.renderScale) + "%";
+                if (step.maxFrameRate > 0)
+                    what += ", at most " + std::to_string(step.maxFrameRate) + " fps";
+                if (step.lowerTier)
+                    what += ", the tier below's shadows and post-processing";
+                Log::warn("Thermal response: %s%s", DeviceNames::thermalLabel(response), what.empty() ? ", nothing changes" : what.c_str());
                 break;
-            case ThermalState::Critical:
-                Log::warn("Thermal response: Critical, render scale x%.1f, at most %d fps and the tier below's shadows and post-processing",
-                          QualityResolver::THERMAL_SCALE, QualityResolver::THERMAL_FRAME_CAP);
-                break;
+            }
         }
     }
 
@@ -318,6 +324,10 @@ const DeviceSimulation& Device::getSimulation(){
 }
 
 Platform Device::getQualityPlatform(){
+#if defined(JASPERENGINE_EDITOR) || defined(JASPERENGINE_QUALITY_TARGET)
+    if (const std::optional<Platform> target = QualityTargetScope::currentPlatform())
+        return *target;
+#endif
     const std::optional<Platform>& simulated = deviceRunState().simulation.platform;
     return simulated ? *simulated : Engine::getPlatform();
 }

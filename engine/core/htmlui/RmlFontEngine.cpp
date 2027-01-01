@@ -1065,7 +1065,7 @@ float RmlFontEngine::rasterScaleOf(const Rml::RenderManager* renderManager, cons
 const RmlFontEngine::GlyphEntry* RmlFontEngine::findGlyph(const FaceHandle& handle, unsigned int face, uint32_t glyphIndex, float scale,
                                                           int rasterKey) const{
     const float strength = handle.boldStrength[face];
-    const int bold = (strength > 0.0f) ? std::max(1, (int)std::lround(strength * scale)) : 0;
+    const int bold = RmlFontEffects::boldSteps(strength, scale);
     auto it = glyphs.find(GlyphKey{handle.faces[face], glyphIndex, rasterKey, bold, 0});
     return it == glyphs.end() ? nullptr : &it->second;
 }
@@ -1074,7 +1074,7 @@ const RmlFontEngine::GlyphEntry& RmlFontEngine::getGlyph(const FaceHandle& handl
                                                          int rasterKey){
     const FontFace* fontFace = handle.faces[face];
     const float strength = handle.boldStrength[face];
-    const int bold = (strength > 0.0f) ? std::max(1, (int)std::lround(strength * scale)) : 0;
+    const int bold = RmlFontEffects::boldSteps(strength, scale);
     GlyphKey key{fontFace, glyphIndex, rasterKey, bold, 0};
 
     auto it = glyphs.find(key);
@@ -1102,7 +1102,7 @@ const RmlFontEngine::GlyphEntry& RmlFontEngine::getGlyph(const FaceHandle& handl
         return entry;   // no ink
 
     if (bold > 0)
-        RmlFontEffects::embolden(bitmap, width, height, yoff, bold);
+        RmlFontEffects::embolden(bitmap, width, height, yoff, (float)bold / RmlFontEffects::boldStepsPerPixel);
 
     entry.width = width;
     entry.height = height;
@@ -1131,7 +1131,7 @@ const RmlFontEngine::GlyphEntry& RmlFontEngine::getEffectGlyph(const FaceHandle&
     // and CSS lengths are document pixels. The base glyphs stay at the raster scale.
     const FontFace* fontFace = handle.faces[face];
     const float strength = handle.boldStrength[face];
-    const int bold = (strength > 0.0f) ? std::max(1, (int)std::lround(strength)) : 0;
+    const int bold = RmlFontEffects::boldSteps(strength, 1.0f);
     GlyphKey key{fontFace, glyphIndex, handle.size * 64, bold, bitmapId};
 
     auto it = glyphs.find(key);
@@ -1151,7 +1151,7 @@ const RmlFontEngine::GlyphEntry& RmlFontEngine::getEffectGlyph(const FaceHandle&
         last.bold = bold;
         last.width = last.height = last.xoff = last.yoff = 0;
         if (fontFace->rasterizeGlyph(glyphIndex, handle.emScales[face], last.pixels, last.width, last.height, last.xoff, last.yoff) && bold > 0)
-            RmlFontEffects::embolden(last.pixels, last.width, last.height, last.yoff, bold);
+            RmlFontEffects::embolden(last.pixels, last.width, last.height, last.yoff, (float)bold / RmlFontEffects::boldStepsPerPixel);
     }
     const std::vector<unsigned char>& coverage = last.pixels;
     const int width = last.width, height = last.height, xoff = last.xoff, yoff = last.yoff;
@@ -2209,7 +2209,7 @@ void RmlFontEngine::makeGlyphsTogether(const FaceHandle& handle, const std::vect
         if (!distanceText){
             PrewarmItem item;
             const float strength = handle.boldStrength[glyph.face];
-            item.bold = (strength > 0.0f) ? std::max(1, (int)std::lround(strength * scale)) : 0;
+            item.bold = RmlFontEffects::boldSteps(strength, scale);
             item.key = GlyphKey{handle.faces[glyph.face], glyph.glyphIndex, rasterKey, item.bold, 0};
             if (!glyphs.count(item.key) && asked.insert(item.key).second){
                 item.kind = PageKind::BASE;
@@ -2227,7 +2227,7 @@ void RmlFontEngine::makeGlyphsTogether(const FaceHandle& handle, const std::vect
                 continue;
             PrewarmItem item;
             const float strength = handle.boldStrength[glyph.face];
-            item.bold = (strength > 0.0f) ? std::max(1, (int)std::lround(strength)) : 0;
+            item.bold = RmlFontEffects::boldSteps(strength, 1.0f);
             item.key = GlyphKey{handle.faces[glyph.face], glyph.glyphIndex, handle.size * 64, item.bold, effects->bitmapIds[i]};
             if (glyphs.count(item.key) || !asked.insert(item.key).second)
                 continue;
@@ -2271,7 +2271,7 @@ void RmlFontEngine::makeGlyphsTogether(const FaceHandle& handle, const std::vect
         int width = 0, height = 0, xoff = 0, yoff = 0;
         const bool ink = first.face->rasterizeGlyph(first.key.glyphIndex, first.scale, coverage, width, height, xoff, yoff);
         if (ink && first.bold > 0)
-            RmlFontEffects::embolden(coverage, width, height, yoff, first.bold);
+            RmlFontEffects::embolden(coverage, width, height, yoff, (float)first.bold / RmlFontEffects::boldStepsPerPixel);
         for (size_t i : groups[g])
             made[i] = makePrewarmBitmap(items[i], coverage, width, height, xoff, yoff, ink);
     }, options);
@@ -2292,7 +2292,7 @@ RmlFontEngine::PrewarmBitmap RmlFontEngine::makePrewarmBitmap(const PrewarmItem&
     int width = 0, height = 0, xoff = 0, yoff = 0;
     bool ink = item.face->rasterizeGlyph(item.key.glyphIndex, item.scale, coverage, width, height, xoff, yoff);
     if (ink && item.bold > 0)
-        RmlFontEffects::embolden(coverage, width, height, yoff, item.bold);
+        RmlFontEffects::embolden(coverage, width, height, yoff, (float)item.bold / RmlFontEffects::boldStepsPerPixel);
     return makePrewarmBitmap(item, coverage, width, height, xoff, yoff, ink);
 }
 
@@ -2407,7 +2407,7 @@ std::shared_ptr<const RmlFontEngine::GlyphPrewarm> RmlFontEngine::prewarm(const 
             for (const ShapedGlyph& glyph : shaped){
                 PrewarmItem item;
                 const float strength = handle->boldStrength[glyph.face];
-                item.bold = (strength > 0.0f) ? std::max(1, (int)std::lround(strength * scale)) : 0;
+                item.bold = RmlFontEffects::boldSteps(strength, scale);
                 item.key = GlyphKey{handle->faces[glyph.face], glyph.glyphIndex, rasterKey, item.bold, 0};
                 if (glyphs.count(item.key) || !asked.insert(item.key).second)
                     continue;
@@ -2423,7 +2423,7 @@ std::shared_ptr<const RmlFontEngine::GlyphPrewarm> RmlFontEngine::prewarm(const 
                 // at document resolution, as getEffectGlyph makes them
                 PrewarmItem item;
                 const float strength = handle->boldStrength[glyph.face];
-                item.bold = (strength > 0.0f) ? std::max(1, (int)std::lround(strength)) : 0;
+                item.bold = RmlFontEffects::boldSteps(strength, 1.0f);
                 item.key = GlyphKey{handle->faces[glyph.face], glyph.glyphIndex, handle->size * 64, item.bold, effects->bitmapIds[i]};
                 if (glyphs.count(item.key) || !asked.insert(item.key).second)
                     continue;

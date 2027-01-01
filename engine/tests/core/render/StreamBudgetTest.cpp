@@ -5,12 +5,16 @@
 // budget (Vulkan's stream staging buffer) is made alone in a frame of its own, and lands within
 // two frames; before S55 it was refused every frame, and the instances it held never drew. The
 // budget is lowered (and enforced on every backend) for the test: an instance view over it.
+//
+// A frame that needs more than one staging buffer goes on in another, also after a readback in the
+// middle of it (FrameReadback::readTexture submits what the frame recorded so far).
 
 #include "Engine.h"
 #include "Scene.h"
 #include "object/Camera.h"
 #include "object/Primitive.h"
 #include "render/SystemRender.h"
+#include "render/TextureRender.h"
 #include "subsystem/RenderSystem.h"
 #include "sokol/SokolSystem.h"
 
@@ -96,6 +100,50 @@ TEST_F(StreamBudgetGpu, OversizedInstanceViewLandsWithinTwoFrames){
     EXPECT_EQ(SystemRender::getStreamSkippedUploads(), skippedAfter) << "uploads still refused";
     EXPECT_GE(skippedAfter, skippedBefore);
     // an upload that waits for its frame is late, not lost: the warning says so, no error
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// Each upload fills a page. The one after the readback needs a page the frame has not made yet.
+TEST_F(StreamBudgetGpu, UploadsAfterAReadbackGoOnInTheNextPage){
+    JASPER_REQUIRE_GPU();
+    constexpr int SIDE = 32;
+    constexpr size_t BYTES = SIDE * SIDE * 4;
+    TextureRender textures[4];
+    for (TextureRender& texture : textures)
+        ASSERT_TRUE(texture.createDynamicTexture("stream-pages", SIDE, SIDE, ColorFormat::RGBA, TextureFilter::NEAREST));
+    GpuEnvironment::drawFrames(2);
+
+    SokolSystem::overrideBudgetPages(SokolSystem::STREAM_BUDGET, BYTES);
+    const uint64_t skipped = SystemRender::getStreamSkippedUploads();
+    const auto upload = [&textures](int index){
+        std::vector<uint8_t> pixels(BYTES, (uint8_t)(50 * (index + 1)));
+        EXPECT_TRUE(textures[index].updateTexture(pixels.data(), pixels.size())) << "upload " << index;
+    };
+    const auto expectUploaded = [&textures](int index){
+        std::vector<uint8_t> pixels;
+        ASSERT_TRUE(readTexturePixels(textures[index], SIDE, SIDE, 4, pixels));
+        EXPECT_EQ(pixels, std::vector<uint8_t>(BYTES, (uint8_t)(50 * (index + 1)))) << "upload " << index;
+    };
+    upload(0);
+    upload(1);
+    expectUploaded(1);
+    upload(2);
+    upload(3);
+    for (int index = 0; index < 4; index++)
+        expectUploaded(index);
+    EXPECT_EQ(SystemRender::getStreamSkippedUploads(), skipped);
+
+    // the pages of both parts of the frame go when no frame needs them (Vulkan has them)
+    const int alive = SokolSystem::getBudgetPagesAlive(SokolSystem::STREAM_BUDGET);
+#if defined(SOKOL_VULKAN)
+    EXPECT_EQ(alive, 4) << "1 before the readback, 3 after it";
+#else
+    EXPECT_EQ(alive, 0);
+#endif
+    GpuEnvironment::drawFrames(130);
+    EXPECT_EQ(SokolSystem::getBudgetPagesAlive(SokolSystem::STREAM_BUDGET), 0);
+    for (TextureRender& texture : textures)
+        texture.destroyTexture();
     EXPECT_NO_ENGINE_ERRORS();
 }
 

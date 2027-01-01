@@ -1542,6 +1542,11 @@ void LuaBinding::registerGameObjectClasses(lua_State *L){
         .addProperty("sunrays", &FluidSimulation::isSunrays, &FluidSimulation::setSunrays)
         .addProperty("sunraysResolution", &FluidSimulation::getSunraysResolution, &FluidSimulation::setSunraysResolution)
         .addProperty("sunraysWeight", &FluidSimulation::getSunraysWeight, &FluidSimulation::setSunraysWeight)
+        .addStaticFunction("isSupported", &FluidSimulation::isSupported)
+        // a GameObject or nil
+        .addProperty("fallbackObject",
+            [](const FluidSimulation* self) -> std::optional<GameObject> { return gameobjectlua::gameObjectOrNil(self->getScene(), self->getFallbackObject()); },
+            [](FluidSimulation* self, luabridge::LuaRef value) { self->setFallbackObject(gameobjectlua::entityOf(value, "FluidSimulation.fallbackObject")); })
         // splat(x, y, dx, dy, r, g, b) or splat(position, velocity, color[, radius])
         .addFunction("splat",
             luabridge::overload<const float, const float, const float, const float, const float, const float, const float>(&FluidSimulation::splat),

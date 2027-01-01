@@ -18,8 +18,10 @@
 
 #include "ShaderData.h"
 #include "shader/ShaderBuildTypes.h"
+#include "shadercost/DeviceCompare.h"
 #include "shadercost/ImageCompare.h"
 #include "shadercost/ShaderCostService.h"
+#include "shadercost/ShaderCostTier.h"
 #include "shadercost/ShaderVersions.h"
 
 #include "json.hpp"
@@ -55,6 +57,7 @@ namespace jasperengine::editor::shadercost {
     struct ShaderCompareRequest {
         std::vector<ShaderKey> shaders;       // variants of one shader of the project, kCompareVariants at most
         std::vector<std::string> gpus;        // empty: the project's
+        std::optional<CostTier> tier;         // whose variants `shaders` are; not set: nobody asked
         std::string compareTo;                // a snapshot id, "engine" or "committed"
         std::optional<CompareView> view;      // not set: Preview for a mesh shader, Scene for another (it has no preview)
         uint32_t sceneId = 0;                 // of View Scene; 0: the open one
@@ -111,6 +114,7 @@ namespace jasperengine::editor::shadercost {
 
         std::string mainGpu;
         std::vector<std::string> gpus;
+        std::optional<CostTier> tier;         // the request's
         std::string toolVersion;
         std::vector<CompareCost> costs;       // by variant, GPU, then fragment before vertex
 
@@ -125,6 +129,8 @@ namespace jasperengine::editor::shadercost {
         ShaderPrecision precision = ShaderPrecision::Unchanged;
         std::string precisionProblem;         // why it is Unverified
 
+        std::optional<DeviceCompareReport> device;   // both versions on a phone (R48), when it was asked for
+
         std::string compileError;             // the after version does not compile
         CompareVerdict verdict = CompareVerdict::Revert;
         std::vector<CompareReason> reasons;   // the deciding ones first
@@ -136,6 +142,8 @@ namespace jasperengine::editor::shadercost {
 
     // R34: sets the verdict and the reasons from everything else in the report
     void decide(ShaderCompareReport& report);
+    // What a phone said of both versions, and the verdict with it. A Mali that drew both the same checked the precision.
+    void addDevice(ShaderCompareReport& report, DeviceCompareReport device);
     // "keep: 1.50 to 0.75 cycles on Mali-G57 (-50%)..."
     std::string verdictText(const ShaderCompareReport& report);
 

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ComponentToPrefabSharedCmd.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 
 #include "Stream.h"
 #include "util/YamlFootprint.h"
@@ -59,10 +59,7 @@ void editor::ComponentToPrefabSharedCmd::undo() {
         if (!sceneProject || !entityData.reverted) {
             continue;
         }
-        Entity parent = NULL_ENTITY;
-        if (Transform* transform = sceneProject->scene->findComponent<Transform>(entityData.entity)){
-            parent = transform->parent;
-        }
+        const Entity parent = levels::parentOf(sceneProject->scene, entityData.entity);
         Stream::decodeComponents(entityData.entity, parent, sceneProject->scene, entityData.recovery);
         project->prefabs().recordPropertyOverride(sceneId, entityData.entity, componentType,
             std::vector<std::string>(entityData.properties.begin(), entityData.properties.end()));

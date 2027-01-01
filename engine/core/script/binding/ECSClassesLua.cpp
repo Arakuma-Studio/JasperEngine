@@ -277,6 +277,15 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .addVariable("Streaming", AudioLoadType::Streaming)
         .endNamespace();
 
+    // AudioSystem.otherApps: the game's sound beside the player's music and other apps
+    luabridge::getGlobalNamespace(L)
+        .beginNamespace("AudioOtherApps")
+        .addVariable("PlatformDefault", AudioOtherApps::PlatformDefault)
+        .addVariable("Mix", AudioOtherApps::Mix)
+        .addVariable("TakeOver", AudioOtherApps::TakeOver)
+        .addVariable("LowerOthers", AudioOtherApps::LowerOthers)
+        .endNamespace();
+
     // Unity's AudioDataLoadState names (AudioSource.loadState, AudioSystem.getLoadState)
     luabridge::getGlobalNamespace(L)
         .beginNamespace("AudioLoadState")
@@ -597,6 +606,7 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .addStaticFunction("resumeAll", &AudioSystem::resumeAll)
         .addStaticFunction("checkActive", &AudioSystem::checkActive)
         .addStaticProperty("globalVolume", &AudioSystem::getGlobalVolume,  &AudioSystem::setGlobalVolume)
+        .addStaticProperty("otherApps", &AudioSystem::getOtherApps, &AudioSystem::setOtherApps)
         .addStaticFunction("preload", &luaAudioPreload)
         .addStaticFunction("unload", &luaAudioUnload)
         .addStaticFunction("getLoadState", &luaAudioGetLoadState)
@@ -1498,6 +1508,7 @@ void LuaBinding::registerECSClasses(lua_State *L){
         .addProperty("sunrays", &FluidSimulationComponent::sunrays, &FluidSimulationComponent::sunrays)
         .addProperty("sunraysResolution", &FluidSimulationComponent::sunraysResolution, &FluidSimulationComponent::sunraysResolution)
         .addProperty("sunraysWeight", &FluidSimulationComponent::sunraysWeight, &FluidSimulationComponent::sunraysWeight)
+        .addProperty("fallbackObject", &FluidSimulationComponent::fallbackObject, &FluidSimulationComponent::fallbackObject)
         .addProperty("pendingSteps", &FluidSimulationComponent::pendingSteps)
         .addProperty("needReset", &FluidSimulationComponent::needReset, &FluidSimulationComponent::needReset)
         .addProperty("revision", &FluidSimulationComponent::revision)

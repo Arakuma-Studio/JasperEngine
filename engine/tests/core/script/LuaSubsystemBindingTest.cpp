@@ -10,6 +10,8 @@
 #include "component/AnimationComponent.h"
 #include "component/Transform.h"
 #include "component/TweenComponent.h"
+#include "subsystem/ActionSystem.h"
+#include "subsystem/AudioSystem.h"
 #include "subsystem/PhysicsSystem.h"
 #include "script/LuaBinding.h"
 #include "../ecs/EcsTestUtil.h"
@@ -115,6 +117,49 @@ TEST(LuaSubsystems, ActionStartOmittedNewRunIsTrue){
     EXPECT_FALSE(scene.getComponent<AnimationComponent>(animation).actions[0].started);
 }
 
+// a script's onStart and onStop of a tween: once in each turn of the longer clip that plays it
+TEST(LuaSubsystems, ActionListenersInAClip){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+    Scene scene;
+    const Entity tween = scene.createEntity();
+    scene.addComponent<ActionComponent>(tween);
+    scene.addComponent<TweenComponent>(tween);
+    scene.getComponent<TweenComponent>(tween).duration = 0.25f;
+    // a clip turns when all its actions have ended: this one makes it a second long
+    const Entity longer = scene.createEntity();
+    scene.addComponent<ActionComponent>(longer);
+    scene.addComponent<TweenComponent>(longer);
+    scene.getComponent<TweenComponent>(longer).duration = 1.0f;
+    const Entity clip = scene.createEntity();
+    scene.addComponent<ActionComponent>(clip);
+    scene.addComponent<AnimationComponent>(clip);
+    AnimationComponent& animation = scene.getComponent<AnimationComponent>(clip);
+    for (Entity action : {tween, longer}) {
+        ActionFrame frame;
+        frame.action = action;
+        animation.actions.push_back(frame);
+    }
+    animation.loop = true;
+
+    luabridge::setGlobal(L, &scene, "subScene");
+    lua_pushinteger(L, tween); lua_setglobal(L, "TWEEN");
+    lua_pushinteger(L, clip); lua_setglobal(L, "CLIP");
+    EXPECT_EQ(runSubsystemLua(L, R"(
+        CALLS = ""
+        local action = Action(subScene, TWEEN):getActionComponent()
+        action.onStart:add("count", function() CALLS = CALLS .. "+" end)
+        action.onStop:add("count", function() CALLS = CALLS .. "-" end)
+        Action(subScene, CLIP):start()
+    )"), "");
+    for (int i = 0; i < 40; i++) scene.getSystem<ActionSystem>()->update(0.0625);
+    EXPECT_EQ(runSubsystemLua(L, R"(
+        assert(CALLS == "+-+-+-", CALLS)
+        CALLS = nil
+    )"), "");
+}
+
 // #405: the scene clock of game-time shaders: a script sets it and holds it (Scene::setSceneTime,
 // setSceneTimePaused had no binding; only Water.getTime read it)
 TEST(LuaSubsystems, SceneTimeSetAndPause){
@@ -142,6 +187,23 @@ TEST(LuaSubsystems, SceneTimeSetAndPause){
         assert(subScene.sceneTime == 12.75, "running again: " .. tostring(subScene.sceneTime))
         subScene = nil
     )"), "");
+}
+
+// Audio With Other Apps from a script: a music switch in a game's options
+TEST(LuaSubsystems, AudioOtherAppsReadsAndSets){
+    lua_State* L = LuaBinding::getLuaState();
+    ASSERT_NE(L, nullptr);
+
+    const AudioOtherApps before = AudioSystem::getOtherApps();
+    EXPECT_EQ(runSubsystemLua(L, R"(
+        for _, choice in ipairs({ "Mix", "TakeOver", "LowerOthers", "PlatformDefault" }) do
+            AudioSystem.otherApps = AudioOtherApps[choice]
+            assert(AudioSystem.otherApps == AudioOtherApps[choice], choice)
+        end
+        AudioSystem.otherApps = AudioOtherApps.TakeOver
+    )"), "");
+    EXPECT_EQ(AudioSystem::getOtherApps(), AudioOtherApps::TakeOver);
+    AudioSystem::setOtherApps(before);
 }
 
 }  // namespace LuaSubsystemBindingTest_cpp

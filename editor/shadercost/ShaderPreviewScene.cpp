@@ -248,14 +248,14 @@ void randomizeMaterial(Material& material, const std::string& shader, uint32_t s
     }
 }
 
-PreviewMaterial previewMaterial(Project* project, ShaderKey key) {
+PreviewMaterial previewMaterial(Project* project, ShaderKey key, const CostDevice& device) {
     PreviewMaterial found;
     for (SceneProject* open : project->getScenesAndPrefabStages()) {
         if (!open->scene) continue;
         for (Entity entity : open->entities) {
             const MeshComponent* mesh = open->scene->findComponent<MeshComponent>(entity);
             for (unsigned int s = 0; mesh && s < mesh->numSubmeshes; s++) {
-                const std::optional<ShaderKey> drawn = submeshShader(project, open->scene, *mesh, s);
+                const std::optional<ShaderKey> drawn = submeshShader(project, open->scene, entity, s, device);
                 if (!drawn || !(*drawn == key)) continue;
                 found.material = mesh->submeshes[s].material;
                 found.uniforms = mesh->shaderUniforms;
@@ -457,8 +457,7 @@ OffscreenDraw ShaderPreviewScene::draw(const PreviewView& view, uint32_t seed, F
             return false;
         }
         const Submesh& submesh = mesh.submeshes[0];
-        const std::optional<ShaderKey> key = submeshShader(d.project, d.scene, mesh, 0);
-        if (key && ShaderPool::isBuildStandIn(ShaderType::MESH, submesh.shaderProperties, ShaderPool::getCustomIdFromKey(*key))) {
+        if (ShaderPool::isBuildStandIn(ShaderType::MESH, submesh.shaderProperties, submesh.customShaderId)) {
             why = "the shader";
             return false;
         }
@@ -481,9 +480,9 @@ OffscreenDraw ShaderPreviewScene::draw(const PreviewView& view, uint32_t seed, F
     return drawn;
 }
 
-std::string ShaderPreviewScene::mismatch() const {
+std::string ShaderPreviewScene::mismatch(const CostDevice& device) const {
     const ShaderManifests::DrawnScope drawing;
-    const std::optional<ShaderKey> drawn = submeshShader(impl->project, impl->scene, impl->mesh(0), 0);
+    const std::optional<ShaderKey> drawn = submeshShader(impl->project, impl->scene, impl->shapes[0]->getEntity(), 0, device);
     if (!drawn) return "the preview did not load";
     const uint64_t measured = ShaderPool::getPropertiesFromKey(impl->key), here = ShaderPool::getPropertiesFromKey(*drawn);
     const std::vector<std::string> measuredFeatures = ShaderReference::getFeatures(impl->shader);

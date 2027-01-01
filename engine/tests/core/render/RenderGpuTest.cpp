@@ -11,14 +11,24 @@
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Primitive.h"
+#include "pool/TexturePool.h"
+#include "render/SystemRender.h"
 #include "subsystem/RenderSystem.h"
+#include "texture/TextureData.h"
 
 #include "GpuEnvironment.h"
 #include "ImageCompare.h"
 #include "LogCapture.h"
+#include "Readback.h"
 #include "TestSystem.h"
 
 #include <gtest/gtest.h>
+
+#include <array>
+#include <memory>
+#include <span>
+#include <string>
+#include <vector>
 
 namespace RenderGpuTest_cpp {
 
@@ -128,6 +138,108 @@ TEST_F(RenderGpu, AnInvalidSwapchainSkipsItsPasses){
     TestSystem::get().swapchainInvalid = true;
     Engine::setFramebuffer(nullptr);
     GpuEnvironment::drawFrames(3);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// A texture larger than the device takes (a phone's 4096) is drawn at its first mip that fits. Without
+// the fix the whole chain went to the graphics API, which refuses it
+TEST_F(RenderGpu, ATextureOverTheDevicesLimitStartsAtAMipThatFits){
+    JASPER_REQUIRE_GPU();
+    EXPECT_EQ(TextureRender::levelsOverLimit(8192, 16, 4096), 1u);
+    EXPECT_EQ(TextureRender::levelsOverLimit(100, 16384, 4096), 2u);
+    EXPECT_EQ(TextureRender::levelsOverLimit(4096, 4096, 4096), 0u);
+    EXPECT_EQ(TextureRender::levelsOverLimit(8192, 8192, 0), 0u) << "no limit known";
+
+    const int limit = SystemRender::getFeatures().maxTextureSize2D;
+    ASSERT_GT(limit, 0);
+    // (a name of its own in a repeated run: each line comes once for a name and size)
+    static int run = 0;
+    const std::string name = "over-the-limit-" + std::to_string(run++), pixelsName = name + "-pixels";
+    std::vector<std::vector<uint8_t>> pixels;
+    std::vector<TextureLevel> levels;
+    for (int level = 0; level < 3; level++){
+        TextureLevel l;
+        l.width = mipDimension(limit * 2, level);
+        l.height = mipDimension(8, level);
+        pixels.emplace_back(static_cast<size_t>(l.width) * l.height * 4, static_cast<uint8_t>(50 * (level + 1)));
+        l.data = pixels.back().data();
+        l.size = pixels.back().size();
+        levels.push_back(l);
+    }
+    auto create = [&](TextureRender& texture, size_t count){
+        return texture.createTextureLevels(name, TextureType::TEXTURE_2D, GpuTextureFormat::RGBA8, limit * 2, 8, 1,
+                                           std::span<const TextureLevel>(levels).first(count), TextureFilter::NEAREST, TextureFilter::NEAREST,
+                                           TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE);
+    };
+    TextureRender texture;
+    ASSERT_TRUE(create(texture, 3));
+    EXPECT_EQ(texture.getLevelCount(), 2);
+    std::vector<uint8_t> read;
+    ASSERT_TRUE(readTexture(texture, limit, 4, read));
+    EXPECT_EQ(read.front(), 100) << "the second level's pixels";
+    EXPECT_EQ(read.back(), 100);
+    texture.destroyTexture();
+
+    // no smaller level: refused, with what to do
+    LogCapture log;
+    TextureRender single;
+    EXPECT_FALSE(create(single, 1));
+    EXPECT_FALSE(create(single, 1));
+    EXPECT_EQ(log.count(D_LOG_ERROR, name), 1u) << "the error names the texture, once";
+
+    // pixels a game makes (an image it downloaded) have no levels yet: shrunk to the limit
+    auto data = std::make_shared<std::array<TextureData, 6>>();
+    data->at(0) = TextureData(limit * 2, 2, static_cast<unsigned int>(limit * 2 * 2 * 4), ColorFormat::RGBA, 4, pixels[0].data());
+    // (twice: a terrain map a game edits is made again at each edit)
+    for (int made = 0; made < 2; made++){
+        const std::shared_ptr<TextureRender> pooled = TexturePool::get(pixelsName, TextureType::TEXTURE_2D, data, TextureFilter::NEAREST,
+                                                                       TextureFilter::NEAREST, TextureWrap::CLAMP_TO_EDGE, TextureWrap::CLAMP_TO_EDGE);
+        ASSERT_NE(pooled, nullptr);
+        ASSERT_TRUE(readTexture(*pooled, limit, 1, read));
+        EXPECT_EQ(read.front(), 50);
+        pooled->destroyTexture();
+        TexturePool::remove(pixelsName);
+    }
+    EXPECT_EQ(log.count(D_LOG_WARN, pixelsName), 1u) << "said once";
+}
+
+// A window with a 16-bit depth buffer (an EGL config without 24, a WebGL canvas): the 3D camera draws
+// into an offscreen target, whose depth has 24 bits, and that is copied to the window. With 24 bits it
+// draws into the window as ever, and a UI camera (a 2D scene has no far surfaces) does with any
+TEST_F(RenderGpu, AShallowWindowDepthDrawsThe3DCameraOffscreen){
+    JASPER_REQUIRE_GPU();
+    Primitive plane(&scene);
+    plane.createPlane(4.0f, 4.0f);
+    ASSERT_TRUE(render()) << "the scene never finished loading";
+    struct RestoreWindow {
+        Framebuffer* target;
+        ~RestoreWindow() {
+            SystemRender::setSwapchainDepthBits(24);
+            Engine::setFramebuffer(target);
+        }
+    } restore{Engine::getFramebuffer()};
+    Engine::setFramebuffer(nullptr);
+    // the passes of the camera's own draws: into the window, or not
+    const auto cameraPasses = [this](bool window){
+        EXPECT_TRUE(render());
+        GpuEnvironment::drawFrames(40);     // past the frames a redirect is kept
+        int passes = 0;
+        for (const PassRecord& pass : SystemRender::getPassList(SystemRender::FRAME_STATS_FRAME, false).passes)
+            passes += std::string(pass.label) == "camera" && pass.swapchain == window ? 1 : 0;
+        return passes;
+    };
+    EXPECT_EQ(cameraPasses(true), 1);
+    EXPECT_EQ(cameraPasses(false), 0) << "a target a normal window does not need";
+
+    SystemRender::setSwapchainDepthBits(16);
+    EXPECT_EQ(cameraPasses(false), 1) << "drawn with 16 bits of depth";
+    EXPECT_EQ(cameraPasses(true), 0);
+    SystemRender::setSwapchainDepthBits(16);
+    EXPECT_EQ(LogCapture::sinceTestStart().count(D_LOG_WARN, "The window has a 16-bit depth buffer"), 1u);
+
+    camera.setType(CameraType::CAMERA_UI);
+    EXPECT_EQ(cameraPasses(true), 1) << "a UI camera pays for a target it does not need";
+    EXPECT_EQ(cameraPasses(false), 0);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

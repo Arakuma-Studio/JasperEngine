@@ -396,9 +396,6 @@ namespace {
         return {false, true};
     }
 
-    // the states of the post-processing colour bit (RenderSystem::getPostProcessingTiers) the
-    // scene's variants can be in: its settings' (with what its Post-processing Volumes turn on),
-    // and both when a script changes them
     // The lighting setups a scene can be in: its own content, with any of the build's prefabs
     // spawned in it. A skybox's environment maps light meshes only once they are built, so
     // the setups without them are reachable too (an asynchronous load draws before that).
@@ -1687,10 +1684,13 @@ void editor::ShaderVariantCollector::scanUiEffects(const std::string& textIn, bo
 
 void editor::ShaderVariantCollector::addUiEffectKeys(const UiEffectUses& uses, std::set<ShaderKey>& keys){
     fx::EffectRegistry& registry = fx::EffectRegistry::get();
-    auto add = [&](const std::string& name, bool paintForm, bool filterForm){
+    std::function<void(const std::string&, bool, bool)> add = [&](const std::string& name, bool paintForm, bool filterForm){
         const fx::EffectManifest* m = registry.find(name);
         if (!m)
             return;
+        // the stateless effect drawn where the device cannot render to its states
+        if (const fx::EffectManifest* fallback = registry.fallbackOf(*m))
+            add(fallback->name, paintForm, filterForm);
         // a filter effect has the filter form only
         if (m->kind == fx::EffectKind::Filter){
             paintForm = false;
@@ -2084,6 +2084,13 @@ void editor::ShaderVariantCollector::collectScene(Scene* scene, const ShaderVari
     }
     QualityResolver::popState();
     addDirectionalOnlyTwins(keys);
+}
+
+void editor::ShaderVariantCollector::collectScenePasses(Scene* scene, std::set<ShaderKey>& keys){
+    ShaderVariantContent nothing;
+    nothing.registry = scene;
+    addSSAOKeys(*scene, keys);
+    collectSceneUnderTier(scene, nothing, {}, keys, {}, false, {}, false, false, false, PbrTier::FULL, terraincore::TERRAIN_ALL_TIERS, false, false, {});
 }
 
 void editor::ShaderVariantCollector::collectSceneUnderTier(Scene* scene, const ShaderVariantContent& sceneContent,

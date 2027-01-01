@@ -174,6 +174,55 @@ namespace {
         return text + numbers;
     }
 
+    // R48: the pictures and the time are two answers, each with its own words
+    void decideDevice(const ShaderCompareReport& report, std::vector<CompareReason>& revert, std::vector<CompareReason>& review, std::vector<CompareReason>& good) {
+        const DeviceCompareReport& device = *report.device;
+        const std::string phone = device.name + (device.gpu.empty() ? "" : " (" + device.gpu + ")");
+        if (!device.left.empty()) addReason(review, "left_on_device", device.left);
+        if (!device.error.empty()) {
+            addReason(review, "device_not_compared", "Nothing was compared on a phone: " + device.error + ".");
+            return;
+        }
+        if (!device.failure.empty()) {
+            addReason(revert, "fails_on_device", "The new version does not work on " + phone + ": " + device.failure + ".");
+            return;
+        }
+        // the phone picks its variants itself: cycles of another phone's say nothing about what it was timed with
+        const bool otherTier = report.tier && !device.tier.empty() && device.tier != DeviceNames::tier(report.tier->tier);
+        const bool otherPhone = report.tier && report.tier->source == CostTier::Source::Device && !device.gpu.empty() && device.gpu != report.tier->gpu;
+        if (otherTier || otherPhone)
+            addReason(review, "cycles_of_another_phone", "The cycles are of the shader " + tierText(*report.tier) + ", not of what " + phone + " draws" +
+                                                             (device.tier.empty() ? "" : " at tier " + device.tier) + ": compare again, its GPU and tier are known now.");
+
+        if (!device.pictureProblem.empty()) {
+            addReason(review, "device_picture_not_comparable", "The pictures of " + phone + " cannot be compared: " + device.pictureProblem + ".");
+        } else if (!device.looksTheSame) {
+            CompareImage image;
+            image.view = "the same frame of the replay";
+            image.difference = device.difference;
+            image.noise = device.noise;
+            addReason(revert, "looks_different_on_device", "It does not look the same on " + phone + ". " + differenceText(report, image) + ".");
+        } else {
+            addReason(good, "looks_the_same_on_device", "It looks the same on " + phone + (device.mali ? "." : ", which is no Mali and proves nothing about 16-bit maths on one."));
+        }
+
+        const DeviceTiming& timing = device.timing;
+        if (!timing.measured) {
+            addReason(good, "gpu_time_unknown", "No measurable difference in GPU time: it was not measured on " + device.name + ", because " + timing.why + ".");
+            return;
+        }
+        const std::string of = timing.passes.empty() ? "GPU time of the frame" : "GPU time of the passes it draws in";
+        const std::string numbers = compareNumber(timing.beforeMs) + " to " + compareNumber(timing.afterMs) + " ms, noise " + compareNumber(timing.noiseMs) + " ms";
+        switch (timing.result) {
+            case DeviceTiming::Result::Faster:
+                addReason(good, "faster_on_device", "Faster on " + phone + ": " + of + " " + numbers + "."); break;
+            case DeviceTiming::Result::Slower:
+                addReason(review, "slower_on_device", "Slower on " + phone + ": " + of + " " + numbers + "."); break;
+            case DeviceTiming::Result::NoDifference:
+                addReason(good, "no_measurable_difference", "No measurable difference on " + phone + ", " + of + " " + numbers + ": " + timing.why + "."); break;
+        }
+    }
+
 }
 
 const char* compareViewName(CompareView view) {
@@ -299,11 +348,24 @@ void decide(ShaderCompareReport& report) {
                                                           (report.precisionProblem.empty() ? std::string() : " (" + report.precisionProblem + ")") + ": look at it on a phone.");
     }
 
+    if (report.device) decideDevice(report, revert, review, good);
+
     report.verdict = !revert.empty() ? CompareVerdict::Revert : !review.empty() ? CompareVerdict::Review : CompareVerdict::Keep;
     if (report.verdict == CompareVerdict::Keep) addReason(good, "looks_the_same", "It looks the same in every view" +
                                                           std::string(report.precision == ShaderPrecision::Emulated ? ", at 16 bits too." : "."));
     report.reasons = std::move(revert);
     for (std::vector<CompareReason>* more : {&review, &good}) report.reasons.insert(report.reasons.end(), more->begin(), more->end());
+}
+
+void addDevice(ShaderCompareReport& report, DeviceCompareReport device) {
+    // one frame of a replay does not outweigh a view that breaks at 16 bits
+    const bool breaks = std::any_of(report.images.begin(), report.images.end(), [](const CompareImage& image) { return image.sixteenBits && !image.passed; });
+    if (device.passed() && device.mali && !breaks) {
+        report.precision = ShaderPrecision::Device;
+        report.precisionProblem.clear();
+    }
+    report.device = std::move(device);
+    decide(report);
 }
 
 std::string verdictText(const ShaderCompareReport& report) {
@@ -807,7 +869,7 @@ struct ShaderComparison::Impl {
             for (Slot of : {Slot::Before, Slot::After, Slot::Before16, Slot::After16})
                 if (guard || of == Slot::Before || of == Slot::After) give(alias(of), sourcesOf(of, alias(of)));
         }
-        if (view == 0 && slot == 0 && scenes.empty()) material = previewMaterial(project, request.shaders[variant]);
+        if (view == 0 && slot == 0 && scenes.empty()) material = previewMaterial(project, request.shaders[variant], tierDevice());
 
         const std::vector<Slot> order = slots();
         const PreviewView what = previewViews()[view];
@@ -819,9 +881,15 @@ struct ShaderComparison::Impl {
         if (buildFailed(alias(drawnBy))) return !cannotDraw(drawnBy);
         if (drawn == OffscreenDraw::Wait) return false;
         lastMove = compareNow();
-        if (now == Slot::Before && result.otherVariant.empty()) result.otherVariant = scene->mismatch();
+        if (now == Slot::Before && result.otherVariant.empty()) result.otherVariant = scene->mismatch(tierDevice());
         if (++slot >= order.size()) compare((request.shaders.size() > 1 ? result.variants[variant] + ", " : "") + what.name());
         return true;
+    }
+
+    // whose device tier the variants are of: the phone's they were asked for, else the first GPU's
+    CostDevice tierDevice() const {
+        if (request.tier && request.tier->source == CostTier::Source::Device) return {request.tier->gpu, request.tier->tier};
+        return request.gpus.empty() ? CostDevice() : CostDevice(request.gpus.front());
     }
 
     // Gives the open scenes the version of the current slot
@@ -942,6 +1010,7 @@ std::shared_ptr<ShaderComparison> ShaderComparison::start(Project* project, cons
     ShaderCompareReport& report = d.result;
     report.comparedTo = request.compareTo;
     report.tolerance = request.tolerance;
+    report.tier = request.tier;
     report.seed = request.seed ? request.seed : std::random_device{}();
     d.lastMove = compareNow();
 
@@ -1095,6 +1164,10 @@ json toJson(const ShaderCompareReport& report) {
     data["reasons"] = json::array();
     for (const CompareReason& reason : report.reasons) data["reasons"].push_back({{"code", reason.code}, {"message", reason.message}});
     data["main_gpu"] = report.mainGpu;
+    if (report.tier) {
+        data["device_tier"] = DeviceNames::tier(report.tier->tier);
+        data["device_tier_source"] = tierSourceName(report.tier->source);
+    }
     data["costs"] = json::array();
     for (const CompareCost& cost : report.costs) {
         json item = {{"gpu", cost.gpu}, {"stage", stageName(cost.stage)}, {"before", number(cost.before)}, {"after", number(cost.after)}, {"basis", basisName(cost.basis)},
@@ -1131,6 +1204,7 @@ json toJson(const ShaderCompareReport& report) {
         data["images"] = {{"compared", report.images.size()}, {"failed", failed}, {"seed", report.seed}};
         if (report.worst) data["images"]["worst"] = picture(report.images[*report.worst]);
     }
+    if (report.device) data["device"] = toJson(*report.device);
     return data;
 }
 

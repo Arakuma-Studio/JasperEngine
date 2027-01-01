@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 #include "FluidSimulation.h"
+#include "Engine.h"
 #include "fluid/FluidPresets.h"
 #include "Log.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <memory>
 
@@ -376,6 +378,31 @@ float FluidSimulation::getSunraysWeight() const{
 
 void FluidSimulation::setBackColor(const float r, const float g, const float b){
     setBackColor(Vector3(r, g, b));
+}
+
+bool FluidSimulation::isSupported(){
+    // Without a view (the first scene's init and onEnable, a lost context) the device cannot be asked:
+    // "no" would leave a game that keeps the answer without its fluid for good
+    enum Answer{ UNKNOWN, NO, YES };
+    static std::atomic<int> last{UNKNOWN};
+    if (Engine::isViewLoaded()){
+        const bool supported = FluidSimulator::isSupported();
+        last = supported ? YES : NO;
+        return supported;
+    }
+    static std::atomic<bool> warned{false};
+    if (last == UNKNOWN && !warned.exchange(true))
+        Log::warn("FluidSimulation.isSupported() was asked before the game's view exists, when the device is not known yet: "
+                  "it answers true until then. Ask in a script's start or later, not in init or onEnable");
+    return last != NO;
+}
+
+void FluidSimulation::setFallbackObject(Entity value){
+    getComponent().fallbackObject = value;
+}
+
+Entity FluidSimulation::getFallbackObject() const{
+    return getComponent().fallbackObject;
 }
 
 void FluidSimulation::splat(Vector2 position, Vector2 velocity, Vector3 color, float radius){

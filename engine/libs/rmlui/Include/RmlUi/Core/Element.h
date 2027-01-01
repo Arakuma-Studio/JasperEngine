@@ -716,12 +716,18 @@ protected:
 	void DirtyBorderTopCut();
 	/// Called when the 'dp'-ratio has been changed.
 	virtual void OnDpRatioChange();
+	/// Called when the element is attached to another context than it was in before (fork, FX-MOVED). What it made with the old
+	/// context's render manager (geometry, textures, filters, shaders) must be released here, to be made again when next drawn.
+	/// An override calls its parent class's.
+	virtual void OnContextChange();
 	/// Called when the current document's compiled style sheet has been changed. This may result in changed sprites.
 	virtual void OnStyleSheetChange();
 
 	/// Called when attributes on the element are changed.
 	/// @param[in] changed_attributes Dictionary of attributes changed on the element. Attribute value will be empty if it was unset.
 	virtual void OnAttributeChange(const ElementAttributes& changed_attributes);
+	/// Calls OnAttributeChange (fork, FX-ROWS): the element stays in memory until it returns, whatever its events destroy.
+	void NotifyAttributeChange(const ElementAttributes& changed_attributes);
 	/// Called when properties on the element are changed.
 	/// @param[in] changed_properties The properties changed on the element.
 	virtual void OnPropertyChange(const PropertyIdSet& changed_properties);

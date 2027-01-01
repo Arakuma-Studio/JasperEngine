@@ -10,6 +10,7 @@
 // <line>"); one run per device, a second one for the same device stops the first.
 
 #include "platform/DeviceCommands.h"
+#include "platform/DeviceGpu.h"
 #include "platform/DeviceList.h"
 #include "platform/DeviceLogPump.h"
 #include "platform/DeviceRecords.h"
@@ -38,6 +39,9 @@ namespace jasperengine::editor::platform {
         RunDevice device;
         std::filesystem::path package;      // .apk, simulator .app, web output folder, executable
         std::filesystem::path contentDir;   // the build cache's cooked content (patches, the install record)
+        // files that take the place of contentDir's, or are not in it, and the content-manifest.json of both together: what a
+        // patch puts on the device then (a shader comparison, S108 R48). Empty: contentDir as it is
+        std::filesystem::path overlayDir;
         std::vector<std::string> playerArgs;
         bool patch = false;
         std::string appId;                  // Android package, bundle identifier
@@ -47,6 +51,11 @@ namespace jasperengine::editor::platform {
         // the run's remote-console token (console-variables-and-remote-console R18): DeviceRuns
         // makes a fresh one for every run
         std::string consoleToken;
+        // called once a run, on its log's thread, when the game is ready and its log named the GPU (DeviceRuns sets it)
+        std::function<void(const DeviceGpu&)> gpuKnown;
+        // every line of the run's log, as it comes, on the log's thread: what a run must not miss, since the state keeps
+        // the newest lines only
+        std::function<void(const std::string& line)> onLine;
     };
 
     struct DeviceRunState {
@@ -65,6 +74,8 @@ namespace jasperengine::editor::platform {
         size_t logLines = 0;
         size_t errorCount = 0;
         size_t warningCount = 0;
+        DeviceGpu gpu;                      // the device's, from the log
+        int secondsAway = 0;                // adb has not found the device for so long (the cable came out); 0: it is there
     };
 
     class DeviceRunner {
@@ -75,6 +86,11 @@ namespace jasperengine::editor::platform {
                            std::string& error) = 0;
         virtual bool launch(const DeviceRunRequest& request, std::string& error) = 0;
         virtual void stop() = 0;
+        // the app's own file files/<name> copied to `to`, and files/<names> deleted (a Development Build's: run-as)
+        virtual bool fetch(const std::string& appId, const std::string& name, const std::filesystem::path& to, std::string& error);
+        virtual bool discard(const std::string& appId, const std::vector<std::string>& names, std::string& error);
+        // the development content folder emptied: the package's own content runs again
+        virtual bool clearContent(const std::string& appId, std::string& error);
         // stops following the run (its log) and leaves the game running (the CLI returning)
         virtual void release() {}
         virtual bool screenshot(std::vector<uint8_t>& png, std::string& error) = 0;
@@ -134,6 +150,13 @@ namespace jasperengine::editor::platform {
             DeviceRunState state;
         };
         std::vector<Run> runs() const;
+        // Stops the device's run and gives the device back what `original` says it ran, unlaunched: contentDir's files, or
+        // the package's own content where no patch had been. `changed`: files a patch may have left half done, whatever the
+        // record says. `run` as deploy had it. Blocks.
+        bool putBack(const DeviceRunRequest& run, const std::filesystem::path& internalDir, const DeviceRecord& original, const std::vector<std::string>& changed,
+                     std::string& error);
+        // DeviceRunner's, of the device's run
+        bool fetch(const std::string& deviceId, const std::string& appId, const std::string& name, const std::filesystem::path& to, std::string& error);
         std::optional<DeviceRunState> state(const std::string& deviceId) const;
         bool stop(const std::string& deviceId);
         bool screenshot(const std::string& deviceId, std::vector<uint8_t>& png, std::string& error);

@@ -3016,8 +3016,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     if (const YAML::Node notices = project->getNotices().encode(*project); notices.IsSequence())
         root["notices"] = notices;
     // written only when the project chose its own: without it the engine's defaults apply
-    if (!project->settings().getShaderCostGpus().empty())
-        root["shaderCost"] = shadercost::encodeShaderCostSettings(project->settings().getShaderCostGpus());
+    if (const YAML::Node shaderCost = shadercost::encodeShaderCostSettings(project->settings().getShaderCostGpus(), project->settings().getShaderCostBuildAction());
+        shaderCost.IsMap())
+        root["shaderCost"] = shaderCost;
     {
         const HtmlUiRenderSettings& htmlUiRender = project->settings().getHtmlUiRenderSettings();
         root["htmlUiGlyphAtlasMiB"] = htmlUiRender.glyphAtlasMiB;
@@ -3039,6 +3040,14 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         }
         if (tiers.size() > 0)
             graphics["shadowTier"] = tiers;
+        // graphics.shadowMemoryMiB.<platform>, only the platforms that do not take their tier's
+        YAML::Node shadowMemory;
+        for (int platform = 0; platform < ShadowTiers::PLATFORM_COUNT; platform++){
+            if (const int mib = project->settings().getShadowMemoryMiB(platform); mib > 0)
+                shadowMemory[ProjectSettings::getShadowTierPlatformName(platform)] = mib;
+        }
+        if (shadowMemory.size() > 0)
+            graphics["shadowMemoryMiB"] = shadowMemory;
         const DrawSubmissionSettings& drawSubmission = project->settings().getDrawSubmissionSettings();
         if (drawSubmission.gpuInstancing != DrawSubmissionSettings().gpuInstancing)
             graphics["gpuInstancing"] = drawSubmission.gpuInstancing;
@@ -3650,6 +3659,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (loading.delay != defaults.delay) loadingNode["delay"] = loading.delay;
         if (loading.timeout != defaults.timeout) loadingNode["timeout"] = loading.timeout;
         if (loading.asyncLoading != defaults.asyncLoading) loadingNode["asyncLoading"] = loading.asyncLoading;
+        if (loading.shaderBar != defaults.shaderBar) loadingNode["shaderBar"] = loading.shaderBar;
         if (loadingNode.size()) root["loading"] = loadingNode;
     }
 
@@ -3709,9 +3719,13 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (saveGameNode.IsMap() && saveGameNode.size()) root["saveGame"] = saveGameNode;
         // keys of their own at the root, not in saveGame: an editor from before them keeps the root keys it does not
         // know when it saves (DocumentFiles::overlayUnknownRootKeys), and without the folder's name a renamed game
-        // would lose its players' saves
+        // would lose its players' saves, without the location show the old ones
         if (!project->settings().getSaveFolderId().empty()) root["saveFolder"] = project->settings().getSaveFolderId();
         if (project->settings().isSaveFolderFromName()) root["saveFolderFromName"] = true;
+        if (!project->settings().getWebSaveFolder().empty()) root["webSaveFolder"] = project->settings().getWebSaveFolder();
+        if (!project->settings().getWebSaveFolderBefore().empty()) root["webSaveFolderBefore"] = project->settings().getWebSaveFolderBefore();
+        if (project->settings().getSaveGameSettings().location == SaveLocation::UserFolder) root["saveLocation"] = "user_folder";
+        if (project->settings().isCompiledGameBuilt()) root["compiledGameBuilt"] = true;
     }
 
     {
@@ -3769,6 +3783,7 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
         if (audio.truePeakCeilingDbtp != defaults.truePeakCeilingDbtp) audioNode["truePeakCeilingDbtp"] = audio.truePeakCeilingDbtp;
         if (audio.outputStage != defaults.outputStage) audioNode["outputStage"] = audio.outputStage;
         if (audio.iosSessionCategory != defaults.iosSessionCategory) audioNode["iosSessionCategory"] = audio.iosSessionCategory;
+        if (audio.otherApps != defaults.otherApps) audioNode["otherApps"] = audio.otherApps;
         // Import Defaults: only the platforms that set a value, only the values set
         YAML::Node importDefaults(YAML::NodeType::Map);
         for (size_t p = 0; p < kAudioPlatformCount; p++) {
@@ -4095,6 +4110,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->settings().setDeviceSettings(device);
     }
     project->settings().setShaderCostGpus(shadercost::decodeShaderCostSettings(node["shaderCost"]));
+    project->settings().setShaderCostBuildAction(shadercost::decodeShaderCostBuildAction(node["shaderCost"]));
 
     // S16: projects saved before them take the defaults
     {
@@ -4158,6 +4174,13 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
                 tier = StreamSchema::shadowTier().fromString(value.Scalar());
         }
         project->settings().setShadowTier(platform, tier);
+        int shadowMemory = 0;
+        if (graphics && graphics.IsMap() && graphics["shadowMemoryMiB"] && graphics["shadowMemoryMiB"].IsMap()){
+            const YAML::Node value = graphics["shadowMemoryMiB"][ProjectSettings::getShadowTierPlatformName(platform)];
+            if (value && value.IsScalar())
+                shadowMemory = YamlNumbers::as<int>(value);
+        }
+        project->settings().setShadowMemoryMiB(platform, shadowMemory);
     }
     // graphics.pixelsPerUnit (S41): absent is 1
     {
@@ -4953,6 +4976,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         loading.delay = std::max(0.0f, decodeFinite(loadingNode["delay"], loading.delay));
         loading.timeout = std::max(0.0f, decodeFinite(loadingNode["timeout"], loading.timeout));
         if (loadingNode["asyncLoading"]) loading.asyncLoading = YamlNumbers::as<bool>(loadingNode["asyncLoading"]);
+        if (loadingNode["shaderBar"]) loading.shaderBar = YamlNumbers::as<bool>(loadingNode["shaderBar"]);
     }
 
     {
@@ -5030,6 +5054,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             reflect::decode(reflect::saveGameSettingsStruct(), node["saveGame"], &saveGame, ctx);
             saveGame.clamp();
         }
+        if (node["saveLocation"] && node["saveLocation"].as<std::string>("") == "user_folder") saveGame.location = SaveLocation::UserFolder;
         // a project without the node (older ones) gets the defaults
         project->settings().setSaveGameSettings(saveGame);
         std::string saveFolder = node["saveFolder"] ? node["saveFolder"].as<std::string>("") : std::string();
@@ -5039,6 +5064,13 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             saveFolder.clear();
         }
         project->settings().setSaveFolderId(saveFolder, node["saveFolderFromName"] && node["saveFolderFromName"].as<bool>(false));
+        std::string webSaveFolder = node["webSaveFolder"] ? node["webSaveFolder"].as<std::string>("") : std::string();
+        if (!webSaveFolder.empty() && !isSaveFolderId(webSaveFolder)) {
+            Out::warning("project.yaml: webSaveFolder \"%s\" is no such name (letters, digits, . - _) and is not used: the next web build names one", webSaveFolder.c_str());
+            webSaveFolder.clear();
+        }
+        project->settings().setWebSaveFolder(webSaveFolder, node["webSaveFolderBefore"] ? node["webSaveFolderBefore"].as<std::string>("") : std::string());
+        project->settings().setCompiledGameBuilt(node["compiledGameBuilt"] && node["compiledGameBuilt"].as<bool>(false));
     }
 
     project->settings().setNavigationSettings(decodeNavigationProjectSettings(node["navigation"]));
@@ -5080,6 +5112,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
             if (audioNode["truePeakCeilingDbtp"]) audio.truePeakCeilingDbtp = YamlNumbers::as<float>(audioNode["truePeakCeilingDbtp"]);
             if (audioNode["outputStage"]) audio.outputStage = audioNode["outputStage"].as<std::string>();
             if (audioNode["iosSessionCategory"]) audio.iosSessionCategory = audioNode["iosSessionCategory"].as<std::string>();
+            if (audioNode["otherApps"]) audio.otherApps = audioNode["otherApps"].as<std::string>();
             // a value that does not read keeps the built-in default, reported (a later editor's value)
             if (audioNode["importDefaults"] && audioNode["importDefaults"].IsMap()) {
                 for (const auto& platformEntry : audioNode["importDefaults"]) {
