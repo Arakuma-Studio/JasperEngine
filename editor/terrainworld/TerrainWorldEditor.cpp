@@ -157,6 +157,7 @@ static std::string withoutNothingChanged(std::string error) {
 
 std::string jasperengine::editor::terrainWorldFailure(std::string error, bool left) {
     error = withoutNothingChanged(std::move(error));
+    if (error.empty()) return left ? std::string() : std::string("Nothing was changed.");
     if (!error.ends_with('.')) error += ".";
     return left ? error : error + " Nothing was changed.";
 }

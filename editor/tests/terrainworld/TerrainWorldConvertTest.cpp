@@ -380,6 +380,8 @@ TEST_F(TerrainWorldConvertTest, AnEditThatCannotBeTakenBackSaysWhatIsLeft) {
     for (const char* error : {"ops[1]: it failed", "ops[1]: it failed.", "ops[1]: it failed. Nothing was changed.", "ops[1]: it failed; nothing was changed"}) {
         EXPECT_EQ(takeBack(start, error), "ops[1]: it failed. Nothing was changed.") << error;
     }
+    EXPECT_EQ(takeBack(start, ""), "Nothing was changed.");
+    EXPECT_EQ(terrainWorldFailure("", true), "");
     EXPECT_TRUE(scene->scene->isEntityActive(terrainEntity));
     EXPECT_FALSE(history()->canRedo()) << "a failed edit is not done again";
 
