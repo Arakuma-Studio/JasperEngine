@@ -323,10 +323,10 @@ namespace jasperengine{
         // counts at most one frame after it finished.
         static size_t getLoadingCount();
         // tests: JASPER_TEXTURE_LOAD_DELAY_MS holds every async texture decode that long, a load's, the one a
-        // reload or a cook's swap makes and that of a terrain's layers, so a screenshot or a readiness check
-        // meets a texture still loading (test builds call their hook too)
+        // reload or a cook's swap makes and that of a terrain's layers or a sky's light maps, so a screenshot or
+        // a readiness check meets a texture still loading (test builds call their hook too)
         static void holdDecodeForTests(const std::string& path);
-        // A decode outside the pool, of the images that make one texture array (a terrain's layers):
+        // A job outside the pool that makes textures of images (a terrain's layers, a sky's light maps):
         // getLoadingCount counts it from begin to end. Any thread; `id` is the caller's own
         static void beginArrayDecode(uint64_t id, const std::string& path);
         static void endArrayDecode(uint64_t id);

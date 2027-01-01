@@ -7,8 +7,10 @@
 #include "texture/TextureData.h"
 #include "render/TextureRender.h"
 #include "math/Vector3.h"
+#include "jobs/Task.h"
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <vector>
 #include <string>
 
@@ -46,6 +48,39 @@ namespace jasperengine{
         static bool linearFaces(std::array<TextureData,6>& faces, int size, std::vector<float>& out);
         // the direction of a face's texel, u and v in [-1, 1] (face 0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z)
         static Vector3 faceDirection(int face, float u, float v);
+
+    private:
+        friend class IBLEnvironmentLoad;
+        struct Maps;
+        // a linear copy of the faces at the maps' size, all the rest is made of; false, logged, when one cannot be read
+        static bool readFaces(const std::string& label, std::array<TextureData,6>& faces, Maps& maps);
+        static void makeMaps(Maps& maps);       // no GPU and no faces: on any thread
+        static bool createMaps(const std::string& label, const Maps& maps, TextureRender& irradianceMap, TextureRender& prefilteredMap);
+    };
+
+    // IBLEnvironment::generate with its convolutions, most of its time, on a Background job. The faces are read in the
+    // constructor: their pixels may go after it. The job holds what it works on, so it may outlive this; one that
+    // has not begun never runs then
+    class JASPERENGINE_API IBLEnvironmentLoad{
+    public:
+        IBLEnvironmentLoad(const std::string& label, std::array<TextureData,6>& faces);
+        ~IBLEnvironmentLoad();
+        IBLEnvironmentLoad(const IBLEnvironmentLoad&) = delete;
+        IBLEnvironmentLoad& operator=(const IBLEnvironmentLoad&) = delete;
+
+        bool isReady() const{ return !maps || task.isReady(); }
+        // a worker has it, or had it
+        bool hasBegun() const{ return !maps || task.status() != jobs::TaskStatus::Pending; }
+        // makes them on this thread when the job has not begun
+        void wait() const{ if (maps) task.wait(); }
+        // the textures, when ready; false when a face could not be read or a texture not be made
+        bool create(TextureRender& irradianceMap, TextureRender& prefilteredMap, IBLEnvironment::HorizonRing& horizonRing);
+
+    private:
+        std::string label;
+        std::shared_ptr<IBLEnvironment::Maps> maps;     // null when a face could not be read
+        jobs::TaskRef task;
+        uint64_t progressId = 0;
     };
 
 }

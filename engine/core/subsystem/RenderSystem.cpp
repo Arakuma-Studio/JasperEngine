@@ -58,6 +58,7 @@
 #include <cfloat>
 #include <optional>
 #include "htmlui/HtmlUIClock.h"
+#include "jobs/JobSystem.h"
 #include "pool/ShaderPool.h"
 #include "lighting/BakedLightingRuntime.h"
 #include "thread/MainThreadQueue.h"
@@ -1647,6 +1648,7 @@ void RenderSystem::destroy(){
     // (after a lost view the scene begins again)
     groundPending = groundWaited = false;
     firstTerrains.clear();
+    skyMapsLoad.reset();
 }
 
 void RenderSystem::updateFramebuffer(CameraComponent& camera){
@@ -3395,6 +3397,21 @@ void RenderSystem::releaseSkyEnvironment(SkyboxComponent& sky){
     sky.envMapsLoaded = false;
 }
 
+bool RenderSystem::showsNothingLit() const{
+    auto meshes = scene->getComponentArray<MeshComponent>();
+    for (size_t i = 0; i < meshes->size(); i++){
+        if (meshes->getComponentFromIndex(i).loaded)
+            return false;
+    }
+    auto systems = scene->getComponentArray<ParticleSystemComponent>();
+    for (size_t i = 0; i < systems->size(); i++){
+        const ParticleSystemComponent& particles = systems->getComponentFromIndex(i);
+        if (particles.state && particles.state->render.loaded)
+            return false;
+    }
+    return true;
+}
+
 RenderSystem::CubeCopyState RenderSystem::cubeFaceCopyState(const Texture& texture, const std::string& id, uint32_t generation){
     CubeCopyAsk& ask = cubeCopyAsks[id];
     if (ask.reported && ask.generation == generation)
@@ -3421,11 +3438,14 @@ RenderSystem::CubeCopyState RenderSystem::cubeFaceCopyState(const Texture& textu
 
 // generates (or regenerates) the IBL environment maps from the sky texture,
 // must run while the texture pixels are still on CPU (before the sky GPU upload)
-void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
-    if (!sky.needUpdateEnvironment)
+void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky, bool now){
+    if (!sky.needUpdateEnvironment){
+        skyMapsLoad.reset();
         return;
+    }
 
     if (sky.texture.empty() || sky.texture.getNumFaces() != 6){
+        skyMapsLoad.reset();
         releaseSkyEnvironment(sky);
         sky.needUpdateEnvironment = false;
         return;
@@ -3464,8 +3484,45 @@ void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
             }
             noteMapsMade();
             sky.needUpdateEnvironment = false;
+            skyMapsLoad.reset();
             return;
         }
+    }
+
+    const auto showMaps = [&](const std::shared_ptr<TextureRender>& irradiance, const std::shared_ptr<TextureRender>& prefiltered,
+                              const IBLEnvironment::HorizonRing& horizonRing){
+        AtmosphereRenderer::storeHorizonRing(texId, horizonRing);
+        sky.irradianceMap = irradiance;
+        sky.prefilteredMap = prefiltered;
+        sky.envMapsLoaded = true;
+        TexturePool::add(irradianceId, irradiance);
+        TexturePool::add(prefilteredId, prefiltered);
+        noteMapsMade();
+        needReloadMeshes();
+    };
+
+    if (skyMapsLoad && skyMapsLoadId == prefilteredId){
+        if (!skyMapsLoad->isReady()){
+            // one that finds no worker, as other jobs have them all, is made here: what waits for the maps waits for
+            // their job alone, not for a queue
+            if (!now && (skyMapsLoad->hasBegun() || skyMapsFrames++ < SKY_MAPS_QUEUED_FRAMES))
+                return;
+            skyMapsLoad->wait();
+        }
+        const std::shared_ptr<IBLEnvironmentLoad> load = std::move(skyMapsLoad);
+        std::shared_ptr<TextureRender> irradiance = std::make_shared<TextureRender>();
+        std::shared_ptr<TextureRender> prefiltered = std::make_shared<TextureRender>();
+        IBLEnvironment::HorizonRing horizonRing;
+        if (load->create(*irradiance, *prefiltered, horizonRing))
+            showMaps(irradiance, prefiltered, horizonRing);
+        sky.needUpdateEnvironment = false;
+        return;
+    }
+    // another image, or new pixels of this one, before the maps were there: made in the frame, as a job each time would
+    // never let the objects show under a sky that a script goes on changing
+    if (skyMapsLoad){
+        skyMapsLoad.reset();
+        now = true;
     }
 
     TextureLoadResult texResult = sky.texture.load();
@@ -3492,20 +3549,21 @@ void RenderSystem::updateSkyEnvironment(SkyboxComponent& sky){
 
         releaseSkyEnvironment(sky);
 
+        // the convolutions take tenths of a second on a phone: on a job, where nothing on screen changes its
+        // light meanwhile. The sky's pixels may go now, the job has its copy
+        if (!now && !jobs::system().isSingleThreaded() && showsNothingLit()){
+            skyMapsLoad = std::make_shared<IBLEnvironmentLoad>(texId, *(texResult.data));
+            skyMapsLoadId = prefilteredId;
+            skyMapsFrames = 0;
+            return;
+        }
+
         std::shared_ptr<TextureRender> irradiance = std::make_shared<TextureRender>();
         std::shared_ptr<TextureRender> prefiltered = std::make_shared<TextureRender>();
 
         IBLEnvironment::HorizonRing horizonRing;
-        if (IBLEnvironment::generate(texId, *(texResult.data), *irradiance, *prefiltered, &horizonRing)){
-            AtmosphereRenderer::storeHorizonRing(texId, horizonRing);
-            sky.irradianceMap = irradiance;
-            sky.prefilteredMap = prefiltered;
-            sky.envMapsLoaded = true;
-            TexturePool::add(irradianceId, irradiance);
-            TexturePool::add(prefilteredId, prefiltered);
-            noteMapsMade();
-            needReloadMeshes();
-        }
+        if (IBLEnvironment::generate(texId, *(texResult.data), *irradiance, *prefiltered, &horizonRing))
+            showMaps(irradiance, prefiltered, horizonRing);
     }
 
     sky.needUpdateEnvironment = false;
@@ -8560,6 +8618,14 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
             return true;
         }
         return false;
+    }
+
+    // (an explicit load(): it binds the sky's maps, and waits for them as for its textures. Their job waits for nothing:
+    // that is no longer than the frame that made them itself took)
+    if (skyMapsLoad && !Texture::BudgetedUploads::active()){
+        auto skys = scene->getComponentArray<SkyboxComponent>();
+        if (skys->size() > 0)
+            updateSkyEnvironment(skys->getComponentFromIndex(0), true);
     }
 
     // V1 R11, R12: what a Vertex Colors component binds over each submesh, its buffers made with
@@ -20406,6 +20472,7 @@ void RenderSystem::forEachLoad(const std::function<void(bool, Entity, const char
         const SkyboxComponent& sky = skyArray->getComponentFromIndex(0);
         visit(sky.loaded || (!sky.loadCalled && isShaderUnavailable(sky.shader, ShaderType::SKYBOX, sky.shaderProperties, sky.customShaderId)),
               skyArray->getEntity(0), "skybox");
+        visit(!skyMapsLoad, skyArray->getEntity(0), "sky light");
     }
 
     // the atmosphere's passes (their shaders, the clouds' noise bake)
@@ -22796,7 +22863,10 @@ void RenderSystem::update(double dt){
             loadSky(entity, sky, pipelines);
         }
 
-        newHasIBL = sky.envMapsLoaded;
+        // (the objects ask for the shaders they will have with the maps)
+        newHasIBL = sky.envMapsLoaded || skyMapsLoad;
+    }else{
+        skyMapsLoad.reset();
     }
 
     if (hasIBL != newHasIBL){

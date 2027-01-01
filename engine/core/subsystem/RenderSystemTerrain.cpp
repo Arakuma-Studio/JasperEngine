@@ -313,7 +313,7 @@ namespace jasperengine{ namespace {
 
 // The terrains that are not on screen at the scene's start. What they wait for decides whether the rest may show
 void RenderSystem::findFirstTerrains(){
-    groundPending = false;
+    groundPending = skyMapsLoad != nullptr;
     firstTerrains.clear();
     if (groundWaited)
         return;

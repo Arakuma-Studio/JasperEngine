@@ -15,7 +15,10 @@
 
 #include "Engine.h"
 #include "Scene.h"
+#include "component/MeshComponent.h"
+#include "component/ModelComponent.h"
 #include "component/SkyboxComponent.h"
+#include "component/Transform.h"
 #include "object/Camera.h"
 #include "object/Primitive.h"
 #include "object/environment/Skybox.h"
@@ -27,11 +30,15 @@
 #include "subsystem/RenderSystem.h"
 #include "texture/CookedTextures.h"
 #include "texture/Ktx2.h"
+#include "thread/ResourceProgress.h"
 
+#include "BackgroundSlots.h"
 #include "GpuEnvironment.h"
 #include "LogCapture.h"
 #include "Readback.h"
 #include "TempDir.h"
+#include "TerrainGpuFixture.h"
+#include "support/JobsTestUtil.h"
 
 #include "stb_image_write.h"
 
@@ -39,11 +46,16 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <memory>
+#include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace SkyGpuTest_cpp {
@@ -325,6 +337,267 @@ TEST_F(SkyGpu, AnEditorSkyOfGpuOnlyFacesAsksForTheirCopyBoundedAndQuietly){
     EXPECT_EQ(log.count(D_LOG_ERROR, "Cannot generate IBL environment"), 1u) << log.describeErrors();
     ASSERT_TRUE(rebindSkyImage(sky, false));
     EXPECT_EQ(log.count(D_LOG_ERROR, "Cannot generate IBL environment"), 1u) << "once for that image";
+}
+
+namespace {
+
+    // six faces of four solid blocks each, <name>0.png to <name>5.png
+    void setBlockFaces(Skybox& sky, const TempDir& dir, const std::string& name){
+        const int size = 32;
+        std::string paths[6];
+        for (int face = 0; face < 6; face++){
+            std::vector<uint8_t> rgba((size_t)size * size * 4, 255);
+            for (int y = 0; y < size; y++){
+                for (int x = 0; x < size; x++){
+                    const Rgb c = paletteColor(face * 4 + (y < size / 2 ? 0 : 2) + (x < size / 2 ? 0 : 1));
+                    uint8_t* p = &rgba[((size_t)y * size + x) * 4];
+                    p[0] = (uint8_t)c.r; p[1] = (uint8_t)c.g; p[2] = (uint8_t)c.b;
+                }
+            }
+            paths[face] = dir.str() + "/" + name + std::to_string(face) + ".png";
+            ASSERT_TRUE(writeImage(paths[face], size, size, rgba)) << paths[face];
+        }
+        sky.setTextures(paths[0], paths[1], paths[2], paths[3], paths[4], paths[5]);
+    }
+
+    void placeBall(Primitive& ball){
+        ball.createSphere(1.0f);
+        ball.setPosition(0.0f, 0.0f, -5.0f);
+        ball.setColor(1.0f, 1.0f, 1.0f);
+    }
+
+}
+
+// #1365: the convolutions of a scene's first sky light run on a job. The sky draws meanwhile; what it lights is not drawn
+// before its light is there, and counts as loading. The light is the one made in the frame, to the byte
+TEST_F(SkyGpu, TheFirstSkyLightIsMadeOnAJob){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    Skybox sky(&scene);
+    setBlockFaces(sky, dir, "first");
+    Primitive ball(&scene);
+    placeBall(ball);
+    const MeshComponent& mesh = ball.getComponent<MeshComponent>();
+    const SkyboxComponent& component = sky.getComponent<SkyboxComponent>();
+    RenderSystem& renderSystem = *scene.getSystem<RenderSystem>();
+    {
+        HeldLayers held("|ibl");
+        ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return (held.reached() && component.loaded) || mesh.loaded; }));
+        EXPECT_FALSE(mesh.loaded) << "the frame made the light itself";
+        GpuEnvironment::runFrames([](){ return ShaderPool::getPendingShaderCount() == 0; });
+        GpuEnvironment::drawFrames(5);
+        EXPECT_FALSE(mesh.loaded) << "an object shows without the sky's light";
+        EXPECT_FALSE(renderSystem.isAllLoaded());
+        EXPECT_EQ(TextureDataPool::getLoadingCount(), 1u) << "a screenshot does not wait for it";
+        EXPECT_TRUE(ResourceProgress::hasActiveBuilds()) << "a loading scene takes it for a load that hangs";
+        held.release();
+        ASSERT_TRUE(render());
+    }
+    EXPECT_EQ(TextureDataPool::getLoadingCount(), 0u);
+    EXPECT_FALSE(ResourceProgress::hasActiveBuilds());
+    EXPECT_TRUE(component.envMapsLoaded);
+    ASSERT_TRUE(mesh.loaded);
+    for (int frame = 0; frame < 5; frame++){
+        EXPECT_FALSE(mesh.needReload || mesh.needVariantReload) << "it was loaded as one without the sky's light";
+        GpuEnvironment::drawFrames(1);
+    }
+    const std::vector<uint8_t> made = readTarget();
+
+    // what is on screen takes another sky within the frame
+    HeldLayers held("|ibl");
+    setBlockFaces(sky, dir, "second");
+    GpuEnvironment::drawFrames(1);
+    EXPECT_FALSE(held.reached());
+    EXPECT_TRUE(mesh.loaded);
+    EXPECT_NE(component.environmentId.find("second"), std::string::npos);
+    ASSERT_TRUE(render());
+    GpuEnvironment::drawFrames(2);
+    EXPECT_EQ(made, readTarget()) << "the job's light is another";
+    EXPECT_EQ(log.count(D_LOG_ERROR), 0u) << log.describeErrors();
+}
+
+// an explicit load() takes the sky's light with it: it makes the light itself when the job has not begun, and waits for no
+// more than that job when it has
+TEST_F(SkyGpu, AnExplicitLoadWaitsForTheSkyLight){
+    JASPER_REQUIRE_GPU();
+    for (const bool begun : {false, true}){
+        SCOPED_TRACE(begun ? "the job has begun" : "the job waits for a slot");
+        HeldLayers held("|ibl");
+        std::optional<OnlyBackgroundSlot> slot;
+        if (!begun){
+            slot.emplace(testsupport::hangGuardSeconds());
+            ASSERT_TRUE(slot->held());
+        }
+        Skybox sky(&scene);
+        setBlockFaces(sky, dir, begun ? "begun" : "waiting");
+        const SkyboxComponent& component = sky.getComponent<SkyboxComponent>();
+        if (begun){
+            ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }));
+        }else{
+            GpuEnvironment::drawFrames(2);
+        }
+        ASSERT_FALSE(component.envMapsLoaded);
+        Primitive ball(&scene);
+        placeBall(ball);
+        std::atomic<bool> released{false};
+        std::thread release([&](){
+            if (begun){
+                // (time for a load() that does not wait to return first)
+                std::this_thread::sleep_for(std::chrono::milliseconds(200));
+                released = true;
+                held.release();
+            }
+        });
+        ball.load();        // (not done by it: the mesh's shader is still being built)
+        EXPECT_TRUE(component.envMapsLoaded) << "load() left the sky's light to a later frame";
+        EXPECT_EQ(released, begun);
+        release.join();
+        slot.reset();
+        ASSERT_TRUE(render());
+        EXPECT_FALSE(ball.getComponent<MeshComponent>().needReload);
+    }
+}
+
+// what waits for the sky's light waits for its job alone, not for the jobs queued before it. A phone has one Heavy slot,
+// which a scene's textures take one after the other; with every slot taken the frame makes the light itself
+TEST_F(SkyGpu, ABusyQueueDoesNotHoldTheSkyLight){
+    JASPER_REQUIRE_GPU();
+    // (the shaders are made on a job too: they are there before, as is their user)
+    Skybox sky(&scene);
+    setBlockFaces(sky, dir, "before");
+    Primitive ball(&scene);
+    placeBall(ball);
+    ASSERT_TRUE(render());
+    Engine::removeScene(&scene);
+    jobs::BackgroundGate& gate = jobs::system().getGate();
+    for (const bool everySlot : {false, true}){
+        SCOPED_TRACE(everySlot ? "every slot taken" : "the Heavy slot taken");
+        ASSERT_TRUE(waitForFreeBackgroundSlots(testsupport::hangGuardSeconds()));
+        const int previous = gate.getMaxOverride();
+        gate.setMaxOverride(3);         // a phone of eight cores
+        ASSERT_EQ(gate.heavyMax(), 1);
+        std::vector<jobs::GateClass> taken{jobs::GateClass::Heavy};
+        if (everySlot)
+            taken.insert(taken.end(), 2, jobs::GateClass::Default);
+        for (const jobs::GateClass gateClass : taken)
+            EXPECT_TRUE(gate.tryAcquire(gateClass));
+        {
+            Scene level;
+            Camera view(&level);
+            view.activate();
+            Skybox levelSky(&level);
+            setBlockFaces(levelSky, dir, everySlot ? "every" : "heavy");
+            Primitive levelBall(&level);
+            placeBall(levelBall);
+            const MeshComponent& mesh = levelBall.getComponent<MeshComponent>();
+            HeldLayers held("|ibl");
+            Engine::setScene(&level);
+            if (everySlot){
+                EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return mesh.loaded; })) << "the object waits for a slot that other jobs have";
+                EXPECT_FALSE(held.reached());
+            }else{
+                EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached() || mesh.loaded; }));
+                EXPECT_TRUE(held.reached()) << "the light waits with the Heavy jobs";
+                held.release();
+                EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return mesh.loaded; }));
+            }
+            EXPECT_TRUE(levelSky.getComponent<SkyboxComponent>().envMapsLoaded);
+            Engine::removeScene(&level);
+        }
+        for (const jobs::GateClass gateClass : taken)
+            gate.release(gateClass);
+        gate.setMaxOverride(previous);
+    }
+    Engine::setScene(&scene);
+}
+
+// a sky that a script changes before its first light is there: the objects show under the new one, whatever becomes of
+// the old one's job
+TEST_F(SkyGpu, TheSkyChangesWhileItsLightIsMade){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    HeldLayers held("|ibl");
+    Skybox sky(&scene);
+    setBlockFaces(sky, dir, "one");
+    Primitive ball(&scene);
+    placeBall(ball);
+    const MeshComponent& mesh = ball.getComponent<MeshComponent>();
+    const SkyboxComponent& component = sky.getComponent<SkyboxComponent>();
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }));
+    ASSERT_FALSE(mesh.loaded);
+    setBlockFaces(sky, dir, "two");
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return mesh.loaded; })) << "the objects wait for the light of the sky before";
+    EXPECT_TRUE(component.envMapsLoaded);
+    EXPECT_NE(component.environmentId.find("two"), std::string::npos) << component.environmentId;
+    held.release();
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(GpuEnvironment::runFrames([](){ return TextureDataPool::getLoadingCount() == 0; }, 1000000));
+    EXPECT_EQ(log.count(D_LOG_ERROR), 0u) << log.describeErrors();
+}
+
+// the root of a model of several nodes draws nothing and counts as loaded at once: loaded again, it does not make the frame
+// wait for the sky's light
+TEST_F(SkyGpu, AModelsEmptyRootDoesNotWaitForTheSkyLight){
+    JASPER_REQUIRE_GPU();
+    HeldLayers held("|ibl");
+    Skybox sky(&scene);
+    setBlockFaces(sky, dir, "root");
+    const Entity root = scene.createEntity();
+    scene.addComponent<Transform>(root, {});
+    scene.addComponent<MeshComponent>(root, {});
+    scene.addComponent<ModelComponent>(root, {});
+    MeshComponent& mesh = scene.getComponent<MeshComponent>(root);
+    mesh.numSubmeshes = 0;
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }));
+    scene.getComponent<ModelComponent>(root).meshNodesMapping[0] = root;
+    mesh.loadCalled = false;
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return mesh.loaded; }));
+    mesh.needReload = true;
+    // (one that waits for the held job fails at the hang guard)
+    GpuEnvironment::drawFrames(3);
+    EXPECT_TRUE(mesh.loaded);
+    EXPECT_FALSE(sky.getComponent<SkyboxComponent>().envMapsLoaded) << "a frame waited for the job";
+    held.release();
+    ASSERT_TRUE(render());
+}
+
+TEST_F(SkyGpu, TheSkyOrItsSceneGoesWhileItsLightIsMade){
+    JASPER_REQUIRE_GPU();
+    LogCapture log;
+    Engine::removeScene(&scene);
+    for (const bool wholeScene : {false, true}){
+        SCOPED_TRACE(wholeScene ? "the scene" : "the sky");
+        auto level = std::make_unique<Scene>();
+        auto view = std::make_unique<Camera>(level.get());
+        view->activate();
+        auto sky = std::make_unique<Skybox>(level.get());
+        setBlockFaces(*sky, dir, wholeScene ? "scene" : "sky");
+        auto ball = std::make_unique<Primitive>(level.get());
+        placeBall(*ball);
+        HeldLayers held("|ibl");
+        Engine::setScene(level.get());
+        const bool reached = GpuEnvironment::runFrames([&](){ return held.reached(); });
+        EXPECT_TRUE(reached);
+        sky.reset();
+        if (wholeScene){
+            Engine::removeScene(level.get());
+            ball.reset();
+            view.reset();
+            level.reset();
+            Engine::setScene(&scene);
+        }else{
+            EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return ball->getComponent<MeshComponent>().loaded; })) << "it waits for a sky that is gone";
+        }
+        GpuEnvironment::drawFrames(2);
+        held.release();
+        EXPECT_TRUE(GpuEnvironment::runFrames([](){ return TextureDataPool::getLoadingCount() == 0; }, 1000000));
+        GpuEnvironment::drawFrames(2);
+        if (level){
+            Engine::removeScene(level.get());
+        }
+    }
+    Engine::setScene(&scene);
+    EXPECT_EQ(log.count(D_LOG_ERROR), 0u) << log.describeErrors();
 }
 
 // AC16 (F16): Skybox.visible false, then an inactive sky entity, each show the clear colour
