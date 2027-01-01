@@ -332,6 +332,25 @@ TEST_F(LightingGpu, CapsuleShadowsOfACapsulesOnlyCharacter){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// The normal matrices are kept only while the scene has lights: a light a script adds later
+// finds those of the objects that stood still too
+TEST_F(LightingGpu, AFirstLightLightsWhatStoodStill){
+    JASPER_REQUIRE_GPU();
+    Primitive box(&scene);
+    box.createBox(1.0f, 1.0f, 1.0f);
+    box.setRotation(Quaternion(40.0f, Vector3(0, 1, 0)));
+    ASSERT_TRUE(render());
+    Light sun(&scene);
+    sun.setType(LightType::DIRECTIONAL);
+    ASSERT_TRUE(render());
+    const Transform& transform = scene.getComponent<Transform>(box.getEntity());
+    const Matrix4 expected = transform.modelMatrix.inverse().transpose();
+    for (int column = 0; column < 3; column++)
+        for (int row = 0; row < 3; row++)
+            EXPECT_NEAR(transform.normalMatrix[column][row], expected[column][row], 1e-5f) << column << ", " << row;
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // AC2: the static shadow cache stays valid while a Capsules Only character walks (no shadow
 // pass); the same character casting its shadow map redraws every frame it moves
 TEST_F(LightingGpu, CapsulesOnlyCharacterKeepsTheShadowCache){
