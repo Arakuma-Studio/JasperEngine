@@ -94,8 +94,8 @@ every background mesh BVH build pending that long (the wait runs on a blocking t
 Background gate slot other loads queue for). With `JASPER_PICK_BUILD_DELAY_MS=until-wait`, only
 a blocking ray can claim the queued build. The MCP tests use this for the Scene view's waiting
 click and refused drop (`tools/mcp/tests/test_scene_view*.py`).
-`JASPER_TEXTURE_LOAD_DELAY_MS=<ms>` holds every async texture decode that long, a load's and the one of a
-hot reload or a cook's swap: a screenshot must then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
+`JASPER_TEXTURE_LOAD_DELAY_MS=<ms>` holds every async texture decode that long, a load's, the one of a
+hot reload or a cook's swap, and that of a terrain's layers: a screenshot must then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
 `JASPER_TEST_CAPTURE_LOAD_LIMIT_MS=<ms>` replaces the 30 s a contact sheet capture waits for its target's
 sprites and models to load before it fails naming them (same test).
 `JASPER_COVERED_FRAMES=none|fixed` turns the creation budget of frames under a held screen transition cover off, or
