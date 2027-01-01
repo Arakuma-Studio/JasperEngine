@@ -33,6 +33,7 @@ void AboutWindow::open() {
         TextureData data;
         data.loadTextureFromMemory(jasperengine_logo_png, jasperengine_logo_png_len);
         m_logo.setData("editor:about:logo", data);
+        m_logo.setReleaseDataAfterLoad(true);
         m_logo.load();
         m_logoLoaded = true;
     }
