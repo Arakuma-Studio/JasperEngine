@@ -89,15 +89,10 @@ namespace {
             in.read(head.data(), static_cast<std::streamsize>(head.size()));
             if (!in.is_open() || in.bad()) why = "cannot read " + homeUtf8(it->path());
             head.resize(static_cast<size_t>(std::max<std::streamsize>(in.gcount(), 0)));
-            savegame::SaveFile header;
-            savegame::SaveError error;
-            savegame::SaveMetadata metadata;
-            std::string named;
-            const bool parsed = savegame::parseSaveHeader(head, header, error);
-            if (parsed && savegame::splitMetadata(header.metadata, metadata)) savegame::readString(metadata.game, named);
-            const bool ours = named.empty() ? own : named == id;
+            const SlotFile file = slotFile(homeUtf8(it->path().filename()), head);
+            const bool ours = file.game.empty() ? own : file.game == id;
             others = others || !ours;
-            readable = readable || (ours && !corrupt && (parsed || error.code == savegame::SaveErrorCode::NewerFormat));
+            readable = readable || (ours && file.readable);
             if (ours) out.push_back(it->path());
         }
         if (ec) why = "cannot list it: " + ec.message();
@@ -227,8 +222,35 @@ std::filesystem::path open(const Places& places){
     return places.perUser;
 }
 
+SlotFile slotFile(std::string_view name, std::string_view head){
+    SlotFile out;
+    uint64_t generation = 0;
+    bool corrupt = false;
+    if (!savegame::parseSlotFileName(name, out.slot, generation, corrupt)) return {};
+    savegame::SaveFile header;
+    savegame::SaveError error;
+    savegame::SaveMetadata metadata;
+    const bool parsed = savegame::parseSaveHeader(head, header, error);
+    if (parsed && savegame::splitMetadata(header.metadata, metadata)) savegame::readString(metadata.game, out.game);
+    if (parsed) out.savedAtMs = std::max<int64_t>(header.savedAtMs, 0);
+    out.readable = !corrupt && (parsed || error.code == savegame::SaveErrorCode::NewerFormat);
+    return out;
+}
+
+int64_t olderWebSlot(std::string_view name, std::string_view head, const std::string& names){
+    const SlotFile file = slotFile(name, head);
+    if (file.slot.empty()) return NO_SLOT;
+    if (!file.game.empty() && ("," + names + ",").find("," + file.game + ",") == std::string::npos) return ANOTHER_GAMES_SLOT;
+    return file.readable ? file.savedAtMs : DAMAGED_SLOT;
+}
+
 bool isPlayerData(const std::string& name){
     return name == SAVES || name == SETTINGS || name.rfind(".jasperengine-", 0) == 0;
+}
+
+std::string perUserId(const std::string& compiledId){
+    if (!compiledId.empty()) return compiledId;
+    return platformConfig().saveLocation == "user" ? platformConfig().userDataId : std::string();
 }
 
 std::string openForGame(const std::string& id, const std::string& folder, const std::string& gameFolder){

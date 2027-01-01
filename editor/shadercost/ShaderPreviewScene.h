@@ -17,6 +17,7 @@
 #include "shader/ShaderBuildTypes.h"
 #include "shader/ShaderUniforms.h"
 #include "shadercost/ImageCompare.h"
+#include "shadercost/ShaderCostTier.h"
 #include "texture/Material.h"
 
 #include <cstdint>
@@ -44,8 +45,8 @@ namespace jasperengine::editor::shadercost {
         std::shared_ptr<const PostProcessingSettings> post; // of the scene it is from
         bool fromScene = false;                             // else made up: test textures and default values
     };
-    // Of the first GameObject of the open scenes that draws `key`; else a made up one
-    PreviewMaterial previewMaterial(Project* project, ShaderKey key);
+    // Of the first GameObject of the open scenes that draws `key` on a phone of `device`'s tier; else a made up one
+    PreviewMaterial previewMaterial(Project* project, ShaderKey key, const CostDevice& device = {});
 
     struct PreviewView {
         enum class Shape { Sphere, Quad };
@@ -59,16 +60,18 @@ namespace jasperengine::editor::shadercost {
 
     class ShaderPreviewScene {
     public:
-        // `shader`: the version's name with its features; it draws where `key` (the measured variant) is drawn
-        ShaderPreviewScene(Project* project, ShaderKey key, const std::string& shader, const PreviewMaterial& material);
+        // `shader`: the version's name with its features; it draws where `key` (the measured variant) is drawn.
+        // `directionalLights`: in a scene of directional lights alone, so the views have no point light
+        ShaderPreviewScene(Project* project, ShaderKey key, const std::string& shader, const PreviewMaterial& material, bool directionalLights = false);
         ~ShaderPreviewScene();
         ShaderPreviewScene(const ShaderPreviewScene&) = delete;
         ShaderPreviewScene& operator=(const ShaderPreviewScene&) = delete;
 
         // The same `seed` gives every version the same random values. Wait: call again on a later frame.
         OffscreenDraw draw(const PreviewView& view, uint32_t seed, FloatImage& image, std::string& waitingFor);
-        // How the drawn variant differs from the measured one; "" when it is the same. Once it drew.
-        std::string mismatch() const;
+        // How the drawn variant differs from the measured one; "" when it is the same. Once it drew. Both as a phone
+        // of `device`'s tier draws them (costTier)
+        std::string mismatch(const CostDevice& device = {}) const;
 
     private:
         struct Impl;

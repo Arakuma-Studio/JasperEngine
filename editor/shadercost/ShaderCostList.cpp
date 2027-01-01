@@ -10,6 +10,7 @@
 #include "shader/ShaderBuilder.h"
 #include "shadercost/ShaderCompareChoices.h"
 #include "shadercost/ShaderCostFindings.h"
+#include "shadercost/ShaderCostFork.h"
 #include "shadercost/ShaderCostSettings.h"
 
 #include <algorithm>
@@ -61,6 +62,11 @@ void ShaderCostList::update(Project* project, const ShaderCostQuery& asked, uint
     const std::vector<TargetGpu>& target = effectiveTargetGpus(project->settings().getShaderCostGpus());
     const bool other = !(asked.scope == query.scope && asked.sceneId == query.sceneId && asked.shader == query.shader);
     if (other) clear();
+    if (const CostTier now = costTier(project); !(now == tier)) {
+        // another main GPU, a Forced Tier, Play's simulated device: other variants
+        tier = now;
+        stale = true;
+    }
     if (other || asked.gpu != query.gpu || gpus != target || tool != status->detection.install->version || revision != sourceRevision) {
         // the pixels stay the same on another GPU, and so do the cycles of one already measured
         const bool sameShaders = !other && tool == status->detection.install->version && revision == sourceRevision;
@@ -179,12 +185,18 @@ void ShaderCostList::fill(Project* project) {
         item.users = usersText(project, query.sceneId, drawn);
         item.file = shaderFile(project, drawn.key);
         if (frame.counted && row.fragments) item.screen = *row.fragments / frame.pixels;
+        if (const std::optional<ShaderVersion>& version = versions[row.shader])
+            if (const std::optional<CostFinding> missing = directionalVariantMissing(drawn, *version)) item.hint = missing->message + " " + missing->change;
         item.cycles = row.cycles;
         item.share = row.share;
+        item.shareSaid = shareText(row);
+        item.atMost = row.bound == CostBound::AtMost;
+        item.shareAtMost = row.shareBound == CostBound::AtMost;
         if (const ShaderStageCost* cost = entry.cost(frame.gpu, CostStage::Fragment)) {
             if (const HardwareUnit* unit = cost->limitingUnit()) item.limitedBy = unit->label;
             item.fp16 = cost->statistic(kFp16Share);
             item.spill = cost->statistic(kSpillBytes);
+            item.bound = boundText(costFindings(*cost));
         }
         if (entry.error) item.problem = entry.error.message;
         for (const ShaderCostEntry::Failure& failure : entry.failures)
@@ -197,18 +209,16 @@ void ShaderCostList::fill(Project* project) {
 std::string agentPrompt(const ShaderCostItem& item, const FrameCost& frame, const std::string& scene) {
     std::string prompt = optimizePrompt("the shader " + item.name) + "\nMeasured now";
     if (!scene.empty()) prompt += " in the scene " + scene;
-    prompt += ": " + cyclesText(item.cycles) + " per pixel on " + frame.gpu;
+    prompt += std::string(": ") + (item.atMost ? "at most " : "") + cyclesText(item.cycles) + " per pixel on " + frame.gpu;
     if (!item.limitedBy.empty()) prompt += ", limited by " + item.limitedBy;
     char line[96];
-    if (item.share) {
-        std::snprintf(line, sizeof(line), ", %.0f%% of the frame's shading", *item.share * 100.0);
-        prompt += line;
-    }
+    if (!item.shareSaid.empty()) prompt += ", " + item.shareSaid;
     if (item.screen) {
         std::snprintf(line, sizeof(line), ", %.0f%% of the screen", *item.screen * 100.0);
         prompt += line;
     }
     prompt += ". It draws " + item.users + ".";
+    if (!item.bound.empty()) prompt += " " + item.bound;
     if (!item.file.empty()) prompt += " Its file is " + item.file + ".";
     return prompt;
 }

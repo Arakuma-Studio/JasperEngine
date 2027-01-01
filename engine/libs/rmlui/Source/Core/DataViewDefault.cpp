@@ -559,18 +559,30 @@ bool DataViewFor::Update(DataModel& model)
 			model.InsertAlias(new_element_ptr.get(), iterator_index_name, std::move(iterator_index_address));
 
 			Element* new_element = element->GetParentNode()->InsertBefore(std::move(new_element_ptr), element);
-			elements.push_back(new_element);
+			elements.push_back(new_element->GetObserverPtr());
 
 			const String* rml_contents = RMLContents();
-			elements[i]->SetInnerRML(rml_contents ? *rml_contents : "");
+			new_element->SetInnerRML(rml_contents ? *rml_contents : "");
 
 			RMLUI_ASSERT(i < (int)elements.size());
+
+			// Fork (FX-OPTIONS): a selected option in the row sends 'change', whose listeners may destroy this view's element.
+			if (!GetElement() || !element->GetParentNode())
+				return true;
 		}
 		if (i >= size)
 		{
-			model.EraseAliases(elements[i]);
-			elements[i]->GetParentNode()->RemoveChild(elements[i]).reset();
-			elements[i] = nullptr;
+			// Fork (FX-ROWS): the row may be gone already, and the removal of a hovered or focused one sends events, whose
+			// listeners may destroy this view's element and the other rows.
+			Element* row = elements[i].get();
+			elements[i].reset();
+			if (!row)
+				continue;
+			model.EraseAliases(row);
+			if (Element* row_parent = row->GetParentNode())
+				row_parent->RemoveChild(row).reset();
+			if (!GetElement())
+				return true;
 		}
 	}
 

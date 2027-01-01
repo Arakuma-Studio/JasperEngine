@@ -12,6 +12,8 @@
 #include "component/Transform.h"
 #include "object/TerrainEdit.h"
 #include "pool/TextureDataPool.h"
+#include "System.h"
+#include "support/SystemTestAccess.h"
 #include "support/TestTempDir.h"
 #include "terrain/EditorTerrainStore.h"
 #include "terrain/OverlayMapStore.h"
@@ -27,6 +29,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace terrainprojecttest {
@@ -38,6 +41,19 @@ namespace terrainprojecttest {
     inline constexpr terraincore::MapId HEIGHT_MAP{terraincore::MapKind::Height, 0};
     inline constexpr terraincore::MapId BLEND_MAP{terraincore::MapKind::Blend, 0};
     inline constexpr terraincore::MapId DENSITY_MAP{terraincore::MapKind::Density, 0};
+
+    // Relative asset paths are below the project's assets, as the editor's Platform says: a map is read again from its file
+    class TerrainAssetsSystem : public System {
+    public:
+        explicit TerrainAssetsSystem(std::string assets) : assets(std::move(assets)), previous(SystemTestAccess::swap(this)) {}
+        ~TerrainAssetsSystem() override { SystemTestAccess::swap(previous); }
+        std::string getAssetPath() override { return assets; }
+        int getScreenWidth() override { return 1280; }
+        int getScreenHeight() override { return 720; }
+    private:
+        std::string assets;
+        System* previous;
+    };
 
     class TerrainProjectFixture : public ::testing::Test {
     protected:

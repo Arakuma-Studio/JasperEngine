@@ -1748,7 +1748,7 @@ prefers a TTF/OTF source when one is supplied and imports WOFF/WOFF2 sources oth
 - Built in: Roboto and Noto Sans Arabic; every generic family maps to them.
 - Project fonts: `@font-face` with TTF/OTF/WOFF/WOFF2 files, relative to the stylesheet; `font-weight` and
   `font-style` pick the face. A weight or style without a face is synthesized (bold strokes
-  `max(1, size / 24)` px wider, italic slanted 12 degrees); load the real face when the design
+  1/24 to 1/32 of the size wider, italic slanted 12 degrees); load the real face when the design
   depends on it.
 
 ```css
@@ -2012,8 +2012,9 @@ Engine.onBack = function(source) openPauseMenu() end
 `:active`, capture, drag and click. Two fingers press two buttons; lifting one releases and
 clicks only its own. Hover-only affordances do not exist on touch: show them by default or on
 `:focus`/`:active`, or use `@media (hover: hover)`, which follows the last pointer used (false
-after a finger, true after the mouse, also on a touch device with a mouse attached). A finger that starts on a scrollable box pans it once it moves past a few pixels,
-where `touch-action` allows (then it gets `pointercancel` and loses `:active`); on-screen
+after a finger, true after the mouse, also on a touch device with a mouse attached). A finger
+that starts on a scrollable box pans it once it moves past Project Settings > Input > Drag
+Threshold (`input.drag_threshold`; 0: 3 dp), where `touch-action` allows (then it gets `pointercancel` and loses `:active`); on-screen
 controls and game surfaces use `touch-action: none`. Linux desktops have no multi-touch: the
 Game view's Simulate Touch with an Alt-pinned finger and `send_input` cover testing.
 

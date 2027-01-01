@@ -294,6 +294,13 @@ namespace jasperengine::savegame {
         std::condition_variable holdChanged;
         bool held = false;
 
+        // The saves/ this store made and got no save into goes with the last failed write: at the next start an
+        // empty one means that the player deleted every save (io/UserDataHome.h). The worker's write and a
+        // flush's may run at once
+        std::mutex folderMutex;
+        fs::path madeFolder;
+        int writing = 0;
+
         // the web: callbacks of landed writes waiting for the IndexedDB sync
         SyncWaiters syncWaiters;
         bool persistRequested = false;
@@ -661,7 +668,20 @@ namespace jasperengine::savegame {
         void run(WriteJob& job, const std::function<void()>& beforeDone = nullptr){
             const std::string bytes = buildSaveFile(job.file);
             const fs::path target = job.folder / slotFileName(job.slot, job.file.generation);
+            std::error_code ec;
+            {
+                std::lock_guard<std::mutex> lock(folderMutex);
+                writing++;
+                if (fs::create_directories(job.folder, ec)) madeFolder = job.folder;
+            }
             const io::WriteResult result = io::writeFileAtomic(target, bytes);
+            {
+                std::lock_guard<std::mutex> lock(folderMutex);
+                writing--;
+                if (result.written()) madeFolder.clear();
+                // (a folder with anything in it stays)
+                else if (writing == 0 && !madeFolder.empty() && fs::remove(madeFolder, ec)) madeFolder.clear();
+            }
             SaveError error;
             if (!result.written()){
                 error = makeError(SaveErrorCode::Io, "Couldn't save \"" + job.slot + "\": " + io::describeWriteError(result));

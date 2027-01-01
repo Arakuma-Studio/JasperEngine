@@ -113,6 +113,7 @@
 #include <thread>
 #include "pool/ShaderPool.h"
 #include "shader/ShaderBuilder.h"
+#include "shadercost/ShaderCostCheck.h"
 #include "shader/ShaderLibraryMatrix.h"
 #include "shader/ShaderLibraryDoc.h"
 #include "shader/ShaderManifest.h"
@@ -136,6 +137,7 @@
 #include <map>
 #include <iostream>
 #include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -759,8 +761,8 @@ int CommandLine::runExportCommand(int argc, char** argv, const char* executableN
 
     ExportConfig config;
     config.targetDir = options.targetDir;
-    config.assetsDir = options.assetsDir.empty() ? project.settings().getAssetsDir() : options.assetsDir;
-    config.luaDir    = options.luaDir.empty()    ? project.settings().getLuaDir()    : options.luaDir;
+    config.assetsDir = options.assetsDir;
+    config.luaDir    = options.luaDir;
     config.startSceneId = resolveStartSceneId(project, options.startScene);
     config.packNativeResources = project.settings().shouldPackNativeResources();
     config.allowMissingAssets = options.allowMissingAssets;
@@ -768,12 +770,7 @@ int CommandLine::runExportCommand(int argc, char** argv, const char* executableN
     config.selectedBackends   = options.backends;
     expandShaderSpecsAgain(options.shaderSpecs, options.shaderKeys);
     config.shaderKeysOverride = options.shaderKeys;
-    // What the Build Settings window adds to and removes from the collected shaders, as an
-    // export from the window does; an explicit --shader list is the whole set
-    if (options.shaderKeys.empty()) {
-        config.shaderAdditions = project.shaders().getShaderOverrides().additions;
-        config.shaderExclusions = project.shaders().getShaderOverrides().exclusions;
-    }
+    applyProjectBuildSettings(project, config);
 
     if (!options.startScene.empty() && config.startSceneId == 0) {
         Out::warning("Start scene not found: %s", options.startScene.c_str());
@@ -2201,6 +2198,9 @@ struct CheckOptions {
     bool materials = false;
     bool models = false;
     bool poseTemplates = false;
+    bool shaderCost = false;
+    bool updateBaseline = false;            // --update-baseline: the shader cost baseline
+    std::optional<double> maxRegression;    // --max-regression, percent
     std::string failOn = "fail";
     bool sprites = false;
     bool pixelArt = false;
@@ -2272,6 +2272,13 @@ void printCheckUsage(const std::string& commandName) {
         << "                           and Window > Analysis > Mesh Optimization Audit give them (an open mesh's holes,\n"
         << "                           a cook that fails, LODs, compression...). Cooks are read from the project's model\n"
         << "                           cache; a model it lacks is cooked into it first (a line each). Not in --hook.\n"
+        << "      --shader-cost        Shader costs on phone GPUs: the scenes of the build against the cycle limits of\n"
+        << "                           Project Settings > Quality > Shader Cost and against shader-cost.baseline.json. A\n"
+        << "                           limit that cannot be checked is an error; no limit set is a skipped line. Needs\n"
+        << "                           Arm's Mali Offline Compiler (shader-cost setup). Not in --hook, not with --files.\n"
+        << "      --update-baseline    --shader-cost, and writes shader-cost.baseline.json: every variant the build's\n"
+        << "                           scenes draw, with its cycles on each target GPU. Commit it.\n"
+        << "      --max-regression <percent>  --shader-cost, and how much a shader may rise over the baseline (default 5).\n"
         << "      --fail-on <verdict>  fail (default) or warn: --particles and --vfx report WARN rows as errors too, and\n"
         << "                           --models its warnings.\n"
         << "      --sprites            Sprites: legacy sprites with inline frames (scene or prefab, GameObject, texture,\n"
@@ -2284,7 +2291,7 @@ void printCheckUsage(const std::string& commandName) {
         << "                           changed scenes, of the changed images that are pixel art and of project.yaml.\n"
         << "      --all                Lua, shaders, C++, UI, textures, clips, clip quality, vertex animations, normal maps,\n"
         << "                           videos, sprites, particle effects, Visual Effects, Procedural Materials, models,\n"
-        << "                           pixel art, titles and pose templates.\n"
+        << "                           pixel art, titles, pose templates and shader costs.\n"
         << "                           Default: --lua --shaders --ui --textures --anims --vat --normals --videos --titles,\n"
         << "                           the graph half of --materials (no bakes) and --pixel-art in Pixel Art Mode.\n"
         << "      --files <paths...>   Only these files (absolute, or relative to the current directory or\n"
@@ -2357,6 +2364,21 @@ bool parseCheckArgs(int argc, char** argv, CheckOptions& options, std::string& e
             options.materials = true;
         } else if (arg == "--models") {
             options.models = true;
+        } else if (arg == "--shader-cost") {
+            options.shaderCost = true;
+        } else if (arg == "--update-baseline") {
+            options.shaderCost = options.updateBaseline = true;
+        } else if (arg == "--max-regression") {
+            std::string value;
+            if (!requireValue(argc, argv, i, value, error)) return false;
+            char* end = nullptr;
+            const double percent = std::strtod(value.c_str(), &end);
+            if (value.empty() || *end != '\0' || !(percent >= 0.0 && percent <= 1000.0)) {
+                error = "--max-regression is a percentage, 0 to 1000";
+                return false;
+            }
+            options.shaderCost = true;
+            options.maxRegression = percent;
         } else if (arg == "--fail-on") {
             if (!requireValue(argc, argv, i, options.failOn, error)) return false;
             if (options.failOn != "fail" && options.failOn != "warn") {
@@ -2390,6 +2412,10 @@ bool parseCheckArgs(int argc, char** argv, CheckOptions& options, std::string& e
     }
     if (options.hook && options.filesGiven) {
         error = "--hook reads the files from stdin: don't pass --files too";
+        return false;
+    }
+    if (options.shaderCost && (options.hook || options.filesGiven)) {
+        error = "--shader-cost measures the scenes of the build: don't pass --hook or --files too";
         return false;
     }
     return true;
@@ -3422,11 +3448,11 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
                    const std::vector<fs::path>& vatFiles, bool vatWanted, bool animQualityWanted,
                    const std::vector<fs::path>& particleFiles, bool particlesWanted, const std::vector<fs::path>& vfxFiles, bool vfxWanted,
                    const std::string& failOn, bool pixelArtWanted, const PixelArtChanged* pixelArtChanged,
-                   const std::vector<fs::path>& modelFiles, bool modelsWanted) {
+                   const std::vector<fs::path>& modelFiles, bool modelsWanted, const shadercost::ShaderCostCheckOptions* shaderCost) {
     CheckRun run;
     EditorHostOverrideGuard hostOverride(nullptr);
     Out::setConsoleWindow(nullptr);
-    if (cppWanted) AppSettings::initialize();
+    if (cppWanted || shaderCost) AppSettings::initialize();   // the tools' paths
 
     Project project;
     auto platform = std::make_unique<Platform>(&project);
@@ -3480,7 +3506,7 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
     }
 
     if (shadersWanted || cppWanted || texturesWanted || vatWanted || animQualityWanted || particlesWanted || vfxWanted || pixelArtWanted ||
-            modelsWanted) {
+            modelsWanted || shaderCost) {
         // checks only read the project: no lock, an open editor is fine, and no file is written
         // (a project from before GUIDs keeps its identities in memory; no GUID upgrade of
         // prefabs or clips)
@@ -3528,6 +3554,13 @@ CheckRun runChecks(int argc, char** argv, const fs::path& root, const std::vecto
             QuietOutput::say("models: " + std::to_string(models.rows.size()) + " checked; cooks: " + std::to_string(models.cached) +
                              " read from the cache, " + std::to_string(models.cooked) + " cooked now");
         }
+    }
+
+    if (shaderCost) {
+        const shadercost::ShaderCostCheckRun costs = shadercost::checkShaderCost(&project, *shaderCost);
+        shadercost::ShaderCostService::get().shutdown();
+        run.findings.insert(run.findings.end(), costs.findings.begin(), costs.findings.end());
+        run.checked.push_back({"shader_cost", costs.shaders});
     }
 
     if (vatWanted) {
@@ -3801,7 +3834,7 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
     if (!options.lua && !options.shaders && !options.cpp && !options.ui && !options.textures && !options.anims && !options.vat && !options.normals &&
         !options.videos && !options.animQuality && !options.particles && !options.vfx && !options.materials && !options.models && !options.sprites &&
         !options.pixelArt &&
-        !options.titles && !options.poseTemplates && !options.all) {
+        !options.titles && !options.poseTemplates && !options.shaderCost && !options.all) {
         lua = shaders = ui = textures = anims = vatAssets = normals = videos = titles = materialGraphs = true;
         // S42 R24: in the default set (and so in --hook) while Pixel Art Mode is on
         pixelArt = pixelArtModeOn(options.project);
@@ -3951,12 +3984,18 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
     CheckRun run;
     // a whole-project check that loads the models (the engine and the project, no scene)
     const bool animQualityWanted = animQuality && !fileMode;
+    // the scenes of the build, as a whole; runs malioc
+    const bool shaderCostWanted = (options.shaderCost || options.all) && !fileMode;
     if (luaWanted || shadersWanted || cppWanted || texturesWanted || vatWanted || animQualityWanted || particlesWanted || vfxWanted || pixelArtWanted ||
-            modelsWanted) {
+            modelsWanted || shaderCostWanted) {
         QuietOutput quiet;
+        shadercost::ShaderCostCheckOptions shaderCost;
+        shaderCost.updateBaseline = options.updateBaseline;
+        shaderCost.maxRegression = options.maxRegression;
+        shaderCost.say = [](const std::string& line) { QuietOutput::say(line); };
         run = runChecks(argc, argv, root, luaFiles, luaWanted, !fileMode, shaderFiles, shadersWanted, cppWanted, textureFiles, texturesWanted,
                         vatFiles, vatWanted, animQualityWanted, particleFiles, particlesWanted, vfxFiles, vfxWanted, options.failOn, pixelArtWanted,
-                        fileMode ? &pixelArtChanged : nullptr, modelFiles, modelsWanted);
+                        fileMode ? &pixelArtChanged : nullptr, modelFiles, modelsWanted, shaderCostWanted ? &shaderCost : nullptr);
     }
     if (!run.fatal.empty()) {
         std::cerr << commandName << " check: " << run.fatal << "\n";
@@ -4136,7 +4175,7 @@ int runCheck(int argc, char** argv, const std::string& commandName) {
                                                           {"textures", "recipe"}, {"texture_imports", "texture"}, {"anims", "clip"}, {"anim_quality", "clip"},
                                                           {"vat", "file"}, {"navigation", "surface"},
                                                           {"normals", "map"}, {"videos", "Video Player"}, {"titles", "title"}, {"materials", "file"}, {"models", "model"}, {"sprites", "file"},
-                                                          {"pose_templates", "template"},
+                                                          {"pose_templates", "template"}, {"shader_cost", "shader"},
                                                           {"pixel_art", "item"}};
         for (const auto& [category, count] : run.checked) {
             // a category without a unit here still prints (never a map::at abort after the results)

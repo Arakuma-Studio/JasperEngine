@@ -8,6 +8,8 @@
 #include "PlatformConfig.h"
 #include "io/AtomicFile.h"
 #include "io/UserDataHome.h"
+#include "jobs/JobSystem.h"
+#include "player/PlayerConfig.h"
 #include "save/SaveFormat.h"
 #include "save/SaveGameStore.h"
 
@@ -334,6 +336,21 @@ TEST(UserDataHome, OnlyFilesOfSlotsAreSaves){
     EXPECT_EQ(log.count(D_LOG_ERROR, "cannot list it"), 1u);
 }
 
+// A web game that looks under an older name of its own: a slot names nothing (older engines), this game or one of its
+// older names; another game's never comes
+TEST(UserDataHome, OfAnOlderNamesSlotsAWebGameTakesItsOwn){
+    const std::string names = "com.studio.box,Box_Quest,Crates";
+    const auto slot = [&](const std::string& file, const std::string& bytes) { return userdata::olderWebSlot(file, bytes, names); };
+    for (const char* own : {"", "com.studio.box", "Box_Quest", "Crates"}) EXPECT_EQ(slot("hero-1.g3.jsave", slotBytes(3, 1, 1234, own)), 1234) << own;
+    for (const char* other : {"Box", "Quest", "Box_Quest2", "com.studio.other", ","})
+        EXPECT_EQ(slot("hero-1.g3.jsave", slotBytes(3, 1, 1234, other)), userdata::ANOTHER_GAMES_SLOT) << other;
+    EXPECT_EQ(slot("hero-1.g3.jsave", slotBytes(3, 1, 0)), 0) << "no time: the oldest";
+    EXPECT_EQ(slot("hero-1.g3.jsave", "cut short"), userdata::DAMAGED_SLOT);
+    EXPECT_EQ(slot("hero-1.g3.jsave.corrupt", slotBytes(3, 1, 1234)), userdata::DAMAGED_SLOT);
+    EXPECT_EQ(slot("notes.txt", slotBytes(3, 1, 1234)), userdata::NO_SLOT);
+    EXPECT_EQ(userdata::olderWebSlot("hero-1.g3.jsave", slotBytes(3, 1, 1234, "Crates"), "com.studio.box,"), userdata::ANOTHER_GAMES_SLOT);
+}
+
 // Slots that cannot be read, all or one of them (also in a folder where nothing then says whose they are), are not
 // "no saves": the log says so, nothing is copied or settled, and the next start tries again
 TEST(UserDataHome, SlotsThatCannotBeReadAreNotNone){
@@ -586,6 +603,27 @@ TEST(UserDataHome, OpensTheFolderOfTheGamesId){
     platformConfig().userDataId = idBefore;
 }
 
+// Which games ask for the per-user folder at all: every compiled one, and of the prebuilt ones only those whose
+// project chose User Folder. A game whose project has not chosen (or is of an older editor) stays where it is
+TEST(UserDataHome, OnlyAChosenUserFolderMovesAPrebuiltGame){
+    PlatformConfig& platform = platformConfig();
+    const std::string idBefore = platform.userDataId, locationBefore = platform.saveLocation;
+    struct Case { const char *userData, *prebuilt; };
+    for (const Case& c : {Case{"", ""}, Case{R"(,"userData":{"id":"Arcade"})", ""}, Case{R"(,"userData":{"id":"Arcade","location":""})", ""},
+                          Case{R"(,"userData":{"id":"Arcade","location":"later"})", ""}, Case{R"(,"userData":{"location":"user"})", ""},
+                          Case{R"(,"userData":{"id":"Arcade","location":"user"})", "Arcade"}}) {
+        player::PlayerConfig game;
+        std::string error;
+        ASSERT_TRUE(player::PlayerConfig::parse(std::string(R"({"schemaVersion":2,"name":"Arcade")") + c.userData + "}", game, error)) << error;
+        platform.userDataId = game.userDataId;
+        platform.saveLocation = game.saveLocation;
+        EXPECT_EQ(userdata::perUserId(""), c.prebuilt) << c.userData;
+        EXPECT_EQ(userdata::perUserId("Arcade"), "Arcade") << c.userData << ": a compiled one, as ever";
+    }
+    platform.userDataId = idBefore;
+    platform.saveLocation = locationBefore;
+}
+
 // SaveGame itself: a named slot of the prebuilt build, started in a folder that is not the game's, read by the
 // compiled one (the slot names the game). Deleted there, it stays deleted
 TEST(UserDataHome, SaveGameFindsANamedSlot){
@@ -617,7 +655,28 @@ TEST(UserDataHome, SaveGameFindsANamedSlot){
     EXPECT_FALSE(store.read("campaign-1", "main", loaded, info).ok());
     EXPECT_TRUE(fs::exists(world.start / "saves/campaign-1.g1.jsave"));
     store.reset();
+    jobs::drainMainQueue(); // a worker that made the write left its completion there
     test::TestSystem::get().setUserDataPath("");
+}
+
+// A full disk refuses the copy, and then the game's own save as well: the next start, with room, copies
+TEST(UserDataHome, ASaveThatFailsAfterAFailedCopyDoesNotEndTheTries){
+    HomeWorld world;
+    world.play('P', SLOT);
+    savegame::SaveGameStore& store = savegame::SaveGameStore::instance();
+    std::string payload;
+    savegame::SaveError error;
+    ASSERT_TRUE(savegame::fromJson(nlohmann::json{{"gold", 1}}, payload, error));
+    {
+        const Faults faults([](std::string_view step, const fs::path&) { return step == "write"; });
+        store.setFolder(world.folderFor('c') / "saves");
+        EXPECT_TRUE(store.write("hero-1", "main", payload, {}, nullptr).ok());
+        EXPECT_FALSE(store.flush().ok());
+    }
+    jobs::drainMainQueue(); // a worker that made the write left its completion there
+    store.setFolder({});
+    EXPECT_EQ(world.progressIn(world.user).slot, 0u);
+    EXPECT_EQ(world.progressIn(world.folderFor('c')).slot, 1u);
 }
 
 }  // namespace io_UserDataHomeTest_cpp

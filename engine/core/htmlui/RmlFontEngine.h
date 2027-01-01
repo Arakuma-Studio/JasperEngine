@@ -263,7 +263,7 @@ namespace jasperengine {
             const FontFace* face;
             uint32_t glyphIndex;
             int rasterPixelSize;   // round(size * rasterScale * 64), transform-aware text round(size * scale * 4); effect glyphs: raster scale 1
-            int bold;              // synthetic bold dilation in raster px, 0 = none
+            int bold;              // synthetic bold (RmlFontEffects::boldSteps), 0 = none
             size_t effect;         // RmlFontEffects::bitmapId, 0 = the base glyph
             uint64_t bitmap = 0;   // a bitmap face's font (BitmapFont::getSerial, face null), 0 = a FontFace's glyph
 

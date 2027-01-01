@@ -77,7 +77,8 @@ endif()
 # The terrain goldens hash what TerrainGoldenSequences.h computes in the test's own unit: no
 # contraction there either, or arm64 would seed its maps differently (docs/specs/T1-terrain-authoring.md R8).
 # Likewise the references other tests compare bit for bit with uncontracted engine code: the
-# forward-difference normal and the pixel kick's countdown
+# forward-difference normal and the pixel kick's countdown; and the scenes the physics tests set up for a
+# result that is the same on every processor
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set_source_files_properties(
         ${CMAKE_CURRENT_SOURCE_DIR}/terrain/FoliageRulesTest.cpp
@@ -86,6 +87,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         ${CMAKE_CURRENT_SOURCE_DIR}/terrain/TerrainStoreTest.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/terrain/TerrainSurfaceTest.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/camera/CameraShakePixelTest.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/physics/PhysicsRepeatTest.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/util/WaterWavesTest.cpp
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
@@ -192,6 +195,13 @@ jasperengine_add_test_target(jasperengine-core-tests
         JASPER_TEST_CRASH_TEST_BINARY="$<TARGET_FILE:jasperengine-crash-test>"
 )
 add_dependencies(jasperengine-core-tests jasperengine-crash-test)
+# PhysicsRepeatTest reads how the two physics libraries are compiled from the generated compile commands
+# (MSVC fuses no multiply-adds on x64)
+if(JASPERENGINE_PHYSICS_2D AND JASPERENGINE_PHYSICS_3D AND NOT MSVC AND CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
+    set_property(TARGET box2d joltphysics PROPERTY EXPORT_COMPILE_COMMANDS ON)
+    set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/physics/PhysicsRepeatTest.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        JASPER_TEST_COMPILE_COMMANDS="${CMAKE_BINARY_DIR}/compile_commands.json")
+endif()
 # the navigation tests call into Recast/Detour directly (the vendored patches, the tile builds'
 # rcContext: docs/specs/S74-navigation-fixes.md AC1-AC3, AC7)
 if(TARGET recastnavigation)

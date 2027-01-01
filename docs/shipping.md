@@ -7,7 +7,15 @@ Splitting a game into parts players download later: [content-bundles.md](content
 ## Two ways to build
 
 **Build Settings > Build** (or `jasperengine-editor build`) makes a game for Windows, Linux,
-macOS, Android, iOS or the web. It picks one of two methods:
+macOS, Android, iOS or the web. The command line builds with the project's Build Settings (the variants
+added and excluded under Shaders, and for this computer's platform the Graphics API, unless `--backend`
+names one) and with this computer's compiler kit, build jobs and Emscripten SDK. When this computer's
+tools cannot build with one of them (a Vulkan project without the Vulkan SDK or its player runtime), it
+builds again without: the platform's first Graphics API, the default compiler. An added variant that does
+not build is left out. A note, not a warning, names each. A `--backend` you name is never replaced.
+Another note says when the Graphics API of Build Settings is not the platform's first one, which earlier
+versions of the command always used: name that one with `--backend` for the bundles of a game already
+released with it. A build picks one of two methods:
 
 - **Prebuilt player** (no compiler needed). The editor cooks the project's scenes and prefabs
   into a binary form (`.jscn`, `.jpfb`), writes `game.json` and `content-manifest.json`, and puts
@@ -93,7 +101,8 @@ something missing.
   save; one that only Build Settings or the warm-up list still names is
   left out with `W-SHADER-FORK-MISSING`. Stop adds the variants of what scripts made during Play
   (also in scenes a load replaced) to the warm-up list (`ShaderWarmup.json`), so the build ships
-  them; it writes no scene file. With **Runtime Shader Compilation** off, a Compile build or a source
+  them, and what a lower tier draws in their place (without the High shadow filters, without
+  Tiled lights and contact shadows, without SSAO); it writes no scene file. With **Runtime Shader Compilation** off, a Compile build or a source
   export whose scripts can make or change what an object draws with (the Strip Engine Code reasons
   below) warns `W-SCRIPT-SHADER-VARIANTS`, naming up to three places: such an object's variant ships
   only when its scenes, Build Settings > Shaders or the warm-up list name it, else the game logs
@@ -130,6 +139,8 @@ something missing.
   by the command line, and in MCP's `warnings[]`, each with a code: what the build leaves out
   (`W-MODULE-SWITCHED-OFF`, `W-DATA-ASSET`, `W-LINKED-FOLDER`), ships as it is (`W-ASSET-UNCOOKED`,
   `W-FONT-UNDECODED`) or could not check (`W-NOT-CHECKED`) is there, not only in the Console.
+- **A texture that wraps with Clamp to Border** gets a note in a web, Android or iOS build, with the GameObjects
+  that use it: browsers, Android and older iPhones draw it as Clamp to Edge.
 - **A scene that cannot be read** (a damaged or deleted file) is left out with `W-SCENE-UNREADABLE`, which names
   its file and, when it was the start scene, the scene the game starts with instead. This is what a project
   opened with that scene in its list does, as a build from the command line. When the file was damaged or
@@ -418,6 +429,9 @@ measured. Over a limit the build warns `W-SIZE-BUDGET` naming the category's thr
 with Fail Build it writes the report and its history entry, then fails (the output folder is kept).
 A content failure stops before the engine is measured, which the message says. Source exports are
 never checked. A Build Profile may override the rows (`player.size_budgets`) for its builds.
+
+An Android or web build can hold its shaders to a limit too: **Project Settings > Quality > Shader Cost >
+When Over Budget** ([profiling.md](profiling.md), "Limits, a baseline and builds").
 
 ```
 jasperengine-editor call get_build_report --compare-to previous

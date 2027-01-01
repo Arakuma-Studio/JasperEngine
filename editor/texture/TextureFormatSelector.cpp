@@ -190,6 +190,16 @@ bool TextureFormatSelector::needsMultipleOf4(TextureFamily family, const Texture
 TextureFormatChoice TextureFormatSelector::select(const TextureFormatInputs& in){
     TextureFormatChoice choice;
     const ResolvedTextureSettings& s = in.settings;
+    // past what many phones and browsers take a game draws the first mip that fits
+    // (TextureRender::createTextureLevels), a CPU-readable texture shrunk to the limit (TexturePool),
+    // and any other without mips not at all
+    const auto warnOverDeviceLimit = [&](const char* there){
+        if (in.family == TextureFamily::Desktop || (in.width <= kCommonTextureLimit && in.height <= kCommonTextureLimit))
+            return;
+        choice.warnings.push_back(std::to_string(in.width) + "x" + std::to_string(in.height) + " is larger than many " +
+                                  textureFamilyLabel(in.family) + " devices take (" + std::to_string(kCommonTextureLimit) + "): " + there +
+                                  ". Set this platform's Max Size to " + std::to_string(kCommonTextureLimit) + " or less");
+    };
     const Kind kind = kindOf(in);
     const int zstd = zstdLevel(s.effort);
 
@@ -201,6 +211,7 @@ TextureFormatChoice TextureFormatSelector::select(const TextureFormatInputs& in)
         if ((int64_t)in.width * in.height > 1024 * 1024)
             choice.warnings.push_back("Read/Write keeps " + std::to_string(in.width) + "x" + std::to_string(in.height) +
                                       " uncompressed in memory; consider a smaller Max Size");
+        warnOverDeviceLimit("they draw it shrunk to that");
         return choice;
     }
 
@@ -308,13 +319,6 @@ TextureFormatChoice TextureFormatSelector::select(const TextureFormatInputs& in)
                                       textureFamilyLabel(in.family));
         }
     }
-    // past what many phones and browsers take a game draws the first mip that fits
-    // (TextureRender::createTextureLevels), and a texture without mips is not drawn
-    if (in.family != TextureFamily::Desktop && (in.width > kCommonTextureLimit || in.height > kCommonTextureLimit)){
-        choice.warnings.push_back(std::to_string(in.width) + "x" + std::to_string(in.height) + " is larger than many " +
-                                  textureFamilyLabel(in.family) + " devices take (" + std::to_string(kCommonTextureLimit) + "): " +
-                                  (s.mipmaps ? "they draw a smaller mip of it" : "without mip maps they do not draw it") +
-                                  ". Set this platform's Max Size to " + std::to_string(kCommonTextureLimit) + " or less");
-    }
+    warnOverDeviceLimit(s.mipmaps ? "they draw a smaller mip of it" : "without mip maps they do not draw it");
     return choice;
 }

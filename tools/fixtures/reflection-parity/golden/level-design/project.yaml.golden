@@ -29,6 +29,7 @@ device:
         render_scale: 1.0
 notices:
   - id: device-quality-off
+  - id: drag-threshold
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
 htmlUiTransformAwareText: true

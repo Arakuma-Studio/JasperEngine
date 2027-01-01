@@ -167,6 +167,8 @@
 
 #include "microphone_session_ios.h"
 #include "asset/MissingAssetTracker.h"
+#include "shadercost/ShaderCostBaseline.h"
+#include "shadercost/ShaderCostBudget.h"
 #include "project/ProjectModels.h"
 #include "project/ProjectPrefabs.h"
 #include "project/ProjectSettings.h"
@@ -386,6 +388,13 @@ namespace {
     // The save folder the names of the project give, before a desktop build stored one
     std::string saveFolderOfNames(const editor::Project& settings, const std::string& projectName) {
         return toStorageId(hasOwnIdentifier(settings) ? settings.settings().getApplicationIdentifier() : projectName);
+    }
+
+    // What a web build saved under before the project stored a name: the project's name as a prebuilt player had it,
+    // or what a compiled one was built with
+    std::string webFolderOfNames(const editor::Project& settings, const std::string& projectName, bool compiled) {
+        if (compiled) return saveFolderOfNames(settings, projectName);
+        return editor::toIdentifier(projectName.empty() ? "jasperengine-project" : projectName);
     }
 
     std::string escapeXmlAttribute(const std::string& value) {
@@ -982,6 +991,12 @@ void editor::Exporter::setError(const std::string& message, bool reported) {
     else Out::error("Build failed: %s", message.c_str());
 }
 
+bool editor::Exporter::toolsFailed() {
+    std::lock_guard<std::mutex> lock(progressMutex);
+    result.toolsFailed = true;
+    return false;
+}
+
 bool editor::Exporter::copyOrFail(const fs::path& from, const fs::path& to) {
     std::string error;
     if (exportfiles::copyFile(from, to, error)) return true;
@@ -1125,6 +1140,32 @@ bool editor::applyBuildProfile(Project& project, const std::string& profileName,
     return true;
 }
 
+void editor::applyProjectBuildSettings(Project& project, ExportConfig& config) {
+    // the folders themselves: an empty setting is the project's own folder, an empty config one that is not copied
+    if (config.assetsDir.empty()) config.assetsDir = project.getAssetsPath();
+    if (config.luaDir.empty()) config.luaDir = project.getLuaPath();
+    if (config.shaderKeysOverride.empty()) {
+        const ShaderOverrides& overrides = project.shaders().getShaderOverrides();
+        config.shaderAdditions = overrides.additions;
+        config.shaderExclusions = overrides.exclusions;
+    }
+    if (config.mode == ExportMode::SourceCode) return;
+    const LocalBuildSettings build = AppSettings::getBuildSettings(project.getProjectPath() / "project.yaml");
+    config.cmakeCCompiler = build.cCompiler;
+    config.cmakeCxxCompiler = build.cxxCompiler;
+    config.cmakeGenerator = build.generator;
+    config.buildJobs = build.buildJobs;
+    config.emsdkPath = AppSettings::getEmsdkPath();
+}
+
+std::string editor::projectPlayerBackend(Project& project, BuildPlatform platform) {
+    const DesktopExportSettings& settings = project.settings().getDesktopExportSettings();
+    if (platform != hostBuildPlatform() || !settings.graphicBackendConfigured) return std::string();
+    const std::string backend = normalizeBackend(Exporter::getCMakeGraphicBackend(settings.graphicBackend));
+    const std::vector<std::string> backends = platformBackends(platform);
+    return std::find(backends.begin(), backends.end(), backend) != backends.end() ? backend : std::string();
+}
+
 std::string editor::Exporter::outputFolderRefusal(const Project* project, const fs::path& dir) {
     if (dir.empty()) return std::string();
     // CMake reads ';' as a list separator: the exported build would take the path apart
@@ -1261,19 +1302,54 @@ void editor::Exporter::keepSaveFolder() {
     // a project never saved has no name of its own yet
     if (!project || !savesInDesktopFolder() || project->isTempProject()) return;
     const std::string id = saveFolderOfNames(*project, project->getName());
+    const bool compiled = project->settings().getSaveGameSettings().location == SaveLocation::NotChosen &&
+                          !project->settings().isCompiledGameBuilt() && isCompiledBuild();
     if (const std::string& stored = project->settings().getSaveFolderId(); !stored.empty()) {
+        project->storeSaveFolder(stored, false, compiled);
         if (stored != id && saveFolderNotice(*project).empty())
             Out::info("Compiled builds keep the players' saves in the folder \"%s\" (Project Settings > Player > Saved Data > Save Folder), though the project's names "
                       "say \"%s\" now. If this project began as a copy of another game's folder, clear it before you release it.", stored.c_str(), id.c_str());
         return;
     }
-    if (isSaveFolderId(id) && project->storeSaveFolderId(id, !hasOwnIdentifier(*project)))
+    if (isSaveFolderId(id) && project->storeSaveFolder(id, !hasOwnIdentifier(*project), compiled))
         Out::info("Compiled builds keep the players' saves in the folder \"%s\" from now on, whatever the identifier or the name becomes: "
                   "project.yaml keeps it (Project Settings > Player > Saved Data > Save Folder). Commit the file.", id.c_str());
 }
 
+void editor::Exporter::keepWebSaveFolder() {
+    if (!project || project->isTempProject()) return;
+    const bool web = config.mode == ExportMode::Web || (config.mode == ExportMode::Player && config.platform == BuildPlatform::Web) ||
+                     (config.mode == ExportMode::SourceCode && (config.selectedBackends.empty() || config.selectedBackends.count(ShaderBackend::GLES3)));
+    if (!web) return;
+    const bool compiled = config.mode != ExportMode::Player;
+    if (const std::string& stored = project->settings().getWebSaveFolder(); !stored.empty()) {
+        const std::string prebuiltName = webFolderOfNames(*project, project->getName(), false), compiledName = webFolderOfNames(*project, project->getName(), true);
+        if (stored != prebuiltName && stored != compiledName)
+            Out::info("Web builds keep the players' saves under \"%s\" (webSaveFolder in project.yaml), though the project's names say \"%s\" now. If this project "
+                      "began as a copy of another game's folder, delete the lines webSaveFolder and webSaveFolderBefore before you release it.",
+                      stored.c_str(), (compiled ? compiledName : prebuiltName).c_str());
+        return;
+    }
+    const WebSaveNames names = webSaveNames(*project, *project, compiled);
+    if (!isSaveFolderId(names.id) || !project->storeWebSaveFolder(names.id, names.older)) return;
+    Out::info("Web builds keep the players' saves under \"%s\" from now on, whatever the names, the build method or the Save Folder become: project.yaml keeps it "
+              "(webSaveFolder). Commit the file.%s", names.id.c_str(),
+              names.older.empty() ? "" : (" Saves that an earlier build kept under \"" + names.older + "\" are copied at the game's start.").c_str());
+    if (!names.leftOut.empty())
+        Out::info("Saves under \"%s\", where an earlier web build of this game may have kept them, are not looked for: many games have that name, and "
+                  "one of them may share the site.", names.leftOut.c_str());
+}
+
+bool editor::Exporter::isCompiledBuild() const {
+    if (config.mode != ExportMode::Player) return true;
+    BuildMethod method = config.method;
+    if (method == BuildMethod::Auto) parseBuildMethod(project->settings().getBuildMethod(), method);
+    return method == BuildMethod::Compile || (method == BuildMethod::Auto && chooseBuildMethod(project, config, nullptr).method == BuildMethod::Compile);
+}
+
 bool editor::Exporter::prepareBuildProfile() {
     keepSaveFolder();
+    keepWebSaveFolder();
     // the build reads the project's shaders from the disk as they are now: a file changed a moment ago
     // (or with Auto Refresh off) has not been reloaded
     ShaderManifests::clearForks();
@@ -1283,11 +1359,14 @@ bool editor::Exporter::prepareBuildProfile() {
     if (!prepareNativePlugins()) return false;
     if (project && nativePluginsPlatform() == "web") project->getNotices().raise(*project, "microphone-voice-processing");
     prepareAndroidMinSdk();
-    // a build that uses the folder (a profile with an identifier of its own has another)
-    if (const std::string notice = saveFolderNotice(*settings); savesInDesktopFolder() && !notice.empty()) {
+    if (!savesInDesktopFolder()) return true;
+    // of the settings this build uses (a profile with an identifier of its own has another folder)
+    for (const BuildWarning& notice : {BuildWarning{"W-SAVE-FOLDER-NAME", saveFolderNotice(*settings)},
+                                       BuildWarning{"W-SAVE-LOCATION", saveLocationNotice(*settings, settings->settings().isCompiledGameBuilt() && !isCompiledBuild())}}) {
+        if (notice.message.empty()) continue;
         // a player build starts its result again and then reports what preparing found (runPlayerBuild)
-        if (config.mode == ExportMode::Player) profileWarnings.push_back({"W-SAVE-FOLDER-NAME", notice});
-        else warn("W-SAVE-FOLDER-NAME", notice);
+        if (config.mode == ExportMode::Player) profileWarnings.push_back(notice);
+        else warn(notice.code, notice.message);
     }
     return true;
 }
@@ -1362,6 +1441,53 @@ std::string editor::Exporter::desktopDataIdentifier(const Project& settings, con
     return stored.empty() ? saveFolderOfNames(settings, projectName) : stored;
 }
 
+editor::Exporter::WebSaveNames editor::Exporter::webSaveNames(const Project& project, const Project& settings, bool compiled) {
+    WebSaveNames out;
+    // a Build Profile with an Identifier or a Save Folder of its own has always had a compiled web game of its own,
+    // and the full game's saves are not its. A prebuilt one is named by the project alone
+    if (const std::string own = desktopDataIdentifier(settings, project.getName()); compiled && own != desktopDataIdentifier(project, project.getName())) {
+        out.id = own;
+        return out;
+    }
+    std::vector<std::string> older;
+    if (const std::string& stored = project.settings().getWebSaveFolder(); !stored.empty()) {
+        out.id = stored;
+        std::stringstream before(project.settings().getWebSaveFolderBefore());
+        for (std::string name; std::getline(before, name, ',');) older.push_back(name);
+    } else {
+        out.id = compiled ? desktopDataIdentifier(project, project.getName()) : webFolderOfNames(project, project.getName(), false);
+        // the newest first: the game takes the one saved under last, and the first of these when that does not tell
+        older = {webFolderOfNames(project, project.getName(), compiled), webFolderOfNames(project, project.getName(), !compiled), project.settings().getSaveFolderId()};
+    }
+    std::set<std::string> seen = {out.id};
+    for (const std::string& name : older) {
+        if (!isSaveFolderId(name) || !seen.insert(name).second) continue;
+        std::string& list = isCommonSaveName(name) ? out.leftOut : out.older;
+        list += (list.empty() ? "" : ",") + name;
+    }
+    return out;
+}
+
+bool editor::Exporter::isCommonSaveName(const std::string& id) {
+    // its letters and digits alone, whichever way the name was encoded (toStorageId writes other bytes as _XX)
+    std::string name;
+    for (size_t i = 0; i < id.size(); i++) {
+        const auto hex = [&](size_t at) { return at < id.size() && ((id[at] >= '0' && id[at] <= '9') || (id[at] >= 'A' && id[at] <= 'F')); };
+        unsigned char c = static_cast<unsigned char>(id[i]);
+        if (c == '_' && hex(i + 1) && hex(i + 2)) {
+            c = static_cast<unsigned char>(std::stoi(id.substr(i + 1, 2), nullptr, 16));
+            i += 2;
+        }
+        if (c >= 0x80 || std::isalnum(c)) name += static_cast<char>(c < 0x80 ? std::tolower(c) : c);
+    }
+    static const std::set<std::string> common = {
+        // the editor's own defaults, the templates, and what a name without a Latin letter becomes (toIdentifier)
+        "newproject", "jasperengine", "jasperengineproject", "comyourcompanyproject", "2d", "2dpixelart", "3d", "empty", "ui", "var",
+        "copy", "demo", "example", "game", "main", "mygame", "myproject", "newgame", "project", "prototype", "sample", "template", "test", "testgame", "testproject", "untitled", "web",
+    };
+    return name.size() < 2 || common.count(name) > 0;
+}
+
 std::string editor::Exporter::saveFolderNotice(const Project& settings) {
     const std::string& stored = settings.settings().getSaveFolderId();
     if (!settings.settings().isSaveFolderFromName() || !hasOwnIdentifier(settings)) return std::string();
@@ -1370,6 +1496,18 @@ std::string editor::Exporter::saveFolderNotice(const Project& settings) {
     return "Compiled builds keep the players' saves in the folder \"" + stored + "\", named after the project before it had an Application Identifier: another game with "
            "that name would share it. If players have this game, prebuilt or compiled, keep it, or compiled builds may not find their saves. Otherwise use \"" + own +
            "\". Set either in Project Settings > Player > Saved Data > Save Folder (player.saved_data.save_folder)";
+}
+
+std::string editor::Exporter::saveLocationNotice(const Project& settings, bool hidesSaves) {
+    if (settings.settings().getSaveGameSettings().location != SaveLocation::NotChosen) return std::string();
+    const std::string choose = "choose User Folder in Project Settings > Player > Saved Data > Save Location (player.saved_data.save_location, "
+                               "user_folder), which new projects use";
+    if (hidesSaves)
+        return "This prebuilt build keeps players' saves in the folder it is started in, and this project has made compiled builds, which keep them in "
+               "the user folder: players of one of those do not see their saves in this one. To keep showing them, " + choose;
+    return "Save Location is not chosen: a prebuilt build keeps players' saves in the folder it is started in, where some players cannot write, and a "
+           "compiled one in the user folder. To use the user folder with both, " + choose + ". Players' saves are copied there once, at the next start, "
+           "and the old ones stay where they are";
 }
 
 bool editor::Exporter::prepareBuildProfileSettings() {
@@ -1682,7 +1820,7 @@ void editor::Exporter::runExport() {
     }
     if (!loadAndCookAllScenes()) return;
     if (!checkMissingAssets()) return;
-    resolveShaderKeys();
+    if (!resolveShaders()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!planAssetStripping()) return;
     warnAssetNameSpelling();
@@ -1690,7 +1828,7 @@ void editor::Exporter::runExport() {
     if (isCancelled()) { setError("Build cancelled"); return; }
     // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
     // shared key holds the modules (D7)
-    if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) return;
+    if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) { toolsFailed(); return; }
     noteShaderCompiler();
     warnSwitchedOffModules();
     reportUnshippedShaders();
@@ -1748,7 +1886,7 @@ void editor::Exporter::runExport() {
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyEngine()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
-    if (!buildAndSaveShaders()) return;
+    if (!buildAndSaveShaders()) { toolsFailed(); return; }
     // The embedded manifests hash the shipped files, including Android's compiled shaders.
     if (!embedded.empty() && !writeEmbeddedBundles(embedded, embeddedStamp)) return;
     if (!writeEffectLicense()) return;
@@ -1788,9 +1926,9 @@ void editor::Exporter::runExport() {
     }
     if (buildMode) {
         if (isCancelled()) { setError("Build cancelled"); return; }
-        if (!configureBuild()) return;
+        if (!configureBuild()) { toolsFailed(); return; }
         if (isCancelled()) { setError("Build cancelled"); return; }
-        if (!runBuild()) return;
+        if (!runBuild()) { toolsFailed(); return; }
         if (isCancelled()) { setError("Build cancelled"); return; }
         // S30 R7, S98 REQ-7: the artifacts go to a staging folder swapped in once complete, so a
         // file this build no longer writes is gone and a failed build leaves the old one as it was
@@ -1957,6 +2095,7 @@ void editor::Exporter::resolveShaderKeys() {
 
     std::set<ShaderKey> keys;
     excludedShaderKeys.clear();
+    optionalShaderKeys.clear();
     // forks whose files are gone: their saved, added or recorded variants can't be built
     std::set<std::string> deadForks;
     if (config.shaderKeysOverride.empty()) {
@@ -1991,8 +2130,14 @@ void editor::Exporter::resolveShaderKeys() {
                     for (ShaderKey key : config.shaderExclusions)
                         if (wanted.count(ShaderPool::normalizeKey(key))) excludedShaderKeys.insert(ShaderPool::normalizeKey(key));
                 }
+                std::set<ShaderKey> withoutAdditions;
+                const bool additionsOptional = config.leaveOutBrokenAdditions && !config.shaderAdditions.empty();
+                if (additionsOptional) withoutAdditions = project->shaders().finishBuildShaderKeys(keys, {}, config.shaderExclusions);
                 keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks,
                                                                 config.shaderKeysOverride.empty() ? &onlySeen : nullptr);
+                if (additionsOptional)
+                    std::set_difference(keys.begin(), keys.end(), withoutAdditions.begin(), withoutAdditions.end(),
+                                        std::inserter(optionalShaderKeys, optionalShaderKeys.end()), keys.key_comp());
             }
             collected.set_value();
         } catch (...) {
@@ -2208,7 +2353,7 @@ std::string editor::Exporter::getEffectiveGenerator() const {
 }
 
 bool editor::Exporter::shouldSkipExportSupportFile(const fs::path& relativePath) {
-    return relativePath == "CMakeLists.txt" || relativePath == "ProjectBuild.cmake"
+    return relativePath == "CMakeLists.txt" || relativePath == "ProjectBuild.cmake" || relativePath == shadercost::kBaselineFile
         || relativePath.filename() == "AGENTS.md";
 }
 
@@ -3514,6 +3659,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             switchedOffContent.clear();
             voxelKeptGenerators.clear();
             voxelTerrainBases.clear();
+            terrainLayers.reset();
             tileRulesShipped.clear();
             tileRulesKnown = false;
             if (imported) {
@@ -3523,8 +3669,8 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 for (const std::string& problem : shipped.alwaysIncludeProblems) warn("W-ALWAYS-INCLUDE-MODULE", problem);
                 // S34 reads what a Build Profile ships: its scenes, and the scripts and documents it
                 // keeps; and the content of the bundles a build ships, their prefabs among it
+                std::set<std::string> leftOutScenes;
                 if (buildProfile || bundleCook) {
-                    std::set<std::string> leftOutScenes;
                     for (const SceneProject& scene : scenes)
                         if (!shipsScene(scene.id)) leftOutScenes.insert("scene " + scene.name);
                     if (bundleCook) {
@@ -3535,6 +3681,21 @@ bool editor::Exporter::loadAndCookAllScenes() {
                                 leftOutScenes.insert(content.label);
                         }
                     }
+                }
+                if (project->settings().isCompressTerrainLayers()) {
+                    terrainLayers = std::make_shared<TerrainLayerArrays>();
+                    for (const ModuleContent& content : shipped.contents) {
+                        const bool ships = !leftOutScenes.count(content.label);
+                        // another bundle of the game may read a map this one ships: its terrains count too
+                        if (ships || bundleCook) terrainLayers->collect(content, ships);
+                    }
+                    // a scene never saved ships as the editor has it, and the scan leaves it out
+                    for (const SceneProject& scene : scenes) {
+                        if (scene.filepath.empty() && scene.scene && scene.inBuild && shipsScene(scene.id))
+                            terrainLayers->collect({"scene " + scene.name, scene.scene, scene.entities}, true);
+                    }
+                }
+                if (buildProfile || bundleCook) {
                     auto outsideBundles = [this](const std::string& path) {
                         return bundleCook && !bundleCook->files.count(FileUtils::pathToGenericUtf8(FileUtils::pathFromUtf8(path).lexically_normal()));
                     };
@@ -3552,6 +3713,12 @@ bool editor::Exporter::loadAndCookAllScenes() {
                     shipped.contents.erase(std::remove_if(shipped.contents.begin(), shipped.contents.end(),
                                                           [&](const ModuleContent& content) { return leftOutScenes.count(content.label) > 0; }),
                                            shipped.contents.end());
+                }
+                {
+                    const std::vector<std::string> platforms = exportPlatformNames();
+                    // (a note: such a device has always drawn it so, this build makes nothing worse)
+                    if (std::any_of(platforms.begin(), platforms.end(), cook::lacksClampToBorder))
+                        for (const std::string& line : cook::clampToBorderUses(shipped)) note(line);
                 }
                 // T6 R78: which volumes the asset cook leaves a generator in, and the ground a volume
                 // attached to a Terrain is cooked over, taken while its scene is loaded
@@ -4449,11 +4616,22 @@ bool editor::Exporter::gatherSpriteAtlases(const std::vector<std::string>& platf
     return true;
 }
 
+void editor::Exporter::noteUncompressedTerrains(const std::vector<std::string>& terrains) {
+    if (terrains.empty()) return;
+    constexpr size_t kNamed = 5;
+    std::string names;
+    for (size_t i = 0; i < terrains.size() && i < kNamed; i++) names += (i ? "; " : "") + terrains[i];
+    if (terrains.size() > kNamed) names += "; +" + std::to_string(terrains.size() - kNamed) + " more";
+    note("Compress Terrain Layers has no effect on " + std::to_string(terrains.size()) + " terrain(s), whose layer maps ship uncompressed: " + names +
+         ". It compresses a terrain with 3, 6, 9 or 12 layers that each have a color map");
+}
+
 bool editor::Exporter::cookTextures() {
     if (!gatherImportedAssets()) return false;
     setProgress("Cooking textures...", 0.33f);
     cookedTextureSources.clear();
     texturesOverDeviceLimit.clear();
+    heightMapsOverDeviceLimit.clear();
     assetMemory.textures.clear();
     cookedTextureEdges.clear();
 
@@ -4468,12 +4646,18 @@ bool editor::Exporter::cookTextures() {
     std::string gatherError;
     std::promise<bool> gathered;
     auto gatheredFuture = gathered.get_future();
-    std::set<std::string> droppedTerrainSources;
-    editor::getEditorHost().enqueueMainThreadTask([this, &inputs, &gatherError, &gathered, &droppedTerrainSources]() {
+    std::set<std::string> scriptTerrainSources;
+    editor::getEditorHost().enqueueMainThreadTask([this, &inputs, &gatherError, &gathered, &scriptTerrainSources]() {
         project->getAssetIndex().waitUntilReady();
         collectFontOnlySources();
-        gathered.set_value(TextureExport::gather(*project, inputs, gatherError) &&
-                           gatherTerrainSliceInputs(*project, inputs, droppedTerrainSources, gatherError));
+        if (terrainLayers) {
+            // a prefab the build leaves out needs neither slices nor its maps
+            std::erase_if(terrainLayers->arrays, [this](const TerrainLayerArray& array) {
+                return !bundleCook && array.content.rfind("prefab ", 0) == 0 && !strippingPlan.leftOutReason(array.content.substr(7)).empty();
+            });
+            scriptTerrainSources = terrainSourcesOfScripts(*project, *terrainLayers);
+        }
+        gathered.set_value(TextureExport::gather(*project, inputs, gatherError));
     });
     if (!gatheredFuture.get()) {
         setError("Texture import settings: " + gatherError);
@@ -4490,6 +4674,18 @@ bool editor::Exporter::cookTextures() {
     for (auto it = inputs.begin(); it != inputs.end();) {
         if (!strippingPlan.leftOutReason(it->second.projectRelative).empty()) it = inputs.erase(it);
         else ++it;
+    }
+    // T3 R16: the slices of the shipped terrains' layers. After what the build leaves out, which knows the
+    // project's files and not these
+    TerrainSliceCook terrainSlices;
+    if (terrainLayers) {
+        if (!gatherTerrainSliceInputs(*project, *terrainLayers, scriptTerrainSources, inputs, terrainSlices, gatherError)) {
+            setError("Terrain layers: " + gatherError);
+            return false;
+        }
+        // a source they replace is not cooked beside them
+        for (const auto& [source, slices] : terrainSlices.replacements) inputs.erase(source);
+        noteUncompressedTerrains(terrainSlices.uncooked);
     }
     // S45: the export family's atlases cook under their je-imported/ path (R16: lossless pages as
     // S14 quality none, RGBA8 + Zstandard; the others as the project's sprites); a packed texture
@@ -4561,8 +4757,14 @@ bool editor::Exporter::cookTextures() {
             const TextureCookRecord& record = state.record;
             if (family == TextureFamily::Desktop || state.status != TextureCookStatus::Cooked || std::max(record.width, record.height) <= kCommonTextureLimit)
                 continue;
-            texturesOverDeviceLimit.push_back(row.path + " (" + std::to_string(record.width) + " x " + std::to_string(record.height) +
-                                              (record.levels > 1 ? ")" : ", no mip maps)"));
+            const std::string size = row.path + " (" + std::to_string(record.width) + " x " + std::to_string(record.height);
+            // a terrain's heights, with where: such a device draws its ground coarser than it collides
+            const ResolvedTextureSettings& resolved = state.plan.resolved;
+            static const std::string heightMap = "TerrainComponent.heightMap of ";
+            if (resolved.cpuReadable && resolved.cpuReason.starts_with(heightMap))
+                heightMapsOverDeviceLimit.push_back(size + ", in " + resolved.cpuReason.substr(heightMap.size()) + ")");
+            else
+                texturesOverDeviceLimit.push_back(size + (record.levels > 1 || resolved.cpuReadable ? ")" : ", no mip maps)"));
             break;
         }
     }
@@ -4588,22 +4790,34 @@ bool editor::Exporter::cookTextures() {
         this->result.fallbacks.push_back({"texture_format", from, to, std::to_string(count) + " texture(s) for " + textureFamilyLabel(family) +
                                           " are not a multiple of 4 (first: " + first + ")"});
     }
+    if (std::find(platforms.begin(), platforms.end(), "web") != platforms.end() && settings->settings().getTextureSettings().lowMemoryFallback[2]) {
+        const std::string text = TextureCookReport::webLowMemoryNote(result.rows);
+        if (!text.empty()) note(text);
+    }
     cookedTextureSources = result.cookedSources;
-    // T3 R16: the layer sources the array slices replace
-    cookedTextureSources.insert(droppedTerrainSources.begin(), droppedTerrainSources.end());
+    // the slices are no files of the project: copyAssets() leaves out a layer's source only when all of them ship
+    cookedTextureSources.merge(replacedTerrainSources(terrainSlices, result.cookedSources));
     return true;
 }
 
 void editor::Exporter::warnTexturesOverDeviceLimit() {
     const std::vector<std::string> platforms = exportPlatformNames();
     const bool limited = std::any_of(platforms.begin(), platforms.end(), [](const std::string& p) { return p == "android" || p == "ios" || p == "web"; });
-    if (!limited || texturesOverDeviceLimit.empty()) return;
-    constexpr size_t shown = 20;
-    std::string names;
-    for (size_t i = 0; i < texturesOverDeviceLimit.size() && i < shown; i++) names += (i ? ", " : "") + texturesOverDeviceLimit[i];
-    if (texturesOverDeviceLimit.size() > shown) names += " and " + std::to_string(texturesOverDeviceLimit.size() - shown) + " more";
-    warn("W-TEXTURE-SIZE", "Many phones and browsers take textures of " + std::to_string(kCommonTextureLimit) + " at most. There these are drawn "
-                           "smaller, or not at all if they are cooked without mip maps: " + names + ". Lower their Max Size for those platforms.");
+    if (!limited || (texturesOverDeviceLimit.empty() && heightMapsOverDeviceLimit.empty())) return;
+    const auto listed = [](const std::vector<std::string>& textures) {
+        constexpr size_t shown = 20;
+        std::string names;
+        for (size_t i = 0; i < textures.size() && i < shown; i++) names += (i ? ", " : "") + textures[i];
+        return textures.size() > shown ? names + " and " + std::to_string(textures.size() - shown) + " more" : names;
+    };
+    std::string message = "Many phones and browsers take textures of " + std::to_string(kCommonTextureLimit) + " at most.";
+    if (!texturesOverDeviceLimit.empty())
+        message += " There these are drawn smaller, or not at all if they are cooked without mip maps: " + listed(texturesOverDeviceLimit) +
+                   ". Lower their Max Size for those platforms.";
+    if (!heightMapsOverDeviceLimit.empty())
+        message += " There a Terrain is drawn from a smaller copy of its Height Map and still collides with the whole one: " +
+                   listed(heightMapsOverDeviceLimit) + ". To ship less, lower the map's Max Size for those platforms: ground and collision then both follow the smaller map.";
+    warn("W-TEXTURE-SIZE", message);
 }
 
 bool editor::Exporter::writeLocalization() {
@@ -5119,6 +5333,49 @@ bool editor::Exporter::checkSizeBudgets(bool content, const fs::path& outputDir,
     return false;
 }
 
+bool editor::Exporter::resolveShaders() {
+    resolveShaderKeys();
+    return checkShaderBudgets();
+}
+
+bool editor::Exporter::checkShaderBudgets() {
+    const shadercost::BudgetAction action = settings->settings().getShaderCostBuildAction();
+    const std::string platform = buildReportPlatform();
+    // a bundle built alone is no whole game: the player that mounts it is checked
+    if (action == shadercost::BudgetAction::Off || (platform != "android" && platform != "web") || (bundleCook && bundleCook->bundleOnly)) return true;
+    shadercost::BudgetRequest request;
+    request.gpus = shadercost::effectiveTargetGpus(settings->settings().getShaderCostGpus());
+    if (!shadercost::hasLimits(request.gpus)) {
+        Out::info("Shader budget skipped: no cycle limit is set (Project Settings > Quality > Shader Cost)");
+        return true;
+    }
+    for (const uint32_t id : shadercost::buildScenes(project))
+        if (shipsScene(id)) request.scenes.push_back(id);
+    const float reached = getProgress().overallProgress / progressScale;
+    request.progress = [this, reached](const std::string& step) {
+        setProgress(step + "...", reached);
+        return !isCancelled();
+    };
+    const shadercost::BudgetReport report = shadercost::runBudgets(project, request);
+    if (isCancelled() || report.cancelled) {
+        setError("Build cancelled");
+        return false;
+    }
+    std::string failure;
+    for (const shadercost::BudgetFinding& finding : shadercost::budgetFindings(report)) {
+        const bool passed = finding.kind == shadercost::BudgetFinding::Kind::Within || finding.kind == shadercost::BudgetFinding::Kind::Incomplete;
+        if (passed) {
+            Out::info("Shader budget: %s", finding.text.c_str());
+            continue;
+        }
+        warn("W-SHADER-BUDGET", finding.text);
+        if (failure.empty()) failure = finding.text;
+    }
+    if (failure.empty() || action != shadercost::BudgetAction::Fail) return true;
+    setError("Shader budget: " + failure);
+    return false;
+}
+
 bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::string& method, bool engineMeasured) {
     buildReport.platform = buildReportPlatform();
     buildReport.method = method;
@@ -5159,7 +5416,7 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
     }
     if (const std::string over = buildReport.overBudgetMessage(budget); !over.empty()) warn("W-BUILD-OVER-BUDGET", over);
     // a release build of a prebuilt engine library: what it costs and the smaller build (a note, not a warning:
-    // the default route must not fail a project that fails on warnings)
+    // the default route must not stop a build script that stops on a warning)
     if (getResult().engineLibrary == "prebuilt" && !config.developmentBuild && config.buildType != "Debug") {
         const std::string note = EngineLibrary::prebuiltCostNote(getResult().engineLibraryId, prebuiltModules, neededModules());
         Out::info("%s", note.c_str());
@@ -6891,11 +7148,12 @@ bool editor::Exporter::copyEngine() {
         projectSettings += indent + "set(JASPERENGINE_WINDOW_MODE " + std::to_string(static_cast<int>(window.mode)) + ")";
         projectSettings += indent + std::string("set(JASPERENGINE_WINDOW_RESIZABLE ") + (window.resizable ? "ON" : "OFF") + ")";
         projectSettings += indent + "set(JASPERENGINE_WINDOW_TITLE \"" + cmakeTitle + "\")";
-        // Web saves use the identifier, unless it is the default every project shares; desktop
-        // saves (data://) go to a per-user folder named after it (System::getUserDataPath)
-        const std::string storageId = desktopDataIdentifier(*settings, project->getName());
-        projectSettings += indent + "set(JASPERENGINE_STORAGE_ID \"" + storageId + "\")";
-        projectSettings += indent + "set(JASPERENGINE_APP_IDENTIFIER \"" + storageId + "\")";
+        // Desktop saves (data://) go to a per-user folder of that name (System::getUserDataPath), web saves
+        // have a name of their own
+        const WebSaveNames webNames = webSaveNames(*project, *settings, true);
+        projectSettings += indent + "set(JASPERENGINE_STORAGE_ID \"" + webNames.id + "\")";
+        if (!webNames.older.empty()) projectSettings += indent + "set(JASPERENGINE_OLDER_STORAGE_IDS \"" + webNames.older + "\")";
+        projectSettings += indent + "set(JASPERENGINE_APP_IDENTIFIER \"" + desktopDataIdentifier(*settings, project->getName()) + "\")";
         if (iconGenerated) {
             projectSettings += indent + "set(JASPERENGINE_WINDOW_ICON ON)";
         }
@@ -9580,7 +9838,7 @@ bool editor::Exporter::buildAndSaveShaders() {
                     d3d11Source = true;
                 }
 
-                std::string basename = shaderStr + "_" + fmtStr;
+                std::string basename = ShaderPool::getShaderFileStr(shaderStr) + "_" + fmtStr;
                 std::string err;
 
                 // Persist with the storage key (customId stripped): the runtime assigns
@@ -9608,7 +9866,11 @@ bool editor::Exporter::buildAndSaveShaders() {
                     }
                 }
             } catch (const std::exception& e) {
-                fail(shaderStr + " (" + fmtStr + ")", e.what());
+                const std::string shader = shaderStr + " (" + fmtStr + ")";
+                if (optionalShaderKeys.count(shaderKey))
+                    note("Build Settings > Shaders adds " + shader + ", which does not build and is left out: " + e.what());
+                else
+                    fail(shader, e.what());
             }
 
             current++;
