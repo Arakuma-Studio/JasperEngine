@@ -567,8 +567,10 @@ namespace{
     void applyScissorRect(const SokolSystem::ScissorRect& rect){
         // what the instancing batch holds was for the rect before
         SokolDrawBatch::flush();
-        if (rect.set)
-            sg_apply_scissor_rect(rect.x, shiftedY(rect.y, rect.originTopLeft), rect.width, rect.height, rect.originTopLeft);
+        if (rect.set){
+            const SokolSystem::ScissorRect shifted = SokolSystem::shiftedScissor(rect, passShift, passHeight);
+            sg_apply_scissor_rect(shifted.x, shifted.y, shifted.width, shifted.height, shifted.originTopLeft);
+        }
         appliedScissor = rect;
     }
 
@@ -705,6 +707,21 @@ void SokolSystem::beginPass(const sg_pass& pass){
 
 void SokolSystem::applyViewport(int x, int y, int width, int height, bool originTopLeft){
     sg_apply_viewport(x, shiftedY(y, originTopLeft), width, height, originTopLeft);
+}
+
+SokolSystem::ScissorRect SokolSystem::shiftedScissor(ScissorRect rect, int pixelsUp, int targetHeight){
+    if (pixelsUp <= 0 || targetHeight <= 0)
+        return rect;
+    int top = (rect.originTopLeft ? rect.y : targetHeight - rect.y - rect.height) - pixelsUp;
+    int bottom = std::min(top + rect.height, targetHeight);
+    top = std::max(top, 0);
+    if (bottom <= top){
+        bottom = targetHeight;
+        top = targetHeight - 1;
+    }
+    rect.y = rect.originTopLeft ? top : targetHeight - bottom;
+    rect.height = bottom - top;
+    return rect;
 }
 
 void SokolSystem::setWindowShift(int pixelsUp){

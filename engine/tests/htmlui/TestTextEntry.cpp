@@ -16,6 +16,7 @@
 #include "input/InputRecorder.h"
 #include "input/TextEntry.h"
 #include "object/ui/UIDocument.h"
+#include "sokol/SokolSystem.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -452,6 +453,45 @@ TEST_F(TextEntryTest, TheImageMovesOverTheKeyboard){
     for (int i = 0; i < 120; i++) Screen::updateKeyboard(1.0 / 60.0);
     EXPECT_EQ(Screen::getKeyboardShift(), 0.0f);
     Screen::setKeyboardAvoidance(false);
+}
+
+// a scroll box that the moved image carries over the top of the screen still clips its content at its
+// own bottom, and one that is all over the top shows nothing. Metal and Vulkan take no rect outside the
+// target, and sokol's clip for them keeps the height and shows at least one row
+TEST(ScreenKeyboardTest, AScissorOverTheTopEndsWhereItsBoxEnds){
+    struct Case{ int top, height, shift, wantTop, wantBottom; };
+    const Case cases[] = {
+        {500, 300, 200, 300, 600},   // on the screen
+        {100, 300, 200, 0, 200},     // over its top edge
+        {0, 1000, 200, 0, 800},      // the whole target
+        {50, 100, 200, 999, 1000},   // gone: a row under the moved image
+    };
+    for (const Case& c : cases){
+        for (const bool originTopLeft : {false, true}){
+            SCOPED_TRACE(::testing::Message() << "top " << c.top << ", height " << c.height << ", up " << c.shift << (originTopLeft ? ", from the top" : ", from the bottom"));
+            SokolSystem::ScissorRect rect;
+            rect.width = 400;
+            rect.height = c.height;
+            rect.y = originTopLeft ? c.top : 1000 - c.top - c.height;
+            rect.originTopLeft = originTopLeft;
+            rect.set = true;
+            const SokolSystem::ScissorRect got = SokolSystem::shiftedScissor(rect, c.shift, 1000);
+            const int top = originTopLeft ? got.y : 1000 - got.y - got.height;
+            EXPECT_EQ(top, c.wantTop);
+            EXPECT_EQ(top + got.height, c.wantBottom);
+        }
+    }
+    // no shift: as it was given, outside the target too
+    for (const bool originTopLeft : {false, true}){
+        SokolSystem::ScissorRect rect;
+        rect.x = -5;
+        rect.y = -20;
+        rect.width = 400;
+        rect.height = 1100;
+        rect.originTopLeft = originTopLeft;
+        rect.set = true;
+        EXPECT_TRUE(SokolSystem::shiftedScissor(rect, 0, 1000) == rect);
+    }
 }
 
 // R26: a focused field left idle costs no allocation per frame: the keyboard's per-frame check
