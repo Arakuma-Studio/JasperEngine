@@ -997,6 +997,7 @@ set(JASPERENGINE_EDITOR_SOURCES
     ${EDITOR_DIR}/shadercost/ShaderCostList.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostRows.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTargets.cpp
+    ${EDITOR_DIR}/shadercost/ShaderCostTier.cpp
     ${EDITOR_DIR}/shadercost/ShaderCostTypes.cpp
     ${EDITOR_DIR}/shadercost/ShaderCoverage.cpp
     ${EDITOR_DIR}/shadercost/ShaderFrameCost.cpp

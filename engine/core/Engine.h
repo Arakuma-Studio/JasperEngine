@@ -773,7 +773,8 @@ namespace jasperengine {
         // RGB565 / RGBA4 when a GL-family device samples none of a texture's formats
         static void setTextureLowMemoryFallback(bool enabled);
         static bool isTextureLowMemoryFallback();
-        // "BC7", "ASTC_6x6"...: the device samples it with filtering
+        // "BC7", "ASTC_6x6"...: the device samples it with filtering. Known once the view is loaded
+        // (false before, with a warning); while the view is lost, the last answer
         static bool isTextureFormatSupported(const std::string& format);
         // Project Settings > Texture per platform group (desktop, mobile, web): the generated
         // init applies the group this build runs on
@@ -1186,6 +1187,10 @@ namespace jasperengine {
         // releaseScenesGpu does, by the caller that holds the draw lock when it must
         static void releaseSceneGpuOfLostContext(Scene* scene);
         static void systemShutdown();
+        // A desktop game's window closed and its process ends, before systemViewDestroyed and
+        // systemShutdown: what the game has stored so far is written before anything is torn down, and
+        // the teardown does not wait for a shader that compiles
+        static void systemProcessEnding();
 
         // The app goes to the background (pause) and comes back (resume). Idempotent: a
         // second pause or resume in a row does nothing. Leaving, a focused app loses focus

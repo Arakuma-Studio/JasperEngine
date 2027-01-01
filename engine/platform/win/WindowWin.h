@@ -64,6 +64,8 @@ namespace jasperengine {
         static HINSTANCE instance();
 
         static void show(bool maximized);
+        // the game ends: out of sight, the pointer free, while the rest is torn down
+        static void hide();
 
         // Process wide, not window specific: the editor's detached viewports are
         // separate top-level windows.

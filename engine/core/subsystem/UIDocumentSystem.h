@@ -105,6 +105,10 @@ namespace jasperengine{
         // waits (or what waits was another frame's)
         void renderDeferred();
         bool isScreenRenderDeferred() const;
+        // #1365, HtmlUIContext::setFirstDraws and getStartDocumentsWaitSince of the screen documents
+        // (one that shows in a texture or in the world waits for its own images only)
+        void setFirstDraws(uint64_t drawSerial, bool sceneStarts, uint64_t componentsWaitSince, bool firstUIUploads);
+        uint64_t getStartDocumentsWaitSince() const;
         // the screen documents filling the pass's viewport: the camera pass of a Screen Space -
         // Camera scene, or the pass that writes the main camera's output (S92 R13: the uber pass,
         // a blit) of a Screen Space - Overlay one; msaaSamples as below. viewCanvasWidth and

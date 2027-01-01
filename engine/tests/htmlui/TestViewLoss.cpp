@@ -141,6 +141,29 @@ TEST_F(ViewLossTest, PlatformViewLossKeepsTheDocument){
     EXPECT_EQ(TestSystem::get().countLogs(D_LOG_ERROR), 0u);
 }
 
+// a script that asks about the device while the app is in the background hears what it heard before
+TEST_F(ViewLossTest, DeviceQuestionsKeepTheirAnswers){
+    const char* const questions = R"(
+        tostring(Engine.isTextureFormatSupported("RGBA8")) .. "|" .. Device.gpuDriver .. "|" .. Device.gpuName ..
+        "|" .. Device.tierReason .. "|" .. tostring(Device.tier) .. "|" .. table.concat(Device.gpuQuirks, ",")
+    )";
+    const std::string known = luaString(questions);
+    ASSERT_EQ(known.rfind("true|", 0), 0u) << known;
+    ASSERT_NE(known.rfind("true||", 0), 0u) << "this device has no driver text to keep: " << known;
+    const size_t warnings = TestSystem::get().countLogs(D_LOG_WARN);
+
+    Engine::systemViewDestroyed();
+    const std::string lost = luaString(questions);
+    const size_t warningsLost = TestSystem::get().countLogs(D_LOG_WARN);
+    Engine::systemViewLoaded();
+    Engine::systemViewChanged();
+
+    EXPECT_EQ(lost, known);
+    EXPECT_EQ(warningsLost, warnings);
+    ASSERT_TRUE(drawn());
+    EXPECT_EQ(luaString(questions), known);
+}
+
 TEST_F(ViewLossTest, ScenesGpuReleaseKeepsTheDocument){
     changeTheDocument();
     Screen before;

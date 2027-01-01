@@ -259,6 +259,10 @@ static int run(int argc, char** argv) {
         savegame::SaveGameStore& store = savegame::SaveGameStore::instance();
         store.setFolder(root / "saves");
         const bool inPlace = std::getenv("JASPER_SAVEGAME_INPLACE") != nullptr;
+        const auto failed = [](const char* step, const savegame::SaveError& error) {
+            std::fprintf(stderr, "savegame_loop: %s: %s\n", step, error.message.c_str());
+            return 3;
+        };
 #if !defined(_WIN32)
         // The parent chooses a cut point on the second generation, after one good snapshot.
         const char* stopAt = argument(argc, argv, "--stop-at");
@@ -267,7 +271,7 @@ static int run(int argc, char** argv) {
             std::string payload;
             savegame::SaveError error;
             nlohmann::json value = {{"i", i}, {"blob", std::string(4 * 1024 * 1024, static_cast<char>('a' + i % 26))}};
-            if (!savegame::fromJson(value, payload, error)) return 3;
+            if (!savegame::fromJson(value, payload, error)) return failed("snapshot", error);
             if (inPlace) {
                 savegame::SaveFile file;
                 file.generation = 1;
@@ -298,12 +302,16 @@ static int run(int argc, char** argv) {
                 });
             }
 #endif
-            if (!store.write("slot1", "main", std::move(payload), savegame::WriteOptions(), nullptr).ok()) return 3;
-            if (!store.flush("slot1").ok()) return 3;
+            error = store.write("slot1", "main", std::move(payload), savegame::WriteOptions(), nullptr);
+            if (!error.ok()) return failed("write", error);
+            // not the game's 2 s: this is about what a kill leaves, however slow the disk is
+            error = store.flush("slot1", std::chrono::minutes(5));
+            if (!error.ok()) return failed("flush", error);
             jobs::drainMainQueue();
 #if !defined(_WIN32)
             if (stopAt && i == 2){
                 if (std::strcmp(stopAt, "published") == 0) std::raise(SIGSTOP);
+                std::fprintf(stderr, "savegame_loop: the write never came to %s\n", stopAt);
                 return 3; // missing cut point: let the waiting parent fail
             }
 #endif

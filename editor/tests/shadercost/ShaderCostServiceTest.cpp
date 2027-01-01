@@ -222,6 +222,9 @@ TEST_F(ShaderCostServiceTest, UnsupportedGpus) {
     report = measure(*measuring, {"mesh:Ult"}, {"mali-g615 MC6"});
     ASSERT_TRUE(report.complete()) << report.error.message;
     EXPECT_EQ(report.mainGpu, "Mali-G615");
+    // the first one decides the device tier: the number shown is not another's, though the project's main one is there
+    project.settings().setShaderCostGpus({{"Mali-G57", true}});
+    EXPECT_EQ(measure(*measuring, {"mesh:Ult"}, {"Mali-G615", "Mali-G57"}).mainGpu, "Mali-G615");
     report = measure(*measuring, {"mesh:Ult"}, {"Mali-G59"});
     EXPECT_EQ(report.error.kind, CostErrorKind::UnsupportedGpu);
     EXPECT_NE(report.error.message.find("Mali-G57"), std::string::npos) << report.error.message;

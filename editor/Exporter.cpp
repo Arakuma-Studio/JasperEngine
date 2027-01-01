@@ -1261,15 +1261,25 @@ void editor::Exporter::keepSaveFolder() {
     // a project never saved has no name of its own yet
     if (!project || !savesInDesktopFolder() || project->isTempProject()) return;
     const std::string id = saveFolderOfNames(*project, project->getName());
+    const bool compiled = project->settings().getSaveGameSettings().location == SaveLocation::NotChosen &&
+                          !project->settings().isCompiledGameBuilt() && isCompiledBuild();
     if (const std::string& stored = project->settings().getSaveFolderId(); !stored.empty()) {
+        project->storeSaveFolder(stored, false, compiled);
         if (stored != id && saveFolderNotice(*project).empty())
             Out::info("Compiled builds keep the players' saves in the folder \"%s\" (Project Settings > Player > Saved Data > Save Folder), though the project's names "
                       "say \"%s\" now. If this project began as a copy of another game's folder, clear it before you release it.", stored.c_str(), id.c_str());
         return;
     }
-    if (isSaveFolderId(id) && project->storeSaveFolderId(id, !hasOwnIdentifier(*project)))
+    if (isSaveFolderId(id) && project->storeSaveFolder(id, !hasOwnIdentifier(*project), compiled))
         Out::info("Compiled builds keep the players' saves in the folder \"%s\" from now on, whatever the identifier or the name becomes: "
                   "project.yaml keeps it (Project Settings > Player > Saved Data > Save Folder). Commit the file.", id.c_str());
+}
+
+bool editor::Exporter::isCompiledBuild() const {
+    if (config.mode != ExportMode::Player) return true;
+    BuildMethod method = config.method;
+    if (method == BuildMethod::Auto) parseBuildMethod(project->settings().getBuildMethod(), method);
+    return method == BuildMethod::Compile || (method == BuildMethod::Auto && chooseBuildMethod(project, config, nullptr).method == BuildMethod::Compile);
 }
 
 bool editor::Exporter::prepareBuildProfile() {
@@ -1283,11 +1293,14 @@ bool editor::Exporter::prepareBuildProfile() {
     if (!prepareNativePlugins()) return false;
     if (project && nativePluginsPlatform() == "web") project->getNotices().raise(*project, "microphone-voice-processing");
     prepareAndroidMinSdk();
-    // a build that uses the folder (a profile with an identifier of its own has another)
-    if (const std::string notice = saveFolderNotice(*settings); savesInDesktopFolder() && !notice.empty()) {
+    if (!savesInDesktopFolder()) return true;
+    // of the settings this build uses (a profile with an identifier of its own has another folder)
+    for (const BuildWarning& notice : {BuildWarning{"W-SAVE-FOLDER-NAME", saveFolderNotice(*settings)},
+                                       BuildWarning{"W-SAVE-LOCATION", saveLocationNotice(*settings, settings->settings().isCompiledGameBuilt() && !isCompiledBuild())}}) {
+        if (notice.message.empty()) continue;
         // a player build starts its result again and then reports what preparing found (runPlayerBuild)
-        if (config.mode == ExportMode::Player) profileWarnings.push_back({"W-SAVE-FOLDER-NAME", notice});
-        else warn("W-SAVE-FOLDER-NAME", notice);
+        if (config.mode == ExportMode::Player) profileWarnings.push_back(notice);
+        else warn(notice.code, notice.message);
     }
     return true;
 }
@@ -1370,6 +1383,18 @@ std::string editor::Exporter::saveFolderNotice(const Project& settings) {
     return "Compiled builds keep the players' saves in the folder \"" + stored + "\", named after the project before it had an Application Identifier: another game with "
            "that name would share it. If players have this game, prebuilt or compiled, keep it, or compiled builds may not find their saves. Otherwise use \"" + own +
            "\". Set either in Project Settings > Player > Saved Data > Save Folder (player.saved_data.save_folder)";
+}
+
+std::string editor::Exporter::saveLocationNotice(const Project& settings, bool hidesSaves) {
+    if (settings.settings().getSaveGameSettings().location != SaveLocation::NotChosen) return std::string();
+    const std::string choose = "choose User Folder in Project Settings > Player > Saved Data > Save Location (player.saved_data.save_location, "
+                               "user_folder), which new projects use";
+    if (hidesSaves)
+        return "This prebuilt build keeps players' saves in the folder it is started in, and this project has made compiled builds, which keep them in "
+               "the user folder: players of one of those do not see their saves in this one. To keep showing them, " + choose;
+    return "Save Location is not chosen: a prebuilt build keeps players' saves in the folder it is started in, where some players cannot write, and a "
+           "compiled one in the user folder. To use the user folder with both, " + choose + ". Players' saves are copied there once, at the next start, "
+           "and the old ones stay where they are";
 }
 
 bool editor::Exporter::prepareBuildProfileSettings() {
