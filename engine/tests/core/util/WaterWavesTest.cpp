@@ -6,6 +6,7 @@
 // (WaterWavesReference.inl, made by tools/gen_water_waves_reference.py), and the GLSL function is
 // still the one it was translated from.
 
+#include "math/PortableMath.h"
 #include "util/WaterWaves.h"
 
 #include <gtest/gtest.h>
@@ -13,6 +14,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <limits>
 
 namespace WaterWavesTest_cpp {
 
@@ -47,7 +51,7 @@ TEST(WaterWavesTest, GlslTwinPinned){
     // to its closing brace) when WaterWaves.h was last made to match it
     const char* pinned = "45307ae091cb8fc4e9d19dd7690008a0db779d28f9b33195c49cc7a3420da6ee";
     EXPECT_STREQ(WATER_WAVES_GLSL_SHA256, pinned)
-        << "library/water.glsl's waterWaves changed: change engine/core/util/WaterWaves.h to compute the same "
+        << "library/water.glsl's waterWaves changed: change engine/core/util/WaterWaves.cpp to compute the same "
            "(line for line), regenerate engine/tests/core/util/WaterWavesReference.inl with "
            "tools/gen_water_waves_reference.py, then pin the new hash here";
 }
@@ -120,7 +124,7 @@ TEST(WaterWavesTest, GerstnerGlslTwinPinned){
     // the first's signature to the second's closing brace) when WaterWaves.h was last made to match
     const char* pinned = "e8ae841eaea0cc063e73590e066c11781fd7ab70b26fe1443b1c02f913677e08";
     EXPECT_STREQ(WATER_GERSTNER_GLSL_SHA256, pinned)
-        << "library/water.glsl's waterGerstner changed: change engine/core/util/WaterWaves.h to compute the same "
+        << "library/water.glsl's waterGerstner changed: change engine/core/util/WaterWaves.cpp to compute the same "
            "(line for line), regenerate engine/tests/core/util/WaterGerstnerReference.inl with "
            "tools/gen_water_waves_reference.py --gerstner, then pin the new hash here";
 }
@@ -176,6 +180,54 @@ TEST(WaterWavesTest, GerstnerInversion){
             EXPECT_GT(surface.normal.y, 0.0f);
         }
     }
+}
+
+// The surface is the same bits on every platform (bodies float on it), also hours into a game and
+// far from the origin
+TEST(WaterWavesTest, TheSurfaceIsTheSameBitsOnEveryPlatform){
+    uint32_t seed = 2718281u;
+    auto random = [&seed](float low, float high){
+        seed = seed * 1664525u + 1013904223u;
+        return low + (high - low) * (float)(seed >> 8) / 16777216.0f;
+    };
+    for (const bool gerstner : {false, true}){
+        WaterWaveParams params = gerstnerParams(0.5f, 6.0f, 1.5f, 0.6f);
+        params.gerstner = gerstner;
+        uint64_t hash = 1469598103934665603ull;
+        for (int i = 0; i < 4096; i++){
+            const float reach = i % 2 ? 10000.0f : 50.0f, hours = i % 4 < 2 ? 0.01f : 100.0f;
+            // one draw a statement: compilers evaluate arguments in different orders
+            const float x = random(-reach, reach), z = random(-reach, reach), time = random(0.0f, hours * 3600.0f);
+            const WaterWaveSample surface = waterSurfaceAt(params, Vector2(x, z), time);
+            for (const float value : {surface.height, surface.normal.x, surface.normal.z, surface.velocity.y}){
+                uint32_t bits;
+                std::memcpy(&bits, &value, sizeof(bits));
+                hash = (hash ^ bits) * 1099511628211ull;
+            }
+        }
+        std::printf("[water] %s %016llx\n", gerstner ? "gerstner" : "sines", (unsigned long long)hash);
+        EXPECT_EQ(hash, gerstner ? 0xe4535b5947596b9aull : 0x13994b25c22dc39aull);
+    }
+}
+
+// The shorter series the waves and the 2D bodies use gives the full one's float, in every quarter turn
+// and past the angles it reduces itself
+TEST(WaterWavesTest, SincosToFloatRoundsAsTheFullSeries){
+    auto same = [](double angle){
+        double wideSin, wideCos;
+        portablemath::sincos(angle, wideSin, wideCos);
+        float sine, cosine;
+        portablemath::sincosToFloat(angle, sine, cosine);
+        return sine == static_cast<float>(wideSin) && cosine == static_cast<float>(wideCos);
+    };
+    int different = 0;
+    for (int i = -200000; i <= 200000; i++) if (!same(i * 0.0001)) different++;
+    for (int i = -64; i <= 64; i++) if (!same(i * 0.78539816339744830962)) different++;
+    for (const double angle : {-3.0e9, 3.0e9, 1.0e15}) if (!same(angle)) different++;
+    EXPECT_EQ(different, 0);
+    float sine, cosine;
+    portablemath::sincosToFloat(std::numeric_limits<double>::infinity(), sine, cosine);
+    EXPECT_TRUE(std::isnan(sine) && std::isnan(cosine));
 }
 
 TEST(WaterWavesTest, SurfaceAtFollowsTheSines){

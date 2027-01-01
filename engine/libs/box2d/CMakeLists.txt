@@ -90,8 +90,9 @@ endif()
 
 # Deterministic math
 # https://box2d.org/posts/2024/08/determinism/
+# JASPER PATCH: determinism. On the target: upstream's add_compile_options reaches only targets added after it
 if (MINGW OR APPLE OR UNIX)
-	add_compile_options(-ffp-contract=off)
+	target_compile_options(box2d PRIVATE -ffp-contract=off)
 endif()
 
 
