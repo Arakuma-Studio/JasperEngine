@@ -14,6 +14,7 @@
 #include "pool/ShaderPool.h"
 #include "shader/RuntimeShaderCompiler.h"
 #include "shader/ShaderDataSerializer.h"
+#include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/TextureData.h"
@@ -210,10 +211,17 @@ TEST_F(PointsGpu, AnOldExportDrawsPointsAndItsNewBundleQuads){
     };
     const std::string madeBytes = bytes(made), oldBytes = bytes(old);
 
-    struct CompilerOff {
-        CompilerOff(){ RuntimeShaderCompiler::setEnabled(false); }
-        ~CompilerOff(){ RuntimeShaderCompiler::setEnabled(true); }
-    } compilerOff;
+    // (the project's shader files name no parameters)
+    struct Player {
+        Player(){
+            RuntimeShaderCompiler::setEnabled(false);
+            ShaderManifests::setForkReader([](const std::string&, std::string& content){ content = "#version 450\nvoid main(){}\n"; return true; });
+        }
+        ~Player(){
+            ShaderManifests::setForkReader(nullptr);
+            RuntimeShaderCompiler::setEnabled(true);
+        }
+    } player;
     const LogCapture log;
     for (const std::string& fork : {std::string(), std::string("shaders/points_gpu_dots")}){
         const uint16_t customId = ShaderPool::registerCustomShader(fork);
