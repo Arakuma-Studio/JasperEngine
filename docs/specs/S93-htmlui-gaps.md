@@ -346,6 +346,11 @@ images.
   - `LoadTexture` reads only the header synchronously, which gives the dimensions for layout.
   - Decode and premultiply run on the Background lane. The upload runs on the main thread when ready.
   - Until then the image draws nothing. Then the element is redrawn, without a relayout.
+  - Images decode one after the other on a phone (as many at once as the Background lane has Heavy slots). Where the
+    system reports at least 3072 MiB of memory (a phone with about 4 GB or more), they decode beside each other while
+    together they hold at most 40 MiB (8 bytes a pixel: the pixels and their premultiplied copy), and one slot of the
+    lane stays for other jobs. That takes up to 40 MiB more at the peak, for a menu of large images that shows sooner. A
+    device that does not say, a browser, and a game that had a low-memory warning stay with the first.
   - `<img decoding="sync">` forces a synchronous decode.
   - A deterministic clock waits for the decode in the same frame, so goldens stay exact. The
     deterministic clock is play `fixed_fps`, a fixed UI time or tests.
