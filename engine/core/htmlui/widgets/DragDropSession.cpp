@@ -639,6 +639,9 @@ bool DragDropSession::begin(Rml::Element* source, std::vector<UIDataTransferStat
     // one drag at a time: a programmatic one before, or a pointer drag in this context, ends cancelled
     if (runtime().programmatic)
         cancel();
+    // (its dragend listener may have begun one: replaced too, also when it is in another context)
+    if (Rml::Context* other = runtime().programmatic)
+        finish(other);
     if (const std::shared_ptr<Session> existing = sessionOf(context)){
         if (!existing->programmatic && !existing->ended)
             context->CancelDrag();

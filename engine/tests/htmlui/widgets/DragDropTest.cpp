@@ -6,6 +6,7 @@
 // feedback classes and the ghost, UIDrag's programmatic drags, and drops inside a virtual view.
 
 #include "../TestScriptCommon.h"
+#include "harness/RecordingRenderInterface.h"
 
 #include "HtmlUIClock.h"
 #include "Input.h"
@@ -330,6 +331,38 @@ TEST_F(TestScriptEvents, DataTransferEndsInsideItsOwnEvents){
             update();
         }
     }
+}
+
+// One programmatic drag at a time in all contexts, also when the listener of the one that ends begins another
+TEST_F(TestScriptEvents, DataTransferBeginEndsTheDragOfAnotherContext){
+    using htmlui::DragDropSession;
+    RecordingRenderInterface recording;
+    Rml::Context* other = Rml::CreateContext("drag-other", Rml::Vector2i(200, 200), &recording);
+    ASSERT_NE(other, nullptr);
+    Rml::ElementDocument* page = other->LoadDocumentFromMemory("<rml><body><div id='far' style='display: block; width: 50px; height: 50px;'/></body></rml>");
+    ASSERT_NE(page, nullptr);
+    page->Show();
+    other->Update();
+    int ends = 0;
+    const uint64_t listener = document->getElementById("src").addEventListener("dragend", [&](UIEvent&){
+        if (++ends == 1){
+            EXPECT_TRUE(DragDropSession::begin(rml("bag"), {}, "move"));
+        }
+    });
+    EXPECT_TRUE(DragDropSession::begin(rml("src"), {}, "move"));
+    EXPECT_TRUE(DragDropSession::begin(page->GetElementById("far"), {}, "move"));
+    EXPECT_EQ(ends, 1);
+    EXPECT_TRUE(DragDropSession::stateOf(other).active);
+    EXPECT_FALSE(DragDropSession::stateOf(context()).active) << "nothing ends it any more";
+    EXPECT_FALSE(rml("bag")->IsClassSet("htmlui-drag-source"));
+    EXPECT_FALSE(rml("src")->IsClassSet("htmlui-drag-source"));
+    DragDropSession::cancel();
+    EXPECT_FALSE(DragDropSession::stateOf(other).active);
+    document->getElementById("src").removeEventListener(listener);
+    DragDropSession::contextDestroyed(other);
+    Rml::RemoveContext("drag-other");
+    Rml::ReleaseTextures(&recording);
+    Rml::ReleaseRenderManagers();
 }
 
 // The update goes on with the element after the events of a drag, and so does a view that scrolls for a script
