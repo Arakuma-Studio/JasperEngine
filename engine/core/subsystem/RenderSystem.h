@@ -3670,6 +3670,7 @@ namespace jasperengine{
 		// whether the mesh may cross-fade at all (the scene's and its settings, a built-in
 		// shader), and whether its fade pipelines are ready now
 		bool canLodFade(const MeshComponent& mesh) const;
+		void requestSubmeshLodFade(Submesh& submesh);
 		// a submesh's fade variant (MESH 'Lfd') asked for and checked against its base
 		// variant's bindings (spec S54 §6); false while not ready, or never for this submesh
 		bool prepareSubmeshLodFade(Submesh& submesh, PipelineType pipType, bool mirrored);
