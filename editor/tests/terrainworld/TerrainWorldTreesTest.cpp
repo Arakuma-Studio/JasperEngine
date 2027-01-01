@@ -30,10 +30,13 @@
 
 #include "zstd.h"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <sstream>
+#include <tuple>
 
 namespace TerrainWorldTreesTest_cpp {
 
@@ -316,6 +319,59 @@ TEST_F(TerrainWorldTreesTest, MassPlaceDistributesPerTile) {
     EXPECT_EQ(treesFolderFiles(folder), before) << "one undo takes the four files back out";
 }
 
+// A detail layer's first scatter on a World makes its density map: the tiles hold it, no image file does
+TEST_F(TerrainWorldTreesTest, TheFirstDetailScatterMakesTheWorldsMap) {
+    scene->scene->getComponent<TerrainComponent>(world).foliageLayers.resize(1);
+    const MapId density{MapKind::Density, 0};
+    ASSERT_FALSE(runtime()->store().format(density).exists);
+    FoliageOpRunner::Request request;
+    request.sceneId = scene->id;
+    request.terrain = world;
+    request.undoName = "Scatter Foliage (Grove)";
+    Op op;
+    op.type = OpType::Registered;
+    op.registeredName = "scatter_by_rules";
+    op.seed = 11;
+    op.shape.type = ShapeType::Circle;
+    op.shape.center = Vector2(20.0f, 20.0f);
+    op.shape.radius = 8.0f;
+    OpParam layer;
+    layer.kind = OpParam::Kind::Number;
+    layer.number = 0;
+    OpParam target;
+    target.kind = OpParam::Kind::Object;
+    target.fields.emplace_back("detail_layer", layer);
+    op.params.kind = OpParam::Kind::Object;
+    op.params.fields.emplace_back("target", target);
+    OpParam amount;
+    amount.kind = OpParam::Kind::Number;
+    amount.number = 1;
+    op.params.fields.emplace_back("density", amount);
+    request.ops.push_back(op);
+
+    bool finished = false;
+    FoliageOpRunner::Outcome outcome;
+    const size_t steps = history()->position();
+    FoliageOpRunner::start(project.get(), request, [&](const FoliageOpRunner::Outcome& done) {
+        outcome = done;
+        finished = true;
+    });
+    ASSERT_TRUE(host.runUntil(finished));
+    ASSERT_TRUE(outcome.error.empty()) << outcome.error;
+    EXPECT_EQ(history()->position(), steps + 1);
+    const TiledMapStore& store = runtime()->store();
+    ASSERT_TRUE(store.format(density).exists) << "the scatter was dropped: the World has no density map";
+    const auto painted = [&]() {
+        const TexelRect tile = store.tileRect(density, TileCoord(0, 0));
+        std::vector<uint8_t> texels(static_cast<size_t>(tile.area()));
+        EXPECT_TRUE(store.readBytes(density, tile, texels));
+        return std::count_if(texels.begin(), texels.end(), [](uint8_t value) { return value != 0; });
+    };
+    EXPECT_GT(painted(), 0);
+    ASSERT_TRUE(history()->undo());
+    EXPECT_EQ(painted(), 0);
+}
+
 // #1637: another program changed a tile's tree file (a pull) while the tile is in memory
 TEST_F(TerrainWorldTreesTest, AStrokeKeepsTheTreesOfAFileThatChanged) {
     ASSERT_TRUE(makeResident());
@@ -349,6 +405,125 @@ TEST_F(TerrainWorldTreesTest, AStrokeKeepsTheTreesOfAFileThatChanged) {
     ASSERT_TRUE(history->undo());
     EXPECT_EQ(treesOfFile(treesFolderFiles(folder), tile).size(), pulled.size());
     EXPECT_EQ(history->position(), position) << "a step from before the pull is still there";
+}
+
+// Every writer beside edit_terrain's ops and the map brushes, on a World whose component is off and still names
+// the images and trees of older strokes: refused with the way out, and those stay as they were
+TEST_F(TerrainWorldTreesTest, NothingWritesToAWorldThatIsOff) {
+    TerrainComponent& component = scene->scene->getComponent<TerrainComponent>(world);
+    component.foliageLayers.resize(1);
+    component.blendMaps.resize(1);
+    for (const auto& [target, format, channels] : {std::tuple{TerrainMapTarget::HeightMap, ColorFormat::RED16, 1}, std::tuple{TerrainMapTarget::BlendMap, ColorFormat::RGBA, 4},
+                                                   std::tuple{TerrainMapTarget::DensityMap, ColorFormat::RED, 1}}) {
+        giveFileMap(TerrainMapRef(target, 0), 65, format, channels, [](size_t) { return 0x40; }, world);
+    }
+    const Entity road = addRoad(-20.0f, 20.0f);
+    SplineComponent& spline = scene->scene->getComponent<SplineComponent>(road);
+    spline.terrain.terrain = world;
+    spline.terrain.paint = true;
+    spline.terrain.paintLayer = 1;
+    scene->scene->getComponent<TerrainWorldComponent>(world).enabled = false;
+    scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+    ASSERT_EQ(component.world, nullptr);
+
+    const auto number = [](double value) { OpParam param; param.kind = OpParam::Kind::Number; param.number = value; return param; };
+    const auto scatter = [&](const char* kind, OpParam value, std::string& error) {
+        OpParam target;
+        target.kind = OpParam::Kind::Object;
+        target.fields.emplace_back(kind, std::move(value));
+        Op op;
+        op.type = OpType::Registered;
+        op.registeredName = "scatter_by_rules";
+        op.shape.type = ShapeType::Circle;
+        op.shape.radius = 20.0f;
+        op.params.kind = OpParam::Kind::Object;
+        op.params.fields.emplace_back("target", std::move(target));
+        op.params.fields.emplace_back("density", number(1));
+        FoliageOpRunner::Request request;
+        request.sceneId = scene->id;
+        request.terrain = world;
+        request.undoName = "Scatter Foliage (Grove)";
+        request.ops.push_back(std::move(op));
+        bool finished = false;
+        FoliageOpRunner::start(project.get(), request, [&](const FoliageOpRunner::Outcome& done) {
+            error = done.error;
+            finished = true;
+        });
+        return host.runUntil(finished) && error.empty();
+    };
+    struct Writer {
+        const char* name;
+        std::function<bool(std::string&)> run;
+    };
+    const std::vector<Writer> writers = {
+        {"details by rules", [&](std::string& error) { return scatter("detail_layer", number(0), error); }},
+        {"trees by rules", [&](std::string& error) {
+            OpParam entry, list;
+            entry.kind = OpParam::Kind::Object;
+            entry.fields.emplace_back("prototype", number(0));
+            list.kind = OpParam::Kind::List;
+            list.items.push_back(entry);
+            return scatter("trees", list, error);
+        }},
+        {"Paint Trees", [&](std::string& error) {
+            int changed = 0;
+            return panel->scriptedStroke(scene, world, points({{10, 10}, {14, 10}}), 8.0f, false, 0, 0.5f, changed, error);
+        }},
+        {"Apply Spline", [&](std::string& error) {
+            TerrainBakeChanges changes;
+            return TerrainSplineBake::apply(project.get(), scene->id, road, changes, error);
+        }},
+        {"Live Terrain", [&](std::string& error) {
+            TerrainSplineLiveSession live;
+            const bool began = live.begin(project.get(), scene->id, road, error);
+            live.end();
+            return began;
+        }},
+        {"Remove Tree Prototype", [&](std::string& error) { return panel->removePrototype(scene, world, 0, error); }},
+    };
+    const auto state = [&]() {
+        std::vector<uint64_t> out;
+        const TerrainComponentStore images(scene->scene, world, component);
+        for (const MapId& map : {HEIGHT_MAP, BLEND_MAP, DENSITY_MAP}) out.push_back(mapHash(images, map));
+        const std::shared_ptr<TreeStore> trees = foliage()->getTreeStore(world);
+        out.push_back(trees ? trees->size() : 0);
+        out.push_back(component.treePrototypes.size());
+        out.push_back(history()->position());
+        return out;
+    };
+    const std::vector<uint64_t> before = state();
+    const std::map<std::string, std::string> tiles = treesFolderFiles(folder);
+    for (const Writer& writer : writers) {
+        SCOPED_TRACE(writer.name);
+        std::string error;
+        EXPECT_FALSE(writer.run(error)) << "passes for an edit of the World";
+        EXPECT_NE(error.find("Turn it on"), std::string::npos) << error;
+        EXPECT_EQ(state(), before);
+        EXPECT_EQ(treesFolderFiles(folder), tiles);
+    }
+}
+
+// A prototype goes with all its trees or not at all: one left in a tile would show as the next that takes the id
+TEST_F(TerrainWorldTreesTest, APrototypeStaysWhileATileCannotBeRead) {
+    int changed = 0;
+    std::string error;
+    ASSERT_TRUE(panel->scriptedStroke(scene, world, points({{-12, 16}, {-4, 16}, {4, 16}, {12, 16}}), 8.0f, false, 0, 0.5f, changed, error)) << error;
+    const std::map<std::string, std::string> painted = treesFolderFiles(folder);
+    ASSERT_TRUE(painted.count("tiles/-1_0.jetrees") && painted.count("tiles/0_0.jetrees"));
+    const size_t steps = history()->position();
+    jasperengine::test::TestTempDir::write(folder / "tiles/0_0.jetrees", "not trees");
+    const std::map<std::string, std::string> broken = treesFolderFiles(folder);
+    EXPECT_FALSE(panel->removePrototype(scene, world, 0, error));
+    EXPECT_NE(error.find("0_0.jetrees"), std::string::npos) << error;
+    EXPECT_EQ(scene->scene->getComponent<TerrainComponent>(world).treePrototypes.size(), 1u);
+    EXPECT_EQ(history()->position(), steps);
+    EXPECT_EQ(treesFolderFiles(folder), broken);
+
+    jasperengine::test::TestTempDir::write(folder / "tiles/0_0.jetrees", painted.at("tiles/0_0.jetrees"));
+    ASSERT_TRUE(panel->removePrototype(scene, world, 0, error)) << error;
+    EXPECT_TRUE(scene->scene->getComponent<TerrainComponent>(world).treePrototypes.empty());
+    EXPECT_EQ(history()->position(), steps + 1);
+    for (int x = -1; x <= 0; x++) EXPECT_EQ(treesOfFile(treesFolderFiles(folder), TileCoord(x, 0)).size(), 0u);
 }
 
 // T4 R26: a spline's bake reads the World's own lattice, height and tiles. The bed, the painted band and

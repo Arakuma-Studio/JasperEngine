@@ -66,7 +66,8 @@ private:
 
 	bool HasSmoothscrollReachedTarget() const;
 
-	void PerformScrollOnTarget(Vector2f delta_distance);
+	// (static: a listener of the scroll event may destroy the element, which resets this controller)
+	static void PerformScroll(Element* element, Vector2f delta_distance);
 
 	Mode mode = Mode::None;
 

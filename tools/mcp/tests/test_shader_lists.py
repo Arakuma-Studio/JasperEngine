@@ -16,7 +16,7 @@ from pathlib import Path
 
 from harness import REPO, Editor, over_budget
 from job_result import job_reply, wait_job
-from shader_lists import build_info, check_lists_match, exported, generated, listed
+from shader_lists import build_info, check_lists_match, exported, generated, listed, shipped_for_opengl
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_foliage import terrain_scene  # noqa: E402
@@ -112,7 +112,7 @@ async def test_stale_closed_scenes_match_an_export():
         ed.check_eq(info["shader_list_scenes_read"], 0, "the export's saves are the cache")
         names = listed(info)
         from_export, _ = await exported(ed, ed.scratch.root / "export-again")
-        ed.check_eq(sorted(from_export ^ names), [], "a second export ships the same list")
+        ed.check_eq(sorted(from_export ^ shipped_for_opengl(names)), [], "a second export ships the same list")
 
 
 async def test_overrides_and_warmup_are_in_every_list():
@@ -143,7 +143,7 @@ async def test_overrides_and_warmup_are_in_every_list():
         from_tool, _ = await generated(ed, ed.scratch.root / "generated-excluded")
         ed.check_eq(sorted(from_tool ^ listed(info)), [], "generate_shaders follows both")
         from_export, _ = await exported(ed, ed.scratch.root / "export-excluded")
-        ed.check_eq(sorted(from_export ^ listed(info)), [], "the export follows both")
+        ed.check_eq(sorted(from_export ^ shipped_for_opengl(listed(info))), [], "the export follows both")
 
 
 async def test_unchanged_project_answers_from_the_cache():

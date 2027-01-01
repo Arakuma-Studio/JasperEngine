@@ -1030,7 +1030,8 @@ TEST(ModuleUsage, TheBodyCreatingMembersAreBound) {
     for (const mcp::Json& property : extrude["properties"]) found = found || property.value("name", "") == "collision";
     EXPECT_TRUE(found);
     bool enumFound = false;
-    for (const mcp::Json& en : LuaApiData::json()["enums"]) enumFound = enumFound || en.value("name", "") == "SplineCollision";
+    const mcp::Json api = LuaApiData::json();
+    for (const mcp::Json& en : api["enums"]) enumFound = enumFound || en.value("name", "") == "SplineCollision";
     EXPECT_TRUE(enumFound);
 }
 
@@ -1103,8 +1104,9 @@ TEST(ShaderNeutralApi, TitleArtExportIncludesLocalizedShaderPlans) {
 TEST(ShaderNeutralApi, NeutralMembersGiveNoDrawingObject) {
     // what a neutral member gives a script is neutral, mixed or a value: a member typed with a
     // shader-relevant class would be an entry point to it, and its class could not be neutral
+    const mcp::Json api = LuaApiData::json();
     std::set<std::string> relevant;
-    for (const mcp::Json& cls : LuaApiData::json()["classes"]) {
+    for (const mcp::Json& cls : api["classes"]) {
         const std::string name = cls.value("name", "");
         if (!ShaderNeutralApi::isNeutralClass(name) && !ShaderNeutralApi::mixedClasses().count(name)) relevant.insert(name);
     }

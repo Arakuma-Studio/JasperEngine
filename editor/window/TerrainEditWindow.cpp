@@ -10,6 +10,7 @@
 #include "TerrainFoliagePanel.h"
 #include "foliage/TreeDataFile.h"
 #include "component/TerrainComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "component/MeshComponent.h"
 #include "component/PrefabComponent.h"
 #include "component/InstancedMeshComponent.h"
@@ -48,8 +49,10 @@
 #include "util/TerrainMapFileWriter.h"
 #include "util/TerrainMapUtils.h"
 #include "terrain/TerrainMapPersistence.h"
+#include "terrain/TerrainOpsUndo.h"
 #include "terrain/TerrainPlacement.h"
 #include "terrain/TerrainSurface.h"
+#include "terrainworld/TerrainWorldEditor.h"
 #include "util/NormalMapTilt.h"
 #include "noise/NoiseCompat.h"
 #include "util/Responsive.h"
@@ -351,6 +354,11 @@ bool editor::TerrainEditWindow::raycastTerrainStrokeSurface(const Ray& localRay,
     };
 
     auto sampleCurrentHeight = [&](float localX, float localZ, float& sampledHeight){
+        // (a World's heights are its tiles')
+        if (terrain.world){
+            sampledHeight = querySurface(terrain, localX, localZ).height;
+            return true;
+        }
         return sampleHeightPixels(currentPixels, currentWidth, currentHeight, currentChannels, currentBytesPerChannel, terrain.terrainSize, terrain.maxHeight, localX, localZ, sampledHeight);
     };
 
@@ -905,7 +913,15 @@ bool editor::TerrainEditWindow::hasValidTarget(SceneProject* sceneProject) const
            targetScene->scene->findComponent<Transform>(selectedEntity);
 }
 
+static bool isTerrainWorld(Scene* scene, Entity entity){
+    return scene->findComponent<TerrainWorldComponent>(entity) != nullptr;
+}
+
 bool editor::TerrainEditWindow::ensureDensityMap(Project* project, SceneProject* sceneProject, Entity entity, int layer){
+    if (isTerrainWorld(sceneProject->scene, entity)){
+        // its tiles hold it, and the edit that first writes it makes it
+        return true;
+    }
     const TerrainMapRef ref(TerrainMapTarget::DensityMap, layer);
     TerrainMapUtils::ensureMapSlot(sceneProject->scene->getComponent<TerrainComponent>(entity), ref);
     return TerrainMapUtils::ensureEditableMap(project, sceneProject, entity, ref, mapResolutionFor(TerrainMapTarget::DensityMap), false);
@@ -1001,8 +1017,6 @@ bool editor::TerrainEditWindow::findTerrainHit(Scene* scene, const Ray& ray, Ent
     return true;
 }
 
-// T1 R38: stamping on the main thread per event, so a large brush keeps the editor responsive
-static constexpr double STROKE_FRAME_BUDGET_SECONDS = 0.006;
 // Longest interval a single event may deposit, so hitches don't cause spikes.
 static constexpr float BRUSH_MAX_STAMP_SECONDS = 0.05f;
 // T1 R39: a test-only log of mouse strokes as the edit_terrain calls that replay them
@@ -1276,6 +1290,41 @@ void editor::TerrainEditWindow::openStrokeEdit(SceneProject* sceneProject){
     stroke.editStarted = true;
 }
 
+void editor::TerrainEditWindow::takeBackMapStroke(SceneProject* sceneProject){
+    if (TerrainComponent* terrain = sceneProject->scene->findComponent<TerrainComponent>(stroke.entity)){
+        if (stroke.session){
+            stroke.store->rebind(*terrain);
+            stroke.session->cancel();
+            // the World tiles it made, or the file it moved a map to
+            if (std::unique_ptr<terraincore::TerrainStoreUndoHook> made = stroke.store->takeUndoHook()){
+                made->undo(*stroke.store);
+            }
+        }
+        Texture* texture = TerrainMapUtils::findTexture(*terrain, stroke.ref);
+        if (texture && stroke.rebound){
+            TerrainMapUtils::applySnapshotToTexture(project, *texture, stroke.rebindSnapshot);
+            TerrainMapUtils::refresh(sceneProject, stroke.entity, stroke.ref);
+            TerrainMapUtils::refreshSharing(project, stroke.sceneId, stroke.entity, stroke.ref);
+        }
+    }
+    sceneProject->isModified = stroke.wasModified;
+}
+
+bool editor::TerrainEditWindow::showMapStroke(SceneProject* sceneProject){
+    if (!stroke.session->flush()){
+        Out::error("The Terrain brush painted nothing: %s", stroke.session->refusal().c_str());
+        takeBackMapStroke(sceneProject);
+        clearStroke();
+        return false;
+    }
+    if (!stroke.refusalTold && !stroke.session->refusal().empty()){
+        stroke.refusalTold = true;
+        Out::error("The Terrain brush %s: %s", stroke.session->landed() ? "could not paint a part of the stroke" : "painted nothing",
+                   stroke.session->refusal().c_str());
+    }
+    return true;
+}
+
 bool editor::TerrainEditWindow::strokeCancelled(){
     if (!stroke.editStarted || stroke.edit.isOpen()){
         return false;
@@ -1284,19 +1333,7 @@ bool editor::TerrainEditWindow::strokeCancelled(){
     // (T1 R27), and a first stroke on a map it had to move, to the map it found
     SceneProject* sceneProject = project->getScene(stroke.sceneId);
     if (!stroke.placement && sceneProject && sceneProject->scene->isEntityCreated(stroke.entity)){
-        if (TerrainComponent* terrain = sceneProject->scene->findComponent<TerrainComponent>(stroke.entity)){
-            if (stroke.session){
-                stroke.store->rebind(*terrain);
-                stroke.session->cancel();
-            }
-            Texture* texture = TerrainMapUtils::findTexture(*terrain, stroke.ref);
-            if (texture && stroke.rebound){
-                TerrainMapUtils::applySnapshotToTexture(project, *texture, stroke.rebindSnapshot);
-                TerrainMapUtils::refresh(sceneProject, stroke.entity, stroke.ref);
-                TerrainMapUtils::refreshSharing(project, stroke.sceneId, stroke.entity, stroke.ref);
-            }
-        }
-        sceneProject->isModified = stroke.wasModified;
+        takeBackMapStroke(sceneProject);
     }
     // a World's tree stroke changed its tiles' stores in place, with no command yet (T4 R27)
     if (stroke.treeStroke){
@@ -1341,11 +1378,11 @@ TerrainStrokeBrush editor::TerrainEditWindow::makeStrokeBrush(TerrainBrushMode m
     return brush;
 }
 
-bool editor::TerrainEditWindow::openMapStroke(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref, TerrainBrushMode mode,
-                                              const Vector3& startPoint, float pickedHeight, bool scripted){
-    Scene* scene = sceneProject->scene;
-    TerrainMapUtils::ensureMapSlot(scene->getComponent<TerrainComponent>(entity), ref);
-    Texture* texture = TerrainMapUtils::findTexture(scene->getComponent<TerrainComponent>(entity), ref);
+// The plain terrain's map as a file of its own, which the stroke edits
+bool editor::TerrainEditWindow::openMapFile(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref){
+    TerrainComponent& terrain = sceneProject->scene->getComponent<TerrainComponent>(entity);
+    TerrainMapUtils::ensureMapSlot(terrain, ref);
+    Texture* texture = TerrainMapUtils::findTexture(terrain, ref);
     if (!texture){
         return false;
     }
@@ -1362,16 +1399,45 @@ bool editor::TerrainEditWindow::openMapStroke(SceneProject* sceneProject, Entity
     if (stroke.rebound){
         TerrainMapUtils::refresh(sceneProject, entity, ref);
     }
+    return true;
+}
+
+bool editor::TerrainEditWindow::openMapStroke(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref, TerrainBrushMode mode,
+                                              const Vector3& startPoint, float pickedHeight, bool scripted, std::string& error){
+    Scene* scene = sceneProject->scene;
+    const terraincore::MapId map = TerrainMapUtils::mapOfRef(ref);
+    const bool world = isTerrainWorld(scene, entity);
+    if (world){
+        // its maps are its tiles: no image file to make or to move
+        if (!terrainWorldRuntimeOf(scene, entity, error)){
+            return false;
+        }
+    }else if (!openMapFile(sceneProject, entity, ref)){
+        error = "The terrain map the brush paints could not be opened for editing.";
+        return false;
+    }
 
     TerrainComponent& terrain = scene->getComponent<TerrainComponent>(entity);
-    stroke.store = std::make_unique<EditorTerrainStore>(project, sceneProject->id, scene, entity, terrain);
+    auto store = std::make_unique<EditorTerrainStore>(project, sceneProject->id, scene, entity, terrain);
+    if (world && !ensureTerrainWorldMap(*store, map, error)){
+        return false;
+    }
+    if (!store->format(map).exists){
+        error = "The terrain map the brush paints is not loaded, so there is nothing to paint on.";
+        return false;
+    }
+    stroke.store = std::move(store);
     stroke.store->beginStroke();
     // T3 R29: the last fill keeps the hole map through the stroke; its end takes the map away as one step
     stroke.store->setKeepsMaps(true);
-    stroke.session = std::make_unique<TerrainStrokeSession>(*stroke.store, TerrainMapUtils::mapOfRef(ref), terrain.terrainSize,
+    stroke.session = std::make_unique<TerrainStrokeSession>(*stroke.store, map, terrain.terrainSize,
                                                             makeStrokeBrush(mode, terrain, pickedHeight, scripted));
     stroke.session->setRampStart(startPoint.x, startPoint.z);
     return true;
+}
+
+bool editor::TerrainEditWindow::canPaintByRules(Scene* scene, Entity entity){
+    return isTerrainWorld(scene, entity) || !scene->getComponent<TerrainComponent>(entity).heightMap.empty();
 }
 
 // The stroke's store follows the component if adding a terrain moved the component array
@@ -1402,8 +1468,8 @@ bool editor::TerrainEditWindow::paintMapStroke(SceneProject* sceneProject, const
     if (terrainStrokeLogPath()){
         stroke.logSamples.push_back(terraincore::StrokeSample{time, localPoint.x, localPoint.z, pressure});
     }
-    stroke.session->run(STROKE_FRAME_BUDGET_SECONDS);
-    return stroke.session->flush();
+    stroke.session->run(strokeFrameBudget);
+    return showMapStroke(sceneProject);
 }
 
 bool editor::TerrainEditWindow::createMapForTarget(const TerrainMapRef& ref, int width, int height){
@@ -1461,7 +1527,8 @@ bool editor::TerrainEditWindow::convertHeightMapTo16Bit(uint32_t sceneId, Entity
         error = "The heightmap is 16-bit already.";
         return false;
     }
-    // the same heights, each 8-bit level at its 16-bit equal (v * 257), in the same file
+    // the same heights, each 8-bit level at its 16-bit equal (v * 257), in the same file when it is the
+    // terrain's own: an image it was assigned, or another terrain's map, stays as it is
     TerrainMapSnapshot after = before;
     after.colorFormat = ColorFormat::RED16;
     after.channels = 1;
@@ -1469,7 +1536,7 @@ bool editor::TerrainEditWindow::convertHeightMapTo16Bit(uint32_t sceneId, Entity
     for (size_t texel = 0; texel < static_cast<size_t>(before.width) * static_cast<size_t>(before.height); texel++){
         TerrainMapUtils::encodeHeightTexel(after.pixels.data(), texel, 2, terraincore::heightTexelAt(before.pixels.data(), texel, before.channels, 1));
     }
-    if (after.path.empty()){
+    if (!TerrainMapUtils::isOwnedEditableTexturePath(after.path, sceneId, entity, ref)){
         after.path = TerrainMapUtils::makeEditableTexturePath(project, sceneId, entity, ref);
         after.id = after.path;
     }
@@ -1572,7 +1639,14 @@ static void terrainPropertyRow(const char* label, const char* tooltip = nullptr,
 }
 
 void editor::TerrainEditWindow::drawMapSettings(const TerrainMapRef& ref, const char* label, int& resolution){
-    TerrainComponent& terrain = getTargetSceneProject()->scene->getComponent<TerrainComponent>(selectedEntity);
+    Scene* scene = getTargetSceneProject()->scene;
+    if (isTerrainWorld(scene, selectedEntity)){
+        terrainPropertyRow(label, "A Terrain World keeps this map in its tiles; the first stroke makes it.");
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("In the tiles");
+        return;
+    }
+    TerrainComponent& terrain = scene->getComponent<TerrainComponent>(selectedEntity);
     Texture* texture = TerrainMapUtils::findTexture(terrain, ref);
     const bool mapPresent = texture && !texture->empty();
     int mapWidth = 0;
@@ -2393,8 +2467,8 @@ void editor::TerrainEditWindow::show(){
     if (stroke.active && stroke.session && stroke.session->hasQueued()){
         if (SceneProject* sceneProject = project->getScene(stroke.sceneId)){
             if (strokeTerrainIsThere(sceneProject)){
-                stroke.session->run(STROKE_FRAME_BUDGET_SECONDS);
-                stroke.session->flush();
+                stroke.session->run(strokeFrameBudget);
+                showMapStroke(sceneProject);
             }
         }
     }
@@ -2550,7 +2624,7 @@ void editor::TerrainEditWindow::show(){
     if (toolCategory == TerrainToolCategory::Sculpt && beginTerrainProperties("sculpt_properties")){
         drawMapSettings(TerrainMapTarget::HeightMap, "Heightmap", heightMapResolution);
         terrainPropertyRow("Tool");
-        ImGui::BeginDisabled(terrain.heightMap.empty());
+        ImGui::BeginDisabled(!canPaintMap(sceneProject->scene, selectedEntity, TerrainMapTarget::HeightMap));
         // three rows of a kind each; a narrow panel wraps them
         responsive::Flow brushRow;
         brushRow.next(commandSize.x);
@@ -2599,9 +2673,7 @@ void editor::TerrainEditWindow::show(){
     if (toolCategory == TerrainToolCategory::Texture && beginTerrainProperties("texture_paint_properties")){
         const int blendMapIndex = selectedTextureLayer / 3;
         drawMapSettings(TerrainMapRef(TerrainMapTarget::BlendMap, blendMapIndex), "Blendmap", blendMapResolution);
-        const bool blendMapReady = blendMapIndex < static_cast<int>(terrain.blendMaps.size()) &&
-                                   !terrain.blendMaps[blendMapIndex].empty();
-        ImGui::BeginDisabled(!blendMapReady);
+        ImGui::BeginDisabled(!canPaintMap(sceneProject->scene, selectedEntity, TerrainMapRef(TerrainMapTarget::BlendMap, blendMapIndex)));
         drawTextureLayers(terrain);
         // R56: Paint Texture's alternate (C) smooths the layer's blend map by a true average
         terrainPropertyRow("Alternate", "Smooth the blend map by a true average instead of painting (C).");
@@ -2676,7 +2748,7 @@ void editor::TerrainEditWindow::show(){
             drawFoliageMesh(layer);
             drawMapSettings(TerrainMapRef(TerrainMapTarget::DensityMap, selectedFoliageLayer), "Density map", densityMapResolution);
             terrainPropertyRow("Paint");
-            ImGui::BeginDisabled(terrain.foliageLayers[selectedFoliageLayer].densityMap.empty());
+            ImGui::BeginDisabled(!canPaintMap(sceneProject->scene, selectedEntity, TerrainMapRef(TerrainMapTarget::DensityMap, selectedFoliageLayer)));
             brushButton(TerrainBrushMode::PaintDensity, ICON_FA_BRUSH, "terrain_paint_density", "Paint detail density (Ctrl erases)");
             ImGui::SameLine();
             brushButton(TerrainBrushMode::EraseDensity, ICON_FA_ERASER, "terrain_erase_density", "Erase detail density (Ctrl paints)");
@@ -2791,10 +2863,10 @@ void editor::TerrainEditWindow::show(){
     }
 
     const bool placementBrush = isPlacementBrush();
-    Texture* brushTexture = placementBrush ? nullptr : TerrainMapUtils::findTexture(terrain, getBrushMapRef());
     // the tree brush needs a prototype, not the GameObject brush's asset (T5 R46)
     const bool treeBrushReady = foliagePanel->placesTrees() && (brushMode == TerrainBrushMode::EraseObject || foliagePanel->isReady(terrain));
-    const bool brushTargetAvailable = placementBrush ? (foliagePanel->placesTrees() ? treeBrushReady : isPlacementReady()) : (brushTexture && !brushTexture->empty());
+    const bool brushTargetAvailable = placementBrush ? (foliagePanel->placesTrees() ? treeBrushReady : isPlacementReady())
+                                                     : canPaintMap(sceneProject->scene, selectedEntity, getBrushMapRef());
     if (brushActive && !brushTargetAvailable){
         brushActive = false;
         endStroke();
@@ -3074,7 +3146,15 @@ bool editor::TerrainEditWindow::isEditingScene(Scene* scene) const{
         return false;
     }
 
-    Texture* texture = TerrainMapUtils::findTexture(*terrain, getBrushMapRef());
+    return canPaintMap(scene, selectedEntity, getBrushMapRef());
+}
+
+bool editor::TerrainEditWindow::canPaintMap(Scene* scene, Entity entity, const TerrainMapRef& ref){
+    TerrainComponent& terrain = scene->getComponent<TerrainComponent>(entity);
+    if (isTerrainWorld(scene, entity)){
+        return ref.target != TerrainMapTarget::DensityMap || ref.layer < static_cast<int>(terrain.foliageLayers.size());
+    }
+    Texture* texture = TerrainMapUtils::findTexture(terrain, ref);
     return texture && !texture->empty();
 }
 
@@ -3098,7 +3178,7 @@ bool editor::TerrainEditWindow::beginStroke(Scene* scene, const Ray& ray){
     // release, altPick)
     const TerrainPick pick = pickTarget;
     if (pick != TerrainPick::None){
-        const TerrainPickValues values = pickValues(scene, entity, localPoint.x, localPoint.z);
+        const TerrainPickValues values = pickValues(project, sceneProject->id, scene, entity, localPoint.x, localPoint.z);
         switch (pick){
             case TerrainPick::Height:
                 flattenHeight = values.height;
@@ -3170,11 +3250,6 @@ bool editor::TerrainEditWindow::beginStroke(Scene* scene, const Ray& ray){
     }
 
     const TerrainMapRef ref = getBrushMapRef();
-    Texture* texture = TerrainMapUtils::findTexture(scene->getComponent<TerrainComponent>(entity), ref);
-    if (!texture){
-        return false;
-    }
-
     clearStroke();
     loadBrushMask();
     stroke.active = true;
@@ -3193,7 +3268,11 @@ bool editor::TerrainEditWindow::beginStroke(Scene* scene, const Ray& ray){
     if (std::abs(terrain.maxHeight) > std::numeric_limits<float>::epsilon()){
         pickedHeight = std::clamp(localHeight / terrain.maxHeight, 0.0f, 1.0f);
     }
-    if (!openMapStroke(sceneProject, entity, ref, stroke.effectiveMode, localPoint, pickedHeight, false)){
+    std::string error;
+    if (!openMapStroke(sceneProject, entity, ref, stroke.effectiveMode, localPoint, pickedHeight, false, error)){
+        Out::error("The Terrain brush painted nothing: %s", error.c_str());
+        // the rest of the drag finds no stroke
+        clearStroke();
         return false;
     }
     return paintMapStroke(sceneProject, localPoint);
@@ -3253,7 +3332,9 @@ void editor::TerrainEditWindow::endStroke(){
     if (stroke.session && sceneProject && sceneProject->scene->isEntityCreated(stroke.entity) && strokeTerrainIsThere(sceneProject)){
         // what the frame budget left waiting lands before the step is cut
         stroke.session->run(0.0);
-        stroke.session->flush();
+        if (!showMapStroke(sceneProject)){
+            return;
+        }
         // R39: the stroke as the edit_terrain call that replays it, one line each
         if (const char* log = terrainStrokeLogPath()){
             const std::string line = stroke.session->replayCall(stroke.logSamples);
@@ -3312,7 +3393,8 @@ void editor::TerrainEditWindow::drawHoleBrushInfo(TerrainComponent& terrain){
 
 bool editor::TerrainEditWindow::removeFilledHoleMap(SceneProject* sceneProject){
     TerrainComponent& terrain = stroke.store->component();
-    if (stroke.ref.target != TerrainMapTarget::HoleMap || terrain.holeMap.empty() || terrain.holeMapHolds > 0){
+    // (a World's holes are its tiles', whatever image is left in its component)
+    if (stroke.ref.target != TerrainMapTarget::HoleMap || terrain.world || terrain.holeMap.empty() || terrain.holeMapHolds > 0){
         return false;
     }
     const terraincore::HoleMapView view = terrainSurfaceView(terrain).holes;
@@ -3580,7 +3662,7 @@ bool editor::TerrainEditWindow::altPick(Scene* scene, const Ray& ray){
         foliagePanel->pickPrototype(sceneProject, entity, localPoint, std::max(brushSize, 1.0f));
         return true;
     }
-    const TerrainPickValues values = pickValues(scene, entity, localPoint.x, localPoint.z);
+    const TerrainPickValues values = pickValues(project, sceneProject->id, scene, entity, localPoint.x, localPoint.z);
     if (toolCategory == TerrainToolCategory::Texture){
         if (values.layer >= 0){
             selectedTextureLayer = values.layer;
@@ -3595,7 +3677,7 @@ bool editor::TerrainEditWindow::altPick(Scene* scene, const Ray& ray){
     return true;
 }
 
-editor::TerrainPickValues editor::TerrainEditWindow::pickValues(Scene* scene, Entity entity, float localX, float localZ){
+editor::TerrainPickValues editor::TerrainEditWindow::pickValues(Project* project, uint32_t sceneId, Scene* scene, Entity entity, float localX, float localZ){
     TerrainPickValues values;
     TerrainComponent& terrain = scene->getComponent<TerrainComponent>(entity);
     float height = 0.0f;
@@ -3604,7 +3686,7 @@ editor::TerrainPickValues editor::TerrainEditWindow::pickValues(Scene* scene, En
     values.height = std::abs(terrain.maxHeight) > std::numeric_limits<float>::epsilon() ? std::clamp(height / terrain.maxHeight, 0.0f, 1.0f) : 0.0f;
     values.slope = Angle::radToDefault(std::acos(std::clamp(normal.y, -1.0f, 1.0f)));
     // the strongest layer as the blend maps weigh it, the base where they leave most
-    TerrainComponentStore store(scene, entity, terrain);
+    EditorTerrainStore store(project, sceneId, scene, entity, terrain);
     float best = 0.0f, total = 0.0f;
     std::vector<float> texel(4);
     for (int l = 0; l < static_cast<int>(terrain.surfaceLayers.size()); l++){
@@ -3867,14 +3949,11 @@ bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, 
     }
 
     // The map the brush writes is created first when missing, as the window's Create button does
-    TerrainMapUtils::ensureMapSlot(terrain, ref);
-    Texture* texture = TerrainMapUtils::findTexture(terrain, ref);
-    if (!texture || texture->empty()){
+    if (!canPaintMap(scene, entity, ref)){
         const int resolution = mapResolutionFor(ref.target);
         createMapForTarget(ref, resolution, resolution);
-        texture = TerrainMapUtils::findTexture(scene->getComponent<TerrainComponent>(entity), ref);
     }
-    if (!texture || texture->empty()){
+    if (!canPaintMap(scene, entity, ref)){
         restore();
         error = "Could not create the terrain map the brush paints.";
         return false;
@@ -3897,10 +3976,10 @@ bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, 
     if (std::abs(strokeTerrain.maxHeight) > std::numeric_limits<float>::epsilon()){
         pickedHeight = std::clamp(surfaceHeight / strokeTerrain.maxHeight, 0.0f, 1.0f);
     }
-    if (!openMapStroke(sceneProject, entity, ref, brushMode, localPoints[0], pickedHeight, true)){
+    stroke.wasModified = sceneProject->isModified;
+    if (!openMapStroke(sceneProject, entity, ref, brushMode, localPoints[0], pickedHeight, true, error)){
         clearStroke();
         restore();
-        error = "Could not open the terrain map the brush paints.";
         return false;
     }
 
@@ -3912,6 +3991,16 @@ bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, 
         for (int i = 0; i < slices; i++){
             stroke.session->moveTo(point.x, point.z, seconds / static_cast<float>(slices));
         }
+    }
+
+    // all of the stroke or none of it, as edit_terrain's
+    if (!stroke.session->flush() || !stroke.session->refusal().empty() || !stroke.session->landed()){
+        error = stroke.session->refusal().empty() ? "the stroke lies wholly outside the terrain" : stroke.session->refusal();
+        error += ". Nothing was painted.";
+        takeBackMapStroke(sceneProject);
+        clearStroke();
+        restore();
+        return false;
     }
 
     endStroke();

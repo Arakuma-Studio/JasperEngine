@@ -1451,7 +1451,7 @@ namespace {
 
     // canvas units -> the Engine::system* coordinates (the engine's view, in framebuffer pixels)
     Vector2 canvasToEngine(Vector2 canvas){
-        const Rect view = Engine::getViewRect();
+        const Rect view = Engine::getDrawnViewRect();
         const double canvasW = std::max(1, Engine::getCanvasWidth());
         const double canvasH = std::max(1, Engine::getCanvasHeight());
         return Vector2(static_cast<float>(view.getX() + canvas.x / canvasW * view.getWidth()),
@@ -1459,14 +1459,14 @@ namespace {
     }
 
     Vector2 clampToView(Vector2 point){
-        const Rect view = Engine::getViewRect();
+        const Rect view = Engine::getDrawnViewRect();
         return Vector2(std::clamp(point.x, view.getX(), view.getX() + std::max(0.0f, view.getWidth())),
                        std::clamp(point.y, view.getY(), view.getY() + std::max(0.0f, view.getHeight())));
     }
 
     // a point of a space -> canvas units; error when outside the game canvas
     bool toCanvas(Space space, double x, double y, Vector2& out, std::string& error){
-        const Rect view = Engine::getViewRect();
+        const Rect view = Engine::getDrawnViewRect();
         const double canvasW = Engine::getCanvasWidth();
         const double canvasH = Engine::getCanvasHeight();
         if (view.getWidth() <= 0 || view.getHeight() <= 0 || canvasW <= 0 || canvasH <= 0) {

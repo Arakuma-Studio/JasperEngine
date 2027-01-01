@@ -95,6 +95,7 @@
 #include "mcp/tools/ParticleShared.h"
 #include "util/Color.h"
 #include "util/ProjectUtils.h"
+#include "terrainworld/TerrainWorldEditor.h"
 #include "util/TerrainDetailRules.h"
 #include "component/PointsComponent.h"
 #include "component/PolygonComponent.h"
@@ -110,6 +111,7 @@
 #include "component/SpriteAnimationComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TerrainComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "component/TextComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/Transform.h"
@@ -619,6 +621,7 @@ void sculptTerrainTool(const CallPtr& call) {
     const bool world = stringOr(args, "space", "world") != "local";
 
     UndoStep step(target.sceneId());
+    const TerrainMapFiles files = terrainMapFiles(scene, target.entity);
     Json results = Json::array();
     for (size_t s = 0; s < args["strokes"].size(); s++) {
         const Json& item = args["strokes"][s];
@@ -716,9 +719,11 @@ void sculptTerrainTool(const CallPtr& call) {
         results.push_back(result);
     }
     step.commit();
+    Json out{{"terrain", entityJson(target, target.entity)}, {"strokes", results}, {"changed", step.changed()}};
+    addOwnMaps(out, scene, target.entity, files);
     call->ok("Applied " + std::to_string(results.size()) + " brush stroke(s) to \"" + scene->getEntityName(target.entity) +
              "\" as one undo step.",
-             Json{{"terrain", entityJson(target, target.entity)}, {"strokes", results}, {"changed", step.changed()}});
+             out);
 }
 
 // set_terrain_maps: generated or assigned height/blend maps and surface layer textures, one undo step
@@ -1271,8 +1276,18 @@ void sampleTerrainTool(const CallPtr& call) {
     const Matrix4 inverseModel = transform.modelMatrix.inverse();
     const bool world = stringOr(args, "space", "world") != "local";
 
+    // {world} and issues alone say why a World is off; the rest is read from its tiles
+    const int grid = intOr(args, "grid", has(args, "points") || sampleTerrainAsksExtras(args) ? 0 : 9);
+    if (grid >= 2 || has(args, "points") || has(args, "stats") || boolOr(args, "hash", false) || boolOr(args, "foliage", false)) {
+        std::string error;
+        if (!terrainMapsAreLive(scene, target.entity, error)) {
+            call->fail(error);
+            return;
+        }
+    }
+
     Json data = {{"terrain", entityJson(target, target.entity)}, {"info", terrainInfo(target.project, scene, target.entity)}};
-    if (!terrain.heightMap.hasData()) {
+    if (!terrain.heightMap.hasData() && !scene->findComponent<TerrainWorldComponent>(target.entity)) {
         data["warning"] = "The height map has no pixel data loaded (none yet, or still loading): heights read as 0.";
     }
     if (has(args, "points")) {
@@ -1286,6 +1301,7 @@ void sampleTerrainTool(const CallPtr& call) {
             data["note"] = "Over " + std::to_string(MAX_MATERIAL_POINTS) + " points each says only hole: ask for collision_gap, "
                            "nav_excluded, layers_painted, layers_drawn and fetches at fewer points.";
         }
+        size_t unknown = 0;
         for (const Json& p : args["points"]) {
             Vector3 local;
             if (!terrainPoint(p, world, inverseModel, transform.worldPosition.y, local)) {
@@ -1293,14 +1309,17 @@ void sampleTerrainTool(const CallPtr& call) {
                 return;
             }
             Json sample = terrainSample(scene, target.entity, local);
-            addTerrainPointMaterial(scene, target.entity, local.x, local.z, fullMaterial, sample);
+            if (!addTerrainPointMaterial(scene, target.entity, local.x, local.z, fullMaterial, sample)) unknown++;
             addTerrainWorldPointState(scene, target.entity, local.x, local.z, sample);
             samples.push_back(std::move(sample));
+        }
+        if (unknown > 0) {
+            data["note"] = std::to_string(unknown) + " point(s) have null for what only a loaded tile tells. Where their state is overview, call "
+                           "again with world {wait_for: {x, z, radius}} first; where it is absent, the Terrain World has no tile.";
         }
         data["samples"] = samples;
     }
     if (!sampleTerrainExtras(call, target.project, target.scene, target.entity, world, data)) return;
-    const int grid = intOr(args, "grid", has(args, "points") || sampleTerrainAsksExtras(args) ? 0 : 9);
     if (grid >= 2) {
         const int n = std::min(grid, 65);
         const float half = terrain.terrainSize * 0.5f;
@@ -1322,7 +1341,7 @@ void sampleTerrainTool(const CallPtr& call) {
         data["grid"] = {{"size", n}, {"rows_from", "local -z to +z"}, {"columns_from", "local -x to +x"},
                         {"world_heights", rows}, {"min", lo}, {"max", hi}, {"mean", sum / static_cast<float>(n * n)}};
     }
-    if (args.value("foliage", false)) {
+    if (boolOr(args, "foliage", false)) {
         // T5 R55: over T1's region (world or local, as the call's space)
         std::optional<FoliageRegionXZ> region;
         if (has(args, "region")) {

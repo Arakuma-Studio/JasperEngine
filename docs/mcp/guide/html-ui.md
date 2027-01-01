@@ -2015,8 +2015,8 @@ clicks only its own. Hover-only affordances do not exist on touch: show them by 
 after a finger, true after the mouse, also on a touch device with a mouse attached). A finger
 that starts on a scrollable box pans it once it moves past Project Settings > Input > Drag
 Threshold (`input.drag_threshold`; 0: 3 dp), where `touch-action` allows (then it gets `pointercancel` and loses `:active`); on-screen
-controls and game surfaces use `touch-action: none`. Linux desktops have no multi-touch: the
-Game view's Simulate Touch with an Alt-pinned finger and `send_input` cover testing.
+controls and game surfaces use `touch-action: none`. In the
+editor, the Game view's Simulate Touch with an Alt-pinned finger and `send_input` cover testing.
 
 **Drag scrolling (uGUI ScrollRect).** Engine properties on the scroll container (browsers
 ignore them); the defaults keep the touch pan and inertia above:
@@ -2118,7 +2118,8 @@ Enter on a field with `enterkeyhint` does the same (as Chrome on Android with a 
 keyboard); without one, it submits as before. Moving between fields keeps the keyboard open and
 changes it; the field's value stays the truth: text it rejects (`maxlength`, a number filter, a
 script setting `value`) is sent back to the Android and iOS keyboards. `inspect_ui` reports the
-focused field's keyboard as `focus`; the Game view shows it in a chip during Play. Composition shows inside the field on Windows, macOS, iOS, Android and
+focused field's keyboard as `focus`; the Game view shows it in a chip during Play. Where the keyboard would cover the field, Project
+Settings > UI > Keyboard Avoidance moves the image (jasper://docs/safe-area). Composition shows inside the field on Windows, macOS, iOS, Android and
 Web; on Linux the input method draws it, and in the editor's Game view composed text arrives
 committed. Ctrl/Cmd + C/X/V/A copy, cut, paste and select all. `System.setClipboardText` /
 `System.getClipboardText` reach the system clipboard (asynchronous on Web).

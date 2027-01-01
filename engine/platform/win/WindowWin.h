@@ -26,6 +26,8 @@ namespace jasperengine {
 
     // UTF-8 to UTF-16 for the wide Win32 entry points; invalid bytes become U+FFFD
     std::wstring winUtf8ToWide(const std::string& text);
+    // UTF-16 from them (clipboard, IME) to UTF-8; unpaired surrogates become U+FFFD
+    std::string winWideToUtf8(const wchar_t* text, int length);
 
     struct WindowWinConfig {
         std::string title = "JasperEngine";

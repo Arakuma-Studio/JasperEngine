@@ -18,8 +18,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <filesystem>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -37,6 +39,37 @@ namespace {
         std::atomic<bool> installed{true};
         std::atomic<int> runs{0};
         fs::path program;
+
+        // while held, no analysis ends: it waits for its shaders' sources, which every one asks for (also
+        // one whose numbers are known)
+        void hold(bool on) {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                held = on;
+            }
+            changed.notify_all();
+        }
+        void waitWhileHeld() {
+            std::unique_lock<std::mutex> lock(mutex);
+            changed.wait(lock, [this]() { return !held; });
+        }
+
+    private:
+        std::mutex mutex;
+        std::condition_variable changed;
+        bool held = false;
+    };
+
+    // The frame that starts an analysis also takes its result when it is there already: held until the test
+    // has looked at the one under way, and let go however the scope ends
+    struct HeldAnalysis {
+        explicit HeldAnalysis(ListTool& tool): tool(tool) { tool.hold(true); }
+        ~HeldAnalysis() { tool.hold(false); }
+        HeldAnalysis(const HeldAnalysis&) = delete;
+        HeldAnalysis& operator=(const HeldAnalysis&) = delete;
+
+    private:
+        ListTool& tool;
     };
 
     class ListProvider : public ShaderCostProvider {
@@ -82,7 +115,8 @@ namespace {
             dir.write("game/shaders/Rock.frag", "void main() {}\n");
             project.setSkipProjectLock(true);
             ASSERT_TRUE(project.loadProject(dir.path() / "game", false));
-            service = std::make_unique<ShaderCostService>(std::make_unique<ListProvider>(tool), [](ShaderKey key, Project*, const SpirvLoopReader&) {
+            service = std::make_unique<ShaderCostService>(std::make_unique<ListProvider>(tool), [this](ShaderKey key, Project*, const SpirvLoopReader&) {
+                tool.waitWhileHeld();
                 ShaderData data;
                 for (ShaderStageType type : {ShaderStageType::VERTEX, ShaderStageType::FRAGMENT}) {
                     ShaderStage stage;
@@ -140,9 +174,12 @@ TEST_F(ShaderCostListTest, OneAnalysisHoweverManyFrames) {
 
     // a fork's file was saved: the lines stay until the new ones are there
     revision++;
-    list->update(&project, query, revision);
-    EXPECT_TRUE(list->running());
-    EXPECT_EQ(list->state(), ShaderCostList::State::Ready);
+    {
+        const HeldAnalysis held(tool);
+        list->update(&project, query, revision);
+        EXPECT_TRUE(list->running());
+        EXPECT_EQ(list->state(), ShaderCostList::State::Ready);
+    }
     EXPECT_EQ(settled(), ShaderCostList::State::Ready);
 }
 
@@ -153,8 +190,11 @@ TEST_F(ShaderCostListTest, AnotherTierIsAskedAgain) {
     DeviceSettings settings = project.settings().getDeviceSettings();
     settings.forcedTier[static_cast<size_t>(DevicePlatformGroup::Mobile)] = DeviceTier::High;
     project.settings().setDeviceSettings(settings);
-    list->update(&project, query, revision);
-    EXPECT_TRUE(list->running());
+    {
+        const HeldAnalysis held(tool);
+        list->update(&project, query, revision);
+        EXPECT_TRUE(list->running());
+    }
     EXPECT_EQ(settled(), ShaderCostList::State::Ready);
     EXPECT_EQ(tool.runs, runs) << "mesh:Uv1 is the same shader on every tier";
 }

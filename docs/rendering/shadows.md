@@ -95,7 +95,14 @@ the web default to Low and Medium: PCSS costs there only when a project picks Ul
 the atlas PCSS reads) live only in the mesh variants with the `Shq` bit (`USE_SHADOWS_HQ`); Low and
 Medium variants carry the grid filters alone, so mobile and web shaders stay small. When the
 effective tier crosses into or out of High, every lit mesh switches variant (each keeps drawing
-its old one until the new one is built). Scenes of Quality Auto, and scenes whose scripts set
+its old one until the new one is built). Phones, tablets and the web draw the Low tier with
+variants of its own, the `Lim` bit (`USE_SHADOWS_LOW`): the same picture as the general variant's,
+without the code the tier never runs (the receiver plane, blended cascades, the 5×5 grid), whose
+registers a mobile GPU runs out of; a desktop draws Low with the general variants. An export builds
+the `Lim` and the general variants for a platform only where it can reach the Low tier and one above
+it: the platform's tier, the scenes' and scripts' Quality, and the Device Tiers' Shadow Quality cap
+decide. By default an Android or iOS build has the `Lim` ones alone, a web build both, a desktop
+build the general ones. Scenes of Quality Auto, and scenes whose scripts set
 `shadowQuality`, ship both; an export then cooks the `Shq` variants only for the shader backends of
 platforms whose tier is High or above (GLES3 ships to Android and the web, Vulkan to Android,
 Linux and Windows, OpenGL to the desktops, Metal and Direct3D to theirs). A build where a scene's
@@ -189,7 +196,11 @@ Scene view > display settings > Rendering > **Shadow debug** (MCP `shadows_debug
 only, never saved): Cascades (tinted per cascade, the blend band hatched), Shadow Factor (the
 main light's lit fraction as grey), Texel Density (a checker of its shadow texels), Cache (green
 skipped, yellow restored, red redrawn this frame), Atlas (the atlases and static caches over the
-view's corner). The views replace the built-in Lit's shading; library shaders draw normally.
+view's corner). The views replace the built-in Lit's shading; library shaders draw normally. Their
+code, and that of the baked lighting Draw Modes, is in a variant (`SHADING_VIEWS`) the editor builds
+only while one is on, in the Scene view or in a recording's Game view: objects draw shaded until
+theirs is ready, transparent ones sorted. No export has it, and `Scene::setShadowDebugView` in an
+exported game does nothing, as before.
 
 ## Shader interface
 
@@ -231,7 +242,8 @@ Depths are window depths in [0, 1], nearer the light smaller; the comparison sam
 lit fraction. Declare only what you read (an unread block or texture breaks the bind slots on
 GL): `SHADOW_DATA_POINT` adds the point light block and atlas, `SHADOW_DATA_RAW` the raw-depth
 view (`u_shadowAtlasRaw`; only where it fits in 16 samplers and 16 fragment textures, `SHADOW_RAW_VIEW_OFF` leaves it out), and `SHADOW_SAMPLING_HQ` the Vogel and PCSS filters
-(`includes/lights.glsl` defines it in `Shq` variants; without it a soft light takes the 5×5 grid). The array sizes come from the defines the engine gives
+(`includes/lights.glsl` defines it in `Shq` variants; without it a soft light takes the 5×5 grid),
+or `SHADOW_SAMPLING_LOW` the Low tier's code alone (`Lim` variants), right only while the tier is Low. The array sizes come from the defines the engine gives
 mesh shaders (`MAX_SHADOW_ATLAS_SLOTS`, `MAX_SHADOWCASCADES`, `MAX_POINT_SHADOW_ATLAS_SLOTS`,
 `MAX_POINT_SHADOW_LIGHTS`, `SHADOW_CUBE_FACES`); a pass of another shader type defines them too.
 

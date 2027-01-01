@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "TerrainMapUtils.h"
+#include "Engine.h"
 #include "component/TerrainComponent.h"
 #include "util/FileUtils.h"
 #include "texture/TextureImportSettings.h"
@@ -18,6 +19,7 @@
 #include "command/CommandHandle.h"
 #include "command/type/TerrainMapDeltaCmd.h"
 #include "pool/TexturePool.h"
+#include "stb_image.h"
 
 #include <algorithm>
 #include <array>
@@ -449,6 +451,36 @@ static bool readSourceImage(Project* project, const std::string& path, TextureDa
     }
     return editor::TerrainMapUtils::loadTextureDataFromPath(project, path, data, true) &&
            (data.getColorFormat() == ColorFormat::RED || data.getColorFormat() == ColorFormat::RED16 || data.getColorFormat() == ColorFormat::RGBA);
+}
+
+bool editor::TerrainMapUtils::readAssignedImage(Project* project, Texture& texture, bool readable, TextureData& data){
+    const std::string path = texture.getPath(0);
+    if (!project || path.empty() || isEditableTexturePath(path)){
+        return false;
+    }
+    if (readable){
+        int width = 0, height = 0;
+        if (!assignedImageSize(project, texture, width, height) ||
+            (width == texture.getData().getWidth() && height == texture.getData().getHeight())){
+            return false;
+        }
+    }
+    return readSourceImage(project, path, data);
+}
+
+bool editor::TerrainMapUtils::assignedImageSize(Project* project, const Texture& texture, int& width, int& height){
+    const std::string path = texture.getPath(0);
+    int channels = 0;
+    return project && !path.empty() && !isEditableTexturePath(path) &&
+           stbi_info(FileUtils::pathToUtf8(project->resolveAssetPath(path)).c_str(), &width, &height, &channels);
+}
+
+bool editor::TerrainMapUtils::loadNow(Texture& texture){
+    const bool wasAsync = Engine::isAsyncLoading();
+    Engine::setAsyncLoading(false);
+    const bool loaded = hasLoadedData(texture);
+    Engine::setAsyncLoading(wasAsync);
+    return loaded;
 }
 
 void editor::TerrainMapUtils::setOwnedTextureData(Texture& texture, const std::string& id, int width, int height, ColorFormat format, int channels, const std::vector<unsigned char>& pixels){

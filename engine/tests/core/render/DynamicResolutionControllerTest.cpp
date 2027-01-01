@@ -10,6 +10,7 @@
 // law's (PeriodLaw*) are ours.
 
 #include "render/DynamicResolutionController.h"
+#include "render/RenderScale.h"
 
 #include "support/AllocationCounter.h"
 
@@ -332,7 +333,7 @@ TEST(DynamicResolutionController, ConfigureSanitizesHostileValues)
     c.configure(cfg);
     const auto& out = c.getConfig();
     EXPECT_TRUE(std::isfinite(out.targetMs) && out.targetMs > 0.0f);
-    EXPECT_GE(out.minScale, 0.5f);
+    EXPECT_FLOAT_EQ(out.minScale, MIN_RENDER_SCALE);
     EXPECT_LE(out.maxScale, 1.0f);
     EXPECT_GE(out.maxScale, out.minScale);
     EXPECT_GT(out.quantizeStep, 0.0f);

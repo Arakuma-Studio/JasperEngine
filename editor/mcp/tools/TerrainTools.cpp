@@ -244,58 +244,10 @@ terraincore::OpJsonHooks editorHooks(Project* project, HeightImport& lastImport)
     return hooks;
 }
 
-// R69: past this many expected texels a call is a job (DC14)
-constexpr int64_t JOB_TEXELS = 4 * 1024 * 1024;
-
 // (scene, terrain) of the jobs running now: a second call on one of them fails
 std::set<std::pair<uint32_t, Entity>>& runningTerrainJobs() {
     static std::set<std::pair<uint32_t, Entity>> running;
     return running;
-}
-
-// The height map texels each op's shape box covers, summed: what the ops' kernels will visit
-int64_t expectedTexels(TerrainComponent& terrain, const std::vector<Op>& ops) {
-    if (!terrain.heightMap.hasData() || terrain.terrainSize <= 0.0f) return 0;
-    const double texels = static_cast<double>(terrain.heightMap.getData().getWidth()) * terrain.heightMap.getData().getHeight();
-    const float half = terrain.terrainSize * 0.5f;
-    double total = 0.0;
-    for (const Op& op : ops) {
-        const terraincore::Shape& shape = op.shape;
-        float minX = -half, minZ = -half, maxX = half, maxZ = half;
-        switch (shape.type) {
-            case terraincore::ShapeType::Circle:
-                minX = shape.center.x - shape.radius; maxX = shape.center.x + shape.radius;
-                minZ = shape.center.y - shape.radius; maxZ = shape.center.y + shape.radius;
-                break;
-            case terraincore::ShapeType::Rect:
-                minX = shape.min.x; maxX = shape.max.x; minZ = shape.min.y; maxZ = shape.max.y;
-                break;
-            case terraincore::ShapeType::Mask:
-                minX = shape.center.x - shape.size.x * 0.5f; maxX = shape.center.x + shape.size.x * 0.5f;
-                minZ = shape.center.y - shape.size.y * 0.5f; maxZ = shape.center.y + shape.size.y * 0.5f;
-                break;
-            case terraincore::ShapeType::Polyline:
-            case terraincore::ShapeType::Stroke:
-                if (!shape.points.empty()) {
-                    minX = maxX = shape.points[0].x;
-                    minZ = maxZ = shape.points[0].y;
-                    for (const Vector2& p : shape.points) {
-                        minX = std::min(minX, p.x); maxX = std::max(maxX, p.x);
-                        minZ = std::min(minZ, p.y); maxZ = std::max(maxZ, p.y);
-                    }
-                    minX -= shape.radius; maxX += shape.radius; minZ -= shape.radius; maxZ += shape.radius;
-                }
-                break;
-            case terraincore::ShapeType::All:
-                break;
-        }
-        const double w = std::max(0.0f, std::min(maxX, half) - std::max(minX, -half));
-        const double d = std::max(0.0f, std::min(maxZ, half) - std::max(minZ, -half));
-        // iterative kernels visit the box once per pass
-        const int passes = std::max(1, std::max(op.iterations, 1));
-        total += texels * (w * d) / (static_cast<double>(terrain.terrainSize) * terrain.terrainSize) * passes;
-    }
-    return static_cast<int64_t>(total);
 }
 
 void addImportDetection(Json& out, const std::vector<Op>& ops, const HeightImport& imported);
@@ -336,6 +288,7 @@ void startTerrainJob(const CallPtr& call, const TerrainCallTarget& target, const
             CommandHistory* history = scene ? CommandHandle::get(sceneId) : nullptr;
             const size_t start = history ? history->mark() : 0;
             std::string error;
+            const TerrainMapFiles files = scene ? terrainMapFiles(scene->scene, entity) : TerrainMapFiles();
             if (!history || !commitTerrainOpsWithUndo(project, scene, entity, *snapshot, *result, "Edit Terrain", error)) {
                 while (history && history->position() > start && history->canUndo() && history->undo()) {}
                 job->fail(error.empty() ? "The scene closed while the job ran: nothing was applied." : error);
@@ -348,6 +301,7 @@ void startTerrainJob(const CallPtr& call, const TerrainCallTarget& target, const
             out["dry_run"] = false;
             out["undo_name"] = "Edit Terrain (" + name + ")";
             out["next"] = nextFor(*result);
+            addOwnMaps(out, scene->scene, entity, files);
             int64_t texels = 0;
             for (const terraincore::MapChangeReport& change : result->changed) texels += change.texels;
             job->succeed("Edited the terrain: " + std::to_string(texels) + " texel(s) changed in " + std::to_string(result->changed.size()) + " map(s).", out);
@@ -420,7 +374,7 @@ void editObjectsFromOps(const CallPtr& call, const TerrainCallTarget& target, st
     if (trees) {
         FoliageSystem* foliage = scene->getSystem<FoliageSystem>().get();
         store = foliage ? foliage->getTreeStore(entity) : nullptr;
-        if (terrain.world) {
+        if (scene->findComponent<TerrainWorldComponent>(entity)) {
             worldTrees = std::make_unique<TerrainWorldTreeEdit>(project, sceneProject->id, entity);
             if (!worldTrees->runtime()) {
                 call->fail(worldTrees->error());
@@ -620,6 +574,42 @@ double percentile(std::vector<float>& values, double share) {
 
 } // namespace terrain_tools
 
+TerrainMapFiles terrainMapFiles(Scene* scene, Entity entity) {
+    using namespace terrain_tools;
+    TerrainMapFiles files;
+    TerrainComponent* terrain = scene ? scene->findComponent<TerrainComponent>(entity) : nullptr;
+    if (!terrain || terrain->world) return files;
+    std::vector<MapId> maps = {MapId{MapKind::Height, 0}, MapId{MapKind::Hole, 0}};
+    for (size_t i = 0; i < terrain->blendMaps.size(); i++) maps.push_back(MapId{MapKind::Blend, static_cast<int>(i)});
+    for (size_t i = 0; i < terrain->foliageLayers.size(); i++) maps.push_back(MapId{MapKind::Density, static_cast<int>(i)});
+    for (const MapId& map : maps) {
+        const Texture* texture = terrainMapTexture(*terrain, map);
+        if (texture && !texture->getPath(0).empty()) files.emplace_back(terraincore::mapIdName(map), texture->getPath(0));
+    }
+    return files;
+}
+
+void addOwnMaps(Json& data, Scene* scene, Entity entity, const TerrainMapFiles& before) {
+    Json moved = Json::array();
+    std::string names;
+    for (const auto& [map, file] : terrainMapFiles(scene, entity)) {
+        for (const auto& [name, was] : before) {
+            if (name != map || was == file) continue;
+            moved.push_back({{"map", map}, {"file", file}, {"was", was}});
+            names += (names.empty() ? "" : ", ") + map + " in " + file + " (was " + was + ")";
+        }
+    }
+    if (moved.empty()) return;
+    data["own_maps"] = std::move(moved);
+    const std::string note = "The terrain has its own copy now: " + names + ". The files it had are unchanged.";
+    Json& next = data["next"];
+    if (next.is_array()) {
+        next.insert(next.begin(), note);
+    } else {
+        next = next.is_string() ? note + " " + next.get<std::string>() : note;
+    }
+}
+
 bool sampleTerrainAsksExtras(const Json& args) {
     using terrain_tools::hasKey;
     return hasKey(args, "stats") || hasKey(args, "issues") || hasKey(args, "hash") || hasKey(args, "region") || hasKey(args, "world");
@@ -627,17 +617,17 @@ bool sampleTerrainAsksExtras(const Json& args) {
 
 bool sampleTerrainExtras(const CallPtr& call, Project* project, SceneProject* sceneProject, Entity entity, bool world, Json& data) {
     using namespace terrain_tools;
-    (void)project;
     const Json& args = call->args();
     Scene* scene = sceneProject->scene;
     TerrainComponent& terrain = scene->getComponent<TerrainComponent>(entity);
     const TerrainWorldPlacement transform = terrainWorldPlacement(scene, entity);
-    TerrainComponentStore store(scene, entity, terrain);
+    EditorTerrainStore store(project, sceneProject->id, scene, entity, terrain);
     const MapId heightMap{MapKind::Height, 0};
 
     if (hasKey(args, "issues") && args["issues"].get<bool>()) {
         Json issues = Json::array();
-        for (const TerrainIssue& issue : TerrainIssues::check(terrain, TerrainMapFileWriter::get().failedCount())) {
+        const bool isTerrainWorld = scene->findComponent<TerrainWorldComponent>(entity) != nullptr;
+        for (const TerrainIssue& issue : TerrainIssues::check(terrain, TerrainMapFileWriter::get().failedCount(), isTerrainWorld)) {
             Json item = {{"code", issue.code}, {"severity", TerrainIssues::severityName(issue.severity)}, {"message", issue.message}};
             if (!issue.fixLabel.empty()) item["fix"] = issue.fixLabel;
             issues.push_back(item);
@@ -857,6 +847,10 @@ void editTerrainTool(const CallPtr& call) {
             call->fail("create: the terrain already has a height map; leave create out to edit it.");
             return;
         }
+        if (scene->findComponent<TerrainWorldComponent>(target.entity)) {
+            call->fail("create: this is a Terrain World, whose heights are its tiles; leave create out to edit it.");
+            return;
+        }
         if (dryRun) {
             call->fail("create: a dry run cannot make a terrain; call without dry_run, then undo if needed.");
             return;
@@ -955,7 +949,7 @@ void editTerrainTool(const CallPtr& call) {
         return;
     }
     // R69, DC14: past this many texels the work runs as a job on a copy of the maps
-    if (!dryRun && !hasKey(args, "create") && expectedTexels(scene->getComponent<TerrainComponent>(target.entity), ops) > JOB_TEXELS) {
+    if (!dryRun && !hasKey(args, "create") && terrainOpsNeedJob(target.scene, target.entity, ops)) {
         startTerrainJob(call, target, ops, options, space, imported);
         return;
     }
@@ -983,6 +977,7 @@ void editTerrainTool(const CallPtr& call) {
 
     terraincore::TerrainOpResult reported;
     std::string error;
+    const TerrainMapFiles files = terrainMapFiles(scene, target.entity);
     if (!applyTerrainOpsWithUndo(target.project, target.scene, target.entity, ops, options, preview, "Edit Terrain", reported, error)) {
         rollback();
         call->fail(error);
@@ -996,6 +991,7 @@ void editTerrainTool(const CallPtr& call) {
     out["dry_run"] = false;
     out["undo_name"] = undoName;
     out["next"] = nextFor(reported);
+    addOwnMaps(out, scene, target.entity, files);
     if (hasKey(args, "hash") && args["hash"].get<bool>()) {
         Json hashes = Json::object();
         TerrainComponentStore written(scene, target.entity, scene->getComponent<TerrainComponent>(target.entity));
@@ -1018,7 +1014,7 @@ void exportTerrainHeightmapTool(const CallPtr& call) {
         call->fail("path is required: where under the project to write, such as \"assets/heights.r16\".");
         return;
     }
-    if (terrain.world) {
+    if (target.scene->scene->findComponent<TerrainWorldComponent>(target.entity)) {
         call->fail("This is a Terrain World: its heights are its tiles' files, and this tool writes the one height map of a Terrain. Nothing was written.");
         return;
     }
@@ -1032,7 +1028,7 @@ void exportTerrainHeightmapTool(const CallPtr& call) {
     options.flipVertically = hasKey(args, "flip_vertically") && args["flip_vertically"].get<bool>();
     options.range = hasKey(args, "range") && args["range"] == "auto" ? HeightRange::Auto : HeightRange::Full;
 
-    TerrainComponentStore store(target.scene->scene, target.entity, terrain);
+    EditorTerrainStore store(target.project, target.scene->id, target.scene->scene, target.entity, terrain);
     const MapId heightMap{MapKind::Height, 0};
     const terraincore::MapFormat format = store.format(heightMap);
     if (!format.exists) {

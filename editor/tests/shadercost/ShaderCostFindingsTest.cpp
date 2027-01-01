@@ -177,6 +177,8 @@ TEST(ShaderCostFindings, Next) {
     EXPECT_EQ(own.rfind("In assets/shaders/Rock.frag, one change at a time: Take fewer texture samples", 0), 0u) << own;
     EXPECT_NE(own.find("analyze_shader with shader \"shaders/Rock\""), std::string::npos) << own;
     EXPECT_NE(costNext({"shaders/Rock", "assets/shaders/Rock.frag", "", &dear, "s0123456789ab"}).find("compare_to \"s0123456789ab\""), std::string::npos);
+    const std::string older = costNext({"shaders/Rock", "assets/shaders/Rock.frag", "", &dear, "", CostFinding{"older", "It is an older copy.", "Add the line."}});
+    EXPECT_NE(older.find("one change at a time: Add the line. Then"), std::string::npos) << "before what its cost says: " << older;
     const std::string engine = costNext({"mesh:Ult", "", "{\"entity\":3}", &dear});
     EXPECT_NE(engine.find("fork_shader {\"entity\":3} and change the copy"), std::string::npos) << engine;
     const std::string pass = costNext({"bloom", "", "", &dear});

@@ -5,11 +5,14 @@
 // seven SubSystems' schedule, serial/parallel equivalence, timings, the wave trace, the
 // per-system overhead and the debug access check.
 
+#include "Engine.h"
 #include "Scene.h"
 #include "EcsTestUtil.h"
+#include "GpuEnvironment.h"
 #include "jobs/JobSystem.h"
 #include "object/Camera.h"
 #include "object/ui/Image.h"
+#include "pool/ShaderPool.h"
 #include "support/AllocationCounter.h"
 
 #include <gtest/gtest.h>
@@ -29,6 +32,7 @@ namespace ecs_SchedulerTest_cpp {
 
 using namespace jasperengine;
 using jasperengine::test::disableSubSystems;
+using jasperengine::test::GpuEnvironment;
 using jasperengine::test::subSystemNames;
 
 namespace {
@@ -467,6 +471,12 @@ TEST(SchedulerTest, IdleSystemsAllocateNothing){
             counted++;
         }
         EXPECT_EQ(counted, 2 * subSystemNames().size());
+    }
+    // Where an earlier test made a GPU device, the Image's shader is being created, and only drawn frames end that:
+    // left so, Engine::areScenesLoaded is false for every later test that draws none
+    if (GpuEnvironment::isReady()){
+        EXPECT_TRUE(GpuEnvironment::runFrames([](){ return ShaderPool::getPendingShaderCount() == 0; }))
+            << "the Image's ui shader: " << Engine::describeNotLoaded();
     }
 }
 

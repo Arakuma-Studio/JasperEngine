@@ -119,6 +119,8 @@ namespace jasperengine::editor{
         // the samples' clock (T1 R33, R35: only holding still deposits by time)
         bool started = false;
         std::chrono::steady_clock::time_point startTime;
+        // a refusal goes to the Console once a stroke
+        bool refusalTold = false;
         // T1 R39: the drag's samples, kept when JASPER_TERRAIN_STROKE_LOG names a log
         std::vector<terraincore::StrokeSample> logSamples;
         // Placement strokes write entities instead of a map, so none of the map state applies
@@ -217,6 +219,8 @@ namespace jasperengine::editor{
         uint32_t placementSeed = 0;
 
         ActiveStroke stroke;
+        // T1 R38: seconds of stamping on the main thread per event, so a large brush keeps the editor responsive
+        double strokeFrameBudget = 0.006;
 
         // T1 R61: Import Raw... and Export Raw...
         struct ImportRawDialog{
@@ -304,9 +308,13 @@ namespace jasperengine::editor{
         bool isPlacementReady() const;
         bool findTerrainHit(Scene* scene, const Ray& ray, Entity& entity, Vector3& localPoint, Vector3& worldPoint, float& localHeight, const ActiveStroke* activeStroke = nullptr) const;
         TerrainStrokeBrush makeStrokeBrush(TerrainBrushMode mode, const TerrainComponent& terrain, float pickedHeight, bool scripted) const;
-        // Sets the stroke's session up on the map, moved to a file of the terrain's own first if it must be
+        // Whether a stroke has a map to paint. A Terrain World always does: its first stroke makes the map
+        static bool canPaintMap(Scene* scene, Entity entity, const TerrainMapRef& ref);
+        // Sets the stroke's session up on the map, moved to a file of the terrain's own first if it must be;
+        // false with error
         bool openMapStroke(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref, TerrainBrushMode mode,
-                           const Vector3& startPoint, float pickedHeight, bool scripted);
+                           const Vector3& startPoint, float pickedHeight, bool scripted, std::string& error);
+        bool openMapFile(SceneProject* sceneProject, Entity entity, const TerrainMapRef& ref);
         bool strokeTerrainIsThere(SceneProject* sceneProject);
         bool paintMapStroke(SceneProject* sceneProject, const Vector3& localPoint);
         bool placeAlongStroke(SceneProject* sceneProject, Entity entity, const Vector3& localPoint);
@@ -324,6 +332,11 @@ namespace jasperengine::editor{
         bool applyPlacement(SceneProject* sceneProject, Entity entity, const Vector3& localPoint);
         bool applyObjectErase(SceneProject* sceneProject, Entity entity, const Vector3& localPoint);
         void clearStroke();
+        // Everything the open map stroke wrote or made goes back; the stroke must be cleared after it
+        void takeBackMapStroke(SceneProject* sceneProject);
+        // The stroke so far on the terrain, what the store refused told once. False when the terrain took only a
+        // part of it: the whole stroke went back and is over.
+        bool showMapStroke(SceneProject* sceneProject);
         // The stroke's undo step opens with it (mouse strokes); false once Esc cancelled it,
         // the map then put back as it was
         void openStrokeEdit(SceneProject* sceneProject);
@@ -370,6 +383,8 @@ namespace jasperengine::editor{
         bool isOpen() const;
 
         bool isEditingScene(Scene* scene) const;
+        // For a test that has stamps wait for a later event, as a slow brush does
+        void setStrokeFrameBudget(double seconds) { strokeFrameBudget = seconds; }
         bool beginStroke(Scene* scene, const Ray& ray);
         bool paintStroke(Scene* scene, const Ray& ray);
         void endStroke();
@@ -399,8 +414,14 @@ namespace jasperengine::editor{
         // the terrain's maps stay as they are. false with error
         static bool previewPaintByRules(Project* project, SceneProject* sceneProject, Entity entity, const terraincore::Op& op, int newMapResolution,
                                         std::string& error);
+        // Whether the terrain has heights for Paint by Rules' Apply: a height map, or a World's tiles
+        static bool canPaintByRules(Scene* scene, Entity entity);
+        // Apply: the op on the terrain's maps as one undo step; false with the maps as they were. message: what
+        // was painted, or why nothing was
+        static bool applyPaintByRules(Project* project, SceneProject* sceneProject, Entity entity, const terraincore::Op& op, int newMapResolution,
+                                      std::string& message);
         // T1 R63: the eyedroppers' values at a terrain-local point
-        static TerrainPickValues pickValues(Scene* scene, Entity entity, float localX, float localZ);
+        static TerrainPickValues pickValues(Project* project, uint32_t sceneId, Scene* scene, Entity entity, float localX, float localZ);
         // T1 R55: the decal's opacity this long after the pointer last moved: whole for 0.5 s, then gone over 0.25 s
         static float decalOpacity(double secondsSinceMoved);
 

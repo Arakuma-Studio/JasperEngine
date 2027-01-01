@@ -6,6 +6,7 @@
 
 #include "SubSystem.h"
 #include "vfx/VfxSwitch.h"
+#include <algorithm>
 #include <functional>
 #include <optional>
 #include "render/RenderCost.h"
@@ -76,6 +77,10 @@
 
 namespace jasperengine::pixelart{
     class PaletteQuantizer;
+}
+
+namespace jasperengine::terraincore{
+	class DetailArrayLoad;
 }
 
 namespace jasperengine{
@@ -524,6 +529,7 @@ namespace jasperengine{
 		int lightCapacity = 8;          // per-object lights tier (RenderSystem::getLightCapacity)
 		bool shadows = false;           // a light casts shadows
 		bool shadowsHQ = false;         // the shadow tier filters with the High filters ('Shq' variants)
+		bool shadowsLow = false;        // the shadow tier is Low ('Lim' variants; never with shadowsHQ)
 		bool ibl = false;               // the skybox's environment maps are ready
 		bool reflectionProbes = false;
 		bool fog = false;
@@ -2062,6 +2068,8 @@ namespace jasperengine{
 		bool shadowHardOnly = false;
 		// the mesh variants receiving shadows have the High filters (MeshShaderEnvironment::shadowsHQ)
 		bool shadowHQVariants = false;
+		// ... or the Low tier's lookup alone (MeshShaderEnvironment::shadowsLow)
+		bool shadowLowVariants = false;
 		// the requested tier was capped by the shaders this build cooked (warned once)
 		bool shadowTierCapWarned = false;
 		// the shadow cache's copy and clear program (and the atlas debug view's)
@@ -2317,7 +2325,8 @@ namespace jasperengine{
 		bool loadedBakedDepthTiles = false;
 		// R39: the BAKED lights with a depth tile whose slot draws only casters that are not
 		// contributors, and the bounds of those casters (the last update's)
-		std::unordered_set<Entity> bakedSlotLights;
+		std::vector<Entity> bakedSlotLights;
+		std::vector<Entity> nextBakedSlotLights;	// the storage planShadowSlots fills and swaps in
 		std::vector<AABB> nonContributorCasters;
 		// R31: the engine's own load of the scene's .lightbake (a player's; the editor hands its own
 		// over first): the path it tried, the load in flight, what it loaded
@@ -3063,7 +3072,7 @@ namespace jasperengine{
 		uint64_t getReflectionProbeCaptureFaces() const { return reflectionProbeCaptureFaces; }
 		bool isReflectionProbeReady(Entity probe) const;
 		// R39: whether the light's slot draws only the casters that are not contributors
-		bool isBakedShadowSlot(Entity light) const { return bakedSlotLights.count(light) > 0; }
+		bool isBakedShadowSlot(Entity light) const { return std::find(bakedSlotLights.begin(), bakedSlotLights.end(), light) != bakedSlotLights.end(); }
 		// R55: the submeshes whose variant was built without the baked lighting (past the bind
 		// limits), with their material's name, for the variant_without_baked_lighting finding
 		struct BakedLightingFallback {
@@ -3168,6 +3177,7 @@ namespace jasperengine{
 		// what it decides by, for the platform and the device tier in effect now
 		ShadowTier resolveShadowTier() const;
 		bool usesHighShadowFilters(ShadowTier tier) const;
+		bool usesLowShadowVariants(ShadowTier tier) const;
 		const ShadowTierSettings& shadowTierSettings() const;
 		// the slots of the shadow-casting lights (importance, sticky, packed) and their atlases
 		void planShadowSlots(int numLights);
@@ -3383,6 +3393,8 @@ namespace jasperengine{
 			int maxSize = MAX_TERRAIN_DETAIL_SIZE;
 			GpuTextureFormat format = GpuTextureFormat::RGBA8;
 			uint64_t bytes = 0;
+			// while a job makes it: no texture yet, and nothing of it draws
+			std::shared_ptr<terraincore::DetailArrayLoad> load;
 		};
 		std::unordered_map<Entity, TerrainDetailArray> terrainDetailArrays;
 
@@ -3426,8 +3438,18 @@ namespace jasperengine{
 		void updateTerrainMacroNormal(Entity entity, TerrainComponent& terrain, const MeshComponent& mesh);
 		void destroyTerrainMacroNormal(Entity entity);
 
-		TerrainDetailArray* getTerrainDetailArray(Entity entity, TerrainComponent& terrain);
+		// false while a job makes the array of the terrain's current layers; then the array, NULL for a
+		// terrain that has none. Frames later only for a first load (Texture::BudgetedUploads): a terrain
+		// on screen, and an explicit load(), wait for it in the call
+		bool prepareTerrainDetailArray(Entity entity, const TerrainComponent& terrain, TerrainDetailArray*& array);
 		void destroyTerrainDetailArray(Entity entity);
+		// #1365: a scene's first terrain waits for its array or its uploads. What is not on screen yet waits with it, so that
+		// no object shows longer without its ground than when one frame read it all. Each frame anew, by what the terrain
+		// waits for then: one that cannot load (no height map, a full pool) holds nothing
+		bool groundPending = false;
+		bool groundWaited = false;      // the scene's first terrains are there, or an object is without them
+		std::vector<Entity> firstTerrains; // (this frame's; they load before the other objects)
+		void findFirstTerrains();
 		void applyTerrainLayersUniform(ObjectRender& render, int slot, Entity entity, TerrainComponent& terrain, ShaderData& shaderData);
 		// T3 D1 (RenderSystemTerrain.cpp)
 		void applyTerrainMacroVertexUniform(ObjectRender& render, int slot, const TerrainComponent& terrain);
@@ -3451,9 +3473,11 @@ namespace jasperengine{
 			std::array<int, 16> surfaceSlice;
 			bool failed = false;
 			bool sharesTerrain = false;
+			std::shared_ptr<terraincore::DetailArrayLoad> load;
 		};
 		std::unordered_map<Entity, VoxelDetailArray> voxelDetailArrays;
-		VoxelDetailArray* getVoxelDetailArray(Entity owner, TextureRender*& bound);
+		// false while a job makes it; `bound` stays NULL for a volume that has none
+		bool prepareVoxelDetailArray(Entity owner, TextureRender*& bound);
 		void destroyVoxelDetailArrays();
 		bool loadVoxelTextures(Entity owner, ObjectRender& render, ShaderData& shaderData);
 		void applyVoxelLayersUniform(ObjectRender& render, int slot, Entity owner, const Vector3& eye);
@@ -3574,8 +3598,10 @@ namespace jasperengine{
 		// asks for it
 		bool isOutlineShaderReady(Entity entity, unsigned int submesh) const;
 		void releaseOutlineRender(OutlineRender& outline);
-		// the renders of a mesh's submeshes (its mesh destroyed or reloaded)
+		// the renders of a mesh's submeshes (its mesh destroyed)
 		void releaseOutlineRenders(Entity entity);
+		// its mesh loads again: they keep their shaders, or the next draw would wait for one to be built anew
+		void unloadOutlineRenders(Entity entity);
 		void releaseAllOutlineRenders();
 		// the swapchain has no stencil (a WebGL canvas or an EGL config without one) and an
 		// Outline is drawn: the main camera draws offscreen (updateSwapchainRedirect, F-PB2)
@@ -3670,6 +3696,7 @@ namespace jasperengine{
 		// whether the mesh may cross-fade at all (the scene's and its settings, a built-in
 		// shader), and whether its fade pipelines are ready now
 		bool canLodFade(const MeshComponent& mesh) const;
+		void requestSubmeshLodFade(Submesh& submesh);
 		// a submesh's fade variant (MESH 'Lfd') asked for and checked against its base
 		// variant's bindings (spec S54 §6); false while not ready, or never for this submesh
 		bool prepareSubmeshLodFade(Submesh& submesh, PipelineType pipType, bool mirrored);
@@ -3700,8 +3727,8 @@ namespace jasperengine{
 		static bool readSubmeshLodSource(MeshComponent& mesh, unsigned int submeshIndex, MeshLodSource& source);
 	private:
 		void releaseSubmeshLodFade(Submesh& submesh);
-		// a Draw Mode's view variant of a drawn submesh (the Vertex Color mode's MESH 'Vcv', V1 R102,
-		// D8; the material channel modes' 'Mcv', scene-rendering-controls R29), on its properties and
+		// a Draw Mode's view variant of a drawn submesh (the Vertex Color mode's V1 R102,
+		// D8; the material channel modes', scene-rendering-controls R29), on its properties and
 		// shader, made while the mode draws it and checked against its base variant's bindings; null
 		// while it is not ready, or when it cannot be made (the submesh then draws shaded)
 		struct ViewVariant{
@@ -3730,6 +3757,12 @@ namespace jasperengine{
 		// (getVertexColorViewProperties, getMaterialChannelViewProperties); modeName for its warnings
 		ShaderRender* prepareViewVariant(Entity entity, unsigned int submeshIndex, Submesh& submesh, uint64_t viewProperties, const char* modeName);
 		void releaseViewVariants();
+		// the pass draws a shadow debug view of the Scene view (Scene::getShadowDebugView)
+		bool showsShadowDebugView() const;
+		// ... or a baked lighting Draw Mode: what the variant with SHADING_VIEWS draws
+		bool showsShadingView() const;
+		// the submesh's shader has code for it or for the baked Draw Modes (ShaderPool::getShadingViewProperties)
+		static bool hasShadingView(const Submesh& submesh, bool shadowView, bool bakedMode);
 		bool hasMaterialChannelHook(uint16_t customShaderId);
 		LodView shadowLodView(const LightComponent& light, int lightIndex, int cameraIndex, int slot) const;
 		// projective atlas slots the shadow pass of the camera being drawn fills, into shadowSlots
@@ -3796,6 +3829,9 @@ namespace jasperengine{
 		// scene in draw(), the view's own in a secondary view
 		Framebuffer* targetFramebuffer() const;
 		Rect targetViewRect() const;
+		// a colour pass's viewport as gl_FragCoord sees it: in the window it is drawn higher while
+		// Keyboard Avoidance moves the image (SystemRender::setWindowShift)
+		static Rect windowViewport(const Rect& viewport, bool window);
 		bool isBaseLayer() const;
 		// shadow cameras of the pass being drawn, or of shadows
 		const LightCamera& lightCamera(int lightIndex, const LightComponent& light, int cameraIndex) const;
@@ -4711,7 +4747,8 @@ namespace jasperengine{
 		// the Mixed light whose coverage alone the Baked Shadow Mask Draw Mode shows (S105 R69;
 		// NULL_ENTITY: every light's)
 		void setBakedViewLight(Entity light){ bakedViewLight = light; }
-		// a mesh drawn in the Vertex Color or a material channel Draw Mode waits for its view variant
+		// a mesh drawn in the Vertex Color, a material channel or a baked lighting Draw Mode, or in a
+		// shadow debug view, waits for its view variant
 		// (drawn shaded meanwhile)
 		bool isViewVariantPending() const;
 		// the Validate Albedo Draw Mode's range, in sRGB luminance (0-1): below min red, above max blue
@@ -4801,7 +4838,7 @@ namespace jasperengine{
 		CavityStatus getCavityStatus() const { return cavityStatus; }
 		bool isDynamicResolutionRunning() const { return dynamicResolutionRunning; }
 		const DynamicResolutionController& getDynamicResolution() const { return dynamicResolution; }
-		// pins the applied scale (0.5..1) while the uber pass runs; 0 or below releases it
+		// pins the applied scale (0.1..1) while the uber pass runs; 0 or below releases it
 		void setDynamicResolutionOverride(float scale);
 		float getDynamicResolutionOverride() const { return dynamicResolutionOverride; }
 		// GPU milliseconds the controller takes as each frame's measurement (tests); 0 releases
@@ -5419,6 +5456,9 @@ namespace jasperengine{
 		unsigned int getViewMeshLod(uint32_t viewId, Entity entity) const;
 		// frees what a view created
 		void releaseView(uint32_t viewId);
+		// frees the shadow maps of a view's own (64 MB for a sun at the default size), for a view that is
+		// not drawn for now. Its next draw makes and fills them first, so no frame of it misses a shadow
+		void releaseViewShadows(uint32_t viewId);
 		// the detail levels an editor view drew in its last frame (its Stats overlay)
 		LodFrameStats getViewLodStats(uint32_t viewId) const;
 #endif

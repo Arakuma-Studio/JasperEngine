@@ -56,6 +56,7 @@ void LoadingWindow::drawProjectOverlay(const std::string& status) {
         TextureData data;
         data.loadTextureFromMemory(jasperengine_logo_png, jasperengine_logo_png_len);
         logo.setData("editor:loading:logo", data);
+        logo.setReleaseDataAfterLoad(true);
         logo.load();
         logoLoaded = true;
     }

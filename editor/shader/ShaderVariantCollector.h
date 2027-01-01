@@ -116,6 +116,23 @@ namespace jasperengine::editor {
         // point or spot light, and the scene then draws the general variant (a build missing the
         // 'Dlo' one falls back to it, ShaderPool::getFallbackProperties; the reverse cannot)
         static void addDirectionalOnlyTwins(std::set<ShaderKey>& keys);
+        // Each general shadowed Lit variant with its Low tier's ('Lim'), which a phone's or a web build
+        // draws while the shadow tier is Low, and the other way round (Play recorded with a phone
+        // simulated). For a build's whole list, never a scene's saved keys: the export then leaves out,
+        // per backend, the one no platform of the build can draw with (Exporter::leavesOutShadowVariant)
+        static void addShadowTierTwins(std::set<ShaderKey>& keys);
+        // Takes excluded variants out of a build's list, each with its other shadow tier's
+        static void removeExcluded(std::set<ShaderKey>& keys, const std::set<ShaderKey>& exclusions);
+        // The shadow tiers (a bit per ShadowTier) a game can reach on a platform (Engine::Platform), from
+        // the qualities its scenes and scripts ask for (a bit per ShadowQuality): Auto and Hard Only take
+        // the platform's, and each Device Tier and thermal step of its group caps them
+        static uint32_t reachableShadowTiers(int platform, uint32_t qualities);
+        // Each mesh variant also without what a lower tier leaves out, for the variants known only as
+        // this computer drew them (Play's recorded ones, an open scene's loaded ones): a phone draws
+        // the same object without the High shadow filters ('Shq'), with its lights per object and no
+        // contact shadows ('Til' under Light Mode Automatic, 'Cts'), or without SSAO ('Sao'). A
+        // scene's content is collected under every tier
+        static void addLowerTierTwins(std::set<ShaderKey>& keys);
 
         static void collectScene(Scene* scene, const ShaderVariantContent& sceneContent,
                                  const std::vector<ShaderVariantContent>& prefabContents,

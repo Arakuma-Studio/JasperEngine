@@ -508,13 +508,19 @@ void editor::ProjectShaders::collectBuildShaderKeys(std::set<ShaderKey>& keys, s
             drawn.insert(ShaderPool::normalizeKey(key));
         }
     }
+    std::set<ShaderKey> given = keys;
+    ShaderVariantCollector::addDirectionalOnlyTwins(given);
+    ShaderVariantCollector::addShadowTierTwins(given);
+    std::set<ShaderKey> drawnAlone;
+    std::set_difference(drawn.begin(), drawn.end(), given.begin(), given.end(), std::inserter(drawnAlone, drawnAlone.end()));
     if (onlyDrawn) {
-        std::set<ShaderKey> given = keys;
-        ShaderVariantCollector::addDirectionalOnlyTwins(given);
-        std::set_difference(drawn.begin(), drawn.end(), given.begin(), given.end(), std::inserter(*onlyDrawn, onlyDrawn->end()));
+        onlyDrawn->insert(drawnAlone.begin(), drawnAlone.end());
         dropDeadForkKeys(*onlyDrawn);
     }
+    // what the content does not give is known as this computer drew it alone
+    ShaderVariantCollector::addLowerTierTwins(drawnAlone);
     keys.insert(drawn.begin(), drawn.end());
+    keys.insert(drawnAlone.begin(), drawnAlone.end());
     dropDeadForkKeys(keys, deadForks);
 }
 
@@ -533,6 +539,7 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
     }
     std::set<ShaderKey> given = keys;
     ShaderVariantCollector::addDirectionalOnlyTwins(given);
+    ShaderVariantCollector::addShadowTierTwins(given);
     // the shader warm-up list's variants (spec S32 R11): what Play used ships, even when no scene
     // records it (a material a script swaps in). Whatever Include in Builds says: Stop puts there
     // what it once wrote into the scene files (S98 REQ-27); the setting governs the replay at start
@@ -543,23 +550,25 @@ std::set<ShaderKey> editor::ProjectShaders::finishBuildShaderKeys(const std::set
             std::vector<ShaderKey> warmup;
             // one that does not read is warned about where the export writes it
             if (ShaderWarmup::readShaderKeys(text, warmup)) {
+                std::set<ShaderKey> played;
                 for (ShaderKey key : warmup) {
                     const ShaderKey normalized = ShaderPool::normalizeKey(key);
-                    keys.insert(normalized);
-                    if (onlyPlayed && !given.count(normalized)) onlyPlayed->insert(normalized);
+                    if (!given.count(normalized)) played.insert(normalized);
                 }
+                if (onlyPlayed) onlyPlayed->insert(played.begin(), played.end());
+                ShaderVariantCollector::addLowerTierTwins(played);
+                keys.insert(played.begin(), played.end());
             }
         }
     }
     // (a scene saved while its lights were all directional holds the 'Dlo' variants alone)
     ShaderVariantCollector::addDirectionalOnlyTwins(keys);
+    ShaderVariantCollector::addShadowTierTwins(keys);
     // a deleted fork's variants the additions or the warm-up list still name
     dropDeadForkKeys(keys, deadForks);
     if (onlyPlayed) dropDeadForkKeys(*onlyPlayed);
-    for (ShaderKey key : exclusions) {
-        keys.erase(ShaderPool::normalizeKey(key));
-        if (onlyPlayed) onlyPlayed->erase(ShaderPool::normalizeKey(key));
-    }
+    ShaderVariantCollector::removeExcluded(keys, exclusions);
+    if (onlyPlayed) ShaderVariantCollector::removeExcluded(*onlyPlayed, exclusions);
     return keys;
 }
 
@@ -619,6 +628,7 @@ void editor::ProjectShaders::addPlayShaderKeysToWarmup(const std::map<uint32_t, 
                 normalized.insert(ShaderPool::normalizeKey(key));
             }
             ShaderVariantCollector::addDirectionalOnlyTwins(normalized);
+            ShaderVariantCollector::addShadowTierTwins(normalized);
             for (ShaderKey key : normalized) {
                 candidates.erase(key);
             }

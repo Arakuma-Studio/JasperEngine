@@ -19,6 +19,7 @@
 #include "export/AssetStripping.h"
 #include "export/ExportFiles.h"
 
+#include <array>
 #include <filesystem>
 #include <map>
 #include <optional>
@@ -32,6 +33,7 @@
 #include "jobs/JobSystem.h"
 #include "io/ScopedFileLock.h"
 #include "project/ProjectSettingsTypes.h"
+#include "render/shadow/ShadowTiers.h"
 
 #include <memory>
 
@@ -61,6 +63,7 @@ namespace jasperengine::editor {
     // an export's Sprite Atlas build and whether it remaps its members (Exporter.cpp; the header
     // names no sprite:: type, so the editor's sources keep a free `sprite` name)
     struct ExportSpriteAtlas;
+    struct TerrainLayerArrays;
 
     namespace fs = std::filesystem;
 
@@ -479,6 +482,8 @@ namespace jasperengine::editor {
         // a scene or a script of the build asks for High shadows itself (resolveShaderKeys): the High
         // filters' variants are cooked for every backend, and game.json says so
         bool highShadowsAsked = false;
+        // the shadow tiers the game can reach on each platform (a bit per ShadowTier; 0: not known)
+        std::array<uint32_t, ShadowTiers::PLATFORM_COUNT> shadowTiersReached{};
         // content-bundles: what this cook ships when bundles are made (a bundle export, the files of
         // a bundle a player build embeds, the bundles a player build ships): every stage honours it
         // (strippingPlan, shippedScenes, the cooked prefabs, the String Tables, the
@@ -524,6 +529,9 @@ namespace jasperengine::editor {
         // assets-relative: the volumes some component ships with runtimeGeneration on (T6 R78)
         std::set<std::string> voxelKeptGenerators;
         std::map<std::string, std::shared_ptr<const voxel::BaseSource>> voxelTerrainBases;
+        // the layers of the project's terrains (T3 R16), taken while every scene is loaded: cookTextures()
+        // runs after the closed ones unload. Null: Compress Terrain Layers is off
+        std::shared_ptr<TerrainLayerArrays> terrainLayers;
         // assets-relative: the .lightbake files shipped scenes reference (S105 R86), taken while they are
         // loaded; what copyAssets() shipped without some lights' data, and each cooked file's source
         std::map<std::string, cook::LightBakeShipment> lightBakePlan;
@@ -705,6 +713,8 @@ namespace jasperengine::editor {
         void warn(const std::string& code, const std::string& message);
         // for the build's report and the Console; a build script that stops on warnings does not stop on it
         void note(const std::string& message);
+        // the terrains that Compress Terrain Layers leaves as they are, and why ("Hills in scene Main: ...")
+        void noteUncompressedTerrains(const std::vector<std::string>& terrains);
         // ExportResult::toolsFailed, beside setError; false, for a step to return
         bool toolsFailed();
         // the shader variants a game can ask for and the build does not carry: excluded in Build Settings,
@@ -739,6 +749,9 @@ namespace jasperengine::editor {
         void waitForDrawnScenes();
         void resolveShaderKeys();
         std::vector<int> terrainExportPlatforms() const;
+        // Whether a shadowed Lit variant is one no platform of the build can draw with on a backend: the
+        // Low tier's ('Lim'), or the general one. listed: the build's list has a variant
+        bool leavesOutShadowVariant(uint64_t properties, ShaderBackend backend, const std::function<bool(uint64_t)>& listed) const;
         bool filteredShaderWarmup(std::string& list);
 
         fs::path getExportProjectRoot() const;
@@ -871,6 +884,10 @@ namespace jasperengine::editor {
         // one line per scene, W-UI-SCREEN-SHAPES where the target's
         // players will meet it and a note elsewhere. Main thread, the scenes loaded
         void warnScreenShapes();
+        // W-KEYBOARD-COVERS-FIELDS: an Android or iOS game whose project never chose Keyboard Avoidance, when a
+        // phone's keyboard covers a text field of its scenes (screenshapes::fieldUnderKeyboard). Main thread, the
+        // scenes loaded
+        void warnKeyboardCoversFields();
         // its first step: returns once `waiting` (reloads waiting for their model cook) is 0, or on cancel
         void waitForModelCooks(const std::function<int()>& waiting);
         bool waitForAssetIdentities();

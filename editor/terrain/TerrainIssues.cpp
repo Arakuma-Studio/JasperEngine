@@ -31,7 +31,7 @@ const char* editor::TerrainIssues::severityName(TerrainIssueSeverity severity){
     return "info";
 }
 
-std::vector<editor::TerrainIssue> editor::TerrainIssues::check(TerrainComponent& terrain, size_t failedWrites){
+std::vector<editor::TerrainIssue> editor::TerrainIssues::check(TerrainComponent& terrain, size_t failedWrites, bool isTerrainWorld){
     std::vector<TerrainIssue> issues;
     using S = TerrainIssueSeverity;
 
@@ -50,6 +50,7 @@ std::vector<editor::TerrainIssue> editor::TerrainIssues::check(TerrainComponent&
     if (terrain.macroMode != TerrainMacroMode::OFF && terrain.surfaceLayers.empty()){
         add(issues, "macro_without_layers", S::Warning, "Macro Variation applies once the terrain has a layer: set_terrain_maps layers adds one.");
     }
+    if (isTerrainWorld) return issues;
     if (terrain.heightMap.empty()){
         add(issues, "no_height_map", S::Error, "The terrain has no height map.", TerrainIssueFix::CreateTerrain, "Create Terrain...");
         return issues;

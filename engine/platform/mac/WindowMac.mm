@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "WindowMac.h"
+#include "MacPointer.h"
 
 #import <Cocoa/Cocoa.h>
 
@@ -45,13 +46,6 @@ namespace {
             cursor = [[NSCursor alloc] initWithImage:image hotSpot:NSZeroPoint];
         }
         return cursor;
-    }
-
-    // Cocoa screen points have their origin at the bottom left of the primary
-    // screen; the Quartz warping calls want the top left.
-    CGPoint cocoaPointToQuartz(NSPoint point) {
-        NSScreen* primary = NSScreen.screens.firstObject;
-        return CGPointMake(point.x, NSMaxY(primary.frame) - point.y);
     }
 
 }
@@ -315,7 +309,7 @@ void WindowMac::setMouseMode(MouseMode mode) {
     switch (mode) {
         case MouseMode::NORMAL:
         case MouseMode::CONFINED:
-            // macOS has no cursor confinement, so CONFINED behaves as NORMAL
+            // CONFINED: MacInputRouter puts a pointer that left the view back
             setCursorCaptured(false, false);
             setCursorHidden(false);
             break;
@@ -392,12 +386,5 @@ bool WindowMac::isCursorCaptured() {
 }
 
 void WindowMac::confinePointerToWindow() {
-    if (!gWindow || !gContentView) return;
-    const NSRect screenRect = [gWindow convertRectToScreen:gContentView.bounds];
-    const NSPoint point = NSEvent.mouseLocation;
-    const NSPoint clamped = NSMakePoint(
-        std::clamp(point.x, NSMinX(screenRect), NSMaxX(screenRect) - 1.0),
-        std::clamp(point.y, NSMinY(screenRect), NSMaxY(screenRect) - 1.0));
-    if (!NSEqualPoints(point, clamped))
-        CGWarpMouseCursorPosition(cocoaPointToQuartz(clamped));
+    if (gContentView) confinePointerToView(gContentView);
 }

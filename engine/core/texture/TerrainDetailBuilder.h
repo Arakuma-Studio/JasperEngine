@@ -10,11 +10,13 @@
 
 #include "Export.h"
 #include "component/TerrainComponent.h"
+#include "jobs/Task.h"
 #include "terrain/TerrainLayers.h"
 #include "texture/TextureFormat.h"
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -61,6 +63,9 @@ namespace jasperengine::terraincore {
     struct DetailBuildOptions {
         bool mipmapped = true;
         int maxSize = MAX_TERRAIN_DETAIL_SIZE;
+        // what the device samples, for the cooked slices. The render thread reads it
+        // (SystemRender::getTextureFormatSupport): a job has no right to the device's features
+        TextureFormatSupport formats;
     };
 
     // The array's raw form: RGBA8. A PBR layer's colour slice keeps its RGB and their mips as a colour's
@@ -69,10 +74,27 @@ namespace jasperengine::terraincore {
     JASPERENGINE_API bool buildDetailPixels(const TerrainComponent& terrain, const DetailPlan& plan, const DetailBuildOptions& options, DetailPixels& out);
     JASPERENGINE_API bool buildDetailPixels(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan, const DetailBuildOptions& options, DetailPixels& out);
 
-    // One slice's top level, RGBA8, as the exporter hands it to an encoder: the same rule per kind.
-    // false when the slice has no source at all
-    JASPERENGINE_API bool buildDetailSliceTop(const TerrainComponent& terrain, const DetailPlan& plan, int slice, int maxSize, std::vector<uint8_t>& rgba, int& width, int& height);
-    JASPERENGINE_API bool buildDetailSliceTop(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan, int slice, int maxSize, std::vector<uint8_t>& rgba, int& width, int& height);
+    // The slices' top levels, RGBA8, as the exporter hands them to an encoder: the same rule per kind. It
+    // holds one read of the layers' files, so the slices of an array do not each read them all again
+    class JASPERENGINE_API DetailSliceBuilder {
+    public:
+        // reads every file the plan names, on any thread; the layers stay the caller's
+        DetailSliceBuilder(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan);
+        ~DetailSliceBuilder();
+        DetailSliceBuilder(const DetailSliceBuilder&) = delete;
+        DetailSliceBuilder& operator=(const DetailSliceBuilder&) = delete;
+
+        // The size the array takes, the largest of its files: 0 when none could be read
+        int width() const;
+        int height() const;
+        // Every slice from now on at this size: the files are resized once
+        void setSize(int width, int height);
+        void buildTop(int slice, std::vector<uint8_t>& rgba) const;
+
+    private:
+        struct State;
+        std::unique_ptr<State> state;
+    };
 
     // What kind a slice is, which decides its mips and its cook: colour, normal or packed surface
     enum class DetailSliceKind : int { COLOR, NORMAL, SURFACE };
@@ -90,7 +112,34 @@ namespace jasperengine::terraincore {
     // R16: the player's cooked array: every slice in the active family's index, loaded and concatenated,
     // skipping the top levels past maxSize. False when any slice is not cooked: the raw path builds it.
     // A device that lacks the format decodes every slice on the CPU, ending at RGBA8.
-    JASPERENGINE_API bool loadCookedDetailArray(const DetailPlan& plan, int maxSize, DetailPixels& out);
+    JASPERENGINE_API bool loadCookedDetailArray(const DetailPlan& plan, const DetailBuildOptions& options, DetailPixels& out);
+
+    // The cooked array, or else the raw one; false when no source could be read
+    JASPERENGINE_API bool makeDetailArray(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan, const DetailBuildOptions& options,
+                                          DetailPixels& out);
+
+    // makeDetailArray on a Background job: reading and decoding its files takes seconds on a
+    // phone. The job holds what it reads, so it may outlive this; one that has not begun never runs then
+    class JASPERENGINE_API DetailArrayLoad {
+    public:
+        // submits the job
+        DetailArrayLoad(std::span<const TerrainSurfaceLayer> layers, const DetailPlan& plan, const DetailBuildOptions& options);
+        ~DetailArrayLoad();
+        DetailArrayLoad(const DetailArrayLoad&) = delete;
+        DetailArrayLoad& operator=(const DetailArrayLoad&) = delete;
+
+        bool isReady() const { return task.isReady(); }
+        // makes it on this thread when the job has not begun
+        void wait() const { task.wait(); }
+        // the pixels, once, when ready; false when no source could be read
+        bool take(DetailPixels& out);
+
+    private:
+        struct Work;
+        std::shared_ptr<Work> work;
+        jobs::TaskRef task;
+        uint64_t progressId = 0;
+    };
 
     // The key a cooked slice goes by in je-cooked/<family>/index.json: the slice key, in a namespace of its
     // own, which shared maps dedupe by

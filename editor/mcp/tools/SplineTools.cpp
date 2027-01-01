@@ -7,6 +7,7 @@
 // to Terrain). Edits go through the commands the editor uses (SplineEditCmd, the bake's
 // TerrainMapDeltaCmd), each call one undo step.
 #include "McpTools.h"
+#include "TerrainToolsSupport.h"
 #include "component/MeshComponent.h"
 #include "component/Transform.h"
 
@@ -459,11 +460,7 @@ bool setComponentValues(Project* project, SceneProject* sp, Entity entity, Compo
         }
         node[it.key()] = McpValues::jsonToYaml(it.value());
     }
-    auto clip = std::make_shared<ComponentClip>();
-    clip->type = type;
-    clip->entity = entity;
-    clip->sceneId = sp->id;
-    clip->value = node;
+    auto clip = EntityClipboard::valuesClip(project, sp->id, entity, type, node);
     step.add(new ComponentValuesCmd(project, sp->id, {entity}, type, clip));
     return true;
 }
@@ -508,6 +505,8 @@ void buildSplineTool(const CallPtr& call) {
             splineNode["type"] = own["type"] ? own["type"] : YAML::Node(reflect::enumToken(reflect::enums::kSplineType, static_cast<int>(current.spline.type())));
         }
         Json splineValues = McpValues::yamlToJson(splineNode);
+        // which terrain is the spline's own too, the one setting no preset knows
+        if (current.terrain.terrain != NULL_ENTITY) splineValues["terrain"]["terrain"] = current.terrain.terrain;
         if (!setComponentValues(project, sp, entity, ComponentType::SplineComponent, splineValues, step, error)) { failCall(error); return; }
         if (setup.hasExtrude) {
             if (!ensureComponent(project, sp, entity, ComponentType::MeshComponent, step) ||
@@ -520,11 +519,8 @@ void buildSplineTool(const CallPtr& call) {
             mesh.submeshes[0].material = setup.material;
             mesh.castShadows = setup.castShadows;
             mesh.receiveShadows = setup.receiveShadows;
-            auto clip = std::make_shared<ComponentClip>();
-            clip->type = ComponentType::MeshComponent;
-            clip->entity = entity;
-            clip->sceneId = sp->id;
-            clip->value = Stream::encodeMeshComponent(mesh, false, true, false);
+            auto clip = EntityClipboard::valuesClip(project, sp->id, entity, ComponentType::MeshComponent,
+                                                    Stream::encodeMeshComponent(mesh, false, true, false));
             step.add(new ComponentValuesCmd(project, sp->id, {entity}, ComponentType::MeshComponent, clip));
             if (!setComponentValues(project, sp, entity, ComponentType::SplineExtrudeComponent,
                                     McpValues::yamlToJson(componentYaml(ComponentType::SplineExtrudeComponent, &setup.extrude)), step, error)) {
@@ -563,6 +559,17 @@ void buildSplineTool(const CallPtr& call) {
         Json values = McpValues::yamlToJson(componentYaml(ComponentType::SplineComponent, &scene->getComponent<SplineComponent>(entity)));
         Json terrain = values.contains("terrain") && values["terrain"].is_object() ? values["terrain"] : Json::object();
         for (auto it = args["terrain"].begin(); it != args["terrain"].end(); ++it) terrain[it.key()] = it.value();
+        // none (null, 0) is the first terrain under the spline; a named one that is not there is an error, not that one
+        if (!has(terrain, "terrain") || terrain["terrain"] == Json(NULL_ENTITY)) {
+            terrain.erase("terrain");
+        } else if (has(args["terrain"], "terrain")) {
+            const Entity named = McpRefs::resolveEntity(sp, args["terrain"]["terrain"], error);
+            if (named == NULL_ENTITY || !McpRefs::hasComponent(sp, named, ComponentType::TerrainComponent)) {
+                failCall("terrain.terrain: " + (named == NULL_ENTITY ? error : sp->scene->getEntityName(named) + " has no Terrain"));
+                return;
+            }
+            terrain["terrain"] = named;
+        }
         if (!setComponentValues(project, sp, entity, ComponentType::SplineComponent, Json{{"terrain", terrain}}, step, error)) {
             failCall("terrain: " + error);
             return;
@@ -575,11 +582,14 @@ void buildSplineTool(const CallPtr& call) {
     Json result = {{"entity", McpRefs::entityJson(sp, entity)}};
     if (has(args, "apply_terrain") && args["apply_terrain"].is_boolean() && args["apply_terrain"].get<bool>()) {
         TerrainBakeChanges changes;
+        const Entity terrainEntity = TerrainSplineBake::findTerrain(scene, entity);
+        const TerrainMapFiles files = terrainMapFiles(scene, terrainEntity);
         if (!TerrainSplineBake::apply(project, sp->id, entity, changes, error)) { failCall("apply_terrain: " + error); return; }
         auto rect = [](const TerrainMapRegion& r) {
             return r.empty() ? Json(nullptr) : Json{{"x", r.minX}, {"y", r.minY}, {"width", r.width()}, {"height", r.height()}};
         };
         result["terrain"] = {{"heights", rect(changes.heights)}, {"blend", rect(changes.blend)}, {"warnings", changes.warnings}};
+        addOwnMaps(result, scene, terrainEntity, files);
         // the consumers conform to the baked terrain
         if (system) system->rebuildNow(entity);
     }

@@ -6,6 +6,7 @@
 
 #include "shadercost/ShaderCostTargets.h"
 #include "shadercost/ShaderCostFork.h"
+#include "shadercost/ShaderFrameCost.h"
 
 #include "Project.h"
 #include "Scene.h"
@@ -21,6 +22,9 @@
 #include "pool/ShaderPool.h"
 #include "project/ProjectSettings.h"
 #include "render/shadow/ShadowTiers.h"
+#include "shader/ShaderManifest.h"
+#include "shader/ShaderSourceOverrides.h"
+#include "shader/ShaderVariantCompiler.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/MaterialPbr.h"
@@ -32,7 +36,9 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -100,14 +106,15 @@ namespace {
             return entity;
         }
 
-        // a lit cube as this computer loaded it, under a lamp
-        Entity addLitCube() {
+        // a lit cube as this computer loaded it, under one light, which may cast shadows
+        Entity addLitCube(LightType type = LightType::POINT, const std::string& shader = {}, bool shadows = false) {
             const Entity lamp = addObject();
             LightComponent light;
-            light.type = LightType::POINT;
+            light.type = type;
+            light.shadows = shadows;
             open->scene->addComponent<LightComponent>(lamp, light);
             open->scene->setLightState(LightState::ON);
-            const Entity cube = addMesh({0});
+            const Entity cube = addMesh({0}, NULL_ENTITY, shader);
             MeshComponent& mesh = open->scene->getComponent<MeshComponent>(cube);
             open->scene->getSystem<MeshSystem>()->createBox(mesh, 1, 1, 1);
             const std::shared_ptr<RenderSystem> renderer = open->scene->getSystem<RenderSystem>();
@@ -158,13 +165,13 @@ namespace {
 
 // The Scene view's own bits are not what a phone runs
 TEST_F(ShaderCostTargets, PhoneVariant) {
-    ShaderKey key = ShaderPool::getShaderKey(ShaderType::MESH, kTexture | ShaderPool::getVertexColorViewMask() | ShaderPool::getMaterialChannelViewMask() |
+    ShaderKey key = ShaderPool::getShaderKey(ShaderType::MESH, kTexture | ShaderPool::getEditorViewMask() |
                                                                    ShaderPool::getShadowsHQProperty());
     const uint64_t left = ShaderPool::getPropertiesFromKey(phoneVariant(key));
     const bool highFilters = ShadowTiers::cooksHighFilters(static_cast<int>(ShaderBackend::GLES3));
     EXPECT_EQ(left, kTexture | (highFilters ? ShaderPool::getShadowsHQProperty() : 0));
     // the same bits mean something else in another shader
-    key = ShaderPool::getShaderKey(ShaderType::UI, ShaderPool::getVertexColorViewMask());
+    key = ShaderPool::getShaderKey(ShaderType::UI, ShaderPool::getEditorViewMask());
     EXPECT_EQ(phoneVariant(key), key);
 }
 
@@ -326,6 +333,97 @@ TEST_F(ShaderCostTargets, FrameShadersJoinTheScenesList) {
     EXPECT_EQ(targets.shaders.size(), sceneShaders(&project, open).shaders.size() + 1) << "only the pass is new";
 }
 
+// Lit's variant for directional lights alone: a fork takes it by a line of its .frag, and what lacks it is told so
+TEST_F(ShaderCostTargets, AnOlderCopyOfLitIsToldOfTheDirectionalVariant) {
+    const uint64_t lit = shaderPropertyBit(3), shorter = ShaderPool::getDirectionalOnlyProperty();
+    const std::string source = "#version 450\n#include \"includes/lights.glsl\"\nvoid main() {}\n", line = "#define LIT_DIRECTIONAL_VARIANT\n";
+    DrawnShader drawn{ShaderPool::getShaderKey(ShaderType::MESH, lit, ShaderPool::registerCustomShader("shaders/Rock"))};
+    drawn.directionalLights = true;
+    struct Case {
+        const char* name;
+        std::function<void(DrawnShader&, ShaderVersion&)> change;
+        bool told = false, takesIt = false;
+    };
+    std::string& (*const frag)(ShaderVersion&) = [](ShaderVersion& version) -> std::string& { return version.files["shaders/Rock.frag"]; };
+    const Case cases[] = {
+        {"an older copy", [](DrawnShader&, ShaderVersion&) {}, true},
+        {"the line in a comment", [&](DrawnShader&, ShaderVersion& v) { frag(v) += "// " + line; }, true},
+        {"with its own copy of the include", [](DrawnShader&, ShaderVersion& v) { v.files["shaders/includes/lights.glsl"] = "#ifdef DIRECTIONAL_LIGHTS_ONLY\n#endif\n"; }, true},
+        {"one from before the variant", [](DrawnShader&, ShaderVersion& v) { v.files["shaders/includes/lights.glsl"] = "float a;\n"; }},
+        {"with the line", [&](DrawnShader&, ShaderVersion& v) { frag(v) += line; }, false, true},
+        {"manifest lines", [&](DrawnShader&, ShaderVersion& v) { frag(v) = "#version 450\n// @shader mesh\n" + line + source.substr(13); }},
+        {"a shader of its own", [&](DrawnShader&, ShaderVersion& v) { frag(v) = "#version 450\nvoid main() {}\n"; }},
+        {"a point light in the scene", [](DrawnShader& d, ShaderVersion&) { d.directionalLights = false; }},
+        {"no light", [](DrawnShader& d, ShaderVersion&) { d.key.properties = shaderPropertyBit(0); }},
+        {"tiled lights", [&](DrawnShader& d, ShaderVersion&) { d.key.properties |= ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS); }},
+    };
+    for (const Case& test : cases) {
+        DrawnShader row = drawn;
+        ShaderVersion version{"shaders/Rock", ShaderType::MESH, "shaders/Rock.vert", "shaders/Rock.frag", {{"shaders/Rock.frag", source}, {"shaders/Rock.vert", "void main() {}\n"}}};
+        test.change(row, version);
+        const std::optional<CostFinding> missing = directionalVariantMissing(row, version);
+        EXPECT_EQ(missing.has_value(), test.told) << test.name;
+        EXPECT_EQ(missing && missing->change.find("#define LIT_DIRECTIONAL_VARIANT") != std::string::npos, test.told) << test.name;
+        // whatever the files of today draw with
+        for (const uint64_t today : {uint64_t{0}, shorter}) {
+            ShaderKey key = row.key;
+            key.properties |= today;
+            const uint64_t unlit = row.key.properties & lit ? 0 : today;
+            const bool tiled = (row.key.properties & ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS)) != 0;
+            EXPECT_EQ(directionalVariant(key, version).properties, row.key.properties | (tiled ? today : unlit | (test.takesIt ? shorter : 0))) << test.name;
+        }
+    }
+}
+
+// Two versions of one fork are each measured in the variant the engine draws that version with, whatever the other one is
+TEST_F(ShaderCostTargets, AVersionIsMeasuredInTheVariantItDrawsWith) {
+    const auto& library = ShaderVariantCompiler::getLibrarySources();
+    const std::string frag = library.at("mesh.frag"), vert = library.at("mesh.vert"), line = "#define LIT_DIRECTIONAL_VARIANT\n";
+    ASSERT_NE(frag.find(line), std::string::npos);
+    std::string older = frag;
+    older.erase(older.find(line), line.size());
+    const ShaderKey key = ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(3), ShaderPool::registerCustomShader("shaders/Rock"));
+    struct Case {
+        const char* name;
+        std::string vert, frag;
+        bool shorter, levels;   // levels: its vertices are the engine's, so it keeps detail levels and batches
+    };
+    const Case cases[] = {
+        {"as it was copied", vert, frag, true, true},
+        {"an edited .vert", vert + "\nconst float EDITED = 1.0;\n", frag, true, false},
+        {"a .vert with a manifest line", "// @property wave range(0, 1) 0.5 \"Wave\"\n" + vert, frag, false, false},
+        {"an older copy", vert, older, false, true},
+    };
+    for (const Case& test : cases) {
+        SCOPED_TRACE(test.name);
+        const ShaderVersion version{"shaders/Rock", ShaderType::MESH, "shaders/Rock.vert", "shaders/Rock.frag", {{"shaders/Rock.frag", test.frag}, {"shaders/Rock.vert", test.vert}}};
+        EXPECT_EQ((directionalVariant(key, version).properties & ShaderPool::getDirectionalOnlyProperty()) != 0, test.shorter);
+        const std::string alias = ShaderVersions::aliasOf(version.shader, "before");
+        ShaderSourceOverrides::set(alias, ShaderVersions::as(version, alias));
+        {
+            const ShaderManifests::DrawnScope drawing;
+            EXPECT_EQ(RenderSystem::supportsDirectionalOnly(alias), test.shorter) << "what the engine draws it with";
+            EXPECT_EQ(RenderSystem::getVertexStage(alias).engine, test.levels);
+        }
+        ShaderSourceOverrides::set(alias, nullptr);
+    }
+}
+
+// Which scene a variant is from: one point light is enough for the longer one
+TEST_F(ShaderCostTargets, TheScenesLightsAreKnown) {
+    const Entity cube = addLitCube(LightType::DIRECTIONAL, "shaders/Rock");
+    std::string error;
+    const auto directional = [&](const ShaderTargets& targets) { return targets.shaders.size() == 1 && targets.shaders.front().directionalLights; };
+    EXPECT_TRUE(directional(entityShaders(&project, open, cube)));
+    EXPECT_TRUE(directional(namedShaders(&project, "shaders/Rock", error))) << error;
+    LightComponent lamp;
+    lamp.type = LightType::POINT;
+    open->scene->addComponent<LightComponent>(addObject(), lamp);
+    open->scene->getSystem<RenderSystem>()->update(0.0);
+    EXPECT_FALSE(directional(entityShaders(&project, open, cube)));
+    EXPECT_FALSE(directional(namedShaders(&project, "shaders/Rock", error))) << error;
+}
+
 // R22: a Low device lights by object lists and a better one by tiles, whatever this computer does
 TEST_F(ShaderCostTargets, VariantsAreOfTheMainGpusTier) {
     const Entity cube = addLitCube();
@@ -359,6 +457,40 @@ TEST_F(ShaderCostTargets, VariantsAreOfTheMainGpusTier) {
     EXPECT_FALSE(Device::isTierApplied());
 }
 
+// #1893: an Android phone at the Low shadow tier draws with that tier's own variant ('Lim'), not with this computer's;
+// where the project or the scene gives it a better tier, with the general one
+TEST_F(ShaderCostTargets, AnAndroidPhonesLowShadowsHaveTheirOwnVariant) {
+    const Entity cube = addLitCube(LightType::POINT, {}, true);
+    const uint64_t low = ShaderPool::getShadowsLowProperty(), high = ShaderPool::getShadowsHQProperty(), shadows = shaderPropertyBit(4);
+    const int android = static_cast<int>(Platform::Android);
+    const ShadowTier before = ShadowTiers::getPlatformTier(android);
+    const auto listed = [&] {
+        const ShaderTargets targets = sceneShaders(&project, open, "Mali-G57");
+        EXPECT_TRUE(targets.tier && targets.tier->tier == DeviceTier::Low);
+        const DrawnShader* drawn = drawnBy(targets, cube);
+        EXPECT_NE(drawn, nullptr);
+        if (!drawn) return std::pair<uint64_t, std::string>();
+        if (const std::optional<ShaderKey> own = submeshShader(&project, open->scene, cube, 0, "Mali-G57")) {
+            EXPECT_EQ(own->properties, drawn->key.properties) << "the Inspector agrees";
+        }
+        return std::pair(drawn->key.properties & (shadows | low | high), shaderName(drawn->key));
+    };
+    EXPECT_FALSE(open->scene->getComponent<MeshComponent>(cube).submeshes[0].shaderProperties & low) << "a computer never draws with it";
+    ShadowTiers::setPlatformTier(android, ShadowTier::LOW);
+    EXPECT_EQ(listed().first, shadows | low);
+    EXPECT_NE(listed().second.find("Lim"), std::string::npos) << listed().second;
+    ShadowTiers::setPlatformTier(android, ShadowTier::MEDIUM);
+    EXPECT_EQ(listed().first, shadows);
+    ShadowTiers::setPlatformTier(android, ShadowTier::LOW);
+    open->scene->setShadowQuality(ShadowQuality::MEDIUM);
+    EXPECT_EQ(listed().first, shadows) << "the scene asks for Medium itself";
+    // while it loads too
+    open->scene->setShadowQuality(ShadowQuality::AUTO);
+    open->scene->getComponent<MeshComponent>(cube).loaded = false;
+    EXPECT_EQ(listed().first, shadows | low);
+    ShadowTiers::setPlatformTier(android, before);
+}
+
 // Play's simulated tier is what is drawn: it wins over the main GPU's
 TEST_F(ShaderCostTargets, ASimulatedTierWins) {
     const Entity cube = addLitCube();
@@ -389,6 +521,33 @@ TEST_F(ShaderCostTargets, PassesTheTierDoesNotDrawAreNamed) {
     }
     EXPECT_FLOAT_EQ(low.renderScale, 0.5f);
     EXPECT_FLOAT_EQ(high.renderScale, 1.0f);
+}
+
+// A Fixed Resolution draws at its own size on every tier: no word of the tier's render scale then
+TEST_F(ShaderCostTargets, AFixedResolutionTakesNoRenderScale) {
+    useRecommendedCuts();
+    const auto renderScale = [this](bool said) {
+        ShaderTargets low = sceneShaders(&project, open, "Mali-G57");
+        EXPECT_TRUE(low.tier);
+        low.framePixels = 1000.0;
+        EXPECT_EQ(tierFrameText(low).find("of its width and height") != std::string::npos, said) << tierFrameText(low);
+        return low.renderScale;
+    };
+    EXPECT_FLOAT_EQ(renderScale(true), 0.5f);
+    open->scene->setFixedResolutionSize(640, 360);
+    open->scene->setFixedResolutionEnabled(true);
+    EXPECT_FLOAT_EQ(renderScale(false), 1.0f) << "the scene's own";
+    open->scene->setFixedResolutionEnabled(false);
+    EXPECT_FLOAT_EQ(renderScale(true), 0.5f);
+
+    DeviceSettings settings = project.settings().getDeviceSettings();
+    settings.fixedResolution.width = 640;
+    settings.fixedResolution.height = 360;
+    project.settings().setDeviceSettings(settings);
+    EXPECT_FLOAT_EQ(renderScale(false), 1.0f) << "the project's";
+    open->scene->setFixedResolutionSize(0, 0);
+    open->scene->setFixedResolutionEnabled(true);
+    EXPECT_FLOAT_EQ(renderScale(true), 0.5f) << "off for this scene";
 }
 
 // A frame is drawn as this computer draws it: its counts land on the phone's variant, a pass only the phone has is
