@@ -123,12 +123,14 @@ extern "C" HRESULT WINAPI D3D11CreateDevice(IDXGIAdapter* adapter, D3D_DRIVER_TY
                                             const D3D_FEATURE_LEVEL* levels, UINT levelCount, UINT version, ID3D11Device** made,
                                             D3D_FEATURE_LEVEL* level, ID3D11DeviceContext** immediate) {
     if (noDeviceYet()) return DXGI_ERROR_UNSUPPORTED;
+    // The game has released the device that is gone: the new one can get its address, and the system
+    // uses it before it hands it over
+    goneDevice = nullptr;
     const HRESULT result = systemProcedure<PFN_D3D11_CREATE_DEVICE>(L"d3d11.dll", "D3D11CreateDevice")(
         adapter, type, software, flags, levels, levelCount, version, made, level, immediate);
-    if (FAILED(result) || !std::getenv("JASPER_LOSE_DEVICE_AT")) return result;
-    // (a new device can have the address of the one that is gone)
-    goneDevice = nullptr;
-    say("made", result);
+    if (!std::getenv("JASPER_LOSE_DEVICE_AT")) return result;
+    say(SUCCEEDED(result) ? "made" : "not made", result);
+    if (FAILED(result)) return result;
     if (devicesLost < numberFrom("JASPER_LOSE_DEVICE_TIMES", 1)) makeRemovable(*made, *immediate);
     return result;
 }
