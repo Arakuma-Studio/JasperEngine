@@ -8,6 +8,7 @@
 // Every template's start scene draws through a camera of its own (no-camera spec): a new project's
 // Game view shows its world, not "No cameras rendering".
 
+#include "Generator.h"
 #include "Project.h"
 #include "Stream.h"
 #include "Workspace.h"
