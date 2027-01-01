@@ -284,6 +284,8 @@ protected:
         ImGui::GetIO().IniFilename = nullptr;
         ASSERT_NE(world, NULL_ENTITY);
         component().foliageLayers.resize(1);
+        // the store the Console reads: main() starts it in the editor, and here whichever test needs it first
+        if (!Out::memorySinkId()) Out::startLogging();
         ASSERT_NE(runtime(), nullptr);
         window = std::make_unique<TerrainEditWindow>(project.get());
     }
