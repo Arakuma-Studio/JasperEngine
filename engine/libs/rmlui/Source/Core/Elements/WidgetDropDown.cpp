@@ -11,6 +11,7 @@
 #include "../../../Include/RmlUi/Core/Profiling.h"
 #include "../../../Include/RmlUi/Core/Property.h"
 #include "../DataModel.h"
+#include "../ElementReleaseDeferral.h"
 
 namespace Rml {
 
@@ -302,6 +303,8 @@ void WidgetDropDown::OnValueChange(const String& value)
 
 void WidgetDropDown::SetSelection(Element* select_option, bool force)
 {
+	// (the change event's listeners may destroy the select)
+	const ElementReleaseDeferral deferral(parent_element->GetContext());
 	const String old_value = parent_element->GetAttribute("value", String());
 	const String new_value = select_option ? select_option->GetAttribute("value", String()) : String();
 
@@ -470,13 +473,23 @@ void WidgetDropDown::OnChildRemove(Element* element)
 void WidgetDropDown::AttachScrollEvent()
 {
 	if (ElementDocument* document = parent_element->GetOwnerDocument())
+	{
 		document->AddEventListener(EventId::Scroll, this, true);
+		scroll_document = document->Element::GetObserverPtr();
+	}
 }
 
 void WidgetDropDown::DetachScrollEvent()
 {
-	if (ElementDocument* document = parent_element->GetOwnerDocument())
+	if (Element* document = scroll_document.get())
 		document->RemoveEventListener(EventId::Scroll, this, true);
+	scroll_document.reset();
+}
+
+void WidgetDropDown::OnDetach(Element* element)
+{
+	if (element == scroll_document.get())
+		scroll_document.reset();
 }
 
 void WidgetDropDown::ProcessEvent(Event& event)

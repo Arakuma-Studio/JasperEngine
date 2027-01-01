@@ -43,9 +43,14 @@ void ElementLabel::ProcessEvent(Event& event)
 					// Temporarily disable click captures to avoid infinite recursion in case this element is on the path to the target element.
 					disable_click = true;
 					event.StopPropagation();
+					// Fork (FX-ROWS): a listener of either event may destroy the label or its target.
+					const ObserverPtr<Element> self = Element::GetObserverPtr();
+					const ObserverPtr<Element> watched_target = label_target->GetObserverPtr();
 					label_target->Focus();
-					label_target->Click();
-					disable_click = false;
+					if (watched_target)
+						label_target->Click();
+					if (self)
+						disable_click = false;
 				}
 			}
 		}
