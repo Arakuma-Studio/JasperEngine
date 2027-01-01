@@ -215,6 +215,30 @@ async def test_an_edit_on_an_assigned_blend_image_keeps_its_layers(ed: Editor):
             ed.check(painted[2] > 200, f"{what}: layer 2 is painted inside it: {painted}")
 
 
+async def test_a_map_that_cannot_be_read_is_not_replaced(ed: Editor):
+    """A map whose file could not be read was taken for none: create and a dry run's scatter put a blank one in its place"""
+    sid, terrain = await new_terrain(ed, "Unread")
+    await ed.call("save_scene", scene=sid, path="scenes/Unread.scene")
+    (ed.project / "assets").mkdir(exist_ok=True)
+    for name in ("heights", "grass"):
+        (ed.project / f"assets/unread_{name}.png").write_bytes(b"not an image")
+    await ed.call("sync_files")
+    await ed.call("set_properties", scene=sid, entity=terrain, values={"terrain": {"foliageLayers": [{"density": 1.0}]}})
+    await ed.call("set_properties", scene=sid, entity=terrain, values={"terrain": {
+        "heightMap": "assets/unread_heights.png", "foliageLayers[0].densityMap": "assets/unread_grass.png"}})
+    fields = ["heightMap", "foliageLayers", "terrainSize"]
+    scatter = [{"op": "scatter_by_rules", "target": {"detail_layer": 0}, "density": 1, "seed": 1, "shape": CIRCLE}]
+    await ed.call("sample_terrain", scene=sid, entity=terrain, issues=True)   # reads the height map
+    # the second time the layer's load has failed too
+    for turn in (1, 2):
+        for name, args in (("heights", {"create": "small"}), ("grass", {"ops": scatter, "dry_run": True}), ("grass", {"ops": scatter})):
+            await ed.check_error("edit_terrain", scene=sid, entity=terrain, contains=f"unread_{name}.png could not be read", **args)
+            values = (await ed.call("get_entity", scene=sid, entity=terrain, components=["terrain"], properties=fields))["components"]["terrain"]
+            ed.check("unread_heights.png" in str(values["heightMap"]) and "unread_grass.png" in str(values["foliageLayers"]),
+                     f"turn {turn}, {args}: the terrain keeps its maps: {values['heightMap']}, {values['foliageLayers']}")
+            ed.check_eq(values["terrainSize"], 64.0, f"turn {turn}, {args}")
+
+
 async def test_next_names_the_fix(ed: Editor):
     sid, terrain = await new_terrain(ed, "Clipped")
     out = await ed.call("edit_terrain", scene=sid, entity=terrain, ops=[{"op": "set_height", "height": 40}])

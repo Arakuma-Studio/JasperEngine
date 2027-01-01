@@ -95,8 +95,12 @@ bool editor::canMakeTerrainMap(Project* project, SceneProject* scene, Entity ent
     if (store.sparse() || store.format(map).exists) return true;
     std::error_code ec;
     if (!std::filesystem::is_regular_file(project->resolveAssetPath(path), ec)) return true;
-    error = "The terrain's " + kindName(map) + " map " + path + " could not be read: nothing was changed. The Console says why.";
+    error = unreadTerrainMapError(map, path);
     return false;
+}
+
+std::string editor::unreadTerrainMapError(MapId map, const std::string& path) {
+    return "The terrain's " + kindName(map) + " map " + path + " could not be read: nothing was changed. The Console says why.";
 }
 
 bool editor::makeTerrainBlankMap(Project* project, SceneProject* scene, Entity entity, MapId map, const terraincore::MapFormat& format, TerrainMadeMap& made,
@@ -215,7 +219,7 @@ bool editor::applyTerrainOpsWithUndo(Project* project, SceneProject* scene, Enti
 
     if (removesHoles) {
         Texture* holes = TerrainMapUtils::findTexture(engineScene->getComponent<TerrainComponent>(entity), TerrainMapRef(TerrainMapTarget::HoleMap));
-        if (holes && !holes->empty()) {
+        if (holes && TerrainMapUtils::hasMap(*holes)) {
             TerrainMapSnapshot before = TerrainMapUtils::captureSnapshot(project, *holes, true);
             Command* removal = new TerrainTextureEditCmd(project, scene->id, entity, TerrainMapRef(TerrainMapTarget::HoleMap), std::move(before),
                                                          TerrainMapSnapshot(), stepName);
@@ -278,7 +282,7 @@ bool editor::commitTerrainOpsWithUndo(Project* project, SceneProject* scene, Ent
     if (!delta->empty() && !TerrainMapDeltaCmd::record(*history, std::move(delta), error)) return false;
     if (std::find(result.removedMaps.begin(), result.removedMaps.end(), MapId{MapKind::Hole, 0}) != result.removedMaps.end()) {
         Texture* holes = TerrainMapUtils::findTexture(engineScene->getComponent<TerrainComponent>(entity), TerrainMapRef(TerrainMapTarget::HoleMap));
-        if (holes && !holes->empty()) {
+        if (holes && TerrainMapUtils::hasMap(*holes)) {
             TerrainMapSnapshot before = TerrainMapUtils::captureSnapshot(project, *holes, true);
             Command* removal = new TerrainTextureEditCmd(project, scene->id, entity, TerrainMapRef(TerrainMapTarget::HoleMap), std::move(before),
                                                          TerrainMapSnapshot(), stepName);
