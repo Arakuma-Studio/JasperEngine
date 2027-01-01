@@ -317,7 +317,7 @@ namespace jasperengine::editor{
         vcs::VcsSettings versionControlServiceSettings() const;
         // Undoable reverts keep the files they replaced here, per command (R11)
         std::filesystem::path getVcsBackupDir() const;
-        // at project close: what the reverts in the history kept
+        // at project close: what the reverts in the history kept, but not a file's only copy
         void removeVcsBackups();
         // S29 R19, R12: refuses to open a document (a scene or prefab in conflict) with why; and
         // what a save refused as read only (an unlocked lockable file) offers instead. Set by

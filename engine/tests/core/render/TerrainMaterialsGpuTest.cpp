@@ -14,18 +14,30 @@
 #include "SceneSettings.h"
 #include "LogCapture.h"
 #include "component/MeshComponent.h"
+#include "component/ParticleSystemComponent.h"
+#include "component/RectTransformComponent.h"
+#include "component/RigidbodyComponent.h"
 #include "component/TerrainComponent.h"
+#include "component/Transform.h"
+#include "object/ParticleSystem.h"
+#include "object/Primitive.h"
 #include "pool/ShaderPool.h"
 #include "profiler/GpuMemory.h"
+#include "render/SystemRender.h"
+#include "shader/RuntimeShaderCompiler.h"
+#include "subsystem/ParticleSystemState.h"
 #include "terrain/TerrainLayers.h"
 #include "terrain/TerrainMacroNormal.h"
 #include "terrain/TerrainMaterialCost.h"
 #include "terrain/TerrainQuality.h"
 #include "texture/MaterialPbr.h"
+#include "thread/ResourceProgress.h"
 #include "component/TerrainWorldComponent.h"
 #include "subsystem/TerrainWorldRuntime.h"
 #include "terrain/world/TerrainTileFormat.h"
 #include "terrain/world/TerrainWorldData.h"
+
+#include "sokol_gfx.h"
 
 #include <filesystem>
 #include <fstream>
@@ -812,6 +824,470 @@ TEST_F(TerrainMaterialsGpu, TwelveLayers){
     ASSERT_TRUE(readFrame(extended));
     EXPECT_NE(static_cast<int>(extended[center]), baseRed) << "the alpha's layer draws";
     expectFrameGolden("terrain_twelve_layers");
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// #1365: the layers' images are decoded on a job, seconds of a phone's first frame, with Async Loading off too.
+// Till it ends the frames go on and the terrain is a mesh that loads: not drawn, and waited for. What loads
+// with it does not show before it either, as when one frame read it all; its ground is there to stand on
+TEST_F(TerrainMaterialsGpu, LayersLoadOnAJob){
+    JASPER_REQUIRE_GPU();
+    Primitive box(&scene);      // before the terrain in the objects' order
+    box.createBox(6.0f, 6.0f, 6.0f);
+    box.setPosition(0.0f, 20.0f, 0.0f);
+    makeTerrain(14.0f, [](float, float){ return 0.5f; });
+    addColorLayer(0, "heldgrass", 90, 150, 60);
+    addColorLayer(1, "heldrock", 140, 130, 120);
+    addColorLayer(2, "heldsand", 210, 190, 130);
+    setBlendMap(0, [](float u, float v){ return bands(u, v, 3); });
+    RigidbodyComponent rigidbody;
+    rigidbody.type = BodyType::STATIC;
+    rigidbody.colliders.resize(1);
+    rigidbody.colliders[0].type = Collider3DType::HEIGHTFIELD;
+    rigidbody.colliders[0].source = Collider3DSource::ENTITY_HEIGHTFIELD;
+    scene.addComponent<RigidbodyComponent>(terrain->getEntity(), rigidbody);
+
+    const Entity ground = terrain->getEntity(), object = box.getEntity();
+    const auto loaded = [this](Entity entity){ return scene.getComponent<MeshComponent>(entity).loaded; };
+    RenderSystem& renderSystem = *scene.getSystem<RenderSystem>();
+    GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+    bool boxFirst = false;
+    {
+        HeldLayers held("heldgrass");
+        ASSERT_FALSE(Engine::isAsyncLoading());
+        ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached() || loaded(ground); }, 600));
+        EXPECT_FALSE(loaded(ground)) << "a frame decoded the layers itself";
+        // its shaders are ready by now or soon, and the box's: neither shows
+        GpuEnvironment::runFrames([&](){ return loaded(object) || ShaderPool::getPendingShaderCount() == 0; }, 600);
+        GpuEnvironment::drawFrames(5);
+        EXPECT_FALSE(loaded(ground));
+        EXPECT_FALSE(loaded(object)) << "an object shows without its ground";
+        EXPECT_FALSE(renderSystem.isAllLoaded()) << "nothing waits for the terrain";
+        // what falls meanwhile lands on it
+        const Entity ball = scene.createEntity();
+        scene.addComponent<Transform>(ball, {});
+        scene.getComponent<Transform>(ball).position = Vector3(20.0f, 9.0f, 20.0f);
+        RigidbodyComponent falling;
+        falling.type = BodyType::DYNAMIC;
+        falling.colliders.resize(1);
+        scene.addComponent<RigidbodyComponent>(ball, falling);
+        const auto height = [&](){ return scene.getComponent<Transform>(ball).position.y; };
+        EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return height() < 8.1f; }, 1000000));
+        const double landed = Engine::getFixedTime();
+        EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return Engine::getFixedTime() > landed + 0.3; }, 1000000));
+        EXPECT_NEAR(height(), 8.0f, 0.1f) << "it fell through the ground";
+        EXPECT_FALSE(loaded(ground));
+        EXPECT_EQ(TextureDataPool::getLoadingCount(), 1u) << "a screenshot and a recording do not wait for it past their grace time";
+        EXPECT_NE(TextureDataPool::describeLoading(8, false).find("heldgrass"), std::string::npos);
+        EXPECT_TRUE(ResourceProgress::hasActiveBuilds()) << "a loading scene takes the decode for a load that hangs";
+        held.release();
+        ASSERT_TRUE(GpuEnvironment::runFrames([&](){ boxFirst = boxFirst || (loaded(object) && !loaded(ground)); return renderSystem.isAllLoaded(); }, 600));
+        EXPECT_FALSE(boxFirst);
+        EXPECT_EQ(TextureDataPool::getLoadingCount(), 0u);
+        EXPECT_FALSE(ResourceProgress::hasActiveBuilds());
+    }
+    std::vector<uint8_t> frame, changed;
+    ASSERT_TRUE(render());
+    ASSERT_TRUE(readFrame(frame));
+    ASSERT_TRUE(loaded(ground));
+
+    // on screen it takes another image within the frame: no frame misses it
+    HeldLayers held("heldblue");
+    component().surfaceLayers[0].colorTexture = Texture(writeColorMap("heldblue", 40, 60, 220));
+    component().needUpdateTexture = true;
+    GpuEnvironment::drawFrames(1);
+    EXPECT_TRUE(loaded(ground));
+    EXPECT_FALSE(held.reached());
+    ASSERT_TRUE(readFrame(changed));
+    EXPECT_NE(frame, changed);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// the objects' shaders may be there before the terrain's (another scene drew with them): they wait for its layers all the same
+TEST_F(TerrainMaterialsGpu, ObjectsWithTheirShadersReadyWaitForTheLayers){
+    JASPER_REQUIRE_GPU();
+    Scene before;
+    Camera view(&before);
+    view.setPosition(0.0f, 42.0f, 72.0f);
+    view.setTarget(0.0f, 2.0f, 4.0f);
+    view.activate();
+    Light light(&before);
+    light.setType(LightType::DIRECTIONAL);
+    light.setShadows(false);
+    Primitive drawn(&before);
+    drawn.createBox(6.0f, 6.0f, 6.0f);
+    Engine::setScene(&before);
+    GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return before.getSystem<RenderSystem>()->isAllLoaded(); }, 600));
+    Engine::removeScene(&before);
+    // the terrain's shaders compile again, on the jobs held below; the box's stay, `before` has them
+    struct Async{
+        bool before = ShaderPool::isAsyncCompilation();
+        Async(){ ShaderPool::setAsyncCompilation(true); }
+        ~Async(){ ShaderPool::setAsyncCompilation(before); }
+    } async;
+    ShaderPool::clearUnused();
+    std::error_code ec;
+    for (const auto& file : std::filesystem::directory_iterator(RuntimeShaderCompiler::getCacheDirectory(), ec)){
+        if (file.path().filename().string().find("Ter") != std::string::npos){
+            std::filesystem::remove(file.path(), ec);
+        }
+    }
+
+    Primitive box(&scene);
+    box.createBox(6.0f, 6.0f, 6.0f);
+    makeTerrain(14.0f, rollingHills);
+    addColorLayer(0, "lategrass", 90, 150, 60);
+    setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+    const auto loaded = [this](const GameObject& object){ return scene.getComponent<MeshComponent>(object.getEntity()).loaded; };
+    OnlyBackgroundSlot slot(testsupport::hangGuardSeconds());
+    ASSERT_TRUE(slot.held());
+    Engine::setScene(&scene);
+    GpuEnvironment::drawFrames(20);
+    ASSERT_GT(ShaderPool::getPendingShaderCount(), 0u) << "the terrain's shaders were there, so this shows nothing";
+    EXPECT_FALSE(loaded(box)) << "an object shows without its ground";
+    slot.release();
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(loaded(box));
+    EXPECT_TRUE(loaded(*terrain));
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// nor does it take uploads meanwhile: its detail levels, which a free compiler has made early for their cross-fade, come after
+TEST_F(TerrainMaterialsGpu, AnObjectThatWaitsForTheLayersUploadsNothing){
+    JASPER_REQUIRE_GPU();
+    // the objects' shaders stay "building": only then does a mesh ask for its levels before it loads
+    struct Compilers {
+        std::atomic<bool> held{true};
+        Compilers(){
+            ShaderPool::clearUnused();
+            ShaderPool::setShaderBuilder([this](ShaderKey key){
+                return held.load() ? ShaderBuildResult({}, ResourceLoadState::Loading) : RuntimeShaderCompiler::request(key);
+            });
+            SystemRender::setIdleShaderCompilerForTesting(true);
+        }
+        ~Compilers(){
+            SystemRender::setIdleShaderCompilerForTesting(std::nullopt);
+            ShaderPool::setShaderBuilder(nullptr);
+        }
+    } compilers;
+    scene.setMeshLodEnabled(true);
+    scene.setMeshLodCrossFade(true);
+    Primitive ball(&scene);
+    ball.createSphere(1.5f, 48, 24);
+    makeTerrain(14.0f, rollingHills);
+    addColorLayer(0, "levelgrass", 90, 150, 60);
+    setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+    const MeshComponent& mesh = scene.getComponent<MeshComponent>(ball.getEntity());
+    GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+    HeldLayers held("levelgrass");
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }, 600));
+    GpuEnvironment::drawFrames(20);
+    EXPECT_EQ(mesh.submeshes[0].lodKey, 0u) << "its levels were asked for";
+    EXPECT_EQ(mesh.numLods, 1u);
+    held.release();
+    // the ground's layers are there: now they may come, beside the shaders
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return mesh.submeshes[0].lodKey != 0; }, 600));
+    EXPECT_FALSE(mesh.loaded);
+    compilers.held = false;
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(mesh.loaded);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// a terrain that comes into a running scene does not hide what else appears in it
+TEST_F(TerrainMaterialsGpu, ALaterTerrainHoldsNothingBack){
+    JASPER_REQUIRE_GPU();
+    Primitive box(&scene);
+    box.createBox(6.0f, 6.0f, 6.0f);
+    ASSERT_TRUE(render());
+    makeTerrain(14.0f, rollingHills);
+    addColorLayer(0, "latergrass", 90, 150, 60);
+    setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+    HeldLayers held("latergrass");
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }, 600));
+    Primitive spawned(&scene);
+    spawned.createBox(3.0f, 3.0f, 3.0f);
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return scene.getComponent<MeshComponent>(spawned.getEntity()).loaded; }, 600));
+    EXPECT_FALSE(scene.getComponent<MeshComponent>(terrain->getEntity()).loaded);
+    held.release();
+    ASSERT_TRUE(render());
+}
+
+// what a terrain can never get holds nothing back: the objects of its scene show
+TEST_F(TerrainMaterialsGpu, ATerrainThatCannotLoadHoldsNothingBack){
+    JASPER_REQUIRE_GPU();
+    enum class Full { NONE, IMAGES };
+    struct Case {
+        const char* name;
+        const char* height;
+        const char* blend;
+        const char* layer;
+        Full full;
+    };
+    const std::string flat = writeMap("flat", [](int, int){ return TerrainGpuColor{128, 128, 128, 255}; });
+    const std::string weights = writeMap("weights", [](int, int){ return TerrainGpuColor{255, 0, 0, 255}; });
+    const std::string grass = writeColorMap("grass", 90, 150, 60);
+    const std::string broken = files.file("broken.png").generic_string();
+    std::ofstream(broken, std::ios::binary) << "not an image";
+    const std::string missing = files.file("missing.png").generic_string();
+    const Case cases[] = {
+        {"nothing wrong", flat.c_str(), weights.c_str(), grass.c_str(), Full::NONE},
+        {"no height map", "", weights.c_str(), grass.c_str(), Full::NONE},
+        {"missing height map", missing.c_str(), weights.c_str(), grass.c_str(), Full::NONE},
+        {"broken height map", broken.c_str(), weights.c_str(), grass.c_str(), Full::NONE},
+        {"missing blend map", flat.c_str(), missing.c_str(), grass.c_str(), Full::NONE},
+        {"broken blend map", flat.c_str(), broken.c_str(), grass.c_str(), Full::NONE},
+        {"missing layer image", flat.c_str(), weights.c_str(), missing.c_str(), Full::NONE},
+        {"broken layer image", flat.c_str(), weights.c_str(), broken.c_str(), Full::NONE},
+        {"full image pool", flat.c_str(), weights.c_str(), grass.c_str(), Full::IMAGES},
+    };
+    struct AsyncLoading {
+        bool before = Engine::isAsyncLoading();
+        ~AsyncLoading(){ Engine::setAsyncLoading(before); }
+    } asyncLoading;
+    frameWidth = 64;
+    frameHeight = 36;
+    Engine::removeScene(&scene);
+    for (const bool async : {false, true}){
+        Engine::setAsyncLoading(async);
+        for (const Case& c : cases){
+            SCOPED_TRACE(std::string(c.name) + (async ? ", Async Loading" : ""));
+            Scene level;
+            level.setBackgroundColor(0.0f, 0.0f, 1.0f, 1.0f);
+            Camera view(&level);
+            view.setPosition(0.0f, 42.0f, 72.0f);
+            view.setTarget(0.0f, 6.0f, 0.0f);
+            view.activate();
+            Light light(&level);
+            light.setType(LightType::DIRECTIONAL);
+            light.setDirection(-0.5f, -1.0f, -0.5f);
+            light.setShadows(false);
+            Engine::setScene(&level);
+            GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+            GpuEnvironment::drawFrames(3);      // (the scene's own images, before the pool is full)
+
+            std::vector<sg_image> fillers;
+            if (c.full == Full::IMAGES){
+                for (sg_image image = sg_alloc_image(); image.id != SG_INVALID_ID; image = sg_alloc_image()){
+                    fillers.push_back(image);
+                }
+                EXPECT_FALSE(fillers.empty());
+            }
+            {
+                Terrain ground(&level);
+                ground.setSize(TERRAIN_SIZE);
+                ground.setMaxHeight(1.0f);
+                ground.setHeightMap(c.height);
+                ground.setBlendMap(c.blend);
+                ground.setTextureLayer(0, c.layer);
+                Primitive crate(&level);
+                crate.createBox(24.0f, 24.0f, 24.0f);
+                crate.setPosition(0.0f, 8.0f, 0.0f);
+                crate.setColor(1.0f, 0.0f, 0.0f);
+                const MeshComponent& mesh = level.getComponent<MeshComponent>(crate.getEntity());
+                EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return mesh.loaded; }, 600)) << "the crate waits for good";
+                GpuEnvironment::drawFrames(3);
+                std::vector<uint8_t> frame;
+                EXPECT_TRUE(readFrame(frame));
+                const size_t centre = (static_cast<size_t>(frameHeight / 2) * frameWidth + frameWidth / 2) * 4;
+                if (frame.size() > centre + 2){
+                    EXPECT_GT(frame[centre], frame[centre + 1] + 40) << "the crate is not drawn";
+                    EXPECT_GT(frame[centre], frame[centre + 2] + 40) << "the crate is not drawn";
+                }
+                // (a missing file fails on its job later than the crate shows: the next case would have its error)
+                EXPECT_TRUE(GpuEnvironment::runFrames([](){ return TextureDataPool::getLoadingCount() == 0; }, 1000000));
+                GpuEnvironment::drawFrames(2);
+            }
+            for (sg_image image : fillers){
+                sg_dealloc_image(image);
+            }
+            Engine::removeScene(&level);
+        }
+    }
+    Engine::setScene(&scene);
+}
+
+// a scene's first terrain is prepared as any object before it loads: its first frame is the right one, and it loads once
+TEST_F(TerrainMaterialsGpu, APlainTerrainLoadsOnce){
+    JASPER_REQUIRE_GPU();
+    struct Case {
+        const char* name;
+        bool layers;
+        MaterialAlphaMode alpha;
+        bool explicitLoad;
+    };
+    const Case cases[] = {
+        {"no layers", false, MaterialAlphaMode::AUTO, false},
+        {"layers", true, MaterialAlphaMode::AUTO, false},
+        {"alpha clip", false, MaterialAlphaMode::MASK, false},
+        {"alpha clip and layers", true, MaterialAlphaMode::MASK, false},
+        {"alpha clip and layers, load()", true, MaterialAlphaMode::MASK, true},
+    };
+    const std::string flat = writeMap("flat", [](int, int){ return TerrainGpuColor{128, 128, 128, 255}; });
+    const std::string weights = writeMap("weights", [](int, int){ return TerrainGpuColor{255, 0, 0, 255}; });
+    const std::string grass = writeColorMap("grass", 90, 150, 60);
+    Engine::removeScene(&scene);
+    for (const Case& c : cases){
+        SCOPED_TRACE(c.name);
+        Scene level;
+        Camera view(&level);
+        view.setPosition(0.0f, 42.0f, 72.0f);
+        view.setTarget(0.0f, 2.0f, 4.0f);
+        view.activate();
+        Light light(&level);
+        light.setType(LightType::DIRECTIONAL);
+        light.setShadows(true);
+        {
+            Terrain ground(&level);
+            ground.setSize(TERRAIN_SIZE);
+            ground.setMaxHeight(1.0f);
+            ground.setHeightMap(flat);
+            if (c.layers){
+                ground.setBlendMap(weights);
+                ground.setTextureLayer(0, grass);
+            }
+            MeshComponent& mesh = level.getComponent<MeshComponent>(ground.getEntity());
+            mesh.submeshes[0].material.alphaMode = c.alpha;
+            const uint64_t before = SystemRender::getGpuCreationStats().createdPipelines;
+            Engine::setScene(&level);
+            GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+            if (c.explicitLoad){
+                ground.load();
+            }
+            EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return mesh.loaded; }, 600));
+            const uint64_t made = SystemRender::getGpuCreationStats().createdPipelines;
+            for (size_t s = 0; s < mesh.numSubmeshes; s++){
+                EXPECT_EQ(mesh.submeshes[s].textureShadow, c.alpha == MaterialAlphaMode::MASK) << "submesh " << s << " loaded with another material";
+            }
+            // a load sets this to false for a terrain, and nothing else writes it
+            mesh.lodFadeCapable = true;
+            bool again = false;
+            for (int frame = 0; frame < 20; frame++){
+                again = again || !mesh.loaded || mesh.needReload || mesh.needVariantReload || !mesh.lodFadeCapable;
+                GpuEnvironment::drawFrames(1);
+            }
+            EXPECT_FALSE(again) << "it loads a second time";
+            std::printf("[gpu] %s: %d pipelines till the terrain was there, %d after\n", c.name, static_cast<int>(made - before),
+                        static_cast<int>(SystemRender::getGpuCreationStats().createdPipelines - made));
+        }
+        Engine::removeScene(&level);
+    }
+    Engine::setScene(&scene);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// the first terrain of a scene never loads (it has no height map), and the scene runs without it: one that comes later
+// holds nothing back either
+TEST_F(TerrainMaterialsGpu, ALaterTerrainHoldsNothingBackBesideOneThatCannotLoad){
+    JASPER_REQUIRE_GPU();
+    Terrain empty(&scene);
+    empty.setSize(TERRAIN_SIZE);
+    Primitive box(&scene);
+    box.createBox(6.0f, 6.0f, 6.0f);
+    const auto loaded = [this](const GameObject& object){ return scene.getComponent<MeshComponent>(object.getEntity()).loaded; };
+    GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return loaded(box); }, 600));
+    GpuEnvironment::drawFrames(3);
+    ASSERT_FALSE(loaded(empty));
+
+    makeTerrain(14.0f, rollingHills);
+    addColorLayer(0, "besidegrass", 90, 150, 60);
+    setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+    HeldLayers held("besidegrass");
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }, 600));
+    Primitive spawned(&scene);
+    spawned.createBox(3.0f, 3.0f, 3.0f);
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return loaded(spawned); }, 600)) << "an object of a running scene waits for the later terrain";
+    EXPECT_FALSE(loaded(*terrain));
+    held.release();
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return loaded(*terrain); }, 600));
+}
+
+// particles in the world wait for the ground as an object does, those of a menu or a loading screen play on
+TEST_F(TerrainMaterialsGpu, TheParticlesOfAMenuDoNotWaitForTheLayers){
+    JASPER_REQUIRE_GPU();
+    makeTerrain(14.0f, rollingHills);
+    addColorLayer(0, "menugrass", 90, 150, 60);
+    setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+    const std::string effect = R"({"version": 1, "duration": 5, "looping": true, "seed": 3, "maxParticles": 20, "modules": [
+        {"type": "main", "startLifetime": 5}, {"type": "emission", "rateOverTime": 10}, {"type": "renderer", "renderMode": "billboard"}]})";
+    const Entity panel = scene.createEntity();
+    scene.addComponent<Transform>(panel, {});
+    scene.addComponent<RectTransformComponent>(panel, {});
+    ParticleSystem menu(&scene), world(&scene);
+    ASSERT_TRUE(menu.setInlineEffect(effect));
+    ASSERT_TRUE(world.setInlineEffect(effect));
+    scene.addEntityChild(panel, menu.getEntity(), false);
+    const auto loaded = [this](const ParticleSystem& system){
+        const ParticleSystemComponent& particles = scene.getComponent<ParticleSystemComponent>(system.getEntity());
+        return particles.state && particles.state->render.loaded;
+    };
+    GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+    HeldLayers held("menugrass");
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }, 600));
+    EXPECT_TRUE(GpuEnvironment::runFrames([&](){ return loaded(menu); }, 600)) << "a menu's particles wait for a terrain";
+    GpuEnvironment::drawFrames(5);
+    EXPECT_FALSE(loaded(world)) << "particles show without their ground";
+    held.release();
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(loaded(world));
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+TEST_F(TerrainMaterialsGpu, ATerrainGoesWhileItsLayersLoad){
+    JASPER_REQUIRE_GPU();
+    makeTerrain(14.0f, rollingHills);
+    addColorLayer(0, "gonegrass", 90, 150, 60);
+    setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+    GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+    HeldLayers held("gonegrass");
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }, 600));
+    terrain.reset();
+    GpuEnvironment::drawFrames(2);
+    EXPECT_TRUE(scene.getSystem<RenderSystem>()->isAllLoaded());
+    held.release();
+    EXPECT_TRUE(GpuEnvironment::runFrames([](){ return TextureDataPool::getLoadingCount() == 0; }, 1000000)) << "a screenshot waits for good";
+    GpuEnvironment::drawFrames(2);
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// the whole scene, its systems and components freed: the job has its own copy of what it reads
+TEST_F(TerrainMaterialsGpu, ASceneGoesWhileItsLayersLoad){
+    JASPER_REQUIRE_GPU();
+    Engine::removeScene(&scene);
+    auto level = std::make_unique<Scene>();
+    auto view = std::make_unique<Camera>(level.get());
+    view->setPosition(0.0f, 42.0f, 72.0f);
+    view->setTarget(0.0f, 2.0f, 4.0f);
+    view->activate();
+    auto ground = std::make_unique<Terrain>(level.get());
+    ground->setSize(TERRAIN_SIZE);
+    ground->setMaxHeight(1.0f);
+    ground->setHeightMap(writeMap("flat", [](int, int){ return TerrainGpuColor{128, 128, 128, 255}; }));
+    ground->setBlendMap(writeMap("weights", [](int, int){ return TerrainGpuColor{255, 0, 0, 255}; }));
+    ground->setTextureLayer(0, writeColorMap("lostgrass", 90, 150, 60));
+    ground->setTextureLayer(1, writeColorMap("lostrock", 140, 130, 120));
+    {
+        HeldLayers held("lostgrass");
+        Engine::setScene(level.get());
+        GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+        const bool reached = GpuEnvironment::runFrames([&](){ return held.reached(); }, 600);
+        EXPECT_TRUE(reached);
+        EXPECT_FALSE(level->getComponent<MeshComponent>(ground->getEntity()).loaded);
+        Engine::removeScene(level.get());
+        ground.reset();
+        view.reset();
+        level.reset();
+        Engine::setScene(&scene);
+        GpuEnvironment::drawFrames(2);
+        if (reached){
+            EXPECT_EQ(TextureDataPool::getLoadingCount(), 1u) << "the job was over before the scene was gone";
+        }
+        held.release();
+        EXPECT_TRUE(GpuEnvironment::runFrames([](){ return TextureDataPool::getLoadingCount() == 0; }, 1000000));
+    }
+    GpuEnvironment::drawFrames(2);
     EXPECT_NO_ENGINE_ERRORS();
 }
 

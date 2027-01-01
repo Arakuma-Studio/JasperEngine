@@ -459,8 +459,10 @@ namespace {
             const ShapeEvaluator evaluator(op.shape);
             const TexelRect rect = shapeTexels(store, map, format, evaluator);
             if (rect.empty()) {
-                return fail("shape", "lies wholly outside the terrain, whose bounds are " +
-                                     mapBoundsText(localBoundsOf(latticeOf(store, map, format), format)));
+                fail("shape", "lies wholly outside the terrain, whose bounds are " +
+                              mapBoundsText(localBoundsOf(latticeOf(store, map, format), format)));
+                errors.back().outside = true;
+                return false;
             }
             std::string why;
             if (store.format(map).exists && !store.canWrite(map, rect, &why)) {

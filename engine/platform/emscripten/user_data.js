@@ -14,6 +14,10 @@
 // A game whose earlier builds saved under another name has those slots copied before all that (bring). While they
 // cannot be copied (a full storage) it has them in memory, and a store writes a note that the copy is not done
 // instead of them: whatever this game stores meanwhile, the next start still finishes the copy.
+// A game whose name ends in ._web (a project made since there are such names) has a place of its own: what its paths
+// call /datafs/x is the entry /datafs/<name>/files/x, and it loads and deletes nothing of other games. Those that
+// share /datafs leave such folders alone by that ending. Older builds of them load every entry of the site, and fail
+// on one whose parent folders are not stored.
 (function () {
   var M = typeof Module != "undefined" ? Module : {}, ROOT = "/datafs", FILES = "FILE_DATA";
   var known = {};            // file -> time of the stored one as this tab last loaded or stored it
@@ -26,6 +30,7 @@
   var unusable = {};         // file -> time of the one that could not be loaded or stored: said once
   var unsaved = null;        // why this session stores nothing: the stored files were not loaded, so its own may not replace them
   var running = null, waiting = [], channel = null, game = "", onLoaded = null, onRefused = null;
+  var home = "", own = false;  // this game's folder in ROOT, and whether its other files are in there too
   // stores that failed since the last one that did not, whether somebody waited for one of them; the next try's timer
   var failures = 0, failureTold = false, retrying = null;
   // The copy of the older name's slots is not done: { files: path -> time of each slot file that is only in memory and
@@ -33,13 +38,21 @@
   // text of the stored note }. The note is the entry UNDONE in this game's folder; it is never in memory
   var undone = null, UNDONE = "/.jasperengine-older", DONE = "/.jasperengine-saves";
 
+  // a path in memory <-> the key of its entry; null for one that is no business of this game
+  function keyOf(path) { return !own || path === home || path.indexOf(home + "/") === 0 ? path : home + "/files" + path.slice(ROOT.length); }
+  function pathOf(key) {
+    if (!own) return /^\/datafs\/[^\/]*\._web(\/|$)/.test(key) ? null : key;
+    if ((key + "/").indexOf(home + "/files/") === 0) return ROOT + key.slice(home.length + 6);
+    return (key + "/").indexOf(home + "/") === 0 ? key : null;
+  }
   // the time of a file in memory, 0 for a folder
   function modified(path) {
     try { var stat = FS.lstat(path); return FS.isDir(stat.mode) ? 0 : stat.mtime.getTime(); } catch (e) { return undefined; }
   }
-  // path -> modified(path) of everything in memory
+  // path -> modified(path) of everything in memory (ROOT itself has an entry in a place of its own)
   function scan() {
     var out = {}, open = [ROOT];
+    if (own) out[ROOT] = 0;
     while (open.length) {
       var folder = open.pop();
       FS.readdir(folder).forEach(function (name) {
@@ -90,11 +103,11 @@
   // what this game can need of the files another tab stored: not another game's, nor what it can download or make again
   function wanted(path) {
     if (path.slice(-UNDONE.length) === UNDONE) return false;
-    return path.indexOf(ROOT + "/" + game + "/") === 0 || (news[path] && !/^\/datafs\/(bundles|\.cache)\//.test(path));
+    return path.indexOf(home + "/") === 0 || ((own || news[path]) && !/^\/datafs\/(bundles|\.cache)\//.test(path));
   }
 
   function isUndone(path, time) { return !!undone && undone.files[path] === time; }
-  function olderFile(path) { return undone.from + path.slice((ROOT + "/" + game).length); }
+  function olderFile(path) { return undone.from + path.slice(home.length); }
   function noteRemoved(here) {
     Object.keys(undone.files).forEach(function (path) { if (here[path] !== undone.files[path]) undone.without[olderFile(path)] = true; });
   }
@@ -161,14 +174,14 @@
       files.index("timestamp").openKeyCursor().onsuccess = function (event) {
         var cursor = event.target.result;
         if (!cursor) return attempt(undone ? compareUndone : compare);
-        stored[cursor.primaryKey] = cursor.key.getTime();
+        var path = pathOf(cursor.primaryKey);
+        if (path !== null) stored[path] = cursor.key.getTime();
         cursor.continue();
       };
 
       // What other tabs did to the older name's slots this tab has in memory only. Once one of them (or a later
       // start) finished the copy, they are files like any other: the stored ones are this tab's, the rest is gone
       function compareUndone() {
-        var home = ROOT + "/" + game;
         read(home + DONE, function (marker) {
           read(home + UNDONE, function (note) {
             attempt(function () {
@@ -243,7 +256,7 @@
       }
       // the entry, or null when the browser cannot read it, which must not end the store
       function read(path, done) {
-        var request = files.get(path);
+        var request = files.get(keyOf(path));
         request.onsuccess = function () { done(request.result); };
         request.onerror = function (event) {
           event.preventDefault();
@@ -259,10 +272,10 @@
       // The word goes out before the transaction ends: a page that dies after it leaves no tab that would
       // store the file again
       function remove(path, time) {
-        files.delete(path);
+        files.delete(keyOf(path));
         delete stored[path];
         removed.push(path);
-        if (channel && time) channel.postMessage({ gone: path, time: time, at: Date.now() });
+        if (channel && time) channel.postMessage({ gone: keyOf(path), time: time, at: Date.now() });
       }
       function write(puts) {
         // the game removed one of them since (a newer save pruned it): the store looks again
@@ -281,14 +294,14 @@
             return;
           }
           var value = entry(path);
-          files.put(value, path);
+          files.put(value, keyOf(path));
           if (here[path] && here[path] === known[path]) again[path] = Date.now();
           written[path] = stored[path] = value.timestamp.getTime();
           if (here[path] === 0) folders[path] = stored[path];
           else sending[path] = stored[path];
         });
         // in the same transaction as the first thing under this game's name
-        var home = ROOT + "/" + game, note = undone && !job.copied && home in stored ? undoneNote() : "";
+        var note = undone && !job.copied && home in stored ? undoneNote() : "";
         if (note && note !== undone.written) files.put(noteEntry(job.note = note), home + UNDONE);
         job.reading = false;
       }
@@ -304,7 +317,7 @@
           delete known[path];
           delete folders[path];
         });
-        if (channel && (removed.length || Object.keys(written).length)) channel.postMessage({ game: game, stored: Object.keys(written) });
+        if (channel && (removed.length || Object.keys(written).length)) channel.postMessage({ game: game, stored: Object.keys(written).map(keyOf) });
         // what the game wrote since this store began is not touched: the next store decides
         dropped.forEach(function (path) {
           if (modified(path) !== here[path]) return;
@@ -408,6 +421,9 @@
     // of the store the save's writer asks for, which has no error of its own
     restore: function (gameId, loaded, refused, done) {
       game = gameId;
+      home = ROOT + "/" + game;
+      own = /\._web$/.test(game);
+      if (own) FS.mkdirTree(home);
       onLoaded = loaded;
       onRefused = refused;
       var ready = false, brought = !M.jasperengineUserData.olderNames.length, breaks = 0, tx = null, count = 0, broken = false, retry = Infinity, began = performance.now(), moved = began, box = waitBox();
@@ -415,9 +431,9 @@
         channel = new BroadcastChannel("jasperengine-user-data");
         channel.onmessage = function (event) {
           var data = event.data || {};
-          if (data.gone) return void (gone[data.gone] = data);
+          if (data.gone) return void (gone[pathOf(data.gone)] = data);
           if (data.game !== game) return;
-          (data.stored || []).forEach(function (path) { news[path] = true; });
+          (data.stored || []).forEach(function (key) { news[pathOf(key)] = true; });
           // a hidden tab loads it when it is shown again: a browser may freeze it, and a frozen
           // tab with an open transaction would hold back every other tab's stores
           if (ready && !isHidden()) M.jasperengineUserData.store(null);
@@ -484,12 +500,12 @@
               end(null);
             };
             files.getAllKeys().onsuccess = function (event) {
-              var paths = event.target.result;
+              var paths = event.target.result.map(pathOf).filter(Boolean);
               paths.forEach(function (path) { parents(path).forEach(function (at) { isParent[at] = true; }); });
               // one after the other: all at once would hold every file twice
               (function next(i) {
                 if (i === paths.length || !done) return;
-                var path = paths[i], request = files.get(path);
+                var path = paths[i], request = files.get(keyOf(path));
                 function skip(time, why) { warn(path, time, "is not loaded (" + why + "); it stays stored"); }
                 request.onsuccess = function () {
                   if (!done) return;
@@ -521,7 +537,7 @@
           undone.plan.forEach(function (item) {
             // (the game would set it aside under a new name, which a store then has to find space for)
             if (item.damaged) return;
-            var path = ROOT + "/" + game + "/saves/" + item.file;
+            var path = home + "/saves/" + item.file;
             shown.push(path);
             load(path, entry(old + item.file));
             undone.files[path] = known[path];
@@ -545,7 +561,7 @@
       // earlier start could not copy them: then come those of the slots this game has no save of its own in, without
       // what the player removed since. A slot that names another game stays
       function bring(db) {
-        var names = M.jasperengineUserData.olderNames, home = ROOT + "/" + game, now = new Date();
+        var names = M.jasperengineUserData.olderNames, now = new Date();
         var said = [], failure = null, taken = null, files = null, marked = false, ownOnly = false, own = [], plan = [], without = {}, written = "";
         // how many starts in a row the browser could not read an older file: {"<name>/saves/<file>": starts}
         var unreadKey = game + "/" + String.fromCharCode(1) + "jasperengine:unread";
@@ -741,14 +757,14 @@
       } else if (running && running.tx.commit) try { running.tx.commit(); } catch (e) {}
       IDBFS.getDB(ROOT, function (error, db) {
         if (!error) try {
-          var tx = db.transaction([FILES], "readwrite"), here = scan(), files = tx.objectStore(FILES), sent = [], made = {}, home = ROOT + "/" + game;
+          var tx = db.transaction([FILES], "readwrite"), here = scan(), files = tx.objectStore(FILES), sent = [], made = {};
           // no save of this game is stored yet, and older slots wait: its first ones go with their folders and the
           // note. Added, never put: where another tab or game stored something meanwhile, the store below decides
           var first = undone && !((home + "/saves") in folders);
           Object.keys(here).forEach(function (path) {
             if (!here[path] || isUndone(path, here[path]) || here[path] === known[path] || here[path] === sending[path]) return;
-            if (path in known) files.put(entry(path), path);
-            else if (isSave(path) && (parents(path)[0] in folders || (first && parents(path)[0] === home + "/saves"))) files.add(entry(path), path);
+            if (path in known) files.put(entry(path), keyOf(path));
+            else if (isSave(path) && (parents(path)[0] in folders || (first && parents(path)[0] === home + "/saves"))) files.add(entry(path), keyOf(path));
             else return;
             sent.push(path);
             sending[path] = here[path];

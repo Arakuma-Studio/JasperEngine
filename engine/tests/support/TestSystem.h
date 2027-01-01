@@ -7,6 +7,7 @@
 #include "System.h"
 #include "input/TextEntry.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <functional>
@@ -107,7 +108,7 @@ namespace jasperengine { namespace test {
         void setPathProvider(PathProvider provider);
         void clearPathProvider();
         bool syncFileSystem() override;           // counts the calls
-        int fileSystemSyncs = 0;
+        std::atomic<int> fileSystemSyncs{0};      // (a compile job syncs its cache file)
         // the folders excludeFromBackup was given (recorded: nothing is marked)
         void excludeFromBackup(const std::string& folder) override { backupExclusions.push_back(folder); }
         std::vector<std::string> backupExclusions;

@@ -12,6 +12,7 @@
 #include "command/type/TerrainTextureEditCmd.h"
 #include "terrain/EditorTerrainStore.h"
 #include "terrain/OverlayMapStore.h"
+#include "terrainworld/TerrainWorldEditor.h"
 #include "util/TerrainMapUtils.h"
 #include "texture/TextureData.h"
 
@@ -156,6 +157,8 @@ bool editor::ensureTerrainWorldMap(terraincore::TerrainMapStore& store, MapId ma
 
 terraincore::TerrainOpResult editor::previewTerrainOps(Project* project, SceneProject* scene, Entity entity, const std::vector<terraincore::Op>& ops,
                                                    const terraincore::OpOptions& options) {
+    terraincore::TerrainOpResult refused;
+    if (!terrainMapsAreLive(scene->scene, entity, refused.error)) return refused;
     EditorTerrainStore store(project, scene->id, scene->scene, entity, scene->scene->getComponent<TerrainComponent>(entity));
     terraincore::OpOptions dry = options;
     dry.dryRun = true;
