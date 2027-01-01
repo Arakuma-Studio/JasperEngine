@@ -3016,8 +3016,9 @@ YAML::Node editor::Stream::encodeProject(Project* project) {
     if (const YAML::Node notices = project->getNotices().encode(*project); notices.IsSequence())
         root["notices"] = notices;
     // written only when the project chose its own: without it the engine's defaults apply
-    if (!project->settings().getShaderCostGpus().empty())
-        root["shaderCost"] = shadercost::encodeShaderCostSettings(project->settings().getShaderCostGpus());
+    if (const YAML::Node shaderCost = shadercost::encodeShaderCostSettings(project->settings().getShaderCostGpus(), project->settings().getShaderCostBuildAction());
+        shaderCost.IsMap())
+        root["shaderCost"] = shaderCost;
     {
         const HtmlUiRenderSettings& htmlUiRender = project->settings().getHtmlUiRenderSettings();
         root["htmlUiGlyphAtlasMiB"] = htmlUiRender.glyphAtlasMiB;
@@ -4107,6 +4108,7 @@ void editor::Stream::decodeProject(Project* project, const YAML::Node& node, con
         project->settings().setDeviceSettings(device);
     }
     project->settings().setShaderCostGpus(shadercost::decodeShaderCostSettings(node["shaderCost"]));
+    project->settings().setShaderCostBuildAction(shadercost::decodeShaderCostBuildAction(node["shaderCost"]));
 
     // S16: projects saved before them take the defaults
     {

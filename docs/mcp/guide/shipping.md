@@ -188,6 +188,9 @@ Every export writes `build-report.json` and a copy in the project's history (10 
 - Size budgets: `set_project_settings {values: {"player.size_budgets": [{platform, category,
   limit_mb}], "player.size_budget_action": "warn"|"fail"}}`. Over a limit the build warns
   `W-SIZE-BUDGET` (or fails with `fail`); the report's `budgets` has the rows.
+- Shader budgets of Android and web builds: `quality.shader_cost.build_action` `off` (default), `warn`
+  (`W-SHADER-BUDGET`) or `fail`, over the cycle limits of `quality.shader_cost.gpus`. The same check
+  alone: `check_render_budgets` with platform `mobile`.
 - The game looks or plays differently on the build's platform: the report's `device_differences` has both
   values and the project setting of each. A build warns `W-TEXTURE-MEMORY`, `W-TERRAIN-WORLD-MEMORY` or
   `W-VOXEL-EDIT-MEMORY` for the scene furthest over the platform's limit; from 80% of it, the same text is in `notes`.

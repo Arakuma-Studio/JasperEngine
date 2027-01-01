@@ -607,8 +607,9 @@ namespace {
             }
             const auto passed = module.arguments.find(id);
             if (passed == module.arguments.end()) return;
-            for (const auto& [parameter, place] : module.parameters)
-                for (const LoopArgument& argument : passed->second)
+            // in the order of the calls: the parameters' own order is that of their ids, which the fingerprint must not see
+            for (const LoopArgument& argument : passed->second)
+                for (const auto& [parameter, place] : module.parameters)
                     if (place.function == argument.function && place.index == argument.index) parameters.push_back(parameter);
         }
 
