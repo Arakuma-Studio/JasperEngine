@@ -596,7 +596,6 @@ TEST(TiledMapStore, AnOpWithoutAShapeEditsTheTilesThereAre) {
     EXPECT_EQ(empty.access.count(), 0u);
 }
 
-// #1660: a shape far larger than the World costs the tiles there are, where the edit makes none
 // With Auto Add Tiles off an editor's op says which absent tiles its shape reached; a game's op does not
 TEST(TiledMapStore, AnOpSaysWhichTilesItLeftOut) {
     SparseWorld world(false);
@@ -644,6 +643,7 @@ TEST(TiledMapStore, AnOpSaysWhichTilesItLeftOut) {
     EXPECT_FALSE(played.hasWarning("tiles_left_out"));
 }
 
+// #1660: a shape far larger than the World costs the tiles there are, where the edit makes none
 TEST(TiledMapStore, AShapeLargerThanTheWorldCostsItsTiles) {
     SparseWorld world(false);
     Op raise = tiledMapStoreCircle(OpType::Raise, 0.0f, 0.0f, 20000.0f);
