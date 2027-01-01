@@ -17,6 +17,7 @@
 #include "thread/ResourceProgress.h"
 #include "render/SystemRender.h"
 #include "io/AssetIOService.h"
+#include "jobs/JobSystem.h"
 #include "jobs/detail/JobCore.h"
 #include "pool/TexturePool.h"
 #include "render/SystemRender.h"
@@ -104,6 +105,20 @@ namespace {
         return textureDecodeHookFn;
     }
 #endif
+
+    // tests: JASPER_TEXTURE_LOAD_DELAY_MS holds every async texture decode that long, a load's and the one
+    // a reload or a cook's swap makes, so a screenshot or a readiness check meets a texture still loading
+    void holdDecodeForTests([[maybe_unused]] const std::string& path){
+        static const int delayMs = [](){
+            const char* value = std::getenv("JASPER_TEXTURE_LOAD_DELAY_MS");
+            return value ? std::max(0, std::atoi(value)) : 0;
+        }();
+        if (delayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
+#ifdef JASPERENGINE_TEST_RECEIPTS
+        if (const std::function<void(const std::string&)> hook = textureDecodeHook())
+            hook(path);
+#endif
+    }
 
     int poolTextureQuality = 0;
     uint64_t poolMemoryBudget = 0;
@@ -388,6 +403,9 @@ std::vector<std::string> TextureDataPool::findIdsUsingFile(const std::string& sy
 }
 
 std::array<TextureData,6> TextureDataPool::decode(const std::string& id, const TextureSource& source){
+    // (a caller on the main thread waits for it: not an async decode)
+    if (jobs::isWorker())
+        holdDecodeForTests(source.paths[0]);
     return loadTextureInternal(id, source.paths, source.numFaces, source.fixAlphaBorder, false,
                                findCooked(source.paths, source.numFaces));
 }
@@ -1112,17 +1130,7 @@ TextureDataPool::PendingTexture TextureDataPool::startAsyncLoad(const std::strin
                     ResourceProgress::failBuild(buildId);
                     throw std::runtime_error("Shutdown requested");
                 }
-                // tests: JASPER_TEXTURE_LOAD_DELAY_MS holds every async texture decode that long,
-                // so a screenshot or a readiness check meets a texture still loading
-                static const int delayMs = [](){
-                    const char* value = std::getenv("JASPER_TEXTURE_LOAD_DELAY_MS");
-                    return value ? std::max(0, std::atoi(value)) : 0;
-                }();
-                if (delayMs > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delayMs));
-#ifdef JASPERENGINE_TEST_RECEIPTS
-                if (const std::function<void(const std::string&)> hook = textureDecodeHook())
-                    hook(path);
-#endif
+                holdDecodeForTests(path);
                 if (isCooked) {
                     result.cooked = true;
                     CookedPiece piece;
