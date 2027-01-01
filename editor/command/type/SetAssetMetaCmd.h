@@ -31,6 +31,7 @@ namespace jasperengine::editor{
         bool captured = false;
         bool ownWrite = false;
         std::string leftSha1;           // the sidecar as the last write left it, "" when it removed it
+        std::string problem;            // the sidecar can't be read: nothing was written
         // the undo step's verb when the key alone does not say what was done
         std::string action;
 
@@ -58,6 +59,7 @@ namespace jasperengine::editor{
         std::vector<StepFile> stepFiles(bool undo) const override;
         bool writesOnlyFiles() const override { return true; }
         void undo() override;
+        std::string failure() const override { return problem; }
         bool affectsStructure() const override { return false; }
 
         // "Set Import Compression (a.png)", or "<action> (a.png)" once setAction gave one

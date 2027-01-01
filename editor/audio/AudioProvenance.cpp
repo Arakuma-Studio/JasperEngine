@@ -7,9 +7,10 @@
 #include "command/type/SetAssetMetaCmd.h"
 #include "mcp/McpValues.h"
 #include "util/AssetDatabase.h"
+#include "util/FileUtils.h"
 
 #include <algorithm>
-#include <fstream>
+#include <filesystem>
 #include <sstream>
 
 using namespace jasperengine;
@@ -103,12 +104,17 @@ AudioProvenance::Json AudioProvenance::licenceJson() const {
 
 bool jasperengine::editor::clipMetaText(const std::filesystem::path& asset, const YAML::Node& sections, std::string& text, std::string& error) {
     AssetMeta meta;
-    std::ifstream in(SetAssetMetaCmd::metaPathOf(asset), std::ios::binary);
-    if (in) {
-        std::ostringstream current;
-        current << in.rdbuf();
-        if (!AssetMeta::parse(current.str(), meta, &error)) {
-            error = SetAssetMetaCmd::metaPathOf(asset).filename().string() + " does not read: " + error;
+    const std::filesystem::path file = SetAssetMetaCmd::metaPathOf(asset);
+    std::string current;
+    const std::string damage = AssetMeta::damageOfFile(file, &current);
+    if (!damage.empty()) {
+        error = AssetMeta::damageMessage(FileUtils::pathToUtf8(file.filename()), damage);
+        return false;
+    }
+    std::error_code ec;
+    if (std::filesystem::exists(file, ec)) {
+        if (!AssetMeta::parse(current, meta, &error)) {
+            error = FileUtils::pathToUtf8(file.filename()) + " does not read: " + error;
             return false;
         }
     } else {

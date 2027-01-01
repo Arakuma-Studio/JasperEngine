@@ -37,6 +37,12 @@ goes wrong, and the rules code that writes files or adds serialized data follows
   voxel volume without them is read again at once. Until the answer it is not written, by a save of the scene or by
   the write that follows a paint stroke, and the scene is not saved. Reload reads the file and drops the edits
   and their undo steps. Play runs from memory, as above.
+- **A `.meta` that can't be read is left alone.** One that can't be opened, does not parse or holds a
+  merge conflict is not written by the editor, and the Console names it. Until it reads, its asset keeps its
+  GUID (from the file's own `guid:` line, or as the project knew it) and has default import settings. When
+  nothing tells its GUID it has none, so a reference to it stores only its path. An export treats such an asset
+  as a missing one. Fix the file, and it is taken without a restart; delete it to start fresh.
+  An empty one, or one that lost its `guid:` line, gets the GUID the project knew back, and the Console says so.
 - **The editor's GUID waits for the file.** A new `.material`, `.prefab`, `.scene` or clip of another
   program may still be being written, and replacing it then takes the rest of its bytes. Its GUID is in
   memory at once and goes into the file when that kept still for 2 s (S04, deviation 20). A build stops,

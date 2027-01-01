@@ -20,6 +20,7 @@
 
 #include "asset/Guid.h"
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,17 @@ namespace jasperengine::editor {
 
         // False when the text is not a meta (no valid guid), with a reason
         static bool parse(const std::string& text, AssetMeta& meta, std::string* error = nullptr);
+        // Why `text`, the content of a .meta, can't be used: it does not parse, or holds a merge conflict. The
+        // editor leaves such a file as it is. Empty when it reads, or lacks only its guid (an importer's
+        // settings written before it)
+        static std::string damageOf(const std::string& text);
+        // The same for a file: a .meta that can't be opened too. Empty when there is none; `text` gets what it holds
+        static std::string damageOfFile(const std::filesystem::path& metaFile, std::string* text = nullptr);
+        // What the user reads of a .meta left as it is: the file, why, and the way out
+        static std::string damageMessage(const std::string& metaFile, const std::string& damage);
+        // The valid GUIDs its top-level guid lines name, each once. A merge conflict elsewhere in the file
+        // leaves the one it had; one on that line names two
+        static std::vector<Guid> guidsNamedIn(const std::string& text);
         std::string serialize() const;
 
         // Opaque top-level sections ("import", "labels", ...): the raw YAML of the value as

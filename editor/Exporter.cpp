@@ -3697,20 +3697,54 @@ bool editor::Exporter::loadAndCookAllScenes() {
                         if (found.found() && owners.insert(found.guid).second) queue.push_back(found.guid);
                     }
                 }
+                // an asset whose .meta can't be read has default import settings in the editor: as one
+                // that is missing for the build
+                std::map<std::string, std::string> unreadableMetas;   // asset -> why, those no reference below names
+                for (const AssetDatabase::UnreadableMeta& meta : project->getAssetDatabase().getUnreadableMetas()) unreadableMetas.emplace(meta.assetPath, meta.why);
+                std::set<std::string> unreadableNamed;
+                auto lineOf = [](const MissingAssetTracker::Referrer& referrer) {
+                    std::string line = referrer.ownerPath;
+                    if (!referrer.entityPath.empty()) line += " > " + referrer.entityPath;
+                    if (!referrer.component.empty()) line += " > " + referrer.component;
+                    return line + "." + referrer.field;
+                };
+                if (!unreadableMetas.empty()) {
+                    for (const Guid& owner : queue) {
+                        for (const DepEdge& edge : project->getAssetIndex().dependenciesOf(owner, 1)) {
+                            if (edge.target.isNull() || isTextEdge(edge.kind)) continue;
+                            const AssetDatabase::Resolution found = project->getAssetDatabase().resolve(edge.target, edge.targetPath, edge.expected, edge.expected != AssetType::Prefab);
+                            const std::string path = found.path.substr(0, found.path.find('#'));
+                            const auto damaged = unreadableMetas.find(path);
+                            if (!found.found() || damaged == unreadableMetas.end()) continue;
+                            MissingAssetTracker::Referrer referrer = MissingAssetTracker::referrerOf(edge);
+                            referrer.ownerPath = project->getAssetIndex().referrerPath(edge.referrer);
+                            missingBuildReferences.push_back(lineOf(referrer) + ": " + std::string(assetTypeName(edge.expected)) + " " + path +
+                                                             ", whose .meta can't be read (" + damaged->second + ")");
+                            unreadableNamed.insert(path);
+                        }
+                    }
+                }
                 MissingAssetTracker& tracker = project->getMissingAssets();
                 tracker.update(project->getAssetDatabase(), project->getAssetIndex(), true);
                 for (const MissingAssetTracker::Group& group : tracker.getGroups()) {
                     for (const MissingAssetTracker::Referrer& referrer : group.referrers) {
                         if (!owners.count(referrer.owner)) continue;
-                        std::string line = referrer.ownerPath;
-                        if (!referrer.entityPath.empty()) line += " > " + referrer.entityPath;
-                        if (!referrer.component.empty()) line += " > " + referrer.component;
-                        line += "." + referrer.field + ": missing " + std::string(assetTypeName(group.expected)) + " " +
+                        std::string line = lineOf(referrer) + ": missing " + std::string(assetTypeName(group.expected)) + " " +
                                 group.lastPath + (group.guid.isNull() ? std::string() : " (GUID " + group.guid.str() + ")");
+                        const std::string path = group.lastPath.substr(0, group.lastPath.find('#'));
+                        if (const auto damaged = unreadableMetas.find(path); damaged != unreadableMetas.end()) {
+                            line += ", whose .meta can't be read (" + damaged->second + ")";
+                            unreadableNamed.insert(path);
+                        }
                         // (a path a source it does not use may have left behind: said, not a reason to stop)
                         if (referrer.kind == DepEdgeKind::ComponentFile) warn("W-MISSING-ASSET", line);
                         else missingBuildReferences.push_back(line);
                     }
+                }
+                // (a file the game names in a script, or nothing uses)
+                for (const auto& [path, why] : unreadableMetas) {
+                    if (!unreadableNamed.count(path))
+                        warn("W-MISSING-ASSET", path + ": its .meta can't be read (" + why + "). If it ships, it does with default import settings.");
                 }
             }
 
