@@ -145,23 +145,29 @@ namespace{
         static std::vector<MainQueueEntry>* queue = new std::vector<MainQueueEntry>();
         return *queue;
     }
-    // what a running drain took from the queue (main thread): a callback may end the game
-    std::vector<MainQueueEntry>* drainingEntries = nullptr;
+    // what the running drains took from the queue (main thread): a callback may drain again, and may end the game
+    struct MainQueueDrain {
+        std::vector<MainQueueEntry> entries;
+        MainQueueDrain* outer = nullptr;
+    };
+    MainQueueDrain* innermostDrain = nullptr;
 
     void dropEntries(bool all){
         std::vector<std::function<void()>> dropped;
         {
             std::lock_guard<std::mutex> lock(mainQueueMutex());
-            for (std::vector<MainQueueEntry>* entries : {&mainQueue(), drainingEntries}){
-                if (!entries) continue;
-                for (MainQueueEntry& entry : *entries){
+            const auto take = [&](std::vector<MainQueueEntry>& entries){
+                for (MainQueueEntry& entry : entries){
                     if ((all || entry.kind == MainPost::Game) && entry.fn){
                         dropped.push_back(std::move(entry.fn));
                         entry.fn = nullptr;
                     }
                 }
-            }
+            };
             auto& queue = mainQueue();
+            take(queue);
+            for (MainQueueDrain* drain = innermostDrain; drain; drain = drain->outer)
+                take(drain->entries);
             queue.erase(std::remove_if(queue.begin(), queue.end(), [](const MainQueueEntry& entry){ return !entry.fn; }), queue.end());
         }
         // destroyed here, outside the lock: what a function captured may post again
@@ -2128,16 +2134,15 @@ void clearMainQueue(){
 }
 
 size_t drainMainQueue(){
-    std::vector<MainQueueEntry> pending;
-    // (a callback may drain again: the outer drain's entries come back after it)
-    std::vector<MainQueueEntry>* const outer = drainingEntries;
+    MainQueueDrain drain;
     {
         std::lock_guard<std::mutex> lock(mainQueueMutex());
-        pending.swap(mainQueue());
-        drainingEntries = &pending;
+        drain.entries.swap(mainQueue());
+        drain.outer = innermostDrain;
+        innermostDrain = &drain;
     }
     size_t run = 0;
-    for (MainQueueEntry& entry : pending){
+    for (MainQueueEntry& entry : drain.entries){
         const std::function<void()> fn = std::move(entry.fn);
         entry.fn = nullptr;
         if (!fn)
@@ -2153,7 +2158,7 @@ size_t drainMainQueue(){
     }
     {
         std::lock_guard<std::mutex> lock(mainQueueMutex());
-        drainingEntries = outer;
+        innermostDrain = drain.outer;
     }
     return run;
 }

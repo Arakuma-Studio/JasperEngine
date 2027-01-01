@@ -760,6 +760,18 @@ TEST(JobsMain, DropGamePostsKeepsTheEnginesOwn){
     EXPECT_EQ(ran, "stop engine ");
     EXPECT_EQ(owned.use_count(), 1);
 
+    // from a drain inside a callback: the posts the outer drain still holds go too
+    ran.clear();
+    postToMain([&]{
+        postToMain([&]{ ran += "stop "; dropGamePosts(); });
+        EXPECT_EQ(drainMainQueue(), 1u);
+        EXPECT_EQ(owned.use_count(), 1);
+    });
+    postToMain([&ran, owned]{ ran += "game "; });
+    postToMain([&]{ ran += "engine "; }, MainPost::Engine);
+    EXPECT_EQ(drainMainQueue(), 2u);
+    EXPECT_EQ(ran, "stop engine ");
+
     postToMain([&]{ ran += "engine "; }, MainPost::Engine);
     clearMainQueue();
     EXPECT_EQ(mainQueueSize(), 0u);
