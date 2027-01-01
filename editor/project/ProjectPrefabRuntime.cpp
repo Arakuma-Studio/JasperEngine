@@ -7,7 +7,7 @@
 
 #include "Project.h"
 #include "project/ProjectImpl.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "component/PrefabComponent.h"
 #include "component/ScriptComponent.h"
 #include "DocumentFile.h"
@@ -364,7 +364,7 @@ const editor::Project::Impl::PlayPrefabTemplate* editor::Project::Impl::getPlayP
     std::unordered_set<Entity> listed(made.entities.begin(), made.entities.end());
     const Entity lastAfter = scene->getLastEntity();
     for (Entity e = lastBefore + 1; e <= lastAfter && e != NULL_ENTITY; e++) {
-        if (scene->isEntityCreated(e) && !listed.count(e) && !scene->findComponent<Transform>(e)) {
+        if (scene->isEntityCreated(e) && !listed.count(e) && !levels::hasTransform(scene, e)) {
             made.entities.push_back(e);
         }
     }

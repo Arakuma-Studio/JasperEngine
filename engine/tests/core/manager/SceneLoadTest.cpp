@@ -17,6 +17,8 @@
 #include "manager/SceneManager.h"
 #include "pool/ShaderPool.h"
 #include "pool/TextureDataPool.h"
+#include "render/ShaderLoadingBar.h"
+#include "render/ShaderStageCompiler.h"
 #include "subsystem/AudioSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/Texture.h"
@@ -35,8 +37,12 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <future>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace SceneLoadTest_cpp {
@@ -81,6 +87,7 @@ namespace {
         Scene placeholder;
         Scene left;
         Scene next;
+        Scene cover;
         double now = 1.0;
 
         void loadFrame(double elapsed = 0.0){
@@ -170,6 +177,162 @@ namespace {
             return false;
         }
     };
+
+    // Direct3D 11's compile threads (render/ShaderStageCompiler.h), each compile ending when the test says
+    struct GatedCompiles {
+        struct Running {
+            std::promise<std::vector<uint8_t>> code;
+            std::future<ShaderStageCompiler::Result> result;
+        };
+        ShaderStageCompiler stages;
+        std::mutex mutex;                       // running's shape; its elements stay where they are
+        std::map<std::string, Running> running;
+
+        GatedCompiles(){
+            stages.start([this](const ShaderStageCompiler::Stage& stage){
+                return find(std::string(stage.source)).code.get_future().get();
+            }, nullptr, nullptr);
+        }
+        ~GatedCompiles(){
+            for (auto& [source, compile] : running)
+                if (compile.result.valid())
+                    end(source, true);
+        }
+        Running& find(const std::string& source){
+            std::lock_guard<std::mutex> lock(mutex);
+            return running[source];
+        }
+        // returns once the compile counts as running
+        void begin(const std::string& source, const std::string& program){
+            const size_t before = ShaderStageCompiler::getWork().running;
+            find(source).result = std::async(std::launch::async, [this, source, program](){
+                return stages.get({source, "main", "ps_5_0", program});
+            });
+            while (ShaderStageCompiler::getWork().running == before)
+                std::this_thread::yield();
+        }
+        void end(const std::string& source, bool compiles){
+            Running& compile = find(source);
+            compile.code.set_value(compiles ? std::vector<uint8_t>{1} : std::vector<uint8_t>());
+            compile.result.get();
+        }
+    };
+}
+
+// Direct3D 11 compiles a large shader for longer than the Loading Timeout: the load waits while the
+// compiler works, 60 s at most for one, and says which one it was
+TEST_F(SceneLoad, ACompilerAtWorkHoldsTheLoad){
+    addPoints(left, "Rock");
+    GatedCompiles compiles;
+    compiles.begin("a", "mesh_lit");
+    compiles.begin("b", "sky");
+
+    LogCapture log;
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
+    loadFrame();
+    loadFrame(59.0);
+    EXPECT_TRUE(SceneManager::isLoading()) << "given up while its shaders were being compiled";
+    compiles.end("a", true);
+    loadFrame(0.5);
+    loadFrame(59.0);
+    EXPECT_TRUE(SceneManager::isLoading()) << "a shader that finished is progress";
+    loadFrame(1.0);
+    EXPECT_FALSE(SceneManager::isLoading()) << "a compiler that never finishes held the load";
+    const std::vector<std::string> lines = stillLoadingLines(log);
+    ASSERT_EQ(lines.size(), 1u);
+    EXPECT_NE(lines[0].find("no progress for 60.0 s; shader 'sky' is still being compiled"), std::string::npos) << lines[0];
+}
+
+TEST_F(SceneLoad, AShaderThatDoesNotCompileEndsTheLongerWait){
+    addPoints(left, "Rock");
+    GatedCompiles compiles;
+    compiles.begin("a", "mesh_lit");
+    compiles.begin("b", "sky");
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
+    loadFrame();
+    loadFrame(20.0);
+    compiles.end("a", false);
+    loadFrame(1.0);
+    EXPECT_TRUE(SceneManager::isLoading());
+    loadFrame(SceneManager::getLoadingTimeout());
+    EXPECT_FALSE(SceneManager::isLoading()) << "the Loading Timeout again, though a compiler still works";
+
+    // the next load starts afresh
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
+    loadFrame();
+    loadFrame(20.0);
+    EXPECT_TRUE(SceneManager::isLoading());
+}
+
+// The bar of such a load: after 2 s of compiling, over the scene itself and never over what the game shows
+TEST_F(SceneLoad, ThePlayerShowsALongCompile){
+    addPoints(left, "Rock");
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
+    loadFrame();
+    loadFrame(4.0);
+    EXPECT_LT(SceneManager::getShaderLoadingBar(), 0.0f) << "nothing compiles";
+    GatedCompiles compiles;
+    compiles.begin("a", "mesh_lit");
+    loadFrame(0.5);
+    loadFrame(1.5);
+    EXPECT_LT(SceneManager::getShaderLoadingBar(), 0.0f) << "a short compile shows nothing";
+    loadFrame(0.5);
+    EXPECT_GE(SceneManager::getShaderLoadingBar(), 0.0f);
+    // the game left for another scene meanwhile
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadLeft"));
+    loadFrame(1.0);
+    EXPECT_LT(SceneManager::getShaderLoadingBar(), 0.0f) << "the next load waits its own 2 s";
+    loadFrame(2.0);
+    EXPECT_GE(SceneManager::getShaderLoadingBar(), 0.0f);
+    SceneManager::setShaderLoadingBarEnabled(false);
+    loadFrame();
+    EXPECT_LT(SceneManager::getShaderLoadingBar(), 0.0f) << "Project Settings > Player > Shader Loading Bar";
+    SceneManager::setShaderLoadingBarEnabled(true);
+    loadFrame();
+    loadFrame(3.0);
+    EXPECT_GE(SceneManager::getShaderLoadingBar(), 0.0f);
+    setAllLoaded(left);
+    loadFrame();
+    ASSERT_FALSE(SceneManager::isLoading());
+    EXPECT_LT(SceneManager::getShaderLoadingBar(), 0.0f);
+
+    // under the game's own loading scene
+    SceneManager::registerScene(57803, "SceneLoadCover", [](){}, [this](){ SceneManager::setScenePtr(57803, &cover); }, {57803});
+    ASSERT_TRUE(SceneManager::setLoadingScene("SceneLoadCover"));
+    addPoints(next, "Tree");
+    ASSERT_TRUE(SceneManager::loadScene("SceneLoadNext"));
+    for (int i = 0; i < 4; i++){
+        loadFrame(1.0);
+        EXPECT_LT(SceneManager::getShaderLoadingBar(), 0.0f);
+    }
+    EXPECT_TRUE(SceneManager::isLoadingSceneShown());
+}
+
+TEST(ShaderLoadingBar, MovesOnAndNeverBack){
+    ShaderLoadingBar bar;
+    EXPECT_LT(bar.update(0.0, true, 1, 0, 4), 0.0f);
+    const float first = bar.update(2.0, true, 1, 2, 4);
+    EXPECT_GT(first, 0.5f);
+    // one large shader: the bar moves towards its end, and does not reach it
+    const float later = bar.update(30.0, true, 1, 2, 4);
+    EXPECT_GT(later, 0.65f);
+    EXPECT_LT(later, 0.75f);
+    EXPECT_FLOAT_EQ(bar.update(31.0, true, 0, 2, 8), later) << "the scene asked for more shaders";
+    EXPECT_LT(bar.update(32.0, true, 0, 8, 8), 1.0f) << "full before the load is over";
+    EXPECT_LT(bar.update(33.0, false, 1, 7, 8), 0.0f);
+    EXPECT_LT(bar.update(34.0, true, 1, 0, 2), 0.0f) << "the next load waits its own 2 s";
+    EXPECT_LT(bar.update(36.0, true, 1, 0, 2), 0.2f);
+}
+
+TEST(ShaderLoadingBar, StaysInTheSafeArea){
+    for (const Rect& area : {Rect(0, 0, 1280, 720), Rect(100, 0, 1000, 600), Rect(0, 40, 90, 200), Rect(0, 0, 7680, 4320)}){
+        const ShaderLoadingBar::Box box = ShaderLoadingBar::place(area);
+        EXPECT_GE(box.left, area.getX());
+        EXPECT_LE(box.left + box.width, area.getX() + area.getWidth());
+        EXPECT_GE(box.top, area.getY());
+        EXPECT_LE(box.top + box.height, area.getY() + area.getHeight());
+        EXPECT_NEAR(box.left + box.width * 0.5f, area.getX() + area.getWidth() * 0.5f, 1.0f);
+    }
 }
 
 // #1137: shaders and pipelines being made (a cold start on a phone) keep the load waiting although

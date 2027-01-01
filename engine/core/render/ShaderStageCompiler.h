@@ -13,6 +13,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -29,6 +30,8 @@ namespace jasperengine {
             std::string_view source;
             std::string_view entry;
             std::string_view target;
+            // the program's, for getWork(); no part of what decides the bytecode
+            std::string_view program = {};
         };
         using Bytecode = std::shared_ptr<const std::vector<uint8_t>>;
         struct Result {
@@ -49,6 +52,16 @@ namespace jasperengine {
 
         // drops the bytecode kept for the programs that share it (nothing is being created)
         void forget();
+
+        // What this process's compilers do now (not what the cache gives): a scene's load waits for it
+        // and a player shows it (SceneManager, ShaderLoadingBar.h). Any thread
+        struct Work {
+            size_t running = 0;
+            uint64_t finished = 0;      // since the start, the failed ones included
+            uint64_t failed = 0;
+            std::string longest;        // the program of the one that runs for the longest time
+        };
+        static Work getWork();
 
     private:
         struct Entry {

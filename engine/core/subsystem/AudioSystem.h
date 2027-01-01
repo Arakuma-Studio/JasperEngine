@@ -171,6 +171,7 @@ namespace jasperengine{
 		// other apps' sound would come and go with every effect)
 		static bool soundWanted;
 		static AudioOtherApps askedFocus;
+		static double focusRetryAt;
 		static void updateOtherApps(bool again);
 		static void applyFocus();
 		// iOS: the session of both settings, which Soloud's next playback device takes too
@@ -530,11 +531,17 @@ namespace jasperengine{
 		// audio focus from the first sound on, while the app is on the screen; iOS has the audio session
 		static void setOtherApps(AudioOtherApps choice);
 		static AudioOtherApps getOtherApps();
-		// what the OS left of the focus (platforms, engine thread): Lowered plays quieter, Lost is silent
+		// what the OS left of the focus (platforms, engine thread): Lowered plays quieter, Lost and
+		// Refused are silent
 		static void setFocus(AudioFocus focus);
 		static AudioFocus getFocus();
 		// the game's window has the player again: a focus another app kept is asked for once more
 		static void onWindowFocused();
+		// a refused focus is asked for again every few seconds: no app holds it to give it back. Never a
+		// lost one, or the game would take the sound from what the player started. now in seconds, of a
+		// clock that never goes back (updateOutputDevice calls it)
+		static constexpr double FOCUS_RETRY = 3.0;
+		static void retryFocus(double now);
 		// a test's output in place of the device's, nothing asked of it yet; nullptr: the device
 		static void setOutputDevice(const audio::OutputDevice* device);
 		static void checkActive();

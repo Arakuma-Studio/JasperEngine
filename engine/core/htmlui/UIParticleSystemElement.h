@@ -105,6 +105,7 @@ namespace jasperengine {
     protected:
         void OnUpdate() override;
         void OnRender() override;
+        void OnContextChange() override;
         void OnAttributeChange(const Rml::ElementAttributes& changed_attributes) override;
 
     private:

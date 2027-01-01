@@ -8,7 +8,7 @@
 #include "command/type/DeleteEntityCmd.h"
 #include "command/type/MultiPropertyCmd.h"
 #include "component/AudioSourceComponent.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "object/sound/AudioSourceSlots.h"
 
 #include <algorithm>
@@ -36,7 +36,7 @@ std::string editor::AddAudioSourceSlotCmd::refusal(Scene* scene, Entity entity){
     if (AudioSourceSlots::isSlot(scene, entity)){
         return "This is a further Audio Source of its parent: add the Audio Source to the parent GameObject.";
     }
-    if (!scene->findComponent<Transform>(entity)){
+    if (!levels::hasTransform(scene, entity)){
         return "A second Audio Source needs a Transform on the GameObject: add a Transform first.";
     }
     return std::string();
