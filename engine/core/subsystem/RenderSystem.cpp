@@ -8911,7 +8911,8 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         layersReady = prepareVoxelDetailArray(mesh.voxelOwner, array);
     }
 #endif
-    if (terrain && shadersReady && (!layersReady || buffersDeferred) && !groundWaited)
+    // (also while its shaders are not there: an object's, ready first, would show it for as long as the layers take)
+    if (terrain && (!layersReady || buffersDeferred) && !groundWaited)
         groundPending = true;
     // (what waits for the ground has its shaders asked for, and takes none of the frame's uploads)
     if (!shadersReady || buffersDeferred || !layersReady || (groundPending && Texture::BudgetedUploads::active())){

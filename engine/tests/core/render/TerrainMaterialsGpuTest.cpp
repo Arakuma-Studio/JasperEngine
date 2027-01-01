@@ -895,6 +895,43 @@ TEST_F(TerrainMaterialsGpu, LayersLoadOnAJob){
     EXPECT_NO_ENGINE_ERRORS();
 }
 
+// the objects' shaders may be there before the terrain's (another scene drew with them): they wait for its layers all the same
+TEST_F(TerrainMaterialsGpu, ObjectsWithTheirShadersReadyWaitForTheLayers){
+    JASPER_REQUIRE_GPU();
+    Scene before;
+    Camera view(&before);
+    view.setPosition(0.0f, 42.0f, 72.0f);
+    view.setTarget(0.0f, 2.0f, 4.0f);
+    view.activate();
+    Light light(&before);
+    light.setType(LightType::DIRECTIONAL);
+    light.setShadows(false);
+    Primitive drawn(&before);
+    drawn.createBox(6.0f, 6.0f, 6.0f);
+    Engine::setScene(&before);
+    GpuEnvironment::setView(frameWidth, frameHeight, frameWidth, frameHeight, Scaling::STRETCH);
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return before.getSystem<RenderSystem>()->isAllLoaded(); }, 600));
+    Engine::removeScene(&before);
+
+    Primitive box(&scene);
+    box.createBox(6.0f, 6.0f, 6.0f);
+    makeTerrain(14.0f, rollingHills);
+    addColorLayer(0, "lategrass", 90, 150, 60);
+    setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+    const auto loaded = [this](const GameObject& object){ return scene.getComponent<MeshComponent>(object.getEntity()).loaded; };
+    HeldLayers held("lategrass");
+    Engine::setScene(&scene);
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return held.reached(); }, 600));
+    GpuEnvironment::runFrames([&](){ return loaded(box) || ShaderPool::getPendingShaderCount() == 0; }, 600);
+    GpuEnvironment::drawFrames(5);
+    EXPECT_FALSE(loaded(box)) << "an object shows without its ground";
+    held.release();
+    ASSERT_TRUE(render());
+    EXPECT_TRUE(loaded(box));
+    EXPECT_TRUE(loaded(*terrain));
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
 // a terrain that comes into a running scene does not hide what else appears in it
 TEST_F(TerrainMaterialsGpu, ALaterTerrainHoldsNothingBack){
     JASPER_REQUIRE_GPU();
