@@ -919,7 +919,7 @@ void main() {
             color.rgb += baseColor.rgb * getLight2DIntensity(v_position, n, false);
         #endif
 
-        #ifdef LIGHTS_BAKED
+        #if defined(SHADING_VIEWS) && defined(LIGHTS_BAKED)
             // the Scene view's baked Draw Modes replace the shading (includes/baked_lighting.glsl)
             vec4 bakedView = bakedLightingViewColor(v_position);
             if (bakedView.a > 0.5){
@@ -929,7 +929,7 @@ void main() {
             }
         #endif
 
-        #if defined(USE_SHADOWS) && defined(USE_PUNCTUAL)
+        #if defined(SHADING_VIEWS) && defined(USE_SHADOWS) && defined(USE_PUNCTUAL)
             // the Scene view's shadow debug views replace the shading (includes/lights.glsl)
             vec4 shadowDebug = shadowDebugColor(v_position, n);
             if (shadowDebug.a > 0.5){

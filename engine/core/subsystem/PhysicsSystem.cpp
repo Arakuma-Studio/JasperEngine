@@ -5343,7 +5343,7 @@ bool PhysicsSystem::hasWrittenAncestor(Entity entity) const{
     }
     const Transform* transform = scene->findComponent<Transform>(entity);
     while (transform && transform->parent != NULL_ENTITY){
-        if (writtenThisPass.count(transform->parent)){
+        if (writtenThisPass.contains(transform->parent)){
             return true;
         }
         transform = scene->findComponent<Transform>(transform->parent);
@@ -5366,7 +5366,7 @@ void PhysicsSystem::refreshAncestors(Entity entity){
             break;
         }
         ancestorScratch.push_back(current);
-        if (writtenThisPass.count(current) > 0){
+        if (writtenThisPass.contains(current)){
             staleFrom = ancestorScratch.size() - 1;
         }
         current = ancestor->parent;

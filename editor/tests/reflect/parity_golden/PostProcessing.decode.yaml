@@ -1,5 +1,5 @@
 # Frozen by ReflectParity (editor/tests/reflect/ReflectParityTest.cpp); JASPER_TEST_UPDATE_GOLDEN=1 rewrites it.
-digest 6e74a5ae68f9f751
+digest 431e7c3a43eae6f4
 --- 0
 exposure: 10
 tonemap: agx
@@ -199,7 +199,7 @@ halationThreshold: 0
 halationRadius: 1
 halationTint: [-0, 0.88957304, 0]
 msaaSamples: 4
-dynamicResolutionMinScale: 0.5
+dynamicResolutionMinScale: 0.1
 palette: ui/menu.html
 paletteDither: bayer8
 paletteDistance: rgb
@@ -258,7 +258,7 @@ blurIntensity: 1e-45
 halationEnabled: true
 halationThreshold: 1
 halationTint: [0, 0, 0]
-renderScale: 0.5
+renderScale: 0.1
 dynamicResolutionTargetFps: 20
 palettePrecision: high
 glitchEnabled: true
@@ -333,7 +333,7 @@ halationIntensity: 1e-45
 halationThreshold: 0
 halationRadius: -0
 halationTint: [1, 1, 1]
-renderScale: 0.5
+renderScale: 0.1
 msaaSamples: 4
 dynamicResolutionEnabled: true
 dynamicResolutionTargetFps: 8
@@ -486,7 +486,7 @@ blurIntensity: 0.4662654
 halationIntensity: 2
 halationThreshold: 1
 halationTint: [0, 1, 1]
-renderScale: 0.5
+renderScale: 0.1
 dynamicResolutionTargetFps: 1
 paletteEnabled: true
 palette: fonts/Main.ttf

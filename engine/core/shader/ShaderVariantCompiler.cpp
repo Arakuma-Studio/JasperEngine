@@ -442,7 +442,7 @@ void addMeshPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, con
     // V1 R102: the Vertex Color Draw Mode's view of the variant ('Vcv', 'Vcs', 'Vk1', 'Vk2'; its
     // main is wrapped, prepareVariantArgs): -1 the colour, 0-3 one channel (R, G, B, A). With
     // 'Mcv' the same bits are the material channel view's
-    if ((prop & ShaderPool::getVertexColorViewProperties(0)) && ShaderPool::getMaterialChannel(prop) < 0) {
+    if ((prop & ShaderPool::getVertexColorViewProperties(0)) && !(prop & shaderPropertyBit(63))) {
         defs.push_back({"VERTEX_COLOR_VIEW", "1"});
         int channel = -1;
         if (prop & shaderPropertyBit(57))
@@ -454,6 +454,9 @@ void addMeshPropertyDefinitions(std::vector<shadercompiler::define_t>& defs, con
     // 56-59; its main is wrapped, prepareVariantArgs): 0 Unlit .. 8 Validate Albedo
     if (ShaderPool::getMaterialChannel(prop) >= 0)
         defs.push_back({"MATERIAL_CHANNEL_VIEW", std::to_string(ShaderPool::getMaterialChannel(prop))});
+    // the shadow debug views and the baked lighting Draw Modes, of the editor alone
+    if (ShaderPool::isShadingView(prop))
+        defs.push_back({"SHADING_VIEWS", "1"});
 #endif
     // S105 R57: a baked receiver's shadow masks ('Bk2'), with its bounce light ('Bk1' too; prepareVariantArgs
     // drops both for a vertex stage without the lightmap coordinate), the moving objects' depth tiles
@@ -1732,7 +1735,7 @@ bool prepareVariantArgs(ShaderKey key, ShaderBackend backend, const CustomShader
     // the fragment stage draws that colour, its own main left behind a test no fragment passes,
     // so the view variant keeps every block, texture and sampler of its base at the same slots
     // (the draw keeps the base's bindings, RenderSystem::sameLodFadeBindings)
-    if (shaderType == ShaderType::MESH && (properties & ShaderPool::getVertexColorViewProperties(0)) && ShaderPool::getMaterialChannel(properties) < 0){
+    if (shaderType == ShaderType::MESH && (properties & ShaderPool::getVertexColorViewProperties(0)) && !(properties & shaderPropertyBit(63))){
         if (properties & ShaderPool::getLightingProperty(ShaderPool::LightingFeature::OIT)){
             error = "The Vertex Color Draw Mode has no Order Independent transparency variant";
             return false;

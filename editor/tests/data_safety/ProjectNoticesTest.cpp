@@ -146,7 +146,7 @@ TEST_F(ProjectNoticesTest, DismissIsThisUsersAnswer) {
 }
 
 TEST_F(ProjectNoticesTest, NoneWhenNothingChangedForTheProject) {
-    writeProject(std::string("formatVersion: 3\nname: Current\n") + DRAG_CHOSEN);
+    writeProject("formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Project)) + "\nname: Current\n" + DRAG_CHOSEN);
     {
         Project project;
         ASSERT_TRUE(project.loadProject(dir.path(), false));
