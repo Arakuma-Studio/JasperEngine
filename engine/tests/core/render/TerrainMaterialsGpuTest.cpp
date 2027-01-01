@@ -14,6 +14,7 @@
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "pool/ShaderPool.h"
+#include "profiler/GpuMemory.h"
 #include "terrain/TerrainLayers.h"
 #include "terrain/TerrainMacroNormal.h"
 #include "terrain/TerrainMaterialCost.h"
@@ -663,6 +664,51 @@ TEST_F(TerrainMaterialsGpu, TintOnlyLayersDraw){
     const int r = frame[center], g = frame[center + 1], b = frame[center + 2];
     EXPECT_GT(g, r + 60) << "the terrain drew (" << r << ", " << g << ", " << b << "), not the green Tint";
     EXPECT_GT(g, b + 60) << "the terrain drew (" << r << ", " << g << ", " << b << "), not the green Tint";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// a game that loads and removes terrains as it goes keeps nothing of the removed ones
+TEST_F(TerrainMaterialsGpu, RemovedTerrainsLeaveNoMacroNormal){
+    JASPER_REQUIRE_GPU();
+    frameWidth = 64;
+    frameHeight = 36;
+    Scene* current = &scene;
+    const auto baked = [current](Entity entity){
+        return current->getSystem<RenderSystem>()->isTerrainMacroNormalReady(entity);
+    };
+#if JASPERENGINE_PROFILER
+    const auto textures = [](){
+        int count = 0;
+        for (const gpumem::Allocation& allocation : gpumem::report(true, false).allocations)
+            count += allocation.label.rfind("terrain|macronormal|", 0) == 0 ? 1 : 0;
+        return count;
+    };
+    const int before = textures();
+#endif
+    std::vector<Entity> removed;
+    for (int i = 0; i < 4; i++){
+        SCOPED_TRACE("terrain " + std::to_string(i));
+        makeTerrain(20.0f, rollingHills);
+        // (a terrain without a layer draws its base material alone, with no macro normal)
+        addPbrLayer(0, "grass", 180, 180, 180);
+        setBlendMap(0, [](float, float){ return TerrainGpuColor{255, 0, 0, 255}; });
+        terrain->setMacroNormal(true);
+        const Entity entity = terrain->getEntity();
+        ASSERT_TRUE(render(0));
+        ASSERT_TRUE(GpuEnvironment::runFrames([baked, entity](){ return baked(entity); }, 600));
+        ASSERT_TRUE(render());
+#if JASPERENGINE_PROFILER
+        EXPECT_EQ(textures(), before + 1) << "the terrain drawn has one";
+#endif
+        terrain.reset();
+        ASSERT_FALSE(scene.isEntityCreated(entity));
+        removed.push_back(entity);
+        GpuEnvironment::drawFrames(2);
+    }
+    EXPECT_EQ(std::count_if(removed.begin(), removed.end(), baked), 0) << "removed terrains with a map still held";
+#if JASPERENGINE_PROFILER
+    EXPECT_EQ(textures(), before) << "the textures of removed terrains";
+#endif
     EXPECT_NO_ENGINE_ERRORS();
 }
 
