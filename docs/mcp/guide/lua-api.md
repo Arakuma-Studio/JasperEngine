@@ -980,13 +980,15 @@ if not ok then Log.warn("save failed: " .. err) end
 local state = Json.readFile("data://garden.json") or {coins = 0, plots = {}}
 ```
 
-Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; a prebuilt
-desktop player its working directory (`run_build`'s: the build's folder); desktop Compile
-builds a per-user folder named by Project Settings `player.saved_data.save_folder` (the first
-desktop build stores the identifier, else the project's name): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`), Windows
-`%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
-`UserSettings.xml` of the game's prebuilt builds are copied over once; other files they
-wrote are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
+Where `data://` is: the editor's Play mode `<project>/.jasperengine/user/rundata`; a desktop
+game with Project Settings `player.saved_data.save_location` `user_folder` (new projects), and
+every desktop Compile build, a per-user folder; a prebuilt desktop player of a project that
+has not chosen, its working directory (`run_build`'s: the build's folder). The per-user folder
+is named by Project Settings `player.saved_data.save_folder` (the first desktop build stores
+the identifier, else the project's name): Linux `$XDG_DATA_HOME/<id>` (`~/.local/share/<id>`),
+Windows `%APPDATA%\<id>`, macOS `~/Library/Application Support/<id>` (`SaveGame` slots and
+`UserSettings.xml` of the game's prebuilt builds are copied over once; other files they wrote
+are not); Android the app's internal files; iOS Documents; Web `/datafs` (IndexedDB).
 
 Web: files persist in IndexedDB. `File.writeText`, `Json.writeFile` and `File.remove` store
 within half a second (and when the tab is hidden); `System.syncFileSystem()` stores now.
@@ -1319,7 +1321,8 @@ Component path fields (`AudioSource.filename`, `Model.filename`...) stay plain s
 `getSceneId(name)`, `getSceneName(id)`, `getSceneNames()`, `getScenePtr(id)`,
 `clearAll()`. Properties (ro unless noted): `sceneCount`, `currentSceneId`,
 `currentSceneName`, `loadPending`, `loadingSceneId`, `loading`, `loadingProgress`,
-`loadingDelay` (rw), `loadingTimeout` (rw), `persistentScene` (the DontDestroyOnLoad scene, nil
+`loadingDelay` (rw), `loadingTimeout` (rw), `shaderLoadingBar` (rw, the bar of a
+Windows game whose load compiles shaders), `persistentScene` (the DontDestroyOnLoad scene, nil
 until the first `DontDestroyOnLoad`). `moveGameObjectToScene(obj, scene)` (2.8.1).
 With a loading scene (Project Settings > Loading), it covers the game's start scene too: the start
 loads under it from the first frame, so the loading scene's scripts start first.
@@ -4079,7 +4082,8 @@ previews), `randomStart` (each new run starts at a random point of one cycle, ov
 `startOffset`: copies of a looping tween or Animation stop moving in lockstep; the same every
 playthrough), `weight`; `setTarget(gameObjectOrEntity)`. A child of an Animation keeps its own
 offset across the Animation's loops; a Particle System's controller ignores both (its Start Delay
-and Prewarm do that).
+and Prewarm do that). A Sprite Animation with Loop off plays once in an Animation, and once in each
+turn of a looping one, then holds its last frame.
 `stop()` also cancels a `start()` asked for earlier in the same frame.
 
 Tween (Action): rw `duration`, `loop`, `pingPong` (forward and then back, in twice the
@@ -4252,6 +4256,8 @@ resolutions, `simulationRate`, `maxSubsteps`, `splatRadius`).
 | `reset()` | restarts at the next frame: zero fields, the seed, the start burst |
 | `applyPreset(id)` / `getPreset()` | `"default"`, `"mobile"`, `"smoke"`, `"ink"`, `"calm-water"`, `"psychedelic"`; sets the solver and look fields only (false: unknown id) |
 | `FluidSimulation.getPresetIds()` | static: the preset ids, in order |
+| `FluidSimulation.isSupported()` | static: false where the device cannot render to half floats (nothing is drawn). Ask in `start` or later: in the first scene's `init` the device is not known yet, and it answers true with a warning |
+| `fallbackObject` | a GameObject or nil: left inactive, the running game activates it where fluids are not supported |
 | `getStats()` | `FluidStats`: `steps`, `time`, `splats`, `simWidth`, `simHeight`, `dyeWidth`, `dyeHeight`, `gpuBytes`, `passesLastFrame`, `seed`, `shadingActive`, `bloomActive`, `sunraysActive`, `manualFiltering`, `compactFormats` (the device fallbacks in use), `outputWidth`, `outputHeight`, `targetFailures` (bloom or sunrays targets the device could not make: that feature is off, `getError()` says why), `drawn` (the last frame drew the output) |
 | `getTexture()` | the output `Texture` (RGBA8) |
 | `getFluidSimulationComponent()` | the raw component (no validation) |

@@ -13,7 +13,10 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
+#include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace jasperengine {
@@ -24,18 +27,21 @@ namespace jasperengine {
     class JASPERENGINE_API ShaderStageCompiler {
     public:
         // what decides the bytecode, with the cache's device key (the compiler and its flags). The
-        // compile gets the caller's pointers
+        // compile gets copies of its own thread
         struct Stage {
             std::string_view source;
             std::string_view entry;
-            std::string_view target;
+            std::string_view target;    // (each ends with a zero in the string it is a view of)
+            // the program's, for getWork(); no part of what decides the bytecode
+            std::string_view program = {};
         };
         using Bytecode = std::shared_ptr<const std::vector<uint8_t>>;
         struct Result {
             Bytecode code;          // null: the stage does not compile
             bool cached = false;    // from the cache's file, not compiled in this run
         };
-        // runs on the threads that call get(), several at once; empty: failed (it logs why)
+        // runs on the threads that call get(), several at once; empty: failed (it logs why). It calls
+        // returned() as soon as the compiler comes back
         using Compile = std::function<std::vector<uint8_t>(const Stage&)>;
         // a stage compiled with the cache on: its file is the caller's to write (ShaderBinaryCache::write)
         using Save = std::function<void(const ShaderCacheKey&, const Bytecode&)>;
@@ -47,8 +53,27 @@ namespace jasperengine {
         // get() gave was refused by the device, so it is compiled whatever the cache holds
         Result get(const Stage& stage, bool again = false);
 
+        // The compiler came back to this thread. A compile that abandon() left behind stops here for good
+        void returned();
+
+        // The process ends, and a running compile cannot be interrupted: the threads in the compiler,
+        // which are not to be joined. They stay in returned() until the process is gone: they touch this
+        // object (never destroyed) and their own copies of the source. No other compile starts, who
+        // waits for one gets nothing, and getWork() counts them no more
+        std::vector<std::thread::id> abandon();
+
         // drops the bytecode kept for the programs that share it (nothing is being created)
         void forget();
+
+        // What this process's compilers do now (not what the cache gives): a scene's load waits for it
+        // and a player shows it (SceneManager, ShaderLoadingBar.h). Any thread
+        struct Work {
+            size_t running = 0;
+            uint64_t finished = 0;      // since the start, the failed ones included
+            uint64_t failed = 0;
+            std::string longest;        // the program of the one that runs for the longest time
+        };
+        static Work getWork();
 
     private:
         struct Entry {
@@ -62,6 +87,8 @@ namespace jasperengine {
         std::mutex mutex;
         std::condition_variable ready;
         std::map<ShaderCacheKey, std::shared_ptr<Entry>> entries;
+        std::set<std::thread::id> compiling;
+        bool abandoned = false;
     };
 
 }

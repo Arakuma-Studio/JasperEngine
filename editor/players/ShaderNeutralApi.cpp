@@ -126,7 +126,7 @@ const std::map<std::string, uint32_t>& ShaderNeutralApi::neutralClasses() {
         {"AnimationState", 0x8918b0b4u},
         // (variation, variationClip reviewed: what a state plays, read only)
         {"AnimatorStateInfo", 0xe885c188u},
-        {"SceneManager", 0x0261a82cu},
+        {"SceneManager", 0xbdf4268eu},
         {"PrefabManager", 0x49a7b220u},
         {"PrefabAsset", 0xd4cce93du},
         {"AssetRef", 0x0fdd37b1u},

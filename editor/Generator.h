@@ -58,6 +58,7 @@ namespace jasperengine::editor {
         float delay = 0.0f;
         float timeout = 5.0f;
         bool asyncLoading = false;
+        bool shaderBar = true;
     };
 
     // Project Settings > Player > Threading (project.yaml `threading:`): game.json's, which a game

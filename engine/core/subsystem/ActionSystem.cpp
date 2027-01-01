@@ -66,6 +66,7 @@ void ActionSystem::actionStart(Entity entity, bool newRun){
             }
             // a new pass: its audio and snapshot frames start again (S40 R20)
             animcomp->pass++;
+            animcomp->lastTime = 0;
         }
 
         KeyframeTracksComponent* keyframe = scene->findComponent<KeyframeTracksComponent>(entity);
@@ -366,9 +367,9 @@ void ActionSystem::animationAudioFrames(Entity entity, double dt, float advance,
             // an explicit duration ended: it stops (a shorter one cuts the sound); an auto-length
             // frame's sound ends by itself (a Sound Event's random pitch may make it longer)
             if (anim->actions[i].duration > 0.0f && iaction->state != ActionState::Stopped) actionStop(child);
-        }else if (anim->actions[i].audioPass != anim->pass && startTime < T + advance){
+        }else if (anim->actions[i].startedPass != anim->pass && startTime < T + advance){
             // once per pass, placed where the animation's time reaches its start this frame (R21)
-            anim->actions[i].audioPass = anim->pass;
+            anim->actions[i].startedPass = anim->pass;
             anim->actions[i].started = true;
             const ActionState state = iaction->state;
             if (state == ActionState::Running || state == ActionState::Paused) actionStop(child);
@@ -385,7 +386,7 @@ void ActionSystem::animationAudioFrames(Entity entity, double dt, float advance,
                 actionStart(child, true);
                 timelineStart = TimelineStartContext();
             }
-        }else if (anim->actions[i].audioPass == anim->pass && iaction->state == ActionState::Paused && !afterWrap && startTime <= T){
+        }else if (anim->actions[i].startedPass == anim->pass && iaction->state == ActionState::Paused && !afterWrap && startTime <= T){
             // the animation resumed: so does its sound
             actionStart(child, false);
         }
@@ -405,6 +406,46 @@ void ActionSystem::actionUpdate(double dt, ActionComponent& action){
 
     StructuralDeferScope deferScope(*scene);
     action.onStep.call();
+}
+
+bool ActionSystem::isOneShotAction(Entity entity){
+    const ActionComponent* action = scene->findComponent<ActionComponent>(entity);
+    if (!action) return false;
+    if (const SpriteAnimationComponent* spriteanim = scene->findComponent<SpriteAnimationComponent>(entity)) return !spriteanim->loop;
+    if (!isParticleController(entity, *action)) return false;
+    const particles::ParticleEffectDocument* effect = ParticleSubsystem::getDocument(scene->getComponent<ParticleSystemComponent>(action->target));
+    return effect && !effect->looping;
+}
+
+bool ActionSystem::animationStartOneShots(Entity entity){
+    ActionComponent* parent = scene->findComponent<ActionComponent>(entity);
+    AnimationComponent* anim = scene->findComponent<AnimationComponent>(entity);
+    for (size_t i = 0; parent && anim && i < anim->actions.size(); i++){
+        ActionFrame& frame = anim->actions[i];
+        if (parent->timecount < frame.startTime || (frame.started && frame.startedPass == anim->pass)) continue;
+        if (frame.action == NULL_ENTITY || !scene->isEntityCreated(frame.action) || !isOneShotAction(frame.action)) continue;
+        const bool newRun = !frame.started;
+        // one still running from the pass before starts over too. A particle system that still plays
+        // ignores a play: it emits from its beginning again, and its living particles stay
+        const ActionComponent& child = scene->getComponent<ActionComponent>(frame.action);
+        if (isParticleController(frame.action, child)){
+            std::shared_ptr<ParticleSubsystem> particleSystem = scene->getSystem<ParticleSubsystem>();
+            if (newRun && previewDepth > 0){
+                // each seek of the editor's preview plays the clip from its start
+                particleSystem->stop(child.target, true);
+            }else if ((!newRun || !particleSystem->isEmitting(child.target)) && !particleSystem->restartEmission(child.target)){
+                // (one that emits as its clip starts, by Play On Awake, goes on)
+                continue; // an Analytic one starts once its last particle has died
+            }
+        }
+        frame.started = true;
+        frame.startedPass = anim->pass;
+        actionStart(frame.action, newRun);
+        // the callbacks may have changed the frames or the components
+        parent = scene->isEntityCreated(entity) ? scene->findComponent<ActionComponent>(entity) : nullptr;
+        anim = parent ? scene->findComponent<AnimationComponent>(entity) : nullptr;
+    }
+    return anim != nullptr;
 }
 
 void ActionSystem::animationUpdate(double dt, Entity entity, ActionComponent& action, AnimationComponent& animcomp){
@@ -437,12 +478,28 @@ void ActionSystem::animationUpdate(double dt, Entity entity, ActionComponent& ac
     ActionComponent* parent = &action;
     AnimationComponent* anim = &animcomp;
 
+    // a script set the time back within the pass: the one-shot actions that had not ended at that
+    // time play again
+    const bool setBack = parent->speed >= 0 && parent->timecount + kLoopEndTolerance < anim->lastTime;
+    anim->lastTime = parent->timecount;
+    for (size_t i = 0; setBack && i < anim->actions.size(); i++){
+        ActionFrame& frame = anim->actions[i];
+        if (frame.action == NULL_ENTITY || !scene->isEntityCreated(frame.action)) continue;
+        const float timeDiff = parent->timecount - frame.startTime;
+        AnimationComponent* nested = scene->findComponent<AnimationComponent>(frame.action);
+        if (nested && timeDiff >= 0) nested->lastTime = FLT_MAX;
+        else if (nested || (isOneShotAction(frame.action) &&
+                            timeDiff * scene->getComponent<ActionComponent>(frame.action).speed < getDuration(frame.action))) frame.startedPass = anim->pass - 1;
+    }
+
     // audio and snapshot frames start once per pass, placed inside the frame (S40 R20)
     const float advance = (float)(dt * parent->speed);
     animationAudioFrames(entity, dt, advance, totalActionsPassed, actionsEnd, false);
     parent = scene->isEntityCreated(entity) ? scene->findComponent<ActionComponent>(entity) : nullptr;
     anim = parent ? scene->findComponent<AnimationComponent>(entity) : nullptr;
-    if (!anim) return;
+    if (!anim || !animationStartOneShots(entity)) return;
+    parent = scene->findComponent<ActionComponent>(entity);
+    anim = scene->findComponent<AnimationComponent>(entity);
 
     for (size_t i = 0; i < anim->actions.size(); i++){
 
@@ -464,7 +521,17 @@ void ActionSystem::animationUpdate(double dt, Entity entity, ActionComponent& ac
                 // new run (a relative track keeps the pose it started from)
                 bool newRun = !anim->actions[i].started;
                 anim->actions[i].started = true;
-                if (scene->getComponent<ActionComponent>(child).state != ActionState::Running) {
+                if (AnimationComponent* nested = scene->findComponent<AnimationComponent>(child)) {
+                    // this animation's new pass is one for a nested animation's frames too
+                    if (!newRun && anim->actions[i].startedPass != anim->pass) nested->pass++;
+                    anim->actions[i].startedPass = anim->pass;
+                    // its time is this animation's: only a time set back here is one there
+                    if (!setBack) nested->lastTime = 0;
+                }
+                const ActionState state = scene->getComponent<ActionComponent>(child).state;
+                // a one-shot sprite animation that ended holds its last frame as it is, a one-shot
+                // particle system is over: a start would play them again
+                if (state != ActionState::Running && !(state == ActionState::Stopped && isOneShotAction(child))) {
                     actionStart(child, newRun);
 
                     parent = scene->isEntityCreated(entity) ? scene->findComponent<ActionComponent>(entity) : nullptr;
@@ -479,8 +546,11 @@ void ActionSystem::animationUpdate(double dt, Entity entity, ActionComponent& ac
                     continue;
                 }
 
-                // a child's own Start Offset shifts its time (kept across the parent's loops)
-                iaction->timecount = iaction->phase + timeDiff * iaction->speed;
+                // a child's own Start Offset shifts its time (kept across the parent's loops); one that
+                // ended and holds its last frame has none
+                if (iaction->state != ActionState::Stopped) {
+                    iaction->timecount = iaction->phase + timeDiff * iaction->speed;
+                }
                 iaction->weight = anim->weight;
 
                 // a stopped clock (speed 0) never passes its frame (no division by zero)
@@ -531,10 +601,12 @@ void ActionSystem::animationUpdate(double dt, Entity entity, ActionComponent& ac
                 parent->timecount = 0;
             }
             anim->pass++;
+            anim->lastTime = parent->timecount;
             // the frames at the loop's start are placed in this update, as the clip cues of a loop are
             int ignoredPassed = 0;
             float ignoredEnd = 0.0f;
             animationAudioFrames(entity, dt, advance, ignoredPassed, ignoredEnd, true);
+            if (scene->isEntityCreated(entity)) animationStartOneShots(entity);
         }
     }
 }

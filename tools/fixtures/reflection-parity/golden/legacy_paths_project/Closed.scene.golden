@@ -67,6 +67,8 @@ shaderKeys:
   - type: htmluipost
     properties: 128
   - type: htmluiprim
+  - type: htmluiprim
+    properties: 1
 entities:
   - type: Entity
     entity: 1001

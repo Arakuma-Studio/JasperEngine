@@ -5,6 +5,8 @@
 // the speed, durations are not divided by it again), a negative speed holds at the start, sprite
 // animations stop on their last frame after its time (also a single frame one) and zero time
 // frames cannot hang an update, sprite animations play their speed at every frame rate, a
+// one-shot sprite animation plays once in a clip and holds its last frame, a one-shot particle
+// system too, a
 // non-looping Animation ends on its last keys, its tweens' and its nested clips' end,
 // SpriteAnimation::setAnimation takes a range of only frame 0.
 // (The old particle sprite modifier's end-time test is ParticleModules.SetOverAgeFramesStayInsideTheList.)
@@ -24,6 +26,8 @@
 #include "component/SpriteAnimationComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/Transform.h"
+#include "object/ParticleSystem.h"
+#include "subsystem/ParticleSubsystem.h"
 
 #include <algorithm>
 #include <cmath>
@@ -677,6 +681,326 @@ TEST(SpriteAnimationStop, LastFrameKeepsItsTime) {
 
     step(scene, 0.05, 4);
     EXPECT_EQ(spriteanim.frameIndex, 2);
+}
+
+// ---- sprite animations in a clip
+
+namespace {
+
+    // Three frames of 125 ms in a clip, 62.5 ms updates: the frame shown after each update
+    struct SpriteClip {
+        Scene scene;
+        SpriteAnimation sprite{&scene};
+        TranslateTracks track{&scene};
+        Animation clip{&scene};
+
+        // `duration`: the clip's, with a track that long, or -1: as long as its sprite animation
+        explicit SpriteClip(float duration, bool spriteLoop = false, float start = 0.0f) {
+            sprite.setAnimation({0, 1, 2}, {125, 125, 125}, spriteLoop);
+            clip.setDuration(duration);
+            clip.addActionFrame(start, sprite.getEntity(), createSpriteTarget(scene));
+            if (duration > 0) {
+                track.setTimes({0.0f, duration});
+                track.setValues({Vector3(0, 0, 0), Vector3(1, 0, 0)});
+                clip.addActionFrame(0.0f, track.getEntity(), createTransformTarget(scene));
+            }
+        }
+
+        float& time() { return scene.getComponent<ActionComponent>(clip.getEntity()).timecount; }
+        int shown() { return scene.getComponent<SpriteAnimationComponent>(sprite.getEntity()).frameIndex; }
+
+        std::string play(int updates, bool preview = false, double dt = 0.0625) {
+            clip.start();
+            return go(updates, preview, dt);
+        }
+
+        std::string go(int updates, bool preview = false, double dt = 0.0625) {
+            std::string frames;
+            for (int i = 0; i < updates; i++) {
+                if (preview) scene.getSystem<ActionSystem>()->updateAnimationPreview(dt, clip.getEntity());
+                else step(scene, dt);
+                frames += std::to_string(shown());
+            }
+            return frames;
+        }
+    };
+
+}
+
+// Loop off plays once in the clip and holds the last frame until the clip ends, in Play and in the
+// editor's preview (the clip started it again to hold its value, which showed the first frame)
+TEST(SpriteAnimationInClip, OneShotPlaysOnceAndHoldsItsLastFrame) {
+    for (bool preview : {false, true}) {
+        SCOPED_TRACE(preview ? "preview" : "Play");
+        SpriteClip longer(1.0f);
+        EXPECT_EQ(longer.play(18, preview), "011222222222222222") << "a clip longer than its sprite animation";
+        EXPECT_TRUE(longer.clip.isStopped());
+        SpriteClip same(-1.0f);
+        EXPECT_EQ(same.play(9, preview), "011222222") << "a clip as long as its sprite animation";
+        EXPECT_TRUE(same.clip.isStopped());
+
+        for (double dt : {0.125, 0.124999, 0.1, 0.07, 1.0 / 60.0, 1.0 / 144.0, 0.4}) {
+            for (float duration : {-1.0f, 1.0f}) {
+                SCOPED_TRACE("updates of " + std::to_string(dt) + " s, duration " + std::to_string(duration));
+                SpriteClip any(duration);
+                const std::string frames = any.play((int)(1.0 / dt) + 3, preview, dt);
+                EXPECT_TRUE(any.clip.isStopped());
+                EXPECT_TRUE(std::is_sorted(frames.begin(), frames.end())) << frames;
+                EXPECT_EQ(frames.back(), '2');
+            }
+        }
+    }
+}
+
+// each turn of a looping clip starts it again from its first frame, one still running included
+TEST(SpriteAnimationInClip, EachTurnOfALoopingClipStartsItAgain) {
+    SpriteClip longer(0.625f);
+    longer.clip.setLoop(true);
+    EXPECT_EQ(longer.play(30), "0112222222" "0112222222" "0112222222");
+
+    SpriteClip shorter(0.25f);
+    shorter.clip.setLoop(true);
+    EXPECT_EQ(shorter.play(12), "0112" "0112" "0112") << "a clip shorter than its sprite animation";
+
+    SpriteClip later(0.625f, false, 0.125f);
+    later.clip.setLoop(true);
+    EXPECT_EQ(later.play(20), "0001122222" "2201122222") << "the last frame holds until its Start Time";
+}
+
+// a script that sets the clip's time back plays it again, not when it had ended at that time too
+TEST(SpriteAnimationInClip, TimeSetBackPlaysItAgain) {
+    SpriteClip set(2.0f);
+    EXPECT_EQ(set.play(12), "011222222222");
+    set.time() = 0.0f;
+    EXPECT_EQ(set.go(6), "011222");
+    set.time() = 0.5f;
+    EXPECT_EQ(set.go(6), "222222");
+
+    SpriteClip later(2.0f, false, 0.25f);
+    later.play(16);
+    later.time() = 0.0f;
+    EXPECT_EQ(later.go(12), "222201122222") << "from its Start Time";
+}
+
+// a nested clip's own clock runs ahead of a slower outer clip: uneven updates set no time back
+TEST(SpriteAnimationInClip, UnevenUpdatesDoNotPlayItAgain) {
+    for (bool outerFirst : {true, false}) {
+        SCOPED_TRACE(outerFirst ? "outer updates first" : "nested updates first");
+        Scene scene;
+        Animation first(&scene), second(&scene);
+        Animation& outer = outerFirst ? first : second;
+        Animation& nested = outerFirst ? second : first;
+        SpriteAnimation sprite(&scene);
+        sprite.setAnimation({0, 1, 2}, {125, 125, 125}, false);
+        nested.addActionFrame(0.0f, sprite.getEntity(), createSpriteTarget(scene));
+        nested.setDuration(3.0f);
+        outer.addActionFrame(0.0f, nested.getEntity());
+        outer.setSpeed(0.25f);
+        outer.start();
+        std::string frames;
+        for (int i = 0; i < 40; i++) {
+            step(scene, i % 2 ? 0.1 : 0.005);
+            frames += std::to_string(scene.getComponent<SpriteAnimationComponent>(sprite.getEntity()).frameIndex);
+        }
+        EXPECT_TRUE(std::is_sorted(frames.begin(), frames.end())) << frames;
+        EXPECT_EQ(frames.back(), '2');
+    }
+}
+
+// Loop on repeats until the clip ends
+TEST(SpriteAnimationInClip, LoopingOneRepeats) {
+    SpriteClip looping(1.0f, true);
+    EXPECT_EQ(looping.play(16), "0112200112200112");
+    EXPECT_TRUE(looping.clip.isRunning());
+}
+
+// a turn of the outer clip is one for the sprite animations of a nested clip too
+TEST(SpriteAnimationInClip, NestedClipPlaysItOncePerTurn) {
+    for (bool outerFirst : {true, false}) for (bool setBack : {false, true}) {
+        SCOPED_TRACE(outerFirst ? "outer updates first" : "nested updates first");
+        Scene scene;
+        Animation first(&scene), second(&scene);
+        Animation& outer = outerFirst ? first : second;
+        Animation& nested = outerFirst ? second : first;
+        SpriteAnimation sprite(&scene);
+        sprite.setAnimation({0, 1, 2}, {125, 125, 125}, false);
+        nested.addActionFrame(0.0f, sprite.getEntity(), createSpriteTarget(scene));
+        outer.addActionFrame(0.0f, nested.getEntity());
+        TranslateTracks track(&scene, {0.0f, 1.0f}, {Vector3(0, 0, 0), Vector3(1, 0, 0)});
+        outer.addActionFrame(0.0f, track.getEntity(), createTransformTarget(scene));
+        // a script that sets the time back does as a turn
+        outer.setLoop(!setBack);
+        outer.setDuration(setBack ? 10.0f : 1.0f);
+        outer.start();
+        std::string turns;
+        int before = -1;
+        for (int i = 0; i < 46; i++) {
+            float& time = scene.getComponent<ActionComponent>(outer.getEntity()).timecount;
+            if (setBack && time >= 1.0f) time = 0.0f;
+            step(scene, 0.0625);
+            const int now = scene.getComponent<SpriteAnimationComponent>(sprite.getEntity()).frameIndex;
+            if (now != before) turns += std::to_string(now);
+            before = now;
+        }
+        EXPECT_EQ(turns, "012012012") << "three turns, each once";
+    }
+}
+
+// ---- particle systems in a clip
+
+namespace {
+
+    // A burst of 4 particles at the start of a 0.2 s effect of at most 10, in a clip with a track of
+    // `duration`, updates of 1/60 s
+    struct BurstClip {
+        Scene scene;
+        ParticleSystem system{&scene};
+        Action controller{&scene};
+        TranslateTracks track{&scene};
+        Animation clip{&scene};
+        std::vector<unsigned int> counts; // the living particles after each update
+
+        explicit BurstClip(float duration, float lifetime = 0.1f, const std::string& settings = R"("looping": false)") {
+            system.setPlayOnAwake(false);
+            EXPECT_TRUE(system.setInlineEffect(R"({"version": 1, "duration": 0.2, "maxParticles": 10, )" + settings +
+                R"(, "modules": [{"type": "main", "startSpeed": 0, "startLifetime": )" + std::to_string(lifetime) +
+                R"(}, {"type": "emission", "rateOverTime": 0, "bursts": [{"time": 0, "count": 4}]}, {"type": "shape", "enabled": false}]})"));
+            track.setTimes({0.0f, duration});
+            track.setValues({Vector3(0, 0, 0), Vector3(1, 0, 0)});
+            clip.setDuration(duration);
+            clip.addActionFrame(0.0f, controller.getEntity(), system.getEntity());
+            clip.addActionFrame(0.0f, track.getEntity(), createTransformTarget(scene));
+        }
+
+        // the updates in which particles were added
+        std::vector<int> play(int updates, bool preview = false) {
+            std::vector<int> bursts;
+            for (int i = 0; i < updates; i++) {
+                const unsigned int before = system.getParticleCount();
+                if (preview) {
+                    scene.getSystem<ActionSystem>()->updateAnimationPreview(1.0 / 60.0, clip.getEntity());
+                } else {
+                    step(scene, 1.0 / 60.0);
+                    scene.getSystem<ParticleSubsystem>()->update(1.0 / 60.0);
+                }
+                counts.push_back(system.getParticleCount());
+                if (counts.back() > before) bursts.push_back(i);
+            }
+            return bursts;
+        }
+    };
+
+    void expectBurstsAt(const std::vector<int>& bursts, const std::vector<int>& expected) {
+        EXPECT_EQ(bursts.size(), expected.size()) << ::testing::PrintToString(bursts);
+        for (size_t i = 0; i < std::min(bursts.size(), expected.size()); i++) EXPECT_NEAR(bursts[i], expected[i], 2) << ::testing::PrintToString(bursts);
+    }
+
+}
+
+// Loop off plays once in the clip (the clip played the system again each time it had ended)
+TEST(ParticleSystemInClip, OneShotPlaysOnce) {
+    for (bool preview : {false, true}) {
+        SCOPED_TRACE(preview ? "preview" : "Play");
+        BurstClip once(2.0f);
+        once.clip.start();
+        expectBurstsAt(once.play(115, preview), {0});
+        EXPECT_TRUE(once.clip.isRunning());
+        EXPECT_EQ(once.system.getParticleCount(), 0u);
+    }
+}
+
+// each turn of a looping clip emits its burst, and the living particles of the turn before stay
+TEST(ParticleSystemInClip, EachTurnOfALoopingClipStartsItAgain) {
+    for (bool preview : {false, true}) {
+        SCOPED_TRACE(preview ? "preview" : "Play");
+        BurstClip turns(0.5f);
+        turns.clip.setLoop(true);
+        turns.clip.start();
+        expectBurstsAt(turns.play(110, preview), {0, 30, 60, 90});
+
+        BurstClip shorter(0.5f, 0.7f);
+        shorter.clip.setLoop(true);
+        shorter.clip.start();
+        expectBurstsAt(shorter.play(110, preview), {0, 30, 60, 90});
+        EXPECT_EQ(shorter.counts[25], 4u);
+        EXPECT_EQ(shorter.counts[35], 8u) << "the living ones and one burst";
+        EXPECT_EQ(shorter.counts[50], 4u) << "the first ones died in their own time";
+
+        // a turn shorter than the emission too, and only what Max Particles leaves room for
+        BurstClip full(0.15f, 3.0f);
+        full.clip.setLoop(true);
+        full.clip.start();
+        full.play(40, preview);
+        EXPECT_EQ(full.counts[5], 4u);
+        EXPECT_EQ(full.counts[14], 8u);
+        EXPECT_EQ(full.counts[23], 10u);
+        EXPECT_EQ(full.counts[39], 10u);
+    }
+}
+
+// an Analytic effect places all its particles by one clock: it starts again once the last has died
+TEST(ParticleSystemInClip, AnalyticStartsAgainAfterItsLastParticle) {
+    const std::string analytic = R"("looping": false, "simulationMode": "analytic")";
+    for (bool preview : {false, true}) {
+        SCOPED_TRACE(preview ? "preview" : "Play");
+        BurstClip once(2.0f, 0.1f, analytic);
+        once.clip.start();
+        expectBurstsAt(once.play(115, preview), {0});
+
+        BurstClip turns(0.5f, 0.1f, analytic);
+        turns.clip.setLoop(true);
+        turns.clip.start();
+        expectBurstsAt(turns.play(110, preview), {0, 30, 60, 90});
+
+        BurstClip shorter(0.5f, 0.7f, analytic);
+        shorter.clip.setLoop(true);
+        shorter.clip.start();
+        // 0.2 s and 0.7 s
+        expectBurstsAt(shorter.play(110, preview), {0, 54, 108});
+        for (int i = 2; i < 40; i++) EXPECT_EQ(shorter.counts[i], 4u) << "nothing vanishes at the turn, update " << i;
+    }
+}
+
+// a clip started again while the particles of its last run live emits at once and keeps them, a system
+// that already emits as the clip starts (Play On Awake) goes on, a seek of the preview starts clean
+TEST(ParticleSystemInClip, StartOfTheClip) {
+    BurstClip again(0.3f, 1.0f);
+    again.clip.start();
+    again.play(24);
+    ASSERT_TRUE(again.clip.isStopped());
+    ASSERT_EQ(again.system.getParticleCount(), 4u);
+    again.clip.start();
+    again.play(3);
+    EXPECT_EQ(again.system.getParticleCount(), 8u);
+
+    BurstClip awake(2.0f);
+    awake.system.play();
+    awake.play(3);
+    awake.clip.start();
+    awake.play(2);
+    EXPECT_EQ(awake.system.getParticleCount(), 4u);
+
+    BurstClip seek(2.0f, 1.0f);
+    for (int i = 0; i < 3; i++) {
+        // as the Animation window does
+        for (Entity entity : {seek.clip.getEntity(), seek.controller.getEntity()}) {
+            ActionComponent& action = seek.scene.getComponent<ActionComponent>(entity);
+            action.state = ActionState::Stopped;
+            action.timecount = 0.0f;
+            action.startTrigger = entity == seek.clip.getEntity();
+        }
+        seek.play(20, true);
+        EXPECT_EQ(seek.system.getParticleCount(), 4u) << "seek " << i;
+    }
+}
+
+// Loop on repeats until the clip ends
+TEST(ParticleSystemInClip, LoopingOneRepeats) {
+    // (no camera sees it here, and a looping effect pauses unseen by default)
+    BurstClip looping(2.0f, 0.1f, R"("looping": true, "cullingMode": "alwaysSimulate")");
+    looping.clip.start();
+    EXPECT_GE(looping.play(115).size(), 9u);
+    EXPECT_TRUE(looping.clip.isRunning());
 }
 
 TEST(SpriteAnimationStop, SingleFrameAnimationStops) {
