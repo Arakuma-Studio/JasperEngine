@@ -24,6 +24,7 @@ namespace {
         std::string revealKey;
         bool revealPending = false;   // not drawn yet
         double flashUntil = 0.0;
+        std::optional<float> revealedAt;
         std::string currentKey;       // the row being drawn
         bool currentRevealed = false;
         std::string profile;          // the active Build Profile overriding profileKeys
@@ -184,6 +185,7 @@ void settingsui::rowLabel(const char* label, float reserve) {
     // every row is a registry row: drawn after its beginRow (R30); a line that is none is a subRow
     if (s.currentKey.empty() && s.recordUnregistered) s.recordUnregistered->insert(s.page + " > " + label);
     assert(!s.currentKey.empty() && "a settings row is drawn without settingsui::beginRow");
+    if (s.currentRevealed) s.revealedAt = (ImGui::GetCursorScreenPos().y - ImGui::GetWindowPos().y) / ImGui::GetWindowHeight();
     if (s.currentRevealed && ImGui::GetTime() < s.flashUntil) {
         // the row the palette jumped to: a fading flash behind its label
         const float alpha = static_cast<float>((s.flashUntil - ImGui::GetTime()) / 1.5);
@@ -218,6 +220,11 @@ void settingsui::requestReveal(const std::string& key) {
     State& s = state();
     s.revealKey = key;
     s.revealPending = true;
+    s.revealedAt.reset();
+}
+
+std::optional<float> settingsui::revealedRowAt() {
+    return state().revealedAt;
 }
 
 std::string settingsui::pendingRevealPage() {
