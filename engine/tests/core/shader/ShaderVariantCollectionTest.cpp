@@ -113,6 +113,15 @@ TEST(ShaderKey, OneLightNeedsLightsAndNoShadows){
         EXPECT_EQ(fallbacks.front(), lit);
         for (uint64_t candidate : ShaderPool::getFallbackProperties(ShaderType::MESH, lit))
             EXPECT_FALSE(ShaderPool::isSingleLight(candidate));
+        // a Low shadow key that gives up its shadows gives up the bit with them: it would name the one-light
+        // variant, which leaves out the scene's other lights
+        for (uint64_t sunOnly : {uint64_t(0), ShaderPool::getDirectionalOnlyProperty()}){
+            const uint64_t plain = lit | sunOnly;
+            const std::vector<uint64_t> forLow = ShaderPool::getFallbackProperties(ShaderType::MESH, plain | shaderPropertyBit(4) | one);
+            for (uint64_t candidate : forLow)
+                EXPECT_FALSE(ShaderPool::isSingleLight(candidate)) << ShaderPool::getShaderStr(ShaderType::MESH, candidate);
+            EXPECT_EQ(std::count(forLow.begin(), forLow.end(), plain), 1) << ShaderPool::getShaderStr(ShaderType::MESH, plain);
+        }
     }
 }
 

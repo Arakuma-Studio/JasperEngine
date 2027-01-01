@@ -14,6 +14,7 @@
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "component/Transform.h"
+#include "device/Device.h"
 #include "texture/Framebuffer.h"
 #include "object/Camera.h"
 #include "object/Light.h"
@@ -21,7 +22,9 @@
 #include "object/Primitive.h"
 #include "render/LightingTiers.h"
 #include "pool/ShaderPool.h"
+#include "render/ShaderRender.h"
 #include "render/SystemRender.h"
+#include "shader/RuntimeShaderCompiler.h"
 #include "shader/ShaderManifest.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
@@ -453,6 +456,55 @@ TEST_F(DrawPerfGpu, OneLightDrawsTheSameImageAndASecondOneIsDrawn){
     }
     ShaderManifests::setForkReader(nullptr);
     ShaderManifests::clearForks();
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// a second light that casts shadows, on a device at the Low tier, while its shadowed variant is not there:
+// the variant for several lights stands in, never the one-light variant the scene drew with before
+TEST_F(DrawPerfGpu, ASecondLightIsDrawnWhileItsLowShadowVariantIsMissing){
+    JASPER_REQUIRE_GPU();
+    LightingTiers::setLightMode(LightMode::PER_OBJECT);
+    sun(false).setIntensity(0.4f);
+    box(0.0f, 0.0f, 26.0f, true).setScale(1.5f);
+    settle();
+    const uint64_t oneLight = boxes[0]->getComponent<MeshComponent>().submeshes[0].shaderProperties;
+    ASSERT_TRUE(ShaderPool::isSingleLight(oneLight));
+    const std::shared_ptr<ShaderRender> keptOne = ShaderPool::get(ShaderType::MESH, oneLight);
+    const float before = centreLuminance();
+
+    lights.push_back(std::make_unique<Light>(&scene));
+    Light& second = *lights.back();
+    second.setType(LightType::DIRECTIONAL);
+    second.setDirection(0.3f, -0.4f, -1.0f);
+    second.setIntensity(2.0f);
+    second.setShadows(false);
+    settle();
+    const uint64_t several = boxes[0]->getComponent<MeshComponent>().submeshes[0].shaderProperties;
+    ASSERT_EQ(several, oneLight & ~ShaderPool::getSingleLightProperty());
+    const std::shared_ptr<ShaderRender> keptSeveral = ShaderPool::get(ShaderType::MESH, several);
+    const float both = centreLuminance();
+    ASSERT_GT(both, before + 10.0f);
+
+    // the shadowed variants never finish building
+    ShaderPool::setShaderBuilder([](ShaderKey key){
+        if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (ShaderPool::getPropertiesFromKey(key) & shaderPropertyBit(4)))
+            return ShaderBuildResult({}, ResourceLoadState::Loading);
+        return RuntimeShaderCompiler::request(key);
+    });
+    DeviceSimulation simulation;
+    simulation.platform = Platform::Android;
+    Device::setSimulation(simulation);
+    struct Reset{ ~Reset(){ ShaderPool::setShaderBuilder(nullptr); Device::setSimulation({}); } } reset;
+    boxes.clear();
+    scene.setShadowQuality(ShadowQuality::LOW);
+    second.setShadows(true);
+    box(0.0f, 0.0f, 26.0f, true).setScale(1.5f);
+    const auto& submesh = boxes[0]->getComponent<MeshComponent>().submeshes[0];
+    ASSERT_TRUE(GpuEnvironment::runFrames([&](){ return submesh.shader && submesh.shader->isCreated(); })) << "nothing stood in";
+    GpuEnvironment::drawFrames(3);
+    EXPECT_EQ(submesh.shaderProperties, several | shaderPropertyBit(4) | ShaderPool::getShadowsLowProperty());
+    EXPECT_EQ(submesh.shader, keptSeveral);
+    EXPECT_NEAR(centreLuminance(), both, 2.0f) << "the second light was not drawn";
     EXPECT_NO_ENGINE_ERRORS();
 }
 
