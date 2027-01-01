@@ -9,6 +9,7 @@
 #include "ShaderData.h"
 #include "jobs/JobSystem.h"
 #include <atomic>
+#include <cstdint>
 #include <vector>
 #include <functional>
 #include <memory>
@@ -20,6 +21,10 @@
 namespace jasperengine::editor {
 
     struct ShaderSourceOverride;
+
+    // Looks at each stage's SPIR-V before it is translated, and cannot change it. A build that is tried again (a variant
+    // that has to leave something out) shows its stages again: the last ones are the result's.
+    using SpirvReader = std::function<void(ShaderStageType stage, const std::vector<uint32_t>& spirv)>;
 
     // The editor's shader builds: the engine's ShaderVariantCompiler (the same compiler
     // a game uses at runtime) driven for the open project, with forked shaders read
@@ -37,7 +42,8 @@ namespace jasperengine::editor {
         // A cancellable build stops at an editor shutdown. Throws on failure. `sources`: what the shader draws with instead
         // of its files (ShaderSourceOverrides), null for the files.
         ShaderData compileShader(ShaderKey shaderKey, Project* project, ShaderBackend backend, bool trackProgress, bool cancellable,
-                                 const std::shared_ptr<const ShaderSourceOverride>& sources = nullptr);
+                                 const std::shared_ptr<const ShaderSourceOverride>& sources = nullptr,
+                                 const SpirvReader& reader = {});
 
         ShaderData buildShaderInternal(ShaderKey shaderKey, Project* project, bool trackProgress,
                                        const std::shared_ptr<const ShaderSourceOverride>& sources = nullptr);
@@ -51,9 +57,16 @@ namespace jasperengine::editor {
 
     public:
         ShaderBuildResult buildShader(ShaderKey shaderKey, Project* project);
-        ShaderData buildShaderForExport(ShaderKey shaderKey, Project* project, ShaderBackend backend);
+        ShaderData buildShaderForExport(ShaderKey shaderKey, Project* project, ShaderBackend backend, const SpirvReader& reader = {});
         // The same from `sources` and not the project's files. Throws with the compiler's messages; any thread.
-        ShaderData buildShaderFrom(ShaderKey shaderKey, ShaderBackend backend, const std::shared_ptr<const ShaderSourceOverride>& sources);
+        ShaderData buildShaderFrom(ShaderKey shaderKey, ShaderBackend backend, const std::shared_ptr<const ShaderSourceOverride>& sources,
+                                   const SpirvReader& reader = {});
+
+        // The variant that writes 1 where `shaderKey` writes its colour, for the running backend
+        // (ShaderVariantCompiler::compileCounting, the frame coverage of docs/specs/S108-shader-cost.md
+        // R37). Reads a fork's sources here, on the main thread; what it returns compiles on any
+        // thread. Both throw on failure. Nothing is cached.
+        static std::function<ShaderData()> countingBuild(ShaderKey shaderKey, Project* project);
 
         // An export's D3D11 (HLSL 5) variant compiled to bytecode, as sokol_gfx compiles its source at
         // runtime (vs_5_0 / ps_5_0, column-major matrices, optimization level 3): the game skips

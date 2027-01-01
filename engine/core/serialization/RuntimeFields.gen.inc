@@ -2261,6 +2261,7 @@ const FieldEntry kBody_FluidSimulationComponent_fields[] = {
     JE_RF(FluidSimulationComponent, sunrays, 0xf9bcf621u, Bool),
     JE_RF(FluidSimulationComponent, sunraysResolution, 0x698b35a3u, UInt),
     JE_RF(FluidSimulationComponent, sunraysWeight, 0x13915555u, Float),
+    JE_RF_ENTITY(FluidSimulationComponent, fallbackObject, 0xe280030fu, Entity),
 };
 const StructTable kBody_FluidSimulationComponent{"fluidsimulation", kBody_FluidSimulationComponent_fields, std::size(kBody_FluidSimulationComponent_fields)};
 

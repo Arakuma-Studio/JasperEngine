@@ -221,6 +221,7 @@ TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     project.settings().getPresentationSettings().targetFrameRate = 30;
     project.settings().getPresentationSettings().keepScreenOn = false;
     project.settings().getApplicationSettings().allowInsecureHttp = true;
+    project.settings().getLoadingSettings().shaderBar = false;
 
     editor::cook::GameConfigTarget target;
     target.fallbackName = "game";
@@ -249,6 +250,7 @@ TEST(GameConfig, CarriesWhatTheGeneratedInitSet) {
     EXPECT_EQ(game.targetFrameRate, 30);
     EXPECT_FALSE(game.keepScreenOn);
     EXPECT_TRUE(game.allowInsecureHttp);
+    EXPECT_FALSE(game.shaderLoadingBar);
     // a source export's native plugins go per target: none here
     EXPECT_TRUE(game.nativePlatformOnly.empty());
     EXPECT_EQ(game.uiDefaultFont, "fonts/Title.ttf") << "Project Settings > UI > Default Font";
@@ -294,6 +296,11 @@ TEST(GameConfig, NamesTheDataFolderACompiledBuildUses) {
     project.setName("My Game");
     project.settings().getApplicationSettings().identifier = "com.studio.my-game";
     check("com.studio.my-game", "My_Game");
+    // a web build also knows the name a compiled one had, which nobody else reads
+    target.platform = BuildPlatform::Web;
+    EXPECT_EQ(throughJson(editor::cook::makeGameConfig(project, target)).olderStorageIds, "com.studio.my-game");
+    target.platform = BuildPlatform::Linux;
+    EXPECT_EQ(throughJson(editor::cook::makeGameConfig(project, target)).olderStorageIds, "");
     // a game.json of an older editor names none
     player::PlayerConfig older;
     std::string error;

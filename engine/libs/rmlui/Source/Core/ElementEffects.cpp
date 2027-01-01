@@ -193,6 +193,18 @@ void ElementEffects::ReleaseEffects()
 	backdrop_filters.clear();
 }
 
+void ElementEffects::ReleaseRenderResources()
+{
+	// (an element without effects has none to instance again)
+	if (!decorators.empty() || !filters.empty() || !backdrop_filters.empty())
+		effects_dirty = true;
+	ReleaseEffects();
+	mask_layers.reset();
+	group_opacity.Release();
+	clip_rect_geometry.Release();
+	clip_rect_manager = nullptr;
+}
+
 static Rectanglef JoinValid(Rectanglef a, Rectanglef b)
 {
 	if (!a.Valid())

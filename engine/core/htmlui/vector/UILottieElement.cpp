@@ -515,6 +515,14 @@ void UILottieElement::OnResize(){
     geometryDirty = true;
 }
 
+void UILottieElement::OnContextChange(){
+    Rml::Element::OnContextChange();
+    // the old context's render manager made them; the shown frame goes up with the new texture
+    releaseTexture();
+    geometry.Clear();
+    geometryDirty = true;
+}
+
 void UILottieElement::OnAttributeChange(const Rml::ElementAttributes& changed_attributes){
     Rml::Element::OnAttributeChange(changed_attributes);
 

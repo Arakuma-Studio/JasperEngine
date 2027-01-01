@@ -23,6 +23,9 @@
 #include "../ecs/EcsTestUtil.h"
 #endif
 
+#include "BackgroundSlots.h"
+#include "support/JobsTestUtil.h"
+
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -77,6 +80,17 @@ namespace {
             extrude.shape = shape;
             scene->addComponent<SplineExtrudeComponent>(entity, extrude);
             return entity;
+        }
+
+        static uint32_t queuedJobs(){
+            return jobs::system().stats().lanes[static_cast<size_t>(jobs::Lane::Background)].queued;
+        }
+
+        // Runs the jobs `slot` held, and has them ended
+        static void runHeldJobs(jasperengine::test::OnlyBackgroundSlot& slot){
+            slot.release();
+            testsupport::SingleBackgroundSlot background;
+            ASSERT_TRUE(background.drain());
         }
 
         uint64_t vertexHash(Entity owner){
@@ -199,6 +213,38 @@ TEST_F(SplineSystemTest, RemovingOrDisablingFreesTheChunks){
     scene->removeComponent<SplineComponent>(owner);
     system->update(0.016);
     EXPECT_TRUE(system->getGeneratedEntities(owner).empty());
+}
+
+// chunks still queued (or building) on a worker hold the job they write to: what drops it (the consumer
+// removed, a change that builds again) waits for nothing. ASan reports the freed job without that
+TEST_F(SplineSystemTest, ExtrudeRemovedBeforeItsChunksBuild){
+    const Entity owner = road(2000, 10.0f);
+    jasperengine::test::OnlyBackgroundSlot slot(testsupport::hangGuardSeconds());
+    ASSERT_TRUE(slot.held());
+    ASSERT_EQ(queuedJobs(), 0u);
+    system->update(0.016);
+    ASSERT_GT(queuedJobs(), 0u) << "the road is long enough to build on workers";
+    scene->removeComponent<SplineExtrudeComponent>(owner);
+    ASSERT_NO_FATAL_FAILURE(runHeldJobs(slot));
+    system->update(0.016);
+    EXPECT_TRUE(system->getGeneratedEntities(owner).empty());
+}
+
+TEST_F(SplineSystemTest, ANewerBuildReplacesOneWhoseChunksWait){
+    const Entity owner = road(2000, 10.0f);
+    jasperengine::test::OnlyBackgroundSlot slot(testsupport::hangGuardSeconds());
+    ASSERT_TRUE(slot.held());
+    ASSERT_EQ(queuedJobs(), 0u);
+    system->update(0.016);
+    const uint32_t first = queuedJobs();
+    ASSERT_GT(first, 0u) << "the road is long enough to build on workers";
+    scene->getComponent<SplineExtrudeComponent>(owner).width += 1.0f;
+    system->update(0.016);
+    ASSERT_GT(queuedJobs(), first) << "the change builds again";
+    ASSERT_NO_FATAL_FAILURE(runHeldJobs(slot));
+    system->update(0.016);
+    EXPECT_FALSE(system->getExtrudeStats(owner).pending);
+    EXPECT_FALSE(system->getGeneratedEntities(owner).empty());
 }
 
 TEST_F(SplineSystemTest, FillBuildsAClosedPolygonAndRefusesACrossedOne){

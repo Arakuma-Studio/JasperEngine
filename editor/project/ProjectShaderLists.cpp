@@ -16,6 +16,7 @@
 #include "players/ModuleUsage.h"
 #include "players/PlayerRuntimes.h"
 #include "pool/ShaderPool.h"
+#include "project/ProjectCook.h"
 #include "shader/ShaderVariantCollector.h"
 #include "shader/ShaderWarmup.h"
 #include "util/FileUtils.h"
@@ -156,7 +157,7 @@ std::string editor::Project::Impl::shaderListContext() const {
     // or thermal response change, even if neither the scene nor a script was edited.
     text += facade().settings().getDeviceSettings().toJson() + '\n';
     // a terrain's variants are one per tier the build ships: the project's Terrain Quality per
-    // platform, Ship All Tiers, the running export's platforms and the open scenes' terrains
+    // platform, Ship All Tiers, the running export's platforms and the scenes' own terrains
     text += std::to_string(facade().cook().getShippedTerrainTiers()) + '\n';
 
     // the prefabs every scene can spawn start from these (collectAllPrefabs, which reads their files)
@@ -218,7 +219,7 @@ void editor::Project::Impl::setClosedScenePrefabs(SceneProject& sceneProject, co
     }
 }
 
-bool editor::Project::Impl::readClosedSceneShaderKeys(SceneProject& sceneProject, ShaderListCache::Entry& entry, bool& prefabsChanged, std::string& error,
+bool editor::Project::Impl::readClosedSceneShaderKeys(SceneProject& sceneProject, ShaderListCache::Entry& entry, bool& prefabsChanged, bool& tiersChanged, std::string& error,
                                                const ShaderKeyPrefabs* prefabs) {
     fs::path fullPath = sceneProject.filepath;
     if (fullPath.is_relative()) {
@@ -258,6 +259,10 @@ bool editor::Project::Impl::readClosedSceneShaderKeys(SceneProject& sceneProject
         if (prefabsChanged) {
             setClosedScenePrefabs(sceneProject, entry.prefabs);
         }
+        // and every scene's terrains draw in the tiers any scene's own Quality adds
+        entry.terrainTiers = ProjectCook::getTerrainTiersOf(*probe->scene);
+        tiersChanged = sceneProject.terrainTiers != entry.terrainTiers;
+        sceneProject.terrainTiers = entry.terrainTiers;
         // (the prefabs gathered before, when this scene's file lists the ones it was known with)
         facade().shaders().collectSavedShaderKeys(probe.get(), entry.keys, prefabsChanged ? nullptr : prefabs);
         read = true;
@@ -298,6 +303,7 @@ void editor::Project::Impl::rememberSavedShaderKeys(const SceneProject& scenePro
     entry.context = shaderListContext();
     entry.keys = sceneProject.shaderKeys;
     entry.prefabs = listedPrefabPaths(sceneProject);
+    entry.terrainTiers = sceneProject.terrainTiers;
     shaderListCache.store(sceneCacheKey(sceneProject), std::move(entry));
 }
 
@@ -374,6 +380,7 @@ editor::ShaderListStatus editor::ProjectShaders::refreshClosedSceneShaderKeys(co
             if (listedPrefabPaths(sceneProject) != entry->prefabs) {
                 impl->setClosedScenePrefabs(sceneProject, entry->prefabs);
             }
+            sceneProject.terrainTiers = entry->terrainTiers;
         }
         closed.push_back(std::move(item));
     }
@@ -390,8 +397,8 @@ editor::ShaderListStatus editor::ProjectShaders::refreshClosedSceneShaderKeys(co
     std::set<std::string> failed;
     // every scene read here reads the same prefabs: gathered once, again after a scene changes the list
     std::unique_ptr<Project::ShaderKeyPrefabs, void (*)(Project::ShaderKeyPrefabs*)> prefabs(nullptr, [](Project::ShaderKeyPrefabs*) {});
-    // A scene read may list other prefabs than its file did when last known: then what was
-    // checked against the old list is checked again. A scene's list depends only on its file, so this
+    // A scene read may list other prefabs, or ask for other terrain tiers, than its file did when last
+    // known: then what was checked against the old list is checked again. A scene's list depends only on its file, so this
     // ends once every changed one has been read.
     bool checkAgain = true;
     while (checkAgain) {
@@ -413,22 +420,23 @@ editor::ShaderListStatus editor::ProjectShaders::refreshClosedSceneShaderKeys(co
 
             ShaderListCache::Entry fresh;
             bool prefabsChanged = false;
+            bool tiersChanged = false;
             std::string error;
             status.scenesRead++;
             if (!prefabs) prefabs = gatherShaderKeyPrefabs();
             ShaderVariantCollector::takeModelsAwaitingImport();   // (what earlier reads met)
-            if (!impl->readClosedSceneShaderKeys(*item.scene, fresh, prefabsChanged, error, prefabs.get())) {
+            if (!impl->readClosedSceneShaderKeys(*item.scene, fresh, prefabsChanged, tiersChanged, error, prefabs.get())) {
                 impl->shaderListFailures[item.key] = {item.writeTime, item.size, error};
                 failed.insert(item.key);
                 status.unreadableScenes.push_back({item.scene->name, item.key, error});
                 continue;
             }
             impl->shaderListFailures.erase(item.key);
-            if (prefabsChanged) {
+            if (prefabsChanged || tiersChanged) {
                 context = impl->shaderListContext();
                 checkAgain = true;
-                prefabs.reset();
             }
+            if (prefabsChanged) prefabs.reset();
             // a model of it whose first import has not landed (a fresh clone): its variants are not
             // known yet, so the scene is read again once the import is there (the context stamps
             // the imports); one whose import failed is left out, and said so

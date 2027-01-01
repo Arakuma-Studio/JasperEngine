@@ -856,6 +856,70 @@ TEST_F(AsyncCreateGpu, ManyProgramsIssueAndPollWithinTheFrameBudget){
     SokolAsyncCreate::setSettings(kept);
     EXPECT_NO_ENGINE_ERRORS();
 }
+
+// A headless --after-ready run holds the game until its ready frame and nobody sees what it draws:
+// its frames create programs with the covered frames' budget (spec S32 deviation 8). At one a frame
+// tools/fixtures/shader-library's 309 took 116 s of the 120 a run waits, once a frame of it took
+// 0.4 s (nightly 52967740568). A run in a window, or one that takes pictures of its loading, keeps
+// the Main Thread Budget
+TEST_F(AsyncCreateGpu, AHeldHeadlessRunCreatesSeveralProgramsAFrame){
+    JASPER_REQUIRE_GPU();
+    ASSERT_TRUE(ShaderVariantCompiler::isAvailable());
+    ShaderData data;
+    std::string error;
+    ASSERT_TRUE(compileFlat("tests/async_held_run.frag", data, error)) << error;
+    setCompiledShaderCache(false);
+    const ShaderCreationSettings kept = SokolAsyncCreate::getSettings();
+    ShaderCreationSettings tight = kept;
+    tight.mainThreadBudgetMs = 0.5f;
+    SokolAsyncCreate::setSettings(tight);
+    test::setGlCreationStepDelayMs(2);
+    restartCreation("parallel");
+    constexpr uint64_t PROGRAMS = 12;
+    enum class Run { Window, Loading, Headless };
+    for (Run run : {Run::Window, Run::Loading, Run::Headless}){
+        SCOPED_TRACE(run == Run::Window ? "in a window" : run == Run::Loading ? "with pictures of the loading" : "headless");
+        player::LaunchOptions options;
+        options.headless = run != Run::Window;
+        options.afterReady = true;
+        options.fixedFps = 60.0;
+        if (run == Run::Loading)
+            options.screenshotsAt = {3600.0};
+        player::RunControl::configure(options);
+        player::RunControl::engineStarted();
+        // the budget is of the frames after the one that sets it
+        Engine::systemUpdate();
+        std::vector<ShaderRender> shaders(PROGRAMS);
+        uint64_t before = test::getGlCreationSteps().issues;
+        for (ShaderRender& shader : shaders){
+            ASSERT_TRUE(shader.createShader(data));
+        }
+        uint64_t most = 0;
+        for (int frame = 0; frame < 2000 && !SystemRender::isGpuCreationIdle(); frame++){
+            const uint64_t now = test::getGlCreationSteps().issues;
+            most = std::max(most, now - before);
+            before = now;
+            Engine::systemUpdate();
+        }
+        most = std::max(most, test::getGlCreationSteps().issues - before);
+        EXPECT_TRUE(SystemRender::isGpuCreationIdle()) << "never idle";
+        if (run == Run::Headless){
+            EXPECT_GT(most, 3u) << "several programs a frame";
+        }else{
+            EXPECT_EQ(most, 1u) << "one program a frame";
+        }
+        player::RunControl::reset();
+        Engine::setFixedDeltatime(0.0);
+        for (ShaderRender& shader : shaders){
+            shader.destroyShader();
+        }
+        // and the next frame's budget is the game's again
+        Engine::systemUpdate();
+    }
+    test::setGlCreationStepDelayMs(0);
+    SokolAsyncCreate::setSettings(kept);
+    EXPECT_NO_ENGINE_ERRORS();
+}
 #endif
 
 // A strand has asked for a new variant: its MAKE_SHADER is queued, and the main thread gets there

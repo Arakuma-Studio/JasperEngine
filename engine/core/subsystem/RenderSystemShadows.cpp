@@ -107,10 +107,21 @@ namespace {
 
 // ---------------------------------------------------------------- tier
 
+ShadowTier RenderSystem::resolveShadowTier() const{
+    return ShadowTiers::resolve(scene->getShadowQuality());
+}
+
+bool RenderSystem::usesHighShadowFilters(ShadowTier tier) const{
+    return ShadowTiers::usesHighFilters(tier) && scene->getShadowQuality() != ShadowQuality::NONE;
+}
+
+bool RenderSystem::usesLowShadowVariants(ShadowTier tier) const{
+    return tier == ShadowTier::LOW && ShadowTiers::usesLowVariants(static_cast<int>(Device::getQualityPlatform()));
+}
+
 void RenderSystem::updateShadowTier(){
-    const ShadowQuality quality = scene->getShadowQuality();
-    shadowHardOnly = quality == ShadowQuality::NONE;
-    shadowTier = ShadowTiers::resolve(quality);
+    shadowHardOnly = scene->getShadowQuality() == ShadowQuality::NONE;
+    shadowTier = resolveShadowTier();
 
     // a build with no shader compiler has the High filters only where its export cooked them
     // (spec S10 R25): above that it renders the Medium tier
@@ -128,8 +139,8 @@ void RenderSystem::updateShadowTier(){
 
     // one global variant change when the tier crosses into or out of the High filters or the Low
     // tier; every mesh keeps drawing its variant until its new one is built
-    const bool highFilters = ShadowTiers::usesHighFilters(shadowTier) && !shadowHardOnly;
-    const bool lowTier = shadowTier == ShadowTier::LOW && ShadowTiers::usesLowVariants(static_cast<int>(Device::getQualityPlatform()));
+    const bool highFilters = usesHighShadowFilters(shadowTier);
+    const bool lowTier = usesLowShadowVariants(shadowTier);
     if (highFilters != shadowHQVariants || lowTier != shadowLowVariants){
         shadowHQVariants = highFilters;
         shadowLowVariants = lowTier;

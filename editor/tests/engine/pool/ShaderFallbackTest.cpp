@@ -139,6 +139,15 @@ TEST(ShaderFallback, DepthAndGBufferGiveUpTheirTextures) {
     expectWellFormed(ShaderType::GBUFFER, ShaderPool::getValidPropertyMask(ShaderType::GBUFFER), gbufferDroppable);
 }
 
+// a build without the HTML UI's simple program (its list named by hand before #1891) draws with the
+// general one, which draws every instance the simple one does; never the other way round
+TEST(ShaderFallback, HtmlUISimpleShapesFallBackToTheGeneralProgram) {
+    const uint64_t simple = ShaderPool::getHtmlUIPrimProperties(true);
+    EXPECT_EQ(ShaderPool::getFallbackProperties(ShaderType::HTMLUI_PRIM, simple),
+              std::vector<uint64_t>{ShaderPool::getHtmlUIPrimProperties(false)});
+    EXPECT_TRUE(ShaderPool::getFallbackProperties(ShaderType::HTMLUI_PRIM, ShaderPool::getHtmlUIPrimProperties(false)).empty());
+}
+
 TEST(ShaderFallback, GBufferGivesUpOcclusionFirst) {
     // Bct Nor Occ: the SSR occlusion map goes before the base colour
     const uint64_t gbuffer = shaderFallbackBits({0, 1, 16});

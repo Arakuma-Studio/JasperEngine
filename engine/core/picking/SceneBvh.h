@@ -119,6 +119,9 @@ namespace jasperengine {
         void markDirty(Entity entity);
         // An entity or one of its components came or went: rebuild at the next query
         void markStructureChanged();
+        // The entity or its mesh went: its tree loses this user now, not at a next query that may
+        // never come. An undo that brings the mesh back binds it again by its geometry
+        void dropMesh(Entity entity);
         // the components are ones picking reads (an add or remove of them is a new structure)
         bool tracks(const Signature& components) const { return trackedComponents.intersects(components); }
 

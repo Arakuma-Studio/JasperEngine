@@ -26,7 +26,7 @@
 #include "command/type/PropertyCmd.h"
 #include "component/FluidSimulationComponent.h"
 #include "component/ImageComponent.h"
-#include "component/MeshComponent.h"
+#include "tilemap/TilemapMeshAccess.h"
 #include "external/IconsFontAwesome6.h"
 #include "fluid/FluidPresets.h"
 #include "fluid/FluidSimulator.h"
@@ -227,7 +227,7 @@ void editor::InspectorWindow::drawFluidStatus(SceneProject* sceneProject, const 
             ImGui::TextColored(Theme::Colors::ErrorText, ICON_FA_CIRCLE_EXCLAMATION " %s%s", who.c_str(),
                                fluid->simulator->getError().c_str());
         }
-        if (fluid->output == FluidOutput::MATERIAL && !scene->findComponent<MeshComponent>(entity) &&
+        if (fluid->output == FluidOutput::MATERIAL && !tilemapmesh::hasMesh(scene, entity) &&
             !scene->findComponent<ImageComponent>(entity)) {
             ImGui::TextColored(Theme::Colors::WarningText, ICON_FA_TRIANGLE_EXCLAMATION " Output Material draws on this "
                                "GameObject's Sprite, Image or Mesh: it has none.");
@@ -563,6 +563,11 @@ void editor::InspectorWindow::drawFluidSimulationComponent(ComponentType cpType,
         floatRow("aspectRatio", "Aspect Ratio",
                  "Width / height of the fluid. Auto (0): the view in Screen, the Sprite or Image size in Material, else 1.",
                  0.0f, 4.0f, 0.0f, 100.0f, "%.2f", false, "Auto");
+        RowSettings fallback;
+        fallback.help = "Shown on devices that cannot run the fluid (phones and browsers without half-float render "
+                        "targets), where nothing is drawn: leave this GameObject inactive, the game activates it there. "
+                        "Scripts can ask FluidSimulation.isSupported(), in start or later.";
+        propertyRow(RowPropertyType::LocalEntity, cpType, "fallbackObject", "Fallback Object", sceneProject, entities, fallback);
     }
     endTable();
 

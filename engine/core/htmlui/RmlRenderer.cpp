@@ -23,6 +23,7 @@
 #include "render/ShaderRender.h"
 #include "render/SystemRender.h"
 #include "texture/Framebuffer.h"
+#include "texture/Texture.h"
 #include "texture/TextureData.h"
 #include "util/GlyphAtlas.h"
 #include "compat/DiagnosticCodes.h"
@@ -42,6 +43,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <optional>
 
 using namespace jasperengine;
 
@@ -1086,7 +1088,13 @@ Rml::TextureHandle RmlRenderer::LoadTexture(Rml::Vector2i& texture_dimensions, c
         texture->dead = true;
         texturesWithoutView = true;
     }else{
-        texture->render = image->texture();
+        {
+            // past the frame's upload budget it stays pending until the next draw (#1365)
+            std::optional<Texture::BudgetedUploads> budget;
+            if (!request.sync && !HtmlUIImageCache::decodesSynchronously())
+                budget.emplace();
+            texture->render = image->texture();
+        }
         if (!texture->render && image->pending()){
             pendingImages.insert(texture);
             stats.imagesPending = decodingImageCount();
@@ -1198,12 +1206,18 @@ HtmlUITexture* RmlRenderer::toTexture(Rml::TextureHandle handle){
     // S93 R18: an image whose decode finished is uploaded where it is first drawn; until then it
     // draws nothing and the context renders again next frame (no relayout: its size is known)
     if (texture->kind == HtmlUITexture::Kind::SHARED && !texture->render && !texture->dead && texture->image){
+        std::optional<Texture::BudgetedUploads> budget;
+        if (!HtmlUIImageCache::decodesSynchronously())
+            budget.emplace();
         texture->render = texture->image->texture();
         if (texture->render || texture->image->failed()){
             pendingImages.erase(texture);
             stats.imagesPending = decodingImageCount();
-        }else if (Rml::RenderManager* manager = getRenderManager()){
-            manager->RequestRender();
+        }else{
+            if (inDocument && (pendingDocumentImages.empty() || pendingDocumentImages.back().image != texture->image))
+                pendingDocumentImages.push_back({documentDrawings.size() - 1, texture->image});
+            if (Rml::RenderManager* manager = getRenderManager())
+                manager->RequestRender();
         }
     }
     return texture;
@@ -3430,9 +3444,11 @@ namespace {
 bool RmlRenderer::loadPrograms(){
     geometryShader = ShaderPool::get(ShaderType::HTMLUI, ShaderPool::getHtmlUIProperties(true));
     gradientShader = ShaderPool::get(ShaderType::HTMLUI_GRADIENT, 0);
-    primShader = ShaderPool::get(ShaderType::HTMLUI_PRIM, 0);
-    bool ready = geometryShader && geometryShader->isCreated() && gradientShader && gradientShader->isCreated() && primShader &&
-                 primShader->isCreated();
+    // both at once: the simple one draws alone until a page's first gradient or blurred shadow
+    primGeneral.shader = ShaderPool::get(ShaderType::HTMLUI_PRIM, ShaderPool::getHtmlUIPrimProperties(false));
+    primSimple.shader = ShaderPool::get(ShaderType::HTMLUI_PRIM, ShaderPool::getHtmlUIPrimProperties(true));
+    bool ready = geometryShader && geometryShader->isCreated() && gradientShader && gradientShader->isCreated() && primGeneral.shader &&
+                 primGeneral.shader->isCreated() && primSimple.shader && primSimple.shader->isCreated();
     static_assert(POST_PROGRAM_COUNT == HTMLUI_POST_VARIANT_COUNT, "one post program per HTMLUI_POST variant");
     for (int i = 0; i < HTMLUI_POST_VARIANT_COUNT; i++){
         PostProgram& program = postPrograms[i];
@@ -3444,7 +3460,7 @@ bool RmlRenderer::loadPrograms(){
     return ready;
 }
 
-bool RmlRenderer::loadPrimObject(){
+bool RmlRenderer::loadPrimObjects(){
     // the unit quad (two triangles), and one zero instance whose layout the instance buffers share
     const float corners[8] = {0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f};
     const uint32_t cornerIndices[6] = {0, 1, 2, 0, 2, 3};
@@ -3456,16 +3472,6 @@ bool RmlRenderer::loadPrimObject(){
         !primInstanceTemplate.createBuffer(sizeof(zero), &zero, BufferType::VERTEX_BUFFER, BufferUsage::IMMUTABLE))
         return false;
 
-    ShaderData& data = primShader->shaderData;
-    primParamsSlot = data.getUniformBlockIndexByName("u_vs_htmluiPrim");
-    primClipSlot = data.getUniformBlockIndexByName("u_fs_htmluiClip");
-    primSlotsSlot = data.getUniformBlockIndexByName("u_fs_htmluiSlots");
-    for (int i = 0; i < 4; i++)
-        primTextureSlots[(size_t)i] = data.getTextureIndexByName(("u_htmluiTexture" + std::to_string(i)).c_str());
-    primStopsSlot = data.getTextureIndexByName("u_htmluiStops");
-    primObject.beginLoad(PrimitiveType::TRIANGLES);
-    primObject.setShader(primShader.get());
-    primObject.addAttribute(data.getAttrIndex(AttributeType::POSITION), &primQuadBuffer, 2, AttributeDataType::FLOAT, sizeof(float) * 2, 0, false, false);
     // every instance attribute in one bind slot (more of them than sokol has vertex buffer slots)
     struct InstanceAttribute {
         const char* name;
@@ -3486,23 +3492,38 @@ bool RmlRenderer::loadPrimObject(){
         {"i_border2", offsetof(HtmlUIPrimitive, border) + 8, true},
         {"i_border3", offsetof(HtmlUIPrimitive, border) + 12, true},
     };
-    for (const InstanceAttribute& attribute : attributes){
-        const int slot = data.getAttrIndexByName(attribute.name);
-        if (slot < 0){
-            Log::error("[HTML UI] the primitive program has no attribute %s", attribute.name);
-            return false;
-        }
-        primObject.addInterleavedAttribute(slot, &primInstanceTemplate, 4, attribute.color ? AttributeDataType::UNSIGNED_BYTE : AttributeDataType::FLOAT,
+    for (PrimProgram* program : {&primGeneral, &primSimple}){
+        ShaderData& data = program->shader->shaderData;
+        ObjectRender& object = program->object;
+        program->paramsSlot = data.getUniformBlockIndexByName("u_vs_htmluiPrim");
+        program->clipSlot = data.getUniformBlockIndexByName("u_fs_htmluiClip");
+        program->slotsSlot = data.getUniformBlockIndexByName("u_fs_htmluiSlots");
+        for (int i = 0; i < 4; i++)
+            program->textureSlots[(size_t)i] = data.getTextureIndexByName(("u_htmluiTexture" + std::to_string(i)).c_str());
+        program->stopsSlot = data.getTextureIndexByName("u_htmluiStops");
+        object.beginLoad(PrimitiveType::TRIANGLES);
+        object.setShader(program->shader.get());
+        object.addAttribute(data.getAttrIndex(AttributeType::POSITION), &primQuadBuffer, 2, AttributeDataType::FLOAT, sizeof(float) * 2, 0, false, false);
+        for (const InstanceAttribute& attribute : attributes){
+            const int slot = data.getAttrIndexByName(attribute.name);
+            if (slot < 0){
+                Log::error("[HTML UI] the primitive program has no attribute %s", attribute.name);
+                return false;
+            }
+            object.addInterleavedAttribute(slot, &primInstanceTemplate, 4, attribute.color ? AttributeDataType::UNSIGNED_BYTE : AttributeDataType::FLOAT,
                                            sizeof(HtmlUIPrimitive), attribute.offset, attribute.color, true);
+        }
+        object.setIndex(&primQuadIndexBuffer, AttributeDataType::UNSIGNED_INT, 0);
+        for (const std::pair<int, int>& slot : program->textureSlots){
+            if (slot.first >= 0)
+                object.addTexture(slot, ShaderStageType::FRAGMENT, &placeholderWhite);
+        }
+        if (program->stopsSlot.first >= 0)
+            object.addTexture(program->stopsSlot, ShaderStageType::FRAGMENT, &placeholderWhite);
+        if (!object.endLoadDynamic(PrimitiveType::TRIANGLES, IndexType::UINT32))
+            return false;
     }
-    primObject.setIndex(&primQuadIndexBuffer, AttributeDataType::UNSIGNED_INT, 0);
-    for (const std::pair<int, int>& slot : primTextureSlots){
-        if (slot.first >= 0)
-            primObject.addTexture(slot, ShaderStageType::FRAGMENT, &placeholderWhite);
-    }
-    if (primStopsSlot.first >= 0)
-        primObject.addTexture(primStopsSlot, ShaderStageType::FRAGMENT, &placeholderWhite);
-    return primObject.endLoadDynamic(PrimitiveType::TRIANGLES, IndexType::UINT32);
+    return true;
 }
 
 bool RmlRenderer::loadPipelines(){
@@ -3580,8 +3601,8 @@ bool RmlRenderer::loadPipelines(){
         return false;
     }
 
-    if (!loadPrimObject()){
-        Log::error("[HTML UI] could not load the HTML UI primitive program");
+    if (!loadPrimObjects()){
+        Log::error("[HTML UI] could not load the HTML UI primitive programs");
         destroyPipelineObjects();
         return false;
     }
@@ -3782,7 +3803,58 @@ void RmlRenderer::replayCommand(const Command& c){
     }
 }
 
+void RmlRenderer::BeginDocument(Rml::ElementDocument* document){
+    if (!recording)
+        return;
+    documentDrawings.push_back({document, commands.size(), commands.size()});
+    inDocument = true;
+}
+
+void RmlRenderer::EndDocument(Rml::ElementDocument*){
+    if (!inDocument)
+        return;
+    documentDrawings.back().end = commands.size();
+    inDocument = false;
+}
+
+void RmlRenderer::dropDrawing(size_t first, size_t end){
+    int layer = 0;
+    for (size_t i = 0; i < first; i++){
+        if (commands[i].type == CommandType::PUSH_LAYER)
+            layer++;
+        else if (commands[i].type == CommandType::POP_LAYER)
+            layer--;
+    }
+    auto drawsIntoBase = [&layer](const Command& c){
+        switch (c.type){
+        case CommandType::PUSH_LAYER:
+            layer++;
+            return false;
+        case CommandType::POP_LAYER:
+            layer--;
+            return false;
+        case CommandType::GEOMETRY:
+        case CommandType::SHADER:
+        case CommandType::PRIMITIVES:
+            return layer == 0;
+        case CommandType::COMPOSITE:
+            return c.i[1] == 0;
+        default:
+            return false;
+        }
+    };
+    size_t kept = first;
+    for (size_t i = first; i < end; i++){
+        if (!drawsIntoBase(commands[i]))
+            commands[kept++] = commands[i];
+    }
+    commands.erase(commands.begin() + kept, commands.begin() + end);
+}
+
 void RmlRenderer::finishRecording(){
+    documentDrawings.clear();
+    pendingDocumentImages.clear();
+    inDocument = false;
     commands.clear();
     commandMatrices.clear();
     commandFilters.clear();
@@ -3839,6 +3911,7 @@ bool RmlRenderer::beginFrame(RmlRenderTarget& renderTarget, Rml::Vector2i size){
     const uint32_t geometryBytes = stats.geometryBytes;
     const uint32_t savedLayers = stats.boxShadowTextures;
     stats = HtmlUIRenderStats();
+    simplePrimDraws = 0;
     stats.geometryLive = geometryLive;
     stats.geometryBytes = geometryBytes;
     stats.boxShadowTextures = savedLayers;
@@ -3917,6 +3990,9 @@ bool RmlRenderer::beginFrame(RmlRenderTarget& renderTarget, Rml::Vector2i size){
     activeClipScope = -1;
     recordedPushes = 0;
     layerPassStats = LayerPassStats();
+    documentDrawings.clear();
+    pendingDocumentImages.clear();
+    inDocument = false;
     if (recording){
         recordLayers = 1;
         commands.clear();
@@ -4139,7 +4215,9 @@ void RmlRenderer::destroyPipelineObjects(){
     compositeObject.destroy();
     compositeMsaaObject.destroy();
     compositeTileObject.destroy();
-    primObject.destroy();
+    primGeneral.object.destroy();
+    primSimple.object.destroy();
+    primReadyStates.clear();
     for (PostProgram& program : postPrograms){
         program.object.destroy();
     }
@@ -4160,15 +4238,17 @@ void RmlRenderer::destroyPipelineObjects(){
         gradientShader.reset();
         ShaderPool::remove(ShaderType::HTMLUI_GRADIENT, 0);
     }
-    if (primShader){
-        primShader.reset();
-        ShaderPool::remove(ShaderType::HTMLUI_PRIM, 0);
+    for (PrimProgram* program : {&primGeneral, &primSimple}){
+        if (program->shader){
+            program->shader.reset();
+            ShaderPool::remove(ShaderType::HTMLUI_PRIM, ShaderPool::getHtmlUIPrimProperties(program == &primSimple));
+        }
+        program->paramsSlot = -1;
+        program->clipSlot = -1;
+        program->slotsSlot = -1;
+        program->textureSlots.fill({-1, -1});
+        program->stopsSlot = {-1, -1};
     }
-    primParamsSlot = -1;
-    primClipSlot = -1;
-    primSlotsSlot = -1;
-    primTextureSlots.fill({-1, -1});
-    primStopsSlot = {-1, -1};
     for (int i = 0; i < HTMLUI_POST_VARIANT_COUNT; i++){
         PostProgram& program = postPrograms[i];
         if (program.shader){

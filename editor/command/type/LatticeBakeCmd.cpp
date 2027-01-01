@@ -6,7 +6,7 @@
 
 #include "Log.h"
 #include "command/type/ModelLoadCmd.h"
-#include "component/MeshComponent.h"
+#include "tilemap/TilemapMeshAccess.h"
 #include "component/ModelComponent.h"
 #include "subsystem/MeshSystem.h"
 #include "util/ProjectUtils.h"
@@ -35,7 +35,7 @@ editor::LatticeBakeCmd::LatticeBakeCmd(Project* project, uint32_t sceneId, const
 bool editor::LatticeBakeCmd::loadModel(Entity entity, const std::string& filename){
     SceneProject* sceneProject = project->getScene(sceneId);
     Scene* scene = sceneProject->scene;
-    if (!scene->isEntityCreated(entity) || !scene->findComponent<ModelComponent>(entity) || !scene->findComponent<MeshComponent>(entity)){
+    if (!scene->isEntityCreated(entity) || !scene->findComponent<ModelComponent>(entity) || !tilemapmesh::hasMesh(scene, entity)){
         return false;
     }
 

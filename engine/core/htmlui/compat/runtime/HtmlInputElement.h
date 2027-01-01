@@ -80,6 +80,7 @@ namespace jasperengine::htmlui::compat {
         void OnUpdate() override;
         void OnRender() override;
         void OnResize() override;
+        void OnContextChange() override;
         bool GetIntrinsicDimensions(Rml::Vector2f& dimensions, float& ratio) override;
         float GetBaseline() const override;
         // CSS `appearance` is not none (the --html-appearance companion; the fork's P4-G12): a

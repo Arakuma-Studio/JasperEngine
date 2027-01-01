@@ -1,7 +1,8 @@
 """Audio and Mixer Snapshot actions of the legacy action timeline in Play (docs/specs/S40-timeline-audio.md AC8,
 AC9): under S35's deterministic capture at fixed_fps 60, a "Footsteps" Animation with four audio actions starts
 each voice on its sample (owner "main", cause "animation", on the sample of its `cue` line); a looping Animation
-starts each once a pass (the target's rule restarted an ended action every frame); pausing and stopping the
+starts each once a pass (the target's rule restarted an ended action every frame), one that plays a nested
+Animation too; pausing and stopping the
 Animation pause and stop its voice (reason cue_exit); speed 2 halves the times and doubles the pitch; an
 auto-length frame lasts its sound; a standalone audio action fires onStop at its end; a Mixer Snapshot action
 transitions at its start and reverts at its stop only while the snapshot is still its own, and its component
@@ -86,8 +87,9 @@ async def bare_action(ed: Editor, scene, name: str, component: str, values: dict
     await ed.call("add_component", scene=scene, entity=name, component=component, values={component: values})
 
 
-async def animation_scene(ed: Editor, name: str, frames: list, then: str = "", loop: bool = False, speed: float = 1.0) -> str:
-    """frames: (start_time, duration or None, sound)"""
+async def animation_scene(ed: Editor, name: str, frames: list, then: str = "", loop: bool = False, speed: float = 1.0,
+                          outer: float = 0.0) -> str:
+    """frames: (start_time, duration or None, sound); outer: the length of a looping Animation that plays this one"""
     scene = (await ed.call("create_scene", name=name, type="2D", path=f"scenes/{name}.scene"))["scene"]["id"]
     await ed.call("create_entity", scene=scene, type="animation", name="Footsteps")
     await ed.call("set_properties", scene=scene, entity="Footsteps", values={"animation": {"loop": loop}, "action": {"speed": speed}})
@@ -99,7 +101,11 @@ async def animation_scene(ed: Editor, name: str, frames: list, then: str = "", l
             item["duration"] = duration
         actions.append(item)
     await ed.call("edit_animation", scene=scene, animation="Footsteps", add_actions=actions)
-    await ed.call("create_script", kind="lua", name=f"Driver{name}", content=DRIVER % then, entity="Footsteps", scene=scene)
+    if outer:
+        await ed.call("create_entity", scene=scene, type="animation", name="Outer")
+        await ed.call("set_properties", scene=scene, entity="Outer", values={"animation": {"loop": True, "duration": outer}})
+        await ed.call("edit_animation", scene=scene, animation="Outer", add_actions=[{"action": "Footsteps", "start_time": 0.0, "duration": outer}])
+    await ed.call("create_script", kind="lua", name=f"Driver{name}", content=DRIVER % then, entity="Outer" if outer else "Footsteps", scene=scene)
     await ed.call("save_scene", scene=scene)
     return scene
 
@@ -140,6 +146,15 @@ async def test_a_loop_starts_each_once_a_pass(ed: Editor):
     voices = [l for l in lines if l["kind"] == "voice_start"]
     ed.check_eq([placed(v) - s0 for v in voices], [round((0.1 + 0.5 * k) * RATE) for k in range(3)],
                 "once a pass at 0.1 s, not again every frame after it ended")
+
+
+async def test_a_nested_animation_starts_its_sounds_in_each_turn(ed: Editor):
+    scene = await animation_scene(ed, "Nested", [(0.1, 0.1, "sounds/step.wav")], outer=0.5)
+    lines = await capture(ed, scene, 72)
+    s0 = mark(ed, lines, "start")["sample"]
+    voices = [l for l in lines if l["kind"] == "voice_start"]
+    ed.check_eq([placed(v) - s0 for v in voices], [round((0.1 + 0.5 * k) * RATE) for k in range(3)],
+                f"once in each turn of the outer animation: {voices}")
 
 
 async def test_an_auto_length_frame_lasts_its_sound(ed: Editor):

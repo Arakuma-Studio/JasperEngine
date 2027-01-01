@@ -490,6 +490,8 @@ TEST(ShaderKeyNames, ExistingVariantsKeepTheirNames) {
         {ShaderType::HTMLUI, 1, "htmlui_Tex"},
         {ShaderType::HTMLUI_GRADIENT, 0, "htmluigradient"},
         {ShaderType::HTMLUI_POST, 1u << 6, "htmluipost_Yuv"},
+        {ShaderType::HTMLUI_PRIM, 0, "htmluiprim"},
+        {ShaderType::HTMLUI_PRIM, 1, "htmluiprim_Smp"},
         {ShaderType::PROBE_FILTER, 0, "probefilter"},
     };
     for (const Case& c : cases) {
@@ -503,6 +505,38 @@ TEST(ShaderKeyNames, ExistingVariantsKeepTheirNames) {
     EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::UI_EFFECT, 1, effect), "uieffect_fx_stripes_Flt");
     EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::UI_EFFECT, 0, effect), "uieffect_fx_stripes");
     EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::UI_EFFECT, 3, effect), "uieffect_fx_stripes_FltStp");
+}
+
+// An older player that mounts a content bundle asks for a shader's file by getShaderStr(). The points
+// shaders' files (quads, which it would draw as point primitives) have a name it never asks for,
+// whatever the shader and its variant; every other file keeps the name it asks for.
+TEST(ShaderKey, AnOlderPlayerNeverAsksForAPointQuadsFile) {
+    std::vector<std::string> typeNames;
+    for (int type = 0; type < 256; ++type) {
+        const std::string name = ShaderPool::getShaderTypeName(static_cast<ShaderType>(type), true);
+        if (name != "unknown") typeNames.push_back(name);
+    }
+    ASSERT_GT(typeNames.size(), 40u);
+    const uint16_t forks[] = {0, ShaderPool::registerCustomShader("shaders/dots"), ShaderPool::registerCustomShader("shaders/pointquads"),
+                              ShaderPool::registerCustomShader("library:particle")};
+    for (uint16_t fork : forks) {
+        for (uint64_t properties = 0; properties <= ShaderPool::getValidPropertyMask(ShaderType::POINTS); ++properties) {
+            const std::string asked = ShaderPool::getShaderStr(ShaderType::POINTS, properties, fork);
+            const std::string file = ShaderPool::getShaderFileStr(asked);
+            EXPECT_EQ(asked.substr(0, 6), "points");
+            EXPECT_EQ(file, "pointquads" + asked.substr(6));
+            // (a name an older player asks for is a shader type's, alone or before a '_')
+            for (const std::string& type : typeNames)
+                ASSERT_FALSE(file == type || file.compare(0, type.size() + 1, type + "_") == 0) << file << " is a file of " << type;
+        }
+    }
+    for (int type = 0; type < 256; ++type) {
+        if (static_cast<ShaderType>(type) == ShaderType::POINTS) continue;
+        for (uint16_t fork : forks) {
+            const std::string asked = ShaderPool::getShaderStr(static_cast<ShaderType>(type), 1, fork);
+            EXPECT_EQ(ShaderPool::getShaderFileStr(asked), asked);
+        }
+    }
 }
 
 // The build can contain Classic and CORTAO together. Only the renderer can switch the whole

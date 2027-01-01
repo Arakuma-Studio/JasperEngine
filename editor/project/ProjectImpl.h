@@ -199,6 +199,7 @@ namespace jasperengine::editor{
         // the platforms the running export collects terrain tiers for (empty: all of them; none: no
         // export runs), read on the main thread and the export's (beginTerrainExport)
         std::optional<std::vector<int>> terrainExportPlatforms;
+        uint32_t terrainExportPrefabTiers = 0;
         mutable std::mutex terrainExportMutex;
         WindowMode windowMode;
         unsigned int windowWidth;
@@ -271,6 +272,7 @@ namespace jasperengine::editor{
         std::vector<SizeBudgetRow> sizeBudgets;
         bool sizeBudgetFail = false;
         std::vector<shadercost::TargetGpu> shaderCostGpus;    // empty: the defaults
+        shadercost::BudgetAction shaderCostBuildAction = shadercost::BudgetAction::Off;
         AssetStrippingSettings assetStripping;
         // Project Settings > Preset Manager (scene-check-presets-build-content R10)
         std::vector<DefaultPreset> presetManager;
@@ -315,6 +317,9 @@ namespace jasperengine::editor{
         SaveGameSettings saveGameSettings;
         std::string saveFolderId;
         bool saveFolderFromName = false;
+        std::string webSaveFolder;
+        std::string webSaveFolderBefore;
+        bool compiledGameBuilt = false;
         AudioSettings audioSettings;
         DebugSettings debugSettings;
         std::unique_ptr<ScriptBreakpoints> scriptBreakpoints;
@@ -922,6 +927,8 @@ namespace jasperengine::editor{
         bool refuseFilesSaveAnywayWritesOver(SceneProject& sceneProject);
         // project.yaml on disk is another program's: the bar asks about it
         bool refuseReplacedProjectFile();
+        // Adds these lines to project.yaml, nothing else of the project's; `what` names them in the log. False: the file stays as it was
+        bool storeRootKeys(const std::vector<std::pair<std::string, std::string>>& added, const std::string& what);
         // The same for the file of an open prefab stage
         bool refuseReplacedPrefabStage(uint32_t sceneId);
         // A prefab with unsaved changes whose file another program wrote: the bar asks about it
@@ -1254,9 +1261,9 @@ namespace jasperengine::editor{
         void writeShaderListCache();
         std::filesystem::path shaderListCachePath() const;
         // What a closed scene needs, computed from its file: its keys (the file's, what its content
-        // needs) and the prefabs it lists, which become sceneProject's. False with error when
-        // the file cannot be read as a scene.
-        bool readClosedSceneShaderKeys(SceneProject& sceneProject, ShaderListCache::Entry& entry, bool& prefabsChanged, std::string& error,
+        // needs), the prefabs it lists and the terrain tiers it asks for, which become sceneProject's.
+        // False with error when the file cannot be read as a scene.
+        bool readClosedSceneShaderKeys(SceneProject& sceneProject, ShaderListCache::Entry& entry, bool& prefabsChanged, bool& tiersChanged, std::string& error,
                                        const ShaderKeyPrefabs* prefabs = nullptr);
         // After a save: the file holds these keys, so closing it reads nothing
         void rememberSavedShaderKeys(const SceneProject& sceneProject, const std::string& sha1);
