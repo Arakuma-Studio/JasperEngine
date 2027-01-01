@@ -18,6 +18,8 @@
 #include "render/LightingTiers.h"
 #include "render/SSAOFrameStats.h"
 #include "render/SystemRender.h"
+#include "shader/ShaderManifest.h"
+#include "shader/ShaderVariantCompiler.h"
 #include "subsystem/RenderSystem.h"
 #include "render/shadow/ShadowTypes.h"
 #include "registry/EntityCloner.h"
@@ -682,6 +684,77 @@ TEST_F(InstancingGoldenGpu, ShadowIndicesFreedWithTheirMesh){
         EXPECT_EQ(SystemRender::getRenderStats(SystemRender::FRAME_STATS_FRAME).aliveBuffers, buffers)
             << "alive buffers after reload " << reload;
     }
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+namespace {
+
+    // forks of today's Lit: "shaders/tint" with a u_fs_customParams block of its own, as a fork that
+    // changes only the fragment shader has, and "shaders/moved", whose .vert is edited too
+    bool readInstancingFork(const std::string& path, std::string& content){
+        const auto& library = ShaderVariantCompiler::getLibrarySources();
+        const std::string name = path.substr(0, path.rfind('.'));
+        if (name != "shaders/tint" && name != "shaders/moved")
+            return false;
+        content = library.at("mesh" + path.substr(path.rfind('.')));
+        if (path == "shaders/moved.vert")
+            content += "\n// waves\n";
+        if (path == "shaders/moved.frag" || path == "shaders/tint.frag"){
+            content.insert(content.find("out vec4 g_finalColor;"), "uniform u_fs_customParams { vec4 glow; } customParams;\n");
+            const std::string exit = "        LOD_FADE_CLIP()\n        #ifdef USE_POST_COLOR";
+            content.insert(content.rfind(exit), "        color.rgb += customParams.glow.rgb;\n");
+        }
+        return true;
+    }
+
+}
+
+// #1901: a fork that kept the engine's vertex shader joins the batches as the built-in Lit does, and
+// two values of its own uniform make two draws; one whose .vert is edited draws every mesh alone
+TEST_F(InstancingGoldenGpu, AForkWithTheEnginesVertexShaderBatches){
+    JASPER_REQUIRE_GPU();
+    ShaderManifests::setForkReader(readInstancingFork);
+    ShaderManifests::clearForks();
+    buildScene();
+    ASSERT_TRUE(render());
+    ASSERT_TRUE(render());
+    const std::vector<uint8_t> builtin = readInstancingTarget();
+    const DrawBatchStats builtinStats = SystemRender::getDrawBatchStats();
+    ASSERT_GE(builtinStats.batchedInstances, 30u);
+
+    const auto draw = [&](const std::string& shader){
+        for (const auto& model : models)
+            model->setCustomShader(shader);
+        EXPECT_TRUE(render()) << shader;
+        GpuEnvironment::drawFrames(2);
+        return SystemRender::getDrawBatchStats();
+    };
+    const DrawBatchStats fork = draw("shaders/tint");
+    EXPECT_EQ(fork.instancedDraws, builtinStats.instancedDraws);
+    EXPECT_EQ(fork.batchedInstances, builtinStats.batchedInstances);
+    expectSameFrame(builtin, readInstancingTarget(), "pixels that differ between the built-in Lit's batches and a fork's");
+
+    // every other mesh glows: the colour pass's batches split, and the image is that of no batches
+    for (size_t i = 0; i < models.size(); i += 2)
+        models[i]->setShaderUniform("glow", Vector4(0.4f, 0.0f, 0.0f, 0.0f));
+    const DrawBatchStats glowing = draw("shaders/tint");
+    EXPECT_GT(glowing.instancedDraws, fork.instancedDraws);
+    const std::vector<uint8_t> batched = readInstancingTarget();
+    EXPECT_GT(differentPixels(batched, builtin), 1000u) << "the uniform was not drawn";
+    Engine::setGpuInstancingEnabled(false);
+    EXPECT_EQ(draw("shaders/tint").instancedDraws, 0u);
+    expectSameFrame(readInstancingTarget(), batched, "pixels that differ with a fork's own uniform in a batch");
+    Engine::setGpuInstancingEnabled(true);
+
+    // (the shadow and depth passes draw with the built-in depth program, whose batches stay)
+    const DrawBatchStats moved = draw("shaders/moved");
+    EXPECT_LT(moved.batchedInstances, fork.batchedInstances);
+    for (const auto& model : models){
+        const Submesh& submesh = scene.getComponent<MeshComponent>(model->getEntity()).submeshes[0];
+        EXPECT_FALSE(submesh.batch && submesh.batch->render.isBatchVariant()) << "a fork that may move the vertices is in a batch";
+    }
+    ShaderManifests::setForkReader(nullptr);
+    ShaderManifests::clearForks();
     EXPECT_NO_ENGINE_ERRORS();
 }
 

@@ -77,14 +77,23 @@ namespace jasperengine::editor::shadercost {
         std::string unitBefore, unitAfter;          // the limiting units' labels
         std::optional<double> spillBefore, spillAfter;             // bytes
         std::optional<double> occupancyBefore, occupancyAfter;     // percent
-        bool costWorse = false;        // over 1% more cycles
+        // Loops counted at another maximum (LoopLimits.h): then the cycles are of two different counts, and what is left to
+        // compare is the registers and the cheapest path
+        LoopTurns turns = LoopTurns::Same;
+        std::vector<ShaderLoop> loopsBefore, loopsAfter;           // boundedLoops
+        std::optional<double> cheapestBefore, cheapestAfter;       // cycles of the shortest path
+        bool costWorse = false;        // over 1% more cycles; with other turns only when there are fewer of them
+        bool cheapestWorse = false;    // with other turns alone
         bool spillWorse = false;       // spills more to memory
         bool occupancyWorse = false;   // fewer threads at once
 
-        bool worse() const { return costWorse || spillWorse || occupancyWorse; }
+        bool worse() const { return costWorse || cheapestWorse || spillWorse || occupancyWorse; }
     };
     // `before` or `after` null: not measured
     CompareCost compareCost(const std::string& gpu, CostStage stage, size_t variant, const ShaderStageCost* before, const ShaderStageCost* after);
+
+    // What the table says of it: "-50%", "same", "not comparable, spills more"
+    std::string changeText(const CompareCost& cost);
 
     struct CompareImage {
         std::string view;            // "sphere, lights 1, 1.7 s, random values", "Game camera of Level"

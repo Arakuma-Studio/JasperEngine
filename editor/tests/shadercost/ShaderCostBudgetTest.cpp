@@ -167,6 +167,42 @@ TEST(ShaderCostBudget, UnlistedShadersAndTotalsAreSaid) {
     }
 }
 
+// A limit is of the worst case, so a cost counted at a loop's maximum fails it, and its text says "at most"
+TEST(ShaderCostBudget, ALoopAtItsMaximumFailsTheLimitAndIsSaid) {
+    Scene1 scene({{1000.0, 9.0}, {1000.0, 1.0}});
+    scene.report.shaders[0].costs[0].loops = {{LoopCount::Uniform, 64}};
+    scene.report.shaders[1].costs[0].loops = {{LoopCount::Constant, 4}};
+    SceneBudget budget;
+    budget.name = "Level";
+    budget.targets = scene.targets;
+    budget.subjects = {{"shaders/March", "shaders/March.frag", "Fog", NULL_ENTITY, 1}, {"shaders/Rock", "shaders/Rock.frag", "Rock", NULL_ENTITY, 1}};
+    const auto said = [&budget](const BudgetCheck& check, BudgetState state) {
+        EXPECT_EQ(check.state, state);
+        BudgetReport report;
+        report.limits = true;
+        report.scenes = {budget};
+        report.scenes[0].checks = {check};
+        const std::vector<BudgetFinding> findings = budgetFindings(report);
+        return findings.empty() ? std::string() : findings[0].text;
+    };
+    const std::string loops = ", with the loops of shaders/March at the most turns they can take";
+    EXPECT_EQ(said(scene.check(6.0, 0.0), BudgetState::Over),
+              "max_shader_cycles on Mali-G57: shaders/March costs at most 9.00 cycles a pixel, the limit is 6 (+50%), drawn by Fog in Level");
+    EXPECT_EQ(said(scene.check(12.0, 0.0), BudgetState::Within),
+              "max_shader_cycles on Mali-G57: the costliest is shaders/March, at most 9.00 of 12 cycles a pixel, in Level");
+    EXPECT_EQ(said(scene.check(0.0, 5.0), BudgetState::Over),
+              "max_frame_cycles on Mali-G57: at most 10.00 cycles per screen pixel, the limit is 5 (+100%)" + loops +
+                  ", in Level, most of it shaders/March (90%), shaders/Rock (10%)");
+
+    // draws that are not counted would add to it
+    scene.targets.unlisted = {"Title Art is not listed."};
+    const std::string both = checkText(budget, scene.check(0.0, 5.0));
+    EXPECT_TRUE(contains(both, ": 10.00 cycles") && contains(both, loops)) << both;
+    scene.report.shaders[0].costs[0].loops = {{LoopCount::Constant, 64}};
+    const std::string least = checkText(budget, scene.check(0.0, 5.0));
+    EXPECT_TRUE(contains(least, ": at least 10.00 cycles") && !contains(least, "turns")) << least;
+}
+
 TEST(ShaderCostBaseline, RisesOverTheTolerance) {
     const auto baseline = [](double cycles) {
         ShaderCostBaseline made;
@@ -324,7 +360,7 @@ namespace {
             std::string error;
             scene = project.createSceneNow("Level", SceneType::SCENE_3D, "Level.scene", false, UnsavedChoice::Discard, &error);
             ASSERT_NE(project.getScene(scene), nullptr) << error;
-            service = std::make_unique<ShaderCostService>(std::make_unique<BudgetProvider>(tool), [this](ShaderKey key, Project*) {
+            service = std::make_unique<ShaderCostService>(std::make_unique<BudgetProvider>(tool), [this](ShaderKey key, Project*, const SpirvLoopReader&) {
                 ShaderData data;
                 for (ShaderStageType type : {ShaderStageType::VERTEX, ShaderStageType::FRAGMENT}) {
                     ShaderStage stage;

@@ -471,9 +471,9 @@ bool ActionSystem::animationStartOneShots(Entity entity){
             if (newRun && previewDepth > 0){
                 // each seek of the editor's preview plays the clip from its start
                 particleSystem->stop(child.target, true);
-            }else if ((!newRun || !particleSystem->isEmitting(child.target)) && !particleSystem->restartEmission(child.target)){
+            }else if (!newRun || !particleSystem->isEmitting(child.target)){
                 // (one that emits as its clip starts, by Play On Awake, goes on)
-                continue; // an Analytic one starts once its last particle has died
+                particleSystem->restartEmission(child.target);
             }
         }
         frame.started = true;
