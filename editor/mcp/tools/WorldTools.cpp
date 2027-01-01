@@ -1301,6 +1301,7 @@ void sampleTerrainTool(const CallPtr& call) {
             data["note"] = "Over " + std::to_string(MAX_MATERIAL_POINTS) + " points each says only hole: ask for collision_gap, "
                            "nav_excluded, layers_painted, layers_drawn and fetches at fewer points.";
         }
+        size_t unknown = 0;
         for (const Json& p : args["points"]) {
             Vector3 local;
             if (!terrainPoint(p, world, inverseModel, transform.worldPosition.y, local)) {
@@ -1308,9 +1309,13 @@ void sampleTerrainTool(const CallPtr& call) {
                 return;
             }
             Json sample = terrainSample(scene, target.entity, local);
-            addTerrainPointMaterial(scene, target.entity, local.x, local.z, fullMaterial, sample);
+            if (!addTerrainPointMaterial(scene, target.entity, local.x, local.z, fullMaterial, sample)) unknown++;
             addTerrainWorldPointState(scene, target.entity, local.x, local.z, sample);
             samples.push_back(std::move(sample));
+        }
+        if (unknown > 0) {
+            data["note"] = std::to_string(unknown) + " point(s) have null for what only a loaded tile tells. Where their state is overview, call "
+                           "again with world {wait_for: {x, z, radius}} first; where it is absent, the Terrain World has no tile.";
         }
         data["samples"] = samples;
     }
