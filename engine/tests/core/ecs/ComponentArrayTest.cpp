@@ -5,8 +5,10 @@
 // the order the engine iterates (Transform order for most types).
 
 #include "ecs/ComponentArray.h"
+#include "ecs/EntityMarkSet.h"
 
 #include "LogCapture.h"
+#include "support/AllocationCounter.h"
 
 #include <gtest/gtest.h>
 
@@ -547,6 +549,38 @@ TEST(ComponentArray, FindNextAfterStepsOverHolesInAnyOrder){
     }
     EXPECT_GT(mostHoles, 100u) << "the lookups never met a long run of holes";
     EXPECT_EQ(array.size(), live.size());
+}
+
+// the same answers as an unordered_set over many passes, whatever the ids and the growth
+TEST(EntityMarkSet, AnswersLikeASetAndKeepsItsStorage){
+    EntityMarkSet marks;
+    EXPECT_TRUE(marks.empty());
+    EXPECT_FALSE(marks.contains(1));
+    std::mt19937 random(7);
+    for (int pass = 0; pass < 200; pass++){
+        std::unordered_set<Entity> expected;
+        // ids a table of powers of two would put in one place, and near ones
+        const Entity stride = pass % 2 ? 1024u : 1u;
+        const int count = (int)(random() % 300);
+        for (int i = 0; i < count; i++){
+            const Entity entity = 1 + (Entity)(random() % 400) * stride;
+            marks.insert(entity);
+            expected.insert(entity);
+        }
+        ASSERT_EQ(marks.size(), expected.size());
+        for (Entity i = 0; i < 400; i++)
+            ASSERT_EQ(marks.contains(1 + i * stride), expected.count(1 + i * stride) > 0) << "pass " << pass << " entity " << 1 + i * stride;
+        marks.clear();
+        ASSERT_TRUE(marks.empty());
+        ASSERT_FALSE(marks.contains(1));
+    }
+    testsupport::ThreadAllocationCount allocations;
+    for (Entity entity = 1; entity <= 250; entity++)
+        marks.insert(entity);
+    marks.clear();
+    if (testsupport::countsAllocations()){
+        EXPECT_EQ(allocations.count(), 0u);
+    }
 }
 
 }  // namespace ComponentArrayTest_cpp

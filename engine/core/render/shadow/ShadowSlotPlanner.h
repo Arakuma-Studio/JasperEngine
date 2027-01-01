@@ -8,6 +8,7 @@
 #include "render/shadow/ShadowCache.h"
 
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace jasperengine {
@@ -26,6 +27,8 @@ namespace jasperengine {
         unsigned int resolution = 1024; // texels per side of each of its maps (rounded down to a power of two)
         unsigned int slots = 1;         // directional: cascades; spot: 1; point: 6
         bool wantsStatic = false;       // cached, and reached by static and dynamic casters: a static layer pays
+
+        bool operator==(const ShadowLightRequest&) const = default;
     };
 
     static constexpr unsigned int SHADOW_LIGHT_MAX_SLOTS = 6;
@@ -62,6 +65,16 @@ namespace jasperengine {
         bool shortOfMemory = false;                  // the memory budget did, or left a light without a slot
     };
 
+    // the lists of one packing, for a caller that packs every frame
+    struct ShadowPackScratch {
+        struct Block {
+            int x, y;
+            unsigned int size;
+        };
+        std::vector<std::pair<unsigned int, int>> items;
+        std::vector<Block> freeBlocks;
+    };
+
     // Gives shadow slots to lights by importance and packs them into atlases (spec S10 R15): a
     // light keeps its slots (sticky) until a challenger beats it by a margin after a cooldown,
     // every map keeps its own resolution (power-of-two squares packed without overlap), and the
@@ -78,6 +91,8 @@ namespace jasperengine {
             uint64_t memoryBytes = 0;           // 0: no budget
             float margin = 1.25f;               // a challenger needs this much more importance
             uint64_t cooldownFrames = 30;       // and the holder this many frames with its slots
+
+            bool operator==(const Limits&) const = default;
         };
 
         const ShadowPlan& plan(const std::vector<ShadowLightRequest>& requests, const Limits& limits, uint64_t frame);
@@ -111,8 +126,32 @@ namespace jasperengine {
             uint64_t since = 0;
         };
 
+        // plan()'s working lists: kept, so a plan made every frame allocates only as the lights grow
+        struct Scratch {
+            ShadowPlan next;
+            std::vector<int> order;
+            std::vector<bool> usedProjective;
+            std::vector<bool> usedPoint;
+            std::vector<Holder> kept;
+            std::vector<int> holderOf;
+            std::vector<int> candidates;
+            std::vector<int> evicted;
+            std::vector<unsigned int> projectiveSizes;
+            std::vector<unsigned int> pointSizes;
+            ShadowAtlasLayout projectiveLayout;
+            ShadowAtlasLayout pointLayout;
+            ShadowPackScratch pack;
+        };
+
+        static bool pack(const std::vector<unsigned int>& sizes, unsigned int maxSide, ShadowAtlasLayout& layout, ShadowPackScratch& scratch);
+
         std::vector<Holder> holders;
         ShadowPlan current;
+        // what `current` was planned from, and whether the same requests get it again whatever the frame
+        std::vector<ShadowLightRequest> plannedRequests;
+        Limits plannedLimits;
+        bool settled = false;
+        Scratch scratch;
     };
 
 }

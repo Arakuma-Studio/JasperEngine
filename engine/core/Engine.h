@@ -670,6 +670,8 @@ namespace jasperengine {
         static Scene* getLastScene();
         // every running scene: the main scene and its layers (child scenes), bottom first
         static std::vector<Scene*> getSceneLayers();
+        // the same into out, reusing its storage (what asks every frame)
+        static void getSceneLayers(std::vector<Scene*>& out);
 
         // also ends a game time hold: edit mode and Play's start and stop hold no game time
         static void pauseGameEvents(bool pause);
@@ -704,6 +706,9 @@ namespace jasperengine {
         static void setDesignAspect(float aspect);
         
         static Rect getViewRect();
+        // Input::dragThreshold in canvas units on this screen (Screen.dpi); 0 without a threshold or
+        // where the system does not tell the dpi
+        static float getTouchDragDistance();
 
         // The canvas size and view rect scalingMode gives a screen of screenWidth x
         // screenHeight: systemViewChanged's rule, for a view other than the Engine's own

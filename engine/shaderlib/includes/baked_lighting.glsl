@@ -241,7 +241,13 @@ vec3 bakedBounceLight(){
 #endif
 
 #ifdef LIGHTS_BAKED
-// R69: the Scene view's baked Draw Modes, a colour replacing the shaded one (alpha 1 when a view
+#ifndef SHADING_VIEWS
+// (a fork of Lit made before SHADING_VIEWS calls it in every variant)
+vec4 bakedLightingViewColor(vec3 worldPosition){
+    return vec4(0.0);
+}
+#else
+// R69: the Scene view's baked Draw Modes (SHADING_VIEWS), a colour replacing the shaded one (alpha 1 when a view
 // is on). The view is the draw's, so this runs in uniform control flow (derivatives)
 vec4 bakedLightingViewColor(vec3 worldPosition){
     int params = int(objectLights.bakedParams.y + 0.5);
@@ -306,6 +312,7 @@ vec4 bakedLightingViewColor(vec3 worldPosition){
     float coverage = sum / count;
     return vec4(vec3(coverage), 1.0);
 }
+#endif // SHADING_VIEWS
 
 #endif
 

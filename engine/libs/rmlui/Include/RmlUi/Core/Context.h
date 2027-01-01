@@ -126,6 +126,7 @@ public:
 	Element* GetRootElement();
 
 	/// Returns the youngest descendent of the given element which is under the given point in screen coordinates.
+	/// Never a text but the element it is in (fork, FX-TEXTHIT), and for a pseudo-element its originating element.
 	/// @param[in] point The point to test.
 	/// @param[in] ignore_element If set, this element and its descendents will be ignored.
 	/// @param[in] element Used internally.
@@ -237,6 +238,10 @@ public:
 	void CancelDrag();
 	/// Fork (P7-C): true while an element is being dragged (its 'dragstart' was sent).
 	bool IsDragging() const;
+
+	/// Fork (P7-S): how far a touch moves, in pixels, before it pans a scroll container, and how far it may stray in the
+	/// long press that starts a drag there. 0 (the default): 3 dp and 8 dp.
+	void SetTouchSlop(float pixels);
 
 	/// Process touch movements for this context.
 	/// @param[in] touches List of touches.
@@ -436,6 +441,9 @@ private:
 		Vector2f pan_origin_offset;
 	};
 
+	// Fork (P7-S): SetTouchSlop, 0 for the built-in distances.
+	float touch_slop = 0.f;
+
 	// Fork (engine-gaps G5): the touch and pen pointers (the mouse keeps the members above).
 	struct PointerState {
 		PointerType type = PointerType::Touch;
@@ -485,6 +493,10 @@ private:
 
 	// Controller for various scroll behavior modes.
 	UniquePtr<ScrollController> scroll_controller; // [not-null]
+	// Fork (FX-SCROLL): elements whose scroll listeners scroll them on each time, they get their next event in the next update.
+	Vector<ObserverPtr<Element>> scroll_events_due;
+	void SendScrollEventNextUpdate(Element* element);
+	void SendDueScrollEvents();
 
 	// Enables cursor handling.
 	bool enable_cursor;
@@ -569,6 +581,8 @@ private:
 	// Fork (engine-gaps G5, ContextPointer.cpp).
 	void AddHoverRef(Element* element);
 	void RemoveHoverRef(Element* element);
+	// Fork (FX-TEXTHIT): the point is within the element, or on its text where that is hit outside of the element's box.
+	static bool IsPointWithinElementOrItsText(Element* element, Vector2f point);
 	void AddActiveRef(Element* element);
 	void RemoveActiveRef(Element* element);
 	// the hover chain swap of a pointer: pointerout/mouseout (bubbling), pointerleave/mouseleave (not) to the old

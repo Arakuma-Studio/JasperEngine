@@ -10,6 +10,7 @@
 #include "camera/CameraType.h"
 
 #include "Engine.h"
+#include "Input.h"
 #include "Scene.h"
 #include "System.h"
 #include "util/CanvasScaler.h"
@@ -384,6 +385,64 @@ TEST_F(CanvasScalerViewTest, StretchAnchorsFillTheUISizeAndPointersArriveInUIUni
     // its corner in canvas pixels is outside the image
     EXPECT_FALSE(ui->eventOnPointerDown(10.0f, 10.0f));
     ui->eventOnPointerUp(10.0f, 10.0f);
+}
+
+// Project Settings > Input > Drag Threshold: the same millimetres of glass on every screen, whatever the
+// canvas and the Canvas Scaler; the mouse, and fingers without the setting, keep the 4 UI units
+TEST_F(CanvasScalerViewTest, AFingerDragsAfterTheSameDistanceOnEveryScreen) {
+    Scene scene;
+    addCamera(scene);
+    const Entity item = scene.createEntity();
+    scene.addComponent<Transform>(item, Transform());
+    scene.addComponent<UIComponent>(item, UIComponent());
+    scene.addComponent<ImageComponent>(item, ImageComponent());
+    RectTransformComponent fill;
+    fill.usingAnchors = true;
+    fill.anchorPreset = AnchorPreset::FULL_LAYOUT;
+    scene.addComponent<RectTransformComponent>(item, fill);
+    int drags = 0;
+    scene.getComponent<UIComponent>(item).onDragStart.add("test", std::function<void(float, float)>([&](float, float) { drags++; }));
+    UISystem* ui = scene.getSystem<UISystem>().get();
+
+    // how many screen pixels the pointer moves right, one at a time, before the drag starts
+    auto pixelsToDrag = [&](bool touch) {
+        const int pointer = touch ? 0 : -1;
+        const float toCanvas = (float)Engine::getCanvasWidth() / system.width;
+        drags = 0;
+        ui->eventOnPointerDown(pointer, D_MOUSE_BUTTON_LEFT, 100.0f, 100.0f, touch);
+        int pixels = 0;
+        while (drags == 0 && pixels < 200) {
+            pixels++;
+            ui->eventOnPointerMove(pointer, 100.0f + pixels * toCanvas, 100.0f, touch);
+        }
+        ui->eventOnPointerUp(pointer, D_MOUSE_BUTTON_LEFT, 100.0f + pixels * toCanvas, 100.0f, touch);
+        return pixels;
+    };
+
+    struct Screen { int width, height; float dpi; bool scaled; };
+    for (const Screen& screen : {Screen{2400, 1080, 400.0f, false}, Screen{2400, 1080, 400.0f, true}, Screen{2048, 1536, 264.0f, false},
+                                 Screen{1280, 720, 320.0f, true}, Screen{3840, 2160, 80.0f, false}}) {
+        SCOPED_TRACE(::testing::Message() << screen.width << "x" << screen.height << " at " << screen.dpi << (screen.scaled ? " scaled" : ""));
+        scene.setCanvasScaler(screen.scaled ? scaleWithScreenSize(1280, 720, ScreenMatchMode::Expand) : CanvasScalerSettings());
+        scene.setCanvasScalerUseProjectDefault(false);
+        system.dpi = screen.dpi;
+        resize(screen.width, screen.height);
+        scene.updateCameraSize();
+        scene.update(0.0);
+        scene.update(0.0);
+
+        Input::dragThreshold = 0.0f;
+        const int units = pixelsToDrag(true);
+        EXPECT_EQ(units, pixelsToDrag(false)) << "without the setting a finger is a mouse";
+        Input::dragThreshold = 1.3f;
+        EXPECT_NEAR(pixelsToDrag(true) / screen.dpi * 25.4f, 1.3f, 1.01f / screen.dpi * 25.4f) << "to the pixel";
+        EXPECT_EQ(pixelsToDrag(false), units) << "the mouse keeps its own";
+
+        system.dpi = 0.0f;
+        EXPECT_EQ(Engine::getTouchDragDistance(), 0.0f);
+        EXPECT_EQ(pixelsToDrag(true), units) << "a system that does not tell its dpi";
+    }
+    Input::dragThreshold = 0.0f;
 }
 
 TEST_F(CanvasScalerViewTest, ScreenDocumentsLayOutAtTheUISize) {

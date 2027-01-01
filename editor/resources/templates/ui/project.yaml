@@ -1,4 +1,4 @@
-formatVersion: 3
+formatVersion: 4
 name: UI
 canvasWidth: 1920
 canvasHeight: 1080
@@ -9,6 +9,7 @@ foliageQuality:
   desktop: high
   mobile: low
   web: low
+dragThreshold: 1.3
 htmlUiMsaaSamples: 0
 htmlUiGlyphAtlasMiB: 0
 htmlUiSdfPrimitives: true
@@ -37,7 +38,7 @@ physics2DNewScenes:
 export:
   assetStripping: referencedOnly
 appleUsesPlayerIdentifier: true
-startSceneId: 2676323084
+startSceneId: 3774140960
 saveLocation: user_folder
 texture:
   platforms:
@@ -54,4 +55,4 @@ audio:
   otherApps: mix
 scenes:
   - filepath: assets/scenes/Main.scene
-    filepathGuid: e74eed39dac5256bbad7246a98e1db61
+    filepathGuid: 0578a0c567c7f534e42bda751922f52f

@@ -993,6 +993,12 @@ void editor::Exporter::setError(const std::string& message, bool reported) {
     else Out::error("Build failed: %s", message.c_str());
 }
 
+bool editor::Exporter::toolsFailed() {
+    std::lock_guard<std::mutex> lock(progressMutex);
+    result.toolsFailed = true;
+    return false;
+}
+
 bool editor::Exporter::copyOrFail(const fs::path& from, const fs::path& to) {
     std::string error;
     if (exportfiles::copyFile(from, to, error)) return true;
@@ -1134,6 +1140,32 @@ bool editor::applyBuildProfile(Project& project, const std::string& profileName,
         config.destinationDir = dir.lexically_normal();
     }
     return true;
+}
+
+void editor::applyProjectBuildSettings(Project& project, ExportConfig& config) {
+    // the folders themselves: an empty setting is the project's own folder, an empty config one that is not copied
+    if (config.assetsDir.empty()) config.assetsDir = project.getAssetsPath();
+    if (config.luaDir.empty()) config.luaDir = project.getLuaPath();
+    if (config.shaderKeysOverride.empty()) {
+        const ShaderOverrides& overrides = project.shaders().getShaderOverrides();
+        config.shaderAdditions = overrides.additions;
+        config.shaderExclusions = overrides.exclusions;
+    }
+    if (config.mode == ExportMode::SourceCode) return;
+    const LocalBuildSettings build = AppSettings::getBuildSettings(project.getProjectPath() / "project.yaml");
+    config.cmakeCCompiler = build.cCompiler;
+    config.cmakeCxxCompiler = build.cxxCompiler;
+    config.cmakeGenerator = build.generator;
+    config.buildJobs = build.buildJobs;
+    config.emsdkPath = AppSettings::getEmsdkPath();
+}
+
+std::string editor::projectPlayerBackend(Project& project, BuildPlatform platform) {
+    const DesktopExportSettings& settings = project.settings().getDesktopExportSettings();
+    if (platform != hostBuildPlatform() || !settings.graphicBackendConfigured) return std::string();
+    const std::string backend = normalizeBackend(Exporter::getCMakeGraphicBackend(settings.graphicBackend));
+    const std::vector<std::string> backends = platformBackends(platform);
+    return std::find(backends.begin(), backends.end(), backend) != backends.end() ? backend : std::string();
 }
 
 std::string editor::Exporter::outputFolderRefusal(const Project* project, const fs::path& dir) {
@@ -1798,7 +1830,7 @@ void editor::Exporter::runExport() {
     if (isCancelled()) { setError("Build cancelled"); return; }
     // S102: the engine library (its download, or a toolchain block), then the compile tree, whose
     // shared key holds the modules (D7)
-    if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) return;
+    if (buildMode && !(androidCompile ? selectAndroidEngineLibraries() : selectEngineLibrary())) { toolsFailed(); return; }
     noteShaderCompiler();
     warnSwitchedOffModules();
     reportUnshippedShaders();
@@ -1856,7 +1888,7 @@ void editor::Exporter::runExport() {
     if (isCancelled()) { setError("Build cancelled"); return; }
     if (!copyEngine()) return;
     if (isCancelled()) { setError("Build cancelled"); return; }
-    if (!buildAndSaveShaders()) return;
+    if (!buildAndSaveShaders()) { toolsFailed(); return; }
     // The embedded manifests hash the shipped files, including Android's compiled shaders.
     if (!embedded.empty() && !writeEmbeddedBundles(embedded, embeddedStamp)) return;
     if (!writeEffectLicense()) return;
@@ -1896,9 +1928,9 @@ void editor::Exporter::runExport() {
     }
     if (buildMode) {
         if (isCancelled()) { setError("Build cancelled"); return; }
-        if (!configureBuild()) return;
+        if (!configureBuild()) { toolsFailed(); return; }
         if (isCancelled()) { setError("Build cancelled"); return; }
-        if (!runBuild()) return;
+        if (!runBuild()) { toolsFailed(); return; }
         if (isCancelled()) { setError("Build cancelled"); return; }
         // S30 R7, S98 REQ-7: the artifacts go to a staging folder swapped in once complete, so a
         // file this build no longer writes is gone and a failed build leaves the old one as it was
@@ -2065,6 +2097,7 @@ void editor::Exporter::resolveShaderKeys() {
 
     std::set<ShaderKey> keys;
     excludedShaderKeys.clear();
+    optionalShaderKeys.clear();
     // forks whose files are gone: their saved, added or recorded variants can't be built
     std::set<std::string> deadForks;
     if (config.shaderKeysOverride.empty()) {
@@ -2099,8 +2132,14 @@ void editor::Exporter::resolveShaderKeys() {
                     for (ShaderKey key : config.shaderExclusions)
                         if (wanted.count(ShaderPool::normalizeKey(key))) excludedShaderKeys.insert(ShaderPool::normalizeKey(key));
                 }
+                std::set<ShaderKey> withoutAdditions;
+                const bool additionsOptional = config.leaveOutBrokenAdditions && !config.shaderAdditions.empty();
+                if (additionsOptional) withoutAdditions = project->shaders().finishBuildShaderKeys(keys, {}, config.shaderExclusions);
                 keys = project->shaders().finishBuildShaderKeys(keys, config.shaderAdditions, config.shaderExclusions, &deadForks,
                                                                 config.shaderKeysOverride.empty() ? &onlySeen : nullptr);
+                if (additionsOptional)
+                    std::set_difference(keys.begin(), keys.end(), withoutAdditions.begin(), withoutAdditions.end(),
+                                        std::inserter(optionalShaderKeys, optionalShaderKeys.end()), keys.key_comp());
             }
             collected.set_value();
         } catch (...) {
@@ -3623,6 +3662,7 @@ bool editor::Exporter::loadAndCookAllScenes() {
             switchedOffContent.clear();
             voxelKeptGenerators.clear();
             voxelTerrainBases.clear();
+            terrainLayers.reset();
             tileRulesShipped.clear();
             tileRulesKnown = false;
             if (imported) {
@@ -3632,8 +3672,8 @@ bool editor::Exporter::loadAndCookAllScenes() {
                 for (const std::string& problem : shipped.alwaysIncludeProblems) warn("W-ALWAYS-INCLUDE-MODULE", problem);
                 // S34 reads what a Build Profile ships: its scenes, and the scripts and documents it
                 // keeps; and the content of the bundles a build ships, their prefabs among it
+                std::set<std::string> leftOutScenes;
                 if (buildProfile || bundleCook) {
-                    std::set<std::string> leftOutScenes;
                     for (const SceneProject& scene : scenes)
                         if (!shipsScene(scene.id)) leftOutScenes.insert("scene " + scene.name);
                     if (bundleCook) {
@@ -3644,6 +3684,21 @@ bool editor::Exporter::loadAndCookAllScenes() {
                                 leftOutScenes.insert(content.label);
                         }
                     }
+                }
+                if (project->settings().isCompressTerrainLayers()) {
+                    terrainLayers = std::make_shared<TerrainLayerArrays>();
+                    for (const ModuleContent& content : shipped.contents) {
+                        const bool ships = !leftOutScenes.count(content.label);
+                        // another bundle of the game may read a map this one ships: its terrains count too
+                        if (ships || bundleCook) terrainLayers->collect(content, ships);
+                    }
+                    // a scene never saved ships as the editor has it, and the scan leaves it out
+                    for (const SceneProject& scene : scenes) {
+                        if (scene.filepath.empty() && scene.scene && scene.inBuild && shipsScene(scene.id))
+                            terrainLayers->collect({"scene " + scene.name, scene.scene, scene.entities}, true);
+                    }
+                }
+                if (buildProfile || bundleCook) {
                     auto outsideBundles = [this](const std::string& path) {
                         return bundleCook && !bundleCook->files.count(FileUtils::pathToGenericUtf8(FileUtils::pathFromUtf8(path).lexically_normal()));
                     };
@@ -4564,6 +4619,16 @@ bool editor::Exporter::gatherSpriteAtlases(const std::vector<std::string>& platf
     return true;
 }
 
+void editor::Exporter::noteUncompressedTerrains(const std::vector<std::string>& terrains) {
+    if (terrains.empty()) return;
+    constexpr size_t kNamed = 5;
+    std::string names;
+    for (size_t i = 0; i < terrains.size() && i < kNamed; i++) names += (i ? "; " : "") + terrains[i];
+    if (terrains.size() > kNamed) names += "; +" + std::to_string(terrains.size() - kNamed) + " more";
+    note("Compress Terrain Layers has no effect on " + std::to_string(terrains.size()) + " terrain(s), whose layer maps ship uncompressed: " + names +
+         ". It compresses a terrain with 3, 6, 9 or 12 layers that each have a color map");
+}
+
 bool editor::Exporter::cookTextures() {
     if (!gatherImportedAssets()) return false;
     setProgress("Cooking textures...", 0.33f);
@@ -4584,12 +4649,18 @@ bool editor::Exporter::cookTextures() {
     std::string gatherError;
     std::promise<bool> gathered;
     auto gatheredFuture = gathered.get_future();
-    std::set<std::string> droppedTerrainSources;
-    editor::getEditorHost().enqueueMainThreadTask([this, &inputs, &gatherError, &gathered, &droppedTerrainSources]() {
+    std::set<std::string> scriptTerrainSources;
+    editor::getEditorHost().enqueueMainThreadTask([this, &inputs, &gatherError, &gathered, &scriptTerrainSources]() {
         project->getAssetIndex().waitUntilReady();
         collectFontOnlySources();
-        gathered.set_value(TextureExport::gather(*project, inputs, gatherError) &&
-                           gatherTerrainSliceInputs(*project, inputs, droppedTerrainSources, gatherError));
+        if (terrainLayers) {
+            // a prefab the build leaves out needs neither slices nor its maps
+            std::erase_if(terrainLayers->arrays, [this](const TerrainLayerArray& array) {
+                return !bundleCook && array.content.rfind("prefab ", 0) == 0 && !strippingPlan.leftOutReason(array.content.substr(7)).empty();
+            });
+            scriptTerrainSources = terrainSourcesOfScripts(*project, *terrainLayers);
+        }
+        gathered.set_value(TextureExport::gather(*project, inputs, gatherError));
     });
     if (!gatheredFuture.get()) {
         setError("Texture import settings: " + gatherError);
@@ -4606,6 +4677,18 @@ bool editor::Exporter::cookTextures() {
     for (auto it = inputs.begin(); it != inputs.end();) {
         if (!strippingPlan.leftOutReason(it->second.projectRelative).empty()) it = inputs.erase(it);
         else ++it;
+    }
+    // T3 R16: the slices of the shipped terrains' layers. After what the build leaves out, which knows the
+    // project's files and not these
+    TerrainSliceCook terrainSlices;
+    if (terrainLayers) {
+        if (!gatherTerrainSliceInputs(*project, *terrainLayers, scriptTerrainSources, inputs, terrainSlices, gatherError)) {
+            setError("Terrain layers: " + gatherError);
+            return false;
+        }
+        // a source they replace is not cooked beside them
+        for (const auto& [source, slices] : terrainSlices.replacements) inputs.erase(source);
+        noteUncompressedTerrains(terrainSlices.uncooked);
     }
     // S45: the export family's atlases cook under their je-imported/ path (R16: lossless pages as
     // S14 quality none, RGBA8 + Zstandard; the others as the project's sprites); a packed texture
@@ -4715,8 +4798,8 @@ bool editor::Exporter::cookTextures() {
         if (!text.empty()) note(text);
     }
     cookedTextureSources = result.cookedSources;
-    // T3 R16: the layer sources the array slices replace
-    cookedTextureSources.insert(droppedTerrainSources.begin(), droppedTerrainSources.end());
+    // the slices are no files of the project: copyAssets() leaves out a layer's source only when all of them ship
+    cookedTextureSources.merge(replacedTerrainSources(terrainSlices, result.cookedSources));
     return true;
 }
 
@@ -5336,7 +5419,7 @@ bool editor::Exporter::writeBuildReport(const fs::path& outputDir, const std::st
     }
     if (const std::string over = buildReport.overBudgetMessage(budget); !over.empty()) warn("W-BUILD-OVER-BUDGET", over);
     // a release build of a prebuilt engine library: what it costs and the smaller build (a note, not a warning:
-    // the default route must not fail a project that fails on warnings)
+    // the default route must not stop a build script that stops on a warning)
     if (getResult().engineLibrary == "prebuilt" && !config.developmentBuild && config.buildType != "Debug") {
         const std::string note = EngineLibrary::prebuiltCostNote(getResult().engineLibraryId, prebuiltModules, neededModules());
         Out::info("%s", note.c_str());
@@ -9827,7 +9910,11 @@ bool editor::Exporter::buildAndSaveShaders() {
                     }
                 }
             } catch (const std::exception& e) {
-                fail(shaderStr + " (" + fmtStr + ")", e.what());
+                const std::string shader = shaderStr + " (" + fmtStr + ")";
+                if (optionalShaderKeys.count(shaderKey))
+                    note("Build Settings > Shaders adds " + shader + ", which does not build and is left out: " + e.what());
+                else
+                    fail(shader, e.what());
             }
 
             current++;

@@ -77,7 +77,8 @@ endif()
 # The terrain goldens hash what TerrainGoldenSequences.h computes in the test's own unit: no
 # contraction there either, or arm64 would seed its maps differently (docs/specs/T1-terrain-authoring.md R8).
 # Likewise the references other tests compare bit for bit with uncontracted engine code: the
-# forward-difference normal and the pixel kick's countdown
+# forward-difference normal and the pixel kick's countdown; and the scenes the physics tests set up for a
+# result that is the same on every processor
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     set_source_files_properties(
         ${CMAKE_CURRENT_SOURCE_DIR}/terrain/FoliageRulesTest.cpp
@@ -86,6 +87,8 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         ${CMAKE_CURRENT_SOURCE_DIR}/terrain/TerrainStoreTest.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/terrain/TerrainSurfaceTest.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/camera/CameraShakePixelTest.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/physics/PhysicsRepeatTest.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/util/WaterWavesTest.cpp
         PROPERTIES COMPILE_OPTIONS "-ffp-contract=off")
 endif()
 
@@ -169,8 +172,23 @@ jasperengine_skip_unity_build(
 set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/../../../editor/procmat/SpirvInterpreter.cpp PROPERTIES
     INCLUDE_DIRECTORIES ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/shadercompiler/libs/glslang)
 
+# a game's window input on Windows, which the player compiles and the library does not hold
+# (platform/WinInputRouterTest.cpp)
+set(CORE_TEST_WINDOWS_SOURCES "")
+set(CORE_TEST_WINDOWS_INCLUDES "")
+set(CORE_TEST_WINDOWS_LIBS "")
+if(WIN32)
+    set(CORE_TEST_WINDOWS_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../../platform/win)
+    set(CORE_TEST_WINDOWS_SOURCES ${CORE_TEST_WINDOWS_INCLUDES}/WinInputRouter.cpp ${CORE_TEST_WINDOWS_INCLUDES}/WindowWin.cpp)
+    set(CORE_TEST_WINDOWS_LIBS user32 gdi32 imm32)
+    jasperengine_skip_unity_build(
+        REASON "windows.h's macros (near, far, ERROR, DELETE...) would reach every later source of the batch"
+        SOURCES ${CORE_TEST_WINDOWS_SOURCES} ${CMAKE_CURRENT_SOURCE_DIR}/platform/WinInputRouterTest.cpp)
+endif()
+
 jasperengine_add_test_target(jasperengine-core-tests
     SOURCES ${CORE_TEST_SOURCES} ${CORE_TEST_ALLOCATION_COUNTER} ${CORE_TEST_NOISE_SOURCES} ${CORE_TEST_PROCMAT_SOURCES} ${CORE_TEST_SHADERCOST_SOURCES}
+        ${CORE_TEST_WINDOWS_SOURCES}
         # the animation clip tests' asset root (a temporary directory around each of them)
         ${CMAKE_CURRENT_SOURCE_DIR}/animation/AnimTestEnvironment.cpp
         # the vertex animation tests' asset root, and their asset and GLB fixtures
@@ -178,6 +196,7 @@ jasperengine_add_test_target(jasperengine-core-tests
     # (platform/android: the soft keyboard's text conversions, plain C++, AndroidTextInputTest,
     # and the lifecycle waits, AndroidLifecycleWaitsTest)
     INCLUDES ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/support ${CMAKE_CURRENT_SOURCE_DIR}/noise ${CMAKE_CURRENT_BINARY_DIR}
+        ${CORE_TEST_WINDOWS_INCLUDES}
         ${CMAKE_CURRENT_SOURCE_DIR}/../../platform/android
         # WebKeyMap.h, the web platform's key map (plain C++)
         ${CMAKE_CURRENT_SOURCE_DIR}/../../platform/emscripten
@@ -187,11 +206,18 @@ jasperengine_add_test_target(jasperengine-core-tests
         # the repository root: the fixture projects of tools/fixtures (pose and clip tests' models)
         JASPER_TEST_REPO_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../../.."
     # the KTX2 tests write Zstandard supercompressed files (games link the decoder only)
-    LINK zstd
+    LINK zstd ${CORE_TEST_WINDOWS_LIBS}
     DEFINITIONS
         JASPER_TEST_CRASH_TEST_BINARY="$<TARGET_FILE:jasperengine-crash-test>"
 )
 add_dependencies(jasperengine-core-tests jasperengine-crash-test)
+# PhysicsRepeatTest reads how the two physics libraries are compiled from the generated compile commands
+# (MSVC fuses no multiply-adds on x64)
+if(JASPERENGINE_PHYSICS_2D AND JASPERENGINE_PHYSICS_3D AND NOT MSVC AND CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
+    set_property(TARGET box2d joltphysics PROPERTY EXPORT_COMPILE_COMMANDS ON)
+    set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/physics/PhysicsRepeatTest.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+        JASPER_TEST_COMPILE_COMMANDS="${CMAKE_BINARY_DIR}/compile_commands.json")
+endif()
 # the navigation tests call into Recast/Detour directly (the vendored patches, the tile builds'
 # rcContext: docs/specs/S74-navigation-fixes.md AC1-AC3, AC7)
 if(TARGET recastnavigation)

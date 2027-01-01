@@ -94,8 +94,8 @@ every background mesh BVH build pending that long (the wait runs on a blocking t
 Background gate slot other loads queue for). With `JASPER_PICK_BUILD_DELAY_MS=until-wait`, only
 a blocking ray can claim the queued build. The MCP tests use this for the Scene view's waiting
 click and refused drop (`tools/mcp/tests/test_scene_view*.py`).
-`JASPER_TEXTURE_LOAD_DELAY_MS=<ms>` holds every async texture decode that long: a screenshot must
-then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
+`JASPER_TEXTURE_LOAD_DELAY_MS=<ms>` holds every async texture decode that long, a load's and the one of a
+hot reload or a cook's swap: a screenshot must then wait for the texture, never show its stand-in (`tools/mcp/tests/test_screenshot_waits.py`).
 `JASPER_TEST_CAPTURE_LOAD_LIMIT_MS=<ms>` replaces the 30 s a contact sheet capture waits for its target's
 sprites and models to load before it fails naming them (same test).
 `JASPER_COVERED_FRAMES=none|fixed` turns the creation budget of frames under a held screen transition cover off, or
@@ -1620,6 +1620,12 @@ shards took 23 to 99 min; by the nightly's seconds (its game builds an hour each
   they meet in the middle and each finds the rest there. The editor job is unchanged and still builds
   everything. No job needs the second one and `Check` does not know it: late, failed or cancelled, it only
   leaves the editor job as slow as it was.
+- **A lost graphics device on Windows** (`tools/ci/device_loss.py`, the editor job's last step): the
+  Direct3D 11 game its Compile build made runs with a `d3d11.dll` beside it (`tools/ci/d3d11/`) whose
+  device answers from a given frame on as one that Windows removed, for that game alone, as a driver
+  restart removes it for every program.
+  It must go on with the same picture, without counting the time it had no device, and give up at the 4th
+  loss within a minute. Its frames are drawn offscreen: a window's swapchain is checked by hand.
 - **macOS in the merge queue** builds and tests for any change the macOS build compiles or links
   (`tools/ci/plan_lanes.py` `macos_inputs`), and the lane's reason names the first such path:
   - `MACOS_PATHS`, what an Apple build alone reads: `APPLE_INPUTS`, Objective-C sources (`*.mm`, `*.m`),

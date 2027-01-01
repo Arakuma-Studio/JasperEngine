@@ -51,10 +51,11 @@ Automatic, fog and clouds, foliage, terrain layers, Mobile PBR Tier, HTML UI MSA
 | `quality.lod_bias`, `quality.shadow_lod_bias` | 0.05..8, default 1 |
 | `quality.thermal_response.<family>` | bool; default off |
 | `project_notices.<id>` | answers a notice of an upgrade (`notices` in `editor_status`, `open_project`) once the user chose: `restore` presses its button (if it has one), `dismiss` leaves the project as it is |
+| `quality.fixed_resolution.height`, `.width`, `.filter` | pixels every scene without a `fixed_resolution_enabled` of its own draws at; height 0 (default) is off, width 0 follows the view; `linear` or `nearest` |
 | `quality.low_memory_mips` | 0..2, default 0: mips streamed textures give up at most after low-memory warnings |
 | `graphics.upload_budget_mb.<family>` | 1..1024 MB; 32 desktop, 8 mobile, 6 web |
 
-Cells: `render_scale` (0.5..1), `msaa_samples` (1, 2, 4), `shadow_quality` (`low`..`ultra`),
+Cells: `render_scale` (0.1..1), `msaa_samples` (1, 2, 4), `shadow_quality` (`low`..`ultra`),
 `shadow_distance` (m), `lod_bias`, `shadow_lod_bias` (factors), `lit_quality` (`standard`, `high`),
 `texture_quality` (mips dropped, 0..3), `bloom`, `ssao`, `volumetrics` (`false` turns off; `true` is
 refused), `target_frame_rate`, `max_pixel_lights`, `particle_budget`, `cavity_samples` (4, 8, 16:
@@ -84,7 +85,8 @@ Check what ran with `get_render_stats {view:"game"}` under `ssao` (`jasper://doc
 Thermal: with `quality.thermal_response.<family>` on, `set_device_simulation {thermal_state: "serious"}` applies `quality.thermal_serious.*`,
 `critical` `quality.thermal_critical.*`: `render_scale` (per cent, default 80; 0 leaves it),
 `max_frame_rate` (default 30; 0 caps nothing), `lower_tier` (bool, on at Critical: the tier below's shadow
-and post-processing cells). Going back to `nominal` recovers one state per `quality.recovery_seconds`
+and post-processing cells); heat never goes under `quality.thermal_min_render_scale` (per cent, default
+50). Going back to `nominal` recovers one state per `quality.recovery_seconds`
 (default 30), and so does a mip lost to a memory warning.
 
 ## Lua
@@ -100,7 +102,7 @@ end
 ```
 
 `Device.tier`, `Device.gpuName`, `Device.tierReason`, `Device.tierApplied`, `Device.tierForced`, `Device.thermalState`,
-`Device.setTier`, `Device.resetTier`, `Device.onThermalStateChanged`, `Device.onLowMemory`.
+`Device.setTier`, `Device.resetTier`, `Device.setFixedResolution`, `Device.resetFixedResolution`, `Device.onThermalStateChanged`, `Device.onLowMemory`.
 
 ## Players and builds
 

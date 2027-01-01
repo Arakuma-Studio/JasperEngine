@@ -46,6 +46,8 @@ namespace jasperengine::editor::shadercost {
         // why, when they are not known: never zero
         std::optional<double> fragments;
         std::string uncounted;
+        // every light of each scene that draws it is directional: Lit then has a shorter variant (ShaderCostFork.h)
+        bool directionalLights = false;
     };
 
     struct ShaderTargets {
