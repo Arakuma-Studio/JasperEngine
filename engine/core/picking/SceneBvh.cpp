@@ -523,6 +523,16 @@ void SceneBvh::markStructureChanged(){
     structureChanged = true;
 }
 
+void SceneBvh::dropMesh(Entity entity){
+    auto it = meshBindings.find(entity);
+    if (it == meshBindings.end()){
+        return;
+    }
+    PickCache::get().release(it->second.entry);
+    posedMeshes.erase(entity);
+    meshBindings.erase(it);
+}
+
 void SceneBvh::setPrepareOnLoad(bool value){
     if (value && !prepareOnLoad){
         // what is already loaded

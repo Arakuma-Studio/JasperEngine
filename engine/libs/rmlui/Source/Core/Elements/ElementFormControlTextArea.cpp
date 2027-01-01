@@ -119,6 +119,12 @@ void ElementFormControlTextArea::OnResize()
 	widget->OnResize();
 }
 
+void ElementFormControlTextArea::OnContextChange()
+{
+	ElementFormControl::OnContextChange();
+	widget->OnContextChange();
+}
+
 void ElementFormControlTextArea::OnLayout()
 {
 	widget->OnLayout();

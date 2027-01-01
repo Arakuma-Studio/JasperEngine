@@ -470,11 +470,23 @@ void WidgetTextInput::OnResize()
 	ForceFormattingOnNextLayout();
 }
 
+void WidgetTextInput::OnContextChange()
+{
+	selection_composition_geometry.Release();
+	cursor_geometry.Release();
+	// (it tells the old context's handler, which goes with that context, when it is destroyed)
+	text_input_context.reset();
+	ForceFormattingOnNextLayout();
+}
+
 void WidgetTextInput::OnRender()
 {
 	// In some cases, the widget may need formatting even with no document layout step (e.g. like value attribute changes), do it now instead.
 	if (force_formatting_on_next_layout)
 		OnLayout();
+
+	if (!cursor_geometry)
+		GenerateCursor();
 
 	ElementUtilities::SetClippingRegion(text_element);
 

@@ -454,6 +454,18 @@ void HtmlImageElement::OnDpRatioChange(){
     DirtyLayout();
 }
 
+void HtmlImageElement::OnContextChange(){
+    Rml::Element::OnContextChange();
+    // everything the old context's render manager made: loaded and made again for the new one
+    releaseBoundTexture();
+    image = decorators::Image();
+    spriteTexture = texture = Rml::Texture();
+    geometry.Clear();
+    sourceDirty = true;
+    geometryDirty = true;
+    DirtyLayout();
+}
+
 void HtmlImageElement::OnStyleSheetChange(){
     if (HasAttribute("sprite")){
         sourceDirty = true;

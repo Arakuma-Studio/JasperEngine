@@ -340,6 +340,9 @@ bool SokolShader::createShader(ShaderData& shaderData){
         }
     }
 
+    if (!shaderData.stages.empty())
+        shader_desc.label = shaderData.stages[0].name.c_str();
+
     // created off the render thread where the backend allows (spec S32): pending until then
     const sg_shader shader = Engine::isAsyncThread() ? SokolCmdQueue::add_command_make_shader(shader_desc) : SokolAsyncCreate::makeShader(shader_desc);
     context.store(SystemRender::getContextId(), std::memory_order_release);
