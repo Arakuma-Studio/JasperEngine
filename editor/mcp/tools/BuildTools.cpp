@@ -1118,6 +1118,7 @@ void buildProjectTool(const CallPtr& call) {
 
     ExportConfig config;
     config.mode = mode;
+    applyProjectBuildSettings(*project, config);
     config.packNativeResources = project->settings().shouldPackNativeResources();
     config.allowMissingAssets = args.value("allow_missing_assets", false);
     std::string error;
@@ -1312,7 +1313,7 @@ void buildProjectTool(const CallPtr& call) {
             return;
         }
     } else if (mode == ExportMode::Web) {
-        const EmsdkInfo emsdk = Exporter::detectEmsdk(AppSettings::getEmsdkPath());
+        const EmsdkInfo emsdk = Exporter::detectEmsdk(config.emsdkPath);
         if (!emsdk.found) {
             call->fail("Emscripten SDK not found: the user sets it in Edit > Preferences > External Tools (preferences.emsdk_path "
                        "is read-only over MCP), or sets EMSDK / puts emcc on PATH before starting the editor. Or export mode source.");
@@ -1328,15 +1329,19 @@ void buildProjectTool(const CallPtr& call) {
     }
 
     // ---- build jobs, for every mode that compiles (player, desktop and web are all Player builds):
-    // the argument, else the preference (applyProjectBuildSettings; 0: automatic)
-    std::optional<unsigned int> buildJobs;
-    if (mode != ExportMode::SourceCode && args.contains("build_jobs") && args["build_jobs"].is_number_integer()) {
-        const long long jobs = args["build_jobs"].get<long long>();
-        if (jobs < 0 || jobs > 1024) {
-            call->fail("build_jobs must be 0 (automatic) to 1024.");
-            return;
+    // the argument, else the preference applyProjectBuildSettings read (0: automatic)
+    if (mode != ExportMode::SourceCode) {
+        if (args.contains("build_jobs") && args["build_jobs"].is_number_integer()) {
+            const long long jobs = args["build_jobs"].get<long long>();
+            if (jobs < 0 || jobs > 1024) {
+                call->fail("build_jobs must be 0 (automatic) to 1024.");
+                return;
+            }
+            config.buildJobs = static_cast<unsigned int>(jobs);
         }
-        buildJobs = static_cast<unsigned int>(jobs);
+        const std::string jobsText = config.buildJobs ? std::to_string(config.buildJobs)
+                                   : "automatic (" + std::to_string(Generator::getAutomaticParallelBuildJobs()) + ")";
+        Out::info("MCP: build jobs %s", jobsText.c_str());
     }
 
     // ---- shaders: Build Settings > Shaders, one project undo step (ShaderOverridesCmd, saves project.yaml)
@@ -1348,13 +1353,10 @@ void buildProjectTool(const CallPtr& call) {
             return;
         }
     }
-    applyProjectBuildSettings(*project, config);
-    if (mode != ExportMode::SourceCode) {
-        if (buildJobs) config.buildJobs = *buildJobs;
-        const std::string jobsText = config.buildJobs ? std::to_string(config.buildJobs)
-                                   : "automatic (" + std::to_string(Generator::getAutomaticParallelBuildJobs()) + ")";
-        Out::info("MCP: build jobs %s", jobsText.c_str());
-    }
+    // as the edit above left them
+    const ShaderOverrides& overrides = project->shaders().getShaderOverrides();
+    config.shaderAdditions = overrides.additions;
+    config.shaderExclusions = overrides.exclusions;
 
     if (projectDirty && !project->saveProjectFile()) {
         call->fail("Could not write the project file (see the console).");
