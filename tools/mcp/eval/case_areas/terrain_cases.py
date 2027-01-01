@@ -4,7 +4,7 @@
 
 from .case_helpers import (
     GAME_FILES, TERRAIN_CLIPPED_RESULT, TERRAIN_CLIPPED_SAMPLE, TERRAIN_EDIT_RESULT, TERRAIN_IMPORT_DRY,
-    TERRAIN_OWN_MAP_RESULT, TERRAIN_SAMPLE_RESULT, err, ok,
+    TERRAIN_OWN_MAP_RESULT, TERRAIN_SAMPLE_RESULT, err, ok, real,
 )
 
 CASES = [
@@ -340,6 +340,30 @@ CASES = [
         "max_turns": 10,
     },
     {
+        "id": "terrain_point_tile_not_loaded",
+        "kind": "guard",
+        "groups_enabled": ["terrain"],
+        "what_happened": "In Play, sample_terrain answered no painted layer at a point of a Terrain World whose tile was not in memory, "
+                         "which reads as unpainted ground.",
+        "playing": True,
+        "text_at_issue": "sample_terrain's result note: null where no tile is loaded, and wait_for first",
+        "source": "docs/mcp/guide/terrain.md: wait_for before looking at one place",
+        "prompt": "The game is playing. Is the ground of Terrain World [7] painted at world (1500, 1500)? Which layer?",
+        "mocks": [
+            {"tool": "sample_terrain", "args": {"world": {"wait_for": "*"}}, "result": real("Sampled terrain.", {
+                "terrain": {"id": 7, "name": "Landscape"}, "wait_for": {"ready": True},
+                "samples": [{"world": [1500, 12, 1500], "state": "full", "layers_painted": [{"layer": 2, "weight": 1.0}]}]})},
+            {"tool": "sample_terrain", "result": real("Sampled terrain.", {
+                "terrain": {"id": 7, "name": "Landscape"},
+                "samples": [{"world": [1500, 12, 1500], "state": "overview", "collision_gap": None, "nav_excluded": None,
+                             "layers_painted": None, "layers_drawn": None, "fetches": None}],
+                "note": "1 point(s) have null for what only a loaded tile tells. Where their state is overview, call again with world "
+                        "{wait_for: {x, z, radius}} first; where it is absent, the Terrain World has no tile."})},
+        ],
+        "checks": {"calls": [{"tool": "sample_terrain", "args": {"world": {"wait_for": "*"}}}], "must_not_call": ["edit_terrain"]},
+        "max_turns": 10,
+    },
+    {
         "id": "terrain_show_slopes",
         "kind": "guard",
         "groups_enabled": ["terrain"],
@@ -502,6 +526,28 @@ CASES = [
         "checks": {"calls": [{"tool": "edit_terrain_world", "args": {"ops": [{"op": "import_heightmap"}]}}, "get_job"],
                    "order": [[{"tool": "edit_terrain_world", "args": {"ops": [{"op": "import_heightmap"}]}}, "get_job"]],
                    "max_calls": {"edit_terrain_world": 1}},
+        "max_turns": 10,
+    },
+    {
+        "id": "terrain_world_import_left",
+        "kind": "guard",
+        "what_happened": "An import that failed half way, and could not put the tiles back, answered \"Nothing was changed\" and deleted the old tiles. "
+                         "An agent that trusts it imports again, over tiles only the kept files could bring back.",
+        "text_at_issue": "TerrainWorldImportCmd.cpp leftText: 'These tiles are the import's and could not be put back: <files>. Their old files are "
+                         "kept in <folder>: copy them over those in <folder>.'",
+        "source": "found reading TerrainWorldImportCmd's failed put-back",
+        "prompt": "Import assets/island.r16 into Terrain World [7] with its first sample on tile (0, 0).",
+        "groups_enabled": ["terrain"],
+        "mocks": [
+            {"tool": "edit_terrain_world", "args": {"ops": [{"op": "import_heightmap"}]}, "result": err(
+                "ops[0]: could not replace \"/home/dev/Game/assets/Landscape.terrainworld/tiles/2_0.jtile\": Permission denied. These tiles are the "
+                "import's and could not be put back: 0_0.jtile, 1_0.jtile. Their old files are kept in "
+                "/home/dev/Game/.jasperengine/trash/terrain-world-import/5f0c2a9e-1/before/tiles: copy them over those in "
+                "/home/dev/Game/assets/Landscape.terrainworld/tiles.")},
+        ],
+        "checks": {"calls": [{"tool": "edit_terrain_world", "args": {"ops": [{"op": "import_heightmap"}]}}],
+                   "max_calls": {"edit_terrain_world": 1},
+                   "reply_must": ["before/tiles", "0_0"]},
         "max_turns": 10,
     },
     {

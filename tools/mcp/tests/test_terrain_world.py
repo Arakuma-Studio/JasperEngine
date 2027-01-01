@@ -519,6 +519,24 @@ async def test_first_paint_makes_the_worlds_maps(ed: Editor):
     ed.check_eq(images(), images_before, "no image file a World does not read")
 
 
+async def test_sample_reads_the_tiles(ed: Editor):
+    """A World's paint and holes are its tiles', and a point with no loaded tile says so instead of nothing painted."""
+    sid, world, _ = await new_world(ed, "Sampled")
+    await ed.call("set_terrain_maps", scene=sid, entity=world, layers=[{"index": 1}])
+    await ed.call("edit_terrain", scene=sid, entity=world, ops=[
+        {"op": "paint_layer", "layer": 1, "shape": {"type": "circle", "center": [20, 20], "radius": 6, "falloff": "constant"}},
+        {"op": "cut_holes", "shape": {"type": "circle", "center": [-20, 20], "radius": 6}}])
+    ready = await ed.call("sample_terrain", scene=sid, entity=world, world={"wait_for": {"x": 0, "z": 0, "radius": 32}})
+    ed.check_eq(ready["wait_for"]["ready"], True, "the tiles are in memory")
+    out = await ed.call("sample_terrain", scene=sid, entity=world, points=[[20, 20], [-20, 20], [1000, 1000]])
+    painted, hole, absent = out["samples"]
+    ed.check_eq([layer["layer"] for layer in painted["layers_painted"] if layer["weight"] > 0.9], [1], f"the painted layer: {painted}")
+    ed.check_eq([painted["collision_gap"], painted["nav_excluded"]], [False, False])
+    ed.check_eq([hole["hole"], hole["collision_gap"], hole["nav_excluded"]], [True, True, True], f"the hole: {hole}")
+    ed.check_eq([absent["state"], absent["layers_painted"], absent["collision_gap"]], ["absent", None, None], "not known, which is not unpainted")
+    ed.check("1 point(s)" in out["note"] and "wait_for" in out["note"], f"the note says what to do: {out.get('note')}")
+
+
 async def test_convert_refuses_rotated_terrain(ed: Editor):
     sid = (await ed.call("create_scene", name="Tilted", type="3d"))["scene"]["id"]
     terrain = await convert_source(ed, sid, "Tilted")

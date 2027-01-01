@@ -551,7 +551,7 @@ void importHeightmapJob(const CallPtr& call, Project* project, SceneProject* sce
                 return;
             }
             if (!result.ok) {
-                job->fail("ops[0]: " + terrainWorldFailure(result.error, false));
+                job->fail("ops[0]: " + result.error);
                 return;
             }
             Json data = base;
