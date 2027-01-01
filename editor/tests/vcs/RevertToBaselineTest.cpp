@@ -8,6 +8,7 @@
 #include "VcsTestSupport.h"
 #include "spritenormals/SpriteNormalsField.h"
 #include "component/LightComponent.h"
+#include "component/SplineAnimateComponent.h"
 #include "component/Transform.h"
 
 #include "Project.h"
@@ -153,6 +154,24 @@ TEST_F(RevertToBaselineTest, Component) {
     ASSERT_TRUE(run(new AddComponentCmd(project.get(), sceneId, spawner, ComponentType::LightComponent)));
     revertAndCheckUndo(spawner, "light", nullptr);
     EXPECT_EQ(sceneOf()->findComponent<LightComponent>(spawner), nullptr);
+}
+
+// The component comes back with its references to other GameObjects, not without them
+TEST_F(RevertToBaselineTest, AComponentKeepsItsReferences) {
+    const Entity spawner = named("Spawner");
+    Entity other = NULL_ENTITY;
+    for (Entity entity : project->getScene(sceneId)->entities) {
+        if (entity != spawner) other = entity;
+    }
+    ASSERT_NE(other, NULL_ENTITY);
+    SplineAnimateComponent animate;
+    animate.spline = other;
+    sceneOf()->addComponent<SplineAnimateComponent>(spawner, animate);
+    std::string error;
+    ASSERT_TRUE(scene::SceneYamlModel::fromDocument(project->encodeDocument(sceneId), baseline, &error)) << error;
+    sceneOf()->getComponent<SplineAnimateComponent>(spawner).duration += 3.0f;
+    revertAndCheckUndo(spawner, reflect::find(ComponentType::SplineAnimateComponent)->key, nullptr);
+    EXPECT_EQ(sceneOf()->getComponent<SplineAnimateComponent>(spawner).spline, other);
 }
 
 TEST_F(RevertToBaselineTest, RemovedGameObjectComesBackWithItsId) {

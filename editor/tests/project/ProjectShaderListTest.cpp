@@ -12,9 +12,11 @@
 #include "Project.h"
 #include "Scene.h"
 #include "Stream.h"
+#include "StreamMigrations.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
 #include "device/DeviceSettings.h"
+#include "device/QualityResolver.h"
 #include "object/Primitive.h"
 #include "object/Terrain.h"
 #include "player/PlayerConfig.h"
@@ -27,6 +29,7 @@
 #include "serialization/CookedScene.h"
 #include "shader/ShaderBuildTypes.h"
 #include "shader/ShaderSourceOverrides.h"
+#include "shader/ShaderVariantCollector.h"
 #include "shader/ShaderVariantCompiler.h"
 #include "shader/ShaderWarmup.h"
 #include "terrain/TerrainQuality.h"
@@ -424,6 +427,7 @@ TEST_F(ProjectShaderList, AVariantOnlyPlayRecordedShipsForLowerTiersToo) {
     const uint64_t filters = ShaderPool::getShadowsHQProperty(), ssao = shaderPropertyBit(21);
     const uint64_t tiles = ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS);
     const uint64_t contact = ShaderPool::getLightingProperty(ShaderPool::LightingFeature::CONTACT_SHADOWS);
+    const uint64_t low = ShaderPool::getShadowsLowProperty();   // the Low shadow tier's own variant, beside each general one
     const auto mesh = [](uint64_t properties) { return ShaderPool::normalizeKey(ShaderPool::getShaderKey(ShaderType::MESH, properties)); };
     std::set<ShaderKey> onlyPlayed;
     const auto listed = [&](uint64_t recorded, const std::set<ShaderKey>& sceneKeys = {}) {
@@ -440,24 +444,35 @@ TEST_F(ProjectShaderList, AVariantOnlyPlayRecordedShipsForLowerTiersToo) {
     LightingTiers::setLightMode(LightMode::AUTOMATIC);
     EXPECT_EQ(listed(lit | filters | tiles | contact | ssao),
               (std::set<ShaderKey>{mesh(lit | filters | tiles | contact | ssao), mesh(lit | tiles | contact | ssao), mesh(lit | filters | ssao), mesh(lit | ssao),
-                                   mesh(lit | filters | tiles | contact), mesh(lit | tiles | contact), mesh(lit | filters), mesh(lit)}));
+                                   mesh(lit | filters | tiles | contact), mesh(lit | tiles | contact), mesh(lit | filters), mesh(lit),
+                                   mesh(lit | low | tiles | contact | ssao), mesh(lit | low | ssao), mesh(lit | low | tiles | contact), mesh(lit | low)}));
     EXPECT_EQ(onlyPlayed, std::set<ShaderKey>{mesh(lit | filters | tiles | contact | ssao)}) << "the added forms are not what Play drew";
     EXPECT_EQ(listed(lit | filters, {mesh(lit | filters)}), std::set<ShaderKey>{mesh(lit | filters)}) << "a scene's own are collected under every tier";
     LightingTiers::setLightMode(LightMode::TILED);
-    EXPECT_EQ(listed(lit | tiles), std::set<ShaderKey>{mesh(lit | tiles)}) << "every tier draws from tiles";
+    EXPECT_EQ(listed(lit | tiles), (std::set<ShaderKey>{mesh(lit | tiles), mesh(lit | low | tiles)})) << "every tier draws from tiles";
     LightingTiers::setLightMode(mode);
 
-    // a GLES3 build leaves the High filters out: the general form is the one a phone has
-    Exporter exporter;
-    player::PlayerConfig game;
-    std::string error;
-    ASSERT_TRUE(ExporterTestAccess::cookShaders(exporter, &project, dir / "phone", {ShaderBackend::GLES3}, listed(lit | filters), game, error)) << error;
-    std::set<std::string> names;
-    std::error_code ec;
-    for (const fs::directory_entry& entry : fs::directory_iterator(dir / "phone" / "shaders", ec)) {
-        if (entry.path().extension() == ".sdat") names.insert(entry.path().stem().string());
-    }
-    EXPECT_EQ(names, std::set<std::string>{"mesh_PucShwNor_glsl300es"});
+    // a phone at the Low tier draws its own form, and a build for it ships that one alone; with a
+    // scene that asks for Medium it ships the general form beside it
+    const std::set<ShaderKey> phone = listed(lit | filters);
+    const auto shipped = [&](const std::string& quality) {
+        std::string scene = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Scene)) + "\n" + sceneText(12, "Closed");
+        scene.insert(scene.find("entities:"), "  shadowQuality: " + quality + "\n");
+        projectShaderListWriteText(dir.path() / "Closed.scene", scene);
+        Exporter exporter;
+        player::PlayerConfig game;
+        std::string error;
+        const fs::path out = dir / ("phone-" + quality);
+        EXPECT_TRUE(ExporterTestAccess::cookShaders(exporter, &project, out, {ShaderBackend::GLES3}, phone, game, error, BuildPlatform::Android)) << error;
+        std::set<std::string> names;
+        std::error_code ec;
+        for (const fs::directory_entry& entry : fs::directory_iterator(out / "shaders", ec)) {
+            if (entry.path().extension() == ".sdat") names.insert(entry.path().stem().string());
+        }
+        return names;
+    };
+    EXPECT_EQ(shipped("auto"), std::set<std::string>{"mesh_PucShwNorLim_glsl300es"});
+    EXPECT_EQ(shipped("medium"), (std::set<std::string>{"mesh_PucShwNorLim_glsl300es", "mesh_PucShwNor_glsl300es"}));
 }
 
 // Build right after Stop: the open scene may still be loaded with such a variant (a light a script added keeps
@@ -520,6 +535,92 @@ TEST_F(ProjectShaderList, PointsShadersShipUnderAFileNameOfTheirOwn) {
     }
     EXPECT_EQ(names, (std::set<std::string>{"pointquads_Vc4_glsl300es", "pointquads_shaders_Dots_Vc4_glsl300es", "sky_glsl300es"}));
     EXPECT_EQ(ShaderPool::getShaderStr(ShaderType::POINTS, coloured), "points_Vc4");
+}
+
+// The Low shadow tier's own variant ('Lim') and the general one ship only where the build's platform can
+// draw with them (red before: there was no Low variant, and a phone's build carried the general one). An
+// Android build's tier is Low by default; a scene or a script asking for more, a Medium Android or a Device
+// Tier's cap on the web needs both; a desktop draws every tier with the general one.
+TEST_F(ProjectShaderList, AnExportShipsTheShadowVariantsItsPlatformCanDraw) {
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(4) | shaderPropertyBit(6);   // Puc, Shw, Nor
+    const std::set<ShaderKey> general = {ShaderPool::getShaderKey(ShaderType::MESH, lit)};
+    std::set<ShaderKey> both = general;
+    ShaderVariantCollector::addShadowTierTwins(both);
+    ASSERT_EQ(both.size(), 2u);
+    int builds = 0;
+    const auto shipped = [&](const std::string& quality, BuildPlatform platform, ShaderBackend backend, const std::set<ShaderKey>& keys) {
+        // (today's format: an unstamped scene's Low becomes Auto as it loads)
+        std::string scene = "formatVersion: " + std::to_string(StreamMigrations::currentVersion(DocumentKind::Scene)) + "\n" + sceneText(12, "Closed");
+        scene.insert(scene.find("entities:"), "  shadowQuality: " + quality + "\n");
+        projectShaderListWriteText(dir.path() / "Closed.scene", scene);
+        Exporter exporter;
+        std::string error;
+        player::PlayerConfig game;
+        const fs::path out = dir / ("build-" + std::to_string(builds++));
+        EXPECT_TRUE(ExporterTestAccess::cookShaders(exporter, &project, out, {backend}, keys, game, error, platform)) << error;
+        std::string names;
+        std::error_code ec;
+        std::set<std::string> sorted;
+        for (const fs::directory_entry& entry : fs::directory_iterator(out / "shaders", ec)) {
+            if (entry.path().extension() == ".sdat") sorted.insert(entry.path().stem().string());
+        }
+        for (const std::string& name : sorted) names += (names.empty() ? "" : " ") + name.substr(0, name.rfind('_'));
+        return names;
+    };
+    const std::string plain = "mesh_PucShwNor", low = "mesh_PucShwNorLim", all = low + " " + plain;
+    struct Tier {
+        int platform;
+        ShadowTier before;
+        Tier(Platform platform, ShadowTier tier) : platform(static_cast<int>(platform)), before(ShadowTiers::getPlatformTier(this->platform)) {
+            ShadowTiers::setPlatformTier(this->platform, tier);
+        }
+        ~Tier() { ShadowTiers::setPlatformTier(platform, before); }
+    };
+
+    EXPECT_EQ(shipped("auto", BuildPlatform::Android, ShaderBackend::GLES3, both), low);
+    EXPECT_EQ(shipped("auto", BuildPlatform::Android, ShaderBackend::Vulkan, both), low);
+    EXPECT_EQ(shipped("medium", BuildPlatform::Android, ShaderBackend::GLES3, both), all) << "a scene of the build asks for Medium";
+    {
+        Tier medium(Platform::Android, ShadowTier::MEDIUM);
+        EXPECT_EQ(shipped("auto", BuildPlatform::Android, ShaderBackend::GLES3, both), plain);
+        EXPECT_EQ(shipped("low", BuildPlatform::Android, ShaderBackend::GLES3, both), all);
+    }
+    EXPECT_EQ(shipped("auto", BuildPlatform::Web, ShaderBackend::GLES3, both), plain) << "the web's tier is Medium";
+    EXPECT_EQ(shipped("low", BuildPlatform::Linux, ShaderBackend::GLCore, both), plain) << "a desktop draws Low with the general variant";
+    // a list naming one of the two keeps it
+    EXPECT_EQ(shipped("auto", BuildPlatform::Android, ShaderBackend::GLES3, general), plain);
+    // a script that sets the quality can ask for any of them
+    projectShaderListWriteText(dir.path() / "scripts" / "game.lua", "self.scene.shadowQuality = settings.shadows\n");
+    project.shaders().refreshClosedSceneShaderKeys();
+    EXPECT_EQ(shipped("auto", BuildPlatform::Android, ShaderBackend::GLES3, both), all);
+}
+
+// ... the tiers a platform can reach: its own under every Device Tier's cap (the recommended table takes the
+// Low tier's shadows to Low), and what scenes and scripts set. The build's list holds each variant with its
+// other tier's, and an exclusion takes both
+TEST_F(ProjectShaderList, TheReachableShadowTiersFollowTheDeviceTiers) {
+    const auto bit = [](ShadowTier tier) { return 1u << static_cast<int>(tier); };
+    const uint32_t automatic = 1u << static_cast<int>(ShadowQuality::AUTO);
+    const int web = static_cast<int>(Platform::Web), android = static_cast<int>(Platform::Android);
+    QualityResolver::pushState();
+    QualityResolver::setSettings(DeviceSettings());
+    EXPECT_EQ(ShaderVariantCollector::reachableShadowTiers(web, automatic), bit(ShadowTier::MEDIUM));
+    EXPECT_EQ(ShaderVariantCollector::reachableShadowTiers(android, automatic), bit(ShadowTier::LOW));
+    EXPECT_EQ(ShaderVariantCollector::reachableShadowTiers(android, automatic | (1u << static_cast<int>(ShadowQuality::HIGH))),
+              bit(ShadowTier::LOW) | bit(ShadowTier::HIGH));
+    QualityResolver::setSettings(DeviceSettings::recommended());
+    EXPECT_EQ(ShaderVariantCollector::reachableShadowTiers(web, automatic), bit(ShadowTier::LOW) | bit(ShadowTier::MEDIUM));
+    QualityResolver::popState();
+
+    const uint64_t lit = shaderPropertyBit(3) | shaderPropertyBit(4) | shaderPropertyBit(6);
+    const ShaderKey general = ShaderPool::getShaderKey(ShaderType::MESH, lit);
+    const ShaderKey low = ShaderPool::getShaderKey(ShaderType::MESH, lit | ShaderPool::getShadowsLowProperty());
+    const std::set<ShaderKey> listed = project.shaders().finishBuildShaderKeys({general}, {}, {});
+    EXPECT_TRUE(listed.count(general) && listed.count(low));
+    // Play with a phone simulated recorded the Low one alone: a desktop build still has the general one
+    EXPECT_EQ(project.shaders().finishBuildShaderKeys({low}, {}, {}), listed);
+    const std::set<ShaderKey> without = project.shaders().finishBuildShaderKeys({general}, {}, {general});
+    EXPECT_FALSE(without.count(general) || without.count(low));
 }
 
 // ... and so does a script that names High or Ultra, or sets a level read from elsewhere; one that

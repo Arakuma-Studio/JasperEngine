@@ -1902,6 +1902,55 @@ void editor::ShaderVariantCollector::addDirectionalOnlyTwins(std::set<ShaderKey>
     keys.insert(twins.begin(), twins.end());
 }
 
+void editor::ShaderVariantCollector::addShadowTierTwins(std::set<ShaderKey>& keys){
+    std::vector<ShaderKey> twins;
+    for (const ShaderKey& key : keys){
+        // 'Shw'
+        if (ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (key.properties & shaderPropertyBit(4)) &&
+                !(key.properties & ShaderPool::getShadowsHQProperty())){
+            ShaderKey twin = key;
+            twin.properties ^= ShaderPool::getShadowsLowProperty();
+            twins.push_back(twin);
+        }
+    }
+    keys.insert(twins.begin(), twins.end());
+}
+
+void editor::ShaderVariantCollector::removeExcluded(std::set<ShaderKey>& keys, const std::set<ShaderKey>& exclusions){
+    std::set<ShaderKey> excluded;
+    for (const ShaderKey& key : exclusions) excluded.insert(ShaderPool::normalizeKey(key));
+    addShadowTierTwins(excluded);
+    for (const ShaderKey& key : excluded) keys.erase(key);
+}
+
+uint32_t editor::ShaderVariantCollector::reachableShadowTiers(int platform, uint32_t qualities){
+    std::vector<ShadowTier> asked;
+    const auto asks = [&](ShadowQuality quality){ return (qualities & (1u << static_cast<int>(quality))) != 0; };
+    if (asks(ShadowQuality::AUTO) || asks(ShadowQuality::NONE)) asked.push_back(ShadowTiers::getPlatformTier(platform));
+    if (asks(ShadowQuality::LOW)) asked.push_back(ShadowTier::LOW);
+    if (asks(ShadowQuality::MEDIUM)) asked.push_back(ShadowTier::MEDIUM);
+    if (asks(ShadowQuality::HIGH)) asked.push_back(ShadowTier::HIGH);
+    if (asks(ShadowQuality::ULTRA)) asked.push_back(ShadowTier::ULTRA);
+
+    uint32_t reached = 0;
+    const auto add = [&](){
+        for (ShadowTier tier : asked) reached |= 1u << static_cast<int>(QualityResolver::shadowTier(tier));
+    };
+    QualityResolver::pushState();
+    QualityResolver::setPlatformGroup(QualityResolver::platformGroupOf(platform));
+    for (ThermalState state : {ThermalState::Nominal, ThermalState::Serious, ThermalState::Critical}){
+        QualityResolver::forceThermalResponse(state);
+        QualityResolver::setTier(std::nullopt);
+        add();
+        for (int t = 0; t < DEVICE_TIER_COUNT; t++){
+            QualityResolver::setTier((DeviceTier)t);
+            add();
+        }
+    }
+    QualityResolver::popState();
+    return reached;
+}
+
 void editor::ShaderVariantCollector::addLowerTierTwins(std::set<ShaderKey>& keys){
     // tiles and contact shadows go together, both by the lighting tier (reachableEnvironments)
     uint64_t lighting = ShaderPool::getLightingProperty(ShaderPool::LightingFeature::CONTACT_SHADOWS);

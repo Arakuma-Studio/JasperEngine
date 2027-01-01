@@ -492,6 +492,118 @@ tests/core/CMakeFiles/jasperengine-crash-test.dir/__/crash/CrashTestMain.cpp.o: 
             cc.use_root(REAL_ROOT)
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def plan_support(self, files, on_disk=(), **changes):
+        """The plan of a change in three trees that share the test support: the helpers of the real ones, by kind."""
+        def units(target, *sources):
+            return "\n".join(f"{target}/{paths[0]}.o: #deps {len(paths)}, deps mtime 1 (VALID)\n"
+                             + "".join(f"    /src/{p}\n" for p in paths) for paths in sources)
+        support = "engine/tests/support/"
+        main = (support + "TestMain.cpp", support + "Listener.h", "engine/core/Bar.h")
+        listener = (support + "Listener.cpp", support + "Listener.h")
+        compare = (support + "ImageCompare.cpp", support + "ImageCompare.h", support + "Readback.h")
+        readback = (support + "Readback.cpp", support + "Readback.h")
+        core = DEPS + "\n" + units("tests/core/CMakeFiles/jasperengine-core-tests.dir", main,
+                                   ("engine/tests/core/DrawTest.cpp", support + "ImageCompare.h")) + "\n" + \
+            units("tests/support/CMakeFiles/jasperengine-test-support.dir", listener, compare, readback,
+                  (support + "Probe.cpp", support + "Probe.h", "engine/core/Probed.h", "engine/core/Walked.h")) + "\n" + \
+            units("CMakeFiles/jasperengine-editor.dir", ("engine/core/Probed.cpp", "engine/core/Probed.h"),
+                  ("engine/core/Foo.cpp", "engine/core/Foo.h", "engine/core/Walked.h"))
+        editor = units("CMakeFiles/jasperengine-editor-tests-objects.dir", main, ("editor/tests/AppTest.cpp", "editor/App.h")) + "\n" + \
+            units("CMakeFiles/je_child.dir", ("editor/tests/util/Child.cpp", "editor/App.h")) + "\n" + \
+            units("tests/support/CMakeFiles/jasperengine-test-support.dir", listener, compare)
+        htmlui = units("tests/htmlui/CMakeFiles/jasperengine-htmlui-tests.dir", main, ("engine/tests/htmlui/TestCss.cpp", "engine/core/Css.h")) + \
+            "\n" + units("tests/support/CMakeFiles/jasperengine-test-support.dir", listener, compare, readback)
+        sources = {**SOURCES, "engine/tests/core/DrawTest.cpp": "TEST(Draw, A) {}\n", "editor/tests/AppTest.cpp": "TEST(App, A) {}\n",
+                   "engine/tests/htmlui/TestCss.cpp": "TEST(Css, A) {}\n", "editor/tests/util/Child.cpp": "int main() {}\n",
+                   **{support + n + ".cpp": "" for n in ("TestMain", "Listener", "ImageCompare", "Readback", "Probe")}, **dict(on_disk)}
+        tmp = Path(tempfile.mkdtemp(prefix="cc-support-"))
+        try:
+            cc.use_root(tmp)
+            for unit, text in sources.items():
+                (tmp / unit).parent.mkdir(parents=True, exist_ok=True)
+                (tmp / unit).write_text(text)
+            p, ch = cc.Plan(), cc.Changes("b", "x", list(files), **changes)
+            cc.plan_builds(ch.files, p)
+            cc.plan_units(ch, p, core, editor, htmlui)
+            return p, cc.plan_document(ch, p, "", None)
+        finally:
+            cc.use_root(REAL_ROOT)
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_the_test_main_and_what_it_includes_run_every_test(self):
+        # PR #1349 changed TestMain.cpp: 39 core tests ran, the editor's and the HTML UI's did not, though the main()
+        # of all three had changed. A change of a listener alone ran none
+        for name in ("TestMain.cpp", "Listener.cpp", "Listener.h"):
+            f = "engine/tests/support/" + name
+            p, doc = self.plan_support([f, "engine/core/Foo.cpp"])
+            self.assertTrue(p.unit_all and p.htmlui_all, f)
+            self.assertEqual(doc["unit"], "all", f)
+            self.assertIn(f"{f} changed (the main() of every test binary", p.fallbacks[0])
+            lanes = plan_lanes.decide("pull_request", doc, "", [], {}, {})
+            self.assertEqual(lanes["unit_run"], {"core": True, "editor": True}, f)
+            self.assertEqual((lanes["unit_filter"], lanes["htmlui_filter"]), ({"core": "", "editor": ""}, ""), f)
+            self.assertTrue(lanes["lanes"]["unit"]["run"] and lanes["lanes"]["htmlui"]["run"], f)
+        # with a change that builds everything too
+        self.assertEqual(self.plan_support(["engine/tests/support/TestMain.cpp", "CMakeLists.txt"])[1]["unit"], "all")
+        # an engine header it includes selects by its includers, as for any test source
+        p, doc = self.plan_support(["engine/core/Bar.h"])
+        self.assertEqual(doc["unit"], {"core": ["Bar"], "editor": [], "htmlui": []})
+        self.assertEqual(p.fallbacks, [])
+        self.assertTrue((REAL_ROOT / cc.TEST_MAIN).is_file())
+
+    def test_a_helper_runs_by_its_headers_suites_else_its_binaries_whole(self):
+        # a suite includes the helper's header: that suite, and no tree that only links the helper
+        p, doc = self.plan_support(["engine/tests/support/ImageCompare.cpp"])
+        self.assertEqual((doc["unit"], p.fallbacks), ({"core": ["Draw"], "editor": [], "htmlui": []}, []))
+        # none does: the binaries that compile it, whole, and the plan says why (the editor's compiles no Readback.cpp)
+        f = "engine/tests/support/Readback.cpp"
+        p, doc = self.plan_support([f, "editor/App.h"])
+        self.assertEqual(doc["unit"], {"core": "all", "editor": ["App"], "htmlui": "all"})
+        why = f"{f} changed, and no suite includes it or its header: every core unit test, every HTML UI test"
+        self.assertEqual(p.fallbacks, [why])
+        self.assertIn(why, cc.describe(cc.Changes("b", "x", [f]), p, ""))
+        self.assertEqual(doc["unit_ctest"], "crash")   # (every core test runs)
+        lanes = plan_lanes.decide("pull_request", doc, "", [], {}, {})
+        self.assertEqual((lanes["unit_run"], lanes["unit_filter"]),
+                         ({"core": True, "editor": True}, {"core": "", "editor": cc.suite_filter(["App"])}))
+        self.assertEqual((lanes["lanes"]["htmlui"]["run"], lanes["htmlui_filter"]), (True, ""))
+        # a program a test starts
+        _p, doc = self.plan_support(["editor/tests/util/Child.cpp"])
+        self.assertEqual(doc["unit"], {"core": [], "editor": "all", "htmlui": []})
+        # one that changes with a test of another thing: that test's suite does not stand for it
+        _p, doc = self.plan_support([f, "engine/tests/core/BarTest.cpp"])
+        self.assertEqual(doc["unit"], {"core": "all", "editor": [], "htmlui": "all"})
+        # deleted: its users changed, or the trees would not build
+        _p, doc = self.plan_support([f], deleted=[f])
+        self.assertEqual(doc["unit"], {"core": [], "editor": [], "htmlui": []})
+
+    def test_an_engine_file_only_a_helper_includes(self):
+        # the helper has no suite and hid the file's other consumers; where there are none, the helper's binary runs whole
+        _p, doc = self.plan_support(["engine/core/Probed.h"])
+        self.assertEqual(doc["unit"], {"core": "all", "editor": [], "htmlui": []})
+        _p, doc = self.plan_support(["engine/core/Walked.h"])
+        self.assertEqual(doc["unit"]["core"], ["Foo", "FooFixture", "FooParam"])
+
+    def test_a_helper_no_database_knows(self):
+        f, header = "engine/tests/support/New.cpp", "engine/tests/support/New.h"
+        new = {"hunks": {f: [[0, 0, 1, 9]], header: [[0, 0, 1, 9]]}}
+        # a changed suite includes its header: that suite
+        _p, doc = self.plan_support([f, header, "engine/tests/core/BarTest.cpp"],
+                                    {f: "", "engine/tests/core/BarTest.cpp": '#include "New.h"\nTEST(Bar, A) {}\n'}, **new)
+        self.assertEqual(doc["unit"], {"core": ["Bar"], "editor": [], "htmlui": []})
+        # none does: what its directory is linked into
+        p, doc = self.plan_support([f, header], {f: ""}, **new)
+        self.assertEqual(doc["unit"], "all")
+        self.assertIn(f"{f} is new, and no changed suite includes its header", p.fallbacks[0])
+        own = "editor/tests/support/New.cpp"
+        self.assertEqual(self.plan_support([own], {own: ""}, untracked=[own])[1]["unit"], {"core": [], "editor": "all", "htmlui": []})
+        # a benchmark, or another platform's: no test binary of these trees has it, and the plan says so
+        for g, text, changes in (("engine/tests/core/bench/NewBench.cpp", "int main(int argc, char** argv) {}\n", {"untracked": ["engine/tests/core/bench/NewBench.cpp"]}),
+                                 ("engine/tests/support/Other.cpp", "", {"hunks": {"engine/tests/support/Other.cpp": [[3, 1, 3, 1]]}})):
+            p, doc = self.plan_support([g], {g: text}, **changes)
+            self.assertEqual(doc["unit"], {"core": [], "editor": [], "htmlui": []}, g)
+            self.assertIn(f"{g}: no test binary of these trees compiles it: no suite runs for it", doc["notes"])
+
     def test_a_source_no_test_includes_selects_its_nearest_consumers(self):
         # Qux.cpp is linked into the test binary, but no test unit includes Qux.h: Foo.cpp does, so the
         # tests of Foo (which include Foo.h) run Qux's code. Before: no suite at all

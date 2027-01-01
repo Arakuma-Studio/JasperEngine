@@ -30,6 +30,7 @@
 #include <gtest/gtest.h>
 
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <set>
@@ -730,6 +731,65 @@ TEST_F(LottieElementTest, ControlApiThroughUIElement){
     EXPECT_EQ(events.count("loop"), 1u);
     EXPECT_EQ(events.count("complete"), 1u);
     EXPECT_EQ(element.getCurrentFrame(), 0.0f);
+}
+
+// The events of a control call are sent at once, in order: a listener may destroy the element the call is in, and then the
+// rest of them go with it, as do the events of a load that wait for the next frame
+TEST_F(LottieElementTest, AListenerDestroysTheLottieOfAControlCall){
+    JASPER_REQUIRE_GPU();
+    struct Destroyer : Rml::EventListener {
+        std::function<void(Rml::Element*)> destroy;
+        void ProcessEvent(Rml::Event& event) override{ destroy(event.GetCurrentElement()); }
+    };
+    using Types = std::vector<std::string>;
+    const struct { const char* name; bool settled; std::function<void(UIElement&)> call; Types heard; Types all; } cases[] = {
+        {"play", true, [](UIElement& e){ e.play(); }, {"play"}, {"play"}},
+        {"play, a load waits", false, [](UIElement& e){ e.play(); }, {"load"}, {"load", "play"}},
+        {"an attribute, a load waits", false, [](UIElement& e){ e.setAttribute("speed", "2"); }, {"load"}, {"load"}},
+        {"no call, a load waits", false, [](UIElement&){}, {}, {}},
+    };
+    enum How { Nothing, Remove, Close };
+    for (const auto& test : cases){
+        for (const How how : {Nothing, Remove, Close}){
+            SCOPED_TRACE(std::string(test.name) + ", " + std::to_string(how));
+            UILottieElement* lottie = load("src=\"shapes.json\"");
+            ASSERT_NE(lottie, nullptr);
+            if (test.settled)
+                settle(0.0);
+            else
+                lottie->getTotalFrames();   // (loaded, its event waits)
+            events.clear();
+            auto destroy = [&](Rml::Element* element){
+                if (how == Remove)
+                    element->GetParentNode()->RemoveChild(element);
+                else if (how == Close)
+                    document->Close();
+            };
+            Destroyer destroyer;
+            destroyer.destroy = destroy;
+            const std::string first = test.all.empty() ? "load" : test.all.front();
+            lottie->AddEventListener(first, &destroyer);
+            UIElement element = UIElementAccess::wrap(lottie);
+            test.call(element);
+            EXPECT_EQ(events.types, how == Remove ? test.heard : test.all);
+            if (test.all.empty())
+                destroy(lottie);
+            if (how == Nothing)
+                lottie->RemoveEventListener(first, &destroyer);
+            else
+                events.clear();
+            frame(0.1);
+            frame(0.2);
+            if (how != Nothing){
+                EXPECT_EQ(events.types, Types());
+                EXPECT_FALSE(element.isValid());
+            }
+            if (how != Close)
+                document->Close();
+            context->Update();
+            document = nullptr;
+        }
+    }
 }
 
 TEST_F(LottieElementTest, ControlApiOnOtherElementsLogsOnce){

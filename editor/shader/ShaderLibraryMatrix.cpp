@@ -75,6 +75,10 @@ namespace {
                 {"no normals or uv", [](SubmeshShaderInputs& i, MeshShaderEnvironment&){ i.normal = false; i.tangent = false; i.texCoord1 = false; }},
                 {"fog", [](SubmeshShaderInputs&, MeshShaderEnvironment& e){ e.fog = true; }},
                 {"shadows", [](SubmeshShaderInputs&, MeshShaderEnvironment& e){ e.lights = true; e.shadows = true; }},
+                // a phone's and the web's Low tier (#1893 'Lim'), alone and in the directional-only form
+                {"shadows, low tier", [](SubmeshShaderInputs&, MeshShaderEnvironment& e){ e.lights = true; e.shadows = true; e.shadowsLow = true; }},
+                {"shadows, low tier, directional lights", [](SubmeshShaderInputs&, MeshShaderEnvironment& e){
+                    e.lights = true; e.shadows = true; e.shadowsLow = true; e.directionalLightsOnly = true; }},
                 // the High and Ultra tiers' filters (S10 'Shq': the Vogel disk, PCSS, the raw-depth view)
                 {"shadows, high filters", [](SubmeshShaderInputs&, MeshShaderEnvironment& e){ e.lights = true; e.shadows = true; e.shadowsHQ = true; }},
                 {"2d lights + shadows, sprite rect", [](SubmeshShaderInputs& i, MeshShaderEnvironment& e){ i.textureRect = true; e.lights2D = true; e.shadows2D = true; }},

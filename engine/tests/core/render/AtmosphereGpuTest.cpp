@@ -2262,8 +2262,8 @@ TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
         EXPECT_EQ(ranFogSlices(info()), quality == AtmosphereQuality::MEDIUM || quality == AtmosphereQuality::HIGH) << AtmosphereTiers::getName(quality);
         EXPECT_EQ(batched(), batchedBefore) << AtmosphereTiers::getName(quality);
     }
-    // Volumetric loads every mesh again, and an outline goes with its mesh: it misses the frames its pipelines
-    // are made in, with the slices or without. One on GL; on Vulkan, where they compile, as many as that takes
+    // Volumetric loads every mesh again, and its outline with it, on the shader the reload waited for: nothing is
+    // missing where pipelines are made at once (GL); where they compile, the frames that takes
     Engine::setAtmosphereQuality(AtmosphereQuality::HIGH);
     ASSERT_TRUE(render());
     for (bool volumetric : {false, true}){
@@ -2271,7 +2271,9 @@ TEST_F(AtmosphereGpu, TheFogSlicesComeAndGoWithTheQuality){
         const std::array<int, 3> frames = missing(volumetric ? "volumetric on" : "volumetric off");
         EXPECT_EQ(frames[0], 0) << volumetric;
         EXPECT_EQ(frames[1], 0) << volumetric;
-        if (Engine::getGraphicBackend() != GraphicBackend::VULKAN){
+        if (Engine::isOpenGL()){
+            EXPECT_EQ(frames[2], 0) << volumetric;
+        }else if (Engine::getGraphicBackend() != GraphicBackend::VULKAN){
             EXPECT_LE(frames[2], 1) << volumetric;
         }
         ASSERT_TRUE(render());
