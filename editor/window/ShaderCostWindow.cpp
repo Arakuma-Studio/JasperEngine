@@ -302,8 +302,13 @@ void ShaderCostWindow::drawTable(){
             std::string note;
             for (const std::string* part : {&item->problem, &item->hint, &item->bound})
                 if (!part->empty()) note += (note.empty() ? "" : "\n") + *part;
-            if (!note.empty()) ImGui::SetTooltip("%s\n%s", item->name.c_str(), note.c_str());
-            else if (cut && !table.anyLeftOut()) ImGui::SetTooltip("%s", item->name.c_str());
+            if (!note.empty()){
+                ImGui::BeginTooltip();
+                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 35.0f);
+                ImGui::Text("%s\n%s", item->name.c_str(), note.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            } else if (cut && !table.anyLeftOut()) ImGui::SetTooltip("%s", item->name.c_str());
         }
         if (ImGui::BeginPopupContextItem("##cost_row")){
             drawRowMenu(*item);
