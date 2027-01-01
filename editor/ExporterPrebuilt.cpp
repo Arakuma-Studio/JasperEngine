@@ -762,7 +762,7 @@ bool editor::Exporter::cookContent(bool selectPlayer) {
     if (!loadAndCookAllScenes()) return false;
     if (!checkMissingAssets()) return false;
     // (the list first: what it cannot be sure of needs a player with the shader compiler)
-    resolveShaderKeys();
+    if (!resolveShaders()) return false;
     if (selectPlayer && !selectPlayerVariant()) return false;
     reportUnshippedShaders();
     if (cancelled()) return false;

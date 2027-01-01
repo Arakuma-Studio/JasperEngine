@@ -71,6 +71,19 @@ std::optional<double> ShaderStageCost::cost(CostBasis basis) const {
     return sum;
 }
 
+std::optional<double> ShaderStageCost::cheapest() const {
+    if (programs.empty()) return std::nullopt;
+    double sum = 0.0;
+    for (const CostProgram& program : programs) {
+        std::optional<double> most;
+        for (const HardwareUnit& unit : program.units)
+            if (unit.shortest) most = std::max(most.value_or(0.0), *unit.shortest);
+        if (!most) return std::nullopt;
+        sum += *most;
+    }
+    return sum;
+}
+
 CostBasis ShaderStageCost::basis() const {
     return cost(CostBasis::Longest) ? CostBasis::Longest : CostBasis::Total;
 }
@@ -103,6 +116,18 @@ std::optional<bool> ShaderStageCost::flag(const std::string& id) const {
     return std::nullopt;
 }
 
+CostBound costBound(const ShaderStageCost& cost) {
+    if (cost.basis() == CostBasis::Total) return CostBound::Unknown;
+    switch (shaderLoopCount(cost.loops)) {
+        case LoopCount::Constant:
+        case LoopCount::Pixel: return CostBound::None;
+        case LoopCount::PixelCount:
+        case LoopCount::Uniform: return CostBound::AtMost;
+        case LoopCount::Unknown: break;
+    }
+    return CostBound::Unknown;
+}
+
 std::optional<DerivedOperations> derivedOperations(const std::string& gpu, const std::string& unitId, std::optional<double> cycles) {
     const GpuCore* core = findBuiltinCore(gpu);
     if (!core || !cycles) return std::nullopt;
@@ -119,7 +144,7 @@ std::string cyclesText(const std::optional<double>& cycles) {
 }
 
 std::string costText(const ShaderStageCost& cost) {
-    std::string text = cyclesText(cost.cost());
+    std::string text = (costBound(cost) == CostBound::AtMost && cost.cost() ? "at most " : "") + cyclesText(cost.cost());
     if (const HardwareUnit* unit = cost.limitingUnit()) text += ", limited by " + unit->label;
     return text;
 }

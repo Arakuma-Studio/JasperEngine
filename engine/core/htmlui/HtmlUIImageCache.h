@@ -76,6 +76,8 @@ namespace jasperengine {
             // its decode is still running (pending() and not decoded yet)
             bool decoding() const;
             bool failed() const;
+            // decoded, and this frame's upload budget had no room for it (#1365)
+            bool waitsForUpload() const;
             // decodes now if it is still pending (decoding="sync", a deterministic clock)
             void finish();
 

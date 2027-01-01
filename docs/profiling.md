@@ -133,6 +133,8 @@ arithmetic. The line fills in when the measurement ends and again after you save
   the screen several times can cost more than an expensive small one: the window below counts that.
 - **"The longest path is unknown"** means a loop has no constant upper bound: the number is then all of
   the code, and compares only with another number of that kind.
+- **"at most"** means a loop is counted at its maximum, because the compiler cannot know the value that ends it
+  sooner: a setting, or the lights that reach a tile. The tooltip has the turns.
 
 | What it says | What usually helps |
 |---|---|
@@ -170,8 +172,10 @@ view that differs most and their difference x8, the cycles before and after on e
 
 **unknown** is not zero: HTML UI and a few other draws cannot be counted yet, and the line above the
 table says how many are left out of the total. Shadow and depth passes and vertex work are not in it.
-The cycles are the worst case. A shader with a loop that a setting limits (volumetric fog, clouds, the lights
-of Lit) is measured with the loop's highest count, so it can cost far less than its share says.
+The cycles are the worst case. **max** marks a shader with a loop that the scene ends sooner (volumetric fog,
+clouds, the lights of Lit): it is counted at the loop's maximum, so it can cost far less. Point at the
+shader for the turns. A lower maximum makes the count smaller, not a pixel cheaper: **Compare With...** says
+so, and never calls it a gain.
 The shaders are the ones the main GPU's device tier draws, and the pixels are those of the editor's own
 frame, which has the Game view's whole resolution. Where the tier draws 3D at a lower render scale the line says it:
 the UI and full-resolution passes then weigh more on the phone than their share says. It also names the
@@ -237,6 +241,55 @@ jasperengine-editor call --project <dir> analyze_shader --shader shaders/water -
   unplugged, the answer says what it still has and the command that undoes it.
 - Android only, with a Development Build whose content the project still matches: an old one is refused with the
   build command.
+
+### Limits, a baseline and builds
+
+**Project Settings > Quality > Shader Cost** has two limits per target GPU, in cycles; 0 is no limit:
+
+- **Max Shader**: the most any one fragment shader may cost per pixel.
+- **Max Frame**: the most the Game camera's frame may cost per screen pixel, every shader it draws added
+  up (pixels times cycles, divided by the pixels of the screen).
+
+What a GPU has, at best, is its clock x its shader cores / (pixels x target FPS). A Mali-G57 MC2 at 950 MHz
+that draws 1920 x 1080 at 60 FPS has 950,000,000 x 2 / (2,073,600 x 60), about 15 cycles per screen pixel.
+Stay well under it: vertices, memory and heat take their part.
+
+| Where | What it checks |
+|---|---|
+| `check_render_budgets` with platform `mobile` or `web` | one open scene, both limits |
+| `jasperengine-editor check --shader-cost`, also in `check --all` | every scene of the build; Max Shader, and the baseline |
+| an Android or web build, with **When Over Budget** on Warn or Fail Build | every scene that ships, both limits |
+
+- **A limit that cannot be checked is an error, never a pass**: without the Mali Offline Compiler, for a
+  GPU it no longer supports, or for a shader that did not compile. Max Frame needs a graphics device to count
+  pixels, which `jasperengine-editor check` and `jasperengine-editor build` do not have: use
+  `check_render_budgets`, or build from the editor (Build Settings, `build_project`).
+- **No limit set** is one "skipped" line, and starts nothing.
+- What cannot be counted yet (HTML UI and a few other draws) is said as **incomplete** beside a met limit. When
+  the part that is known is over the limit alone, the check fails.
+- A limit is of the worst case. A shader with a loop that the scene ends sooner is checked at the loop's maximum, and
+  the message says **at most**.
+- Each limit is checked against the shaders a phone with that GPU draws: they depend on its Device Tier (a Mali-G57 is
+  a Low device, an Immortalis-G925 a High one). While Play simulates another tier, the limit cannot be checked.
+- Max Frame counts the pixels of a full resolution frame. The message says when the tier draws its 3D smaller.
+- A scene without a camera draws no world, so Max Frame leaves it out when its frame is empty. When no scene that is
+  checked has a camera, Max Frame cannot be checked.
+- **When Over Budget** is Off by default. Warn gives `W-SHADER-BUDGET`; Fail Build stops the build before its
+  long steps. A Build Profile may override both settings.
+
+**The baseline** finds the shader that got more expensive, without choosing a limit:
+
+```sh
+jasperengine-editor check --project <dir> --shader-cost --update-baseline   # writes shader-cost.baseline.json
+jasperengine-editor check --project <dir> --shader-cost                     # exits 1 when a shader rose over 5%
+jasperengine-editor check --project <dir> --shader-cost --max-regression 2
+```
+
+Commit `shader-cost.baseline.json`: it has the version of the Mali Offline Compiler and, one line per shader
+variant, its cycles on each target GPU. A variant that is not in it is listed and not compared, and so is one
+that nothing draws any more: `--update-baseline` adds and removes them. A baseline written by another version of the
+Mali Offline Compiler is "not comparable", a warning: the versions count differently, so write it again. So is a GPU
+whose Device Tier changed since: it draws other variants.
 
 ## In code
 

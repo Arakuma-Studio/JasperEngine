@@ -2450,6 +2450,7 @@
 		524D4C55C7DF5EF73370C681 /* GridStyleValues.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 524D4C5586FD47C4160E8971 /* GridStyleValues.cpp */; };
 		524D4C55A8F24B08E71520C8 /* PropertyParserAlignment.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 524D4C55C0A526E3E5E2A661 /* PropertyParserAlignment.cpp */; };
 		524D4C557F56782963237492 /* PropertyParserAlignment.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 524D4C55C0A526E3E5E2A661 /* PropertyParserAlignment.cpp */; };
+		4A534E47D09C3F5CCD55B144 /* UIFirstDraw.h in Headers */ = {isa = PBXBuildFile; fileRef = 4A534E47CD443661369A32A2 /* UIFirstDraw.h */; };
 		524D4C554F258E5F315812A8 /* StyleValue.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 524D4C558E983D012991D5CE /* StyleValue.cpp */; };
 		524D4C55049A9C363FCB9CA5 /* StyleValue.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 524D4C558E983D012991D5CE /* StyleValue.cpp */; };
 		524D4C55EF9E59639250D13A /* CalculationResolver.cpp in Sources */ = {isa = PBXBuildFile; fileRef = 524D4C5597475D670B4FAC65 /* CalculationResolver.cpp */; };
@@ -8568,6 +8569,7 @@
 		53313658BE8BC6E04D821742 /* edge-coloring.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = edge-coloring.cpp; sourceTree = "<group>"; };
 		53313658A166404B67FF8802 /* convergent-curve-ordering.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = convergent-curve-ordering.h; sourceTree = "<group>"; };
 		53313658A6F028DFBECFC09F /* convergent-curve-ordering.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = convergent-curve-ordering.cpp; sourceTree = "<group>"; };
+		4A534E47CD443661369A32A2 /* UIFirstDraw.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = UIFirstDraw.h; sourceTree = "<group>"; };
 		533136585E6BEEEA8C59DE37 /* contour-combiners.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = contour-combiners.h; sourceTree = "<group>"; };
 		53313658A38CBD06FC300ABE /* contour-combiners.cpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.cpp; path = contour-combiners.cpp; sourceTree = "<group>"; };
 		533136587292A44FD9B84129 /* bitmap-interpolation.hpp */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.cpp.h; path = bitmap-interpolation.hpp; sourceTree = "<group>"; };
@@ -13515,6 +13517,7 @@
 				4A534E4758E5D66F14FC1ED7 /* SafeAreaComponent.h */,
 				4A534E47B67CC1427EC3B96B /* CapsuleShadowCasterComponent.h */,
 				4A534E476727793E47E79EA7 /* AudioSnapshotComponent.h */,
+				4A534E47CD443661369A32A2 /* UIFirstDraw.h */,
 				4A534E47D9914C150209E5CB /* ComponentEvents.h */,
 				4A534E47B4E493A883DC863A /* UISelectable.h */,
 				4A534E47CE9FB71853CA5540 /* WaterExcluderComponent.h */,
@@ -18538,6 +18541,7 @@
 				4A534E470B01A240FA439C2A /* MainThreadQueue.h in Headers */,
 				4A534E4792C92F90213540FE /* Screen.h in Headers */,
 				4A534E47D4879777C388C7A3 /* EdgeInsets.h in Headers */,
+				4A534E47D09C3F5CCD55B144 /* UIFirstDraw.h in Headers */,
 				4A534E471041FDE4DF7EF626 /* FrameLimiter.h in Headers */,
 				4A534E4777DAA850BCD6D5EA /* PlatformRules.h in Headers */,
 				4A534E471AE41B82E47454F2 /* NetworkPeer.h in Headers */,

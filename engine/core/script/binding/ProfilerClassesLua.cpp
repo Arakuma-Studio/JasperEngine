@@ -41,6 +41,15 @@ namespace {
             return;
         }
 #if JASPERENGINE_PROFILER
+        if (!Engine::isViewLoaded()){
+            static bool warned = false;
+            if (!warned){
+                warned = true;
+                Log::warn("Profiler.gpuTiming stays false: the game has no view now, so there is no GPU to time. "
+                          "Set it in a script's start or later, not in init or onEnable");
+            }
+            return;
+        }
         const GpuTimingState state = SystemRender::getGpuTimingState();
         if (!state.available){
             static bool logged = false;

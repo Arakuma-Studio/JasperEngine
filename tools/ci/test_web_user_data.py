@@ -7,6 +7,7 @@ runs the script under node, each tab with a memory file system of its own and on
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -14,6 +15,24 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SCRIPT = os.path.join(ROOT, "engine", "platform", "emscripten", "user_data.js")
+
+SETTINGS_SOURCE = os.path.join(ROOT, "engine", "platform", "emscripten", "JasperEngineWeb.cpp")
+
+# UserSettings' JavaScript (jasper_settings_install) with a localStorage of `room` characters
+SETTINGS_HARNESS = r"""
+const [source, entries, calls, room, older, olderTaken] = [process.argv[1], ...process.argv.slice(2).map(JSON.parse)];
+const values = new Map(Object.entries(entries)), said = [];
+const used = () => [...values].reduce((sum, [k, v]) => sum + k.length + v.length, 0);
+const localStorage = {
+  get length() { return values.size; }, key: (i) => [...values.keys()][i], getItem: (k) => values.has(k) ? values.get(k) : null,
+  setItem: (k, v) => { if (used() + k.length + v.length - (values.get(k) || "").length > room) throw new Error("full"); values.set(k, v); }, removeItem: (k) => values.delete(k),
+};
+const Module = { jasperengineUserData: { declined: () => false, olderTaken } };
+new Function("Module", "window", "UTF8ToString", "olderIds", "console", source)(Module, { localStorage }, (s) => s, older,
+  { info: (text) => said.push(text), error: (text) => said.push("ERROR " + text) });
+const out = calls.map(([name, ...rest]) => Module.jasperSettings[name]("game", ...rest));
+process.stdout.write(JSON.stringify({ out, said, stored: Object.fromEntries(values) }));
+"""
 
 HARNESS = r"""
 const fs = require("fs");
@@ -34,6 +53,8 @@ const shown = () => body.map((box) => box.children.flatMap((e) => e.children.len
 const failure = (name) => Object.assign(new Error(name), { name });
 
 // one database: path -> entry; one readwrite transaction at a time, requests answered in later ticks
+let local = new Map();
+Object.assign(local, { getItem: (k) => local.has(k) ? local.get(k) : null, setItem: (k, v) => local.set(k, v), removeItem: (k) => local.delete(k) });
 const database = new Map(), order = [], unreadable = new Set();
 let quota = Infinity, connection = 1;
 let committed = () => {}, reads = () => {};      // a test looks, or does something, at that moment
@@ -63,7 +84,7 @@ class Transaction {
       let handled = false;
       r.error = failure(name);
       this.tell(r.onerror, { target: r, preventDefault() { handled = true; }, stopPropagation() {} });
-      if (!handled || this.committed) { this.error = r.error; this.abort(); }
+      if (!this.over && (!handled || this.committed)) { this.error = r.error; this.abort(); }
     };
     const cursor = (entries) => request((r) => {
       let i = 0;
@@ -111,7 +132,7 @@ function pump() {
   setImmediate(pump);
 }
 
-const channels = [];
+const channels = [], modes = [];
 let late = null;            // messages that have not arrived yet, while it is a list
 class Channel {
   constructor() { channels.push(this); }
@@ -121,8 +142,8 @@ class Channel {
   }
 }
 const FOLDER = 16895, isFolder = (n) => n && (n.mode & 61440) === 16384;
-function tab(broadcast = true, game = "game", opening = null) {
-  const nodes = new Map([["/datafs", { mode: FOLDER, mtime: now() }]]), warnings = [];
+function tab(broadcast = true, game = "game", opening = null, olderNames = null) {
+  const nodes = new Map([["/datafs", { mode: FOLDER, mtime: now() }]]), warnings = [], said = [];
   const need = (p) => { if (!nodes.has(p)) throw new Error("ENOENT " + p); return nodes.get(p); };
   const place = (p) => { if (!isFolder(need(p.slice(0, p.lastIndexOf("/"))))) throw new Error("ENOTDIR " + p); };
   const FS = {
@@ -132,7 +153,7 @@ function tab(broadcast = true, game = "game", opening = null) {
     writeFile: (p, contents) => {
       place(p);
       if (isFolder(nodes.get(p))) throw new Error("EISDIR " + p);
-      if (contents.startsWith("huge")) throw new RangeError("Array buffer allocation failed");
+      if (contents.startsWith && contents.startsWith("huge")) throw new RangeError("Array buffer allocation failed");
       nodes.set(p, { mode: 33206, mtime: now(), contents });
     },
     utime: (p, a, m) => { need(p).mtime = m; },
@@ -141,7 +162,8 @@ function tab(broadcast = true, game = "game", opening = null) {
   };
   const Module = {}, page = { hidden: false, dead: false, body: { appendChild: (e) => body.push(e) }, createElement: element }, IDBFS = { dbs: {}, getDB: (name, cb) => {
     const mine = connection;                                   // Emscripten caches it, closed or not
-    if (!IDBFS.dbs[name]) connections.push(IDBFS.dbs[name] = { transaction: () => {
+    if (!IDBFS.dbs[name]) connections.push(IDBFS.dbs[name] = { transaction: (stores, mode) => {
+      modes.push(mode);
       if (mine !== connection) throw failure("InvalidStateError");
       return new Transaction(page);
     } });
@@ -150,9 +172,20 @@ function tab(broadcast = true, game = "game", opening = null) {
     else if (opening && !opening.length) opening.push(answer); else answer();
   } };
   new Function("Module", "FS", "IDBFS", "BroadcastChannel", "IDBKeyRange", "document", "console", "setInterval", "clearInterval", "window", source)(
-    Module, FS, IDBFS, broadcast ? class extends Channel { constructor() { super(); this.page = page; } } : undefined, { only: (v) => v }, page, { warn: (text) => warnings.push(text) },
-    (t) => (timers.add(t), t), (t) => timers.delete(t), { jasperengine: texts && { userDataText: texts } });
+    Module, FS, IDBFS, broadcast ? class extends Channel { constructor() { super(); this.page = page; } } : undefined, { only: (v) => v }, page, { warn: (text) => warnings.push(text), info: (text) => said.push(text), error: (text) => said.push("ERROR " + text) },
+    (t) => (timers.add(t), t), (t) => timers.delete(t), { jasperengine: texts && { userDataText: texts }, get localStorage() { if (!local) throw failure("SecurityError"); return local; } });
   const api = Module.jasperengineUserData, refused = {};
+  if (olderNames) {
+    api.olderNames = olderNames;
+    // jasper_web_older_slot: a slot's text has "@<game>" when it names one and "#<time>" when it knows when it was
+    // saved, and is empty or begins with "damaged" when it is no save
+    api.olderSlot = (name, text) => {
+      const named = /@(\w+)/.exec(text), time = /#(\d+)/.exec(text);
+      if (!/\.g\d+\.jsave$/.test(name)) return -1;
+      if (named && ![game, ...olderNames].includes(named[1])) return -2;
+      return !text.length || text.startsWith("damaged") ? -3 : time ? +time[1] : 0;
+    };
+  }
   let events = 0;
   const loaded = () => events++, refuse = (path, why) => { refused[path.slice(8)] = why; };
   // SaveGameStore: a store without an error confirms a save unless that file was refused
@@ -163,7 +196,7 @@ function tab(broadcast = true, game = "game", opening = null) {
   };
   const answer = (start) => Promise.race([new Promise((r) => start((e) => r(e ? e.name : "stored"))), new Promise((r) => setTimeout(() => r("never answered"), 500))]);
   return {
-    FS, warnings, page, refused, events: () => events,
+    FS, warnings, said, page, refused, events: () => events, taken: () => api.olderTaken,
     open: () => answer((r) => api.restore(game, loaded, refuse, r)),
     openSlowly: (done) => api.restore(game, loaded, refuse, done),
     store: () => answer((r) => api.store(r)),
@@ -681,6 +714,55 @@ const cases = {
     a.write("options.json", "more"); told.push(await a.store());
     return { told, warned: [warned, a.warnings.length], a: a.files(), stored: stored() };
   },
+  // a game whose earlier builds had the names "Old" and "Older": one start after the other, each with what it said
+  async older_name(entries, { full = 0, ends = 0, unread = "", never = [], starts = [1, 1, 1], bare = [], storage = true, once = false } = {}) {
+    Object.entries(entries).forEach(([name, text]) => put(name, text));
+    bare.forEach((name) => database.set("/datafs/" + name, { timestamp: now(), mode: 33206 }));
+    if (unread) unreadable.add("/datafs/" + unread);
+    never.forEach((name) => unreadable.add("/datafs/" + name));
+    if (!storage) local = null;
+    const before = stored(), out = [];
+    const next = async () => {
+      const t = tab(true, "game", null, ["Old", "Older"]);
+      let told = "never";
+      await settle();
+      modes.length = 0;
+      t.openSlowly((error) => { told = error ? error.message : "loaded"; });
+      await settle(); await pass(2500); await settle();
+      out.push({ told, files: t.files(), said: t.said, modes: modes.join(), taken: t.taken(), notes: local && [...local], marker: String(t.files()["game/.jasperengine-saves"] && new TextDecoder().decode(t.files()["game/.jasperengine-saves"])), stored: stored(), kept: Object.entries(before).every(([path, text]) => stored()[path] === text) });
+      return t;
+    };
+    if (full) quota = size(database) + full;
+    reads = () => ends > 0 && (ends--, order[0].error = failure("AbortError"), order[0].abort(), true);
+    let t = await next();
+    if (once) return out;
+    if (never.length) {
+      for (const start of starts.slice(1)) {
+        // 1: the browser cannot read those; 0: it can, and the storage is full
+        never.forEach((name) => start ? unreadable.add("/datafs/" + name) : unreadable.delete("/datafs/" + name));
+        quota = start ? Infinity : size(database) + 5;
+        await next();
+      }
+      return out;
+    }
+    quota = Infinity;
+    unreadable.clear();
+    t.write(slot(900, "played"), "p"); t.remove(slot(900, "played")); await t.store();
+    // (a session that kept no save leaves no folder of its own)
+    if (!Object.keys(t.files()).some((path) => path.startsWith("game/"))) t.FS.unlink("/datafs/game/saves"), await t.store();
+    t = await next();
+    // the player deletes every slot in the game
+    t.remove(...Object.keys(t.files()).filter((path) => /^game\/saves\//.test(path)));
+    await t.store();
+    await next();
+    return out;
+  },
+  async older_name_two_tabs(entries) {
+    Object.entries(entries).forEach(([name, text]) => put(name, text));
+    const tabs = [1, 2].map(() => tab(true, "game", null, ["Old"]));
+    const told = await Promise.all(tabs.map((t) => t.open()));
+    return { told, said: tabs.map((t) => t.said), files: tabs.map((t) => t.files()), stored: stored() };
+  },
   // what other games of the site store while this one runs
   async other_games(broadcast) {
     const [a] = await pair(broadcast), other = tab(broadcast, "other");
@@ -705,11 +787,32 @@ def run(case, *arguments):
     return json.loads(out.stdout)
 
 
+def settings(entries, calls, room=10**6, older="Old,Older", taken=None):
+    """The answers of the game's calls, what it said, and localStorage after them"""
+    with open(SETTINGS_SOURCE, encoding="utf-8") as source:
+        script = re.search(r"EM_JS\(void, jasper_settings_install, \(const char\* olderIds\), \{\n(.*?)\n\}\);", source.read(), re.S).group(1)
+    out = subprocess.run([shutil.which("node") or shutil.which("nodejs") or "node", "-e", SETTINGS_HARNESS, script, *map(json.dumps, (entries, calls, room, older, taken))],
+                         capture_output=True, text=True, timeout=30)
+    if out.returncode != 0:
+        raise AssertionError(out.stderr[-2000:])
+    return json.loads(out.stdout)
+
+
 def slot(number, name="slot1"):
     return f"game/saves/{name}.g{number}.jsave"
 
 
 OLD = {"extra.json": "x", slot(1): "one", "progress.json": "old"}
+
+
+MARKER = "game/.jasperengine-saves"
+OLDER_SAVES = {"Old/saves/slot1.g1.jsave": "one", "Old/saves/slot1.g2.jsave": "two", "Old/saves/slot2.g5.jsave": "five",
+               "Old/saves/theirs.g7.jsave": "seven@another", "Old/saves/notes.txt": "n", "Older/saves/old.g1.jsave": "older"}
+
+
+def own(files):
+    """The game's slots: {file name: text}"""
+    return {path.rsplit("/", 1)[1]: text for path, text in files.items() if path.startswith("game/saves/")}
 
 
 class WebUserData(unittest.TestCase):
@@ -906,11 +1009,162 @@ class WebUserData(unittest.TestCase):
             self.assertEqual(out["a"], {**OLD, slot(903): "from b", "options.json": "more"})
             self.assertEqual(out["stored"], {**out["a"], slot(902, "big"): "huge"})
 
+    def test_the_slots_of_an_older_name_are_copied_once(self):
+        first, second, third = run("older_name", OLDER_SAVES)
+        slots = {"slot1.g1.jsave": "one", "slot1.g2.jsave": "two", "slot2.g5.jsave": "five"}
+        self.assertEqual(own(first["files"]), slots)
+        self.assertEqual(first["said"], ['Saves: 1 slot files of "Old" name another game: left alone',
+                                         'Saves: copied 2 slots of "Old", an older name of this game, to "game"; left alone, with no newer save: "Older"'])
+        self.assertEqual((own(second["files"]), second["said"]), (slots, []))
+        # the player deleted them all: none comes back
+        self.assertEqual((own(third["files"]), third["said"]), ({}, []))
+        self.assertTrue(first["kept"] and second["kept"] and third["kept"], "the older ones are only read")
+        self.assertIn(MARKER, first["stored"])
+        self.assertEqual(own(run("older_name", {"Older/saves/old.g1.jsave": "older"})[0]["files"]), {"old.g1.jsave": "older"})
+        # the marker is there: every later start only reads
+        self.assertEqual((first["modes"], second["modes"], third["modes"]), ("readonly,readwrite,readonly", "readonly,readonly", "readonly,readonly"))
+        # a slot names its game since builds store the name: this one's, or an older one of it
+        for named, files in (("x@game", 1), ("x@Old", 1), ("x@Older", 1), ("x@another", 0)):
+            self.assertEqual(len(own(run("older_name", {"Old/saves/s.g1.jsave": named})[0]["files"])), files, named)
+
+    def test_of_two_older_names_the_one_saved_under_last_is_copied(self):
+        for old, older, wins in (("a#100", "b#200", "Older"), ("a#200", "b#100", "Old"), ("a", "b#1", "Older"), ("a#5", "b#5", "Old"), ("a", "b", "Old"),
+                                 ("damaged", "b#1", "Older"), ("a#100", "damaged#900", "Old"), ("a#100", "b#900@another", "Old")):
+            # each name has a slot of its own too: slots of two names never come together
+            first = run("older_name", {"Old/saves/s.g1.jsave": old, "Old/saves/old.g1.jsave": "first", "Older/saves/s.g2.jsave": older, "Older/saves/older.g1.jsave": "last@Older"})[0]
+            text, other = {"Old": ({"s.g1.jsave": old, "old.g1.jsave": "first"}, "Older"), "Older": ({"s.g2.jsave": older, "older.g1.jsave": "last@Older"}, "Old")}[wins]
+            self.assertEqual((own(first["files"]), first["kept"]), (text, True), (old, older))
+            self.assertIn(f'copied 2 slots of "{wins}", an older name of this game, to "game"; left alone, with no newer save: "{other}"', first["said"][-1])
+            self.assertEqual(first["taken"], wins)
+            self.assertIn(f"from: {wins}", first["marker"])
+        only_damaged = {"Old/saves/s.g1.jsave": "damaged", "Older/saves/s.g2.jsave": "b"}
+        self.assertEqual(own(run("older_name", only_damaged)[0]["files"]), {"s.g2.jsave": "b"})
+
+    def test_the_games_own_slots_win(self):
+        mine = {**OLDER_SAVES, "game/saves/slot1.g9.jsave": "mine"}
+        for out in run("older_name", mine)[:2]:
+            self.assertEqual((own(out["files"]), out["said"], out["kept"]), ({"slot1.g9.jsave": "mine"}, [], True))
+
+    def test_older_slots_that_cannot_be_copied_stay_and_the_next_start_tries_again(self):
+        for options, why in (({"full": 5}, "QuotaExceededError"), ({"unread": "Old/saves/slot1.g2.jsave"}, 'cannot read slot1.g2.jsave of "Old"'), ({"ends": 2}, "AbortError")):
+            first, second, _ = run("older_name", OLDER_SAVES, options)
+            self.assertEqual((first["told"], own(first["files"]), first["kept"]), ("loaded", {}, True), why)
+            self.assertNotIn(MARKER, first["stored"], why)
+            self.assertEqual(first["taken"], "Old" if "full" in options else False, why)
+            self.assertEqual(first["said"][-1], f"ERROR Saves: cannot copy the older saves of this game ({why}). They stay where they are; the next start tries again")
+            self.assertEqual(len(own(second["files"])), 3, why)
+        # the browser ended it once: the same start tries again
+        self.assertEqual(len(own(run("older_name", OLDER_SAVES, {"ends": 1})[0]["files"])), 3)
+        clash = run("older_name", {**OLDER_SAVES, "game": "a file"}, {"once": True})[0]
+        self.assertEqual((clash["kept"], own(clash["stored"])), (True, {}))
+
+    def test_a_damaged_older_slot_comes_along_as_it_is(self):
+        # it is damaged at every start: it neither stops the good ones nor chooses the name
+        saves = {"Old/saves/slot1.g1.jsave": "one", "Old/saves/slot2.g5.jsave": "damaged#900", "Older/saves/s.g1.jsave": "older#5", "Older/saves/t.g1.jsave": "damaged"}
+        first = run("older_name", saves)[0]
+        self.assertEqual((own(first["files"]), first["kept"]), ({"s.g1.jsave": "older#5", "t.g1.jsave": "damaged"}, True))
+        self.assertEqual(first["said"][-1], 'Saves: damaged under "Older" already, copied as they are: t.g1.jsave')
+        # with nothing else there it stays where it is, without the marker: a name the developer adds later may have good ones
+        only = run("older_name", {"Old/saves/s.g1.jsave": "damaged"})[0]
+        self.assertEqual((own(only["files"]), only["kept"], only["taken"]), ({}, True, None))
+        self.assertNotIn(MARKER, only["stored"])
+        self.assertEqual(only["said"], ['Saves: every slot under "Old" is damaged, so none is copied: s.g1.jsave'])
+
+    def test_an_older_file_the_browser_never_reads_is_left_out_at_the_third_start(self):
+        key = "game/\u0001jasperengine:unread"
+        # it could be the newest save: two starts copy nothing, and the count is per file
+        saves = {"Old/saves/s.g1.jsave": "one#5", "Old/saves/t.g1.jsave": "lost#900", "Older/saves/u.g1.jsave": "older#9"}
+        *waits, third, fourth = run("older_name", saves, {"never": ["Old/saves/t.g1.jsave"], "starts": [1, 1, 1, 1]})
+        for number, start in enumerate(waits, 1):
+            self.assertEqual((own(start["files"]), start["taken"], start["kept"]), ({}, False, True))
+            self.assertEqual(start["notes"], [[key, json.dumps({"Old/saves/t.g1.jsave": number}, separators=(",", ":"))]])
+            self.assertIn('cannot read t.g1.jsave of "Old"', start["said"][-1])
+        self.assertEqual((own(third["files"]), third["taken"], third["kept"], third["notes"]), ({"u.g1.jsave": "older#9"}, "Older", True, []))
+        self.assertEqual(third["said"][0], 'Saves: left out, because the browser could not read them at three starts: t.g1.jsave of "Old"')
+        self.assertEqual((own(fourth["files"]), fourth["said"]), (own(third["files"]), []))
+        # one start that can read it begins the count again, also when nothing could be copied then
+        *_, full, again = run("older_name", saves, {"never": ["Old/saves/t.g1.jsave"], "starts": [1, 1, 0, 1]})
+        self.assertIn("QuotaExceededError", full["said"][-1])
+        self.assertEqual((full["notes"], own(again["files"]), MARKER in again["stored"]), ([], {}, False))
+        self.assertEqual(again["notes"], waits[0]["notes"])
+        # none of them can be read: no marker, so a name the developer adds later still counts
+        last = run("older_name", {"Old/saves/s.g1.jsave": "one"}, {"never": ["Old/saves/s.g1.jsave"]})[-1]
+        self.assertEqual((own(last["files"]), last["taken"], MARKER in last["stored"]), ({}, None, False))
+        # nothing to count with: every start tries again
+        for start in run("older_name", saves, {"never": ["Old/saves/t.g1.jsave"], "starts": [1, 1, 1, 1], "storage": False}):
+            self.assertEqual((own(start["files"]), start["taken"]), ({}, False))
+
+    def test_an_older_file_without_contents_that_is_no_save_is_ignored(self):
+        only = run("older_name", {}, {"bare": ["Old/saves/notes.txt"], "once": True})[0]
+        self.assertEqual((only["said"], MARKER in only["stored"]), ([], False))
+        # a slot without contents is a damaged one
+        slot = run("older_name", {}, {"bare": ["Old/saves/s.g1.jsave"], "once": True})[0]
+        self.assertEqual(slot["said"], ['Saves: every slot under "Old" is damaged, so none is copied: s.g1.jsave'])
+
+    def test_two_tabs_that_start_at_once_copy_older_slots_once(self):
+        out = run("older_name_two_tabs", OLDER_SAVES)
+        self.assertEqual(out["told"], ["stored", "stored"])
+        self.assertEqual([len([line for line in said if "copied" in line]) for said in out["said"]], [1, 0])
+        for files in (*out["files"], out["stored"]):
+            self.assertEqual(len(own(files)), 3)
+
     def test_other_games_files_are_not_loaded(self):
         for out in self.each("other_games"):
             self.assertEqual(sorted(out["a"]), sorted([*OLD, "options.json"]))
             self.assertEqual(out["events"], 0)
             self.assertIn("bundles/big.jbundle", out["stored"])
+
+
+class WebUserSettings(unittest.TestCase):
+    maxDiff = None
+    MARK = "\u0001jasperengine:"
+    OLD = {"Old/volume": "0.5", "Old/lang": "es", f"Old/{MARK}v2": "1", "Old/gone": f"{MARK}deleted", "gone": "bare", "bare": "b", "Older/volume": "9", "Oldest/volume": "8"}
+
+    def test_the_settings_of_an_older_name_are_copied_once(self):
+        got = settings(self.OLD, [["get", "volume"], ["get", "lang"], ["get", "gone"], ["get", "bare"], ["set", "volume", "0.7"], ["remove", "lang"]])
+        self.assertEqual(got["out"][:4], ["0.5", "es", None, "b"])
+        self.assertEqual(got["said"], ['UserSettings: copied 3 settings of "Old", an older name of this game, to "game"'])
+        self.assertEqual(got["stored"], {**self.OLD, "game/volume": "0.7", f"game/{self.MARK}v2": "1", f"game/{self.MARK}older": "1", "game/gone": f"{self.MARK}deleted"})
+        again = settings(got["stored"], [["get", "volume"], ["get", "lang"], ["clear"]])
+        self.assertEqual((again["out"][:2], again["said"]), (["0.7", None], []))
+        # all deleted in the game: none comes back
+        self.assertEqual(settings(again["stored"], [["get", "volume"]])["out"], [None])
+        self.assertEqual(settings(self.OLD, [["get", "volume"]], older="")["out"], [None])
+        # the slots came from that name: so do the settings, and from no other
+        self.assertEqual(settings(self.OLD, [["get", "volume"]], taken="Older")["out"], ["9"])
+        self.assertEqual(settings({"Old/volume": "0.5"}, [["get", "volume"]], taken="Older")["out"], [None])
+        # the copy of the slots failed before a name was chosen: the next start brings both from one name
+        waits = settings(self.OLD, [["get", "volume"]], taken=False)
+        self.assertEqual((waits["out"], waits["stored"]), ([None], self.OLD))
+
+    def test_the_games_own_settings_win(self):
+        mine = {**self.OLD, "game/lang": "fr"}
+        got = settings(mine, [["get", "lang"], ["get", "volume"], ["remove", "lang"]])
+        self.assertEqual((got["out"][:2], got["said"]), (["fr", None], []))
+        # removed one by one: none comes back
+        self.assertEqual(settings(got["stored"], [["get", "lang"]])["out"], [None])
+        # a start under the new name that set nothing, before the older name was written into the project
+        started = settings(self.OLD, [["get", "volume"]], older="")["stored"]
+        self.assertIn(f"game/{self.MARK}v2", started)
+        self.assertEqual(settings(started, [["get", "volume"]])["out"], ["0.5"])
+
+    def test_settings_that_do_not_fit_leave_nothing_behind(self):
+        size = sum(len(key) + len(value) for key, value in self.OLD.items())
+        got = settings(self.OLD, [["get", "volume"]], room=size + 60)
+        self.assertEqual((got["out"], got["stored"]), ([None], self.OLD))
+        self.assertIn('ERROR UserSettings: cannot copy the settings of "Old" to "game" (full)', got["said"][0])
+
+    def test_a_page_that_ended_in_the_middle_is_done_again(self):
+        got = settings({**self.OLD, f"game/{self.MARK}copying": "1", "game/volume": "0.5"}, [["get", "lang"]])
+        self.assertEqual(got["out"], ["es"])
+        self.assertNotIn(f"game/{self.MARK}copying", got["stored"])
+        # the saves' count of unreadable files is no setting: not of this game, and not of an older name
+        for name in ("game", "Old"):
+            counted = settings({**self.OLD, f"{name}/{self.MARK}unread": "{}"}, [["get", "volume"]])
+            self.assertEqual((counted["out"], f"game/{self.MARK}unread" in counted["stored"]), (["0.5"], name == "game"))
+        # half a copy under an older name: the next one has the whole
+        half = settings({**self.OLD, f"Old/{self.MARK}copying": "1"}, [["get", "volume"]])
+        self.assertEqual(half["out"], ["9"])
 
 
 if __name__ == "__main__":

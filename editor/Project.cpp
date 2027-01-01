@@ -4739,6 +4739,19 @@ void editor::ProjectSettings::setSaveFolderId(const std::string& id, bool fromNa
     impl->saveFolderFromName = fromName && !id.empty();
 }
 
+const std::string& editor::ProjectSettings::getWebSaveFolder() const{
+    return impl->webSaveFolder;
+}
+
+const std::string& editor::ProjectSettings::getWebSaveFolderBefore() const{
+    return impl->webSaveFolderBefore;
+}
+
+void editor::ProjectSettings::setWebSaveFolder(const std::string& id, const std::string& before){
+    impl->webSaveFolder = id;
+    impl->webSaveFolderBefore = id.empty() ? std::string() : before;
+}
+
 bool editor::ProjectSettings::isCompiledGameBuilt() const{
     return impl->compiledGameBuilt;
 }
@@ -8096,6 +8109,7 @@ void editor::Project::Impl::resetConfigs() {
     facade().shaders().setShaderCreationSettings(ShaderCreationProjectSettings());
     facade().settings().setSaveGameSettings(SaveGameSettings());
     facade().settings().setSaveFolderId("");
+    facade().settings().setWebSaveFolder("");
     facade().settings().setCompiledGameBuilt(false);
     windowMode = ProjectSettings::defaultWindowMode;
     windowWidth = ProjectSettings::defaultWindowWidth;
@@ -8943,6 +8957,10 @@ bool editor::Project::Impl::createProjectInDirectory(const std::filesystem::path
         // T3 R51: a new project starts on the recommended tiers
         facade().settings().applyNewProjectTerrainDefaults();
         facade().settings().applyNewProjectSaveLocation();
+        // and draws its textures in full colour on the web: only the project cuts them to 16 bits
+        TextureProjectSettings newTextures = facade().settings().getTextureSettings();
+        newTextures.lowMemoryFallback = TextureProjectSettings::newProjectLowMemoryFallback;
+        facade().settings().setTextureSettings(newTextures);
         // PlayerPrefs are the project's (.jasperengine/user/rundata): read from the new one
         UserSettingsStore::instance().unload();
         // and the SaveGame slots (rundata/saves): the store flushes and opens the new folder
@@ -9155,17 +9173,28 @@ bool editor::Project::storeSaveFolder(const std::string& id, bool fromName, bool
         settings().setCompiledGameBuilt(true);
         added.emplace_back("compiledGameBuilt", "true");
     }
-    if (added.empty() || impl->projectPath.empty() || impl->settingsSnapshot) return false;
-    const fs::path file = impl->projectPath / "project.yaml";
+    // (what a compiled build left is only for a reminder)
+    return impl->storeRootKeys(added, newFolder ? "The save folder \"" + id + "\"" : "") && newFolder;
+}
+
+bool editor::Project::storeWebSaveFolder(const std::string& id, const std::string& before) {
+    settings().setWebSaveFolder(id, before);
+    std::vector<std::pair<std::string, std::string>> added = {{"webSaveFolder", "\"" + id + "\""}};
+    if (!before.empty()) added.emplace_back("webSaveFolderBefore", "\"" + before + "\"");
+    return impl->storeRootKeys(added, "The name \"" + id + "\" of the web game's saves");
+}
+
+bool editor::Project::Impl::storeRootKeys(const std::vector<std::pair<std::string, std::string>>& added, const std::string& what) {
+    if (added.empty() || projectPath.empty() || settingsSnapshot) return false;
+    const fs::path file = projectPath / "project.yaml";
     const auto notStored = [&](const std::string& why) {
-        // (what a compiled build left is only for a reminder)
-        if (newFolder)
-            Out::warning("The save folder \"%s\" is not in project.yaml yet, so a later change of the identifier or the name "
-                         "would give the game another one: save the project (File > Save Project). %s", id.c_str(), why.c_str());
+        if (!what.empty())
+            Out::warning("%s is not in project.yaml yet, so a later change of the identifier or the name would give the game another one: "
+                         "save the project (File > Save Project). %s", what.c_str(), why.c_str());
         return false;
     };
     std::string text;
-    if (isProjectFileReplaced() || !DocumentFiles::readBytes(file, text)) return notStored("Another program changed the file, or it cannot be read.");
+    if (facade().isProjectFileReplaced() || !DocumentFiles::readBytes(file, text)) return notStored("Another program changed the file, or it cannot be read.");
     text.erase(std::remove(text.begin(), text.end(), '\r'), text.end());
     text = withRootKeys(text, added);
     if (text.empty()) return notStored("No line can be added to it.");
@@ -9173,8 +9202,8 @@ bool editor::Project::storeSaveFolder(const std::string& id, bool fromName, bool
     safewrite::EditorInternal ownProjectFile(file);
     const io::WriteResult written = DocumentFiles::write(file, FileUtils::withLineEndings(file, text));
     if (!written.ok()) return notStored(written.message);
-    impl->projectFileSha1 = projectYamlSha1(text);
-    return newFolder;
+    projectFileSha1 = projectYamlSha1(text);
+    return true;
 }
 
 bool editor::Project::Impl::refuseReplacedProjectFile() {
@@ -9506,6 +9535,11 @@ bool editor::Project::saveProjectToPath(const std::filesystem::path& requestedPa
             settings().setSaveFolderId("");
             Out::info("The copy has no Save Folder yet: its first desktop build names one. If it is still the same game, set Project Settings > "
                       "Player > Saved Data > Save Folder to \"%s\", where its players' saves are.", folder.c_str());
+        }
+        if (const std::string name = settings().getWebSaveFolder(); !name.empty()) {
+            settings().setWebSaveFolder("");
+            Out::info("The copy's first web build names the place of its players' saves anew. If it is still the same game, add the line "
+                      "webSaveFolder: \"%s\" to its project.yaml.", name.c_str());
         }
         // the copy's project.yaml, which this session has not read
         impl->projectFileSha1.clear();

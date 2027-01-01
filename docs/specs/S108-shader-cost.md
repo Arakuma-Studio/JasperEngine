@@ -624,8 +624,6 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
 
 ## 10. Deviations
 
-- **R15, R16:** Project Settings has no cycle limits until the PR that makes them work, and the project file has
-  no keys for them yet.
 - **R15:** a list set to exactly the defaults is stored as no key, so the project keeps following them.
 - **R21, R56:** a tooltip cannot be clicked, so the setup opens from an entry of the shader picker's list,
   "Set Up Shader Cost...", that shows only while malioc is missing. Its tooltip says what it enables.
@@ -639,6 +637,19 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   answer names. A pass only the editor draws is left out and named, one only the phone draws is unknown.
 - **R22, R34:** a tool of its own, `restore_shader`, puts a snapshot back: `analyze_shader` stays read-only, and
   an edit that is no undo step of the editor has no other way back.
+- **R23, R39:** malioc counts a loop that a uniform ends (Lit's lights, the fog's steps) at its compile-time maximum and
+  its report does not show it, so each build's loops are read from the SPIR-V before it is translated. A loop that a
+  uniform, or a count each pixel reads, ends gives the finding `counted_at_maximum` with the turns; one the reader does
+  not follow gives `loop_count_unknown`. A share is "at most" only when no other shader of the frame is counted that
+  way: else the real share could be higher too, and its text says what it assumes. An agent gets the finding, and no field
+  for the share: evals showed no gain over the sentence the result already has. A turn that a `continue` skips by a
+  uniform is not seen.
+- **R11:** the loops are not in the cache, whose format stays: every measurement compiles the GLSL ES again before it
+  looks for a cached cost, and has them from there.
+- **R34:** when two versions' loops are counted at different turns, their cycles are not compared: a lower maximum
+  makes the count smaller and no pixel cheaper. Spill, threads and the cheapest path decide: worse alone is `revert`,
+  anything else `review` with the reason `loop_maximum_changed`, never `keep`. Fewer turns and still more cycles is
+  `revert`. A maximum that is not known counts as different unless the code that ends the loop is the same.
 - **R27:** only the project's shaders get a snapshot: `engine` names the others' source. An analysis keeps the
   ones of the shaders it returns. The same sources have one id, and measuring them again makes them the newest.
 - **R28:** `view` defaults to `preview` for a mesh shader and to `scene` for the others, which have no sphere or
@@ -666,6 +677,24 @@ Arm software. One opt-in test runs the real one where `JASPER_MALIOC` is set.
   frame's pixels.
 - **R40:** the project scope lists every open scene's shaders and the project's own, by cycles: scenes that
   are not open are not loaded for it.
+- **R42:** a scene without a camera draws no world. When its frame has nothing to count, only
+  `max_shader_cycles` holds for it, unless no scene checked has a camera: then `max_frame_cycles` cannot be checked.
+- **R42:** what the frame cannot count and the shaders no list has are said as incomplete beside a met limit,
+  and do not fail it. A shader that could not be measured does: its limit cannot be checked.
+- **R42:** a cost counted at a loop's maximum is held to the limit as it is, the worst case, and its text says "at most".
+- **R43, R44, R45:** the command line's `check` and `build` have no graphics device, so with them
+  `max_frame_cycles` cannot be checked, which is an error (`check` names `check_render_budgets`) or the build
+  action. `max_shader_cycles` is still checked. An editor's build counts the frame.
+- **R42, R44:** a GPU's limit and its baseline costs are of the variants its phones' Device Tier draws, so a scene is
+  measured once for each tier with a GPU to check. The baseline keeps the tier of each GPU, and a GPU of another tier
+  now is not compared. While Play simulates a tier, a GPU of another one cannot be checked.
+- **R44:** the check is over the scenes of the build, open or not. Its text names the costliest variant of each
+  shader once per GPU, whatever the number of scenes that draw it.
+- **R44:** the baseline keeps the longest path and all of the code, so a loop malioc can no longer bound is
+  compared on the same basis. A variant it does not have, or that nothing draws now, is information, not a
+  failure. `--update-baseline` writes nothing when a shader could not be measured. `--max-regression` with no
+  baseline is an error.
+- **R45:** a build of a content bundle alone is not checked: the game that mounts it is.
 - **R35:** the window keeps a version of each project shader it measures, the eight that weigh most in a
   list, as `analyze_shader` keeps the ones it returns: that is what Compare With... has to offer besides
   the shader's origin and the last commit.
