@@ -716,3 +716,12 @@ async def test_run_build_player_options(ed: Editor):
     ed.check_eq(r["screenshot"]["width"], 160, "scaled to max_width")
     data, mime = raw.images[0]
     ed.check_eq(mime, "image/png")
+
+    # stopped at its limit: the answer and the log say how far it came
+    script.write_text("#!/bin/sh\necho 'Engine ready: ok'\necho 'Drawn 37 of 120 frames'\nexec sleep 60\n")
+    record_built_player(ed.project, script)
+    slow = await ed.call("run_build", path=str(script), quit_after=120, seconds=2, screenshot=False)
+    ed.check(slow["stopped_by_run_build"], f"{slow}")
+    ed.check_eq(slow["frames"], {"drawn": 37, "asked": 120, "still_drawing": True})
+    ed.check_in("slow, not stuck", slow["next"])
+    ed.check_eq(Path(slow["log_file"]).read_text(), "Engine ready: ok\nDrawn 37 of 120 frames\n")
