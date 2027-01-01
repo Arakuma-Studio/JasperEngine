@@ -481,7 +481,7 @@ CASES = [
                          "An agent that trusts it imports again, over tiles only the kept files could bring back.",
         "text_at_issue": "TerrainWorldImportCmd.cpp leftText: 'These tiles are the import's and could not be put back: <files>. Their old files are "
                          "kept in <folder>: copy them over those in <folder>.'",
-        "source": "#2003's review",
+        "source": "found reading TerrainWorldImportCmd's failed put-back",
         "prompt": "Import assets/island.r16 into Terrain World [7] with its first sample on tile (0, 0).",
         "groups_enabled": ["terrain"],
         "mocks": [
