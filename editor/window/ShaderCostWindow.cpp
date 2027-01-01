@@ -93,9 +93,13 @@ void ShaderCostWindow::compare(const shadercost::ShaderCostItem& item){
     const shadercost::DrawnShader& clicked = list.targets().shaders[item.shader];
     // every variant of the shader in the list: a change to its files is a change to all of them
     std::vector<ShaderKey> variants{clicked.key};
-    for (const shadercost::DrawnShader& drawn : list.targets().shaders)
-        if (!(drawn.key == clicked.key) && drawn.key.type == clicked.key.type && shadercost::shaderBase(drawn.key) == item.name) variants.push_back(drawn.key);
-    compareDialog.open(project, item.name, std::move(variants), sceneOf(item));
+    bool directionalLights = clicked.directionalLights;
+    for (const shadercost::DrawnShader& drawn : list.targets().shaders){
+        if (drawn.key == clicked.key || drawn.key.type != clicked.key.type || shadercost::shaderBase(drawn.key) != item.name) continue;
+        variants.push_back(drawn.key);
+        directionalLights = directionalLights && drawn.directionalLights;
+    }
+    compareDialog.open(project, item.name, std::move(variants), sceneOf(item), directionalLights);
 }
 
 void ShaderCostWindow::releaseGpu(){
@@ -295,9 +299,16 @@ void ShaderCostWindow::drawTable(){
         ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap | ImGuiSelectableFlags_AllowDoubleClick);
         if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) selectUser(*item);
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)){
-            const std::string note = item->problem + (item->problem.empty() || item->bound.empty() ? "" : "\n") + item->bound;
-            if (!note.empty()) ImGui::SetTooltip("%s\n%s", item->name.c_str(), note.c_str());
-            else if (cut && !table.anyLeftOut()) ImGui::SetTooltip("%s", item->name.c_str());
+            std::string note;
+            for (const std::string* part : {&item->problem, &item->hint, &item->bound})
+                if (!part->empty()) note += (note.empty() ? "" : "\n") + *part;
+            if (!note.empty()){
+                ImGui::BeginTooltip();
+                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 35.0f);
+                ImGui::Text("%s\n%s", item->name.c_str(), note.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            } else if (cut && !table.anyLeftOut()) ImGui::SetTooltip("%s", item->name.c_str());
         }
         if (ImGui::BeginPopupContextItem("##cost_row")){
             drawRowMenu(*item);

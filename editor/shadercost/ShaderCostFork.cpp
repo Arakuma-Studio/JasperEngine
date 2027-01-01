@@ -31,6 +31,25 @@ namespace {
         return std::nullopt;
     }
 
+    const std::string* fileOf(const ShaderVersion& version, const std::string& path) {
+        const auto it = version.files.find(path);
+        return it != version.files.end() ? &it->second : nullptr;
+    }
+
+    // Lit by pixel or vertex lights of the object's own list: what RenderSystem gives the shorter variant to
+    bool litByList(ShaderKey key) {
+        const uint64_t lights = shaderPropertyBit(3) | shaderPropertyBit(28);   // 'Puc', 'Vtl'
+        return ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (key.properties & lights) != 0 &&
+               !(key.properties & ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS));
+    }
+
+    // A shader with manifest lines never takes it
+    bool hasManifest(const ShaderVersion& version) {
+        for (const std::string* path : {&version.fragFile, &version.vertFile})
+            if (const std::string* source = fileOf(version, *path); source && ShaderManifest::hasManifestLines(*source)) return true;
+        return false;
+    }
+
 }
 
 ForkTarget forkTarget(SceneProject* scene, const DrawnShader& drawn) {
@@ -101,6 +120,29 @@ std::unique_ptr<ForkShaderCmd> forkCommand(Project* project, SceneProject* scene
         };
     }
     return std::make_unique<ForkShaderCmd>(project, target.type, pointAt, directory, name, forkIncludes, target.library);
+}
+
+ShaderKey directionalVariant(ShaderKey key, const ShaderVersion& version) {
+    if (!litByList(key)) return key;
+    const std::string* source = fileOf(version, version.fragFile);
+    const bool takesIt = source && ShaderManifest::definesLitDirectionalVariant(*source) && !hasManifest(version);
+    const uint64_t bit = ShaderPool::getDirectionalOnlyProperty();
+    key.properties = takesIt ? key.properties | bit : key.properties & ~bit;
+    return key;
+}
+
+std::optional<CostFinding> directionalVariantMissing(const DrawnShader& drawn, const ShaderVersion& version) {
+    if (!drawn.directionalLights || !litByList(drawn.key) || sourceOf(drawn.key) != ShaderSource::Project) return std::nullopt;
+    const std::string* source = fileOf(version, version.fragFile);
+    if (!source || source->find("includes/lights.glsl") == std::string::npos || ShaderManifest::definesLitDirectionalVariant(*source) || hasManifest(version))
+        return std::nullopt;
+    // a copy of the include from before the variant compiles to the same code with the line
+    for (const auto& [path, text] : version.files)
+        if (path.find("includes/lights.glsl") != std::string::npos && text.find("DIRECTIONAL_LIGHTS_ONLY") == std::string::npos) return std::nullopt;
+    return CostFinding{"no_directional_variant",
+                       "All the lights of its scene are directional, and this copy of Lit has the code of point and spot lights all the same.",
+                       "Add the line #define LIT_DIRECTIONAL_VARIANT to it, as a new copy of Lit has: such a scene then draws without that code. Not when it has "
+                       "point or spot light code of its own."};
 }
 
 }

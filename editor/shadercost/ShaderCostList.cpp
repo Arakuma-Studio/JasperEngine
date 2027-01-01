@@ -10,6 +10,7 @@
 #include "shader/ShaderBuilder.h"
 #include "shadercost/ShaderCompareChoices.h"
 #include "shadercost/ShaderCostFindings.h"
+#include "shadercost/ShaderCostFork.h"
 #include "shadercost/ShaderCostSettings.h"
 
 #include <algorithm>
@@ -184,6 +185,8 @@ void ShaderCostList::fill(Project* project) {
         item.users = usersText(project, query.sceneId, drawn);
         item.file = shaderFile(project, drawn.key);
         if (frame.counted && row.fragments) item.screen = *row.fragments / frame.pixels;
+        if (const std::optional<ShaderVersion>& version = versions[row.shader])
+            if (const std::optional<CostFinding> missing = directionalVariantMissing(drawn, *version)) item.hint = missing->message + " " + missing->change;
         item.cycles = row.cycles;
         item.share = row.share;
         item.shareSaid = shareText(row);

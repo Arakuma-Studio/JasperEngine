@@ -276,8 +276,8 @@ Entity editor::CreateTerrainDialog::create(Project* project, uint32_t sceneId, E
         blendFormat.bitsPerChannel = 8;
         blendFormat.exists = true;
         TerrainMadeMap made;
-        if (!makeTerrainBlankMap(project, sceneProject, entity, terraincore::MapId{terraincore::MapKind::Blend, 0}, blendFormat, made)){
-            return fail("The Base Layer's blend map could not be made.");
+        if (!makeTerrainBlankMap(project, sceneProject, entity, terraincore::MapId{terraincore::MapKind::Blend, 0}, blendFormat, made, error)){
+            return fail("The Base Layer: " + error);
         }
         TerrainMapSnapshot filled = made.blank;
         for (size_t i = 0; i < filled.pixels.size(); i += 4) filled.pixels[i] = 255;

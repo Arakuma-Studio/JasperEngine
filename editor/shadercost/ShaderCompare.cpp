@@ -18,8 +18,10 @@
 #include "shader/ShaderSourceOverrides.h"
 #include "shadercost/HalfPrecision.h"
 #include "shadercost/HalfPrecisionProbe.h"
+#include "shadercost/ShaderCostFork.h"
 #include "shadercost/ShaderCostTargets.h"
 #include "shadercost/ShaderPreviewScene.h"
+#include "subsystem/RenderSystem.h"
 #include "texture/Framebuffer.h"
 
 #include <algorithm>
@@ -182,7 +184,7 @@ namespace {
         std::string text;
         const auto add = [&text](const std::string& part) { text += (text.empty() ? "" : ", ") + part; };
         if (cost.turns == LoopTurns::Same && lowerBy1Percent(cost.before, cost.after)) add(compareNumber(cost.before) + " to " + compareNumber(cost.after) + " cycles");
-        if (cost.turns != LoopTurns::Same && lowerBy1Percent(cost.cheapestBefore, cost.cheapestAfter))
+        if (cost.turns != LoopTurns::Same && cheapestBetter(cost))
             add("its cheapest path takes " + compareNumber(cost.cheapestAfter) + " cycles, " + compareNumber(cost.cheapestBefore) + " before");
         if (cost.spillBefore && cost.spillAfter && *cost.spillAfter < *cost.spillBefore)
             add("spills " + compareNumber(cost.spillAfter) + " bytes to memory, " + compareNumber(cost.spillBefore) + " before");
@@ -219,6 +221,26 @@ namespace {
                   "The cycles of " + costPlace(report, other) + " cannot be compared (" + cycles + "): " +
                       (before == after ? "what ends its loops changed." : "loops that the scene ends are counted at " + before + " before, " + after + " after."));
         if (!better.empty()) addReason(good, "better_in_the_rest", "What can be compared got better. " + better + ".");
+    }
+
+    // No fewer cycles on the basis that counts, and fewer on the shortest path, which every pixel takes at least: a gain,
+    // and false when it is none. It then rests on that path, so a longer one anywhere is something worse.
+    bool decideCheapestPath(ShaderCompareReport& report, double before, double after, std::vector<CompareReason>& good) {
+        std::string better;
+        for (const CompareCost& cost : report.costs) {
+            if (cost.gpu != report.mainGpu || cost.stage != CostStage::Fragment || !cheapestBetter(cost)) continue;
+            better += (better.empty() ? "" : "; ") + costPlace(report, cost) + ": " + compareNumber(cost.cheapestBefore) + " to " + compareNumber(cost.cheapestAfter) +
+                      " cycles" + percentChange(*cost.cheapestBefore, *cost.cheapestAfter);
+        }
+        if (better.empty()) return false;
+        for (CompareCost& cost : report.costs) cost.cheapestWorse = lowerBy1Percent(cost.cheapestAfter, cost.cheapestBefore);
+        const bool longest = std::all_of(report.costs.begin(), report.costs.end(), [&report](const CompareCost& cost) {
+            return cost.gpu != report.mainGpu || cost.stage != CostStage::Fragment || cost.basis == CostBasis::Longest;
+        });
+        addReason(good, "cheapest_path_cheaper", "The cheapest path, which every pixel pays at least, got cheaper. " + better + ". " +
+                                                     (longest ? "The longest path" : "All the code together") + ": " + compareNumber(before) + " before, " +
+                                                     compareNumber(after) + " after.");
+        return true;
     }
 
     std::string differenceText(const ShaderCompareReport& report, const CompareImage& image) {
@@ -313,6 +335,21 @@ const char* verdictName(CompareVerdict verdict) {
     return "revert";
 }
 
+ShaderKey comparedVariant(ShaderKey key) {
+    const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
+    const std::vector<std::string> features = ShaderReference::getFeatures(name);
+    if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || sourceOf(key) != ShaderSource::Project ||
+        std::any_of(features.begin(), features.end(), ShaderReference::isBlendDefine))
+        return key;
+    // the manifest's features alone pass it, and a fork of Lit has no manifest: the engine's defines go back in
+    const std::string blended = RenderSystem::withEngineDefines(ShaderReference::getColorVariantReference(name, {}, MaterialBlendMode::AUTO), features);
+    return ShaderPool::getShaderKey(ShaderType::MESH, ShaderPool::getPropertiesFromKey(key), ShaderPool::registerCustomShader(blended));
+}
+
+bool cheapestBetter(const CompareCost& cost) {
+    return lowerBy1Percent(cost.cheapestBefore, cost.cheapestAfter);
+}
+
 CompareCost compareCost(const std::string& gpu, CostStage stage, size_t variant, const ShaderStageCost* before, const ShaderStageCost* after) {
     CompareCost cost;
     cost.gpu = gpu;
@@ -330,11 +367,11 @@ CompareCost compareCost(const std::string& gpu, CostStage stage, size_t variant,
     read(before, cost.before, cost.unitBefore, cost.spillBefore, cost.occupancyBefore);
     read(after, cost.after, cost.unitAfter, cost.spillAfter, cost.occupancyAfter);
     if (before && after) cost.turns = compareLoopTurns(before->loops, after->loops);
+    if (before) cost.cheapestBefore = before->cheapest();
+    if (after) cost.cheapestAfter = after->cheapest();
     if (cost.turns != LoopTurns::Same) {
         cost.loopsBefore = boundedLoops(before->loops);
         cost.loopsAfter = boundedLoops(after->loops);
-        cost.cheapestBefore = before->cheapest();
-        cost.cheapestAfter = after->cheapest();
         cost.cheapestWorse = lowerBy1Percent(cost.cheapestAfter, cost.cheapestBefore);
     }
     // more cycles for fewer turns are more in any case
@@ -378,7 +415,7 @@ void decide(ShaderCompareReport& report) {
         } else if (same && vertexBefore && vertexAfter && *vertexAfter < *vertexBefore - kCostEpsilon) {
             addReason(good, "cheaper", report.mainGpu + ": the same " + compareNumber(after) + " cycles per pixel, " + compareNumber(vertexBefore) + " to " +
                                            compareNumber(vertexAfter) + " per vertex" + percentChange(*vertexBefore, *vertexAfter) + ".");
-        } else {
+        } else if (!decideCheapestPath(report, *before, *after, good)) {
             addReason(revert, "not_cheaper", "Not cheaper on " + report.mainGpu + ": " + compareNumber(before) + " cycles per pixel before, " + compareNumber(after) + " after.");
         }
 
@@ -541,8 +578,16 @@ struct ShaderComparison::Impl {
         const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(request.shaders[index]));
         return ShaderReference::withFeatures(alias(of), ShaderReference::getFeatures(name));
     }
+    // Every light of the scene is directional: as each version takes Lit's variant for it or not, by its own text
+    bool directionalLights() const {
+        const auto shorter = [](ShaderKey key) { return ShaderPool::getShaderTypeFromKey(key) == ShaderType::MESH && (key.properties & ShaderPool::getDirectionalOnlyProperty()) != 0; };
+        return request.directionalLights || std::any_of(request.shaders.begin(), request.shaders.end(), shorter);
+    }
+    ShaderKey keyOf(Slot of, size_t index) const {
+        return directionalLights() ? directionalVariant(request.shaders[index], versionOf(of)) : request.shaders[index];
+    }
     ShaderKey aliasKey(Slot of, size_t index) const {
-        const ShaderKey key = request.shaders[index];
+        const ShaderKey key = keyOf(of, index);
         return ShaderPool::getShaderKey(type, ShaderPool::getPropertiesFromKey(key), ShaderPool::registerCustomShader(aliasOfVariant(of, index)));
     }
     // a compiler names the file it was given
@@ -956,7 +1001,7 @@ struct ShaderComparison::Impl {
         const Slot now = order[slot];
         const Slot drawnBy = now == Slot::Again ? Slot::Before : now;
         std::unique_ptr<ShaderPreviewScene>& scene = scenes[drawnBy];
-        if (!scene) scene = std::make_unique<ShaderPreviewScene>(project, request.shaders[variant], aliasOfVariant(drawnBy, variant), material);
+        if (!scene) scene = std::make_unique<ShaderPreviewScene>(project, keyOf(drawnBy, variant), aliasOfVariant(drawnBy, variant), material, directionalLights());
         const OffscreenDraw drawn = scene->draw(what, result.seed + static_cast<uint32_t>(view), images[now], waitingFor);
         if (buildFailed(alias(drawnBy))) return !cannotDraw(drawnBy);
         if (drawn == OffscreenDraw::Wait) return false;
@@ -1101,13 +1146,7 @@ std::shared_ptr<ShaderComparison> ShaderComparison::start(Project* project, cons
         return comparison;
     };
     if (request.shaders.empty()) return refuse("There is no shader to compare.");
-    // one asked for by name has no material: it blends as its manifest says, as the preview draws it
-    for (ShaderKey& key : d.request.shaders) {
-        const std::string name = ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
-        const std::vector<std::string> features = ShaderReference::getFeatures(name);
-        if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH || sourceOf(key) != ShaderSource::Project || std::any_of(features.begin(), features.end(), ShaderReference::isBlendDefine)) continue;
-        key = ShaderPool::getShaderKey(ShaderType::MESH, ShaderPool::getPropertiesFromKey(key), ShaderPool::registerCustomShader(ShaderReference::getColorVariantReference(name, {}, MaterialBlendMode::AUTO)));
-    }
+    for (ShaderKey& key : d.request.shaders) key = comparedVariant(key);
     const std::string base = shaderBase(request.shaders.front());
     for (ShaderKey key : request.shaders) {
         if (sourceOf(key) != ShaderSource::Project)
@@ -1119,11 +1158,15 @@ std::shared_ptr<ShaderComparison> ShaderComparison::start(Project* project, cons
                       " at most, by the entity that draws with it.");
     d.type = ShaderPool::getShaderTypeFromKey(request.shaders.front());
     report.shader = base;
-    for (ShaderKey key : request.shaders) {
-        // the variant without the shader's name, which is the same for all
+    const auto featuresOf = [](ShaderKey key) { return ShaderReference::getFeatures(ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key))); };
+    const std::vector<std::string> firstFeatures = featuresOf(d.request.shaders.front());
+    const bool sameFeatures = std::all_of(d.request.shaders.begin(), d.request.shaders.end(), [&](ShaderKey key) { return featuresOf(key) == firstFeatures; });
+    for (ShaderKey key : d.request.shaders) {
+        // the variant without what is the same for all: the shader's name, and its features when none differ
         std::string spec;
         const std::string text = ShaderPool::getShaderStr(d.type, ShaderPool::getPropertiesFromKey(key));
-        report.variants.push_back(ShaderPool::getShaderCliSpec(text, spec) ? spec : text);
+        if (!ShaderPool::getShaderCliSpec(text, spec)) spec = text;
+        report.variants.push_back(sameFeatures ? spec : ShaderReference::withFeatures(spec, featuresOf(key)));
     }
     const bool mesh = d.type == ShaderType::MESH, effect = d.type == ShaderType::UI_EFFECT;
     report.view = request.view.value_or(mesh ? CompareView::Preview : effect ? CompareView::None : CompareView::Scene);
@@ -1253,8 +1296,8 @@ json toJson(const ShaderCompareReport& report) {
         json item = {{"gpu", cost.gpu}, {"stage", stageName(cost.stage)}, {"before", number(cost.before)}, {"after", number(cost.after)}, {"basis", basisName(cost.basis)},
                      {"limiting_before", cost.unitBefore}, {"limiting_after", cost.unitAfter}};
         if (report.variants.size() > 1) item["variant"] = report.variants[cost.variant];
-        if (cost.turns != LoopTurns::Same) {
-            item["cycles_comparable"] = false;
+        if (cost.turns != LoopTurns::Same) item["cycles_comparable"] = false;
+        if (cost.turns != LoopTurns::Same || cheapestBetter(cost) || lowerBy1Percent(cost.cheapestAfter, cost.cheapestBefore)) {
             item["cheapest_path_before"] = number(cost.cheapestBefore);
             item["cheapest_path_after"] = number(cost.cheapestAfter);
         }
