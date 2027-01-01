@@ -21,6 +21,9 @@
 #include "pool/ShaderPool.h"
 #include "project/ProjectSettings.h"
 #include "render/shadow/ShadowTiers.h"
+#include "shader/ShaderManifest.h"
+#include "shader/ShaderSourceOverrides.h"
+#include "shader/ShaderVariantCompiler.h"
 #include "subsystem/MeshSystem.h"
 #include "subsystem/RenderSystem.h"
 #include "texture/MaterialPbr.h"
@@ -367,6 +370,39 @@ TEST_F(ShaderCostTargets, AnOlderCopyOfLitIsToldOfTheDirectionalVariant) {
             const bool tiled = (row.key.properties & ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS)) != 0;
             EXPECT_EQ(directionalVariant(key, version).properties, row.key.properties | (tiled ? today : unlit | (test.takesIt ? shorter : 0))) << test.name;
         }
+    }
+}
+
+// Two versions of one fork are each measured in the variant the engine draws that version with, whatever the other one is
+TEST_F(ShaderCostTargets, AVersionIsMeasuredInTheVariantItDrawsWith) {
+    const auto& library = ShaderVariantCompiler::getLibrarySources();
+    const std::string frag = library.at("mesh.frag"), vert = library.at("mesh.vert"), line = "#define LIT_DIRECTIONAL_VARIANT\n";
+    ASSERT_NE(frag.find(line), std::string::npos);
+    std::string older = frag;
+    older.erase(older.find(line), line.size());
+    const ShaderKey key = ShaderPool::getShaderKey(ShaderType::MESH, shaderPropertyBit(3), ShaderPool::registerCustomShader("shaders/Rock"));
+    struct Case {
+        const char* name;
+        std::string vert, frag;
+        bool shorter;
+    };
+    const Case cases[] = {
+        {"as it was copied", vert, frag, true},
+        {"an edited .vert", vert + "\nconst float EDITED = 1.0;\n", frag, true},
+        {"a .vert with a manifest line", "// @property wave range(0, 1) 0.5 \"Wave\"\n" + vert, frag, false},
+        {"an older copy", vert, older, false},
+    };
+    for (const Case& test : cases) {
+        SCOPED_TRACE(test.name);
+        const ShaderVersion version{"shaders/Rock", ShaderType::MESH, "shaders/Rock.vert", "shaders/Rock.frag", {{"shaders/Rock.frag", test.frag}, {"shaders/Rock.vert", test.vert}}};
+        EXPECT_EQ((directionalVariant(key, version).properties & ShaderPool::getDirectionalOnlyProperty()) != 0, test.shorter);
+        const std::string alias = ShaderVersions::aliasOf(version.shader, "before");
+        ShaderSourceOverrides::set(alias, ShaderVersions::as(version, alias));
+        {
+            const ShaderManifests::DrawnScope drawing;
+            EXPECT_EQ(RenderSystem::supportsDirectionalOnly(alias), test.shorter) << "what the engine draws it with";
+        }
+        ShaderSourceOverrides::set(alias, nullptr);
     }
 }
 
