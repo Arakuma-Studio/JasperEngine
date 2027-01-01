@@ -151,6 +151,16 @@ void ElementImage::OnDpRatioChange()
 	DirtyLayout();
 }
 
+void ElementImage::OnContextChange()
+{
+	Element::OnContextChange();
+	texture = {};
+	texture_dirty = true;
+	geometry.Clear();
+	geometry_dirty = true;
+	DirtyLayout();
+}
+
 void ElementImage::OnStyleSheetChange()
 {
 	if (HasAttribute("sprite"))
