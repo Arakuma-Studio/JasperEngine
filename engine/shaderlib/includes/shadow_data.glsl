@@ -9,6 +9,8 @@
 //   SHADOW_DATA_RAW     the raw-depth view of the atlas (PCSS; one texture and sampler more)
 //   SHADOW_SAMPLING_HQ  (includes/shadow_sampling.glsl) the High filters, the Vogel disk and
 //                       PCSS; without it a soft light filters with the Medium 5x5 grid
+//   SHADOW_SAMPLING_LOW (includes/shadow_sampling.glsl) the Low tier's code alone: right only while
+//                       the tier is Low
 //
 // includes/lights.glsl declares all of them under USE_SHADOWS (Lit and the shader library).
 // A volumetric pass needs only the default part and sampleDirectionalShadow1(worldPos).

@@ -4307,6 +4307,7 @@ MeshShaderEnvironment RenderSystem::getMeshShaderEnvironment() const{
     environment.bakedDepthTiles = bakedRuntime && bakedRuntime->hasDepthTiles();
     environment.shadows = hasShadows;
     environment.shadowsHQ = shadowHQVariants;
+    environment.shadowsLow = shadowLowVariants;
     environment.ibl = hasIBL;
     environment.reflectionProbes = hasReflectionProbes;
     environment.fog = hasFog;
@@ -4351,7 +4352,9 @@ MeshShaderEnvironment RenderSystem::resolveMeshShaderEnvironment() const{
     environment.tiledLights = variants.tiled;
     environment.capsuleShadows = variants.capsules;
     environment.contactShadows = variants.contact;
-    environment.shadowsHQ = usesHighShadowFilters(resolveShadowTier());
+    const ShadowTier tier = resolveShadowTier();
+    environment.shadowsHQ = usesHighShadowFilters(tier);
+    environment.shadowsLow = usesLowShadowVariants(tier);
     environment.postColor = resolvePostProcessingTiers().tailColor;
     environment.fogSlices = AtmosphereRenderer::marchesFogSlices(atmosphere.volumetricFogQuality(currentFogLook()));
     return environment;
@@ -5481,6 +5484,9 @@ SubmeshShaderVariant RenderSystem::getSubmeshShaderVariant(const MeshShaderEnvir
     // the High and Ultra shadow filters (S10): only a variant receiving shadows has them
     if (environment.shadowsHQ && p_receiveShadows)
         variant.properties |= ShaderPool::getShadowsHQProperty();
+    // the Low tier's lookup alone, the same picture on that tier
+    else if (environment.shadowsLow && p_receiveShadows)
+        variant.properties |= ShaderPool::getShadowsLowProperty();
     // S57's lighting (the OIT bit is the OIT render's own variant, loadSubmeshOit)
     if (p_tiledLights)
         variant.properties |= ShaderPool::getLightingProperty(ShaderPool::LightingFeature::TILED_LIGHTS);
@@ -8934,6 +8940,23 @@ bool RenderSystem::loadMesh(Entity entity, MeshComponent& mesh, uint16_t pipelin
         requestSubmeshBatchShaders(mesh, mesh.submeshes[i], shaderInputs, variant, meshShaderSrc, depthShaderSrc);
     }
     if (!shadersReady || buffersDeferred){
+        // a compiler with nothing to do starts the cross-fade variants now, not after these shaders
+        if (!buffersDeferred && !terrain && scene->isMeshLodCrossFade() && mesh.lodFadeMode == LodFadeMode::CROSS_FADE &&
+                SystemRender::hasIdleShaderCompiler()){
+            bool capable = true;
+            for (int i = 0; i < mesh.numSubmeshes; i++){
+                Submesh& submesh = mesh.submeshes[i];
+                const ForkVertexStage vertexStage = getVertexStage(submeshLoads[i].meshShaderSrc);
+                submesh.lodEngineVertices = vertexStage.engine && submesh.customDepthShaderId == 0;
+                capable = capable && vertexStage.lodFade && submesh.lodEngineVertices && !submeshLoads[i].meshStandIn &&
+                          submesh.primitiveType == PrimitiveType::TRIANGLES;
+            }
+            // only a mesh with levels ever fades, so its levels are made first (a job, and kept)
+            if (capable)
+                updateMeshLods(entity, mesh, false);
+            for (int i = 0; capable && mesh.numLods > 1 && i < mesh.numSubmeshes && SystemRender::hasIdleShaderCompiler(); i++)
+                requestSubmeshLodFade(mesh.submeshes[i]);
+        }
         return false;
     }
 
@@ -12424,15 +12447,21 @@ bool RenderSystem::sameLodFadeBindings(const ShaderData& base, const ShaderData&
     return true;
 }
 
+void RenderSystem::requestSubmeshLodFade(Submesh& submesh){
+    const uint64_t properties = submesh.shaderProperties | ShaderPool::getLodFadeProperty();
+    if (submesh.lodFadeShader && submesh.lodFadeShaderProperties == properties && submesh.lodFadeShaderId == submesh.customShaderId)
+        return;
+    releaseSubmeshLodFade(submesh);
+    submesh.lodFadeShaderProperties = properties;
+    submesh.lodFadeShaderId = submesh.customShaderId;
+    // built off the main thread like any variant (spec S32): the mesh snaps until it is ready
+    submesh.lodFadeShader = ShaderPool::get(ShaderType::MESH, submesh.lodFadeShaderProperties, submesh.lodFadeShaderId);
+}
+
 bool RenderSystem::prepareSubmeshLodFade(Submesh& submesh, PipelineType pipType, bool mirrored){
     if (submesh.lodFadeRefused || !submesh.shader || !submesh.shader->isCreated())
         return false;
-    if (!submesh.lodFadeShader){
-        submesh.lodFadeShaderProperties = submesh.shaderProperties | ShaderPool::getLodFadeProperty();
-        submesh.lodFadeShaderId = submesh.customShaderId;
-        // built off the main thread like any variant (spec S32): the mesh snaps until it is ready
-        submesh.lodFadeShader = ShaderPool::get(ShaderType::MESH, submesh.lodFadeShaderProperties, submesh.lodFadeShaderId);
-    }
+    requestSubmeshLodFade(submesh);
     ShaderRender* shader = submesh.lodFadeShader.get();
     if (!shader->isCreated()){
         // asked again each frame until it exists: a variant the runtime compiler builds in the
@@ -12506,7 +12535,7 @@ ShaderRender* RenderSystem::prepareViewVariant(Entity entity, unsigned int subme
     if (!submesh.shader || !submesh.shader->isCreated())
         return nullptr;
     // the variant the submesh draws with, viewed (a fade's dither is no part of the view)
-    const uint64_t properties = (submesh.shaderProperties & ~(ShaderPool::getMaterialChannelViewMask() | ShaderPool::getLodFadeProperty())) |
+    const uint64_t properties = (submesh.shaderProperties & ~(ShaderPool::getEditorViewMask() | ShaderPool::getLodFadeProperty())) |
                                 viewProperties;
     ViewVariant& view = viewVariants[((uint64_t)entity << 8) | submeshIndex];
     // made for another variant (a reload, another mode or channel, an entity id used again): it goes

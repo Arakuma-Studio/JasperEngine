@@ -16,6 +16,7 @@
 #include "Scene.h"
 #include "component/MeshComponent.h"
 #include "component/TerrainComponent.h"
+#include "device/Device.h"
 #include "object/Camera.h"
 #include "object/Light.h"
 #include "object/Primitive.h"
@@ -43,6 +44,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -323,6 +326,131 @@ TEST_F(ShadowPcssGlesGpu, GlesProgramsDrawTheDesktopContactHardening){
     std::printf("[pcss-gles] GLES3 programs against desktop: max %d, %zu pixels; against High: max %d, %zu pixels\n",
                 fromDesktop.maxDiff, fromDesktop.pixels, fromHigh.maxDiff, fromHigh.pixels);
     EXPECT_LE(fromDesktop.maxDiff, 2) << "the GLES3 programs draw another shadow than desktop's (" << fromDesktop.pixels << " pixels)";
+    EXPECT_NO_ENGINE_ERRORS();
+}
+
+// The Low tier's own variant ('Lim', what phones and the web draw with) draws the general variant's picture:
+// a sun alone ('Dlo') and with a spot and a point light, through the desktop's programs and the GLES3 ones,
+// and a Quality changed at run time takes the variant with it. A Phone's lighting is this desktop's here:
+// only the platform the quality is read for is simulated.
+TEST_F(ShadowPcssGlesGpu, TheLowTiersOwnVariantDrawsTheSamePicture){
+    JASPER_REQUIRE_GPU();
+    struct Restore{
+        ShadowPcssGlesGpu* test;
+        std::set<ShaderKey> drawn;
+        std::unique_ptr<Light> spot, lamp;
+        void forget(){
+            test->boxes.clear();
+            GpuEnvironment::drawFrames(2);
+            for (const ShaderKey& key : drawn)
+                ShaderPool::remove(ShaderType::MESH, key.properties, key.customId);
+            drawn.clear();
+        }
+        ~Restore(){
+            Device::setSimulation({});
+            ShaderPool::setShaderBuilder(nullptr);
+            spot.reset();
+            lamp.reset();
+            forget();
+        }
+    } state{this, {}, nullptr, nullptr};
+
+    const auto objects = [&](){
+        build();
+        // walls and a ball the lights graze: the second, limited lookup of the light-leak check, and a leaf
+        for (int i = 0; i < 3; i++){
+            boxes.push_back(std::make_unique<Primitive>(&scene));
+            boxes.back()->createBox(0.15f, 2.5f, 3.0f);
+            boxes.back()->setPosition(-4.6f + 1.3f * i, 1.25f, -2.6f + 0.4f * i);
+            boxes.back()->setRotation(0.0f, 27.0f + 9.0f * i, 0.0f);
+        }
+        boxes.push_back(std::make_unique<Primitive>(&scene));
+        boxes.back()->createSphere(0.8f);
+        boxes.back()->setPosition(-1.6f, 0.8f, -0.6f);
+        boxes.back()->getComponent<MeshComponent>().submeshes[0].material.foliageTransmission = 0.5f;
+    };
+    const auto simulate = [](std::optional<Platform> platform){
+        DeviceSimulation simulation;
+        simulation.platform = platform;
+        Device::setSimulation(simulation);
+    };
+    const auto draw = [&](ShadowQuality quality){
+        scene.setShadowQuality(quality);
+        settle();
+        const Submesh& floor = boxes.front()->getComponent<MeshComponent>().submeshes[0];
+        state.drawn.insert(ShaderPool::getShaderKey(ShaderType::MESH, floor.shaderProperties, floor.customShaderId));
+        return readShadowPcssGlesTarget();
+    };
+    const uint64_t low = ShaderPool::getShadowsLowProperty();
+
+    // the lights outside: the scene keeps the general variant once it had a spot or a point light
+    for (bool everyLight : {false, true}){
+        if (everyLight){
+            state.spot = std::make_unique<Light>(&scene);
+            state.spot->setType(LightType::SPOT);
+            state.spot->setPosition(-5.5f, 3.0f, 1.5f);
+            state.spot->setDirection(0.75f, -0.6f, -0.9f);
+            state.spot->setRange(20.0f);
+            state.spot->setIntensity(60.0f);
+            state.spot->setShadows(true);
+            state.lamp = std::make_unique<Light>(&scene);
+            state.lamp->setType(LightType::POINT);
+            state.lamp->setPosition(-2.2f, 1.8f, -2.4f);
+            state.lamp->setRange(12.0f);
+            state.lamp->setIntensity(15.0f);
+            state.lamp->setShadows(true);
+        }
+        for (bool gles : {false, true}){
+            const std::string label = std::string(gles ? "gles3" : "desktop") + (everyLight ? ", sun, spot and point" : ", sun");
+            state.forget();
+            if (gles){
+                ShaderPool::setShaderBuilder([](ShaderKey key){
+                    if (ShaderPool::getShaderTypeFromKey(key) != ShaderType::MESH)
+                        return RuntimeShaderCompiler::request(key);
+                    const uint16_t customId = ShaderPool::getCustomIdFromKey(key);
+                    CustomShaderSources sources;
+                    if (customId != 0)
+                        sources = ShaderVariantCompiler::resolveCustomShaderSources(ShaderPool::getCustomShaderName(customId), nullptr);
+                    ShaderData data;
+                    std::string error, log;
+                    if (!ShaderVariantCompiler::compile(key, ShaderBackend::GLES3, customId != 0 ? &sources : nullptr, data, &error, &log)){
+                        ADD_FAILURE() << error << "\n" << log;
+                        return ShaderBuildResult({}, ResourceLoadState::Failed);
+                    }
+                    return ShaderBuildResult(data, ResourceLoadState::Finished);
+                });
+            }else{
+                ShaderPool::setShaderBuilder(nullptr);
+            }
+            objects();
+            simulate(std::nullopt);
+            const std::vector<uint8_t> general = draw(ShadowQuality::LOW);
+            EXPECT_EQ(floorVariant() & low, 0u) << label << ": a desktop draws Low with the general variant";
+            EXPECT_EQ((floorVariant() & ShaderPool::getDirectionalOnlyProperty()) != 0, !everyLight) << label;
+            const std::vector<uint8_t> medium = draw(ShadowQuality::MEDIUM);
+
+            simulate(Platform::Android);
+            const std::vector<uint8_t> own = draw(ShadowQuality::LOW);
+            EXPECT_NE(floorVariant() & low, 0u) << label << ": a phone at Low draws another variant";
+            const std::vector<uint8_t> raised = draw(ShadowQuality::MEDIUM);
+            EXPECT_EQ(floorVariant() & low, 0u) << label << ": Medium keeps Low's variant";
+            const std::vector<uint8_t> back = draw(ShadowQuality::LOW);
+            EXPECT_NE(floorVariant() & low, 0u) << label;
+
+            keep(general, gles ? (everyLight ? "shadow_low_general_all_gles3" : "shadow_low_general_sun_gles3")
+                               : (everyLight ? "shadow_low_general_all" : "shadow_low_general_sun"));
+            keep(own, gles ? (everyLight ? "shadow_low_own_all_gles3" : "shadow_low_own_sun_gles3")
+                           : (everyLight ? "shadow_low_own_all" : "shadow_low_own_sun"));
+            const ShadowPcssGlesDifference same = shadowPcssGlesDifferenceOf(general, own);
+            const ShadowPcssGlesDifference tiers = shadowPcssGlesDifferenceOf(general, medium);
+            std::printf("[shadow-low] %s: own against general max %d; Medium against Low max %d, %zu pixels\n", label.c_str(), same.maxDiff,
+                        tiers.maxDiff, tiers.pixels);
+            EXPECT_LE(same.maxDiff, 1) << label << ": " << same.pixels << " pixels";
+            EXPECT_LE(shadowPcssGlesDifferenceOf(medium, raised).maxDiff, 1) << label;
+            EXPECT_LE(shadowPcssGlesDifferenceOf(general, back).maxDiff, 1) << label;
+            EXPECT_GT(tiers.pixels, 50u) << label << ": the two tiers look alike, so the comparison shows nothing";
+        }
+    }
     EXPECT_NO_ENGINE_ERRORS();
 }
 

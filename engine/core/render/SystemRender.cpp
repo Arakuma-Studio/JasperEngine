@@ -168,6 +168,16 @@ void SystemRender::updateGpuCreation(){
     SokolAsyncCreate::update();
 }
 
+static std::optional<bool> idleShaderCompilerForTesting;
+
+bool SystemRender::hasIdleShaderCompiler(){
+    return idleShaderCompilerForTesting ? *idleShaderCompilerForTesting : SokolAsyncCreate::hasIdleCompiler();
+}
+
+void SystemRender::setIdleShaderCompilerForTesting(std::optional<bool> idle){
+    idleShaderCompilerForTesting = idle;
+}
+
 GpuCreationStats SystemRender::getGpuCreationStats(){
     return SokolAsyncCreate::getStats();
 }

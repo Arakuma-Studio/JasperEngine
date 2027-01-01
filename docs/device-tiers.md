@@ -254,7 +254,8 @@ values that were still the default.
 (The editor of an earlier version wrote High, Low, Low foliage and High to Low terrain tiers into each new
 project. Equalize moves those too.)
 
-Equal asks more of a phone than Per Platform did: three shadow cascades instead of two, the variants of Lit
+Equal asks more of a phone than Per Platform did: three shadow cascades instead of two, the general
+shadow variants instead of the Low tier's own ([shadows](rendering/shadows.md)), the variants of Lit
 with every material effect, 75% of the terrain details. No phone was measured for the table, so try the
 game on the weakest device it has to run on. To give weak devices less, use a Device Tier: it lowers what
 one kind of device draws, on every platform alike.

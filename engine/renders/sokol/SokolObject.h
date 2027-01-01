@@ -314,7 +314,7 @@ namespace jasperengine{
         // the editor's Overdraw Draw Mode: additive, no depth test or write, no culling
         static constexpr uint8_t VARIANT_OVERDRAW = 9;
         // the editor's Vertex Color Draw Mode (V1 R102): the description on the view variant of the
-        // shader ('Vcv', its bindings the base's), and its mirrored and no-cull forms, as the fade's
+        // shader (its bindings the base's), and its mirrored and no-cull forms, as the fade's
         static constexpr uint8_t VARIANT_VIEW = 10;
         SokolVariantRefs variants;
         // the fade variant's shader the VARIANT_LOD_FADE kinds were made on (their GL warm draws:

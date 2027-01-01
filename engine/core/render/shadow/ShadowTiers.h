@@ -11,6 +11,7 @@
 namespace jasperengine {
 
     enum class PlatformDefaultsMode : int;
+    enum class ShadowQuality;
 
     // Shadow quality tier: what one platform can afford (docs/rendering/shadows.md). The scene's
     // Quality picks one (SceneSettings::shadowQuality), or AUTO takes the platform's from the
@@ -75,10 +76,19 @@ namespace jasperengine {
         static int getPlatformMemoryMiB(int platform);
         static uint64_t memoryBytes(ShadowTier tier, int platform);
 
+        // the tier a scene's shadow quality gives on the running (or simulated) platform: its own or the
+        // platform's (Auto, Hard Only), under the device tier's cap and a Critical thermal step's
+        static ShadowTier resolve(ShadowQuality quality);
         // Whether a tier filters with the High filters (the Vogel disk, PCSS), which only the
         // mesh variants with ShaderPool::getShadowsHQProperty ('Shq') have
         static bool usesHighFilters(ShadowTier tier);
-        // Whether an export cooks those variants for a shader backend (ShaderBackend as an
+        // Whether a platform draws its Low tier with the mesh variants that hold the Low tier's shadow code
+        // alone (ShaderPool::getShadowsLowProperty, 'Lim'): phones, tablets and the web, whose GPUs run
+        // out of registers. A desktop draws it with the general variants, whose picture is the same
+        static bool usesLowVariants(int platform);
+        // Whether a game for a platform draws with a shader backend (ShaderBackend as an int)
+        static bool shipsTo(int shaderBackend, int platform);
+        // Whether an export cooks the High filters' variants for a shader backend (ShaderBackend as an
         // int: GLCore, GLES3, D3D11, MetalMacOS, MetalIOS, Vulkan): a platform the backend
         // ships to has a tier of High or above. GLES3 ships to Android and the web (a desktop
         // GLES3 build falls back to Medium), Vulkan to Android, Linux and Windows. Every
