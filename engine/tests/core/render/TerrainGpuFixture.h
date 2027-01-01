@@ -107,6 +107,8 @@ namespace jasperengine { namespace test {
 
         void TearDown() override{
             Engine::removeScene(&scene);
+            // (the pool keeps what a terrain still uses, and `memory` goes: a repeated run would read it)
+            terrain.reset();
             for (const std::string& id : poolIds){
                 TextureDataPool::remove(id);
             }
