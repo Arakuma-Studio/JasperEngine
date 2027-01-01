@@ -22,6 +22,7 @@
 #include "terrain/TerrainIssues.h"
 #include "terrain/TerrainOpsUndo.h"
 #include "texture/TextureCookQueue.h"
+#include "mcp/McpValues.h"
 #include "texture/TextureImportSettings.h"
 #include "util/PngWriter.h"
 #include "util/TerrainMapFileWriter.h"
@@ -616,6 +617,11 @@ TEST_F(TerrainUnreadMapTest, ASavedTerrainStillNamesItsMaps) {
     EXPECT_EQ(read.blendMaps[0].getPath(0), texture(BLEND_MAP).getPath(0));
     ASSERT_EQ(read.foliageLayers.size(), 1u);
     EXPECT_EQ(read.foliageLayers[0].densityMap.getPath(0), texture(DENSITY_MAP).getPath(0));
+    // and get_entity: null there reads as none assigned, and written back it clears the map
+    for (const terraincore::MapId& map : all) {
+        const std::string shown = mcp::McpValues::textureToJson(project.get(), scene, texture(map)).dump();
+        EXPECT_NE(shown.find(fs::path(texture(map).getPath(0)).filename().string()), std::string::npos) << terraincore::mapIdName(map) << ": " << shown;
+    }
 }
 
 // What the window says of the height map, its Retry, and Terrain Height with Keep World Heights

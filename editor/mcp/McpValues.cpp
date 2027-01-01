@@ -2091,7 +2091,8 @@ Json McpValues::textureToJson(Project* project, SceneProject* scene, const Textu
     for (size_t face = 1; face < 6; face++) {
         if (!texture.getPath(face).empty()) anyOtherFace = true;
     }
-    if ((texture.empty() && !anyOtherFace) || texture.isFramebuffer()) return nullptr;
+    // (a texture whose file could not be read is empty() and still the one assigned)
+    if ((texture.empty() && !anyOtherFace && texture.getPath(0).empty()) || texture.isFramebuffer()) return nullptr;
 
     static const Texture defaults = Stream::savedTexture();
     const bool defaultSampler = texture.getMinFilter() == defaults.getMinFilter() &&
