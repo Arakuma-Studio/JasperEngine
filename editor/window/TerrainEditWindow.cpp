@@ -3969,7 +3969,19 @@ bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, 
         return false;
     }
 
-    // The map the brush writes is created first when missing, as the window's Create button does
+    // The map the brush writes is created first when missing, as the window's Create button does, in a
+    // step of its own, which goes again with a stroke that paints nothing
+    CommandHistory* history = CommandHandle::get(sceneId);
+    const size_t start = history->position();
+    auto refuse = [&](){
+        clearStroke();
+        if (history->position() > start){
+            while (history->position() > start && history->canUndo() && history->undo()){}
+            history->dropRedo();
+        }
+        restore();
+        return false;
+    };
     if (!canPaintMap(scene, entity, ref)){
         const int resolution = mapResolutionFor(ref.target);
         createMapForTarget(ref, resolution, resolution, error);
@@ -3999,9 +4011,7 @@ bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, 
     }
     stroke.wasModified = sceneProject->isModified;
     if (!openMapStroke(sceneProject, entity, ref, brushMode, localPoints[0], pickedHeight, true, error)){
-        clearStroke();
-        restore();
-        return false;
+        return refuse();
     }
 
     // T1 R18: each point is held for secondsPerPoint, in slices no longer than a mouse event's, so
@@ -4019,9 +4029,7 @@ bool editor::TerrainEditWindow::scriptedStroke(uint32_t sceneId, Entity entity, 
         error = stroke.session->refusal().empty() ? "the stroke lies wholly outside the terrain" : stroke.session->refusal();
         error += ". Nothing was painted.";
         takeBackMapStroke(sceneProject);
-        clearStroke();
-        restore();
-        return false;
+        return refuse();
     }
 
     endStroke();

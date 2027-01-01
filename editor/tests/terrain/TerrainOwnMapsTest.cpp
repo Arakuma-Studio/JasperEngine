@@ -461,12 +461,13 @@ protected:
         ASSERT_TRUE(texture(map).empty());
     }
 
-    bool stroke(terraincore::MapId map, std::string& error) {
+    bool stroke(terraincore::MapId map, std::string& error, const Vector3& at = Vector3(0.0f, 0.0f, 0.0f)) {
         TerrainScriptedBrush brush;
         brush.mode = map.kind == terraincore::MapKind::Height ? TerrainBrushMode::Raise : map.kind == terraincore::MapKind::Hole ? TerrainBrushMode::CutHole
                      : map.kind == terraincore::MapKind::Blend ? TerrainBrushMode::PaintLayer : TerrainBrushMode::PaintDensity;
         brush.mapResolution = 33;
-        return window->scriptedStroke(scene->id, terrainEntity, brush, {Vector3(0.0f, 0.0f, 0.0f)}, error);
+        brush.textureLayer = 1;
+        return window->scriptedStroke(scene->id, terrainEntity, brush, {at}, error);
     }
 };
 
@@ -548,6 +549,30 @@ TEST_F(TerrainUnreadMapTest, AMapMadeForAMissingFileIsAnotherFile) {
         madeIds.push_back(texture(map).getId());
         ASSERT_TRUE(history()->undo());
         texture(map) = Texture();
+    }
+}
+
+// A stroke makes the map it paints when the terrain has none: one that paints nothing leaves none behind
+TEST_F(TerrainUnreadMapTest, ARefusedStrokeLeavesNoBlankMap) {
+    for (const terraincore::MapId& map : all) {
+        SCOPED_TRACE(terraincore::mapIdName(map));
+        TerrainMapUtils::ensureMapSlot(terrain(), TerrainMapUtils::refOfMap(map));
+        ASSERT_EQ(texture(map).getPath(0), "");
+        scene->isModified = false;
+        const size_t position = history()->position();
+        std::string error;
+        EXPECT_FALSE(stroke(map, error, Vector3(100000.0f, 0.0f, 100000.0f)));
+        EXPECT_NE(error.find("Nothing was painted"), std::string::npos) << error;
+        EXPECT_EQ(texture(map).getPath(0), "") << "a blank map stayed";
+        EXPECT_EQ(history()->position(), position) << "its undo step stayed";
+        EXPECT_FALSE(history()->canRedo());
+        EXPECT_FALSE(scene->isModified);
+        // and one that paints still makes it
+        error.clear();
+        EXPECT_TRUE(stroke(map, error)) << error;
+        EXPECT_FALSE(texture(map).empty());
+        madeIds.push_back(texture(map).getId());
+        while (history()->position() > position && history()->undo()) {}
     }
 }
 
