@@ -331,7 +331,8 @@ async def test_heap_looks_wait_for_play_to_end(ed: Editor):
     await ed.call("create_scene", name="HeapLooks", type="2d")
     await ed.wait_for_stderr(lambda text: look in text[since:])
 
-    await ed.call("play", action="start", wait=True)
+    # (not drawn: a drawn frame is no pause anyway)
+    await ed.call("play", action="start", wait=True, render=False)
     ed.check(look not in await quiet(5), "no look while the game runs")
     await ed.call("play", action="pause")
     ed.check(look not in await quiet(5), "no look while it is paused")
