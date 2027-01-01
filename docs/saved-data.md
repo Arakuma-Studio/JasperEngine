@@ -320,7 +320,10 @@ closes the game's tabs first, else an open one stores its files again.
 
 - **Web**: a write lands in memory, then the store asks the browser to store it; `onComplete`
   fires once IndexedDB has it. A full site storage completes it with code `quota` (*free space in
-  the browser's site data or save less*); with IndexedDB unavailable (private mode, storage off)
+  the browser's site data or save less*). A store that failed is tried again by itself, first after a
+  second and at most a minute apart, and once more as the page is hidden, so a file is not lost for want of a
+  next write; the Console has one error for the whole time. A save whose `onComplete` had the error may be
+  stored by a later try, and the game is not told again. With IndexedDB unavailable (private mode, storage off)
   writes complete with `unavailable` (*saves last until the page closes*) and stay readable for
   the session. The first write asks the browser to keep the site's data
   (`navigator.storage.persist()`); browsers may still evict a site nobody visits (Safari after 7

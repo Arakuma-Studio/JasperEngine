@@ -188,6 +188,8 @@ namespace jasperengine{
         std::vector<CanvasGroupEntry> canvasGroupScratch;
         std::vector<size_t> canvasGroupParents;
         std::vector<Entity> canvasGroupDirty;
+        // the elements in update()'s size order: its storage, kept from frame to frame
+        std::vector<Entity> layoutOrder;
         // elements whose effective interactable turned false: their widgets drop presses,
         // focus and gestures in the next update (never inside a draw or a raycast)
         std::vector<Entity> interactabilityLost;

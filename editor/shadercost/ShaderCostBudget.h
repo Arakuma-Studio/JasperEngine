@@ -36,6 +36,7 @@ namespace jasperengine::editor::shadercost {
         double cycles = 0.0;                    // per pixel it shades
         CostBasis basis = CostBasis::Longest;
         std::optional<double> share;            // of the frame's shading, 0 to 1
+        CostBound bound = CostBound::None;      // AtMost: a loop is counted at its maximum. The limit holds for that too
     };
 
     // One limit of one GPU, for one scene

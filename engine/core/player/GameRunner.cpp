@@ -503,6 +503,7 @@ void applySettings(const PlayerConfig& game) {
     if (!game.shaderGlobals.empty()) ShaderGlobals::declare(game.shaderGlobals);
     // before any material reads a fork's manifest (an older game.json: the project root)
     ShaderManifests::setForkAssetsDir(game.shaderForkAssetsDir);
+    ShaderManifests::setCookedVertexStages(game.engineVertexForks);
     // Project Settings > Debug, before the first scene (its scripts may read DebugOverlay)
 #if JASPERENGINE_DEVELOPMENT_BUILD || defined(DEBUG)
     Engine::setDevelopmentBuild(true);

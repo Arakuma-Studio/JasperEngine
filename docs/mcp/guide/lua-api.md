@@ -4177,7 +4177,8 @@ steps])` makes it a Palette Ramp of that system (a MinMaxGradient value has `set
 `ramp`, `rampSteps`, `rampReverse`, `rampBias`). rw `ps.simulationMode` (`ParticleSimulationMode.Simulated`
 / `Analytic`; a change restarts the system); `ps:getAnalyticParticle(slot, time)` is the CPU twin of an
 Analytic particle (`alive`, `index`, `age`, `life`, `position`, `velocity`, `rotation`, `size`,
-`color`, `rampStep`; nil for a Simulated system). An Analytic system raises no `onParticleDeath`,
+`color`, `rampStep`; nil for a Simulated system). After `ps:stop()`, `ps:play()` starts an Analytic
+system again once its last particle has died. It raises no `onParticleDeath`,
 `onCollision` or sub-emitter events (adding a listener warns `analytic_no_events`).
 
 ```lua

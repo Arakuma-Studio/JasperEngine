@@ -44,7 +44,8 @@ namespace {
 
 std::string ShaderCostCache::key(CostStage stage, const std::string& source, const std::string& gpu, const ToolInstall& install) {
     Sha256 hash;
-    // the format of the file first: a change of toJson reads no old one
+    // the format of the file first: a change of toJson reads no old one. A new member that toJson leaves out needs none
+    // (ShaderStageCost::loops, read from the build that asks)
     for (const std::string& part : {std::string("shadercost-1"), std::string(stageName(stage)), gpu, install.version, install.build}) {
         hash.update(part);
         hash.update("\n");
