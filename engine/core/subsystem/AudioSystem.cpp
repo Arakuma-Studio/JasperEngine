@@ -66,6 +66,7 @@ AudioFocus AudioSystem::focus = AudioFocus::Full;
 bool AudioSystem::platformPaused = false;
 bool AudioSystem::soundWanted = false;
 AudioOtherApps AudioSystem::askedFocus = AudioOtherApps::Mix;
+double AudioSystem::focusRetryAt = 0.0;
 double AudioSystem::outputOffset = 0.0;
 
 namespace {
@@ -1917,8 +1918,11 @@ void AudioSystem::updateOtherApps(bool again){
 void AudioSystem::setFocus(AudioFocus newFocus){
     if (newFocus == focus) return;
     focus = newFocus;
+    focusRetryAt = 0.0;
     Log::print("Audio: %s", focus == AudioFocus::Full ? "the sound is the game's again"
-                          : focus == AudioFocus::Lowered ? "lowered while another app speaks" : "silent while another app has the sound");
+                          : focus == AudioFocus::Lowered ? "lowered while another app speaks"
+                          : focus == AudioFocus::Lost ? "silent while another app has the sound"
+                          : "silent: the system refuses the sound (a call), and is asked again every few seconds");
     applyFocus();
 }
 
@@ -1927,11 +1931,19 @@ AudioFocus AudioSystem::getFocus(){
 }
 
 void AudioSystem::onWindowFocused(){
-    if (focus == AudioFocus::Lost) updateOtherApps(true);
+    if (focus == AudioFocus::Lost || focus == AudioFocus::Refused) updateOtherApps(true);
+}
+
+void AudioSystem::retryFocus(double now){
+    if (focus != AudioFocus::Refused) return;
+    if (focusRetryAt > 0.0 && now < focusRetryAt) return;
+    const bool due = focusRetryAt > 0.0;
+    focusRetryAt = now + FOCUS_RETRY;
+    if (due) updateOtherApps(true);
 }
 
 void AudioSystem::applyFocus(){
-    AudioMixer::setPlatformPaused(platformPaused || focus == AudioFocus::Lost);
+    AudioMixer::setPlatformPaused(platformPaused || focus == AudioFocus::Lost || focus == AudioFocus::Refused);
     applyVolume();
 }
 
@@ -1986,8 +1998,11 @@ void AudioSystem::updateOutputDevice(){
         if (!SoLoud::miniaudio_playback_stopped()) audio::activateOutputSession();
     }
 #endif
-    if (!testOutput && (!inited || getSoloud().getBackendId() != SoLoud::Soloud::MINIAUDIO)) return;
+    const bool watched = testOutput || (inited && getSoloud().getBackendId() == SoLoud::Soloud::MINIAUDIO);
+    if (!watched && focus != AudioFocus::Refused) return;
     const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    retryFocus(now);
+    if (!watched) return;
     switch (outputRecovery.update(now, testOutput ? *testOutput : miniaudioOutput)) {
         case audio::OutputRecovery::Result::Started:
             Log::print("Audio: the output the system had stopped plays again");

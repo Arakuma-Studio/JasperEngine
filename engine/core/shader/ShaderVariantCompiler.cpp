@@ -789,6 +789,7 @@ bool setupShaderArgs(shadercompiler::args_t& args, ShaderType shaderType, uint64
     }else if (shaderType == ShaderType::HTMLUI_PRIM){
         args.vert_file = "htmlui_prim.vert";
         args.frag_file = "htmlui_prim.frag";
+        if (properties & ShaderPool::getHtmlUIPrimProperties(true)) args.defines.push_back({"HTMLUI_PRIM_SIMPLE", "1"}); // 'Smp'
     }else if (shaderType == ShaderType::HTMLUI_POST){
         args.vert_file = "htmlui_post.vert";
         args.frag_file = "htmlui_post.frag";

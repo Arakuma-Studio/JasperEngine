@@ -27,7 +27,7 @@
 #include "component/AnimationPlayerComponent.h"
 #include "component/ModelComponent.h"
 #include "component/PoseAnimatorComponent.h"
-#include "component/Transform.h"
+#include "level/LevelQueries.h"
 #include "pool/AnimationClipPool.h"
 #include "pool/VertexAnimationPool.h"
 
@@ -719,8 +719,7 @@ bool VertexAnimationBakerWindow::openEntry(const VatBakeEntry& entry, bool bakeN
                         break;
                     }
                 }
-                const Transform* transform = scene->findComponent<Transform>(current);
-                current = transform ? transform->parent : NULL_ENTITY;
+                current = levels::parentOf(scene, current);
             }
             ok = setSourceEntity(entry.sceneId, animated != NULL_ENTITY ? animated : entry.entity, error);
             break;
@@ -865,8 +864,7 @@ int VertexAnimationBakerWindow::addSelectedSockets(std::string& error) {
                         break;
                     }
                 }
-                const Transform* transform = scene->findComponent<Transform>(current);
-                current = transform ? transform->parent : NULL_ENTITY;
+                current = levels::parentOf(scene, current);
             }
         }
         std::string path;

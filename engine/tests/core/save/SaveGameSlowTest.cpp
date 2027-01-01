@@ -9,6 +9,7 @@
 #include "io/AtomicFile.h"
 #include "jobs/JobSystem.h"
 #include "jobs/Primitives.h"
+#include "save/SaveFormat.h"
 #include "save/SaveGameStore.h"
 
 #include "LogCapture.h"
@@ -26,6 +27,9 @@
 #include <algorithm>
 #include <cerrno>
 #include <csignal>
+#include <fstream>
+#include <iterator>
+#include <sstream>
 #include <vector>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -108,6 +112,26 @@ namespace {
         return result;
     }
 
+    // Why the writer is not stopped at its cut, and the files it left
+    std::string endedEarly(int status, const fs::path& saves){
+        std::ostringstream text;
+        if (WIFEXITED(status)) text << "it exited with " << WEXITSTATUS(status) << " (its reason is on stderr)";
+        else if (WIFSIGNALED(status)) text << "signal " << WTERMSIG(status) << " ended it";
+        else text << "wait status " << status;
+        text << "; " << saves.string() << " holds:";
+        std::error_code ec;
+        for (const fs::directory_entry& entry : fs::directory_iterator(saves, ec)){
+            std::ifstream stream(entry.path(), std::ios::binary);
+            const std::string bytes{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+            savegame::SaveFile file;
+            savegame::SaveError error;
+            text << "\n  " << entry.path().filename().string() << ", " << bytes.size() << " bytes, "
+                 << (savegame::parseSaveFile(bytes, file, error) ? "whole" : error.message);
+        }
+        if (ec) text << " nothing readable (" << ec.message() << ")";
+        return text.str();
+    }
+
 }
 
 TEST(SaveGameKillSlow, KillDuringWritesLeavesAReadableSlot){
@@ -125,7 +149,7 @@ TEST(SaveGameKillSlow, KillDuringWritesLeavesAReadableSlot){
         ASSERT_GT(pid, 0);
         int status = 0;
         ASSERT_EQ(waitForSaveLoop(pid, status, WUNTRACED), pid);
-        ASSERT_TRUE(WIFSTOPPED(status)) << "the writer exited before reaching " << cut;
+        ASSERT_TRUE(WIFSTOPPED(status)) << "the writer ended before reaching " << cut << ": " << endedEarly(status, saves);
         EXPECT_EQ(WSTOPSIG(status), SIGSTOP);
         ASSERT_EQ(::kill(pid, SIGKILL), 0);
         ASSERT_EQ(waitForSaveLoop(pid, status, 0), pid);
