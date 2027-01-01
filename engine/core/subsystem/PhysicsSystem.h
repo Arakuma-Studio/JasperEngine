@@ -192,7 +192,7 @@ namespace jasperengine{
 		JoltContactListener* contactListener3D;
 
         // Process-wide singletons shared by every scene; not owned here.
-        JPH::TempAllocator* temp_allocator;
+        JPH::TempAllocator* temp_allocator = nullptr;   // from ensureWorld3D on
         JPH::JobSystem* job_system;
 
 		JPH::PhysicsSystem world3D;

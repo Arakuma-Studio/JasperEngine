@@ -806,7 +806,7 @@ bool editor::TerrainEditWindow::previewPaintByRules(Project* project, SceneProje
                                                      int newMapResolution, std::string& error){
     std::shared_ptr<TerrainOpsSnapshot> snapshot = snapshotTerrainMaps(project, sceneProject, entity);
     if (!snapshot || !snapshot->overlay){
-        error = "The terrain's maps could not be copied.";
+        error = "A Terrain World has no preview of its rules: Apply paints them, and Undo takes them back.";
         return false;
     }
     terraincore::OpOptions options;

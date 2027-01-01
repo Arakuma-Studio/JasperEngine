@@ -57,6 +57,7 @@ namespace jasperengine::editor::shadercost {
         std::string shareSaid;           // the share as a sentence says it (ShaderFrameCost.h, shareText)
         bool atMost = false;             // the cycles are a maximum
         bool shareAtMost = false;        // the share too
+        std::string hint;                // what an older copy of Lit lacks (ShaderCostFork.h, directionalVariantMissing)
         std::string bound;               // what the cycles do not say of its loops (ShaderCostFindings.h, boundText)
         std::string problem;             // why the cycles or the pixels are unknown
     };

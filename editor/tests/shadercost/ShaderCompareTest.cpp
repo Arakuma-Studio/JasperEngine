@@ -49,6 +49,14 @@ namespace {
         return out;
     }
 
+    // the same, and the cycles of the cheapest path
+    CompareCost paths(const std::string& gpu, double before, double after, double cheapestBefore, double cheapestAfter, CostStage stage = CostStage::Fragment) {
+        CompareCost out = cost(gpu, before, after, stage);
+        out.cheapestBefore = cheapestBefore;
+        out.cheapestAfter = cheapestAfter;
+        return out;
+    }
+
     CompareImage view(double largest, bool sixteenBits = false) {
         CompareImage image;
         image.view = sixteenBits ? "quad at 16 bits" : "sphere";
@@ -118,6 +126,7 @@ TEST(ShaderCompare, WhatIsNotKept) {
         std::function<void(ShaderCompareReport&)> change;
         CompareVerdict verdict;
         const char* code;
+        const char* text = "";
     };
     const Case cases[] = {
         {"not cheaper", [](ShaderCompareReport& r) { r.costs[0].after = 1.5; }, CompareVerdict::Revert, "not_cheaper"},
@@ -135,6 +144,23 @@ TEST(ShaderCompare, WhatIsNotKept) {
         {"unverified precision", [](ShaderCompareReport& r) { r.precision = ShaderPrecision::Unverified; }, CompareVerdict::Review, "precision_unverified"},
         {"no pictures", [](ShaderCompareReport& r) { r.images.clear(); }, CompareVerdict::Review, "not_looked_at"},
         {"another variant was drawn", [](ShaderCompareReport& r) { r.otherVariant = "without Fog"; }, CompareVerdict::Review, "other_variant"},
+        // what every pixel pays at least
+        {"a cheaper cheapest path", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 10); }, CompareVerdict::Keep, "cheapest_path_cheaper",
+         "Mali-G57: 18.00 to 10.00 cycles (-44%). The longest path: 442.00 before, 442.00 after."},
+        {"and a longest path within 1%", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 446, 18, 10); }, CompareVerdict::Keep, "cheapest_path_cheaper"},
+        {"and a dearer longest path", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 474, 18, 10); }, CompareVerdict::Review, "worse_on_main", "Mali-G57: 442.00 to 474.00 cycles."},
+        {"and it spills", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 10); r.costs[0].spillBefore = 0; r.costs[0].spillAfter = 16; r.costs[0].spillWorse = true; },
+         CompareVerdict::Review, "worse_on_main", "spills 16.00 bytes"},
+        {"and fewer threads", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 10); r.costs[0].occupancyBefore = 100; r.costs[0].occupancyAfter = 50; r.costs[0].occupancyWorse = true; },
+         CompareVerdict::Review, "worse_on_main", "runs 50.00% of its threads"},
+        {"and a dearer one on another GPU", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 10); r.costs[2] = paths("Mali-G710", 400, 400, 8, 9); }, CompareVerdict::Review,
+         "worse_elsewhere", "its cheapest path takes 9.00 cycles, 8.00 before"},
+        {"and another picture", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 10); r.images[1] = view(0.4); }, CompareVerdict::Revert, "looks_different"},
+        {"and nobody looked", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 10); r.images.clear(); }, CompareVerdict::Review, "not_looked_at"},
+        {"a cheapest path within 1%", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 17.9); }, CompareVerdict::Revert, "not_cheaper"},
+        {"a dearer cheapest path", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 442, 18, 20); }, CompareVerdict::Revert, "not_cheaper"},
+        {"a cheaper longest path, whatever the cheapest", [](ShaderCompareReport& r) { r.costs[0] = paths("Mali-G57", 442, 400, 18, 20); }, CompareVerdict::Keep, "cheaper"},
+        {"a cheaper cheapest path of a vertex", [](ShaderCompareReport& r) { r.costs[0].after = 1.5; r.costs[1] = paths("Mali-G57", 10, 10, 8, 4, CostStage::Vertex); }, CompareVerdict::Revert, "not_cheaper"},
     };
     for (const Case& test : cases) {
         ShaderCompareReport report = spriteFix();
@@ -142,7 +168,52 @@ TEST(ShaderCompare, WhatIsNotKept) {
         decide(report);
         EXPECT_EQ(report.verdict, test.verdict) << test.name << ": " << verdictText(report);
         EXPECT_TRUE(hasCode(report, test.code)) << test.name << ": " << verdictText(report);
+        EXPECT_NE(verdictText(report).find(test.text), std::string::npos) << test.name << ": " << verdictText(report);
     }
+}
+
+// What a scene draws is what is measured: the engine's defines are in no manifest, and a fork of Lit has none
+TEST(ShaderCompare, AForkKeepsTheDefinesItDrawsWith) {
+    ShaderManifests::setForkReader([](const std::string& path, std::string& content) {
+        content = path.find("glow") == std::string::npos ? "#version 450\nvoid main() {}\n"
+                                                         : "#version 450\n// @shader mesh\n// @state blend=additive\n// @feature RIM \"Rim\" default=on\nvoid main() {}\n";
+        return path == "shaders/lit.frag" || path == "shaders/glow.frag";
+    });
+    const auto variantOf = [](const std::string& name, ShaderType type = ShaderType::MESH) {
+        const ShaderKey key = comparedVariant(ShaderPool::getShaderKey(type, 5, ShaderPool::registerCustomShader(name)));
+        EXPECT_EQ(ShaderPool::getPropertiesFromKey(key), 5u) << name;
+        return ShaderPool::getCustomShaderName(ShaderPool::getCustomIdFromKey(key));
+    };
+    struct Variant {
+        const char* asked;
+        const char* measured;
+    };
+    const Variant variants[] = {
+        {"shaders/lit", "shaders/lit"},
+        {"shaders/lit#USE_LIT_QUALITY", "shaders/lit#USE_LIT_QUALITY"},
+        {"shaders/lit#FOG_SLICES,PBR_CLEARCOAT,USE_AREA_LIGHTS,USE_LIT_QUALITY", "shaders/lit#FOG_SLICES,PBR_CLEARCOAT,USE_AREA_LIGHTS,USE_LIT_QUALITY"},
+        // by name alone: as its manifest says
+        {"shaders/glow", "shaders/glow#BLEND_ADDITIVE,RIM"},
+        {"shaders/glow#FOG_SLICES", "shaders/glow#BLEND_ADDITIVE,FOG_SLICES,RIM"},
+        {"shaders/glow#BLEND_NONE", "shaders/glow#BLEND_NONE"},
+        {"library:unlit", "library:unlit"},
+    };
+    for (const Variant& variant : variants) EXPECT_EQ(variantOf(variant.asked), variant.measured);
+    EXPECT_EQ(variantOf("shaders/glow", ShaderType::UI), "shaders/glow") << "no mesh shader";
+
+    // two that differ in nothing else have two names in the answer
+    ShaderCompareRequest request;
+    for (const char* name : {"shaders/lit#USE_LIT_QUALITY", "shaders/lit#PBR_CLEARCOAT,USE_LIT_QUALITY"})
+        request.shaders.push_back(ShaderPool::getShaderKey(ShaderType::MESH, 0, ShaderPool::registerCustomShader(name)));
+    request.compareTo = "s000000000000";
+    request.view = CompareView::None;
+    const std::shared_ptr<ShaderComparison> comparison = ShaderComparison::start(nullptr, request);
+    const std::vector<std::string> names = comparison->report().variants;
+    comparison->cancel();
+    ASSERT_EQ(names.size(), 2u);
+    EXPECT_NE(names[0].find("#USE_LIT_QUALITY"), std::string::npos) << names[0];
+    EXPECT_NE(names[1].find("#PBR_CLEARCOAT,USE_LIT_QUALITY"), std::string::npos) << names[1];
+    ShaderManifests::setForkReader(nullptr);
 }
 
 // Loops counted at another maximum: the cycles alone are never a gain, and never a keep
@@ -233,6 +304,12 @@ TEST(ShaderCompare, CostsCompareOnOneBasisAndUnknownIsNotZero) {
     EXPECT_FALSE(compareCost("", CostStage::Fragment, 0, &before, &close).worse()) << "within 1%";
     EXPECT_TRUE(compareCost("", CostStage::Fragment, 0, &before, &over).costWorse);
     EXPECT_FALSE(compareCost("", CostStage::Fragment, 0, &before, nullptr).after.has_value());
+
+    ShaderStageCost dear = stageCost(442.0, 500.0, 0.0, 100.0), cheap = dear;
+    dear.programs[0].units[0].shortest = 18.0;
+    EXPECT_FALSE(cheapestBetter(compareCost("", CostStage::Fragment, 0, &dear, &cheap))) << "unknown is no gain";
+    cheap.programs[0].units[0].shortest = 10.0;
+    EXPECT_TRUE(cheapestBetter(compareCost("", CostStage::Fragment, 0, &dear, &cheap)));
 }
 
 TEST(ShaderCompare, IdenticalAllowsOneStepAndTheNoise) {

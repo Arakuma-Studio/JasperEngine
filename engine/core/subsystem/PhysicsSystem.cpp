@@ -442,7 +442,6 @@ PhysicsSystem::PhysicsSystem(Scene* scene): SubSystem(scene){
     pairFilter3D->AddRef();
 
     // Shared across all scenes (created once); physics updates are sequential on the main thread.
-    temp_allocator = &JoltShapeBuilder::sharedPhysicsTempAllocator();
     job_system = &JoltShapeBuilder::sharedPhysicsJobSystem();
 
     contactRecorder3D = new ContactRecorder3D();
@@ -465,6 +464,8 @@ void PhysicsSystem::ensureWorld3D(){
         return;
     }
     world3DReady = true;
+    // shared as job_system is; 10 MB, so a process without 3D physics never makes it
+    temp_allocator = &JoltShapeBuilder::sharedPhysicsTempAllocator();
     const unsigned int cNumBodyMutexes = 0;
     world3D.Init(maxBodies3D, cNumBodyMutexes, maxBodyPairs3D, maxContactConstraints3D, *broad_phase_layer_interface, *object_vs_broadphase_layer_filter, *object_vs_object_layer_filter);
     world3D.SetGravity(JPH::Vec3(this->gravity3D.x, this->gravity3D.y, this->gravity3D.z));
@@ -565,7 +566,7 @@ PhysicsSystem::~PhysicsSystem(){
     delete contactRecorder3D;
     delete rawContacts3D;
 
-    // temp_allocator and job_system are process-shared singletons (see constructor); not owned here.
+    // temp_allocator and job_system are process-shared singletons (see constructor and ensureWorld3D); not owned here.
     delete broad_phase_layer_interface;
     delete object_vs_broadphase_layer_filter;
     delete object_vs_object_layer_filter;
