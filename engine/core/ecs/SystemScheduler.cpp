@@ -406,8 +406,9 @@ void SystemScheduler::runPhase(Scene& scene, SystemPhase phase, double dt){
 
     const auto& waves = getWaves(phase);
     ChangeClock& clock = scene.getChangeClock();
-    std::vector<ScheduledSystem*> running;
-    std::vector<double> runDt;
+    // taken for this run: a phase a system runs meanwhile gets lists of its own
+    std::vector<ScheduledSystem*> running = std::move(runningStorage);
+    std::vector<double> runDt = std::move(runDtStorage);
 
     for (uint32_t waveIndex = 0; waveIndex < (uint32_t)waves.size(); waveIndex++){
         running.clear();
@@ -476,6 +477,9 @@ void SystemScheduler::runPhase(Scene& scene, SystemPhase phase, double dt){
             }
         }
     }
+
+    runningStorage = std::move(running);
+    runDtStorage = std::move(runDt);
 
     if (phase == SystemPhase::Draw){
         lastTrace.swap(currentTrace);
