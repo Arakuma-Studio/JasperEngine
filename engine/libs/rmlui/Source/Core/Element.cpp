@@ -1591,8 +1591,13 @@ void Element::SendScrollEvent()
 	scroll_event_due = true;
 	if (sending_scroll_event)
 		return;
-	const ObserverPtr<Element> self = GetObserverPtr();
 	Context* const context = GetContext();
+	if (context && context->scroll_event_holds > 0)
+	{
+		context->SendScrollEventNextUpdate(this);
+		return;
+	}
+	const ObserverPtr<Element> self = GetObserverPtr();
 	sending_scroll_event = true;
 	for (int i = 0; scroll_event_due && i < MaxEvents; i++)
 	{
@@ -1951,7 +1956,11 @@ void Element::ScrollIntoView(const ScrollIntoViewOptions options)
 				scrollable_box_y ? GetScrollOffsetDelta(options.vertical, delta_scroll_offset_start.y, delta_scroll_offset_end.y) : 0.f,
 			};
 
+			// (a listener of the scroll event may destroy the two, or take them out of the document)
+			const ObserverPtr<Element> self = GetObserverPtr(), scrolled = scroll_parent->GetObserverPtr();
 			scroll_parent->ScrollTo(old_scroll_offset + scroll_delta, scroll_behavior);
+			if (!self || !scrolled || !scroll_parent->Contains(this))
+				return;
 
 			// Currently, only a single scrollable parent can be smooth scrolled at a time, so any other parents must be instant scrolled.
 			scroll_behavior = ScrollBehavior::Instant;

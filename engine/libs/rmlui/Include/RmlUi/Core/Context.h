@@ -496,6 +496,16 @@ private:
 	Vector<ObserverPtr<Element>> scroll_events_due;
 	void SendScrollEventNextUpdate(Element* element);
 	void SendDueScrollEvents();
+	// While one is alive the context updates, lays out or draws its elements: what scrolls itself there gets its event in the next
+	// update, as a listener may destroy any element, also the ones this is in the middle of.
+	struct ScrollEventHold {
+		explicit ScrollEventHold(Context* context);
+		~ScrollEventHold();
+		ScrollEventHold(const ScrollEventHold&) = delete;
+		ScrollEventHold& operator=(const ScrollEventHold&) = delete;
+		Context* const context;
+	};
+	int scroll_event_holds = 0;
 
 	// Enables cursor handling.
 	bool enable_cursor;
@@ -616,6 +626,7 @@ private:
 	void PositionPointerDragClones();
 
 	friend class Rml::Element;
+	friend class Rml::ElementDocument;
 };
 
 } // namespace Rml

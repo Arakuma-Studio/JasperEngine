@@ -200,8 +200,7 @@ void WidgetDropDown::OnRender()
 			ElementUtilities::FormatElement(selection_element, parent_element->GetBox().GetSize(BoxArea::Border));
 
 			// Set the scroll offset back, since it may have been clamped during the first element formatting.
-			selection_element->SetScrollLeft(initial_scroll_offset.x);
-			selection_element->SetScrollTop(initial_scroll_offset.y);
+			selection_element->SetScrollOffset(initial_scroll_offset);
 
 			selection_element->SetOffset(Vector2f(offset_x, offset_y), parent_element);
 		}

@@ -16,6 +16,8 @@
 #include "object/ui/UIDataTransfer.h"
 #include "HtmlUIClock.h"
 
+#include "../../../libs/rmlui/Source/Core/ElementReleaseDeferral.h"
+
 #include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -760,6 +762,9 @@ void DragDropSession::update(Rml::Context* context){
         return;
     }
 
+    // the events below (dragenter, dragleave, dragover, scroll) may destroy the elements this goes on with
+    const Rml::ElementReleaseDeferral deferral(context);
+
     const double now = HtmlUIClock::now();
     const float dt = (float)std::clamp(now - session->lastTime, 0.0, 0.1);
     session->lastTime = now;
@@ -774,11 +779,8 @@ void DragDropSession::update(Rml::Context* context){
     Rml::Vector2f velocity(0.0f, 0.0f);
     if (Rml::Element* scroller = scrollerAt(session->hovered.get(), session->pointer, velocity)){
         if (dt > 0.0f){
-            if (velocity.y != 0.0f)
-                scroller->SetScrollTop(scroller->GetScrollTop() + velocity.y * dt);
-            if (velocity.x != 0.0f)
-                scroller->SetScrollLeft(scroller->GetScrollLeft() + velocity.x * dt);
             session->moved = true;
+            scroller->SetScrollOffset(Rml::Vector2f(scroller->GetScrollLeft(), scroller->GetScrollTop()) + velocity * dt);
         }
     }
 }
