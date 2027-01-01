@@ -9,6 +9,7 @@
 #include "Project.h"
 #include "asset/AssetFileWrite.h"
 #include "command/UndoOrigin.h"
+#include "export/ExportFiles.h"
 #include "io/AtomicFile.h"
 #include "reload/HotReloadService.h"
 #include "util/FileUtils.h"
@@ -66,7 +67,7 @@ editor::RevertBackup::RevertBackup(const Project& project, fs::path root, std::v
 }
 
 fs::path editor::RevertBackup::copyPath(bool after, size_t index) const {
-    return dir / (after ? "after" : "before") / FileUtils::pathFromUtf8(files[index].key);
+    return exportfiles::longPath(dir / (after ? "after" : "before") / FileUtils::pathFromUtf8(files[index].key));
 }
 
 bool editor::RevertBackup::copy(bool after, std::string& error) {
@@ -115,7 +116,7 @@ std::vector<size_t> editor::RevertBackup::put(bool after, std::vector<fs::path>&
             fs::remove(file.path, ec);
             if (ec) error = ec.message();
         } else if (!readBytes(copyPath(after, i), bytes)) {
-            error = "its copy " + FileUtils::pathToUtf8(copyPath(after, i)) + " could not be read";
+            error = "its copy in " + FileUtils::pathToUtf8(dir) + " could not be read";
         } else {
             // S03: the copy replaces the file atomically (a crash leaves either version)
             const io::WriteResult written = io::writeFileAtomic(file.path, bytes);
@@ -136,27 +137,29 @@ std::vector<size_t> editor::RevertBackup::put(bool after, std::vector<fs::path>&
 
 void editor::RevertBackup::settle(bool value) {
     settled = value;
+    const fs::path mark = exportfiles::longPath(dir / SETTLED);
     std::error_code ec;
     // (a mark that cannot be written only keeps the folder)
-    if (settled) io::writeFileAtomic(dir / SETTLED, "", {.durability = io::Durability::Cache});
-    else fs::remove(dir / SETTLED, ec);
+    if (settled) io::writeFileAtomic(mark, "", {.durability = io::Durability::Cache});
+    else fs::remove(mark, ec);
 }
 
 void editor::RevertBackup::remove() {
     std::error_code ec;
-    if (!dir.empty()) fs::remove_all(dir, ec);
+    if (!dir.empty()) fs::remove_all(exportfiles::longPath(dir), ec);
 }
 
 void editor::RevertBackup::removeSettled(const fs::path& backupsDir) {
+    const fs::path root = exportfiles::longPath(backupsDir);
     std::error_code ec;
     std::vector<fs::path> settled;
-    for (fs::directory_iterator it(backupsDir, ec), end; !ec && it != end; it.increment(ec)) {
+    for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
         std::error_code unmarked;
         if (fs::exists(it->path() / SETTLED, unmarked)) settled.push_back(it->path());
     }
     for (const fs::path& dir : settled) fs::remove_all(dir, ec);
     // (only when it is empty)
-    fs::remove(backupsDir, ec);
+    fs::remove(root, ec);
 }
 
 std::string editor::RevertBackup::names(const std::vector<size_t>& which) const {

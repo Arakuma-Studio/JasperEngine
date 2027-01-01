@@ -12,6 +12,7 @@
 #include "command/CommandHistory.h"
 #include "command/type/EntityNameCmd.h"
 #include "command/type/RevertFilesCmd.h"
+#include "export/ExportFiles.h"
 #include "io/AtomicFile.h"
 #include "vcs/VcsEditorOps.h"
 #include "util/AssetDatabase.h"
@@ -321,6 +322,32 @@ TEST_F(RevertFilesTest, RedoThenUndoTriesAFailedUndoAgain) {
     history->freeRedo();
     CommandHistory::flushReleased();
     EXPECT_TRUE(copiesOf(edit(first)).empty()) << "verified back: the copies go with the step";
+}
+
+// Its copy's path is longer than Windows' MAX_PATH where the file's own is not (only there can this fail)
+TEST_F(RevertFilesTest, AFileDeepInTheProjectHasItsCopies) {
+    std::string deep = "assets/";
+    while ((dir / deep).native().size() < 190) deep += "a-deep-folder/";
+    deep += "a.txt";
+    writeFile(dir / deep, "HEAD of it");
+    box.gitOk(dir, {"add", "-A"});
+    box.gitOk(dir, {"commit", "-q", "-m", "a deep file"});
+    writeFile(dir / deep, edit(deep));
+    ASSERT_TRUE(refreshed(project->getVcs()));
+    const VcsResult result = revert({deep});
+    ASSERT_TRUE(result.ok) << result.message;
+    CommandHistory* history = project->getProjectCommandHistory();
+    const fs::path backup = dynamic_cast<const RevertFilesCmd*>(history->top()->cmd.get())->getBackupDir();
+    EXPECT_GE((backup / "before" / deep).native().size(), 260u);
+    EXPECT_EQ(readFile(exportfiles::longPath(backup / "before" / deep)), edit(deep));
+    EXPECT_TRUE(history->top()->cmd->stepFiles(true).empty());
+    ASSERT_TRUE(history->undo()) << history->lastRefusal();
+    EXPECT_EQ(readFile(dir / deep), edit(deep));
+    ASSERT_TRUE(history->redo()) << history->lastRefusal();
+    EXPECT_EQ(readFile(dir / deep), "HEAD of it");
+    history->clear();
+    CommandHistory::flushReleased();
+    EXPECT_FALSE(fs::exists(exportfiles::longPath(backup)));
 }
 
 TEST_F(RevertFilesTest, ARedoThatFailsIsNotTaken) {

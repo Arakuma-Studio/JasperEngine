@@ -53,6 +53,7 @@ namespace jasperengine::editor {
 
         const std::vector<File>& getFiles() const { return files; }
         const std::filesystem::path& getDir() const { return dir; }
+        // For the disk, not for a message: below the backup's folder a path can pass Windows' MAX_PATH
         std::filesystem::path copyPath(bool after, size_t index) const;
 
         // A project close: the settled folders go, the others stay
