@@ -107,6 +107,7 @@ namespace jasperengine::player {
         float loadingDelay = 0.0f;
         float loadingTimeout = 5.0f;
         bool asyncLoading = false;
+        bool shaderLoadingBar = true;      // written only when off
 
         ThreadingSettings threading;
         uint32_t particleWorldBudget = 0;   // 0: the platform's default

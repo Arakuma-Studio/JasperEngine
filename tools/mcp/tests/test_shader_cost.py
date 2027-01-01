@@ -154,11 +154,30 @@ async def test_by_entity_and_scene(ed: Editor):
     await ed.check_error("analyze_shader", {"scene": scene, "entity": crate, "submesh": 4}, contains="submeshes 0..0")
     await ed.check_error("analyze_shader", {"scene": scene, "shader": "mesh:Ult"}, contains="shader, or entity, or scene")
 
+    # side by side, and one more behind a wall: its shader is drawn, and none of its pixels are left
+    for name, text in (("shaders/Hidden.vert", VERT), ("shaders/Hidden.frag", FRAG)):
+        await ed.call("write_file", path=name, content=text, timeout=300)
+    for entity, x in ((crate, -1.5), (box, 0.0), (rock, 1.5)):
+        await ed.call("set_properties", scene=scene, entity=entity, values={"transform": {"position": [x, 0, 0]}})
+    wall = (await ed.call("create_entity", scene=scene, type="cube", name="Wall", position=[0, 0, -3], scale=[30, 30, 1], select=False))["entity_id"]
+    await ed.call("create_entity", scene=scene, type="cube", name="Hidden", position=[0, 0, -8], select=False,
+                  values={"mesh": {"customShader": "shaders/Hidden"}})
+    await ed.call("create_entity", scene=scene, type="camera", name="Eye", position=[0, 0, 6], select=False, values={"camera": {"target": [0, 0, 0]}})
+    await ed.call("set_main_camera", scene=scene, entity="Eye")
+
     whole = await ed.call("analyze_shader", scene=scene)
-    cycles = [shader["cycles"] for shader in whole["shaders"]]
-    ed.check_eq(cycles, sorted(cycles, reverse=True), "most expensive first")
+    ed.check("frame_error" not in whole and whole["frame"]["cycles_per_screen_pixel"] > 0, f"the frame was counted: {whole.get('frame')} {whole.get('frame_error')}")
+    shares = [shader["frame_share_percent"] for shader in whole["shaders"]]
+    ed.check_eq(shares, sorted(shares, reverse=True), "the most work in the frame first")
+    ed.check(abs(sum(shares) - 100.0) <= 0.1 * len(shares), f"the shares are of the whole frame: {shares}")
+    pixels = whole["frame"]["pixels"]
+    work = sum(shader["cycles"] * shader["screen_percent"] / 100.0 * pixels for shader in whole["shaders"])
+    ed.check(abs(work / pixels / whole["frame"]["cycles_per_screen_pixel"] - 1.0) < 0.02, f"cycles by pixels: {work / pixels} {whole['frame']}")
+    screen = {shader["shader"]: shader["screen_percent"] for shader in whole["shaders"]}
+    ed.check(0 < screen["shaders/Flat"] < 30, f"one cube's part of the screen: {screen}")
+    ed.check_eq(screen["shaders/Hidden"], 0, "what the wall hides shades nothing")
     users = {shader["variant"]: [user["id"] for user in shader.get("used_by", [])] for shader in whole["shaders"]}
-    ed.check(sorted([crate, box]) in [sorted(ids) for ids in users.values()], f"one row for both Lit cubes: {users}")
+    ed.check(sorted([crate, box, wall]) in [sorted(ids) for ids in users.values()], f"one row for the three Lit cubes: {users}")
     ed.check_eq(sum(shader["shader"] == "shaders/Flat" for shader in whole["shaders"]), 1, "the fork is in it")
     first = await ed.call("analyze_shader", scene=scene, limit=1)
     ed.check_eq((len(first["shaders"]), first["total"], first["shaders"][0]["variant"]), (1, whole["total"], whole["shaders"][0]["variant"]), "limit")

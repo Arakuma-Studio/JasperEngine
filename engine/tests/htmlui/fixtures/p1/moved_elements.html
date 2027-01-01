@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>moved elements</title>
+    <link rel="stylesheet" href="../common/base.css">
+    <style>
+        /* what each kind of element keeps of its context's render manager (fork patch FX-MOVED): drawn in one document,
+           then moved to another one's #stage */
+        body { margin: 0; font-size: 16px; color: #202020; background: #ffffff; }
+        #stage { position: absolute; left: 0; top: 0; width: 640px; height: 360px; }
+        #content > * { position: absolute; }
+        .box { width: 90px; height: 50px; }
+        #plain { left: 10px; top: 10px; border: 3px dashed #c02020; border-radius: 12px; background: #80c0ff; outline: 2px solid #20a020; }
+        #layers { left: 120px; top: 10px; background: linear-gradient(90deg, #ff0000, #0000ff), #ffffff; box-shadow: 0 0 8px 4px #808080; }
+        #image { left: 230px; top: 10px; background: url(../common/checker.png); }
+        #filter { left: 340px; top: 10px; background: #20a0a0; filter: blur(3px); }
+        #group { left: 450px; top: 10px; opacity: 0.5; background: #a020a0; }
+        #group div { width: 40px; height: 70px; background: #20a020; }
+        #mask { left: 540px; top: 10px; background: #c06000; mask-image: linear-gradient(#000000, transparent); }
+        #clip { left: 10px; top: 90px; overflow: hidden; border-radius: 25px; }
+        #clip div { width: 200px; height: 200px; background: #4040c0; transform: rotate(20deg); }
+        #text { left: 120px; top: 90px; text-decoration: underline; text-shadow: 2px 2px 3px #c02020; }
+        #clamp { left: 230px; top: 90px; width: 90px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+        #list { left: 340px; top: 90px; margin: 0; padding-left: 24px; }
+        #png { left: 10px; top: 170px; width: 60px; height: 60px; border-radius: 10px; }
+        #svg { left: 90px; top: 170px; width: 60px; height: 60px; }
+        #inline { left: 170px; top: 170px; }
+        #lottie { left: 250px; top: 170px; width: 60px; height: 60px; }
+        #video { left: 330px; top: 170px; width: 100px; height: 60px; }
+        #field { left: 10px; top: 260px; width: 120px; }
+        #area { left: 150px; top: 260px; width: 120px; height: 60px; }
+        #check { left: 290px; top: 260px; }
+        #radio { left: 320px; top: 260px; }
+        #submit { left: 350px; top: 260px; width: 40px; height: 40px; }
+        #progress { left: 410px; top: 260px; width: 120px; height: 16px; }
+    </style>
+</head>
+<body>
+    <div id="stage">
+        <div id="content">
+            <div id="plain" class="box"></div>
+            <div id="layers" class="box"></div>
+            <div id="image" class="box"></div>
+            <div id="filter" class="box"></div>
+            <div id="group" class="box"><div></div></div>
+            <div id="mask" class="box"></div>
+            <div id="clip" class="box"><div></div></div>
+            <div id="text">shadow</div>
+            <div id="clamp">a text of more than two lines of this width, cut after them</div>
+            <ul id="list"><li>one</li><li style="list-style-type: decimal">two</li></ul>
+            <img id="png" src="../common/checker.png">
+            <img id="svg" src="../common/icon.svg">
+            <svg id="inline" width="60" height="60" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="#20a020"/></svg>
+            <lottie id="lottie" src="lottie/shapes.json"></lottie>
+            <video id="video" poster="../video/poster.png" preload="none"></video>
+            <input id="field" type="text" value="a field">
+            <textarea id="area">two
+lines</textarea>
+            <input id="check" type="checkbox" checked>
+            <input id="radio" type="radio" checked>
+            <input id="submit" type="image" src="../common/checker.png">
+            <progress id="progress" value="0.4"></progress>
+        </div>
+    </div>
+</body>
+</html>

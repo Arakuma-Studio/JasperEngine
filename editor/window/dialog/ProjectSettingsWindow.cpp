@@ -623,7 +623,6 @@ static void drawSizeBudgetRows(Project* project) {
                                       removed >= 0 ? "Remove Size Budget" : "Edit Size Budgets");
 }
 
-// Quality > Shader Cost > Target GPUs (S108 R16): every edit is one step of the project history and stores the whole list
 // the GPU of the last phone a game ran on, from devices.yaml: looked at once a second while the row shows
 static const platform::DeviceRecords::LastGpu& lastPhoneGpu(Project* project) {
     static platform::DeviceRecords::LastGpu gpu;
@@ -642,6 +641,7 @@ static const platform::DeviceRecords::LastGpu& lastPhoneGpu(Project* project) {
     return gpu;
 }
 
+// Quality > Shader Cost > Target GPUs (S108 R16): every edit is one step of the project history and stores the whole list
 static void drawShaderCostGpus(Project* project) {
     namespace sc = shadercost;
     static ImGuiTextFilter filter;
@@ -2031,6 +2031,14 @@ void ProjectSettingsWindow::drawPlayerSettings() {
                 }
                 ImGui::Checkbox("##AsyncLoading", &loading.asyncLoading);
                 endSettingsRow("Exported games load resources on worker threads. The editor always does.");
+            }
+
+            if (settingsui::beginRow("player.shader_loading_bar")) {
+                if (projectBeginSettingsRow("Shader Loading Bar", loading.shaderBar != defaults.shaderBar)) {
+                    loading.shaderBar = defaults.shaderBar;
+                }
+                ImGui::Checkbox("##ShaderLoadingBar", &loading.shaderBar);
+                endSettingsRow("Windows games: a plain progress bar when a scene load has compiled shaders for 2 seconds (the first start). Never over a loading scene.");
             }
 
             ImGui::EndTable();

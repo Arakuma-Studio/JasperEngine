@@ -88,6 +88,7 @@
 #include "pose/PoseAnimationDocument.h"
 #include "pose/PoseRigProvider.h"
 #include "pose/PoseSheetRenderer.h"
+#include "picking/PickCache.h"
 #include "picking/ScenePicker.h"
 #include "sceneview/SceneViewController.h"
 #include "sceneview/SceneViewVisibility.h"
@@ -249,6 +250,7 @@
 #include "io/UserSettings.h"
 #include "io/UserSettingsStore.h"
 #include "players/ModuleUsage.h"
+#include "pool/MeshLodPool.h"
 #include "pool/ShaderPool.h"
 #include "shader/ShaderBuilder.h"
 #include "shader/ShaderVariantCollector.h"
@@ -4640,6 +4642,8 @@ void editor::Project::resetPlayAudio(bool starting) const{
     AudioSystem::setGlobalVolume(1.0f);
     // and AudioSystem.outputOffset, a player's calibration
     AudioSystem::setOutputOffset(0.0);
+    // and AudioSystem.otherApps, back to Project Settings > Audio
+    AudioSystem::setOtherApps(::jasperengine::audio::otherAppsFromName(impl->audioSettings.otherApps));
     AudioMixer::setMasterPaused(false);
     AudioMixer::resetRuntime(starting);
     if (starting) AudioMixer::loadRemembered();
@@ -6346,6 +6350,8 @@ bool editor::Project::loadScene(fs::path filepath, bool opened, bool isNewScene,
             });
         }
 
+        if (loadSceneData) impl->notices.raise(*this, "character-interpolation-none");
+
         // The path answers again, so it is no longer one the project only knows by
         // name. Reordering invalidates targetScene, which must not be used after.
         const fs::path loadedPath = targetScene->filepath;
@@ -6696,7 +6702,9 @@ void editor::Project::closeScene(uint32_t sceneId, bool systemClose) {
             saveWorkspaceFile();
         }
     }
-    // the closed scene's memory goes back to the system
+    // the closed scene's memory goes back to the system, its picking trees and mesh levels too
+    PickCache::get().clearUnused();
+    MeshLodPool::clearUnused();
     memory::requestHeapTrim();
 }
 
@@ -9627,6 +9635,7 @@ bool editor::Project::loadProject(const std::filesystem::path requestedPath, boo
         impl->projectLoadReport = std::move(projectReport);
         logLoadReport(impl->projectLoadReport);
         impl->notices.load(*this, projectDocument.migration.versionRead, projectNode);
+        impl->notices.raise(*this, "character-interpolation-none");
         setUnresolvedSceneStates(workspace.statesForUnresolvedScenes(this));
 
         // unlike the other settings it applies while editing too, textures are shared with Play

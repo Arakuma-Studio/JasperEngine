@@ -53,6 +53,7 @@ namespace jasperengine::editor {
         ToggleAssetReferences,
         ToggleJobsMemory,
         ToggleMeshAudit,
+        ToggleShaderCost,
         ToggleBuildReport,
         ToggleCrashReports,
         ToggleAnimationStatistics,

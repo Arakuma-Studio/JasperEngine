@@ -749,6 +749,33 @@ async def test_measure(ed: Editor):
     ed.check_eq((await ed.call("measure_scene_view", scene=sid, action="list"))["measures"], [])
 
 
+# -- the picking trees' memory ------------------------------------------------------
+
+
+async def test_deleted_mesh_gives_its_tree_back(ed: Editor):
+    sid = await new_scene(ed, "Trees")
+    ball = await cube(ed, sid, "Ball", (0, 0, 0), (1.5, 1.5, 1.5), kind="torus")
+    await look(ed, sid, (0, 4, 0.1), (0, 0, 0))
+
+    async def unused() -> int:
+        return (await scene_view_state(ed, sid))["bvh_cache"]["unused"]
+
+    async def ball_hit() -> bool:
+        got = await ed.call("raycast_meshes", scene=sid, origin=[torus_radius, 5, 0], direction=[0, -1, 0])
+        return [h["entity"] for h in got["hits"]] == [ball]
+
+    torus_radius = 1.5
+    ed.check(await ball_hit(), "the ring is hit")
+    start = await unused()
+    # nothing picks between the deletion and the reading: the tree loses its user by itself
+    await ed.call("delete_entities", scene=sid, entities=[ball])
+    ed.check_eq(await unused(), start + 1, "trees without a user after the deletion")
+    ed.check(not await ball_hit(), "a deleted mesh is not hit")
+    await ed.call("undo", scene=sid)
+    ed.check(await ball_hit(), "the mesh the undo brought back is hit by its triangles")
+    ed.check_eq(await unused(), start, "its tree has its user again")
+
+
 # -- resource ---------------------------------------------------------------------
 
 
@@ -759,7 +786,7 @@ async def test_scene_view_resource(ed: Editor):
     data = await scene_view_state(ed, sid)
     for key in ("camera", "layout", "bookmarks", "measures", "filters", "bvh_cache"):
         ed.check(key in data, f"jasper://scene-view has {key}")
-    for key in ("built", "pending", "bytes", "build_ms_total"):
+    for key in ("built", "pending", "unused", "bytes", "build_ms_total"):
         ed.check(key in data["bvh_cache"], f"bvh_cache.{key}")
 
 

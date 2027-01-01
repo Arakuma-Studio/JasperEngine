@@ -95,6 +95,7 @@ Run the generator and commit its output:
 | `engine/platform/common/GamepadMappings.h` | `generate_gamepad_mappings.py <gamecontrollerdb.txt> engine/platform/common/GamepadMappings.h` |
 | `editor/resources/templates/` | `uv run --no-project --with-requirements tools/mcp/requirements.txt python tools/templates/make_project_templates.py` |
 | `tools/test-projects/upgrade-from-main/` | `tools/ci/upgrade_from_main/generate.sh --ref <ref>` |
+| `docs/perf/shader-cost.md`, from `## Measured` down | `uv run --no-project --with-requirements tools/mcp/requirements.txt python tools/perf/shader_cost.py`, with Mali Offline Compiler installed (`jasperengine-editor shader-cost setup`) |
 | `docs/shaders/library.md` | `jasperengine-editor shaders --library all --doc docs/shaders/library.md` |
 | `engine/core/serialization/RuntimeFields.gen.inc` | `jasperengine-editor reflect --emit-runtime-fields engine/core/serialization/RuntimeFields.gen.inc` |
 | `editor/procmat/nodes/` | `python3 -I tools/procmat/import_mm_nodes.py --source <clone of Material Maker at its recorded commit>` |
