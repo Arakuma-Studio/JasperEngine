@@ -157,9 +157,8 @@ bool editor::ensureTerrainWorldMap(terraincore::TerrainMapStore& store, MapId ma
 
 terraincore::TerrainOpResult editor::previewTerrainOps(Project* project, SceneProject* scene, Entity entity, const std::vector<terraincore::Op>& ops,
                                                    const terraincore::OpOptions& options) {
-    // a World that is not running has no tiles to edit, and the images in its component are not its maps
     terraincore::TerrainOpResult refused;
-    if (scene->scene->findComponent<TerrainWorldComponent>(entity) && !terrainWorldRuntimeOf(scene->scene, entity, refused.error)) return refused;
+    if (!terrainMapsAreLive(scene->scene, entity, refused.error)) return refused;
     EditorTerrainStore store(project, scene->id, scene->scene, entity, scene->scene->getComponent<TerrainComponent>(entity));
     terraincore::OpOptions dry = options;
     dry.dryRun = true;

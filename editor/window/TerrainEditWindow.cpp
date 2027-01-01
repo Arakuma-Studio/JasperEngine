@@ -1017,8 +1017,6 @@ bool editor::TerrainEditWindow::findTerrainHit(Scene* scene, const Ray& ray, Ent
     return true;
 }
 
-// T1 R38: stamping on the main thread per event, so a large brush keeps the editor responsive
-static constexpr double STROKE_FRAME_BUDGET_SECONDS = 0.006;
 // Longest interval a single event may deposit, so hitches don't cause spikes.
 static constexpr float BRUSH_MAX_STAMP_SECONDS = 0.05f;
 // T1 R39: a test-only log of mouse strokes as the edit_terrain calls that replay them
@@ -1470,7 +1468,7 @@ bool editor::TerrainEditWindow::paintMapStroke(SceneProject* sceneProject, const
     if (terrainStrokeLogPath()){
         stroke.logSamples.push_back(terraincore::StrokeSample{time, localPoint.x, localPoint.z, pressure});
     }
-    stroke.session->run(STROKE_FRAME_BUDGET_SECONDS);
+    stroke.session->run(strokeFrameBudget);
     return showMapStroke(sceneProject);
 }
 
@@ -2469,8 +2467,8 @@ void editor::TerrainEditWindow::show(){
     if (stroke.active && stroke.session && stroke.session->hasQueued()){
         if (SceneProject* sceneProject = project->getScene(stroke.sceneId)){
             if (strokeTerrainIsThere(sceneProject)){
-                stroke.session->run(STROKE_FRAME_BUDGET_SECONDS);
-                stroke.session->flush();
+                stroke.session->run(strokeFrameBudget);
+                showMapStroke(sceneProject);
             }
         }
     }

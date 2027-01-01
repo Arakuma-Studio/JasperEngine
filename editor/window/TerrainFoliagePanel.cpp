@@ -4,6 +4,7 @@
 #include "window/TerrainFoliagePanel.h"
 
 #include "Backend.h"
+#include "Out.h"
 #include "component/MeshComponent.h"
 #include "App.h"
 #include "Project.h"
@@ -14,6 +15,7 @@
 #include "component/InstancedMeshComponent.h"
 #include "component/ModelComponent.h"
 #include "component/TerrainComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "foliage/FoliageOpRunner.h"
 #include "terrain/TerrainOverlay.h"
 #include "foliage/TreeDataFile.h"
@@ -216,7 +218,7 @@ void editor::TerrainFoliagePanel::removePrototype(SceneProject* sceneProject, En
     // one undo step: the records go with their prototype
     CommandHistory* history = CommandHandle::get(sceneProject->id);
     const size_t start = history->mark();
-    if (terrain.world) {
+    if (sceneProject->scene->findComponent<TerrainWorldComponent>(entity)) {
         // T4 R27: every tile's, those out of memory too
         TerrainWorldTreeEdit edit(project, sceneProject->id, entity);
         for (const terraincore::TileCoord& tile : edit.presentTiles()) {
@@ -788,7 +790,9 @@ void editor::TerrainFoliagePanel::drawConvert(SceneProject* sceneProject, Entity
             hostParam.text = key;
             op.params.fields.emplace_back("host", std::move(hostParam));
             request.ops.push_back(std::move(op));
-            FoliageOpRunner::start(project, std::move(request), nullptr);
+            FoliageOpRunner::start(project, std::move(request), [](const FoliageOpRunner::Outcome& outcome) {
+                if (!outcome.error.empty()) Out::error("Convert Placed Instances: %s", outcome.error.c_str());
+            });
         }
         ImGui::EndDisabled();
         ImGui::PopID();
@@ -906,7 +910,7 @@ bool editor::TerrainFoliagePanel::beginStroke(SceneProject* sceneProject, Entity
     strokeStatus.clear();
     worldStroke.reset();
     strokeName = std::string(strokeErase ? "Erase Trees (" : "Paint Trees (") + sceneProject->scene->getEntityName(entity) + ")";
-    if (sceneProject->scene->getComponent<TerrainComponent>(entity).world) {
+    if (sceneProject->scene->findComponent<TerrainWorldComponent>(entity)) {
         worldStroke = std::make_unique<TerrainWorldTreeEdit>(project, sceneProject->id, entity);
         if (!worldStroke->runtime()) {
             strokeStatus = worldStroke->error();

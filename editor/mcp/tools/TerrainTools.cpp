@@ -374,7 +374,7 @@ void editObjectsFromOps(const CallPtr& call, const TerrainCallTarget& target, st
     if (trees) {
         FoliageSystem* foliage = scene->getSystem<FoliageSystem>().get();
         store = foliage ? foliage->getTreeStore(entity) : nullptr;
-        if (terrain.world) {
+        if (scene->findComponent<TerrainWorldComponent>(entity)) {
             worldTrees = std::make_unique<TerrainWorldTreeEdit>(project, sceneProject->id, entity);
             if (!worldTrees->runtime()) {
                 call->fail(worldTrees->error());
@@ -1014,7 +1014,7 @@ void exportTerrainHeightmapTool(const CallPtr& call) {
         call->fail("path is required: where under the project to write, such as \"assets/heights.r16\".");
         return;
     }
-    if (terrain.world) {
+    if (target.scene->scene->findComponent<TerrainWorldComponent>(target.entity)) {
         call->fail("This is a Terrain World: its heights are its tiles' files, and this tool writes the one height map of a Terrain. Nothing was written.");
         return;
     }

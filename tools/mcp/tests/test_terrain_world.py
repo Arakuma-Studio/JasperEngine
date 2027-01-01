@@ -541,6 +541,12 @@ async def test_an_edit_the_world_refuses_says_so(ed: Editor):
     paint = {"op": "paint_layer", "layer": 1, "shape": {"type": "circle", "center": [20, 20], "radius": 6}}
     message = await ed.check_error("edit_terrain", scene=sid, entity=world, ops=[paint])
     ed.check("Turn it on" in message, f"the refusal names the way out: {message}")
+    for asked in ({"points": [[20, 20]]}, {"stats": ["height"]}, {"hash": True}, {"grid": 3}, {}):
+        message = await ed.check_error("sample_terrain", {"scene": sid, "entity": world, **asked})
+        ed.check("Turn it on" in message, f"{asked} reads no image the component still names: {message}")
+    ed.check("issues" in await ed.call("sample_terrain", scene=sid, entity=world, issues=True), "issues still answers")
+    message = await ed.check_error("export_terrain_heightmap", scene=sid, entity=world, path="assets/off.r16")
+    ed.check("Terrain World" in message, f"nor does the export: {message}")
     await ed.call("set_properties", scene=sid, entity=world, values={"terrainworld": {"enabled": True}})
     await ed.call("edit_terrain", scene=sid, entity=world, ops=[paint])
     ed.check_eq(plain_images(ed), images_before, "no image file a World does not read")

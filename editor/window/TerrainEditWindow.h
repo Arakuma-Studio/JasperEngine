@@ -219,6 +219,8 @@ namespace jasperengine::editor{
         uint32_t placementSeed = 0;
 
         ActiveStroke stroke;
+        // T1 R38: seconds of stamping on the main thread per event, so a large brush keeps the editor responsive
+        double strokeFrameBudget = 0.006;
 
         // T1 R61: Import Raw... and Export Raw...
         struct ImportRawDialog{
@@ -381,6 +383,8 @@ namespace jasperengine::editor{
         bool isOpen() const;
 
         bool isEditingScene(Scene* scene) const;
+        // For a test that has stamps wait for a later event, as a slow brush does
+        void setStrokeFrameBudget(double seconds) { strokeFrameBudget = seconds; }
         bool beginStroke(Scene* scene, const Ray& ray);
         bool paintStroke(Scene* scene, const Ray& ray);
         void endStroke();

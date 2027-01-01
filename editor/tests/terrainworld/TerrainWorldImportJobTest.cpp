@@ -588,6 +588,49 @@ TEST_F(TerrainWorldBrushTest, AStrokeTheWorldRefusesSaysSo) {
     EXPECT_NE(texel(height), before);
 }
 
+// The same with the button still down: stamps that waited for a later event reach a tile on each side of the
+// World, each fits and both do not, so the write refuses the stroke and the rest of the drag finds none
+TEST_F(TerrainWorldBrushTest, ADragTheWriteRefusesIsTakenBackOnce) {
+    const MapId height{MapKind::Height, 0};
+    TiledMapStore& store = runtime()->store();
+    store.options().maxBoxTiles = 3;
+    window->openForEntity(world, scene->id);
+    window->armBrush(TerrainBrushMode::Raise);
+    for (const bool onRelease : {false, true}) {
+        SCOPED_TRACE(onRelease ? "refused as the button comes up" : "refused in the drag");
+        const std::vector<uint8_t> before = texel(height);
+        const auto files = importFolderFiles(folder);
+        const size_t steps = history()->position();
+        scene->isModified = false;
+        const uint64_t cursor = Out::lastLogId();
+        // one stamp an event
+        window->setStrokeFrameBudget(1e-12);
+        ASSERT_TRUE(window->beginStroke(scene->scene, down(20.0f, 20.0f)));
+        EXPECT_NE(texel(height), before);
+        ASSERT_TRUE(window->paintStroke(scene->scene, down(100.0f, 20.0f)));
+        ASSERT_TRUE(window->paintStroke(scene->scene, down(-100.0f, 20.0f)));
+        if (!onRelease) {
+            window->setStrokeFrameBudget(1e9);
+            EXPECT_FALSE(window->paintStroke(scene->scene, down(-100.0f, 20.5f))) << "the write took a World of four tiles a side";
+            EXPECT_FALSE(history()->hasOpenInteractive());
+            EXPECT_FALSE(window->paintStroke(scene->scene, down(20.0f, 20.0f)));
+            EXPECT_FALSE(window->paintStroke(scene->scene, down(21.0f, 20.0f)));
+        }
+        window->endStroke();
+        window->endStroke();
+        EXPECT_FALSE(history()->hasOpenInteractive());
+        EXPECT_EQ(history()->position(), steps);
+        EXPECT_FALSE(scene->isModified);
+        EXPECT_EQ(texel(height), before);
+        EXPECT_FALSE(store.tiles().present(TileCoord(1, 0)));
+        EXPECT_FALSE(store.tiles().present(TileCoord(-2, 0)));
+        const std::vector<jasperengine::editor::LogEntry> said = Out::getLogsSince(cursor);
+        EXPECT_EQ(std::count_if(said.begin(), said.end(), [](const auto& entry) { return entry.message.find("The Terrain brush") != std::string::npos; }), 1);
+        ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
+        EXPECT_EQ(importFolderFiles(folder), files);
+    }
+}
+
 // Two ops the World takes one by one, and not together: the list is refused whole
 TEST_F(TerrainWorldBrushTest, OpsThatOnlyFitOneByOneAreRefusedWhole) {
     TiledMapStore& store = runtime()->store();
@@ -612,6 +655,17 @@ TEST_F(TerrainWorldBrushTest, OpsThatOnlyFitOneByOneAreRefusedWhole) {
     EXPECT_FALSE(store.tiles().present(TileCoord(-2, 0)));
     ASSERT_TRUE(TerrainWorldFiles::flushWorld(*runtime()));
     EXPECT_EQ(importFolderFiles(folder), files);
+
+    // without the third it fits, and its undo and redo take the tile it made away and back
+    ops.pop_back();
+    ASSERT_TRUE(applyOpsToWorld(ops, error)) << error;
+    const std::vector<uint8_t> raised = texel(MapId{MapKind::Height, 0});
+    ASSERT_TRUE(history()->undo());
+    EXPECT_FALSE(store.tiles().present(TileCoord(1, 0)));
+    EXPECT_NE(texel(MapId{MapKind::Height, 0}), raised);
+    ASSERT_TRUE(history()->redo());
+    EXPECT_TRUE(store.tiles().present(TileCoord(1, 0)));
+    EXPECT_EQ(texel(MapId{MapKind::Height, 0}), raised);
 }
 
 TEST_F(TerrainWorldBrushTest, PaintByRulesPaintsAWorld) {
@@ -706,8 +760,13 @@ TEST_F(TerrainWorldImportJobTest, GenerateIsRefusedOnAWorld) {
     ASSERT_NE(live, nullptr);
     const auto before = importFolderFiles(folder);
     const size_t steps = history()->position();
-    for (const bool dryRun : {true, false}) {
-        SCOPED_TRACE(dryRun ? "dry run" : "write");
+    for (const auto& [running, dryRun] : {std::pair{true, true}, {true, false}, {false, true}, {false, false}}) {
+        SCOPED_TRACE(std::string(running ? "" : "World off, ") + (dryRun ? "dry run" : "write"));
+        if (!running && dryRun) {
+            EXPECT_TRUE(TerrainWorldFiles::flushWorld(*live));
+            scene->scene->getComponent<TerrainWorldComponent>(world).enabled = false;
+            scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+        }
         GenerationRequest request;
         graph::LoadReport report;
         request.graph = graph::load(TerrainPresets::json(TerrainPresets::list().front().id), report);
@@ -726,7 +785,6 @@ TEST_F(TerrainWorldImportJobTest, GenerateIsRefusedOnAWorld) {
     }
     EXPECT_TRUE(scene->scene->getComponent<TerrainComponent>(world).heightMap.empty()) << "a height map no World reads";
     EXPECT_EQ(history()->position(), steps);
-    EXPECT_TRUE(TerrainWorldFiles::flushWorld(*live));
     EXPECT_EQ(importFolderFiles(folder), before);
 }
 

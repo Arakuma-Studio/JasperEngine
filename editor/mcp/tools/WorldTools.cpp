@@ -95,6 +95,7 @@
 #include "mcp/tools/ParticleShared.h"
 #include "util/Color.h"
 #include "util/ProjectUtils.h"
+#include "terrainworld/TerrainWorldEditor.h"
 #include "util/TerrainDetailRules.h"
 #include "component/PointsComponent.h"
 #include "component/PolygonComponent.h"
@@ -110,6 +111,7 @@
 #include "component/SpriteAnimationComponent.h"
 #include "component/SpriteComponent.h"
 #include "component/TerrainComponent.h"
+#include "component/TerrainWorldComponent.h"
 #include "component/TextComponent.h"
 #include "component/TilemapComponent.h"
 #include "component/Transform.h"
@@ -1274,8 +1276,18 @@ void sampleTerrainTool(const CallPtr& call) {
     const Matrix4 inverseModel = transform.modelMatrix.inverse();
     const bool world = stringOr(args, "space", "world") != "local";
 
+    // {world} and issues alone say why a World is off; the rest is read from its tiles
+    const int grid = intOr(args, "grid", has(args, "points") || sampleTerrainAsksExtras(args) ? 0 : 9);
+    if (grid >= 2 || has(args, "points") || has(args, "stats") || args.value("hash", false) || args.value("foliage", false)) {
+        std::string error;
+        if (!terrainMapsAreLive(scene, target.entity, error)) {
+            call->fail(error);
+            return;
+        }
+    }
+
     Json data = {{"terrain", entityJson(target, target.entity)}, {"info", terrainInfo(target.project, scene, target.entity)}};
-    if (!terrain.heightMap.hasData()) {
+    if (!terrain.heightMap.hasData() && !scene->findComponent<TerrainWorldComponent>(target.entity)) {
         data["warning"] = "The height map has no pixel data loaded (none yet, or still loading): heights read as 0.";
     }
     if (has(args, "points")) {
@@ -1303,7 +1315,6 @@ void sampleTerrainTool(const CallPtr& call) {
         data["samples"] = samples;
     }
     if (!sampleTerrainExtras(call, target.project, target.scene, target.entity, world, data)) return;
-    const int grid = intOr(args, "grid", has(args, "points") || sampleTerrainAsksExtras(args) ? 0 : 9);
     if (grid >= 2) {
         const int n = std::min(grid, 65);
         const float half = terrain.terrainSize * 0.5f;

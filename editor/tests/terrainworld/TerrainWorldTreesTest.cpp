@@ -33,8 +33,10 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <sstream>
+#include <tuple>
 
 namespace TerrainWorldTreesTest_cpp {
 
@@ -403,6 +405,100 @@ TEST_F(TerrainWorldTreesTest, AStrokeKeepsTheTreesOfAFileThatChanged) {
     ASSERT_TRUE(history->undo());
     EXPECT_EQ(treesOfFile(treesFolderFiles(folder), tile).size(), pulled.size());
     EXPECT_EQ(history->position(), position) << "a step from before the pull is still there";
+}
+
+// Every writer beside edit_terrain's ops and the map brushes, on a World whose component is off and still names
+// the images and trees of older strokes: refused with the way out, and those stay as they were
+TEST_F(TerrainWorldTreesTest, NothingWritesToAWorldThatIsOff) {
+    TerrainComponent& component = scene->scene->getComponent<TerrainComponent>(world);
+    component.foliageLayers.resize(1);
+    component.blendMaps.resize(1);
+    for (const auto& [target, format, channels] : {std::tuple{TerrainMapTarget::HeightMap, ColorFormat::RED16, 1}, std::tuple{TerrainMapTarget::BlendMap, ColorFormat::RGBA, 4},
+                                                   std::tuple{TerrainMapTarget::DensityMap, ColorFormat::RED, 1}}) {
+        giveFileMap(TerrainMapRef(target, 0), 65, format, channels, [](size_t) { return 0x40; }, world);
+    }
+    const Entity road = addRoad(-20.0f, 20.0f);
+    SplineComponent& spline = scene->scene->getComponent<SplineComponent>(road);
+    spline.terrain.terrain = world;
+    spline.terrain.paint = true;
+    spline.terrain.paintLayer = 1;
+    scene->scene->getComponent<TerrainWorldComponent>(world).enabled = false;
+    scene->scene->getSystem<TerrainWorldSystem>()->restart(world);
+    ASSERT_EQ(component.world, nullptr);
+
+    const auto number = [](double value) { OpParam param; param.kind = OpParam::Kind::Number; param.number = value; return param; };
+    const auto scatter = [&](const char* kind, OpParam value, std::string& error) {
+        OpParam target;
+        target.kind = OpParam::Kind::Object;
+        target.fields.emplace_back(kind, std::move(value));
+        Op op;
+        op.type = OpType::Registered;
+        op.registeredName = "scatter_by_rules";
+        op.shape.type = ShapeType::Circle;
+        op.shape.radius = 20.0f;
+        op.params.kind = OpParam::Kind::Object;
+        op.params.fields.emplace_back("target", std::move(target));
+        op.params.fields.emplace_back("density", number(1));
+        FoliageOpRunner::Request request;
+        request.sceneId = scene->id;
+        request.terrain = world;
+        request.undoName = "Scatter Foliage (Grove)";
+        request.ops.push_back(std::move(op));
+        bool finished = false;
+        FoliageOpRunner::start(project.get(), request, [&](const FoliageOpRunner::Outcome& done) {
+            error = done.error;
+            finished = true;
+        });
+        return host.runUntil(finished) && error.empty();
+    };
+    struct Writer {
+        const char* name;
+        std::function<bool(std::string&)> run;
+    };
+    const std::vector<Writer> writers = {
+        {"details by rules", [&](std::string& error) { return scatter("detail_layer", number(0), error); }},
+        {"trees by rules", [&](std::string& error) {
+            OpParam entry, list;
+            entry.kind = OpParam::Kind::Object;
+            entry.fields.emplace_back("prototype", number(0));
+            list.kind = OpParam::Kind::List;
+            list.items.push_back(entry);
+            return scatter("trees", list, error);
+        }},
+        {"Paint Trees", [&](std::string& error) {
+            int changed = 0;
+            return panel->scriptedStroke(scene, world, points({{10, 10}, {14, 10}}), 8.0f, false, 0, 0.5f, changed, error);
+        }},
+        {"Apply Spline", [&](std::string& error) {
+            TerrainBakeChanges changes;
+            return TerrainSplineBake::apply(project.get(), scene->id, road, changes, error);
+        }},
+        {"Live Terrain", [&](std::string& error) {
+            TerrainSplineLiveSession live;
+            const bool began = live.begin(project.get(), scene->id, road, error);
+            live.end();
+            return began;
+        }},
+    };
+    const auto state = [&]() {
+        std::vector<uint64_t> out;
+        const TerrainComponentStore images(scene->scene, world, component);
+        for (const MapId& map : {HEIGHT_MAP, BLEND_MAP, DENSITY_MAP}) out.push_back(mapHash(images, map));
+        const std::shared_ptr<TreeStore> trees = foliage()->getTreeStore(world);
+        out.push_back(trees ? trees->size() : 0);
+        out.push_back(history()->position());
+        return out;
+    };
+    const std::vector<uint64_t> before = state();
+    const std::map<std::string, std::string> tiles = treesFolderFiles(folder);
+    for (const Writer& writer : writers) {
+        SCOPED_TRACE(writer.name);
+        std::string error;
+        EXPECT_FALSE(writer.run(error)) << "passes for an edit of the World";
+        EXPECT_NE(error.find("Turn it on"), std::string::npos) << error;
+        EXPECT_EQ(state(), before);
+        EXPECT_EQ(treesFolderFiles(folder), tiles);
+    }
 }
 
 // T4 R26: a spline's bake reads the World's own lattice, height and tiles. The bed, the painted band and

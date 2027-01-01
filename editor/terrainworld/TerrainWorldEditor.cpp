@@ -246,3 +246,7 @@ TerrainWorldRuntime* jasperengine::editor::terrainWorldRuntimeOf(Scene* scene, E
     }
     return runtime;
 }
+
+bool jasperengine::editor::terrainMapsAreLive(Scene* scene, Entity entity, std::string& error) {
+    return !scene->findComponent<TerrainWorldComponent>(entity) || terrainWorldRuntimeOf(scene, entity, error);
+}
