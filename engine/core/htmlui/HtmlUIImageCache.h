@@ -114,6 +114,8 @@ namespace jasperengine {
         // the main-thread part of prewarm jobs: uploads within budgetMs (at least one image a
         // frame), completes jobs; runs at the start of every frame while jobs are open
         void update(double budgetMs = 2.0);
+        // engine shutdown: the open jobs end without onDone (the main queue that ticks them goes too)
+        void endPrewarms();
 
         // MiB of released images kept; negative: the platform's default (64 on desktop, 32 on
         // Android, iOS and the web); 0 keeps none
