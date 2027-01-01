@@ -5244,7 +5244,7 @@ void LuaBinding::registerCoreClasses(lua_State *L){
             table["probeSeconds"] = status.probeSeconds;
             return table;
         })
-        // pins the main camera's render scale (0.5..1) over dynamic resolution; nil releases it
+        // pins the main camera's render scale (0.1..1) over dynamic resolution; nil releases it
         .addFunction("setDynamicResolutionOverride", [] (Scene* self, std::optional<float> scale) {
             if (std::shared_ptr<RenderSystem> render = self->getSystem<RenderSystem>())
                 render->setDynamicResolutionOverride(scale ? *scale : 0.0f);
@@ -5911,6 +5911,10 @@ void LuaBinding::registerCoreClasses(lua_State *L){
         .addStaticFunction("setTier", &Device::setTier)
         // back to the detected tier
         .addStaticFunction("resetTier", &Device::resetTier)
+        // a graphics menu's resolution for the rest of the run (width 0: the view's aspect; height 0: the
+        // view's own resolution), and back to the project's; a scene's own Fixed Resolution stays
+        .addStaticFunction("setFixedResolution", &Device::setFixedResolution)
+        .addStaticFunction("resetFixedResolution", &Device::resetFixedResolution)
         // the thermal state changed: function(state) with the new ThermalState
         .addStaticProperty("onThermalStateChanged", [] () { return &Device::onThermalStateChanged; }, [] (lua_State* L) { Device::onThermalStateChanged = L; })
         // a low-memory warning was handled: the caches were cleared and textures keep a mip off

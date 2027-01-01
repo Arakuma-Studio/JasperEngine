@@ -454,7 +454,10 @@ unsigned int RenderSystem::fixedResolutionWidth() const{
         if (drive->renderTexture)
             return (unsigned int)drive->layout.targetWidth;
     }
-    return scene->getFixedResolutionWidth();
+    unsigned int width = 0, height = 0;
+    TextureFilter filter = TextureFilter::NEAREST;
+    scene->resolveFixedResolution(width, height, filter);
+    return width;
 }
 
 unsigned int RenderSystem::fixedResolutionHeight() const{
@@ -462,7 +465,10 @@ unsigned int RenderSystem::fixedResolutionHeight() const{
         if (drive->renderTexture)
             return (unsigned int)drive->layout.targetHeight;
     }
-    return scene->getFixedResolutionHeight();
+    unsigned int width = 0, height = 0;
+    TextureFilter filter = TextureFilter::NEAREST;
+    scene->resolveFixedResolution(width, height, filter);
+    return height;
 }
 
 TextureFilter RenderSystem::fixedResolutionFilter() const{
@@ -471,7 +477,10 @@ TextureFilter RenderSystem::fixedResolutionFilter() const{
         if (drive->renderTexture)
             return drive->mode == PixelUpscaleMode::STRETCH_FILL ? TextureFilter::LINEAR : TextureFilter::NEAREST;
     }
-    return scene->getFixedResolutionFilter();
+    unsigned int width = 0, height = 0;
+    TextureFilter filter = TextureFilter::NEAREST;
+    scene->resolveFixedResolution(width, height, filter);
+    return filter;
 }
 
 bool RenderSystem::renderPixelPerfectBars(const PixelPerfectDrive& drive, const Rect& viewport){

@@ -61,6 +61,7 @@ namespace jasperengine::editor {
     // an export's Sprite Atlas build and whether it remaps its members (Exporter.cpp; the header
     // names no sprite:: type, so the editor's sources keep a free `sprite` name)
     struct ExportSpriteAtlas;
+    struct TerrainLayerArrays;
 
     namespace fs = std::filesystem;
 
@@ -524,6 +525,9 @@ namespace jasperengine::editor {
         // assets-relative: the volumes some component ships with runtimeGeneration on (T6 R78)
         std::set<std::string> voxelKeptGenerators;
         std::map<std::string, std::shared_ptr<const voxel::BaseSource>> voxelTerrainBases;
+        // the layers of the project's terrains (T3 R16), taken while every scene is loaded: cookTextures()
+        // runs after the closed ones unload. Null: Compress Terrain Layers is off
+        std::shared_ptr<TerrainLayerArrays> terrainLayers;
         // assets-relative: the .lightbake files shipped scenes reference (S105 R86), taken while they are
         // loaded; what copyAssets() shipped without some lights' data, and each cooked file's source
         std::map<std::string, cook::LightBakeShipment> lightBakePlan;
@@ -705,6 +709,8 @@ namespace jasperengine::editor {
         void warn(const std::string& code, const std::string& message);
         // for the build's report and the Console; a build script that stops on warnings does not stop on it
         void note(const std::string& message);
+        // the terrains that Compress Terrain Layers leaves as they are, and why ("Hills in scene Main: ...")
+        void noteUncompressedTerrains(const std::vector<std::string>& terrains);
         // ExportResult::toolsFailed, beside setError; false, for a step to return
         bool toolsFailed();
         // the shader variants a game can ask for and the build does not carry: excluded in Build Settings,

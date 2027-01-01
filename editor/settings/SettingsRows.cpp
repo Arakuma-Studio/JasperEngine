@@ -1040,6 +1040,40 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
         });
     preset.values = {"off", "recommended"};
     add(preset);
+    add(deviceSetting("quality.fixed_resolution.height", "int",
+        "Pixels every scene without a fixed resolution of its own draws its main camera at, on every device, stretched to the view: "
+        "0 (the default) is off, the view's own resolution; up to 8192. Its UI is drawn at that size too.",
+        [](const DeviceSettings& d) { return Json(d.fixedResolution.height); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            long long pixels;
+            if (!readInt(v, 0, DeviceSettings::MAX_FIXED_RESOLUTION, pixels, e)) return false;
+            d.fixedResolution.height = (int)pixels;
+            return true;
+        }));
+    add(deviceSetting("quality.fixed_resolution.width", "int",
+        "Pixels of quality.fixed_resolution.height's width: 0 (the default) follows the view's aspect; up to 8192.",
+        [](const DeviceSettings& d) { return Json(d.fixedResolution.width); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            long long pixels;
+            if (!readInt(v, 0, DeviceSettings::MAX_FIXED_RESOLUTION, pixels, e)) return false;
+            d.fixedResolution.width = (int)pixels;
+            return true;
+        }));
+    Setting filter = deviceSetting("quality.fixed_resolution.filter", "enum",
+        "How quality.fixed_resolution is stretched to the view: linear (the default, smooth) or nearest (crisp pixels).",
+        [](const DeviceSettings& d) { return Json(d.fixedResolution.nearest ? "nearest" : "linear"); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            std::string text;
+            if (!readString(v, text, e, 16)) return false;
+            if (text != "nearest" && text != "linear") {
+                e = "must be linear or nearest";
+                return false;
+            }
+            d.fixedResolution.nearest = text == "nearest";
+            return true;
+        });
+    filter.values = {"linear", "nearest"};
+    add(filter);
     add(deviceSetting("quality.low_memory_mips", "int",
         "Mip levels streamed textures give up at most when the system warns that memory is low, one a warning, 0 to 2 (0, the default: "
         "none). The first quarters their memory, which helps the system not close the game, and they look softer.",
@@ -1081,6 +1115,15 @@ void addDeviceSettings(const std::function<void(Setting)>& add) {
             [step](const DeviceSettings& d) { return Json((d.*step).lowerTier); },
             [step](DeviceSettings& d, const Json& v, std::string& e) { return readBool(v, (d.*step).lowerTier, e); }));
     }
+    add(deviceSetting("quality.thermal_min_render_scale", "int",
+        "Per cent of the output: the thermal response lowers no render scale under it (default 50); one already lower stays. 10 to 100.",
+        [](const DeviceSettings& d) { return Json(d.thermalMinRenderScale); },
+        [](DeviceSettings& d, const Json& v, std::string& e) {
+            long long percent;
+            if (!readInt(v, DeviceSettings::MIN_THERMAL_RENDER_SCALE, 100, percent, e)) return false;
+            d.thermalMinRenderScale = (int)percent;
+            return true;
+        }));
     add(deviceSetting("quality.recovery_seconds", "number",
         "Seconds a device has to stay cooler before the thermal response goes one state back, and without a memory warning before a "
         "mip of quality.low_memory_mips comes back. 0 to 600.",
@@ -5788,6 +5831,9 @@ const Placement placements[] = {
     {"quality.shader_cost.build_action", "Quality", "Shader Cost", "When Over Budget", "shader cost cycles limit build warn fail android web"},
     {"quality.lod_bias", "Quality", "", "LOD Bias", "lod level of detail bias meshes distance"},
     {"quality.shadow_lod_bias", "Quality", "", "Shadow LOD Bias", "lod level of detail shadows casters bias"},
+    {"quality.fixed_resolution.height", "Quality", "", "Fixed Resolution", "render resolution height pixels 720p 1080p screen size"},
+    {"quality.fixed_resolution.width", "Quality", "", "Fixed Resolution Width", "render resolution width aspect pixels screen size"},
+    {"quality.fixed_resolution.filter", "Quality", "", "Fixed Resolution Filter", "render resolution upscale nearest linear sharp smooth"},
     {"quality.low_memory_mips", "Quality", "", "Lower Textures on Low Memory", "memory warning mip streaming texture pressure blurry"},
     {"quality.thermal_serious.render_scale", "Quality", "Thermal Response", "Render Scale % (Serious)", "thermal heat hot throttling resolution"},
     {"quality.thermal_serious.max_frame_rate", "Quality", "Thermal Response", "Max Frame Rate (Serious)", "thermal heat hot throttling fps cap limit"},
@@ -5795,6 +5841,7 @@ const Placement placements[] = {
     {"quality.thermal_critical.render_scale", "Quality", "Thermal Response", "Render Scale % (Critical)", "thermal heat hot throttling resolution"},
     {"quality.thermal_critical.max_frame_rate", "Quality", "Thermal Response", "Max Frame Rate (Critical)", "thermal heat hot throttling fps cap limit"},
     {"quality.thermal_critical.lower_tier", "Quality", "Thermal Response", "Lower Tier Effects (Critical)", "thermal heat hot throttling shadows post-processing"},
+    {"quality.thermal_min_render_scale", "Quality", "Thermal Response", "Lowest Render Scale %", "thermal heat hot throttling resolution minimum"},
     {"quality.recovery_seconds", "Quality", "Thermal Response", "Recovery Time (s)", "thermal heat cool down memory warning wait"},
     {"quality.device_preset", "Quality", "Device Tiers", "Preset", "device tier recommended off automatic quality thermal low end"},
     {"physics.enabled", "Physics", "", "3D Physics", "jolt rigidbody"},
